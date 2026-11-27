@@ -49,6 +49,8 @@ export class CapsuleFlow {
   private via: "voice" | "type" = "type";
   private followUp: { topic: number; title: string } | null = null;
   private trying = false;
+  /** How this session was started when not by the key (the composer's microphone: press to finish). */
+  private press: PressMode | null = null;
   /** The id of the thing being sent, kept for a retry of the same words. */
   private pending: { id: string; text: string } | null = null;
   private timers = new Set<ReturnType<typeof setTimeout>>();
@@ -63,8 +65,12 @@ export class CapsuleFlow {
     return this.view;
   }
 
-  /** The key went down (or 试一下 was clicked): listen. A capsule already open for typing is brought forward. */
-  start(o: { trying?: boolean; micOff?: boolean } = {}): void {
+  /**
+   * The key went down (or 试一下 was clicked, or the composer's microphone): listen. A capsule
+   * already open for typing is brought forward. `press`: the hint the capsule shows for how this
+   * session ends, when it was not started by holding the key.
+   */
+  start(o: { trying?: boolean; micOff?: boolean; press?: PressMode } = {}): void {
     if (this.view.phase === "listening" || this.view.phase === "sending") return;
     if (this.view.phase !== "hidden") {
       this.deps.show(true);
@@ -74,6 +80,7 @@ export class CapsuleFlow {
     this.session++;
     const session = this.session;
     this.trying = !!o.trying;
+    this.press = o.press ?? null;
     this.followUp = this.trying ? null : this.deps.followUp();
     this.via = "voice";
     this.pending = null;
@@ -157,6 +164,7 @@ export class CapsuleFlow {
     if (this.view.phase === "hidden") {
       this.session++;
       this.trying = false;
+      this.press = null;
       this.followUp = this.deps.followUp();
       this.pending = null;
     }
@@ -240,7 +248,7 @@ export class CapsuleFlow {
       text: "",
       tentative: "",
       key: s.keyLabel,
-      pressMode: s.pressMode,
+      pressMode: this.press ?? s.pressMode,
       session: this.session,
       ...(this.followUp ? { followUp: this.followUp.title } : {}),
       ...(this.trying ? { trying: true } : {}),

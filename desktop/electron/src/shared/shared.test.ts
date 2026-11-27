@@ -70,16 +70,16 @@ describe("day groups", () => {
 describe("routes", () => {
   test("hashes to pages and back", () => {
     expect(parseRoute("")).toEqual({ name: "home" });
-    expect(parseRoute("#/all")).toEqual({ name: "all" });
-    expect(parseRoute("#/thing/12")).toEqual({ name: "thing", id: 12, from: "home" });
-    expect(parseRoute("#/thing/12?from=all")).toEqual({ name: "thing", id: 12, from: "all" });
+    expect(parseRoute("#/all")).toEqual({ name: "home" }); // the All page is Home since version 16
+    expect(parseRoute("#/thing/12")).toEqual({ name: "thing", id: 12 });
+    expect(parseRoute("#/thing/12?from=all")).toEqual({ name: "thing", id: 12 });
     expect(parseRoute("#/thing/0")).toEqual({ name: "home" });
     expect(parseRoute("#/thing/abc")).toEqual({ name: "home" });
     expect(parseRoute("#/settings")).toEqual({ name: "settings", section: "general" });
     expect(parseRoute("#/settings/voice")).toEqual({ name: "settings", section: "voice" });
     expect(parseRoute("#/settings/nope")).toEqual({ name: "settings", section: "general" });
     expect(parseRoute("#/nowhere/else")).toEqual({ name: "home" });
-    for (const h of ["#/", "#/all", "#/thing/3", "#/thing/3?from=all", "#/apps", "#/scheduled", "#/settings", "#/settings/device"]) expect(routeHash(parseRoute(h))).toBe(h);
+    for (const h of ["#/", "#/thing/3", "#/apps", "#/scheduled", "#/settings", "#/settings/device"]) expect(routeHash(parseRoute(h))).toBe(h);
   });
 });
 

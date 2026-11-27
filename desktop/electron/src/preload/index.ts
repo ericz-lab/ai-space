@@ -19,12 +19,18 @@ const bridge: SpaceBridge = {
   info: () => ipcRenderer.invoke(IPC.info),
   onInfoChanged: (fn) => listen(IPC.infoChanged, () => fn()),
   orders: {
-    list: (opts) => ipcRenderer.invoke(IPC.list, opts),
+    list: () => ipcRenderer.invoke(IPC.list),
     detail: (id) => ipcRenderer.invoke(IPC.detail, id),
     answer: (key, decision, answers) => ipcRenderer.invoke(IPC.answer, key, decision, answers),
     resend: (id) => ipcRenderer.invoke(IPC.resend, id),
-    remove: (id, title) => ipcRenderer.invoke(IPC.remove, id, title),
+    remove: (id) => ipcRenderer.invoke(IPC.remove, id),
     image: (id) => ipcRenderer.invoke(IPC.image, id),
+    stop: (target) => ipcRenderer.invoke(IPC.stop, target),
+    follow: (msg) => ipcRenderer.invoke(IPC.follow, msg),
+  },
+  team: {
+    get: () => ipcRenderer.invoke(IPC.team),
+    set: (patch) => ipcRenderer.invoke(IPC.teamSet, patch),
   },
   onChanged: (fn) => listen(IPC.changed, () => fn()),
   onNavigate: (fn) => listen(IPC.navigate, (hash) => typeof hash === "string" && fn(hash)),
@@ -34,6 +40,7 @@ const bridge: SpaceBridge = {
   capsule: {
     open: (opts) => ipcRenderer.send(IPC.capsuleOpen, opts ?? {}),
     try: () => ipcRenderer.send(IPC.capsuleTry),
+    listen: () => ipcRenderer.send(IPC.capsuleListen),
     onTry: (fn) => listen(IPC.tryView, (v) => fn(v as TryView)),
   },
   settings: {

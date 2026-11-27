@@ -9,6 +9,7 @@ import { type Connection, type ConnectionSource, resolveConnection } from "./con
 import { CatalogService } from "./catalog.ts";
 import { OrdersService } from "./orders.ts";
 import { type FetchLike, SpaceClient } from "./space-client.ts";
+import { TeamService } from "./team.ts";
 import { RunWatch } from "./watch.ts";
 
 export const envSource =
@@ -39,7 +40,7 @@ export function settingsSource(o: {
   };
 }
 
-export type Services = { connection: Connection; client: SpaceClient; orders: OrdersService; catalog: CatalogService; watch: RunWatch };
+export type Services = { connection: Connection; client: SpaceClient; orders: OrdersService; catalog: CatalogService; team: TeamService; watch: RunWatch };
 
 export class SpaceSession {
   private current: Services | null = null;
@@ -55,10 +56,10 @@ export class SpaceSession {
   async get(): Promise<Services> {
     const connection = await this.source();
     if (!this.current || this.current.connection.baseUrl !== connection.baseUrl) {
-      this.current?.orders.stop();
+      this.current?.orders.stopAll();
       this.current?.watch.stop();
       const client = new SpaceClient(connection, this.fetchImpl);
-      this.current = { connection, client, orders: new OrdersService(client, this.onChange), catalog: new CatalogService(client), watch: new RunWatch(client, this.onChange) };
+      this.current = { connection, client, orders: new OrdersService(client, this.onChange), catalog: new CatalogService(client), team: new TeamService(client), watch: new RunWatch(client, this.onChange) };
       if (this.watching) this.current.watch.start();
     }
     return this.current;
@@ -77,7 +78,7 @@ export class SpaceSession {
   }
 
   stop(): void {
-    this.current?.orders.stop();
+    this.current?.orders.stopAll();
     this.current?.watch.stop();
     this.current = null;
   }

@@ -149,7 +149,7 @@ describe("against a stand-in Space", () => {
     expect(eleven.approvals[0]).toMatchObject({ requestId: "req-1", title: "要发给 3 个人，确认吗？", delegate: false });
     expect(eleven.said).toBe("把这周的周报发给项目组的三个人");
     expect(again.data.find((i) => i.topic.id === 16)!.approvals[0]!.questions?.[0]?.question).toBe("会议定在哪天？");
-    s.stop();
+    s.stopAll();
   });
 
   test("answering goes to the run's approval route with a bearer and no Origin", async () => {
@@ -162,25 +162,31 @@ describe("against a stand-in Space", () => {
     expect(s.approvals.approvalsOf(11)).toEqual([]);
     expect((await s.answer(key, "deny")).ok).toBe(false); // no longer open
     expect((await s.answer("unknown", "deny")).ok).toBe(false);
-    s.stop();
+    s.stopAll();
   });
 
   test("a write without a bearer carries the Space's Origin", async () => {
     const { s } = service("full");
     expect(await s.resend(15)).toEqual({ ok: true, data: true });
     expect(fake!.calls.at(-1)).toMatchObject({ method: "POST", path: "/api/orders/150/resend", auth: null, origin: fake!.url });
-    s.stop();
+    s.stopAll();
   });
 
-  test("the detail: the Director's last reply, status line out", async () => {
+  const ctx = { lang: "zh" as const, apps: async () => ({}), members: async () => ({}) };
+  test("the thread: what was said, then the Director's last reply, status line out", async () => {
     const { s } = service("full", "tok");
-    const d = await s.detail(13);
-    expect(d.ok && d.data.result).toBe("整理好了：桌面上的 24 张截图都在「截图 11 月」文件夹里。\n\n- 按日期命名\n- 重复的 3 张放进了「重复」子文件夹");
-    expect(d.ok && d.data.orders[0]?.text).toBe("把桌面上的截图整理到一个文件夹");
-    const w = await s.detail(12); // working, no transcript: no result
-    expect(w.ok && w.data.result).toBeNull();
-    expect(await s.detail(999)).toMatchObject({ ok: false, problem: { kind: "gone" } });
-    s.stop();
+    const d = await s.detail(13, ctx);
+    if (!d.ok) throw new Error("detail");
+    const said = d.data.items.find((i) => i.kind === "said");
+    expect(said && said.kind === "said" && said.text).toBe("把桌面上的截图整理到一个文件夹");
+    const reply = d.data.items.findLast((i) => i.kind === "reply");
+    expect(reply && reply.kind === "reply" && reply.text).toBe("整理好了：桌面上的 24 张截图都在「截图 11 月」文件夹里。\n\n- 按日期命名\n- 重复的 3 张放进了「重复」子文件夹");
+    expect(d.data.resend).toBe(130);
+    const w = await s.detail(12, ctx); // working, no transcript: no reply, a working line
+    expect(w.ok && w.data.items.some((i) => i.kind === "reply")).toBe(false);
+    expect(w.ok && w.data.items.at(-1)?.kind).toBe("working");
+    expect(await s.detail(999, ctx)).toMatchObject({ ok: false, problem: { kind: "gone" } });
+    s.stopAll();
   });
 
   test("delete: archive the topic, then delete its orders", async () => {
@@ -190,7 +196,7 @@ describe("against a stand-in Space", () => {
     expect(fake!.calls[0]!.body).toEqual({ archived: true });
     const r = await s.list();
     expect(r.ok && r.data.some((i) => i.topic.id === 13)).toBe(false);
-    s.stop();
+    s.stopAll();
   });
 
   test("each kind of trouble", async () => {

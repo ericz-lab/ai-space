@@ -10,7 +10,7 @@ export function PageHead({ title, tool, lede }: { title: string; tool?: ReactNod
       <div className="as-pagehead__back">
         <a className="as-back" onClick={() => go({ name: "home" })}>
           <BackArrowSmall />
-          {t("all.back")}
+          {t("nav.home")}
         </a>
         <span className="as-pagehead__rule" />
       </div>

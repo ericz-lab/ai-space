@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { byRecent, filterCounts, groupBy, lastLine, matchesFilter, matchesSearch, plainLines, resendTarget, resultOf, sortTopics, stripStatus, toCard, withoutMember } from "./things.ts";
+import { byRecent, filterCounts, groupBy, lastLine, matchesFilter, matchesSearch, plainLines, resendTarget, resultOf, sortTopics, stripStatus, withoutMember, listRows, askWords, failReason } from "./things.ts";
 import type { Approval, Topic } from "./types.ts";
 
 const topic = (over: Partial<Topic> & { id: number }): Topic => ({
@@ -63,33 +63,60 @@ describe("plain text of Markdown", () => {
   });
 });
 
-describe("cards", () => {
-  test("a needs-you card with one plain approval answers it", () => {
-    const c = toCard({ topic: topic({ id: 1, state: "needs-you", summary: "长长的回复" }), approvals: [approval()] });
-    expect(c.kind).toBe("confirm");
-    expect(c.question).toBe("要发给 3 个人，确认吗？");
-    expect(c.approval?.key).toBe("k1");
+describe("the list's rows", () => {
+  const T = (id: number, iso: string, state: Topic["state"] = "done", extra: Partial<Topic> = {}) => topic({ id, state, lastActiveAt: iso, ...extra });
+  test("newest first, one ink 确认: the first plain approval of the page", () => {
+    const items = [
+      { topic: T(1, "2026-11-20T10:00:00Z", "needs-you"), approvals: [approval({ key: "a1" })] },
+      { topic: T(2, "2026-11-22T10:00:00Z", "needs-you"), approvals: [approval({ key: "a2" })] },
+      { topic: T(3, "2026-11-21T10:00:00Z"), approvals: [] },
+    ];
+    const rows = listRows(items);
+    expect(rows.map((r) => r.id)).toEqual([2, 3, 1]);
+    expect(rows.map((r) => [r.action, r.ink])).toEqual([["confirm", true], [null, false], ["confirm", false]]);
+    expect(rows[0]!.approval?.key).toBe("a2");
+    // filtered to the older one alone, it is the page's first 确认 and takes the ink
+    expect(listRows(items, "needs-you", "").filter((r) => r.ink).map((r) => r.id)).toEqual([2]);
   });
-  test("a question to pick from, or two at once, opens the detail instead", () => {
+  test("a question, or no approval, is 等你回答 with 去回答; several plain ones are 等你确认 with 去确认", () => {
     const q = approval({ questions: [{ id: "q", header: "", question: "哪天？", options: [], multiSelect: false }] });
-    expect(toCard({ topic: topic({ id: 1, state: "needs-you" }), approvals: [q] })).toMatchObject({ question: "哪天？", approval: null });
-    expect(toCard({ topic: topic({ id: 1, state: "needs-you" }), approvals: [approval(), approval({ key: "k2" })] }).approval).toBeNull();
+    const [a, b, c] = listRows([
+      { topic: T(1, "2026-11-22T10:00:00Z", "needs-you"), approvals: [q] },
+      { topic: T(2, "2026-11-21T10:00:00Z", "needs-you"), approvals: [] },
+      { topic: T(3, "2026-11-20T10:00:00Z", "needs-you"), approvals: [approval(), approval({ key: "k2" })] },
+    ]);
+    expect([a!.status, a!.action]).toEqual(["asking", "answer"]);
+    expect([b!.status, b!.action]).toEqual(["asking", "answer"]);
+    expect([c!.status, c!.action, c!.ink]).toEqual(["needs-you", "answer", false]);
   });
-  test("without an approval the question is what it asks, the member's name taken off", () => {
-    const d = { id: 1, state: "waiting", to: { agent: "space/engineer", role: "engineer", title: "Engineer", machine: "", runId: "r" } };
-    expect(toCard({ topic: topic({ id: 1, state: "needs-you", asking: ["Engineer: 可以删掉旧文件吗？"], delegations: [d] }), approvals: [] }).question).toBe("可以删掉旧文件吗？");
-    expect(toCard({ topic: topic({ id: 1, state: "needs-you", summary: "查完了。\n\n你是在哪里看到的？" }), approvals: [] }).question).toBe("你是在哪里看到的？");
-    expect(withoutMember("Designer: x", [])).toBe("Designer: x");
+  test("working shows its step, failed its reason and 再试一次, the quote falls back to the summary", () => {
+    const [w, f, d] = listRows([
+      { topic: T(1, "2026-11-22T10:00:00Z", "working"), approvals: [], step: { kind: "read", name: "a.md" }, said: "读一下" },
+      { topic: T(2, "2026-11-21T10:00:00Z", "failed", { summary: "网银要先登录\n更多" }), approvals: [] },
+      { topic: T(3, "2026-11-20T10:00:00Z", "done", { title: " ", summary: "**一打** = 12 个\n〔状态: done〕" }), approvals: [] },
+    ]);
+    expect(w).toMatchObject({ step: { kind: "read", name: "a.md" }, said: "读一下", action: null });
+    expect(f).toMatchObject({ reason: "网银要先登录", action: "retry", status: "failed" });
+    expect(d).toMatchObject({ said: "一打 = 12 个", title: "一打 = 12 个" });
+    expect(failReason("The Director's turn did not start: x")).toBe("not-started");
   });
-  test("failed says why; done previews the result; an empty title falls back", () => {
-    expect(toCard({ topic: topic({ id: 1, state: "failed", summary: "网银要先登录\n更多" }), approvals: [] })).toMatchObject({ kind: "failed", reason: "网银要先登录" });
-    expect(toCard({ topic: topic({ id: 2, summary: "**一打** = 12 个\n〔状态: done〕" }), approvals: [] }).preview).toEqual(["一打 = 12 个"]);
-    expect(toCard({ topic: topic({ id: 3, title: " ", summary: "" }), approvals: [] }).title).toBe("#3");
-    expect(toCard({ topic: topic({ id: 4, state: "working" }), approvals: [] }).kind).toBe("running");
+  test("search over the words said too", () => {
+    const items = [{ topic: T(1, "2026-11-22T10:00:00Z", "done", { title: "高铁" }), approvals: [], said: "查一下下周五去杭州的高铁" }];
+    expect(listRows(items, "all", "杭州")).toHaveLength(1);
+    expect(listRows(items, "all", "北京")).toHaveLength(0);
+    expect(listRows(items, "failed")).toHaveLength(0);
+  });
+  test("an approval in plain words, never the command", () => {
+    expect(askWords(approval({ tool: "Bash", title: "rm -rf ~/x", detail: "删掉旧的缓存" }))).toEqual({ kind: "command", reason: "删掉旧的缓存" });
+    expect(askWords(approval({ tool: "Bash", title: "x", detail: '{"a":1}' }))).toEqual({ kind: "command", reason: "" });
+    expect(askWords(approval({ tool: "Edit", title: "/Users/me/项目/周报.md", detail: "" }))).toEqual({ kind: "edit", name: "周报.md", reason: "" });
+    expect(askWords(approval({ tool: "WebFetch", title: "https://www.example.com/a", detail: "" }))).toMatchObject({ kind: "web", name: "example.com" });
+    expect(askWords(approval({ tool: "Mystery", title: "?", detail: "" })).kind).toBe("other");
+    expect(withoutMember("Engineer: 可以吗？", [{ id: 1, state: "waiting", to: { agent: "a", role: "engineer", title: "Engineer", machine: "", runId: "r" } }])).toBe("可以吗？");
   });
 });
 
-describe("the All page", () => {
+describe("filters, search, groups", () => {
   const ts = [topic({ id: 1, state: "needs-you" }), topic({ id: 2, state: "working" }), topic({ id: 3, state: "failed" }), topic({ id: 4 }), topic({ id: 5 })];
   test("filters and their counts", () => {
     expect(filterCounts(ts)).toEqual({ all: 5, "needs-you": 1, working: 1, failed: 1 });

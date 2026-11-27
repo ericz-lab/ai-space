@@ -83,14 +83,6 @@ export type TopicItem = {
 /** One message of the Director's session transcript (`GET /api/agents/space/director/sessions/:sid`). */
 export type TranscriptMessage = { role: "user" | "ai"; text: string; steps?: ({ kind: string; text?: string } & Record<string, unknown>)[] };
 
-export type TopicDetail = {
-  topic: Topic;
-  orders: Order[];
-  /** The Director's last reply without its status line, Markdown; null when there is none yet. */
-  result: string | null;
-  approvals: Approval[];
-};
-
 /** A thing's detail as the thread page draws it (shared/thread.ts). */
 export type ThreadView = {
   topic: Topic;

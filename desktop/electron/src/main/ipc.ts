@@ -4,16 +4,15 @@
  * the settings. What needs the rest of the app (settings, the key, the capsule) is the `Controller`
  * index.ts hands in.
  */
-import { BrowserWindow, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, shell } from "electron";
-import { BRAND } from "../brand.ts";
-import { pickLang, t } from "../shared/i18n.ts";
+import { BrowserWindow, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, shell } from "electron";
 import type { AppCommand, Rect } from "../shared/app-view.ts";
 import type { AppTile } from "../shared/apps.ts";
 import { IPC, type KeyResult, type MicDevice, type Place, type SettingsView, type SpaceInput, type StatusView } from "../shared/ipc.ts";
 import { safeExternalUrl } from "../shared/platform.ts";
 import type { ClientInfo, Result } from "../shared/types.ts";
 import type { SpaceSession } from "./session.ts";
-import { asAnswers, asListOpts, asRect, asSpaceInput, isAppCommand, isAppId, isDecision, isId, isKey, isPlace, isTaskId, isWindowControl } from "./validate.ts";
+import { sendOrder } from "./send.ts";
+import { asAnswers, asFollowUp, asRect, asSpaceInput, asStopTarget, isAppCommand, isAppId, isDecision, isId, isKey, isPlace, isTaskId, isWindowControl } from "./validate.ts";
 
 export type Controller = {
   info(): Promise<ClientInfo>;
@@ -30,6 +29,8 @@ export type Controller = {
   route(thing: { id: number; title: string } | null): void;
   capsuleOpen(text?: string): void;
   capsuleTry(): void;
+  /** The composer's microphone: the capsule listens into the thing shown, or finishes listening. */
+  capsuleListen(): void;
   openApp(id: string): void;
   /** Show the app in the window's app view. */
   appViewOpen(id: string, win: BrowserWindow | null): Promise<Result<AppTile>>;
@@ -61,8 +62,28 @@ export function registerIpc(o: IpcOptions): void {
 
   handle(IPC.info, () => ctl.info());
 
-  handle(IPC.list, async (_e, opts) => (await o.session.get()).orders.list(asListOpts(opts)));
-  handle(IPC.detail, async (_e, id) => (isId(id) ? (await o.session.get()).orders.detail(id) : bad));
+  handle(IPC.list, async () => {
+    const s = await o.session.get();
+    return s.orders.list({ said: true, apps: () => s.catalog.appTitles(ctl.lang()) });
+  });
+  handle(IPC.detail, async (_e, id) => {
+    if (!isId(id)) return bad;
+    const s = await o.session.get();
+    const lang = ctl.lang();
+    return s.orders.detail(id, { lang, apps: () => s.catalog.appTitles(lang), members: () => s.team.titles(lang) });
+  });
+  handle(IPC.stop, async (_e, target) => {
+    const tg = asStopTarget(target);
+    return tg ? (await o.session.get()).orders.stop(tg) : bad;
+  });
+  handle(IPC.follow, async (_e, msg) => {
+    const m = asFollowUp(msg);
+    if (!m) return bad;
+    const r = await sendOrder((await o.session.get()).client, { text: m.text, id: m.id, via: "type", topic: m.topicId, ...(m.image ? { image: { mediaType: m.image.mime, data: m.image.data } } : {}) });
+    return r.ok ? { ok: true, data: true } : r;
+  });
+  handle(IPC.team, async () => (await o.session.get()).team.get());
+  handle(IPC.teamSet, async (_e, patch) => (await o.session.get()).team.set(patch));
   handle(IPC.answer, async (_e, key, decision, answers) => {
     const a = asAnswers(answers);
     if (!isKey(key) || !isDecision(decision) || a === false) return bad;
@@ -71,26 +92,8 @@ export function registerIpc(o: IpcOptions): void {
   handle(IPC.resend, async (_e, id) => (isId(id) ? (await o.session.get()).orders.resend(id) : bad));
   handle(IPC.image, async (_e, id) => (isId(id) ? (await o.session.get()).orders.image(id) : bad));
 
-  // Deleting asks first, here in the main process: the page cannot delete without the person's yes.
-  handle(IPC.remove, async (e, id, title) => {
-    if (!isId(id)) return bad;
-    const lang = pickLang(ctl.languages());
-    const win = BrowserWindow.fromWebContents(e.sender);
-    const name = typeof title === "string" ? title.slice(0, 120) : `#${id}`;
-    const opts = {
-      type: "warning" as const,
-      title: BRAND.name,
-      message: t(lang, "confirm.delete", { title: name }),
-      buttons: [t(lang, "action.delete"), t(lang, "action.cancel")],
-      defaultId: 1,
-      cancelId: 1,
-      noLink: true,
-    };
-    const { response } = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
-    if (response !== 0) return { ok: true, data: false };
-    const r = await (await o.session.get()).orders.remove(id);
-    return r.ok ? { ok: true, data: true } : r;
-  });
+  // The page asks the person inline before it calls this (thread-*.html: no native dialog).
+  handle(IPC.remove, async (_e, id) => (isId(id) ? (await o.session.get()).orders.remove(id) : bad));
 
   handle(IPC.settingsGet, () => ctl.settings());
   handle(IPC.settingsSet, (_e, patch) => ctl.setSettings(patch));
@@ -143,5 +146,6 @@ export function registerIpc(o: IpcOptions): void {
     ctl.capsuleOpen(text);
   });
   on(IPC.capsuleTry, () => ctl.capsuleTry());
+  on(IPC.capsuleListen, () => ctl.capsuleListen());
   on(IPC.rendered, () => ctl.onRendered?.());
 }

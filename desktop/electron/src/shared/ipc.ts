@@ -9,22 +9,28 @@ import type { AppTile } from "./apps.ts";
 import type { CapsuleView, TryView } from "./capsule.ts";
 import type { PressMode } from "./key-machine.ts";
 import type { TaskView } from "./schedule.ts";
-import type { ClientInfo, ProblemKind, Result, TopicDetail, TopicItem } from "./types.ts";
+import type { TeamPatch, TeamView } from "./team.ts";
+import type { StopTarget } from "./thread.ts";
+import type { ClientInfo, ProblemKind, Result, ThreadView, TopicItem } from "./types.ts";
 
 export const IPC = {
   /** invoke → ClientInfo */
   info: "client:info",
   /** main → renderer: ClientInfo changed (language, key, Space); read it again */
   infoChanged: "client:info-changed",
-  /** invoke({ said? }) → Result<TopicItem[]>: the unarchived topics, with what each waits on */
+  /** invoke → Result<TopicItem[]>: the unarchived topics, with what each waits on and its first words */
   list: "orders:list",
-  /** invoke(topicId) → Result<TopicDetail> */
+  /** invoke(topicId) → Result<ThreadView> */
   detail: "orders:detail",
+  /** invoke(StopTarget) → Result<true>: 停下 */
+  stop: "orders:stop",
+  /** invoke(FollowUp) → Result<true>: the composer's words (and picture) into the thing */
+  follow: "orders:follow",
   /** invoke(approvalKey, "allow" | "deny", answers?) → Result<true> */
   answer: "orders:answer",
   /** invoke(topicId) → Result<true>: send the topic's order again (再试一次 / 再做一次) */
   resend: "orders:resend",
-  /** invoke(topicId, title) → Result<boolean>: asks the person first (a native dialog); false when they said no */
+  /** invoke(topicId) → Result<true>: the page asked the person first, inline */
   remove: "orders:remove",
   /** invoke(orderId) → Result<string>: the order's screenshot as a data: URL */
   image: "orders:image",
@@ -42,6 +48,8 @@ export const IPC = {
   capsuleOpen: "capsule:open",
   /** send(): 试一下 in Settings: listen once, send nothing */
   capsuleTry: "capsule:try",
+  /** send(): the composer's microphone: listen into the thing shown, or finish listening */
+  capsuleListen: "capsule:listen",
   /** main → renderer: TryView while a try runs */
   tryView: "capsule:try-view",
   /** send(): the page has drawn its data (used by the screenshot dev mode) */
@@ -65,6 +73,11 @@ export const IPC = {
   openPlace: "settings:open",
   /** send(on): the recorder box is focused, so the current key is not taken while a new one is pressed */
   recording: "settings:recording",
+
+  /** invoke → Result<TeamView | null>: the Director's permission and model (null: this Space has no team) */
+  team: "team:get",
+  /** invoke(TeamPatch) → Result<TeamView> */
+  teamSet: "team:set",
 
   /** invoke → Result<TaskView[]> */
   tasks: "tasks:list",
@@ -117,6 +130,9 @@ export const CAPSULE_IPC = {
 } as const;
 
 export type Decision = "allow" | "deny";
+
+/** The composer's message: words into a thing, with a UUID kept for the retry, and maybe one picture. */
+export type FollowUp = { topicId: number; text: string; id: string; image?: { mime: "image/png" | "image/jpeg"; data: string } };
 export type WindowControl = "minimize" | "maximize" | "close";
 export type MicDevice = { deviceId: string; label: string };
 
@@ -167,21 +183,23 @@ export interface SpaceBridge {
   info(): Promise<ClientInfo>;
   onInfoChanged(fn: () => void): () => void;
   orders: {
-    list(opts?: { said?: boolean }): Promise<Result<TopicItem[]>>;
-    detail(topicId: number): Promise<Result<TopicDetail>>;
+    list(): Promise<Result<TopicItem[]>>;
+    detail(topicId: number): Promise<Result<ThreadView>>;
     answer(approvalKey: string, decision: Decision, answers?: Record<string, string[]>): Promise<Result<true>>;
     resend(topicId: number): Promise<Result<true>>;
-    /** `title` only names the thing in the confirmation dialog. */
-    remove(topicId: number, title: string): Promise<Result<boolean>>;
+    remove(topicId: number): Promise<Result<true>>;
     image(orderId: number): Promise<Result<string>>;
+    stop(target: StopTarget): Promise<Result<true>>;
+    follow(msg: FollowUp): Promise<Result<true>>;
   };
+  team: { get(): Promise<Result<TeamView | null>>; set(patch: TeamPatch): Promise<Result<TeamView>> };
   /** Called when the main process learns the Space changed; returns the unsubscribe. */
   onChanged(fn: () => void): () => void;
   onNavigate(fn: (hash: string) => void): () => void;
   reportRoute(r: { thing?: { id: number; title: string } }): void;
   openExternal(url: string): void;
   windowControl(action: WindowControl): void;
-  capsule: { open(opts?: { text?: string }): void; try(): void; onTry(fn: (v: TryView) => void): () => void };
+  capsule: { open(opts?: { text?: string }): void; try(): void; listen(): void; onTry(fn: (v: TryView) => void): () => void };
   settings: {
     get(): Promise<SettingsView>;
     set(patch: SettingsPatch): Promise<Result<SettingsView>>;

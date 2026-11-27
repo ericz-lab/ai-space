@@ -25,7 +25,24 @@ export class CatalogService {
   /** The tiles listed last, by id (the app view's bar shows the icon and the name). */
   private tiles = new Map<string, AppTile>();
 
-  constructor(private readonly client: SpaceClient) {}
+  /** The apps' titles by id in a language, read at most once a minute (a thread's capability calls name them). */
+  private titleCache: { at: number; lang: Lang; titles: Record<string, string> } | null = null;
+
+  constructor(
+    private readonly client: SpaceClient,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** App id → title in the language; {} when the Space cannot list its apps. */
+  async appTitles(lang: Lang): Promise<Record<string, string>> {
+    const c = this.titleCache;
+    if (c && c.lang === lang && this.now() - c.at < 60_000) return c.titles;
+    const r = await this.client.json<{ apps?: unknown }>("GET", "/api/apps");
+    const titles: Record<string, string> = {};
+    if (r.ok && Array.isArray(r.data.apps)) for (const a of r.data.apps.filter(isApp)) titles[a.id] = localizedApp(a, lang).title;
+    this.titleCache = { at: this.now(), lang, titles };
+    return titles;
+  }
 
   async tasks(): Promise<Result<TaskView[]>> {
     const r = await this.client.json<{ tasks?: unknown }>("GET", "/api/tasks", undefined, { orders: true });

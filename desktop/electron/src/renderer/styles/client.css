@@ -12,35 +12,20 @@
 /* The light home is drawn on white (home.html), the other pages on --bg. */
 :root:not([data-theme="dark"]) .as-window--white { background-color: var(--surface); }
 
-/* Both flow.css and pages.css define .as-back; on the detail page keep flow.css's. */
-.as-detail .as-back { gap: 6px; line-height: 1; }
-
-/* ---------- Home ---------- */
-.as-home__recent .as-grid { grid-template-rows: repeat(2, minmax(0, 1fr)); grid-auto-rows: 0; }
-.as-section-head__link { cursor: pointer; }
+/* ---------- Home: the list (home.html) ---------- */
 .as-footlinks a { cursor: pointer; }
-.as-card--open { cursor: pointer; }
-.as-card--open:hover { border-color: var(--hairline-strong); }
-.as-card--confirm.as-card--open:hover { border-color: var(--warning); }
-.as-card__question { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.as-card__meta .as-card__reason { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .as-say { user-select: none; }
-
-/* A result shown as quiet text on a sheet: the thumbnail when there is no picture of it. */
-.as-sch-text {
-  height: 100%; padding: 8px 10px;
-  display: flex; flex-direction: column; gap: 2px;
-  font-size: 11px; line-height: 16px; color: var(--muted);
-  overflow: hidden;
-}
-.as-sch-text p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.as-sch-text p:first-child { color: var(--ink); font-weight: 500; opacity: .8; }
-
-/* Working without a known share done: a short green segment sweeping the bottom edge. */
-.as-card__progress--sweep::before { width: 28%; animation: as-sweep 1.8s ease-in-out infinite; }
-.as-card--running .as-card__progress--sweep::after { display: none; }
+/* The head (chips and search) stays; only the days scroll, starting below it. */
+.as-lhome { display: flex; flex-direction: column; }
+.as-lhome__head { padding-bottom: 2px; }
+.as-lhome .as-days { overflow-y: auto; margin-right: calc(-1 * var(--s-3)); padding-right: var(--s-3); padding-bottom: var(--s-6); }
+.as-days > section { flex: none; }
+.as-filter { background: transparent; }
+.as-hrow__act .as-btn { white-space: nowrap; }
+/* The status word never wraps: a fixed least width that also fits "Didn't work" and "Needs you". */
+.as-lhome .as-hrow__state { min-width: 84px; }
+.as-empty { margin-top: var(--s-6); font-size: var(--t-13); color: var(--muted); }
 @keyframes as-sweep { 0% { transform: translateX(-100%); } 100% { transform: translateX(360%); } }
-@media (prefers-reduced-motion: reduce) { .as-card__progress--sweep::before { animation: none; transform: none; } }
 
 /* ---------- State screens (loading, not found, sign-in, unsupported, errors) ---------- */
 .as-state { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-3); padding: 0 var(--s-5) var(--s-8); text-align: center; }
@@ -58,22 +43,62 @@
 .as-note { font-size: var(--t-13); line-height: 20px; color: var(--muted); }
 .as-note--danger { color: var(--danger); }
 
-/* ---------- Detail ---------- */
-.as-detail__main { min-height: 0; }
-.as-detail__status--live b { color: var(--live-text); }
-.as-frame { overflow: auto; }
-.as-frame__page--empty { color: var(--muted); font-size: var(--t-15); }
-.as-rail { overflow-y: auto; }
-.as-rail__block > div + div { margin-top: var(--s-3); }
-.as-rail__shot { display: block; margin-top: var(--s-2); max-width: 100%; max-height: 72px; border-radius: var(--r-leaf-sm); border: 1px solid var(--hairline); }
-.as-ask-strip { line-height: 18px; height: auto; min-height: 40px; padding-top: 10px; padding-bottom: 10px; }
-.as-ask-strip svg { flex: none; }
-
-/* A question the run asks: its options as chips (pages.css .as-filter), one or several picked. */
-.as-asks { flex: none; display: flex; flex-direction: column; gap: var(--s-4); margin-top: var(--s-4); }
-.as-ask__q { font-size: var(--t-15); font-weight: 500; line-height: 22px; color: var(--ink); margin-bottom: var(--s-2); }
-.as-ask__opts { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+/* ---------- The thread (thread-*.html) ---------- */
+.as-thread .as-back { gap: 6px; line-height: 1; cursor: pointer; }
+.as-thead__what { min-width: 0; }
+.as-thead__what .as-detail__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.as-thead__tools { flex: none; }
+.as-thead__confirm { display: flex; align-items: center; gap: var(--s-2); margin-top: var(--s-3); font-size: var(--t-13); line-height: 20px; color: var(--ink); }
+.as-thead__confirm > span { flex: 1; min-width: 0; }
+.as-thead__err { margin-top: var(--s-2); font-size: var(--t-13); line-height: 20px; color: var(--danger); }
+/* thread.css clips the board's thread; the client's scrolls, starting below the head. */
+.as-tscroll { overflow-y: auto; }
+.as-tcol { max-width: calc(100% - 2 * var(--s-5)); }
+.as-said__bubble { white-space: pre-wrap; overflow-wrap: anywhere; }
+.as-said__shot { display: block; margin-bottom: 6px; max-width: 240px; max-height: 140px; border-radius: var(--r-leaf-sm); border: 1px solid var(--hairline); }
+.as-worked__toggle:disabled { cursor: default; }
+.as-worked__toggle:disabled:hover { background: transparent; color: var(--muted); }
+.as-wstep span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.as-wstep svg { flex: none; }
+.as-reply .as-md { font-size: inherit; line-height: inherit; }
+.as-helper__head > span:nth-of-type(1) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.as-helper__time { flex: none; }
+.as-helper__body .as-md { font-size: var(--t-15); line-height: 24px; }
+.as-tnote { font-size: var(--t-13); line-height: 20px; color: var(--muted); }
+.as-askcard .as-asks { margin-top: 0; }
+.as-ask__opts { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-2); }
 .as-ask__opt { height: auto; min-height: 28px; padding-top: 4px; padding-bottom: 4px; line-height: 18px; text-align: left; }
+.as-working__ask { display: inline-flex; align-items: center; gap: 2px; color: var(--ink); }
+.as-working__ask > span { margin-right: 4px; }
+
+/* The composer: a real field over the board's placeholder line (the keycap cannot sit in a placeholder). */
+.as-composer__input--field { position: relative; display: block; }
+.as-composer__placeholder { position: absolute; inset: 2px 0 auto 0; display: flex; align-items: center; gap: 6px; pointer-events: none; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.as-composer__field {
+  display: block; width: 100%; min-height: 28px; padding: 2px 0; margin: 0;
+  border: 0; outline: none; resize: none; background: transparent;
+  font: 400 var(--t-15)/24px var(--font); color: var(--ink);
+  overflow-y: auto;
+}
+.as-composer__err { margin-top: 4px; font-size: var(--t-12); line-height: 18px; color: var(--danger); }
+.as-composer__chips { display: flex; margin-bottom: var(--s-2); }
+.as-imgchip { display: inline-flex; align-items: center; gap: var(--s-2); height: 40px; padding: 0 4px 0 4px; max-width: 280px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--bg); font-size: var(--t-12); color: var(--muted); }
+.as-imgchip img { flex: none; width: 30px; height: 30px; object-fit: cover; border-radius: 6px; }
+.as-imgchip__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.as-imgchip__x { flex: none; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; color: var(--faint); }
+.as-imgchip__x:hover { background: var(--surface-2); color: var(--ink); }
+.as-imgchip__x svg { width: 8px; height: 8px; }
+.as-send:disabled { cursor: default; }
+.as-send--ready { background: var(--ink); color: var(--on-ink); cursor: pointer; }
+.as-send--quiet { color: var(--ink); cursor: pointer; }
+.as-pill--static, .as-pill--static:hover { background: transparent; color: var(--muted); cursor: default; }
+.as-menu--scroll { max-height: min(460px, calc(100vh - 220px)); overflow-y: auto; }
+.as-menu__item--off { cursor: default; opacity: .5; }
+.as-menu__item--off:hover { background: transparent; }
+.as-menu__confirm { display: flex; gap: var(--s-2); margin-top: var(--s-2); }
+.as-menu__err { color: var(--danger); }
+/* Longer English descriptions wrap under the name instead of running out of the menu. */
+:root[lang="en"] .as-menu__item--line .as-menu__text { flex-wrap: wrap; column-gap: var(--s-2); }
 
 /* ---------- The result as Markdown, drawn in the frame ---------- */
 .as-md { font-size: var(--t-15); line-height: 26px; color: var(--ink); overflow-wrap: anywhere; }
@@ -101,13 +126,6 @@
 .as-md td { height: 48px; padding: 6px var(--s-3); border-bottom: 1px solid var(--hairline); vertical-align: middle; }
 .as-md th:first-child, .as-md td:first-child { padding-left: var(--s-4); }
 .as-md th:last-child, .as-md td:last-child { padding-right: var(--s-4); }
-
-/* ---------- All ---------- */
-.as-days { overflow-y: auto; margin-right: calc(-1 * var(--s-3)); padding-right: var(--s-3); padding-bottom: var(--s-6); }
-.as-days > section { flex: none; }
-.as-filter { background: transparent; }
-.as-hrow__time { width: auto; min-width: 72px; white-space: nowrap; }
-.as-empty { margin-top: var(--s-6); font-size: var(--t-13); color: var(--muted); }
 
 /* ---------- Phase 2: the capsule window (capsule-listening.html) ---------- */
 /* The window is transparent and a little larger than the capsule, for its shadow (src/main/capsule.ts). */

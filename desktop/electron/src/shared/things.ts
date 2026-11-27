@@ -3,6 +3,7 @@
  * This file turns the API's topics into what the screens draw: the order of the cards, a card's
  * look, the filters and search of the All page, and the result text. Pure, no I/O.
  */
+import type { StepLine } from "./thread.ts";
 import type { Approval, Delegation, Topic, TopicItem, TopicState, TranscriptMessage } from "./types.ts";
 import { instant } from "./time.ts";
 
@@ -93,7 +94,7 @@ export function lastLine(md: string): string {
   return lines[lines.length - 1] ?? "";
 }
 
-// ------------------------------------------------------------------ cards
+// ------------------------------------------------------------------ what a thing waits on
 
 /**
  * What a delegate waits on is listed as `<member title>: <what>` by the Space. The agents stay
@@ -108,55 +109,39 @@ export function withoutMember(line: string, delegations: readonly Delegation[] =
   return line;
 }
 
-export type CardKind = "confirm" | "running" | "done" | "failed";
+/** An approval that asks to choose (AskUserQuestion), not a plain yes or no. */
+export const isQuestion = (a: Approval) => !!a.questions?.length;
 
-export type Card = {
-  id: number;
-  title: string;
-  kind: CardKind;
-  state: TopicState;
-  /** What it asks, for a needs-you card. */
-  question: string;
-  /** The approval its 确认 / 取消 answer: a plain one (no questions to choose from) only. */
-  approval: Approval | null;
-  /** Why it did not work, for a failed card. */
-  reason: string;
-  /** A few quiet lines of the result, for the thumbnail. */
-  preview: string[];
-  /** Last activity, ms. */
-  at: number;
-};
+/**
+ * What an approval asks, in plain words: the question it asks, or what the next step is (a
+ * command, a change to a file, a page to open), never the command itself. `reason`: the runtime's
+ * own short reason, when it gave one that reads as words.
+ */
+export type AskWords = { kind: "question"; text: string } | { kind: "command" | "edit" | "web" | "other"; name?: string; reason: string };
 
-const KIND: Record<TopicState, CardKind> = { "needs-you": "confirm", working: "running", done: "done", failed: "failed" };
-
-export function questionOf(item: TopicItem): string {
-  const { topic, approvals } = item;
-  const a = approvals[0];
-  if (a) return a.questions?.[0]?.question || a.title || a.detail || "";
-  const asking = topic.asking?.find((x) => x.trim());
-  if (asking) return withoutMember(asking, topic.delegations);
-  return lastLine(topic.summary);
+export function askWords(a: Approval): AskWords {
+  const q = a.questions?.find((x) => x.question || x.header);
+  if (q) return { kind: "question", text: q.question || q.header };
+  const reason = /^[^{}[\]\n`$|<>]{1,200}$/.test(a.detail.trim()) ? a.detail.trim() : "";
+  const tool = a.tool.replace(/^mcp__.*__/, "");
+  if (/^(bash|shell|exec|exec_command|command|local_shell|run_command)$/i.test(tool)) return { kind: "command", reason };
+  if (/^(write|edit|multiedit|notebookedit|apply_patch|create_file)$/i.test(tool)) {
+    const name = a.title.split(/[\\/]/).pop()?.trim() ?? "";
+    return { kind: "edit", ...(name && name.length <= 60 && !/[{}\n]/.test(name) ? { name } : {}), reason };
+  }
+  if (/^(webfetch|websearch|web_fetch|fetch)$/i.test(tool)) {
+    let site = "";
+    try {
+      site = new URL(a.title).hostname.replace(/^www\./, "");
+    } catch {
+      site = "";
+    }
+    return { kind: "web", ...(site ? { name: site } : {}), reason };
+  }
+  return { kind: "other", reason };
 }
 
-export function toCard(item: TopicItem): Card {
-  const { topic, approvals } = item;
-  const kind = KIND[topic.state] ?? "done";
-  const plain = approvals.find((a) => !a.questions?.length) ?? null;
-  return {
-    id: topic.id,
-    title: topic.title.trim() || plainLines(topic.summary, 1)[0] || `#${topic.id}`,
-    kind,
-    state: topic.state,
-    question: kind === "confirm" ? questionOf(item) : "",
-    // Only when exactly one thing waits: the card's two buttons must answer what it shows.
-    approval: kind === "confirm" && approvals.length === 1 && plain ? plain : null,
-    reason: kind === "failed" ? plainLines(stripStatus(topic.summary), 1)[0] ?? "" : "",
-    preview: plainLines(stripStatus(topic.summary), 6),
-    at: instant(topic.lastActiveAt),
-  };
-}
-
-// ------------------------------------------------------------------ the All page
+// ------------------------------------------------------------------ the list on Home
 
 export const FILTERS = ["all", "needs-you", "working", "failed"] as const;
 export type Filter = (typeof FILTERS)[number];
@@ -197,9 +182,71 @@ export function groupBy<T, K extends string>(items: readonly T[], key: (x: T) =>
   return out;
 }
 
-/** The most recent first, for the All page's list. */
-export function byRecent(topics: readonly Topic[]): Topic[] {
-  return [...topics].sort((a, b) => (instant(b.lastActiveAt) || 0) - (instant(a.lastActiveAt) || 0) || b.id - a.id);
+/** The most recent first. */
+export function byRecent<T extends { topic: Topic } | Topic>(items: readonly T[]): T[] {
+  const topicOf = (x: T): Topic => ("topic" in x ? x.topic : x) as Topic;
+  return [...items].sort((a, b) => (instant(topicOf(b).lastActiveAt) || 0) - (instant(topicOf(a).lastActiveAt) || 0) || topicOf(b).id - topicOf(a).id);
+}
+
+/** Why a thing did not work, in one line: the reply's first line, or the Space's own words in ours. */
+export function failReason(summary: string): string | "not-started" {
+  const line = plainLines(stripStatus(summary), 1)[0] ?? "";
+  if (/^The Director's turn did not start/i.test(line)) return "not-started";
+  return line;
+}
+
+/**
+ * A row's action: 确认 answers its one plain approval in place; 去回答 opens a thing that asks a
+ * question (or waits on several things); 再试一次 sends a failed thing again.
+ */
+export type RowAction = "confirm" | "answer" | "retry" | null;
+
+export type ListRow = {
+  id: number;
+  title: string;
+  state: TopicState;
+  /** The status word: needs-you with something to confirm reads 等你确认, one that only asks reads 等你回答. */
+  status: TopicState | "asking";
+  /** The person's words, for the quote. */
+  said: string;
+  /** A working thing's current step; a failed thing's reason. */
+  step: StepLine | null;
+  reason: string | "not-started";
+  action: RowAction;
+  /** The page's one ink button: the first 确认 of the list, every later one quiet. */
+  ink: boolean;
+  approval: Approval | null;
+  at: number;
+};
+
+export function listRow(item: TopicItem): ListRow {
+  const { topic, approvals } = item;
+  const plain = approvals.length === 1 && !isQuestion(approvals[0]!) ? approvals[0]! : null;
+  const needs = topic.state === "needs-you";
+  const action: RowAction = needs ? (plain ? "confirm" : "answer") : topic.state === "failed" ? "retry" : null;
+  return {
+    id: topic.id,
+    title: topic.title.trim() || plainLines(topic.summary, 1)[0] || `#${topic.id}`,
+    state: topic.state,
+    status: needs && !plain && !approvals.some((a) => !isQuestion(a)) ? "asking" : topic.state,
+    said: item.said?.trim() || plainLines(stripStatus(topic.summary), 1)[0] || "",
+    step: topic.state === "working" ? item.step ?? null : null,
+    reason: topic.state === "failed" ? failReason(topic.summary) : "",
+    action,
+    ink: false,
+    approval: action === "confirm" ? plain : null,
+    at: instant(topic.lastActiveAt),
+  };
+}
+
+/** The rows the list shows: newest first, filtered and searched, the first 确认 in ink. */
+export function listRows(items: readonly TopicItem[], filter: Filter = "all", query = ""): ListRow[] {
+  const rows = byRecent(items)
+    .filter((i) => matchesFilter(i.topic, filter) && matchesSearch(i.topic, query, i.said))
+    .map(listRow);
+  const first = rows.find((r) => r.action === "confirm");
+  if (first) first.ink = true;
+  return rows;
 }
 
 /** The order to send again for 再试一次 / 再做一次: one still waiting, else the newest. */

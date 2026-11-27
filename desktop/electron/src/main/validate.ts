@@ -4,7 +4,9 @@
  * No Electron here.
  */
 import type { AppCommand, Rect } from "../shared/app-view.ts";
-import type { Decision, Place, SpaceInput, WindowControl } from "../shared/ipc.ts";
+import { checkImage, MAX_COMPOSER_IMAGE, MAX_COMPOSER_TEXT } from "../shared/composer.ts";
+import type { Decision, FollowUp, Place, SpaceInput, WindowControl } from "../shared/ipc.ts";
+import type { StopTarget } from "../shared/thread.ts";
 
 export const isId = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0 && v < 2 ** 31;
 
@@ -47,7 +49,33 @@ export function asSpaceInput(v: unknown): SpaceInput | null {
   return { kind: "remote", url: o.url, ...(typeof o.credential === "string" && o.credential.trim() ? { credential: o.credential.trim() } : {}), keepCredential: o.keepCredential === true };
 }
 
-export const asListOpts =(v: unknown): { said?: boolean } => (v && typeof v === "object" && (v as { said?: unknown }).said === true ? { said: true } : {});
+/** 停下's target: a Director run (its id, a UUID on today's Spaces) or a delegation's number. */
+export function asStopTarget(v: unknown): StopTarget | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  if (o.kind === "run" && typeof o.runId === "string" && /^[\w-]{1,100}$/.test(o.runId)) return { kind: "run", runId: o.runId };
+  if (o.kind === "delegation" && isId(o.id)) return { kind: "delegation", id: o.id };
+  return null;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The composer's message: a thing's id, words (at most the Space's limit), a UUID, and at most one
+ * PNG or JPEG of at most 4 MB, as base64 whose bytes say what it is (not what the page claims).
+ */
+export function asFollowUp(v: unknown): FollowUp | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  if (!isId(o.topicId) || typeof o.text !== "string" || !o.text.trim() || o.text.length > MAX_COMPOSER_TEXT) return null;
+  if (typeof o.id !== "string" || !UUID.test(o.id)) return null;
+  if (o.image === undefined || o.image === null) return { topicId: o.topicId, text: o.text, id: o.id };
+  const img = o.image as Record<string, unknown>;
+  if (typeof img.data !== "string" || img.data.length > Math.ceil(MAX_COMPOSER_IMAGE / 3) * 4 + 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(img.data)) return null;
+  const check = checkImage(new Uint8Array(Buffer.from(img.data, "base64")));
+  if (!check.ok || check.mime !== img.mime) return null;
+  return { topicId: o.topicId, text: o.text, id: o.id, image: { mime: check.mime, data: img.data } };
+}
 
 export const isAppCommand = (v: unknown): v is AppCommand => typeof v === "string" && ["back", "forward", "reload", "browser"].includes(v);
 

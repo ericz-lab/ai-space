@@ -777,6 +777,11 @@ app.whenReady().then(async () => {
       },
       capsuleOpen: (text) => flow.openTyping(text ?? "", "asked"),
       capsuleTry: () => flow.start({ trying: true }),
+      // The composer's microphone: a click starts listening into the thing shown, the next finishes it.
+      capsuleListen: () => {
+        if (flow.state.phase === "listening") void flow.finish();
+        else flow.start({ press: "toggle", ...(drive ? { micOff: true } : {}) });
+      },
       openApp: (id) => {
         void session.get().then(({ catalog }) => {
           const address = catalog.addressOf(id);

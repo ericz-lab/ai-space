@@ -198,3 +198,113 @@ export const OpenOutside = () => (
     <path d="M8.5 2.5h3v3M11.5 2.5L7 7" />
   </svg>
 );
+
+// ------------------------------------------------------------------ the thread (thread-*.html)
+
+/** The small microphone beside a spoken order's time. */
+export const MicSmall = () => (
+  <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" aria-hidden="true">
+    <rect x="4.25" y="1.25" width="3.5" height="5.75" rx="1.75" />
+    <path d="M2.5 5.75a3.5 3.5 0 0 0 7 0M6 9.25v1.5" />
+  </svg>
+);
+
+export const Mic = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+    <rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25" />
+    <path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2" />
+  </svg>
+);
+
+export const PlusSmall = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+    <path d="M8 3v10M3 8h10" />
+  </svg>
+);
+
+export const SendArrow = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M8 13V3.5M4 7.25L8 3.25l4 4" />
+  </svg>
+);
+
+export const Shield = () => (
+  <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden="true">
+    <path d="M7 1.5l4.5 1.7v3.4c0 2.9-1.9 4.9-4.5 5.9-2.6-1-4.5-3-4.5-5.9V3.2z" />
+  </svg>
+);
+
+/** A pill's chevron: up, as its menu opens upward. */
+export const PillChevron = () => (
+  <svg className="as-pill__chev" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M2.5 6.25L5 3.75l2.5 2.5" />
+  </svg>
+);
+
+export const MenuCheck = ({ on }: { on: boolean }) => (
+  <svg className={`as-menu__check${on ? "" : " as-menu__check--none"}`} viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M2.5 7.3l2.9 2.7 6.1-6.3" />
+  </svg>
+);
+
+/** A helper card's chevron: down when closed, up when open. */
+export const HelperChevron = ({ open }: { open: boolean }) => (
+  <svg className="as-helper__chev" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={open ? "M3.5 8.5L7 5l3.5 3.5" : "M3.5 5.5L7 9l3.5-3.5"} />
+  </svg>
+);
+
+/** The glyph of a "做了…" line, by what it was. */
+export function StepGlyph({ kind }: { kind: "read" | "edit" | "web-search" | "web-open" | "command" | "app" | "more" }) {
+  const p = { viewBox: "0 0 14 14", fill: "none", stroke: "currentColor", strokeWidth: 1.2, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
+  if (kind === "read")
+    return (
+      <svg {...p}>
+        <path d="M3 1.5h5.5L11 4v8.5H3z" />
+        <path d="M8.5 1.5V4H11M5 7h4M5 9.5h3" />
+      </svg>
+    );
+  if (kind === "edit")
+    return (
+      <svg {...p}>
+        <path d="M9.5 2l2.5 2.5L5.5 11 2.5 11.5 3 8.5z" />
+      </svg>
+    );
+  if (kind === "web-search" || kind === "web-open")
+    return (
+      <svg {...p}>
+        <circle cx="7" cy="7" r="5.25" />
+        <path d="M1.75 7h10.5M7 1.75c1.5 1.5 2.2 3.3 2.2 5.25S8.5 10.75 7 12.25C5.5 10.75 4.8 8.95 4.8 7S5.5 3.25 7 1.75z" />
+      </svg>
+    );
+  if (kind === "command")
+    return (
+      <svg {...p}>
+        <path d="M2.5 3.5L6 7l-3.5 3.5M7.5 10.5h4" />
+      </svg>
+    );
+  if (kind === "app")
+    return (
+      <svg {...p}>
+        <rect x="1.75" y="1.75" width="4" height="4" rx="1" />
+        <rect x="8.25" y="1.75" width="4" height="4" rx="1" />
+        <rect x="1.75" y="8.25" width="4" height="4" rx="1" />
+        <rect x="8.25" y="8.25" width="4" height="4" rx="1" />
+      </svg>
+    );
+  return (
+    <svg {...p}>
+      <circle cx="3.5" cy="7" r=".6" fill="currentColor" />
+      <circle cx="7" cy="7" r=".6" fill="currentColor" />
+      <circle cx="10.5" cy="7" r=".6" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** The leaf mark of a helper card, by how its work stands. */
+export function HelperMark({ state }: { state: "running" | "waiting" | "done" | "failed" | "stopped" }) {
+  if (state === "running") return <LeafMark state="working" />;
+  if (state === "waiting") return <LeafMark state="needs-you" />;
+  if (state === "failed") return <LeafMark state="failed" />;
+  return <LeafMark state="done" />;
+}

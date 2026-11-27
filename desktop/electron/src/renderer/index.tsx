@@ -8,7 +8,6 @@ import { pickLang } from "../shared/i18n.ts";
 import type { Route } from "../shared/routes.ts";
 import type { ClientInfo } from "../shared/types.ts";
 import { AppContext, bridge, makeT, useRoute, useTheme } from "./app-context.ts";
-import { All } from "./pages/All.tsx";
 import { Home } from "./pages/Home.tsx";
 import { Apps } from "./pages/Apps.tsx";
 import { AppPage } from "./pages/AppPage.tsx";
@@ -18,8 +17,7 @@ import { Thing } from "./pages/Thing.tsx";
 
 const PAGES: { [N in Route["name"]]: (r: Extract<Route, { name: N }>) => ReactNode } = {
   home: () => <Home />,
-  all: () => <All />,
-  thing: (r) => <Thing key={r.id} id={r.id} from={r.from} />,
+  thing: (r) => <Thing key={r.id} id={r.id} />,
   apps: () => <Apps />,
   app: (r) => <AppPage key={r.id} id={r.id} />,
   scheduled: () => <Scheduled />,
