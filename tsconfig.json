@@ -25,5 +25,8 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noPropertyAccessFromIndexSignature": false
-  }
+  },
+  // The Electron client typechecks on its own (desktop/electron/tsconfig.json, `bun run electron:check`):
+  // it needs that folder's node_modules (electron, marked), which the root install does not have.
+  "exclude": ["node_modules", "desktop/electron"]
 }
