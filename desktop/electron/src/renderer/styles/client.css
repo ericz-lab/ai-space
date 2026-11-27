@@ -191,6 +191,7 @@ button.as-switch:disabled { opacity: .5; cursor: default; }
   border-bottom: 1px solid var(--hairline);
   user-select: none;
 }
+.as-appbar .as-back { align-self: center; }
 .as-appbar__app { display: flex; align-items: center; gap: var(--s-2); min-width: 0; font-size: var(--t-13); font-weight: 500; color: var(--ink); }
 .as-appbar__icon { flex: none; width: 18px; height: 18px; border-radius: 5px; object-fit: contain; }
 .as-appbar__emoji { flex: none; font-size: 15px; line-height: 1; }
