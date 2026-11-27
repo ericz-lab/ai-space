@@ -195,6 +195,8 @@ describe("catalog", () => {
     expect(tiles.find((x) => x.id === "doc-shelf")!.openable).toBe(false);
     expect(cat.addressOf("todo")).toBe(`${fake.url}/apps/todo/?lang=zh&accent=111112.f2f2f3`);
     expect(cat.addressOf("secret")).toBeUndefined();
+    // The tunnelled app opens on its own loopback server, the Space being on this computer.
+    expect(cat.addressOf("ai-usage")).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/\?lang=zh&accent=111112\.f2f2f3$/);
   });
   test("401, 404 and offline as phase 1 says them", async () => {
     fake = startFakeSpace({ mode: "signin" });

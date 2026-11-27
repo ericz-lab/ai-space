@@ -8,7 +8,7 @@
  *
  * A 404 on the list means this Space has no such route: "not supported yet". No Electron here.
  */
-import { type AppEntry, type AppTile, appAddress, iconSource, listedApps, localizedApp } from "../shared/apps.ts";
+import { type AppEntry, type AppTile, iconSource, isLoopbackHost, listedApps, localizedApp, windowAddress } from "../shared/apps.ts";
 import type { Lang } from "../shared/i18n.ts";
 import type { TaskView } from "../shared/schedule.ts";
 import type { Result } from "../shared/types.ts";
@@ -76,7 +76,10 @@ export class CatalogService {
     this.tiles.clear();
     const tiles: AppTile[] = [];
     for (const a of apps) {
-      const address = appAddress(a.url, this.client.baseUrl, lang);
+      // On this computer's Space an app with its own server opens on it, not on its public hostname.
+      const base = this.client.baseUrl;
+      const local = this.client.connection.local || isLoopbackHost(new URL(base).hostname);
+      const address = windowAddress(a, base, lang, local)?.address ?? null;
       if (address) this.addresses.set(a.id, address);
       const { title, description } = localizedApp(a, lang);
       const icon = await this.icon(a.icon);

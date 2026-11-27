@@ -52,6 +52,8 @@ const space = startFakeSpace({
     { id: "other", name: "other", title: "Own port", icon: "", url: `${otherUrl}/?lang={lang}`, hidden: false },
     { id: "gw", name: "gw", title: "Gateway", icon: "", url: "/_space/apps/gw", hidden: false },
     { id: "slow", name: "slow", title: "Slow", icon: "", url: "/apps/notes/slow", hidden: false },
+    // A tunnelled app: a public hostname that never resolves, and its own server on a loopback port.
+    { id: "tunnel", name: "tunnel", title: "Tunnelled", icon: "", url: "https://tunnel-app.example.invalid/?lang={lang}", service: { port: other.port, health: "ok" }, hidden: false },
   ],
   gatewayUrl: `http://${GW_HOST}:${other.port}/gw/?ticket=one-time`,
   requireAuth: TOKEN,
@@ -118,6 +120,11 @@ const cross = space.hits.slice(before).filter((h) => h.kind.startsWith("cross-")
 check("the own-port run ended cleanly", clean(lines) && lines.some((l) => l.startsWith("[app] closed-shown ok")));
 check(`its requests to the Space carry nothing (${cross.map((h) => h.kind).join(", ")})`, cross.length >= 3 && cross.every((h) => h.auth === null));
 check("its external link goes to the system browser", lines.includes("[external] https://example.com/outside"));
+
+// 2b. A tunnelled app on this computer's Space: the window opens its own loopback server, path for path.
+lines = await probe("tunnel");
+check("the tunnelled app loads from its local port, not its public hostname", line(lines, "[app] loaded").startsWith(`[app] loaded ${otherUrl}/?lang=en`) && !lines.some((l) => l.includes("tunnel-app.example.invalid")));
+check("the tunnelled run ended cleanly", clean(lines));
 
 // 3. A Space path that redirects to the gateway's isolated origin.
 lines = await probe("gw");

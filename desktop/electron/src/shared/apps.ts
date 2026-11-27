@@ -17,6 +17,8 @@ export type AppEntry = {
   hidden?: boolean;
   stale?: boolean;
   peer?: string;
+  /** The app's own server on the Space's machine (the manifest's `service:`): its loopback port. */
+  service?: { port?: unknown; health?: unknown } | null;
 };
 
 /** What crosses the bridge for one tile: no URL the page could be tricked into fetching. */
@@ -52,6 +54,32 @@ export function appAddress(url: string | undefined, baseUrl: string, lang: Lang)
   } catch {
     return null;
   }
+}
+
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+export const isLoopbackHost = (host: string) => LOOPBACK.has(host.toLowerCase()) || /^127\.\d+\.\d+\.\d+$/.test(host);
+
+/**
+ * Where the window opens an app. `appAddress` is what the Space gives: a path on the Space (its
+ * package gateway), the app's own loopback port, or the app's public hostname (a tunnel behind an
+ * access layer, which a window without that layer's session only shows as a sign-in page).
+ *
+ * When the client is connected to the Space on this machine (`local`) and the app has a public
+ * address but its own server is listed (`service.port`, the manifest's loopback port that the
+ * tunnel forwards to), the window loads that server directly, path for path:
+ * `https://usage.example.com/?lang=zh` → `http://127.0.0.1:8880/?lang=zh`. A Space path or a
+ * loopback address is already local and stays; a remote Space keeps the address it gives (its
+ * loopback is not this computer's). `public`: the address the Space gave, when it was replaced.
+ */
+export function windowAddress(a: Pick<AppEntry, "url" | "service">, baseUrl: string, lang: Lang, local: boolean): { address: string; public?: string } | null {
+  const given = appAddress(a.url, baseUrl, lang);
+  if (!given) return null;
+  if (!local) return { address: given };
+  const u = new URL(given);
+  if (u.origin === new URL(baseUrl).origin || isLoopbackHost(u.hostname)) return { address: given };
+  const port = a.service && typeof a.service === "object" ? a.service.port : undefined;
+  if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) return { address: given };
+  return { address: `http://127.0.0.1:${port}${u.pathname}${u.search}${u.hash}`, public: given };
 }
 
 /** The icon's kind: a Space path to fetch (with the client's credential), an emoji, or nothing usable. */
