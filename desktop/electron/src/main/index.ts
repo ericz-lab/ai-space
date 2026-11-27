@@ -534,7 +534,16 @@ async function takeScreenshot(file: string, target: () => BrowserWindow | null):
   await new Promise((res) => setTimeout(res, 1500));
   const w = target()!;
   let image = await w.webContents.capturePage();
-  // The window's picture leaves out an app view: draw it over where it sits.
+  // The window's picture leaves out an app view: draw it over where it sits. A view in a hidden
+  // window has no surface to capture, so the window is shown fully transparent (opacity set before
+  // it shows), inactive and letting every click through: nothing appears and nothing takes focus.
+  if (w === win && appViews.showsView()) {
+    w.setOpacity(0);
+    w.setIgnoreMouseEvents(true);
+    w.showInactive();
+    await new Promise((res) => setTimeout(res, 1200));
+    image = await w.webContents.capturePage();
+  }
   const shown = w === win ? await appViews.capture() : null;
   if (shown) image = composeShot(image, shown.image, shown.rect, screen.getDisplayMatching(w.getBounds()).scaleFactor);
   await writeFile(file, image.toPNG());

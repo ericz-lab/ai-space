@@ -231,6 +231,11 @@ export class AppViews {
     return { image: await entry.view.webContents.capturePage(), rect: entry.view.getBounds() };
   }
 
+  /** A view is attached over the page now. */
+  showsView(): boolean {
+    return !!this.attached;
+  }
+
   /** The developer drive: the shown view's contents (to prove what a page can and cannot do). */
   activeContents(): WebContents | null {
     const entry = this.active ? this.entries.get(this.active) : undefined;
