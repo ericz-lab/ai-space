@@ -11,6 +11,10 @@
  * id and executable come from src/brand.ts; the version is the repository's (root package.json).
  * Signing: unsigned unless electron-builder's own variables name an identity (CSC_NAME /
  * CSC_LINK on macOS, CSC_LINK on Windows); notarization is not set up. Release CI is a later step.
+ *
+ * The native key hook (uiohook-napi, src/main/keys.ts) ships its prebuilt .node files; they are
+ * unpacked from the asar (a native module cannot load from inside it). macOS gets the microphone's
+ * usage text and the entitlement a signed, hardened build needs to open it.
  */
 import { join, resolve } from "node:path";
 import { build, Platform, type Configuration } from "electron-builder";
@@ -36,7 +40,8 @@ export function config(version: string, iconDir: string): Configuration {
     productName: BRAND.name,
     copyright: `© ${new Date().getFullYear()} ai-space`,
     directories: { output: "release", buildResources: "build" },
-    files: ["dist/**/*", "package.json"],
+    files: ["dist/**/*", "assets/**/*", "package.json"],
+    asarUnpack: ["**/node_modules/uiohook-napi/**"],
     extraMetadata: { name: BRAND.executable, productName: BRAND.name, version, main: "dist/main.cjs" },
     asar: true,
     artifactName: `${BRAND.executable}-desktop-\${version}-\${os}-\${arch}.\${ext}`,
@@ -47,6 +52,11 @@ export function config(version: string, iconDir: string): Configuration {
       // Unsigned unless an identity is configured (see the file's comment).
       identity: process.env.CSC_NAME || process.env.CSC_LINK ? undefined : null,
       hardenedRuntime: true,
+      entitlements: join(HERE, "entitlements.mac.plist"),
+      entitlementsInherit: join(HERE, "entitlements.mac.plist"),
+      extendInfo: {
+        NSMicrophoneUsageDescription: `${BRAND.name} listens while you hold its key, to turn what you say into a thing to do. / 按住按键说话时，${BRAND.name} 用麦克风听你要做的事。`,
+      },
     },
     win: {
       target: dirOnly ? [both("dir", ["x64"])] : [both("nsis", ["x64", "arm64"])],

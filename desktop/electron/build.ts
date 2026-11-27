@@ -2,10 +2,15 @@
  * `bun desktop/electron/build.ts`: the desktop client bundled into desktop/electron/dist, the
  * folder Electron runs (`electron .` here) and electron-builder packages (package.ts):
  *
- *   main.cjs                    the main process (src/main/index.ts; `electron` stays external)
- *   preload.cjs                 the bridge, run sandboxed (src/preload/index.ts)
- *   renderer/index.html         the page, with its CSP (src/renderer/index.html)
+ *   main.cjs                    the main process (src/main/index.ts; `electron` and the native
+ *                               key hook `uiohook-napi` stay external, loaded from node_modules)
+ *   preload.cjs                 the main window's bridge, run sandboxed (src/preload/index.ts)
+ *   capsule-preload.cjs         the capsule's bridge (src/preload/capsule.ts)
+ *   renderer/index.html         the main window's page, with its CSP (src/renderer/index.html)
  *   renderer/app.js             the React app (src/renderer/index.tsx)
+ *   renderer/capsule.html       the capsule's page (src/renderer/capsule.html)
+ *   renderer/capsule.js         its React app (src/renderer/capsule.tsx)
+ *   renderer/capsule-worklet.js the microphone's AudioWorklet (src/renderer/capsule-worklet.ts)
  *   renderer/styles/*.css       the design's ui.css, flow.css, pages.css and the client's client.css
  *
  * Electron is only the runtime: Bun bundles everything, no other build tool.
@@ -34,10 +39,14 @@ export async function buildElectron(opts: { minify?: boolean } = {}): Promise<st
   await rm(DIST, { recursive: true, force: true });
   await mkdir(join(DIST, "renderer", "styles"), { recursive: true });
   const src = join(HERE, "src");
-  await bundle(join(src, "main", "index.ts"), join(DIST, "main.cjs"), { target: "node", format: "cjs", external: ["electron"] });
+  await bundle(join(src, "main", "index.ts"), join(DIST, "main.cjs"), { target: "node", format: "cjs", external: ["electron", "uiohook-napi"] });
   await bundle(join(src, "preload", "index.ts"), join(DIST, "preload.cjs"), { target: "node", format: "cjs", external: ["electron"] });
+  await bundle(join(src, "preload", "capsule.ts"), join(DIST, "capsule-preload.cjs"), { target: "node", format: "cjs", external: ["electron"] });
   await bundle(join(src, "renderer", "index.tsx"), join(DIST, "renderer", "app.js"), { target: "browser", format: "iife", minify: opts.minify ?? true });
+  await bundle(join(src, "renderer", "capsule.tsx"), join(DIST, "renderer", "capsule.js"), { target: "browser", format: "iife", minify: opts.minify ?? true });
+  await bundle(join(src, "renderer", "capsule-worklet.ts"), join(DIST, "renderer", "capsule-worklet.js"), { target: "browser", format: "esm", minify: opts.minify ?? true });
   await cp(join(src, "renderer", "index.html"), join(DIST, "renderer", "index.html"));
+  await cp(join(src, "renderer", "capsule.html"), join(DIST, "renderer", "capsule.html"));
   for (const css of ["ui.css", "flow.css", "pages.css", "client.css"]) await cp(join(src, "renderer", "styles", css), join(DIST, "renderer", "styles", css));
   console.error(`[electron] built → ${DIST}`);
   return DIST;
