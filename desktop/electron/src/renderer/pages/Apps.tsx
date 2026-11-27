@@ -45,7 +45,7 @@ export function Apps() {
   const q = query.trim().toLowerCase();
   const shown = q ? list.data.filter((a) => a.title.toLowerCase().includes(q) || a.id.includes(q) || (a.description ?? "").toLowerCase().includes(q)) : list.data;
   return shell(
-    <section className="as-block">
+    <section className="as-block as-apps-scroll">
       <div className="as-section-head">
         <h2 className="as-section-title">{t("apps.mine")}</h2>
       </div>
