@@ -4,15 +4,21 @@
  * these mirror `topicView` / `orderView` / `DelegationView` of the Space, only the fields used.
  */
 
+import type { StepLine, ThreadItem } from "./thread.ts";
+
 export const TOPIC_STATES = ["working", "needs-you", "done", "failed"] as const;
 export type TopicState = (typeof TOPIC_STATES)[number];
 
-/** A delegation of a topic, the fields the client needs to find a delegate's open approval. */
+/** A delegation of a topic (the Space's `DelegationView`): who got it, its state, its brief and result. */
 export type Delegation = {
   id: number;
   state: string;
   to: { agent: string; role: string; title: string; machine: string; runId: string | null };
   asking?: string[];
+  createdAt?: string;
+  endedAt?: string | null;
+  /** The brief, the added messages, the stop and the result, in order. */
+  notes?: { kind: string; text: string; at?: string }[];
 };
 
 /** `GET /api/orders` → `topics[]`. Instants are UTC ISO strings. */
@@ -40,6 +46,8 @@ export type Order = {
   via: string | null;
   createdAt: string;
   image?: { mime: string; bytes: number; url: string };
+  /** The Director's run that took it; null while it waits. */
+  runId?: string | null;
   waiting: boolean;
 };
 
@@ -66,8 +74,10 @@ export type Approval = {
 export type TopicItem = {
   topic: Topic;
   approvals: Approval[];
-  /** The first thing the person said in it, when the list was asked for with `said` (the All page). */
+  /** The first thing the person said in it. */
   said?: string;
+  /** What a working thing's running turn does now, when its event stream says it in plain words. */
+  step?: StepLine;
 };
 
 /** One message of the Director's session transcript (`GET /api/agents/space/director/sessions/:sid`). */
@@ -79,6 +89,14 @@ export type TopicDetail = {
   /** The Director's last reply without its status line, Markdown; null when there is none yet. */
   result: string | null;
   approvals: Approval[];
+};
+
+/** A thing's detail as the thread page draws it (shared/thread.ts). */
+export type ThreadView = {
+  topic: Topic;
+  items: ThreadItem[];
+  /** The order 再做一次 sends again; null when there is none. */
+  resend: number | null;
 };
 
 /**
