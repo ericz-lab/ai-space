@@ -1,9 +1,11 @@
 /**
  * The renderer's pages, addressed by the location hash so a reload or a link from the main process
  * (a notification, the capsule, a menu) lands on the same page: `#/`, `#/all`, `#/thing/12`,
- * `#/apps`, `#/scheduled`, `#/settings`. Phase 2 replaces the three placeholders with real pages
- * and may add names here; anything unknown is home.
+ * `#/apps`, `#/scheduled`, `#/settings` (and `#/settings/<section>`). Anything unknown is home.
  */
+
+export const SETTINGS_SECTIONS = ["general", "keys", "voice", "look", "device", "advanced", "about"] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export type Route =
   | { name: "home" }
@@ -11,9 +13,9 @@ export type Route =
   | { name: "thing"; id: number; from: "home" | "all" }
   | { name: "apps" }
   | { name: "scheduled" }
-  | { name: "settings" };
+  | { name: "settings"; section: SettingsSection };
 
-const SIMPLE = ["all", "apps", "scheduled", "settings"] as const;
+const SIMPLE = ["all", "apps", "scheduled"] as const;
 
 export function parseRoute(hash: string): Route {
   const raw = hash.replace(/^#/, "").replace(/^\/+/, "");
@@ -23,6 +25,10 @@ export function parseRoute(hash: string): Route {
     const from = new URLSearchParams(query).get("from") === "all" ? "all" : "home";
     return { name: "thing", id: Number(parts[1]), from };
   }
+  if (parts[0] === "settings" && parts.length <= 2) {
+    const section = SETTINGS_SECTIONS.find((x) => x === parts[1]) ?? "general";
+    return { name: "settings", section };
+  }
   const simple = SIMPLE.find((s) => s === parts[0]);
   if (simple && parts.length === 1) return { name: simple };
   return { name: "home" };
@@ -31,5 +37,6 @@ export function parseRoute(hash: string): Route {
 export function routeHash(r: Route): string {
   if (r.name === "home") return "#/";
   if (r.name === "thing") return `#/thing/${r.id}${r.from === "all" ? "?from=all" : ""}`;
+  if (r.name === "settings") return r.section === "general" ? "#/settings" : `#/settings/${r.section}`;
   return `#/${r.name}`;
 }

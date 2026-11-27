@@ -75,9 +75,11 @@ describe("routes", () => {
     expect(parseRoute("#/thing/12?from=all")).toEqual({ name: "thing", id: 12, from: "all" });
     expect(parseRoute("#/thing/0")).toEqual({ name: "home" });
     expect(parseRoute("#/thing/abc")).toEqual({ name: "home" });
-    expect(parseRoute("#/settings")).toEqual({ name: "settings" });
+    expect(parseRoute("#/settings")).toEqual({ name: "settings", section: "general" });
+    expect(parseRoute("#/settings/voice")).toEqual({ name: "settings", section: "voice" });
+    expect(parseRoute("#/settings/nope")).toEqual({ name: "settings", section: "general" });
     expect(parseRoute("#/nowhere/else")).toEqual({ name: "home" });
-    for (const h of ["#/", "#/all", "#/thing/3", "#/thing/3?from=all", "#/apps", "#/scheduled", "#/settings"]) expect(routeHash(parseRoute(h))).toBe(h);
+    for (const h of ["#/", "#/all", "#/thing/3", "#/thing/3?from=all", "#/apps", "#/scheduled", "#/settings", "#/settings/device"]) expect(routeHash(parseRoute(h))).toBe(h);
   });
 });
 

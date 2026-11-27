@@ -4,11 +4,8 @@
  */
 export type Platform = "darwin" | "win32" | "linux";
 
-/**
- * The capsule key as the hints spell it. Phase 2 registers the real hotkey and should hand its
- * label here (or replace this) so the hints say what the person set.
- */
-export const hotkeyLabel = (platform: Platform) => (platform === "darwin" ? "⌥ Space" : "Alt Space");
+/** The capsule key as the hints spell it (shared/keys.ts); the person's key comes in `ClientInfo.hotkey`. */
+export { hotkeyLabel } from "./keys.ts";
 
 export const drawsOwnTitleBar = (platform: Platform) => platform !== "darwin";
 
