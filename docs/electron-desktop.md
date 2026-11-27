@@ -21,12 +21,17 @@ changed.
 - **The unit is a thing (事), not a chat.** Each Orders topic is one thing. Agents (the Director,
   engineers and other delegates) never appear by name. A delegate's `Engineer: ` prefix is taken
   off its question.
-- **Home**: up to 6 cards, needs-you first, then working, then the most recent.
-  - A needs-you card shows the question. When it waits on exactly one plain approval, it also
-    shows 确认 / 取消.
-  - A failed card says why and offers 再试一次.
-  - A working card shows a progress sweep.
-  - 全部 › leads to All. The footer links open 应用, 定时 and 设置.
+- **Home is the list** (`home.html`): every unarchived thing, newest first, grouped by day (今天,
+  昨天, 本周, 上周, then by month). The head (filter chips with counts — 全部, 等你确认, 正在做,
+  没做成 — and a search over title, what was said and the summary) stays put while the list
+  scrolls.
+  - A row: the leaf mark, the title, what the person said in 「」, then action · status · time. The
+    status word never wraps.
+  - 等你确认 with one plain approval offers 确认; only the first one on the page is the ink button,
+    later ones are text buttons. A question, or a wait with no approval yet, is 等你回答 with 去回答.
+  - A working row shows the step it is on (from the run's live events), a failed row its reason
+    (or 没开始做) and 再试一次, a done row is grey.
+  - `#/all` (the old All page) opens Home. The footer links open 应用, 定时 and 设置.
   - There is no text input on Home: words come in through the capsule.
 - **First run** (no things yet): a short welcome with example requests. 点这里打字 opens the
   capsule's typing box.
@@ -34,21 +39,42 @@ changed.
   [The capsule and its key](#the-capsule-and-its-key).
 - **定时** (`scheduled.html`): the Space's scheduled tasks, each with when it runs in plain words
   ("每周五 17:30", "工作日 10:00", "每 6 小时"), its next run, its last run and how it went, and a
-  switch. Disabled tasks sort last; tasks whose app is gone are left out.
-- **应用** (`apps.html`): the Space's apps as tiles, with their icons and titles in the UI's
-  language, and a search. A tile opens the app inside the window (see
+  switch. Disabled tasks sort last and read quieter; tasks whose app is gone are left out. The
+  when column is as wide as its longest label (112–200 px) and a longer one wraps inside it; the
+  rows scroll inside their card, under the head. The Space has no "run by hand" flag (such jobs
+  are parked on a far-off schedule and switched off), so the client shows their real schedule
+  words rather than guess 手动.
+- **应用** (`apps-glyph.html`): the Space's apps, each a bare 28 px ink glyph (no plate) and its
+  title in the UI's language, and a search. The glyphs are keyed by app id
+  (`src/renderer/components/app-glyphs.tsx`); an app without one shows its own icon at 28 px, also
+  without a plate. The app bar uses the same mark. A tile opens the app inside the window (see
   [Apps inside the window](#apps-inside-the-window)). 加一个 opens the Space's store page
   (`<base>/?page=store`) the same way. A long name is cut with an ellipsis at its end.
 - **设置** (`settings.html`): 通用, 按键, 声音, 外观, 设备, 高级, 关于. See [Settings](#settings).
-- **Detail**:
-  - The result, as sanitized Markdown.
-  - The rail: 你说的 (what the person said, with any screenshots), the 接着说 hint, 再做一次 and
-    删除. 删除 asks first in a native dialog.
-  - Needs-you variant: a reason strip, 确认 / 取消, and the answers when the approval asks a
-    question.
-- **All**: grouped by day (today, yesterday, this week, last week, then by month). It has filter
-  chips with counts (全部, 等你确认, 正在做, 没做成) and a search over title, what was said and
-  the summary.
+- **The thread** (`thread-*.html`, `#/thing/<id>`): one thing as a conversation in a ~760 px
+  column that opens at its newest item. The head: ← 首页, the title, the status and time, and a
+  quiet 再做一次 · 删除. 删除 asks inline (no native dialog); 再做一次 sends the newest order again.
+  - 你说的: each order as a bubble on the right, with the mic mark when it was spoken and its
+    screenshot as a thumbnail.
+  - 做了 N 分 N 秒 ›: the turn's steps (read, ran, edited, searched, opened, handed to a helper) as a
+    table, folded.
+  - Its words: the Director's reply as sanitized Markdown, without the `〔状态: …〕` line.
+  - 帮手 cards: each delegation with its member's title, its state, and its notes when opened.
+  - 等你确认: what it wants to do in plain words (never the raw command), the reason, 确认 / 取消,
+    or the choices of a question.
+  - 正在做: the current step and how long; 停下 asks inline, then stops the run (or the delegation).
+  - Live: the running turn follows the run's event stream; everything else reloads on the Space's
+    change signal and every 5 s.
+  - **The composer**: a follow-up into this thing. Enter sends, Shift+Enter is a new line, the
+    field grows to five lines. `+` adds one PNG or JPEG (4 MB at most; words are needed with it).
+    The mic opens the capsule. A failure keeps the words.
+  - **Permission pill** (先问我 / 可以改文件 / 全部放开): the Director's `permission` from
+    `/api/team`. It applies to everything from the next turn on (the menu says so). 全部放开 asks
+    again inside the menu with a red note; the pill is red while it is full.
+  - **Model pill**: the Director's `model`, from the Space's own `options` (默认, then one group per
+    runtime, by tier; an unavailable one is greyed). A new model applies to new sessions only, and
+    the menu says 对之后新开的事生效.
+  - Both pills are left out when the Space has no `/api/team` (404).
 - **States**: loading (shown after 300 ms) and one screen per problem: not found on this
   computer, not an AI Space, sign-in needed, Orders not supported, gone, offline, other error.
   A refresh that fails once keeps the data already shown.
@@ -100,16 +126,20 @@ The client uses these routes:
 | Route | Use |
 |---|---|
 | `GET /api/space` | Is this an AI Space? (public) |
-| `GET /api/orders` | The unarchived topics: the cards and All. Not found → "this Space does not have Orders yet" |
+| `GET /api/orders` | The unarchived topics: the home list. Not found → "this Space does not have Orders yet" |
 | `GET /api/orders/topics/:id` | A topic with its orders and delegations |
-| `GET /api/agents/space/director/sessions/:sid` | The transcript: the result is the last text part of the Director's last reply, without its `〔状态: …〕` line |
+| `GET /api/agents/space/director/sessions/:sid` | The transcript: the thread's turns, their steps and replies |
+| `GET /api/agents/space/director/runs?limit=200` | Each turn's start and end, for 做了 N 分 N 秒 and the running turn |
+| `GET <agent>/runs/:runId/events` (SSE) | The running turn's steps, live (正在做 on the list and in the thread) |
+| `POST <agent>/runs/:runId/stop`, `POST /api/delegations/:id/stop` | 停下 |
+| `GET /api/team`, `PUT /api/team {members:[{role:"director", permission \| model}]}` | The permission and model pills; members' titles for the helper cards |
 | `GET <agent>/runs/:runId/events` (SSE) | `approval_request` / `approval_resolved` of a needs-you topic's run and its waiting delegates' runs |
 | `POST <agent>/runs/:runId/approvals/:requestId` | 确认 / 取消, with the answers to a question |
 | `GET /api/agents/watch` (SSE) | Something changed: read again (also polled every 5 s while visible) |
 | `POST /api/orders/:id/resend` | 再试一次 / 再做一次 |
-| `PATCH /api/orders/topics/:id {archived:true}`, then `DELETE /api/orders/:id` for each order | 删除 |
+| `PATCH /api/orders/topics/:id {archived:true}`, then `DELETE /api/orders/:id` for each order | 删除 (after the inline confirm) |
 | `GET /api/orders/:id/image` | The screenshot sent with an order (PNG, JPEG, WebP, GIF; 5 MB at most) |
-| `POST /api/orders {text, id, via, topic?}` | The capsule's words become a thing (`topic`: a follow-up into the thing the window shows). `id` is a UUID kept for the one retry, so a lost answer does not file it twice. An unknown topic sends it again as a new thing |
+| `POST /api/orders {text, id, via, topic?, image?}` | The capsule's words become a thing (`topic`: a follow-up into the thing the window shows, also the thread's composer, which may carry one image as `{mediaType, data}`). `id` is a UUID kept for the one retry, so a lost answer does not file it twice. An unknown topic sends it again as a new thing |
 | `GET /api/voice` | `{transcribe}`: can this Space turn speech into text? Not found counts as no |
 | `WS /api/voice/realtime` | The live speech protocol (docs/speech.md): start, PCM16 16 kHz mono frames of 100 ms, partial / final by `segment_id`, stop, done. Frames recorded before `ready` are held and sent first |
 | `POST /api/voice/transcribe` (multipart `file`, `language`) | The fallback: the whole recording as one WAV when the live session did not end properly |
@@ -156,6 +186,17 @@ store page uses the reserved id `_store`.
 | A path on the Space's origin | `/_space/apps/model-watch` (installed packages) | The Space checks the owner, then answers 303 with a 30-second, one-time ticket to the package gateway's isolated origin (`<app>-<hex>.localhost:<SPACE_PACKAGE_PORT>`, docs/app-packages.md). The ticket becomes that origin's own session cookie. The client's credential is needed only for the first request |
 | The app's own loopback port | `http://127.0.0.1:9190/` (spec-1 apps on a Space without a domain) | The app answers on loopback without the Space's sign-in. Nothing is attached |
 | The app's own hostname | `https://usage.example.com/` (the router, or a `SPACE_APP_URL_<NAME>` override) | Whatever is in front of it, usually Cloudflare Access. Its sign-in page loads in the view; see the limits below |
+
+**This computer's apps load from their local port.** When the client is connected to this
+computer's Space (the default connection, or any base URL on a loopback host), an app whose `url` is
+its own hostname (a tunnel such as `https://usage.example.com/`) but which also lists
+`service.port` in `/api/apps` opens at `http://127.0.0.1:<service.port>` with the same path, query
+and hash. The tunnel and the local port reach the same server, so this skips the round trip and
+the tunnel's sign-in. `windowAddress` in `src/shared/apps.ts` makes the choice; 在浏览器里打开 opens
+the same address the view shows. A path on the Space's origin, an address already on loopback, an
+app without a valid port, and every app of a remote Space keep the address the Space gives. The
+credential rules below are unchanged: the local port is not the Space's origin, so nothing is
+attached to it.
 
 **How the view is signed in.**
 
@@ -313,7 +354,9 @@ checked on its own when read, so an old or broken file falls back field by field
   process:
   - refuses calls that do not come from the bundled page
   - checks every argument (`src/main/validate.ts`)
-  - asks before deleting in its own dialog, so the page cannot delete by itself.
+  - deletes only the topic id the page names. Since version 16 the confirm is the page's own
+    inline 删除? (the design's); the native dialog is gone. The same goes for 停下 and the
+    permission and model changes: each is one narrow, validated call.
 - Markdown:
   - Results are lexed by `marked` and built as React elements, never as HTML.
   - Raw HTML shows as text.
@@ -340,7 +383,7 @@ Inside the folder:
 
 The unit tests:
 
-- They cover pure logic: card mapping and order, day groups, filters and search, relative time,
+- They cover pure logic: list rows and the one-ink rule, the thread's assembly, the team pills, the composer's checks, local app addresses, day groups, filters and search, relative time,
   discovery parsing, problem mapping, SSE, approvals; and since phase 2 resampling, PCM16 and
   framing, the live protocol's reducer, the fallback decision, the key machine, key parsing and
   recording, schedules in words, app addresses, settings parsing and patches.
@@ -378,6 +421,8 @@ For development, also run inside the folder:
   `--dev-wav=<16 kHz mono WAV>` streams a recording through the speech client as a 试一下 (sends
   nothing), and `--dev-type=<text>` types into the capsule and presses Enter (this one creates a
   thing).
+- `--shot-steps=<base64 JSON>` (screenshots only) clicks or types into the page before the capture,
+  `[{click: selector} | {type: selector, text}]`: the open menus and inline confirms.
 - `--dev-app-probe` (with `--route=/app/<id>`, under `AI_SPACE_DEV_DRIVE=1`) is the app view's
   drive that `dev/app-view-check.ts` reads.
 - Screenshots and drives never show anything:
@@ -416,10 +461,9 @@ Packaging uses electron-builder (`desktop/electron/package.ts`):
 - Notifications.
 - A proxy.
 - In the design but left out because the API does not give them:
-  - The result's type chips (file, web page) and the drawn thumbnails. A card shows the result's
-    first lines instead.
-  - 在浏览器里打开 / 存成文件.
-  - "做了什么" steps in plain words. The transcript only has tool calls.
-  - The 定时 filter on All, and a working card's current step.
-  - 应用's "能对它说什么" (no data for it).
+  - The result's type chips (file, web page) and the drawn thumbnails.
+  - 在浏览器里打开 / 存成文件 on a result.
+  - The steps are named from the tool calls (读了 / 运行了 / 改了 / 搜了 / 打开了), not written by
+    the Director.
+  - 应用's "能对它说什么" (no data for it), and a 手动 label for run-by-hand tasks (no flag for it).
   - "说话时把别的声音调小".
