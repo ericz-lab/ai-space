@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { STORE_APP } from "../../shared/app-view.ts";
 import type { AppTile } from "../../shared/apps.ts";
 import { bridge, useApp, usePolled, useRenderedSignal } from "../app-context.ts";
 import { AppsGlyph, Plus, Search } from "../components/icons.tsx";
@@ -8,11 +9,11 @@ import { Window } from "../components/Window.tsx";
 
 /**
  * 应用 (apps.html): the Space's apps (`GET /api/apps`) with their icons and titles in the UI's
- * language; a click opens the app in the system browser. "加一个" opens the Space's store page.
+ * language; a click shows the app inside the window (AppPage). "加一个" shows the Space's store page there.
  * The mock's "能对它说什么" is left out: the Space has no data for it yet.
  */
 export function Apps() {
-  const { t } = useApp();
+  const { t, go } = useApp();
   const list = usePolled(() => bridge().apps.list(), []);
   const [query, setQuery] = useState("");
   useRenderedSignal(!list.loading);
@@ -56,7 +57,7 @@ export function Apps() {
           <Tile key={a.id} app={a} />
         ))}
         {!q && (
-          <a className="as-tile as-tile--add" onClick={() => bridge().settings.open("store")}>
+          <a className="as-tile as-tile--add" onClick={() => go({ name: "app", id: STORE_APP })}>
             <span className="as-tile__plate as-tile__plate--add">
               <Plus />
             </span>
@@ -69,8 +70,9 @@ export function Apps() {
 }
 
 function Tile({ app }: { app: AppTile }) {
+  const { go } = useApp();
   return (
-    <a className={`as-tile${app.openable ? "" : " as-tile--static"}`} title={app.description ?? app.title} onClick={app.openable ? () => bridge().apps.open(app.id) : undefined}>
+    <a className={`as-tile${app.openable ? "" : " as-tile--static"}`} title={app.description ?? app.title} onClick={app.openable ? () => go({ name: "app", id: app.id }) : undefined}>
       <span className="as-tile__plate">
         {app.icon?.kind === "image" ? (
           <img className="as-tile__img" src={app.icon.src} alt="" />

@@ -171,3 +171,30 @@ export const Plus = () => (
     <path d="M12 6.5v11M6.5 12h11" />
   </svg>
 );
+
+/** The app bar's tools: back, forward, reload, open in the browser. */
+export const NavBack = () => (
+  <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M8.5 3L4.5 7l4 4" />
+  </svg>
+);
+
+export const NavForward = () => (
+  <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M5.5 3l4 4-4 4" />
+  </svg>
+);
+
+export const Reload = () => (
+  <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M11.5 7A4.5 4.5 0 1 1 10 3.6" />
+    <path d="M10.5 1.5v2.5H8" />
+  </svg>
+);
+
+export const OpenOutside = () => (
+  <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M6 2.5H3.5a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V8" />
+    <path d="M8.5 2.5h3v3M11.5 2.5L7 7" />
+  </svg>
+);

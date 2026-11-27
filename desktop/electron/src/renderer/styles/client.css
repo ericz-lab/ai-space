@@ -177,3 +177,32 @@ button.as-switch:disabled { opacity: .5; cursor: default; }
 .as-sched, .as-pane, .as-apps-scroll { overflow-y: auto; min-height: 0; margin-right: calc(-1 * var(--s-3)); padding-right: var(--s-3); padding-bottom: var(--s-6); }
 .as-sched { flex: 1; }
 .as-srow__what { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+
+/* The first column's tiles reach 12px past the column (pages.css .as-tiles); the scroller keeps that
+   strip inside its padding so a long name is never cut at its start, only ellipsised at its end. */
+.as-apps-scroll { margin-left: calc(-1 * var(--s-3)); padding-left: var(--s-3); }
+.as-tile__name { width: 100%; min-width: 0; }
+
+/* ---------- Apps inside the window (the app bar; the page is the main process's view) ---------- */
+.as-appbar {
+  flex: none; position: relative; height: 40px;
+  display: flex; align-items: center; gap: var(--s-3);
+  padding: 0 var(--s-3) 0 var(--s-5);
+  border-bottom: 1px solid var(--hairline);
+  user-select: none;
+}
+.as-appbar__app { display: flex; align-items: center; gap: var(--s-2); min-width: 0; font-size: var(--t-13); font-weight: 500; color: var(--ink); }
+.as-appbar__icon { flex: none; width: 18px; height: 18px; border-radius: 5px; object-fit: contain; }
+.as-appbar__emoji { flex: none; font-size: 15px; line-height: 1; }
+.as-appbar__glyph { flex: none; display: flex; color: var(--muted); }
+.as-appbar__glyph svg { width: 16px; height: 16px; }
+.as-appbar__name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.as-appbar__tools { flex: none; display: flex; align-items: center; gap: 2px; }
+.as-appbar__tools .as-wc__btn svg { width: 14px; height: 14px; }
+.as-appbar__tools .as-wc__btn:disabled, .as-appbar__tools .as-wc__btn:disabled:hover { opacity: .35; background: transparent; color: var(--muted); }
+.as-appbar__progress { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; overflow: hidden; pointer-events: none; }
+.as-appbar__progress::before { content: ""; position: absolute; top: 0; bottom: 0; width: 28%; background: var(--live); animation: as-sweep 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .as-appbar__progress::before { animation: none; width: 100%; opacity: .5; } }
+.as-appview { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+.as-appview__actions { display: flex; gap: var(--s-2); margin-top: var(--s-3); }
+.as-appview__actions .as-btn { margin-top: 0; }

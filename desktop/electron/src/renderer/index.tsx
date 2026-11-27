@@ -11,6 +11,7 @@ import { AppContext, bridge, makeT, useRoute, useTheme } from "./app-context.ts"
 import { All } from "./pages/All.tsx";
 import { Home } from "./pages/Home.tsx";
 import { Apps } from "./pages/Apps.tsx";
+import { AppPage } from "./pages/AppPage.tsx";
 import { Scheduled } from "./pages/Scheduled.tsx";
 import { Settings } from "./pages/Settings.tsx";
 import { Thing } from "./pages/Thing.tsx";
@@ -20,6 +21,7 @@ const PAGES: { [N in Route["name"]]: (r: Extract<Route, { name: N }>) => ReactNo
   all: () => <All />,
   thing: (r) => <Thing key={r.id} id={r.id} from={r.from} />,
   apps: () => <Apps />,
+  app: (r) => <AppPage key={r.id} id={r.id} />,
   scheduled: () => <Scheduled />,
   settings: (r) => <Settings section={r.section} />,
 };
