@@ -70,7 +70,11 @@ const drive = process.env.AI_SPACE_DEV_DRIVE === "1";
 const shotMode = screenshot !== undefined;
 const shotHook = flag("shot-hook");
 
-if (userData) app.setPath("userData", resolve(userData));
+if (userData) {
+  app.setPath("userData", resolve(userData));
+  // A throwaway user-data folder keeps the log too (screenshots and the developer drive leave nothing behind).
+  app.setAppLogsPath(join(resolve(userData), "logs"));
+}
 if (forcedTheme) nativeTheme.themeSource = forcedTheme;
 
 // The bundles' folder: <app>/dist (the package's `main` is dist/main.cjs); the tray icons: <app>/assets.
@@ -510,6 +514,7 @@ function capsuleDemo(state: string): CapsuleView {
 async function devDrive(): Promise<void> {
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   await wait(1500);
+  console.log(`[drive] tray icon: ${tray?.shown ? "shown" : "not shown"}; capsule window: ${capsule.webContents ? "created" : "none"}`);
   const keysScript = flag("dev-keys");
   if (keysScript && keys) {
     console.log(`[drive] key registered: ${keys.registered} (${keys.accelerator}); hook: ${JSON.stringify(keys.hook)}; mode: ${keys.effectiveMode}`);
