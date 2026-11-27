@@ -1,7 +1,8 @@
 /**
  * The renderer's pages, addressed by the location hash so a reload or a link from the main process
  * (a notification, the capsule, a menu) lands on the same page: `#/`, `#/all`, `#/thing/12`,
- * `#/apps`, `#/scheduled`, `#/settings` (and `#/settings/<section>`). Anything unknown is home.
+ * `#/apps`, `#/app/<id>` (an app shown in the window), `#/scheduled`, `#/settings` (and
+ * `#/settings/<section>`). Anything unknown is home.
  */
 
 export const SETTINGS_SECTIONS = ["general", "keys", "voice", "look", "device", "advanced", "about"] as const;
@@ -12,6 +13,7 @@ export type Route =
   | { name: "all" }
   | { name: "thing"; id: number; from: "home" | "all" }
   | { name: "apps" }
+  | { name: "app"; id: string }
   | { name: "scheduled" }
   | { name: "settings"; section: SettingsSection };
 
@@ -29,6 +31,16 @@ export function parseRoute(hash: string): Route {
     const section = SETTINGS_SECTIONS.find((x) => x === parts[1]) ?? "general";
     return { name: "settings", section };
   }
+  if (parts[0] === "app" && parts.length === 2) {
+    let id = "";
+    try {
+      id = decodeURIComponent(parts[1]!);
+    } catch {
+      id = "";
+    }
+    // The bridge's app-id rule (main/validate.ts isAppId), with a peer's `machine/app`.
+    if (/^[\w.@-]{1,100}(\/[\w.@-]{1,100})?$/.test(id)) return { name: "app", id };
+  }
   const simple = SIMPLE.find((s) => s === parts[0]);
   if (simple && parts.length === 1) return { name: simple };
   return { name: "home" };
@@ -37,6 +49,7 @@ export function parseRoute(hash: string): Route {
 export function routeHash(r: Route): string {
   if (r.name === "home") return "#/";
   if (r.name === "thing") return `#/thing/${r.id}${r.from === "all" ? "?from=all" : ""}`;
+  if (r.name === "app") return `#/app/${encodeURIComponent(r.id)}`;
   if (r.name === "settings") return r.section === "general" ? "#/settings" : `#/settings/${r.section}`;
   return `#/${r.name}`;
 }
