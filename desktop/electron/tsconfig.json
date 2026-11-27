@@ -1,0 +1,25 @@
+{
+  // The desktop client's own typecheck (`bun run electron:check` at the root). The root
+  // tsconfig excludes this folder: it needs this folder's node_modules (electron, marked).
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "target": "ESNext",
+    "module": "Preserve",
+    "moduleDetection": "force",
+    "jsx": "react-jsx",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "types": ["bun", "node"]
+  },
+  "include": ["src", "dev", "build.ts", "package.ts"],
+  "exclude": ["node_modules", "dist", "release"]
+}

@@ -1,0 +1,33 @@
+{
+  "name": "ai-space-desktop",
+  "version": "0.3.7",
+  "description": "The AI Space desktop client for macOS, Windows and Linux (docs/electron-desktop.md)",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.cjs",
+  "license": "SEE LICENSE IN LICENSE",
+  "scripts": {
+    "build": "bun build.ts",
+    "dev": "bun build.ts --dev && electron .",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "bun test src && bun test ./src/renderer/components/markdown.check.tsx",
+    "check": "bun run typecheck && bun run test",
+    "package": "bun build.ts && bun package.ts",
+    "shots": "bun dev/screenshots.ts",
+    "fake-space": "bun dev/fake-space.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.0",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.7",
+    "electron": "45.4.1",
+    "electron-builder": "26.18.1",
+    "marked": "18.2.0",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "typescript": "5.9.3"
+  },
+  "trustedDependencies": [
+    "electron"
+  ]
+}
