@@ -36,8 +36,9 @@ changed.
   ("每周五 17:30", "工作日 10:00", "每 6 小时"), its next run, its last run and how it went, and a
   switch. Disabled tasks sort last; tasks whose app is gone are left out.
 - **应用** (`apps.html`): the Space's apps as tiles, with their icons and titles in the UI's
-  language, and a search. A tile opens the app in the system browser. 加一个 opens the Space's
-  store page (`<base>/?page=store`).
+  language, and a search. A tile opens the app inside the window (see
+  [Apps inside the window](#apps-inside-the-window)). 加一个 opens the Space's store page
+  (`<base>/?page=store`) the same way. A long name is cut with an ellipsis at its end.
 - **设置** (`settings.html`): 通用, 按键, 声音, 外观, 设备, 高级, 关于. See [Settings](#settings).
 - **Detail**:
   - The result, as sanitized Markdown.
@@ -114,9 +115,101 @@ The client uses these routes:
 | `POST /api/voice/transcribe` (multipart `file`, `language`) | The fallback: the whole recording as one WAV when the live session did not end properly |
 | `GET /api/tasks`, `PATCH /api/tasks/:id {enabled}` | 定时 and its switch |
 | `GET /api/apps`, `GET /api/apps/:id/icon` | 应用 and the icons (fetched by the main process, given to the page as data URLs) |
+| `GET <app url>` (often `/_space/apps/:app`) in the app view | An app inside the window; see [Apps inside the window](#apps-inside-the-window) |
 | `GET /api/space` (`name`, `version`) | Settings → 设备's connection state |
 
 `<agent>` is `/api/agents/<id>`, or `/api/peers/<machine>/agents/<id>` for a delegate on a peer.
+
+## Apps inside the window
+
+Opening an app keeps the client's window and its chrome: the title bar and, under it, one slim app
+bar with ← 应用, the app's icon and name, a thin loading line, back and forward (enabled only when
+there is history), reload, and 在浏览器里打开 (the old behaviour). The window's title becomes
+`<app> — <brand>`. The app's page fills the rest of the window. The route is `#/app/<id>`; the
+store page uses the reserved id `_store`.
+
+**How the page is drawn.**
+
+- The page is an Electron `WebContentsView`, not a `<webview>` and not an iframe. The main process
+  owns it (`src/main/app-views.ts`).
+- The renderer reports the rectangle under the app bar. It measures again on every resize, full
+  screen and layout change, so the title bar's height on each system needs no constant.
+- Leaving the app page detaches the view. The three most recently opened views stay alive, so going
+  back to one is instant. Older ones are closed, and all of them close when the window closes or
+  the Space changes.
+- When a load fails, the view is taken away and the client's own state shows with 再试一次 and
+  在浏览器里打开:
+  - unreachable (offline, refused)
+  - a 5xx or a crashed page
+  - the Space's sign-in: a 401 or 403 on the Space's origin, or its `/?next=` redirect.
+- Keys:
+  - Cmd+R (Ctrl+R on Windows and Linux) reloads the app.
+  - Cmd/Ctrl+[ and ] go back and forward.
+  - Esc is left to the page.
+  - The capsule's global key keeps working while the app has focus.
+
+**Where apps are.** The client opens the address the Space gives for the app (`GET /api/apps`
+`url`, with `{lang}` and `{accent}` filled). On a Space today that address is one of three kinds:
+
+| Kind | Example | How it signs in |
+|---|---|---|
+| A path on the Space's origin | `/_space/apps/model-watch` (installed packages) | The Space checks the owner, then answers 303 with a 30-second, one-time ticket to the package gateway's isolated origin (`<app>-<hex>.localhost:<SPACE_PACKAGE_PORT>`, docs/app-packages.md). The ticket becomes that origin's own session cookie. The client's credential is needed only for the first request |
+| The app's own loopback port | `http://127.0.0.1:9190/` (spec-1 apps on a Space without a domain) | The app answers on loopback without the Space's sign-in. Nothing is attached |
+| The app's own hostname | `https://usage.example.com/` (the router, or a `SPACE_APP_URL_<NAME>` override) | Whatever is in front of it, usually Cloudflare Access. Its sign-in page loads in the view; see the limits below |
+
+**How the view is signed in.**
+
+- **The method.** The client's credential is attached as an `Authorization: Bearer` header in the
+  app partition's `webRequest.onBeforeSendHeaders`. The credential is the operator token read from
+  `run/operator-token` at the time of the request, or the device credential for a remote Space.
+- **Why a header and not a cookie.** The Space's only cookie exchange, `POST
+  /api/auth/device/session`, takes a device credential, not the operator token. A header also puts
+  nothing on disk.
+- **When it is attached** (`attachCredential` in `src/shared/app-view.ts`): only to the Space's
+  exact origin (scheme, host and port), and only when either
+  - the request comes from a page on the Space's own origin (its fetches, SSE streams and
+    WebSockets), or
+  - it is a plain top-level page load (GET).
+- **When it is not attached:**
+  - An app page on another origin that fetches, posts to, embeds an image from or opens a socket
+    to the Space gets nothing.
+  - An app's own origin never sees the credential.
+- **Where it never goes:** into a URL, a cookie, a file or the page. A header the client added is
+  taken off again if a redirect would carry it to another origin.
+
+**The view's security rules.**
+
+- Its own session partition (`persist:space-apps`). App cookies and storage persist there like a
+  browser's; the Space's credential does not.
+- The view runs with `sandbox`, `contextIsolation` and `webSecurity` on, `nodeIntegration` off and
+  no preload. So there is no `window.space`, no IPC, and the main process refuses IPC from anything
+  but the bundled page anyway.
+- **Navigation:**
+  - Top-level navigation stays in the view only on the view's origins: the Space's, the app
+    address's, and the targets of redirects those origins answered, such as the package gateway's
+    origin or an access layer's sign-in page.
+  - Any other http(s) or mailto link goes to the system browser. Every other scheme goes nowhere.
+- **Popups:** `window.open` and `target=_blank` to the view's origins load in the same view; to
+  anything else they open in the system browser. No second window is ever created.
+- **Permissions:**
+  - Clipboard writing is allowed.
+  - The microphone is allowed for the view's origins once the system's permission is granted. On
+    macOS the first request asks for it.
+  - Everything else (camera, location, notifications, devices, screen) is refused.
+- **Downloads** go to the Downloads folder under a free name ("report (1).pdf"), with no dialog.
+- **Certificate errors** are never bypassed.
+
+**Limits:**
+
+- An app on its own hostname behind an access layer asks for that layer's sign-in inside the view.
+  Cloudflare Access's one-time code works there. A sign-in through another provider is a link to
+  another origin, so it opens in the system browser, and that sign-in does not reach the view. Use
+  在浏览器里打开 for such an app, or give it a loopback address on this machine.
+- **The store page (加一个) shows the panel's own sign-in card.** The page is the Space's web panel,
+  which asks `/api/auth/session`, and that route counts only a session cookie, never a bearer. The
+  operator token has no cookie exchange. Signing in there with the password keeps a session cookie
+  in the app partition. A device credential could be exchanged through
+  `POST /api/auth/device/session` instead; the client does not do this yet.
 
 ## The capsule and its key
 
@@ -213,6 +306,8 @@ checked on its own when read, so an old or broken file falls back field by field
   - It is the bundled `dist/renderer/index.html` and loads no remote content.
   - Its CSP: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:`.
   - Navigation away from it is blocked.
+  - Apps are not loaded into it: they get their own view and partition
+    ([Apps inside the window](#apps-inside-the-window)).
   - Links (http, https and mailto only, without credentials) open in the system browser.
 - The bridge: the preload exposes a narrow typed `window.space` (`src/shared/ipc.ts`). The main
   process:
@@ -249,6 +344,9 @@ The unit tests:
   discovery parsing, problem mapping, SSE, approvals; and since phase 2 resampling, PCM16 and
   framing, the live protocol's reducer, the fallback decision, the key machine, key parsing and
   recording, schedules in words, app addresses, settings parsing and patches.
+- The app view's pure rules (`src/shared/app-view.test.ts`): origins, the navigation, redirect and
+  popup policy, when the credential is attached, the view's rectangle, load problems, keys,
+  download names and the `#/app/<id>` route.
 - The services are tested against a stand-in Space, `dev/fake-space.ts`: reading, approving,
   sending again, deleting, live speech and the clip fallback, creating a thing (the retry with the
   same id, follow-ups), tasks and their switch, apps and icons, and each kind of trouble. The
@@ -262,6 +360,15 @@ For development, also run inside the folder:
 - `bun dev/fake-space.ts [--mode full|empty|signin|unsupported|error|not-a-space] [--speech live|clip|none]`
   serves a fake Space on port 8790, with scripted live speech. Start the app with
   `AI_SPACE_URL=http://127.0.0.1:8790`.
+- `bun dev/app-view-check.ts` proves the app view in the real Electron against the fake Space and
+  a second server (an app on its own port, and the package gateway's `*.localhost` origin). It
+  checks:
+  - same-origin links and popups stay in the view; external ones reach the system-browser stub
+  - the page has no bridge
+  - only the Space's own requests carry the credential
+  - the gateway redirect is followed
+  - a refused credential shows the sign-in state
+  - closing the window with an app shown, or still loading, raises no error.
 - `bun dev/screenshots.ts <dir> [--real]` saves a PNG of every page and state, the capsule's
   states and every settings section, each run with a throwaway user-data folder.
 - The app takes the flags `--route`, `--theme`, `--lang`, `--size`, `--platform`,
@@ -271,6 +378,15 @@ For development, also run inside the folder:
   `--dev-wav=<16 kHz mono WAV>` streams a recording through the speech client as a 试一下 (sends
   nothing), and `--dev-type=<text>` types into the capsule and presses Enter (this one creates a
   thing).
+- `--dev-app-probe` (with `--route=/app/<id>`, under `AI_SPACE_DEV_DRIVE=1`) is the app view's
+  drive that `dev/app-view-check.ts` reads.
+- Screenshots and drives never show anything:
+  - The window stays hidden and the Dock icon is hidden.
+  - An uncaught error is printed as `[fatal]` and exits 1 instead of showing the native error
+    dialog.
+  - An app view cannot be captured in a hidden window. For an app-route screenshot, the window is
+    shown inactive at opacity 0 and lets every click through, and the view's picture is drawn over
+    the window's.
 
 Packaging uses electron-builder (`desktop/electron/package.ts`):
 
