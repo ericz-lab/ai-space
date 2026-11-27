@@ -1,32 +1,49 @@
 /**
- * The main process's side of the bridge (shared/ipc.ts). Every handler checks that the call comes
- * from the bundled page, and checks its arguments, before anything reaches the Space.
+ * The main process's side of the main window's bridge (shared/ipc.ts). Every handler checks that the
+ * call comes from the bundled page, and checks its arguments, before anything reaches the Space or
+ * the settings. What needs the rest of the app (settings, the key, the capsule) is the `Controller`
+ * index.ts hands in.
  */
-import { app, BrowserWindow, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, shell } from "electron";
+import { BrowserWindow, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, shell } from "electron";
 import { BRAND } from "../brand.ts";
 import { pickLang, t } from "../shared/i18n.ts";
-import { IPC } from "../shared/ipc.ts";
+import { IPC, type KeyResult, type MicDevice, type Place, type SettingsView, type SpaceInput, type StatusView } from "../shared/ipc.ts";
 import { safeExternalUrl } from "../shared/platform.ts";
 import type { ClientInfo, Result } from "../shared/types.ts";
-import { openCapsule } from "./capsule.ts";
 import type { SpaceSession } from "./session.ts";
-import { asAnswers, asListOpts, isDecision, isId, isKey, isWindowControl } from "./validate.ts";
+import { asAnswers, asListOpts, asSpaceInput, isAppId, isDecision, isId, isKey, isPlace, isTaskId, isWindowControl } from "./validate.ts";
+
+export type Controller = {
+  info(): Promise<ClientInfo>;
+  languages(): string[];
+  settings(): Promise<SettingsView>;
+  setSettings(patch: unknown): Promise<Result<SettingsView>>;
+  setKey(accelerator: string): Promise<KeyResult>;
+  setSpace(input: SpaceInput): Promise<Result<SettingsView>>;
+  resetSettings(win: BrowserWindow | null): Promise<Result<boolean>>;
+  status(): Promise<StatusView>;
+  devices(): Promise<MicDevice[] | null>;
+  openPlace(place: Place): void;
+  recording(on: boolean): void;
+  route(thing: { id: number; title: string } | null): void;
+  capsuleOpen(text?: string): void;
+  capsuleTry(): void;
+  openApp(id: string): void;
+  lang(): "zh" | "en";
+  onRendered?: () => void;
+};
 
 export type IpcOptions = {
   session: SpaceSession;
   /** The page's own file URL; calls from anything else are refused. */
   rendererUrl: string;
-  /** Preferred languages (the OS's, or the dev flag's). */
-  languages: () => string[];
-  theme?: "light" | "dark";
-  /** Draw the page as another system's would (screenshots of the drawn title bar on a Mac). */
-  platform?: "darwin" | "win32" | "linux";
-  onRendered?: () => void;
+  ctl: Controller;
 };
 
 const bad: Result<never> = { ok: false, problem: { kind: "error", message: "bad request" } };
 
 export function registerIpc(o: IpcOptions): void {
+  const { ctl } = o;
   const trusted = (e: IpcMainInvokeEvent | IpcMainEvent) => (e.senderFrame?.url ?? "").split("#")[0] === o.rendererUrl;
   const handle = (channel: string, fn: (e: IpcMainInvokeEvent, ...args: unknown[]) => unknown) =>
     ipcMain.handle(channel, (e, ...args) => (trusted(e) ? fn(e, ...args) : bad));
@@ -35,18 +52,7 @@ export function registerIpc(o: IpcOptions): void {
       if (trusted(e)) fn(e, ...args);
     });
 
-  handle(IPC.info, async (): Promise<ClientInfo> => {
-    const { connection } = await o.session.get();
-    return {
-      platform: o.platform ?? (process.platform === "darwin" || process.platform === "win32" ? process.platform : "linux"),
-      languages: o.languages(),
-      brand: BRAND.name,
-      version: app.getVersion(),
-      baseUrl: connection.baseUrl,
-      local: connection.local,
-      ...(o.theme ? { theme: o.theme } : {}),
-    };
-  });
+  handle(IPC.info, () => ctl.info());
 
   handle(IPC.list, async (_e, opts) => (await o.session.get()).orders.list(asListOpts(opts)));
   handle(IPC.detail, async (_e, id) => (isId(id) ? (await o.session.get()).orders.detail(id) : bad));
@@ -61,7 +67,7 @@ export function registerIpc(o: IpcOptions): void {
   // Deleting asks first, here in the main process: the page cannot delete without the person's yes.
   handle(IPC.remove, async (e, id, title) => {
     if (!isId(id)) return bad;
-    const lang = pickLang(o.languages());
+    const lang = pickLang(ctl.languages());
     const win = BrowserWindow.fromWebContents(e.sender);
     const name = typeof title === "string" ? title.slice(0, 120) : `#${id}`;
     const opts = {
@@ -79,6 +85,34 @@ export function registerIpc(o: IpcOptions): void {
     return r.ok ? { ok: true, data: true } : r;
   });
 
+  handle(IPC.settingsGet, () => ctl.settings());
+  handle(IPC.settingsSet, (_e, patch) => ctl.setSettings(patch));
+  handle(IPC.settingsKey, (_e, acc) => (typeof acc === "string" && acc.length <= 64 ? ctl.setKey(acc) : { ok: false, reason: "invalid" }));
+  handle(IPC.settingsSpace, (_e, input) => {
+    const i = asSpaceInput(input);
+    return i ? ctl.setSpace(i) : bad;
+  });
+  handle(IPC.settingsReset, (e) => ctl.resetSettings(BrowserWindow.fromWebContents(e.sender)));
+  handle(IPC.status, () => ctl.status());
+  handle(IPC.devices, () => ctl.devices());
+  on(IPC.openPlace, (_e, place) => {
+    if (isPlace(place)) ctl.openPlace(place);
+  });
+  on(IPC.recording, (_e, v) => ctl.recording(v === true));
+
+  handle(IPC.tasks, async () => (await o.session.get()).catalog.tasks());
+  handle(IPC.taskEnabled, async (_e, id, enabled) => (isTaskId(id) && typeof enabled === "boolean" ? (await o.session.get()).catalog.setTaskEnabled(id, enabled) : bad));
+  handle(IPC.apps, async () => (await o.session.get()).catalog.apps(ctl.lang()));
+  on(IPC.appOpen, (_e, id) => {
+    if (isAppId(id)) ctl.openApp(id);
+  });
+
+  on(IPC.route, (_e, r) => {
+    const thing = r && typeof r === "object" ? (r as { thing?: unknown }).thing : undefined;
+    if (thing && typeof thing === "object" && isId((thing as { id?: unknown }).id) && typeof (thing as { title?: unknown }).title === "string") {
+      ctl.route({ id: (thing as { id: number }).id, title: (thing as { title: string }).title.slice(0, 200) });
+    } else ctl.route(null);
+  });
   on(IPC.openExternal, (_e, url) => {
     const safe = safeExternalUrl(url);
     if (safe) void shell.openExternal(safe);
@@ -92,7 +126,8 @@ export function registerIpc(o: IpcOptions): void {
   });
   on(IPC.capsuleOpen, (_e, req) => {
     const text = req && typeof req === "object" && typeof (req as { text?: unknown }).text === "string" ? (req as { text: string }).text.slice(0, 2000) : undefined;
-    openCapsule(text ? { text } : {});
+    ctl.capsuleOpen(text);
   });
-  on(IPC.rendered, () => o.onRendered?.());
+  on(IPC.capsuleTry, () => ctl.capsuleTry());
+  on(IPC.rendered, () => ctl.onRendered?.());
 }

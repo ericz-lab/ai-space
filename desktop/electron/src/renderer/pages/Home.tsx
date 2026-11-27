@@ -1,4 +1,3 @@
-import { hotkeyLabel } from "../../shared/platform.ts";
 import { sortTopics } from "../../shared/things.ts";
 import { bridge, useApp, useNow, usePolled, useRenderedSignal } from "../app-context.ts";
 import { AppsGlyph, Arrow, Chevron, ClockGlyph, SlidersGlyph } from "../components/icons.tsx";
@@ -23,7 +22,7 @@ export function FootLinks() {
         {t("foot.scheduled")}
       </a>
       <span className="as-footlinks__dot">·</span>
-      <a onClick={() => go({ name: "settings" })}>
+      <a onClick={() => go({ name: "settings", section: "general" })}>
         <SlidersGlyph />
         {t("foot.settings")}
       </a>
@@ -42,7 +41,7 @@ function FirstRun() {
     <div className="as-col as-home as-home--first">
       <section className="as-home__hero">
         <h1 className="as-hero">
-          {t("first.hold")} <span className="as-keycap as-keycap--lg">{hotkeyLabel(info.platform)}</span> {t("first.say")}
+          {info.pressMode === "hold" ? t("first.hold") : t("first.press")} <span className="as-keycap as-keycap--lg">{info.hotkey}</span> {t("first.say")}
         </h1>
         <p className="as-hero__sub">
           {t("first.sub")}{" "}

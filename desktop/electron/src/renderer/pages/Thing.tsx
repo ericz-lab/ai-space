@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { hotkeyLabel } from "../../shared/platform.ts";
 import { instant, whenLabel } from "../../shared/time.ts";
 import type { Approval, Order, TopicState } from "../../shared/types.ts";
 import { bridge, useApp, useNow, usePolled, useRenderedSignal } from "../app-context.ts";
@@ -72,6 +71,12 @@ export function Thing({ id, from }: { id: number; from: "home" | "all" }) {
   const detail = usePolled(() => bridge().orders.detail(id), [id]);
   const act = useAction(detail.reload);
   useRenderedSignal(!detail.loading);
+  // The key's words go into this thing while it is shown (接着说).
+  const title = detail.data?.topic.title;
+  useEffect(() => {
+    bridge().reportRoute(title !== undefined ? { thing: { id, title } } : {});
+    return () => bridge().reportRoute({});
+  }, [id, title]);
   const back = () => go(from === "all" ? { name: "all" } : { name: "home" });
   const backLabel = from === "all" ? t("home.all") : t("detail.back");
 
@@ -168,8 +173,8 @@ export function Thing({ id, from }: { id: number; from: "home" | "all" }) {
           <div className="as-rail__block">
             <h2 className="as-rail__label">{t("detail.followup")}</h2>
             <div className="as-followup">
-              <span className="as-keycap as-keycap--sm">{hotkeyLabel(info.platform)}</span>
-              <p>{t("detail.followupHint")}</p>
+              <span className="as-keycap as-keycap--sm">{info.hotkey}</span>
+              <p>{info.pressMode === "hold" ? t("detail.followupHint") : t("detail.followupHint.toggle")}</p>
             </div>
           </div>
           <div className="as-rail__foot">

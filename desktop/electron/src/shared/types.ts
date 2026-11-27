@@ -109,4 +109,8 @@ export type ClientInfo = {
   local: boolean;
   /** Developer flags: a forced theme for screenshots. */
   theme?: "light" | "dark";
+  /** The capsule key as the hints spell it ("⌥ Space"), and how it is pressed now. */
+  hotkey: string;
+  /** "hold": 按住; "toggle": 按一下 (also when hold is not available on this machine). */
+  pressMode: "hold" | "toggle";
 };

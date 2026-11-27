@@ -108,5 +108,66 @@
 .as-hrow__time { width: auto; min-width: 72px; white-space: nowrap; }
 .as-empty { margin-top: var(--s-6); font-size: var(--t-13); color: var(--muted); }
 
-/* ---------- Placeholder pages (phase 2 fills them) ---------- */
-.as-soon { margin-top: var(--s-6); font-size: var(--t-13); line-height: 20px; color: var(--muted); }
+/* ---------- Phase 2: the capsule window (capsule-listening.html) ---------- */
+/* The window is transparent and a little larger than the capsule, for its shadow (src/main/capsule.ts). */
+html.as-capsule-page, html.as-capsule-page body { background: transparent; overflow: hidden; }
+.as-capsule-stage { position: fixed; top: 32px; left: 50%; transform: translateX(-50%); }
+.as-capsule-stage .as-capsule { width: max-content; max-width: 760px; -webkit-app-region: no-drag; }
+/* Words keep their newest end in view: overflow runs off the left, behind an ellipsis. */
+.as-capsule__words { display: flex; justify-content: flex-end; min-width: 120px; max-width: 480px; overflow: hidden; position: relative; }
+.as-capsule__words-run { white-space: nowrap; flex: none; }
+.as-capsule__words--cut { padding-left: 1.1em; }
+.as-capsule__words--cut::before {
+  content: "…"; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+  background: var(--surface); padding-right: 2px; color: var(--muted); z-index: 1;
+}
+/* The level bars follow the microphone instead of the resting animation. */
+.as-wave--level i { animation: none; transition: transform 80ms linear; }
+.as-capsule--input { padding-left: var(--s-4); }
+.as-capsule__input {
+  width: 440px; min-width: 0; height: 32px; border: 0; outline: none; background: transparent;
+  font: 400 var(--t-15)/1 var(--font); color: var(--ink);
+}
+.as-capsule__input::placeholder { color: var(--muted); }
+.as-capsule__input--kept { width: 300px; color: var(--ink-2, var(--ink)); }
+.as-capsule__actions { display: inline-flex; align-items: center; gap: var(--s-2); }
+.as-capsule--error .as-capsule__status { white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+.as-capsule__close { width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+.as-capsule__close svg { width: 10px; height: 10px; }
+
+/* ---------- Phase 2: settings (settings.html) ---------- */
+.as-select {
+  height: 32px; min-width: 180px; max-width: 280px; padding: 0 var(--s-3);
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--hairline-strong); border-radius: var(--r-ctl);
+  font: 400 var(--t-13)/1 var(--font); outline: none;
+}
+.as-select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-wash); }
+.as-keycap--recording { cursor: default; color: var(--muted); border-style: dashed; outline: none; font-family: var(--font); }
+.as-callout {
+  margin-top: var(--s-4); padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--hairline); border-radius: var(--r-leaf);
+  font-size: var(--t-13); line-height: 20px; color: var(--ink);
+}
+.as-callout p { margin: 0; }
+.as-callout__actions { margin-top: var(--s-2); display: flex; gap: var(--s-2); }
+.as-try__slot--active { border-style: solid; color: var(--ink); }
+.as-try__words { max-width: 460px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; unicode-bidi: plaintext; }
+.as-try__click { margin-left: var(--s-2); color: var(--muted); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.as-try__click:hover { color: var(--ink); }
+.as-try__note { margin-top: var(--s-2); font-size: var(--t-12); color: var(--muted); }
+.as-row--field { padding-top: var(--s-3); padding-bottom: var(--s-3); }
+.as-field { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.as-row--actions { justify-content: flex-end; gap: var(--s-3); }
+.as-row__value { color: var(--muted); font-size: var(--t-13); }
+.as-pane__error { margin-top: var(--s-3); }
+button.as-seg__opt { font-family: inherit; }
+button.as-seg__opt:not(.as-seg__opt--selected) { background: transparent; }
+button.as-switch { padding: 0; cursor: pointer; appearance: none; }
+button.as-switch:disabled { opacity: .5; cursor: default; }
+
+/* ---------- Phase 2: apps (apps.html) ---------- */
+.as-tile { cursor: pointer; }
+.as-tile--static { cursor: default; }
+.as-tile__img { width: 32px; height: 32px; border-radius: 8px; object-fit: contain; }
+.as-tile__emoji { font-size: 26px; line-height: 1; }

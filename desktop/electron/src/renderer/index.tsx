@@ -1,6 +1,6 @@
 /**
  * The renderer: one React app over the design's stylesheets. The page is chosen by the location
- * hash (shared/routes.ts); `PAGES` is where phase 2 swaps the placeholders for real pages.
+ * hash (shared/routes.ts); `PAGES` maps each route to its page.
  */
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -10,16 +10,18 @@ import type { ClientInfo } from "../shared/types.ts";
 import { AppContext, bridge, makeT, useRoute, useTheme } from "./app-context.ts";
 import { All } from "./pages/All.tsx";
 import { Home } from "./pages/Home.tsx";
-import { Placeholder } from "./pages/Placeholder.tsx";
+import { Apps } from "./pages/Apps.tsx";
+import { Scheduled } from "./pages/Scheduled.tsx";
+import { Settings } from "./pages/Settings.tsx";
 import { Thing } from "./pages/Thing.tsx";
 
 const PAGES: { [N in Route["name"]]: (r: Extract<Route, { name: N }>) => ReactNode } = {
   home: () => <Home />,
   all: () => <All />,
   thing: (r) => <Thing key={r.id} id={r.id} from={r.from} />,
-  apps: () => <Placeholder title="page.apps" />,
-  scheduled: () => <Placeholder title="page.scheduled" />,
-  settings: () => <Placeholder title="page.settings" />,
+  apps: () => <Apps />,
+  scheduled: () => <Scheduled />,
+  settings: (r) => <Settings section={r.section} />,
 };
 
 function App({ info }: { info: ClientInfo }) {
@@ -39,7 +41,10 @@ function App({ info }: { info: ClientInfo }) {
 function Boot() {
   const [info, setInfo] = useState<ClientInfo | null>(null);
   useEffect(() => {
-    void bridge().info().then(setInfo);
+    const read = () => void bridge().info().then(setInfo);
+    read();
+    // The language, the key or the Space changed in Settings.
+    return bridge().onInfoChanged(read);
   }, []);
   return info ? <App info={info} /> : null;
 }

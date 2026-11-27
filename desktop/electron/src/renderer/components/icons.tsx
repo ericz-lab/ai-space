@@ -118,3 +118,56 @@ export function LeafMark({ state }: { state: TopicState }) {
     </i>
   );
 }
+
+/** settings.html's left nav glyphs, by section. */
+export const NAV_ICONS = {
+  general: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+      <path d="M2 4.5h3.5M9.5 4.5H14M2 11.5h7.5M13.5 11.5h.5" />
+      <circle cx="7.5" cy="4.5" r="2" />
+      <circle cx="11.5" cy="11.5" r="2" />
+    </svg>
+  ),
+  keys: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="1.75" y="3.75" width="12.5" height="8.5" rx="1.75" />
+      <path d="M4.5 6.5h.01M7 6.5h.01M9.5 6.5h.01M11.5 6.5h.01M5.5 9.5h5" />
+    </svg>
+  ),
+  voice: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2.5 6v4h2.5l3.5 3V3L5 6z" />
+      <path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.75 3.75a6 6 0 0 1 0 8.5" />
+    </svg>
+  ),
+  look: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="8" cy="8" r="5.75" />
+      <path d="M8 2.25v11.5A5.75 5.75 0 0 0 8 2.25z" fill="currentColor" />
+    </svg>
+  ),
+  device: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2.75" y="3" width="10.5" height="7.5" rx="1.25" />
+      <path d="M1.25 13h13.5" />
+    </svg>
+  ),
+  advanced: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5" />
+    </svg>
+  ),
+  about: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+      <circle cx="8" cy="8" r="5.75" />
+      <path d="M8 7.25v3.5M8 5.25h.01" />
+    </svg>
+  ),
+} as const;
+
+/** apps.html's "加一个" plate. */
+export const Plus = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+    <path d="M12 6.5v11M6.5 12h11" />
+  </svg>
+);

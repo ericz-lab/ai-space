@@ -1,14 +1,20 @@
 /**
- * The one contract between the renderer and the main process: channel names and the bridge the
- * preload script exposes as `window.space`. The renderer has no Node, no network and no
- * credential; everything that talks to the Space goes through these calls, and the main process
- * checks every argument (src/main/ipc.ts).
+ * The contract between the pages and the main process: channel names and the bridges the preload
+ * scripts expose, `window.space` (the main window) and `window.capsule` (the capsule). The pages
+ * have no Node, no network and no credential; everything that talks to the Space goes through these
+ * calls, and the main process checks every argument and who sent it (src/main/ipc.ts, capsule.ts).
  */
-import type { ClientInfo, Result, TopicDetail, TopicItem } from "./types.ts";
+import type { AppTile } from "./apps.ts";
+import type { CapsuleView, TryView } from "./capsule.ts";
+import type { PressMode } from "./key-machine.ts";
+import type { TaskView } from "./schedule.ts";
+import type { ClientInfo, ProblemKind, Result, TopicDetail, TopicItem } from "./types.ts";
 
 export const IPC = {
   /** invoke → ClientInfo */
   info: "client:info",
+  /** main → renderer: ClientInfo changed (language, key, Space); read it again */
+  infoChanged: "client:info-changed",
   /** invoke({ said? }) → Result<TopicItem[]>: the unarchived topics, with what each waits on */
   list: "orders:list",
   /** invoke(topicId) → Result<TopicDetail> */
@@ -25,21 +31,130 @@ export const IPC = {
   changed: "orders:changed",
   /** main → renderer: go to a page (a hash, see shared/routes.ts) */
   navigate: "app:navigate",
+  /** send({ thing?: { id, title } }): the page the window shows (a follow-up goes into that thing) */
+  route: "app:route",
   /** send(url): open an http(s) or mailto link in the system browser */
   openExternal: "shell:open-external",
   /** send("minimize" | "maximize" | "close"): the drawn window controls (Windows, Linux) */
   windowControl: "window:control",
-  /** send({ text? }): open the capsule to type or speak. Phase 2 builds the capsule; phase 1 ignores it. */
+  /** send({ text? }): open the capsule's typing box ("点这里打字", a "试着说" row) */
   capsuleOpen: "capsule:open",
+  /** send(): 试一下 in Settings: listen once, send nothing */
+  capsuleTry: "capsule:try",
+  /** main → renderer: TryView while a try runs */
+  tryView: "capsule:try-view",
   /** send(): the page has drawn its data (used by the screenshot dev mode) */
   rendered: "app:rendered",
+
+  /** invoke → SettingsView */
+  settingsGet: "settings:get",
+  /** invoke(patch) → Result<SettingsView> */
+  settingsSet: "settings:set",
+  /** invoke(accelerator) → KeyResult: register the new key (the old one stays on a failure) */
+  settingsKey: "settings:key",
+  /** invoke(SpaceInput) → Result<SettingsView>: this computer, or an address with a device credential */
+  settingsSpace: "settings:space",
+  /** invoke → Result<boolean>: asks first in a native dialog */
+  settingsReset: "settings:reset",
+  /** invoke → StatusView: the key, the hook, the microphone, the Space and its speech service */
+  status: "settings:status",
+  /** invoke → MicDevice[] | null */
+  devices: "settings:devices",
+  /** send("accessibility" | "microphone" | "logs" | "console" | "licence" | "store") */
+  openPlace: "settings:open",
+  /** send(on): the recorder box is focused, so the current key is not taken while a new one is pressed */
+  recording: "settings:recording",
+
+  /** invoke → Result<TaskView[]> */
+  tasks: "tasks:list",
+  /** invoke(id, enabled) → Result<true> */
+  taskEnabled: "tasks:enabled",
+  /** invoke → Result<AppTile[]> */
+  apps: "apps:list",
+  /** send(id): open the app in the system browser */
+  appOpen: "apps:open",
+} as const;
+
+/** The capsule page's channels (src/main/capsule.ts). */
+export const CAPSULE_IPC = {
+  /** main → page: CapsuleView */
+  view: "capsule:view",
+  /** page → main: the page is up; send the current view */
+  ready: "capsule:ready",
+  /** page → main: one PCM16 frame (Uint8Array, ≤ 3,200 bytes) */
+  frame: "capsule:frame",
+  /** page → main: the input level, 0…1 (forwarded to 试一下) */
+  level: "capsule:level",
+  /** page → main: the words to send (typing Enter, review 确认, error 再试一次) */
+  submit: "capsule:submit",
+  /** page → main: Esc, 取消, close */
+  cancel: "capsule:cancel",
+  /** page → main: switch to the typing box (after speech failed) */
+  typing: "capsule:typing",
+  /** page → main: "denied" | "missing" */
+  micError: "capsule:mic-error",
+  /** page → main: copy these words */
+  copy: "capsule:copy",
+  /** page → main: (width, height) of the capsule, so the window fits it */
+  size: "capsule:size",
+  /** main → page: (requestId) list the microphones */
+  listDevices: "capsule:list-devices",
+  /** page → main: (requestId, MicDevice[] | null) */
+  devices: "capsule:devices",
+  /** page → main: drawn (the screenshot dev mode) */
+  rendered: "capsule:rendered",
 } as const;
 
 export type Decision = "allow" | "deny";
 export type WindowControl = "minimize" | "maximize" | "close";
+export type MicDevice = { deviceId: string; label: string };
+
+export type SettingsView = {
+  launchAtLogin: boolean;
+  /** Development builds remember the choice without registering anything with the system. */
+  launchAtLoginDry: boolean;
+  language: "system" | "zh" | "en";
+  keepInTray: boolean;
+  hotkey: string;
+  pressMode: PressMode;
+  reviewBeforeSend: boolean;
+  microphone: string;
+  speechLanguage: "ui" | "zh" | "en" | "ja" | "ko";
+  theme: "system" | "light" | "dark";
+  space: { kind: "local" } | { kind: "remote"; url: string; hasCredential: boolean };
+  /** AI_SPACE_URL names the Space: the Device section shows it and cannot change it. */
+  spaceFromEnv?: string;
+  /** The system can keep a credential encrypted (`safeStorage`); else a remote Space takes none. */
+  canStoreCredential: boolean;
+};
+
+export type SettingsPatch = Partial<Pick<SettingsView, "launchAtLogin" | "language" | "keepInTray" | "pressMode" | "reviewBeforeSend" | "microphone" | "speechLanguage" | "theme">>;
+
+export type SpaceInput = { kind: "local" } | { kind: "remote"; url: string; credential?: string; keepCredential?: boolean };
+
+export type KeyResult = { ok: true } | { ok: false; reason: "taken" | "invalid" };
+
+export type HookView =
+  | { state: "running" }
+  | { state: "off" }
+  | { state: "unavailable"; reason: "load-failed" | "permission" | "wayland" | "start-failed"; detail?: string };
+
+export type MicPermission = "granted" | "denied" | "restricted" | "not-determined" | "unknown";
+
+export type StatusView = {
+  key: { accelerator: string; label: string; registered: boolean; chosenMode: PressMode; effectiveMode: PressMode; hook: HookView };
+  mic: MicPermission;
+  speech: { state: "ready" | "unavailable" | "unknown" } | { state: "problem"; problem: ProblemKind };
+  space: { state: "ok"; name?: string; version?: string } | { state: "problem"; problem: ProblemKind; message?: string };
+  baseUrl: string;
+  local: boolean;
+};
+
+export type Place = "accessibility" | "microphone" | "logs" | "console" | "licence" | "store";
 
 export interface SpaceBridge {
   info(): Promise<ClientInfo>;
+  onInfoChanged(fn: () => void): () => void;
   orders: {
     list(opts?: { said?: boolean }): Promise<Result<TopicItem[]>>;
     detail(topicId: number): Promise<Result<TopicDetail>>;
@@ -52,8 +167,38 @@ export interface SpaceBridge {
   /** Called when the main process learns the Space changed; returns the unsubscribe. */
   onChanged(fn: () => void): () => void;
   onNavigate(fn: (hash: string) => void): () => void;
+  reportRoute(r: { thing?: { id: number; title: string } }): void;
   openExternal(url: string): void;
   windowControl(action: WindowControl): void;
-  capsule: { open(opts?: { text?: string }): void };
+  capsule: { open(opts?: { text?: string }): void; try(): void; onTry(fn: (v: TryView) => void): () => void };
+  settings: {
+    get(): Promise<SettingsView>;
+    set(patch: SettingsPatch): Promise<Result<SettingsView>>;
+    key(accelerator: string): Promise<KeyResult>;
+    space(input: SpaceInput): Promise<Result<SettingsView>>;
+    reset(): Promise<Result<boolean>>;
+    status(): Promise<StatusView>;
+    devices(): Promise<MicDevice[] | null>;
+    open(place: Place): void;
+    recording(on: boolean): void;
+  };
+  tasks: { list(): Promise<Result<TaskView[]>>; setEnabled(id: string, enabled: boolean): Promise<Result<true>> };
+  apps: { list(): Promise<Result<AppTile[]>>; open(id: string): void };
+  rendered(): void;
+}
+
+export interface CapsuleBridge {
+  onView(fn: (v: CapsuleView) => void): () => void;
+  ready(): void;
+  frame(data: Uint8Array): void;
+  level(value: number): void;
+  submit(text: string): void;
+  cancel(): void;
+  typing(): void;
+  micError(kind: "denied" | "missing"): void;
+  copy(text: string): void;
+  size(width: number, height: number): void;
+  onListDevices(fn: (id: number) => void): () => void;
+  devices(id: number, list: MicDevice[] | null): void;
   rendered(): void;
 }
