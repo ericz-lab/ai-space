@@ -26,10 +26,19 @@ changed.
     shows 确认 / 取消.
   - A failed card says why and offers 再试一次.
   - A working card shows a progress sweep.
-  - 全部 › leads to All. The footer links (应用, 定时, 设置) open placeholder pages.
-  - There is no text input on Home. "接着说" (the hotkey hint) is a hint only.
-- **First run** (no things yet): a short welcome with example requests. Its links call the
-  capsule, which does nothing in phase 1.
+  - 全部 › leads to All. The footer links open 应用, 定时 and 设置.
+  - There is no text input on Home: words come in through the capsule.
+- **First run** (no things yet): a short welcome with example requests. 点这里打字 opens the
+  capsule's typing box.
+- **The capsule** (`capsule-listening.html`): the one place to speak or type a thing. See
+  [The capsule and its key](#the-capsule-and-its-key).
+- **定时** (`scheduled.html`): the Space's scheduled tasks, each with when it runs in plain words
+  ("每周五 17:30", "工作日 10:00", "每 6 小时"), its next run, its last run and how it went, and a
+  switch. Disabled tasks sort last; tasks whose app is gone are left out.
+- **应用** (`apps.html`): the Space's apps as tiles, with their icons and titles in the UI's
+  language, and a search. A tile opens the app in the system browser. 加一个 opens the Space's
+  store page (`<base>/?page=store`).
+- **设置** (`settings.html`): 通用, 按键, 声音, 外观, 设备, 高级, 关于. See [Settings](#settings).
 - **Detail**:
   - The result, as sanitized Markdown.
   - The rail: 你说的 (what the person said, with any screenshots), the 接着说 hint, 再做一次 and
@@ -78,9 +87,11 @@ Only the main process talks to the Space, over HTTP. The page has no network acc
   The operator token is never sent to a URL given this way.
 - **A write without a bearer** carries `Origin: <base URL>`, which the Space's same-origin rule
   accepts.
-- The connection layer is a `{ baseUrl, bearer? }` pair (`src/main/connection.ts`). A settings
-  page in a later phase can swap where it comes from (`ConnectionSource` in
-  `src/main/session.ts`).
+- **A Space chosen in Settings → 设备**: an https address (http only for this computer), with a
+  device credential (`spd_…`, from `space auth device-add <name>` on that machine) sent as the
+  bearer. `AI_SPACE_URL` in the environment still wins.
+- The connection layer is a `{ baseUrl, bearer? }` pair (`src/main/connection.ts`);
+  `settingsSource` in `src/main/session.ts` picks it from the settings.
 - Requests do not follow redirects and time out.
 
 The client uses these routes:
@@ -97,15 +108,107 @@ The client uses these routes:
 | `POST /api/orders/:id/resend` | 再试一次 / 再做一次 |
 | `PATCH /api/orders/topics/:id {archived:true}`, then `DELETE /api/orders/:id` for each order | 删除 |
 | `GET /api/orders/:id/image` | The screenshot sent with an order (PNG, JPEG, WebP, GIF; 5 MB at most) |
+| `POST /api/orders {text, id, via, topic?}` | The capsule's words become a thing (`topic`: a follow-up into the thing the window shows). `id` is a UUID kept for the one retry, so a lost answer does not file it twice. An unknown topic sends it again as a new thing |
+| `GET /api/voice` | `{transcribe}`: can this Space turn speech into text? Not found counts as no |
+| `WS /api/voice/realtime` | The live speech protocol (docs/speech.md): start, PCM16 16 kHz mono frames of 100 ms, partial / final by `segment_id`, stop, done. Frames recorded before `ready` are held and sent first |
+| `POST /api/voice/transcribe` (multipart `file`, `language`) | The fallback: the whole recording as one WAV when the live session did not end properly |
+| `GET /api/tasks`, `PATCH /api/tasks/:id {enabled}` | 定时 and its switch |
+| `GET /api/apps`, `GET /api/apps/:id/icon` | 应用 and the icons (fetched by the main process, given to the page as data URLs) |
+| `GET /api/space` (`name`, `version`) | Settings → 设备's connection state |
 
 `<agent>` is `/api/agents/<id>`, or `/api/peers/<machine>/agents/<id>` for a delegate on a peer.
 
+## The capsule and its key
+
+- **The key**: Alt+Space by default (`⌥ Space` on macOS, `Alt Space` elsewhere), changed in
+  Settings → 按键 with a recorder that says when a combination is taken or cannot be used.
+- **Two ways to press** (Settings → 按键 → 按法):
+  - **Hold to talk** (the default): the capsule listens while the key is down and the words go
+    out when it comes up. A tap shorter than 300 ms opens the typing box instead.
+  - **Press to start, press again to finish.**
+  - Esc cancels in both. Listening stops by itself after 90 s.
+- **How the key is seen** (`src/main/keys.ts`, the `KeyWatcher` interface):
+  - Electron's `globalShortcut` gives the key going down on every system.
+  - Its coming up needs a system-wide hook: `uiohook-napi` (libuiohook, N-API prebuilds for
+    macOS, Windows and Linux on x64 and arm64). It is loaded only when hold is chosen and can work.
+  - The press logic is a pure state machine (`src/shared/key-machine.ts`: down, up, tap, hold,
+    Esc, the 90 s cap, key repeat), unit-tested without Electron.
+- **The fallback to press-once**: when the hook cannot run, hold becomes press-once and
+  Settings → 按键 says why:
+  - macOS without Accessibility permission for the app (checked with
+    `isTrustedAccessibilityClient(false)` before the hook starts, so the client never triggers
+    the system prompt on its own). A button opens the Accessibility pane.
+  - Linux under Wayland (no global key-up there).
+  - The native module did not load, or the hook did not start.
+- **The capsule window**: frameless, transparent, always on top, on every workspace, not in the
+  taskbar, centred low on the display under the cursor. Listening does not take focus; typing,
+  the review and errors do.
+- **Listening**: level bars that follow the microphone, the words as they come (cut from the
+  left when long), and 松开就去做 · Esc 取消. The words go out, the capsule shows 正在交给 Space…
+  briefly and closes; the thing appears on Home at once.
+- **Typing** opens on a tap, from 点这里打字, and whenever speech cannot work (the Space has no
+  speech service, the microphone is refused or missing, the Space cannot be reached). Its
+  placeholder says why. Enter sends, Esc closes.
+- **说完先给我看一眼再做** (off by default): the heard words are shown, editable, with 确认 / 取消.
+- **Follow-ups**: while the main window shows a thing's detail, the capsule says 接着说「…」 and
+  the words go into that thing.
+- **When it goes wrong** the capsule stays, says what happened (not sent, cannot reach the Space,
+  this Space has no Orders yet, sign-in needed, nothing heard) and keeps the words with 复制 and
+  再试一次.
+- **The microphone**: only the capsule page may use it (its own session partition; every other
+  permission, and every request from any other page, is denied). It captures with an
+  AudioWorklet, resamples to 16 kHz mono PCM16 and sends 3200-byte frames over IPC. The main
+  process owns the socket; the bearer never reaches a page.
+
+## Settings
+
+Saved as JSON in the app's user-data folder (`settings.json`, written atomically). Every field is
+checked on its own when read, so an old or broken file falls back field by field to the defaults.
+
+| Section | What it has |
+|---|---|
+| 通用 | Open at login; UI language (system, 中文, English); keep running in the tray / menu bar |
+| 按键 | The key and its recorder; how to press; 说完先给我看一眼再做; 试一下 (level and words, nothing sent) |
+| 声音 | Microphone; the language spoken (default: the UI's); the Space's speech service; the system's microphone permission |
+| 外观 | System, light or dark (`nativeTheme.themeSource`) |
+| 设备 | This computer, or an address with a device credential; the connection state with the Space's name and version |
+| 高级 | 控制台 (the Space's web panel in the browser); the logs folder; reset settings |
+| 关于 | Name, version, licence |
+
+- **The device credential** is encrypted with Electron's `safeStorage` (Keychain, DPAPI,
+  libsecret) and only the sealed form is written. It is never sent back to the page; the page
+  only learns that one is saved. On Linux without a keyring (`basic_text`), the client refuses
+  to store one.
+- **Launch at login** uses `app.setLoginItemSettings` on macOS and Windows (Windows starts with
+  `--hidden`, into the tray) and `~/.config/autostart/<executable>.desktop` on Linux. Only a
+  packaged build registers anything; a development build records the choice and says so.
+- The mock's "说话时把别的声音调小" is left out: lowering other apps' sound has no portable API.
+
+## Lifecycle
+
+- A tray icon (a template image in the macOS menu bar) with open, settings and quit.
+- Windows and Linux: closing the window keeps the client in the tray, so the key keeps working,
+  unless 关掉窗口后留在后台 is off. macOS: the usual Dock behaviour.
+- One instance: a second launch brings the window forward.
+- A log in the app's logs folder (`main.log`, rotated at 1 MB) with no words and no credentials.
+
+## Permissions per system
+
+| System | Microphone | Hold to talk |
+|---|---|---|
+| macOS | `NSMicrophoneUsageDescription` in the bundle and the `audio-input` entitlement; asked with `askForMediaAccess` the first time | Accessibility permission for the app (System Settings → Privacy & Security → Accessibility). Without it: press-once |
+| Windows | Settings → Privacy → Microphone (desktop apps) | Works without a permission. Alt+Space is also the system's window menu key: while the client holds it, that menu is not reachable with it |
+| Linux (X11) | PulseAudio / PipeWire | Works on X11 |
+| Linux (Wayland) | PipeWire | No global key-up: press-once. `globalShortcut` itself depends on the compositor's portal |
+
 ## Security model
 
-- The window:
+- The main window:
   - `contextIsolation` on, `nodeIntegration` off, `sandbox` on, no `webview` tag.
-  - Every permission request (camera, notifications, …) is denied.
+  - Every permission request (camera, notifications, the microphone, …) is denied.
   - The single-instance lock is held.
+- The capsule window: the same, on its own session, which grants the microphone to its own page
+  only.
 - The page:
   - It is the bundled `dist/renderer/index.html` and loads no remote content.
   - Its CSP: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:`.
@@ -143,20 +246,31 @@ Inside the folder:
 The unit tests:
 
 - They cover pure logic: card mapping and order, day groups, filters and search, relative time,
-  discovery parsing, problem mapping, SSE, approvals.
-- The orders service is tested against a stand-in Space, `dev/fake-space.ts`: reading, approving,
-  sending again, deleting, and each kind of trouble.
+  discovery parsing, problem mapping, SSE, approvals; and since phase 2 resampling, PCM16 and
+  framing, the live protocol's reducer, the fallback decision, the key machine, key parsing and
+  recording, schedules in words, app addresses, settings parsing and patches.
+- The services are tested against a stand-in Space, `dev/fake-space.ts`: reading, approving,
+  sending again, deleting, live speech and the clip fallback, creating a thing (the retry with the
+  same id, follow-ups), tasks and their switch, apps and icons, and each kind of trouble. The
+  capsule's flow and the login items are tested through injected seams.
 - These tests import nothing from Electron, so the root `bun test` runs them too.
 - The Markdown check (`markdown.check.tsx`) needs the folder's packages, so only
   `electron:check` runs it.
 
 For development, also run inside the folder:
 
-- `bun dev/fake-space.ts [--mode full|empty|signin|unsupported|error|not-a-space]` serves a fake
-  Space on port 8790. Start the app with `AI_SPACE_URL=http://127.0.0.1:8790`.
-- `bun dev/screenshots.ts <dir> [--real]` saves a PNG of every page and state.
-- The app takes the flags `--route`, `--theme`, `--lang`, `--size`, `--platform` and
-  `--screenshot=<png>`.
+- `bun dev/fake-space.ts [--mode full|empty|signin|unsupported|error|not-a-space] [--speech live|clip|none]`
+  serves a fake Space on port 8790, with scripted live speech. Start the app with
+  `AI_SPACE_URL=http://127.0.0.1:8790`.
+- `bun dev/screenshots.ts <dir> [--real]` saves a PNG of every page and state, the capsule's
+  states and every settings section, each run with a throwaway user-data folder.
+- The app takes the flags `--route`, `--theme`, `--lang`, `--size`, `--platform`,
+  `--screenshot=<png>`, `--capsule=<state>`, `--user-data=<dir>` and `--hidden` (the list is at
+  the top of `src/main/index.ts`).
+- With `AI_SPACE_DEV_DRIVE=1`, `--dev-keys=down,600,up` feeds the key machine,
+  `--dev-wav=<16 kHz mono WAV>` streams a recording through the speech client as a 试一下 (sends
+  nothing), and `--dev-type=<text>` types into the capsule and presses Enter (this one creates a
+  thing).
 
 Packaging uses electron-builder (`desktop/electron/package.ts`):
 
@@ -172,43 +286,24 @@ Packaging uses electron-builder (`desktop/electron/package.ts`):
   macOS and on a transparent ground elsewhere.
 - Builds are unsigned unless electron-builder's `CSC_NAME` / `CSC_LINK` name an identity.
   Notarization is not set up.
+- `uiohook-napi`'s native files are unpacked from the asar (`asarUnpack`); it is the client's only
+  runtime dependency.
 - **No release CI exists for this client yet.** `.github/workflows` and `release/` were not
   changed. Wiring it into the release is a later step.
 
-## What phase 1 does and does not include
+## What the client does not include yet
 
-Included:
-
-- Home, first run, detail (result, needs-you, question, working, failed), All.
-- Approve, deny and answer; send again; delete.
-- The error and loading states, zh/en, light/dark, the per-system title bar, packaging config.
-
-Not included:
-
-- The capsule (typing and speaking), the global hotkey, notifications, a tray icon.
-- Settings, Apps and Scheduled; those pages are placeholders.
-- Choosing another Space inside the app (only `AI_SPACE_URL`).
+- Signed or notarized builds, and release CI. An unsigned macOS build has to be allowed in
+  System Settings, and its Accessibility and microphone grants do not survive a rebuild.
+- Windows and Linux have never been run: the packaging targets, the drawn title bar, the tray,
+  close-to-tray, the hook and the autostart file are untested there.
+- Notifications.
 - A proxy.
-- Signed or notarized builds, and release CI.
-
-The design shows some things the API does not give yet, so the client leaves them out rather than
-invent them:
-
-- The result's type chips (file, web page) and the drawn thumbnails. A card shows the result's
-  first lines instead.
-- 在浏览器里打开 / 存成文件.
-- "做了什么" steps in plain words. The transcript only has tool calls.
-- The 定时 filter.
-- A working card's current step.
-
-## Phase 2 seams
-
-- **The capsule**: `src/main/capsule.ts` `openCapsule({ text? })`, reached through the
-  `capsule:open` channel. The first-run links already call it.
-- **The hotkey**: it registers in `app.whenReady()` in `src/main/index.ts` (marked there) and
-  calls `openCapsule`. `hotkeyLabel()` in `src/shared/platform.ts` is the label the hints show.
-- **Pages**: `PAGES` in `src/renderer/index.tsx` maps each route of `src/shared/routes.ts` to a
-  page. `apps`, `scheduled` and `settings` are placeholders to replace.
-- **The main process can send the page somewhere**: `app:navigate` (a hash) and `orders:changed`.
-- **Settings**: `ConnectionSource` in `src/main/session.ts`, for choosing a Space. A theme
-  setting would set `nativeTheme.themeSource`.
+- In the design but left out because the API does not give them:
+  - The result's type chips (file, web page) and the drawn thumbnails. A card shows the result's
+    first lines instead.
+  - 在浏览器里打开 / 存成文件.
+  - "做了什么" steps in plain words. The transcript only has tool calls.
+  - The 定时 filter on All, and a working card's current step.
+  - 应用's "能对它说什么" (no data for it).
+  - "说话时把别的声音调小".
