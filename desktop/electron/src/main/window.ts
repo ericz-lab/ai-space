@@ -14,12 +14,12 @@ import { BRAND } from "../brand.ts";
 import { safeExternalUrl } from "../shared/platform.ts";
 
 /** The design's page backgrounds (ui.css `--bg`, and the light home's white). */
-const BG = { light: "#FFFFFF", dark: "#0B0B0C" };
+export const BG = { light: "#FFFFFF", dark: "#0B0B0C" };
 
 export const rendererDir = (distDir: string) => join(distDir, "renderer");
 export const rendererUrl = (distDir: string) => pathToFileURL(join(rendererDir(distDir), "index.html")).toString();
 
-export function createMainWindow(distDir: string, opts: { width?: number; height?: number; hash?: string; devTools?: boolean } = {}): BrowserWindow {
+export function createMainWindow(distDir: string, opts: { width?: number; height?: number; hash?: string; devTools?: boolean; quiet?: boolean } = {}): BrowserWindow {
   const mac = process.platform === "darwin";
   const win = new BrowserWindow({
     width: opts.width ?? 1280,
@@ -28,6 +28,8 @@ export function createMainWindow(distDir: string, opts: { width?: number; height
     minHeight: 600,
     title: BRAND.name,
     show: false,
+    // Hidden windows keep drawing, so a quiet run can capture them.
+    paintWhenInitiallyHidden: true,
     backgroundColor: nativeTheme.shouldUseDarkColors ? BG.dark : BG.light,
     ...(mac ? { titleBarStyle: "hidden" as const, trafficLightPosition: { x: 16, y: 15 } } : { frame: false }),
     webPreferences: {
@@ -38,6 +40,8 @@ export function createMainWindow(distDir: string, opts: { width?: number; height
       webSecurity: true,
       webviewTag: false,
       spellcheck: false,
+      // A quiet run's hidden window keeps its timers and frames (the page signals when it has drawn).
+      backgroundThrottling: !opts.quiet,
       devTools: opts.devTools ?? false,
     },
   });
@@ -59,7 +63,8 @@ export function createMainWindow(distDir: string, opts: { width?: number; height
   nativeTheme.on("updated", onTheme);
   win.on("closed", () => nativeTheme.off("updated", onTheme));
 
-  win.once("ready-to-show", () => win.show());
+  // A screenshot or a developer drive never shows the window: it is drawn hidden (capturePage works on it).
+  if (!opts.quiet) win.once("ready-to-show", () => win.show());
   void win.loadFile(join(rendererDir(distDir), "index.html"), { hash: opts.hash ?? "/" });
   return win;
 }

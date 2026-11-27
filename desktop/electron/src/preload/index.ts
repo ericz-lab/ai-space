@@ -3,6 +3,7 @@
  * Node handed to the page. Runs sandboxed; bundled to dist/preload.cjs.
  */
 import { contextBridge, ipcRenderer } from "electron";
+import type { AppViewState } from "../shared/app-view.ts";
 import type { TryView } from "../shared/capsule.ts";
 import { IPC, type SpaceBridge } from "../shared/ipc.ts";
 
@@ -53,6 +54,13 @@ const bridge: SpaceBridge = {
   apps: {
     list: () => ipcRenderer.invoke(IPC.apps),
     open: (id) => ipcRenderer.send(IPC.appOpen, id),
+  },
+  appView: {
+    open: (id) => ipcRenderer.invoke(IPC.appViewOpen, id),
+    bounds: (rect) => ipcRenderer.send(IPC.appViewBounds, rect),
+    command: (c) => ipcRenderer.send(IPC.appViewCommand, c),
+    close: () => ipcRenderer.send(IPC.appViewClose),
+    onState: (fn) => listen(IPC.appViewState, (s) => fn(s as AppViewState)),
   },
   rendered: () => ipcRenderer.send(IPC.rendered),
 };

@@ -24,8 +24,13 @@
  *                            nothing) and print what was heard
  *   --dev-type=<text>        open the typing box with the words, press Enter in it, print the order
  *   --dev-quit=<ms>          quit that long after the drive finished
+ *   --dev-app-probe          with --route=/app/<id>: once the app has loaded, click its probe links
+ *                            (#same, #external, a popup each way), close the window, print what
+ *                            happened and quit (--dev-app-slow=<id>: then open that app again and
+ *                            close the window while it is still loading); the
+ *                            system browser is a stub that prints "[external] <url>" (dev/app-view-check.ts)
  */
-import { app, BrowserWindow, dialog, session as electronSession, globalShortcut, Menu, nativeTheme, safeStorage, shell, systemPreferences, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, dialog, session as electronSession, globalShortcut, Menu, nativeTheme, safeStorage, screen, shell, systemPreferences, type MenuItemConstructorOptions } from "electron";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -36,7 +41,8 @@ import type { CapsuleView, TryView, TypingReason } from "../shared/capsule.ts";
 import { pickLang, t } from "../shared/i18n.ts";
 import { IPC, type MicPermission, type Place, type SettingsView, type SpaceInput, type StatusView } from "../shared/ipc.ts";
 import { hotkeyLabel, parseHotkey } from "../shared/keys.ts";
-import { storeAddress } from "../shared/apps.ts";
+import { STORE_APP } from "../shared/app-view.ts";
+import { type AppTile, storeAddress } from "../shared/apps.ts";
 import type { Result } from "../shared/types.ts";
 import { CapsuleWindow } from "./capsule.ts";
 import { CapsuleFlow } from "./capsule-flow.ts";
@@ -49,7 +55,8 @@ import { SpaceSession, settingsSource } from "./session.ts";
 import { applyPatch, checkRemoteUrl, DEFAULTS, isDeviceCredential, type Settings, SettingsStore, speechLanguageOf, uiLanguages } from "./settings.ts";
 import { platformSocket, SpeechSession, voiceStatus, type VoiceStatus } from "./speech.ts";
 import { AppTray } from "./tray.ts";
-import { createMainWindow, rendererUrl } from "./window.ts";
+import { AppViews, composeShot } from "./app-views.ts";
+import { BG, createMainWindow, rendererUrl } from "./window.ts";
 
 app.setName(BRAND.name);
 
@@ -69,6 +76,19 @@ const userData = flag("user-data");
 const drive = process.env.AI_SPACE_DEV_DRIVE === "1";
 const shotMode = screenshot !== undefined;
 const shotHook = flag("shot-hook");
+/** Screenshots and developer drives are invisible to the person at the computer: no window shown, no focus, no Dock icon. */
+const quiet = shotMode || drive;
+
+if (quiet) {
+  // An automated run never shows the native "JavaScript error" dialog: it says what broke and exits non-zero.
+  const fail = (e: unknown) => {
+    console.error(`[fatal] ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+    app.exit(1);
+  };
+  process.on("uncaughtException", fail);
+  process.on("unhandledRejection", fail);
+  if (process.platform === "darwin") app.dock?.hide();
+}
 
 if (userData) {
   app.setPath("userData", resolve(userData));
@@ -123,6 +143,40 @@ const session = new SpaceSession(
   () => win?.webContents.send(IPC.changed),
 );
 
+// ---------------------------------------------------------------- apps inside the window
+
+/** The system browser; the developer drive only prints what would open. */
+const openExternal = (url: string) => {
+  if (drive) console.log(`[external] ${url}`);
+  else void shell.openExternal(url);
+};
+
+const appViews = new AppViews({
+  platform: process.platform === "darwin" ? "darwin" : process.platform === "win32" ? "win32" : "linux",
+  openExternal,
+  onState: (s) => {
+    win?.webContents.send(IPC.appViewState, s);
+    if (drive) console.log(`[app-state] ${JSON.stringify(s)}`);
+  },
+  background: () => (nativeTheme.shouldUseDarkColors ? BG.dark : BG.light),
+  downloads: () => app.getPath("downloads"),
+  devTools,
+  quiet,
+  log: (line) => log.line(line),
+});
+
+async function openAppView(id: string, target: BrowserWindow | null): Promise<Result<AppTile>> {
+  const { catalog, connection } = await session.get();
+  const found: Result<{ tile: AppTile; address: string }> =
+    id === STORE_APP ? { ok: true, data: { tile: { id, title: t(lang(), "apps.store"), openable: true }, address: storeAddress(connection.baseUrl) } } : await catalog.app(id, lang());
+  if (!found.ok) return found;
+  const w = target ?? win;
+  if (!w) return { ok: false, problem: { kind: "error", message: "no window" } };
+  appViews.open(w, id, found.data.address, { origin: new URL(connection.baseUrl).origin, bearer: connection.bearer });
+  log.line(`app view: ${id}`);
+  return { ok: true, data: found.data.tile };
+}
+
 const languages = () => (forcedLang ? [forcedLang] : uiLanguages(store.get(), app.getPreferredSystemLanguages()));
 const lang = () => pickLang(languages());
 
@@ -168,6 +222,7 @@ const mainShowing = () => !!win && win.isVisible() && !win.isMinimized();
 function openWindow(hash?: string): void {
   if (win) {
     if (hash) win.webContents.send(IPC.navigate, hash);
+    if (quiet) return;
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
@@ -177,15 +232,17 @@ function openWindow(hash?: string): void {
     ...(size ? { width: Number(size[1]), height: Number(size[2]) } : {}),
     ...(hash ?? route ? { hash: hash ?? route } : {}),
     devTools,
+    quiet,
   });
   const w = win;
+  appViews.keys(w.webContents);
   w.on("show", () => session.setWatching(true));
   w.on("hide", () => session.setWatching(false));
   w.on("minimize", () => session.setWatching(false));
   w.on("restore", () => session.setWatching(true));
   // Windows and Linux: closing the window keeps the client in the tray (the key keeps working).
   w.on("close", (e) => {
-    if (quitting || process.platform === "darwin") return;
+    if (quitting || quiet || process.platform === "darwin") return;
     if (store.get().keepInTray && tray?.shown) {
       e.preventDefault();
       w.hide();
@@ -196,6 +253,7 @@ function openWindow(hash?: string): void {
   });
   w.on("closed", () => {
     session.setWatching(false);
+    appViews.windowClosed(w);
     if (win === w) win = null;
     currentThing = null;
   });
@@ -331,6 +389,7 @@ function applySettings(s: Settings, prev: Settings): void {
   if (s.keepInTray !== prev.keepInTray || s.language !== prev.language) syncTray();
   if (JSON.stringify(s.space) !== JSON.stringify(prev.space)) {
     session.reset();
+    appViews.reset();
     voiceCache = null;
     if (win?.isVisible()) session.setWatching(true);
   }
@@ -456,7 +515,7 @@ function menu(): void {
       ],
     },
     { role: "editMenu" },
-    { label: "View", submenu: [{ role: "reload" }, ...(devTools ? [{ role: "toggleDevTools" as const }] : []), { type: "separator" }, { role: "togglefullscreen" }] },
+    { label: "View", submenu: [{ label: t(l, "menu.reload"), accelerator: "Command+R", click: () => (appViews.activeId ? appViews.command("reload") : win?.webContents.reload()) }, ...(devTools ? [{ role: "toggleDevTools" as const }] : []), { type: "separator" }, { role: "togglefullscreen" }] },
     { role: "windowMenu" },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
@@ -473,7 +532,11 @@ async function takeScreenshot(file: string, target: () => BrowserWindow | null):
     };
   });
   await new Promise((res) => setTimeout(res, 1500));
-  const image = await target()!.webContents.capturePage();
+  const w = target()!;
+  let image = await w.webContents.capturePage();
+  // The window's picture leaves out an app view: draw it over where it sits.
+  const shown = w === win ? await appViews.capture() : null;
+  if (shown) image = composeShot(image, shown.image, shown.rect, screen.getDisplayMatching(w.getBounds()).scaleFactor);
   await writeFile(file, image.toPNG());
   console.log(`[screenshot] ${file}`);
   app.exit(0);
@@ -562,6 +625,73 @@ async function devDrive(): Promise<void> {
   }
 }
 
+/** The developer drive's app probe (dev/app-view-check.ts reads what it prints). */
+async function devAppProbe(): Promise<void> {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const contents = async () => {
+    for (let i = 0; i < 100; i++) {
+      const wc = appViews.activeContents();
+      if (wc && !wc.isLoading() && wc.getURL()) return wc;
+      await wait(100);
+    }
+    return appViews.activeContents();
+  };
+  const report = async (label: string) => {
+    const wc = await contents();
+    console.log(`[app] ${label} ${wc?.getURL() ?? "-"}`);
+    return wc;
+  };
+  const js = async (code: string) => {
+    const wc = await contents();
+    try {
+      return await wc?.executeJavaScript(code, true);
+    } catch (e) {
+      return `error: ${(e as Error).message}`;
+    }
+  };
+  await wait(1500);
+  await report("loaded");
+  console.log(`[app] globals ${await js("JSON.stringify({ space: typeof window.space, require: typeof require, process: typeof process, ipcRenderer: typeof window.ipcRenderer, electron: typeof window.electron })")}`);
+  await wait(1500);
+  console.log(`[app] log ${JSON.stringify(await js("document.getElementById('log') ? document.getElementById('log').textContent : ''"))}`);
+  if (await js("!!document.getElementById('same')")) {
+    await js("document.getElementById('same').click()");
+    await wait(800);
+    await report("after-same");
+    appViews.command("back");
+    await wait(800);
+    await report("after-back");
+    await js("document.getElementById('external').click()");
+    await wait(800);
+    await report("after-external");
+    await js("window.open('https://example.com/popup', '_blank'); true");
+    await wait(800);
+    await report("after-popup-external");
+    await js("window.open('page2?popup=1', '_blank'); true");
+    await wait(800);
+    await report("after-popup-same");
+  }
+  // Close the window while the app is shown, then again while another is still loading: the
+  // teardown must not touch what the window's closing already destroyed.
+  win?.close();
+  await wait(600);
+  console.log(`[app] closed-shown ok (window ${win ? "still there" : "gone"})`);
+  const slow = flag("dev-app-slow");
+  if (slow) {
+    openWindow(`#/app/${encodeURIComponent(slow)}`);
+    let loading = false;
+    for (let i = 0; i < 100 && !loading; i++) {
+      await wait(50);
+      loading = !!appViews.activeContents()?.isLoading();
+    }
+    console.log(`[app] slow loading ${loading}`);
+    win?.close();
+    await wait(600);
+    console.log(`[app] closed-loading ok (window ${win ? "still there" : "gone"})`);
+  }
+  app.quit();
+}
+
 app.whenReady().then(async () => {
   await store.load();
   store.onChange(applySettings);
@@ -570,6 +700,9 @@ app.whenReady().then(async () => {
   // The main window's session grants nothing (the capsule has its own, capsule.ts).
   electronSession.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   electronSession.defaultSession.setPermissionCheckHandler(() => false);
+  // Apps inside the window: their own partition and its rules (app-views.ts).
+  appViews.setup();
+  nativeTheme.on("updated", () => appViews.retheme());
 
   registerIpc({
     session,
@@ -641,6 +774,10 @@ app.whenReady().then(async () => {
           if (address) void shell.openExternal(address);
         });
       },
+      appViewOpen: openAppView,
+      appViewBounds: (rect) => appViews.setBounds(rect),
+      appViewCommand: (c) => appViews.command(c),
+      appViewClose: () => appViews.hide(),
       onRendered: () => rendered?.(),
     },
   });
@@ -661,6 +798,11 @@ app.whenReady().then(async () => {
     return;
   }
 
+  // The app probe proves the app view only: no key, no capsule, no tray.
+  if (drive && flag("dev-app-probe") !== undefined) {
+    void devAppProbe();
+    return;
+  }
   capsule.create();
   startKeys();
   tray = new AppTray(ASSETS, { open: () => openWindow(), settings: () => openWindow("#/settings"), quit: () => app.quit() });

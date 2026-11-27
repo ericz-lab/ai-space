@@ -22,6 +22,8 @@ export class CatalogService {
   private icons = new Map<string, string | null>();
   /** The addresses of the tiles listed last, by tile id: the page opens by id, never by URL. */
   private addresses = new Map<string, string>();
+  /** The tiles listed last, by id (the app view's bar shows the icon and the name). */
+  private tiles = new Map<string, AppTile>();
 
   constructor(private readonly client: SpaceClient) {}
 
@@ -54,15 +56,29 @@ export class CatalogService {
     }
     const apps = listedApps((Array.isArray(r.data.apps) ? r.data.apps : []).filter(isApp), lang);
     this.addresses.clear();
+    this.tiles.clear();
     const tiles: AppTile[] = [];
     for (const a of apps) {
       const address = appAddress(a.url, this.client.baseUrl, lang);
       if (address) this.addresses.set(a.id, address);
       const { title, description } = localizedApp(a, lang);
       const icon = await this.icon(a.icon);
-      tiles.push({ id: a.id, title, ...(description ? { description } : {}), ...(icon ? { icon } : {}), openable: !!address });
+      const tile: AppTile = { id: a.id, title, ...(description ? { description } : {}), ...(icon ? { icon } : {}), openable: !!address };
+      this.tiles.set(a.id, tile);
+      tiles.push(tile);
     }
     return { ok: true, data: tiles };
+  }
+
+  /** A tile and its address, listing the apps first when the last list did not have it (a reload on the app page). */
+  async app(id: string, lang: Lang): Promise<Result<{ tile: AppTile; address: string }>> {
+    if (!this.addresses.has(id)) {
+      const r = await this.apps(lang);
+      if (!r.ok) return r;
+    }
+    const tile = this.tiles.get(id);
+    const address = this.addresses.get(id);
+    return tile && address ? { ok: true, data: { tile, address } } : { ok: false, problem: { kind: "gone" } };
   }
 
   /** The address of a tile the last list showed. */

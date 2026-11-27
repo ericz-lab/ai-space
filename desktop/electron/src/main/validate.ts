@@ -3,6 +3,7 @@
  * is a positive whole number, an approval key a bounded string, answers a small map of strings.
  * No Electron here.
  */
+import type { AppCommand, Rect } from "../shared/app-view.ts";
 import type { Decision, Place, SpaceInput, WindowControl } from "../shared/ipc.ts";
 
 export const isId = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0 && v < 2 ** 31;
@@ -47,3 +48,14 @@ export function asSpaceInput(v: unknown): SpaceInput | null {
 }
 
 export const asListOpts =(v: unknown): { said?: boolean } => (v && typeof v === "object" && (v as { said?: unknown }).said === true ? { said: true } : {});
+
+export const isAppCommand = (v: unknown): v is AppCommand => typeof v === "string" && ["back", "forward", "reload", "browser"].includes(v);
+
+/** The app view's rectangle from the page: four finite numbers within a sane window size, else null (hide). */
+export function asRect(v: unknown): Rect | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const n = [o.x, o.y, o.width, o.height];
+  if (!n.every((x) => typeof x === "number" && Number.isFinite(x) && Math.abs(x) < 100_000)) return null;
+  return { x: o.x as number, y: o.y as number, width: o.width as number, height: o.height as number };
+}

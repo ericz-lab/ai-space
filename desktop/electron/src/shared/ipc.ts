@@ -4,6 +4,7 @@
  * have no Node, no network and no credential; everything that talks to the Space goes through these
  * calls, and the main process checks every argument and who sent it (src/main/ipc.ts, capsule.ts).
  */
+import type { AppCommand, AppViewState, Rect } from "./app-view.ts";
 import type { AppTile } from "./apps.ts";
 import type { CapsuleView, TryView } from "./capsule.ts";
 import type { PressMode } from "./key-machine.ts";
@@ -73,6 +74,16 @@ export const IPC = {
   apps: "apps:list",
   /** send(id): open the app in the system browser */
   appOpen: "apps:open",
+  /** invoke(id) → Result<AppTile>: show the app in the window's app view (src/main/app-views.ts) */
+  appViewOpen: "appview:open",
+  /** send(Rect | null): where the app view goes, in the page's CSS pixels; null hides it */
+  appViewBounds: "appview:bounds",
+  /** send(AppCommand): back, forward, reload, open in the system browser */
+  appViewCommand: "appview:command",
+  /** send(): the page left the app; hide the view (it stays alive for a quick return) */
+  appViewClose: "appview:close",
+  /** main → renderer: AppViewState of the view shown */
+  appViewState: "appview:state",
 } as const;
 
 /** The capsule page's channels (src/main/capsule.ts). */
@@ -184,6 +195,14 @@ export interface SpaceBridge {
   };
   tasks: { list(): Promise<Result<TaskView[]>>; setEnabled(id: string, enabled: boolean): Promise<Result<true>> };
   apps: { list(): Promise<Result<AppTile[]>>; open(id: string): void };
+  /** The app shown inside the window: a view the main process owns, laid over the page's rectangle. */
+  appView: {
+    open(id: string): Promise<Result<AppTile>>;
+    bounds(rect: Rect | null): void;
+    command(c: AppCommand): void;
+    close(): void;
+    onState(fn: (s: AppViewState) => void): () => void;
+  };
   rendered(): void;
 }
 

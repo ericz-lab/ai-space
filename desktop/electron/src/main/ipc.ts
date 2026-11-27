@@ -7,11 +7,13 @@
 import { BrowserWindow, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, shell } from "electron";
 import { BRAND } from "../brand.ts";
 import { pickLang, t } from "../shared/i18n.ts";
+import type { AppCommand, Rect } from "../shared/app-view.ts";
+import type { AppTile } from "../shared/apps.ts";
 import { IPC, type KeyResult, type MicDevice, type Place, type SettingsView, type SpaceInput, type StatusView } from "../shared/ipc.ts";
 import { safeExternalUrl } from "../shared/platform.ts";
 import type { ClientInfo, Result } from "../shared/types.ts";
 import type { SpaceSession } from "./session.ts";
-import { asAnswers, asListOpts, asSpaceInput, isAppId, isDecision, isId, isKey, isPlace, isTaskId, isWindowControl } from "./validate.ts";
+import { asAnswers, asListOpts, asRect, asSpaceInput, isAppCommand, isAppId, isDecision, isId, isKey, isPlace, isTaskId, isWindowControl } from "./validate.ts";
 
 export type Controller = {
   info(): Promise<ClientInfo>;
@@ -29,6 +31,11 @@ export type Controller = {
   capsuleOpen(text?: string): void;
   capsuleTry(): void;
   openApp(id: string): void;
+  /** Show the app in the window's app view. */
+  appViewOpen(id: string, win: BrowserWindow | null): Promise<Result<AppTile>>;
+  appViewBounds(rect: Rect | null): void;
+  appViewCommand(c: AppCommand): void;
+  appViewClose(): void;
   lang(): "zh" | "en";
   onRendered?: () => void;
 };
@@ -106,6 +113,13 @@ export function registerIpc(o: IpcOptions): void {
   on(IPC.appOpen, (_e, id) => {
     if (isAppId(id)) ctl.openApp(id);
   });
+
+  handle(IPC.appViewOpen, (e, id) => (isAppId(id) ? ctl.appViewOpen(id, BrowserWindow.fromWebContents(e.sender)) : bad));
+  on(IPC.appViewBounds, (_e, rect) => ctl.appViewBounds(asRect(rect)));
+  on(IPC.appViewCommand, (_e, c) => {
+    if (isAppCommand(c)) ctl.appViewCommand(c);
+  });
+  on(IPC.appViewClose, () => ctl.appViewClose());
 
   on(IPC.route, (_e, r) => {
     const thing = r && typeof r === "object" ? (r as { thing?: unknown }).thing : undefined;
