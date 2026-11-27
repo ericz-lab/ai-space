@@ -1,0 +1,155 @@
+/* AI Space — pages one level below home: 全部 / 应用 / 定时 / 设置.
+   Loaded after ui.css. Only tokens from ui.css; every class is as- prefixed. */
+
+/* ---------- 1. Page frame: back · title · one tool ---------- */
+.as-page { flex: 1; min-height: 0; padding: var(--s-5) 0 var(--s-6); }
+
+.as-pagehead {
+  flex: none;
+  display: grid; grid-template-columns: auto 1fr auto;
+  align-items: center; column-gap: var(--s-3);
+}
+.as-pagehead__back { display: flex; align-items: center; gap: var(--s-3); }
+.as-back {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 28px; padding: 0 var(--s-2); margin-left: calc(-1 * var(--s-2));
+  border-radius: 8px;
+  font-size: var(--t-13); line-height: 20px; color: var(--muted);
+  cursor: pointer;
+}
+.as-back svg { width: 14px; height: 14px; }
+.as-back:hover { background: var(--surface-2); color: var(--ink); }
+.as-pagehead__rule { width: 1px; height: 16px; background: var(--hairline-strong); }
+.as-pagehead__title {
+  font-size: var(--t-22); font-weight: 600; line-height: 36px;
+  letter-spacing: -0.01em; color: var(--ink); white-space: nowrap;
+}
+.as-pagehead__tool { justify-self: end; }
+.as-pagehead__tool.as-search { width: 280px; }
+.as-pagehead__note { font-size: var(--t-13); line-height: 20px; color: var(--muted); }
+.as-pagehead__lede { /* sits under the title, aligned with it */
+  grid-column: 2 / -1;
+  font-size: var(--t-13); line-height: 20px; color: var(--muted);
+}
+
+/* ---------- 2. Filter chips (全部) ---------- */
+.as-filters { flex: none; display: flex; align-items: center; gap: var(--s-2); margin-top: var(--s-5); }
+.as-filter {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 28px; padding: 0 var(--s-3);
+  border-radius: 8px;
+  background: transparent; border: 1px solid var(--hairline-strong);
+  font-size: var(--t-13); font-weight: 500; line-height: 1; color: var(--ink);
+  white-space: nowrap; cursor: pointer;
+}
+.as-filter:hover { background: var(--surface); }
+.as-filter__n { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.as-filter--selected, .as-filter--selected:hover { background: var(--accent-wash); border-color: transparent; color: var(--accent); }
+
+/* ---------- 3. Day groups and history rows (全部) ---------- */
+.as-days { flex: 1; min-height: 0; margin-top: var(--s-5); display: flex; flex-direction: column; gap: var(--s-4); }
+.as-day__label { font-size: var(--t-13); font-weight: 500; line-height: 20px; color: var(--muted); margin-bottom: var(--s-2); }
+
+.as-hrow { min-height: 52px; padding-top: 6px; padding-bottom: 6px; gap: var(--s-3); cursor: pointer; }
+.as-hrow:hover { background: var(--bg); }
+.as-hrow .as-leafmark { margin-right: var(--s-1); }
+.as-hrow__title { font-size: var(--t-15); font-weight: 600; line-height: 21px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.as-hrow__said { font-size: var(--t-13); line-height: 18px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.as-hrow__said q { quotes: "「" "」"; }
+.as-hrow__said q::before { margin-left: -0.5em; } /* hang the opening 「 */
+.as-hrow__why { color: var(--danger); }
+.as-hrow__type { flex: none; width: 56px; display: flex; }
+.as-hrow__state { flex: none; width: 64px; text-align: right; font-size: var(--t-13); font-weight: 500; line-height: 20px; }
+.as-hrow__time { flex: none; width: 72px; display: flex; justify-content: flex-end; font-size: var(--t-13); line-height: 20px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.as-hrow__time .as-btn { height: 28px; padding: 0 14px; }
+.as-state--confirm { color: var(--warning); }
+.as-state--live { color: var(--live-text); }
+.as-state--done { color: var(--success); font-weight: 400; }
+.as-state--failed { color: var(--danger); }
+
+/* ---------- 4. App tiles and "what to say" (应用) ---------- */
+.as-block { flex: none; margin-top: var(--s-6); }
+.as-block + .as-block { margin-top: 40px; }
+.as-block .as-section-head { margin-bottom: var(--s-3); }
+
+.as-tiles { /* 8 per row; plates (not the 80px tiles) line up with the column edges */
+  display: grid; grid-template-columns: repeat(8, 80px); justify-content: space-between;
+  row-gap: var(--s-5);
+  margin: 0 -12px;
+}
+.as-tile__plate--add { background: transparent; border: 1px dashed var(--hairline-strong); color: var(--muted); }
+.as-tile--add .as-tile__name { color: var(--muted); }
+
+.as-list--2col { display: grid; grid-template-columns: 1fr 1fr; }
+.as-list--2col .as-row:nth-child(-n+2) { border-top: 0; }
+.as-list--2col .as-row:nth-child(odd) { border-right: 1px solid var(--hairline); }
+.as-sayrow { min-height: 64px; padding-top: var(--s-3); padding-bottom: var(--s-3); gap: var(--s-3); }
+.as-sayrow .as-row__icon { color: var(--ink); }
+.as-sayrow__said { font-size: var(--t-15); line-height: 22px; color: var(--ink); margin-left: -0.5em; white-space: nowrap; }
+.as-sayrow__what { font-size: var(--t-13); line-height: 18px; color: var(--muted); }
+.as-sayrow__app { color: var(--ink); font-weight: 500; }
+
+/* ---------- 5. Scheduled rows (定时) ---------- */
+.as-list-wrap { flex: none; margin-top: var(--s-5); }
+.as-srow { min-height: 68px; padding-top: var(--s-3); padding-bottom: var(--s-3); gap: var(--s-4); }
+.as-srow__when {
+  flex: none; width: 112px;
+  font-size: var(--t-15); font-weight: 600; line-height: 21px; color: var(--ink);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+  align-self: flex-start; padding-top: 1px;
+}
+.as-srow__what { font-size: var(--t-15); line-height: 21px; color: var(--ink); }
+.as-srow__meta { margin-top: 2px; font-size: var(--t-13); line-height: 18px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.as-srow__sep { color: var(--faint); margin: 0 6px; }
+.as-srow--off .as-srow__when,
+.as-srow--off .as-srow__what { color: var(--muted); font-weight: 400; }
+.as-srow--off .as-srow__when { font-weight: 600; }
+
+.as-addhint {
+  display: flex; align-items: center; gap: var(--s-2);
+  margin-top: var(--s-4); padding: 0 var(--s-4);
+  font-size: var(--t-13); line-height: 20px; color: var(--muted);
+}
+.as-addhint b { font-weight: 500; color: var(--ink); }
+
+/* ---------- 6. Settings: nav + pane ---------- */
+.as-settings { flex: 1; min-height: 0; display: flex; gap: var(--s-7); margin-top: var(--s-5); }
+.as-settings .as-nav { flex: none; padding: 0; margin-left: calc(-1 * var(--s-3)); }
+.as-pane { flex: 1; min-width: 0; max-width: 644px; } /* 880 col - 188 nav - 48 gap: right edge meets the column */
+.as-pane__title { font-size: var(--t-17); font-weight: 600; line-height: 24px; color: var(--ink); padding-top: 5px; }
+.as-pane__lede { margin-top: 4px; font-size: var(--t-13); line-height: 20px; color: var(--muted); }
+.as-pane .as-list { margin-top: var(--s-5); }
+.as-pane .as-row { min-height: 56px; }
+
+/* segmented control */
+.as-seg {
+  display: inline-flex; align-items: center; gap: 2px;
+  height: 32px; padding: 2px;
+  background: var(--bg);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-ctl);
+}
+.as-seg__opt {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 26px; padding: 0 var(--s-3);
+  border: 1px solid transparent; border-radius: 8px;
+  font-size: var(--t-13); font-weight: 500; line-height: 1; color: var(--muted);
+  white-space: nowrap; cursor: pointer;
+}
+.as-seg__opt:hover { color: var(--ink); }
+.as-seg__opt--selected { background: var(--surface); border-color: var(--hairline-strong); color: var(--ink); }
+
+/* try it: a dashed leaf slot with a resting wave */
+.as-try { margin-top: var(--s-6); }
+.as-try .as-section-head { margin-bottom: var(--s-2); }
+.as-try__slot {
+  height: 88px;
+  display: flex; align-items: center; justify-content: center; gap: var(--s-3);
+  border: 1px dashed var(--hairline-strong); border-radius: var(--r-leaf);
+  font-size: var(--t-13); line-height: 20px; color: var(--muted);
+}
+.as-try__slot .as-keycap--sm { margin: 0 2px; }
+.as-wave--idle i { background: var(--faint); animation: none; }
+.as-wave--idle i:nth-child(n) { transform: scaleY(.3); }
+.as-wave--idle i:nth-child(3), .as-wave--idle i:nth-child(5) { transform: scaleY(.45); }
+.as-wave--idle i:nth-child(4) { transform: scaleY(.6); }

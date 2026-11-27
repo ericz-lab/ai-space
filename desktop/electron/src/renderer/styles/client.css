@@ -1,0 +1,112 @@
+/* AI Space desktop client — what the client needs beyond the design's ui.css, flow.css and pages.css
+   (copied unchanged from the design, version 14). Only the design's tokens; every class as- prefixed. */
+
+/* ---------- Window chrome ---------- */
+.as-titlebar { -webkit-app-region: drag; user-select: none; }
+.as-titlebar button, .as-titlebar a { -webkit-app-region: no-drag; }
+.as-wc__btn { cursor: default; }
+/* macOS: the native traffic lights sit on the left (the window draws them); the name is centred (home-macos.html). */
+.as-titlebar--mac { position: relative; justify-content: center; padding: 0 16px; }
+.as-titlebar--mac .as-titlebar__brand { color: var(--ink); font-weight: 600; }
+/* The light home is drawn on white (home.html), the other pages on --bg. */
+:root:not([data-theme="dark"]) .as-window--white { background-color: var(--surface); }
+
+/* Both flow.css and pages.css define .as-back; on the detail page keep flow.css's. */
+.as-detail .as-back { gap: 6px; line-height: 1; }
+
+/* ---------- Home ---------- */
+.as-home__recent .as-grid { grid-template-rows: repeat(2, minmax(0, 1fr)); grid-auto-rows: 0; }
+.as-section-head__link { cursor: pointer; }
+.as-footlinks a { cursor: pointer; }
+.as-card--open { cursor: pointer; }
+.as-card--open:hover { border-color: var(--hairline-strong); }
+.as-card--confirm.as-card--open:hover { border-color: var(--warning); }
+.as-card__question { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.as-card__meta .as-card__reason { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.as-say { user-select: none; }
+
+/* A result shown as quiet text on a sheet: the thumbnail when there is no picture of it. */
+.as-sch-text {
+  height: 100%; padding: 8px 10px;
+  display: flex; flex-direction: column; gap: 2px;
+  font-size: 11px; line-height: 16px; color: var(--muted);
+  overflow: hidden;
+}
+.as-sch-text p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.as-sch-text p:first-child { color: var(--ink); font-weight: 500; opacity: .8; }
+
+/* Working without a known share done: a short green segment sweeping the bottom edge. */
+.as-card__progress--sweep::before { width: 28%; animation: as-sweep 1.8s ease-in-out infinite; }
+.as-card--running .as-card__progress--sweep::after { display: none; }
+@keyframes as-sweep { 0% { transform: translateX(-100%); } 100% { transform: translateX(360%); } }
+@media (prefers-reduced-motion: reduce) { .as-card__progress--sweep::before { animation: none; transform: none; } }
+
+/* ---------- State screens (loading, not found, sign-in, unsupported, errors) ---------- */
+.as-state { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-3); padding: 0 var(--s-5) var(--s-8); text-align: center; }
+.as-state__title { font-size: var(--t-22); font-weight: 600; line-height: 30px; letter-spacing: -0.01em; color: var(--ink); }
+.as-state__body { max-width: 480px; font-size: var(--t-13); line-height: 20px; color: var(--muted); }
+.as-state__detail { font-size: var(--t-12); line-height: 18px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.as-state .as-btn { margin-top: var(--s-3); }
+.as-loading { font-size: var(--t-13); color: var(--muted); }
+
+/* Buttons that cannot be used now. */
+.as-btn:disabled { opacity: .4; cursor: default; }
+.as-btn:disabled:hover { opacity: .4; }
+
+/* A failed action's words, under the thing it was about. */
+.as-note { font-size: var(--t-13); line-height: 20px; color: var(--muted); }
+.as-note--danger { color: var(--danger); }
+
+/* ---------- Detail ---------- */
+.as-detail__main { min-height: 0; }
+.as-detail__status--live b { color: var(--live-text); }
+.as-frame { overflow: auto; }
+.as-frame__page--empty { color: var(--muted); font-size: var(--t-15); }
+.as-rail { overflow-y: auto; }
+.as-rail__block > div + div { margin-top: var(--s-3); }
+.as-rail__shot { display: block; margin-top: var(--s-2); max-width: 100%; max-height: 72px; border-radius: var(--r-leaf-sm); border: 1px solid var(--hairline); }
+.as-ask-strip { line-height: 18px; height: auto; min-height: 40px; padding-top: 10px; padding-bottom: 10px; }
+.as-ask-strip svg { flex: none; }
+
+/* A question the run asks: its options as chips (pages.css .as-filter), one or several picked. */
+.as-asks { flex: none; display: flex; flex-direction: column; gap: var(--s-4); margin-top: var(--s-4); }
+.as-ask__q { font-size: var(--t-15); font-weight: 500; line-height: 22px; color: var(--ink); margin-bottom: var(--s-2); }
+.as-ask__opts { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.as-ask__opt { height: auto; min-height: 28px; padding-top: 4px; padding-bottom: 4px; line-height: 18px; text-align: left; }
+
+/* ---------- The result as Markdown, drawn in the frame ---------- */
+.as-md { font-size: var(--t-15); line-height: 26px; color: var(--ink); overflow-wrap: anywhere; }
+.as-md > * + * { margin-top: var(--s-3); }
+.as-md h1, .as-md h2 { font-size: var(--t-17); font-weight: 600; line-height: 24px; }
+.as-md h3, .as-md h4, .as-md h5, .as-md h6 { font-size: var(--t-15); font-weight: 600; line-height: 22px; }
+.as-md * + h1, .as-md * + h2, .as-md * + h3 { margin-top: var(--s-5); }
+.as-md strong { font-weight: 600; }
+.as-md ul, .as-md ol { padding-left: 1.4em; }
+.as-md ul { list-style: disc; }
+.as-md ol { list-style: decimal; }
+.as-md li + li { margin-top: 2px; }
+.as-md li > ul, .as-md li > ol { margin-top: 2px; }
+.as-md li::marker { color: var(--faint); }
+.as-md a { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; cursor: pointer; }
+.as-md a:hover { text-decoration-color: currentColor; }
+.as-md code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88em; padding: 1px 5px; border-radius: 6px; background: var(--surface-2); }
+.as-md pre { padding: var(--s-3) var(--s-4); border-radius: var(--r-ctl); background: var(--surface-2); overflow-x: auto; line-height: 20px; }
+.as-md pre code { padding: 0; background: none; font-size: var(--t-13); }
+.as-md blockquote { margin: 0; padding-left: var(--s-4); border-left: 2px solid var(--hairline-strong); color: var(--muted); }
+.as-md hr { border: 0; border-top: 1px solid var(--hairline); }
+.as-md__table { overflow-x: auto; }
+.as-md table { width: 100%; border-collapse: collapse; font-size: var(--t-15); line-height: 20px; font-variant-numeric: tabular-nums; }
+.as-md th { height: 36px; padding: 0 var(--s-3); text-align: left; font-size: var(--t-13); font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--hairline-strong); white-space: nowrap; }
+.as-md td { height: 48px; padding: 6px var(--s-3); border-bottom: 1px solid var(--hairline); vertical-align: middle; }
+.as-md th:first-child, .as-md td:first-child { padding-left: var(--s-4); }
+.as-md th:last-child, .as-md td:last-child { padding-right: var(--s-4); }
+
+/* ---------- All ---------- */
+.as-days { overflow-y: auto; margin-right: calc(-1 * var(--s-3)); padding-right: var(--s-3); padding-bottom: var(--s-6); }
+.as-days > section { flex: none; }
+.as-filter { background: transparent; }
+.as-hrow__time { width: auto; min-width: 72px; white-space: nowrap; }
+.as-empty { margin-top: var(--s-6); font-size: var(--t-13); color: var(--muted); }
+
+/* ---------- Placeholder pages (phase 2 fills them) ---------- */
+.as-soon { margin-top: var(--s-6); font-size: var(--t-13); line-height: 20px; color: var(--muted); }
