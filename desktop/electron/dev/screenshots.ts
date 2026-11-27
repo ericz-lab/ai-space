@@ -78,6 +78,8 @@ await shot("fake-thread-full-confirm", { url: full.url, route: "/thing/14", step
 await shot("fake-thread-stop-ask", { url: full.url, route: "/thing/12", steps: [{ click: ".as-working .as-btn" }] });
 await shot("fake-thread-delete-ask", { url: full.url, route: "/thing/13", steps: [{ click: ".as-thead__tools .as-btn:last-child" }] });
 await shot("fake-thread-composer-typed", { url: full.url, route: "/thing/13", steps: [{ type: ".as-composer__field", text: "再加一张表：\n按月份\n按大小\n按类型\n按来源\n按日期" }] });
+await shot("fake-app-local-light", { url: full.url, route: "/app/ai-usage" });
+await shot("fake-app-local-dark", { url: full.url, theme: "dark", route: "/app/ai-usage" });
 await shot("fake-thread-helper-open", { url: full.url, route: "/thing/12", steps: [{ click: ".as-helper:nth-of-type(2) .as-helper__head" }] });
 for (const theme of ["light", "dark"] as const) {
   await shot(`fake-scheduled-${theme}`, { url: full.url, theme, route: "/scheduled" });
@@ -124,5 +126,8 @@ if (argv.includes("--real")) {
     await shot(`real-scheduled-${theme}`, { theme, route: "/scheduled" });
     await shot(`real-apps-${theme}`, { theme, route: "/apps" });
   }
+  // Read-only: two real threads (the newest with a helper and one other), apps opened from this computer.
+  for (const id of (argv.find((a) => a.startsWith("--real-threads="))?.slice(15) ?? "").split(",").filter(Boolean)) await shot(`real-thread-${id}`, { route: `/thing/${id}` });
+  for (const id of ["ai-usage", "space-ops", "task-shelf"]) await shot(`real-app-local-${id}`, { route: `/app/${id}` });
 }
 console.log(out);

@@ -142,6 +142,10 @@ describe("keys", () => {
 describe("schedules in words", () => {
   test("every kind, in both languages", () => {
     expect(scheduleWords({ kind: "manual" }, "zh")).toBe("手动");
+    // A "run by hand" job parked on a yearly cron and switched off is not told apart by the Space:
+    // it keeps its real schedule words (and the row reads quieter), never a guessed 手动.
+    expect(scheduleWords({ kind: "cron", expr: "0 9 1 1 *" }, "zh")).not.toBe("手动");
+    expect(scheduleWords({ kind: "cron", expr: "0 9 1 1 *" }, "en")).not.toBe("By hand");
     expect(scheduleWords({ kind: "every", everyMs: 86_400_000 }, "zh")).toBe("每天");
     expect(scheduleWords({ kind: "every", everyMs: 3 * 3_600_000 }, "en")).toBe("Every 3 h");
     expect(scheduleWords({ kind: "every", everyMs: 15 * 60_000 }, "zh")).toBe("每 15 分钟");

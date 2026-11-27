@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { listedTasks, taskLine, type TaskLine } from "../../shared/schedule.ts";
 import { bridge, useApp, useNow, usePolled, useRenderedSignal } from "../app-context.ts";
 import { PageHead } from "../components/PageHead.tsx";
@@ -16,6 +16,18 @@ export function Scheduled() {
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
   useRenderedSignal(!list.loading);
+  const listRef = useRef<HTMLUListElement>(null);
+  // The when column is as wide as its longest label, between 112 and 200 px; longer ones wrap inside it.
+  useLayoutEffect(() => {
+    const ul = listRef.current;
+    if (!ul) return;
+    ul.style.removeProperty("--when-w");
+    const spans = [...ul.querySelectorAll<HTMLElement>(".as-srow__when")];
+    for (const el of spans) el.style.width = "max-content";
+    const widest = Math.max(0, ...spans.map((el) => Math.ceil(el.getBoundingClientRect().width)));
+    for (const el of spans) el.style.removeProperty("width");
+    ul.style.setProperty("--when-w", `${Math.min(200, Math.max(112, widest))}px`);
+  });
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   const shell = (inner: React.ReactNode, head?: React.ReactNode) => (
@@ -53,7 +65,7 @@ export function Scheduled() {
       {lines.length === 0 ? (
         <p className="as-empty">{t("sched.empty")}</p>
       ) : (
-        <ul className="as-list">
+        <ul className="as-list" ref={listRef}>
           {lines.map((l) => (
             <li key={l.id} className={`as-row as-srow${l.enabled ? "" : " as-srow--off"}`}>
               <span className="as-srow__when" title={l.when}>

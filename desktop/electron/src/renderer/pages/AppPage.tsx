@@ -2,8 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type AppViewState, appWindowTitle } from "../../shared/app-view.ts";
 import type { AppTile } from "../../shared/apps.ts";
 import type { Key } from "../../shared/i18n.ts";
+import { AppMark } from "./Apps.tsx";
 import { bridge, useApp, useRenderedSignal } from "../app-context.ts";
-import { AppsGlyph, BackArrowSmall, NavBack, NavForward, OpenOutside, Reload } from "../components/icons.tsx";
+import { BackArrowSmall, NavBack, NavForward, OpenOutside, Reload } from "../components/icons.tsx";
 import { Window } from "../components/Window.tsx";
 
 /**
@@ -85,15 +86,11 @@ export function AppPage({ id }: { id: string }) {
         </a>
         <span className="as-pagehead__rule" />
         <span className="as-appbar__app">
-          {tile?.icon?.kind === "image" ? (
-            <img className="as-appbar__icon" src={tile.icon.src} alt="" />
-          ) : tile?.icon?.kind === "emoji" ? (
-            <span className="as-appbar__emoji">{tile.icon.text}</span>
-          ) : tile ? (
+          {tile && (
             <span className="as-appbar__glyph">
-              <AppsGlyph />
+              <AppMark app={tile} />
             </span>
-          ) : null}
+          )}
           <span className="as-appbar__name">{tile?.title ?? ""}</span>
         </span>
         <span className="as-titlebar__spacer" />
