@@ -141,8 +141,9 @@ function micPermission(): MicPermission {
 }
 
 /** Why the capsule should type instead of listening, or null when speech can work. */
-async function speechBlocked(): Promise<TypingReason | null> {
-  const mic = micPermission();
+async function speechBlocked(micOff = false): Promise<TypingReason | null> {
+  // The audio comes from elsewhere (the developer drive): the microphone's permission does not matter.
+  const mic = micOff ? "granted" : micPermission();
   if (mic === "denied" || mic === "restricted") return "mic-denied";
   if (mic === "not-determined" && process.platform === "darwin") {
     const ok = await systemPreferences.askForMediaAccess("microphone").catch(() => false);
@@ -205,7 +206,7 @@ let keys: KeyWatcher | null = null;
 let tray: AppTray | null = null;
 let recordingKey = false;
 
-const flow = new CapsuleFlow({
+const flow: CapsuleFlow = new CapsuleFlow({
   push: (v) => {
     capsule.push({ ...v, lang: lang() });
     if (app.isReady() && !shotMode) escWhileShown(v.phase !== "hidden");
@@ -234,7 +235,7 @@ const flow = new CapsuleFlow({
       },
     };
   },
-  voice: speechBlocked,
+  voice: (): Promise<TypingReason | null> => speechBlocked(!!flow.state.micOff),
   send: async (req) => sendOrder((await session.get()).client, req),
   followUp: () => (mainShowing() && currentThing ? { topic: currentThing.id, title: currentThing.title } : null),
   settings: () => {
@@ -272,7 +273,8 @@ function startKeys(): void {
   const s = store.get();
   keys = new SystemKeyWatcher(s.pressMode, (effect) => {
     if (recordingKey) return;
-    if (effect === "start") flow.start();
+    // The developer drive never opens the microphone: it proves the key, not the voice.
+    if (effect === "start") flow.start(drive ? { micOff: true } : {});
     else if (effect === "finish") void flow.finish();
     else if (effect === "type") flow.tap();
     else flow.cancel();

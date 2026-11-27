@@ -420,6 +420,7 @@ function Device({ view, status, setView, refreshStatus }: PaneCtx) {
         <p className="as-callout">{t("settings.space.fromEnv", { url: view.spaceFromEnv })}</p>
       ) : null}
       <ul className="as-list">
+        {!view.spaceFromEnv && (
         <Row label={t("settings.space.which")}>
           <Seg
             value={kind}
@@ -433,7 +434,8 @@ function Device({ view, status, setView, refreshStatus }: PaneCtx) {
             }}
           />
         </Row>
-        {kind === "remote" && (
+        )}
+        {kind === "remote" && !view.spaceFromEnv && (
           <>
             <li className="as-row as-row--field">
               <label className="as-field">

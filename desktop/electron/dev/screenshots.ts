@@ -71,7 +71,8 @@ for (const theme of ["light", "dark"] as const) {
   }
 }
 for (const section of ["general", "voice", "look", "device", "advanced", "about"]) await shot(`fake-settings-${section}`, { url: full.url, route: `/settings/${section}` });
-await shot("fake-settings-device-remote", { url: full.url, route: "/settings/device", settings: { space: { kind: "remote", url: "https://space.example.com" } } });
+// The Space from the settings (no AI_SPACE_URL): a remote address where nothing answers.
+await shot("fake-settings-device-remote", { route: "/settings/device", settings: { space: { kind: "remote", url: "https://127.0.0.1:9" } } });
 await shot("fake-settings-keys-no-hook", { url: full.url, route: "/settings/keys", hook: "permission" });
 await shot("fake-settings-keys-wayland", { url: full.url, route: "/settings/keys", hook: "wayland", platform: "linux" });
 await shot("fake-settings-keys-toggle", { url: full.url, route: "/settings/keys", settings: { pressMode: "toggle", reviewBeforeSend: true } });
