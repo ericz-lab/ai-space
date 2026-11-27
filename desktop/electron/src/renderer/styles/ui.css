@@ -461,12 +461,12 @@ svg { display: block; flex: none; }
 .as-switch::after {
   content: ""; position: absolute; top: 2px; left: 2px;
   width: 16px; height: 16px; border-radius: 50%;
-  background: var(--surface);
-  border: 1px solid var(--hairline-strong);
+  background: var(--faint); /* a grey knob reads on both themes; --surface vanished on the dark track */
+  border: 1px solid transparent;
   transition: transform .15s;
 }
 .as-switch--on { background: var(--accent); border-color: var(--accent); }
-.as-switch--on::after { transform: translateX(14px); border-color: transparent; background: #fff; }
+.as-switch--on::after { transform: translateX(14px); border-color: transparent; background: var(--on-ink); }
 
 .as-input {
   display: flex; align-items: center; gap: var(--s-2);

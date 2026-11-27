@@ -1,0 +1,146 @@
+/* AI Space — app glyphs without a backing plate (应用 · 新图标) and an app opened inside the client.
+   Linked after ui.css + pages.css. Only tokens from ui.css, except the glyph hues in section 0,
+   which only the colour alternative (apps-glyph-color) uses. */
+
+/* ---------- 0. Glyph hues (colour alternative only) ---------- */
+:root {
+  --g-blue:   #4A6A9C;
+  --g-teal:   #3A7C76;
+  --g-green:  #557A3A;
+  --g-ochre:  #96702A;
+  --g-rust:   #A45738;
+  --g-rose:   #9C4D68;
+  --g-violet: #6A589C;
+  --g-slate:  #5A6878;
+}
+:root[data-theme="dark"], [data-theme="dark"] {
+  --g-blue:   #8EA8D4;
+  --g-teal:   #7DB7B0;
+  --g-green:  #9CBE7E;
+  --g-ochre:  #D2AA62;
+  --g-rust:   #D9917A;
+  --g-rose:   #D48BA5;
+  --g-violet: #A898D6;
+  --g-slate:  #A0ADBB;
+}
+
+/* ---------- 1. Glyph grid (apps-glyph*) ---------- */
+.ag-grid {
+  display: grid; grid-template-columns: repeat(8, minmax(0, 1fr));
+  row-gap: var(--s-3);
+  margin: 0 calc(-1 * var(--s-2)); /* the wash may reach past the column; glyphs stay inside it */
+}
+.ag-cell {
+  min-width: 0;
+  display: flex; flex-direction: column; align-items: center;
+  padding: 10px var(--s-2) var(--s-3);
+  border-radius: var(--r-card);
+  color: var(--ink);
+  cursor: pointer;
+}
+.ag-cell:hover, .ag-cell.is-hover { background: var(--surface-2); }
+/* dark: --surface-2 sits below --surface and barely shows on --bg, so the wash steps up one token */
+[data-theme="dark"] .ag-cell:hover, [data-theme="dark"] .ag-cell.is-hover { background: var(--surface); }
+.ag-cell:hover, .ag-cell.is-hover { --ag-under: var(--surface-2); } /* glyph parts that mask a line follow the wash */
+[data-theme="dark"] .ag-cell:hover, [data-theme="dark"] .ag-cell.is-hover { --ag-under: var(--surface); }
+.ag-glyph {
+  width: 64px; height: 52px;
+  display: flex; align-items: center; justify-content: center;
+}
+.ag-glyph svg { width: 28px; height: 28px; }
+.ag-name {
+  display: block; width: 100%; margin-top: 2px;
+  font-size: var(--t-13); line-height: 18px; color: var(--ink);
+  text-align: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; /* block + text-align: a long name loses its END, never its start */
+}
+.ag-cell--add, .ag-cell--add .ag-name { color: var(--muted); }
+
+/* colour alternative: each glyph in its own quiet hue, names stay ink */
+.ag-color .ag-cell[data-hue] .ag-glyph { color: var(--hue); }
+.ag-cell[data-hue="blue"]   { --hue: var(--g-blue); }
+.ag-cell[data-hue="teal"]   { --hue: var(--g-teal); }
+.ag-cell[data-hue="green"]  { --hue: var(--g-green); }
+.ag-cell[data-hue="ochre"]  { --hue: var(--g-ochre); }
+.ag-cell[data-hue="rust"]   { --hue: var(--g-rust); }
+.ag-cell[data-hue="rose"]   { --hue: var(--g-rose); }
+.ag-cell[data-hue="violet"] { --hue: var(--g-violet); }
+.ag-cell[data-hue="slate"]  { --hue: var(--g-slate); }
+
+/* ---------- 2. App opened inside the client (app-open*) ---------- */
+.ao-bar {
+  position: relative; flex: none;
+  height: 40px;
+  display: flex; align-items: center; gap: var(--s-3);
+  padding: 0 var(--s-3) 0 var(--s-5);
+  background: var(--bg);
+  border-bottom: 1px solid var(--hairline);
+}
+.ao-bar__rule { width: 1px; height: 16px; background: var(--hairline-strong); }
+.ao-bar__app { display: flex; align-items: center; gap: var(--s-2); font-size: var(--t-13); font-weight: 600; line-height: 20px; color: var(--ink); }
+.ao-bar__app svg { width: 16px; height: 16px; }
+.ao-bar__tools { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.ao-ibtn {
+  width: 30px; height: 28px; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--muted);
+}
+.ao-ibtn svg { width: 16px; height: 16px; }
+.ao-ibtn:hover { background: var(--surface-2); color: var(--ink); }
+.ao-ibtn--off, .ao-ibtn--off:hover { color: var(--hairline-strong); background: none; cursor: default; }
+.ao-bar__load { position: absolute; left: 0; bottom: -1px; height: 2px; width: 40%; background: var(--live); }
+
+/* the app's own page: fills the window edge to edge */
+.ao-page { flex: 1; min-height: 0; display: flex; background: var(--surface); }
+.ao-loading {
+  flex: 1; min-height: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-3);
+  background: var(--surface);
+  font-size: var(--t-13); line-height: 20px; color: var(--muted);
+}
+.ao-loading svg { width: 40px; height: 40px; color: var(--faint); }
+
+/* schematic to-do app (its own rhythm: sidebar of lists, round checks, tighter rows) */
+.td-side {
+  flex: none; width: 224px;
+  padding: var(--s-5) var(--s-3);
+  background: var(--bg);
+  border-right: 1px solid var(--hairline);
+}
+.td-side__label { padding: 0 var(--s-3); margin-bottom: var(--s-2); font-size: var(--t-12); font-weight: 500; line-height: 18px; color: var(--faint); letter-spacing: .04em; }
+.td-list {
+  display: flex; align-items: center; gap: 10px;
+  height: 34px; padding: 0 var(--s-3);
+  border-radius: 6px;
+  font-size: var(--t-13); line-height: 20px; color: var(--muted);
+}
+.td-list i { width: 8px; height: 8px; border-radius: 50%; background: var(--hairline-strong); }
+.td-list b { margin-left: auto; font-weight: 400; color: var(--faint); font-variant-numeric: tabular-nums; }
+.td-list--on { background: var(--surface-2); color: var(--ink); font-weight: 500; }
+.td-list--on i { background: var(--ink); }
+
+.td-main { flex: 1; min-width: 0; padding: 36px 56px 0; }
+.td-main__inner { max-width: 640px; }
+.td-h { font-size: var(--t-22); font-weight: 600; line-height: 30px; color: var(--ink); }
+.td-sub { margin-top: 2px; font-size: var(--t-13); line-height: 20px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.td-add {
+  display: flex; align-items: center; gap: var(--s-3);
+  height: 44px; margin-top: var(--s-5); padding: 0 var(--s-3);
+  border: 1px dashed var(--hairline-strong); border-radius: 8px;
+  font-size: var(--t-15); color: var(--faint);
+}
+.td-add svg { width: 16px; height: 16px; }
+.td-items { margin-top: var(--s-3); }
+.td-item {
+  display: flex; align-items: center; gap: var(--s-3);
+  height: 46px; padding: 0 var(--s-3);
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--t-15); color: var(--ink);
+}
+.td-check { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--hairline-strong); display: flex; align-items: center; justify-content: center; }
+.td-check svg { width: 10px; height: 10px; color: var(--on-ink); }
+.td-item__due { margin-left: auto; font-size: var(--t-12); color: var(--faint); font-variant-numeric: tabular-nums; }
+.td-item__due--soon { color: var(--muted); }
+.td-item--done { color: var(--faint); text-decoration: line-through; text-decoration-color: var(--faint); }
+.td-item--done .td-check { background: var(--faint); border-color: var(--faint); }
+.td-done-label { margin-top: var(--s-5); padding: 0 var(--s-3); font-size: var(--t-12); font-weight: 500; line-height: 18px; color: var(--faint); }

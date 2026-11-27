@@ -11,7 +11,8 @@
  *   renderer/capsule.html       the capsule's page (src/renderer/capsule.html)
  *   renderer/capsule.js         its React app (src/renderer/capsule.tsx)
  *   renderer/capsule-worklet.js the microphone's AudioWorklet (src/renderer/capsule-worklet.ts)
- *   renderer/styles/*.css       the design's ui.css, flow.css, pages.css and the client's client.css
+ *   renderer/styles/*.css       the design's ui.css, flow.css, pages.css, thread.css, apps-glyph.css
+ *                               and the client's client.css
  *
  * Electron is only the runtime: Bun bundles everything, no other build tool.
  */
@@ -47,7 +48,7 @@ export async function buildElectron(opts: { minify?: boolean } = {}): Promise<st
   await bundle(join(src, "renderer", "capsule-worklet.ts"), join(DIST, "renderer", "capsule-worklet.js"), { target: "browser", format: "esm", minify: opts.minify ?? true });
   await cp(join(src, "renderer", "index.html"), join(DIST, "renderer", "index.html"));
   await cp(join(src, "renderer", "capsule.html"), join(DIST, "renderer", "capsule.html"));
-  for (const css of ["ui.css", "flow.css", "pages.css", "client.css"]) await cp(join(src, "renderer", "styles", css), join(DIST, "renderer", "styles", css));
+  for (const css of ["ui.css", "flow.css", "pages.css", "thread.css", "apps-glyph.css", "client.css"]) await cp(join(src, "renderer", "styles", css), join(DIST, "renderer", "styles", css));
   console.error(`[electron] built → ${DIST}`);
   return DIST;
 }
