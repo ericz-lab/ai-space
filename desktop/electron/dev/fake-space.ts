@@ -17,6 +17,16 @@
  *                                      answers the first order; an unknown topic is 404)
  *   GET  /api/tasks, PATCH /api/tasks/:id {enabled}, GET /api/tasks/:id/runs
  *   GET  /api/apps, GET /api/apps/:id/icon
+ *
+ * The app view (dev/app-view-check.ts) adds an app page on the Space's own origin and a record of
+ * which requests carried a credential:
+ *   GET  /apps/notes/, /apps/notes/page2   a probe page: a same-origin link, an external link, a
+ *                                          target=_blank link, and on load a fetch, an SSE stream
+ *                                          and a WebSocket back to the Space, written into #log
+ *   GET  /apps/notes/probe, /apps/notes/sse, WS /apps/notes/ws   answer "auth=yes|no"
+ *   GET  /_space/apps/gw                   303 to `gatewayUrl` (as the package gateway's ticket)
+ *   GET  /apps/notes/slow                  the probe page after 4 s (closing the window mid-load)
+ * `requireAuth`: those paths want that bearer (a page load without it is sent to `/?next=`).
  */
 const MIN = 60_000;
 
@@ -28,6 +38,8 @@ export type FakeSpace = {
   url: string;
   port: number;
   calls: { method: string; path: string; body: unknown; auth: string | null; origin: string | null }[];
+  /** Requests to the app paths (/apps/…, /_space/…): did they carry an Authorization header? */
+  hits: { method: string; path: string; kind: string; auth: string | null }[];
   /** Live speech sessions: what the client sent. */
   live: { start: unknown; audioBytes: number; stopped: boolean; cancelled: boolean; origin: string | null; auth: string | null }[];
   stop: () => void;
@@ -97,7 +109,24 @@ function fixtures(now: number) {
   return { topics, said, result, runEvents };
 }
 
-export function startFakeSpace(opts: { port?: number; mode?: FakeMode; now?: () => number; speech?: FakeSpeech; framesPerPartial?: number; loadingMs?: number; ordersStatus?: number } = {}): FakeSpace {
+/** The probe page an app view loads (see the file's comment). */
+export function probePage(title: string, extra = ""): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head>
+<body style="font:15px/1.5 system-ui;padding:28px;color:#222;background:#f6f3ea">
+<h1 style="margin:0 0 12px">${title}</h1>
+<p><a id="same" href="page2">Same-origin page</a> · <a id="external" href="https://example.com/outside">An external site</a> · <a id="blank" target="_blank" href="https://example.com/blank">target=_blank</a></p>
+<pre id="log" style="background:#fff;padding:12px;border-radius:8px"></pre>
+<script>
+const log = (s) => { document.getElementById("log").textContent += s + "\\n"; };
+log("bridge " + typeof window.space + ", require " + typeof require + ", process " + typeof process);
+fetch("/apps/notes/probe?kind=fetch").then((r) => r.text()).then((t) => log("fetch " + t), (e) => log("fetch failed " + e));
+const es = new EventSource("/apps/notes/sse"); es.onmessage = (e) => { log("sse " + e.data); es.close(); };
+const ws = new WebSocket("ws://" + location.host + "/apps/notes/ws?kind=ws"); ws.onmessage = (e) => { log("ws " + e.data); ws.close(); };
+${extra}
+</script></body></html>`;
+}
+
+export function startFakeSpace(opts: { port?: number; mode?: FakeMode; now?: () => number; speech?: FakeSpeech; framesPerPartial?: number; loadingMs?: number; ordersStatus?: number; extraApps?: Record<string, unknown>[]; gatewayUrl?: string; requireAuth?: string } = {}): FakeSpace {
   const mode = opts.mode ?? "full";
   const speech = opts.speech ?? "live";
   const live: FakeSpace["live"] = [];
@@ -109,11 +138,12 @@ export function startFakeSpace(opts: { port?: number; mode?: FakeMode; now?: () 
   let topics = mode === "full" ? fx.topics : [];
   const resolved = new Set<string>();
   const tasks = mode === "full" ? taskFixtures(now()) : [];
-  const apps = mode === "full" ? appFixtures() : [];
+  const apps = mode === "full" ? [...appFixtures(), ...(opts.extraApps ?? [])] : [];
+  const hits: FakeSpace["hits"] = [];
   const created = new Map<string, { id: number; label: string; topic: number }>();
   let nextOrder = 900;
 
-  type LiveData = { i: number; lang: "zh" | "en"; frames: number; seg: number; text: string; ready: boolean };
+  type LiveData = { i: number; lang: "zh" | "en"; frames: number; seg: number; text: string; ready: boolean; probe?: string };
   const server = Bun.serve<LiveData, never>({
     port: opts.port ?? 0,
     hostname: "127.0.0.1",
@@ -130,6 +160,28 @@ export function startFakeSpace(opts: { port?: number; mode?: FakeMode; now?: () 
         if (srv.upgrade(req, { data: { i: live.length - 1, lang: "zh", frames: 0, seg: 0, text: "", ready: false } })) return undefined;
         return json({ ok: false, error: "upgrade failed" }, 400);
       }
+      if (mode === "full" && (path.startsWith("/apps/") || path.startsWith("/_space/"))) {
+        const auth = req.headers.get("authorization");
+        const kind = url.searchParams.get("kind") ?? (req.headers.get("upgrade") ? "ws" : (req.headers.get("sec-fetch-dest") ?? ""));
+        hits.push({ method: req.method, path, kind, auth });
+        const signed = !opts.requireAuth || auth === `Bearer ${opts.requireAuth}`;
+        if (!signed) {
+          if (req.method === "GET" && req.headers.get("sec-fetch-mode") === "navigate") return new Response(null, { status: 302, headers: { location: `/?next=${encodeURIComponent(path)}` } });
+          return json({ ok: false, error: "sign-in required", auth: "signed-out" }, 401);
+        }
+        const yes = `auth=${auth ? "yes" : "no"}`;
+        if (path === "/apps/notes/ws") {
+          if (srv.upgrade(req, { data: { i: -1, lang: "zh", frames: 0, seg: 0, text: "", ready: false, probe: yes } })) return undefined;
+          return json({ ok: false, error: "upgrade failed" }, 400);
+        }
+        if (path === "/apps/notes/slow") return new Promise<Response>((res) => setTimeout(() => res(new Response(probePage("Slow"), { headers: { "content-type": "text/html; charset=utf-8" } })), 4000));
+        if (path === "/apps/notes/probe") return new Response(yes, { headers: { "content-type": "text/plain" } });
+        if (path === "/apps/notes/sse") return new Response(`data: ${yes}\n\n`, { headers: { "content-type": "text/event-stream" } });
+        if (path === "/apps/notes/" || path === "/apps/notes/page2") return new Response(probePage(path.endsWith("page2") ? "Notes, page 2" : "Notes"), { headers: { "content-type": "text/html; charset=utf-8" } });
+        if (path === "/_space/apps/gw" && opts.gatewayUrl) return new Response(null, { status: 303, headers: { location: opts.gatewayUrl } });
+        return new Response("not found", { status: 404 });
+      }
+      if (path === "/" && url.searchParams.has("next")) return new Response("<!doctype html><title>Sign in</title><p>Sign in", { headers: { "content-type": "text/html" } });
       const isJson = (req.headers.get("content-type") ?? "").includes("json");
       const body = req.method === "GET" ? undefined : isJson ? await req.json().catch(() => undefined) : undefined;
       if (req.method !== "GET") calls.push({ method: req.method, path, body, auth: req.headers.get("authorization"), origin: req.headers.get("origin") });
@@ -231,8 +283,12 @@ export function startFakeSpace(opts: { port?: number; mode?: FakeMode; now?: () 
       return json({ ok: false, error: "not found" }, 404);
     },
     websocket: {
+      open(ws) {
+        if (ws.data.probe) ws.send(ws.data.probe);
+      },
       message(ws, msg) {
         const d = ws.data;
+        if (d.probe) return;
         const rec = live[d.i]!;
         const heard = FAKE_HEARD[d.lang];
         if (typeof msg === "string") {
@@ -272,7 +328,7 @@ export function startFakeSpace(opts: { port?: number; mode?: FakeMode; now?: () 
       },
     },
   });
-  return { url: `http://127.0.0.1:${server.port}`, port: server.port!, calls, live, stop: () => server.stop(true) };
+  return { url: `http://127.0.0.1:${server.port}`, port: server.port!, calls, hits, live, stop: () => server.stop(true) };
 }
 
 if (import.meta.main) {
