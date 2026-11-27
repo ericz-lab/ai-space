@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { askWords } from "../../shared/things.ts";
+import { askWords, isQuestion } from "../../shared/things.ts";
 import { durationWords, type StopTarget, type ThreadItem } from "../../shared/thread.ts";
 import { clock, instant, rowTime, whenLabel } from "../../shared/time.ts";
 import type { Approval, TopicState } from "../../shared/types.ts";
@@ -305,6 +305,8 @@ export function Thing({ id }: { id: number }) {
   const state = topic.state;
   const working = list.find((i): i is Extract<ThreadItem, { kind: "working" }> => i.kind === "working");
   const hasAsk = list.some((i) => i.kind === "ask");
+  // As on the list: waiting with nothing to confirm (a question, or no approval yet) is 等你回答.
+  const word = state === "needs-you" && !list.some((i) => i.kind === "ask" && !isQuestion(i.approval)) ? "asking" : state;
   const when = state === "working" && working?.since ? t("thread.started", { time: clock(working.since) }) : whenLabel(instant(topic.lastActiveAt), now, lang);
   const remove = () =>
     void act.run(async () => {
@@ -329,7 +331,7 @@ export function Thing({ id }: { id: number }) {
                 <p className={`as-detail__status ${STATUS_CLASS[state] ?? ""}`}>
                   <LeafMark state={state} />
                   <b>
-                    <span className={STATE_WORD[state]}>{t(`state.${state}`)}</span>
+                    <span className={STATE_WORD[state]}>{t(`state.${word}`)}</span>
                   </b>
                   <span className="as-detail__sep">·</span>
                   <span>{when}</span>

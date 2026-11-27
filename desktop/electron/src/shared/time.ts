@@ -69,7 +69,7 @@ export function relativeTime(ms: number, now: number, lang: Lang): string {
   return dateLabel(ms, now, lang);
 }
 
-/** The day group of the All page: today, yesterday, earlier this week, last week, else its month. */
+/** The day group of the home list: today, yesterday, earlier this week, last week, else its month. */
 export type DayGroup = { key: string; kind: "today" | "yesterday" | "thisWeek" | "lastWeek" | "month"; year: number; month: number };
 
 export function dayGroup(ms: number, now: number): DayGroup {

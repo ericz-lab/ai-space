@@ -1,26 +1,11 @@
 /**
  * A "thing" (事) is one Orders topic: what the person asked for, its state and its result.
- * This file turns the API's topics into what the screens draw: the order of the cards, a card's
- * look, the filters and search of the All page, and the result text. Pure, no I/O.
+ * This file turns the API's topics into what the home list draws: its rows, filters, search and
+ * day groups, and the words of an approval. Pure, no I/O.
  */
 import type { StepLine } from "./thread.ts";
-import type { Approval, Delegation, Topic, TopicItem, TopicState, TranscriptMessage } from "./types.ts";
+import type { Approval, Topic, TopicItem, TopicState } from "./types.ts";
 import { instant } from "./time.ts";
-
-/** needs-you first, then working, then the most recently active. */
-const RANK: Record<TopicState, number> = { "needs-you": 0, working: 1, done: 2, failed: 2 };
-
-export function sortTopics<T extends { topic: Topic } | Topic>(items: readonly T[]): T[] {
-  const topicOf = (x: T): Topic => ("topic" in x ? x.topic : x) as Topic;
-  return [...items].sort((a, b) => {
-    const ta = topicOf(a);
-    const tb = topicOf(b);
-    const r = (RANK[ta.state] ?? 3) - (RANK[tb.state] ?? 3);
-    if (r) return r;
-    const d = (instant(tb.lastActiveAt) || 0) - (instant(ta.lastActiveAt) || 0);
-    return d || tb.id - ta.id;
-  });
-}
 
 // ------------------------------------------------------------------ the Director's status line
 
@@ -35,22 +20,6 @@ export function stripStatus(text: string): string {
     while (lines.length && !lines[lines.length - 1]!.trim()) lines.pop();
   }
   return lines.join("\n");
-}
-
-/**
- * The result of a topic: the Director's last reply in the session transcript, its last text part
- * (the earlier parts restate the order and narrate the work), status line taken out. A delivered
- * delegation result (`〔Delegation #N …〕`) is the person's side of the transcript, not a reply.
- */
-export function resultOf(messages: readonly TranscriptMessage[]): string | null {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i]!;
-    if (m.role !== "ai") continue;
-    const texts = (m.steps ?? []).filter((s) => s.kind === "text" && typeof s.text === "string" && stripStatus(s.text).trim()).map((s) => s.text as string);
-    const text = stripStatus(texts.length ? texts[texts.length - 1]! : m.text).trim();
-    if (text) return text;
-  }
-  return null;
 }
 
 // ------------------------------------------------------------------ plain text from Markdown
@@ -86,27 +55,6 @@ export function plainLines(md: string, max = 6): string[] {
     if (out.length >= max) break;
   }
   return out;
-}
-
-/** The last thing a text says, one line: what a waiting reply asks. */
-export function lastLine(md: string): string {
-  const lines = plainLines(stripStatus(md), Number.MAX_SAFE_INTEGER);
-  return lines[lines.length - 1] ?? "";
-}
-
-// ------------------------------------------------------------------ what a thing waits on
-
-/**
- * What a delegate waits on is listed as `<member title>: <what>` by the Space. The agents stay
- * hidden in this client, so the member's name is taken off.
- */
-export function withoutMember(line: string, delegations: readonly Delegation[] = []): string {
-  for (const d of delegations) {
-    for (const name of [d.to.title, d.to.role]) {
-      if (name && line.startsWith(`${name}: `)) return line.slice(name.length + 2);
-    }
-  }
-  return line;
 }
 
 /** An approval that asks to choose (AskUserQuestion), not a plain yes or no. */

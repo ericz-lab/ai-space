@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { byRecent, filterCounts, groupBy, lastLine, matchesFilter, matchesSearch, plainLines, resendTarget, resultOf, sortTopics, stripStatus, withoutMember, listRows, askWords, failReason } from "./things.ts";
+import { byRecent, filterCounts, groupBy, matchesFilter, matchesSearch, plainLines, resendTarget, stripStatus, listRows, askWords, failReason } from "./things.ts";
 import type { Approval, Topic } from "./types.ts";
 
 const topic = (over: Partial<Topic> & { id: number }): Topic => ({
@@ -15,43 +15,12 @@ const topic = (over: Partial<Topic> & { id: number }): Topic => ({
 });
 const approval = (over: Partial<Approval> = {}): Approval => ({ key: "k1", topicId: 1, requestId: "r1", tool: "Bash", title: "要发给 3 个人，确认吗？", detail: "", delegate: false, ...over });
 
-describe("order of the cards", () => {
-  test("needs-you, then working, then most recent", () => {
-    const sorted = sortTopics([
-      topic({ id: 1, state: "done", lastActiveAt: "2026-11-26T10:00:00.000Z" }),
-      topic({ id: 2, state: "working", lastActiveAt: "2026-11-20T10:00:00.000Z" }),
-      topic({ id: 3, state: "failed", lastActiveAt: "2026-11-26T11:00:00.000Z" }),
-      topic({ id: 4, state: "needs-you", lastActiveAt: "2026-11-01T10:00:00.000Z" }),
-      topic({ id: 5, state: "working", lastActiveAt: "2026-11-25T10:00:00.000Z" }),
-    ]);
-    expect(sorted.map((t) => t.id)).toEqual([4, 5, 2, 3, 1]);
-  });
-  test("items sort by their topic too", () => {
-    const items = [{ topic: topic({ id: 1 }), approvals: [] }, { topic: topic({ id: 2, state: "needs-you" }), approvals: [] }];
-    expect(sortTopics(items).map((i) => i.topic.id)).toEqual([2, 1]);
-  });
-});
-
-describe("the status line and the result", () => {
+describe("the status line", () => {
   test("stripped in its forms", () => {
     expect(stripStatus("好了。\n\n〔状态: done〕")).toBe("好了。");
     expect(stripStatus("ok\n[status：needs-you · 负责人: x]\n")).toBe("ok");
     expect(stripStatus("no line")).toBe("no line");
     expect(stripStatus("〔状态: done〕 in the middle\nmore")).toBe("〔状态: done〕 in the middle\nmore");
-  });
-  test("the last text part of the Director's last reply", () => {
-    const r = resultOf([
-      { role: "user", text: "q1" },
-      { role: "ai", text: "old" },
-      { role: "user", text: "q2" },
-      { role: "ai", text: "口谕：看一下。\n\n记录查完了。\n〔状态: done〕", steps: [{ kind: "text", text: "口谕：看一下。" }, { kind: "tool", name: "Bash" }, { kind: "text", text: "记录查完了。\n〔状态: done〕" }] },
-    ]);
-    expect(r).toBe("记录查完了。");
-  });
-  test("a reply without steps is its text; none at all is null", () => {
-    expect(resultOf([{ role: "ai", text: "答案\n〔状态: done〕" }])).toBe("答案");
-    expect(resultOf([{ role: "user", text: "x" }])).toBeNull();
-    expect(resultOf([{ role: "ai", text: "〔状态: working〕" }, { role: "user", text: "x" }])).toBeNull();
   });
 });
 
@@ -59,7 +28,6 @@ describe("plain text of Markdown", () => {
   test("marks, links and tables go", () => {
     expect(plainLines("## 三家对比\n\n| 产品 | 价 |\n|---|---|\n| **A** | ¥29 |\n\n- [官网](https://x)\n```\ncode\n```")).toEqual(["三家对比", "产品  价", "A  ¥29", "· 官网", "code"]);
     expect(plainLines("a\nb\nc", 2)).toEqual(["a", "b"]);
-    expect(lastLine("说明。\n\n你选哪个？\n〔状态: needs-you〕")).toBe("你选哪个？");
   });
 });
 
@@ -112,7 +80,6 @@ describe("the list's rows", () => {
     expect(askWords(approval({ tool: "Edit", title: "/Users/me/项目/周报.md", detail: "" }))).toEqual({ kind: "edit", name: "周报.md", reason: "" });
     expect(askWords(approval({ tool: "WebFetch", title: "https://www.example.com/a", detail: "" }))).toMatchObject({ kind: "web", name: "example.com" });
     expect(askWords(approval({ tool: "Mystery", title: "?", detail: "" })).kind).toBe("other");
-    expect(withoutMember("Engineer: 可以吗？", [{ id: 1, state: "waiting", to: { agent: "a", role: "engineer", title: "Engineer", machine: "", runId: "r" } }])).toBe("可以吗？");
   });
 });
 

@@ -175,8 +175,8 @@ function fixtures(now: number) {
   return { topics, said, result, runEvents, threads };
 }
 
-/** A 2×2 PNG, the screenshot of an order. */
-const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR4nGNk+M/AwMDAxMDAwMDAAAAQHQEDJ5o0TQAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+/** A small PNG, the screenshot of an order (a schematic window). */
+const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAAA/UlEQVR42u3bsQmAMBBA0QzkCAHdxe1SOYZdFsgcsbW1s1DQHA/+Asmr7uBS74cCl3wBYAEWYAEWYAEWYMACrFDAOS96EmDAgAEDBgwYMGDAAizAgAEDBgzYLtouWoAFWIAFWIAFWIABXypl01cBBgwYMGDAigssY5IAC7AAC7AAAzYHvzmPAgYMGDBgwIABy5gkwAIswAIswIAFWIAFWD8Fntc6SrdvmfYWI8CAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYPfB7oMFWIAFWIAFWIABC7BG7QRh7SdjCdBWvgAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
 
 /** The Space's team answer (src/space/agents/team-api.ts): the members, the model options, the permission levels. */
 function teamFixture() {
