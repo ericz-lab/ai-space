@@ -7,12 +7,59 @@
  * `full` has a thing in every state: needs-you with an approval (and one with a question to pick),
  * working, done (with a Markdown result), failed. Writes are recorded in `calls` and change
  * nothing real; this never talks to a real Space.
+ *
+ * Phase 2 adds what the capsule and the new pages use:
+ *   GET  /api/voice                    {transcribe}: `speech` "live" | "clip" (no live route) | "none"
+ *   WS   /api/voice/realtime            the live protocol, scripted: loading, ready, a partial every
+ *        (alias /api/speech/live)       few frames, finals, done on stop (docs/speech.md)
+ *   POST /api/voice/transcribe         multipart file + language → {text}
+ *   POST /api/orders                   {text,id,via,topic?} → a new thing on Home (a repeated id
+ *                                      answers the first order; an unknown topic is 404)
+ *   GET  /api/tasks, PATCH /api/tasks/:id {enabled}, GET /api/tasks/:id/runs
+ *   GET  /api/apps, GET /api/apps/:id/icon
  */
 const MIN = 60_000;
 
 export type FakeMode = "full" | "empty" | "signin" | "unsupported" | "error" | "not-a-space";
 
-export type FakeSpace = { url: string; port: number; calls: { method: string; path: string; body: unknown; auth: string | null; origin: string | null }[]; stop: () => void };
+export type FakeSpeech = "live" | "clip" | "none";
+
+export type FakeSpace = {
+  url: string;
+  port: number;
+  calls: { method: string; path: string; body: unknown; auth: string | null; origin: string | null }[];
+  /** Live speech sessions: what the client sent. */
+  live: { start: unknown; audioBytes: number; stopped: boolean; cancelled: boolean; origin: string | null; auth: string | null }[];
+  stop: () => void;
+};
+
+/** What the scripted recogniser "hears", in pieces: partials grow, then each segment is final. */
+export const FAKE_HEARD = { zh: ["查一下下周五", "去杭州的高铁，", "列个表"], en: ["Find trains ", "to Hangzhou next Friday ", "and make a table"] };
+
+function taskFixtures(now: number) {
+  const at = (ms: number) => new Date(now + ms).toISOString();
+  const H = 60 * MIN;
+  return [
+    { id: "core:weekly-report", app: "space", name: "weekly-report", description: "每周五下午五点提醒我交周报", source: "core", orphaned: false, enabled: true, schedule: { kind: "cron", expr: "0 17 * * 5" }, triggers: [], state: { nextRunAt: at(2 * 24 * H), lastRunAt: at(-5 * 24 * H), lastStatus: "ok" } },
+    { id: "core:morning-news", app: "space", name: "morning-news", description: "每天早上九点把科技新闻整理成五条", source: "core", orphaned: false, enabled: true, schedule: { kind: "cron", expr: "0 9 * * *" }, triggers: [], state: { nextRunAt: at(14 * H), lastRunAt: at(-10 * H), lastStatus: "ok" } },
+    { id: "core:bills", app: "space", name: "bills", description: "每月 1 号导出上个月的账单", source: "core", orphaned: false, enabled: true, schedule: { kind: "cron", expr: "0 10 1 * *" }, triggers: [], state: { nextRunAt: at(4 * 24 * H), lastRunAt: at(-26 * 24 * H), lastStatus: "error", lastError: "网银要先登录" } },
+    { id: "core:backup", app: "doc-shelf", name: "backup", description: "", source: "app", orphaned: false, enabled: true, schedule: { kind: "every", everyMs: 6 * H }, triggers: [], state: { nextRunAt: at(2 * H), lastRunAt: at(-4 * H), lastStatus: "ok", runningAt: at(-MIN) } },
+    { id: "core:workdays", app: "space", name: "standup", description: "工作日早上十点提醒我开站会", source: "core", orphaned: false, enabled: false, schedule: { kind: "cron", expr: "0 10 * * 1-5" }, triggers: [], state: {} },
+    { id: "core:old", app: "gone-app", name: "old", description: "an app that is gone", source: "app", orphaned: true, enabled: true, schedule: { kind: "manual" }, triggers: [], state: {} },
+  ];
+}
+
+const APP_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#111112" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M8.5 12.2l2.4 2.4 4.6-5"/></svg>`;
+
+function appFixtures() {
+  return [
+    { id: "todo", name: "todo", title: "Todo", description: "Lists and reminders", i18n: { zh: { title: "待办", description: "清单和提醒" } }, icon: "/api/apps/todo/icon", url: "/apps/todo/?lang={lang}&accent={accent}", hidden: false },
+    { id: "calendar", name: "calendar", title: "Calendar", i18n: { zh: { title: "日历" } }, icon: "📅", url: "http://127.0.0.1:9/calendar", hidden: false },
+    { id: "notes", name: "notes", title: "Notes", i18n: { zh: { title: "笔记" } }, icon: "", url: "/apps/notes/", hidden: false },
+    { id: "doc-shelf", name: "doc-shelf", title: "Doc Shelf", i18n: { zh: { title: "文档架" } }, icon: "/api/apps/doc-shelf/icon", hidden: false },
+    { id: "secret", name: "secret", title: "Hidden", icon: "", url: "/apps/secret/", hidden: true },
+  ];
+}
 
 function fixtures(now: number) {
   const iso = (ago: number) => new Date(now - ago).toISOString();
@@ -50,23 +97,41 @@ function fixtures(now: number) {
   return { topics, said, result, runEvents };
 }
 
-export function startFakeSpace(opts: { port?: number; mode?: FakeMode; now?: () => number } = {}): FakeSpace {
+export function startFakeSpace(opts: { port?: number; mode?: FakeMode; now?: () => number; speech?: FakeSpeech; framesPerPartial?: number; loadingMs?: number; ordersStatus?: number } = {}): FakeSpace {
   const mode = opts.mode ?? "full";
+  const speech = opts.speech ?? "live";
+  const live: FakeSpace["live"] = [];
+  let ordersFail = opts.ordersStatus ?? 0;
   const now = opts.now ?? Date.now;
   const calls: FakeSpace["calls"] = [];
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const fx = fixtures(now());
   let topics = mode === "full" ? fx.topics : [];
   const resolved = new Set<string>();
+  const tasks = mode === "full" ? taskFixtures(now()) : [];
+  const apps = mode === "full" ? appFixtures() : [];
+  const created = new Map<string, { id: number; label: string; topic: number }>();
+  let nextOrder = 900;
 
-  const server = Bun.serve({
+  type LiveData = { i: number; lang: "zh" | "en"; frames: number; seg: number; text: string; ready: boolean };
+  const server = Bun.serve<LiveData, never>({
     port: opts.port ?? 0,
     hostname: "127.0.0.1",
     idleTimeout: 0,
-    async fetch(req) {
+    async fetch(req, srv) {
       const url = new URL(req.url);
       const path = url.pathname;
-      const body = req.method === "GET" ? undefined : await req.json().catch(() => undefined);
+      if ((path === "/api/voice/realtime" || path === "/api/speech/live") && mode === "full") {
+        if (speech !== "live") return json({ ok: false, error: "not found" }, 404);
+        // As the Space's sameOrigin: an Origin, when sent, must name this host.
+        const origin = req.headers.get("origin");
+        if (origin && new URL(origin).host !== req.headers.get("host")) return json({ ok: false, error: "forbidden" }, 403);
+        live.push({ start: null, audioBytes: 0, stopped: false, cancelled: false, origin, auth: req.headers.get("authorization") });
+        if (srv.upgrade(req, { data: { i: live.length - 1, lang: "zh", frames: 0, seg: 0, text: "", ready: false } })) return undefined;
+        return json({ ok: false, error: "upgrade failed" }, 400);
+      }
+      const isJson = (req.headers.get("content-type") ?? "").includes("json");
+      const body = req.method === "GET" ? undefined : isJson ? await req.json().catch(() => undefined) : undefined;
       if (req.method !== "GET") calls.push({ method: req.method, path, body, auth: req.headers.get("authorization"), origin: req.headers.get("origin") });
       if (mode === "not-a-space") return new Response("<html>hello</html>", { headers: { "content-type": "text/html" } });
       if (path === "/api/space") return json({ product: "ai-space", api: 1, version: "0.0.0-fake" });
@@ -74,6 +139,55 @@ export function startFakeSpace(opts: { port?: number; mode?: FakeMode; now?: () 
       if (mode === "unsupported") return json({ ok: false, error: "not found" }, 404);
       if (mode === "error") return json({ ok: false, error: "database is locked" }, 500);
 
+      if (path === "/api/voice") return json({ ok: true, transcribe: speech !== "none" });
+      if (path === "/api/voice/transcribe" && req.method === "POST") {
+        if (speech === "none") return json({ ok: false, error: "no speech provider", code: "no_provider" }, 503);
+        const form = await req.formData().catch(() => null);
+        const file = form?.get("file");
+        const lang = form?.get("language") === "en" ? "en" : "zh";
+        const size = file instanceof Blob ? file.size : 0;
+        calls[calls.length - 1]!.body = { file: size, language: lang };
+        return json({ ok: true, text: size > 44 + 3200 ? FAKE_HEARD[lang].join("") : "" });
+      }
+      if (path === "/api/orders" && req.method === "POST") {
+        if (ordersFail) {
+          const status = ordersFail;
+          ordersFail = 0;
+          return json({ ok: false, error: status === 404 ? "not found" : "database is locked" }, status);
+        }
+        const b = (body ?? {}) as { text?: unknown; id?: unknown; via?: unknown; topic?: unknown };
+        if (typeof b.text !== "string" || !b.text.trim() || typeof b.id !== "string") return json({ ok: false, error: "text and id required" }, 400);
+        const first = created.get(b.id);
+        if (first) return json({ ok: true, order: { id: first.id, topic: first.topic }, created: false, url: `/orders/${first.topic}`, label: first.label });
+        let topicId: number;
+        if (typeof b.topic === "number") {
+          const tp = topics.find((x) => x.id === b.topic);
+          if (!tp) return json({ ok: false, error: `unknown topic ${b.topic}` }, 404);
+          tp.state = "working";
+          tp.lastActiveAt = new Date(now()).toISOString();
+          topicId = tp.id;
+        } else {
+          topicId = Math.max(100, ...topics.map((x) => x.id)) + 1;
+          const iso = new Date(now()).toISOString();
+          topics = [{ id: topicId, title: b.text.slice(0, 24), sessionId: `s-${topicId}`, runId: `run-${topicId}`, state: "working", summary: "", createdAt: iso, lastActiveAt: iso, archived: false, orders: 1 }, ...topics];
+          fx.said[topicId] = b.text;
+        }
+        const order = { id: nextOrder++, label: `Order #${nextOrder - 1}`, topic: topicId };
+        created.set(b.id, order);
+        return json({ ok: true, order: { id: order.id, topic: topicId }, created: true, url: `/orders/${topicId}`, label: order.label });
+      }
+      if (path === "/api/tasks" && req.method === "GET") return json({ ok: true, tasks });
+      let tm = /^\/api\/tasks\/([^/]+)$/.exec(path);
+      if (tm && req.method === "PATCH") {
+        const task = tasks.find((x) => x.id === decodeURIComponent(tm![1]!));
+        if (!task) return json({ ok: false, error: "unknown task" }, 404);
+        if (typeof (body as { enabled?: unknown })?.enabled !== "boolean") return json({ ok: false, error: "enabled must be a boolean" }, 400);
+        task.enabled = (body as { enabled: boolean }).enabled;
+        return json({ ok: true, task });
+      }
+      if ((tm = /^\/api\/tasks\/([^/]+)\/runs$/.exec(path))) return json({ ok: true, runs: [] });
+      if (path === "/api/apps") return json({ ok: true, apps, builtins: [] });
+      if ((tm = /^\/api\/apps\/([\w-]+)\/icon$/.exec(path))) return new Response(APP_ICON, { headers: { "content-type": "image/svg+xml" } });
       if (path === "/api/orders" && req.method === "GET") return json({ ok: true, topics, sorting: 0, settings: { topicDays: 3, notify: "default" }, channels: [], full: false });
       let m = /^\/api\/orders\/topics\/(\d+)$/.exec(path);
       if (m) {
@@ -116,8 +230,49 @@ export function startFakeSpace(opts: { port?: number; mode?: FakeMode; now?: () 
       if (path === "/api/agents/watch") return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(": watching\n\n")); } }), { headers: { "content-type": "text/event-stream" } });
       return json({ ok: false, error: "not found" }, 404);
     },
+    websocket: {
+      message(ws, msg) {
+        const d = ws.data;
+        const rec = live[d.i]!;
+        const heard = FAKE_HEARD[d.lang];
+        if (typeof msg === "string") {
+          const m = JSON.parse(msg) as { type?: string; language?: string };
+          if (m.type === "start") {
+            rec.start = m;
+            d.lang = m.language === "en" ? "en" : "zh";
+            ws.send(JSON.stringify({ type: "loading" }));
+            setTimeout(() => {
+              d.ready = true;
+              ws.send(JSON.stringify({ type: "ready" }));
+            }, opts.loadingMs ?? 30);
+          } else if (m.type === "stop") {
+            rec.stopped = true;
+            // The open segment is final, then done.
+            if (d.text) ws.send(JSON.stringify({ type: "final", segment_id: d.seg, text: d.text }));
+            ws.send(JSON.stringify({ type: "done" }));
+            ws.close(1000);
+          } else if (m.type === "cancel") {
+            rec.cancelled = true;
+            ws.close(1000);
+          }
+          return;
+        }
+        rec.audioBytes += (msg as Uint8Array).byteLength;
+        d.frames++;
+        if (d.frames % (opts.framesPerPartial ?? 5) === 0 && d.seg < heard.length) {
+          d.text = heard[d.seg]!;
+          ws.send(JSON.stringify({ type: "partial", segment_id: d.seg, text: d.text }));
+          // Every other partial closes its segment.
+          if (d.frames % ((opts.framesPerPartial ?? 5) * 2) === 0) {
+            ws.send(JSON.stringify({ type: "final", segment_id: d.seg, text: d.text }));
+            d.seg++;
+            d.text = "";
+          }
+        }
+      },
+    },
   });
-  return { url: `http://127.0.0.1:${server.port}`, port: server.port!, calls, stop: () => server.stop(true) };
+  return { url: `http://127.0.0.1:${server.port}`, port: server.port!, calls, live, stop: () => server.stop(true) };
 }
 
 if (import.meta.main) {
@@ -126,6 +281,6 @@ if (import.meta.main) {
     const i = argv.indexOf(`--${n}`);
     return i >= 0 ? argv[i + 1] : undefined;
   };
-  const s = startFakeSpace({ port: Number(arg("port") ?? 8790), mode: (arg("mode") as FakeMode) ?? "full" });
-  console.log(`fake Space (${arg("mode") ?? "full"}) at ${s.url}`);
+  const s = startFakeSpace({ port: Number(arg("port") ?? 8790), mode: (arg("mode") as FakeMode) ?? "full", speech: (arg("speech") as FakeSpeech) ?? "live" });
+  console.log(`fake Space (${arg("mode") ?? "full"}, speech ${arg("speech") ?? "live"}) at ${s.url}`);
 }

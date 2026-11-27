@@ -6,6 +6,7 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { type Connection, type ConnectionSource, resolveConnection } from "./connection.ts";
+import { CatalogService } from "./catalog.ts";
 import { OrdersService } from "./orders.ts";
 import { type FetchLike, SpaceClient } from "./space-client.ts";
 import { RunWatch } from "./watch.ts";
@@ -15,8 +16,33 @@ export const envSource =
   () =>
     resolveConnection({ env, homedir: homedir(), readText: (p) => readFile(p, "utf8").catch(() => undefined) });
 
+/**
+ * The Space Settings → 设备 names: this computer's (the environment's, as phase 1), or a remote one
+ * with its device credential, decrypted only for the request that carries it. `AI_SPACE_URL` in the
+ * environment still wins (development, the fake Space).
+ */
+export function settingsSource(o: {
+  env?: Record<string, string | undefined>;
+  space: () => { kind: "local" } | { kind: "remote"; url: string; credential?: string };
+  decrypt: (sealed: string) => string | undefined;
+  local?: ConnectionSource;
+}): ConnectionSource {
+  const env = o.env ?? process.env;
+  const local = o.local ?? envSource(env);
+  return async () => {
+    if (env.AI_SPACE_URL) return local();
+    const s = o.space();
+    if (s.kind !== "remote") return local();
+    const host = new URL(s.url).hostname;
+    const sealed = s.credential;
+    return { baseUrl: s.url, bearer: async () => (sealed ? o.decrypt(sealed) : undefined), local: host === "127.0.0.1" || host === "localhost" || host === "[::1]" };
+  };
+}
+
+export type Services = { connection: Connection; client: SpaceClient; orders: OrdersService; catalog: CatalogService; watch: RunWatch };
+
 export class SpaceSession {
-  private current: { connection: Connection; client: SpaceClient; orders: OrdersService; watch: RunWatch } | null = null;
+  private current: Services | null = null;
   private watching = false;
 
   constructor(
@@ -26,13 +52,13 @@ export class SpaceSession {
   ) {}
 
   /** The services for the connection the source names now; rebuilt when it changed. */
-  async get(): Promise<{ connection: Connection; orders: OrdersService }> {
+  async get(): Promise<Services> {
     const connection = await this.source();
     if (!this.current || this.current.connection.baseUrl !== connection.baseUrl) {
       this.current?.orders.stop();
       this.current?.watch.stop();
       const client = new SpaceClient(connection, this.fetchImpl);
-      this.current = { connection, client, orders: new OrdersService(client, this.onChange), watch: new RunWatch(client, this.onChange) };
+      this.current = { connection, client, orders: new OrdersService(client, this.onChange), catalog: new CatalogService(client), watch: new RunWatch(client, this.onChange) };
       if (this.watching) this.current.watch.start();
     }
     return this.current;
@@ -43,6 +69,11 @@ export class SpaceSession {
     this.watching = on;
     if (on) this.current?.watch.start();
     else this.current?.watch.stop();
+  }
+
+  /** Forget the services (the Space or its credential changed): the next call builds them again. */
+  reset(): void {
+    this.stop();
   }
 
   stop(): void {

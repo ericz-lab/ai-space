@@ -3,7 +3,7 @@
  * is a positive whole number, an approval key a bounded string, answers a small map of strings.
  * No Electron here.
  */
-import type { Decision, WindowControl } from "../shared/ipc.ts";
+import type { Decision, Place, SpaceInput, WindowControl } from "../shared/ipc.ts";
 
 export const isId = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0 && v < 2 ** 31;
 
@@ -28,4 +28,22 @@ export function asAnswers(v: unknown): Record<string, string[]> | undefined | fa
   return out;
 }
 
-export const asListOpts = (v: unknown): { said?: boolean } => (v && typeof v === "object" && (v as { said?: unknown }).said === true ? { said: true } : {});
+/** A scheduler task's id (a UUID on today's Spaces). */
+export const isTaskId = (v: unknown): v is string => typeof v === "string" && /^[\w.:-]{1,128}$/.test(v);
+
+/** An app's id as `/api/apps` lists it: a name, or `<peer>/<name>`. */
+export const isAppId = (v: unknown): v is string => typeof v === "string" && /^[\w.@-]{1,100}(\/[\w.@-]{1,100})?$/.test(v);
+
+export const isPlace = (v: unknown): v is Place => typeof v === "string" && ["accessibility", "microphone", "logs", "console", "licence", "store"].includes(v);
+
+/** Settings → 设备: this computer, or an address with an optional new credential. Checked again by the settings. */
+export function asSpaceInput(v: unknown): SpaceInput | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  if (o.kind === "local") return { kind: "local" };
+  if (o.kind !== "remote" || typeof o.url !== "string" || o.url.length > 2048) return null;
+  if (o.credential !== undefined && (typeof o.credential !== "string" || o.credential.length > 512)) return null;
+  return { kind: "remote", url: o.url, ...(typeof o.credential === "string" && o.credential.trim() ? { credential: o.credential.trim() } : {}), keepCredential: o.keepCredential === true };
+}
+
+export const asListOpts =(v: unknown): { said?: boolean } => (v && typeof v === "object" && (v as { said?: unknown }).said === true ? { said: true } : {});

@@ -26,7 +26,7 @@ export function problemFromStatus(status: number, body: unknown, opts: { orders?
   const message = messageOf(body);
   if (status === 401 || /sign-in required/i.test(message ?? "")) return { kind: "signin", status, ...(message ? { message } : {}) };
   if (status === 403) return { kind: "signin", status, ...(message ? { message } : {}) };
-  if (status === 404) return opts.orders ? { kind: "unsupported", status } : { kind: "gone", status, ...(message ? { message } : {}) };
+  if (status === 404) return { kind: opts.orders ? "unsupported" : "gone", status, ...(message ? { message } : {}) };
   return { kind: "error", status, message: message ?? `HTTP ${status}` };
 }
 
@@ -113,6 +113,35 @@ export class SpaceClient {
     const data = new Uint8Array(await r.arrayBuffer());
     if (data.byteLength > max) return { ok: false, problem: { kind: "error", message: "too large" } };
     return { ok: true, data: { mime: (r.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase(), data } };
+  }
+
+  /** A multipart form (the clip fallback's `POST /api/voice/transcribe`), its JSON answer. */
+  async form<T>(path: string, form: FormData, opts: RequestOpts = {}): Promise<Result<T>> {
+    const url = this.url(path);
+    let r: Response;
+    try {
+      const headers = await this.headers("POST", false);
+      r = await this.fetchImpl(url, { method: "POST", headers, body: form, signal: opts.signal ?? AbortSignal.timeout(opts.timeoutMs ?? REQUEST_TIMEOUT_MS), redirect: "error" });
+    } catch (e) {
+      return { ok: false, problem: problemFromError(e, this.connection.local) };
+    }
+    const parsed = await r.json().catch(() => undefined);
+    if (!r.ok) return { ok: false, problem: problemFromStatus(r.status, parsed, opts) };
+    if (!parsed || typeof parsed !== "object") return { ok: false, problem: { kind: "not-a-space", status: r.status } };
+    if ((parsed as { ok?: unknown }).ok === false) return { ok: false, problem: { kind: "error", status: r.status, message: messageOf(parsed) ?? "refused" } };
+    return { ok: true, data: parsed as T };
+  }
+
+  /**
+   * Where a WebSocket to the Space goes and what it carries: ws(s):// of the base URL, the bearer
+   * when there is one, and `Origin` set to the Space's own (its same-origin rule for sockets).
+   */
+  async socketTarget(path: string): Promise<{ url: string; headers: Record<string, string> }> {
+    const http = this.url(path);
+    const headers: Record<string, string> = { origin: new URL(this.baseUrl).origin };
+    const bearer = await this.connection.bearer();
+    if (bearer) headers.authorization = `Bearer ${bearer}`;
+    return { url: http.replace(/^http/, "ws"), headers };
   }
 
   /** An event stream (SSE); the caller reads the body. Throws on a failed connection or a refusal. */
