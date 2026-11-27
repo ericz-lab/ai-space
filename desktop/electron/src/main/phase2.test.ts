@@ -187,7 +187,7 @@ describe("catalog", () => {
     const r = await cat.apps("zh");
     expect(r.ok).toBe(true);
     const tiles = r.ok ? r.data : [];
-    expect(tiles.map((x) => x.title).sort()).toEqual(["待办", "文档架", "日历", "笔记"].sort());
+    expect(tiles.map((x) => x.title).sort()).toEqual(["AI 用量", "待办", "文档架", "日历", "笔记"].sort());
     const todo = tiles.find((x) => x.id === "todo")!;
     expect(todo.icon?.kind).toBe("image");
     expect(todo.icon?.kind === "image" && todo.icon.src.startsWith("data:image/svg+xml;base64,")).toBe(true);

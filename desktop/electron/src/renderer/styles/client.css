@@ -18,9 +18,11 @@
 /* The head (chips and search) stays; only the days scroll, starting below it. */
 .as-lhome { display: flex; flex-direction: column; }
 .as-lhome__head { padding-bottom: 2px; }
-.as-lhome .as-days { overflow-y: auto; margin-right: calc(-1 * var(--s-3)); padding-right: var(--s-3); padding-bottom: var(--s-6); }
+.as-lhome .as-days { overflow-y: auto; margin-right: calc(-1 * var(--s-3)); padding-right: var(--s-3); padding-bottom: var(--s-5); }
+/* The list ends above the corner links (ui.css .as-footlinks sits at the window's bottom right). */
+.as-lhome { margin-bottom: 52px; }
 .as-days > section { flex: none; }
-.as-filter { background: transparent; }
+.as-filter:not(.as-filter--selected) { background: transparent; }
 .as-hrow__act .as-btn { white-space: nowrap; }
 /* The status word never wraps: a fixed least width that also fits "Didn't work" and "Needs you". */
 .as-lhome .as-hrow__state { min-width: 84px; }
@@ -53,9 +55,11 @@
 .as-thead__err { margin-top: var(--s-2); font-size: var(--t-13); line-height: 20px; color: var(--danger); }
 /* thread.css clips the board's thread; the client's scrolls, starting below the head. */
 .as-tscroll { overflow-y: auto; }
+/* A short thread sits at the bottom, next to the composer (thread.css --end), and still scrolls when long. */
+.as-tscroll > .as-tflow { margin-top: auto; }
 .as-tcol { max-width: calc(100% - 2 * var(--s-5)); }
 .as-said__bubble { white-space: pre-wrap; overflow-wrap: anywhere; }
-.as-said__shot { display: block; margin-bottom: 6px; max-width: 240px; max-height: 140px; border-radius: var(--r-leaf-sm); border: 1px solid var(--hairline); }
+.as-said__shot { display: block; margin-bottom: 6px; min-width: 64px; min-height: 48px; max-width: 240px; max-height: 140px; object-fit: cover; border-radius: var(--r-leaf-sm); border: 1px solid var(--hairline); }
 .as-worked__toggle:disabled { cursor: default; }
 .as-worked__toggle:disabled:hover { background: transparent; color: var(--muted); }
 .as-wstep span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

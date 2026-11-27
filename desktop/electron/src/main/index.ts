@@ -11,6 +11,9 @@
  *   --capsule=<state>      with --screenshot: draw the capsule in a state instead (listening, typing,
  *                          typing-nospeech, review, sending, error, not-heard, offline, unsupported)
  *   --platform=win32|linux draw the page as on that system (the drawn title bar), for screenshots
+ *   --shot-steps=<base64 JSON> with --screenshot: steps run in the page before the picture, each
+ *                          {"click": selector} or {"type": selector, "text": …} (a menu open, an
+ *                          inline question asked, words in the composer), as the page's own events
  *   --shot-hook=<state>    with --screenshot: the key as registered, its hook running (default) or
  *                          unavailable for a reason (permission, wayland, load-failed)
  *   --devtools             allow the developer tools (View menu)
@@ -76,6 +79,7 @@ const userData = flag("user-data");
 const drive = process.env.AI_SPACE_DEV_DRIVE === "1";
 const shotMode = screenshot !== undefined;
 const shotHook = flag("shot-hook");
+const shotSteps = flag("shot-steps");
 /** Screenshots and developer drives are invisible to the person at the computer: no window shown, no focus, no Dock icon. */
 const quiet = shotMode || drive;
 
@@ -533,6 +537,18 @@ async function takeScreenshot(file: string, target: () => BrowserWindow | null):
   });
   await new Promise((res) => setTimeout(res, 1500));
   const w = target()!;
+  if (shotSteps) {
+    const steps = JSON.parse(Buffer.from(shotSteps, "base64").toString("utf8")) as ({ click: string } | { type: string; text: string })[];
+    for (const st of steps) {
+      const js =
+        "click" in st
+          ? `(() => { const el = document.querySelector(${JSON.stringify(st.click)}); if (!el) throw new Error("no " + ${JSON.stringify(st.click)}); el.dispatchEvent(new MouseEvent("click", { bubbles: true })); })()`
+          : `(() => { const el = document.querySelector(${JSON.stringify(st.type)}); const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set; set.call(el, ${JSON.stringify(st.text)}); el.dispatchEvent(new Event("input", { bubbles: true })); })()`;
+      await w.webContents.executeJavaScript(js);
+      await new Promise((res) => setTimeout(res, 400));
+    }
+    await new Promise((res) => setTimeout(res, 600));
+  }
   let image = await w.webContents.capturePage();
   // The window's picture leaves out an app view: draw it over where it sits. A view in a hidden
   // window has no surface to capture, so the window is shown fully transparent (opacity set before

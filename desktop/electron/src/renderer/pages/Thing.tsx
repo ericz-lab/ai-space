@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { askWords } from "../../shared/things.ts";
 import { durationWords, type StopTarget, type ThreadItem } from "../../shared/thread.ts";
-import { clock, instant, relativeTime, whenLabel } from "../../shared/time.ts";
+import { clock, instant, rowTime, whenLabel } from "../../shared/time.ts";
 import type { Approval, TopicState } from "../../shared/types.ts";
 import { bridge, useApp, useNow, usePolled, useRenderedSignal } from "../app-context.ts";
 import { useAction } from "../components/actions.ts";
@@ -130,7 +130,7 @@ function Helper({ item, now }: { item: Extract<ThreadItem, { kind: "helper" }>; 
       <div className="as-helper__head" onClick={() => has && setOpen(!open)} style={has ? undefined : { cursor: "default" }}>
         <HelperMark state={item.state} />
         {head}
-        <span className="as-helper__time">{item.at ? relativeTime(item.at, now, lang) : ""}</span>
+        <span className="as-helper__time">{item.at ? rowTime(item.at, now, lang) : ""}</span>
         {has && <HelperChevron open={open} />}
       </div>
       {open && has && (

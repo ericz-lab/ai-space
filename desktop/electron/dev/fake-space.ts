@@ -17,6 +17,18 @@
  *                                      answers the first order; an unknown topic is 404)
  *   GET  /api/tasks, PATCH /api/tasks/:id {enabled}, GET /api/tasks/:id/runs
  *   GET  /api/apps, GET /api/apps/:id/icon
+ *   app "ai-usage": a public tunnel hostname (usage.example.invalid, which never resolves) and its
+ *        own server on a loopback port (`service.port`, a small server started here), as this
+ *        Mac's tunnelled apps are listed; the window must open the loopback one
+ *
+ * Design version 16 (the thread) adds, mirroring the real shapes:
+ *   GET  /api/orders/topics/:id        several orders, delegations with notes (threads below)
+ *   GET  <director>/sessions/:sid      multi-turn transcripts with every kind of tool call
+ *   GET  <director>/runs               runs with startedAt / finishedAt, per session
+ *   POST <director>/runs/:id/stop, POST /api/delegations/:id/stop
+ *   GET  /api/orders/:id/image         a small PNG
+ *   GET  /api/team, PUT /api/team      the Director's permission and model, the model options
+ *   run-12's event stream stays open with tool calls (the working thread)
  *
  * The app view (dev/app-view-check.ts) adds an app page on the Space's own origin and a record of
  * which requests carried a credential:
@@ -75,7 +87,8 @@ function appFixtures() {
 
 function fixtures(now: number) {
   const iso = (ago: number) => new Date(now - ago).toISOString();
-  const topics = [
+  type FakeTopic = { id: number; title: string; sessionId: string | null; runId: string | null; state: string; summary: string; createdAt: string; lastActiveAt: string; archived: boolean; orders: number };
+  const topics: FakeTopic[] = [
     { id: 11, title: "给项目组发周报", sessionId: "s-11", runId: "run-11", state: "needs-you", summary: "周报写好了，要发给项目组的 3 个人。", createdAt: iso(5 * MIN), lastActiveAt: iso(20_000), archived: false, orders: 1 },
     { id: 12, title: "杭州高铁", sessionId: "s-12", runId: "run-12", state: "working", summary: "", createdAt: iso(3 * MIN), lastActiveAt: iso(2 * MIN), archived: false, orders: 1 },
     { id: 13, title: "整理桌面截图", sessionId: "s-13", runId: "run-13", state: "done", summary: "整理好了：桌面上的 24 张截图都在「截图 11 月」文件夹里。\n\n- 按日期命名\n- 重复的 3 张放进了「重复」子文件夹", createdAt: iso(40 * MIN), lastActiveAt: iso(10 * MIN), archived: false, orders: 1 },
@@ -106,7 +119,79 @@ function fixtures(now: number) {
     "run-11": [{ type: "approval_request", id: "req-1", tool: "Bash", title: "要发给 3 个人，确认吗？", detail: "这一步发出去就撤不回，所以先问你。" }],
     "run-16": [{ type: "approval_request", id: "req-2", tool: "AskUserQuestion", title: "", detail: "", questions: [{ id: "q1", header: "日期", question: "会议定在哪天？", multiSelect: false, options: [{ label: "周二", description: "下午 3 点" }, { label: "周四", description: "上午 10 点" }] }] }],
   };
-  return { topics, said, result, runEvents };
+  // Several turns, every kind of tool call, two delegations (one working), a question without an
+  // approval (18), a failed order that never started (15).
+  topics.push({ id: 18, title: "订杭州的酒店", sessionId: "s-18", runId: "run-18", state: "needs-you", summary: "滨江有两家离客户公司近：一家 ¥520，一家 ¥680。要哪家？\n\n〔状态: needs-you〕", createdAt: iso(70 * MIN), lastActiveAt: iso(60 * MIN), archived: false, orders: 1 });
+  said[18] = "下周五在杭州住一晚，离客户公司近一点";
+  topics.push({ id: 19, title: "把会议录音转成文字", sessionId: null, runId: null, state: "failed", summary: "The Director's turn did not start: no runtime is configured", createdAt: iso(12 * 24 * 60 * MIN), lastActiveAt: iso(12 * 24 * 60 * MIN), archived: false, orders: 1 });
+  said[19] = "把昨天的会议录音转成文字";
+  result["s-18"] = topics.find((x) => x.id === 18)!.summary;
+  const t = (ago: number) => iso(ago);
+  const ms = (ago: number) => now - ago;
+  const tool = (name: string, input: string, failed = false) => ({ kind: "tool", name, input, output: "", failed });
+  const text = (x: string) => ({ kind: "text", text: x });
+  const threads: Record<number, { orders: Record<string, unknown>[]; delegations: Record<string, unknown>[]; messages?: unknown[]; runs: Record<string, unknown>[] }> = {
+    12: {
+      orders: [
+        { id: 120, text: "准备周五去杭州出差：查票、订酒店、把行程发我", via: "voice", createdAt: t(9 * MIN), runId: "run-12a", waiting: false },
+        { id: 121, text: "酒店要能开发票", via: "type", createdAt: t(3 * MIN), runId: "run-12", waiting: false, image: { mime: "image/png", bytes: 120, url: "/api/orders/121/image" } },
+      ],
+      delegations: [
+        { id: 31, label: "Delegation #31", to: { agent: "space/engineer", role: "engineer", title: "Engineer", machine: "", session: "e-1", runId: "e-run-1" }, state: "done", permission: "edit", createdAt: t(8 * MIN), endedAt: t(6 * MIN), notes: [{ seq: 1, at: t(8 * MIN), kind: "brief", text: "Goal: 查周五上海到杭州的高铁\nWhere: 12306\nDone when: 列出三趟" }, { seq: 2, at: t(6 * MIN), kind: "result", text: "去程 G7307 07:35 → 08:20 杭州东，回程 G7368 18:12 出发，都有票。\n〔状态: done〕" }], asking: [] },
+        { id: 32, label: "Delegation #32", to: { agent: "space/designer", role: "designer", title: "Designer", machine: "", session: "d-1", runId: "d-run-1" }, state: "running", permission: "edit", createdAt: t(2 * MIN), endedAt: null, notes: [{ seq: 1, at: t(2 * MIN), kind: "brief", text: "Goal: 在滨江找两家能开发票的酒店\nWhere: ~/Documents/出差/杭州\nDo not touch: 预算表" }], asking: [] },
+      ],
+      messages: [
+        { role: "user", text: "〔Order #120 · spoken · x〕\n准备周五去杭州出差：查票、订酒店、把行程发我" },
+        { role: "ai", text: "", steps: [text("口谕：准备周五去杭州出差"), tool("Read", "/Users/me/Documents/出差预算.xlsx"), tool("Read", "/Users/me/Documents/出差预算.xlsx"), tool("Edit", "/Users/me/Documents/行程-周五.docx"), tool("WebSearch", "杭州 滨江 酒店"), tool("WebFetch", "https://www.12306.cn/index/"), tool("Bash", "ls ~/Documents"), tool("Bash", "date"), tool("Bash", "curl -s http://127.0.0.1:8700/api/call/calendar/today"), tool("Bash", "space delegate start engineer --brief x"), tool("TodoWrite", "[]"), tool("Glob", "**/*.md"), text("周五下午 **3** 点在滨江见客户。查票交给工程师去做，回来后写进行程单。\n〔状态: working〕")] },
+        { role: "user", text: "〔Delegation #31 · engineer · done〕\n去程 G7307 …" },
+        { role: "ai", text: "", steps: [tool("Edit", "/Users/me/Documents/行程-周五.docx"), text("票的事定了：G7307 去，G7368 回。")] },
+        { role: "user", text: "〔Order #121 · typed · x · screenshot attached〕\n酒店要能开发票" },
+        { role: "ai", text: "", steps: [tool("Bash", "space delegate start designer --brief y"), text("好，酒店交给设计师去找能开发票的。")] },
+      ],
+      runs: [
+        { id: "run-12a", sid: "s-12", status: "done", trigger: "user", startedAt: ms(9 * MIN - 2000), finishedAt: ms(9 * MIN - 162_000), message: "〔Order #120 · spoken〕" },
+        { id: "run-12b", sid: "s-12", status: "done", trigger: "delegation", startedAt: ms(6 * MIN - 1000), finishedAt: ms(6 * MIN - 31_000), message: "〔Delegation #31 · engineer · done〕\n…" },
+        { id: "run-12", sid: "s-12", status: "running", trigger: "user", startedAt: ms(3 * MIN - 1000), finishedAt: null, message: "〔Order #121 · typed〕" },
+      ],
+    },
+    14: {
+      orders: [
+        { id: 140, text: "把这三家的定价做个对比", via: "type", createdAt: t(26 * 60 * MIN), runId: "run-14a", waiting: false },
+        { id: 141, text: "再查一下下周五去杭州的高铁，列个表", via: "voice", createdAt: t(25 * 60 * MIN + 5 * MIN), runId: "run-14", waiting: false },
+      ],
+      delegations: [],
+      runs: [
+        { id: "run-14a", sid: "s-14", status: "done", trigger: "user", startedAt: ms(26 * 60 * MIN - 1000), finishedAt: ms(26 * 60 * MIN - 48_000), message: "〔Order #140 · typed〕" },
+        { id: "run-14", sid: "s-14", status: "done", trigger: "user", startedAt: ms(25 * 60 * MIN + 5 * MIN - 1000), finishedAt: ms(25 * 60 * MIN + 5 * MIN - 73_000), message: "〔Order #141 · spoken〕" },
+      ],
+      messages: [
+        { role: "user", text: "〔Order #140 · typed · x〕\n把这三家的定价做个对比" },
+        { role: "ai", text: "", steps: [tool("WebFetch", "https://a.example.com/pricing"), tool("WebFetch", "https://b.example.com/pricing"), text("| 产品 | 基础版 | 专业版 |\n|---|---|---|\n| A | ¥29 | ¥99 |\n| B | ¥39 | ¥129 |\n\n〔状态: done〕")] },
+        { role: "user", text: "〔Order #141 · spoken · x〕\n再查一下下周五去杭州的高铁，列个表" },
+        { role: "ai", text: "", steps: [tool("WebSearch", "上海 杭州 高铁 周五"), tool("Write", "/Users/me/Desktop/高铁.md"), text(result["s-14"]!)] },
+      ],
+    },
+  };
+  return { topics, said, result, runEvents, threads };
+}
+
+/** A 2×2 PNG, the screenshot of an order. */
+const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR4nGNk+M/AwMDAxMDAwMDAAAAQHQEDJ5o0TQAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+
+/** The Space's team answer (src/space/agents/team-api.ts): the members, the model options, the permission levels. */
+function teamFixture() {
+  const options = ["claude", "codex"].flatMap((runtime) =>
+    ["basic", "junior", "intermediate", "advanced"].map((tier) => ({ value: `${runtime}/${tier}`, runtime, tier, model: runtime === "claude" ? { basic: "haiku", junior: "sonnet", intermediate: "opus", advanced: "fable" }[tier]! : { basic: "gpt-5.5-mini", junior: "gpt-5.5", intermediate: "gpt-5.5", advanced: "gpt-5.5-pro" }[tier]!, ...(runtime === "codex" && tier === "advanced" ? { unavailable: "not signed in" } : {}) })),
+  );
+  return {
+    members: [
+      { role: "director", title: "Director", i18n: { zh: { title: "总管" } }, agent: "space/director", model: "claude/advanced", permission: "edit" },
+      { role: "engineer", title: "Engineer", i18n: { zh: { title: "工程师" } }, agent: "space/engineer", model: null, permission: "edit" },
+      { role: "designer", title: "Designer", i18n: { zh: { title: "设计师" } }, agent: "space/designer", model: null, permission: "ask" },
+    ],
+    options,
+    permissions: ["ask", "edit", "full"],
+  };
 }
 
 /** The probe page an app view loads (see the file's comment). */
@@ -138,10 +223,14 @@ export function startFakeSpace(opts: { port?: number; mode?: FakeMode; now?: () 
   let topics = mode === "full" ? fx.topics : [];
   const resolved = new Set<string>();
   const tasks = mode === "full" ? taskFixtures(now()) : [];
-  const apps = mode === "full" ? [...appFixtures(), ...(opts.extraApps ?? [])] : [];
+  // An app's own server on this machine, reached publicly through a tunnel hostname.
+  const usage = mode === "full" ? Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => new Response(`<!doctype html><meta charset="utf-8"><title>AI Usage</title><body style="font:15px system-ui;padding:28px"><h1>AI 用量 · local</h1><p>${new URL(req.url).search}</p>`, { headers: { "content-type": "text/html; charset=utf-8" } }) }) : null;
+  const usageApp = usage ? [{ id: "ai-usage", name: "ai-usage", title: "AI Usage", i18n: { zh: { title: "AI 用量" } }, icon: "/api/apps/ai-usage/icon", url: "https://usage.example.invalid/?lang={lang}&accent={accent}", service: { port: usage.port, health: "ok" }, hidden: false }] : [];
+  const apps = mode === "full" ? [...appFixtures(), ...usageApp, ...(opts.extraApps ?? [])] : [];
   const hits: FakeSpace["hits"] = [];
   const created = new Map<string, { id: number; label: string; topic: number }>();
   let nextOrder = 900;
+  const team = teamFixture();
 
   type LiveData = { i: number; lang: "zh" | "en"; frames: number; seg: number; text: string; ready: boolean; probe?: string };
   const server = Bun.serve<LiveData, never>({
@@ -250,21 +339,49 @@ export function startFakeSpace(opts: { port?: number; mode?: FakeMode; now?: () 
           topics = topics.filter((x) => !x.archived);
           return json({ ok: true, topic: tp });
         }
-        return json({ ok: true, topic: tp, orders: [{ id: tp.id * 10, label: `Order #${tp.id * 10}`, topic: tp.id, text: fx.said[tp.id] ?? "", via: "voice", createdAt: tp.createdAt, runId: tp.runId, routedBy: "model", waiting: tp.state === "failed" }], delegations: [] });
+        const th = fx.threads[tp.id];
+        if (th) return json({ ok: true, topic: tp, orders: th.orders.map((o) => ({ label: `Order #${o.id}`, topic: tp.id, routedBy: "model", ...o })), delegations: th.delegations });
+        return json({ ok: true, topic: tp, orders: [{ id: tp.id * 10, label: `Order #${tp.id * 10}`, topic: tp.id, text: fx.said[tp.id] ?? "", via: "voice", createdAt: tp.createdAt, runId: tp.runId, routedBy: "model", waiting: !tp.runId }], delegations: [] });
       }
       if ((m = /^\/api\/orders\/(\d+)\/resend$/.exec(path)) && req.method === "POST") return json({ ok: true });
       if ((m = /^\/api\/orders\/(\d+)$/.exec(path)) && req.method === "DELETE") return json({ ok: true });
+      if ((m = /^\/api\/orders\/(\d+)\/image$/.exec(path))) return new Response(PNG, { headers: { "content-type": "image/png" } });
+      if (path === "/api/team" && req.method === "GET") return json({ ok: true, ...team });
+      if (path === "/api/team" && req.method === "PUT") {
+        const d = ((body as { members?: Record<string, unknown>[] })?.members ?? []).find((x) => x.role === "director");
+        const me = team.members[0]!;
+        if (!d) return json({ ok: false, error: "members required" }, 400);
+        if ("permission" in d) {
+          if (!team.permissions.includes(d.permission as string)) return json({ ok: false, error: "bad permission" }, 400);
+          me.permission = d.permission as string;
+        }
+        if ("model" in d) {
+          if (d.model !== null && !team.options.some((o) => o.value === d.model)) return json({ ok: false, error: "bad model" }, 400);
+          me.model = d.model as string;
+        }
+        return json({ ok: true, ...team });
+      }
+      if (path === "/api/agents/space/director/runs" && req.method === "GET") {
+        const runs = [...Object.values(fx.threads).flatMap((x) => x.runs), ...topics.filter((x) => !fx.threads[x.id] && x.runId).map((x) => ({ id: x.runId, sid: x.sessionId, status: x.state === "working" ? "running" : x.state === "failed" ? "error" : "done", trigger: "user", startedAt: Date.parse(x.createdAt) + 1000, finishedAt: x.state === "working" ? null : Date.parse(x.createdAt) + 61_000, message: `〔Order #${x.id * 10} · spoken〕` }))];
+        return json({ ok: true, runs });
+      }
+      if ((m = /^\/api\/agents\/space\/director\/runs\/([\w-]+)\/stop$/.exec(path)) && req.method === "POST") return json({ ok: true });
+      if ((m = /^\/api\/delegations\/(\d+)\/stop$/.exec(path)) && req.method === "POST") return json({ ok: true });
       if ((m = /^\/api\/agents\/space\/director\/sessions\/([\w-]+)$/.exec(path))) {
+        const th = Object.entries(fx.threads).find(([id]) => topics.find((x) => x.id === Number(id))?.sessionId === m![1]);
+        if (th?.[1].messages) return json({ ok: true, messages: th[1].messages });
         const text = fx.result[m[1]!];
         if (!text) return json({ ok: false, error: "transcript not found" }, 404);
-        return json({ ok: true, messages: [{ role: "user", text: "〔Order #1 · spoken〕\n…" }, { role: "ai", text, steps: [{ kind: "text", text: "先看一下。" }, { kind: "tool", name: "Bash", input: "ls", output: "" }, { kind: "text", text }] }] });
+        const tid = topics.find((x) => x.sessionId === m![1])?.id ?? 0;
+        return json({ ok: true, messages: [{ role: "user", text: `〔Order #${tid * 10} · spoken · x〕\n…` }, { role: "ai", text, steps: [{ kind: "text", text: "先看一下。" }, { kind: "tool", name: "Bash", input: "ls", output: "" }, { kind: "text", text }] }] });
       }
       if ((m = /^\/api\/agents\/space\/director\/runs\/([\w-]+)\/approvals\/([\w-]+)$/.exec(path)) && req.method === "POST") {
         resolved.add(m[2]!);
         return json({ ok: true });
       }
       if ((m = /^\/api\/agents\/space\/director\/runs\/([\w-]+)\/events$/.exec(path))) {
-        const events = (fx.runEvents[m[1]!] ?? []).filter((e) => !resolved.has((e as { id: string }).id));
+        const live12 = m[1] === "run-12" ? [{ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "space delegate start designer" } }] } }, { type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: "/Users/me/Documents/杭州/酒店候选.md" } }] } }] : [];
+        const events = [...live12, ...(fx.runEvents[m[1]!] ?? []).filter((e) => !resolved.has((e as { id: string }).id))];
         const running = events.length > 0;
         const lines = events.map((e, i) => `id: ${i + 1}\ndata: ${JSON.stringify(e)}\n\n`).join("");
         const stream = new ReadableStream({
@@ -328,7 +445,10 @@ export function startFakeSpace(opts: { port?: number; mode?: FakeMode; now?: () 
       },
     },
   });
-  return { url: `http://127.0.0.1:${server.port}`, port: server.port!, calls, hits, live, stop: () => server.stop(true) };
+  return { url: `http://127.0.0.1:${server.port}`, port: server.port!, calls, hits, live, stop: () => {
+      server.stop(true);
+      usage?.stop(true);
+    } };
 }
 
 if (import.meta.main) {

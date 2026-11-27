@@ -98,6 +98,7 @@ export function dayGroupLabel(g: DayGroup, now: number, lang: Lang): string {
 export function rowTime(ms: number, now: number, lang: Lang): string {
   if (!Number.isFinite(ms)) return "";
   const g = dayGroup(ms, now);
+  if (g.kind === "today" && now - ms < 60_000 && now >= ms) return relativeTime(ms, now, lang);
   if (g.kind === "today" || g.kind === "yesterday") return clock(ms);
   if (g.kind === "thisWeek" || g.kind === "lastWeek") return `${weekday(ms, lang)} ${clock(ms)}`;
   return dateLabel(ms, now, lang);

@@ -1,8 +1,8 @@
 /**
  * `bun desktop/electron/dev/screenshots.ts <out dir> [--lang zh|en] [--real]`: build, then save a
  * PNG of every page and state, against the fake Space (dev/fake-space.ts) in each of its modes.
- * `--real` also shots home, All and the first thing's detail against this machine's Space
- * (read-only: it only opens pages). Each run keeps its settings and caches in a throwaway folder
+ * `--real` also shots home, 定时 and 应用 against this machine's Space (read-only: it only opens
+ * pages). `--only <regex>` takes only the shots whose names match. Each run keeps its settings and caches in a throwaway folder
  * (`--user-data`), so nothing is written to the app's own.
  */
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -20,9 +20,13 @@ await buildElectron();
 
 const electron = join(HERE, "node_modules", ".bin", "electron");
 
-type ShotArgs = { route?: string; theme?: "light" | "dark"; url?: string; platform?: "win32" | "linux"; capsule?: string; hook?: string; settings?: Record<string, unknown> };
+type Step = { click: string } | { type: string; text: string };
+type ShotArgs = { steps?: Step[]; route?: string; theme?: "light" | "dark"; url?: string; platform?: "win32" | "linux"; capsule?: string; hook?: string; settings?: Record<string, unknown> };
+
+const only = argv.includes("--only") ? new RegExp(argv[argv.indexOf("--only") + 1]!) : null;
 
 async function shot(name: string, args: ShotArgs) {
+  if (only && !only.test(name)) return;
   const env: Record<string, string> = { ...(process.env as Record<string, string>) };
   if (args.url) env.AI_SPACE_URL = args.url;
   else delete env.AI_SPACE_URL;
@@ -41,6 +45,7 @@ async function shot(name: string, args: ShotArgs) {
       ...(args.platform ? [`--platform=${args.platform}`] : []),
       ...(args.capsule ? [`--capsule=${args.capsule}`] : []),
       ...(args.hook ? [`--shot-hook=${args.hook}`] : []),
+      ...(args.steps ? [`--shot-steps=${Buffer.from(JSON.stringify(args.steps)).toString("base64")}`] : []),
     ],
     { env, stdout: "inherit", stderr: "ignore" },
   );
@@ -53,15 +58,27 @@ const fake = (mode: FakeMode) => startFakeSpace({ mode });
 const full = fake("full");
 for (const theme of ["light", "dark"] as const) {
   await shot(`fake-home-${theme}`, { url: full.url, theme });
-  await shot(`fake-all-${theme}`, { url: full.url, theme, route: "/all" });
-  await shot(`fake-detail-result-${theme}`, { url: full.url, theme, route: "/thing/14" });
-  await shot(`fake-detail-confirm-${theme}`, { url: full.url, theme, route: "/thing/11" });
+  await shot(`fake-thread-working-${theme}`, { url: full.url, theme, route: "/thing/12" });
+  await shot(`fake-thread-done-${theme}`, { url: full.url, theme, route: "/thing/14" });
+  await shot(`fake-thread-confirm-${theme}`, { url: full.url, theme, route: "/thing/11" });
+  await shot(`fake-thread-menu-permission-${theme}`, { url: full.url, theme, route: "/thing/14", steps: [{ click: ".as-composer__bar .as-pillwrap:first-of-type .as-pill" }] });
+  await shot(`fake-thread-menu-model-${theme}`, { url: full.url, theme, route: "/thing/14", steps: [{ click: ".as-composer__bar .as-pill--plain" }] });
 }
+await shot("fake-home-filter-needs", { url: full.url, steps: [{ click: ".as-filters .as-filter:nth-child(2)" }] });
+await shot("fake-home-search", { url: full.url, steps: [{ type: ".as-search input", text: "杭州" }] });
 await shot("fake-home-windows", { url: full.url, platform: "win32" });
-await shot("fake-detail-result-linux-dark", { url: full.url, platform: "linux", theme: "dark", route: "/thing/14" });
-await shot("fake-detail-question", { url: full.url, route: "/thing/16" });
-await shot("fake-detail-working", { url: full.url, route: "/thing/12" });
-await shot("fake-detail-failed", { url: full.url, route: "/thing/15" });
+await shot("fake-all-redirect", { url: full.url, route: "/all" });
+await shot("fake-thread-question", { url: full.url, route: "/thing/16" });
+await shot("fake-thread-asks-no-approval", { url: full.url, route: "/thing/18" });
+await shot("fake-thread-failed", { url: full.url, route: "/thing/15" });
+await shot("fake-thread-not-started", { url: full.url, route: "/thing/19" });
+await shot("fake-thread-short", { url: full.url, route: "/thing/13" });
+await shot("fake-thread-linux-dark", { url: full.url, platform: "linux", theme: "dark", route: "/thing/14" });
+await shot("fake-thread-full-confirm", { url: full.url, route: "/thing/14", steps: [{ click: ".as-composer__bar .as-pillwrap:first-of-type .as-pill" }, { click: ".as-menu__item:nth-child(3)" }] });
+await shot("fake-thread-stop-ask", { url: full.url, route: "/thing/12", steps: [{ click: ".as-working .as-btn" }] });
+await shot("fake-thread-delete-ask", { url: full.url, route: "/thing/13", steps: [{ click: ".as-thead__tools .as-btn:last-child" }] });
+await shot("fake-thread-composer-typed", { url: full.url, route: "/thing/13", steps: [{ type: ".as-composer__field", text: "再加一张表：\n按月份\n按大小\n按类型\n按来源\n按日期" }] });
+await shot("fake-thread-helper-open", { url: full.url, route: "/thing/12", steps: [{ click: ".as-helper:nth-of-type(2) .as-helper__head" }] });
 for (const theme of ["light", "dark"] as const) {
   await shot(`fake-scheduled-${theme}`, { url: full.url, theme, route: "/scheduled" });
   await shot(`fake-apps-${theme}`, { url: full.url, theme, route: "/apps" });
@@ -104,7 +121,6 @@ await shot("fake-scheduled-offline", { url: "http://127.0.0.1:9", route: "/sched
 if (argv.includes("--real")) {
   for (const theme of ["light", "dark"] as const) {
     await shot(`real-home-${theme}`, { theme });
-    await shot(`real-all-${theme}`, { theme, route: "/all" });
     await shot(`real-scheduled-${theme}`, { theme, route: "/scheduled" });
     await shot(`real-apps-${theme}`, { theme, route: "/apps" });
   }

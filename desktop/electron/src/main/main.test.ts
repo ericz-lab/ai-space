@@ -141,7 +141,7 @@ describe("against a stand-in Space", () => {
     const r = await s.list();
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.data.map((i) => i.topic.id)).toEqual([11, 12, 13, 14, 15, 16, 17]);
+    expect(r.data.map((i) => i.topic.id)).toEqual([11, 12, 13, 14, 15, 16, 17, 18, 19]);
     await until(() => s.approvals.approvalsOf(11).length > 0 && s.approvals.approvalsOf(16).length > 0);
     const again = await s.list({ said: true });
     if (!again.ok) throw new Error("list");
@@ -182,8 +182,7 @@ describe("against a stand-in Space", () => {
     const reply = d.data.items.findLast((i) => i.kind === "reply");
     expect(reply && reply.kind === "reply" && reply.text).toBe("整理好了：桌面上的 24 张截图都在「截图 11 月」文件夹里。\n\n- 按日期命名\n- 重复的 3 张放进了「重复」子文件夹");
     expect(d.data.resend).toBe(130);
-    const w = await s.detail(12, ctx); // working, no transcript: no reply, a working line
-    expect(w.ok && w.data.items.some((i) => i.kind === "reply")).toBe(false);
+    const w = await s.detail(12, ctx); // working: ends with the working line
     expect(w.ok && w.data.items.at(-1)?.kind).toBe("working");
     expect(await s.detail(999, ctx)).toMatchObject({ ok: false, problem: { kind: "gone" } });
     s.stopAll();
