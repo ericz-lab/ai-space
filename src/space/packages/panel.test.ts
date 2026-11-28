@@ -1,11 +1,11 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { guardBrowserWrites } from "../auth.ts";
+import { guardBrowserWrites, personsClient } from "../auth.ts";
 import { localViewer } from "../hosts.ts";
 import { terminalWebSocket } from "../terminal/api.ts";
 import { workspacePaths } from "../workspace.ts";
 import { Connections } from "./connections.ts";
-import { PackageGateway } from "./gateway.ts";
+import { PackageGateway, createPackageOpenRoutes } from "./gateway.ts";
 import { PackageInstaller } from "./install.ts";
 import { PackageLinks } from "./links.ts";
 import { createPackageRoutes } from "./api.ts";
@@ -81,7 +81,7 @@ test("an app's process is started, stopped and given a mode over the operator ro
   } finally { server.stop(true); gateway.close(); links.close(); await runtime.close(0); db.close(); }
 });
 
-test("the panel's entry gives a viewer at this machine the loopback ticket, and one through a proxy the public", async () => {
+test("the panel's entry and package open give a viewer at this machine the loopback ticket, a proxy or an app's bearer the public", async () => {
   const db = new Database(":memory:"), store = new PackageStore(db);
   const runtime = new PackageRuntime({ logDir: "/unused", envFor: async () => ({}) });
   await runtime.register({
@@ -91,11 +91,27 @@ test("the panel's entry gives a viewer at this machine the loopback ticket, and 
   const links = new PackageLinks(new Connections(db, store.spaceId), { env: {}, apps: () => [] });
   const gateway = new PackageGateway(runtime, links, store.spaceId);
   const port = gateway.start(0, "https://apps.test");
-  const routes = createPackagePanelRoutes({ installer: new PackageInstaller(workspacePaths("/unused"), store), token: "operator-only", runtime, gateway, links, localViewer });
+  // As index.ts wires it; the device credential is the phone's.
+  const viewer = (req: Request, server: unknown) => localViewer(req, server, { client: (r) => personsClient(r, { isDevice: (t) => t === "spd_phone" }) });
+  // No operator token on the open route (external mode without SPACE_API_TOKEN): any bearer gets through, so the viewer test decides.
+  const routes = { ...createPackagePanelRoutes({ installer: new PackageInstaller(workspacePaths("/unused"), store), token: "operator-only", runtime, gateway, links, localViewer: viewer }), ...createPackageOpenRoutes(gateway, "", viewer) };
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", websocket: terminalWebSocket, routes, fetch: () => new Response("missing", { status: 404 }) });
   try {
+    const local = new RegExp(`^demo-[0-9a-f]{16}\\.localhost:${port}$`), remote = /^demo-[0-9a-f]{16}\.apps\.test$/;
     const open = async (headers: Record<string, string> = {}) => new URL((await fetch(new URL("/_space/apps/demo", server.url), { headers, redirect: "manual" })).headers.get("location")!).host;
-    expect(await open()).toMatch(new RegExp(`^demo-[0-9a-f]{16}\\.localhost:${port}$`));
-    expect(await open({ "x-forwarded-for": "203.0.113.9" })).toMatch(/^demo-[0-9a-f]{16}\.apps\.test$/);
+    expect(await open()).toMatch(local);
+    expect(await open({ "x-forwarded-for": "203.0.113.9" })).toMatch(remote);
+    expect(await open({ authorization: "Bearer spd_phone" })).toMatch(local);
+    expect(await open({ authorization: "Bearer op" })).toMatch(remote);
+    expect(await open({ authorization: "Bearer app-token" })).toMatch(remote);
+    const post = async (headers: Record<string, string> = {}) => {
+      const r = await fetch(new URL("/api/packages/open", server.url), { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ app: "demo", spaceId: store.spaceId }) });
+      return new URL(((await r.json()) as { url: string }).url).host;
+    };
+    // Under builtin a device passes the route's isOperator as the owner; the operator token gets the public origin.
+    expect(await post({ authorization: "Bearer spd_phone" })).toMatch(local);
+    expect(await post({ authorization: "Bearer op" })).toMatch(remote);
+    expect(await post({ authorization: "Bearer app-token" })).toMatch(remote);
+    expect(await post({ authorization: "Bearer app-token", "x-forwarded-for": "203.0.113.9" })).toMatch(remote);
   } finally { server.stop(true); gateway.close(); links.close(); await runtime.close(0); db.close(); }
 });

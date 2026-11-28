@@ -4,6 +4,10 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyEnvOverrides, loopbackUrl } from "../defaults.ts";
+import { personsClient } from "../auth.ts";
+import { type AuthMode, SESSION_COOKIE, composeRoutes, gateRoutes } from "../auth/gate.ts";
+import { AuthService } from "../auth/service.ts";
+import { AuthStore } from "../auth/store.ts";
 import { localViewer } from "../hosts.ts";
 import type { PeerHub } from "../peers/hub.ts";
 import { createPeerServeRoutes } from "../peers/serve.ts";
@@ -33,8 +37,11 @@ type H = (req: Request & { params: Record<string, string> }, server?: unknown) =
 const loopback = { requestIP: () => ({ address: "127.0.0.1" }) };
 const viaTunnel = { "x-forwarded-for": "203.0.113.9" };
 
-/** One registry and one panel per switch setting; the peer is a stub hub with one app. */
-async function panel(on: boolean) {
+/** A person's client as index.ts tells it, with no device. */
+const client = (r: Request) => personsClient(r, { isDevice: () => false });
+
+/** One registry and one panel per switch setting and client test; the peer is a stub hub with one app. */
+async function panel(on: boolean, isClient = client) {
   const home = await mkdtemp(join(tmpdir(), "space-local-"));
   const ws = workspacePaths(home);
   const registry = new AppRegistry();
@@ -56,7 +63,7 @@ async function panel(on: boolean) {
   const routes = createPanelRoutes({
     ws, registry, layout: new LayoutStore(new Database(":memory:")), widgets: new WidgetFeed(registry, { fetch: fakeFetch }), pets: new PetFeed(registry, { fetch: fakeFetch }),
     health: new HealthProbe({ fetch: fakeFetch }), onCreate: async () => {}, onRemove: async () => {}, fetch: fakeFetch, peers,
-    localViewer: (req, server) => localViewer(req, server, on),
+    localViewer: (req, server) => localViewer(req, server, { on, client: isClient }),
   }) as unknown as Record<string, Record<string, H>>;
   const get = async (path: string, server: unknown, headers: Record<string, string> = {}): Promise<Body> => {
     const req = Object.assign(new Request(`http://127.0.0.1:8700${path}`, { headers }), { params: { app: "notes", name: "cat" } });
@@ -131,6 +138,60 @@ describe("a viewer at this machine", () => {
     expect(byName(snap.apps, "notes")).toMatchObject({ url: "https://notes.example.com/docs", widgets: [{ link: "https://notes.example.com/#recent" }] });
     expect(snap.widgets[0].items[0].url).toBe("https://notes.example.com/n/1");
     // A peer's call mirrored onto a panel route is not a viewer here either.
-    expect(localViewer(new Request("http://127.0.0.1:8700/api/peer/agents/notes/a/sessions/x"), loopback)).toBe(false);
+    expect(localViewer(new Request("http://127.0.0.1:8700/api/peer/agents/notes/a/sessions/x"), loopback, { client })).toBe(false);
+  });
+});
+
+// Who is a viewer is told by the credential (docs/router.md#a-viewer-on-this-machine): an app calls these
+// routes from its own server over loopback and hands the url on to its users, wherever they are.
+describe("only a person's client is a viewer, through the gate and a real loopback socket", () => {
+  /** The panel behind the gate as index.ts composes it (`/api/apps` and `/api/apps/:app` are app-read), served on 127.0.0.1. */
+  async function serve(mode: AuthMode) {
+    const auth = new AuthService(new AuthStore(new Database(":memory:")), { hashCost: { memoryCost: 1024, timeCost: 1 } });
+    await auth.init("correct horse");
+    const login = await auth.login("correct horse", { client: "t" });
+    if (!login.ok) throw new Error("login failed");
+    const device = auth.addDevice("phone").token;
+    const p = await panel(true, (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }));
+    const { routes, policies } = composeRoutes([["owner", p.routes]], { "/api/apps": "app-read", "/api/apps/:app": "app-read" });
+    const gated = gateRoutes(routes, policies, { mode, auth, operatorToken: "op", isAppCredential: async (t) => t === "app-token" || t === "consumer-key" });
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: gated as never, fetch: () => new Response("missing", { status: 404 }) });
+    const get = async (path: string, headers: Record<string, string>) => fetch(new URL(path, server.url), { headers });
+    const urls = async (headers: Record<string, string>) => {
+      const list = (await (await get("/api/apps", headers)).json()) as Body;
+      const one = (await (await get("/api/apps/notes", headers)).json()) as Body;
+      return [byName(list.apps, "notes").url, one.app.url];
+    };
+    return { server, urls, get, session: login.token, device };
+  }
+  const LOCAL = ["http://127.0.0.1:8712/docs", "http://127.0.0.1:8712/docs"];
+  const PUBLIC = ["https://notes.example.com/docs", "https://notes.example.com/docs"];
+  const bearerOf = (t: string) => ({ authorization: `Bearer ${t}` });
+
+  test("builtin: an app's, a consumer's or the operator's token gets the public url; the session and a device the loopback one", async () => {
+    const s = await serve("builtin");
+    try {
+      expect(await s.urls(bearerOf("app-token"))).toEqual(PUBLIC);
+      expect(await s.urls(bearerOf("consumer-key"))).toEqual(PUBLIC);
+      expect(await s.urls({ cookie: `${SESSION_COOKIE}=${s.session}` })).toEqual(LOCAL);
+      expect(await s.urls(bearerOf(s.device))).toEqual(LOCAL);
+      // The operator token is the CLI's, but also agent runs', jobs' and scripts', whose links are read elsewhere.
+      expect(await s.urls(bearerOf("op"))).toEqual(PUBLIC);
+      // An app's token next to the owner's cookie is still the app's call.
+      expect(await s.urls({ ...bearerOf("app-token"), cookie: `${SESSION_COOKIE}=${s.session}` })).toEqual(PUBLIC);
+      // A bearer the gate does not know is refused, as before.
+      expect((await s.get("/api/apps", bearerOf("forged"))).status).toBe(401);
+    } finally { s.server.stop(true); }
+  });
+
+  test("external: no bearer is the panel; any bearer but a device's gets the public url", async () => {
+    const s = await serve("external");
+    try {
+      expect(await s.urls({})).toEqual(LOCAL);
+      expect(await s.urls(bearerOf(s.device))).toEqual(LOCAL);
+      for (const t of ["op", "app-token", "consumer-key", "hub-token", "forged"]) expect(await s.urls(bearerOf(t))).toEqual(PUBLIC);
+      // The network test still comes first: a device through a proxy is not a viewer here.
+      expect(await s.urls({ ...bearerOf(s.device), "x-forwarded-for": "203.0.113.9" })).toEqual(PUBLIC);
+    } finally { s.server.stop(true); }
   });
 });
