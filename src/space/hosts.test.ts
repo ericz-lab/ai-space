@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Policy } from "./auth/gate.ts";
+import { personsClient } from "./auth.ts";
 import { fromLoopback, guardHosts, hostAllowed, hostName, hostRules, localViewer } from "./hosts.ts";
 
 const rules = hostRules({ panelHost: "space.example.com", domain: "apps.example.net", allowed: "box.tail1234.ts.net, *.lan.example.org" });
@@ -66,10 +67,21 @@ describe("fromLoopback and localViewer", () => {
     expect(fromLoopback(req(), { requestIP: () => null })).toBe(false);
   });
 
-  test("a viewer here unless switched off or a peer's /api/peer call", () => {
-    expect(localViewer(req(), at("127.0.0.1"))).toBe(true);
-    expect(localViewer(req(), at("127.0.0.1"), false)).toBe(false);
-    expect(localViewer(req("/api/peer/snapshot"), at("127.0.0.1"))).toBe(false);
-    expect(localViewer(req(), at("192.168.1.5"))).toBe(false);
+  test("a viewer here unless switched off, a peer's /api/peer call or not a person's client", () => {
+    const client = () => true;
+    expect(localViewer(req(), at("127.0.0.1"), { client })).toBe(true);
+    expect(localViewer(req(), at("127.0.0.1"), { on: false, client })).toBe(false);
+    expect(localViewer(req("/api/peer/snapshot"), at("127.0.0.1"), { client })).toBe(false);
+    expect(localViewer(req(), at("192.168.1.5"), { client })).toBe(false);
+    expect(localViewer(req(), at("127.0.0.1"), { client: () => false })).toBe(false);
+  });
+
+  test("a person's client: no bearer or a device credential, never another bearer, the operator's included", () => {
+    const opts = { isDevice: (t: string) => t === "spd_phone" };
+    const as = (token?: string) => personsClient(req("/api/apps", token ? { authorization: `Bearer ${token}` } : {}), opts);
+    expect(as()).toBe(true);
+    expect(as("spd_phone")).toBe(true);
+    // The operator token is what agent runs, jobs and scripts call with: their links are read elsewhere.
+    for (const t of ["operator-token", "app-token", "hub-token", "consumer-key", "spd_revoked"]) expect(as(t)).toBe(false);
   });
 });

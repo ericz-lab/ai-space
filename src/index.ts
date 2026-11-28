@@ -64,7 +64,7 @@ import { PackageLifecycle } from "./space/packages/lifecycle.ts";
 import { createPackagePanelRoutes } from "./space/packages/panel.ts";
 import { type Config, SHARED_SKILLS, backupTaskDefaults, openBackups, openStorage } from "./space/config.ts";
 import { run } from "./cli/main.ts";
-import { bearer, guardBrowserWrites, tokenEquals } from "./space/auth.ts";
+import { bearer, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth.ts";
 import { guardHosts, hostRules, localViewer } from "./space/hosts.ts";
 import { AUTH_PUBLIC, AUTH_SELF, AuthService, AuthStore, composeRoutes, createAuthRoutes, ensureOperatorToken, gateRoutes } from "./space/auth/index.ts";
 import { ShortcutStore, Shortcuts, createShortcutRoutes } from "./space/shortcuts/index.ts";
@@ -563,7 +563,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
 
   const moodInbox = new Inbox(notifyStore.db);
   // A viewer at this machine opens its apps on loopback (docs/router.md#a-viewer-on-this-machine).
-  const isLocalViewer = (req: Request, server: unknown) => localViewer(req, server, config.localOpen);
+  // Only a person's client: an app's, an agent run's or a script's call hands the url on to people elsewhere.
+  const isLocalViewer = (req: Request, server: unknown) => localViewer(req, server, { on: config.localOpen, client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) });
   const panelRoutes = createPanelRoutes({
     localViewer: isLocalViewer,
     // "Add an app from a link" reads the page on whichever runtime this space has, as every other
