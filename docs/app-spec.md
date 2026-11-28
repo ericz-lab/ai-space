@@ -659,7 +659,7 @@ API, for apps and their agents:
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/apps` | Every app with its status, agents and widgets. |
+| `GET /api/apps` | Every app with its status, agents and widgets; an app reading it with its own token gets each app's public `url`, never the loopback form a person's client at this machine is given ([router](router.md#a-viewer-on-this-machine)). |
 | `POST /api/apps`, `PATCH`/`DELETE /api/apps/:app` | Create a manifest-only app, hide an app, uninstall an app (service stopped, directory out of the workspace, data kept). |
 | `GET /api/tasks`, `POST /api/tasks/:id/run` | Inspect and trigger the app's own tasks. |
 | `POST /api/events`, `GET /api/events` | Publish an event for other apps (`{ name, data }`, stored as `<app>/<name>`); read recent events. |

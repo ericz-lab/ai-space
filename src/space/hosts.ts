@@ -110,9 +110,11 @@ export function fromLoopback(req: Request, server: PeerAddress): boolean {
 
 /**
  * A panel request from a viewer at this machine (docs/router.md#a-viewer-on-this-machine), who is
- * given an app's loopback address: `fromLoopback`, and not a peer's `/api/peer/*` call, whose answer
- * is shown on another machine. `SPACE_LOCAL_OPEN=off` (`on` false) turns it off for everyone.
+ * given an app's loopback address: `fromLoopback`, not a peer's `/api/peer/*` call, whose answer
+ * is shown on another machine, and `client`, a person's client by its credential (auth.ts
+ * `personsClient`): an app's own call hands the url on to its users, wherever they are.
+ * `SPACE_LOCAL_OPEN=off` (`on` false) turns it off for everyone.
  */
-export function localViewer(req: Request, server: unknown, on = true): boolean {
-  return on && !new URL(req.url).pathname.startsWith("/api/peer/") && fromLoopback(req, server as PeerAddress);
+export function localViewer(req: Request, server: unknown, opts: { on?: boolean; client: (req: Request) => boolean }): boolean {
+  return opts.on !== false && !new URL(req.url).pathname.startsWith("/api/peer/") && fromLoopback(req, server as PeerAddress) && opts.client(req);
 }

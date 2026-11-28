@@ -38,6 +38,17 @@ export function isOperator(req: Request, token: string): boolean {
   return owners.has(req) || !token || tokenEquals(bearer(req), token);
 }
 
+/**
+ * A person's client, by how the request is authenticated: no bearer (the owner's session, or the panel
+ * where no sign-in is asked) or a device credential (the desktop and phone clients). Any other bearer is
+ * not: an app's, the hub's, a consumer's, one this server does not know, and the operator token too, which
+ * agent runs, scheduled jobs and scripts use to write links into todos and messages read elsewhere.
+ */
+export function personsClient(req: Request, opts: { isDevice: (token: string) => boolean }): boolean {
+  const t = bearer(req);
+  return !t || opts.isDevice(t);
+}
+
 export const OPERATOR = Symbol("operator");
 export type Caller = typeof OPERATOR | { app: string };
 
