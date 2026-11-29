@@ -1,0 +1,85 @@
+/**
+ * Preferences › Connections and the remote form of the first launch: the saved Spaces, checked
+ * before they are saved (core's `classifyIdentity`: an ai-space this client can talk to, or one
+ * behind a sign-in), made default, renamed, moved, removed, and Sign Out of one.
+ */
+import { classifyIdentity } from "../../../../linux/src/core/check.ts";
+import { ConnectionUrlError, normalizeConnectionUrl, origin } from "../../../../linux/src/core/url.ts";
+import type { Ctx, Feature } from "../ctx.ts";
+import { isString } from "../../shared/ipc.ts";
+
+/** The answer of `GET <space>/api/space`, without a session (nothing is saved yet). */
+export async function checkSpace(url: string, fetchImpl: typeof fetch = fetch): Promise<{ ok: true; url: string; name?: string } | { ok: false; error: string; code: "url" | "unreachable" | "incompatible" }> {
+  let normalized: string;
+  try {
+    normalized = normalizeConnectionUrl(url);
+  } catch (e) {
+    return { ok: false, code: "url", error: e instanceof ConnectionUrlError ? `url.${e.code}` : String(e) };
+  }
+  const base = origin(normalized) ?? normalized;
+  let status: number;
+  let body: string;
+  try {
+    const r = await fetchImpl(`${base}/api/space`, { redirect: "manual", signal: AbortSignal.timeout(8000), headers: { Accept: "application/json" } });
+    status = r.status;
+    body = await r.text().catch(() => "");
+  } catch (e) {
+    return { ok: false, code: "unreachable", error: e instanceof Error ? e.message : String(e) };
+  }
+  const v = classifyIdentity(status, body);
+  if ("identity" in v) return { ok: true, url: normalized, ...(v.identity.name ? { name: v.identity.name } : {}) };
+  // Behind an access layer's sign-in: saved, signed in on its own page afterwards.
+  if (v.state.kind === "signin") return { ok: true, url: normalized };
+  return { ok: false, code: "incompatible", error: v.state.kind === "incompatible" ? v.state.detail : v.state.kind };
+}
+
+export const connectionsFeature: Feature = {
+  name: "connections",
+  register(ctx: Ctx) {
+    ctx.ipc.handle("connections.check", async (_e, url) => {
+      if (!isString(url)) return { ok: false, error: "url.invalid" };
+      const r = await checkSpace(url);
+      return r.ok ? { ok: true, data: { url: r.url, ...(r.name ? { name: r.name } : {}) } } : { ok: false, error: r.code === "url" ? r.error : `${r.code}: ${r.error}` };
+    });
+    ctx.ipc.handle("connections.add", async (_e, input) => {
+      if (!input || !isString(input.url) || !isString(input.name ?? "", 200)) return { ok: false, error: "url.invalid" };
+      const first = ctx.connections.all().length === 0;
+      try {
+        const c = await ctx.connections.add(input.name ?? "", input.url, { makeDefault: first });
+        ctx.spaces.select(c.id);
+        return { ok: true, data: c };
+      } catch (e) {
+        return { ok: false, error: e instanceof ConnectionUrlError ? `url.${e.code}` : String(e) };
+      }
+    });
+    ctx.ipc.handle("connections.update", async (_e, id, input) => {
+      if (!isString(id, 64) || !input || !isString(input.url) || !isString(input.name ?? "", 200)) return { ok: false, error: "url.invalid" };
+      try {
+        const moved = await ctx.connections.update(id, input.name ?? "", input.url);
+        // A new origin: what was signed in there is not this Space's any more.
+        if (moved) await ctx.spaces.signOut(id);
+        const c = ctx.connections.get(id);
+        return c ? { ok: true, data: c } : { ok: false, error: "no such Space" };
+      } catch (e) {
+        return { ok: false, error: e instanceof ConnectionUrlError ? `url.${e.code}` : String(e) };
+      }
+    });
+    ctx.ipc.handle("connections.remove", async (_e, id, removeSignIn) => {
+      if (!isString(id, 64)) return { ok: false, error: "no such Space" };
+      if (removeSignIn === true) await ctx.spaces.signOut(id).catch(() => {});
+      await ctx.connections.remove(id);
+      return { ok: true, data: true };
+    });
+    ctx.ipc.handle("connections.setDefault", async (_e, id) => {
+      if (!isString(id, 64)) return { ok: false, error: "no such Space" };
+      await ctx.connections.setDefault(id);
+      return { ok: true, data: true };
+    });
+    ctx.ipc.handle("space.signOut", async (_e, id) => {
+      if (!isString(id, 64) || !ctx.connections.get(id)) return { ok: false, error: "no such Space" };
+      await ctx.spaces.signOut(id);
+      ctx.log(`signed out of a Space`);
+      return { ok: true, data: true };
+    });
+  },
+};

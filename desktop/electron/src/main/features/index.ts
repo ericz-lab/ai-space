@@ -1,0 +1,13 @@
+/**
+ * Every feature of the client, in the order they register (desktop/electron/README.md#adding-a-feature).
+ * A new feature is one file here exporting a `Feature` and one line in this list.
+ */
+import type { Feature } from "../ctx.ts";
+import { connectionsFeature } from "./connections.ts";
+import { deepLinksFeature } from "./deep-links.ts";
+import { firstLaunchFeature } from "./first-launch.ts";
+import { liveFeature } from "./live.ts";
+import { preferencesFeature } from "./preferences.ts";
+import { trayFeature } from "./tray.ts";
+
+export const FEATURES: Feature[] = [preferencesFeature, connectionsFeature, firstLaunchFeature, liveFeature, trayFeature, deepLinksFeature];

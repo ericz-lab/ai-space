@@ -1,0 +1,350 @@
+/**
+ * Pages of a Space shown inside the window (the Mac's app tabs, `PanelSession` with a home): one
+ * `WebContentsView` per tab, laid over the rectangle the window's page reports under its bar, and
+ * the Space's own sign-in page the same way. Each view runs in its Space's session
+ * (src/main/spaces.ts), sandboxed, with context isolation, no Node and no preload, so a page has no
+ * bridge. Tabs stay alive per Space while another Space or the panel is shown.
+ *
+ * Where a link goes is core's `decideNavigation` (desktop/linux/src/core/navigation.ts, the Mac's
+ * NavigationPolicy): the page stays in its tab, a link the person clicks to another origin leaves
+ * it, to that app's tab when it is one of the Space's apps (`openLink`) or else to the system
+ * browser; a redirect or script navigation stays, so an access layer's sign-in can complete. A page
+ * whose process ends is loaded again after a wait (core's `crashReload`). Certificate errors are
+ * never bypassed.
+ */
+import { type BrowserWindow, nativeImage, type NativeImage, WebContentsView } from "electron";
+import { crashReload, decideNavigation } from "../../../linux/src/core/navigation.ts";
+import { origin, sameOrigin } from "../../../linux/src/core/url.ts";
+import { browserUrl, failProblem, type LoadProblem, type Rect, responseProblem, viewKey, viewRect } from "../shared/app-view.ts";
+import type { TabCommand } from "../shared/ipc.ts";
+import type { Platform } from "../shared/platform.ts";
+import type { TabView } from "../shared/state.ts";
+import type { Space } from "./spaces.ts";
+
+export const SIGNIN_TAB = "signin";
+
+type Tab = {
+  id: string;
+  connId: string;
+  title: string;
+  icon?: string;
+  home: string;
+  space: string;
+  view: WebContentsView;
+  loading: boolean;
+  problem: LoadProblem | null;
+  crashes: number[];
+};
+
+export type ViewsOptions = {
+  platform: Platform;
+  devTools: boolean;
+  /** A screenshot run: the window is hidden, the views must keep drawing. */
+  quiet: boolean;
+  background: () => string;
+  log: (line: string) => void;
+  /** A link leaving a page: an app's tab, or the system browser. */
+  openLink: (connId: string, url: string) => void;
+  openExternal: (url: string) => void;
+  onChange: () => void;
+  /** The sign-in view reached the Space's own origin again. */
+  onSignInPage?: (connId: string) => void;
+};
+
+export class Views {
+  private readonly tabs = new Map<string, Tab[]>();
+  private signins = new Map<string, Tab>();
+  private win: BrowserWindow | null = null;
+  private active: Tab | null = null;
+  private attached: WebContentsView | null = null;
+  private rect: Rect | null = null;
+
+  constructor(private readonly o: ViewsOptions) {}
+
+  attach(win: BrowserWindow): void {
+    this.win = win;
+    win.on("resize", () => this.layout());
+    win.on("closed", () => {
+      this.win = null;
+      this.attached = null;
+    });
+  }
+
+  list(connId: string | undefined): TabView[] {
+    if (!connId) return [];
+    return (this.tabs.get(connId.toLowerCase()) ?? []).map((t) => this.viewOf(t));
+  }
+
+  private viewOf(t: Tab): TabView {
+    const h = this.alive(t) ? t.view.webContents.navigationHistory : undefined;
+    return { id: t.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), url: this.alive(t) ? t.view.webContents.getURL() || t.home : t.home, loading: t.loading, canGoBack: !!h?.canGoBack(), canGoForward: !!h?.canGoForward(), problem: t.problem };
+  }
+
+  tab(connId: string, id: string): Tab | undefined {
+    if (id === SIGNIN_TAB) return this.signins.get(connId.toLowerCase());
+    return this.tabs.get(connId.toLowerCase())?.find((t) => t.id === id);
+  }
+
+  /** Opens a page as a tab (or loads it in the tab already open for it) and shows it. */
+  open(space: Space, t: { id: string; title: string; icon?: string; url: string }): void {
+    const key = space.conn.id.toLowerCase();
+    let tab = this.tab(key, t.id);
+    if (tab && this.alive(tab)) {
+      if (tab.view.webContents.getURL() !== t.url) void tab.view.webContents.loadURL(t.url).catch(() => {});
+    } else {
+      tab = this.create(space, t);
+      this.tabs.set(key, [...(this.tabs.get(key) ?? []).filter((x) => x.id !== t.id), tab]);
+    }
+    this.show(tab);
+  }
+
+  /** The Space's own panel page in a view of its session, for the sign-in an access layer asks for. */
+  signIn(space: Space): void {
+    const key = space.conn.id.toLowerCase();
+    let tab = this.signins.get(key);
+    if (!tab || !this.alive(tab)) {
+      tab = this.create(space, { id: SIGNIN_TAB, title: space.conn.name, url: space.conn.url });
+      this.signins.set(key, tab);
+    } else void tab.view.webContents.loadURL(space.conn.url).catch(() => {});
+    this.show(tab);
+  }
+
+  endSignIn(connId: string): void {
+    const tab = this.signins.get(connId.toLowerCase());
+    if (!tab) return;
+    this.signins.delete(connId.toLowerCase());
+    this.destroy(tab);
+  }
+
+  /** Shows a tab by id (SIGNIN_TAB for the sign-in view), or nothing (the panel is shown). */
+  select(connId: string | undefined, id: string | null): void {
+    const tab = connId && id ? this.tab(connId, id) : undefined;
+    this.show(tab ?? null);
+  }
+
+  get shown(): { connId: string; id: string } | null {
+    return this.active ? { connId: this.active.connId, id: this.active.id } : null;
+  }
+
+  private show(tab: Tab | null): void {
+    this.active = tab;
+    this.layout();
+    this.o.onChange();
+  }
+
+  setBounds(rect: Rect | null): void {
+    const z = this.win && !this.win.isDestroyed() ? this.win.webContents.getZoomFactor() : 1;
+    this.rect = rect && z !== 1 ? { x: rect.x * z, y: rect.y * z, width: rect.width * z, height: rect.height * z } : rect;
+    this.layout();
+  }
+
+  close(connId: string, id: string): void {
+    const key = connId.toLowerCase();
+    const list = this.tabs.get(key) ?? [];
+    const tab = list.find((t) => t.id === id);
+    if (!tab) return;
+    this.tabs.set(key, list.filter((t) => t !== tab));
+    if (this.active === tab) this.active = null;
+    this.destroy(tab);
+    this.layout();
+    this.o.onChange();
+  }
+
+  closeAll(connId: string): void {
+    for (const t of [...(this.tabs.get(connId.toLowerCase()) ?? [])]) this.close(connId, t.id);
+  }
+
+  /** A Space removed or moved: its tabs and sign-in view go. */
+  forget(connId: string): void {
+    this.closeAll(connId);
+    this.endSignIn(connId);
+    this.tabs.delete(connId.toLowerCase());
+  }
+
+  command(connId: string, id: string, c: TabCommand): void {
+    const tab = this.tab(connId, id);
+    if (!tab) return;
+    if (c === "close") return this.close(connId, id);
+    if (!this.alive(tab)) return;
+    const wc = tab.view.webContents;
+    if (c === "back" && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+    else if (c === "forward" && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
+    else if (c === "reload") {
+      if (tab.problem) {
+        tab.problem = null;
+        this.layout();
+        void wc.loadURL(wc.getURL() || tab.home).catch(() => {});
+      } else wc.reload();
+    } else if (c === "browser") this.o.openExternal(browserUrl(wc.getURL() || undefined, tab.home));
+    this.o.onChange();
+  }
+
+  /** The shown view's picture and where it sits, for a screenshot (the window's own capture leaves it out). */
+  async capture(): Promise<{ image: NativeImage; rect: Rect } | null> {
+    const tab = this.active;
+    if (!tab || this.attached !== tab.view || !this.alive(tab)) return null;
+    return { image: await tab.view.webContents.capturePage(), rect: tab.view.getBounds() };
+  }
+
+  retheme(): void {
+    for (const list of this.tabs.values()) for (const t of list) if (this.alive(t)) t.view.setBackgroundColor(this.o.background());
+  }
+
+  private alive(t: Tab): boolean {
+    try {
+      return !t.view.webContents.isDestroyed();
+    } catch {
+      return false;
+    }
+  }
+
+  private destroy(t: Tab): void {
+    if (this.attached === t.view) {
+      this.attached = null;
+      try {
+        this.win?.contentView.removeChildView(t.view);
+      } catch {}
+    }
+    try {
+      if (!t.view.webContents.isDestroyed()) t.view.webContents.close();
+    } catch (e) {
+      this.o.log(`view: closing ${t.id}: ${(e as Error).message}`);
+    }
+  }
+
+  private create(space: Space, t: { id: string; title: string; icon?: string; url: string }): Tab {
+    const view = new WebContentsView({
+      webPreferences: {
+        session: space.session,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        nodeIntegrationInSubFrames: false,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        webviewTag: false,
+        spellcheck: false,
+        navigateOnDragDrop: false,
+        safeDialogs: true,
+        backgroundThrottling: !this.o.quiet,
+        devTools: this.o.devTools,
+      },
+    });
+    view.setBackgroundColor(this.o.background());
+    const tab: Tab = { id: t.id, connId: space.conn.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), home: t.url, space: space.conn.url, view, loading: true, problem: null, crashes: [] };
+    const wc = view.webContents;
+    const home = origin(t.url) ?? t.url;
+    const onHome = () => sameOrigin(wc.getURL() || t.url, home);
+    const leave = (url: string) => (/^https?:/i.test(url) ? this.o.openLink(space.conn.id, url) : this.o.openExternal(url));
+
+    wc.on("will-navigate", (e) => {
+      // Electron cannot tell a click from a script here; a navigation the page starts away from its
+      // own origin counts as a click (a sign-in starts with a server redirect, which stays).
+      const d = decideNavigation({ url: e.url, isMainFrame: e.isMainFrame, isLinkActivation: true, opensNewWindow: false, fromHomePage: onHome() }, home);
+      if (d === "allow") return;
+      e.preventDefault();
+      if (d === "external") leave(e.url);
+    });
+    wc.setWindowOpenHandler(({ url }) => {
+      const d = decideNavigation({ url, isMainFrame: true, isLinkActivation: true, opensNewWindow: true, fromHomePage: onHome() }, home);
+      if (d === "external" || d === "allow") {
+        // A page of the tab's own origin opens in the tab itself, as the old app view did; anything else leaves.
+        if (sameOrigin(url, home)) void wc.loadURL(url).catch(() => {});
+        else leave(url);
+      }
+      return { action: "deny" };
+    });
+    wc.on("will-attach-webview", (e) => e.preventDefault());
+    wc.on("did-start-loading", () => {
+      tab.loading = true;
+      this.o.onChange();
+    });
+    wc.on("did-stop-loading", () => {
+      tab.loading = false;
+      this.o.onChange();
+    });
+    wc.on("page-title-updated", () => this.o.onChange());
+    wc.on("did-navigate", (_e, url, status) => {
+      tab.problem = t.id === SIGNIN_TAB ? null : responseProblem(url, status, space.conn.url);
+      if (t.id === SIGNIN_TAB && sameOrigin(url, space.conn.url) && status >= 200 && status < 300) this.o.onSignInPage?.(space.conn.id);
+      this.layout();
+      this.o.onChange();
+    });
+    wc.on("did-navigate-in-page", () => this.o.onChange());
+    wc.on("did-fail-load", (_e, code, description, _url, isMainFrame) => {
+      if (!isMainFrame) return;
+      const p = failProblem(code);
+      if (!p) return;
+      this.o.log(`view: ${t.id} failed to load (${code} ${description})`);
+      tab.problem = p;
+      tab.loading = false;
+      this.layout();
+      this.o.onChange();
+    });
+    wc.on("render-process-gone", (_e, d) => {
+      this.o.log(`view: ${t.id} page process gone (${d.reason})`);
+      const next = crashReload(tab.crashes, Date.now());
+      if (!next) {
+        tab.problem = "crashed";
+        this.layout();
+        this.o.onChange();
+        return;
+      }
+      tab.crashes = next.recent;
+      setTimeout(() => {
+        if (this.alive(tab)) void wc.loadURL(wc.getURL() || tab.home).catch(() => {});
+      }, next.delayMs);
+    });
+    wc.on("before-input-event", (e, input) => {
+      const k = viewKey({ type: input.type, key: input.key, meta: input.meta, control: input.control, alt: input.alt, shift: input.shift }, this.o.platform);
+      if (!k) return;
+      e.preventDefault();
+      this.command(space.conn.id, t.id, k);
+    });
+    void wc.loadURL(t.url).catch(() => {});
+    return tab;
+  }
+
+  /** Attach the shown view over the page's rectangle, or detach it (no tab, no rectangle, a problem shown instead). */
+  private layout(): void {
+    const win = this.win;
+    if (!win || win.isDestroyed()) return;
+    const tab = this.active;
+    const [width, height] = win.getContentSize();
+    const r = tab && !tab.problem && this.alive(tab) ? viewRect(this.rect, { width: width ?? 0, height: height ?? 0 }) : null;
+    const want = tab && r ? tab.view : null;
+    if (this.attached && this.attached !== want) {
+      const old = this.attached;
+      this.attached = null;
+      try {
+        win.contentView.removeChildView(old);
+      } catch {}
+    }
+    if (want && r) {
+      try {
+        if (this.attached !== want) {
+          win.contentView.addChildView(want);
+          this.attached = want;
+        }
+        want.setBounds(r);
+      } catch (e) {
+        this.o.log(`view: layout: ${(e as Error).message}`);
+      }
+    }
+  }
+}
+
+/** The window's picture with the view's drawn over it where it sits (both BGRA bitmaps at the window's scale). */
+export function composeShot(base: NativeImage, overlay: NativeImage, rect: Rect, scale: number): NativeImage {
+  const bs = base.getSize(scale);
+  const os = overlay.getSize(scale);
+  const out = Buffer.from(base.toBitmap({ scaleFactor: scale }));
+  const src = overlay.toBitmap({ scaleFactor: scale });
+  if (out.length !== bs.width * bs.height * 4 || src.length !== os.width * os.height * 4) return base;
+  const x0 = Math.round(rect.x * scale);
+  const y0 = Math.round(rect.y * scale);
+  const rows = Math.min(os.height, bs.height - y0);
+  const cols = Math.min(os.width, bs.width - x0);
+  for (let y = 0; y < rows; y++) src.copy(out, ((y0 + y) * bs.width + x0) * 4, y * os.width * 4, (y * os.width + cols) * 4);
+  return nativeImage.createFromBitmap(out, { width: bs.width, height: bs.height, scaleFactor: scale });
+}

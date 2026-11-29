@@ -1,0 +1,244 @@
+/**
+ * A stand-in Space for tests and screenshots: what the client and the web panel read, answered from
+ * fixtures; it never talks to a real Space.
+ *
+ *   bun desktop/electron/dev/fake-space.ts [--port=8790] [--mode=ready|access|builtin|not-a-space]
+ *
+ * Modes (also `space.setMode()` while it runs):
+ *   ready        signed in as far as the Space cares (no sign-in anywhere)
+ *   access       an access layer in front of everything, as Cloudflare Access: without its cookie
+ *                a page or an API call is sent (302) to the sign-in page of another origin (a
+ *                second server here), whose Sign In button goes back to `<space>/_fake/authorized`,
+ *                which sets the cookie on the Space's origin and goes on to the page
+ *   builtin      the Space's own sign-in (SPACE_AUTH=builtin): `/api/auth/session` says signed out,
+ *                the API answers 401 `{auth:"builtin"}`, `POST /api/auth/login {password:"fake"}`
+ *                sets the session cookie
+ *   not-a-space  `/api/space` answers, but not as an ai-space
+ *
+ * Every request is recorded in `hits` with whether it carried the cookie, its user agent and its
+ * Origin, so a test can check what the client sent.
+ */
+import { join, resolve } from "node:path";
+
+export type FakeMode = "ready" | "access" | "builtin" | "not-a-space";
+
+export type Hit = { method: string; path: string; cookie: boolean; ua: string; origin: string | null };
+
+export type FakeSpace = {
+  url: string;
+  port: number;
+  /** The access layer's sign-in origin. */
+  accessUrl: string;
+  hits: Hit[];
+  /** Writes the client sent (method, path, JSON body). */
+  writes: { method: string; path: string; body: unknown }[];
+  mode: FakeMode;
+  setMode(m: FakeMode): void;
+  /** Unread threads in the inbox. */
+  unread: number;
+  stop(): void;
+};
+
+const PUBLIC = resolve(import.meta.dir, "..", "..", "..", "src", "web", "public");
+const ACCESS_COOKIE = "fake_access";
+const SESSION_COOKIE = "fake_session";
+
+const now = Date.now();
+const iso = (ms: number) => new Date(now - ms).toISOString();
+
+const agent = (app: string, name: string, title: string, avatar: string) => ({ id: `${app}/${name}`, app, name, title, avatar, appIcon: "", runtime: "claude", modelOptions: [] });
+
+export const FIXTURE = {
+  identity: { product: "ai-space", api: 1, version: "0.3.9", edition: "server", name: "Studio", id: "fake-space" },
+  apps: [
+    { id: "notes", name: "notes", title: "Notes", description: "Quick notes and lists", icon: "📝", url: "/apps/notes/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
+    { id: "ledger", name: "ledger", title: "Ledger", description: "Money in and out", icon: "📒", url: "/apps/ledger/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
+    { id: "photos", name: "photos", title: "Photos", description: "The family album", icon: "🖼️", url: "/apps/photos/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
+    { id: "reader", name: "reader", title: "Reader", description: "Saved articles", icon: "📰", url: "/apps/reader/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
+    { id: "calendar", name: "calendar", title: "Calendar", icon: "📅", url: "/apps/calendar/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
+    { id: "habits", name: "habits", title: "Habits", icon: "✅", url: "/apps/habits/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
+  ],
+  agents: [agent("space", "assistant", "Space Assistant", "🤖"), agent("notes", "writer", "Writer", "✍️"), agent("ledger", "bookkeeper", "Bookkeeper", "🧮")],
+  widgets: [
+    {
+      id: "notes/recent",
+      app: "notes",
+      name: "recent",
+      title: "Recent notes",
+      icon: "📝",
+      link: "/apps/notes/",
+      kind: "items",
+      size: "medium",
+      ok: true,
+      items: [
+        { text: "Groceries for the weekend", url: "/apps/notes/#1", time: iso(12 * 60_000) },
+        { text: "Ideas for the talk", url: "/apps/notes/#2", time: iso(3 * 3600_000) },
+        { text: "Books to read", url: "/apps/notes/#3", time: iso(26 * 3600_000) },
+      ],
+    },
+    {
+      id: "ledger/month",
+      app: "ledger",
+      name: "month",
+      title: "This month",
+      icon: "📒",
+      link: "/apps/ledger/",
+      kind: "items",
+      size: "small",
+      ok: true,
+      items: [
+        { text: "Spent ¥3,240", url: "/apps/ledger/", time: iso(3600_000) },
+        { text: "Saved ¥1,800", url: "/apps/ledger/", time: iso(3600_000) },
+      ],
+    },
+  ],
+};
+
+function inbox(unread: number) {
+  const items = Array.from({ length: Math.max(unread, 1) + 1 }, (_, i) => ({
+    thread: `t${i}`,
+    app: i % 2 ? "ledger" : "notes",
+    level: "info",
+    title: i % 2 ? "Ledger" : "Notes",
+    text: i % 2 ? "Your monthly summary is ready" : "A note was shared with you",
+    count: 1,
+    lastAt: iso((i + 1) * 600_000),
+    unread: i < unread,
+    done: false,
+  }));
+  return { items, summary: { unread, open: items.length } };
+}
+
+const appPage = (title: string, url: string) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
+<style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:0;background:#fffdf7;color:#222}header{padding:18px 28px;border-bottom:1px solid #eee;font-weight:600;font-size:18px}main{padding:24px 28px}li{margin:6px 0}a{color:#6b4fd8}@media (prefers-color-scheme:dark){body{background:#1d1f27;color:#eee}header{border-color:#333}}</style></head>
+<body><header>${title}</header><main><p>An app of the fake Space, at <code>${url}</code>.</p>
+<ul><li>Groceries for the weekend</li><li>Ideas for the talk</li><li>Books to read</li></ul>
+<p><a href="page2">A page of the same app</a> · <a href="https://example.com/">A link to another site</a></p></main></body></html>`;
+
+const parseCookies = (h: string | null) => Object.fromEntries((h ?? "").split(/;\s*/).filter(Boolean).map((p) => [p.split("=")[0]!, p.slice(p.indexOf("=") + 1)]));
+
+export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number } = {}): FakeSpace {
+  const hits: Hit[] = [];
+  const writes: FakeSpace["writes"] = [];
+  const state = { mode: o.mode ?? "ready", unread: o.unread ?? 3 };
+  let spaceUrl = "";
+
+  const access = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(req) {
+      const u = new URL(req.url);
+      const back = u.searchParams.get("return") ?? `${spaceUrl}/`;
+      const go = `${spaceUrl}/_fake/authorized?next=${encodeURIComponent(new URL(back).pathname)}`;
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>Sign in</title><style>body{font:15px system-ui;display:grid;place-items:center;height:100vh;margin:0;background:#f3f4f8}form{background:#fff;padding:32px 40px;border-radius:14px;box-shadow:0 8px 30px #0001;text-align:center}a{display:inline-block;margin-top:16px;padding:10px 26px;border-radius:999px;background:#111;color:#fff;text-decoration:none}</style></head><body><form><h2>Access layer</h2><p>Sign in to reach the Space.</p><a id="signin" href="${go}">Sign In</a></form></body></html>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      );
+    },
+  });
+
+  const server = Bun.serve({
+    port: o.port ?? 0,
+    hostname: "127.0.0.1",
+    idleTimeout: 0,
+    async fetch(req) {
+      const u = new URL(req.url);
+      const path = u.pathname;
+      const cookies = parseCookies(req.headers.get("cookie"));
+      hits.push({ method: req.method, path: path + u.search, cookie: !!(cookies[ACCESS_COOKIE] || cookies[SESSION_COOKIE]), ua: req.headers.get("user-agent") ?? "", origin: req.headers.get("origin") });
+      const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => Response.json(body, { status, headers });
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        let body: unknown = null;
+        try {
+          body = await req.json();
+        } catch {}
+        writes.push({ method: req.method, path, body });
+      }
+
+      if (path === "/_fake/authorized") {
+        const next = u.searchParams.get("next") ?? "/";
+        return new Response(null, { status: 302, headers: { location: next.startsWith("/") ? next : "/", "set-cookie": `${ACCESS_COOKIE}=ok; Path=/; HttpOnly; SameSite=Lax` } });
+      }
+      if (state.mode === "access" && cookies[ACCESS_COOKIE] !== "ok") {
+        return new Response(null, { status: 302, headers: { location: `${access.url.origin}/login?return=${encodeURIComponent(spaceUrl + path)}` } });
+      }
+      if (path === "/api/space") return state.mode === "not-a-space" ? json({ hello: "world" }) : json(FIXTURE.identity);
+
+      const builtinOut = state.mode === "builtin" && cookies[SESSION_COOKIE] !== "ok";
+      if (path === "/api/auth/session") return json(state.mode === "builtin" ? { mode: "builtin", signedIn: !builtinOut, initialized: true } : { mode: "external" });
+      if (path === "/api/auth/login" && req.method === "POST") {
+        const w = writes[writes.length - 1]?.body as { password?: string } | null;
+        if (w?.password !== "fake") return json({ error: "wrong password" }, 401);
+        return json({ ok: true }, 200, { "set-cookie": `${SESSION_COOKIE}=ok; Path=/; HttpOnly; SameSite=Lax` });
+      }
+      if (builtinOut && path.startsWith("/api/")) return json({ error: "sign in required", auth: "builtin" }, 401);
+
+      const pub = /^\/([a-z-]+\.(?:svg|png|webp|webmanifest))$/.exec(path);
+      if (pub) {
+        const f = Bun.file(join(PUBLIC, pub[1]!));
+        if (await f.exists()) return new Response(f);
+      }
+      switch (path) {
+        case "/api/panel/layout":
+          return json({ ok: true, layout: { order: { apps: [], agents: [], widgets: [] }, hidden: [], sizes: {}, hiddenWidgets: [], screens: null, frames: {}, widgetAlign: "start" } });
+        case "/api/apps":
+          return json({ ok: true, apps: FIXTURE.apps });
+        case "/api/agents":
+          return json({ ok: true, agents: FIXTURE.agents });
+        case "/api/widgets":
+          return json({ ok: true, widgets: FIXTURE.widgets, hidden: [] });
+        case "/api/inbox":
+          return json({ ok: true, ...inbox(state.unread) });
+        case "/api/agents/runs":
+          return json({ ok: true, runs: [{ id: "r1", agent: "notes/writer", status: "running" }] });
+        case "/api/peers":
+          return json({ ok: true, peers: [] });
+        case "/api/router":
+          return json({ ok: true, enabled: false });
+        case "/api/app-catalog/updates":
+          return json({ ok: true, count: 0 });
+        case "/api/usage":
+          return json({ ok: true, usage: [] });
+      }
+      const app = /^\/apps\/([a-z]+)\/(.*)$/.exec(path);
+      if (app) {
+        const a = FIXTURE.apps.find((x) => x.name === app[1]);
+        if (a) return new Response(appPage(app[2] === "page2" ? `${a.title} · page 2` : a.title, path), { headers: { "content-type": "text/html; charset=utf-8" } });
+      }
+      if (path === "/" || path === "/index.html") return new Response(`<!doctype html><title>Fake Space</title><h1>The fake Space's own panel page</h1>`, { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (path.endsWith("/watch") || path.endsWith("/stream")) return new Response(": quiet\n\n", { headers: { "content-type": "text/event-stream" } });
+      if (path.startsWith("/api/")) return json({ ok: true });
+      return new Response("not found", { status: 404 });
+    },
+  });
+  spaceUrl = `http://127.0.0.1:${server.port}`;
+  return {
+    url: spaceUrl,
+    port: server.port!,
+    accessUrl: access.url.origin,
+    hits,
+    writes,
+    get mode() {
+      return state.mode;
+    },
+    setMode(m) {
+      state.mode = m;
+    },
+    get unread() {
+      return state.unread;
+    },
+    set unread(n: number) {
+      state.unread = n;
+    },
+    stop() {
+      server.stop(true);
+      access.stop(true);
+    },
+  };
+}
+
+if (import.meta.main) {
+  const arg = (n: string) => process.argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
+  const s = startFakeSpace({ port: Number(arg("port") ?? 8790), mode: (arg("mode") as FakeMode | undefined) ?? "ready" });
+  console.log(`fake Space at ${s.url} (mode ${s.mode}; access layer at ${s.accessUrl})`);
+}
