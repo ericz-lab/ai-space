@@ -135,7 +135,7 @@ that was built from this tree.
 SHA-256 and the client's own version (read from `app.asar`). `--check-payload <release dir>` runs only
 that check; `--dir` builds and checks it too. Measured on a Mac (macOS arm64, 0.3.9): the archive is
 26.9 MB (about 76 MB unpacked: Bun 58 MB, `node_modules` 10 MB), and the unpacked `AI Space.app` of a
-`--dir` build is 307 MB.
+`--dir` build is 307 MB; the unsigned dmg is 155 MB and the zip 152 MB.
 
 The client installs from it, never as a child of the app: it checks the SHA-256, unpacks the archive
 to a temporary folder and runs its `install.sh` or `install.ps1`

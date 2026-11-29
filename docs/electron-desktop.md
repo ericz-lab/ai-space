@@ -369,7 +369,7 @@ This Computer's Space" while the client's own Server is stopped.
 ### Size and signing
 
 Measured on a Mac (macOS arm64, 0.3.9): the archive is 26.9 MB (about 76 MB unpacked: Bun 58 MB,
-`node_modules` 10 MB); the unpacked `AI Space.app` of a `--dir` build is 307 MB.
+`node_modules` 10 MB); the unpacked `AI Space.app` of a `--dir` build is 307 MB; the unsigned dmg 155 MB and the zip 152 MB.
 
 **Not verified yet: notarization of the nested archive.** Apple's notary service may or may not
 inspect the `tar.gz`; the Bun inside is already signed with a Developer ID by Oven, with the
