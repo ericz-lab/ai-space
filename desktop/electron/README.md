@@ -33,6 +33,7 @@ src/renderer/shell/          the window's own page (bar, frames, first launch, P
 src/renderer/panel/          the web panel's page as the client serves it (src/web, unchanged),
                              and its WebSocket stand-in (ws-shim.ts; the main side is main/ws-bridge.ts)
 src/renderer/overlay/        the desktop ornaments' pages (the floating ball, the desk pet)
+src/renderer/quick-chat/     Quick Chat's page: the panel's Chat.tsx on the Space's origin (preload/quick-chat.ts)
 src/renderer/voice/          the voice overlay (features/voice.ts with src/main/voice-*.ts)
 dev/                         the fake Space, the screenshots, the voice drive (`bun run voice`)
 ```
@@ -72,9 +73,9 @@ export const notesFeature: Feature = {
 | `nav.route/go/perform/openUrl/panel(cmd)` | routes, an app's tab or the browser, a command in the panel (`{hash}`, `{key, mod}`, `{page}`) |
 | `tabs` | the app tabs (`open`, `select`, `close`, `command`) |
 | `ipc.handle(channel, fn)` | a bridge call, accepted only from the window's own page |
-| `state.get/set/feature(name, value)` | the window's state; a feature's own part under `features.<name>` |
+| `state.get/set/feature(name, value)`, `state.onChange(fn)` | the window's state; a feature's own part under `features.<name>` |
 | `links.onLink(fn)` | `aispace://` links (one taker: deep-links.ts) |
-| `commands.register/run`, `menu.add(menu, item, run)`, `menu.rebuild()` | commands for the menu, the tray and shortcuts |
+| `commands.register/run`, `menu.add(menu, item, run)`, `menu.rebuild()` | commands for the menu, the tray and shortcuts; `run(id, arg?)` hands another feature's command an argument (`quickChat.open` takes `{spaceId?, agent?, text?, images?, anchor?}`) |
 
 The rest of a feature lives beside it under the same name:
 
