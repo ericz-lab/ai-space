@@ -49,3 +49,14 @@ export function decodeLiveInbox(body: unknown): { unread: number; open: number; 
 /** The Dock / taskbar badge: the unread count of the Space on show, nothing at 0. */
 export const badgeCount = (live: LiveView | undefined) => Math.max(0, live?.unread ?? 0);
 export const badgeText = (n: number) => (n <= 0 ? "" : n > 99 ? "99+" : String(n));
+
+/**
+ * The panel's writes that change what the client counts (unread and open inbox threads, agents
+ * running, the catalogue): after one succeeds the client looks again at once rather than within
+ * LIVE_EVERY_MS (src/main/proxy.ts `onWrite`). Marking read, starting or stopping a run, installing
+ * or removing an app, signing in or out.
+ */
+const LIVE_WRITES = ["/api/inbox", "/api/agents", "/api/chat", "/api/orders", "/api/delegations", "/api/apps", "/api/app-catalog", "/api/store", "/api/studio/apps", "/api/panel/packages", "/api/auth/"];
+export function writeChangesLive(path: string): boolean {
+  return LIVE_WRITES.some((p) => path === p || path.startsWith(p.endsWith("/") ? p : `${p}/`));
+}

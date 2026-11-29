@@ -41,6 +41,20 @@ export class SpaceMonitor {
     void this.look();
   }
 
+  private again: Promise<void> | null = null;
+  /**
+   * A look that starts after now, because something changed (a write of the panel's): a look under
+   * way may have read before the change, so one more follows it (only one waits).
+   */
+  fresh(): Promise<void> {
+    if (!this.running) return this.look();
+    this.again ??= this.running.then(() => {
+      this.again = null;
+      return this.look();
+    });
+    return this.again;
+  }
+
   /** One look; a look already under way is joined, not repeated. */
   look(): Promise<void> {
     this.running ??= this.lookOnce().finally(() => {

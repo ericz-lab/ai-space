@@ -20,7 +20,9 @@ import { FILES, nativeDirs, userDataDirs } from "../shared/paths.ts";
 import { asPlatform, safeExternalUrl } from "../shared/platform.ts";
 import { connOfUrl, pathOfSchemeUrl, spaceOrigin } from "../shared/scheme.ts";
 import { applyPatch, parseSettings, serializeSettings, type Settings } from "../shared/settings.ts";
-import { EMPTY_LIVE } from "../shared/live.ts";
+import { badgeCount, EMPTY_LIVE } from "../shared/live.ts";
+import { AppTray } from "./tray.ts";
+import { trayModel } from "./tray-menu.ts";
 import type { ClientState } from "../shared/state.ts";
 import { Connections } from "./connections.ts";
 import type { Command, Ctx, PanelCommand } from "./ctx.ts";
@@ -192,11 +194,27 @@ function publish(): void {
 
 function go(route: string): void {
   const r = connections.all().length === 0 ? (route.startsWith("/preferences") ? route : "/welcome") : route === "/welcome" ? "/" : route;
+  // The panel shown again over an app's tab (where threads may have been read): it reads its counts again.
+  if (r === "/" && hub.get().route !== "/") freshen(selected);
   if (r.startsWith("/app/")) views.select(selected, decodeURIComponent(r.slice(5)));
   else if (r === "/signin") views.select(selected, SIGNIN_TAB);
   else views.select(selected, null);
   hub.set({ route: r });
   publish();
+}
+
+/**
+ * What may have changed while the panel was not in front, read again: the client's counts (the
+ * badge, the tray, the Dock; at most one look per 5 seconds) and the panel page's own, which it
+ * reads again when its window is focused (src/web/App.tsx) — a focus it would not get from the
+ * window's bar, so it is given one.
+ */
+function freshen(id: string | null | undefined): void {
+  if (!id) return;
+  spaces.get(id)?.monitor.nudge();
+  const origin = spaceOrigin(id);
+  const frame = win?.webContents.mainFrame.framesInSubtree.find((f) => f.url.startsWith(`${origin}/`));
+  void frame?.executeJavaScript(`window.dispatchEvent(new Event("focus"))`).catch(() => {});
 }
 
 function select(id: string): void {
@@ -355,6 +373,8 @@ function openMainWindow(): void {
     hub.set({ window: { fullScreen: w.isFullScreen() || flags.fullScreenLayout, maximized: w.isMaximized(), zoom: w.webContents.getZoomFactor() } });
   };
   for (const ev of ["enter-full-screen", "leave-full-screen", "maximize", "unmaximize", "restore"] as const) w.on(ev as "maximize", looks);
+  // Back to the window (from another app, Quick Chat, the browser): what changed elsewhere is read again.
+  w.on("focus", () => freshen(selected));
   w.webContents.on("zoom-changed", () => setTimeout(looks, 0));
   w.webContents.on("did-finish-load", () => {
     if (flags.zoom) w.webContents.setZoomFactor(flags.zoom);
@@ -668,7 +688,7 @@ async function start(): Promise<void> {
     space: (id) => spaces.get(id),
     onSignIn: (id) => spaces.get(id)?.monitor.nudge(),
     onUnreachable: (id) => spaces.get(id)?.monitor.nudge(),
-    onWrite: (id) => void spaces.get(id)?.monitor.look(),
+    onWrite: (id) => void spaces.get(id)?.monitor.fresh(),
     sockets,
   });
 
@@ -957,6 +977,34 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     ok &&= problem === "empty";
     out.push(`app with an empty page: ${problem}`);
     return { ok, detail: out.join("; ") };
+  }
+  if (name === "inbox") {
+    // Unread threads read in the panel's Inbox, as a person does: the bar's badge, the Inbox tile,
+    // the tray's title and the Dock's count all come down at once (not at the next 30 s look).
+    const js = (code: string) => within(Promise.resolve(panelFrame()?.executeJavaScript(code)), 4000);
+    if ((await js(`!!document.querySelector('.auth-overlay input[type=password]')`)) === true) {
+      await js(`(() => { const i = document.querySelector('.auth-overlay input[type=password]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'fake'); i.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => document.querySelector('.auth-overlay button[type=submit]').click(), 100); })()`);
+      await sleep(3000);
+    }
+    const tile = `(() => { const t = [...document.querySelectorAll('.tile')].find((e) => e.innerText.split('\\n').some((l) => l.trim() === 'Inbox')); return t ? (t.querySelector('.badge, [class*=badge]')?.textContent ?? '').trim() : 'no tile'; })()`;
+    const counts = async () => {
+      const live = sp.monitor.live;
+      const tray = AppTray.current?.tray;
+      return { bar: badgeCount(hub.get().live[sp.conn.id]), tile: String(await js(tile)), tray: tray && platform === "darwin" ? tray.getTitle() : trayModel(ctx).title, dock: totalUnread([live]) };
+    };
+    runPanel({ page: "home" });
+    await sleep(1500);
+    const before = await counts();
+    await js(`(() => { const t = [...document.querySelectorAll('.tile')].find((e) => e.innerText.split('\\n').some((l) => l.trim() === 'Inbox')); t && t.click(); })()`);
+    await sleep(1200);
+    const clicked = await js(`(() => { const b = document.querySelector('.overlay:not(.off) .inbox-pill'); if (!b) return 'no button'; b.click(); return 'clicked'; })()`);
+    const at = Date.now();
+    await sleep(2500);
+    await js(`document.querySelector('.overlay:not(.off)')?.click()`);
+    await sleep(500);
+    const after = await counts();
+    const ok = before.bar === 3 && clicked === "clicked" && after.bar === 0 && (after.tile === "" || after.tile === "0") && after.dock === 0 && !/\d/.test(after.tray);
+    return { ok, detail: `before ${JSON.stringify(before)}; mark all read: ${clicked}; ${Date.now() - at} ms later ${JSON.stringify(after)}` };
   }
   if (name === "maximize") {
     // Windows and Linux: the drawn window buttons show Restore while the window is maximized.

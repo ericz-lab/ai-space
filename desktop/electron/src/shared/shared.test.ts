@@ -4,7 +4,7 @@ import { blankProblem, browserUrl, downloadName, failProblem, responseProblem, v
 import { parseFlags, windowless } from "./flags.ts";
 import { pickLang, t, tableKeys } from "./i18n.ts";
 import { installCommand, installerSource, installPath, scriptName, scriptProblem } from "./install.ts";
-import { badgeCount, badgeText, decodeLiveInbox, decodeRuns } from "./live.ts";
+import { badgeCount, badgeText, decodeLiveInbox, decodeRuns, writeChangesLive } from "./live.ts";
 import { accelerators, buildMenu } from "./menu.ts";
 import { builtinWindow, chatPath, isSpaceUrl, openEntry, openLink } from "./open.ts";
 import { FILES, nativeDirs, userDataDirs } from "./paths.ts";
@@ -226,5 +226,12 @@ describe("a blank tab", () => {
     expect(blankProblem([silent, none])).toBeNull();
     expect(blankProblem([none, { answered: true, text: 12, things: 0 }])).toBeNull();
     expect(blankProblem([none, { answered: true, text: 0, things: 1 }])).toBeNull();
+  });
+});
+
+describe("writes that change the counts", () => {
+  test("inbox, runs, the catalogue and sign-in are read again at once; other writes wait", () => {
+    for (const p of ["/api/inbox/read-all", "/api/inbox/mark", "/api/agents/notes/writer/chat", "/api/apps/notes/uninstall", "/api/app-catalog/install", "/api/auth/login", "/api/panel/packages", "/api/orders"]) expect(writeChangesLive(p)).toBe(true);
+    for (const p of ["/api/panel/layout", "/api/model/gateway", "/api/inboxes", "/api/panel/usage/device", "/api/authx"]) expect(writeChangesLive(p)).toBe(false);
   });
 });

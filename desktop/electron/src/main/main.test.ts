@@ -127,6 +127,17 @@ describe("space client and monitor", () => {
     expect(fake.hits.at(-1)!.ua).toContain("AISpaceDesktop/");
     fake.unread = 3;
   });
+  test("a fresh look after a change reads after it, even while a look is under way", async () => {
+    fake.setMode("ready");
+    fake.unread = 4;
+    const m = new SpaceMonitor(new SpaceClient(fake.url, jar()));
+    const first = m.look();
+    fake.unread = 0;
+    await m.fresh();
+    await first;
+    expect(m.live.unread).toBe(0);
+    fake.unread = 3;
+  });
   test("the access layer's and the Space's own sign-in are told apart", async () => {
     fake.setMode("access");
     const a = new SpaceMonitor(new SpaceClient(fake.url, jar()));

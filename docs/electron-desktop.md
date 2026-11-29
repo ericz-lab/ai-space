@@ -239,7 +239,14 @@ With no saved Space the window offers two ways in:
   - the Dock badge on macOS;
   - an overlay dot on the taskbar button on Windows, with the count in its tooltip;
   - `app.setBadgeCount` on Linux launchers that support it.
-- **Refresh.** Every Space is looked at again every 30 seconds and when the computer wakes.
+- **Refresh.** Every Space is looked at again every 30 seconds and when the computer wakes. A
+  write of the panel's that changes the counts (marking inbox threads read or done, starting or
+  stopping an agent's run, installing or removing an app, signing in or out; `src/shared/live.ts`
+  `writeChangesLive`) is followed at once by a look that starts after it, so the bar's badge, the
+  tray, the Dock and the taskbar change with the Inbox. When the window comes back to the front and
+  when the Panel is shown again over an app's tab, the client looks again (at most once per 5 s) and
+  gives the panel's page a focus event, on which it reads its own counts again (the Inbox tile, the
+  catalogue; [panel.md](panel.md#inbox)).
 - **The bar and the window's states.** The bar is 44 px high, its row level with the traffic lights
   (at 16 px, 12 px high). On macOS it leaves 84 px for them, except in full screen, where macOS hides
   them: the main process passes `enter-full-screen`/`leave-full-screen` to the page and the switcher

@@ -17,6 +17,7 @@
  * No Electron here: `fetch` is the Space session's (src/main/spaces.ts), a test's otherwise.
  */
 import { origin, sameOrigin } from "../../../linux/src/core/url.ts";
+import { writeChangesLive } from "../shared/live.ts";
 import { PANEL_FILES } from "../shared/scheme.ts";
 
 export type ProxyFetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -98,7 +99,7 @@ export async function proxy(req: Request, target: ProxyTarget): Promise<Response
     return json(401, { error: "sign in required" });
   }
   if (res.status === 401 || res.status === 403) target.onSignIn?.();
-  else if (write && res.status < 300 && u.pathname.startsWith("/api/auth/")) target.onWrite?.(u.pathname);
+  else if (write && res.status < 300 && writeChangesLive(u.pathname)) target.onWrite?.(u.pathname);
 
   const out = new Headers();
   res.headers.forEach((v, k) => {

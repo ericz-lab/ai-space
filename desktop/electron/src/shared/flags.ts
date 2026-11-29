@@ -18,7 +18,8 @@
  *   --shot-wait=<ms>       how long a screenshot waits after the page says it has drawn (default 800)
  *   --drive=<name>         with --screenshot: drive the window through a flow first and print what
  *                          happened (`[drive] ok|fail …`): signin-builtin, signin-access, panel-commands,
- *                          terminal, voice (with --fake-media), direct-local, theme, screens, builtins
+ *                          terminal, voice (with --fake-media), direct-local, theme, screens, builtins,
+ *                          inbox
  *   --selftest             a visible run checks the window's life, the tray, the menus, links and a
  *                          second launch, prints `[selftest] ok|fail …` and quits (dev/lifecycle.ts)
  *   --fake-media           a made-up microphone (Chromium's fake device), granted without asking the

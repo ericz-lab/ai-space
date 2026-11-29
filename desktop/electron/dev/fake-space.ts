@@ -40,7 +40,7 @@
  * `/runs/<id>/events?after=`, ended by `/runs/<id>/stop`, joined by `/runs/<id>/steer`. The reply is
  * scripted by the message: "approv…" asks for an approval first (answered by
  * `/runs/<id>/approvals/<rid>`), "slow" writes for a minute, anything else a short reply.
- * The inbox keeps what `POST /api/inbox/mark` sets; `addThread()` brings a new unread thread.
+ * The inbox keeps what `POST /api/inbox/mark` and `POST /api/inbox/read-all` set; `addThread()` brings a new unread thread.
  */
 import type { ServerWebSocket } from "bun";
 import { rmSync } from "node:fs";
@@ -455,6 +455,11 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
           if (req.method !== "POST" || !b || !Array.isArray(b.threads) || !b.threads.length || (b.read === undefined && b.done === undefined)) return json({ ok: false, error: "set read or done" }, 400);
           for (const t of b.threads as string[]) marks.set(t, { ...marks.get(t), ...(typeof b.read === "boolean" ? { read: b.read } : {}), ...(typeof b.done === "boolean" ? { done: b.done } : {}) });
           return json({ ok: true, changed: b.threads.length, summary: inbox(state.unread, extra, marks).summary });
+        }
+        case "/api/inbox/read-all": {
+          if (req.method !== "POST") return json({ ok: false, error: "POST" }, 405);
+          for (const t of inbox(state.unread, extra, marks).items) marks.set(t.thread, { ...marks.get(t.thread), read: true });
+          return json({ ok: true, summary: inbox(state.unread, extra, marks).summary });
         }
         case "/api/agents/runs":
           return json({ ok: true, runs: [{ id: "r1", agent: "notes/writer", status: "running", message: "Tidy up last week's meeting notes", sessionId: "sess-r1", sid: "sess-r1", trigger: "chat" }] });
