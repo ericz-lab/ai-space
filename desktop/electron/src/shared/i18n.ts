@@ -1,0 +1,42 @@
+/**
+ * The client's words in English and Chinese, one table merged from three sources:
+ *
+ * - core's table (desktop/linux/src/core/i18n.ts), the words every desktop client shares;
+ * - the client's own (strings/client.ts), for the window, the menus and the tray;
+ * - each feature's own file under strings/, listed in `FEATURE_STRINGS` (one line per feature).
+ *
+ * A key of a later table wins over core's. The language follows the system's preferred languages
+ * unless Preferences or `--lang` names one (`pickLang`). Manifest text (app and agent titles) comes
+ * through core's `pickText` in the same language.
+ */
+import { type Key as CoreKey, type Lang, detectLang, translate as coreTranslate } from "../../../linux/src/core/i18n.ts";
+import * as client from "./strings/client.ts";
+
+export type { Lang };
+
+/** Each feature's words: `import * as <name> from "./strings/<name>.ts"` above and one entry here. */
+const FEATURE_STRINGS = [client] as const;
+
+type TableKey = (typeof FEATURE_STRINGS)[number] extends infer T ? (T extends { en: infer E } ? keyof E : never) : never;
+export type Key = CoreKey | TableKey;
+export type Vars = Record<string, string | number>;
+
+const merged: Record<Lang, Partial<Record<string, string>>> = { en: {}, zh: {} };
+for (const table of FEATURE_STRINGS) {
+  Object.assign(merged.en, table.en);
+  Object.assign(merged.zh, table.zh);
+}
+
+const fill = (text: string, vars: Vars) => text.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
+
+export function t(lang: Lang, key: Key, vars: Vars = {}): string {
+  const own = merged[lang][key as string];
+  if (own !== undefined) return fill(own, vars);
+  return coreTranslate(lang, key as CoreKey, vars);
+}
+
+/** The UI language from the preferred languages: Chinese when the first known one is, else English. */
+export const pickLang = (languages: readonly string[]): Lang => detectLang(languages);
+
+/** Every key of the merged tables, for the completeness test. */
+export const tableKeys = (lang: Lang) => Object.keys(merged[lang]);

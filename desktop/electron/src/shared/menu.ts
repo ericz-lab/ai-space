@@ -1,0 +1,137 @@
+/**
+ * The application menu as data (src/main/menu.ts turns it into Electron's): the Mac client's menus
+ * (desktop/macos/AISpace/AISpaceApp.swift `SpaceCommands`) with the items that exist in this client
+ * so far, the same shortcuts written with `Mod` (Cmd on macOS, Ctrl elsewhere; `accelerator` in
+ * platform.ts). A command is named by id; src/main/commands.ts runs it. A feature adds its own
+ * items with `ctx.menu.add(menu, item)`, which land in `extra`. Pure.
+ */
+import { type Key, type Lang, t } from "./i18n.ts";
+import { accelerator, type Platform } from "./platform.ts";
+
+export type MenuItemSpec =
+  | { type: "command"; id: string; label: string; accelerator?: string; enabled: boolean; checked?: boolean }
+  | { type: "role"; role: string; label?: string; accelerator?: string }
+  | { type: "separator" };
+
+export type MenuSpec = { id: string; label: string; role?: string; items: MenuItemSpec[] };
+
+export type MenuState = {
+  brand: string;
+  platform: Platform;
+  lang: Lang;
+  connections: { id: string; name: string }[];
+  selected?: string;
+  /** A page or tab is shown that Reload and Open in Browser act on. */
+  hasSpace: boolean;
+  devtools: boolean;
+  /** Items features added, by menu id ("space", "file", "view", "window", "help"). */
+  extra?: Record<string, { id: string; label: string; shortcut?: string; enabled?: boolean }[]>;
+};
+
+/** The Space menu's commands, in the Mac's order and with its shortcuts. */
+export const SPACE_COMMANDS: { id: string; label: Key; shortcut?: string; needsSpace?: boolean; separatorBefore?: boolean }[] = [
+  { id: "back-to-space", label: "backToSpace", shortcut: "Mod+Shift+H" },
+  { id: "home", label: "home2", shortcut: "Mod+Shift+L", needsSpace: true },
+  { id: "screens", label: "screens", shortcut: "Mod+Shift+M", needsSpace: true },
+  { id: "space-settings", label: "settings", shortcut: "Mod+Shift+Comma", needsSpace: true },
+  { id: "previous-page", label: "previousPage", shortcut: "Mod+Alt+Left", needsSpace: true },
+  { id: "next-page", label: "nextPage", shortcut: "Mod+Alt+Right", needsSpace: true },
+  { id: "inbox", label: "inbox", shortcut: "Mod+Shift+I", needsSpace: true, separatorBefore: true },
+  { id: "chat", label: "chat", shortcut: "Mod+Shift+C", needsSpace: true },
+  { id: "terminal", label: "terminal", shortcut: "Mod+Shift+T", needsSpace: true },
+  { id: "web-panel", label: "webPanel", shortcut: "Mod+Shift+P", needsSpace: true },
+  { id: "reload", label: "reloadSpace", shortcut: "Mod+R", needsSpace: true, separatorBefore: true },
+  { id: "open-in-browser", label: "openInBrowser", shortcut: "Mod+Shift+O", needsSpace: true },
+];
+
+export function buildMenu(s: MenuState): MenuSpec[] {
+  const w = (key: Key, vars: Record<string, string | number> = {}) => t(s.lang, key, { brand: s.brand, ...vars });
+  const acc = (shortcut?: string) => (shortcut ? accelerator(shortcut.replace("Comma", ","), s.platform) : undefined);
+  const mac = s.platform === "darwin";
+  const cmd = (id: string, label: string, shortcut?: string, enabled = true, checked?: boolean): MenuItemSpec => ({
+    type: "command",
+    id,
+    label,
+    ...(shortcut ? { accelerator: acc(shortcut)! } : {}),
+    enabled,
+    ...(checked !== undefined ? { checked } : {}),
+  });
+  const extra = (menu: string): MenuItemSpec[] => {
+    const items = s.extra?.[menu] ?? [];
+    return items.length ? [{ type: "separator" }, ...items.map((i) => cmd(i.id, i.label, i.shortcut, i.enabled ?? true))] : [];
+  };
+  const menus: MenuSpec[] = [];
+
+  if (mac)
+    menus.push({
+      id: "app",
+      label: s.brand,
+      items: [
+        cmd("about", w("aboutBrand")),
+        { type: "separator" },
+        cmd("preferences", w("preferences"), "Mod+Comma"),
+        { type: "separator" },
+        { type: "role", role: "hide", label: w("hide") },
+        { type: "role", role: "hideOthers", label: w("hideOthers") },
+        { type: "role", role: "unhide", label: w("showAll") },
+        { type: "separator" },
+        cmd("quit", w("quitBrand"), "Mod+Q"),
+      ],
+    });
+  else
+    menus.push({
+      id: "file",
+      label: w("fileMenu"),
+      items: [cmd("preferences", w("preferences"), "Mod+Comma"), ...extra("file"), { type: "separator" }, cmd("close-window", w("closeTab"), "Mod+W"), cmd("quit", w("quitBrand"), "Mod+Q")],
+    });
+
+  menus.push({
+    id: "edit",
+    label: w("editMenu"),
+    items: [
+      { type: "role", role: "undo", label: w("undoEdit") },
+      { type: "role", role: "redo", label: w("redo") },
+      { type: "separator" },
+      { type: "role", role: "cut", label: w("cut") },
+      { type: "role", role: "copy", label: w("copyEdit") },
+      { type: "role", role: "paste", label: w("paste") },
+      { type: "role", role: "selectAll", label: w("selectAll") },
+      { type: "separator" },
+      cmd("search", w("searchAll"), "Mod+F", !!s.selected),
+    ],
+  });
+
+  const space: MenuItemSpec[] = [];
+  for (const c of SPACE_COMMANDS) {
+    if (c.separatorBefore) space.push({ type: "separator" });
+    space.push(cmd(c.id, w(c.label), c.shortcut, !c.needsSpace || (!!s.selected && s.hasSpace)));
+  }
+  space.push(...extra("space"));
+  if (s.connections.length) {
+    space.push({ type: "separator" });
+    s.connections.forEach((c, i) => space.push(cmd(`select-space:${c.id}`, c.name, i < 9 ? `Mod+${i + 1}` : undefined, true, c.id === s.selected)));
+  }
+  space.push({ type: "separator" }, cmd("edit-connections", w("editConnections")));
+  menus.push({ id: "space", label: w("spaceMenu"), items: space });
+
+  menus.push({
+    id: "view",
+    label: w("viewMenu"),
+    items: [{ type: "role", role: "togglefullscreen", label: w("toggleFullScreen") }, ...(s.devtools ? [cmd("devtools", w("developerTools"), mac ? "Mod+Alt+I" : "Ctrl+Shift+I")] : []), ...extra("view")],
+  });
+
+  menus.push({
+    id: "window",
+    label: w("windowMenu"),
+    ...(mac ? { role: "windowMenu" } : {}),
+    items: [cmd("main-window", w("mainWindow"), "Mod+0"), { type: "separator" }, { type: "role", role: "minimize", label: w("minimize") }, { type: "role", role: "zoom", label: w("zoom") }, ...extra("window")],
+  });
+
+  menus.push({ id: "help", label: w("helpMenu"), ...(mac ? { role: "help" } : {}), items: [cmd("documentation", w("documentation")), ...extra("help")] });
+  return menus;
+}
+
+/** Every accelerator of the menu, to check no two commands share one. */
+export function accelerators(menus: MenuSpec[]): string[] {
+  return menus.flatMap((m) => m.items.flatMap((i) => (i.type !== "separator" && i.accelerator ? [i.accelerator] : [])));
+}

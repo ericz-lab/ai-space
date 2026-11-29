@@ -1,0 +1,70 @@
+/**
+ * What the main process tells the window: one state object, sent whole whenever it changes
+ * (src/main/state.ts coalesces the changes of one tick). The window draws from it and asks for
+ * changes over the bridge; it keeps no copy of its own. A feature adds its own part under
+ * `features.<name>` with `ctx.state.feature(name, value)`.
+ */
+import type { Connection } from "../../../linux/src/core/connections.ts";
+import type { SpaceState } from "../../../linux/src/core/check.ts";
+import type { LoadProblem } from "./app-view.ts";
+import type { LiveView } from "./live.ts";
+import type { Lang } from "./i18n.ts";
+import type { Platform } from "./platform.ts";
+import type { Settings } from "./settings.ts";
+
+export type { Connection, SpaceState };
+
+/**
+ * A Space's state as the window shows it, with when its last copy was read while it cannot be
+ * reached. A sign-in is the access layer's (`via: "access"`, a redirect away: the window shows the
+ * Space's own page in a view to sign in there) or the Space's own (`via: "space"`, a 401 or 403 from
+ * the Space: the panel shows its own sign-in card in the frame).
+ */
+export type SpaceStatus = SpaceState & { lastKnownAt?: number; via?: "access" | "space" };
+
+/** A page shown in a tab of the window: an app, or one of the panel's own pages. */
+export type TabView = {
+  /** `app:<id>` for an app of the catalogue, `builtin:<name>` for a panel page, `page:<n>` for another page of the Space. */
+  id: string;
+  title: string;
+  icon?: string;
+  url: string;
+  loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  problem: LoadProblem | null;
+};
+
+export type FirstLaunchView =
+  | { phase: "looking" }
+  | { phase: "choose"; found: boolean }
+  | { phase: "connecting" }
+  | { phase: "installing"; progress: number; starting: boolean }
+  | { phase: "failed"; reason: "download" | "failed" | "silent"; code?: number; tail: string[] };
+
+export type ClientState = {
+  brand: string;
+  version: string;
+  platform: Platform;
+  lang: Lang;
+  dark: boolean;
+  settings: Settings;
+  /** Launch at login only remembers the choice (a development build). */
+  loginDry: boolean;
+  connections: Connection[];
+  selected?: string;
+  /**
+   * What the window shows: `/` the Space's panel, `/app/<tab id>` a tab, `/signin` the Space's own
+   * sign-in page, `/preferences/<section>`, `/welcome` the first launch; features add theirs
+   * (src/renderer/routes.tsx).
+   */
+  route: string;
+  status: Record<string, SpaceStatus>;
+  live: Record<string, LiveView>;
+  /** The selected Space's tabs. */
+  tabs: TabView[];
+  firstLaunch: FirstLaunchView;
+  /** Bumped to make the selected Space's panel load again (after a sign-in, Reload). */
+  panelEpoch: Record<string, number>;
+  features: Record<string, unknown>;
+};

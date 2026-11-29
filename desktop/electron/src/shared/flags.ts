@@ -1,0 +1,74 @@
+/**
+ * The developer flags (also in a packaged build; they only change what this process shows or where
+ * it keeps its files):
+ *
+ *   --user-data=<dir>      every file of the client and of Electron there (src/shared/paths.ts)
+ *   --route=<route>        open on a page: /, /panel, /app/<tab id>, /chat/<agent>, /preferences/<section>
+ *   --page=<id>            the launcher's page: library, or a screen's id (home is the first screen)
+ *   --open=<key>           once the catalogue is in, open this entry (`app:<id>`, `builtin:<name>`)
+ *   --query=<text>         type this into the command box
+ *   --theme=light|dark     force the appearance
+ *   --lang=zh|en           force the language
+ *   --platform=win32|linux draw the window as on that system (its title bar), for screenshots
+ *   --size=<w>x<h>         the window's size
+ *   --screenshot=<file>    draw hidden, save a PNG of the window there, quit
+ *   --shot-wait=<ms>       how long a screenshot waits after the page says it has drawn (default 800)
+ *   --drive=<name>         with --screenshot: drive the window through a flow first and print what
+ *                          happened (`[drive] ok|fail …`): signin-builtin, signin-access, panel-commands
+ *   --local-ports=<p,…>    the ports the first launch asks on this computer instead of the workspace's
+ *   --devtools             allow the developer tools (View menu)
+ *   --hidden               start in the tray, no window (launch at login passes it)
+ */
+import type { Platform } from "./platform.ts";
+
+export type Flags = {
+  userData?: string;
+  route?: string;
+  page?: string;
+  open?: string;
+  query?: string;
+  theme?: "light" | "dark";
+  lang?: "zh" | "en";
+  platform?: Platform;
+  size?: { width: number; height: number };
+  screenshot?: string;
+  shotWait: number;
+  drive?: string;
+  localPorts?: number[];
+  devtools: boolean;
+  hidden: boolean;
+};
+
+export function parseFlags(argv: readonly string[]): Flags {
+  const value = (name: string) => {
+    const a = argv.find((x) => x.startsWith(`--${name}=`));
+    return a === undefined ? undefined : a.slice(name.length + 3);
+  };
+  const has = (name: string) => argv.includes(`--${name}`);
+  const theme = value("theme");
+  const lang = value("lang");
+  const platform = value("platform");
+  const size = /^(\d{3,5})x(\d{3,5})$/.exec(value("size") ?? "");
+  const ports = (value("local-ports") ?? "")
+    .split(",")
+    .map((p) => Number(p.trim()))
+    .filter((p) => Number.isInteger(p) && p > 0 && p < 65536);
+  const wait = Number(value("shot-wait"));
+  return {
+    ...(value("user-data") ? { userData: value("user-data") } : {}),
+    ...(value("route") ? { route: value("route") } : {}),
+    ...(value("page") ? { page: value("page") } : {}),
+    ...(value("open") ? { open: value("open") } : {}),
+    ...(value("query") ? { query: value("query") } : {}),
+    ...(theme === "light" || theme === "dark" ? { theme } : {}),
+    ...(lang === "zh" || lang === "en" ? { lang } : {}),
+    ...(platform === "win32" || platform === "linux" || platform === "darwin" ? { platform } : {}),
+    ...(size ? { size: { width: Number(size[1]), height: Number(size[2]) } } : {}),
+    ...(value("screenshot") ? { screenshot: value("screenshot") } : {}),
+    shotWait: Number.isFinite(wait) && wait >= 0 ? wait : 800,
+    ...(value("drive") ? { drive: value("drive") } : {}),
+    ...(value("local-ports") !== undefined ? { localPorts: ports } : {}),
+    devtools: has("devtools"),
+    hidden: has("hidden"),
+  };
+}

@@ -1,0 +1,192 @@
+import { describe, expect, test } from "bun:test";
+import { clientOf } from "../../../../src/space/feedback/client.ts";
+import { browserUrl, downloadName, failProblem, responseProblem, viewKey, viewRect } from "./app-view.ts";
+import { parseFlags } from "./flags.ts";
+import { pickLang, t, tableKeys } from "./i18n.ts";
+import { installCommand, installerSource, installPath, scriptName, scriptProblem } from "./install.ts";
+import { badgeCount, badgeText, decodeLiveInbox, decodeRuns } from "./live.ts";
+import { accelerators, buildMenu } from "./menu.ts";
+import { chatPath, isSpaceUrl, openEntry, openLink } from "./open.ts";
+import { FILES, nativeDirs, userDataDirs } from "./paths.ts";
+import { accelerator, asPlatform, safeExternalUrl, shortcutLabel } from "./platform.ts";
+import { connOfUrl, isShellUrl, pathOfSchemeUrl, spaceHost, spaceOrigin } from "./scheme.ts";
+import { applyPatch, DEFAULTS, parseSettings, serializeSettings, uiLanguages } from "./settings.ts";
+import { clientTokens, userAgent } from "./user-agent.ts";
+import { isChannelName } from "./ipc.ts";
+import type { Entry } from "../../../linux/src/core/catalogue.ts";
+
+describe("platform", () => {
+  test("Mod is Cmd on macOS and Ctrl elsewhere", () => {
+    expect(accelerator("Mod+Shift+H", "darwin")).toBe("Command+Shift+H");
+    expect(accelerator("Mod+Alt+Left", "darwin")).toBe("Command+Option+Left");
+    expect(accelerator("Mod+Alt+Left", "win32")).toBe("Control+Alt+Left");
+    expect(shortcutLabel("Mod+Shift+H", "darwin")).toBe("⇧⌘H");
+    expect(shortcutLabel("Mod+Shift+H", "linux")).toBe("Ctrl+Shift+H");
+    expect(asPlatform("freebsd")).toBe("linux");
+  });
+  test("only web and mail links leave for the system", () => {
+    expect(safeExternalUrl("https://example.com/a")).toBe("https://example.com/a");
+    expect(safeExternalUrl("mailto:a@b.c")).toBe("mailto:a@b.c");
+    expect(safeExternalUrl("file:///etc/passwd")).toBeNull();
+    expect(safeExternalUrl("javascript:alert(1)")).toBeNull();
+    expect(safeExternalUrl("https://u:p@example.com")).toBeNull();
+  });
+});
+
+describe("settings", () => {
+  test("a missing or broken file gives the defaults", () => {
+    expect(parseSettings(null)).toEqual(DEFAULTS);
+    expect(parseSettings("{nope")).toEqual(DEFAULTS);
+    expect(parseSettings(JSON.stringify({ language: "fr", menuBar: false }))).toEqual({ ...DEFAULTS, menuBar: false });
+  });
+  test("a patch changes only known fields with valid values", () => {
+    expect(applyPatch(DEFAULTS, { appearance: "dark" })?.appearance).toBe("dark");
+    expect(applyPatch(DEFAULTS, { appearance: "pink" })).toBeNull();
+    expect(applyPatch(DEFAULTS, { features: {} })).toBeNull();
+    expect(applyPatch(DEFAULTS, {})).toBeNull();
+  });
+  test("feature values are kept verbatim", () => {
+    const s = parseSettings(JSON.stringify({ features: { later: { a: 1 } } }));
+    expect(parseSettings(serializeSettings(s)).features).toEqual({ later: { a: 1 } });
+  });
+  test("the language follows the system unless chosen", () => {
+    expect(uiLanguages({ language: "system" }, ["zh-CN"])).toEqual(["zh-CN"]);
+    expect(uiLanguages({ language: "en" }, ["zh-CN"])).toEqual(["en"]);
+    expect(pickLang(["zh-Hans-CN", "en"])).toBe("zh");
+    expect(pickLang(["de", "en"])).toBe("en");
+  });
+});
+
+describe("flags", () => {
+  test("parses the developer flags", () => {
+    const f = parseFlags(["electron", ".", "--user-data=/tmp/x", "--size=1280x800", "--theme=dark", "--local-ports=1,8700,x", "--hidden", "--drive=signin-access"]);
+    expect(f).toMatchObject({ userData: "/tmp/x", size: { width: 1280, height: 800 }, theme: "dark", localPorts: [1, 8700], hidden: true, devtools: false, shotWait: 800, drive: "signin-access" });
+    expect(parseFlags([]).localPorts).toBeUndefined();
+  });
+});
+
+describe("paths", () => {
+  test("the native clients' folders per system", () => {
+    expect(nativeDirs("darwin", {}, "/Users/a").config).toBe("/Users/a/Library/Application Support/ai-space");
+    expect(nativeDirs("win32", { APPDATA: "C:\\Users\\a\\AppData\\Roaming" }, "C:\\Users\\a").config).toBe("C:\\Users\\a\\AppData\\Roaming\\ai-space");
+    expect(nativeDirs("linux", { XDG_CONFIG_HOME: "/x/cfg" }, "/home/a").config).toBe("/x/cfg/ai-space");
+    expect(nativeDirs("linux", {}, "/home/a")).toEqual({ config: "/home/a/.config/ai-space", cache: "/home/a/.cache/ai-space-desktop" });
+    expect(userDataDirs("linux", "/tmp/u")).toEqual({ config: "/tmp/u/config", cache: "/tmp/u/cache" });
+    expect(FILES.connections).toBe("connections.json");
+  });
+});
+
+describe("user agent", () => {
+  test("the Space reads the right client on each system", () => {
+    const base = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) ai-space-desktop/0.3.9 Chrome/140.0.0.0 Electron/45.4.1 Safari/537.36";
+    const mac = userAgent(base, "0.3.9", "darwin");
+    expect(mac).not.toContain("Electron/");
+    expect(mac).not.toContain("ai-space-desktop/");
+    expect(mac).toContain("AISpaceDesktop/0.3.9");
+    expect(clientOf(mac).kind).toBe("mac-client");
+    expect(clientOf(userAgent(base.replace("Macintosh; Intel Mac OS X 10_15_7", "Windows NT 10.0; Win64; x64"), "0.3.9", "win32")).kind).toBe("windows-client");
+    expect(clientOf(userAgent(base.replace("Macintosh; Intel Mac OS X 10_15_7", "X11; Linux x86_64"), "0.3.9", "linux")).kind).toBe("linux-client");
+    expect(clientTokens("0.3.9", "linux")).toBe("AISpaceDesktop/0.3.9 AISpaceLinux/0.3.9");
+  });
+});
+
+describe("menu", () => {
+  for (const platform of ["darwin", "win32", "linux"] as const)
+    test(`no two commands share a shortcut (${platform})`, () => {
+      const menus = buildMenu({ brand: "AI Space", platform, lang: "en", connections: [{ id: "A", name: "One" }, { id: "B", name: "Two" }], selected: "A", hasSpace: true, devtools: true });
+      const all = accelerators(menus);
+      expect(new Set(all).size).toBe(all.length);
+      expect(all).toContain(accelerator("Mod+Shift+H", platform));
+      expect(menus.find((m) => m.id === "space")!.items.some((i) => i.type === "command" && i.id === "select-space:B")).toBe(true);
+    });
+  test("Space commands are off until a Space is selected", () => {
+    const menus = buildMenu({ brand: "AI Space", platform: "linux", lang: "zh", connections: [], hasSpace: false, devtools: false });
+    const inbox = menus.find((m) => m.id === "space")!.items.find((i) => i.type === "command" && i.id === "inbox");
+    expect(inbox && inbox.type === "command" && inbox.enabled).toBe(false);
+    expect(menus[0]!.label).toBe("文件");
+  });
+});
+
+describe("scheme", () => {
+  test("each Space is its own origin", () => {
+    expect(spaceHost("5F0E-AB")).toBe("space-5f0e-ab");
+    expect(connOfUrl(`${spaceOrigin("5F0E-AB")}/api/apps`)).toBe("5f0e-ab");
+    expect(connOfUrl("aispace-ui://shell/index.html")).toBeUndefined();
+    expect(connOfUrl("https://space-x/")).toBeUndefined();
+    expect(isShellUrl("aispace-ui://shell/index.html?platform=linux")).toBe(true);
+    expect(isShellUrl("aispace-ui://shellx/")).toBe(false);
+    expect(pathOfSchemeUrl("aispace-ui://space-a/?page=store#x")).toBe("/?page=store#x");
+    expect(pathOfSchemeUrl("aispace-ui://space-a")).toBe("/");
+  });
+  test("bridge channels have the feature.call shape", () => {
+    expect(isChannelName("connections.add")).toBe(true);
+    expect(isChannelName("state")).toBe(false);
+    expect(isChannelName("__proto__.x")).toBe(false);
+  });
+});
+
+describe("open", () => {
+  const apps: Entry[] = [
+    { kind: "app", ref: "notes", title: "Notes", link: "/apps/notes/" } as Entry,
+    { kind: "app", ref: "mail", title: "Mail", link: "https://mail.example.com/", reach: "link" } as Entry,
+  ];
+  const ctx = { space: "https://space.example.com", lang: "en", apps, domain: "apps.example.com" };
+  test("an app of the Space opens in its tab, another site in the browser", () => {
+    expect(openLink("https://space.example.com/apps/notes/x", ctx)).toMatchObject({ kind: "tab", id: "app:notes" });
+    expect(openLink("https://example.org/", ctx)).toEqual({ kind: "external", url: "https://example.org/" });
+    expect(openEntry(apps[0]!, ctx)).toMatchObject({ kind: "tab", url: "https://space.example.com/apps/notes/" });
+    expect(openEntry(apps[1]!, ctx)).toEqual({ kind: "external", url: "https://mail.example.com/" });
+    expect(isSpaceUrl("https://x.apps.example.com/", ctx)).toBe(true);
+  });
+  test("an agent opens its chat in the panel, with a draft that is never sent", () => {
+    expect(openEntry({ kind: "agent", ref: "notes/writer", title: "Writer" } as Entry, ctx)).toEqual({ kind: "panel", path: "/#chat=notes%2Fwriter" });
+    expect(chatPath("a/b", "hi there")).toBe("/#chat=a%2Fb&text=hi+there");
+  });
+});
+
+describe("live", () => {
+  test("running runs and inbox counts", () => {
+    expect(decodeRuns({ runs: [{ id: 1, agent: "a", status: "running" }, { id: 2, agent: "b", status: "done" }, null] })).toEqual([{ id: "1", agent: "a" }]);
+    expect(decodeRuns(undefined)).toEqual([]);
+    expect(decodeLiveInbox({ items: [], summary: { unread: 4, open: 7 } })).toMatchObject({ unread: 4, open: 7 });
+    expect(badgeCount({ unread: 5, open: 9, running: [] })).toBe(5);
+    expect(badgeText(120)).toBe("99+");
+    expect(badgeText(0)).toBe("");
+  });
+});
+
+describe("install", () => {
+  test("the one-command installer per system", () => {
+    expect(scriptName("win32")).toBe("install.ps1");
+    expect(installerSource("win32")).toEndWith("/install.ps1");
+    expect(installerSource("win32", "https://mirror.example.com/x/")).toBe("https://mirror.example.com/x/install.ps1");
+    expect(installCommand("win32", "C:\\t\\install.ps1", "D:\\Win")).toEqual(["D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\t\\install.ps1"]);
+    expect(installCommand("darwin", "/t/install.sh")).toEqual(["/bin/bash", "/t/install.sh"]);
+    expect(installPath("darwin", "/opt/x")).toStartWith("/usr/bin:/bin:");
+    expect(scriptProblem("linux", 200, "<html>")).toBe("not a shell script");
+    expect(scriptProblem("win32", 404, "")).toBe("HTTP 404");
+    expect(scriptProblem("win32", 200, "$ErrorActionPreference = 'Stop'")).toBeUndefined();
+  });
+});
+
+describe("app views", () => {
+  test("rules of a page in a tab", () => {
+    expect(viewRect({ x: 0, y: 44, width: 2000, height: 900 }, { width: 1280, height: 800 })).toEqual({ x: 0, y: 44, width: 1280, height: 756 });
+    expect(viewRect(null, { width: 1, height: 1 })).toBeNull();
+    expect(failProblem(-3)).toBeNull();
+    expect(failProblem(-105)).toBe("offline");
+    expect(responseProblem("https://s.example/a", 401, "https://s.example")).toBe("signin");
+    expect(viewKey({ type: "keyDown", key: "r", meta: true, control: false, alt: false, shift: false }, "darwin")).toBe("reload");
+    expect(browserUrl(undefined, "https://a.example/")).toBe("https://a.example/");
+    expect(downloadName("a.txt", (n) => n === "a.txt")).toBe("a (1).txt");
+  });
+});
+
+describe("words", () => {
+  test("both languages have every word, and core's words come through", () => {
+    expect(tableKeys("zh").sort()).toEqual(tableKeys("en").sort());
+    expect(t("en", "signIn")).toBe("Sign In");
+    expect(t("zh", "preferencesTitle")).toBe("偏好设置");
+    expect(t("en", "hide", { brand: "AI Space" })).toBe("Hide AI Space");
+  });
+});
