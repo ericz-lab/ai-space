@@ -2,8 +2,9 @@
  * `--selftest` (src/shared/flags.ts): a visible run of the client checks what only a running app
  * shows, as far as a program can drive it, and prints one line per check (`[selftest] ok|fail <name>:
  * <what it found>`): the window shown, closing it hides it, the Dock (`activate`) and the tray's Open
- * bring it back, the tray's menu and the application menu (their items, shortcuts and a click on
- * each kind), a link given at launch, links and pages handed over by a second launch, a link to the
+ * bring it back, the tray's menu (each Space with its state, turns, unread threads and Inbox, then
+ * Quick Chat, Open, Preferences, Quit) and the application menu (their items, shortcuts and a click on
+ * each kind), Quick Chat opened from the tray with the keyboard in its field, a link given at launch, links and pages handed over by a second launch, a link to the
  * running app (`open-url`), open at login, and Quit. dev/lifecycle.ts runs it against the fake Space
  * and makes the second launches; it reads `[selftest] second <n>` as its cue.
  *
@@ -11,7 +12,7 @@
  * icon, a shortcut typed on the keyboard (an application menu's key equivalents are handled by the
  * system's menu, which a synthetic key event does not reach), and a link opened from another app.
  */
-import { app, type BrowserWindow, Menu, type MenuItem } from "electron";
+import { app, BrowserWindow, Menu, type MenuItem } from "electron";
 import type { LoginItem } from "./login.ts";
 import { AppTray } from "./tray.ts";
 import type { Settings } from "../shared/settings.ts";
@@ -58,19 +59,47 @@ export async function selftest(h: SelftestHooks): Promise<void> {
   app.emit("activate");
   say(await until(visible, 2000), "dock reopens", `visible ${visible()} after activate`);
 
-  // The tray: its menu, Open after a close, Preferences.
+  // The tray: its menu (the fake Space "Studio": one turn working, unread threads), Open after a
+  // close, Preferences, Quick Chat.
+  await until(() => !!AppTray.current?.menu.items.some((i) => /Inbox \(\d+ unread\)/.test(i.label)), 5000);
   const tray = AppTray.current;
-  const labels = tray ? tray.menu.items.map((i) => (i.type === "separator" ? "—" : i.label)) : [];
-  say(!!tray && h.settings().menuBar && tray.size.width > 0, "tray shown", `menuBar ${h.settings().menuBar}; icon ${tray?.size.width}x${tray?.size.height}; menu: ${labels.join(" | ")}`);
+  const labels = tray ? tray.menu.items.map((i) => (i.type === "separator" ? "—" : i.label.trim())) : [];
+  const has = (re: RegExp) => labels.some((l) => re.test(l));
+  const parts = { space: has(/^Studio$/), working: has(/^\d+ working$/), turn: has(/^↻ /), thread: has(/^● /), inbox: has(/^Inbox \(\d+ unread\)$/), quickChat: has(/^Quick Chat$/), open: has(/^Open /), preferences: has(/^Preferences/), quit: has(/^Quit /) };
+  const absent = Object.entries(parts).filter(([, ok]) => !ok).map(([k]) => k);
+  say(!!tray && h.settings().menuBar && tray.size.width > 0 && !absent.length, "tray shown", `menuBar ${h.settings().menuBar}; icon ${tray?.size.width}x${tray?.size.height}; menu: ${labels.join(" | ")}${absent.length ? `; missing ${absent.join(", ")}` : ""}`);
+  const item = (re: RegExp) => tray?.menu.items.find((i) => re.test(i.label.trim()));
   if (tray) {
     h.win()?.close();
     await sleep(300);
-    tray.menu.items[0]!.click();
-    say(await until(visible, 2000), "tray open", `${labels[0]} → visible ${visible()}`);
-    tray.menu.items.find((i) => /^Preferences/.test(i.label))?.click();
+    const open = item(/^Open /);
+    open?.click();
+    say(!!open && (await until(visible, 2000)), "tray open", `${open?.label ?? "no Open item"} → visible ${visible()}`);
+    item(/^Preferences/)?.click();
     const prefs = await until(() => h.route().startsWith("/preferences"), 2000);
     say(prefs, "tray preferences", `route ${h.route()}`);
     h.go("/");
+
+    // Quick Chat from the tray: shown, the key window, the keyboard in its message field.
+    item(/^Quick Chat$/)?.click();
+    const qc = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().includes("/_desktop/quick-chat.html"));
+    const field = async () => String((await qc()?.webContents.executeJavaScript("document.hasFocus() + ' ' + (document.activeElement?.closest('.chat-input') ? 'field' : document.activeElement?.tagName ?? 'none')").catch(() => "")) ?? "");
+    let where = "";
+    const timeline: string[] = [];
+    for (let t = 0; t < 3000; t += 100) {
+      const x = qc();
+      timeline.push(`${t}:${x ? `${x.isVisible() ? "V" : "h"}${x.isFocused() ? "F" : "-"}${BrowserWindow.getFocusedWindow() === x ? "k" : ""}` : "none"}`);
+      await sleep(100);
+    }
+    console.log(`[selftest] quick chat timeline ${timeline.join(" ")} app focused window: ${BrowserWindow.getFocusedWindow()?.webContents.getURL().slice(0, 60) ?? "none"}`);
+    const shown = await until(() => !!qc()?.isVisible(), 5000);
+    for (let t = 0; t < 8000 && !/^true field$/.test(where); t += 200) {
+      where = await field();
+      await sleep(200);
+    }
+    const w = qc();
+    say(shown && !!w?.isFocused() && where === "true field", "quick chat from the tray", `visible ${!!w?.isVisible()}, focused ${!!w?.isFocused()}, on top ${!!w?.isAlwaysOnTop()}, page focus and active element: ${where || "none"}`);
+    w?.hide();
   }
 
   // The application menu: every command with a shortcut, then a click on a few of them.

@@ -521,7 +521,10 @@ no fixture for.
   `--selftest`. It checks the window's life (close hides, the Dock's `activate` and the tray's Open
   bring it back), the tray's menu and icon, the application menu's shortcuts and a click on its
   commands, open at login (dry), links at launch and to the running app (`open-url`), two second
-  launches, and Quit.
+  launches, and Quit. The tray check asserts the per-Space menu (the Space, "N working", a turn, an
+  unread thread, "Inbox (N unread)", then Quick Chat, Open, Preferences, Quit) and clicks Open by
+  its label; Quick Chat opened from the tray must be shown, the key window, with the page focused
+  and the keyboard in its message field.
 - **The packaged app**: `bun run electron:package -- --dir`, then the screenshots and the self-test
   with `--packaged=<the app's executable>`.
 - **The first launch's installer** runs in the tests against a stub `install.sh` from a mirror

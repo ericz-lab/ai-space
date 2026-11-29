@@ -12,6 +12,9 @@
  *   to the chat as a drop, so the panel's own checks apply);
  * - the keys of the Mac's Quick Chat: ⌘N a new conversation, ⌘O the conversation in the main window.
  */
+// The panel page's WebSocket stand-in first (src/renderer/panel/ws-install.ts): the chat runs on the
+// same origin, so a socket it opens reaches the Space through the same bridge.
+import "../panel/ws-install.ts";
 import "../../../../../src/web/styles.css";
 import "./quick-chat.css";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
