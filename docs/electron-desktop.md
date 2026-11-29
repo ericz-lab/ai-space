@@ -55,6 +55,35 @@ needs no data provider and no change in `src/web`. On the way:
   When the Space cannot be reached they are answered from there. The panel then draws what it last
   had, under a line saying since when.
 
+### WebSockets
+
+The scheme has no WebSocket, and the panel builds its sockets from `location`
+(`ws://space-<id>/api/terminal/ws?ticket=…`, `/api/speech/live`). So the panel's page puts a
+stand-in `WebSocket` in place before the panel runs (`src/renderer/panel/ws-shim.ts`). The panel
+itself is unchanged.
+
+- **Which sockets.** One to the page's own host (`ws:`, `wss:`, or the scheme's own URL, on which a
+  `ws:` protocol cannot be set) goes to the Space. Any other URL is the browser's own WebSocket.
+- **The way.** Two plain requests to the panel's own origin (`src/shared/ws-wire.ts`):
+  `POST /_desktop/ws` opens the socket and answers a stream of frames; `POST /_desktop/ws/<id>`
+  sends. A frame is a kind byte, a 4-byte length and the payload.
+- **The real socket** is opened by the main process (`src/main/ws-bridge.ts`) on the same path of
+  the Space, with what the Space's own page would send: the Space's origin as `Origin` (the Space
+  refuses any other), that Space session's cookies (an access layer's and the Space's own sign-in)
+  and the client's user agent. Its certificates are the system's as well as Node's.
+- **As a browser's.** The four states, `onopen`/`onmessage`/`onerror`/`onclose` and listeners, text
+  and binary (`binaryType` blob or arraybuffer), close codes and reasons both ways, and
+  `bufferedAmount`. A socket that never opened closes 1006 with no reason, as in a browser; the
+  client then looks at the Space again (it may want a sign-in).
+- **Backpressure.** A send is answered once the Space's socket holds less than 1 MB, so the page's
+  `bufferedAmount` follows the real socket's. A page that leaves 16 MB unread is closed (1009).
+- **Cleanup.** A socket closes when the page lets go of its stream (Electron cancels it: a panel
+  loaded again, a closed terminal tab), on `pagehide`, after a minute without a word from the page
+  (it pings every 15 seconds), when its Space is signed out, removed or moved, and on quit. A socket
+  belongs to its Space's origin; another Space's page cannot send on it.
+- **The microphone** works for the panel's own mic button: the panel's origin may have it, after
+  the system's permission on macOS.
+
 Because each Space is its own origin, the panel's own storage (its theme, language, last settings
 section) is per Space. The panel's frame has no preload, so it cannot reach the window's bridge.
 
@@ -82,7 +111,13 @@ keeps one WebKit data store per connection. There are no bearer tokens.
   Windows it also carries `AISpaceWindows/<v>`, on Linux `AISpaceLinux/<v>`, because
   `src/space/feedback/client.ts` reads those first. A Space therefore names the client as the
   native client of that system.
-- **Microphone**: only for pages of the Space's own origin and the panel's frame.
+- **Microphone**: only for the panel's frame, pages of the Space's own origin and, in an app's tab,
+  that app's own origin (an app on its own host or loopback port).
+- **Apps of this computer.** A client on the Space's own machine (a connection to `127.0.0.1`) is a
+  viewer here to the Space: loopback, no forwarding header, no bearer
+  ([router.md](router.md#a-viewer-at-this-machine)). So the panel and the client's own catalogue
+  get an app's loopback address, and its tile opens the app's tab on loopback, in the Space's
+  session. A Space reached by its public address gives public addresses, and its apps open there.
 - **Other origins**: a link a person clicks to another origin leaves for that app's tab or the
   system browser.
 - **Sign Out** (Preferences › Connections, or removing a Space with "also remove its saved
@@ -138,6 +173,9 @@ With no saved Space the window offers two ways in:
   - `open?app=<id>`
   - `inbox`
   - `chat?agent=&text=`: the text is a draft and is never sent.
+- **Second launch.** A second launch hands over its `aispace://` link, `--route` and `--open` to
+  the running client, then exits.
+- **Close** is Cmd/Ctrl+W (on macOS in the Window menu): it hides the window.
 - **Open at login** starts the client hidden. It is a login item on macOS and Windows, and an XDG
   autostart entry on Linux.
 - **Preferences** has two sections:
@@ -151,22 +189,46 @@ With no saved Space the window offers two ways in:
   kept on that Mac, `screens.json`). This client shows the panel's own, which the Space stores. So
   this client neither reads nor writes `screens.json`.
 - **No native pages.** There is no native chat, inbox or terminal. The panel's windows are used.
-- **WebSockets** do not go through the `aispace-ui` scheme. The panel's terminal and live voice
-  input open a WebSocket to their own origin, and that does not reach the Space yet. Everything
-  over HTTP, event streams included, works.
-- **The panel's opt-in "open apps of this computer directly"** probes a direct site from its own
-  origin. The client lets that one answer through to the panel's frame (`directOriginShim`); it
-  has not been tried against a real direct site.
+- **WebSockets** reach the Space through the main process (above). The socket is Node's, not
+  Chromium's: a system proxy is not used for it.
+- **The panel's opt-in "open apps of this computer directly"** has no effect in the client. The
+  panel probes a direct site only from an https page (`probeAllowed` in `src/web/direct.ts`), and its
+  page here is on the `aispace-ui` scheme. The apps of a hub's panel therefore open on their public
+  address, as in a browser that did not opt in. A Space on this computer is not affected: it gives
+  loopback addresses itself.
+- **Open at login on macOS** registers the app without `--hidden` (macOS 13+ login items take no
+  arguments), so the window shows when it starts at login.
 
 ## Testing
 
 `dev/fake-space.ts` stands in for a Space. It answers the panel's routes and has an access layer
-with its own sign-in origin, the Space's own cookie sign-in, and a mode that is not an ai-space.
+with its own sign-in origin, the Space's own cookie sign-in, and a mode that is not an ai-space. It
+has the Space's sockets (a terminal that echoes, live dictation), refused for another `Origin`, and
+a local mode with an app on its own loopback port. `FAKE_LOG_FALLBACK=1` names the routes it has
+no fixture for.
 
 - **Tests** (`bun run electron:check`) check the pure rules and the main services against the fake
   Space. They run without Electron.
 - **Screenshots** (`bun run electron:shots`) draw every page in light and dark, with the Windows
   and Linux bars.
-- **Driven flows** run with the screenshots, in hidden runs: the Space's own sign-in, the access
-  layer's sign-in, and the menu's panel commands. Each prints `[drive] ok|fail` with what it
-  found.
+- **Driven flows** run with the screenshots, in hidden runs. Each prints `[drive] ok|fail` with
+  what it found:
+  - the Space's own sign-in and the access layer's sign-in;
+  - the menu's panel commands;
+  - `terminal`: a session in the panel's terminal, typing, the echo on screen, a socket let go when
+    its stream is aborted and when the panel loads again;
+  - `voice` (with `--fake-media`, Chromium's made-up microphone): the command box's mic button
+    records and the transcript comes back;
+  - `direct-local`: a Space on this computer, its app's tile on loopback, the tab, its microphone.
+- **The self-test** (`bun dev/lifecycle.ts`) is a visible run of about twenty seconds with
+  `--selftest`. It checks the window's life (close hides, the Dock's `activate` and the tray's Open
+  bring it back), the tray's menu and icon, the application menu's shortcuts and a click on its
+  commands, open at login (dry), links at launch and to the running app (`open-url`), two second
+  launches, and Quit.
+- **The packaged app**: `bun run electron:package -- --dir`, then the screenshots and the self-test
+  with `--packaged=<the app's executable>`.
+- **The first launch's installer** runs in the tests against a stub `install.sh` from a mirror
+  folder or URL, never the release's.
+- **What a person checks**: a real click on the Dock icon and the menu bar icon, a shortcut typed on
+  the keyboard (a synthetic key event does not reach the system's menu), a link opened from another
+  app, the system's microphone prompt, and Windows and Linux.

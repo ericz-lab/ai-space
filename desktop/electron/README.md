@@ -10,7 +10,9 @@ bun run electron:dev         # build and run, with its files in dist/dev-data (n
 bun run electron:check       # typecheck + tests
 bun run electron:shots       # PNGs of every page into dist/shots, and the driven flows
 bun run electron:package     # installers into release/ (--dir for an unpacked app)
-bun dev/fake-space.ts --mode=access   # a stand-in Space on :8790 (modes: ready, access, builtin, not-a-space)
+bun dev/fake-space.ts --mode=access   # a stand-in Space on :8790 (modes: ready, access, builtin, not-a-space; --local)
+bun dev/lifecycle.ts         # a visible self-test: window, tray, menus, links, second launch, quit
+                             # (both take --packaged=<the app's executable> to run a package.ts --dir build)
 ```
 
 Run tests with a throwaway HOME (`HOME=$(mktemp -d) bun test src dev`), and Electron with
@@ -26,7 +28,8 @@ src/main/features/           the features, one file each, listed in features/ind
 src/preload/index.ts         window.space: invoke(<feature>.<call>, …) and on("state")
 src/renderer/routes.tsx      the window's pages by route
 src/renderer/shell/          the window's own page (bar, frames, first launch, Preferences)
-src/renderer/panel/          the web panel's page as the client serves it (src/web, unchanged)
+src/renderer/panel/          the web panel's page as the client serves it (src/web, unchanged),
+                             and its WebSocket stand-in (ws-shim.ts; the main side is main/ws-bridge.ts)
 dev/                         the fake Space and the screenshots
 ```
 
