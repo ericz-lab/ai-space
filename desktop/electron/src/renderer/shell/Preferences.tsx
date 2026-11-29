@@ -135,6 +135,9 @@ function Connections() {
                   {w.t("makeDefault")}
                 </button>
               )}
+              <button className="btn2" onClick={() => void space.invoke("space.signOut", c.id)} title={w.t("signOutDone", { name: c.name })}>
+                {w.t("signOut")}
+              </button>
               <button className="btn2" onClick={() => setEditing(c)}>
                 {w.t("editSpace")}
               </button>
