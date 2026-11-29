@@ -5,7 +5,7 @@
  * (src/main/spaces.ts), sandboxed, with context isolation, no Node and no preload, so a page has no
  * bridge. Tabs stay alive per Space while another Space or the panel is shown.
  *
- * Where a link goes is core's `decideNavigation` (desktop/linux/src/core/navigation.ts, the Mac's
+ * Where a link goes is core's `decideNavigation` (src/core/navigation.ts, the Mac's
  * NavigationPolicy): the page stays in its tab, a link the person clicks to another origin leaves
  * it, to that app's tab when it is one of the Space's apps (`openLink`) or else to the system
  * browser; a redirect or script navigation stays, so an access layer's sign-in can complete. A page
@@ -13,8 +13,8 @@
  * never bypassed.
  */
 import { type BrowserWindow, type HandlerDetails, nativeImage, type NativeImage, type WebContents, WebContentsView, type WindowOpenHandlerResponse } from "electron";
-import { crashReload, decideNavigation } from "../../../linux/src/core/navigation.ts";
-import { origin, sameOrigin } from "../../../linux/src/core/url.ts";
+import { crashReload, decideNavigation } from "../core/navigation.ts";
+import { origin, sameOrigin } from "../core/url.ts";
 import { blankProblem, browserUrl, decidePopup, failProblem, GESTURE_MS, type LoadProblem, type PageProbe, popupSize, PROBE_SCRIPT, type Rect, responseProblem, viewKey, viewRect } from "../shared/app-view.ts";
 
 /** How long after a load, and between, the tab looks at a page that may show nothing; how long a look waits for the page. */

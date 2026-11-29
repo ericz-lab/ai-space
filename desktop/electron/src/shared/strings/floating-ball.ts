@@ -1,5 +1,5 @@
 /**
- * The floating ball's words that core's table (desktop/linux/src/core/i18n.ts: `floatingBall`,
+ * The floating ball's words that core's table (src/core/i18n.ts: `floatingBall`,
  * `floatingBallShow`, `floatingBallHint`, `ballTop` … `ballLeft`, `ballDefault`, `ballNone`,
  * `ballAddInSettings`, `ballSendTo`, `ballSaveTo`, `ballHide`, `ballOnePicture`, `ballNotAPicture`,
  * `ballUnreadable`, `ballTooLarge`) does not have.

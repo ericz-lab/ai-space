@@ -1,10 +1,10 @@
 /**
  * The one-command installer per system (docs/release.md#one-command-install): `install.sh` run by
- * bash on macOS and Linux (core's `installerUrl` / `installerCommand`, desktop/linux/src/core/
+ * bash on macOS and Linux (core's `installerUrl` / `installerCommand`, src/core/
  * first-launch.ts), `install.ps1` run by Windows PowerShell on Windows (the Windows client's
  * `ServiceInstaller`). `AI_SPACE_DOWNLOAD` names a mirror or a folder, which the installers read too.
  */
-import { installerCommand, installerUrl } from "../../../linux/src/core/first-launch.ts";
+import { installerCommand, installerUrl } from "../core/first-launch.ts";
 import type { Platform } from "./platform.ts";
 
 export const LATEST_BASE = "https://github.com/ericz-lab/ai-space/releases/latest/download";

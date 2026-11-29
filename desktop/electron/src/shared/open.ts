@@ -5,9 +5,9 @@
  * chat in the panel, a widget opens its link as a link from a page would. Pure: the caller acts on
  * the answer (src/main/index.ts `perform`).
  */
-import { type Entry, pageUrl } from "../../../linux/src/core/catalogue.ts";
-import { appForUrl } from "../../../linux/src/core/desktop.ts";
-import { hostOf, sameOrigin } from "../../../linux/src/core/url.ts";
+import { type Entry, pageUrl } from "../core/catalogue.ts";
+import { appForUrl } from "../core/desktop.ts";
+import { hostOf, sameOrigin } from "../core/url.ts";
 
 export type OpenAction =
   /** A tab of the window: `app:<id>` for an app, `builtin:<name>` for a page of the panel, `page:<url>` for another page of the Space. */

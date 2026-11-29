@@ -5,8 +5,8 @@
  * click and its buttons do, and the unread count every badge shows. The seen record is kept per
  * Space in a file, so a restart does not post the same threads again. Pure.
  */
-import { type InboxItem, InboxSeen } from "../../../linux/src/core/desktop.ts";
-import { resolveUrl } from "../../../linux/src/core/url.ts";
+import { type InboxItem, InboxSeen } from "../core/desktop.ts";
+import { resolveUrl } from "../core/url.ts";
 import type { LiveView } from "./live.ts";
 
 export type NotifySettings = { enabled: boolean };

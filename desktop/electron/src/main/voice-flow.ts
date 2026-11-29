@@ -7,15 +7,15 @@
  *
  * - A press asks the Space whether it can transcribe (`GET /api/voice`, kept a minute) and, for a
  *   note, where notes go (`GET /api/capture`), then records: core's `LiveSession`
- *   (desktop/linux/src/core/voice.ts) over `WS /api/voice/realtime`, a WAV clip to
+ *   (src/core/voice.ts) over `WS /api/voice/realtime`, a WAV clip to
  *   `POST /api/voice/transcribe` when the live route will not answer.
  * - The words go into the field in front (`field`), to the note's app (`note`:
  *   `POST /api/capture/text|image?to=`), or back to Preferences (`try`).
  * - A press of either key while something is on its way is ignored; only the key that started a
  *   recording ends it. One Space only: the one on show; it never falls over to another.
  */
-import { SpaceError } from "../../../linux/src/core/check.ts";
-import { canTranscribe, LiveSession, startMessage, uploadFields, type VoiceFailure } from "../../../linux/src/core/voice.ts";
+import { SpaceError } from "../core/check.ts";
+import { canTranscribe, LiveSession, startMessage, uploadFields, type VoiceFailure } from "../core/voice.ts";
 import { rmsOfPcm16 } from "../shared/audio.ts";
 import {
   answerLabel,

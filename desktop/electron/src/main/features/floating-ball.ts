@@ -16,8 +16,8 @@
 import { app, BrowserWindow, Menu, nativeTheme, screen } from "electron";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type Catalogue, decodeCatalogue } from "../../../../linux/src/core/catalogue.ts";
-import { agentFor, dialCenter, resolveDial, setting } from "../../../../linux/src/core/floating-ball.ts";
+import { type Catalogue, decodeCatalogue } from "../../core/catalogue.ts";
+import { agentFor, dialCenter, resolveDial, setting } from "../../core/floating-ball.ts";
 import {
   type BallSettings,
   ballCenter,

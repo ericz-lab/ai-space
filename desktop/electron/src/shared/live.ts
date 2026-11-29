@@ -3,7 +3,7 @@
  * counts and the agents running now, and the badge they make (the Dock or taskbar count and the
  * tray). Pure; src/main/live.ts does the requests.
  */
-import { decodeInbox, type InboxItem } from "../../../linux/src/core/desktop.ts";
+import { decodeInbox, type InboxItem } from "../core/desktop.ts";
 
 export const LIVE_EVERY_MS = 30_000;
 

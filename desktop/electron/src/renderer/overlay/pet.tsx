@@ -2,12 +2,12 @@
  * The desk pet on the desktop (src/main/features/desk-pet.ts owns the window, the whole width of
  * the screen's bottom): the panel's Claude, the same sheet (src/web/public/pet-claude.webp) and
  * the same markup and styles as the panel's own pet (src/web/Pet.tsx: `.pet`, `.pet-say` in
- * src/web/styles.css), moved by core's PetMotion (desktop/linux/src/core/pet.ts: Pet.tsx's walk,
+ * src/web/styles.css), moved by core's PetMotion (src/core/pet.ts: Pet.tsx's walk,
  * frames and mood table, plus a place to start from, a drag and a size). It hit-tests the pointer
  * so only the sprite takes clicks, and stops while the main process says it is paused.
  */
 import { translate } from "../../../../../src/web/messages.ts";
-import { bubbleUntilChange, bubbleVisible, CLAUDE, opensRight, type PetMood, PetMotion, spotFraction, spotX } from "../../../../linux/src/core/pet.ts";
+import { bubbleUntilChange, bubbleVisible, CLAUDE, opensRight, type PetMood, PetMotion, spotFraction, spotX } from "../../core/pet.ts";
 import type { OverlayBridge, Rect } from "../../shared/overlay.ts";
 import "../../../../../src/web/styles.css";
 import "./overlay.css";

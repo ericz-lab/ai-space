@@ -12,7 +12,7 @@
  */
 import { app, BrowserWindow } from "electron";
 import { randomUUID } from "node:crypto";
-import { origin } from "../../../../linux/src/core/url.ts";
+import { origin } from "../../core/url.ts";
 import { appOfTab, DeviceUsage, usageClient } from "../../shared/device-usage.ts";
 import type { Feature } from "../ctx.ts";
 

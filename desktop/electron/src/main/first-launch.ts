@@ -1,6 +1,6 @@
 /**
  * The first launch (no saved Space), as the Mac client's (`FirstLaunch.swift`, docs/macos-desktop.md
- * #connections-and-first-launch) and core's rules (desktop/linux/src/core/first-launch.ts): look for
+ * #connections-and-first-launch) and core's rules (src/core/first-launch.ts): look for
  * the AI Space on this computer (`SPACE_PORT` of `$SPACE_HOME/.env` or `~/.ai-space/.env`, then 8700;
  * `GET /api/space` must say `product: "ai-space"`), and when there is none run the release's own
  * one-command installer (src/shared/install.ts per system) behind one progress bar, then wait for
@@ -11,7 +11,7 @@ import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { candidatePorts, findLocalSpace, InstallProgress, installLocalSpace, installStageOf, type InstallOutcome, workspaceEnvFile } from "../../../linux/src/core/first-launch.ts";
+import { candidatePorts, findLocalSpace, InstallProgress, installLocalSpace, installStageOf, type InstallOutcome, workspaceEnvFile } from "../core/first-launch.ts";
 import { installCommand, installerSource, installPath, scriptName, scriptProblem } from "../shared/install.ts";
 import type { Platform } from "../shared/platform.ts";
 import type { FirstLaunchView } from "../shared/state.ts";

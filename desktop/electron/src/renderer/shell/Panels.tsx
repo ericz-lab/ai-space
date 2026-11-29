@@ -12,7 +12,7 @@
  * sign-in (builtin auth) is the panel's card, inside the frame.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { hostOf, isLoopback } from "../../../../linux/src/core/url.ts";
+import { hostOf, isLoopback } from "../../core/url.ts";
 import { spaceOrigin } from "../../shared/scheme.ts";
 import type { Connection, SpaceStatus } from "../../shared/state.ts";
 import { ago, space, useShell } from "./bridge.ts";

@@ -17,7 +17,7 @@
 import { app, BrowserWindow, globalShortcut, nativeTheme, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, screen } from "electron";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { resolveUrl } from "../../../../linux/src/core/url.ts";
+import { resolveUrl } from "../../core/url.ts";
 import { isString } from "../../shared/ipc.ts";
 import {
   fitQuickChat,

@@ -23,7 +23,7 @@
 import { app, clipboard } from "electron";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { voiceCode } from "../../../../linux/src/core/voice.ts";
+import { voiceCode } from "../../core/voice.ts";
 import { applyVoicePatch, type CaptureTarget, keysClash, type OverlayState, overlayView, type OverlayWords, parseVoiceSettings, pasteKeys, takesShot, targetTitle, textTargets, type VoicePatch, type VoiceSettings } from "../../shared/dictation.ts";
 import { HOOK_CODE, holdKeyLabel, holdKeys, type HoldKeyId, toggleAction } from "../../shared/hold-key.ts";
 import type { Result } from "../../shared/ipc.ts";

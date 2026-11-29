@@ -3,7 +3,7 @@
  * signed 16-bit little-endian PCM. The overlay records at 16 kHz with the web panel's own worklet
  * (`captureProcessor`, src/web/voice.ts), so these are for the rest: the meter's level, and the
  * developer drive's WAV file read and brought to 16 kHz. Framing (frames of at most 3,200 bytes),
- * the backlog and the clip's WAV are core's (desktop/linux/src/core/voice.ts). Pure.
+ * the backlog and the clip's WAV are core's (src/core/voice.ts). Pure.
  */
 export const SPEECH_RATE = 16_000;
 

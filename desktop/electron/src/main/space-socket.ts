@@ -7,7 +7,7 @@
  * session by protocol.ts `sessionCookies`. The certificates are the system's as well as Node's for
  * both (`trustSystemCertificates` in ws-bridge.ts sets them for the whole process). No Electron here.
  */
-import { origin } from "../../../linux/src/core/url.ts";
+import { origin } from "../core/url.ts";
 
 /** `ws(s)://<the Space's origin><path>`; undefined for an address that is not a Space's or a path that is not absolute. */
 export function spaceSocketUrl(space: string, path: string): string | undefined {

@@ -16,7 +16,7 @@
  *
  * No Electron here: `fetch` is the Space session's (src/main/spaces.ts), a test's otherwise.
  */
-import { origin, sameOrigin } from "../../../linux/src/core/url.ts";
+import { origin, sameOrigin } from "../core/url.ts";
 import { writeChangesLive } from "../shared/live.ts";
 import { PANEL_FILES } from "../shared/scheme.ts";
 

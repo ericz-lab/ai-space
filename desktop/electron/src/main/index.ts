@@ -9,7 +9,7 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { resolveUrl, sameOrigin } from "../../../linux/src/core/url.ts";
+import { resolveUrl, sameOrigin } from "../core/url.ts";
 import { BRAND } from "../brand.ts";
 import { parseFlags, windowless } from "../shared/flags.ts";
 import { type Key, pickLang, t as translate, type Vars } from "../shared/i18n.ts";

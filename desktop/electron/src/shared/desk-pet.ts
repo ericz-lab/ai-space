@@ -1,14 +1,14 @@
 /**
  * The desk pet's rules in this client (docs/electron-desktop.md#the-desk-pet). In the window the
  * pet is the web panel's own (src/web/Pet.tsx, drawn by the panel inside its frame). On the
- * desktop it is core's (desktop/linux/src/core/pet.ts: the same sheet, animations and mood table
+ * desktop it is core's (src/core/pet.ts: the same sheet, animations and mood table
  * as Pet.tsx, which core's pet.test.ts compares, plus the walk with a remembered place, a drag, a
  * size and a pause that Pet.tsx has no way to take), drawn with the panel's own markup and styles
  * (`.pet`, `.pet-say` in src/web/styles.css). What is added here: the saved settings, the window
  * along the bottom of the screen, what a click opens in the main window, and when it runs. No
  * Electron here.
  */
-import { isPetSize, PET_SIZES, type PetOpen, type PetSize, BUBBLE_ROOM } from "../../../linux/src/core/pet.ts";
+import { isPetSize, PET_SIZES, type PetOpen, type PetSize, BUBBLE_ROOM } from "../core/pet.ts";
 import type { Rect } from "./overlay.ts";
 
 export { PET_SIZES, type PetSize };

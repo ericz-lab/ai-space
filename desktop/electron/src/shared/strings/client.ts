@@ -1,5 +1,5 @@
 /**
- * The words of the window, its menus and the tray that core's table (desktop/linux/src/core/i18n.ts)
+ * The words of the window, its menus and the tray that core's table (src/core/i18n.ts)
  * does not have, in the Mac client's wording. A feature keeps its own words in a file of its own
  * beside this one and adds one line to src/shared/i18n.ts.
  */

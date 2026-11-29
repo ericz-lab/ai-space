@@ -4,8 +4,8 @@
  * changes over the bridge; it keeps no copy of its own. A feature adds its own part under
  * `features.<name>` with `ctx.state.feature(name, value)`.
  */
-import type { Connection } from "../../../linux/src/core/connections.ts";
-import type { SpaceState } from "../../../linux/src/core/check.ts";
+import type { Connection } from "../core/connections.ts";
+import type { SpaceState } from "../core/check.ts";
 import type { LoadProblem } from "./app-view.ts";
 import type { LiveView } from "./live.ts";
 import type { Lang } from "./i18n.ts";

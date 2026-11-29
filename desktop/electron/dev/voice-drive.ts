@@ -12,7 +12,7 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { wav } from "../../linux/src/core/voice.ts";
+import { wav } from "../src/core/voice.ts";
 import { buildElectron } from "../build.ts";
 import { pcm16FromFloat } from "../src/shared/audio.ts";
 import { type FakeMode, startFakeSpace } from "./fake-space.ts";

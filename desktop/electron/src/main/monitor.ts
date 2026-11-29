@@ -6,8 +6,8 @@
  * and open inbox threads, agents running) for the badge and the tray. The panel itself reads
  * everything else on its own. No Electron here.
  */
-import { classifyIdentity, classifyLayout, SpaceError, type Identity } from "../../../linux/src/core/check.ts";
-import { decodeCatalogue, type Entry } from "../../../linux/src/core/catalogue.ts";
+import { classifyIdentity, classifyLayout, SpaceError, type Identity } from "../core/check.ts";
+import { decodeCatalogue, type Entry } from "../core/catalogue.ts";
 import { decodeLiveInbox, decodeRuns, EMPTY_LIVE, type LiveView } from "../shared/live.ts";
 import type { SpaceStatus } from "../shared/state.ts";
 import type { ProxyCache } from "./proxy.ts";

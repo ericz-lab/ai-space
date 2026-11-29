@@ -12,7 +12,7 @@
 import { app, type BrowserWindow, Menu, nativeTheme, powerMonitor, screen } from "electron";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { decodeMood, type PetMood, sayText, shownMood } from "../../../../linux/src/core/pet.ts";
+import { decodeMood, type PetMood, sayText, shownMood } from "../../core/pet.ts";
 import { panelPetHidden, parsePetSettings, PET_PLACES, PET_SIZES, petClick, type PetPlace, petPixels, petRuns, petShown, type PetSettings, type PetSize, petWindow, spotChanged } from "../../shared/desk-pet.ts";
 import { type OrnamentShot, overlaySupport, overlayUsable, parseOrnamentShot, type Rect } from "../../shared/overlay.ts";
 import type { Ctx, Feature } from "../ctx.ts";

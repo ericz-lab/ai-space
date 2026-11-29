@@ -5,8 +5,8 @@
  * "sign in" (core's `checkResponse`). A write names the Space's origin, as the panel's page does.
  * No Electron here: `fetch` is the session's (src/main/spaces.ts), a test's otherwise.
  */
-import { checkResponse, SpaceError } from "../../../linux/src/core/check.ts";
-import { origin, resolveUrl } from "../../../linux/src/core/url.ts";
+import { checkResponse, SpaceError } from "../core/check.ts";
+import { origin, resolveUrl } from "../core/url.ts";
 import type { ProxyFetch } from "./proxy.ts";
 
 export type Answer = { status: number; body: string; contentType: string };

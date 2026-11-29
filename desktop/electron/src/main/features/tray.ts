@@ -14,7 +14,7 @@ import { chatHref } from "../../../../../src/web/panel-link.ts";
 import type { Feature } from "../ctx.ts";
 import { AppTray } from "../tray.ts";
 import { trayModel } from "../tray-menu.ts";
-import { resolveUrl } from "../../../../linux/src/core/url.ts";
+import { resolveUrl } from "../../core/url.ts";
 
 /** The accelerator Quick Chat published (src/main/features/quick-chat.ts), for the tray's label. */
 type QuickChatState = { accelerator?: string | null; registered?: boolean } | undefined;

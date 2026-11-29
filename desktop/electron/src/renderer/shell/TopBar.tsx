@@ -10,7 +10,7 @@
  * On macOS the bar leaves room for the traffic lights, except in full screen, where there are none.
  */
 import { type MouseEvent, useEffect, useRef, useState } from "react";
-import { hostOf } from "../../../../linux/src/core/url.ts";
+import { hostOf } from "../../core/url.ts";
 import type { TabView } from "../../shared/state.ts";
 import { space, spaceImage, useShell } from "./bridge.ts";
 import { IconBack, IconBrowser, IconChevron, IconClose, IconForward, IconGear, IconLibrary, IconMaximize, IconMinimize, IconReload, IconRestore, IconScreens, IconWinClose } from "./icons.tsx";

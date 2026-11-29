@@ -24,6 +24,7 @@ Run tests with a throwaway HOME (`HOME=$(mktemp -d) bun test src dev`), and Elec
 
 ```
 build.ts, package.ts         the bundles; the installers
+src/core/                    rules with no Electron and no DOM: connections, URLs, checks, catalogue, …
 src/shared/                  pure rules (no Electron): settings, menu, scheme, open, live, i18n, …
 src/main/                    the main process: index.ts wires it; spaces, proxy, monitor, views, …
 src/main/features/           the features, one file each, listed in features/index.ts
@@ -39,9 +40,11 @@ src/renderer/voice/          the voice overlay (features/voice.ts with src/main/
 dev/                         the fake Space, the screenshots, the voice drive (`bun run voice`)
 ```
 
-Shared code is imported where it lives, never copied: `desktop/linux/src/core/*.ts` (connections,
-URLs, checks, deep links, navigation, words) and `src/web` (the whole panel, its styles, its
-`messages.ts`, `SettingsNav.tsx`'s icons).
+`src/core/` holds the rules that need neither Electron nor a DOM (connections, URLs, checks, the
+catalogue, deep links and the inbox, navigation, the first launch, the floating ball's and the desk
+pet's geometry, voice, core words), tested with `bun test`; they came from the retired native Linux
+client. The web panel is imported where it lives, never copied: `src/web` (the whole panel, its
+styles, its `messages.ts`, `SettingsNav.tsx`'s icons).
 
 ## Adding a feature
 

@@ -1,5 +1,5 @@
 /**
- * The desk pet's words that core's table (desktop/linux/src/core/i18n.ts: `deskPet`,
+ * The desk pet's words that core's table (src/core/i18n.ts: `deskPet`,
  * `deskPetHint`, `deskPetWhere`, `deskPetInWindow`, `deskPetOnDesktop`, `deskPetSize`,
  * `petSmall` … `petLarge`, `petToDesktop`, `petToWindow`, `petHide`) does not have.
  */

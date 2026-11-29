@@ -13,7 +13,7 @@ import { connOfUrl, isShellUrl, pathOfSchemeUrl, spaceHost, spaceOrigin } from "
 import { applyPatch, DEFAULTS, parseSettings, serializeSettings, uiLanguages } from "./settings.ts";
 import { clientTokens, userAgent } from "./user-agent.ts";
 import { isChannelName } from "./ipc.ts";
-import type { Entry } from "../../../linux/src/core/catalogue.ts";
+import type { Entry } from "../core/catalogue.ts";
 
 describe("platform", () => {
   test("Mod is Cmd on macOS and Ctrl elsewhere", () => {

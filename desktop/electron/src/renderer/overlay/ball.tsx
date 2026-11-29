@@ -9,7 +9,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { isPictureType, offer, sectionAt } from "../../../../linux/src/core/floating-ball.ts";
+import { isPictureType, offer, sectionAt } from "../../core/floating-ball.ts";
 import { checkPicture, type DialItem, DIAL_DIAMETER, DIAMETER, HUB_DIAMETER, hubLabel, OPEN_DELAY_MS, onShape, type Point, SECTIONS, type Section } from "../../shared/floating-ball.ts";
 import type { OverlayBridge } from "../../shared/overlay.ts";
 import { spaceImage } from "../shell/bridge.ts";

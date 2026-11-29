@@ -3,12 +3,12 @@
  * Electron, and against the fake Space (dev/fake-space.ts): what each system allows, the ball's
  * windows, places and drags, the sections a Space's catalogue gives, the Quick Chat requests, the
  * pet's window, the mood and what a click on the pet opens. Core's own rules (the dial's geometry,
- * the slots, PetMotion) are covered by core's tests (desktop/linux/src/core/*.test.ts).
+ * the slots, PetMotion) are covered by core's tests (src/core/*.test.ts).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { decodeCatalogue } from "../../../linux/src/core/catalogue.ts";
-import { DIAL_WINDOW, dialCenter, resolveDial, sectionAt, setting } from "../../../linux/src/core/floating-ball.ts";
-import { BUBBLE_ROOM, decodeMood, shownMood } from "../../../linux/src/core/pet.ts";
+import { decodeCatalogue } from "../core/catalogue.ts";
+import { DIAL_WINDOW, dialCenter, resolveDial, sectionAt, setting } from "../core/floating-ball.ts";
+import { BUBBLE_ROOM, decodeMood, shownMood } from "../core/pet.ts";
 import { type FakeMood, type FakeSpace, startFakeSpace } from "../../dev/fake-space.ts";
 import { panelPetHidden, parsePetSettings, petClick, petRuns, petShown, petWindow, spotChanged } from "./desk-pet.ts";
 import {

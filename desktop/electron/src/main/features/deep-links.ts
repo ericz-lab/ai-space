@@ -6,7 +6,7 @@
  * (the packaged app also declares it, package.ts).
  */
 import { app } from "electron";
-import { parseDeepLink } from "../../../../linux/src/core/desktop.ts";
+import { parseDeepLink } from "../../core/desktop.ts";
 import { openEntry } from "../../shared/open.ts";
 import type { Feature } from "../ctx.ts";
 

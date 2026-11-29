@@ -12,8 +12,8 @@
 import { app, session as electronSession, type Session, systemPreferences, type WebContents } from "electron";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { Connection } from "../../../linux/src/core/connections.ts";
-import { grantsMicrophone } from "../../../linux/src/core/navigation.ts";
+import type { Connection } from "../core/connections.ts";
+import { grantsMicrophone } from "../core/navigation.ts";
 import { downloadName } from "../shared/app-view.ts";
 import type { Platform } from "../shared/platform.ts";
 import { userAgent } from "../shared/user-agent.ts";

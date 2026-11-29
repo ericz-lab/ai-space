@@ -3,8 +3,8 @@
  * before they are saved (core's `classifyIdentity`: an ai-space this client can talk to, or one
  * behind a sign-in), made default, renamed, moved, removed, and Sign Out of one.
  */
-import { classifyIdentity } from "../../../../linux/src/core/check.ts";
-import { ConnectionUrlError, normalizeConnectionUrl, origin } from "../../../../linux/src/core/url.ts";
+import { classifyIdentity } from "../../core/check.ts";
+import { ConnectionUrlError, normalizeConnectionUrl, origin } from "../../core/url.ts";
 import type { Ctx, Feature } from "../ctx.ts";
 import { isString } from "../../shared/ipc.ts";
 

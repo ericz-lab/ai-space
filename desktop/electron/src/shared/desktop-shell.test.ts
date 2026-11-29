@@ -4,7 +4,7 @@
  * heartbeat and the tray icon's dot. Pure; no Electron.
  */
 import { describe, expect, test } from "bun:test";
-import type { InboxItem } from "../../../linux/src/core/desktop.ts";
+import type { InboxItem } from "../core/desktop.ts";
 import { appOfTab, BEAT_PATH, DeviceUsage, OPEN_PATH, usageClient, type UsageContext } from "./device-usage.ts";
 import { decodeLiveInbox, decodeRuns } from "./live.ts";
 import { clickTarget, markBody, noticeContent, parseNotifySettings, parseSeenFile, SeenRecord, totalUnread } from "./notifications.ts";

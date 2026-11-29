@@ -16,7 +16,7 @@
  */
 import { app, nativeImage, Notification } from "electron";
 import { join } from "node:path";
-import type { InboxItem } from "../../../../linux/src/core/desktop.ts";
+import type { InboxItem } from "../../core/desktop.ts";
 import { clickTarget, MAX_PER_LOOK, type MarkAction, markBody, noticeContent, parseNotifySettings, parseSeenFile, SeenRecord, totalUnread } from "../../shared/notifications.ts";
 import { dotBitmap } from "../../shared/tray-icon.ts";
 import type { Feature } from "../ctx.ts";

@@ -1,15 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
 import { ConnectionUrlError, escapeSegment, isLoopback, normalizeConnectionUrl, origin, queryParams, resolveUrl, sameOrigin } from "./url.ts";
 import { ConnectionList, decodeConnections, encodeConnections } from "./connections.ts";
 import { agentBase, allEntries, decodeCatalogue, ICON_RADIUS_MAX, iconShape, NotASpaceError, opensFirst, pageUrl, panelScreens, pickText, search, widgetLines } from "./catalogue.ts";
 import { checkResponse, classifyIdentity, classifyLayout, SpaceError } from "./check.ts";
-import { LineSplitter, SSEParser } from "./sse.ts";
 import { appForUrl, decodeInbox, inboxClick, InboxSeen, inboxShown, parseDeepLink, visibleTabs } from "./desktop.ts";
-import { markdownBlocks, inlineMarkup } from "./markdown.ts";
 import { crashReload, decideNavigation, grantsMicrophone } from "./navigation.ts";
-import { relativeTime } from "./format.ts";
 
 describe("connection URLs", () => {
   test("loopback is plain HTTP; everything else needs HTTPS", () => {
@@ -173,15 +168,6 @@ describe("connection checks", () => {
   });
 });
 
-describe("event streams", () => {
-  test("ids pair with the data line after them; keep-alives are skipped", () => {
-    const p = new SSEParser();
-    const lines = new LineSplitter();
-    const got = [...lines.push(": hi\nid: 3\ndata: {\"a\":1}\r\n\ndata: x"), ...lines.end()].map((l) => p.feed(l)).filter(Boolean);
-    expect(got).toEqual([{ id: 3, data: '{"a":1}' }, { data: "x" }]);
-  });
-});
-
 describe("desktop rules", () => {
   test("the first look at the inbox only records it", () => {
     const seen = new InboxSeen();
@@ -256,47 +242,4 @@ describe("desktop rules", () => {
     expect(grantsMicrophone("camera", "https://s.example.com/x", "https://s.example.com/", home)).toBe(false);
     expect(grantsMicrophone("microphone", "https://evil.example/", "https://s.example.com/", home)).toBe(false);
   });
-});
-
-describe("reply markdown", () => {
-  test("overlapping bold and italics never cross their tags", () => {
-    // Crossed tags are invalid Pango markup, which a GTK label shows as nothing at all.
-    expect(inlineMarkup("**bold *both** italic*")).toBe("<b>bold *both</b> italic*");
-    expect(inlineMarkup("*a **b* c**")).toBe("*a <b>b* c</b>");
-    expect(inlineMarkup("***x*** and **y** *z*")).toBe("<b><i>x</i></b> and <b>y</b> <i>z</i>");
-  });
-  test("blocks and Pango markup, escaped", () => {
-    expect(inlineMarkup("a <b> & **bold** *it* `x<y` [l](https://e.x/?a=1&b=2) javascript:x")).toBe('a &lt;b&gt; &amp; <b>bold</b> <i>it</i> <tt>x&lt;y</tt> <a href="https://e.x/?a=1&amp;b=2">l</a> javascript:x');
-    const blocks = markdownBlocks("# Title\n\nPara one\nline two\n\n- a\n  wrapped\n  - b\n1. c\n\n> quote\n\n```ts\nconst a = 1;\n```\n\n| A | B |\n|---|---|\n| 1 | 22 |\n\n---");
-    expect(blocks.map((b) => b.kind)).toEqual(["heading", "paragraph", "item", "item", "item", "quote", "code", "table", "rule"]);
-    expect(blocks[2]).toEqual({ kind: "item", depth: 0, bullet: "•", markup: "a\nwrapped" });
-    expect(blocks[3]).toMatchObject({ depth: 1 });
-    expect(blocks[4]).toMatchObject({ bullet: "1." });
-    expect(blocks[6]).toEqual({ kind: "code", text: "const a = 1;", lang: "ts" });
-    expect(blocks[7]).toEqual({ kind: "table", text: "A  B\n─  ──\n1  22" });
-  });
-
-  test("relative times", () => {
-    const now = Date.parse("2026-10-24T12:00:00Z");
-    expect(relativeTime("2026-10-24T11:59:50Z", "en", now)).toBe("just now");
-    expect(relativeTime("2026-10-24T11:55:00Z", "en", now)).toBe("5 minutes ago");
-    expect(relativeTime(now - 86_400_000, "en", now)).toBe("yesterday");
-  });
-});
-
-/** Globals GJS does not have: code under desktop/linux/src must not use them (the bundle would fail at run time). */
-test("the client uses no global GJS lacks", () => {
-  const root = join(import.meta.dir, "..");
-  const files: string[] = [];
-  const walk = (d: string) => {
-    for (const n of readdirSync(d)) {
-      const p = join(d, n);
-      if (statSync(p).isDirectory()) walk(p);
-      else if (/\.ts$/.test(n) && !/\.test\.ts$/.test(n) && !n.endsWith(".d.ts")) files.push(p);
-    }
-  };
-  walk(root);
-  const banned = /\bnew URL\(|\bURLSearchParams\b|(?<![.\w])fetch\(|\bAbortController\b|\bAbortSignal\b|\bstructuredClone\(|\bqueueMicrotask\(|\bcrypto\.|(?<![.\w])atob\(|(?<![.\w])btoa\(|\bprocess\.|\bBun\.|\brequire\(/;
-  const bad = files.flatMap((f) => readFileSync(f, "utf8").split("\n").map((l, i) => [f, i + 1, l] as const)).filter(([, , l]) => !l.trim().startsWith("//") && !l.trim().startsWith("*") && banned.test(l));
-  expect(bad.map(([f, i, l]) => `${f}:${i}: ${l.trim()}`)).toEqual([]);
 });

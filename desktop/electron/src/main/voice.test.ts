@@ -37,7 +37,7 @@ import { en } from "../shared/strings/voice.ts";
 import { type FlowDeps, type MicEvents, VoiceFlow } from "./voice-flow.ts";
 import { cookieHeader, spaceSocketHeaders, spaceSocketUrl } from "./space-socket.ts";
 import { deferredSocket, headerSocket, multipart, postForm } from "./voice-space.ts";
-import { wav } from "../../../linux/src/core/voice.ts";
+import { wav } from "../core/voice.ts";
 
 describe("hold key", () => {
   const K = HOOK_CODE.rightCtrl;

@@ -1,13 +1,13 @@
 /**
  * The floating ball's rules in this client (docs/electron-desktop.md#the-floating-ball), on top of
- * core's (desktop/linux/src/core/floating-ball.ts: the ball's and the dial's geometry, the four
+ * core's (src/core/floating-ball.ts: the ball's and the dial's geometry, the four
  * sections, the slots, which agent takes a section's work, what a drag offers), which are the
  * Mac's `FloatingBallRules.swift` and are used here as they are. What is added: the windows around
  * the ball and the dial, the saved settings, the drag, what the page draws per section, and the
  * Quick Chat request a click or a drop makes. No Electron here; coordinates are the screen's, y
  * pointing down, in DIP.
  */
-import { type Catalogue, type Entry, entryKey, pickText } from "../../../linux/src/core/catalogue.ts";
+import { type Catalogue, type Entry, entryKey, pickText } from "../core/catalogue.ts";
 import {
   DIAL_DIAMETER,
   DIAL_WINDOW,
@@ -24,7 +24,7 @@ import {
   type Section,
   slot,
   withLead,
-} from "../../../linux/src/core/floating-ball.ts";
+} from "../core/floating-ball.ts";
 import type { QuickChatOpen, QuickImage } from "./quick-chat.ts";
 
 export { DIAL_DIAMETER, DIAL_WINDOW, DIAMETER, HUB_DIAMETER, SECTIONS, type Point, type Rect, type Section };

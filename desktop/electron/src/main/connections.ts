@@ -1,7 +1,7 @@
 /**
  * The saved Spaces, in the native clients' own file (`connections.json`,
  * `[{id, name, url, isDefault}]`, src/shared/paths.ts for where), with core's rules
- * (desktop/linux/src/core/connections.ts, url.ts): https anywhere, plain http only to this
+ * (src/core/connections.ts, url.ts): https anywhere, plain http only to this
  * computer's loopback; exactly one default while any exist. A file that cannot be read is set
  * aside as `connections.unreadable.json` and the list starts empty, as the Linux client does. No
  * Electron here.
@@ -9,8 +9,8 @@
 import { randomUUID } from "node:crypto";
 import { rename } from "node:fs/promises";
 import { join } from "node:path";
-import { type Connection, ConnectionList, decodeConnections, displayName, encodeConnections } from "../../../linux/src/core/connections.ts";
-import { ConnectionUrlError, normalizeConnectionUrl, sameOrigin } from "../../../linux/src/core/url.ts";
+import { type Connection, ConnectionList, decodeConnections, displayName, encodeConnections } from "../core/connections.ts";
+import { ConnectionUrlError, normalizeConnectionUrl, sameOrigin } from "../core/url.ts";
 import { JsonFile } from "./files.ts";
 
 export type { Connection };

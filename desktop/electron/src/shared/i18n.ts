@@ -1,7 +1,7 @@
 /**
  * The client's words in English and Chinese, one table merged from three sources:
  *
- * - core's table (desktop/linux/src/core/i18n.ts), the words every desktop client shares;
+ * - core's table (src/core/i18n.ts), the words every desktop client shares;
  * - the client's own (strings/client.ts), for the window, the menus and the tray;
  * - each feature's own file under strings/, listed in `FEATURE_STRINGS` (one line per feature).
  *
@@ -9,7 +9,7 @@
  * unless Preferences or `--lang` names one (`pickLang`). Manifest text (app and agent titles) comes
  * through core's `pickText` in the same language.
  */
-import { type Key as CoreKey, type Lang, detectLang, translate as coreTranslate } from "../../../linux/src/core/i18n.ts";
+import { type Key as CoreKey, type Lang, detectLang, translate as coreTranslate } from "../core/i18n.ts";
 import * as client from "./strings/client.ts";
 import * as deskPet from "./strings/desk-pet.ts";
 import * as floatingBall from "./strings/floating-ball.ts";

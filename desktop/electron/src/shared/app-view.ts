@@ -1,11 +1,11 @@
 /**
  * The rules of a page shown inside the window (an app's tab, the web panel), without Electron;
  * src/main/views.ts applies them. Where a link goes is core's `decideNavigation`
- * (desktop/linux/src/core/navigation.ts, the Mac's NavigationPolicy); this file adds the view's
+ * (src/core/navigation.ts, the Mac's NavigationPolicy); this file adds the view's
  * rectangle, what a failed load means, the view's keys, the browser address of a package app and
  * a download's file name. Pure.
  */
-import { origin, parseUrl, sameOrigin } from "../../../linux/src/core/url.ts";
+import { origin, parseUrl, sameOrigin } from "../core/url.ts";
 
 export type Rect = { x: number; y: number; width: number; height: number };
 

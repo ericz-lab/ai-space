@@ -14,7 +14,7 @@
  * whose name has the `<feature>.<call>` shape and nothing else: no `ipcRenderer`, no Node.
  */
 import type { Rect } from "./app-view.ts";
-import type { Connection } from "../../../linux/src/core/connections.ts";
+import type { Connection } from "../core/connections.ts";
 import type { Settings, SettingsPatch } from "./settings.ts";
 import type { ClientState } from "./state.ts";
 

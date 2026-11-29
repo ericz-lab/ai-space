@@ -6,8 +6,8 @@
  * address and headers are the panel's sockets' own (src/main/space-socket.ts): the session's
  * cookies, the Space's origin as `Origin`, the session's user agent. No Electron here.
  */
-import { checkResponse, SpaceError } from "../../../linux/src/core/check.ts";
-import { origin } from "../../../linux/src/core/url.ts";
+import { checkResponse, SpaceError } from "../core/check.ts";
+import { origin } from "../core/url.ts";
 import type { ProxyFetch } from "./proxy.ts";
 import type { FormFile, SocketLike } from "./voice-flow.ts";
 
