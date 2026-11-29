@@ -11,11 +11,14 @@
  */
 import { type Key as CoreKey, type Lang, detectLang, translate as coreTranslate } from "../../../linux/src/core/i18n.ts";
 import * as client from "./strings/client.ts";
+import * as notifications from "./strings/notifications.ts";
+import * as quickChat from "./strings/quick-chat.ts";
+import * as tray from "./strings/tray.ts";
 
 export type { Lang };
 
 /** Each feature's words: `import * as <name> from "./strings/<name>.ts"` above and one entry here. */
-const FEATURE_STRINGS = [client] as const;
+const FEATURE_STRINGS = [client, quickChat, notifications, tray] as const;
 
 type TableKey = (typeof FEATURE_STRINGS)[number] extends infer T ? (T extends { en: infer E } ? keyof E : never) : never;
 export type Key = CoreKey | TableKey;

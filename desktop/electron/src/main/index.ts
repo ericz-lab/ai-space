@@ -13,7 +13,7 @@ import { resolveUrl } from "../../../linux/src/core/url.ts";
 import { BRAND } from "../brand.ts";
 import { parseFlags } from "../shared/flags.ts";
 import { type Key, pickLang, t as translate, type Vars } from "../shared/i18n.ts";
-import { badgeCount } from "../shared/live.ts";
+import { totalUnread } from "../shared/notifications.ts";
 import { buildMenu, type MenuSpec } from "../shared/menu.ts";
 import { isSpaceUrl, type OpenAction, openEntry, openLink } from "../shared/open.ts";
 import { FILES, nativeDirs, userDataDirs } from "../shared/paths.ts";
@@ -166,7 +166,7 @@ function publish(): void {
     live[sp.conn.id] = sp.monitor.live;
   }
   hub.set({ lang: lang(), dark: nativeTheme.shouldUseDarkColors, settings, connections: conns, selected, status, live, tabs: views.list(selected), route: s.route });
-  const n = badgeCount(selected ? spaces.get(selected)?.monitor.live : undefined);
+  const n = totalUnread(spaces.all().map((sp) => (sp.monitor.status.kind === "ready" ? sp.monitor.live : undefined)));
   if (!quiet) app.setBadgeCount(n);
   rebuildMenu();
 }
@@ -343,7 +343,7 @@ function toTemplate(spec: MenuSpec[]): MenuItemConstructorOptions[] {
   }));
 }
 
-function runCommand(id: string): void {
+function runCommand(id: string, arg?: unknown): void {
   if (id.startsWith("select-space:")) {
     select(id.slice("select-space:".length));
     showWindow();
@@ -351,7 +351,7 @@ function runCommand(id: string): void {
   }
   const fn = commands.get(id);
   if (!fn) return say(`command: ${id} has no handler`);
-  void Promise.resolve(fn()).catch((e) => say(`command ${id}: ${(e as Error).message}`));
+  void Promise.resolve(fn(arg)).catch((e) => say(`command ${id}: ${(e as Error).message}`));
 }
 
 function register(id: string, fn: Command): void {
@@ -461,7 +461,7 @@ const ctx: Ctx = {
   nav: { route: () => hub.get().route, go, perform, openUrl, panel: runPanel },
   tabs: views,
   ipc: { handle: (channel, fn) => ipc.handle(channel, fn) },
-  state: { get: () => hub.get(), set: (patch) => hub.set(patch), feature: (name, value) => hub.feature(name, value) },
+  state: { get: () => hub.get(), set: (patch) => hub.set(patch), feature: (name, value) => hub.feature(name, value), onChange: (fn) => hub.onChange(fn) },
   links: { onLink: (fn) => takeLink(fn) },
   commands: { register, run: runCommand },
   menu: {
@@ -548,6 +548,7 @@ for (const a of process.argv) if (/^aispace:/i.test(a)) pendingLinks.push(a);
 app.on("second-instance", (_e, argv) => {
   const link = argv.find((a) => /^aispace:/i.test(a));
   if (link) onLink(link);
+  else if (argv.includes("--quick-chat")) runCommand("quickChat.open");
   else showWindow();
 });
 
