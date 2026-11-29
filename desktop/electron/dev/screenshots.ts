@@ -1,0 +1,105 @@
+/**
+ * `bun desktop/electron/dev/screenshots.ts [<out dir>] [--lang=zh|en] [--only=<regex>]`: build, then
+ * save a PNG of each page and state against the fake Space (dev/fake-space.ts): the first launch,
+ * the panel's home screen and its library, an app's tab, the access layer's sign-in, the Space's own
+ * sign-in, an unreachable Space, Preferences; in light and dark, and with the Windows and Linux bars.
+ *
+ * Every run is hidden (no window shown, no focus taken, no Dock icon: src/main/index.ts) and keeps
+ * all its files in a throwaway `--user-data` folder; the first launch asks only an unused port
+ * (`--local-ports`), never this computer's own Space. The default out dir is dist/shots.
+ */
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { buildElectron } from "../build.ts";
+import { type FakeMode, startFakeSpace } from "./fake-space.ts";
+
+const HERE = resolve(import.meta.dir, "..");
+const argv = process.argv.slice(2);
+const arg = (n: string) => argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
+const out = resolve(argv.find((a) => !a.startsWith("--")) ?? join(HERE, "dist", "shots"));
+const lang = arg("lang") ?? "en";
+const only = arg("only") ? new RegExp(arg("only")!) : null;
+await mkdir(out, { recursive: true });
+await buildElectron();
+
+const electron = join(HERE, "node_modules", ".bin", process.platform === "win32" ? "electron.cmd" : "electron");
+/** A port nothing listens on: the first launch finds no Space there. */
+const NO_SPACE = "1";
+
+type Shot = {
+  mode?: FakeMode | "none" | "down";
+  theme?: "light" | "dark";
+  platform?: "win32" | "linux";
+  route?: string;
+  page?: string;
+  open?: string;
+  wait?: number;
+  /** A flow driven before the picture (src/main/index.ts `drive`). */
+  drive?: string;
+  /** A second saved Space (for the switcher). */
+  two?: boolean;
+};
+
+async function shot(name: string, s: Shot): Promise<void> {
+  if (only && !only.test(name)) return;
+  const mode = s.mode ?? "ready";
+  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode });
+  const userData = await mkdtemp(join(tmpdir(), "ai-space-shot-"));
+  try {
+    if (mode !== "none") {
+      const url = fake?.url ?? "http://127.0.0.1:1";
+      const conns = [{ id: "5F0E8C2A-1B7D-4E2A-9C61-0D6A3B9E7F10", name: mode === "down" ? "Home Server" : "Studio", url, isDefault: true }];
+      if (s.two) conns.push({ id: "A1B2C3D4-0000-4000-8000-000000000002", name: "Office", url: "https://office.example.invalid", isDefault: false });
+      await Bun.write(join(userData, "config", "connections.json"), JSON.stringify(conns, null, 2));
+    }
+    const p = Bun.spawn(
+      [
+        electron,
+        HERE,
+        `--screenshot=${join(out, `${name}.png`)}`,
+        `--user-data=${userData}`,
+        `--theme=${s.theme ?? "light"}`,
+        `--lang=${lang}`,
+        "--size=1280x800",
+        `--local-ports=${NO_SPACE}`,
+        `--shot-wait=${s.wait ?? 1200}`,
+        ...(s.route ? [`--route=${s.route}`] : []),
+        ...(s.page ? [`--page=${s.page}`] : []),
+        ...(s.open ? [`--open=${s.open}`] : []),
+        ...(s.platform ? [`--platform=${s.platform}`] : []),
+        ...(s.drive ? [`--drive=${s.drive}`] : []),
+      ],
+      { stdout: "inherit", stderr: process.env.AI_SPACE_CONSOLE === "1" ? "inherit" : "pipe", env: { ...process.env, AI_SPACE_LOGIN_DRY: "1" } },
+    );
+    const code = await p.exited;
+    if (code !== 0) console.error(`[shot] ${name} exited ${code}`, p.stderr instanceof ReadableStream ? (await new Response(p.stderr).text()).slice(-2000) : "");
+  } finally {
+    fake?.stop();
+    await rm(userData, { recursive: true, force: true });
+  }
+}
+
+for (const theme of ["light", "dark"] as const) {
+  await shot(`first-launch-${theme}`, { mode: "none", theme });
+  await shot(`home-${theme}`, { theme, two: true });
+  await shot(`library-${theme}`, { theme, page: "library" });
+  await shot(`app-tab-${theme}`, { theme, open: "app:notes", wait: 2500 });
+  await shot(`signin-access-${theme}`, { theme, mode: "access" });
+  await shot(`signin-builtin-${theme}`, { theme, mode: "builtin" });
+  await shot(`preferences-${theme}`, { theme, route: "/preferences/general" });
+}
+await shot("preferences-connections", { route: "/preferences/connections", two: true });
+await shot("unreachable", { mode: "down" });
+await shot("signin-page", { mode: "access", route: "/signin", wait: 2500 });
+for (const platform of ["win32", "linux"] as const) {
+  await shot(`home-${platform}`, { platform });
+  await shot(`home-${platform}-dark`, { platform, theme: "dark" });
+  await shot(`app-tab-${platform}`, { platform, open: "app:notes", wait: 2500 });
+  await shot(`first-launch-${platform}`, { platform, mode: "none" });
+}
+// Flows, driven as a person would, each ending in a picture of where it got to.
+await shot("drive-signin-builtin", { mode: "builtin", drive: "signin-builtin" });
+await shot("drive-signin-access", { mode: "access", drive: "signin-access" });
+await shot("drive-panel-commands", { drive: "panel-commands" });
+console.log(`[shots] ${out}`);
