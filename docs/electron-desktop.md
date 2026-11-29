@@ -141,13 +141,34 @@ is its own entry in the bar, and the Panel tab is the screens only (`src/rendere
 
 Settings, Inbox, Shortcuts, Terminal, the App Store and Orders are the panel's windows over its page
 in the client, as in a browser's panel opened from its menu, never a tab. In host mode the panel's
-built-in tiles open them in the page ([panel.md](panel.md#built-in-pages)), and an address of one
-(`/?page=settings`, a widget's or a notification's link, `src/shared/open.ts` `builtinWindow`)
-opens the same window through its fragment (`#settings`). Before, a tile became a tab on the
-Space's own `/?page=…` address: a page of another origin and version, without the built-in's icon
-(the bar drew its first letter), whose counts did not reach the panel's page. A chat page
-(`/?page=chat&agent=`) opens the panel's chat the same way; one that resumes a session (the chat's
-"open as a page", a running agent from the tray) stays a tab, marked 💬.
+built-in tiles open them in the page ([panel.md](panel.md#built-in-pages)), on a screen, in the
+Library and from the command box. Every other way to one is an address of the panel's own page on
+the Space's origin, and that address never loads in a tab or a window of the client: it is the
+client's panel (`src/shared/open.ts` `panelRoute` and `routeUrl`), shown in front of an app's tab,
+and of the Library when a window opens:
+
+| the address | what the client does |
+| --- | --- |
+| a built-in's page, `/?page=settings` | that window (`#settings`) |
+| a chat page, `/?page=chat&agent=…&session=…` (the chat's "open as a page", Orders' Open in chat, a running turn in the tray, Quick Chat's link) | the panel's chat on that agent, resuming the conversation (`#chat=…&session=…`, read in host mode) |
+| a link into the panel, `/#order=12` (an Orders notification), `/#inbox`, `/#chat=…` | the panel, which reads the fragment; `#orders=<topic>` opens Orders |
+| the page itself, `/` or `/index.html` | the panel as it is |
+| any other path of the Space (`/_space/apps/<id>`, `/api/…`) | the app's tab, or a tab of that page |
+
+It applies to every way in: a link or window of the panel's frame, a widget's or an Inbox thread's
+link, a notification, the tray, Quick Chat, `aispace://open?app=settings` (or `builtin:settings`)
+and `--open=builtin:settings`, a catalogue entry whose link is such an address, and a page of a tab
+on the Space's own origin (a package app under `/_space/apps/`), whose links and windows to it go
+to the panel (`views.ts` `panelLink`) rather than load the Space's panel in the tab or open it as a
+window. Menu items that open a window (Settings, Inbox, Terminal, Chat) also leave the Library for
+the screens first.
+
+The Space's own panel page in a tab is another copy of the panel, without host mode: its built-in
+tiles are links to `/?page=…` in new windows, of another origin and version, without the
+built-in's icon (the bar drew its first letter), and their counts do not reach the client's panel.
+That is what a person saw as "built-ins open as a new page": a tile became such a tab before the
+built-in pages were routed, and later an Orders thread's link (`/#order=<id>`), which no rule
+named, opened the Space's panel as a tab whose Settings tile then opened a window of its own.
 
 A tab whose page loaded but shows nothing (no text and nothing drawn, two looks four seconds apart)
 or does not answer shows a card instead of a bare ground: "This page shows nothing" or "This page
@@ -266,7 +287,7 @@ With no saved Space the window offers two ways in:
 - **Tray / menu bar icon** (`src/main/features/tray.ts`, `src/main/tray-menu.ts`). For each saved
   Space it shows:
   - its state: Sign In…, Offline, or "N working";
-  - up to 3 running turns, each opening its conversation in a chat tab;
+  - up to 3 running turns, each opening its conversation in the panel's chat;
   - up to 4 unread threads, each marked read and opened;
   - the Inbox.
 
@@ -298,7 +319,7 @@ With no saved Space the window offers two ways in:
   always on macOS). The Dock or taskbar opens it again. There is a single instance.
 - **`aispace://` links.** The client registers for them (`package.ts` declares the scheme too):
   - `show`
-  - `open?app=<id>`
+  - `open?app=<id>` (a built-in's name, `settings` or `builtin:settings`, opens that window in the panel)
   - `inbox`
   - `chat?agent=&text=` opens Quick Chat with that agent. The text goes into the field without
     being sent (at most 20,000 characters).
@@ -348,7 +369,7 @@ With no saved Space the window offers two ways in:
 
   Only the chat's phone tabs are hidden. A list on the agent's name picks the agent, and the Space
   when there are several (Mod+J). The last agent is kept per Space. The chat's "open in a new
-  window" link opens the conversation as a chat tab in the main window.
+  window" link opens the conversation in the main window's panel chat.
 - **Ways to open it:**
   - the global shortcut: Off, ⌥ Space (the default), ⌃⌥ Space, or ⌘⇧ Space (Ctrl elsewhere).
     Preferences says when another app holds it, or when a Wayland desktop gives none;

@@ -24,7 +24,7 @@ export type SpaceStatus = SpaceState & { lastKnownAt?: number; via?: "access" | 
 
 /** A page shown in a tab of the window: an app, or one of the panel's own pages. */
 export type TabView = {
-  /** `app:<id>` for an app of the catalogue, `builtin:<name>` for a panel page, `page:<n>` for another page of the Space. */
+  /** `app:<id>` for an app of the catalogue, `page:<url>` for another page of the Space (the panel's own pages are never a tab). */
   id: string;
   title: string;
   icon?: string;

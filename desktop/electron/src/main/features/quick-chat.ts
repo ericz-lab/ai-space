@@ -291,22 +291,16 @@ class QuickChat {
 
   /**
    * A link or popup of the page: the chat's "open as a page" button (`/?page=chat&agent=&session=`)
-   * opens that conversation as the panel's chat page in a tab of the main window; another page of
-   * the Space or an app opens as from the panel; anything else goes to the browser.
+   * opens that conversation in the main window's panel chat; another page of the Space or an app
+   * opens as from the panel (src/shared/open.ts `routeUrl`); anything else goes to the browser.
    */
   private leave(url: string): void {
     const conn = this.conn ? this.ctx.connections.get(this.conn) : undefined;
     if (!conn) return;
     let target = url;
     if (connOfUrl(url)) {
-      const path = pathOfSchemeUrl(url);
-      const resolved = resolveUrl(path, conn.url);
+      const resolved = resolveUrl(pathOfSchemeUrl(url), conn.url);
       if (!resolved) return;
-      if (/^\/\?(?:.*&)?page=chat(?:&|$)/.test(path)) {
-        this.hide();
-        if (this.ctx.spaces.selected()?.conn.id !== conn.id) this.ctx.spaces.select(conn.id);
-        return this.ctx.nav.perform({ kind: "tab", id: "builtin:chat", title: this.ctx.i18n.t("chat"), icon: "💬", url: resolved }, conn.id);
-      }
       target = resolved;
     }
     if (!/^https?:/i.test(target)) return;

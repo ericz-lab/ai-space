@@ -1,12 +1,13 @@
 /**
  * `aispace://` links (core's `parseDeepLink`): `show` (or none) brings the window,
- * `open?app=<id>` that app's tab in the Space on show, `inbox` the panel's Inbox, `chat?agent=&text=`
+ * `open?app=<id>` that app's tab in the Space on show (a built-in's name, `settings` or
+ * `builtin:settings`, that window in the panel), `inbox` the panel's Inbox, `chat?agent=&text=`
  * Quick Chat on that agent with the text in its field, never sent (20,000 characters at most). The client registers itself for the scheme
  * (the packaged app also declares it, package.ts).
  */
 import { app } from "electron";
 import { parseDeepLink } from "../../core/desktop.ts";
-import { openEntry } from "../../shared/open.ts";
+import { builtinOf, openEntry } from "../../shared/open.ts";
 import type { Feature } from "../ctx.ts";
 
 export const deepLinksFeature: Feature = {
@@ -23,9 +24,13 @@ export const deepLinksFeature: Feature = {
     const openApp = (ref: string, tries = 0) => {
       const sp = ctx.spaces.selected();
       if (!sp) return ctx.windows.show();
+      // `builtin:settings` is the panel's window; a bare `settings` too, unless an app has that id.
+      const builtin = builtinOf(ref);
+      if (builtin && ref.startsWith("builtin:")) return ctx.nav.perform({ kind: "panel", path: `/#${builtin}` }, sp.conn.id);
       const entry = sp.monitor.apps.find((a) => a.ref === ref || a.ref.endsWith(`/${ref}`));
       if (!entry) {
         if (tries < 20 && sp.monitor.status.kind === "connecting") setTimeout(() => openApp(ref, tries + 1), 300);
+        else if (builtin) ctx.nav.perform({ kind: "panel", path: `/#${builtin}` }, sp.conn.id);
         else ctx.windows.show();
         return;
       }

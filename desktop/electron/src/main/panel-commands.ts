@@ -3,7 +3,7 @@
  * only what the panel itself answers to (src/web/App.tsx, docs/panel.md#panel-links):
  *
  * - a window by its fragment (`#inbox`, `#terminal`, `#settings`, `#chat`), which the panel reads
- *   on `hashchange` and then clears;
+ *   on `hashchange` and then clears; with `front`, over the screens (the library is left first);
  * - a page by its fragment: `#library`, `#screen=<n>` (1 is home), `#screen` (the screen shown last,
  *   leaving the library), `#new-screen`;
  * - a key as the person would press it on the page (Mod+K focuses the command box; ArrowLeft and
@@ -44,5 +44,9 @@ export function panelScript(cmd: PanelCommand, platform: Platform): string {
   if (!("hash" in cmd) && "page" in cmd && (cmd.page === "previous" || cmd.page === "next")) return arrow(cmd.page === "previous" ? "ArrowLeft" : "ArrowRight");
   const h = ("hash" in cmd ? cmd.hash : (pageHash(cmd) ?? "")).replace(/^#/, "");
   // The same fragment twice in a row fires no hashchange: clear it first (the panel clears it after reading anyway).
-  return `(()=>{const h=${JSON.stringify(`#${h}`)};if(location.hash===h){history.replaceState(history.state,"",location.pathname+location.search);}location.hash=h;})()`;
+  const set = `const set=(h)=>{if(location.hash===h){history.replaceState(history.state,"",location.pathname+location.search);}location.hash=h;};`;
+  // From the library, the screen shown last first (`#screen`); the window's fragment a moment later,
+  // as a second fragment set at once would be read in its place.
+  if ("hash" in cmd && cmd.front) return `(()=>{${set}const h=${JSON.stringify(`#${h}`)};if(document.documentElement.dataset.panelPage==="library"){set("#screen");setTimeout(()=>set(h),80);}else set(h);})()`;
+  return `(()=>{${set}set(${JSON.stringify(`#${h}`)});})()`;
 }

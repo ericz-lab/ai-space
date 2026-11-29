@@ -30,7 +30,11 @@ export type Command = (arg?: unknown) => void | Promise<void>;
  * the library, home (the first screen), the screen shown last (`screens`), the previous or next
  * screen, a new one, or the n-th (`{screen: n}`, 1 is home).
  */
-export type PanelCommand = { hash: string } | { key: string; mod?: boolean } | { page: "library" | "home" | "screens" | "previous" | "next" | "new-screen" } | { screen: number };
+/**
+ * A command in a Space's panel frame (src/main/panel-commands.ts). A window's fragment with `front`
+ * leaves the library for the screens first, so the window opens over the Panel.
+ */
+export type PanelCommand = { hash: string; front?: boolean } | { key: string; mod?: boolean } | { page: "library" | "home" | "screens" | "previous" | "next" | "new-screen" } | { screen: number };
 
 export type Ctx = {
   brand: string;
