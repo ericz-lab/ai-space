@@ -135,12 +135,16 @@ async function run(platform: string, status: () => string | undefined, notesKey:
       let moves = 0;
       const counted = (_e: unknown, input: { type: string }) => void (input.type === "mouseMove" && moves++);
       wc.on("input-event", counted);
+      // What the page itself sees (its main world, where its own listeners are): for a failure's detail.
+      const page = (js: string) => Promise.race([wc.executeJavaScript(js).catch((e: Error) => `error ${e.message}`), sleep(2000).then(() => "no answer in 2 s")]);
+      await page("window.__selftestMoves = []; document.addEventListener('mousemove', (e) => window.__selftestMoves.push([e.clientX, e.clientY, e.buttons]), true); 1");
       const sent = Math.round(performance.now());
       const through = await moveUntil(1, 1, () => ball.state().through === true);
       wc.off("input-event", counted);
+      const seen = through ? "" : String(await page("JSON.stringify({ moves: (window.__selftestMoves || []).slice(0, 4), count: (window.__selftestMoves || []).length, viewport: [innerWidth, innerHeight], visibility: document.visibilityState })"));
       const backFrom = Math.round(performance.now());
       const back = await moveUntil(Math.round(half), Math.round(half), () => ball.state().through === false);
-      say(through && back, "clicks through outside the ball (the page's hit test)", `corner → through ${through}; ball → takes the pointer ${back}; window ${JSON.stringify(win.getBounds())}, open ${ball.state().open}; moves to the corner from ${sent}: ${moves} delivered, to the ball from ${backFrom}; the page's answers ${ball.state().passes.join(", ")}`);
+      say(through && back, "clicks through outside the ball (the page's hit test)", `corner → through ${through}; ball → takes the pointer ${back}; window ${JSON.stringify(win.getBounds())}, open ${ball.state().open}; moves to the corner from ${sent}: ${moves} delivered, to the ball from ${backFrom}; the page's answers ${ball.state().passes.join(", ")}${seen ? `; the page saw ${seen}, crashed ${wc.isCrashed()}` : ""}`);
       await until(() => !ball.state().open, 3000);
     }
 
