@@ -39,6 +39,11 @@ export class PackageGateway {
   private loopback?: URL;
   /** The public HTTPS origin (`SPACE_PACKAGE_BASE_URL`), if any: every other viewer's, and the only one handed to another Space. */
   private publicBase?: URL;
+  /**
+   * The direct origin (`https://<SPACE_DIRECT_DOMAIN>:<SPACE_DIRECT_PORT>`, docs/router.md#the-direct-origin), if any: for a
+   * viewer whose browser runs on this machine but whose panel is another Space's (`atOwner`). The router sends its names here.
+   */
+  private directBase?: URL;
   private readonly unsubscribe: () => void;
   /** Records a local app's usage heartbeat; set once the usage service exists. Unset, the paths are 404. */
   usageBeat?: (app: string, tab: unknown) => void;
@@ -56,20 +61,26 @@ export class PackageGateway {
     // A session opened directly over a connection ends with it, as the channel's streams do (links.ts).
     this.unsubscribe = links.connections.onChange((id, change) => {
       if (change.kind === "label") return;
-      if (change.kind === "reset") this.noDirect.delete(id);
+      if (change.kind === "reset") { this.noDirect.delete(id); this.noDirect.delete(`${id} local`); }
       const gone = change.kind === "grants" ? (app: string) => change.revoked.includes(app) : () => true;
       for (const w of this.work) if (w.via === id && gone(w.app)) { this.work.delete(w); w.controller.abort(); }
       for (const map of [this.tickets, this.sessions]) for (const [key, s] of map) if (s.via === id && gone(s.entry.app)) map.delete(key);
     });
   }
 
-  start(port: number, publicBase?: string): number {
-    const base = publicBase ? new URL(publicBase) : undefined;
-    if (base && (base.protocol !== "https:" || base.username || base.password || base.pathname !== "/" || base.search || base.hash)) throw new Error("package public base must be an HTTPS origin");
+  start(port: number, publicBase?: string, directBase?: string): number {
+    const origin = (raw: string | undefined, what: string) => {
+      const base = raw ? new URL(raw) : undefined;
+      if (base && (base.protocol !== "https:" || base.username || base.password || base.pathname !== "/" || base.search || base.hash)) throw new Error(`package ${what} base must be an HTTPS origin`);
+      return base;
+    };
+    const base = origin(publicBase, "public");
+    const direct = origin(directBase, "direct");
     if (this.server) throw new Error("package gateway already started");
     this.server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 255, websocket: terminalWebSocket, fetch: (req, server) => this.fetch(req, server) });
     this.loopback = new URL(`http://localhost:${this.server.port}`);
     this.publicBase = base;
+    this.directBase = direct;
     return this.server.port!;
   }
 
@@ -82,20 +93,23 @@ export class PackageGateway {
   /**
    * A ticket URL that opens the app's page. `local`: the viewer is at this machine (hosts.ts `localViewer`), and a
    * local app opens on its loopback origin even with a public one (docs/app-packages.md); an app over a connection
-   * does not change. Both origins of one app work, each with its own sessions.
+   * does not change. `atOwner`: the panel found that the browser runs on the machine of the app's Space (the panel's
+   * `?local=1`, docs/router.md#the-direct-origin): a local app opens on the direct origin when there is one, and a
+   * connection's owner is asked for a ticket on its own. Every origin of one app works, each with its own sessions.
    */
-  async open(target: Target, path = "/", opts: { local?: boolean } = {}): Promise<{ url: string; spaceId: string; app: string; direct?: true }> {
+  async open(target: Target, path = "/", opts: { local?: boolean; atOwner?: boolean } = {}): Promise<{ url: string; spaceId: string; app: string; direct?: true }> {
     requestPath(path);
     if (!this.loopback) throw new Error("application gateway is disabled; configure SPACE_PACKAGE_PORT");
     installationKey(target.spaceId, target.app);
     if (target.spaceId === this.spaceId) {
       if (target.connectionId || !this.runtime.get(target.app)?.manifest.launch) throw new Error("local application has no page");
       if (opts.local) return { url: this.ticket(target, path, this.loopback), spaceId: target.spaceId, app: target.app };
+      if (opts.atOwner && this.directBase) return { url: this.ticket(target, path, this.directBase), spaceId: target.spaceId, app: target.app };
     } else {
       const c = target.connectionId ? this.links.connections.get(target.connectionId) : undefined;
       if (!c || c.remoteSpaceId !== target.spaceId) throw new Error("application connection does not match Space identity");
       // First ask the owner for a ticket on its own gateway: one round trip, then the browser talks to it directly.
-      const direct = await this.direct(c.id, target, path);
+      const direct = (opts.atOwner ? await this.direct(c.id, target, path, true) : undefined) ?? await this.direct(c.id, target, path);
       if (direct) return { url: direct, spaceId: target.spaceId, app: target.app, direct: true };
       const response = await this.links.request(c.id, { operation: "catalogue" });
       const catalogue = await response.json() as { spaceId: string; apps: { app: string; page?: boolean }[] };
@@ -110,11 +124,14 @@ export class PackageGateway {
    * A direct open asked over connection `via` (links.ts `open` operation, after its grant was checked): a ticket on
    * this Space's own origin of the local app, bound to that connection, as `{ url }`. Only an installed package's page
    * on a public gateway: the loopback default means nothing to another Space, and a spec-1 page is not shared.
+   * `local`: the viewer's browser runs on this machine (the operation's `local: true`), and the direct origin, if
+   * there is one, comes before the public one.
    */
-  async openFor(via: string, app: string, path: unknown = "/"): Promise<Response> {
-    if (!this.publicBase) return Response.json({ error: "direct open not available" }, { status: 404 });
+  async openFor(via: string, app: string, path: unknown = "/", opts: { local?: boolean } = {}): Promise<Response> {
+    const base = (opts.local && this.directBase) || this.publicBase;
+    if (!base) return Response.json({ error: "direct open not available" }, { status: 404 });
     if (!this.runtime.get(app)?.manifest.launch) return Response.json({ error: "application has no page" }, { status: 404 });
-    try { return Response.json({ url: this.ticket({ app, spaceId: this.spaceId }, requestPath(path), this.publicBase, via) }); }
+    try { return Response.json({ url: this.ticket({ app, spaceId: this.spaceId }, requestPath(path), base, via) }); }
     catch (e) { return Response.json({ error: (e as Error).message }, { status: 400 }); }
   }
 
@@ -134,19 +151,24 @@ export class PackageGateway {
   /**
    * The owner's ticket URL for a direct open, or undefined to proxy as before: an owner that is older (403), has no public
    * gateway (404) or is slow, or an answer that is not a ticket on that app's origin of that Space. Only an offline Space throws.
+   * `local` asks for the owner's direct origin (`openFor`); an owner that cannot do that one (older ones refuse the key) is
+   * not asked for it again for a while, and the caller asks without it.
    */
-  private async direct(id: string, target: Target, path: string): Promise<string | undefined> {
-    if ((this.noDirect.get(id) ?? 0) > Date.now()) return undefined;
+  private async direct(id: string, target: Target, path: string, local = false): Promise<string | undefined> {
+    const skip = local ? `${id} local` : id;
+    if ((this.noDirect.get(skip) ?? 0) > Date.now() || local && (this.noDirect.get(id) ?? 0) > Date.now()) return undefined;
     let response: Response;
-    try { response = await this.links.request(id, { operation: "open", app: target.app, path }, null, AbortSignal.timeout(5000)); }
+    try { response = await this.links.request(id, { operation: "open", app: target.app, path, ...(local ? { local: true } : {}) }, null, AbortSignal.timeout(5000)); }
     catch (e) { if ((e as Error).message === "remote Space is offline") throw e; return undefined; }
     let answer: { url?: unknown; error?: unknown } | undefined;
-    try { answer = await response.json() as typeof answer; } catch { await response.body?.cancel().catch(() => {}); return undefined; }
+    try { answer = await response.json() as typeof answer; } catch { await response.body?.cancel().catch(() => {}); }
     // Not this owner at all, for any app: skip it for a while. A refusal of one app is not cached.
     if (response.status === 403 && answer?.error === "operation not allowed" || response.status === 404 && answer?.error === "direct open not available") {
-      this.noDirect.set(id, Date.now() + NO_DIRECT_MS); return undefined;
+      this.noDirect.set(skip, Date.now() + NO_DIRECT_MS); return undefined;
     }
-    return response.status === 200 && typeof answer?.url === "string" ? directUrl(answer.url, originLabel(target.spaceId, target.app)) : undefined;
+    const url = response.status === 200 && typeof answer?.url === "string" ? directUrl(answer.url, originLabel(target.spaceId, target.app)) : undefined;
+    if (local && !url && response.status !== 403) this.noDirect.set(skip, Date.now() + NO_DIRECT_MS);
+    return url;
   }
 
   /** The owning Space calls this only after its connection's local app grant was checked. */

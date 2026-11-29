@@ -96,7 +96,7 @@ export class RemoteCatalogue {
       for (const a of e.apps) {
         const id = `${label}/${a.app}`;
         out.push({
-          id, name: a.app, peer: label, connection, stale: !e.ok, title: a.title,
+          id, name: a.app, peer: label, connection, spaceId: e.spaceId, stale: !e.ok, title: a.title,
           icon: e.icons.has(a.app) ? `/api/panel/shared-apps/${connection}/${encodeURIComponent(a.app)}/icon?v=${encodeURIComponent(a.version)}` : a.icon ?? "",
           ...(a.page === false ? {} : { url: `/_space/connections/${connection}/apps/${encodeURIComponent(a.app)}` }),
           status: "active", manifestOnly: false, hidden: hidden.has(id), agents: [], widgets: [],

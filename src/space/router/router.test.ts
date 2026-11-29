@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Manifest } from "../scheduler/manifest.ts";
@@ -7,7 +7,8 @@ import { CaddyBackend, type Runner } from "./caddy.ts";
 import { CADDYFILE_HEADER, renderCaddyfile } from "./caddyfile.ts";
 import { loadRouterConfig } from "./config.ts";
 import { Router } from "./router.ts";
-import { hostStatus, routableHost, routeTable } from "./table.ts";
+import { createDirectProbeRoutes, directOriginRule } from "./direct.ts";
+import { directOrigin, hostStatus, routableHost, routeTable } from "./table.ts";
 import type { Route } from "./types.ts";
 
 const mf = (app: string, extra: Partial<Manifest> = {}): Manifest => ({ app, dir: `/apps/${app}`, spec: 1, status: "active", agents: [], widgets: [], tasks: [], ...extra });
@@ -34,6 +35,48 @@ describe("loadRouterConfig", () => {
       const r = loadRouterConfig({ SPACE_ROUTER_FALLBACK: v });
       expect(r.config.fallback).toBe("");
       expect(r.warnings[0]).toMatch(/SPACE_ROUTER_FALLBACK/);
+    }
+  });
+});
+
+describe("the direct origin's settings", () => {
+  const files = async () => {
+    const dir = await mkdtemp(join(tmpdir(), "space-direct-"));
+    const cert = join(dir, "fullchain.pem"), key = join(dir, "key.pem");
+    await writeFile(cert, "c");
+    await writeFile(key, "k");
+    return { cert, key };
+  };
+  const base = { SPACE_ROUTER: "caddy", SPACE_DOMAIN: "example.com" };
+
+  test("on with the router, a domain, a certificate and a key; the port defaults to 8443; origins are https origins", async () => {
+    const { cert, key } = await files();
+    const r = loadRouterConfig({ ...base, SPACE_DIRECT_DOMAIN: " LAN.example.com. ", SPACE_DIRECT_CERT: cert, SPACE_DIRECT_KEY: key, SPACE_DIRECT_ORIGINS: "https://hub.example.net/, http://x.example.net, nope" });
+    expect(r.config.direct).toEqual({ domain: "lan.example.com", port: 8443, cert, key, origins: ["https://hub.example.net"] });
+    expect(r.warnings).toEqual(["SPACE_DIRECT_ORIGINS: http://x.example.net is not an https origin; ignored", "SPACE_DIRECT_ORIGINS: nope is not an https origin; ignored"]);
+    expect(loadRouterConfig({ ...base, SPACE_DIRECT_DOMAIN: "lan.example.com", SPACE_DIRECT_PORT: "9443", SPACE_DIRECT_CERT: cert, SPACE_DIRECT_KEY: key }).config.direct?.port).toBe(9443);
+    expect(loadRouterConfig(base)).toEqual({ config: { backend: "caddy", domain: "example.com", port: 8080, panelHost: "", caddyBin: "caddy", fallback: "" }, warnings: [] });
+  });
+
+  test("anything missing turns it off with a warning and leaves the router on", async () => {
+    const { cert, key } = await files();
+    const cases: [Record<string, string>, RegExp][] = [
+      [{ SPACE_ROUTER: "none", SPACE_DIRECT_DOMAIN: "lan.example.com", SPACE_DIRECT_CERT: cert, SPACE_DIRECT_KEY: key }, /needs SPACE_ROUTER=caddy/],
+      [{ ...base, SPACE_DIRECT_DOMAIN: "lan.example.com", SPACE_DIRECT_KEY: key }, /SPACE_DIRECT_CERT must be the absolute path/],
+      [{ ...base, SPACE_DIRECT_DOMAIN: "lan.example.com", SPACE_DIRECT_CERT: cert, SPACE_DIRECT_KEY: "key.pem" }, /SPACE_DIRECT_KEY must be the absolute path/],
+      [{ ...base, SPACE_DIRECT_DOMAIN: "lan.example.com", SPACE_DIRECT_CERT: `${cert}.gone`, SPACE_DIRECT_KEY: key }, /does not exist/],
+      [{ ...base, SPACE_DIRECT_DOMAIN: "lan.example.com", SPACE_DIRECT_CERT: "/a b/c.pem", SPACE_DIRECT_KEY: key }, /absolute path/],
+      [{ ...base, SPACE_DIRECT_DOMAIN: "example.com", SPACE_DIRECT_CERT: cert, SPACE_DIRECT_KEY: key }, /must differ from SPACE_DOMAIN/],
+      [{ ...base, SPACE_DIRECT_DOMAIN: "https://lan", SPACE_DIRECT_CERT: cert, SPACE_DIRECT_KEY: key }, /not a domain name/],
+      [{ ...base, SPACE_DIRECT_DOMAIN: "lan.example.com", SPACE_DIRECT_PORT: "8080", SPACE_DIRECT_CERT: cert, SPACE_DIRECT_KEY: key }, /SPACE_DIRECT_PORT/],
+    ];
+    for (const [env, warning] of cases) {
+      const r = loadRouterConfig(env);
+      expect(r.config.direct).toBeUndefined();
+      expect(r.warnings).toHaveLength(1);
+      expect(r.warnings[0]).toMatch(warning);
+      expect(r.warnings[0]).toMatch(/the direct origin is off$/);
+      if (env.SPACE_ROUTER === "caddy") expect(r.config.backend).toBe("caddy");
     }
   });
 });
@@ -87,6 +130,24 @@ describe("routeTable", () => {
     expect(routableHost("not a url")).toBeUndefined();
     expect(routableHost("https://a{b}.example.com")).toBeUndefined();
     expect(routableHost(undefined)).toBeUndefined();
+  });
+
+  test("with the direct origin, a wildcard app route gets its direct site; the panel, explicit and conflicting routes do not", () => {
+    const routes = routeTable(
+      [
+        mf("a", { url: "https://a.example.com/docs", service: svc(8710) }),
+        mf("deep", { url: "https://x.y.example.com", service: svc(8730) }),
+        mf("z", { url: "https://a.example.com", service: svc(8740) }),
+      ],
+      { domain: "example.com", panelHost: "space.example.com", panelPort: 8700, direct: { domain: "lan.example.com", port: 8443 } },
+    );
+    expect(routes).toEqual([
+      { app: "space", host: "space.example.com", target: "127.0.0.1:8700", status: "wildcard" },
+      { app: "a", host: "a.example.com", target: "127.0.0.1:8710", status: "wildcard", direct: "https://a.lan.example.com:8443" },
+      { app: "deep", host: "x.y.example.com", target: "127.0.0.1:8730", status: "explicit" },
+      { app: "z", host: "a.example.com", target: "127.0.0.1:8740", status: "conflict" },
+    ]);
+    expect(directOrigin({ app: "a", host: "a.example.com", status: "wildcard" }, "example.com", undefined)).toBeUndefined();
   });
 });
 
@@ -174,6 +235,62 @@ describe("renderCaddyfile", () => {
     expect(text).toContain("http://a.example.com:8080 {");
   });
 
+  test("the direct origin: an https site per wildcard app on loopback with the same handlers and no login, then the gateway for its other names", () => {
+    const direct = { domain: "lan.example.com", port: 8443, cert: "/c/fullchain.pem", key: "/c/key.pem", gateway: "127.0.0.1:8702" };
+    const routes: Route[] = [
+      { app: "a", host: "a.example.com", target: "127.0.0.1:8710", status: "wildcard", direct: "https://a.lan.example.com:8443" },
+      { app: "space", host: "space.example.com", target: "127.0.0.1:8700", status: "wildcard" },
+      { app: "old", host: "old.example.net", target: "127.0.0.1:8720", status: "explicit" },
+    ];
+    const text = renderCaddyfile(routes, { ...opts, routerKey: "k123", direct });
+    expect(text).toContain(
+      [
+        "# a (direct)",
+        "https://a.lan.example.com:8443 {",
+        "\tbind 127.0.0.1",
+        "\ttls /c/fullchain.pem /c/key.pem",
+        "\thandle /_space/* {",
+        "\t\treverse_proxy 127.0.0.1:8700 {",
+        "\t\t\theader_up X-Space-App a",
+        "\t\t\theader_up X-Space-Router k123",
+        "\t\t\theader_up -X-Space-User",
+        "\t\t}",
+        "\t}",
+        "\thandle {",
+        "\t\treverse_proxy 127.0.0.1:8710 {",
+        "\t\t\theader_up -X-Space-User",
+        "\t\t}",
+        "\t}",
+        "\tlog {",
+        "\t\toutput file /ws/logs/router/a.log {",
+        "\t\t\troll_size 10MiB",
+        "\t\t\troll_keep 3",
+        "\t\t}",
+        "\t}",
+        "}",
+        "",
+        "https://*.lan.example.com:8443 {",
+        "\tbind 127.0.0.1",
+        "\ttls /c/fullchain.pem /c/key.pem",
+        "\treverse_proxy 127.0.0.1:8702 {",
+        "\t\theader_up -X-Space-User",
+        "\t\theader_up -X-Space-App",
+        "\t}",
+        "}",
+        "",
+        "http://:8080 {",
+      ].join("\n"),
+    );
+    // One direct site: the panel and the explicit route have none; the public sites are as before.
+    expect(text.match(/^https:\/\/[^ ]+ \{$/gm)).toEqual(["https://a.lan.example.com:8443 {", "https://*.lan.example.com:8443 {"]);
+    expect(text).toContain("http://a.example.com:8080 {\n\thandle /_space/* {\n\t\treverse_proxy 127.0.0.1:8700 {\n\t\t\theader_up X-Space-App a\n\t\t\theader_up X-Space-Router k123\n\t\t}\n");
+    // Without a package gateway, the direct domain's other names get the 404.
+    const { gateway: _, ...noGateway } = direct;
+    expect(renderCaddyfile(routes, { ...opts, direct: noGateway })).toContain('https://*.lan.example.com:8443 {\n\tbind 127.0.0.1\n\ttls /c/fullchain.pem /c/key.pem\n\trespond "no such app" 404\n}\n');
+    // Off: no https site at all, even for a route that names one.
+    expect(renderCaddyfile(routes, opts)).not.toContain("https://");
+  });
+
   test("no routes is still a valid file", () => {
     const text = renderCaddyfile([], opts);
     expect(text).toContain("auto_https off");
@@ -203,6 +320,8 @@ describe("CaddyBackend", () => {
     expect(await Bun.file(file).text()).toBe("b\n");
     await caddy.reload();
     expect(ok.calls).toEqual([["caddy", "reload", "--config", file, "--adapter", "caddyfile", "--address", `unix/${join(dir, "run", "caddy.sock")}`]]);
+    await caddy.reload({ force: true });
+    expect(ok.calls[1]?.at(-1)).toBe("--force");
     expect(await caddy.installed()).toBe(true);
     const bad = new CaddyBackend({ bin: "caddy", file, socket: "/s", run: fakeRunner(true).run });
     await expect(bad.reload()).rejects.toThrow("connection refused");
@@ -267,3 +386,116 @@ describe("Router", () => {
     expect(router.status().routes).toEqual([{ app: "a", host: "a.example.com", target: "127.0.0.1:8710", status: "wildcard" }]);
   });
 });
+
+describe("Router with the direct origin", () => {
+  test("lists each app's direct site, writes the gateway port, and a sync asked for reloads even without a change", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "space-router-"));
+    const file = join(dir, "run", "Caddyfile");
+    const runner = fakeRunner();
+    const direct = { domain: "lan.example.com", port: 8443, cert: "/c/fullchain.pem", key: "/c/key.pem", origins: [] };
+    const make = (backend: "none" | "caddy") =>
+      new Router({
+        config: { backend, domain: "example.com", port: 8080, panelHost: "", caddyBin: "caddy", fallback: "", direct },
+        apps: () => [mf("a", { url: "https://a.example.com", service: svc(8710) }), mf("old", { url: "https://old.example.net", service: svc(8720) })],
+        panelPort: 8700,
+        packagePort: 8702,
+        file,
+        socket: join(dir, "run", "caddy.sock"),
+        logDir: join(dir, "logs", "router"),
+        backend: new CaddyBackend({ bin: "caddy", file, socket: join(dir, "run", "caddy.sock"), run: runner.run }),
+        debounceMs: 10,
+      });
+    const router = make("caddy");
+    expect([...router.directOrigins()]).toEqual([["a", "https://a.lan.example.com:8443"]]);
+    expect(router.status().direct).toEqual({ domain: "lan.example.com", port: 8443 });
+    expect(router.status().routes[0]).toEqual({ app: "a", host: "a.example.com", target: "127.0.0.1:8710", status: "wildcard", direct: "https://a.lan.example.com:8443" });
+    expect((await router.sync()).changed).toBe(true);
+    expect(await Bun.file(file).text()).toContain("https://*.lan.example.com:8443 {\n\tbind 127.0.0.1\n\ttls /c/fullchain.pem /c/key.pem\n\treverse_proxy 127.0.0.1:8702 {");
+    expect((await router.syncNow()).changed).toBe(false);
+    expect(runner.calls.map((c) => c.includes("--force"))).toEqual([false, true]);
+    expect(make("none").directOrigins().size).toBe(0);
+  });
+});
+
+describe("GET /_space/direct", () => {
+  const key = "k123";
+  const allowed = directOriginRule({
+    connections: () => [
+      { direction: "outgoing", url: "https://hub.example.com", enabled: true },
+      { direction: "outgoing", url: "https://off.example.com", enabled: false },
+      { direction: "incoming", url: null, enabled: true },
+    ],
+    panelHost: "space.example.com",
+    extra: ["https://other.example.net"],
+  });
+  const routes = createDirectProbeRoutes({ spaceId: "space-1", routerKey: key, allowed })["/_space/direct"]!;
+  const req = (method: string, headers: Record<string, string>) => new Request("https://a.lan.example.com:8443/_space/direct", { method, headers });
+  const router = { "x-space-app": "a", "x-space-router": key };
+
+  test("answers this Space's id, not cached; CORS and the private network grant only for an allowed Origin", async () => {
+    for (const origin of ["https://hub.example.com", "https://space.example.com", "https://other.example.net"]) {
+      const res = routes.GET!(req("GET", { ...router, origin }));
+      expect(await res.json()).toEqual({ ok: true, spaceId: "space-1" });
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.headers.get("access-control-allow-origin")).toBe(origin);
+      expect(res.headers.get("access-control-allow-private-network")).toBe("true");
+      expect(res.headers.get("vary")).toBe("Origin");
+    }
+    for (const origin of ["https://off.example.com", "https://evil.example", "http://space.example.com", "null"]) {
+      const res = routes.GET!(req("GET", { ...router, origin }));
+      expect(res.status).toBe(200);
+      expect(res.headers.get("access-control-allow-origin")).toBeNull();
+      expect(res.headers.get("access-control-allow-private-network")).toBeNull();
+    }
+    // Same origin: no Origin header, the JSON still comes.
+    expect(await routes.GET!(req("GET", router)).json()).toEqual({ ok: true, spaceId: "space-1" });
+  });
+
+  test("a preflight is answered the same way; without the router's key there is nothing here", async () => {
+    const pre = routes.OPTIONS!(req("OPTIONS", { ...router, origin: "https://hub.example.com", "access-control-request-method": "GET", "access-control-request-private-network": "true" }));
+    expect(pre.status).toBe(204);
+    expect(pre.headers.get("access-control-allow-origin")).toBe("https://hub.example.com");
+    expect(pre.headers.get("access-control-allow-private-network")).toBe("true");
+    expect(pre.headers.get("access-control-allow-methods")).toBe("GET");
+    const refused = routes.OPTIONS!(req("OPTIONS", { ...router, origin: "https://evil.example" }));
+    expect(refused.headers.get("access-control-allow-origin")).toBeNull();
+    expect(refused.headers.get("access-control-allow-methods")).toBeNull();
+    for (const headers of [{ origin: "https://hub.example.com" }, { "x-space-app": "a", "x-space-router": "wrong", origin: "https://hub.example.com" }] as Record<string, string>[]) {
+      const res = routes.GET!(req("GET", headers));
+      expect(res.status).toBe(404);
+      expect(res.headers.get("access-control-allow-origin")).toBeNull();
+    }
+  });
+});
+
+// The optional real-Caddy lane (SPACE_TEST_CADDY=<caddy binary>, as in packages/gateway.test.ts): the rendered direct sites load,
+// serve the operator's certificate on loopback, drop a client's X-Space-User and keep the Host the package gateway reads.
+if (process.env.SPACE_TEST_CADDY) test("Caddy serves the direct sites as rendered", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "space-direct-caddy-"));
+  const free = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
+  const echo = (name: string) => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (r) => Response.json({ name, host: r.headers.get("host"), user: r.headers.get("x-space-user"), app: r.headers.get("x-space-app"), key: r.headers.get("x-space-router") }) });
+  const [app, space, gateway] = [echo("app"), echo("space"), echo("gateway")];
+  const port = free();
+  const cert = join(dir, "cert.pem"), key = join(dir, "key.pem"), config = join(dir, "Caddyfile");
+  const openssl = Bun.spawn(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=*.lan.example.test", "-addext", "subjectAltName=DNS:*.lan.example.test"], { stdout: "ignore", stderr: "ignore" });
+  expect(await openssl.exited).toBe(0);
+  const routes: Route[] = [{ app: "a", host: "a.example.test", target: `127.0.0.1:${app.port}`, status: "wildcard", direct: `https://a.lan.example.test:${port}` }];
+  const text = renderCaddyfile(routes, { port: free(), socket: "/unused", logDir: dir, spacePort: space.port!, routerKey: "k123", direct: { domain: "lan.example.test", port, cert, key, gateway: `127.0.0.1:${gateway.port}` } });
+  // A unix socket path in a temp dir can pass the OS limit; this run needs no admin endpoint.
+  await Bun.write(config, text.replace("\tadmin unix//unused", "\tadmin off"));
+  const child = Bun.spawn([process.env.SPACE_TEST_CADDY!, "run", "--config", config, "--adapter", "caddyfile"], { env: { PATH: process.env.PATH, HOME: dir, XDG_DATA_HOME: dir, XDG_CONFIG_HOME: dir }, stdout: "ignore", stderr: "ignore" });
+  const get = async (host: string, path: string) => {
+    const r = await Bun.$`curl -s --cacert ${cert} --resolve ${host}:${port}:127.0.0.1 -H ${"X-Space-User: forged"} https://${host}:${port}${path}`.nothrow().quiet();
+    return r.exitCode === 0 ? JSON.parse(r.stdout.toString()) : undefined;
+  };
+  try {
+    let page: unknown;
+    for (let i = 0; i < 100 && !page; i++) { page = await get("a.lan.example.test", "/x"); if (!page) await Bun.sleep(25); }
+    expect(page).toEqual({ name: "app", host: `a.lan.example.test:${port}`, user: null, app: null, key: null });
+    expect(await get("a.lan.example.test", "/_space/direct")).toEqual({ name: "space", host: `a.lan.example.test:${port}`, user: null, app: "a", key: "k123" });
+    expect(await get("notes-0123456789abcdef.lan.example.test", "/")).toEqual({ name: "gateway", host: `notes-0123456789abcdef.lan.example.test:${port}`, user: null, app: null, key: null });
+  } finally {
+    child.kill("SIGTERM"); await child.exited;
+    for (const s of [app, space, gateway]) s.stop(true);
+  }
+}, 15_000);

@@ -51,6 +51,13 @@ export type AppView = {
   i18n?: ViewI18n;
   icon: string;
   url?: string;
+  /**
+   * A local app's direct site (docs/router.md#the-direct-origin): `url` with its origin swapped for the direct one,
+   * and `space`, the owning Space's id, which the site's `/_space/direct` answers. Passed on unchanged by peers and hubs.
+   */
+  direct?: { url: string; space: string };
+  /** The id of the Space that owns a package shared over a connection (`connection` set): a panel matches it with a `direct.space`. */
+  spaceId?: string;
   repo?: string;
   status: Manifest["status"];
   manifestOnly: boolean;
@@ -141,9 +148,22 @@ export function agentView(m: Manifest, a: ManifestAgent, chat?: Pick<AgentView, 
   };
 }
 
-/** `local`: the viewer is at this machine, and the url and the links derived from it are the loopback form when the app has one. */
-export function appView(entry: RegisteredApp, opts: { hidden: boolean; health?: Health | "unknown"; local?: boolean }): AppView {
+/**
+ * `url` on `origin`, the rest of it (path, query, placeholders) exactly as written; undefined when `url` is not an
+ * absolute http(s) one.
+ */
+export function swapOrigin(url: string, origin: string): string | undefined {
+  const m = /^https?:\/\/[^/?#]*(.*)$/i.exec(url);
+  return m ? origin + (m[1] || "/") : undefined;
+}
+
+/**
+ * `local`: the viewer is at this machine, and the url and the links derived from it are the loopback form when the app has one.
+ * `direct`: the app's direct site and this Space's id; the view's `direct` derives from the public url whatever `local` is.
+ */
+export function appView(entry: RegisteredApp, opts: { hidden: boolean; health?: Health | "unknown"; local?: boolean; direct?: { origin: string; space: string } }): AppView {
   const m = manifestFor(entry, opts.local === true);
+  const directUrl = opts.direct && entry.manifest.url ? swapOrigin(entry.manifest.url, opts.direct.origin) : undefined;
   return {
     id: m.app,
     name: m.app,
@@ -152,6 +172,7 @@ export function appView(entry: RegisteredApp, opts: { hidden: boolean; health?: 
     ...appI18n(m),
     icon: iconUrl(m),
     ...(m.url !== undefined ? { url: m.url } : {}),
+    ...(directUrl && opts.direct ? { direct: { url: directUrl, space: opts.direct.space } } : {}),
     ...(m.repo !== undefined ? { repo: m.repo } : {}),
     status: m.status,
     manifestOnly: entry.manifestOnly,

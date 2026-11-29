@@ -1,4 +1,6 @@
-import type { RouterConfig } from "./types.ts";
+import { existsSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import type { DirectConfig, RouterConfig } from "./types.ts";
 
 /**
  * `SPACE_ROUTER*` and `SPACE_DOMAIN` from the environment. A bad value turns
@@ -7,6 +9,7 @@ import type { RouterConfig } from "./types.ts";
  */
 
 export const DEFAULT_ROUTER_PORT = 8080;
+export const DEFAULT_DIRECT_PORT = 8443;
 
 const LABEL = "[a-z0-9]([a-z0-9-]*[a-z0-9])?";
 const DOMAIN_RE = new RegExp(`^${LABEL}(\\.${LABEL})+$`);
@@ -50,5 +53,42 @@ export function loadRouterConfig(env: Record<string, string | undefined>): { con
     if (p >= 1 && p <= 65535) fallback = `127.0.0.1:${p}`;
     else warnings.push(`SPACE_ROUTER_FALLBACK=${rawFallback} is not a loopback port (9071 or 127.0.0.1:9071); unknown hostnames keep the 404`);
   }
-  return { config: { backend, domain, port, panelHost, caddyBin: env.SPACE_ROUTER_CADDY?.trim() || "caddy", fallback }, warnings };
+  const direct = loadDirect(env, { on: backend === "caddy", domain, port }, warnings);
+  return { config: { backend, domain, port, panelHost, caddyBin: env.SPACE_ROUTER_CADDY?.trim() || "caddy", fallback, ...(direct ? { direct } : {}) }, warnings };
+}
+
+/**
+ * `SPACE_DIRECT_*` (docs/router.md#the-direct-origin): on only with the router, a domain, and a certificate and
+ * key that exist. Anything missing turns it off with a warning; the router itself is unaffected.
+ */
+function loadDirect(env: Record<string, string | undefined>, router: { on: boolean; domain: string; port: number }, warnings: string[]): DirectConfig | undefined {
+  const raw = env.SPACE_DIRECT_DOMAIN?.trim() ?? "";
+  if (!raw) return undefined;
+  const off = (why: string) => { warnings.push(`${why}; the direct origin is off`); return undefined; };
+  const domain = raw.toLowerCase().replace(/\.$/, "");
+  if (!isHostname(domain)) return off(`SPACE_DIRECT_DOMAIN=${raw} is not a domain name`);
+  if (!router.on) return off("SPACE_DIRECT_DOMAIN needs SPACE_ROUTER=caddy");
+  if (domain === router.domain) return off("SPACE_DIRECT_DOMAIN must differ from SPACE_DOMAIN");
+  const rawPort = env.SPACE_DIRECT_PORT?.trim();
+  const port = rawPort ? Number(rawPort) : DEFAULT_DIRECT_PORT;
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || port === router.port) return off(`SPACE_DIRECT_PORT=${rawPort} is not a port other than SPACE_ROUTER_PORT`);
+  const file = (name: "SPACE_DIRECT_CERT" | "SPACE_DIRECT_KEY") => {
+    const v = env[name]?.trim() ?? "";
+    // A space, a quote or a brace in the Caddyfile breaks the reload for every app.
+    if (!v || !isAbsolute(v) || !/^[^\s"'{}]+$/.test(v)) return `${name} must be the absolute path of a file`;
+    if (!existsSync(v)) return `${name}=${v} does not exist`;
+    return { path: v };
+  };
+  const cert = file("SPACE_DIRECT_CERT");
+  if (typeof cert === "string") return off(cert);
+  const key = file("SPACE_DIRECT_KEY");
+  if (typeof key === "string") return off(key);
+  const origins: string[] = [];
+  for (const o of (env.SPACE_DIRECT_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean)) {
+    let u: URL | undefined;
+    try { u = new URL(o); } catch { /* reported below */ }
+    if (u && u.protocol === "https:" && !u.username && !u.password && (u.pathname === "/" || u.pathname === "") && !u.search && !u.hash) origins.push(u.origin);
+    else warnings.push(`SPACE_DIRECT_ORIGINS: ${o} is not an https origin; ignored`);
+  }
+  return { domain, port, cert: cert.path, key: key.path, origins };
 }

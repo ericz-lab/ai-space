@@ -20,6 +20,11 @@ import type { Route } from "./types.ts";
  * page's. `X-Space-Router` carries ai-space's per-boot key with it, so a
  * client that reaches ai-space's port directly cannot name an app. The
  * panel's own site drops any `X-Space-App` a client sends.
+ *
+ * With the direct origin on (docs/router.md#the-direct-origin), each `wildcard` app route also gets
+ * an https site on its direct name, bound to loopback with the operator's certificate: the same
+ * handlers, but no access layer is in front, so no `X-Space-User`, and a client's is dropped. The
+ * wildcard site of the direct domain answers its other names: the package gateway, or a 404.
  */
 
 export type CaddyfileOptions = {
@@ -35,6 +40,8 @@ export type CaddyfileOptions = {
   fallback?: string;
   /** ai-space's per-boot key, sent as `X-Space-Router` with every app's `/_space/*`; without it ai-space ignores `X-Space-App`. */
   routerKey?: string;
+  /** The direct origin: its port, certificate and key, and the package gateway (`127.0.0.1:<port>`) for its other names. */
+  direct?: { domain: string; port: number; cert: string; key: string; gateway?: string };
 };
 
 export const CADDYFILE_HEADER = "# Written by ai-space from its registry; edits are overwritten. See docs/router.md.";
@@ -50,36 +57,40 @@ export function renderCaddyfile(routes: Route[], opts: CaddyfileOptions): string
     "",
   ];
   const active = routes.filter((r) => r.status !== "conflict").sort((a, b) => a.host.localeCompare(b.host));
+  const log = (app: string) => ["\tlog {", `\t\toutput file ${opts.logDir}/${app}.log {`, "\t\t\troll_size 10MiB", "\t\t\troll_keep 3", "\t\t}", "\t}"];
+  // An app's handlers. `direct`: no access layer in front, so no login to hand on, and a client's `X-Space-User` is dropped.
+  const appSite = (r: Route, direct: boolean) => [
+    "\thandle /_space/* {",
+    `\t\treverse_proxy 127.0.0.1:${opts.spacePort} {`,
+    `\t\t\theader_up X-Space-App ${r.app}`,
+    ...(opts.routerKey ? [`\t\t\theader_up X-Space-Router ${opts.routerKey}`] : []),
+    ...(direct ? ["\t\t\theader_up -X-Space-User"] : []),
+    "\t\t}",
+    "\t}",
+    "\thandle {",
+    `\t\treverse_proxy ${r.target} {`,
+    direct ? "\t\t\theader_up -X-Space-User" : "\t\t\theader_up X-Space-User {header.Cf-Access-Authenticated-User-Email}",
+    "\t\t}",
+    "\t}",
+  ];
   for (const r of active) {
     const site =
       r.app === PANEL_ROUTE
         ? [`\treverse_proxy ${r.target} {`, "\t\theader_up X-Space-User {header.Cf-Access-Authenticated-User-Email}", "\t\theader_up -X-Space-App", "\t}"]
-        : [
-            "\thandle /_space/* {",
-            `\t\treverse_proxy 127.0.0.1:${opts.spacePort} {`,
-            `\t\t\theader_up X-Space-App ${r.app}`,
-            ...(opts.routerKey ? [`\t\t\theader_up X-Space-Router ${opts.routerKey}`] : []),
-            "\t\t}",
-            "\t}",
-            "\thandle {",
-            `\t\treverse_proxy ${r.target} {`,
-            "\t\t\theader_up X-Space-User {header.Cf-Access-Authenticated-User-Email}",
-            "\t\t}",
-            "\t}",
-          ];
-    lines.push(
-      `# ${r.app}`,
-      `http://${r.host}:${opts.port} {`,
-      ...site,
-      "\tlog {",
-      `\t\toutput file ${opts.logDir}/${r.app}.log {`,
-      "\t\t\troll_size 10MiB",
-      "\t\t\troll_keep 3",
-      "\t\t}",
-      "\t}",
-      "}",
-      "",
-    );
+        : appSite(r, false);
+    lines.push(`# ${r.app}`, `http://${r.host}:${opts.port} {`, ...site, ...log(r.app), "}", "");
+  }
+  const d = opts.direct;
+  if (d) {
+    const tls = ["\tbind 127.0.0.1", `\ttls ${d.cert} ${d.key}`];
+    for (const r of active) {
+      if (!r.direct) continue;
+      lines.push(`# ${r.app} (direct)`, `${r.direct} {`, ...tls, ...appSite(r, true), ...log(r.app), "}", "");
+    }
+    const other = d.gateway
+      ? [`\treverse_proxy ${d.gateway} {`, "\t\theader_up -X-Space-User", "\t\theader_up -X-Space-App", "\t}"]
+      : ['\trespond "no such app" 404'];
+    lines.push(`https://*.${d.domain}:${d.port} {`, ...tls, ...other, "}", "");
   }
   const catchAll = opts.fallback
     ? [`\treverse_proxy ${opts.fallback} {`, "\t\theader_up X-Space-User {header.Cf-Access-Authenticated-User-Email}", "\t\theader_up -X-Space-App", "\t}"]

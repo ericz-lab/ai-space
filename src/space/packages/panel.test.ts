@@ -90,7 +90,7 @@ test("the panel's entry and package open give a viewer at this machine the loopb
   });
   const links = new PackageLinks(new Connections(db, store.spaceId), { env: {}, apps: () => [] });
   const gateway = new PackageGateway(runtime, links, store.spaceId);
-  const port = gateway.start(0, "https://apps.test");
+  const port = gateway.start(0, "https://apps.test", "https://lan.test:8443");
   // As index.ts wires it; the device credential is the phone's.
   const viewer = (req: Request, server: unknown) => localViewer(req, server, { client: (r) => personsClient(r, { isDevice: (t) => t === "spd_phone" }) });
   // No operator token on the open route (external mode without SPACE_API_TOKEN): any bearer gets through, so the viewer test decides.
@@ -98,8 +98,10 @@ test("the panel's entry and package open give a viewer at this machine the loopb
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", websocket: terminalWebSocket, routes, fetch: () => new Response("missing", { status: 404 }) });
   try {
     const local = new RegExp(`^demo-[0-9a-f]{16}\\.localhost:${port}$`), remote = /^demo-[0-9a-f]{16}\.apps\.test$/;
-    const open = async (headers: Record<string, string> = {}) => new URL((await fetch(new URL("/_space/apps/demo", server.url), { headers, redirect: "manual" })).headers.get("location")!).host;
+    const open = async (headers: Record<string, string> = {}, path = "/_space/apps/demo") => new URL((await fetch(new URL(path, server.url), { headers, redirect: "manual" })).headers.get("location")!).host;
     expect(await open()).toMatch(local);
+    // `local=1`: the panel found the browser on this machine through another Space's panel (docs/router.md#the-direct-origin).
+    expect(await open({ "x-forwarded-for": "203.0.113.9" }, "/_space/apps/demo?local=1")).toMatch(/^demo-[0-9a-f]{16}\.lan\.test:8443$/);
     expect(await open({ "x-forwarded-for": "203.0.113.9" })).toMatch(remote);
     expect(await open({ authorization: "Bearer spd_phone" })).toMatch(local);
     expect(await open({ authorization: "Bearer op" })).toMatch(remote);

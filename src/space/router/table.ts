@@ -16,6 +16,8 @@ export type TableOptions = {
   panelHost: string;
   /** The panel's own port. */
   panelPort: number;
+  /** The direct origin's domain and port (docs/router.md#the-direct-origin); unset = no route gets a direct site. */
+  direct?: { domain: string; port: number };
 };
 
 /** The panel's entry in the table. */
@@ -28,6 +30,16 @@ export function hostStatus(host: string, domain: string): RouteStatus {
   if (!domain || !host.endsWith(`.${domain}`)) return "explicit";
   const label = host.slice(0, -(domain.length + 1));
   return label && !label.includes(".") ? "wildcard" : "explicit";
+}
+
+/**
+ * The direct site of a `wildcard` route: the same label under the direct domain, on its port. The panel, an
+ * `explicit` and a `conflict` route have none: the wildcard certificate covers one label, and the panel's own
+ * origin is the one the access layer guards.
+ */
+export function directOrigin(route: Pick<Route, "app" | "host" | "status">, domain: string, direct: { domain: string; port: number } | undefined): string | undefined {
+  if (!direct || route.status !== "wildcard" || route.app === PANEL_ROUTE) return undefined;
+  return `https://${route.host.slice(0, -(domain.length + 1))}.${direct.domain}:${direct.port}`;
 }
 
 /** The hostname of an app's `url`, lowercased; undefined when there is nothing to route. */
@@ -54,7 +66,9 @@ export function routeTable(manifests: Manifest[], opts: TableOptions): Route[] {
       return;
     }
     taken.add(host);
-    routes.push({ app, host, target, status: hostStatus(host, opts.domain) });
+    const status = hostStatus(host, opts.domain);
+    const direct = directOrigin({ app, host, status }, opts.domain, opts.direct);
+    routes.push({ app, host, target, status, ...(direct ? { direct } : {}) });
   };
   if (opts.panelHost) add(PANEL_ROUTE, opts.panelHost, opts.panelPort);
   for (const m of [...manifests].sort((a, b) => a.app.localeCompare(b.app))) {
