@@ -6,7 +6,7 @@ working on it.
 
 ```sh
 bun run electron:install     # once: this folder's node_modules (Electron, React, the panel's xterm and croner)
-bun run electron:dev         # build and run, with its files in dist/dev-data (never the real ones)
+bun run electron:dev         # build and run, with its files in dist/dev-data (never the real ones; a build keeps them)
 bun run electron:check       # typecheck + tests
 bun run electron:shots       # PNGs of every page into dist/shots, and the driven flows
 bun run ornament-shots       # (here) PNGs of the floating ball and the desk pet into dist/shots/ornaments
@@ -30,8 +30,9 @@ src/main/features/           the features, one file each, listed in features/ind
 src/preload/index.ts         window.space: invoke(<feature>.<call>, …) and on("state")
 src/renderer/routes.tsx      the window's pages by route
 src/renderer/shell/          the window's own page (bar, frames, first launch, Preferences)
-src/renderer/panel/          the web panel's page as the client serves it (src/web, unchanged),
-                             and its WebSocket stand-in (ws-shim.ts; the main side is main/ws-bridge.ts)
+src/renderer/panel/          the web panel's page as the client serves it (src/web, unchanged), its
+                             WebSocket stand-in (ws-shim.ts; the main side is main/ws-bridge.ts) and its
+                             side of the window (host.ts: the bar's Library and screens, its theme, a swipe)
 src/renderer/overlay/        the desktop ornaments' pages (the floating ball, the desk pet)
 src/renderer/quick-chat/     Quick Chat's page: the panel's Chat.tsx on the Space's origin (preload/quick-chat.ts)
 src/renderer/voice/          the voice overlay (features/voice.ts with src/main/voice-*.ts)

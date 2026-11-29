@@ -10,6 +10,9 @@ input, textarea, select, .dk-tail { user-select: text; -webkit-user-select: text
 .dk-window { height: 100%; display: flex; flex-direction: column; background: var(--bg); }
 
 /* ---------------------------------------------------------------- the bar */
+/* 44 px high, its row centred on the traffic lights (at 16 px from the top, 12 px high). On macOS
+   the height and the room for the lights are kept in screen points at any zoom of the page
+   (--dk-zoom), as the lights do not scale; in full screen there are no lights and no room. */
 .dk-bar {
   flex: none; height: 44px; display: flex; align-items: center; gap: 6px; padding: 0 0 0 10px;
   -webkit-app-region: drag; app-region: drag;
@@ -17,7 +20,8 @@ input, textarea, select, .dk-tail { user-select: text; -webkit-user-select: text
   border-bottom: 1px solid var(--hairline);
   font-size: 13px; color: var(--text);
 }
-.dk-bar.mac { padding-left: 84px; padding-right: 8px; }
+.dk-bar.mac { height: calc(44px / var(--dk-zoom, 1)); padding-left: calc(84px / var(--dk-zoom, 1)); padding-right: 8px; }
+.dk-bar.mac.full { padding-left: 10px; }
 .dk-bar button, .dk-tab { -webkit-app-region: no-drag; app-region: no-drag; }
 .dk-bar button {
   border: none; background: none; color: inherit; font: inherit; cursor: default;
@@ -37,7 +41,9 @@ input, textarea, select, .dk-tail { user-select: text; -webkit-user-select: text
 .dk-dot.wait { background: var(--faint); animation: dk-pulse 1.2s ease-in-out infinite; }
 @keyframes dk-pulse { 50% { opacity: 0.35; } }
 
-.dk-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-left: 4px; border-left: 1px solid var(--hairline); margin-left: 2px; }
+.dk-tabs { position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-left: 0; }
+/* The divider between the switcher and the tabs: a short rule, centred, not the bar's full height. */
+.dk-tabs::before { content: ""; position: sticky; left: 0; flex: none; width: 1px; height: 18px; margin-right: 6px; background: var(--hairline); }
 .dk-tabs::-webkit-scrollbar { display: none; }
 .dk-tab { display: inline-flex; align-items: center; height: 30px; border-radius: 8px; color: var(--muted); flex: none; max-width: 200px; }
 .dk-tab:hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
@@ -55,6 +61,15 @@ button.dk-tab { padding: 0 10px; }
 .dk-tab-close { width: 20px; height: 20px; justify-content: center; margin-right: 5px; color: var(--muted); opacity: 0; }
 .dk-tab:hover .dk-tab-close, .dk-tab.on .dk-tab-close { opacity: 1; }
 .dk-tab-close:hover { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
+/* The Panel's screens, inside its tab while it is shown: a dot each (the one on show filled), then ＋. */
+.dk-pages { display: inline-flex; align-items: center; gap: 0; margin-right: 4px; padding-left: 4px; }
+.dk-pages button { height: 22px; justify-content: center; color: var(--muted); }
+.dk-page { width: 14px; padding: 0; }
+.dk-page i { width: 6px; height: 6px; border-radius: 50%; background: color-mix(in srgb, var(--text) 24%, transparent); transition: background 0.15s, transform 0.15s; }
+.dk-page:hover i { background: color-mix(in srgb, var(--text) 50%, transparent); }
+.dk-page.on i { background: var(--accent); transform: scale(1.15); }
+.dk-page-new { width: 22px; margin-left: 2px; border-radius: 6px !important; }
+.dk-page-new:hover { background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); }
 .dk-count {
   min-width: 16px; height: 16px; padding: 0 5px; border-radius: 8px; font-size: 10px; line-height: 16px; text-align: center;
   background: var(--danger); color: #fff; font-weight: 700;

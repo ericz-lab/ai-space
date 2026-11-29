@@ -4,18 +4,21 @@
  *
  *   --user-data=<dir>      every file of the client and of Electron there (src/shared/paths.ts)
  *   --route=<route>        open on a page: /, /panel, /app/<tab id>, /chat/<agent>, /preferences/<section>
- *   --page=<id>            the launcher's page: library, or a screen's id (home is the first screen)
+ *   --page=<id>            the panel's page: library, home, or a screen by its number (1 is home)
  *   --open=<key>           once the catalogue is in, open this entry (`app:<id>`, `builtin:<name>`)
  *   --query=<text>         type this into the command box
  *   --theme=light|dark     force the appearance
  *   --lang=zh|en           force the language
  *   --platform=win32|linux draw the window as on that system (its title bar), for screenshots
  *   --size=<w>x<h>         the window's size
+ *   --zoom=<f>             the window page's zoom (0.5–3), to draw the bar at another zoom
+ *   --full-screen-layout   draw the bar as in full screen (no traffic lights on macOS) without
+ *                          entering it: a hidden screenshot run cannot go full screen
  *   --screenshot=<file>    draw hidden, save a PNG of the window there, quit
  *   --shot-wait=<ms>       how long a screenshot waits after the page says it has drawn (default 800)
  *   --drive=<name>         with --screenshot: drive the window through a flow first and print what
  *                          happened (`[drive] ok|fail …`): signin-builtin, signin-access, panel-commands,
- *                          terminal, voice (with --fake-media), direct-local
+ *                          terminal, voice (with --fake-media), direct-local, theme, screens
  *   --selftest             a visible run checks the window's life, the tray, the menus, links and a
  *                          second launch, prints `[selftest] ok|fail …` and quits (dev/lifecycle.ts)
  *   --fake-media           a made-up microphone (Chromium's fake device), granted without asking the
@@ -42,6 +45,8 @@ export type Flags = {
   lang?: "zh" | "en";
   platform?: Platform;
   size?: { width: number; height: number };
+  zoom?: number;
+  fullScreenLayout: boolean;
   screenshot?: string;
   shotWait: number;
   drive?: string;
@@ -70,6 +75,7 @@ export function parseFlags(argv: readonly string[]): Flags {
     .map((p) => Number(p.trim()))
     .filter((p) => Number.isInteger(p) && p > 0 && p < 65536);
   const wait = Number(value("shot-wait"));
+  const zoom = Number(value("zoom"));
   return {
     ...(value("user-data") ? { userData: value("user-data") } : {}),
     ...(value("route") ? { route: value("route") } : {}),
@@ -80,6 +86,8 @@ export function parseFlags(argv: readonly string[]): Flags {
     ...(lang === "zh" || lang === "en" ? { lang } : {}),
     ...(platform === "win32" || platform === "linux" || platform === "darwin" ? { platform } : {}),
     ...(size ? { size: { width: Number(size[1]), height: Number(size[2]) } } : {}),
+    ...(Number.isFinite(zoom) && zoom >= 0.5 && zoom <= 3 ? { zoom } : {}),
+    fullScreenLayout: has("full-screen-layout"),
     ...(value("screenshot") ? { screenshot: value("screenshot") } : {}),
     shotWait: Number.isFinite(wait) && wait >= 0 ? wait : 800,
     ...(value("drive") ? { drive: value("drive") } : {}),

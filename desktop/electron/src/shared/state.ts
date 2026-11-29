@@ -42,6 +42,13 @@ export type FirstLaunchView =
   | { phase: "installing"; progress: number; starting: boolean }
   | { phase: "failed"; reason: "download" | "failed" | "silent"; code?: number; tail: string[] };
 
+/**
+ * The window as the bar draws around it: full screen (macOS hides the traffic lights, so the bar
+ * leaves no room for them), maximized (Windows and Linux show Restore), and the page's zoom (the
+ * bar keeps its size in screen points, level with the traffic lights).
+ */
+export type WindowView = { fullScreen: boolean; maximized: boolean; zoom: number };
+
 export type ClientState = {
   brand: string;
   version: string;
@@ -66,5 +73,6 @@ export type ClientState = {
   firstLaunch: FirstLaunchView;
   /** Bumped to make the selected Space's panel load again (after a sign-in, Reload). */
   panelEpoch: Record<string, number>;
+  window: WindowView;
   features: Record<string, unknown>;
 };

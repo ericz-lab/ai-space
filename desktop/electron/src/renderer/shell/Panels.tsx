@@ -1,7 +1,8 @@
 /**
  * The web panel of each saved Space, in a frame of its own origin (src/shared/scheme.ts): the
- * panel's own page, unchanged, with its screens, dock, edge navigation, library, command box and
- * settings. A Space's frame stays loaded once shown, so switching back keeps where the person was;
+ * panel's own page, unchanged, with its screens, edge navigation, library, command box and
+ * settings; the library and the screens are reached from the bar (TopBar.tsx), and the panel draws no
+ * dock (src/renderer/panel/host.ts). A Space's frame stays loaded once shown, so switching back keeps where the person was;
  * it loads again after a sign-in or Reload (`panelEpoch`).
  *
  * Over the frame, only when the panel cannot help itself, the client's card in the panel's own
@@ -10,7 +11,7 @@
  * reached but whose last answers are kept shows them, under a line saying so. The Space's own
  * sign-in (builtin auth) is the panel's card, inside the frame.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { hostOf, isLoopback } from "../../../../linux/src/core/url.ts";
 import { spaceOrigin } from "../../shared/scheme.ts";
 import type { Connection, SpaceStatus } from "../../shared/state.ts";
@@ -38,12 +39,16 @@ function Frame({ conn, on, lang, onDrawn }: { conn: Connection; on: boolean; lan
   const { s } = useShell();
   const status = s.status[conn.id] ?? { kind: "connecting" };
   const ref = useRef<HTMLIFrameElement>(null);
+  const petOff = !!(s.features.deskPet as { panelPetHidden?: boolean } | undefined)?.panelPetHidden;
+  // The client's light/dark mode as the frame loads. A later change reaches it live (index.ts
+  // `pushMode`), so it is read again only when the address changes for another reason.
+  const mode = useMemo(() => s.settings.appearance, [lang, petOff]);
   return (
     <div className="dk-frame" hidden={!on}>
       <iframe
         ref={ref}
         title={conn.name}
-        src={`${spaceOrigin(conn.id)}/?desktop-lang=${lang}${(s.features.deskPet as { panelPetHidden?: boolean } | undefined)?.panelPetHidden ? "&desktop-pet=off" : ""}`}
+        src={`${spaceOrigin(conn.id)}/?desktop-lang=${lang}&desktop-mode=${mode}${petOff ? "&desktop-pet=off" : ""}`}
         allow={`microphone ${spaceOrigin(conn.id)}; clipboard-write ${spaceOrigin(conn.id)}`}
         onLoad={() => on && setTimeout(onDrawn, 400)}
       />

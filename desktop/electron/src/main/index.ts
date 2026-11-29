@@ -143,6 +143,7 @@ const hub = new StateHub({
   tabs: [],
   firstLaunch: { phase: "looking" },
   panelEpoch: {},
+  window: { fullScreen: flags.fullScreenLayout, maximized: false, zoom: flags.zoom ?? 1 },
   features: {},
 });
 let selected: string | undefined;
@@ -256,6 +257,18 @@ function builtinTitle(page: string): string {
   return keys[page] ? t(keys[page]!) : page;
 }
 
+/**
+ * Preferences › Appearance in every panel shown so far (src/renderer/panel/host.ts `setMode`): a panel
+ * that saved a mode of its own takes the client's, and paints it at once. A panel loaded later takes
+ * it before it paints (`?desktop-mode=`, Panels.tsx).
+ */
+function pushMode(mode: string): void {
+  for (const f of win && !win.isDestroyed() ? win.webContents.mainFrame.framesInSubtree : []) {
+    if (!connOfUrl(f.url)) continue;
+    void f.executeJavaScript(`window.__aispaceDesktop&&window.__aispaceDesktop.setMode(${JSON.stringify(mode)})`).catch(() => {});
+  }
+}
+
 /** Runs a command in the selected Space's panel frame (its fragment links, keys, pages). */
 function runPanel(cmd?: PanelCommand): void {
   if (!selected) return;
@@ -311,6 +324,20 @@ function openMainWindow(): void {
   });
   win.on("closed", () => {
     win = null;
+  });
+  // The bar follows the window: no room for the traffic lights in full screen, Restore when maximized.
+  const w = win;
+  const looks = () => {
+    if (w.isDestroyed()) return;
+    hub.set({ window: { fullScreen: w.isFullScreen() || flags.fullScreenLayout, maximized: w.isMaximized(), zoom: w.webContents.getZoomFactor() } });
+  };
+  for (const ev of ["enter-full-screen", "leave-full-screen", "maximize", "unmaximize", "restore"] as const) w.on(ev as "maximize", looks);
+  w.webContents.on("zoom-changed", () => setTimeout(looks, 0));
+  w.webContents.on("did-finish-load", () => {
+    if (flags.zoom) w.webContents.setZoomFactor(flags.zoom);
+    // Without the traffic lights, as macOS shows a window in full screen.
+    if (flags.fullScreenLayout && process.platform === "darwin") w.setWindowButtonVisibility(false);
+    looks();
   });
   // A developer run can see what the pages say (the shell and each panel frame).
   if (process.env.AI_SPACE_CONSOLE === "1")
@@ -387,6 +414,7 @@ register("web-panel", () => showWindow("/"));
 register("search", () => runPanel({ key: "k", mod: true }));
 register("home", () => runPanel({ page: "library" }));
 register("screens", () => runPanel({ page: "home" }));
+register("new-screen", () => runPanel({ page: "new-screen" }));
 register("previous-page", () => runPanel({ page: "previous" }));
 register("next-page", () => runPanel({ page: "next" }));
 register("space-settings", () => runPanel({ hash: "settings" }));
@@ -539,6 +567,15 @@ ipc.handle("window.control", (e, action) => {
   else if (action === "maximize") w.isMaximized() ? w.unmaximize() : w.maximize();
   else if (action === "close") w.close();
 });
+ipc.handle("panel.page", (_e, to) => {
+  if (to === "library" || to === "screens" || to === "new-screen") return runPanel({ page: to });
+  if (typeof to === "number" && Number.isInteger(to) && to >= 1 && to <= 999) runPanel({ screen: to });
+});
+// The mode picked in a panel's own Settings becomes the client's (Preferences › Appearance), which
+// every other panel then takes (`pushMode`), so the window, its bar, Quick Chat and the ornaments follow.
+ipc.handle("panel.mode", (_e, mode) => {
+  if ((mode === "system" || mode === "light" || mode === "dark") && mode !== settings.appearance) void ctx.settings.set({ appearance: mode });
+});
 ipc.handle("shell.openExternal", (_e, url) => external(String(url)));
 ipc.handle("shot.ready", () => shotReady?.());
 
@@ -590,7 +627,9 @@ async function start(): Promise<void> {
   settings = parseSettings(await settingsFile.read());
   if (!flags.theme) nativeTheme.themeSource = settings.appearance;
   settingsListeners.add((s, prev) => {
-    if (s.appearance !== prev.appearance && !flags.theme) nativeTheme.themeSource = s.appearance;
+    if (s.appearance === prev.appearance) return;
+    if (!flags.theme) nativeTheme.themeSource = s.appearance;
+    pushMode(s.appearance);
   });
   nativeTheme.on("updated", () => {
     views.retheme();
@@ -646,9 +685,9 @@ async function start(): Promise<void> {
   go(start === "/signin" ? "/" : start);
   if (start === "/signin") whenLooked((sp) => (views.signIn(sp), go("/signin")));
   if (flags.open) openKey(flags.open);
-  if (flags.page === "library" || flags.page === "home") {
-    const page = flags.page;
-    whenLooked(() => setTimeout(() => runPanel({ page: page === "library" ? "library" : "home" }), 1500));
+  if (flags.page === "library" || flags.page === "home" || /^\d{1,3}$/.test(flags.page ?? "")) {
+    const page = flags.page!;
+    whenLooked(() => setTimeout(() => runPanel(page === "library" ? { page: "library" } : page === "home" ? { page: "home" } : { screen: Number(page) }), 1500));
   }
   if (flags.screenshot) void screenshot(resolve(flags.screenshot));
   if (flags.selftest) void runSelftest();
@@ -804,6 +843,121 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     const error = String(await js(`document.querySelector('.omni-error')?.innerText ?? ''`));
     const bytes = Number(/Heard (\d+) bytes/.exec(text)?.[1] ?? 0);
     return { ok: mic === "granted" && recording.includes("recording") && bytes > 0 && sockets.count === 0, detail: `microphone ${mic}; button ${recording}; field "${text}"${error ? `; error "${error}"` : ""}; sockets left ${sockets.count}` };
+  }
+  if (name === "theme") {
+    // A theme and a mode picked in the panel's own Settings: the panel paints them at once, the window
+    // (its bar, Preferences) takes the panel's tokens, and the mode becomes the client's; then the
+    // client's Preferences › Appearance reaches the panel at once; a reloaded panel keeps both.
+    const js = (code: string) => panelFrame()?.executeJavaScript(code);
+    const read = `JSON.stringify({ theme: document.documentElement.dataset.theme, bg: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(), accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() })`;
+    type Look = { theme: string; bg: string; accent: string };
+    const look = async () => ({ panel: JSON.parse(String(await js(read))) as Look, shell: JSON.parse(String(await win!.webContents.executeJavaScript(read))) as Look, barBg: String(await win!.webContents.executeJavaScript(`getComputedStyle(document.querySelector('.dk-bar')).backgroundColor`)) });
+    const same = (l: Awaited<ReturnType<typeof look>>) => l.panel.theme === l.shell.theme && l.panel.bg === l.shell.bg && l.panel.accent === l.shell.accent;
+    const pick = (i: number, value: string) => js(`(() => { const s = document.querySelectorAll('.setselect')[${i}]; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    const out: string[] = [];
+    const checks: boolean[] = [];
+    const before = await look();
+    out.push(`before ${before.panel.theme} ${before.panel.bg}, bar follows ${same(before)}`);
+    checks.push(same(before) && before.panel.theme === "light");
+    runCommand("space-settings");
+    await sleep(1200);
+    await js(`[...document.querySelectorAll('.setnav button')][1]?.click()`);
+    await sleep(500);
+    await pick(0, "dark");
+    await sleep(700);
+    const dark = await look();
+    out.push(`panel Dark → panel ${dark.panel.theme}, window ${dark.shell.theme} (bar ${dark.barBg}), Preferences ${settings.appearance}, system scheme ${nativeTheme.shouldUseDarkColors ? "dark" : "light"}`);
+    checks.push(dark.panel.theme === "dark" && same(dark) && settings.appearance === "dark" && nativeTheme.shouldUseDarkColors && dark.barBg !== before.barBg);
+    await pick(1, "warm");
+    await sleep(500);
+    await js(`[...document.querySelectorAll('.setbtns .btn2.primary')].pop()?.click()`);
+    await sleep(700);
+    const warm = await look();
+    out.push(`theme Warm saved → panel ${warm.panel.bg} ${warm.panel.accent}, window ${warm.shell.bg} ${warm.shell.accent}`);
+    checks.push(warm.panel.bg !== dark.panel.bg && same(warm));
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await sleep(400);
+    await ctx.settings.set({ appearance: "light" });
+    await sleep(900);
+    const light = await look();
+    const stored = String(await js(`JSON.parse(localStorage.getItem('panel-appearance')).mode`));
+    out.push(`Preferences Light → panel ${light.panel.theme} ${light.panel.bg} (saved ${stored}), window ${light.shell.theme} ${light.shell.bg}`);
+    checks.push(light.panel.theme === "light" && stored === "light" && same(light) && light.panel.bg !== before.panel.bg);
+    runCommand("reload");
+    await sleep(3000);
+    const again = await look();
+    out.push(`panel loaded again → panel ${again.panel.theme} ${again.panel.bg}, window ${again.shell.bg}`);
+    checks.push(again.panel.theme === "light" && again.panel.bg === light.panel.bg && same(again));
+    return { ok: checks.every(Boolean), detail: out.join("; ") };
+  }
+  if (name === "maximize") {
+    // Windows and Linux: the drawn window buttons show Restore while the window is maximized.
+    win!.maximize();
+    await sleep(800);
+    const label = String(await win!.webContents.executeJavaScript(`document.querySelectorAll('.dk-wincontrols button')[1]?.getAttribute('aria-label') ?? 'none'`));
+    return { ok: hub.get().window.maximized && label === t("windowRestore"), detail: `maximized ${hub.get().window.maximized}; middle button "${label}"` };
+  }
+  if (name === "screens") {
+    // The Library and the Panel as two entries of the bar: the Panel's screens move with the menu's
+    // Previous/Next Page and a swipe, never into the library; the bar marks where the panel is.
+    const js = (code: string) => panelFrame()?.executeJavaScript(code);
+    const shell = (code: string) => win!.webContents.executeJavaScript(code);
+    const where = async () => {
+      const page = String(await js(`document.documentElement.dataset.panelPage`));
+      const bar = String(await shell(`[document.querySelector('.dk-tab-lib.on') ? 'library' : '', document.querySelector('.dk-tab-home.on') ? 'panel' : '', document.querySelectorAll('.dk-page').length + ' dots', 'on ' + [...document.querySelectorAll('.dk-page')].findIndex((b) => b.classList.contains('on'))].filter(Boolean).join(' ')`));
+      return `${page} [${bar}]`;
+    };
+    const out: string[] = [];
+    const step = async (label: string, run: () => unknown, wait = 700) => {
+      await run();
+      await sleep(wait);
+      const w = await where();
+      out.push(`${label}: ${w}`);
+      return w;
+    };
+    const chrome = String(await js(`[document.querySelector('.dock') ? 'dock' : '', document.querySelector('.screens-hint') ? 'hint' : '', document.querySelector('.edge.left') ? 'left edge' : ''].filter(Boolean).join(',') || 'none'`));
+    out.push(`panel's own dock, hint, left edge at home: ${chrome}`);
+    const start = await where();
+    out.push(`start: ${start}`);
+    const next = await step("Next Page", () => runCommand("next-page"));
+    const end = await step("Next Page at the last", () => runCommand("next-page"));
+    const prev = await step("Previous Page", () => runCommand("previous-page"));
+    const first = await step("Previous Page at home", () => runCommand("previous-page"));
+    const lib = await step("bar's Library", () => shell(`document.querySelector('.dk-tab-lib').click()`), 1200);
+    const libKey = await step("→ in the library", () => js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`));
+    const lib2 = await step("Library (menu)", () => runCommand("home"), 1200);
+    const back = await step("bar's Panel", () => shell(`document.querySelector('.dk-tab-home .dk-tab-main').click()`), 1200);
+    const dot = await step("dot 2", () => shell(`document.querySelectorAll('.dk-page')[1]?.click()`));
+    // A two-finger swipe to the right (wheel deltas to the left), then to the left.
+    const wheel = (dx: number) => js(`(async () => { for (let i = 0; i < 12; i++) { document.querySelector('.shell').dispatchEvent(new WheelEvent('wheel', { deltaX: ${dx}, deltaY: 0, bubbles: true })); await new Promise((r) => setTimeout(r, 16)); } })()`);
+    const swipeBack = await step("swipe right", () => wheel(-25));
+    const swipeNext = await step("swipe left", () => wheel(25));
+    const made = await step("New Screen (menu)", () => runCommand("new-screen"), 1200);
+    // An app's tab in front: neither entry is marked; Library (menu) brings the panel back on it.
+    const sp2 = spaces.get(selected)!;
+    const entry = sp2.monitor.apps.find((a) => a.ref === "notes");
+    if (entry) perform(openEntry(entry, { space: sp2.conn.url, lang: lang(), apps: sp2.monitor.apps }), sp2.conn.id);
+    const inTab = await step("an app's tab", () => undefined, 1500);
+    const fromTab = await step("Library (menu) from the tab", () => runCommand("home"), 1500);
+    const ok =
+      chrome === "none" &&
+      start === "0 [panel 2 dots on 0]" &&
+      next === "1 [panel 2 dots on 1]" &&
+      end === next &&
+      prev === start &&
+      first === start &&
+      lib === "library [library 0 dots on -1]" &&
+      libKey === lib &&
+      lib2 === lib &&
+      back === start &&
+      dot === next &&
+      swipeBack === start &&
+      swipeNext === next &&
+      made === "2 [panel 3 dots on 2]" &&
+      /\[0 dots on -1\]$/.test(inTab) &&
+      hub.get().route === "/" &&
+      fromTab.startsWith("library [library");
+    return { ok, detail: out.join("; ") };
   }
   return { ok: false, detail: "unknown flow" };
 }

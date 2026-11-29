@@ -14,7 +14,7 @@ import { checkSpace } from "./features/connections.ts";
 import { FileCache, JsonFile } from "./files.ts";
 import { FirstLaunch } from "./first-launch.ts";
 import { SpaceMonitor } from "./monitor.ts";
-import { panelScript } from "./panel-commands.ts";
+import { pageHash, panelScript } from "./panel-commands.ts";
 import { type ProxyFetch, proxy } from "./proxy.ts";
 import { SpaceClient } from "./space-client.ts";
 import { StateHub } from "./state.ts";
@@ -234,7 +234,15 @@ describe("small pieces", () => {
     expect(panelScript({ hash: "inbox" }, "darwin")).toContain('"#inbox"');
     expect(panelScript({ key: "k", mod: true }, "darwin")).toContain("metaKey:true");
     expect(panelScript({ key: "k", mod: true }, "win32")).toContain("ctrlKey:true");
-    expect(panelScript({ page: "home" }, "linux")).toContain('["ArrowRight",1]');
+    expect(panelScript({ page: "home" }, "linux")).toContain('"#screen=1"');
+    expect(panelScript({ page: "library" }, "darwin")).toContain('"#library"');
+    expect(panelScript({ page: "screens" }, "darwin")).toContain('"#screen"');
+    expect(panelScript({ page: "new-screen" }, "darwin")).toContain('"#new-screen"');
+    expect(panelScript({ screen: 3 }, "darwin")).toContain('"#screen=3"');
+    expect(pageHash({ screen: 0 })).toBeNull();
+    expect(pageHash({ screen: 1.5 })).toBeNull();
+    expect(panelScript({ page: "next" }, "darwin")).toContain('key:"ArrowRight"');
+    expect(panelScript({ page: "previous" }, "linux")).toContain('key:"ArrowLeft"');
   });
   test("the state hub tells once per tick", async () => {
     const hub = new StateHub({ route: "/" } as never);

@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import type { ClientState } from "../../shared/state.ts";
 import { routeOf } from "../routes.tsx";
 import { space, StateContext, words } from "./bridge.ts";
+import { lookOf, usePanelReport } from "./panel-reports.ts";
 import { Panels } from "./Panels.tsx";
 import { TopBar } from "./TopBar.tsx";
 import "../../../../../src/web/styles.css";
@@ -19,14 +20,27 @@ function Shell() {
     void space.invoke("state.get").then(setS);
     return space.on("state", setS);
   }, []);
+  // The window wears the shown Space's panel theme (its tokens and scheme, panel-reports.ts), so the
+  // bar, Preferences and the client's cards change with it; with no Space shown, the client's own.
+  const report = usePanelReport(s?.selected);
+  const look = s?.connections.length ? (report?.look ?? lookOf(s.selected)) : null;
+  const painted = useRef<string[]>([]);
   useEffect(() => {
     if (!s) return;
     const root = document.documentElement;
-    root.dataset.theme = s.dark ? "dark" : "light";
-    root.style.colorScheme = s.dark ? "dark" : "light";
+    const scheme = look?.scheme ?? (s.dark ? "dark" : "light");
+    for (const k of painted.current) if (!look || !(k in look.vars)) root.style.removeProperty(k);
+    for (const [k, v] of Object.entries(look?.vars ?? {})) root.style.setProperty(k, v);
+    painted.current = Object.keys(look?.vars ?? {});
+    root.dataset.theme = scheme;
+    root.style.colorScheme = scheme;
     root.dataset.platform = s.platform;
     root.lang = s.lang === "zh" ? "zh-CN" : "en";
-  }, [s?.dark, s?.platform, s?.lang]);
+  }, [s?.dark, s?.platform, s?.lang, JSON.stringify(look)]);
+  // The bar keeps its size in screen points at any zoom of the page (level with the traffic lights).
+  useEffect(() => {
+    if (s) document.documentElement.style.setProperty("--dk-zoom", String(s.window?.zoom || 1));
+  }, [s?.window?.zoom]);
 
   // A screenshot waits for this: the panel drew (or the page has no panel), then once only.
   const told = useRef(false);

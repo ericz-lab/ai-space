@@ -31,8 +31,9 @@ export type MenuState = {
 /** The Space menu's commands, in the Mac's order and with its shortcuts. */
 export const SPACE_COMMANDS: { id: string; label: Key; shortcut?: string; needsSpace?: boolean; separatorBefore?: boolean }[] = [
   { id: "back-to-space", label: "backToSpace", shortcut: "Mod+Shift+H" },
-  { id: "home", label: "home2", shortcut: "Mod+Shift+L", needsSpace: true },
+  { id: "home", label: "library", shortcut: "Mod+Shift+L", needsSpace: true },
   { id: "screens", label: "screens", shortcut: "Mod+Shift+M", needsSpace: true },
+  { id: "new-screen", label: "newScreen", needsSpace: true },
   { id: "space-settings", label: "settings", shortcut: "Mod+Shift+Comma", needsSpace: true },
   { id: "previous-page", label: "previousPage", shortcut: "Mod+Alt+Left", needsSpace: true },
   { id: "next-page", label: "nextPage", shortcut: "Mod+Alt+Right", needsSpace: true },

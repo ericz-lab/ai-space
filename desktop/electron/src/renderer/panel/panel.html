@@ -11,8 +11,11 @@
 <!-- The web panel (src/web/index.html) as the desktop client serves it. The boot script is the
      panel's own (paint the saved appearance before the bundle runs), plus one step: the client's
      language, when the client names one (`?desktop-lang=`) and it changed since it was last
-     applied, becomes the panel's saved language; the panel's own choice stands otherwise. And
-     `?desktop-pet=off` hides the panel's pet while the client's desk pet is on the desktop or off. -->
+     applied, becomes the panel's saved language; the panel's own choice stands otherwise.
+     `?desktop-mode=` is the client's light/dark mode (Preferences › Appearance, which the panel's
+     own picker also sets): a panel that saved another mode takes it before it paints (host.ts keeps
+     the two together after that). And `?desktop-pet=off` hides the panel's pet while the client's
+     desk pet is on the desktop or off. -->
 <script>
 (function () {
   try {
@@ -23,10 +26,24 @@
         localStorage.setItem("desktop-lang-applied", want);
       }
     } else if (q.has("desktop-lang")) localStorage.removeItem("desktop-lang-applied");
+    var mode = q.get("desktop-mode");
+    if (mode === "system" || mode === "light" || mode === "dark") {
+      var prefs = JSON.parse(localStorage.getItem("panel-appearance") || "null");
+      if (prefs && typeof prefs === "object" && prefs.mode !== mode) {
+        prefs.mode = mode;
+        localStorage.setItem("panel-appearance", JSON.stringify(prefs));
+        var saved = JSON.parse(localStorage.getItem("panel-appearance-boot") || "null");
+        if (saved && typeof saved === "object") {
+          saved.mode = mode;
+          localStorage.setItem("panel-appearance-boot", JSON.stringify(saved));
+        }
+      }
+    }
     // The desk pet walks on the desktop (or is off): the panel's own pet is not drawn, its setting untouched.
     if (q.get("desktop-pet") === "off") document.documentElement.dataset.desktopPet = "off";
-    if (q.has("desktop-lang") || q.has("desktop-pet")) {
+    if (q.has("desktop-lang") || q.has("desktop-pet") || q.has("desktop-mode")) {
       q.delete("desktop-lang");
+      q.delete("desktop-mode");
       q.delete("desktop-pet");
       var rest = q.toString();
       history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + location.hash);

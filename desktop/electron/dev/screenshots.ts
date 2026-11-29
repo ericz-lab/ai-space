@@ -1,7 +1,9 @@
 /**
  * `bun desktop/electron/dev/screenshots.ts [<out dir>] [--lang=zh|en] [--only=<regex>] [--packaged=<exe>]`: build, then
  * save a PNG of each page and state against the fake Space (dev/fake-space.ts): the first launch,
- * the panel's home screen and its library, an app's tab, the access layer's sign-in, the Space's own
+ * the panel's home screen, its second screen and the library (the bar's Library entry), the bar in
+ * full screen (`--full-screen-layout`: a hidden run cannot go full screen, so the bar is drawn as in
+ * it, without the traffic lights) and at a zoom of 125 %, an app's tab, the access layer's sign-in, the Space's own
  * sign-in, an unreachable Space, Preferences; in light and dark, and with the Windows and Linux bars.
  * Quick Chat's window is drawn on its own (`--quick-chat-shot`): empty, with a draft, a streaming
  * reply, an approval card, a reply, and the agent list.
@@ -35,7 +37,8 @@ const NO_SPACE = "1";
 
 type Shot = {
   mode?: FakeMode | "none" | "down";
-  theme?: "light" | "dark";
+  /** The appearance forced for the run; "settings" forces none (Preferences › Appearance decides). */
+  theme?: "light" | "dark" | "settings";
   platform?: "win32" | "linux";
   route?: string;
   page?: string;
@@ -74,7 +77,7 @@ async function shot(name: string, s: Shot): Promise<void> {
         ...(packaged ? [] : [HERE]),
         `--screenshot=${join(out, `${name}.png`)}`,
         `--user-data=${userData}`,
-        `--theme=${s.theme ?? "light"}`,
+        ...(s.theme === "settings" ? [] : [`--theme=${s.theme ?? "light"}`]),
         `--lang=${lang}`,
         "--size=1280x800",
         `--local-ports=${NO_SPACE}`,
@@ -100,7 +103,9 @@ async function shot(name: string, s: Shot): Promise<void> {
 for (const theme of ["light", "dark"] as const) {
   await shot(`first-launch-${theme}`, { mode: "none", theme });
   await shot(`home-${theme}`, { theme, two: true });
-  await shot(`library-${theme}`, { theme, page: "library" });
+  await shot(`library-${theme}`, { theme, page: "library", wait: 2500 });
+  await shot(`screen-2-${theme}`, { theme, page: "2", wait: 2500 });
+  await shot(`home-full-screen-${theme}`, { theme, extra: ["--full-screen-layout"] });
   await shot(`app-tab-${theme}`, { theme, open: "app:notes", wait: 2500 });
   await shot(`signin-access-${theme}`, { theme, mode: "access" });
   await shot(`signin-builtin-${theme}`, { theme, mode: "builtin" });
@@ -113,11 +118,15 @@ await shot("preferences-quick-chat", { route: "/preferences/quick-chat" });
 await shot("preferences-notifications-dark", { theme: "dark", route: "/preferences/notifications", two: true });
 await shot("preferences-floating-ball", { route: "/preferences/floating-ball", wait: 2500 });
 await shot("preferences-desk-pet-dark", { route: "/preferences/desk-pet", theme: "dark" });
+await shot("home-zoom-125", { extra: ["--zoom=1.25"] });
+await shot("home-full-screen-zoom-125", { extra: ["--zoom=1.25", "--full-screen-layout"] });
 await shot("unreachable", { mode: "down" });
 await shot("signin-page", { mode: "access", route: "/signin", wait: 2500 });
 for (const platform of ["win32", "linux"] as const) {
   await shot(`home-${platform}`, { platform });
   await shot(`home-${platform}-dark`, { platform, theme: "dark" });
+  await shot(`library-${platform}`, { platform, page: "library", wait: 2500 });
+  await shot(`home-${platform}-maximized`, { platform, drive: "maximize" });
   await shot(`app-tab-${platform}`, { platform, open: "app:notes", wait: 2500 });
   await shot(`first-launch-${platform}`, { platform, mode: "none" });
   await shot(`preferences-voice-${platform}`, { platform, route: "/preferences/voice", wait: 2500, settings: { features: { voice: { dictation: true, notes: true } } } });
@@ -131,5 +140,7 @@ await shot("drive-signin-access", { mode: "access", drive: "signin-access" });
 await shot("drive-panel-commands", { drive: "panel-commands" });
 await shot("drive-terminal", { drive: "terminal" });
 await shot("drive-voice", { drive: "voice", extra: ["--fake-media"] });
+await shot("drive-screens", { drive: "screens" });
+await shot("drive-theme", { drive: "theme", theme: "settings", settings: { appearance: "light" } });
 await shot("drive-direct-local", { drive: "direct-local", local: true, extra: ["--fake-media"] });
 console.log(`[shots] ${out}`);

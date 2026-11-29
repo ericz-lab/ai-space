@@ -95,3 +95,31 @@ export const IconWinClose = () => (
     <path d="M1.5 1.5L8.5 8.5M8.5 1.5L1.5 8.5" stroke="currentColor" strokeWidth="1" />
   </svg>
 );
+/** The library: everything, as the panel's dock drew it (a 2×2 grid). */
+export const IconLibrary = () => (
+  <Svg>
+    <rect x="2.3" y="2.3" width="4.6" height="4.6" rx="1.2" />
+    <rect x="9.1" y="2.3" width="4.6" height="4.6" rx="1.2" />
+    <rect x="2.3" y="9.1" width="4.6" height="4.6" rx="1.2" />
+    <rect x="9.1" y="9.1" width="4.6" height="4.6" rx="1.2" />
+  </Svg>
+);
+/** The panel's screens: a monitor, as the panel's dock drew one. */
+export const IconScreens = () => (
+  <Svg>
+    <rect x="2" y="2.8" width="12" height="8.2" rx="1.6" />
+    <path d="M8 11V13.6M5.4 13.6H10.6" />
+  </Svg>
+);
+export const IconPlus = ({ size = 12 }: { size?: number }) => (
+  <Svg size={size}>
+    <path d="M8 3.2V12.8M3.2 8H12.8" />
+  </Svg>
+);
+/** Restore Down: two overlapping squares (a maximized window). */
+export const IconRestore = () => (
+  <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1" aria-hidden="true">
+    <rect x="0.5" y="2.5" width="7" height="7" />
+    <path d="M2.5 2.5V0.5H9.5V7.5H7.5" />
+  </svg>
+);

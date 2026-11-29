@@ -108,7 +108,7 @@ export async function selftest(h: SelftestHooks): Promise<void> {
   const shortcuts = all.filter((i) => i.accelerator).map((i) => `${i.label} ${i.accelerator}`);
   const accs = all.filter((i) => i.accelerator).map((i) => String(i.accelerator));
   const unique = new Set(accs).size === accs.length;
-  const want = ["Preferences", "Inbox", "Chat", "Terminal", "Reload", "Open in Browser", "Main Window", "Home", "Screens"];
+  const want = ["Preferences", "Inbox", "Chat", "Terminal", "Reload", "Open in Browser", "Main Window", "Library", "Screens"];
   const missing = want.filter((w) => !all.some((i) => i.label.startsWith(w) && i.accelerator));
   say(!!appMenu && unique && !missing.length, "app menu", `${appMenu?.items.map((m) => m.label).join(", ")}; ${accs.length} shortcuts, unique ${unique}${missing.length ? `; missing ${missing.join(", ")}` : ""}`);
   console.log(`[selftest] shortcuts: ${shortcuts.join("; ")}`);

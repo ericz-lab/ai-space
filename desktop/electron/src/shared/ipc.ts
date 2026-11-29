@@ -22,6 +22,7 @@ export type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
 export type TabCommand = "back" | "forward" | "reload" | "browser" | "close";
 export type WindowControl = "minimize" | "maximize" | "close";
+export type PanelPageTo = "library" | "screens" | "new-screen" | number;
 export type SpaceInput = { name: string; url: string };
 
 export interface Invokes {
@@ -48,6 +49,10 @@ export interface Invokes {
   /** Where the shown tab's page goes in the window (CSS px); null hides it. */
   "view.bounds": (rect: Rect | null) => void;
   "window.control": (action: WindowControl) => void;
+  /** A page of the selected Space's panel: the library, the screen shown last, a new screen, or the n-th (1 is home). */
+  "panel.page": (to: PanelPageTo) => void;
+  /** The light/dark mode the person picked in the panel's own Settings: the client's from now on. */
+  "panel.mode": (mode: string) => void;
   "shell.openExternal": (url: string) => void;
   /** The page has drawn what a screenshot waits for. */
   "shot.ready": () => void;

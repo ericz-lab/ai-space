@@ -25,7 +25,12 @@ export type Feature = { name: string; register(ctx: Ctx): void | Promise<void> }
 /** A command a menu item, the tray or a shortcut runs; another feature may hand it an argument (`commands.run(id, arg)`). */
 export type Command = (arg?: unknown) => void | Promise<void>;
 
-export type PanelCommand = { hash: string } | { key: string; mod?: boolean } | { page: "library" | "home" | "previous" | "next" };
+/**
+ * A command for the panel (src/main/panel-commands.ts): a window by its fragment, a key, or a page:
+ * the library, home (the first screen), the screen shown last (`screens`), the previous or next
+ * screen, a new one, or the n-th (`{screen: n}`, 1 is home).
+ */
+export type PanelCommand = { hash: string } | { key: string; mod?: boolean } | { page: "library" | "home" | "screens" | "previous" | "next" | "new-screen" } | { screen: number };
 
 export type Ctx = {
   brand: string;

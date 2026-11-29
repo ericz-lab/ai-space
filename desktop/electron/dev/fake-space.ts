@@ -44,6 +44,7 @@
  */
 import type { ServerWebSocket } from "bun";
 import { join, resolve } from "node:path";
+import { type Screen, seedScreens } from "../../../src/web/screens.ts";
 import { newVoiceState, type VoiceState, voiceRoute, voiceSocket, type WsData } from "./fake-voice.ts";
 
 export type FakeMode = "ready" | "access" | "builtin" | "not-a-space";
@@ -255,6 +256,16 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
   let ticket = 0;
   const tickets = new Set<string>();
   const writes: FakeSpace["writes"] = [];
+  // The panel's screens: home as the panel seeds it, and a second screen, so the client's screens
+  // (the bar's dots, a swipe, Next Page) have somewhere to go. A PUT keeps what the panel stores.
+  let screens: Screen[] = [
+    ...seedScreens(
+      FIXTURE.apps.map((a) => a.id),
+      FIXTURE.agents.map((a) => a.id),
+      FIXTURE.widgets.map((w) => w.id),
+    ),
+    { id: "desk", name: "", items: ["app:ai-design", "app:ledger", "widget:ledger/month"] },
+  ];
   const state = { mode: o.mode ?? "ready", unread: o.unread ?? 3, mood: o.mood ?? ("idle" as FakeMood) };
   const extra: Thread[] = [];
   const marks = new Map<string, { read?: boolean; done?: boolean }>();
@@ -405,8 +416,11 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
         if (await f.exists()) return new Response(f);
       }
       switch (path) {
-        case "/api/panel/layout":
-          return json({ ok: true, layout: { order: { apps: [], agents: [], widgets: [] }, hidden: [], sizes: {}, hiddenWidgets: [], screens: null, frames: {}, widgetAlign: "start" } });
+        case "/api/panel/layout": {
+          const put = req.method === "PUT" ? (writes[writes.length - 1]?.body as { screens?: unknown } | null) : null;
+          if (put && Array.isArray(put.screens)) screens = put.screens as Screen[];
+          return json({ ok: true, layout: { order: { apps: [], agents: [], widgets: [] }, hidden: [], sizes: {}, hiddenWidgets: [], screens, frames: {}, widgetAlign: "start" } });
+        }
         case "/api/apps": {
           if (!clockApp) return json({ ok: true, apps: FIXTURE.apps });
           const here = !FORWARDED.some((h) => req.headers.has(h)) && !req.headers.has("authorization");
