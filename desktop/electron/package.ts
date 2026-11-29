@@ -109,7 +109,7 @@ export function config(version: string, iconDir: string): Configuration {
     },
     win: {
       target: dirOnly ? [both("dir", ["x64"])] : [both("nsis", ["x64", "arm64"])],
-      icon: join(iconDir, "icon.png"),
+      icon: join(iconDir, "icon.ico"),
     },
     nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, shortcutName: BRAND.name },
     linux: {
