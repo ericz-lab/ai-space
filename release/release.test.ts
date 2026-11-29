@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addStableNames, artifacts, notes, stableName, sums } from "./manifest.ts";
@@ -316,6 +316,43 @@ describe("the Server inside a packaged client", () => {
       } finally {
         await rm(bad.dir, { recursive: true, force: true });
       }
+    }
+  });
+});
+
+describe("the archive's installer without the background service", () => {
+  // release/install.sh and deploy/install.sh are POSIX shell; install.ps1 has the same switch.
+  test.skipIf(process.platform === "win32")("AI_SPACE_SKIP_SERVICE places the release, the workspace and the command, and registers nothing", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "space-skip-service-"));
+    try {
+      const repo = join(import.meta.dir, "..");
+      const src = join(dir, "ai-space-9.9.9-linux-x64");
+      await mkdir(join(src, "deploy"), { recursive: true });
+      await mkdir(join(src, "runtime"), { recursive: true });
+      await mkdir(join(src, "bin"), { recursive: true });
+      await cp(join(repo, "release", "install.sh"), join(src, "install.sh"));
+      await cp(join(repo, "deploy", "install.sh"), join(src, "deploy", "install.sh"));
+      await Bun.write(join(src, "RELEASE.json"), JSON.stringify({ product: "ai-space", edition: "server", version: "9.9.9", commit: "abc123" }));
+      await Bun.write(join(src, "bin", "space"), "#!/bin/sh\n");
+      // A stand-in Bun: the workspace, init, and a mark if anything asks for the service.
+      const marks = join(dir, "marks");
+      await Bun.write(join(src, "runtime", "bun"), `#!/bin/sh\nshift\necho "$*" >> "${marks}"\ncase "$1 $2" in "service workspace") echo "$SPACE_HOME" ;; esac\nexit 0\n`);
+      await chmod(join(src, "runtime", "bun"), 0o755);
+      const home = join(dir, "home");
+      const env = { PATH: "/usr/bin:/bin", HOME: home, AI_SPACE_PREFIX: join(home, "prefix"), SPACE_HOME: join(home, "ws"), AI_SPACE_SKIP_SERVICE: "1" };
+      for (let i = 0; i < 2; i++) {
+        const p = Bun.spawn(["bash", join(src, "install.sh")], { env, stdout: "pipe", stderr: "pipe" });
+        const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+        expect({ code, err }).toEqual({ code: 0, err: "" });
+        expect(out).toContain("ai-space 9.9.9 (abc123) in");
+        expect(out).toContain("ai-space core: installed without its background service");
+      }
+      expect(await readlink(join(home, "prefix", "current"))).toBe("releases/9.9.9");
+      expect(await readlink(join(home, ".local", "bin", "space"))).toBe(join(home, "prefix", "current", "bin", "space"));
+      const asked = (await Bun.file(marks).text()).trim().split("\n");
+      expect(asked).toEqual(["service workspace", "init", "service workspace", "init"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });

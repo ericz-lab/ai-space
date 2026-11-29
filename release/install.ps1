@@ -103,6 +103,11 @@ function Start-Current {
   if ($LASTEXITCODE -ne 0) { return $false }
   $port = Get-SpacePort $workspace
   Install-Command | Out-Host
+  # For tests and CI only: everything but the background service, whose task name is fixed per user.
+  if ($env:AI_SPACE_SKIP_SERVICE) {
+    Write-Host "ai-space core: installed without its background service (AI_SPACE_SKIP_SERVICE is set; workspace $workspace)"
+    return $true
+  }
   Invoke-Space $root @('service', 'install', '--root', $root, '--bun', (Join-Path $root 'runtime\bun.exe')) | Out-Host
   if ($LASTEXITCODE -ne 0) { return $false }
   foreach ($i in 1..15) {

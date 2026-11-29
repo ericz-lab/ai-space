@@ -40,6 +40,13 @@ if [ -f "$HERE/RELEASE.json" ] && ! command -v bun >/dev/null && [ ! -x "$HOME/.
   ln -sfn "$BUN" ~/.local/bin/bun
 fi
 
+# For tests and CI only: everything but the background service, whose name is fixed per user
+# (ai.space.server, ai-space.service, the task ai-space) and would replace this machine's own.
+if [ -n "${AI_SPACE_SKIP_SERVICE:-}" ]; then
+  echo "ai-space core: installed without its background service (AI_SPACE_SKIP_SERVICE is set; workspace $SPACE_HOME)"
+  exit 0
+fi
+
 # The unit for this checkout, workspace and Bun, written and (re)started by the service manager
 # of this system. Its PATH starts with the directory of this Bun, so the apps' services (which
 # inherit it) find the same one.
