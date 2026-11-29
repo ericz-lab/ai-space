@@ -42,6 +42,10 @@ describe("setVersion", () => {
     }
     // The build script still substitutes the placeholder; only the value after it changes.
     expect(await Bun.file(join(root, "mobile/ios/scripts/build.sh")).text()).toContain("s/$(MARKETING_VERSION)/2.3.4-beta.1/");
+    // The Electron client's package.json: its own version only, not its dependencies' versions.
+    const electron = (await Bun.file(join(root, "desktop/electron/package.json")).json()) as { version: string; devDependencies: Record<string, string> };
+    expect(electron.version).toBe("2.3.4-beta.1");
+    expect(electron.devDependencies).toEqual(((await Bun.file(join(SPACE_ROOT, "desktop/electron/package.json")).json()) as { devDependencies: Record<string, string> }).devDependencies);
     expect(await setVersion("2.3.4-beta.1", root)).toEqual([]);
   });
 
