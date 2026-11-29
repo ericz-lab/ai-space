@@ -2,7 +2,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SPACE_ROOT } from "../space/config.ts";
-import { ServiceError, type ServiceStatus, ownedByLocalApp, planUninstall, readRelease, realServiceDeps, releasePrefix, runUninstall, releaseInstaller, serviceInstall, serviceRemove, serviceRestart, serviceStart, serviceStatus, serviceStop, serviceWorkspace } from "../space/service.ts";
+import { ServiceError, type ServiceStatus, ownedByLocalApp, planUninstall, readRelease, realServiceDeps, releasePrefix, runUninstall, releaseInstaller, serviceInfo, serviceInstall, serviceRemove, serviceRestart, serviceStart, serviceStatus, serviceStop, serviceWorkspace } from "../space/service.ts";
 import { noMore, parseArgs } from "./args.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";
 
@@ -60,6 +60,25 @@ const workspace = async (ctx: Ctx, argv: string[]) => {
   return 0;
 };
 
+const info = async (ctx: Ctx, argv: string[]) => {
+  noMore(parseArgs(argv, {}).positional, 0);
+  const i = await serviceInfo(deps(ctx));
+  if (ctx.flags.json) {
+    ctx.print.data({ ok: true, ...i });
+    return 0;
+  }
+  const from = !i.installed ? "-" : i.source === "release" ? `a release, ${i.prefix}${i.release ? ` (${i.release.version}, ${i.release.commit.slice(0, 12)})` : ""}` : i.source === "checkout" ? `a checkout, ${i.root}` : `unknown (${i.root ?? "no directory in the unit"})`;
+  ctx.print.kv([
+    ["service", `${i.name} (${i.manager})`],
+    ["state", !i.installed ? "not installed" : i.running ? `running, pid ${i.pid}` : "stopped"],
+    ["runs", from],
+    ["workspace", i.workspace],
+    ["port", String(i.port)],
+    ["logs", i.logs],
+  ]);
+  return 0;
+};
+
 export const serviceNoun: Noun = {
   name: "service",
   summary: "ai-space's own background service on this machine (systemd on Linux, launchd on a Mac, the Task Scheduler on Windows)",
@@ -71,6 +90,7 @@ export const serviceNoun: Noun = {
     stop: { usage: "", summary: "stop it (its work drains) and keep it off until started again", run: plain(serviceStop) },
     restart: { usage: "", summary: "restart it, for example after editing .env", run: plain(serviceRestart) },
     remove: { usage: "", summary: "stop and unregister it; the program and the workspace stay", run: plain(serviceRemove) },
+    info: { usage: "", summary: "read only: whether the unit is installed and runs, the code it runs (a release under <prefix>/current, or a checkout), that release's RELEASE.json, the workspace and its port", run: info },
     workspace: { usage: "", summary: "print the workspace it runs on: SPACE_HOME, else the installed unit's, else ~/.ai-space", run: workspace },
   },
 };

@@ -44,6 +44,19 @@ describe("space service", () => {
     expect(JSON.parse(r.out.join("\n"))).toMatchObject({ ok: true, kind: "server", installed: false, running: false, file: join(e.SPACE_SERVICE_UNITS!, unitFile), workspace: e.SPACE_HOME });
   });
 
+  test("info --json: no unit, the workspace and its port, read only", async () => {
+    const e = await env();
+    await mkdir(e.SPACE_HOME!);
+    await Bun.write(join(e.SPACE_HOME!, ".env"), "SPACE_PORT=8799\n");
+    const r = await runCli(["service", "info", "--json"], () => {}, { env: e });
+    expect(r.code).toBe(EXIT.ok);
+    const i = JSON.parse(r.out.join("\n"));
+    expect(i).toMatchObject({ ok: true, installed: false, workspace: e.SPACE_HOME, port: 8799, file: join(e.SPACE_SERVICE_UNITS!, unitFile) });
+    expect(i.source).toBeUndefined();
+    const text = await runCli(["service", "info"], () => {}, { env: e });
+    expect(text.out.join("\n")).toContain("not installed");
+  });
+
   test("restart without the unit says how to install it", async () => {
     const r = await runCli(["service", "restart"], () => {}, { env: await env() });
     expect(r.code).toBe(EXIT.failed);
