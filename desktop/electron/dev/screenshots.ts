@@ -32,7 +32,7 @@ if (!packaged) await buildElectron({ minify: process.env.AI_SPACE_MINIFY !== "0"
 // The build empties dist/ first (the default out dir is inside it), so the folder is made after it.
 await mkdir(out, { recursive: true });
 
-const electron = packaged ?? join(HERE, "node_modules", ".bin", process.platform === "win32" ? "electron.cmd" : "electron");
+const electron = packaged ?? String(require(join(HERE, "node_modules", "electron", "index.js")));
 /** A port nothing listens on: the first launch finds no Space there. */
 const NO_SPACE = "1";
 

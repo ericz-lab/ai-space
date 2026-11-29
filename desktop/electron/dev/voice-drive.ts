@@ -20,7 +20,7 @@ import { type FakeMode, startFakeSpace } from "./fake-space.ts";
 const HERE = resolve(import.meta.dir, "..");
 const argv = process.argv.slice(2);
 const only = argv.find((a) => a.startsWith("--only="))?.slice(7);
-const electron = join(HERE, "node_modules", ".bin", process.platform === "win32" ? "electron.cmd" : "electron");
+const electron = String(require(join(HERE, "node_modules", "electron", "index.js")));
 const CONN = "5F0E8C2A-1B7D-4E2A-9C61-0D6A3B9E7F10";
 await buildElectron();
 

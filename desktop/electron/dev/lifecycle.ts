@@ -15,7 +15,7 @@ import { startFakeSpace } from "./fake-space.ts";
 const HERE = resolve(import.meta.dir, "..");
 const packaged = process.argv.find((a) => a.startsWith("--packaged="))?.slice(11);
 if (!packaged) await buildElectron({ minify: false });
-const electron = packaged ? [packaged] : [join(HERE, "node_modules", ".bin", "electron"), HERE];
+const electron = packaged ? [packaged] : [String(require(join(HERE, "node_modules", "electron", "index.js"))), HERE];
 
 const fake = startFakeSpace();
 const userData = await mkdtemp(join(tmpdir(), "ai-space-lifecycle-"));

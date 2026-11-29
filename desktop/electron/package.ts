@@ -41,7 +41,7 @@ if (onlyArch !== undefined && onlyArch !== "x64" && onlyArch !== "arm64") throw 
 
 async function icons(): Promise<string> {
   const out = join(HERE, "build", "icons");
-  const electron = join(HERE, "node_modules", ".bin", process.platform === "win32" ? "electron.cmd" : "electron");
+  const electron = String(require(join(HERE, "node_modules", "electron", "index.js")));
   const p = Bun.spawn([electron, join(HERE, "scripts", "render-icon.cjs"), join(ROOT, "docs", "logo.svg"), out], { stdout: "inherit", stderr: "inherit" });
   if ((await p.exited) !== 0) throw new Error("icon rendering failed");
   return out;
@@ -81,7 +81,12 @@ export function config(version: string, iconDir: string): Configuration {
     productName: BRAND.name,
     copyright: `© ${new Date().getFullYear()} ai-space`,
     directories: { output: "release", buildResources: "build" },
-    files: ["dist/**/*", "assets/**/*", "package.json"],
+    // uiohook-napi's own build folder left out: a local node-gyp build of this machine's CPU would be
+    // loaded before the prebuild of the CPU being packaged (node-gyp-build looks there first).
+    files: ["dist/**/*", "assets/**/*", "package.json", "!**/node_modules/uiohook-napi/build/**"],
+    // The one native module (uiohook-napi) is N-API and ships a prebuild per system and CPU, which
+    // any Electron loads: nothing is rebuilt (a rebuild would need each system's headers, X11's on Linux).
+    npmRebuild: false,
     protocols: [{ name: BRAND.name, schemes: ["aispace"] }],
     extraMetadata: { name: BRAND.executable, productName: BRAND.name, version, main: "dist/main.cjs" },
     asar: true,
