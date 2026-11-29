@@ -15,10 +15,13 @@
  *                sets the session cookie
  *   not-a-space  `/api/space` answers, but not as an ai-space
  *
+ * Speech and capture (`/api/voice`, the live socket, `/api/capture`) are dev/fake-voice.ts's.
+ *
  * Every request is recorded in `hits` with whether it carried the cookie, its user agent and its
  * Origin, so a test can check what the client sent.
  */
 import { join, resolve } from "node:path";
+import { newVoiceState, type VoiceState, voiceRoute, voiceSocket, type WsData } from "./fake-voice.ts";
 
 export type FakeMode = "ready" | "access" | "builtin" | "not-a-space";
 
@@ -36,6 +39,8 @@ export type FakeSpace = {
   setMode(m: FakeMode): void;
   /** Unread threads in the inbox. */
   unread: number;
+  /** The speech and capture routes' state (dev/fake-voice.ts). */
+  voice: VoiceState;
   stop(): void;
 };
 
@@ -122,6 +127,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
   const writes: FakeSpace["writes"] = [];
   const state = { mode: o.mode ?? "ready", unread: o.unread ?? 3 };
   let spaceUrl = "";
+  const voice = newVoiceState();
 
   const access = Bun.serve({
     port: 0,
@@ -137,11 +143,12 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
     },
   });
 
-  const server = Bun.serve({
+  const server = Bun.serve<WsData, never>({
     port: o.port ?? 0,
     hostname: "127.0.0.1",
     idleTimeout: 0,
-    async fetch(req) {
+    websocket: voiceSocket(voice),
+    async fetch(req, srv) {
       const u = new URL(req.url);
       const path = u.pathname;
       const cookies = parseCookies(req.headers.get("cookie"));
@@ -150,7 +157,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
       if (req.method !== "GET" && req.method !== "HEAD") {
         let body: unknown = null;
         try {
-          body = await req.json();
+          body = await req.clone().json();
         } catch {}
         writes.push({ method: req.method, path, body });
       }
@@ -172,6 +179,9 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
         return json({ ok: true }, 200, { "set-cookie": `${SESSION_COOKIE}=ok; Path=/; HttpOnly; SameSite=Lax` });
       }
       if (builtinOut && path.startsWith("/api/")) return json({ error: "sign in required", auth: "builtin" }, 401);
+      const spoken = await voiceRoute(req, srv, voice, spaceUrl, !!(cookies[ACCESS_COOKIE] || cookies[SESSION_COOKIE]));
+      if (spoken === "upgraded") return undefined;
+      if (spoken) return spoken;
 
       const pub = /^\/([a-z-]+\.(?:svg|png|webp|webmanifest))$/.exec(path);
       if (pub) {
@@ -230,6 +240,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
     set unread(n: number) {
       state.unread = n;
     },
+    voice,
     stop() {
       server.stop(true);
       access.stop(true);
