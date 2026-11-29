@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- A desktop ornament's page (src/renderer/overlay/): its own script and styles, pictures of the
+     client's own scheme (a Space's icons); no network, no frames. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' aispace-ui: data:; font-src 'self' data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<title></title>
+<link rel="stylesheet" href="./ball.css">
+</head>
+<body>
+<div id="root"></div>
+<script type="module" src="./ball.js"></script>
+</body>
+</html>

@@ -22,8 +22,8 @@ import type { Views } from "./views.ts";
 
 export type Feature = { name: string; register(ctx: Ctx): void | Promise<void> };
 
-/** A command a menu item, the tray or a shortcut runs. */
-export type Command = () => void | Promise<void>;
+/** A command a menu item, the tray or a shortcut runs; another feature may hand it an argument (`commands.run(id, arg)`). */
+export type Command = (arg?: unknown) => void | Promise<void>;
 
 export type PanelCommand = { hash: string } | { key: string; mod?: boolean } | { page: "library" | "home" | "previous" | "next" };
 
@@ -96,7 +96,7 @@ export type Ctx = {
   links: { onLink(fn: (link: string) => void): void };
 
   /** Commands by id, for the menu, the tray and the shortcuts. */
-  commands: { register(id: string, fn: Command): void; run(id: string): void };
+  commands: { register(id: string, fn: Command): void; run(id: string, arg?: unknown): void };
   /** A feature's own menu item, in one of the menus ("file", "space", "view", "window", "help"). */
   menu: { add(menu: string, item: { id: string; label: () => string; shortcut?: string }, run: Command): void; rebuild(): void };
 };

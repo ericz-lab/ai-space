@@ -1,0 +1,5 @@
+/* The desk pet on the desktop: the panel's own `.pet` and `.pet-say` (src/web/styles.css), on a
+   transparent window. Its bubble has no page behind to blur, so it takes the panel's solid glass. */
+.pet { touch-action: none; }
+.pet-say { background: var(--panel); backdrop-filter: none; box-shadow: 0 4px 14px rgba(15, 18, 30, 0.16), 0 1px 2px rgba(15, 18, 30, 0.1); }
+.pet-say::after { border-top-color: var(--panel); }

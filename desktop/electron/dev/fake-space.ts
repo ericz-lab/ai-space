@@ -19,6 +19,8 @@
  * own, as with the router on (docs/router.md#a-viewer-at-this-machine): a viewer here (a request
  * from loopback with no forwarding header and no bearer, `localViewer` in src/space/hosts.ts) gets
  * the app's loopback address, anyone else its public one, and both get its `direct` site.
+ * `/api/pets/mood` answers the mood set with `--mood=` / `mood` (`space.mood = …` while it runs):
+ * idle, working, waiting, error, done or sleep, each as src/space/panel/mood.ts words it.
  *
  * Every request is recorded in `hits` with whether it carried the cookie, its user agent and its
  * Origin, so a test can check what the client sent.
@@ -34,6 +36,27 @@
 import { join, resolve } from "node:path";
 
 export type FakeMode = "ready" | "access" | "builtin" | "not-a-space";
+
+export type FakeMood = "idle" | "working" | "waiting" | "error" | "done" | "sleep";
+
+/** `GET /api/pets/mood` for each state, as src/space/panel/mood.ts answers it. */
+export function moodAnswer(state: FakeMood) {
+  const base = { ok: true, counts: { running: 0, waiting: 0, failed: 0, unread: 0, feedback: 0 }, asOf: new Date().toISOString() };
+  switch (state) {
+    case "working":
+      return { ...base, state, move: "roam", say: { en: "Writer is working", zh: "Writer 在干活" }, open: { kind: "chat", agent: "notes/writer" } };
+    case "waiting":
+      return { ...base, state, reason: "approval", move: "stay", say: { en: "Planner is waiting for you", zh: "Planner 在等你" }, open: { kind: "chat", agent: "ai-todo/planner" } };
+    case "error":
+      return { ...base, state, move: "stay", say: { en: "Bookkeeper ran into a problem", zh: "Bookkeeper 出错了" }, open: { kind: "chat", agent: "ledger/bookkeeper" } };
+    case "done":
+      return { ...base, state, move: "roam", say: { en: "Keeper is done", zh: "Keeper 做完了" }, open: { kind: "chat", agent: "keep/keeper" } };
+    case "sleep":
+      return { ...base, state, move: "stay" };
+    default:
+      return { ...base, state: "idle", move: "roam" };
+  }
+}
 
 export type Hit = { method: string; path: string; cookie: boolean; ua: string; origin: string | null };
 export type SocketHit = { path: string; cookie: boolean; ua: string; origin: string | null; protocols: string; received: number; closed?: { code: number; reason: string } };
@@ -55,6 +78,8 @@ export type FakeSpace = {
   unread: number;
   /** With `local`: the app Clock's own server (its loopback address) and its public address. */
   localApp?: { url: string; publicUrl: string };
+  /** What `/api/pets/mood` answers. */
+  mood: FakeMood;
   stop(): void;
 };
 
@@ -76,8 +101,18 @@ export const FIXTURE = {
     { id: "reader", name: "reader", title: "Reader", description: "Saved articles", icon: "📰", url: "/apps/reader/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
     { id: "calendar", name: "calendar", title: "Calendar", icon: "📅", url: "/apps/calendar/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
     { id: "habits", name: "habits", title: "Habits", icon: "✅", url: "/apps/habits/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
+    // The floating ball's default sections: Keep and Todo have agents, Design Studio has none (Space Assistant takes its work).
+    { id: "keep", name: "keep", title: "Keep", icon: "📌", url: "/apps/keep/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
+    { id: "ai-todo", name: "ai-todo", title: "Todo", icon: "📋", url: "/apps/ai-todo/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
+    { id: "ai-design", name: "ai-design", title: "Design Studio", icon: "🎨", url: "/apps/ai-design/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
   ],
-  agents: [agent("space", "assistant", "Space Assistant", "🤖"), agent("notes", "writer", "Writer", "✍️"), agent("ledger", "bookkeeper", "Bookkeeper", "🧮")],
+  agents: [
+    agent("space", "assistant", "Space Assistant", "🤖"),
+    agent("notes", "writer", "Writer", "✍️"),
+    agent("ledger", "bookkeeper", "Bookkeeper", "🧮"),
+    agent("keep", "keeper", "Keeper", "📌"),
+    agent("ai-todo", "planner", "Planner", "🗓️"),
+  ],
   widgets: [
     {
       id: "notes/recent",
@@ -138,7 +173,7 @@ const parseCookies = (h: string | null) => Object.fromEntries((h ?? "").split(/;
 
 const FORWARDED = ["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"];
 
-export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean } = {}): FakeSpace {
+export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean; mood?: FakeMood } = {}): FakeSpace {
   const clock = o.local
     ? Bun.serve({
         port: 0,
@@ -153,7 +188,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
   let ticket = 0;
   const tickets = new Set<string>();
   const writes: FakeSpace["writes"] = [];
-  const state = { mode: o.mode ?? "ready", unread: o.unread ?? 3 };
+  const state = { mode: o.mode ?? "ready", unread: o.unread ?? 3, mood: o.mood ?? ("idle" as FakeMood) };
   let spaceUrl = "";
 
   const access = Bun.serve({
@@ -276,7 +311,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
         case "/api/shortcuts/runs":
           return json({ ok: true, runs: [] });
         case "/api/pets/mood":
-          return json({ ok: true, state: "working", move: "roam" });
+          return json(moodAnswer(state.mood));
         case "/api/terminal":
           return json({ ok: true, enabled: true, shell: "/bin/zsh", passphrase: false, idleMs: 1_800_000, maxSessions: 4, active: 0, machines: [{ name: "Studio", enabled: true, health: "ok" }], sessions: [], recent: [] });
       }
@@ -299,7 +334,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
         if (srv.upgrade(req, { data: { kind, hit, audio: 0 } })) return undefined;
         return json({ ok: false, error: "expected a websocket upgrade" }, 426);
       }
-      const app = /^\/apps\/([a-z]+)\/(.*)$/.exec(path);
+      const app = /^\/apps\/([a-z-]+)\/(.*)$/.exec(path);
       if (app) {
         const a = FIXTURE.apps.find((x) => x.name === app[1]);
         if (a) return new Response(appPage(app[2] === "page2" ? `${a.title} · page 2` : a.title, path), { headers: { "content-type": "text/html; charset=utf-8" } });
@@ -334,6 +369,12 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
     set unread(n: number) {
       state.unread = n;
     },
+    get mood() {
+      return state.mood;
+    },
+    set mood(m: FakeMood) {
+      state.mood = m;
+    },
     ...(clock ? { localApp: { url: `http://127.0.0.1:${clock.port}/`, publicUrl: clockPublic } } : {}),
     stop() {
       clock?.stop(true);
@@ -345,6 +386,6 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
 
 if (import.meta.main) {
   const arg = (n: string) => process.argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
-  const s = startFakeSpace({ port: Number(arg("port") ?? 8790), mode: (arg("mode") as FakeMode | undefined) ?? "ready", local: process.argv.includes("--local") });
+  const s = startFakeSpace({ port: Number(arg("port") ?? 8790), mode: (arg("mode") as FakeMode | undefined) ?? "ready", local: process.argv.includes("--local"), mood: (arg("mood") as FakeMood | undefined) ?? "idle" });
   console.log(`fake Space at ${s.url} (mode ${s.mode}; access layer at ${s.accessUrl})`);
 }

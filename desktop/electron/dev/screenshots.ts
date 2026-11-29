@@ -98,6 +98,8 @@ for (const theme of ["light", "dark"] as const) {
   await shot(`preferences-${theme}`, { theme, route: "/preferences/general" });
 }
 await shot("preferences-connections", { route: "/preferences/connections", two: true });
+await shot("preferences-floating-ball", { route: "/preferences/floating-ball", wait: 2500 });
+await shot("preferences-desk-pet-dark", { route: "/preferences/desk-pet", theme: "dark" });
 await shot("unreachable", { mode: "down" });
 await shot("signin-page", { mode: "access", route: "/signin", wait: 2500 });
 for (const platform of ["win32", "linux"] as const) {

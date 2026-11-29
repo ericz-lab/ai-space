@@ -1,0 +1,8 @@
+/* A desktop ornament's page (src/renderer/overlay/): the panel's tokens and fonts
+   (src/web/styles.css, imported before this), on a transparent window. */
+html, body { background: transparent !important; min-height: 0; height: 100%; overflow: hidden; }
+body { user-select: none; -webkit-user-select: none; cursor: default; }
+#root { position: fixed; inset: 0; }
+/* A screenshot run (dev/ornament-shots.ts) draws a neutral desktop behind, to judge the edges. */
+html.shot body { background: linear-gradient(160deg, #a9b0bd, #7d8595) !important; }
+html.shot[data-theme="dark"] body { background: linear-gradient(160deg, #3b404b, #23262e) !important; }
