@@ -51,6 +51,8 @@ type Shot = {
   two?: boolean;
   /** The Space runs on this computer, with an app on its own loopback port (fake-space.ts `local`). */
   local?: boolean;
+  /** The fake Space has the package app Decks on an origin of its own (fake-space.ts `appOrigin`). */
+  appOrigin?: boolean;
   /** More flags for the run. */
   extra?: string[];
   /** Saved client settings (config/desktop-settings.json). */
@@ -69,7 +71,7 @@ type Shot = {
 async function shot(name: string, s: Shot): Promise<void> {
   if (only && !only.test(name)) return;
   const mode = s.mode ?? "ready";
-  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode, local: !!s.local, ...(s.screens ? { screens: s.screens } : {}) });
+  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode, local: !!s.local, appOrigin: !!s.appOrigin, ...(s.screens ? { screens: s.screens } : {}) });
   const userData = await mkdtemp(join(tmpdir(), "ai-space-shot-"));
   try {
     if (mode !== "none") {
@@ -176,7 +178,7 @@ await shot("drive-terminal", { drive: "terminal" });
 await shot("drive-voice", { drive: "voice", extra: ["--fake-media"] });
 await shot("drive-builtins", { mode: "builtin", drive: "builtins" });
 await shot("drive-inbox", { drive: "inbox" });
-await shot("drive-popups", { drive: "popups" });
+await shot("drive-popups", { drive: "popups", appOrigin: true });
 for (const theme of ["light", "dark"] as const)
   for (const n of [1, 2, 6]) await shot(`screen-switcher-${n}-${theme}`, { theme, screens: n, drive: "switcher", wait: 300 });
 await shot("drive-screens", { drive: "screens" });

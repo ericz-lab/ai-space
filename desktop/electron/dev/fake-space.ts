@@ -19,6 +19,12 @@
  * own, as with the router on (docs/router.md#a-viewer-at-this-machine): a viewer here (a request
  * from loopback with no forwarding header and no bearer, `localViewer` in src/space/hosts.ts) gets
  * the app's loopback address, anyone else its public one, and both get its `direct` site.
+ * `--app-origin` (`{ appOrigin: true }`): one more package app, Decks, as the real Space's gateway
+ * serves one (src/space/packages/gateway.ts, the owner's Web Slides): its catalogue address
+ * `/_space/apps/decks` redirects (302) with a ticket to `/_space/package-session` on an origin of its
+ * own (`http://decks-<label>.localhost:<port>`, a second server), which sets the app's cookie and
+ * goes on to its page; there Present is a relative `target=_blank rel="noopener noreferrer"` link and
+ * Elsewhere a link to another site in the tab.
  * `/api/pets/mood` answers the mood set with `--mood=` / `mood` (`space.mood = …` while it runs):
  * idle, working, waiting, error, done or sleep, each as src/space/panel/mood.ts words it.
  * Voice input's routes (`/api/voice`, `/api/voice/transcribe`, the live socket `/api/voice/realtime`)
@@ -98,6 +104,8 @@ export type FakeSpace = {
   setMode(m: FakeMode): void;
   /** Unread threads in the inbox. */
   unread: number;
+  /** With `appOrigin`: the package app Decks' own origin, the one its catalogue address redirects to. */
+  appOrigin?: string;
   /** With `local`: the app Clock's own server (its loopback address) and its public address. */
   localApp?: { url: string; publicUrl: string };
   /** What `/api/pets/mood` answers. */
@@ -310,11 +318,39 @@ document.getElementById("audience").onclick = () => {
   return `${head("Slides")}<h1>A deck</h1><p><a id="present" href="present" target="_blank" rel="opener">Present</a><a id="ext" href="https://example.com/slides" target="_blank">Another site</a><button id="fs" onclick="document.documentElement.requestFullscreen()">Fullscreen</button></p></body></html>`;
 };
 
+/** The package app Decks on its own origin (`appOrigin`): the gateway's ticket page, the deck with Present, the presenter view. */
+const decksPage = (path: string) => {
+  const head = (t: string) => `<!doctype html><html><head><meta charset="utf-8"><title>${t}</title><style>body{font:15px/1.5 system-ui,sans-serif;margin:0;padding:24px 28px;background:#f6f8ff;color:#222}a{margin-right:14px}</style></head><body>`;
+  if (path.startsWith("/present/")) return `${head("Decks · presenting")}<h1 id="presenting">Presenting</h1><p>Opener: <b id="by"></b></p><script>document.getElementById("by").textContent = window.opener ? "the deck" : "none";</script></body></html>`;
+  return `${head("Decks")}<h1>A deck on its own origin</h1><p><a class="btn" id="present" href="present/d1/" target="_blank" rel="noopener noreferrer">Present</a><a id="away" href="https://example.com/decks">Elsewhere</a></p></body></html>`;
+};
+
 const parseCookies = (h: string | null) => Object.fromEntries((h ?? "").split(/;\s*/).filter(Boolean).map((p) => [p.split("=")[0]!, p.slice(p.indexOf("=") + 1)]));
 
 const FORWARDED = ["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"];
 
-export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean; mood?: FakeMood; screens?: number } = {}): FakeSpace {
+export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean; mood?: FakeMood; screens?: number; appOrigin?: boolean } = {}): FakeSpace {
+  // The package app Decks' own origin (`appOrigin`): a ticket from the Space's entry becomes its cookie.
+  const decksTickets = new Set<string>();
+  const decks = o.appOrigin
+    ? Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: (req) => {
+          const u = new URL(req.url);
+          const html = (body: string, headers: Record<string, string> = {}) => new Response(body, { headers: { "content-type": "text/html; charset=utf-8", ...headers } });
+          if (u.pathname === "/_space/package-session") {
+            const t = u.searchParams.get("ticket") ?? "";
+            if (!decksTickets.delete(t)) return new Response("Invalid or expired application ticket", { status: 403 });
+            return html(`<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/"><title>Opening application</title>`, { "set-cookie": "fake_app_session=1; HttpOnly; SameSite=Strict; Path=/" });
+          }
+          if (!parseCookies(req.headers.get("cookie")).fake_app_session) return new Response("Open this application from Space", { status: 401 });
+          return html(decksPage(u.pathname));
+        },
+      })
+    : undefined;
+  const decksOrigin = decks && `http://decks-0a1b2c3d4e5f6071.localhost:${decks.port}`;
+  const decksApp = decks && { id: "decks", name: "decks", title: "Decks", description: "A package app on its own origin", icon: "🎞️", url: "/_space/apps/decks", status: "active", manifestOnly: false, hidden: false, agents: [], widgets: [] };
   const clock = o.local
     ? Bun.serve({
         port: 0,
@@ -505,9 +541,10 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
           return json({ ok: true, layout: { order: { apps: [], agents: [], widgets: [] }, hidden: [], sizes: {}, hiddenWidgets: [], screens, frames: {}, widgetAlign: "start" } });
         }
         case "/api/apps": {
-          if (!clockApp) return json({ ok: true, apps: FIXTURE.apps });
+          const apps: unknown[] = [...FIXTURE.apps, ...(decksApp ? [decksApp] : [])];
+          if (!clockApp) return json({ ok: true, apps });
           const here = !FORWARDED.some((h) => req.headers.has(h)) && !req.headers.has("authorization");
-          return json({ ok: true, apps: [...FIXTURE.apps, { ...clockApp, url: here ? `http://127.0.0.1:${clock!.port}/` : clockPublic }] });
+          return json({ ok: true, apps: [...apps, { ...clockApp, url: here ? `http://127.0.0.1:${clock!.port}/` : clockPublic }] });
         }
         case "/api/agents":
           return json({ ok: true, agents: FIXTURE.agents });
@@ -616,6 +653,11 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
         }
         return json({ ok: false, error: "not found" }, 404);
       }
+      if (decksOrigin && (path === "/_space/apps/decks" || path.startsWith("/_space/apps/decks/"))) {
+        const t = `ticket-${++ticket}`;
+        decksTickets.add(t);
+        return new Response(null, { status: 302, headers: { location: `${decksOrigin}/_space/package-session?ticket=${t}` } });
+      }
       if (path === "/_space/apps/digest" || path.startsWith("/_space/apps/digest/")) return new Response(digestPage(), { headers: { "content-type": "text/html; charset=utf-8" } });
       const app = /^\/apps\/([a-z-]+)\/(.*)$/.exec(path);
       if (app) {
@@ -667,6 +709,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
     set mood(m: FakeMood) {
       state.mood = m;
     },
+    ...(decksOrigin ? { appOrigin: decksOrigin } : {}),
     ...(clock ? { localApp: { url: `http://127.0.0.1:${clock.port}/`, publicUrl: clockPublic } } : {}),
     voice,
     addThread(t) {
@@ -675,6 +718,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
     runs,
     stop() {
       clock?.stop(true);
+      decks?.stop(true);
       server.stop(true);
       access.stop(true);
     },
@@ -683,6 +727,6 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
 
 if (import.meta.main) {
   const arg = (n: string) => process.argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
-  const s = startFakeSpace({ port: Number(arg("port") ?? 8790), mode: (arg("mode") as FakeMode | undefined) ?? "ready", local: process.argv.includes("--local"), mood: (arg("mood") as FakeMood | undefined) ?? "idle" });
+  const s = startFakeSpace({ port: Number(arg("port") ?? 8790), mode: (arg("mode") as FakeMode | undefined) ?? "ready", local: process.argv.includes("--local"), appOrigin: process.argv.includes("--app-origin"), mood: (arg("mood") as FakeMood | undefined) ?? "idle" });
   console.log(`fake Space at ${s.url} (mode ${s.mode}; access layer at ${s.accessUrl})`);
 }

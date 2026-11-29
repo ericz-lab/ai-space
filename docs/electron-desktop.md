@@ -216,21 +216,36 @@ tokens.
   `src/space/feedback/client.ts` reads those first. A Space therefore names it "Windows client"
   or "Linux client" there, and "Mac client" on a Mac.
 - **Microphone**: only for the panel's frame, pages of the Space's own origin and, in an app's tab,
-  that app's own origin (an app on its own host or loopback port).
+  that tab's own origins (below: an app on its own host or loopback port, a package app on the
+  origin the Space's gateway gave it).
 - **Apps of this computer.** A client on the Space's own machine (a connection to `127.0.0.1`) is a
   viewer here to the Space: loopback, no forwarding header, no bearer
   ([router.md](router.md#a-viewer-at-this-machine)). So the panel and the client's own catalogue
   get an app's loopback address, and its tile opens the app's tab on loopback, in the Space's
   session. A Space reached by its public address gives public addresses, and its apps open there.
-- **Other origins**: a link a person clicks to another origin leaves for that app's tab or the
-  system browser.
+- **An app's own origins.** Every rule of an app's tab below (its links, its new windows, its
+  microphone) is about the tab's own origins, stated once in `src/shared/app-view.ts`
+  `tabOrigins` / `redirectOrigin`: the origin of the address the tab was opened at (its catalogue
+  address as the client has it: the Space's, a loopback port, a direct origin), and every origin a
+  server redirect from one of them took the tab's main frame to on the Space's package-session path
+  (`/_space/package-session`, src/space/packages/gateway.ts: the entry `/_space/apps/<id>` sends a
+  package app's tab, with a ticket, to the app's own per-app origin, such as
+  `http://web-slides-<label>.localhost:8702` on this computer, its public name or its direct
+  origin). Nothing else joins: not a site the page navigated to later, not another site's redirect,
+  not an access layer's sign-in page. Before this rule the tab's own origin was its catalogue
+  address's alone, so a package app's page was never "home": Web Slides' Present opened the system
+  browser (`new window external`), and its links to other sites loaded in the tab.
+- **Other origins**: a link a person clicks, on a page of the tab's own origins, to another origin
+  leaves for that app's tab or the system browser. A page off them (an access layer's sign-in)
+  keeps its links in the tab, so a sign-in can complete.
 - **An app's own windows.** A new window an app's tab asks for (`window.open`, a link with
   `target=_blank`), or one of the windows it opened asks for, is decided in
   `src/shared/app-view.ts` `decidePopup`:
-  - on the app's own origin (its own host or loopback port; the page that asks is on it too), after
-    a click or key of the person's in that page within 5 s: a **window of the client**. Chromium
-    opens it (`setWindowOpenHandler` → `allow`), so `window.opener`, `postMessage` and
-    BroadcastChannel work between the two (a presenter view and its audience window). It is on the
+  - on the tab's own origins (above; the page that asks is on them too), after a click or key of
+    the person's in that page within 5 s: a **window of the client**. Chromium opens it
+    (`setWindowOpenHandler` → `allow`), so `window.opener`, `postMessage` and BroadcastChannel
+    work between the two (a presenter view and its audience window). A `rel=noopener` link (Web
+    Slides' Present) gets a window of the client too, without `window.opener`, as in a browser. It is on the
     Space's session with a tab's hardening (sandbox, context isolation, no Node, no preload, no
     webview), the same rules for its own links and windows, and the same microphone rule (the
     app's origin). Its size is the `width`/`height` the page asks for, kept between 320 × 240 and
@@ -239,6 +254,9 @@ tokens.
     brought forward rather than opened twice; a tab keeps at most 4 such windows;
   - another origin: the system browser, as before; no gesture (a script's own `window.open`):
     nothing;
+  - each decision is logged with what it saw, origins only:
+    `view: app:web-slides new window window (url <origin>, from <origin>, own <origins>)`, and
+    `view: <tab> the app's own origin <origin>` when a redirect adds one;
   - the windows close with their tab, with the Space's tabs when it is signed out or removed, and
     when the client quits; hiding the main window leaves them open. The panel's frame keeps its
     own rule (its links).
@@ -891,7 +909,11 @@ no fixture for.
     a window of the client whose page has its opener, the presenter's Audience opens a second
     window and the two exchange a message, Audience again reuses it, the Fullscreen button makes
     the tab's view cover the window and Escape brings the bar back, and closing the tab closes both
-    windows;
+    windows; then the package app Decks (fake-space.ts `appOrigin`), whose catalogue address
+    redirects with a ticket to an origin of its own, as the owner's Web Slides: Present, a relative
+    `target=_blank rel="noopener noreferrer"` link clicked with CDP mouse input, opens one window
+    of the client on that origin without an opener and nothing goes to the browser, and its link to
+    another site goes to the browser;
   - `inbox`: three unread threads read with Mark all read in the panel's Inbox; the bar's badge,
     the Inbox tile, the tray's title and the Dock's count are 0 within 3 s;
 - **Quick Chat pictures** (`--only='^quick-chat-'`) show it empty, with a draft, streaming, at an

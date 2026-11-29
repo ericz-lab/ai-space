@@ -11,7 +11,7 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { resolveUrl } from "../core/url.ts";
+import { origin, resolveUrl, sameOrigin } from "../core/url.ts";
 import { BRAND } from "../brand.ts";
 import { parseFlags, windowless } from "../shared/flags.ts";
 import { type Key, pickLang, t as translate, type Vars } from "../shared/i18n.ts";
@@ -129,7 +129,7 @@ const spaces = new Spaces({
     publish();
     for (const l of spaceListeners) l(id);
   },
-  tabHome: (wc) => views.homeOf(wc),
+  tabOrigins: (wc) => views.originsOf(wc),
 });
 
 const hub = new StateHub({
@@ -1204,7 +1204,43 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     await sleep(800);
     const closed = all.every((w) => w.isDestroyed());
     out.push(`tab closed: windows closed ${closed}`);
-    const ok = noGesture === 0 && ext.includes("example.com/slides") && by === "the deck" && two === 2 && exchange === "pong:opener" && reused === 2 && covered && returned && closed;
+    // A package app on an origin of its own (the owner's Web Slides): its catalogue address on the
+    // Space redirects with a ticket to it; Present, a relative target=_blank rel=noopener link there,
+    // clicked with real mouse input, opens a window of the client (with no opener), not the browser;
+    // a link to another site in its page goes to the browser.
+    let decksOk = false;
+    const decks = sp.monitor.apps.find((a) => a.ref === "decks");
+    if (decks) {
+      perform(openEntry(decks, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
+      await sleep(2500);
+      const dt = views.tab(sp.conn.id, "app:decks");
+      const dwc = dt?.view.webContents;
+      const at = dwc?.getURL() ?? "";
+      const mouse = async (w: Electron.WebContents, sel: string) => {
+        const r = (await within(w.executeJavaScript(`(() => { const r = document.querySelector(${JSON.stringify(sel)})?.getBoundingClientRect(); return r ? [r.left + r.width / 2, r.top + r.height / 2] : null; })()`), 3000)) as [number, number] | null | string;
+        if (!Array.isArray(r)) return false;
+        if (!w.debugger.isAttached()) w.debugger.attach("1.3");
+        for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await w.debugger.sendCommand("Input.dispatchMouseEvent", { type, x: Math.round(r[0]), y: Math.round(r[1]), button: "left", clickCount: 1 });
+        w.debugger.detach();
+        return true;
+      };
+      const before = sentToBrowser.length;
+      const clicked = !!dwc && (await mouse(dwc, "#present"));
+      await sleep(1800);
+      const dw = views.popupsOf(sp.conn.id, "app:decks");
+      const shown = dw[0] ? String(await within(dw[0].webContents.executeJavaScript(`document.getElementById("presenting") ? "presenting, opener " + document.getElementById("by").textContent : document.title`), 3000)) : "no window";
+      const handed = sentToBrowser.slice(before);
+      const appOrigin = origin(at) ?? "";
+      out.push(`own origin: tab at ${appOrigin} opened at ${origin(sp.conn.url)}, origins ${dt?.origins.join(" ")}; Present (mouse ${clicked}): ${dw.length} window at ${dw[0]?.webContents.getURL() ?? ""}, ${shown}, browser ${handed.join(" ") || "none"}`);
+      const awayFrom = sentToBrowser.length;
+      if (dwc) await mouse(dwc, "#away");
+      await sleep(900);
+      const away = sentToBrowser.slice(awayFrom).join(" ");
+      out.push(`Elsewhere: browser ${away || "none"}, tab at ${origin(dwc?.getURL() ?? "")}`);
+      decksOk = !!dt && !sameOrigin(at, sp.conn.url) && !!dt.origins.find((x) => sameOrigin(x, at)) && clicked && dw.length === 1 && dw[0]!.webContents.getURL() === `${appOrigin}/present/d1/` && shown === "presenting, opener none" && handed.length === 0 && away.includes("example.com/decks") && sameOrigin(dwc!.getURL(), at);
+      views.close(sp.conn.id, "app:decks");
+    } else out.push("no decks app");
+    const ok = noGesture === 0 && ext.includes("example.com/slides") && by === "the deck" && two === 2 && exchange === "pong:opener" && reused === 2 && covered && returned && closed && decksOk;
     return { ok, detail: out.join("; ") };
   }
   if (name === "switcher") {
