@@ -1,0 +1,79 @@
+/**
+ * `bun desktop/electron/build.ts [--dev]`: the desktop client bundled into desktop/electron/dist,
+ * the folder Electron runs (`electron .` here) and electron-builder packages (package.ts):
+ *
+ *   main.cjs                  the main process (src/main/index.ts; `electron` stays external)
+ *   preload.cjs               the window's bridge, run sandboxed (src/preload/index.ts)
+ *   renderer/shell/           the window's own page: index.html (with its CSP), shell.js, shell.css
+ *                             (src/renderer/shell/), served at aispace-ui://shell/
+ *   renderer/panel/           the web panel (src/web/main.tsx and src/web/styles.css, unchanged):
+ *                             panel.html, panel.js, panel.css, served at aispace-ui://space-<id>/
+ *                             (the page) and /_desktop/ (its files)
+ *
+ * The panel's files import react, react-dom, @xterm and croner from the repository's root; this folder has
+ * its own node_modules, so those names resolve here (one React for the whole bundle). The version
+ * is the repository's (root package.json). Electron is only the runtime: Bun bundles everything.
+ */
+import { cp, mkdir, rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import type { BunPlugin } from "bun";
+
+const HERE = import.meta.dir;
+const ROOT = resolve(HERE, "..", "..");
+const DIST = join(HERE, "dist");
+
+/** react, react-dom and @xterm from this folder's node_modules, wherever the importing file is. */
+const ownModules: BunPlugin = {
+  name: "own-modules",
+  setup(b) {
+    b.onResolve({ filter: /^(react|react-dom|croner|@xterm\/[a-z-]+)(\/.*)?$/ }, (args) => ({ path: Bun.resolveSync(args.path, HERE) }));
+  },
+};
+
+type Opts = { target: "node" | "browser"; format: "cjs" | "iife" | "esm"; minify: boolean; version: string };
+
+async function bundle(entry: string, outdir: string, name: string, o: Opts & { external?: string[] }): Promise<void> {
+  const r = await Bun.build({
+    entrypoints: [entry],
+    outdir,
+    naming: { entry: `${name}.[ext]`, asset: "[name]-[hash].[ext]" },
+    target: o.target,
+    format: o.format,
+    external: o.external ?? [],
+    minify: o.minify,
+    sourcemap: "none",
+    plugins: [ownModules],
+    define: { "process.env.NODE_ENV": JSON.stringify(o.minify ? "production" : "development"), __VERSION__: JSON.stringify(o.version) },
+  });
+  if (!r.success) throw new Error(`${entry}: ${r.logs.map((l) => String(l)).join("\n")}`);
+}
+
+export async function buildElectron(opts: { minify?: boolean } = {}): Promise<string> {
+  const minify = opts.minify ?? true;
+  const version = ((await Bun.file(join(ROOT, "package.json")).json()) as { version: string }).version;
+  await rm(DIST, { recursive: true, force: true });
+  const src = join(HERE, "src");
+  const shell = join(DIST, "renderer", "shell");
+  const panel = join(DIST, "renderer", "panel");
+  await mkdir(shell, { recursive: true });
+  await mkdir(panel, { recursive: true });
+  const o = { minify, version };
+  await bundle(join(src, "main", "index.ts"), DIST, "main", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
+  await rename(DIST, "main.js", "main.cjs");
+  await bundle(join(src, "preload", "index.ts"), DIST, "preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
+  await rename(DIST, "preload.js", "preload.cjs");
+  await bundle(join(src, "renderer", "shell", "index.tsx"), shell, "shell", { ...o, target: "browser", format: "esm" });
+  await bundle(join(src, "renderer", "panel", "entry.ts"), panel, "panel", { ...o, target: "browser", format: "esm" });
+  await cp(join(src, "renderer", "shell", "index.html"), join(shell, "index.html"));
+  await cp(join(ROOT, "docs", "logo.svg"), join(shell, "logo.svg"));
+  await cp(join(src, "renderer", "panel", "panel.html"), join(panel, "panel.html"));
+  console.error(`[electron] built ${version} → ${DIST}`);
+  return DIST;
+}
+
+async function rename(dir: string, from: string, to: string): Promise<void> {
+  const { rename: mv } = await import("node:fs/promises");
+  await mv(join(dir, from), join(dir, to));
+}
+
+if (import.meta.main) await buildElectron({ minify: !process.argv.includes("--dev") });
