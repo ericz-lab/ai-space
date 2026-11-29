@@ -59,6 +59,23 @@ export function parsePanelLink(hash: string): PanelLink | null {
 }
 
 /**
+ * Links to a page of the row (docs/panel.md#panel-links), for a host that draws its own way between
+ * them (the desktop client's bar): `#library`, `#screen=<n>` (1 is home; `#screen` alone leaves the
+ * library for the screen shown last), and `#new-screen`, which makes an empty screen and shows it.
+ * Cleared once read, as the window links are.
+ */
+export type PageLink = { to: "library" } | { to: "screen"; n: number | null } | { to: "new-screen" };
+
+export function parsePageLink(hash: string): PageLink | null {
+  const raw = hash.startsWith("#") ? hash.slice(1) : hash;
+  if (raw === "library") return { to: "library" };
+  if (raw === "new-screen") return { to: "new-screen" };
+  if (raw === "screen") return { to: "screen", n: null };
+  const m = /^screen=([1-9]\d{0,2})$/.exec(raw);
+  return m ? { to: "screen", n: Number(m[1]) } : null;
+}
+
+/**
  * The agent a link names: an exact id, else `<app>/<agent>` on any machine, the local one first.
  * Null when the Space has no such agent; the chat then stays on the agent it shows.
  */

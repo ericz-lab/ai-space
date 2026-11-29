@@ -7,7 +7,7 @@ import GatewaySettings from "./GatewaySettings.tsx";
 import ModelPreference from "./ModelPreference.tsx";
 import { AccountSettings, loadAuth } from "./Auth.tsx";
 import Chat, { type Ask, type Draft } from "./Chat.tsx";
-import { PAGE, chatHref, linkedAgent, pageAgent, pageHref, pageSession, type PanelLink, parsePanelLink } from "./panel-link.ts";
+import { PAGE, chatHref, linkedAgent, pageAgent, pageHref, pageSession, type PageLink, type PanelLink, parsePageLink, parsePanelLink } from "./panel-link.ts";
 import Pet, { BUILTIN, DEFAULT_PET } from "./Pet.tsx";
 import PetField from "./PetField.tsx";
 import Tasks from "./Tasks.tsx";
@@ -95,6 +95,15 @@ function Backdrop() {
  * screen and leaves the ways between screens out: no dock, no edges, no swipe and no hint.
  */
 const IN_PHONE_APP = typeof navigator !== "undefined" && /\bAISpaceMobile\//.test(navigator.userAgent);
+/**
+ * A host that draws its own way to the library and between the screens (the desktop client's bar,
+ * docs/electron-desktop.md): its page sets `data-panel-host="desktop"` on the root before the bundle
+ * runs. The library then leaves the row: the arrows, a swipe and the edges move between the screens
+ * only, and the library is reached by a page link (`#library`). The dock and its hint are not drawn,
+ * and the root says where the page is (`data-panel-page`: "library" or the screen's index;
+ * `data-panel-screens`: how many) for the host to show. Without the attribute nothing changes.
+ */
+const HOST_NAV = typeof document !== "undefined" && document.documentElement.dataset.panelHost === "desktop";
 /** A built-in tile opens its page in a new tab, as an app's does; the phone app has no tabs, so there it opens over the page. */
 const BUILTIN_PAGES = !IN_PHONE_APP;
 // A built-in page fills its tab (styles.css `.page-mode`).
@@ -259,9 +268,17 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   // fragment changes, then cleared, so the same link opens its window again. A chat link waits for
   // the agent list; its text joins the message field and is not sent.
   const [link, setLink] = useState<PanelLink | null>(null);
+  const [pageLink, setPageLink] = useState<PageLink | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   useEffect(() => {
     const read = () => {
+      const p = parsePageLink(location.hash);
+      if (p) {
+        history.replaceState(history.state, "", location.pathname + location.search);
+        // A new object each time: the same link twice still moves.
+        setPageLink({ ...p });
+        return;
+      }
       const l = parsePanelLink(location.hash);
       if (!l) return;
       history.replaceState(history.state, "", location.pathname + location.search);
@@ -566,6 +583,19 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     window.scrollTo({ top: 0 });
   };
   const goToScreen = (id: string) => go(rows.findIndex((s) => s.id === id));
+  // The screen shown last, for a host's "back to the screens" (`#screen`) and Escape in its library.
+  const lastScreen = useRef(0);
+  if (pos >= 0) lastScreen.current = pos;
+  /**
+   * One page left or right, for the arrows, a swipe and the edges. Under a host that draws the
+   * library apart (HOST_NAV) the row is the screens only: the first and last screens are its ends,
+   * and the library moves nowhere.
+   */
+  const step = (by: number) => {
+    if (!HOST_NAV) return go(pos + by);
+    if (pos === -1) return;
+    go(Math.max(0, pos + by));
+  };
   /** The library, with Add pointed at `target`, the search focused when `search` is set, and in add mode when `add` is. */
   const openLibrary = (target = HOME, search = false, add = false) => {
     void pullUsage();
@@ -588,6 +618,21 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     setDir("from-right");
     setPos(made.screens.length - 1);
   };
+  // A page link (`#library`, `#screen=<n>`, `#new-screen`), once the screens are known.
+  useEffect(() => {
+    if (!pageLink || !screens) return;
+    setPageLink(null);
+    if (pageLink.to === "library") openLibrary();
+    else if (pageLink.to === "new-screen") newScreen();
+    else go(Math.min(pageLink.n === null ? lastScreen.current : pageLink.n - 1, screens.length - 1));
+  }, [pageLink, screens]);
+  // Where the page is, for a host that shows it (HOST_NAV).
+  useEffect(() => {
+    if (!HOST_NAV || !screens) return;
+    const root = document.documentElement;
+    root.dataset.panelPage = pos === -1 ? "library" : String(pos);
+    root.dataset.panelScreens = String(screens.length);
+  }, [pos, screens?.length]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   useEffect(() => setConfirmDelete(false), [pos, editing]);
   const deleteScreen = (id: string) => {
@@ -628,8 +673,8 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     go(0);
     setOmniFocus((n) => n + 1);
   };
-  const keyState = useRef({ pos, floating, editing, go, focusOmnibox });
-  keyState.current = { pos, floating, editing, go, focusOmnibox };
+  const keyState = useRef({ pos, floating, editing, go, step, focusOmnibox });
+  keyState.current = { pos, floating, editing, go, step, focusOmnibox };
   useEffect(() => {
     const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
     const onKey = (e: KeyboardEvent) => {
@@ -643,10 +688,10 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       const emptySearch = e.target instanceof HTMLInputElement && e.target.classList.contains("lib-search") && !e.target.value;
       // Escape leaves edit mode, as the Done button does.
       if (e.key === "Escape" && k.editing && !k.floating) return setEditing(false);
-      if (e.key === "Escape" && k.pos === -1 && !k.floating && (emptySearch || !typing(e.target))) return k.go(0);
+      if (e.key === "Escape" && k.pos === -1 && !k.floating && (emptySearch || !typing(e.target))) return k.go(HOST_NAV ? Math.min(lastScreen.current, (screensRef.current?.length ?? 1) - 1) : 0);
       if (IN_PHONE_APP || k.floating || k.editing || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
-      if (e.key === "ArrowLeft") k.go(k.pos - 1);
-      else if (e.key === "ArrowRight") k.go(k.pos + 1);
+      if (e.key === "ArrowLeft") k.step(-1);
+      else if (e.key === "ArrowRight") k.step(1);
     };
     // A horizontal swipe moves one screen (phones and tablets have no edge to hover).
     let start: { x: number; y: number } | null = null;
@@ -660,7 +705,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       const dx = touch.clientX - start.x;
       const dy = touch.clientY - start.y;
       start = null;
-      if (Math.abs(dx) > 70 && Math.abs(dy) < Math.abs(dx) / 2) keyState.current.go(keyState.current.pos + (dx > 0 ? -1 : 1));
+      if (Math.abs(dx) > 70 && Math.abs(dy) < Math.abs(dx) / 2) keyState.current.step(dx > 0 ? -1 : 1);
     };
     document.addEventListener("keydown", onKey);
     document.addEventListener("touchstart", onStart, { passive: true });
@@ -995,7 +1040,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       <Backdrop />
       <div className={`shell${pos === -1 ? " wide" : ""}`}>
         {/* A phone has no dock: its buttons head the page instead (ScreenNav.tsx). */}
-        {screens && !IN_PHONE_APP && !PAGE && <PhoneNav pos={pos} names={rows.map(screenName)} onGo={go} onNew={newScreen} onSearch={searchLibrary} />}
+        {screens && !IN_PHONE_APP && !PAGE && !HOST_NAV && <PhoneNav pos={pos} names={rows.map(screenName)} onGo={go} onNew={newScreen} onSearch={searchLibrary} />}
         {pos === -1 ? (
           <section className={`screen ${dir}`} key="library">
             <h2>{t("screens.library")}</h2>
@@ -1042,7 +1087,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
           </section>
         ) : null}
       </div>
-      {screens && !IN_PHONE_APP && !PAGE && <ScreenNav pos={pos} names={rows.map(screenName)} onGo={go} onNew={newScreen} onSearch={searchLibrary} />}
+      {screens && !IN_PHONE_APP && !PAGE && <ScreenNav pos={pos} names={rows.map(screenName)} onGo={go} onNew={newScreen} onSearch={searchLibrary} hostNav={HOST_NAV} />}
       {layoutUnsaved && (
         <div className="lib-toast" role="alert">
           <span>{t("screens.notSaved")}</span>
