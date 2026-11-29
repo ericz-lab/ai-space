@@ -170,9 +170,17 @@ function safeUrl(url: string): URL | null {
   }
 }
 
+/** What went to the system browser in a test run (which opens none): the driven flows read it. */
+const sentToBrowser: string[] = [];
 function external(url: string): void {
   const safe = safeExternalUrl(url);
-  if (safe) void shell.openExternal(safe);
+  if (!safe) return;
+  if (quiet) {
+    sentToBrowser.push(safe);
+    say(`browser (not opened in a test run): ${safe}`);
+    return;
+  }
+  void shell.openExternal(safe);
 }
 
 // ---------------------------------------------------------------- state and navigation
@@ -1016,6 +1024,79 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     await sleep(800);
     const label = String(await win!.webContents.executeJavaScript(`document.querySelectorAll('.dk-wincontrols button')[1]?.getAttribute('aria-label') ?? 'none'`));
     return { ok: hub.get().window.maximized && label === t("windowRestore"), detail: `maximized ${hub.get().window.maximized}; middle button "${label}"` };
+  }
+  if (name === "popups") {
+    // An app's own windows: Present (a link with target=_blank on the app's origin) opens a window of
+    // the client with its opener; the presenter's Audience window answers its message; a link to
+    // another site goes to the browser; a script's window.open without a click opens nothing;
+    // fullscreen covers the window; closing the tab closes its windows.
+    const app = sp.monitor.apps.find((a) => a.ref === "slides");
+    if (!app) return { ok: false, detail: "no slides app" };
+    perform(openEntry(app, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
+    await sleep(1800);
+    const tab = views.tab(sp.conn.id, "app:slides");
+    if (!tab) return { ok: false, detail: "no tab" };
+    const wc = tab.view.webContents;
+    const click = async (w: Electron.WebContents, sel: string) => {
+      const r = (await within(w.executeJavaScript(`(() => { const r = document.querySelector(${JSON.stringify(sel)})?.getBoundingClientRect(); return r ? [r.left + r.width / 2, r.top + r.height / 2] : null; })()`), 3000)) as [number, number] | null | string;
+      if (!Array.isArray(r)) return false;
+      const [x, y] = [Math.round(r[0]), Math.round(r[1])];
+      w.sendInputEvent({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+      w.sendInputEvent({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+      return true;
+    };
+    const windows = () => views.popupsOf(sp.conn.id, "app:slides");
+    const out: string[] = [];
+    // A script's window.open, no click: nothing opens.
+    await within(wc.executeJavaScript(`void window.open("present")`), 2000);
+    await sleep(800);
+    const noGesture = windows().length;
+    out.push(`window.open without a click: ${noGesture} windows`);
+    // Another site: the browser.
+    const sent = sentToBrowser.length;
+    await click(wc, "#ext");
+    await sleep(900);
+    const ext = sentToBrowser.slice(sent).join(" ");
+    out.push(`another site: browser ${ext || "none"}, ${windows().length} windows`);
+    // Present: a window of the client, with its opener.
+    await click(wc, "#present");
+    await sleep(1800);
+    const presenter = windows()[0];
+    const by = presenter ? String(await within(presenter.webContents.executeJavaScript(`document.getElementById("by")?.textContent`), 3000)) : "no window";
+    out.push(`Present: ${windows().length} window, opened by ${by}, at ${presenter?.webContents.getURL() ?? ""}, ${presenter ? presenter.getSize().join("×") : ""}`);
+    // Audience from the presenter: a second window, and a message there and back.
+    let exchange = "no presenter";
+    if (presenter) {
+      await click(presenter.webContents, "#audience");
+      exchange = String(await within(presenter.webContents.executeJavaScript(`window.__exchange`), 6000));
+    }
+    const two = windows().length;
+    out.push(`Audience: ${two} windows, exchange ${exchange}`);
+    // Audience again: the window of that name is reused.
+    if (presenter) await click(presenter.webContents, "#audience");
+    await sleep(900);
+    const reused = windows().length;
+    out.push(`Audience again: ${reused} windows`);
+    // Fullscreen in the tab: the view covers the window; Escape returns.
+    await click(wc, "#fs");
+    await sleep(1500);
+    const [cw, ch] = win!.getContentSize();
+    const full = tab.view.getBounds();
+    const covered = full.x === 0 && full.y === 0 && full.width === cw && full.height === ch;
+    wc.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+    wc.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+    await sleep(1500);
+    const back = tab.view.getBounds();
+    const returned = back.y > 0;
+    out.push(`fullscreen: view ${full.width}×${full.height} at ${full.x},${full.y} of ${cw}×${ch}; after Escape at y ${back.y}`);
+    // Closing the tab closes its windows.
+    const all = windows();
+    views.close(sp.conn.id, "app:slides");
+    await sleep(800);
+    const closed = all.every((w) => w.isDestroyed());
+    out.push(`tab closed: windows closed ${closed}`);
+    const ok = noGesture === 0 && ext.includes("example.com/slides") && by === "the deck" && two === 2 && exchange === "pong:opener" && reused === 2 && covered && returned && closed;
+    return { ok, detail: out.join("; ") };
   }
   if (name === "switcher") {
     // The Panel tab's screen switcher open under the pointer, for its picture.

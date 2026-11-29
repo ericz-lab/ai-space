@@ -144,6 +144,7 @@ await shot("drive-terminal", { drive: "terminal" });
 await shot("drive-voice", { drive: "voice", extra: ["--fake-media"] });
 await shot("drive-builtins", { mode: "builtin", drive: "builtins" });
 await shot("drive-inbox", { drive: "inbox" });
+await shot("drive-popups", { drive: "popups" });
 for (const theme of ["light", "dark"] as const)
   for (const n of [1, 2, 6]) await shot(`screen-switcher-${n}-${theme}`, { theme, screens: n, drive: "switcher", wait: 300 });
 await shot("drive-screens", { drive: "screens" });

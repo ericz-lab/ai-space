@@ -59,10 +59,11 @@ export async function microphoneAllowed(platform: Platform): Promise<boolean> {
   return false;
 }
 
-/** Permissions of a session: the microphone for `allowed` origins only, clipboard writes, nothing else. */
+/** Permissions of a session: the microphone for `allowed` origins only, clipboard writes, HTML fullscreen, nothing else. */
 export function guardPermissions(ses: Session, platform: Platform, allowed: (requestingUrl: string, wc: WebContents | null) => boolean): void {
   ses.setPermissionRequestHandler((wc, permission, cb, details) => {
-    if (permission === "clipboard-sanitized-write") return cb(true);
+    // HTML fullscreen (a slide show, a video): the page's own button; Escape always leaves it.
+    if (permission === "clipboard-sanitized-write" || permission === "fullscreen") return cb(true);
     if (permission === "media") {
       const types = (details as { mediaTypes?: string[] }).mediaTypes ?? [];
       if (!types.length || types.some((t) => t !== "audio") || !allowed(details.requestingUrl ?? "", wc)) return cb(false);
@@ -72,7 +73,7 @@ export function guardPermissions(ses: Session, platform: Platform, allowed: (req
     cb(false);
   });
   ses.setPermissionCheckHandler((wc, permission, requestingOrigin, details) => {
-    if (permission === "clipboard-sanitized-write") return true;
+    if (permission === "clipboard-sanitized-write" || permission === "fullscreen") return true;
     if (permission === "media" && (details as { mediaType?: string }).mediaType === "audio") return allowed(requestingOrigin, wc);
     return false;
   });

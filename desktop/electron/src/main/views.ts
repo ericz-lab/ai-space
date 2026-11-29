@@ -12,10 +12,10 @@
  * whose process ends is loaded again after a wait (core's `crashReload`). Certificate errors are
  * never bypassed.
  */
-import { type BrowserWindow, nativeImage, type NativeImage, WebContentsView } from "electron";
+import { type BrowserWindow, type HandlerDetails, nativeImage, type NativeImage, type WebContents, WebContentsView, type WindowOpenHandlerResponse } from "electron";
 import { crashReload, decideNavigation } from "../../../linux/src/core/navigation.ts";
 import { origin, sameOrigin } from "../../../linux/src/core/url.ts";
-import { blankProblem, browserUrl, failProblem, type LoadProblem, type PageProbe, PROBE_SCRIPT, type Rect, responseProblem, viewKey, viewRect } from "../shared/app-view.ts";
+import { blankProblem, browserUrl, decidePopup, failProblem, GESTURE_MS, type LoadProblem, type PageProbe, popupSize, PROBE_SCRIPT, type Rect, responseProblem, viewKey, viewRect } from "../shared/app-view.ts";
 
 /** How long after a load, and between, the tab looks at a page that may show nothing; how long a look waits for the page. */
 const BLANK_LOOK_MS = 4000;
@@ -40,7 +40,14 @@ type Tab = {
   crashes: number[];
   /** Loads finished so far: a look at a blank page belongs to one load. */
   loads?: number;
+  /** Windows its pages opened on the app's own origin (`decidePopup`), with their names. */
+  popups: { win: BrowserWindow; name: string }[];
+  /** The page is in HTML fullscreen: its view covers the whole window, bar included. */
+  fullscreen?: boolean;
 };
+
+/** Inputs that count as the person's gesture for a new window. */
+const GESTURE_INPUTS = new Set(["mouseDown", "mouseUp", "keyDown", "rawKeyDown", "char", "gestureTap", "touchStart", "touchEnd"]);
 
 export type ViewsOptions = {
   platform: Platform;
@@ -67,6 +74,11 @@ export class Views {
 
   constructor(private readonly o: ViewsOptions) {}
 
+  /** The windows open for a tab's pages (a driven flow checks them). */
+  popupsOf(connId: string, id: string): BrowserWindow[] {
+    return (this.tab(connId, id)?.popups ?? []).map((p) => p.win).filter((w) => !w.isDestroyed());
+  }
+
   attach(win: BrowserWindow): void {
     this.win = win;
     win.on("resize", () => this.layout());
@@ -88,7 +100,11 @@ export class Views {
 
   /** The address a tab opened, by its page (the microphone's rule, src/main/spaces.ts). */
   homeOf(wc: { id: number }): string | undefined {
-    for (const list of [...this.tabs.values(), [...this.signins.values()]]) for (const t of list) if (this.alive(t) && t.view.webContents.id === wc.id) return t.home;
+    for (const list of [...this.tabs.values(), [...this.signins.values()]])
+      for (const t of list) {
+        if (this.alive(t) && t.view.webContents.id === wc.id) return t.home;
+        if (t.popups.some((p) => !p.win.isDestroyed() && p.win.webContents.id === wc.id)) return t.home;
+      }
     return undefined;
   }
 
@@ -203,6 +219,76 @@ export class Views {
   }
 
   /**
+   * The new windows of a page of a tab (the tab's own, or a window it opened): the decision, then
+   * the window opened by Chromium itself (`allow`), so `window.opener`, `postMessage` and
+   * BroadcastChannel work between them, on the tab's session with a tab's hardening, the same
+   * rules again for its own links and windows, and closed with the tab.
+   */
+  private windowsOf(space: Space, tab: Tab, wc: WebContents, home: string): void {
+    let input = 0;
+    wc.on("input-event", (_e, i) => {
+      if (GESTURE_INPUTS.has(i.type)) input = Date.now();
+    });
+    const leave = (url: string) => (/^https?:/i.test(url) ? this.o.openLink(space.conn.id, url) : this.o.openExternal(url));
+    wc.setWindowOpenHandler((d: HandlerDetails): WindowOpenHandlerResponse => {
+      tab.popups = tab.popups.filter((p) => !p.win.isDestroyed());
+      const name = d.frameName && !/^_(blank|self|parent|top)$/i.test(d.frameName) ? d.frameName : "";
+      const same = name ? tab.popups.find((p) => p.name === name) : undefined;
+      const decision = decidePopup({ url: d.url, from: wc.getURL() || home, home, gesture: Date.now() - input < GESTURE_MS, open: tab.popups.length, named: !!same });
+      if (decision !== "window") this.o.log(`view: ${tab.id} new window ${decision}`);
+      if (decision === "external") leave(d.url);
+      if (decision === "reuse" && same) {
+        if (d.url && !/^about:blank/i.test(d.url)) void same.win.loadURL(d.url).catch(() => {});
+        same.win.show();
+        same.win.focus();
+      }
+      if (decision !== "window") return { action: "deny" };
+      return {
+        action: "allow",
+        outlivesOpener: false,
+        overrideBrowserWindowOptions: {
+          ...popupSize(d.features),
+          title: tab.title,
+          show: !this.o.quiet,
+          autoHideMenuBar: true,
+          backgroundColor: this.o.background(),
+          webPreferences: {
+            sandbox: true,
+            contextIsolation: true,
+            nodeIntegration: false,
+            nodeIntegrationInSubFrames: false,
+            webSecurity: true,
+            allowRunningInsecureContent: false,
+            webviewTag: false,
+            spellcheck: false,
+            navigateOnDragDrop: false,
+            safeDialogs: true,
+            backgroundThrottling: !this.o.quiet,
+            devTools: this.o.devTools,
+          },
+        },
+      };
+    });
+    wc.on("did-create-window", (child, d) => {
+      const name = d.frameName && !/^_(blank|self|parent|top)$/i.test(d.frameName) ? d.frameName : "";
+      tab.popups.push({ win: child, name });
+      child.on("closed", () => {
+        tab.popups = tab.popups.filter((p) => p.win !== child);
+      });
+      const cwc = child.webContents;
+      cwc.on("will-navigate", (e) => {
+        const n = decideNavigation({ url: e.url, isMainFrame: e.isMainFrame, isLinkActivation: true, opensNewWindow: false, fromHomePage: sameOrigin(cwc.getURL() || home, home) }, home);
+        if (n === "allow") return;
+        e.preventDefault();
+        if (n === "external") leave(e.url);
+      });
+      cwc.on("will-attach-webview", (e) => e.preventDefault());
+      this.windowsOf(space, tab, cwc, home);
+      this.o.log(`view: ${tab.id} opened a window (${tab.popups.length} open)`);
+    });
+  }
+
+  /**
    * A loaded page that shows nothing (no text, nothing drawn) or never answers is not left as a bare
    * ground: two looks a few seconds apart (app-view.ts `blankProblem`), then the tab's card with
    * Reload and Open in Browser. A new load starts the looks again.
@@ -240,6 +326,7 @@ export class Views {
   }
 
   private destroy(t: Tab): void {
+    for (const p of t.popups.splice(0)) if (!p.win.isDestroyed()) p.win.close();
     if (this.attached === t.view) {
       this.attached = null;
       try {
@@ -272,7 +359,7 @@ export class Views {
       },
     });
     view.setBackgroundColor(this.o.background());
-    const tab: Tab = { id: t.id, connId: space.conn.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), home: t.url, space: space.conn.url, view, loading: true, problem: null, crashes: [] };
+    const tab: Tab = { id: t.id, connId: space.conn.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), home: t.url, space: space.conn.url, view, loading: true, problem: null, crashes: [], popups: [] };
     const wc = view.webContents;
     const home = origin(t.url) ?? t.url;
     const onHome = () => sameOrigin(wc.getURL() || t.url, home);
@@ -286,14 +373,17 @@ export class Views {
       e.preventDefault();
       if (d === "external") leave(e.url);
     });
-    wc.setWindowOpenHandler(({ url }) => {
-      const d = decideNavigation({ url, isMainFrame: true, isLinkActivation: true, opensNewWindow: true, fromHomePage: onHome() }, home);
-      if (d === "external" || d === "allow") {
-        // A page of the tab's own origin opens in the tab itself, as the old app view did; anything else leaves.
-        if (sameOrigin(url, home)) void wc.loadURL(url).catch(() => {});
-        else leave(url);
-      }
-      return { action: "deny" };
+    // A new window the page asks for: a window of the client on the app's own origin, the browser
+    // for anything else, nothing without the person's gesture (app-view.ts `decidePopup`).
+    this.windowsOf(space, tab, wc, home);
+    // HTML fullscreen (a slide show, a video): the view covers the whole window, bar included; Escape returns.
+    wc.on("enter-html-full-screen", () => {
+      tab.fullscreen = true;
+      this.layout();
+    });
+    wc.on("leave-html-full-screen", () => {
+      tab.fullscreen = false;
+      this.layout();
     });
     wc.on("will-attach-webview", (e) => e.preventDefault());
     wc.on("did-start-loading", () => {
@@ -388,7 +478,8 @@ export class Views {
     if (!win || win.isDestroyed()) return;
     const tab = this.active;
     const [width, height] = win.getContentSize();
-    const r = tab && !tab.problem && !this.frozen && this.alive(tab) ? viewRect(this.rect, { width: width ?? 0, height: height ?? 0 }) : null;
+    const content = { width: width ?? 0, height: height ?? 0 };
+    const r = tab && !tab.problem && !this.frozen && this.alive(tab) ? (tab.fullscreen ? viewRect({ x: 0, y: 0, ...content }, content) : viewRect(this.rect, content)) : null;
     const want = tab && r ? tab.view : null;
     if (this.attached && this.attached !== want) {
       const old = this.attached;

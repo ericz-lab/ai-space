@@ -199,6 +199,29 @@ keeps one WebKit data store per connection. There are no bearer tokens.
   session. A Space reached by its public address gives public addresses, and its apps open there.
 - **Other origins**: a link a person clicks to another origin leaves for that app's tab or the
   system browser.
+- **An app's own windows.** A new window an app's tab asks for (`window.open`, a link with
+  `target=_blank`), or one of the windows it opened asks for, is decided in
+  `src/shared/app-view.ts` `decidePopup`:
+  - on the app's own origin (its own host or loopback port; the page that asks is on it too), after
+    a click or key of the person's in that page within 5 s: a **window of the client**. Chromium
+    opens it (`setWindowOpenHandler` → `allow`), so `window.opener`, `postMessage` and
+    BroadcastChannel work between the two (a presenter view and its audience window). It is on the
+    Space's session with a tab's hardening (sandbox, context isolation, no Node, no preload, no
+    webview), the same rules for its own links and windows, and the same microphone rule (the
+    app's origin). Its size is the `width`/`height` the page asks for, kept between 320 × 240 and
+    3840 × 2400, else 1100 × 760; its title is the page's; nothing about it is remembered;
+  - a window name already open for that tab (`window.open(url, "audience")`) is loaded again and
+    brought forward rather than opened twice; a tab keeps at most 4 such windows;
+  - another origin: the system browser, as before; no gesture (a script's own `window.open`):
+    nothing;
+  - the windows close with their tab, with the Space's tabs when it is signed out or removed, and
+    when the client quits; hiding the main window leaves them open. The panel's frame keeps its
+    own rule (its links).
+  The native Mac client keeps the old rule (a page of the app's origin opens in the tab itself,
+  everything else in the browser).
+- **HTML fullscreen** (`requestFullscreen`, a slide show, a video) is allowed in tabs and these
+  windows. In a tab the window goes full screen and the tab's view covers it, bar included; Escape
+  returns.
 - **Sign Out** (Preferences › Connections, or removing a Space with "also remove its saved
   sign-in") clears the partition and the panel's kept answers.
 - A page whose process ends is loaded again after a wait, as core's `crashReload` decides.
@@ -617,6 +640,14 @@ no fixture for.
   - `voice` (with `--fake-media`, Chromium's made-up microphone): the command box's mic button
     records and the transcript comes back;
   - `direct-local`: a Space on this computer, its app's tile on loopback, the tab, its microphone.
+  - `popups` (the fake Space's Slides app): a script's `window.open` without a click opens nothing,
+    a link to another site goes to the browser (recorded, not opened, in a test run), Present opens
+    a window of the client whose page has its opener, the presenter's Audience opens a second
+    window and the two exchange a message, Audience again reuses it, the Fullscreen button makes
+    the tab's view cover the window and Escape brings the bar back, and closing the tab closes both
+    windows;
+  - `inbox`: three unread threads read with Mark all read in the panel's Inbox; the bar's badge,
+    the Inbox tile, the tray's title and the Dock's count are 0 within 3 s;
 - **Quick Chat pictures** (`--only='^quick-chat-'`) show it empty, with a draft, streaming, at an
   approval, replied, and with the agent list, in light and dark. They come from hidden runs that
   drive the real page against the fake Space's scripted chat ("slow" streams, "approval" asks).

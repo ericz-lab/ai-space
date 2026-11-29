@@ -110,3 +110,50 @@ export function downloadName(raw: string, taken: (name: string) => boolean): str
   for (let i = 1; taken(name) && i < 1000; i++) name = `${stem} (${i})${ext}`;
   return name;
 }
+
+/** At most this many windows an app's tab (with the windows it opened) keeps open at once. */
+export const POPUP_MAX = 4;
+/** An input of the person's this recent makes a page's request for a window a gesture (Chromium's transient activation). */
+export const GESTURE_MS = 5000;
+
+/** A page of an app's tab (or a window it opened) asks for a new window (`window.open`, `target=_blank`). */
+export type PopupAsk = {
+  url: string;
+  /** The address of the page that asks. */
+  from: string;
+  /** The tab's own address: the app's origin. */
+  home: string;
+  /** The person clicked or typed in that page within GESTURE_MS. */
+  gesture: boolean;
+  /** Windows this tab has open now. */
+  open: number;
+  /** A window of that name (`window.open(url, name)`) is open for this tab. */
+  named: boolean;
+};
+
+/**
+ * Where a new window an app asks for goes: "window", a window of the client (same origin as the
+ * app and the page that asks, after the person's gesture, under POPUP_MAX); "reuse", the window of
+ * that name, loaded again; "external", the system browser (another origin, as before); "deny",
+ * nothing (no gesture: no popup storms; or too many windows). An empty address or about:blank is
+ * the asking page's own (a window the page fills itself).
+ */
+export type PopupDecision = "window" | "reuse" | "external" | "deny";
+export function decidePopup(a: PopupAsk): PopupDecision {
+  if (!a.gesture) return "deny";
+  const blank = a.url === "" || /^about:blank(?:[?#]|$)/i.test(a.url);
+  const own = sameOrigin(a.from, a.home) && (blank || sameOrigin(a.url, a.home));
+  if (!own) return blank ? "deny" : "external";
+  if (a.named) return "reuse";
+  return a.open < POPUP_MAX ? "window" : "deny";
+}
+
+/** A new window's size from `window.open`'s features (`width=…,height=…`), kept sensible; 1100 × 760 without them. */
+export function popupSize(features: string): { width: number; height: number } {
+  const get = (k: string) => {
+    const m = new RegExp(`(?:^|[,\\s])${k}\\s*=\\s*(\\d{1,5})`, "i").exec(features);
+    return m ? Number(m[1]) : undefined;
+  };
+  const clamp = (v: number | undefined, lo: number, hi: number, d: number) => (v === undefined ? d : Math.min(hi, Math.max(lo, v)));
+  return { width: clamp(get("width") ?? get("innerWidth"), 320, 3840, 1100), height: clamp(get("height") ?? get("innerHeight"), 240, 2400, 760) };
+}

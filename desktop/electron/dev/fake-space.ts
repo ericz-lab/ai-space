@@ -143,6 +143,8 @@ export const FIXTURE = {
     { id: "keep", name: "keep", title: "Keep", icon: "📌", url: "/apps/keep/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
     { id: "ai-todo", name: "ai-todo", title: "Todo", icon: "📋", url: "/apps/ai-todo/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
     { id: "ai-design", name: "ai-design", title: "Design Studio", icon: "🎨", url: "/apps/ai-design/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
+    // A slide app that presents in windows of its own (a presenter view and an audience window that talk).
+    { id: "slides", name: "slides", title: "Slides", icon: "🖥️", url: "/apps/slides/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
     // An app whose page loads and shows nothing (a bare ground): its tab must say so, with Reload.
     { id: "blank", name: "blank", title: "Blank", icon: "⬜", url: "/apps/blank/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
   ],
@@ -254,6 +256,32 @@ const appPage = (title: string, url: string) => `<!doctype html><html><head><met
 <body><header>${title}</header><main><p>An app of the fake Space, at <code>${url}</code>.</p>
 <ul><li>Groceries for the weekend</li><li>Ideas for the talk</li><li>Books to read</li></ul>
 <p><a href="page2">A page of the same app</a> · <a href="https://example.com/">A link to another site</a></p></main></body></html>`;
+
+/**
+ * The slide app's pages: the deck (Present opens the presenter view in a new window of the same
+ * origin, keeping its opener (`rel=opener`; a bare target=_blank has none, as in any browser)); a link to another site; a fullscreen button), the presenter view (Audience opens the
+ * audience window by name and they exchange a message: `window.__exchange`) and the audience window.
+ */
+const slidesPage = (sub: string) => {
+  const head = (t: string) => `<!doctype html><html><head><meta charset="utf-8"><title>${t}</title><style>body{font:15px/1.5 system-ui,sans-serif;margin:0;padding:24px 28px;background:#fffdf7;color:#222}a,button{font:inherit;margin-right:12px}</style></head><body>`;
+  if (sub === "present")
+    return `${head("Slides · presenter")}<h1>Presenter view</h1><p>Opened by: <b id="by"></b></p><button id="audience">Audience</button><p id="log"></p>
+<script>
+document.getElementById("by").textContent = window.opener ? "the deck" : "nobody";
+window.__exchange = new Promise((done) => {
+  window.addEventListener("message", (e) => { if (String(e.data).startsWith("pong:")) { document.getElementById("log").textContent = e.data; done(e.data); } });
+});
+document.getElementById("audience").onclick = () => {
+  const w = window.open("audience", "audience", "width=800,height=500");
+  const ping = setInterval(() => { try { w.postMessage("ping", location.origin); } catch {} }, 200);
+  window.__exchange.then(() => clearInterval(ping));
+};
+</script></body></html>`;
+  if (sub === "audience")
+    return `${head("Slides · audience")}<h1>Audience</h1><p id="got"></p>
+<script>window.addEventListener("message", (e) => { if (e.data === "ping" && e.origin === location.origin) { document.getElementById("got").textContent = "ping from " + (e.source === window.opener ? "the presenter" : "?"); e.source.postMessage("pong:" + (window.opener ? "opener" : "none"), e.origin); } });</script></body></html>`;
+  return `${head("Slides")}<h1>A deck</h1><p><a id="present" href="present" target="_blank" rel="opener">Present</a><a id="ext" href="https://example.com/slides" target="_blank">Another site</a><button id="fs" onclick="document.documentElement.requestFullscreen()">Fullscreen</button></p></body></html>`;
+};
 
 const parseCookies = (h: string | null) => Object.fromEntries((h ?? "").split(/;\s*/).filter(Boolean).map((p) => [p.split("=")[0]!, p.slice(p.indexOf("=") + 1)]));
 
@@ -558,6 +586,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
       const app = /^\/apps\/([a-z-]+)\/(.*)$/.exec(path);
       if (app) {
         const a = FIXTURE.apps.find((x) => x.name === app[1]);
+        if (a?.name === "slides") return new Response(slidesPage(app[2] ?? ""), { headers: { "content-type": "text/html; charset=utf-8" } });
         if (a?.name === "blank") return new Response(`<!doctype html><html><head><meta charset="utf-8"><title>Blank</title></head><body style="margin:0;background:#ece8ff"></body></html>`, { headers: { "content-type": "text/html; charset=utf-8" } });
         if (a) return new Response(appPage(app[2] === "page2" ? `${a.title} · page 2` : a.title, path), { headers: { "content-type": "text/html; charset=utf-8" } });
       }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { clientOf } from "../../../../src/space/feedback/client.ts";
-import { blankProblem, browserUrl, downloadName, failProblem, responseProblem, viewKey, viewRect } from "./app-view.ts";
+import { blankProblem, browserUrl, decidePopup, downloadName, failProblem, POPUP_MAX, popupSize, responseProblem, viewKey, viewRect } from "./app-view.ts";
 import { parseFlags, windowless } from "./flags.ts";
 import { pickLang, t, tableKeys } from "./i18n.ts";
 import { installCommand, installerSource, installPath, scriptName, scriptProblem } from "./install.ts";
@@ -233,5 +233,41 @@ describe("writes that change the counts", () => {
   test("inbox, runs, the catalogue and sign-in are read again at once; other writes wait", () => {
     for (const p of ["/api/inbox/read-all", "/api/inbox/mark", "/api/agents/notes/writer/chat", "/api/apps/notes/uninstall", "/api/app-catalog/install", "/api/auth/login", "/api/panel/packages", "/api/orders"]) expect(writeChangesLive(p)).toBe(true);
     for (const p of ["/api/panel/layout", "/api/model/gateway", "/api/inboxes", "/api/panel/usage/device", "/api/authx"]) expect(writeChangesLive(p)).toBe(false);
+  });
+});
+
+describe("an app's new windows", () => {
+  const home = "http://127.0.0.1:4100/";
+  const ask = (o: Partial<Parameters<typeof decidePopup>[0]>) => decidePopup({ url: "http://127.0.0.1:4100/present", from: "http://127.0.0.1:4100/deck/1", home, gesture: true, open: 0, named: false, ...o });
+  test("its own origin after a gesture: a window of the client", () => {
+    expect(ask({})).toBe("window");
+    expect(ask({ url: "about:blank" })).toBe("window");
+    expect(ask({ url: "" })).toBe("window");
+    expect(ask({ url: "https://slides.example.com/present", from: "https://slides.example.com/", home: "https://slides.example.com/deck" })).toBe("window");
+  });
+  test("no gesture: nothing, whatever the address", () => {
+    expect(ask({ gesture: false })).toBe("deny");
+    expect(ask({ gesture: false, url: "https://example.com/" })).toBe("deny");
+  });
+  test("another origin goes to the browser; another port is another origin", () => {
+    expect(ask({ url: "https://example.com/" })).toBe("external");
+    expect(ask({ url: "http://127.0.0.1:4101/present" })).toBe("external");
+    expect(ask({ url: "mailto:a@b.c" })).toBe("external");
+  });
+  test("a page that left the app's origin opens no window of the client", () => {
+    expect(ask({ from: "https://elsewhere.example/" })).toBe("external");
+    expect(ask({ from: "https://elsewhere.example/", url: "about:blank" })).toBe("deny");
+  });
+  test("a named window is reused; past the cap nothing opens", () => {
+    expect(ask({ named: true })).toBe("reuse");
+    expect(ask({ named: true, open: POPUP_MAX })).toBe("reuse");
+    expect(ask({ open: POPUP_MAX - 1 })).toBe("window");
+    expect(ask({ open: POPUP_MAX })).toBe("deny");
+  });
+  test("the size the page asks for, kept sensible", () => {
+    expect(popupSize("")).toEqual({ width: 1100, height: 760 });
+    expect(popupSize("width=800,height=600,noopener")).toEqual({ width: 800, height: 600 });
+    expect(popupSize("popup, width=10, height=99999")).toEqual({ width: 320, height: 2400 });
+    expect(popupSize("innerWidth=900")).toEqual({ width: 900, height: 760 });
   });
 });
