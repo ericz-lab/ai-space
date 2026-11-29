@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { resolveUrl } from "../../../linux/src/core/url.ts";
 import { BRAND } from "../brand.ts";
-import { parseFlags } from "../shared/flags.ts";
+import { dictateOnly, parseFlags } from "../shared/flags.ts";
 import { type Key, pickLang, t as translate, type Vars } from "../shared/i18n.ts";
 import { badgeCount } from "../shared/live.ts";
 import { buildMenu, type MenuSpec } from "../shared/menu.ts";
@@ -41,6 +41,8 @@ import { SocketBridge, trustSystemCertificates } from "./ws-bridge.ts";
 declare const __VERSION__: string;
 
 const flags = parseFlags(process.argv);
+// `--dictate` alone (voice input) starts as `--hidden` does: the window is made but not shown.
+if (dictateOnly(process.argv)) flags.hidden = true;
 const platform = asPlatform(process.platform);
 const drawn = flags.platform ?? platform;
 const quiet = !!flags.screenshot;
@@ -566,7 +568,7 @@ app.on("second-instance", (_e, argv) => {
     openKey(asked.open);
   }
   // `--dictate` alone is voice's (features/voice.ts toggles a recording): the window stays as it is.
-  if (!link && !asked.route && !asked.open && !argv.includes("--dictate")) showWindow();
+  if (!link && !asked.route && !asked.open && !dictateOnly(argv)) showWindow();
   for (const l of secondListeners) l(argv);
 });
 

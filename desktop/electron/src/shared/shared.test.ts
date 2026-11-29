@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { clientOf } from "../../../../src/space/feedback/client.ts";
 import { browserUrl, downloadName, failProblem, responseProblem, viewKey, viewRect } from "./app-view.ts";
-import { parseFlags } from "./flags.ts";
+import { dictateOnly, parseFlags } from "./flags.ts";
 import { pickLang, t, tableKeys } from "./i18n.ts";
 import { installCommand, installerSource, installPath, scriptName, scriptProblem } from "./install.ts";
 import { badgeCount, badgeText, decodeLiveInbox, decodeRuns } from "./live.ts";
@@ -62,6 +62,13 @@ describe("flags", () => {
     const f = parseFlags(["electron", ".", "--user-data=/tmp/x", "--size=1280x800", "--theme=dark", "--local-ports=1,8700,x", "--hidden", "--drive=signin-access"]);
     expect(f).toMatchObject({ userData: "/tmp/x", size: { width: 1280, height: 800 }, theme: "dark", localPorts: [1, 8700], hidden: true, devtools: false, shotWait: 800, drive: "signin-access" });
     expect(parseFlags([]).localPorts).toBeUndefined();
+  });
+  test("`--dictate` alone shows no window; with a link, a route or an entry it does", () => {
+    expect(dictateOnly(["electron", ".", "--dictate"])).toBe(true);
+    expect(dictateOnly(["electron", "."])).toBe(false);
+    expect(dictateOnly(["electron", ".", "--dictate", "aispace://inbox"])).toBe(false);
+    expect(dictateOnly(["electron", ".", "--dictate", "--route=/preferences/voice"])).toBe(false);
+    expect(dictateOnly(["electron", ".", "--dictate", "--open=app:notes"])).toBe(false);
   });
 });
 

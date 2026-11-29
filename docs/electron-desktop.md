@@ -174,7 +174,10 @@ With no saved Space the window offers two ways in:
   - `inbox`
   - `chat?agent=&text=`: the text is a draft and is never sent.
 - **Second launch.** A second launch hands over its `aispace://` link, `--route` and `--open` to
-  the running client, then exits.
+  the running client, then exits. With none of them the window is shown.
+- **`--dictate`** toggles voice input ([Voice in any app](#voice-in-any-app)). Asked alone it shows
+  no window, at the first launch (the window is made hidden) and from a second launch, so the words
+  go into the app in front; beside a link, `--route` or `--open` those still show it.
 - **Close** is Cmd/Ctrl+W (on macOS in the Window menu): it hides the window.
 - **Open at login** starts the client hidden. It is a login item on macOS and Windows, and an XDG
   autostart entry on Linux.

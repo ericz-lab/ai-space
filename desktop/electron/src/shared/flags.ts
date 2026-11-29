@@ -23,6 +23,9 @@
  *   --local-ports=<p,…>    the ports the first launch asks on this computer instead of the workspace's
  *   --devtools             allow the developer tools (View menu)
  *   --hidden               start in the tray, no window (launch at login passes it)
+ *
+ * Not a developer flag: `--dictate` toggles voice input (features/voice.ts); asked alone, at the first
+ * launch or a second one, it leaves the window as it is (`dictateOnly`).
  */
 import type { Platform } from "./platform.ts";
 
@@ -44,6 +47,7 @@ export type Flags = {
   hidden: boolean;
   fakeMedia: boolean;
   selftest: boolean;
+  dictate: boolean;
 };
 
 export function parseFlags(argv: readonly string[]): Flags {
@@ -79,5 +83,16 @@ export function parseFlags(argv: readonly string[]): Flags {
     hidden: has("hidden"),
     fakeMedia: has("fake-media"),
     selftest: has("selftest"),
+    dictate: has("dictate"),
   };
+}
+
+/**
+ * A launch that asks only for `--dictate`: no `aispace://` link, `--route` or `--open` beside it. It
+ * shows no window (at the first launch the window is made hidden), so the words go into the app in
+ * front and not into this client's own window.
+ */
+export function dictateOnly(argv: readonly string[]): boolean {
+  const f = parseFlags(argv);
+  return f.dictate && !f.route && !f.open && !argv.some((a) => /^aispace:/i.test(a));
 }
