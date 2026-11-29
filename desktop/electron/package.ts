@@ -18,7 +18,8 @@
  * installer, the Linux .desktop file). macOS gets the microphone's usage text (a Space's voice
  * input, and holding a key to talk in any app) and the entitlement a signed, hardened build needs
  * to open it. The native key hook of voice (uiohook-napi, src/main/voice-keys.ts) ships its
- * prebuilt .node files; they are unpacked from the asar (a native module cannot load from inside it).
+ * prebuilt .node files; they are unpacked from the asar (a native module cannot load from inside it),
+ * as is dist/native/ (Windows' foreground watch, a PowerShell script PowerShell must read from disk).
  */
 import { join, resolve } from "node:path";
 import { build, Platform, type Configuration } from "electron-builder";
@@ -50,7 +51,7 @@ export function config(version: string, iconDir: string): Configuration {
     protocols: [{ name: BRAND.name, schemes: ["aispace"] }],
     extraMetadata: { name: BRAND.executable, productName: BRAND.name, version, main: "dist/main.cjs" },
     asar: true,
-    asarUnpack: ["**/node_modules/uiohook-napi/**"],
+    asarUnpack: ["**/node_modules/uiohook-napi/**", "dist/native/**"],
     artifactName: `${BRAND.executable}-desktop-\${version}-\${os}-\${arch}.\${ext}`,
     mac: {
       target: dirOnly ? [both("dir", [process.arch === "arm64" ? "arm64" : "x64"])] : [both("dmg", ["arm64", "x64"]), both("zip", ["arm64", "x64"])],

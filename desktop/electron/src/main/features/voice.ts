@@ -6,7 +6,10 @@
  *   app in front, else the clipboard).
  * - **Hold a second key** for a spoken note: the words go to an app of the Space
  *   (`POST /api/capture/text|image?to=`), with a screenshot when it takes pictures.
- * - **`ai-space --dictate`** toggles a recording where no key hook can run (Wayland).
+ * - **Under Wayland** the keys are shortcuts of xdg-desktop-portal's GlobalShortcuts
+ *   (src/main/linux/portal-keys.ts): the system reports their press and release. Where the portal
+ *   has none, **`ai-space --note`** and **`--dictate`**, bound to keys in the desktop's settings,
+ *   toggle a recording (src/shared/key-modes.ts says which one is in use, and Preferences shows it).
  * - **Try it** in Preferences shows what the Space heard, without pasting.
  *
  * The flow is src/main/voice-flow.ts (core's `LiveSession` underneath), the keys
@@ -18,19 +21,29 @@
  * `--voice-wav=<file>` as the microphone, and prints what would be pasted or sent
  * (`[voice] …`), never pasting (`--voice-hold=<ms>` how long the key is held, `--voice-cookie=
  * <name>=<value>` a cookie put in the Space's session first, `tap` a press too short to count);
- * `--voice-shots=<dir>` saves the overlay in each of its states.
+ * `--voice-shots=<dir>` saves the overlay in each of its states. With `--desktop-selftest`
+ * (src/main/desktop-selftest.ts) the keys are real (the native hook, or the portal under Wayland)
+ * while the microphone is the WAV and nothing is pasted or put on the clipboard.
  */
-import { app, clipboard } from "electron";
+import { app, clipboard, powerMonitor } from "electron";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { voiceCode } from "../../core/voice.ts";
-import { applyVoicePatch, type CaptureTarget, keysClash, type OverlayState, overlayView, type OverlayWords, parseVoiceSettings, pasteKeys, takesShot, targetTitle, textTargets, type VoicePatch, type VoiceSettings } from "../../shared/dictation.ts";
+import { applyVoicePatch, type CaptureTarget, captureTarget, keysClash, type OverlayState, overlayView, type OverlayWords, parseVoiceSettings, pasteKeys, takesShot, targetTitle, textTargets, type VoicePatch, type VoiceSettings } from "../../shared/dictation.ts";
 import { HOOK_CODE, holdKeyLabel, holdKeys, type HoldKeyId, toggleAction } from "../../shared/hold-key.ts";
+import { type KeyMechanism, keyMechanism, type KeySession, keySession } from "../../shared/key-modes.ts";
+import { BRAND } from "../../brand.ts";
+import { DBusConnection } from "../linux/dbus.ts";
+import type { PortalState } from "../linux/global-shortcuts.ts";
+import { PortalKeys } from "../linux/portal-keys.ts";
+import { macFlagsProbe } from "../mac/flags-probe.ts";
+import { ForegroundWatch } from "../win/foreground.ts";
+import { selftestHooks } from "../selftest-hooks.ts";
 import type { Result } from "../../shared/ipc.ts";
 import { wavTo16k } from "../../shared/audio.ts";
 import type { Ctx, Feature } from "../ctx.ts";
 import { type FlowDeps, type MicEvents, type VoiceKey, VoiceFlow } from "../voice-flow.ts";
-import { isWayland, KeyHook, type HookStatus } from "../voice-keys.ts";
+import { type HoldBinding, isWayland, KeyHook, type HookStatus } from "../voice-keys.ts";
 import { VoiceOverlay } from "../voice-overlay.ts";
 import { sessionCookies } from "../protocol.ts";
 import { spaceSocketHeaders, spaceSocketUrl } from "../space-socket.ts";
@@ -44,11 +57,21 @@ export type VoiceView = {
   clash: boolean;
   hook: HookStatus;
   wayland: boolean;
-  /** The command to bind under Wayland. */
+  /** How the keys reach the client on this desktop, and why (src/shared/key-modes.ts). */
+  session: KeySession;
+  mode: KeyMechanism;
+  /** The commands to bind where a key cannot be held (Wayland without the portal's shortcuts, or any desktop shortcut). */
   dictateCommand: string;
+  noteCommand: string;
+  /** When each key was last seen pressed (Preferences' first-use check), ms since the epoch. */
+  seen: { dictation?: number; notes?: number };
+  /** Windows: this layout's Right Alt is AltGr (Left Ctrl + Right Alt). */
+  altGr: boolean;
+  /** Windows: an app running as administrator is in front: no key reaches the hook. */
+  elevated?: string;
   permissions: Permissions;
   space?: string;
-  targets: { state: "idle" | "loading" | "ok" | "failed"; list: { id: string; title: string; image: boolean }[]; error?: string };
+  targets: { state: "idle" | "loading" | "ok" | "failed"; list: { id: string; title: string; image: boolean }[]; error?: string; chosen?: string };
   trial: { phase: "idle" | "listening" | "working" | "done"; text?: string; error?: string };
 };
 
@@ -59,6 +82,8 @@ declare module "../../shared/ipc.ts" {
     "voice.permission": (kind: PermissionKind, action: "open" | "ask") => Result<true>;
     "voice.try": (action: "start" | "stop") => Result<true>;
     "voice.targets": () => Result<true>;
+    /** Wayland: ask the portal again (`retry`), or open the system's page of this app's shortcuts (`configure`). */
+    "voice.portal": (action: "retry" | "configure") => Result<true>;
   }
 }
 
@@ -77,11 +102,57 @@ export const voiceFeature: Feature = {
     // Every hidden `--screenshot` run is dry too: no native key hook, so a real key press during
     // an automated run can never start the microphone, and nothing is ever pasted.
     const dry = !!driveFlow || !!driveShots || !!ctx.flags.screenshot;
+    // The desktop self-test: real keys, the WAV as the microphone, nothing pasted.
+    const selftest = drive && process.argv.includes("--desktop-selftest");
+    const quietOut = dry || selftest;
+    // A screenshot run may draw another session's Preferences (`--key-session=wayland`).
+    const session: KeySession = (ctx.flags.screenshot && (argValue("key-session") as KeySession | undefined)) || keySession(platform, process.env);
+    const seen: VoiceView["seen"] = {};
+    const markSeen = (id: string) => {
+      if (id === "dictation" || id === "notes") seen[id] = Date.now();
+      if (selftest || dry) out(`key seen: ${id}`);
+      publish();
+    };
     const out = (line: string) => console.log(`[voice] ${line}`);
     let lastLine = "";
 
     let settings = parseVoiceSettings(ctx.settings.feature(NAME), platform);
-    const hook = new KeyHook(platform, ctx.log, dry);
+    // macOS: the key hook stays dry in the self-test (no Accessibility asked of a test run): the drive feeds the key.
+    const hookDry = dry || (selftest && platform === "darwin");
+    const hook = new KeyHook(platform, ctx.log, hookDry, {
+      ...(platform === "darwin" && !hookDry ? { probe: macFlagsProbe(ctx.log) } : {}),
+      onSeen: markSeen,
+      onAltGr: () => publish(),
+    });
+    let portalState: PortalState = { state: "off" };
+    const portal =
+      session === "wayland" && !dry
+        ? new PortalKeys({
+            connect: () => DBusConnection.session(),
+            log: ctx.log,
+            appId: BRAND.executable,
+            describe: (id) => t(id === "notes" ? "voicePortalNote" : "voicePortalDictation"),
+            onState: (st) => {
+              portalState = st;
+              if (selftest) out(`portal ${st.state}${"reason" in st ? ` ${st.reason}` : ""}${"triggers" in st ? ` ${JSON.stringify(st.triggers)}` : ""}`);
+              publish();
+            },
+            onSeen: markSeen,
+          })
+        : null;
+    // Windows: an elevated window in front hides every key from the hook; told once per app, and a hold in progress ends.
+    const foreground =
+      platform === "win32" && !dry
+        ? new ForegroundWatch(dist, {
+            log: ctx.log,
+            onChange: (blocked, notify) => {
+              if (blocked) hook.release(`${blocked.exe || "an elevated app"} is in front`);
+              if (blocked && notify && (settings.notes || settings.dictation) && flow.busy === "idle")
+                void overlay.show(overlayView({ dest: settings.notes ? "note" : "field", phase: "note", text: "", levels: [], message: t("voiceElevated", { app: blocked.exe || t("voiceElevatedSomeApp") }) }, words()));
+              publish();
+            },
+          })
+        : null;
     const overlay = new VoiceOverlay({ distDir: dist, platform, quiet: !!ctx.flags.screenshot, log: ctx.log });
     let targets: VoiceView["targets"] = { state: "idle", list: [] };
     let trial: VoiceView["trial"] = { phase: "idle" };
@@ -138,7 +209,7 @@ export const voiceFeature: Feature = {
       };
     };
     const wav = argValue("voice-wav");
-    const mic: FlowDeps["mic"] = dry && wav ? wavMic(wav) : { start: (e) => void overlay.startMic(e), stop: () => overlay.stopMic() };
+    const mic: FlowDeps["mic"] = quietOut && wav ? wavMic(wav) : { start: (e) => void overlay.startMic(e), stop: () => overlay.stopMic() };
 
     // ------------------------------------------------------------ the flow
 
@@ -171,32 +242,32 @@ export const voiceFeature: Feature = {
       mic,
       overlay: (s) => {
         const line = s ? `overlay ${s.phase}${s.text ? ` "${s.text}"` : ""}${s.message ? ` "${s.message}"` : ""}${s.shot ? " (screenshot)" : ""}` : "overlay hidden";
-        if (dry && line !== lastLine) out(line);
+        if (quietOut && line !== lastLine) out(line);
         lastLine = line;
         void overlay.show(s ? overlayView(s, words()) : null);
       },
       deliverField: async (text) => {
-        if (dry) {
+        if (quietOut) {
           out(`would paste into the field in front: ${text}`);
           return "paste";
         }
         return putText({ text, main: ctx.windows.main(), platform, canPost: hook.canPost(), post: () => hook.paste(), log: ctx.log });
       },
       toClipboard: (text) => {
-        if (dry) return out(`would leave on the clipboard: ${text}`);
+        if (quietOut) return out(`would leave on the clipboard: ${text}`);
         void clipboard.writeText(text);
       },
       clipboardNote: () => (isWayland() ? t("voiceOnClipboardWayland") : t("voiceOnClipboard", { keys: pasteKeys(platform) })),
-      shot: async () => (dry ? fakeScreen() : screenShot(ctx.log)),
+      shot: async () => (quietOut ? fakeScreen() : screenShot(ctx.log)),
       language: () => voiceCode(settings.language, ctx.i18n.lang()),
       chosenTarget: (conn) => settings.notesTargets[conn],
-      wantsShot: (dest) => takesShot(dest, settings.screenshot, dry || screenGranted()),
+      wantsShot: (dest) => takesShot(dest, settings.screenshot, quietOut || screenGranted()),
       newId: () => crypto.randomUUID(),
       tried: (r) => {
         trial = "text" in r ? { phase: "done", text: r.text } : { phase: "done", error: r.error };
         publish();
       },
-      ...(dry ? { report: (l: string) => out(l) } : {}),
+      ...(quietOut ? { report: (l: string) => out(l) } : {}),
       log: ctx.log,
     });
 
@@ -209,13 +280,18 @@ export const voiceFeature: Feature = {
     // ------------------------------------------------------------ the keys
 
     const bindKeys = () => {
-      const b = [];
+      const b: HoldBinding[] = [];
       const cap = (k: HoldKeyId) => holdKeyLabel(k, ctx.i18n.lang());
       if (settings.dictation)
         b.push({ id: "dictation", key: settings.dictationKey, start: () => flow.press("field", { keyCap: cap(settings.dictationKey) }), stop: () => flow.release("field"), cancel: () => flow.cancel() });
       if (settings.notes && !keysClash(settings))
         b.push({ id: "notes", key: settings.notesKey, start: () => flow.press("note", { keyCap: cap(settings.notesKey) }), stop: () => flow.release("note"), cancel: () => flow.cancel() });
-      const s = hook.set(b);
+      // Under Wayland the portal's shortcuts take the keys; the native hook would see only XWayland's windows.
+      const s = portal ? (portal.set(b), hook.set([])) : hook.set(b);
+      if (foreground) {
+        if (b.length) foreground.start();
+        else foreground.stop();
+      }
       publish();
       return s;
     };
@@ -262,13 +338,26 @@ export const voiceFeature: Feature = {
         keys: { dictation: holdKeys(platform, "dictation").map(label), notes: holdKeys(platform, "notes").map(label) },
         clash: keysClash(settings),
         hook: hook.state,
-        wayland: isWayland(),
-        dictateCommand: `${process.env.APPIMAGE || process.execPath}${app.isPackaged ? "" : ` ${app.getAppPath()}`} --dictate`,
+        wayland: session === "wayland",
+        session,
+        mode: keyMechanism(session, portal ? portalState : session === "wayland" && ctx.flags.screenshot ? screenshotPortal() : { state: "off" }),
+        dictateCommand: `${command} --dictate`,
+        noteCommand: `${command} --note`,
+        seen,
+        altGr: hook.altGrSeen,
+        ...(foreground?.blocked ? { elevated: foreground.blocked.exe || t("voiceElevatedSomeApp") } : {}),
         permissions: permissions(platform),
         ...(sp ? { space: sp.conn.name } : {}),
-        targets,
+        targets: { ...targets, ...(sp && targets.list.length ? { chosen: captureTarget(targets.list.map((x) => ({ id: x.id, title: x.title })), settings.notesTargets[sp.conn.id])?.id } : {}) },
         trial,
       };
+    }
+    const command = `${process.env.APPIMAGE || process.execPath}${app.isPackaged ? "" : ` ${app.getAppPath()}`}`;
+    /** A screenshot run's portal, as `--portal-shot=bound|unavailable` asks (Preferences' pictures). */
+    function screenshotPortal(): PortalState {
+      return argValue("portal-shot") === "unavailable"
+        ? { state: "unavailable", reason: "no-portal", detail: "org.freedesktop.portal.GlobalShortcuts is not offered" }
+        : { state: "bound", version: 2, triggers: { "ai-space-note": "Ctrl+Alt+Space", "ai-space-dictation": "Ctrl+Alt+D" } };
     }
     let lastView = "";
     function publish(): void {
@@ -320,6 +409,14 @@ export const voiceFeature: Feature = {
       await loadTargets();
       return { ok: true, data: true };
     });
+    ctx.ipc.handle("voice.portal", async (_e, action) => {
+      if (!portal) return { ok: false, error: "no portal here" };
+      if (action === "retry") portal.retry();
+      else if (action === "configure") {
+        if (!(await portal.configure())) return { ok: false, error: "the portal has no page for it" };
+      } else return { ok: false, error: "unknown action" };
+      return { ok: true, data: true };
+    });
 
     ctx.spaces.onChange(() => publish());
     ctx.settings.onChange(() => publish());
@@ -339,8 +436,13 @@ export const voiceFeature: Feature = {
     looking.unref?.();
     app.on("will-quit", () => {
       hook.dispose();
+      portal?.dispose();
+      foreground?.stop();
       overlay.dispose();
     });
+    // A hook may be gone after sleep or a lock (Windows removes a slow low-level hook silently): start it again.
+    powerMonitor.on("resume", () => hook.restart("the computer woke"));
+    powerMonitor.on("unlock-screen", () => hook.restart("the screen was unlocked"));
 
     // ------------------------------------------------------------ `--dictate`
 
@@ -350,17 +452,29 @@ export const voiceFeature: Feature = {
       else if (a === "stop") flow.release("field");
       else if (a === "cancel") flow.cancel();
     };
+    // `--note`: the same toggle for a spoken note.
+    const toggleNote = () => {
+      if (flow.busy === "idle") markSeen("notes");
+      const a = toggleAction(flow.busy);
+      if (a === "start") flow.press("note", { toggle: true });
+      else if (a === "stop") flow.release("note");
+      else if (a === "cancel") flow.cancel();
+    };
     app.on("second-instance", (_e, argv) => {
       if (argv.includes("--dictate")) toggle();
+      if (argv.includes("--note")) toggleNote();
     });
 
     if (driveShots) return void startShots(ctx, overlay, driveShots, words, out);
-    if (driveFlow) return void startDrive(ctx, hook, flow, settings, driveFlow, out, toggle, (s) => (settings = s));
+    if (driveFlow) return void startDrive(ctx, hook, flow, settings, driveFlow, out, driveFlow === "note-toggle" ? toggleNote : toggle, (s) => (settings = s));
+    if (selftest) out(`keys: session ${session}, ${portal ? "the portal's shortcuts" : hookDry ? "fed by the drive (no native hook)" : "the native hook"}; notes ${settings.notes ? `on (${settings.notesKey})` : "off"}`);
 
+    if (selftest) selftestHooks.voice = { feed: (code, down) => hook.feed(code, down), busy: () => flow.busy, mechanism: () => (portal ? "portal" : hookDry ? "drive" : "hook") };
     bindKeys();
     watchGrant();
     void loadTargets();
     if (process.argv.includes("--dictate")) setTimeout(toggle, 1500);
+    if (process.argv.includes("--note")) setTimeout(toggleNote, 1500);
   },
 };
 
@@ -405,7 +519,7 @@ async function startDrive(ctx: Ctx, hook: KeyHook, flow: VoiceFlow, s: VoiceSett
     hook.feed(HOOK_CODE[key], false);
     await sleep(500);
     out(`after a tap: ${flow.busy}`);
-  } else if (which === "toggle") {
+  } else if (which === "toggle" || which === "note-toggle") {
     toggle();
     await sleep(holdMs);
     toggle();
