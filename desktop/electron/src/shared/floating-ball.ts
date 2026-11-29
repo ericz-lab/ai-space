@@ -25,6 +25,7 @@ import {
   slot,
   withLead,
 } from "../../../linux/src/core/floating-ball.ts";
+import type { QuickChatOpen, QuickImage } from "./quick-chat.ts";
 
 export { DIAL_DIAMETER, DIAL_WINDOW, DIAMETER, HUB_DIAMETER, SECTIONS, type Point, type Rect, type Section };
 
@@ -168,15 +169,19 @@ export const slotValue = (section: Section, slots: string[] | undefined) => slot
 
 // ---------------------------------------------------------------- Quick Chat
 
-/** A picture handed to Quick Chat: its name, its type and its bytes as a data URL. */
+/** A picture as the ball's page hands it over: its name, its type and its bytes as a data URL. */
 export type QuickChatImage = { name: string; type: string; dataUrl: string };
 
 /**
- * What `ctx.commands.run("quickChat.open", request)` gets (Quick Chat is another feature): the
- * Space, the agent (`<app>/<name>`, `<peer>/<app>/<name>`), text to start the message with, the
- * pictures to attach, and the ball's screen rectangle to stand beside.
+ * What `ctx.commands.run("quickChat.open", request)` gets (src/main/features/quick-chat.ts, checked
+ * there by `parseOpen`): the Space, the agent (`<app>/<name>`, `<peer>/<app>/<name>`), text to start
+ * the message with, the pictures to attach as Quick Chat takes them, and the ball's screen
+ * rectangle to stand beside.
  */
-export type QuickChatRequest = { spaceId?: string; agent?: string; text?: string; images?: QuickChatImage[]; anchor?: Rect };
+export type QuickChatRequest = QuickChatOpen & { images?: QuickImage[] };
+
+/** The page's picture as Quick Chat takes it: its type and its base64 bytes, without the data URL's head. */
+export const quickImage = (i: QuickChatImage): QuickImage => ({ name: i.name, mediaType: i.type, data: i.dataUrl.slice(i.dataUrl.indexOf(",") + 1) });
 
 /**
  * The request a section makes (a click, or a picture dropped on it): its agent; an app without an
@@ -185,7 +190,7 @@ export type QuickChatRequest = { spaceId?: string; agent?: string; text?: string
  */
 export function sectionRequest(spaceId: string, d: DialEntry, lead: string, anchor: Rect, image?: QuickChatImage): QuickChatRequest | undefined {
   if (!d.agent || d.hidden) return undefined;
-  return { spaceId, agent: d.agent, ...(d.borrowed ? { text: withLead("", lead) }: {}), ...(image ? { images: [image] } : {}), anchor };
+  return { spaceId, agent: d.agent, ...(d.borrowed ? { text: withLead("", lead) } : {}), ...(image ? { images: [quickImage(image)] } : {}), anchor };
 }
 
 /**
@@ -195,12 +200,13 @@ export function sectionRequest(spaceId: string, d: DialEntry, lead: string, anch
  * an agent of its own does.
  */
 export function hubRequest(spaceId: string, assistant: string | undefined, anchor: Rect, image: QuickChatImage): QuickChatRequest {
-  return { spaceId, ...(assistant ? { agent: assistant } : {}), images: [image], anchor };
+  return { spaceId, ...(assistant ? { agent: assistant } : {}), images: [quickImage(image)], anchor };
 }
 
-const IMAGE_DATA = /^data:(image\/(?:png|jpeg|gif|webp|bmp|tiff|heic|heif|avif|svg\+xml));base64,[A-Za-z0-9+/]+=*$/;
+/** The types a Space's chat takes (src/space/agents/images.ts `CHAT_IMAGE_TYPES`); Quick Chat drops any other. */
+const IMAGE_DATA = /^data:(image\/(?:png|jpeg|gif|webp));base64,[A-Za-z0-9+/]+=*$/;
 
-/** A picture from the page, checked: a data URL of an image type, at most `MAX_PICTURE` bytes, a plain name. */
+/** A picture from the page, checked: a data URL of a type the chat takes, at most `MAX_PICTURE` bytes, a plain name. */
 export function decodeImage(v: unknown): QuickChatImage | undefined {
   if (!isObj(v) || typeof v.dataUrl !== "string" || typeof v.name !== "string") return undefined;
   if (v.dataUrl.length > Math.ceil((MAX_PICTURE * 4) / 3) + 64) return undefined;

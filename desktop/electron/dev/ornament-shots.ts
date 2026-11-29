@@ -7,6 +7,8 @@
  *   ball-idle, ball-dial, ball-hover (a section under the pointer), ball-empty (Design Studio left
  *   empty in Preferences, pointed at), ball-drag (a picture dragged over Keep)
  *   pet-<mood> for idle, working, waiting, error, done and sleep
+ *   ball-quick-chat-click, ball-quick-chat-drop: driven, Quick Chat opened by a click on Keep and by a
+ *   picture dropped on Todo (`[drive] ok|fail`: its agent, the thumbnail, beside the ball)
  *
  * Every run is hidden as dev/screenshots.ts's are (`--screenshot`: no window shown, no focus
  * taken, no Dock icon) and keeps its files in a throwaway `--user-data` folder. The default out
@@ -70,4 +72,7 @@ for (const theme of ["light", "dark"] as const) {
   await shot(`ball-empty-${theme}`, "ball", "empty", { theme, slots: ["", "", "", "-"] });
   for (const mood of ["idle", "working", "waiting", "error", "done", "sleep"] as const) await shot(`pet-${mood}-${theme}`, "pet", mood, { theme, mood });
 }
+// Driven: a click on a section and a picture dropped on one open Quick Chat beside the ball (`[drive] ok|fail`).
+await shot("ball-quick-chat-click", "ball", "quick-chat-click", { theme: "light" });
+await shot("ball-quick-chat-drop", "ball", "quick-chat-drop", { theme: "light" });
 console.log(`[shots] ${out}`);

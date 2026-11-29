@@ -415,11 +415,12 @@ Quick Chat requests.
   release, so the move never depends on the page's events. Dragging the open dial closes it around
   its hub first.
 - **Right-click**: Preferences…, Hide Floating Ball.
-- **Quick Chat** is another feature's. The ball calls `ctx.commands.run("quickChat.open", request)`
-  with `{ spaceId, agent, text?, images?, anchor }`: `agent` is the catalogue's agent id
-  (`<app>/<name>`, `<peer>/<app>/<name>`), `images` are `{ name, type, dataUrl }`, `anchor` is the
-  ball's screen rectangle (DIP). While no feature registers that command, the call is logged and
-  does nothing.
+- **Quick Chat** ([Quick Chat](#quick-chat)) is another feature's. The ball calls
+  `ctx.commands.run("quickChat.open", request)` with `{ spaceId, agent, text?, images?, anchor }`:
+  `agent` is the catalogue's agent id (`<app>/<name>`, `<peer>/<app>/<name>`), `images` are Quick
+  Chat's own `{ name, mediaType, data }` (base64; the page's data URL is turned into it by
+  `quickImage`), `anchor` is the ball's screen rectangle (DIP). Only the picture types a Space's chat
+  takes are accepted on a drop (PNG, JPEG, GIF, WebP).
 
 ### The desk pet
 
@@ -490,7 +491,10 @@ no fixture for.
 - **Screenshots** (`bun run electron:shots`) draw every page in light and dark, with the Windows
   and Linux bars. `bun run ornament-shots` (in `desktop/electron`) draws the floating ball (closed,
   open, a section pointed at, an empty section, a picture over Keep) and the desk pet in each mood,
-  on a neutral backdrop, into `dist/shots/ornaments`.
+  on a neutral backdrop, into `dist/shots/ornaments`. Two driven runs there check the ball with Quick
+  Chat (`[drive] ok|fail`): a click on Keep and a picture dropped on Todo each open Quick Chat beside
+  the ball on that section's agent, the picture as a thumbnail in its field. They hand Quick Chat
+  what the ball's page would (`ball.release`, `ball.drop`); no pointer moves.
 - **Driven flows** run with the screenshots, in hidden runs. Each prints `[drive] ok|fail` with
   what it found:
   - the Space's own sign-in and the access layer's sign-in;

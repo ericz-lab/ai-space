@@ -9,12 +9,12 @@
  * change. Right-click: Preferences, Hide. It never takes the keyboard, and clicks outside what it
  * draws go through (src/main/overlay-window.ts).
  *
- * Quick Chat is another feature's: the ball calls `ctx.commands.run("quickChat.open", request)`
- * (src/shared/floating-ball.ts `QuickChatRequest`); until that feature is there, the call is a
- * logged no-op.
+ * Quick Chat is another feature's (src/main/features/quick-chat.ts): the ball calls
+ * `ctx.commands.run("quickChat.open", request)` (src/shared/floating-ball.ts `QuickChatRequest`,
+ * Quick Chat's own `QuickChatOpen`).
  */
-import { app, type BrowserWindow, Menu, nativeTheme, screen } from "electron";
-import { writeFile } from "node:fs/promises";
+import { app, BrowserWindow, Menu, nativeTheme, screen } from "electron";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Catalogue, decodeCatalogue } from "../../../../linux/src/core/catalogue.ts";
 import { agentFor, dialCenter, resolveDial, setting } from "../../../../linux/src/core/floating-ball.ts";
@@ -477,6 +477,7 @@ class FloatingBall {
       await this.catalogue();
       await wait(100);
     }
+    if (shot.state === "quick-chat-click" || shot.state === "quick-chat-drop") return this.driveQuickChat(shot);
     if (shot.state !== "idle") this.expand(shot.state === "drag");
     if (shot.state === "hover" || shot.state === "empty" || shot.state === "drag") {
       const section: Section = shot.state === "empty" ? "design" : shot.state === "drag" ? "keep" : "assistant";
@@ -487,5 +488,47 @@ class FloatingBall {
     await writeFile(shot.out, image.toPNG());
     console.log(`[ornament] ${shot.out}`);
     app.exit(0);
+  }
+
+  /**
+   * A driven flow (dev/ornament-shots.ts): the open dial, then what the page hands over for a click on
+   * Keep (`ball.release` with its section) or for a picture dropped on Todo (`ball.drop`); Quick Chat
+   * (another feature) must open on that section's agent beside the ball, with the picture as a
+   * thumbnail in its field. Prints `[drive] ok|fail` and saves Quick Chat's picture.
+   */
+  private async driveQuickChat(shot: OrnamentShot): Promise<void> {
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const drop = shot.state === "quick-chat-drop";
+    this.expand(false);
+    await wait(400);
+    // The app's own icon as the picture, a data URL as the page's FileReader gives a dropped file.
+    const png = `data:image/png;base64,${(await readFile(join(app.getAppPath(), "..", "..", "src", "web", "public", "apple-touch-icon.png"))).toString("base64")}`;
+    const anchor = this.anchor();
+    if (drop) this.drop("todo", { name: "icon.png", dataUrl: png });
+    else {
+      this.press = { pressed: { x: 0, y: 0 }, start: this.origin, moved: false, timer: setInterval(() => {}, 1000) };
+      this.release("keep");
+    }
+    const find = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().includes("/_desktop/quick-chat.html"));
+    const read = async () => {
+      const qc = find();
+      if (!qc) return undefined;
+      const r = (await qc.webContents.executeJavaScript(`({ name: document.querySelector('.chat-head .chat-name')?.innerText ?? '', thumbs: [...document.querySelectorAll('.chat-image-drafts img')].filter((i) => i.complete && i.naturalWidth > 0).length, field: document.querySelector('.chat-input textarea')?.value ?? '' })`).catch(() => undefined)) as { name: string; thumbs: number; field: string } | undefined;
+      return r && { qc, ...r };
+    };
+    const want = drop ? "Planner" : "Keeper";
+    let seen: Awaited<ReturnType<typeof read>>;
+    for (let i = 0; i < 150; i++) {
+      seen = await read();
+      if (seen && seen.name.includes(want) && (!drop || seen.thumbs > 0)) break;
+      await wait(100);
+    }
+    const b = seen?.qc.getBounds();
+    // Beside the ball: the window's near edge 12 px from the ball's, side by side, overlapping it vertically.
+    const beside = !!b && (Math.abs(b.x - (anchor.x + anchor.width + 12)) <= 1 || Math.abs(b.x + b.width + 12 - anchor.x) <= 1) && b.y < anchor.y + anchor.height && b.y + b.height > anchor.y;
+    const ok = !!seen && seen.name.includes(want) && beside && (drop ? seen.thumbs === 1 : seen.thumbs === 0);
+    console.log(`[drive] ${ok ? "ok" : "fail"} ball ${drop ? "drop on Todo" : "click on Keep"}: quick chat ${seen ? "open" : "missing"}; agent "${seen?.name.split("\n")[0] ?? ""}"; thumbnails ${seen?.thumbs ?? 0}; ball ${anchor.x},${anchor.y} ${anchor.width}x${anchor.height}; quick chat ${b ? `${b.x},${b.y} ${b.width}x${b.height}` : "-"}; beside ${beside}`);
+    if (seen) await writeFile(shot.out, (await seen.qc.webContents.capturePage()).toPNG());
+    app.exit(ok ? 0 : 1);
   }
 }

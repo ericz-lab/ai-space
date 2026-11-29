@@ -38,6 +38,7 @@ import {
 } from "./floating-ball.ts";
 import { t } from "./i18n.ts";
 import { circleStrips, isOverlayChannel, overlaySupport, overlayUsable, overlayWindowKind, parseOrnamentShot, passThroughBy } from "./overlay.ts";
+import { parseOpen } from "./quick-chat.ts";
 
 const MAC = { workArea: { x: 0, y: 25, width: 1440, height: 850 } };
 const SIDE = { workArea: { x: 1440, y: 0, width: 1920, height: 1040 } };
@@ -231,13 +232,22 @@ describe("Quick Chat from the ball", () => {
     expect(sectionRequest("S1", r.keep, "Save this to Keep:", anchor)).toEqual({ spaceId: "S1", agent: "keep/keeper", anchor });
     expect(sectionRequest("S1", r.design, t("en", "ballSaveTo", { name: "Design Studio" }), anchor)).toEqual({ spaceId: "S1", agent: "space/assistant", text: "Save this to Design Studio:\n", anchor });
     const image = { name: "shot.png", type: "image/png", dataUrl: png };
-    expect(sectionRequest("S1", r.todo, "x", anchor, image)).toEqual({ spaceId: "S1", agent: "ai-todo/planner", images: [image], anchor });
+    expect(sectionRequest("S1", r.todo, "x", anchor, image)).toEqual({ spaceId: "S1", agent: "ai-todo/planner", images: [{ name: "shot.png", mediaType: "image/png", data: "iVBORw0KGgo=" }], anchor });
+  });
+
+  test("Quick Chat takes the ball's requests as they are: agent, lead, picture and anchor", async () => {
+    const r = resolveDial(await catalogue(), undefined);
+    const image = { name: "shot.png", type: "image/png", dataUrl: png };
+    for (const req of [sectionRequest("S1", r.keep, "x", anchor), sectionRequest("S1", r.design, "Save this to Design Studio:", anchor, image), hubRequest("S1", "space/assistant", anchor, image)])
+      expect(parseOpen(req)).toEqual(req!);
+    expect(parseOpen(hubRequest("S1", "space/assistant", anchor, image)).images).toEqual([{ name: "shot.png", mediaType: "image/png", data: "iVBORw0KGgo=" }]);
   });
 
   test("a picture on the hub goes to Space Assistant", () => {
     const image = { name: "a.png", type: "image/png", dataUrl: png };
-    expect(hubRequest("S1", "space/assistant", anchor, image)).toEqual({ spaceId: "S1", agent: "space/assistant", images: [image], anchor });
-    expect(hubRequest("S1", undefined, anchor, image)).toEqual({ spaceId: "S1", images: [image], anchor });
+    const taken = { name: "a.png", mediaType: "image/png", data: "iVBORw0KGgo=" };
+    expect(hubRequest("S1", "space/assistant", anchor, image)).toEqual({ spaceId: "S1", agent: "space/assistant", images: [taken], anchor });
+    expect(hubRequest("S1", undefined, anchor, image)).toEqual({ spaceId: "S1", images: [taken], anchor });
   });
 
   test("a dropped picture is checked: one file, a picture, at most 5 MB; the page's data URL is checked again", () => {
@@ -249,6 +259,8 @@ describe("Quick Chat from the ball", () => {
     expect(decodeImage({ name: "a/b\\c.png", dataUrl: png })).toEqual({ name: "abc.png", type: "image/png", dataUrl: png });
     expect(decodeImage({ name: "x", dataUrl: "data:text/html;base64,PGI+" })).toBeUndefined();
     expect(decodeImage({ name: "x", dataUrl: "javascript:alert(1)" })).toBeUndefined();
+    // Only the types a Space's chat takes: Quick Chat would drop another.
+    expect(decodeImage({ name: "x.heic", dataUrl: "data:image/heic;base64,AA==" })).toBeUndefined();
     expect(decodeImage({ name: "x", dataUrl: `data:image/png;base64,${"A".repeat(Math.ceil((MAX_PICTURE * 4) / 3) + 100)}` })).toBeUndefined();
     expect(decodeImage("data:image/png;base64,AA==")).toBeUndefined();
   });
