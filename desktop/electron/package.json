@@ -16,7 +16,9 @@
     "shots": "bun dev/screenshots.ts",
     "ornament-shots": "bun dev/ornament-shots.ts",
     "fake-space": "bun dev/fake-space.ts",
-    "voice": "bun dev/voice-drive.ts"
+    "voice": "bun dev/voice-drive.ts",
+    "desktop-selftest": "bun dev/desktop-selftest.ts",
+    "portal-check": "bun dev/portal-check.ts"
   },
   "devDependencies": {
     "@types/bun": "1.4.0",
