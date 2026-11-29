@@ -6,7 +6,7 @@ import { pickLang, t, tableKeys } from "./i18n.ts";
 import { installCommand, installPath } from "./install.ts";
 import { badgeCount, badgeText, decodeLiveInbox, decodeRuns, writeChangesLive } from "./live.ts";
 import { accelerators, buildMenu } from "./menu.ts";
-import { builtinWindow, chatPath, isSpaceUrl, openEntry, openLink } from "./open.ts";
+import { builtinOf, chatPath, isSpaceUrl, type OpenAction, openEntry, openLink, panelPath, panelRoute, routeUrl } from "./open.ts";
 import { FILES, nativeDirs, userDataDirs } from "./paths.ts";
 import { accelerator, asPlatform, safeExternalUrl, shortcutLabel } from "./platform.ts";
 import { connOfUrl, isShellUrl, pathOfSchemeUrl, spaceHost, spaceOrigin } from "./scheme.ts";
@@ -202,14 +202,65 @@ describe("words", () => {
   });
 });
 
-describe("built-in pages", () => {
-  test("a built-in page is the panel's own window; anything else is not", () => {
-    for (const b of ["inbox", "terminal", "settings", "shortcuts", "store", "orders"]) expect(builtinWindow(`/?page=${b}`)).toBe(b);
-    expect(builtinWindow("/index.html?lang=en&page=settings")).toBe("settings");
-    expect(builtinWindow("/?page=chat&agent=notes%2Fwriter")).toBe("chat=notes%2Fwriter");
-    expect(builtinWindow("/?page=chat&agent=notes%2Fwriter&session=s1")).toBeNull();
-    expect(builtinWindow("/?page=chat")).toBe("chat");
-    for (const p of ["/", "/?page=nope", "/apps/notes/?page=settings", "/_space/apps/x?page=inbox", "/?pages=inbox", "/#settings"]) expect(builtinWindow(p)).toBeNull();
+describe("the panel's own page is never a tab", () => {
+  test("a built-in's page is its window over the panel's page", () => {
+    for (const b of ["inbox", "terminal", "settings", "shortcuts", "store", "orders"]) expect(panelRoute(`/?page=${b}`)).toEqual({ hash: b });
+    expect(panelRoute("/index.html?lang=en&page=settings")).toEqual({ hash: "settings" });
+    expect(panelRoute("/?page=shortcuts&run=1kg%20in%20lb")).toEqual({ hash: "shortcuts" });
+  });
+  test("a chat page is the panel's chat on that agent, resuming its conversation", () => {
+    expect(panelRoute("/?page=chat&agent=notes%2Fwriter")).toEqual({ hash: "chat=notes%2Fwriter" });
+    expect(panelRoute("/?page=chat&agent=notes%2Fwriter&session=s1")).toEqual({ hash: "chat=notes%2Fwriter&session=s1" });
+    expect(panelRoute("/?page=chat")).toEqual({ hash: "chat" });
+  });
+  test("a link into the panel keeps its fragment; the page itself is the panel as it is", () => {
+    // The real Space's Orders notifications (src/space/orders/types.ts `orderUrl`).
+    expect(panelRoute("/#order=12")).toEqual({ hash: "order=12" });
+    expect(panelRoute("/#orders=3")).toEqual({ hash: "orders" });
+    expect(panelRoute("/#inbox")).toEqual({ hash: "inbox" });
+    expect(panelRoute("/#chat=notes%2Fwriter&text=hi")).toEqual({ hash: "chat=notes%2Fwriter&text=hi" });
+    for (const p of ["/", "/index.html", "/?lang=en", "/?page=nope", "/?pages=inbox", "/#", "/#%3Cscript%3E"]) expect(panelRoute(p)).toEqual({ hash: null });
+  });
+  test("any other path of the Space is not the panel's page", () => {
+    for (const p of ["/apps/notes/?page=settings", "/_space/apps/model-watch", "/_space/apps/x?page=inbox", "/api/chat/attachments/1", "/settings", "//evil.example/"]) expect(panelRoute(p)).toBeNull();
+  });
+  test("only on the Space's own origin", () => {
+    const space = "http://127.0.0.1:8700/";
+    expect(panelPath("http://127.0.0.1:8700/?page=settings", space)).toBe("/#settings");
+    expect(panelPath("http://127.0.0.1:8700/#order=4", space)).toBe("/#order=4");
+    expect(panelPath("http://127.0.0.1:8700/", space)).toBe("/");
+    expect(panelPath("http://127.0.0.1:8700/_space/apps/model-watch", space)).toBeNull();
+    expect(panelPath("http://127.0.0.1:9083/?page=settings", space)).toBeNull();
+    expect(panelPath("https://example.com/?page=settings", space)).toBeNull();
+  });
+  test("what every kind of address opens", () => {
+    const space = "http://127.0.0.1:8700/";
+    const apps: Entry[] = [
+      { kind: "app", ref: "ai-todo", title: "Todo", link: "http://127.0.0.1:8970/?lang={lang}" } as Entry,
+      { kind: "app", ref: "model-watch", title: "Model Watch", link: "/_space/apps/model-watch", reach: "link" } as Entry,
+      // A catalogue entry whose link is a built-in's page (an older or another Space's shape).
+      { kind: "app", ref: "space-settings", title: "Settings", link: "/?page=settings" } as Entry,
+    ];
+    const ctx = { space, lang: "en", apps, name: "This Mac" };
+    const cases: [string, OpenAction][] = [
+      ["http://127.0.0.1:8700/?page=settings", { kind: "panel", path: "/#settings" }],
+      ["http://127.0.0.1:8700/#order=7", { kind: "panel", path: "/#order=7" }],
+      ["http://127.0.0.1:8700/", { kind: "panel", path: "/" }],
+      ["http://127.0.0.1:8700/?page=chat&agent=space%2Fassistant&session=abc", { kind: "panel", path: "/#chat=space%2Fassistant&session=abc" }],
+      ["http://127.0.0.1:8970/?todo=96", { kind: "tab", id: "app:ai-todo", title: "Todo", url: "http://127.0.0.1:8970/?todo=96" }],
+      ["http://127.0.0.1:8700/_space/apps/model-watch", { kind: "tab", id: "app:model-watch", title: "Model Watch", url: "http://127.0.0.1:8700/_space/apps/model-watch" }],
+      ["http://127.0.0.1:8700/api/chat/attachments/1", { kind: "tab", id: "page:http://127.0.0.1:8700/api/chat/attachments/1", title: "This Mac", url: "http://127.0.0.1:8700/api/chat/attachments/1" }],
+      ["https://usage.dailie.ai/?range=today", { kind: "external", url: "https://usage.dailie.ai/?range=today" }],
+    ];
+    for (const [url, want] of cases) expect([url, routeUrl(url, ctx)]).toEqual([url, want]);
+    expect(openEntry(apps[2]!, ctx)).toEqual({ kind: "panel", path: "/#settings" });
+    expect(openEntry(apps[1]!, ctx)).toMatchObject({ kind: "tab", id: "app:model-watch" });
+  });
+  test("a built-in by name, as aispace://open and --open name it", () => {
+    expect(builtinOf("settings")).toBe("settings");
+    expect(builtinOf("builtin:orders")).toBe("orders");
+    expect(builtinOf("builtin:nope")).toBeNull();
+    expect(builtinOf("ai-todo")).toBeNull();
   });
 });
 

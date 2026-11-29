@@ -41,6 +41,12 @@
  * scripted by the message: "approv…" asks for an approval first (answered by
  * `/runs/<id>/approvals/<rid>`), "slow" writes for a minute, anything else a short reply.
  * The inbox keeps what `POST /api/inbox/mark` and `POST /api/inbox/read-all` set; `addThread()` brings a new unread thread.
+ *
+ * The shapes of a real Space where the panel's own pages are reached (desktop/electron `builtins`
+ * flow): home stores its built-in tiles (`builtin:store`, `builtin:inbox`, …) and the second screen
+ * `builtin:orders`; a package app (Digest) is on the Space's own origin at `/_space/apps/digest`,
+ * its page linking to `/` and `/?page=…`; a widget's rows link to each built-in's `/?page=…`; and the
+ * inbox has an Orders thread whose link is `/#order=7`, as src/space/orders/service.ts sends.
  */
 import type { ServerWebSocket } from "bun";
 import { rmSync } from "node:fs";
@@ -147,6 +153,10 @@ export const FIXTURE = {
     { id: "slides", name: "slides", title: "Slides", icon: "🖥️", url: "/apps/slides/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
     // An app whose page loads and shows nothing (a bare ground): its tab must say so, with Reload.
     { id: "blank", name: "blank", title: "Blank", icon: "⬜", url: "/apps/blank/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
+    // A package app, as the real Space lists one (Model Watch, Summarize): on the Space's own origin
+    // under /_space/apps/, with no service of its own. Its page links into the panel (`/`, a
+    // built-in's `/?page=…`), which must open the client's panel, never the Space's panel in a tab.
+    { id: "digest", name: "digest", title: "Digest", description: "A package app", icon: "🗞️", url: "/_space/apps/digest", status: "active", manifestOnly: false, hidden: false, agents: [], widgets: [] },
   ],
   agents: [
     agent("space", "assistant", "Space Assistant", "🤖"),
@@ -187,8 +197,25 @@ export const FIXTURE = {
         { text: "Saved ¥1,800", url: "/apps/ledger/", time: iso(3600_000) },
       ],
     },
+    {
+      // Rows that lead into the panel: each built-in's page (`/?page=…`), as a widget's link may.
+      id: "digest/today",
+      app: "digest",
+      name: "today",
+      title: "Today",
+      icon: "🗞️",
+      link: "/_space/apps/digest",
+      kind: "items",
+      size: "medium",
+      ok: true,
+      items: ["settings", "inbox", "shortcuts", "terminal", "store", "orders"].map((b, i) => ({ text: `Go to ${b}`, url: `/?page=${b}`, time: iso((i + 1) * 600_000) })),
+    },
   ],
 };
+
+/** The package app's page: links into the panel, as a page of the Space's own origin may have. */
+const digestPage = () => `<!doctype html><html><head><meta charset="utf-8"><title>Digest</title><style>body{font:15px/1.5 system-ui,sans-serif;margin:0;padding:24px 28px;background:#fffdf7;color:#222}a{margin-right:14px}</style></head>
+<body><h1>Digest</h1><p><a id="home" href="/">Back to the Space</a><a id="settings" href="/?page=settings" target="_blank">Settings</a><a id="inbox" href="/?page=inbox">Inbox</a></p></body></html>`;
 
 type Thread = { thread: string; app: string; level: string; title?: string; text: string; url?: string; count: number; lastAt: string; unread: boolean; done: boolean };
 
@@ -304,13 +331,16 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
   const writes: FakeSpace["writes"] = [];
   // The panel's screens: home as the panel seeds it, and a second screen, so the client's screens
   // (the bar's dots, a swipe, Next Page) have somewhere to go. A PUT keeps what the panel stores.
+  // As the owner's real Space stores them: home with the apps, five built-ins (`builtin:store`, …),
+  // the agents and widgets; Orders and a package app on the second screen.
+  const seeded = seedScreens(
+    FIXTURE.apps.map((a) => a.id),
+    FIXTURE.agents.map((a) => a.id),
+    FIXTURE.widgets.map((w) => w.id),
+  );
   let screens: Screen[] = [
-    ...seedScreens(
-      FIXTURE.apps.map((a) => a.id),
-      FIXTURE.agents.map((a) => a.id),
-      FIXTURE.widgets.map((w) => w.id),
-    ),
-    { id: "desk", name: "", items: ["app:ai-design", "app:ledger", "widget:ledger/month"] },
+    { ...seeded[0]!, items: [...seeded[0]!.items.filter((k) => k !== "builtin:orders"), "widget:digest/today"] },
+    { id: "desk", name: "", items: ["app:ai-design", "app:ledger", "builtin:orders", "app:digest", "widget:ledger/month"] },
     // More screens when asked (the screen switcher's pictures): a few tiles each, some with a card.
     ...Array.from({ length: Math.max(0, (o.screens ?? 2) - 2) }, (_, i) => ({
       id: `more${i}`,
@@ -319,7 +349,8 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
     })),
   ].slice(0, Math.max(1, o.screens ?? 2));
   const state = { mode: o.mode ?? "ready", unread: o.unread ?? 3, mood: o.mood ?? ("idle" as FakeMood) };
-  const extra: Thread[] = [];
+  // The real inbox's Orders thread: its link is the panel's `/#order=<id>` (src/space/orders/service.ts).
+  const extra: Thread[] = [{ thread: "orders:3", app: "space", level: "warn", title: "Waiting for you: Tidy the build", text: "The Director asks which folder to keep.", url: "/#order=7", count: 1, lastAt: iso(5 * 60_000), unread: false, done: false }];
   const marks = new Map<string, { read?: boolean; done?: boolean }>();
   const runs = new Map<string, FakeRun>();
   let runSerial = 0;
@@ -546,7 +577,9 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
           if (!message.trim()) return json({ ok: false, error: "message required" }, 400);
           return follow(startRun(agentId, message, typeof b?.sessionId === "string" ? b.sessionId : undefined), 0);
         }
-        if (what === "sessions") return id ? json({ ok: true, messages: [] }) : json({ ok: true, sessions: [...runs.values()].filter((r) => r.agent === agentId).map((r) => ({ sid: r.sessionId, title: r.message.slice(0, 60), ts: now })) });
+        // notes/writer's running turn (`/api/agents/runs`, r1) is its conversation sess-r1.
+        const running = agentId === "notes/writer" ? [{ sid: "sess-r1", title: "Tidy up last week's meeting notes", ts: now }] : [];
+        if (what === "sessions") return id ? json({ ok: true, messages: id === "sess-r1" ? [{ role: "user", text: "Tidy up last week's meeting notes" }] : [] }) : json({ ok: true, sessions: [...running, ...[...runs.values()].filter((r) => r.agent === agentId).map((r) => ({ sid: r.sessionId, title: r.message.slice(0, 60), ts: now }))] });
         if (what === "runs" && !id) return json({ ok: true, runs: [] });
         const run = id ? (runs.get(id) as Live | undefined) : undefined;
         // The turn the live state lists as running (notes/writer): it goes on for as long as it is followed.
@@ -583,6 +616,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
         }
         return json({ ok: false, error: "not found" }, 404);
       }
+      if (path === "/_space/apps/digest" || path.startsWith("/_space/apps/digest/")) return new Response(digestPage(), { headers: { "content-type": "text/html; charset=utf-8" } });
       const app = /^\/apps\/([a-z-]+)\/(.*)$/.exec(path);
       if (app) {
         const a = FIXTURE.apps.find((x) => x.name === app[1]);

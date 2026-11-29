@@ -305,9 +305,16 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     }
     if (link.agent && !loaded) return;
     const target = link.agent ? linkedAgent(agents, link.agent) : null;
-    if (target && target.peer && target.id === link.agent) openChat(target);
+    // The desktop client's way to a chat page (`/?page=chat&agent=&session=`): that agent, exactly,
+    // resuming the conversation, in the panel's chat rather than a tab. Set after the agent is shown.
+    const session = HOST_NAV && target ? link.session : undefined;
+    if (target && ((target.peer && target.id === link.agent) || session)) openChat(target);
     else if (target) openAgent(target);
     else setPanel("chat");
+    if (session) {
+      setPageSession(null);
+      setTimeout(() => setPageSession(session), 0);
+    }
     const text = link.text;
     if (text) setDraft((d) => ({ id: (d?.id ?? 0) + 1, text }));
     setLink(null);

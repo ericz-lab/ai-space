@@ -9,13 +9,13 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { resolveUrl, sameOrigin } from "../core/url.ts";
+import { resolveUrl } from "../core/url.ts";
 import { BRAND } from "../brand.ts";
 import { parseFlags, windowless } from "../shared/flags.ts";
 import { type Key, pickLang, t as translate, type Vars } from "../shared/i18n.ts";
 import { totalUnread } from "../shared/notifications.ts";
 import { buildMenu, type MenuSpec } from "../shared/menu.ts";
-import { builtinWindow, isSpaceUrl, type OpenAction, openEntry, openLink } from "../shared/open.ts";
+import { builtinOf, type OpenAction, openEntry, panelPath, routeUrl } from "../shared/open.ts";
 import { FILES, nativeDirs, userDataDirs } from "../shared/paths.ts";
 import { asPlatform, safeExternalUrl } from "../shared/platform.ts";
 import { connOfUrl, pathOfSchemeUrl, spaceOrigin } from "../shared/scheme.ts";
@@ -157,18 +157,17 @@ const views = new Views({
   background,
   log: say,
   openLink: (connId, url) => openUrl(url, connId),
+  panelLink: (connId, url) => {
+    const sp = spaces.get(connId);
+    const path = sp ? panelPath(url, sp.conn.url) : null;
+    if (path === null) return false;
+    perform({ kind: "panel", path }, connId);
+    return true;
+  },
   openExternal: (url) => external(url),
   onChange: () => publish(),
   onSignInPage: (connId) => void signedIn(connId),
 });
-
-function safeUrl(url: string): URL | null {
-  try {
-    return new URL(url);
-  } catch {
-    return null;
-  }
-}
 
 /** What went to the system browser in a test run (which opens none): the driven flows read it. */
 const sentToBrowser: string[] = [];
@@ -239,74 +238,53 @@ function select(id: string): void {
 function perform(a: OpenAction, connId = selected): void {
   const sp = spaces.get(connId);
   switch (a.kind) {
-    case "tab":
+    case "tab": {
       if (!sp) return;
+      // The panel's own page is never a tab, whoever asks (a tray's chat, a catalogue entry).
+      const panel = panelPath(a.url, sp.conn.url);
+      if (panel !== null) return perform({ kind: "panel", path: panel }, sp.conn.id);
       if (connId !== selected) select(sp.conn.id);
       views.open(sp, { id: a.id, title: a.title, ...(a.icon ? { icon: a.icon } : {}), url: a.url });
       go(`/app/${encodeURIComponent(a.id)}`);
       showWindow();
       return;
+    }
     case "external":
       return external(a.url);
     case "route":
       return showWindow(a.route);
     case "panel":
-      return runPanel(a.path.includes("#") ? { hash: a.path.slice(a.path.indexOf("#") + 1) } : undefined);
+      if (sp && sp.conn.id !== selected) select(sp.conn.id);
+      return runPanel(a.path.includes("#") ? { hash: a.path.slice(a.path.indexOf("#") + 1), front: true } : undefined);
     case "none":
       return;
   }
 }
 
-/** A link leaving a page, or one that came from outside: its app's tab, another page of the Space in a tab, or the browser. */
+/**
+ * A link leaving a page, or one that came from outside: the panel for the panel's own page (a
+ * built-in's `/?page=…`, a link into it such as an Orders notification's `/#order=12`), its app's
+ * tab, another page of the Space in a tab, or the browser (src/shared/open.ts `routeUrl`).
+ */
 function openUrl(url: string, connId = selected): void {
   const sp = spaces.get(connId);
   if (!sp) return external(url);
-  const ctx = { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps, ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) };
-  // A built-in page of the Space (a notification's or a widget's link) is the panel's own window.
-  if (isSpaceUrl(url, ctx)) {
-    const u = safeUrl(url);
-    const shown = u && sameOrigin(u.href, sp.conn.url) ? builtinWindow(u.pathname + u.search) : null;
-    if (shown) {
-      if (sp.conn.id !== selected) select(sp.conn.id);
-      return runPanel({ hash: shown });
-    }
-  }
-  const a = openLink(url, ctx);
-  if (a.kind === "external" && isSpaceUrl(url, ctx)) {
-    const id = `page:${url.split("#")[0]}`;
-    return perform({ kind: "tab", id, title: sp.conn.name, url }, sp.conn.id);
-  }
-  perform(a, sp.conn.id);
+  perform(routeUrl(url, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps, name: sp.conn.name, ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) }), sp.conn.id);
 }
 
-/** A link or popup of the shell page or a panel frame. */
-/** The mark of a chat page's tab (it has no icon of its own in the catalogue). */
-const CHAT_ICON = "💬";
-
+/** A link or popup of the shell page or a panel frame: an address of the panel's origin is the same path of its Space. */
 function openWindow(url: string, frameUrl: string | undefined): void {
   const own = connOfUrl(url);
   if (own) {
     const sp = spaces.get(own);
     if (!sp) return;
-    const path = pathOfSchemeUrl(url);
-    // A built-in page of the panel (`/?page=settings`, a chat page) is the panel's own window over
-    // the panel's page, as the menu opens it: the client's panel, never the Space's own page of
-    // another version in a tab of another origin (where it may show nothing, and its counts drift).
-    const shown = builtinWindow(path);
-    if (shown) {
-      if (sp.conn.id !== selected) select(sp.conn.id);
-      return runPanel({ hash: shown });
-    }
-    const target = resolveUrl(path, sp.conn.url);
-    if (!target) return;
-    // A chat resuming a session: the Space's chat page in a tab, with the chat's mark.
-    if (/^\/\?(?:.*&)?page=chat(?:&|$)/.test(path)) return perform({ kind: "tab", id: "builtin:chat", title: t("chat"), icon: CHAT_ICON, url: target }, sp.conn.id);
-    return openUrl(target, sp.conn.id);
+    const target = resolveUrl(pathOfSchemeUrl(url), sp.conn.url);
+    if (target) openUrl(target, sp.conn.id);
+    return;
   }
   if (/^https?:/i.test(url)) return openUrl(url, (frameUrl && connOfUrl(frameUrl)) || selected);
   external(url);
 }
-
 
 /**
  * Preferences › Appearance in every panel shown so far (src/renderer/panel/host.ts `setMode`): a panel
@@ -470,10 +448,10 @@ register("screens", () => runPanel({ page: "home" }));
 register("new-screen", () => runPanel({ page: "new-screen" }));
 register("previous-page", () => runPanel({ page: "previous" }));
 register("next-page", () => runPanel({ page: "next" }));
-register("space-settings", () => runPanel({ hash: "settings" }));
-register("inbox", () => runPanel({ hash: "inbox" }));
-register("chat", () => runPanel({ hash: "chat" }));
-register("terminal", () => runPanel({ hash: "terminal" }));
+register("space-settings", () => runPanel({ hash: "settings", front: true }));
+register("inbox", () => runPanel({ hash: "inbox", front: true }));
+register("chat", () => runPanel({ hash: "chat", front: true }));
+register("terminal", () => runPanel({ hash: "terminal", front: true }));
 register("reload", () => {
   const tab = shownTab();
   if (tab && selected) return views.command(selected, tab, "reload");
@@ -757,6 +735,8 @@ function whenLooked(fn: (sp: Space) => void, tries = 0): void {
 
 /** `--open=app:<id>`: that entry of the Space on show, once its catalogue is in. */
 function openKey(key: string): void {
+  const builtin = key.startsWith("builtin:") ? builtinOf(key) : null;
+  if (builtin) return whenLooked((sp) => perform({ kind: "panel", path: `/#${builtin}` }, sp.conn.id));
   whenLooked((sp) => {
     const entry = sp.monitor.apps.find((a) => `app:${a.ref}` === key);
     if (entry) perform(openEntry(entry, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps, ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) }), sp.conn.id);
@@ -955,39 +935,159 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     return { ok: checks.every(Boolean), detail: out.join("; ") };
   }
   if (name === "builtins") {
-    // Every built-in tile, clicked on the panel's page as a person does: the panel's own window over
-    // the page, with its content, and no tab; then an app whose page shows nothing gets its card.
+    // Every built-in from every way a person opens one, against the shapes of the real Space (home
+    // with its built-in tiles, Orders on screen 2, a package app on the Space's origin, an Orders
+    // thread whose link is `/#order=7`): each time the panel's own window over the Panel, with its
+    // content, no new tab and no new window. Clicks are a person's (the page's input, not `.click()`).
     const js = (code: string) => within(Promise.resolve(panelFrame()?.executeJavaScript(code)), 4000);
     // A Space with its own sign-in (the owner's): signed in on the panel's card first.
     if ((await js(`!!document.querySelector('.auth-overlay input[type=password]')`)) === true) {
       await js(`(() => { const i = document.querySelector('.auth-overlay input[type=password]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'fake'); i.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => document.querySelector('.auth-overlay button[type=submit]').click(), 100); })()`);
       await sleep(3000);
     }
+    const cdp = async (wc: Electron.WebContents, x: number, y: number) => {
+      if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
+      for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await wc.debugger.sendCommand("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+    };
+    /** A person's click on what `find` (an expression of the panel's page) names: "clicked" or why not. */
+    const click = async (find: string): Promise<string> => {
+      const r = (await js(`(() => { const e = ${find}; if (!e) return null; e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.x + Math.min(b.width / 2, 30), y: b.y + Math.min(b.height / 2, 20) }; })()`)) as { x: number; y: number } | null;
+      if (!r || typeof r !== "object") return "not found";
+      const at = (await win!.webContents.executeJavaScript(`(() => { const f = [...document.querySelectorAll('iframe')].find((f) => f.src.startsWith(${JSON.stringify(spaceOrigin(sp.conn.id))}) && f.getBoundingClientRect().width > 0); const b = f.getBoundingClientRect(); return { x: b.x, y: b.y }; })()`)) as { x: number; y: number };
+      await cdp(win!.webContents, Math.round(at.x + r.x), Math.round(at.y + r.y));
+      return "clicked";
+    };
+    const tile = (title: string) => `[...document.querySelectorAll('.tile')].find((e) => (e.innerText || '').split('\\n').some((l) => l.trim() === ${JSON.stringify(title)}))`;
+    const others = () => new Set(BrowserWindow.getAllWindows().filter((w) => w !== win && !w.isDestroyed() && w.isVisible?.() !== undefined).map((w) => w.id));
+    const before = others();
+    const panelPage = async () => String(await js(`document.documentElement.dataset.panelPage`));
+    const shown = async () => String((await js(`[...document.querySelectorAll('.overlay:not(.off)')].map((e) => e.innerText).join(' ').replace(/\\s+/g, ' ').trim()`)) ?? "");
+    const closeWindows = async () => {
+      await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+      await sleep(200);
+      await js(`document.querySelectorAll('.overlay:not(.off)').forEach((o) => o.dispatchEvent(new MouseEvent('click', { bubbles: true })))`);
+      await sleep(300);
+    };
+    const titles: Record<string, string> = { settings: "Settings", inbox: "Inbox", shortcuts: "Shortcuts", terminal: "Terminal", store: "App Store", orders: "Orders" };
     const out: string[] = [];
     let ok = true;
-    const titles: Record<string, string> = { settings: "Settings", inbox: "Inbox", shortcuts: "Shortcuts", terminal: "Terminal", store: "App Store", orders: "Orders" };
-    for (const b of ["settings", "inbox", "shortcuts", "terminal", "store", "orders"]) {
-      // The library has every built-in tile (home may not).
-      runPanel({ page: "library" });
-      await sleep(900);
-      const clicked = await js(`(() => { const t = [...document.querySelectorAll('.tile, a, button')].find((e) => e.innerText && e.innerText.split('\\n').some((l) => l.trim() === ${JSON.stringify(titles[b])})); if (!t) return 'no tile'; t.click(); return 'clicked'; })()`);
-      await sleep(1500);
-      const text = String((await js(`[...document.querySelectorAll('.overlay:not(.off)')].map((e) => e.innerText).join(' ').replace(/\\s+/g, ' ').trim()`)) ?? "");
+    /** One open: the built-in's window over the Panel, with its content; no new tab, no new window. */
+    const check = async (how: string, b: string, act: () => Promise<string | void>, tabsAllowed = 0) => {
       const tabs = views.list(selected).length;
-      const fine = clicked === "clicked" && hub.get().route === "/" && tabs === 0 && text.length > 20 && text.includes(titles[b]!);
+      const did = (await act()) ?? "done";
+      await sleep(1500);
+      const text = await shown();
+      const page = await panelPage();
+      const added = views.list(selected).length - tabs;
+      const windows = [...others()].filter((id) => !before.has(id)).length;
+      // The one window shown is the built-in's (its title heads it); a chat shows its agent.
+      const fine = did !== "not found" && hub.get().route === "/" && added <= tabsAllowed && windows === 0 && text.length > 20 && (b === "chat" ? text.includes(titles[b]!) : text.startsWith(titles[b]!)) && (how.startsWith("library") || page !== "library");
       ok &&= fine;
-      out.push(`${b}: ${clicked}, route ${hub.get().route}, tabs ${tabs}, window "${text.slice(0, 50)}"${fine ? "" : " ✗"}`);
-      await js(`document.querySelector('.overlay:not(.off)')?.click()`);
-      await sleep(500);
+      out.push(`${how} ${b}: ${did === "clicked" || did === "done" ? "" : `${did}, `}route ${hub.get().route}, page ${page}, +tabs ${added}, +windows ${windows}, "${text.slice(0, 28)}"${fine ? "" : " ✗"}`);
+      await closeWindows();
+    };
+    const layout = JSON.parse(String(await js(`fetch('/api/panel/layout').then((r) => r.text())`))) as { layout: { screens: { items: string[] }[] } };
+    const screenOf = (b: string) => layout.layout.screens.findIndex((x) => x.items.includes(`builtin:${b}`)) + 1;
+    for (const b of Object.keys(titles)) {
+      // A tile of the screen it is pinned to (Orders is on screen 2, as on the real Space).
+      await check(`screen ${screenOf(b)} tile`, b, async () => {
+        runPanel({ screen: screenOf(b) });
+        await sleep(900);
+        return click(tile(titles[b]!));
+      });
+      await check("library tile", b, async () => {
+        runPanel({ page: "library" });
+        await sleep(900);
+        return click(tile(titles[b]!));
+      });
+      // The command box on home: the built-in's name, then Enter.
+      await check("command box", b, async () => {
+        runPanel({ screen: 1 });
+        await sleep(900);
+        if ((await click(`document.querySelector('.omni-field')`)) !== "clicked") return "not found";
+        const wc = win!.webContents;
+        // A name the command box holds whole ("App Store" is the words "App" and "Store" to it).
+        await wc.debugger.sendCommand("Input.insertText", { text: b === "store" ? "Store" : titles[b] });
+        await sleep(500);
+        for (const type of ["rawKeyDown", "keyUp"]) await wc.debugger.sendCommand("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+      });
+      // A widget's row that links to the built-in's page (`/?page=…`), from the Library in front.
+      await check("widget link", b, async () => {
+        runPanel({ screen: 1 });
+        await sleep(900);
+        return click(`[...document.querySelectorAll('.widget-list a')].find((a) => a.innerText.includes(${JSON.stringify(`Go to ${b}`)}))`);
+      });
+      // aispace://open?app=<name>, with the Library in front: the window over the Panel.
+      await check("aispace://", b, async () => {
+        runPanel({ page: "library" });
+        await sleep(900);
+        onLink(`aispace://open?app=${b === "orders" ? "builtin:orders" : b}`);
+      });
     }
-    // A built-in page asked for by its address (a widget's or a notification's link): the same window.
-    openUrl(new URL("/?page=inbox", sp.conn.url).href);
+    // The app menu's Settings, Inbox and Terminal, with an app's tab in front.
+    const notes = sp.monitor.apps.find((a) => a.ref === "notes");
+    for (const [cmd, b] of [["space-settings", "settings"], ["inbox", "inbox"], ["terminal", "terminal"]] as const) {
+      if (notes) perform(openEntry(notes, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
+      await sleep(1200);
+      await check("app menu over a tab", b, async () => runCommand(cmd));
+      for (const x of views.list(selected)) views.close(selected!, x.id);
+    }
+    // The real Space's Orders thread (`/#order=7`): its link in the Inbox window, and as a notification's or the tray's.
+    await check("inbox thread's link", "orders", async () => {
+      runPanel({ hash: "inbox" });
+      await sleep(1200);
+      await click(`[...document.querySelectorAll('.overlay:not(.off) .inbox-row, .overlay:not(.off) li, .overlay:not(.off) button')].find((e) => (e.innerText || '').includes('Waiting for you'))`);
+      await sleep(800);
+      return click(`[...document.querySelectorAll('.overlay:not(.off) a.inbox-pill')].find((a) => a.getAttribute('href') === '/#order=7')`);
+    });
+    await check("notification link", "orders", async () => openUrl(new URL("/#order=7", sp.conn.url).href));
+    await check("link", "inbox", async () => openUrl(new URL("/?page=inbox", sp.conn.url).href));
+    // A chat page that resumes a conversation (the tray's running turn, the chat's "open as a page"): the panel's chat.
+    // The fake's running turn of notes/writer is that session ("Tidy up last week's meeting notes").
+    titles.chat = "Tidy up last week";
+    await check("chat page link", "chat", async () => openUrl(new URL("/?page=chat&agent=notes%2Fwriter&session=sess-r1", sp.conn.url).href));
+    // A package app's tab on the Space's own origin: its links into the panel open the client's
+    // panel, never the Space's own panel in that tab or a window.
+    const digest = sp.monitor.apps.find((a) => a.ref === "digest");
+    if (digest) {
+      perform(openEntry(digest, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
+      await sleep(2000);
+      const tab = views.tab(sp.conn.id, "app:digest")?.view.webContents;
+      const clickIn = async (id: string) => {
+        const r = (await tab?.executeJavaScript(`(() => { const b = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return { x: b.x + 10, y: b.y + b.height / 2 }; })()`).catch(() => null)) as { x: number; y: number } | null;
+        if (!r || !tab) return "not found";
+        await cdp(tab, Math.round(r.x), Math.round(r.y));
+        return "clicked";
+      };
+      await check("package app's link", "settings", async () => {
+        go(`/app/${encodeURIComponent("app:digest")}`);
+        await sleep(600);
+        return clickIn("settings");
+      });
+      go(`/app/${encodeURIComponent("app:digest")}`);
+      await sleep(600);
+      const home = await clickIn("home");
+      await sleep(1500);
+      const stays = tab?.getURL() ?? "";
+      const back = home === "clicked" && hub.get().route === "/" && stays.includes("/_space/apps/digest") && views.list(selected).length === 1;
+      ok &&= back;
+      out.push(`package app's link to /: route ${hub.get().route}, its tab still on ${stays.replace(sp.conn.url.replace(/\/$/, ""), "")}, tabs ${views.list(selected).length}${back ? "" : " ✗"}`);
+      for (const x of views.list(selected)) views.close(selected!, x.id);
+    } else {
+      ok = false;
+      out.push("no package app ✗");
+    }
+    // A real app still opens as its tab.
+    await sleep(300);
+    runPanel({ page: "library" });
+    await sleep(900);
+    await click(tile("Notes"));
     await sleep(1500);
-    const linked = String((await js(`[...document.querySelectorAll('.overlay:not(.off)')].map((e) => e.innerText).join(' ')`)) ?? "");
-    const viaLink = hub.get().route === "/" && views.list(selected).length === 0 && linked.includes("Inbox");
-    ok &&= viaLink;
-    out.push(`link /?page=inbox: route ${hub.get().route}, inbox shown ${linked.includes("Inbox")}`);
-    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    const appTab = views.list(selected).map((x) => x.id).join(",");
+    ok &&= appTab === "app:notes";
+    out.push(`app tile: tabs [${appTab}]`);
+    for (const x of views.list(selected)) views.close(selected!, x.id);
+    go("/");
     // An app whose page shows nothing: its tab shows the card with Reload, not a bare ground.
     const blank = sp.monitor.apps.find((a) => a.ref === "blank");
     if (blank) perform(openEntry(blank, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);

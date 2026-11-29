@@ -58,6 +58,12 @@ export type ViewsOptions = {
   log: (line: string) => void;
   /** A link leaving a page: an app's tab, or the system browser. */
   openLink: (connId: string, url: string) => void;
+  /**
+   * An address of the Space's own panel page (`/`, `/?page=settings`, `/#order=12`), asked for by a
+   * page of a tab on the Space's origin (a package app, another page of the Space): the client's
+   * panel takes it and answers true, so it never loads in the tab or a window of its own.
+   */
+  panelLink?: (connId: string, url: string) => boolean;
   openExternal: (url: string) => void;
   onChange: () => void;
   /** The sign-in view reached the Space's own origin again. */
@@ -231,6 +237,8 @@ export class Views {
     });
     const leave = (url: string) => (/^https?:/i.test(url) ? this.o.openLink(space.conn.id, url) : this.o.openExternal(url));
     wc.setWindowOpenHandler((d: HandlerDetails): WindowOpenHandlerResponse => {
+      // The panel's own page (a built-in's `/?page=settings` from a page on the Space's origin): the panel.
+      if (Date.now() - input < GESTURE_MS && this.o.panelLink?.(space.conn.id, d.url)) return { action: "deny" };
       tab.popups = tab.popups.filter((p) => !p.win.isDestroyed());
       const name = d.frameName && !/^_(blank|self|parent|top)$/i.test(d.frameName) ? d.frameName : "";
       const same = name ? tab.popups.find((p) => p.name === name) : undefined;
@@ -277,6 +285,7 @@ export class Views {
       });
       const cwc = child.webContents;
       cwc.on("will-navigate", (e) => {
+        if (e.isMainFrame && this.o.panelLink?.(space.conn.id, e.url)) return e.preventDefault();
         const n = decideNavigation({ url: e.url, isMainFrame: e.isMainFrame, isLinkActivation: true, opensNewWindow: false, fromHomePage: sameOrigin(cwc.getURL() || home, home) }, home);
         if (n === "allow") return;
         e.preventDefault();
@@ -366,6 +375,8 @@ export class Views {
     const leave = (url: string) => (/^https?:/i.test(url) ? this.o.openLink(space.conn.id, url) : this.o.openExternal(url));
 
     wc.on("will-navigate", (e) => {
+      // The panel's own page is the client's panel, not this tab (the sign-in view alone ends on it).
+      if (e.isMainFrame && t.id !== SIGNIN_TAB && this.o.panelLink?.(space.conn.id, e.url)) return e.preventDefault();
       // Electron cannot tell a click from a script here; a navigation the page starts away from its
       // own origin counts as a click (a sign-in starts with a server redirect, which stays).
       const d = decideNavigation({ url: e.url, isMainFrame: e.isMainFrame, isLinkActivation: true, opensNewWindow: false, fromHomePage: onHome() }, home);

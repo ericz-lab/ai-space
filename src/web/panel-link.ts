@@ -7,10 +7,13 @@ import { groupKeyOf } from "./agent-groups.ts";
  * without a native copy of them. `#chat=<app>/<agent>&text=…` opens that agent's chat with the
  * text in its message field. The text is a draft: it is never sent, so a link from anywhere cannot
  * make an agent act. `#order=<id>` opens the Orders window on that order's topic (docs/orders.md):
- * the link a capture answers with. The panel clears the fragment once it is read.
+ * the link a capture answers with. `&session=<sid>` on a chat link names a conversation to resume;
+ * only the desktop client's host mode (App.tsx `HOST_NAV`) acts on it, where a chat page's address
+ * (`/?page=chat&agent=&session=`) becomes that link rather than a tab. The panel clears the
+ * fragment once it is read.
  */
 export type PanelLink =
-  | { open: "chat"; agent: string | null; text: string }
+  | { open: "chat"; agent: string | null; text: string; session?: string }
   | { open: "orders"; order?: number }
   | { open: "inbox" | "terminal" | "settings" | "shortcuts" | "store" };
 
@@ -48,7 +51,8 @@ export function parsePanelLink(hash: string): PanelLink | null {
   const first = [...params.keys()][0];
   if (first === "chat") {
     const agent = params.get("chat")?.trim() || null;
-    return { open: "chat", agent, text: (params.get("text") ?? "").slice(0, MAX_DRAFT) };
+    const session = params.get("session")?.trim() ?? "";
+    return { open: "chat", agent, text: (params.get("text") ?? "").slice(0, MAX_DRAFT), ...(/^[\w.:-]{1,128}$/.test(session) ? { session } : {}) };
   }
   if (first === "order") {
     const id = Number(params.get("order"));

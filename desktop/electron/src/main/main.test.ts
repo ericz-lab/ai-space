@@ -257,6 +257,19 @@ describe("small pieces", () => {
     expect(panelScript({ page: "next" }, "darwin")).toContain('key:"ArrowRight"');
     expect(panelScript({ page: "previous" }, "linux")).toContain('key:"ArrowLeft"');
   });
+  test("a window brought to the front leaves the library for the screens first", () => {
+    // The script run against a stand-in page: the fragments it sets, in order.
+    const run = (cmd: Parameters<typeof panelScript>[0], page: string) => {
+      const set: string[] = [];
+      const location = { pathname: "/", search: "", hash: "", toString: () => "" };
+      Object.defineProperty(location, "hash", { get: () => set.at(-1) ?? "", set: (v: string) => void set.push(v) });
+      new Function("location", "history", "document", "setTimeout", panelScript(cmd, "darwin"))(location, { replaceState() {} }, { documentElement: { dataset: { panelPage: page } } }, (f: () => void) => f());
+      return set;
+    };
+    expect(run({ hash: "settings", front: true }, "library")).toEqual(["#screen", "#settings"]);
+    expect(run({ hash: "settings", front: true }, "0")).toEqual(["#settings"]);
+    expect(run({ hash: "settings" }, "library")).toEqual(["#settings"]);
+  });
   test("the state hub tells once per tick", async () => {
     const hub = new StateHub({ route: "/" } as never);
     let n = 0;
