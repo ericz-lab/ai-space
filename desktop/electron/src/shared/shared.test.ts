@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { clientOf } from "../../../../src/space/feedback/client.ts";
-import { blankProblem, browserUrl, decidePopup, downloadName, failProblem, POPUP_MAX, popupSize, responseProblem, viewKey, viewRect } from "./app-view.ts";
+import { blankProblem, browserUrl, decidePopup, downloadName, failProblem, POPUP_MAX, popupLogLine, popupSize, redirectOrigin, responseProblem, tabNavigation, tabOrigins, viewKey, viewRect } from "./app-view.ts";
 import { parseFlags, windowless } from "./flags.ts";
 import { pickLang, t, tableKeys } from "./i18n.ts";
 import { installCommand, installPath } from "./install.ts";
@@ -285,13 +285,13 @@ describe("writes that change the counts", () => {
 });
 
 describe("an app's new windows", () => {
-  const home = "http://127.0.0.1:4100/";
-  const ask = (o: Partial<Parameters<typeof decidePopup>[0]>) => decidePopup({ url: "http://127.0.0.1:4100/present", from: "http://127.0.0.1:4100/deck/1", home, gesture: true, open: 0, named: false, ...o });
+  const origins = ["http://127.0.0.1:4100"];
+  const ask = (o: Partial<Parameters<typeof decidePopup>[0]>) => decidePopup({ url: "http://127.0.0.1:4100/present", from: "http://127.0.0.1:4100/deck/1", origins, gesture: true, open: 0, named: false, ...o });
   test("its own origin after a gesture: a window of the client", () => {
     expect(ask({})).toBe("window");
     expect(ask({ url: "about:blank" })).toBe("window");
     expect(ask({ url: "" })).toBe("window");
-    expect(ask({ url: "https://slides.example.com/present", from: "https://slides.example.com/", home: "https://slides.example.com/deck" })).toBe("window");
+    expect(ask({ url: "https://slides.example.com/present", from: "https://slides.example.com/", origins: tabOrigins("https://slides.example.com/deck") })).toBe("window");
   });
   test("no gesture: nothing, whatever the address", () => {
     expect(ask({ gesture: false })).toBe("deny");
@@ -302,9 +302,10 @@ describe("an app's new windows", () => {
     expect(ask({ url: "http://127.0.0.1:4101/present" })).toBe("external");
     expect(ask({ url: "mailto:a@b.c" })).toBe("external");
   });
-  test("a page that left the app's origin opens no window of the client", () => {
+  test("a page that left the app's origins opens no window of the client", () => {
     expect(ask({ from: "https://elsewhere.example/" })).toBe("external");
     expect(ask({ from: "https://elsewhere.example/", url: "about:blank" })).toBe("deny");
+    expect(ask({ from: "https://elsewhere.example/", url: "https://elsewhere.example/popup" })).toBe("external");
   });
   test("a named window is reused; past the cap nothing opens", () => {
     expect(ask({ named: true })).toBe("reuse");
@@ -317,5 +318,60 @@ describe("an app's new windows", () => {
     expect(popupSize("width=800,height=600,noopener")).toEqual({ width: 800, height: 600 });
     expect(popupSize("popup, width=10, height=99999")).toEqual({ width: 320, height: 2400 });
     expect(popupSize("innerWidth=900")).toEqual({ width: 900, height: 760 });
+  });
+});
+
+describe("an app's own origins", () => {
+  // The owner's Web Slides: opened at the Space's package entry on loopback, which redirects with a
+  // ticket to the app's own per-app origin, where its page and its Present link (relative) are.
+  const space = "http://127.0.0.1:8700";
+  const entry = `${space}/_space/apps/web-slides`;
+  const app = "http://web-slides-0123456789abcdef.localhost:8702";
+  const ticket = `${app}/_space/package-session?ticket=abc`;
+  const own = (() => {
+    const o = tabOrigins(entry);
+    const added = redirectOrigin(entry, ticket, o);
+    return added ? [...o, added] : o;
+  })();
+  test("the Space's redirect to the package-session path makes that origin the tab's own", () => {
+    expect(tabOrigins(entry)).toEqual([space]);
+    expect(own).toEqual([space, app]);
+    // The direct origin and a public per-app name, the same way.
+    expect(redirectOrigin("https://space.lan.ai-space.win:8443/_space/apps/x", "https://x-1.space.lan.ai-space.win:8443/_space/package-session?ticket=t", ["https://space.lan.ai-space.win:8443"])).toBe("https://x-1.space.lan.ai-space.win:8443");
+  });
+  test("nothing else joins: other redirects, other paths, redirects from another site", () => {
+    // An access layer's sign-in in front of the entry.
+    expect(redirectOrigin(entry, "https://team.cloudflareaccess.com/cdn-cgi/access/login?x=1", [space])).toBeNull();
+    expect(redirectOrigin(entry, `${app}/present/1/`, [space])).toBeNull();
+    // A site the page navigated to that redirects to such a path.
+    expect(redirectOrigin("https://evil.example/go", "https://evil2.example/_space/package-session?ticket=t", [space])).toBeNull();
+    expect(redirectOrigin(entry, "javascript:alert(1)", [space])).toBeNull();
+    expect(redirectOrigin(entry, `${space}/_space/package-session?ticket=t`, [space])).toBeNull();
+  });
+  test("Present on the app's own origin, after the Space's redirect: a window of the client (noopener or not)", () => {
+    const present = { url: `${app}/present/0gwy2a4s5e1e/`, from: `${app}/#/d/0gwy2a4s5e1e`, gesture: true, open: 0, named: false };
+    expect(decidePopup({ ...present, origins: own })).toBe("window");
+    // What the owner's client did before: the catalogue's origin alone.
+    expect(decidePopup({ ...present, origins: tabOrigins(entry) })).toBe("external");
+  });
+  test("a tab the app's page later navigated to another site gets no window of the client there", () => {
+    expect(decidePopup({ url: "https://other.example/pop", from: "https://other.example/", origins: own, gesture: true, open: 0, named: false })).toBe("external");
+    expect(decidePopup({ url: `${app}/present/1/`, from: "https://other.example/", origins: own, gesture: true, open: 0, named: false })).toBe("external");
+  });
+  test("links in the tab: the app's own origins stay, a click from them to another site leaves", () => {
+    expect(tabNavigation(`${app}/#/d/1`, true, `${app}/`, own)).toBe("allow");
+    expect(tabNavigation(`${app}/present/1/`, true, `${app}/`, own)).toBe("allow");
+    expect(tabNavigation("https://github.com/x", true, `${app}/`, own)).toBe("external");
+    // Before, the app's page was not "home": its link to another site loaded in the tab.
+    expect(tabNavigation("https://github.com/x", true, `${app}/`, tabOrigins(entry))).toBe("allow");
+    // A page off them (an access layer's sign-in) keeps its links; frames stay.
+    expect(tabNavigation("https://accounts.example/", true, "https://team.cloudflareaccess.com/login", own)).toBe("allow");
+    expect(tabNavigation("https://embed.example/", false, `${app}/`, own)).toBe("allow");
+    expect(tabNavigation("mailto:a@b.c", true, `${app}/`, own)).toBe("external");
+  });
+  test("the log line names origins only", () => {
+    const line = popupLogLine({ url: `${app}/present/1/?k=secret`, from: `${app}/?ticket=t#x`, origins: own, gesture: true, open: 0, named: false }, "window");
+    expect(line).toBe(`new window window (url ${app}, from ${app}, own ${space} ${app})`);
+    expect(popupLogLine({ url: "", from: "mailto:a@b.c", origins: [], gesture: false, open: 0, named: false }, "deny")).toBe("new window deny (url blank, from mailto:, own none)");
   });
 });

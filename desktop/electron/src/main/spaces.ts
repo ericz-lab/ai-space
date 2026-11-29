@@ -39,8 +39,8 @@ export type SpacesOptions = {
   cacheDir: string;
   log: (line: string) => void;
   onChange: (connId: string) => void;
-  /** The page a tab of the window opened (its app's address), for the tab's own WebContents. */
-  tabHome?: (wc: WebContents) => string | undefined;
+  /** A tab's own origins (src/shared/app-view.ts `tabOrigins`), for its page and the windows it opened. */
+  tabOrigins?: (wc: WebContents) => readonly string[] | undefined;
 };
 
 let fakeMicrophone = false;
@@ -101,9 +101,12 @@ export class Spaces {
     }
     const ses = electronSession.fromPartition(partitionOf(conn.id));
     ses.setUserAgent(userAgent(ses.getUserAgent(), this.o.version, this.o.platform));
-    // The microphone for the Space's own pages and, in an app's tab, for that app's own origin (an
-    // app on its own host or loopback port is not the Space's origin).
-    guardPermissions(ses, this.o.platform, (url, wc) => grantsMicrophone("microphone", url, (wc && this.o.tabHome?.(wc)) || conn.url, conn.url));
+    // The microphone for the Space's own pages and, in an app's tab, for that tab's own origins (an
+    // app on its own host or loopback port, a package app on the origin the Space's gateway gave it).
+    guardPermissions(ses, this.o.platform, (url, wc) => {
+      const own = wc && this.o.tabOrigins?.(wc);
+      return own?.length ? own.some((h) => grantsMicrophone("microphone", url, h, conn.url)) : grantsMicrophone("microphone", url, conn.url, conn.url);
+    });
     if (!had) {
       ses.on("will-download", (_e, item) => {
         const dir = app.getPath("downloads");

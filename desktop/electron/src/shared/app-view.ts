@@ -5,6 +5,7 @@
  * rectangle, what a failed load means, the view's keys, the browser address of a package app and
  * a download's file name. Pure.
  */
+import { decideNavigation, type NavigationDecision } from "../core/navigation.ts";
 import { origin, parseUrl, sameOrigin } from "../core/url.ts";
 
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -116,13 +117,59 @@ export const POPUP_MAX = 4;
 /** An input of the person's this recent makes a page's request for a window a gesture (Chromium's transient activation). */
 export const GESTURE_MS = 5000;
 
+/**
+ * The path a Space's package gateway hands an app's own origin out on (src/space/packages/gateway.ts
+ * `TICKET_PATH`): the Space's entry for a package app (`/_space/apps/<id>`) redirects to
+ * `<the app's origin>/_space/package-session?ticket=…`, on a per-app loopback name
+ * (`<app>-<hash>.localhost:<port>`), its public name or its direct origin.
+ */
+export const PACKAGE_SESSION_PATH = "/_space/package-session";
+
+/**
+ * The origins that are an app's tab's own, the one rule its links, its new windows and its
+ * microphone follow: the origin of the address the tab was opened at (its catalogue address, as
+ * the client gives it: the Space's, a loopback port, a direct origin), and every origin a server
+ * redirect from one of them took the tab's main frame to on the Space's package-session path (the
+ * Space handing the app its own origin). Nothing else joins: a page the app later navigated to,
+ * another site's redirect, an access layer's sign-in page.
+ */
+export function tabOrigins(opened: string): string[] {
+  const o = origin(opened);
+  return o ? [o] : [];
+}
+
+/** A main-frame server redirect `from` → `to`: the origin it adds to the tab's own (`tabOrigins`), or null. */
+export function redirectOrigin(from: string, to: string, origins: readonly string[]): string | null {
+  const u = parseUrl(to);
+  if (!u || (u.scheme !== "http" && u.scheme !== "https") || u.path !== PACKAGE_SESSION_PATH) return null;
+  if (!isOwnPage(from, origins) || isOwnPage(to, origins)) return null;
+  return origin(to) ?? null;
+}
+
+/** An address on one of the tab's own origins. */
+export function isOwnPage(url: string, origins: readonly string[]): boolean {
+  return origins.some((o) => sameOrigin(url, o));
+}
+
+/**
+ * A main-frame navigation of a page of an app's tab (or a window it opened), as core's
+ * `decideNavigation` with the tab's own origins as its home: an address on any of them stays; a
+ * click from a page on them to another origin leaves (an app's tab, the browser). Electron cannot
+ * tell a click from a script, so a navigation the page starts counts as a click; a page that is
+ * not on them (an access layer's sign-in) keeps its links, so a sign-in can complete.
+ */
+export function tabNavigation(url: string, isMainFrame: boolean, page: string, origins: readonly string[]): NavigationDecision {
+  const own = origins.find((o) => sameOrigin(url, o));
+  return decideNavigation({ url, isMainFrame, isLinkActivation: true, opensNewWindow: false, fromHomePage: isOwnPage(page, origins) }, own ?? origins[0] ?? "");
+}
+
 /** A page of an app's tab (or a window it opened) asks for a new window (`window.open`, `target=_blank`). */
 export type PopupAsk = {
   url: string;
   /** The address of the page that asks. */
   from: string;
-  /** The tab's own address: the app's origin. */
-  home: string;
+  /** The tab's own origins (`tabOrigins`): the app's. */
+  origins: readonly string[];
   /** The person clicked or typed in that page within GESTURE_MS. */
   gesture: boolean;
   /** Windows this tab has open now. */
@@ -132,9 +179,10 @@ export type PopupAsk = {
 };
 
 /**
- * Where a new window an app asks for goes: "window", a window of the client (same origin as the
- * app and the page that asks, after the person's gesture, under POPUP_MAX); "reuse", the window of
- * that name, loaded again; "external", the system browser (another origin, as before); "deny",
+ * Where a new window an app asks for goes: "window", a window of the client (the page that asks
+ * and the address are both on the tab's own origins, `tabOrigins`, after the person's gesture,
+ * under POPUP_MAX), with or without `window.opener` (`noopener` is the page's choice); "reuse", the
+ * window of that name, loaded again; "external", the system browser (another origin); "deny",
  * nothing (no gesture: no popup storms; or too many windows). An empty address or about:blank is
  * the asking page's own (a window the page fills itself).
  */
@@ -142,10 +190,16 @@ export type PopupDecision = "window" | "reuse" | "external" | "deny";
 export function decidePopup(a: PopupAsk): PopupDecision {
   if (!a.gesture) return "deny";
   const blank = a.url === "" || /^about:blank(?:[?#]|$)/i.test(a.url);
-  const own = sameOrigin(a.from, a.home) && (blank || sameOrigin(a.url, a.home));
+  const own = isOwnPage(a.from, a.origins) && (blank || isOwnPage(a.url, a.origins));
   if (!own) return blank ? "deny" : "external";
   if (a.named) return "reuse";
   return a.open < POPUP_MAX ? "window" : "deny";
+}
+
+/** What a new-window decision saw, for the log: origins only, never a path, query or ticket. */
+export function popupLogLine(a: PopupAsk, decision: PopupDecision): string {
+  const at = (u: string) => (u === "" || /^about:blank/i.test(u) ? "blank" : (origin(u) ?? (parseUrl(u)?.scheme ?? u.split(":")[0] ?? "?") + ":"));
+  return `new window ${decision} (url ${at(a.url)}, from ${at(a.from)}, own ${a.origins.join(" ") || "none"})`;
 }
 
 /** A new window's size from `window.open`'s features (`width=…,height=…`), kept sensible; 1100 × 760 without them. */

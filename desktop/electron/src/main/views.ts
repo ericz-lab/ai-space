@@ -6,16 +6,17 @@
  * bridge. Tabs stay alive per Space while another Space or the panel is shown.
  *
  * Where a link goes is core's `decideNavigation` (src/core/navigation.ts, the Mac's
- * NavigationPolicy): the page stays in its tab, a link the person clicks to another origin leaves
- * it, to that app's tab when it is one of the Space's apps (`openLink`) or else to the system
- * browser; a redirect or script navigation stays, so an access layer's sign-in can complete. A page
+ * NavigationPolicy) over the tab's own origins (app-view.ts `tabOrigins`: the origin it was opened
+ * at and the app's own origin the Space's package gateway redirected it to): the page stays in its
+ * tab, a link the person clicks to another origin leaves it, to that app's tab when it is one of
+ * the Space's apps (`openLink`) or else to the system browser; a redirect or script navigation stays, so an access layer's sign-in can complete. A page
  * whose process ends is loaded again after a wait (core's `crashReload`). Certificate errors are
  * never bypassed.
  */
 import { type BrowserWindow, type HandlerDetails, nativeImage, type NativeImage, type WebContents, WebContentsView, type WindowOpenHandlerResponse } from "electron";
-import { crashReload, decideNavigation } from "../core/navigation.ts";
+import { crashReload } from "../core/navigation.ts";
 import { origin, sameOrigin } from "../core/url.ts";
-import { blankProblem, browserUrl, decidePopup, failProblem, GESTURE_MS, type LoadProblem, type PageProbe, popupSize, PROBE_SCRIPT, type Rect, responseProblem, viewKey, viewRect } from "../shared/app-view.ts";
+import { blankProblem, browserUrl, decidePopup, failProblem, GESTURE_MS, type LoadProblem, type PageProbe, popupLogLine, popupSize, PROBE_SCRIPT, type Rect, redirectOrigin, responseProblem, tabNavigation, tabOrigins, viewKey, viewRect } from "../shared/app-view.ts";
 
 /** How long after a load, and between, the tab looks at a page that may show nothing; how long a look waits for the page. */
 const BLANK_LOOK_MS = 4000;
@@ -33,6 +34,8 @@ type Tab = {
   title: string;
   icon?: string;
   home: string;
+  /** Its own origins (app-view.ts `tabOrigins`): the one its address has, and the app's own one a redirect of the Space's gave it. */
+  origins: string[];
   space: string;
   view: WebContentsView;
   loading: boolean;
@@ -104,12 +107,12 @@ export class Views {
     return { id: t.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), url: this.alive(t) ? t.view.webContents.getURL() || t.home : t.home, loading: t.loading, canGoBack: !!h?.canGoBack(), canGoForward: !!h?.canGoForward(), problem: t.problem };
   }
 
-  /** The address a tab opened, by its page (the microphone's rule, src/main/spaces.ts). */
-  homeOf(wc: { id: number }): string | undefined {
+  /** A tab's own origins, by its page or a window it opened (the microphone's rule, src/main/spaces.ts). */
+  originsOf(wc: { id: number }): string[] | undefined {
     for (const list of [...this.tabs.values(), [...this.signins.values()]])
       for (const t of list) {
-        if (this.alive(t) && t.view.webContents.id === wc.id) return t.home;
-        if (t.popups.some((p) => !p.win.isDestroyed() && p.win.webContents.id === wc.id)) return t.home;
+        if (this.alive(t) && t.view.webContents.id === wc.id) return t.origins;
+        if (t.popups.some((p) => !p.win.isDestroyed() && p.win.webContents.id === wc.id)) return t.origins;
       }
     return undefined;
   }
@@ -230,7 +233,7 @@ export class Views {
    * BroadcastChannel work between them, on the tab's session with a tab's hardening, the same
    * rules again for its own links and windows, and closed with the tab.
    */
-  private windowsOf(space: Space, tab: Tab, wc: WebContents, home: string): void {
+  private windowsOf(space: Space, tab: Tab, wc: WebContents): void {
     let input = 0;
     wc.on("input-event", (_e, i) => {
       if (GESTURE_INPUTS.has(i.type)) input = Date.now();
@@ -242,8 +245,9 @@ export class Views {
       tab.popups = tab.popups.filter((p) => !p.win.isDestroyed());
       const name = d.frameName && !/^_(blank|self|parent|top)$/i.test(d.frameName) ? d.frameName : "";
       const same = name ? tab.popups.find((p) => p.name === name) : undefined;
-      const decision = decidePopup({ url: d.url, from: wc.getURL() || home, home, gesture: Date.now() - input < GESTURE_MS, open: tab.popups.length, named: !!same });
-      if (decision !== "window") this.o.log(`view: ${tab.id} new window ${decision}`);
+      const ask = { url: d.url, from: wc.getURL() || tab.home, origins: tab.origins, gesture: Date.now() - input < GESTURE_MS, open: tab.popups.length, named: !!same };
+      const decision = decidePopup(ask);
+      this.o.log(`view: ${tab.id} ${popupLogLine(ask, decision)}`);
       if (decision === "external") leave(d.url);
       if (decision === "reuse" && same) {
         if (d.url && !/^about:blank/i.test(d.url)) void same.win.loadURL(d.url).catch(() => {});
@@ -286,13 +290,13 @@ export class Views {
       const cwc = child.webContents;
       cwc.on("will-navigate", (e) => {
         if (e.isMainFrame && this.o.panelLink?.(space.conn.id, e.url)) return e.preventDefault();
-        const n = decideNavigation({ url: e.url, isMainFrame: e.isMainFrame, isLinkActivation: true, opensNewWindow: false, fromHomePage: sameOrigin(cwc.getURL() || home, home) }, home);
+        const n = tabNavigation(e.url, e.isMainFrame, cwc.getURL() || tab.home, tab.origins);
         if (n === "allow") return;
         e.preventDefault();
         if (n === "external") leave(e.url);
       });
       cwc.on("will-attach-webview", (e) => e.preventDefault());
-      this.windowsOf(space, tab, cwc, home);
+      this.windowsOf(space, tab, cwc);
       this.o.log(`view: ${tab.id} opened a window (${tab.popups.length} open)`);
     });
   }
@@ -368,25 +372,38 @@ export class Views {
       },
     });
     view.setBackgroundColor(this.o.background());
-    const tab: Tab = { id: t.id, connId: space.conn.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), home: t.url, space: space.conn.url, view, loading: true, problem: null, crashes: [], popups: [] };
+    const tab: Tab = { id: t.id, connId: space.conn.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), home: t.url, origins: tabOrigins(t.url), space: space.conn.url, view, loading: true, problem: null, crashes: [], popups: [] };
     const wc = view.webContents;
-    const home = origin(t.url) ?? t.url;
-    const onHome = () => sameOrigin(wc.getURL() || t.url, home);
     const leave = (url: string) => (/^https?:/i.test(url) ? this.o.openLink(space.conn.id, url) : this.o.openExternal(url));
 
     wc.on("will-navigate", (e) => {
       // The panel's own page is the client's panel, not this tab (the sign-in view alone ends on it).
       if (e.isMainFrame && t.id !== SIGNIN_TAB && this.o.panelLink?.(space.conn.id, e.url)) return e.preventDefault();
       // Electron cannot tell a click from a script here; a navigation the page starts away from its
-      // own origin counts as a click (a sign-in starts with a server redirect, which stays).
-      const d = decideNavigation({ url: e.url, isMainFrame: e.isMainFrame, isLinkActivation: true, opensNewWindow: false, fromHomePage: onHome() }, home);
+      // own origins counts as a click (a sign-in starts with a server redirect, which stays).
+      const d = tabNavigation(e.url, e.isMainFrame, wc.getURL() || t.url, tab.origins);
       if (d === "allow") return;
       e.preventDefault();
       if (d === "external") leave(e.url);
     });
-    // A new window the page asks for: a window of the client on the app's own origin, the browser
+    // The app's own origin, as the Space's package gateway hands it out: the main frame's server
+    // redirect from the tab's own origin to the package-session path (app-view.ts `redirectOrigin`).
+    let from = t.url;
+    wc.on("did-start-navigation", (e) => {
+      if (e.isMainFrame && !e.isSameDocument) from = e.url;
+    });
+    wc.on("did-redirect-navigation", (e) => {
+      if (!e.isMainFrame) return;
+      const own = redirectOrigin(from, e.url, tab.origins);
+      if (own) {
+        tab.origins = [...tab.origins, own];
+        this.o.log(`view: ${t.id} the app's own origin ${own} (redirected from ${origin(from) ?? "?"})`);
+      }
+      from = e.url;
+    });
+    // A new window the page asks for: a window of the client on the app's own origins, the browser
     // for anything else, nothing without the person's gesture (app-view.ts `decidePopup`).
-    this.windowsOf(space, tab, wc, home);
+    this.windowsOf(space, tab, wc);
     // HTML fullscreen (a slide show, a video): the view covers the whole window, bar included; Escape returns.
     wc.on("enter-html-full-screen", () => {
       tab.fullscreen = true;
