@@ -1,7 +1,8 @@
 import { type CSSProperties, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { type BlockAction, type CardAction, isImgIcon, relTime, type WidgetBlock, type WidgetInfo } from "./api.ts";
-import { type Key, localized, useLang, withLang } from "./i18n.ts";
-import { useAccentParam, withAccent } from "./theme.ts";
+import { appHref, useDirectHref } from "./direct.ts";
+import { type Key, localized, useLang } from "./i18n.ts";
+import { useAccentParam } from "./theme.ts";
 import { type BlockCtx, Blocks, type Flash, isOutdated, txt } from "./WidgetBlocks.tsx";
 import { blockChanges, loadView, postWidget, saveView } from "./widget-interact.ts";
 
@@ -178,9 +179,10 @@ export function Widget({
 }) {
   const { lang, t } = useLang();
   const accent = useAccentParam();
+  const direct = useDirectHref();
   const title = localized(lang, w).title;
   const embed = `${w.peer ? `/api/peers/${encodeURIComponent(w.peer)}` : "/api"}/widgets/${encodeURIComponent(w.app)}/${encodeURIComponent(w.name)}/embed?theme=${theme}&lang=${lang}`;
-  const link = w.link ? withAccent(withLang(w.link, lang), accent) : "";
+  const link = w.link ? appHref(w.link, { lang, accent, direct }) : "";
   const size = frame?.sizeClass ?? w.size;
   const tall = size.endsWith("x2");
   // In edit mode and in the library the controls are drawn and inert; a peer's card has no
@@ -369,7 +371,7 @@ export function Widget({
       ) : w.ok ? (
         <div className="widget-list">
           {w.items.slice(0, tall ? 14 : 6).map((it, i) => (
-            <a key={i} href={it.url || link} target="_blank" rel="noopener noreferrer">
+            <a key={i} href={it.url ? direct(it.url) : link} target="_blank" rel="noopener noreferrer">
               <span className="wi-text">{it.text}</span>
               {it.time && <span className="wi-time">{relTime(it.time, lang)}</span>}
             </a>

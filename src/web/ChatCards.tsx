@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from "react";
 import type { Card, CardIcon, CardItem, CardItemState, CardStyle, CardTag } from "../space/agents/cards.ts";
 import { type AgentInfo, type AppInfo, isImgIcon } from "./api.ts";
+import { useDirectHref } from "./direct.ts";
 import { type Key, type Lang, localized, useLang, type Vars } from "./i18n.ts";
 
 /**
@@ -139,12 +140,14 @@ function Pic({ src, className }: { src?: string; className: string }) {
 
 /** A link or a plain block, by whether there is somewhere to go. */
 function Hit({ url, className, children }: { url?: string; className: string; children: ReactNode }) {
-  return url ? <a className={className} href={url} target="_blank" rel="noopener noreferrer">{children}</a> : <div className={className}>{children}</div>;
+  const direct = useDirectHref();
+  return url ? <a className={className} href={direct(url)} target="_blank" rel="noopener noreferrer">{children}</a> : <div className={className}>{children}</div>;
 }
 
 function ChatCard({ shown, apiBase, agent, actionable, app }: { shown: ShownCard; apiBase: string; agent: string; actionable: boolean; app?: CardApp }) {
   const { t, lang } = useLang();
   const { card, token, index } = shown;
+  const direct = useDirectHref();
   const [states, setStates] = useState<Record<string, CardItemState>>({});
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
@@ -218,7 +221,7 @@ function ChatCard({ shown, apiBase, agent, actionable, app }: { shown: ShownCard
         {lead}
         <span className="chat-card-text">
           {v.url && !rowLink ? (
-            <a className="chat-card-name" href={v.url} target="_blank" rel="noopener noreferrer">{v.title}</a>
+            <a className="chat-card-name" href={direct(v.url)} target="_blank" rel="noopener noreferrer">{v.title}</a>
           ) : (
             <span className="chat-card-name">{v.title}</span>
           )}
@@ -240,7 +243,7 @@ function ChatCard({ shown, apiBase, agent, actionable, app }: { shown: ShownCard
     );
     const cls = ["chat-card-row", v.state, rowUndo && "acts", !many && "single", agenda && "agenda", agenda && !agenda.first && "same-day"].filter(Boolean).join(" ");
     return rowLink ? (
-      <a key={v.id} className={cls} href={v.url} target="_blank" rel="noopener noreferrer">{body}</a>
+      <a key={v.id} className={cls} href={v.url ? direct(v.url) : v.url} target="_blank" rel="noopener noreferrer">{body}</a>
     ) : (
       <div key={v.id} className={cls}>{body}</div>
     );

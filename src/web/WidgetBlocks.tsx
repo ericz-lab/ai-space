@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BlockAction, BlockText, Format, GaugeBlock, MetricBlock, ProgressBlock, StatusBlock, Tank, TanksBlock, Tone, TrendBlock, WidgetBlock } from "../space/panel/blocks.ts";
 import { relTime } from "./api.ts";
+import { useDirectHref } from "./direct.ts";
 import { LOCALE, type Lang, useLang } from "./i18n.ts";
 import { type Change, copyText, nearestIndex, pagesOf, swipePage } from "./widget-interact.ts";
 import { rowsThatFit } from "./widget-layout.ts";
@@ -218,6 +219,7 @@ function TankSvg({ k, label }: { k: Tank; label: string }) {
 /** Up to three tanks side by side, each with its label and a short value. */
 function Tanks({ b, lang, small }: { b: TanksBlock; lang: Lang; small?: boolean }) {
   const { t } = useLang();
+  const direct = useDirectHref();
   return (
     <span className={`wb-tankrow${small ? " small" : ""}`}>
       {b.tanks.map((k, i) => {
@@ -231,7 +233,7 @@ function Tanks({ b, lang, small }: { b: TanksBlock; lang: Lang; small?: boolean 
           </>
         );
         return k.url ? (
-          <a key={i} className="wb-tank-cell" href={k.url} target="_blank" rel="noopener noreferrer">{body}</a>
+          <a key={i} className="wb-tank-cell" href={direct(k.url)} target="_blank" rel="noopener noreferrer">{body}</a>
         ) : (
           <span key={i} className="wb-tank-cell">{body}</span>
         );
@@ -245,7 +247,9 @@ function Tanks({ b, lang, small }: { b: TanksBlock; lang: Lang; small?: boolean 
  * controls is never an anchor (a button inside a link would follow it): the link is a sibling that
  * covers the block, and the controls sit above it.
  */
-function Box({ url, className, tone, label, cover, children }: { url?: string; className: string; tone?: Tone; label: string; cover: boolean; children: ReactNode }) {
+function Box({ url: raw, className, tone, label, cover, children }: { url?: string; className: string; tone?: Tone; label: string; cover: boolean; children: ReactNode }) {
+  const direct = useDirectHref();
+  const url = raw ? direct(raw) : raw;
   if (url && !cover)
     return (
       <a className={className} data-tone={tone} href={url} target="_blank" rel="noopener noreferrer">
