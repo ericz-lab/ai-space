@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addStableNames, artifacts, notes, stableName, sums } from "./manifest.ts";
 import { electronFileName, electronOs, signing } from "./electron.ts";
-import { archiveName, included } from "./server.ts";
+import { archiveName, bunAsset, fetchBun, included, nativeFiles, parseTarget, runtimeBun, sumOf } from "./server.ts";
 
 describe("the server archive", () => {
   test("takes the runtime tree and leaves tests and the clients out", () => {
@@ -31,6 +31,88 @@ describe("the server archive", () => {
       const p = Bun.spawn(["sh", "-n", script], { cwd: join(import.meta.dir, ".."), stderr: "pipe" });
       expect({ script, code: await p.exited }).toEqual({ script, code: 0 });
     }
+  });
+});
+
+describe("the archive for another system or CPU", () => {
+  test("takes Bun's build for that target, and the x64 one for Windows on arm64", () => {
+    expect(bunAsset({ os: "macos", arch: "x64" })).toEqual({ asset: "bun-darwin-x64.zip", arch: "x64" });
+    expect(bunAsset({ os: "macos", arch: "arm64" })).toEqual({ asset: "bun-darwin-aarch64.zip", arch: "arm64" });
+    expect(bunAsset({ os: "linux", arch: "arm64" })).toEqual({ asset: "bun-linux-aarch64.zip", arch: "arm64" });
+    expect(bunAsset({ os: "windows", arch: "x64" })).toEqual({ asset: "bun-windows-x64.zip", arch: "x64" });
+    expect(bunAsset({ os: "windows", arch: "arm64" })).toEqual({ asset: "bun-windows-x64.zip", arch: "x64" });
+    expect(runtimeBun("windows")).toBe(join("runtime", "bun.exe"));
+    expect(runtimeBun("macos")).toBe(join("runtime", "bun"));
+    expect(parseTarget(["--os", "macos", "--arch", "x64"])).toEqual({ os: "macos", arch: "x64" });
+    expect(() => parseTarget(["--os", "freebsd"])).toThrow();
+  });
+
+  test("reads a checksum list", () => {
+    const list = `${"a".repeat(64)}  bun-darwin-x64.zip\n${"B".repeat(64)} *bun-linux-x64.zip\r\n`;
+    expect(sumOf(list, "bun-darwin-x64.zip")).toBe("a".repeat(64));
+    expect(sumOf(list, "bun-linux-x64.zip")).toBe("b".repeat(64));
+    expect(sumOf(list, "bun-windows-x64.zip")).toBeUndefined();
+  });
+
+  // A zip made here needs `zip`, which a Windows runner lacks; the download and check are the same there.
+  test.skipIf(!Bun.which("zip") || !Bun.which("unzip"))("downloads Bun, unpacks it only when it matches the published SHA-256", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "space-fetch-bun-"));
+    try {
+      const rel = join(dir, "bun-v9.9.9");
+      await mkdir(join(rel, "bun-darwin-x64"), { recursive: true });
+      await Bun.write(join(rel, "bun-darwin-x64", "bun"), "#!/bin/sh\necho fake bun\n");
+      await Bun.$`zip -q -r bun-darwin-x64.zip bun-darwin-x64`.cwd(rel).quiet();
+      const zip = await Bun.file(join(rel, "bun-darwin-x64.zip")).bytes();
+      const good = `${new Bun.CryptoHasher("sha256").update(zip).digest("hex")}  bun-darwin-x64.zip\n`;
+      let sums = good;
+      const asked: string[] = [];
+      const server = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: (req) => {
+          const path = new URL(req.url).pathname;
+          asked.push(path);
+          if (path === "/bun-v9.9.9/SHASUMS256.txt") return new Response(sums);
+          if (path.endsWith("/bun-darwin-x64.zip")) return new Response(zip);
+          return new Response("no", { status: 404 });
+        },
+      });
+      try {
+        const base = `http://127.0.0.1:${server.port}`;
+        const got = await fetchBun("v9.9.9", "macos", "x64", { base });
+        expect(await Bun.file(got.path).text()).toContain("fake bun");
+        expect(got.arch).toBe("x64");
+        expect(asked).toEqual(["/bun-v9.9.9/SHASUMS256.txt", "/bun-v9.9.9/bun-darwin-x64.zip"]);
+        await rm(got.dir, { recursive: true, force: true });
+        sums = `${"0".repeat(64)}  bun-darwin-x64.zip\n`;
+        await expect(fetchBun("9.9.9", "macos", "x64", { base })).rejects.toThrow(/is not the published/);
+        sums = "";
+        await expect(fetchBun("9.9.9", "macos", "x64", { base })).rejects.toThrow(/names no bun-darwin-x64.zip/);
+        await expect(fetchBun("9.9.9", "linux", "x64", { base: `${base}/missing` })).rejects.toThrow(/HTTP 404/);
+      } finally {
+        server.stop(true);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("finds a native file a dependency would bring", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "space-native-"));
+    try {
+      await Bun.write(join(dir, "react", "index.js"), "");
+      expect(await nativeFiles(dir)).toEqual([]);
+      await Bun.write(join(dir, "addon", "build", "Release", "addon.node"), "");
+      expect(await nativeFiles(dir)).toEqual([join(dir, "addon", "build", "Release", "addon.node")]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("the production dependencies of this checkout are pure JavaScript", async () => {
+    const root = join(import.meta.dir, "..");
+    const deps = Object.keys(((await Bun.file(join(root, "package.json")).json()) as { dependencies: Record<string, string> }).dependencies);
+    for (const d of deps) expect({ d, native: await nativeFiles(join(root, "node_modules", d)) }).toEqual({ d, native: [] });
   });
 });
 
