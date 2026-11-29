@@ -343,7 +343,7 @@ function toTemplate(spec: MenuSpec[]): MenuItemConstructorOptions[] {
   }));
 }
 
-function runCommand(id: string): void {
+function runCommand(id: string, arg?: unknown): void {
   if (id.startsWith("select-space:")) {
     select(id.slice("select-space:".length));
     showWindow();
@@ -351,7 +351,7 @@ function runCommand(id: string): void {
   }
   const fn = commands.get(id);
   if (!fn) return say(`command: ${id} has no handler`);
-  void Promise.resolve(fn()).catch((e) => say(`command ${id}: ${(e as Error).message}`));
+  void Promise.resolve(fn(arg)).catch((e) => say(`command ${id}: ${(e as Error).message}`));
 }
 
 function register(id: string, fn: Command): void {
