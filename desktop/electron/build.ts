@@ -58,7 +58,7 @@ async function bundle(entry: string, outdir: string, name: string, o: Opts & { e
 export async function buildElectron(opts: { minify?: boolean } = {}): Promise<string> {
   const minify = opts.minify ?? true;
   const version = ((await Bun.file(join(ROOT, "package.json")).json()) as { version: string }).version;
-  await rm(DIST, { recursive: true, force: true });
+  await emptyDist();
   const src = join(HERE, "src");
   const shell = join(DIST, "renderer", "shell");
   const panel = join(DIST, "renderer", "panel");
@@ -100,6 +100,16 @@ async function buildOverlays(src: string, shell: string, o: { minify: boolean; v
     await cp(join(src, "renderer", "overlay", `${page}.html`), join(shell, `${page}.html`));
   }
   await cp(join(ROOT, "src", "web", "public", "pet-claude.webp"), join(shell, "pet-claude.webp"));
+}
+
+/**
+ * Empties dist/ for a fresh build, except `dev-data`: the files of `bun run dev` (its sign-ins,
+ * Preferences), which a client started from this folder may be using while another build runs.
+ */
+async function emptyDist(): Promise<void> {
+  const { readdir } = await import("node:fs/promises");
+  const names = await readdir(DIST).catch(() => [] as string[]);
+  await Promise.all(names.filter((n) => n !== "dev-data").map((n) => rm(join(DIST, n), { recursive: true, force: true })));
 }
 
 async function rename(dir: string, from: string, to: string): Promise<void> {
