@@ -73,7 +73,8 @@ export class SpaceMonitor {
       const [apps, router, inbox, runs] = await Promise.all([c.get("/api/apps"), optional("/api/router"), optional("/api/inbox?filter=open&limit=200"), optional("/api/agents/runs")]);
       this.readApps(apps, router);
       const counts = inbox ? decodeLiveInbox(inbox) : undefined;
-      this.live = { unread: counts?.unread ?? this.live.unread, open: counts?.open ?? this.live.open, running: decodeRuns(runs), at: (this.o.now ?? Date.now)() };
+      const inboxItems = counts?.items ?? this.live.inbox;
+      this.live = { unread: counts?.unread ?? this.live.unread, open: counts?.open ?? this.live.open, running: decodeRuns(runs), ...(inboxItems ? { inbox: inboxItems } : {}), at: (this.o.now ?? Date.now)() };
       this.set({ kind: "ready", ...(this.identity ? { version: this.identity.version, edition: this.identity.edition, ...(this.identity.name ? { name: this.identity.name } : {}) } : {}) });
     } catch (e) {
       if (e instanceof SpaceError && e.kind === "signin") return this.set({ kind: "signin", via: e.status >= 300 && e.status < 400 ? "access" : "space" });

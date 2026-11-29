@@ -23,6 +23,9 @@
  *   --local-ports=<p,…>    the ports the first launch asks on this computer instead of the workspace's
  *   --devtools             allow the developer tools (View menu)
  *   --hidden               start in the tray, no window (launch at login passes it)
+ *   --quick-chat           open Quick Chat (also given to the running client: a second start passes it on)
+ *   --quick-chat-shot=<s>  with --screenshot: the picture is of Quick Chat, driven to a state first
+ *                          (empty, typed, streaming, approval, picker)
  *
  * Not a developer flag: `--dictate` toggles voice input (features/voice.ts); asked alone, at the first
  * launch or a second one, it leaves the window as it is (`dictateOnly`).
@@ -48,6 +51,8 @@ export type Flags = {
   fakeMedia: boolean;
   selftest: boolean;
   dictate: boolean;
+  quickChat: boolean;
+  quickChatShot?: string;
 };
 
 export function parseFlags(argv: readonly string[]): Flags {
@@ -84,6 +89,8 @@ export function parseFlags(argv: readonly string[]): Flags {
     fakeMedia: has("fake-media"),
     selftest: has("selftest"),
     dictate: has("dictate"),
+    quickChat: has("quick-chat"),
+    ...(/^[a-z-]{1,32}$/.test(value("quick-chat-shot") ?? "") ? { quickChatShot: value("quick-chat-shot") } : {}),
   };
 }
 

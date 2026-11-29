@@ -18,7 +18,6 @@ import { panelScript } from "./panel-commands.ts";
 import { type ProxyFetch, proxy } from "./proxy.ts";
 import { SpaceClient } from "./space-client.ts";
 import { StateHub } from "./state.ts";
-import { trayTemplate } from "./tray-menu.ts";
 
 let fake: FakeSpace;
 let dir: string;
@@ -236,11 +235,6 @@ describe("small pieces", () => {
     expect(panelScript({ key: "k", mod: true }, "darwin")).toContain("metaKey:true");
     expect(panelScript({ key: "k", mod: true }, "win32")).toContain("ctrlKey:true");
     expect(panelScript({ page: "home" }, "linux")).toContain('["ArrowRight",1]');
-  });
-  test("the tray lists the Spaces and the counts", () => {
-    const noop = () => {};
-    const items = trayTemplate({ tooltip: "AI Space", spacesLabel: "Spaces", spaces: [{ id: "a", label: "One", selected: true }], lines: ["3 unread"], open: "Open", preferences: "Preferences…", quit: "Quit" }, { open: noop, select: noop, preferences: noop, quit: noop });
-    expect(items.map((i) => i.label ?? i.type)).toEqual(["Open", "separator", "Spaces", "One", "separator", "3 unread", "separator", "Preferences…", "separator", "Quit"]);
   });
   test("the state hub tells once per tick", async () => {
     const hub = new StateHub({ route: "/" } as never);

@@ -7,12 +7,15 @@ import { decodeInbox, type InboxItem } from "../../../linux/src/core/desktop.ts"
 
 export const LIVE_EVERY_MS = 30_000;
 
-export type RunningRun = { id: string; agent: string; peer?: string };
+/** A turn running now: its agent (`<app>/<agent>`), what it was asked and its session (the tray opens its conversation). */
+export type RunningRun = { id: string; agent: string; peer?: string; message?: string; session?: string };
 
 export type LiveView = {
   unread: number;
   open: number;
   running: RunningRun[];
+  /** The unread open threads, newest first (the tray lists some, notifications look at all). */
+  inbox?: InboxItem[];
   /** When it was last read; absent until the first answer. */
   at?: number;
   /** Why the last look failed, when it did. */
@@ -31,15 +34,16 @@ export function decodeRuns(body: unknown): RunningRun[] {
     const o = r as Record<string, unknown>;
     if (o.status !== "running" || typeof o.agent !== "string") continue;
     const id = typeof o.id === "string" ? o.id : typeof o.id === "number" ? String(o.id) : "";
-    out.push({ id, agent: o.agent, ...(typeof o.peer === "string" ? { peer: o.peer } : {}) });
+    const session = typeof o.sid === "string" && o.sid ? o.sid : typeof o.sessionId === "string" && o.sessionId ? o.sessionId : undefined;
+    out.push({ id, agent: o.agent, ...(typeof o.peer === "string" ? { peer: o.peer } : {}), ...(typeof o.message === "string" && o.message ? { message: o.message.slice(0, 200) } : {}), ...(session ? { session } : {}) });
   }
   return out;
 }
 
-/** `GET /api/inbox?filter=open`: the counts, and the threads for a later notifications feature. */
+/** `GET /api/inbox?filter=open`: the counts, and the unread threads (for the tray and notifications). */
 export function decodeLiveInbox(body: unknown): { unread: number; open: number; items: InboxItem[] } {
   const { items, summary } = decodeInbox(body);
-  return { unread: summary.unread, open: summary.open, items };
+  return { unread: summary.unread, open: summary.open, items: items.filter((i) => i.unread && !i.done) };
 }
 
 /** The Dock / taskbar badge: the unread count of the Space on show, nothing at 0. */

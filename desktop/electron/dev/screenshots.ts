@@ -3,6 +3,8 @@
  * save a PNG of each page and state against the fake Space (dev/fake-space.ts): the first launch,
  * the panel's home screen and its library, an app's tab, the access layer's sign-in, the Space's own
  * sign-in, an unreachable Space, Preferences; in light and dark, and with the Windows and Linux bars.
+ * Quick Chat's window is drawn on its own (`--quick-chat-shot`): empty, with a draft, a streaming
+ * reply, an approval card, a reply, and the agent list.
  *
  * Every run is hidden (no window shown, no focus taken, no Dock icon: src/main/index.ts) and keeps
  * all its files in a throwaway `--user-data` folder; the first launch asks only an unused port
@@ -49,6 +51,8 @@ type Shot = {
   extra?: string[];
   /** Saved client settings (config/desktop-settings.json). */
   settings?: Record<string, unknown>;
+  /** A picture of Quick Chat in this state instead of the window (src/main/features/quick-chat.ts `shot`). */
+  quickChat?: string;
 };
 
 async function shot(name: string, s: Shot): Promise<void> {
@@ -74,7 +78,8 @@ async function shot(name: string, s: Shot): Promise<void> {
         `--lang=${lang}`,
         "--size=1280x800",
         `--local-ports=${NO_SPACE}`,
-        `--shot-wait=${s.wait ?? 1200}`,
+        `--shot-wait=${s.quickChat ? 60_000 : (s.wait ?? 1200)}`,
+        ...(s.quickChat ? [`--quick-chat-shot=${s.quickChat}`] : []),
         ...(s.route ? [`--route=${s.route}`] : []),
         ...(s.page ? [`--page=${s.page}`] : []),
         ...(s.open ? [`--open=${s.open}`] : []),
@@ -104,6 +109,8 @@ for (const theme of ["light", "dark"] as const) {
   await shot(`preferences-voice-on-${theme}`, { theme, route: "/preferences/voice", wait: 2500, settings: { features: { voice: { dictation: true, notes: true } } } });
 }
 await shot("preferences-connections", { route: "/preferences/connections", two: true });
+await shot("preferences-quick-chat", { route: "/preferences/quick-chat" });
+await shot("preferences-notifications-dark", { theme: "dark", route: "/preferences/notifications", two: true });
 await shot("preferences-floating-ball", { route: "/preferences/floating-ball", wait: 2500 });
 await shot("preferences-desk-pet-dark", { route: "/preferences/desk-pet", theme: "dark" });
 await shot("unreachable", { mode: "down" });
@@ -114,6 +121,9 @@ for (const platform of ["win32", "linux"] as const) {
   await shot(`app-tab-${platform}`, { platform, open: "app:notes", wait: 2500 });
   await shot(`first-launch-${platform}`, { platform, mode: "none" });
   await shot(`preferences-voice-${platform}`, { platform, route: "/preferences/voice", wait: 2500, settings: { features: { voice: { dictation: true, notes: true } } } });
+}
+for (const theme of ["light", "dark"] as const) {
+  for (const state of ["empty", "draft", "streaming", "approval", "replied", "picker"]) await shot(`quick-chat-${state}-${theme}`, { theme, quickChat: state, two: state === "picker" });
 }
 // Flows, driven as a person would, each ending in a picture of where it got to.
 await shot("drive-signin-builtin", { mode: "builtin", drive: "signin-builtin" });

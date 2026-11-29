@@ -1,12 +1,13 @@
 /**
  * `aispace://` links (core's `parseDeepLink`, the Mac client's): `show` (or none) brings the window,
  * `open?app=<id>` that app's tab in the Space on show, `inbox` the panel's Inbox, `chat?agent=&text=`
- * the panel's chat with the text as a draft, never sent. The client registers itself for the scheme
+ * Quick Chat on that agent with the text in its field, never sent (the Mac's "Ask ai-space" service
+ * and links; 20,000 characters at most). The client registers itself for the scheme
  * (the packaged app also declares it, package.ts).
  */
 import { app } from "electron";
 import { parseDeepLink } from "../../../../linux/src/core/desktop.ts";
-import { chatPath, openEntry } from "../../shared/open.ts";
+import { openEntry } from "../../shared/open.ts";
 import type { Feature } from "../ctx.ts";
 
 export const deepLinksFeature: Feature = {
@@ -37,7 +38,8 @@ export const deepLinksFeature: Feature = {
       if (!l || l.kind === "show") return ctx.windows.show(ctx.connections.all().length ? undefined : "/welcome");
       if (l.kind === "open") return openApp(l.app);
       if (l.kind === "inbox") return ctx.nav.panel({ hash: "inbox" });
-      return ctx.nav.panel({ hash: chatPath(l.agent, l.text).slice(2) });
+      // Quick Chat takes it (src/main/features/quick-chat.ts): the text goes into its field, unsent.
+      return ctx.commands.run("quickChat.open", { ...(l.agent ? { agent: l.agent } : {}), ...(l.text ? { text: l.text } : {}) });
     });
   },
 };

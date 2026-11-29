@@ -90,7 +90,7 @@ export type Ctx = {
   ipc: { handle<C extends Channel>(channel: C, fn: Handler<C>): void };
 
   /** The window's state; a feature's own part under `features.<name>`. */
-  state: { get(): ClientState; set(patch: Partial<ClientState>): void; feature(name: string, value: unknown): void };
+  state: { get(): ClientState; set(patch: Partial<ClientState>): void; feature(name: string, value: unknown): void; onChange(fn: (s: ClientState) => void): () => void };
 
   /** `aispace://` links (those that came before the app was ready are handed over first). One taker. */
   links: { onLink(fn: (link: string) => void): void };

@@ -162,9 +162,20 @@ With no saved Space the window offers two ways in:
   - Search presses Mod+K.
   - Previous and Next Page press the arrow keys.
   - Home is the library (the leftmost page), and Screens is the first screen.
-- **Tray / menu bar icon.** It lists the Spaces, the state, unread count and agents working of the
-  Space on show, plus Open, Preferences and Quit.
-- **Badge.** The Dock or taskbar badge is the unread count of the Space on show.
+- **Tray / menu bar icon** (`src/main/features/tray.ts`, `src/main/tray-menu.ts`). For each saved
+  Space it shows:
+  - its state: Sign In…, Offline, or "N working";
+  - up to 3 running turns, each opening its conversation in a chat tab;
+  - up to 4 unread threads, each marked read and opened;
+  - the Inbox.
+
+  Then come Quick Chat (with its shortcut), Open, Preferences and Quit. The title (macOS) and the
+  tooltip carry the unread count of every Space. While an agent works anywhere, the icon has a dot,
+  drawn on the icon's own pixels (`src/shared/tray-icon.ts`).
+- **Badge.** It shows the unread count of every reachable Space together:
+  - the Dock badge on macOS;
+  - an overlay dot on the taskbar button on Windows, with the count in its tooltip;
+  - `app.setBadgeCount` on Linux launchers that support it.
 - **Refresh.** Every Space is looked at again every 30 seconds and when the computer wakes.
 - **Window.** Closing the window hides it (the client keeps running while the tray icon is on, and
   always on macOS). The Dock or taskbar opens it again. There is a single instance.
@@ -172,9 +183,13 @@ With no saved Space the window offers two ways in:
   - `show`
   - `open?app=<id>`
   - `inbox`
-  - `chat?agent=&text=`: the text is a draft and is never sent.
-- **Second launch.** A second launch hands over its `aispace://` link, `--route` and `--open` to
-  the running client, then exits. With none of them the window is shown.
+  - `chat?agent=&text=` opens Quick Chat with that agent. The text goes into the field without
+    being sent (at most 20,000 characters).
+- **Second launch.** A second launch hands over its `aispace://` link, `--route`, `--open`,
+  `--quick-chat` and `--dictate` to the running client, then exits. With none of them the window is
+  shown.
+- **`--quick-chat`** opens [Quick Chat](#quick-chat) only: asked alone it shows no main window, at
+  the first launch (the window is made hidden) and from a second launch.
 - **`--dictate`** toggles voice input ([Voice in any app](#voice-in-any-app)). Asked alone it shows
   no window, at the first launch (the window is made hidden) and from a second launch, so the words
   go into the app in front; beside a link, `--route` or `--open` those still show it.
@@ -185,8 +200,80 @@ With no saved Space the window offers two ways in:
   - General: the tray or menu bar icon, open at login, language and appearance.
   - Connections: the list, Make Default, Edit, Add, and Remove with "also remove its saved
     sign-in".
+  - Quick Chat: the global shortcut ([Quick Chat](#quick-chat)).
+  - Notifications: on or off.
   - Voice: see [Voice in any app](#voice-in-any-app).
   - Floating Ball and Desk Pet ([On the desktop](#on-the-desktop)).
+
+### Quick Chat
+
+`src/main/features/quick-chat.ts`, page `src/renderer/quick-chat/`.
+
+- **The window.** A small chat window over any app:
+  - 380 px wide, frameless, always on top, on every desktop;
+  - a non-activating panel on macOS;
+  - it grows upward from 96 to 420 px, keeping its bottom edge;
+  - Esc or a click elsewhere hides it, and a reply being written goes on.
+
+  It is placed as on the Mac: from the shortcut, in the upper middle of the screen; beside an
+  anchor when a caller passes one (the floating ball).
+- **The page is the panel's own chat.** `/_desktop/quick-chat.html` is served on the Space's
+  `aispace-ui://space-<id>/` origin, so it shares the panel's sign-in. It renders the panel's
+  `Chat.tsx` with its `styles.css`, the same agent groups (`groupAgents`), auth (`loadAuth`), i18n
+  and appearance. Everything the panel's chat does works: sessions, history, new conversation,
+  streaming with Stop and steer, approval cards, model and permission choices, and pictures by
+  paste, drop or the paper clip.
+
+  Only the chat's phone tabs are hidden. A list on the agent's name picks the agent, and the Space
+  when there are several (Mod+J). The last agent is kept per Space. The chat's "open in a new
+  window" link opens the conversation as a chat tab in the main window.
+- **Ways to open it:**
+  - the global shortcut: Off, ⌥ Space (the default), ⌃⌥ Space, or ⌘⇧ Space (Ctrl elsewhere).
+    Preferences says when another app holds it, or when a Wayland desktop gives none;
+  - the Space menu (Mod+K; the panel's search is Mod+F);
+  - the tray;
+  - `aispace://chat?agent=&text=`;
+  - `--quick-chat` (a second launch hands it to the running client);
+  - the command `quickChat.open` for other features, which takes
+    `{spaceId?, agent?, text?, images?, anchor?}`, checked by `parseOpen`.
+- **Not ported: the Mac's Services entry** ("Send to AI Space" in other apps' Services menu).
+  Electron has no clean way to declare an NSServices provider. Other apps can use an
+  `aispace://chat?text=` link instead.
+
+### Notifications
+
+`src/main/features/notifications.ts`.
+
+- **What is posted.** After each look at a Space (every 30 s, every saved Space), its unread
+  threads that are new or changed are posted as system notifications, at most five a look.
+  - The rule is the Mac's `InboxSeen`: the first look at a Space only records what is there.
+  - The record is kept per Space in `config/desktop-inbox-seen.json`, so a restart posts nothing
+    twice.
+- **Content.** The title is the thread's title or its app. The subtitle (macOS) is the app, plus
+  the Space's name when there are several Spaces. The text is the thread's text. Alerts and
+  warnings play a sound.
+- **Clicks and buttons.**
+  - A click selects the Space and opens the thread's link, or the panel's Inbox when it has none.
+  - Mark as Read and Done are buttons on macOS (`POST /api/inbox/mark`).
+  - Windows and Linux notifications have no buttons: Electron's actions are macOS only.
+- **Preferences › Notifications** turns posting off. The record still follows, so turning it on
+  again brings back nothing old.
+
+### Device usage
+
+`src/main/features/device-usage.ts`, `src/shared/device-usage.ts`.
+
+The bundled panel does not report this computer's use: its `startDeviceUsage` stands down for the
+client's `AISpaceDesktop/` user agent and leaves it to the host app. So the client reports it as
+the Mac does:
+
+- `POST /api/panel/usage/device` every 30 s while one of its windows has the focus, on every
+  navigation, and an inactive beat when the focus leaves;
+- `/device/open` when the tab on show becomes another app.
+
+The device id is one per Space address. A Space accepts only the clients web, ios, macos and
+android (`src/space/usage/types.ts`), so **only macOS reports** (`macos`). Windows and Linux wait
+until the Space knows those clients.
 
 ## Voice in any app
 
@@ -413,6 +500,9 @@ no fixture for.
   - `voice` (with `--fake-media`, Chromium's made-up microphone): the command box's mic button
     records and the transcript comes back;
   - `direct-local`: a Space on this computer, its app's tile on loopback, the tab, its microphone.
+- **Quick Chat pictures** (`--only='^quick-chat-'`) show it empty, with a draft, streaming, at an
+  approval, replied, and with the agent list, in light and dark. They come from hidden runs that
+  drive the real page against the fake Space's scripted chat ("slow" streams, "approval" asks).
 - **Voice** (`bun run voice` in `desktop/electron`, `dev/voice-drive.ts`). It drives voice in hidden
   runs with `AI_SPACE_DEV_DRIVE=1`:
   - a key held and let go through the client's own key rules (no native hook);

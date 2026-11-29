@@ -1,0 +1,71 @@
+/* Quick Chat (index.tsx): the panel's chat (src/web/Chat.tsx, src/web/styles.css) in a 380 px card
+   with no window frame. The panel's own phone layout of the chat applies at this width (its
+   max-width: 640px rules); this only fits the floating panel into the window: no scrim, the card
+   fills the width, its height follows its content (the window grows upward with it), the header
+   drags the window, the agent's name opens the agent list. Own classes start with `qc`. */
+
+html, body, #root { height: 100%; }
+html, body.qc-body { background: transparent !important; overflow: hidden; min-height: 0; }
+.qc { position: fixed; inset: 0; }
+
+/* The panel's overlay, without its scrim and its entrance: the card fills the window, which is
+   sized to it (the window grows upward, its bottom edge stays). The card is the panel's surface
+   laid on the page's ground, as the panel shows it over its page, so nothing of the app behind
+   shows through. */
+.qc .overlay { position: absolute; inset: 0; padding: 0; z-index: 1; align-items: flex-start; justify-content: stretch; animation: none; }
+.qc .overlay::before { content: none; }
+.qc .overlay > * { animation: none; }
+.qc .chat {
+  width: 100%; height: auto; max-height: 100%;
+  border-radius: 16px; box-shadow: none;
+  background: linear-gradient(var(--panel), var(--panel)), var(--bg);
+}
+.qc .chat-main { min-height: 0; }
+
+/* One conversation at a time here: the avatar bar of the phone layout goes; the agent's avatar stays
+   in the header, where it and the name open the agent list. */
+.qc .chat-tabs { display: none !important; }
+.qc .chat .chat-ava { display: inline-flex; width: 22px; height: 22px; font-size: 15px; cursor: pointer; }
+.qc .chat-name { cursor: pointer; }
+.qc .chat-name b { font-size: 13.5px; }
+.qc .chat-name b::after { content: " ▾"; font-size: 10px; font-weight: 400; color: var(--muted); }
+.qc .chat-name:hover b { color: var(--link); }
+
+/* The header is the window's handle; its controls stay clickable. */
+.qc .chat .chat-head { padding: 7px 10px 7px 12px; -webkit-app-region: drag; }
+.qc .chat-head-top { gap: 6px; }
+.qc .chat-head :is(button, a, select, label, .chat-name, .chat-ava, .chat-hist) { -webkit-app-region: no-drag; }
+.qc .chat .chat-hbtn { width: 26px; height: 26px; }
+
+/* The model and permission menus in one row under the name, drawn as on the panel's desktop
+   layout (pills sized to their label), not as the phone's full-width rows. */
+.qc .chat-opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.qc .chat-opts .chat-permission { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.qc .chat-opt-name { display: none; }
+.qc .chat .chat-opts .chat-model { width: auto; max-width: 100%; font-size: 11px; padding: 3px 8px; white-space: nowrap; }
+
+/* The conversation: as long as its content, scrolling past the window's 420 px. An empty one shows
+   no greeting, only the header and the field (the Mac's 96 pt panel). */
+.qc .chat .chat-body { flex: 0 1 auto; min-height: 0; padding: 10px 14px 12px; gap: 8px; }
+.qc .chat-body:has(> .chat-hello:only-child) { display: none; }
+.qc .chat .chat-input { padding: 8px 10px 10px; }
+.qc .chat-hist { max-height: 200px; }
+
+/* The agent list, over the conversation under the header, drawn with the panel's sidebar rows. */
+.qc-picker {
+  position: absolute; z-index: 5; left: 8px; right: 8px; top: 44px; max-height: 320px; overflow-y: auto; overscroll-behavior: contain;
+  padding: 4px 6px 8px; border: 1px solid var(--glass-border); border-radius: 12px;
+  background: linear-gradient(var(--panel), var(--panel)), var(--bg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.qc-picker .chat-side-head { margin: 10px 8px 4px; }
+.qc-picker .chat-side-title { display: flex; flex-direction: column; line-height: 1.3; }
+.qc-picker-sub { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Before the Space answered, or when it cannot be talked to. */
+.qc-notice .chat-head-top .chat-name { margin-right: auto; cursor: default; }
+.qc-notice .chat-name b::after { content: none; }
+.qc-notice-body { padding: 14px 16px 16px; font-size: 13px; color: var(--muted); display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.qc-dots { width: 32px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--muted) 0 25%, transparent 25% 37%, var(--muted) 37% 62%, transparent 62% 75%, var(--muted) 75%); opacity: 0.4; animation: qc-pulse 1.2s ease-in-out infinite; }
+@keyframes qc-pulse { 50% { opacity: 0.15; } }
+@media (prefers-reduced-motion: reduce) { .qc-dots { animation: none; } }
