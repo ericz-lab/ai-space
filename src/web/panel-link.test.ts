@@ -32,6 +32,9 @@ test("a chat link names the agent and a draft, both decoded", () => {
   expect(parsePanelLink("#chat=space%2Fassistant")).toEqual({ open: "chat", agent: "space/assistant", text: "" });
   expect(parsePanelLink("#chat=notes%2Fwriter&text=%E4%BD%A0%E5%A5%BD%0Aline%202")).toEqual({ open: "chat", agent: "notes/writer", text: "你好\nline 2" });
   expect(parsePanelLink("#chat=&text=hi")).toEqual({ open: "chat", agent: null, text: "hi" });
+  // A conversation to resume (the desktop client's host mode acts on it); a strange one is dropped.
+  expect(parsePanelLink("#chat=space%2Fassistant&session=7f3a-b2.c")).toEqual({ open: "chat", agent: "space/assistant", text: "", session: "7f3a-b2.c" });
+  expect(parsePanelLink("#chat=space%2Fassistant&session=%3Cx%3E")).toEqual({ open: "chat", agent: "space/assistant", text: "" });
 });
 
 test("a chat link's draft is capped", () => {

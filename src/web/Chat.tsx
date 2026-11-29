@@ -815,11 +815,16 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     inputRef.current?.focus();
   };
 
-  // A chat page opened from a conversation (panel-link.ts `chatHref`) resumes it, once.
-  const resumed = useRef(false);
+  // A chat page opened from a conversation (panel-link.ts `chatHref`) resumes it, once; in the
+  // desktop client's panel each chat link with a session resumes that one (App.tsx clears it first).
+  const resumed = useRef<string | null>(null);
   useEffect(() => {
-    if (!session || resumed.current) return;
-    resumed.current = true;
+    if (!session) {
+      resumed.current = null;
+      return;
+    }
+    if (resumed.current === session) return;
+    resumed.current = session;
     getJson<{ sessions: ChatSession[] }>(`${base}/sessions`)
       .then((j) => { const s = j.sessions.find((x) => x.sid === session); if (s) void pickSession(s); })
       .catch(() => {});
