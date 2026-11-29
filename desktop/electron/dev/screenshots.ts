@@ -39,6 +39,8 @@ type Shot = {
   drive?: string;
   /** A second saved Space (for the switcher). */
   two?: boolean;
+  /** Saved client settings (config/desktop-settings.json). */
+  settings?: Record<string, unknown>;
 };
 
 async function shot(name: string, s: Shot): Promise<void> {
@@ -53,6 +55,7 @@ async function shot(name: string, s: Shot): Promise<void> {
       if (s.two) conns.push({ id: "A1B2C3D4-0000-4000-8000-000000000002", name: "Office", url: "https://office.example.invalid", isDefault: false });
       await Bun.write(join(userData, "config", "connections.json"), JSON.stringify(conns, null, 2));
     }
+    if (s.settings) await Bun.write(join(userData, "config", "desktop-settings.json"), JSON.stringify(s.settings));
     const p = Bun.spawn(
       [
         electron,
@@ -88,6 +91,8 @@ for (const theme of ["light", "dark"] as const) {
   await shot(`signin-access-${theme}`, { theme, mode: "access" });
   await shot(`signin-builtin-${theme}`, { theme, mode: "builtin" });
   await shot(`preferences-${theme}`, { theme, route: "/preferences/general" });
+  await shot(`preferences-voice-${theme}`, { theme, route: "/preferences/voice", wait: 2000 });
+  await shot(`preferences-voice-on-${theme}`, { theme, route: "/preferences/voice", wait: 2500, settings: { features: { voice: { dictation: true, notes: true } } } });
 }
 await shot("preferences-connections", { route: "/preferences/connections", two: true });
 await shot("unreachable", { mode: "down" });
@@ -97,6 +102,7 @@ for (const platform of ["win32", "linux"] as const) {
   await shot(`home-${platform}-dark`, { platform, theme: "dark" });
   await shot(`app-tab-${platform}`, { platform, open: "app:notes", wait: 2500 });
   await shot(`first-launch-${platform}`, { platform, mode: "none" });
+  await shot(`preferences-voice-${platform}`, { platform, route: "/preferences/voice", wait: 2500, settings: { features: { voice: { dictation: true, notes: true } } } });
 }
 // Flows, driven as a person would, each ending in a picture of where it got to.
 await shot("drive-signin-builtin", { mode: "builtin", drive: "signin-builtin" });

@@ -11,6 +11,7 @@ import type { Appearance, UiLanguage } from "../../shared/settings.ts";
 import type { Connection } from "../../shared/state.ts";
 import { space, useShell } from "./bridge.ts";
 import { IconSpaces } from "./icons.tsx";
+import { IconVoice, VoicePrefs } from "./Voice.tsx";
 import { RemoteForm } from "./Welcome.tsx";
 
 export type PreferencesSection = { id: string; label: Key; icon: React.ReactNode; render: () => React.ReactNode };
@@ -19,6 +20,7 @@ export type PreferencesSection = { id: string; label: Key; icon: React.ReactNode
 export const SECTIONS: PreferencesSection[] = [
   { id: "general", label: "generalSection", icon: <SectionIcon name="general" />, render: () => <General /> },
   { id: "connections", label: "connectionsSection", icon: <IconSpaces />, render: () => <Connections /> },
+  { id: "voice", label: "voiceSection", icon: <IconVoice />, render: () => <VoicePrefs /> },
 ];
 
 export function Preferences({ section }: { section: string }) {
