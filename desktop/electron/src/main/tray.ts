@@ -13,7 +13,8 @@ export type { TrayActions, TrayModel };
 
 export class AppTray {
   /** The icon shown, and its menu, for a self-test run (src/main/selftest.ts) to look at and click. */
-  static current: { tray: Tray; menu: Menu } | null = null;
+  static current: { tray: Tray; menu: Menu; size: { width: number; height: number } } | null = null;
+  private size = { width: 0, height: 0 };
   private tray: Tray | null = null;
   constructor(
     private readonly assetsDir: string,
@@ -29,13 +30,14 @@ export class AppTray {
       const mac = process.platform === "darwin";
       const image = nativeImage.createFromPath(join(this.assetsDir, mac ? "trayTemplate.png" : "tray.png"));
       if (mac) image.setTemplateImage(true);
+      this.size = image.getSize();
       this.tray = new Tray(image);
       if (!mac) this.tray.on("click", () => this.actions.open());
     }
     this.tray.setToolTip(m.tooltip);
     const menu = Menu.buildFromTemplate(trayTemplate(m, this.actions));
     this.tray.setContextMenu(menu);
-    AppTray.current = { tray: this.tray, menu };
+    AppTray.current = { tray: this.tray, menu, size: this.size };
   }
 
   hide(): void {

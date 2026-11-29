@@ -61,7 +61,7 @@ export async function selftest(h: SelftestHooks): Promise<void> {
   // The tray: its menu, Open after a close, Preferences.
   const tray = AppTray.current;
   const labels = tray ? tray.menu.items.map((i) => (i.type === "separator" ? "—" : i.label)) : [];
-  say(!!tray && h.settings().menuBar, "tray shown", `menuBar ${h.settings().menuBar}; menu: ${labels.join(" | ")}`);
+  say(!!tray && h.settings().menuBar && tray.size.width > 0, "tray shown", `menuBar ${h.settings().menuBar}; icon ${tray?.size.width}x${tray?.size.height}; menu: ${labels.join(" | ")}`);
   if (tray) {
     h.win()?.close();
     await sleep(300);

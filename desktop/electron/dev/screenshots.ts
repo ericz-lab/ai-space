@@ -1,5 +1,5 @@
 /**
- * `bun desktop/electron/dev/screenshots.ts [<out dir>] [--lang=zh|en] [--only=<regex>]`: build, then
+ * `bun desktop/electron/dev/screenshots.ts [<out dir>] [--lang=zh|en] [--only=<regex>] [--packaged=<exe>]`: build, then
  * save a PNG of each page and state against the fake Space (dev/fake-space.ts): the first launch,
  * the panel's home screen and its library, an app's tab, the access layer's sign-in, the Space's own
  * sign-in, an unreachable Space, Preferences; in light and dark, and with the Windows and Linux bars.
@@ -21,10 +21,12 @@ const out = resolve(argv.find((a) => !a.startsWith("--")) ?? join(HERE, "dist", 
 const lang = arg("lang") ?? "en";
 const only = arg("only") ? new RegExp(arg("only")!) : null;
 await mkdir(out, { recursive: true });
+// `--packaged=<the app's executable>` draws with a packaged build (package.ts --dir) instead of building.
+const packaged = arg("packaged");
 // AI_SPACE_MINIFY=0 keeps the bundles readable (with AI_SPACE_CONSOLE=1, page errors name their line).
-await buildElectron({ minify: process.env.AI_SPACE_MINIFY !== "0" });
+if (!packaged) await buildElectron({ minify: process.env.AI_SPACE_MINIFY !== "0" });
 
-const electron = join(HERE, "node_modules", ".bin", process.platform === "win32" ? "electron.cmd" : "electron");
+const electron = packaged ?? join(HERE, "node_modules", ".bin", process.platform === "win32" ? "electron.cmd" : "electron");
 /** A port nothing listens on: the first launch finds no Space there. */
 const NO_SPACE = "1";
 
@@ -61,7 +63,7 @@ async function shot(name: string, s: Shot): Promise<void> {
     const p = Bun.spawn(
       [
         electron,
-        HERE,
+        ...(packaged ? [] : [HERE]),
         `--screenshot=${join(out, `${name}.png`)}`,
         `--user-data=${userData}`,
         `--theme=${s.theme ?? "light"}`,
