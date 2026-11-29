@@ -344,7 +344,12 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     void reload();
     const visible = () => { if (document.visibilityState === "visible") void reload(); };
     document.addEventListener("visibilitychange", visible);
-    return () => document.removeEventListener("visibilitychange", visible);
+    // Back from another window or tab of the same screen (no visibility change): the catalogue may have changed there.
+    window.addEventListener("focus", visible);
+    return () => {
+      document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("focus", visible);
+    };
   }, []);
 
   // Widgets: once on load, then every 5 minutes while visible; the server caches per widget refresh.
@@ -373,8 +378,8 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     };
   }, []);
 
-  // The inbox tile's badge: unread threads, once on load and every minute while visible; the inbox
-  // window reports every change it makes.
+  // The inbox tile's badge: unread threads, once on load, every minute while visible and when the
+  // page is shown or focused again; the inbox window reports every change it makes.
   const [inbox, setInbox] = useState<InboxSummary | null>(null);
   useEffect(() => {
     const pull = () => {
@@ -386,9 +391,12 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     pull();
     const t = setInterval(pull, 60_000);
     document.addEventListener("visibilitychange", pull);
+    // Back from another window or tab (threads read there): no visibility change, so on focus too.
+    window.addEventListener("focus", pull);
     return () => {
       clearInterval(t);
       document.removeEventListener("visibilitychange", pull);
+      window.removeEventListener("focus", pull);
     };
   }, []);
 

@@ -252,7 +252,7 @@ The settings open an Events window next to Tasks and Model usage: the bus's cata
 
 ## Inbox
 
-A built-in tile next to Terminal opens the Inbox: every app's notifications as threads, newest first, with a red badge for the unread ones. Filters for all, unread, to handle (`alert` and `warn` not yet done) and done, and one app. Opening a row marks it read and shows the full text, the link the notification carried and, for a repeated thread, how many times since when; it can be marked done, reopened or marked unread. A newer notification in a thread brings it back. The data and its rules are in [notify.md](notify.md#inbox); this machine's notifications only, not a peer's.
+A built-in tile next to Terminal opens the Inbox: every app's notifications as threads, newest first, with a red badge for the unread ones. Filters for all, unread, to handle (`alert` and `warn` not yet done) and done, and one app. Opening a row marks it read and shows the full text, the link the notification carried and, for a repeated thread, how many times since when; it can be marked done, reopened or marked unread. A newer notification in a thread brings it back. The data and its rules are in [notify.md](notify.md#inbox); this machine's notifications only, not a peer's. The tile's badge is read on load, every minute while the page is visible, when the page is shown or its window focused again, and after every change the Inbox makes.
 
 ## Health
 
