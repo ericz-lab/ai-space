@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The window's own page: its scripts and styles only; frames only of the client's own scheme
+     (a Space's panel); no network of its own (the main process talks to the Spaces). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' aispace-ui: data:; font-src 'self' data:; frame-src aispace-ui:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>AI Space</title>
+<link rel="stylesheet" href="./shell.css">
+</head>
+<body>
+<div id="root"></div>
+<script type="module" src="./shell.js"></script>
+</body>
+</html>

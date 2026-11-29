@@ -1,0 +1,117 @@
+/**
+ * The web panel of each saved Space, in a frame of its own origin (src/shared/scheme.ts): the
+ * panel's own page, unchanged, with its screens, dock, edge navigation, library, command box and
+ * settings. A Space's frame stays loaded once shown, so switching back keeps where the person was;
+ * it loads again after a sign-in or Reload (`panelEpoch`).
+ *
+ * Over the frame, only when the panel cannot help itself, the client's card in the panel's own
+ * dialog style: the access layer's sign-in (the panel's requests come back turned away), a Space
+ * that cannot be reached and has nothing kept, one that is not an ai-space. A Space that cannot be
+ * reached but whose last answers are kept shows them, under a line saying so. The Space's own
+ * sign-in (builtin auth) is the panel's card, inside the frame.
+ */
+import { useEffect, useRef, useState } from "react";
+import { hostOf, isLoopback } from "../../../../linux/src/core/url.ts";
+import { spaceOrigin } from "../../shared/scheme.ts";
+import type { Connection, SpaceStatus } from "../../shared/state.ts";
+import { ago, space, useShell } from "./bridge.ts";
+
+export function Panels({ shown, onDrawn }: { shown: boolean; onDrawn: () => void }) {
+  const { s } = useShell();
+  const [visited, setVisited] = useState<string[]>([]);
+  useEffect(() => {
+    if (s.selected && !visited.includes(s.selected)) setVisited((v) => [...v, s.selected!]);
+  }, [s.selected, visited]);
+  const lang = s.settings.language === "system" ? "system" : s.settings.language;
+  return (
+    <div className="dk-panels" hidden={!shown}>
+      {s.connections
+        .filter((c) => visited.includes(c.id) || c.id === s.selected)
+        .map((c) => (
+          <Frame key={`${c.id}:${s.panelEpoch[c.id] ?? 0}`} conn={c} on={c.id === s.selected} lang={lang} onDrawn={onDrawn} />
+        ))}
+    </div>
+  );
+}
+
+function Frame({ conn, on, lang, onDrawn }: { conn: Connection; on: boolean; lang: string; onDrawn: () => void }) {
+  const { s } = useShell();
+  const status = s.status[conn.id] ?? { kind: "connecting" };
+  const ref = useRef<HTMLIFrameElement>(null);
+  return (
+    <div className="dk-frame" hidden={!on}>
+      <iframe
+        ref={ref}
+        title={conn.name}
+        src={`${spaceOrigin(conn.id)}/?desktop-lang=${lang}`}
+        allow={`microphone ${spaceOrigin(conn.id)}; clipboard-write ${spaceOrigin(conn.id)}`}
+        onLoad={() => on && setTimeout(onDrawn, 400)}
+      />
+      {on && <StatusCard conn={conn} status={status} />}
+    </div>
+  );
+}
+
+function StatusCard({ conn, status }: { conn: Connection; status: SpaceStatus }) {
+  const { w } = useShell();
+  const browser = () => void space.invoke("shell.openExternal", conn.url);
+  const retry = () => void space.invoke("space.reload");
+  if (status.kind === "unreachable" && status.lastKnownAt) {
+    return (
+      <div className="dk-banner" role="status">
+        <span>{w.t("lastKnownBanner", { name: conn.name, when: ago(w.lang, status.lastKnownAt) })}</span>
+        <button className="btn2" onClick={retry}>
+          {w.t("retry")}
+        </button>
+      </div>
+    );
+  }
+  if (status.kind === "signin" && status.via === "access") {
+    return (
+      <Card title={w.t("signInTitle")} body={w.t("signInAccessBody", { host: hostOf(conn.url) })}>
+        <button className="btn2" onClick={browser}>
+          {w.t("openInBrowser")}
+        </button>
+        <button className="btn2 primary" onClick={() => void space.invoke("space.signIn")}>
+          {w.t("signIn")}
+        </button>
+      </Card>
+    );
+  }
+  if (status.kind === "unreachable") {
+    return (
+      <Card title={w.t("unreachableTitle")} body={status.detail} hint={isLoopback(hostOf(conn.url)) ? w.t("unreachableLocalHint") : undefined}>
+        <button className="btn2 primary" onClick={retry}>
+          {w.t("tryAgain")}
+        </button>
+      </Card>
+    );
+  }
+  if (status.kind === "incompatible") {
+    return (
+      <Card title={w.t("incompatibleTitle")} body={status.detail}>
+        <button className="btn2" onClick={browser}>
+          {w.t("openInBrowser")}
+        </button>
+        <button className="btn2 primary" onClick={retry}>
+          {w.t("tryAgain")}
+        </button>
+      </Card>
+    );
+  }
+  return null;
+}
+
+/** The panel's own dialog (src/web/styles.css `.overlay` and `.modal`), held inside the window's body. */
+export function Card({ title, body, hint, children }: { title: string; body?: string; hint?: string | undefined; children?: React.ReactNode }) {
+  return (
+    <div className="overlay dk-overlay">
+      <div className="modal dk-card" role="alertdialog" aria-label={title}>
+        <h3>{title}</h3>
+        {body && <p className="dk-card-body">{body}</p>}
+        {hint && <p className="form-hint">{hint}</p>}
+        {children && <div className="actions">{children}</div>}
+      </div>
+    </div>
+  );
+}
