@@ -13,6 +13,7 @@ import { Connections, newConnectionId } from "./connections.ts";
 import { checkSpace } from "./features/connections.ts";
 import { FileCache, JsonFile } from "./files.ts";
 import { FirstLaunch } from "./first-launch.ts";
+import { LocalSpace } from "./local-space.ts";
 import { SpaceMonitor } from "./monitor.ts";
 import { pageHash, panelScript } from "./panel-commands.ts";
 import { type ProxyFetch, proxy } from "./proxy.ts";
@@ -225,18 +226,19 @@ describe("first launch", () => {
   test("finds a Space on the given ports only, and connects to it", async () => {
     const states: string[] = [];
     let found = "";
-    const fl = new FirstLaunch({ platform: "linux", home: dir, env: {}, ports: [1, fake.port], onState: (v) => states.push(v.phase), onFound: (u) => void (found = u) });
+    const local = new LocalSpace({ platform: "linux", home: dir, env: {}, ports: [1, fake.port], sandbox: true });
+    const fl = new FirstLaunch({ local, onState: (v) => states.push(v.phase), onFound: (u) => void (found = u) });
     await fl.look();
-    expect(fl.state).toEqual({ phase: "choose", found: true });
+    expect(fl.state).toEqual({ phase: "choose", found: true, local: "foreign", bundled: false });
     const r = await fl.connectLocal();
     expect(r).toEqual({ ok: true, url: `http://127.0.0.1:${fake.port}/` });
     expect(found).toBe(`http://127.0.0.1:${fake.port}/`);
     expect(states).toEqual(["looking", "choose", "connecting"]);
   });
-  test("nothing on the ports: the welcome offers to install", async () => {
-    const fl = new FirstLaunch({ platform: "linux", home: dir, env: {}, ports: [1], onState: () => {}, onFound: () => {} });
+  test("nothing on the ports and no Server carried: the welcome says so", async () => {
+    const fl = new FirstLaunch({ local: new LocalSpace({ platform: "linux", home: dir, env: {}, ports: [1], sandbox: true }), onState: () => {}, onFound: () => {} });
     await fl.look();
-    expect(fl.state).toEqual({ phase: "choose", found: false });
+    expect(fl.state).toEqual({ phase: "choose", found: false, local: "none", bundled: false });
   });
 });
 

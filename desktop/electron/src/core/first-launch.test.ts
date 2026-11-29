@@ -1,21 +1,21 @@
 import { describe, expect, test } from "bun:test";
+import { newer as cliNewer } from "../../../../src/cli/service.ts";
 import { LOCAL_DEFAULT_URL } from "./connections.ts";
 import {
   answersAsSpace,
   candidatePorts,
+  ceilings,
+  classifyLocal,
   type Clock,
   findLocalSpace,
   INSTALLER_ENV,
-  INSTALLER_URL,
-  installerCommand,
-  installerEnviron,
-  installerProblem,
-  installerUrl,
   INSTALL_STAGES,
   InstallProgress,
   installStageOf,
-  installLocalSpace,
   localSpaceUrl,
+  newer,
+  parseServiceInfo,
+  payloadIsNewer,
   outputTail,
   portFromEnv,
   type Probe,
@@ -140,25 +140,8 @@ describe("looking for a Space on this computer", () => {
 });
 
 describe("the installer", () => {
-  test("comes from the latest release, or from AI_SPACE_DOWNLOAD", () => {
-    expect(INSTALLER_URL).toBe("https://github.com/ericz-lab/ai-space/releases/latest/download/install.sh");
-    expect(installerUrl()).toBe(INSTALLER_URL);
-    expect(installerUrl("")).toBe(INSTALLER_URL);
-    expect(installerUrl("  ")).toBe(INSTALLER_URL);
-    expect(installerUrl("https://mirror.example/ai-space")).toBe("https://mirror.example/ai-space/install.sh");
-    expect(installerUrl("file:///tmp/rel/")).toBe("file:///tmp/rel/install.sh");
-  });
-
-  test("is run by bash, told not to open a browser", () => {
-    expect(installerCommand("/tmp/x/install.sh")).toEqual(["bash", "/tmp/x/install.sh"]);
+  test("is told not to open a browser", () => {
     expect(INSTALLER_ENV).toEqual({ AI_SPACE_NO_OPEN: "1" });
-    expect(installerEnviron(["HOME=/home/ada", "AI_SPACE_NO_OPEN=", "AI_SPACE_DOWNLOAD=file:///rel", "A=b=c"])).toEqual(["HOME=/home/ada", "AI_SPACE_DOWNLOAD=file:///rel", "A=b=c", "AI_SPACE_NO_OPEN=1"]);
-  });
-
-  test("a download that is not the script is refused", () => {
-    expect(installerProblem(200, "#!/usr/bin/env bash\nset -e\n")).toBeUndefined();
-    expect(installerProblem(404, "Not Found")).toBe("HTTP 404");
-    expect(installerProblem(200, "<!doctype html><title>Sign in</title>")).toBe("not a shell script");
   });
 
   test("the tail is the last lines, without the empty end", () => {
@@ -167,97 +150,68 @@ describe("the installer", () => {
     expect(outputTail(["only"], 3)).toEqual(["only"]);
     expect(outputTail([], 3)).toEqual([]);
   });
+});
 
-  /** The installer's world, with nothing real behind it. */
-  function world(opts: { download?: () => Promise<string>; code?: number | Error; output?: string[]; answersAfter?: number } = {}) {
-    const clock = fakeClock();
-    const seen: { downloaded: string[]; ran: { argv: string[]; env: Record<string, string> }[]; cleaned: string[]; lines: string[]; starting: number; looks: number } = { downloaded: [], ran: [], cleaned: [], lines: [], starting: 0, looks: 0 };
-    const run = (downloadBase?: string) =>
-      installLocalSpace({
-        downloadBase,
-        download: async (url) => {
-          seen.downloaded.push(url);
-          return opts.download ? opts.download() : "/tmp/ai-space-desktop-abc/install.sh";
-        },
-        run: async (argv, env, onLine) => {
-          seen.ran.push({ argv, env });
-          for (const l of opts.output ?? ["ai-space: downloading", "ai-space is running."]) onLine(l);
-          if (opts.code instanceof Error) throw opts.code;
-          return opts.code ?? 0;
-        },
-        cleanup: (file) => seen.cleaned.push(file),
-        find: async () => (++seen.looks > (opts.answersAfter ?? 2) ? "http://127.0.0.1:8700/" : undefined),
-        clock,
-        onLine: (l) => seen.lines.push(l),
-        onStarting: () => seen.starting++,
-      });
-    return { run, seen, clock };
-  }
+describe("who has this computer's Space", () => {
+  const info = (o: Partial<ReturnType<typeof parseServiceInfo> & object> = {}) => ({ installed: true, running: true, workspace: "/w", port: 8700, logs: "", ...o });
 
-  test("exit 0: looks again until the Space answers, then it is the result", async () => {
-    const w = world();
-    expect(await w.run()).toEqual({ ok: true, url: "http://127.0.0.1:8700/" });
-    expect(w.seen.downloaded).toEqual([INSTALLER_URL]);
-    expect(w.seen.ran).toEqual([{ argv: ["bash", "/tmp/ai-space-desktop-abc/install.sh"], env: { AI_SPACE_NO_OPEN: "1" } }]);
-    expect(w.seen.lines).toEqual(["ai-space: downloading", "ai-space is running."]);
-    expect(w.seen.cleaned).toEqual(["/tmp/ai-space-desktop-abc/install.sh"]);
-    expect(w.seen.starting).toBe(1);
-    expect(w.seen.looks).toBe(3);
+  test("decided by the unit, not by a folder", () => {
+    expect(classifyLocal(info({ installed: false }), false, true)).toBe("none");
+    expect(classifyLocal(info({ installed: false }), true, true)).toBe("foreign");
+    expect(classifyLocal(info({ source: "release", prefix: "/p", running: false }), false, true)).toBe("managed");
+    expect(classifyLocal(info({ source: "release", prefix: "/p" }), true, true)).toBe("managed");
+    // A stopped Server deployed from a checkout is never "none": nothing is installed over it.
+    expect(classifyLocal(info({ source: "checkout", running: false }), false, true)).toBe("source");
+    expect(classifyLocal(info({ source: "checkout" }), true, true)).toBe("source");
+    expect(classifyLocal(info({ source: "unknown" }), false, true)).toBe("unknown");
+    expect(classifyLocal(info({ source: "release" }), false, true)).toBe("unknown");
   });
 
-  test("AI_SPACE_DOWNLOAD names where the installer is", async () => {
-    const w = world();
-    await w.run("file:///rel");
-    expect(w.seen.downloaded).toEqual(["file:///rel/install.sh"]);
+  test("without an answer from any space: only the port says something, and a failed ask is not none", () => {
+    expect(classifyLocal(undefined, true, false)).toBe("foreign");
+    expect(classifyLocal(undefined, false, false)).toBe("none");
+    expect(classifyLocal(undefined, false, true)).toBe("unknown");
   });
 
-  test("a code other than 0: the output's tail, and no look", async () => {
-    const w = world({ code: 1, output: ["ai-space: looking for the latest release", "ai-space install: curl is not installed", ""] });
-    expect(await w.run()).toEqual({ ok: false, reason: "failed", code: 1, tail: ["ai-space: looking for the latest release", "ai-space install: curl is not installed"] });
-    expect(w.seen.looks).toBe(0);
-    expect(w.seen.starting).toBe(0);
-    expect(w.seen.cleaned).toHaveLength(1);
+  test("reads space service info --json", () => {
+    const out = `[service] noise\n${JSON.stringify({ ok: true, installed: true, running: false, root: "/p/current", source: "release", prefix: "/p", release: { version: "1.0.0", commit: "abc", os: "macos" }, workspace: "/w", port: 8711, logs: "/w/logs/space.log", extra: 1 })}\n`;
+    expect(parseServiceInfo(out)).toEqual({ installed: true, running: false, root: "/p/current", source: "release", prefix: "/p", release: { version: "1.0.0", commit: "abc" }, workspace: "/w", port: 8711, logs: "/w/logs/space.log" });
+    expect(parseServiceInfo('{"ok":true,"installed":false,"workspace":"/w"}')).toEqual({ installed: false, running: false, workspace: "/w", port: 8700, logs: "" });
+    expect(parseServiceInfo('{"ok":false,"error":"x"}')).toBeUndefined();
+    expect(parseServiceInfo("error: unknown verb info")).toBeUndefined();
+    expect(parseServiceInfo("{not json")).toBeUndefined();
   });
 
-  test("bash that cannot be started is a failure with its reason", async () => {
-    const w = world({ code: new Error("bash: no such file"), output: [] });
-    expect(await w.run()).toEqual({ ok: false, reason: "failed", code: -1, tail: ["bash: no such file"] });
-    expect(w.seen.cleaned).toHaveLength(1);
+  test("versions compare as the space command compares them", () => {
+    for (const [a, b] of [["0.10.0", "0.9.9"], ["v1.0.0", "1.0.0"], ["0.2.0", "0.2.1"], ["1.2.3-dev.abc", "1.2.2"], ["1.2.3", "1.2.3-dev.x"]] as const) expect([a, b, newer(a, b)]).toEqual([a, b, cliNewer(a, b)]);
   });
 
-  test("a failed download runs nothing", async () => {
-    const w = world({ download: () => Promise.reject(new Error("HTTP 404")) });
-    expect(await w.run()).toEqual({ ok: false, reason: "download", tail: ["HTTP 404"] });
-    expect(w.seen.ran).toEqual([]);
-    expect(w.seen.cleaned).toEqual([]);
-    expect(w.seen.lines).toEqual(["HTTP 404"]);
-  });
-
-  test("exit 0 but no Space within the time", async () => {
-    const w = world({ answersAfter: 1000 });
-    const r = await w.run();
-    expect(r).toEqual({ ok: false, reason: "silent", tail: ["ai-space: downloading", "ai-space is running."] });
-    expect(w.seen.looks).toBe(31);
+  test("the payload replaces a release only when it is newer, or the same version from another commit", () => {
+    expect(payloadIsNewer({ version: "0.4.0", commit: "b" }, { version: "0.3.9", commit: "a" })).toBe(true);
+    expect(payloadIsNewer({ version: "0.3.9", commit: "b" }, { version: "0.3.9", commit: "a" })).toBe(true);
+    expect(payloadIsNewer({ version: "0.3.9", commit: "a" }, { version: "0.3.9", commit: "a" })).toBe(false);
+    expect(payloadIsNewer({ version: "0.3.8", commit: "b" }, { version: "0.3.9", commit: "a" })).toBe(false);
+    expect(payloadIsNewer({ version: "0.3.9-dev.1", commit: "b" }, { version: "0.3.9", commit: "a" })).toBe(false);
   });
 });
 
 describe("the install progress bar", () => {
-  test("the installer's lines mark its steps, on Linux and Windows alike", () => {
-    expect(installStageOf("ai-space: looking for the latest release for linux-x64")).toBe("looking");
-    expect(installStageOf("ai-space: downloading ai-space-0.3.0-linux-x64.tar.gz")).toBe("downloading");
+  test("the installer's lines mark its steps, on Linux, macOS and Windows alike", () => {
     expect(installStageOf("ai-space 0.3.0 (bd7cae0) in /home/a/.local/share/ai-space/releases/0.3.0")).toBe("placing");
     expect(installStageOf("ai-space 0.3.0 (bd7cae0) in C:\\Users\\a\\AppData\\Local\\ai-space\\releases\\0.3.0")).toBe("placing");
     expect(installStageOf("ai-space core: installed, answering on 127.0.0.1:8700 (workspace /home/a/.ai-space)")).toBe("apps");
-    expect(installStageOf("ai-space is running. Open the panel: http://127.0.0.1:8700/")).toBe("starting");
+    expect(installStageOf("ai-space core: installed without its background service (AI_SPACE_SKIP_SERVICE is set; workspace /w)")).toBe("apps");
     expect(installStageOf("default apps: an installer failed")).toBeUndefined();
+    expect(installStageOf("ai-space: downloading x.tar.gz")).toBeUndefined();
   });
 
-  test("the bar only goes forward and stays below 1", () => {
+  test("starts at unpacking, only goes forward and stays below 1", () => {
     let t = 1_000_000;
     const p = new InstallProgress(t);
+    expect(p.stage).toBe("unpacking");
     let last = p.value(t);
     expect(last).toBe(0);
-    for (const line of ["ai-space: looking for x", "ai-space: downloading x.tar.gz", "noise", "ai-space 0.3.0 (abc) in /x", "ai-space core: installed, answering", "ai-space is running."]) {
+    for (const line of ["noise", "ai-space 0.3.0 (abc) in /x", "ai-space core: installed, answering"]) {
       t += 600_000;
       const creeping = p.value(t);
       expect(creeping).toBeGreaterThanOrEqual(last);
@@ -265,13 +219,27 @@ describe("the install progress bar", () => {
       last = p.value(t);
       expect(last).toBeGreaterThanOrEqual(creeping);
     }
+    p.enter("starting", t);
     expect(p.stage).toBe("starting");
     expect(p.value(t + 3_600_000)).toBeLessThan(1);
-    p.read("ai-space: downloading again", t);
+    p.read("ai-space 0.3.0 (abc) in /x", t);
     expect(p.stage).toBe("starting");
   });
 
-  test("the ceilings rise and stay below 1", () => {
+  test("is a function of the clock alone: reading it more often changes nothing", () => {
+    const once = new InstallProgress(0);
+    const often = new InstallProgress(0);
+    for (let t = 0; t <= 3000; t += 7) often.value(t);
+    expect(often.value(3000)).toBe(once.value(3000));
+    once.read("ai-space 1 (a) in /x", 3000);
+    for (let t = 3000; t <= 9000; t += 13) often.value(t);
+    often.read("ai-space 1 (a) in /x", 3000);
+    expect(often.value(9000)).toBe(once.value(9000));
+  });
+
+  test("the ceilings follow from the usual lengths, rise and stay below 1", () => {
+    expect(INSTALL_STAGES.map((s) => s.stage)).toEqual(["unpacking", "placing", "apps", "starting"]);
+    expect(INSTALL_STAGES.map((s) => s.to)).toEqual(ceilings(INSTALL_STAGES));
     for (let i = 1; i < INSTALL_STAGES.length; i++) expect(INSTALL_STAGES[i - 1]!.to).toBeLessThan(INSTALL_STAGES[i]!.to);
     expect(INSTALL_STAGES.at(-1)!.to).toBeLessThan(1);
   });
@@ -279,12 +247,12 @@ describe("the install progress bar", () => {
   test("a step that ends early makes no jump", () => {
     const p = new InstallProgress(0);
     const before = p.value(1_000);
-    p.read("ai-space: downloading x.tar.gz", 1_000);
+    p.read("ai-space 1.0.0 (abc) in /x", 1_000);
     expect(p.value(1_000)).toBeCloseTo(before, 9);
     expect(p.value(2_000)).toBeGreaterThan(before);
   });
 
-  test("steps of their usual length move the bar evenly", () => {
+  test("steps of their usual length move the bar evenly, to 95 %", () => {
     // Each step taking its usual length, the bar moves at one pace, 1 % at most off a straight line.
     const total = INSTALL_STAGES.reduce((sum, s) => sum + s.seconds, 0);
     const p = new InstallProgress(0);
@@ -297,5 +265,6 @@ describe("the install progress bar", () => {
       }
       t += s.seconds * 1000;
     }
+    expect(p.value(t)).toBeCloseTo(0.95, 6);
   });
 });

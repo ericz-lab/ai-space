@@ -21,11 +21,12 @@ export function Welcome() {
   else if (fl.phase === "connecting") body = <Progress title={w.t("connectingLocal")} />;
   else if (fl.phase === "installing") body = <Progress title={w.t("installTitle")} body={w.t("installBody")} value={fl.progress} />;
   else if (fl.phase === "failed") {
-    const reason: Key = fl.reason === "download" ? "installDownloadFailed" : fl.reason === "silent" ? "installSilent" : "installFailed";
+    const reasons: Record<typeof fl.reason, Key> = { payload: "installPayload", failed: "installFailed", silent: "installSilent", source: "installSource", unknown: "installUnknown", start: "installStartFailed" };
+    const reason = reasons[fl.reason];
     body = (
       <div className="setcard dk-welcome-card">
         <div className="dk-welcome-msg">
-          <b>{w.t(reason, { code: fl.code ?? "?" })}</b>
+          <b>{w.t(reason, { code: fl.code ?? "?", detail: fl.detail ?? "" })}</b>
           {fl.tail.length > 0 && (
             <details>
               <summary>{w.t("details")}</summary>
@@ -50,7 +51,7 @@ export function Welcome() {
           <IconComputer />
           <span className="dk-choice-text">
             <b>{w.t("connectLocal")}</b>
-            <small>{fl.phase === "looking" ? w.t("lookingLocal") : fl.found ? w.t("localFound") : w.t("localAbsent")}</small>
+            <small>{w.t(localHint(fl))}</small>
           </span>
           <span aria-hidden="true">›</span>
         </button>
@@ -80,6 +81,16 @@ export function Welcome() {
       </div>
     </div>
   );
+}
+
+/** What a click on Connect to Local will do, from the last look. */
+function localHint(fl: ReturnType<typeof useShell>["s"]["firstLaunch"]): Key {
+  if (fl.phase !== "choose") return "lookingLocal";
+  if (fl.found) return "localFound";
+  if (fl.local === "managed") return "localStopped";
+  if (fl.local === "source") return "localSource";
+  if (fl.local === "unknown") return "localUnknown";
+  return fl.bundled === false ? "localNoPayload" : "localAbsent";
 }
 
 function Progress({ title, body, value }: { title: string; body?: string; value?: number }) {

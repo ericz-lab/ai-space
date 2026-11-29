@@ -1,19 +1,16 @@
 import { parseEnvText } from "./peer.ts";
 
 /**
- * The first launch of the app that carries no service (AI Space Desktop): two entries, the AI Space
- * on this computer or one on another machine. The first connects straight to the one found here;
- * with none it installs the standard one first, with the release's own one-command installer
- * (release/get.sh, published as `install.sh`), behind a single progress bar (`InstallProgress`). The app never bundles, upgrades, stops or
- * removes that service. Everything here is text and injected calls; `app/welcome.ts` draws it and
- * `app/first-launch.ts` does the requests and runs the installer.
+ * The rules of AI Space Desktop's Space on this computer: two entries at the first launch, the AI
+ * Space on this computer or one on another machine. The first connects straight to the one found
+ * here; with none it installs the Server the client carries (its payload, src/main/local-space.ts)
+ * behind a single progress bar (`InstallProgress`). Who may manage the Server here is decided by
+ * its unit (`classifyLocal`). Everything here is text and pure rules; src/main/local-space.ts runs
+ * the programs and src/main/first-launch.ts drives the first launch.
  */
 
-/** The port a standard installation listens on (docs/release.md#one-command-install). */
+/** The port a standard installation listens on (docs/release.md#the-background-service). */
 export const STANDARD_PORT = 8700;
-
-/** The installer the latest release carries. */
-export const INSTALLER_URL = "https://github.com/ericz-lab/ai-space/releases/latest/download/install.sh";
 
 /** How long the service gets to answer after its installer ended, and how often it is asked. */
 export const START_TIMEOUT_MS = 30_000;
@@ -87,28 +84,8 @@ export async function waitForLocalSpace(find: () => Promise<string | undefined>,
   }
 }
 
-/** Where the installer comes from: `AI_SPACE_DOWNLOAD` (a mirror, or `file://` in tests), which the installer reads too, else the latest release. */
-export function installerUrl(downloadBase?: string | null): string {
-  const base = downloadBase?.trim().replace(/\/+$/, "");
-  return base ? `${base}/install.sh` : INSTALLER_URL;
-}
-
-export const installerCommand = (file: string): string[] => ["bash", file];
-
 /** What the installer's environment gets on top of the app's own: the app shows the Space itself, so no browser. */
 export const INSTALLER_ENV: Record<string, string> = { AI_SPACE_NO_OPEN: "1" };
-
-/** The app's environment (`KEY=value` entries) with the installer's additions. */
-export function installerEnviron(environ: readonly string[], extra: Record<string, string> = INSTALLER_ENV): string[] {
-  return [...environ.filter((e) => !(e.slice(0, Math.max(0, e.indexOf("="))) in extra)), ...Object.entries(extra).map(([k, v]) => `${k}=${v}`)];
-}
-
-/** Why a download is not the installer, if it is not: an error page must never reach `bash`. */
-export function installerProblem(status: number, text: string): string | undefined {
-  if (status < 200 || status >= 300) return `HTTP ${status}`;
-  if (!text.startsWith("#!")) return "not a shell script";
-  return undefined;
-}
 
 /** The last lines of the installer's output, without the empty ones at its end. */
 export function outputTail(lines: readonly string[], count = 12): string[] {
@@ -118,83 +95,130 @@ export function outputTail(lines: readonly string[], count = 12): string[] {
 }
 
 /**
- * How an installation ended. `download`: the installer could not be fetched; `failed`: it ended
- * with a code other than 0 (-1 when a signal ended it); `silent`: it ended well but no Space
- * answered in time.
+ * How an installation ended. `payload`: this copy of the client carries no Server, or one that
+ * does not match its payload.json, so nothing was run; `failed`: the installer ended with a code
+ * other than 0 (-1 when a signal ended it or it could not start); `silent`: it ended well but no
+ * Space answered in time.
  */
-export type InstallOutcome = { ok: true; url: string } | { ok: false; reason: "download" | "failed" | "silent"; code?: number; tail: string[] };
+export type InstallOutcome = { ok: true; url: string } | { ok: false; reason: "payload" | "failed" | "silent"; code?: number; tail: string[] };
 
-export type InstallDeps = {
-  /** `AI_SPACE_DOWNLOAD`, when set. */
-  downloadBase?: string | null;
-  /** Saves the installer at `url` to a temporary file and returns its path; throws with the reason. */
-  download: (url: string) => Promise<string>;
-  /** Runs the command with `env` added to the app's environment, calls `onLine` for each line of output, and returns its exit code. */
-  run: (argv: string[], env: Record<string, string>, onLine: (line: string) => void) => Promise<number>;
-  /** Removes the temporary file. */
-  cleanup?: (file: string) => void;
-  /** One look for a Space on this computer (the workspace's port is read again each time: the installer may just have written it). */
-  find: () => Promise<string | undefined>;
-  clock: Clock;
-  /** Each line as it comes, for the screen. */
-  onLine?: (line: string) => void;
-  /** The installer ended well and the app waits for the service to answer. */
-  onStarting?: () => void;
+/** Numeric comparison of `major.minor.patch`, anything after the numbers ignored: src/cli/service.ts `newer`. */
+export function newer(a: string, b: string): boolean {
+  const n = (v: string) => v.replace(/^v/, "").split(/[.+-]/).slice(0, 3).map((x) => Number(x) || 0);
+  const [x, y] = [n(a), n(b)];
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+}
+
+/** Whether the client's payload should replace the installed release: a higher version, or the same version built from another commit. Never a downgrade. */
+export function payloadIsNewer(payload: { version: string; commit: string }, installed: { version: string; commit: string }): boolean {
+  if (newer(payload.version, installed.version)) return true;
+  if (newer(installed.version, payload.version)) return false;
+  return payload.version.replace(/^v/, "") === installed.version.replace(/^v/, "") && payload.commit !== installed.commit;
+}
+
+/** What `space service info --json` says (src/space/service.ts `ServiceInfo`), as far as the client reads it. */
+export type ServiceInfo = {
+  installed: boolean;
+  running: boolean;
+  root?: string;
+  source?: "release" | "checkout" | "unknown";
+  prefix?: string;
+  release?: { version: string; commit: string };
+  workspace: string;
+  port: number;
+  logs: string;
+  file?: string;
 };
 
-/** Downloads the release's installer, runs it, and waits for the Space it started. */
-export async function installLocalSpace(deps: InstallDeps): Promise<InstallOutcome> {
-  const lines: string[] = [];
-  const onLine = (line: string) => {
-    lines.push(line);
-    deps.onLine?.(line);
-  };
-  let file: string;
+/** The answer of `space service info --json`, checked; undefined when it is not one. */
+export function parseServiceInfo(stdout: string): ServiceInfo | undefined {
+  const start = stdout.indexOf("{");
+  if (start < 0) return undefined;
   try {
-    file = await deps.download(installerUrl(deps.downloadBase));
-  } catch (e) {
-    onLine(e instanceof Error ? e.message : String(e));
-    return { ok: false, reason: "download", tail: outputTail(lines) };
+    const v = JSON.parse(stdout.slice(start)) as Partial<ServiceInfo> & { ok?: unknown };
+    if (v.ok !== true || typeof v.installed !== "boolean" || typeof v.workspace !== "string") return undefined;
+    return {
+      installed: v.installed,
+      running: v.running === true,
+      ...(typeof v.root === "string" ? { root: v.root } : {}),
+      ...(v.source === "release" || v.source === "checkout" || v.source === "unknown" ? { source: v.source } : {}),
+      ...(typeof v.prefix === "string" ? { prefix: v.prefix } : {}),
+      ...(v.release && typeof v.release.version === "string" && typeof v.release.commit === "string" ? { release: { version: v.release.version, commit: v.release.commit } } : {}),
+      workspace: v.workspace,
+      port: typeof v.port === "number" ? v.port : STANDARD_PORT,
+      logs: typeof v.logs === "string" ? v.logs : "",
+      ...(typeof v.file === "string" ? { file: v.file } : {}),
+    };
+  } catch {
+    return undefined;
   }
-  let code: number;
-  try {
-    code = await deps.run(installerCommand(file), INSTALLER_ENV, onLine);
-  } catch (e) {
-    onLine(e instanceof Error ? e.message : String(e));
-    code = -1;
-  } finally {
-    deps.cleanup?.(file);
-  }
-  if (code !== 0) return { ok: false, reason: "failed", code, tail: outputTail(lines) };
-  deps.onStarting?.();
-  const url = await waitForLocalSpace(deps.find, deps.clock);
-  return url ? { ok: true, url } : { ok: false, reason: "silent", tail: outputTail(lines) };
 }
 
 /**
- * The one progress bar shown while AI Space is installed (docs/editions.md#the-install-progress-bar).
- * The installer prints no percentages, so the bar moves by the lines it prints at each step (the same
- * in release/get.sh and release/get.ps1). In a step it goes in a straight line, from where it stood
- * when the step began toward the step's ceiling, over the step's usual length; only a step that runs
- * over slows down near its ceiling, so a long download never looks stuck. A step that ends early
- * makes no jump: the next one starts where the bar is and goes a little faster (docs/editions.md#the-install-progress-bar).
+ * Who has the Space on this computer, decided by the installed unit and never by a folder existing
+ * (docs/electron-desktop.md#this-computers-space):
+ *
+ *   none      no unit, and nothing answers on the port        the client may install from its bundle
+ *   managed   the unit runs <prefix>/current of a release     the client starts, stops, upgrades it
+ *   source    the unit runs a source checkout                 connect only, even when it is stopped
+ *   foreign   something answers, but there is no unit         connect only
+ *   unknown   a unit whose code is neither, or no way to ask  connect only
+ *
+ * `info` is undefined when no `space` could be asked; then only an answer on the port says anything,
+ * and with a payload to ask from that never happens, so an unasked computer with a bundle is
+ * `unknown`, never `none`.
  */
-export type InstallStage = "fetching" | "looking" | "downloading" | "placing" | "apps" | "starting";
+export type LocalKind = "none" | "managed" | "source" | "foreign" | "unknown";
+
+export function classifyLocal(info: ServiceInfo | undefined, answering: boolean, asked: boolean): LocalKind {
+  if (info?.installed) return info.source === "release" && info.prefix ? "managed" : info.source === "checkout" ? "source" : "unknown";
+  if (answering) return "foreign";
+  if (!info && asked) return "unknown";
+  return "none";
+}
 
 /**
- * In order: the ceiling the bar heads for in each step and the step's usual length in seconds (from a
- * real install). In its usual length a step covers 0.8 of the way to its ceiling; the ceilings are
- * set so that the bar then stands at 0.95 times the share of the usual lengths gone by: steps that
- * take their usual length move it at one pace, to 95 % when the installer ends.
+ * The one progress bar shown while AI Space is installed from the client's bundle
+ * (docs/electron-desktop.md#the-install-progress-bar). The installer prints no percentages, so the
+ * bar moves by the steps: the client unpacking the archive, then the lines release/install.sh and
+ * deploy/install.sh (or install.ps1) print. In a step it goes in a straight line, from where it stood
+ * when the step began toward the step's ceiling, over the step's usual length; only a step that runs
+ * over slows down near its ceiling, so a long step never looks stuck. A step that ends early makes no
+ * jump: the next one starts where the bar is and goes a little faster.
+ *
+ * The bar is a function of the clock alone (`value(now)`): how often it is read changes nothing.
  */
-export const INSTALL_STAGES: readonly { stage: InstallStage; to: number; seconds: number }[] = [
-  { stage: "fetching", to: 0.094, seconds: 3 },
-  { stage: "looking", to: 0.1375, seconds: 2 },
-  { stage: "downloading", to: 0.5, seconds: 12 },
-  { stage: "placing", to: 0.8, seconds: 12 },
-  { stage: "apps", to: 0.881, seconds: 5 },
-  { stage: "starting", to: 0.975, seconds: 4 },
+export type InstallStage = "unpacking" | "placing" | "apps" | "starting";
+
+/**
+ * In order: the ceiling the bar heads for in each step and the step's usual length in seconds. In its
+ * usual length a step covers 0.8 of the way to its ceiling; the ceilings are set (`ceilings`) so that
+ * the bar then stands at 0.95 times the share of the usual lengths gone by: steps that take their
+ * usual length move it at one pace, to 95 % when the Space is about to answer.
+ */
+const LENGTHS: readonly { stage: InstallStage; seconds: number }[] = [
+  { stage: "unpacking", seconds: 2 },
+  { stage: "placing", seconds: 12 },
+  { stage: "apps", seconds: 5 },
+  { stage: "starting", seconds: 4 },
 ];
+
+/** Each step's ceiling from the usual lengths, by the rule above. */
+export function ceilings(lengths: readonly { seconds: number }[]): number[] {
+  const total = lengths.reduce((a, s) => a + s.seconds, 0);
+  let gone = 0;
+  let from = 0;
+  return lengths.map((s) => {
+    gone += s.seconds;
+    const at = (0.95 * gone) / total;
+    const to = from + (at - from) / 0.8;
+    from = at;
+    return to;
+  });
+}
+
+export const INSTALL_STAGES: readonly { stage: InstallStage; to: number; seconds: number }[] = LENGTHS.map((s, i) => ({ ...s, to: ceilings(LENGTHS)[i]! }));
 
 /**
  * How far toward its ceiling the bar is after `x` times a step's usual length: a straight line to
@@ -207,10 +231,7 @@ export function installAlong(x: number): number {
 /** The step a line of the installer's output begins, if it begins one. */
 export function installStageOf(line: string): InstallStage | undefined {
   const l = line.trim();
-  if (l.startsWith("ai-space: looking for")) return "looking";
-  if (l.startsWith("ai-space: downloading ")) return "downloading";
   if (l.startsWith("ai-space core: installed")) return "apps";
-  if (l.startsWith("ai-space is running")) return "starting";
   if (/^ai-space \S+ \(\S+\) in /.test(l)) return "placing";
   return undefined;
 }
@@ -220,7 +241,7 @@ export class InstallProgress {
   private since: number;
   private from = 0;
 
-  constructor(now: number, stage: InstallStage = "fetching") {
+  constructor(now: number, stage: InstallStage = "unpacking") {
     this.since = now;
     this.enter(stage, now);
   }

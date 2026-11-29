@@ -1,0 +1,336 @@
+/**
+ * This computer's Space against stand-ins only: a fixture payload (a tar.gz holding a stub
+ * `install.sh`, `RELEASE.json` and a stub `runtime/bun` that answers `space service info --json`
+ * from a file), a stub installed release under a temporary prefix, and the fake Space on a free
+ * port. Every HOME, prefix and workspace is temporary; no real installer, `space` or service manager
+ * runs, and nothing asks port 8700.
+ */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, rmSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type FakeSpace, startFakeSpace } from "../../dev/fake-space.ts";
+import type { Clock } from "../core/first-launch.ts";
+import { LocalSpace, type LocalSpaceOptions } from "./local-space.ts";
+
+// The stubs are shell scripts: a Windows runner has no /bin/sh to run them.
+const posix = describe.skipIf(process.platform === "win32");
+
+let root = "";
+beforeAll(async () => {
+  root = await mkdtemp(join(tmpdir(), "electron-local-space-"));
+});
+afterAll(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+function freePort(): number {
+  const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
+  const p = s.port!;
+  s.stop(true);
+  return p;
+}
+
+/** A stub `bun`: `<bun> <root>/src/index.ts <args…>`; `service info` prints $STUB_INFO, every call is logged to $STUB_LOG. */
+const STUB_BUN = `#!/bin/sh
+shift
+echo "$(basename "$(dirname "$(dirname "$0")")") $*" >> "$STUB_LOG"
+case "$1 $2" in
+  "service info") cat "$STUB_INFO" ;;
+  "service start"|"service restart") [ -n "$STUB_START" ] && touch "$STUB_START"; echo '{"ok":true}' ;;
+  "service stop") [ -n "$STUB_STOP" ] && touch "$STUB_STOP"; echo '{"ok":true}' ;;
+  "uninstall --yes") echo '{"ok":true}' ;;
+  *) echo "unknown verb" >&2; exit 2 ;;
+esac
+`;
+
+type World = {
+  home: string;
+  prefix: string;
+  ws: string;
+  payloadDir: string;
+  info: string;
+  log: string;
+  port: number;
+  env: Record<string, string>;
+  marks: () => Promise<string[]>;
+  setInfo: (v: object) => Promise<void>;
+};
+
+async function world(): Promise<World> {
+  const home = await mkdtemp(join(root, "home-"));
+  const w: World = {
+    home,
+    prefix: join(home, "prefix"),
+    ws: join(home, "ws"),
+    payloadDir: join(home, "payload"),
+    info: join(home, "info.json"),
+    log: join(home, "calls.log"),
+    port: freePort(),
+    env: {},
+    marks: async () => ((await Bun.file(join(home, "calls.log")).exists()) ? (await Bun.file(join(home, "calls.log")).text()).trim().split("\n") : []),
+    setInfo: async (v) => void (await Bun.write(join(home, "info.json"), JSON.stringify({ ok: true, ...v }))),
+  };
+  w.env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home, AI_SPACE_PREFIX: w.prefix, SPACE_HOME: w.ws, STUB_INFO: w.info, STUB_LOG: w.log };
+  await w.setInfo({ installed: false, running: false, workspace: w.ws, port: w.port, logs: "" });
+  return w;
+}
+
+/** The fixture payload: `<dir>/ai-space-<v>-macos-arm64.tar.gz` with payload.json, as release/server.ts lays it out. */
+async function payload(w: World, o: { version?: string; commit?: string; install?: string; badSum?: boolean } = {}): Promise<void> {
+  const version = o.version ?? "1.1.0";
+  const name = `ai-space-${version}-macos-arm64`;
+  const stage = join(w.home, "stage", name);
+  await rm(join(w.home, "stage"), { recursive: true, force: true });
+  await mkdir(join(stage, "runtime"), { recursive: true });
+  await Bun.write(join(stage, "RELEASE.json"), JSON.stringify({ product: "ai-space", edition: "server", version, commit: o.commit ?? "c1" }));
+  await Bun.write(join(stage, "runtime", "bun"), STUB_BUN);
+  await chmod(join(stage, "runtime", "bun"), 0o755);
+  const install =
+    o.install ??
+    `#!/bin/bash
+{ echo "installer from=$(basename "$(dirname "$0")")"; echo "AI_SPACE_NO_OPEN=$AI_SPACE_NO_OPEN"; echo "AI_SPACE_PREFIX=$AI_SPACE_PREFIX"; echo "SPACE_HOME=$SPACE_HOME"; } >> "$STUB_LOG"
+echo "ai-space ${version} (c1) in $AI_SPACE_PREFIX/releases/${version}"
+echo "ai-space core: installed, answering on 127.0.0.1:0"
+`;
+  await Bun.write(join(stage, "install.sh"), install);
+  await mkdir(w.payloadDir, { recursive: true });
+  const file = `${name}.tar.gz`;
+  await Bun.$`tar -czf ${join(w.payloadDir, file)} -C ${join(w.home, "stage")} ${name}`.quiet();
+  const bytes = await Bun.file(join(w.payloadDir, file)).bytes();
+  const sha256 = o.badSum ? "0".repeat(64) : new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+  await Bun.write(join(w.payloadDir, "payload.json"), JSON.stringify({ product: "ai-space", version, commit: o.commit ?? "c1", os: "macos", arch: "arm64", file, sha256, size: bytes.byteLength, bun: "1.3.0" }));
+}
+
+/** A release installation the way release/install.sh leaves it: `<prefix>/releases/<v>` and `current`, with the stub `space`. */
+async function installed(w: World, version = "1.0.0", commit = "c0"): Promise<void> {
+  const rel = join(w.prefix, "releases", version);
+  await mkdir(join(rel, "runtime"), { recursive: true });
+  await Bun.write(join(rel, "RELEASE.json"), JSON.stringify({ product: "ai-space", version, commit }));
+  await Bun.write(join(rel, "runtime", "bun"), STUB_BUN);
+  await chmod(join(rel, "runtime", "bun"), 0o755);
+  await rm(join(w.prefix, "current"), { force: true });
+  await Bun.$`ln -s releases/${version} ${join(w.prefix, "current")}`.quiet();
+}
+
+const managedInfo = (w: World, o: { running?: boolean; version?: string; commit?: string } = {}) => ({ installed: true, running: o.running ?? true, root: join(w.prefix, "current"), source: "release", prefix: w.prefix, release: { version: o.version ?? "1.0.0", commit: o.commit ?? "c0" }, workspace: w.ws, port: w.port, logs: join(w.ws, "logs", "space.log") });
+
+/** A clock that moves only when the client sleeps; `onSleep` runs at each sleep (the Space coming up). */
+function clock(onSleep?: () => void): Clock {
+  let t = 0;
+  return {
+    now: () => t,
+    sleep: async (ms) => {
+      t += ms;
+      onSleep?.();
+      await Bun.sleep(1);
+    },
+  };
+}
+
+function local(w: World, o: Partial<LocalSpaceOptions> = {}): LocalSpace {
+  return new LocalSpace({ platform: "darwin", home: w.home, env: w.env, payloadDir: w.payloadDir, ports: [w.port], sandbox: true, tmp: w.home, clock: clock(), ...o });
+}
+
+posix("the payload", () => {
+  test("is read and checked against its SHA-256; a copy without one, or a damaged one, is said so", async () => {
+    const w = await world();
+    expect(await local(w).payload()).toMatchObject({ ok: false, reason: "none" });
+    expect(await new LocalSpace({ platform: "darwin", home: w.home, env: w.env }).payload()).toMatchObject({ ok: false, reason: "none" });
+    await payload(w);
+    expect(await local(w).payload()).toMatchObject({ ok: true, payload: { info: { version: "1.1.0", commit: "c1" } } });
+    await payload(w, { badSum: true });
+    expect(await local(w).payload()).toMatchObject({ ok: false, reason: "mismatch" });
+  });
+});
+
+posix("who has this computer's Space", () => {
+  test("no unit, nothing answering: none, and the payload's own space was the one asked", async () => {
+    const w = await world();
+    await payload(w);
+    const st = await local(w).inspect();
+    expect(st).toMatchObject({ kind: "none", payload: { version: "1.1.0" }, update: false });
+    expect(st.url).toBeUndefined();
+    expect(await w.marks()).toEqual(["ai-space-1.1.0-macos-arm64 service info --json"]);
+    // The unpacked tree is gone again.
+    expect((await readdir(w.home)).filter((n) => n.startsWith("ai-space-payload-"))).toEqual([]);
+  });
+
+  test("the installed release's space answers first; an older one that cannot, then the payload's", async () => {
+    const w = await world();
+    await payload(w);
+    await installed(w);
+    await w.setInfo(managedInfo(w, { running: false }));
+    const asked = local(w, { sandbox: false });
+    expect((await asked.inspect()).kind).toBe("managed");
+    // Asked through <prefix>/current, the way the unit runs it.
+    expect(await w.marks()).toEqual(["current service info --json"]);
+    await Bun.write(join(w.prefix, "releases", "1.0.0", "runtime", "bun"), `#!/bin/sh\necho "old $*" >> "$STUB_LOG"\necho "error: unknown verb info" >&2\nexit 2\n`);
+    expect((await asked.inspect()).kind).toBe("managed");
+    expect((await w.marks()).slice(1)).toEqual(["old " + join(w.prefix, "current", "src", "index.ts") + " service info --json", "ai-space-1.1.0-macos-arm64 service info --json"]);
+  });
+
+  test("a payload whose space cannot be asked makes it unknown, never none", async () => {
+    const w = await world();
+    await payload(w);
+    await Bun.write(w.info, "garbage");
+    expect((await local(w).inspect()).kind).toBe("unknown");
+  });
+
+  test("something answering without a unit is connected to, not managed", async () => {
+    const w = await world();
+    await payload(w);
+    const fake = startFakeSpace({ port: w.port });
+    try {
+      const st = await local(w).inspect();
+      expect(st).toMatchObject({ kind: "foreign", url: `http://127.0.0.1:${w.port}/`, version: expect.any(String) });
+    } finally {
+      fake.stop();
+    }
+  });
+});
+
+posix("installing from the bundle", () => {
+  test("none: the payload's installer runs from an unpacked copy, told not to open a browser, then the Space is waited for", async () => {
+    const w = await world();
+    await payload(w);
+    let fake: FakeSpace | undefined;
+    const stages: string[] = [];
+    const lines: string[] = [];
+    const ls = local(w, { clock: clock(() => void (fake ??= startFakeSpace({ port: w.port }))) });
+    try {
+      const out = await ls.install({ onStage: (s) => stages.push(s), onLine: (l) => lines.push(l), onStarting: () => stages.push("starting") });
+      expect(out).toEqual({ ok: true, url: `http://127.0.0.1:${w.port}/` });
+    } finally {
+      fake?.stop();
+    }
+    expect(stages).toEqual(["unpacking", "starting"]);
+    expect(lines).toEqual(["ai-space 1.1.0 (c1) in " + join(w.prefix, "releases", "1.1.0"), "ai-space core: installed, answering on 127.0.0.1:0"]);
+    const marks = await w.marks();
+    expect(marks).toContain("installer from=ai-space-1.1.0-macos-arm64");
+    expect(marks).toContain("AI_SPACE_NO_OPEN=1");
+    expect((await readdir(w.home)).filter((n) => n.startsWith("ai-space-payload-"))).toEqual([]);
+  });
+
+  test("a Server from a source checkout, even stopped, is never installed over", async () => {
+    const w = await world();
+    await payload(w);
+    await w.setInfo({ installed: true, running: false, root: join(w.home, ".ai-space", "core"), source: "checkout", workspace: w.ws, port: w.port, logs: "" });
+    const ls = local(w);
+    expect((await ls.inspect()).kind).toBe("source");
+    expect(await ls.install()).toMatchObject({ ok: false, reason: "failed", tail: [expect.stringContaining("source")] });
+    expect((await w.marks()).filter((m) => m.startsWith("installer"))).toEqual([]);
+    expect(await ls.start()).toMatchObject({ ok: false });
+    expect((await w.marks()).filter((m) => / service (start|stop)/.test(m))).toEqual([]);
+  });
+
+  test("a failed installer is reported with its code and last lines, and the client leaves things as they were", async () => {
+    const w = await world();
+    await payload(w, { install: `#!/bin/bash\necho "ai-space 1.1.0 (c1) in /x"\necho "ai-space 1.1.0 did not come up" >&2\nexit 3\n` });
+    const out = await local(w).install();
+    expect(out).toEqual({ ok: false, reason: "failed", code: 3, tail: ["ai-space 1.1.0 (c1) in /x", "ai-space 1.1.0 did not come up"] });
+    expect(await Bun.file(join(w.prefix, "current")).exists()).toBe(false);
+    expect((await readdir(w.home)).filter((n) => n.startsWith("ai-space-payload-"))).toEqual([]);
+  });
+
+  test("a damaged payload runs nothing", async () => {
+    const w = await world();
+    await payload(w, { badSum: true });
+    // Nothing could be asked either: the payload is the only space here.
+    expect((await local(w).inspect()).kind).toBe("none");
+    expect(await local(w).install()).toMatchObject({ ok: false, reason: "payload", tail: [expect.stringContaining("SHA-256")] });
+    expect(await w.marks()).toEqual([]);
+  });
+});
+
+posix("a managed Server", () => {
+  test("an equal or older payload is left alone: no update, no upgrade", async () => {
+    const w = await world();
+    await installed(w, "1.1.0", "c1");
+    await payload(w, { version: "1.1.0", commit: "c1" });
+    await w.setInfo(managedInfo(w, { version: "1.1.0", commit: "c1" }));
+    expect((await local(w).inspect()).update).toBe(false);
+    expect(await local(w).upgrade()).toMatchObject({ ok: false });
+    await payload(w, { version: "1.0.5", commit: "c9" });
+    expect((await local(w).inspect()).update).toBe(false);
+    expect(await local(w).upgradeIfIdle()).toEqual({ result: "current" });
+    expect((await w.marks()).filter((m) => m.startsWith("installer"))).toEqual([]);
+  });
+
+  test("newer and idle: upgraded in place, same prefix and workspace", async () => {
+    const w = await world();
+    await installed(w);
+    await payload(w, { version: "1.1.0" });
+    await w.setInfo(managedInfo(w));
+    const fake = startFakeSpace({ port: w.port });
+    try {
+      const asked: string[] = [];
+      const ls = local(w, { fetch: (async (url: string, init?: RequestInit) => (asked.push(`${url} ${new Headers(init?.headers).get("authorization") ?? "-"}`), Response.json({ ok: true, busy: false, items: [] }))) as typeof fetch });
+      await mkdir(join(w.ws, "run"), { recursive: true });
+      await Bun.write(join(w.ws, "run", "operator-token"), "tok\n");
+      expect((await ls.inspect()).update).toBe(true);
+      expect(await ls.upgradeIfIdle()).toEqual({ result: "upgraded", url: `http://127.0.0.1:${w.port}/` });
+      expect(asked).toEqual([`http://127.0.0.1:${w.port}/api/space/activity Bearer tok`]);
+      const marks = await w.marks();
+      expect(marks).toContain(`AI_SPACE_PREFIX=${w.prefix}`);
+      expect(marks).toContain(`SPACE_HOME=${w.ws}`);
+    } finally {
+      fake.stop();
+    }
+  });
+
+  test("newer but busy, or the activity cannot be read: deferred, nothing runs", async () => {
+    const w = await world();
+    await installed(w);
+    await payload(w, { version: "1.1.0" });
+    await w.setInfo(managedInfo(w));
+    const fake = startFakeSpace({ port: w.port });
+    try {
+      const busy = local(w, { fetch: (async () => Response.json({ ok: true, busy: true, items: [{ kind: "agent", label: "space/assistant" }] })) as unknown as typeof fetch });
+      expect(await busy.upgradeIfIdle()).toEqual({ result: "deferred", items: [{ kind: "agent", label: "space/assistant" }] });
+      const refused = local(w, { fetch: (async () => new Response("no", { status: 401 })) as unknown as typeof fetch });
+      expect(await refused.upgradeIfIdle()).toEqual({ result: "deferred", items: [] });
+      expect((await w.marks()).filter((m) => m.startsWith("installer"))).toEqual([]);
+    } finally {
+      fake.stop();
+    }
+  });
+
+  test("start, stop and restart go to the installed release's space; uninstall too", async () => {
+    const w = await world();
+    await installed(w);
+    await payload(w, { version: "1.0.0", commit: "c0" });
+    await w.setInfo(managedInfo(w, { running: false }));
+    let fake: FakeSpace | undefined;
+    const started = join(w.home, "started");
+    const stopped = join(w.home, "stopped");
+    w.env.STUB_START = started;
+    w.env.STUB_STOP = stopped;
+    const ls = local(w, {
+      clock: clock(() => {
+        // The service comes up after a start and goes after a stop, as launchd would.
+        if (!fake && existsSync(started)) fake = startFakeSpace({ port: w.port });
+        if (fake && existsSync(stopped)) {
+          fake.stop();
+          fake = undefined;
+          rmSync(stopped);
+          rmSync(started);
+        }
+      }),
+    });
+    try {
+      const up = await ls.start();
+      expect(up).toMatchObject({ ok: true, state: { kind: "managed", url: `http://127.0.0.1:${w.port}/` } });
+      const down = await ls.stop();
+      expect(down).toMatchObject({ ok: true, state: { kind: "managed" } });
+      expect(down.ok && down.state.url).toBeFalsy();
+      expect(await ls.uninstall()).toMatchObject({ ok: true });
+      const calls = (await w.marks()).filter((m) => !m.endsWith("service info --json"));
+      expect(calls).toEqual(["current service start --json", "current service stop --json", "current uninstall --yes --json"]);
+      expect(ls.logsPath(await ls.inspect())).toBe(join(w.ws, "logs", "space.log"));
+    } finally {
+      fake?.stop();
+    }
+  });
+});

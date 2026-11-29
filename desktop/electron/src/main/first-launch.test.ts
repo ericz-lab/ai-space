@@ -1,17 +1,26 @@
 /**
- * The first launch's installer path, run for real against a stand-in installer (never the release's):
- * a stub `install.sh` in a mirror folder or behind a mirror URL (`AI_SPACE_DOWNLOAD`), which prints
- * the real installer's step lines, records how it was run, and exits; the Space it "started" is the
- * fake Space, started on the asked port once the client begins to wait for it. Nothing here touches
- * ~/.ai-space or port 8700: the home is a temporary folder and the ports are the test's own.
+ * The first launch, run for real against stand-ins only: a fixture payload (a tar.gz holding a stub
+ * `install.sh` that prints the real installer's step lines and records how it was run, a stub
+ * `runtime/bun` answering `space service info --json` from a file, and RELEASE.json), and the fake
+ * Space, started on the test's own port once the client begins to wait for it. Nothing here touches
+ * ~/.ai-space, a real prefix or port 8700.
+ *
+ * The bar is checked exactly: the clock moves only at the installer's step lines (the log hook) and
+ * while the client waits, and the bar is drawn only at those moments (`tick: 0`). Before, a 250 ms
+ * interval of real time drew it and every read of the clock moved it a second, so the last value
+ * depended on the machine's speed.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FakeSpace, startFakeSpace } from "../../dev/fake-space.ts";
 import type { FirstLaunchView } from "../shared/state.ts";
+import { INSTALL_STAGES } from "../core/first-launch.ts";
 import { FirstLaunch } from "./first-launch.ts";
+import { LocalSpace } from "./local-space.ts";
+
+const posix = describe.skipIf(process.platform === "win32");
 
 let dir: string;
 beforeAll(async () => {
@@ -21,25 +30,9 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-/** The real installer's step lines (release/get.sh), as installStageOf reads them. */
-const STEPS = ["ai-space: looking for the latest release", "ai-space: downloading ai-space-0.3.9-darwin-arm64.tar.gz", "ai-space 0.3.9 (darwin-arm64) in /tmp/x", "ai-space core: installed", "ai-space is running at http://127.0.0.1:0/"];
+/** The real installer's step lines (release/install.sh, deploy/install.sh), as installStageOf reads them. */
+const STEPS = ["ai-space 0.3.9 (abc1234) in /tmp/x/releases/0.3.9", "default apps: installing", "ai-space core: installed, answering on 127.0.0.1:0", "ai-space 0.3.9 is running at http://127.0.0.1:0/"];
 
-async function stub(folder: string, o: { exit?: number; body?: string } = {}): Promise<string> {
-  const log = join(folder, "run.log");
-  const body =
-    o.body ??
-    `#!/bin/bash
-{ echo "argv0=$0"; echo "args=$*"; echo "AI_SPACE_NO_OPEN=$AI_SPACE_NO_OPEN"; echo "AI_SPACE_DOWNLOAD=$AI_SPACE_DOWNLOAD"; echo "PATH=$PATH"; } > "${log}"
-${STEPS.map((l) => `echo "${l}"; sleep 0.05`).join("\n")}
-echo "a warning on stderr" >&2
-exit ${o.exit ?? 0}
-`;
-  await writeFile(join(folder, "install.sh"), body);
-  await chmod(join(folder, "install.sh"), 0o644);
-  return log;
-}
-
-/** A port nothing answers on yet. */
 function freePort(): number {
   const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
   const p = s.port!;
@@ -47,105 +40,150 @@ function freePort(): number {
   return p;
 }
 
-function run(o: { download: string; port: number; startSpace?: boolean }) {
+async function fixture(o: { exit?: number; info?: object } = {}): Promise<{ home: string; payloadDir: string; log: string; port: number }> {
+  const home = await mkdtemp(join(dir, "home-"));
+  const port = freePort();
+  const log = join(home, "run.log");
+  const name = "ai-space-0.3.9-macos-arm64";
+  const tree = join(home, "stage", name);
+  await mkdir(join(tree, "runtime"), { recursive: true });
+  await Bun.write(join(tree, "RELEASE.json"), JSON.stringify({ product: "ai-space", version: "0.3.9", commit: "abc1234" }));
+  await Bun.write(join(home, "info.json"), JSON.stringify({ ok: true, installed: false, running: false, workspace: join(home, "ws"), port, logs: "", ...o.info }));
+  await Bun.write(join(tree, "runtime", "bun"), `#!/bin/sh\ncat "${join(home, "info.json")}"\n`);
+  await chmod(join(tree, "runtime", "bun"), 0o755);
+  await Bun.write(
+    join(tree, "install.sh"),
+    `#!/bin/bash
+{ echo "argv0=$0"; echo "AI_SPACE_NO_OPEN=$AI_SPACE_NO_OPEN"; echo "PATH=$PATH"; } > "${log}"
+${STEPS.map((l) => `echo "${l}"`).join("\n")}
+echo "a warning on stderr" >&2
+exit ${o.exit ?? 0}
+`,
+  );
+  const payloadDir = join(home, "payload");
+  await mkdir(payloadDir);
+  await Bun.$`tar -czf ${join(payloadDir, `${name}.tar.gz`)} -C ${join(home, "stage")} ${name}`.quiet();
+  const bytes = await Bun.file(join(payloadDir, `${name}.tar.gz`)).bytes();
+  await Bun.write(join(payloadDir, "payload.json"), JSON.stringify({ product: "ai-space", version: "0.3.9", commit: "abc1234", os: "macos", arch: "arm64", file: `${name}.tar.gz`, sha256: new Bun.CryptoHasher("sha256").update(bytes).digest("hex"), size: bytes.byteLength }));
+  return { home, payloadDir, log, port };
+}
+
+function run(f: { home: string; payloadDir: string; port: number }, o: { startSpace?: boolean } = {}) {
   const states: FirstLaunchView[] = [];
   let found = "";
   let fake: FakeSpace | undefined;
   let t = 1_000_000;
-  const fl = new FirstLaunch({
+  const local = new LocalSpace({
     platform: "darwin",
-    home: dir,
-    env: { AI_SPACE_DOWNLOAD: o.download, PATH: "/opt/custom/bin", HOME: dir },
-    ports: [o.port],
+    home: f.home,
+    env: { PATH: "/opt/custom/bin", HOME: f.home },
+    payloadDir: f.payloadDir,
+    ports: [f.port],
+    sandbox: true,
+    tmp: f.home,
+    clock: {
+      now: () => t,
+      sleep: async (ms) => {
+        t += ms;
+        // The client waits for the Space the installer started: it comes up now.
+        if (o.startSpace && !fake) fake = startFakeSpace({ port: f.port });
+        await Bun.sleep(1);
+      },
+    },
+  });
+  const fl = new FirstLaunch({
+    local,
     onState: (v) => states.push(v),
     onFound: (u) => void (found = u),
-    // Each reading of the clock is a second later, so the bar moves as over a real install.
-    now: () => (t += 1000),
-    sleep: async () => {
-      // The client waits for the Space the installer started: it comes up now.
-      if (o.startSpace && !fake) fake = startFakeSpace({ port: o.port });
-      await Bun.sleep(5);
-    },
+    now: () => t,
+    tick: 0,
+    // Each step the installer begins took three seconds.
+    log: () => void (t += 3000),
   });
   return { fl, states, found: () => found, stop: () => fake?.stop() };
 }
 
-describe("the installer, run", () => {
-  test("from a mirror folder: bash runs it with the installer's environment, the bar follows its steps, then the Space is found", async () => {
-    const mirror = await mkdtemp(join(dir, "mirror-"));
-    const log = await stub(mirror);
-    const port = freePort();
-    const r = run({ download: mirror, port, startSpace: true });
+const bars = (states: FirstLaunchView[]) => states.filter((s): s is Extract<FirstLaunchView, { phase: "installing" }> => s.phase === "installing");
+
+posix("the first launch, installing from the bundle", () => {
+  test("the payload's installer runs from an unpacked copy, with the installer's environment; the bar follows its steps; then the Space is found", async () => {
+    const f = await fixture();
+    const r = run(f, { startSpace: true });
+    await r.fl.look();
+    expect(r.fl.state).toEqual({ phase: "choose", found: false, local: "none", bundled: true });
     try {
-      const outcome = await r.fl.connectLocal();
-      expect(outcome).toEqual({ ok: true, url: `http://127.0.0.1:${port}/` });
-      expect(r.found()).toBe(`http://127.0.0.1:${port}/`);
+      expect(await r.fl.connectLocal()).toEqual({ ok: true, url: `http://127.0.0.1:${f.port}/` });
+      expect(r.found()).toBe(`http://127.0.0.1:${f.port}/`);
     } finally {
       r.stop();
     }
-    const ran = Object.fromEntries((await readFile(log, "utf8")).trim().split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
-    // A copy in a folder of its own, run by /bin/bash, with AI_SPACE_NO_OPEN and the mirror; a GUI app's bare PATH gets the system's tools first.
-    expect(ran.argv0).toMatch(/ai-space-install-[^/]+\/install\.sh$/);
-    expect(ran.argv0!.startsWith(mirror)).toBe(false);
+    const ran = Object.fromEntries((await readFile(f.log, "utf8")).trim().split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+    expect(ran.argv0).toMatch(/ai-space-payload-[^/]+\/ai-space-0\.3\.9-macos-arm64\/install\.sh$/);
     expect(ran.AI_SPACE_NO_OPEN).toBe("1");
-    expect(ran.AI_SPACE_DOWNLOAD).toBe(mirror);
+    // A GUI app's bare PATH gets the system's tools first.
     expect(ran.PATH).toBe("/usr/bin:/bin:/usr/sbin:/sbin:/opt/custom/bin");
-    // The copy is removed afterwards.
-    expect(await readdir(join(ran.argv0!, "..")).catch(() => "gone")).toBe("gone");
-    // The bar: never back, through every step, "starting" once the installer ended.
-    const bars = r.states.filter((s): s is Extract<FirstLaunchView, { phase: "installing" }> => s.phase === "installing");
-    const values = bars.map((s) => s.progress);
-    expect(values.length).toBeGreaterThanOrEqual(2);
-    for (let i = 1; i < values.length; i++) expect(values[i]!).toBeGreaterThanOrEqual(values[i - 1]!);
-    expect(values.at(-1)!).toBeGreaterThan(0.8);
-    expect(values.at(-1)!).toBeLessThan(1);
-    expect(bars.at(-1)!.starting).toBe(true);
-    expect(r.states[0]!.phase).toBe("connecting");
+    // The unpacked copy is removed afterwards.
+    expect((await readdir(f.home)).filter((n) => n.startsWith("ai-space-payload-"))).toEqual([]);
+
+    const b = bars(r.states);
+    // One drawing per step and per look while waiting, nothing in between.
+    expect(b.map((s) => s.stage)).toEqual(["unpacking", "unpacking", "placing", "apps", "starting", "starting"]);
+    // Exactly the rule's values: placing 3 s of its 12 at 0.8 of the way to its ceiling, then apps
+    // 3 s of its 5 from there; starting begins where apps stood, and the Space answers at the next look.
+    const placing = 0.8 * (3 / 12) * INSTALL_STAGES[1]!.to;
+    const apps = placing + 0.8 * (3 / 5) * (INSTALL_STAGES[2]!.to - placing);
+    expect(b.map((s) => s.progress)).toEqual([0, 0, placing, apps, apps, apps]);
+    expect(b.at(-1)!.starting).toBe(true);
+    expect(r.states.slice(0, 3).map((s) => s.phase)).toEqual(["looking", "choose", "connecting"]);
+  });
+
+  test("the bar is the same on every run, however fast the machine", async () => {
+    const values: number[][] = [];
+    for (let i = 0; i < 2; i++) {
+      const f = await fixture();
+      const r = run(f, { startSpace: true });
+      try {
+        await r.fl.connectLocal();
+      } finally {
+        r.stop();
+      }
+      values.push(bars(r.states).map((s) => s.progress));
+    }
+    expect(values[1]).toEqual(values[0]!);
   });
 
   test("the installer fails: its exit code and last lines are shown", async () => {
-    const mirror = await mkdtemp(join(dir, "mirror-"));
-    await stub(mirror, { exit: 3 });
-    const r = run({ download: mirror, port: freePort() });
-    const outcome = await r.fl.connectLocal();
-    expect(outcome).toMatchObject({ ok: false, reason: "failed", code: 3 });
+    const r = run(await fixture({ exit: 3 }));
+    expect(await r.fl.connectLocal()).toMatchObject({ ok: false, reason: "failed", code: 3 });
     expect(r.fl.state).toMatchObject({ phase: "failed", reason: "failed", code: 3 });
     const tail = (r.fl.state as { tail: string[] }).tail;
-    expect(tail).toContain("ai-space core: installed");
+    expect(tail).toContain("ai-space core: installed, answering on 127.0.0.1:0");
     expect(tail.at(-1)).toBe("a warning on stderr");
   });
 
   test("the installer ends but no Space answers: said so, not waited on forever", async () => {
-    const mirror = await mkdtemp(join(dir, "mirror-"));
-    await stub(mirror);
-    const r = run({ download: mirror, port: freePort() });
+    const r = run(await fixture());
     expect(await r.fl.connectLocal()).toMatchObject({ ok: false, reason: "silent" });
   });
 
-  test("what is not the installer never reaches bash: an HTML page, a 404 from the mirror", async () => {
-    const mirror = await mkdtemp(join(dir, "mirror-"));
-    const log = await stub(mirror, { body: "<html>Not found</html>" });
-    const a = run({ download: mirror, port: freePort() });
-    expect(await a.fl.connectLocal()).toMatchObject({ ok: false, reason: "download" });
-    expect(await readFile(log, "utf8").catch(() => "never ran")).toBe("never ran");
+  test("a Server deployed from a checkout, stopped: never installed over, its directory shown", async () => {
+    const f = await fixture({ info: { installed: true, running: false, root: "/home/a/.ai-space/core", source: "checkout" } });
+    const r = run(f);
+    await r.fl.look();
+    expect(r.fl.state).toEqual({ phase: "choose", found: false, local: "source", bundled: true });
+    expect(await r.fl.connectLocal()).toMatchObject({ ok: false });
+    expect(r.fl.state).toEqual({ phase: "failed", reason: "source", tail: [], detail: "/home/a/.ai-space/core" });
+    expect(await readFile(f.log, "utf8").catch(() => "never ran")).toBe("never ran");
+    expect(bars(r.states)).toEqual([]);
+  });
 
-    const served = await mkdtemp(join(dir, "served-"));
-    const servedLog = await stub(served);
-    const http = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => (new URL(req.url).pathname === "/ok/install.sh" ? new Response(Bun.file(join(served, "install.sh"))) : new Response("nope", { status: 404 })) });
-    try {
-      const b = run({ download: `http://127.0.0.1:${http.port}/missing/`, port: freePort() });
-      expect(await b.fl.connectLocal()).toMatchObject({ ok: false, reason: "download", tail: [expect.stringContaining("HTTP 404")] });
-      // A mirror URL that has it: downloaded, then run.
-      const port = freePort();
-      const c = run({ download: `http://127.0.0.1:${http.port}/ok`, port, startSpace: true });
-      try {
-        expect(await c.fl.connectLocal()).toEqual({ ok: true, url: `http://127.0.0.1:${port}/` });
-      } finally {
-        c.stop();
-      }
-      expect(await readFile(servedLog, "utf8")).toContain(`AI_SPACE_DOWNLOAD=http://127.0.0.1:${http.port}/ok`);
-    } finally {
-      http.stop(true);
-    }
+  test("a copy without a payload says so and runs nothing", async () => {
+    const f = await fixture();
+    const states: FirstLaunchView[] = [];
+    const fl = new FirstLaunch({ local: new LocalSpace({ platform: "darwin", home: f.home, env: {}, ports: [f.port], sandbox: true }), onState: (v) => states.push(v), onFound: () => {}, tick: 0 });
+    await fl.look();
+    expect(fl.state).toEqual({ phase: "choose", found: false, local: "none", bundled: false });
+    expect(await fl.connectLocal()).toMatchObject({ ok: false, reason: "payload" });
+    expect(fl.state).toMatchObject({ phase: "failed", reason: "payload" });
   });
 });

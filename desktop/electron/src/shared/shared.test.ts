@@ -3,7 +3,7 @@ import { clientOf } from "../../../../src/space/feedback/client.ts";
 import { blankProblem, browserUrl, decidePopup, downloadName, failProblem, POPUP_MAX, popupSize, responseProblem, viewKey, viewRect } from "./app-view.ts";
 import { parseFlags, windowless } from "./flags.ts";
 import { pickLang, t, tableKeys } from "./i18n.ts";
-import { installCommand, installerSource, installPath, scriptName, scriptProblem } from "./install.ts";
+import { installCommand, installPath } from "./install.ts";
 import { badgeCount, badgeText, decodeLiveInbox, decodeRuns, writeChangesLive } from "./live.ts";
 import { accelerators, buildMenu } from "./menu.ts";
 import { builtinWindow, chatPath, isSpaceUrl, openEntry, openLink } from "./open.ts";
@@ -173,15 +173,10 @@ describe("live", () => {
 
 describe("install", () => {
   test("the one-command installer per system", () => {
-    expect(scriptName("win32")).toBe("install.ps1");
-    expect(installerSource("win32")).toEndWith("/install.ps1");
-    expect(installerSource("win32", "https://mirror.example.com/x/")).toBe("https://mirror.example.com/x/install.ps1");
     expect(installCommand("win32", "C:\\t\\install.ps1", "D:\\Win")).toEqual(["D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\t\\install.ps1"]);
     expect(installCommand("darwin", "/t/install.sh")).toEqual(["/bin/bash", "/t/install.sh"]);
     expect(installPath("darwin", "/opt/x")).toStartWith("/usr/bin:/bin:");
-    expect(scriptProblem("linux", 200, "<html>")).toBe("not a shell script");
-    expect(scriptProblem("win32", 404, "")).toBe("HTTP 404");
-    expect(scriptProblem("win32", 200, "$ErrorActionPreference = 'Stop'")).toBeUndefined();
+    expect(installCommand("linux", "/t/install.sh")).toEqual(["bash", "/t/install.sh"]);
   });
 });
 

@@ -1,20 +1,17 @@
 /**
  * The first launch (no saved Space): the window's /welcome page offers the Space on this computer
- * (found, or installed with the release's one-command installer) and a remote one by its address.
- * What is found is saved as the default Space and shown.
+ * (found; started when the client manages it; else installed from the Server the client carries)
+ * and a remote one by its address. What is found is saved as the default Space and shown.
  */
-import { homedir } from "node:os";
 import type { Feature } from "../ctx.ts";
 import { FirstLaunch } from "../first-launch.ts";
+import { localSpaceOf } from "./local-space.ts";
 
 export const firstLaunchFeature: Feature = {
   name: "first-launch",
   register(ctx) {
     const fl = new FirstLaunch({
-      platform: ctx.platform,
-      home: homedir(),
-      env: process.env,
-      ...(ctx.flags.localPorts ? { ports: ctx.flags.localPorts } : {}),
+      local: localSpaceOf(ctx),
       onState: (v) => ctx.state.set({ firstLaunch: v }),
       onFound: async (url) => {
         const c = await ctx.connections.add(ctx.i18n.t(ctx.platform === "darwin" ? "localSpaceMac" : "localSpaceName"), url, { makeDefault: true });

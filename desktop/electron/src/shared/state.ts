@@ -6,6 +6,7 @@
  */
 import type { Connection } from "../core/connections.ts";
 import type { SpaceState } from "../core/check.ts";
+import type { InstallStage, LocalKind } from "../core/first-launch.ts";
 import type { LoadProblem } from "./app-view.ts";
 import type { LiveView } from "./live.ts";
 import type { Lang } from "./i18n.ts";
@@ -37,10 +38,16 @@ export type TabView = {
 
 export type FirstLaunchView =
   | { phase: "looking" }
-  | { phase: "choose"; found: boolean }
+  /** `local`: who has this computer's Space (core's `classifyLocal`); `bundled`: this copy carries a Server it can install. */
+  | { phase: "choose"; found: boolean; local?: LocalKind; bundled?: boolean }
   | { phase: "connecting" }
-  | { phase: "installing"; progress: number; starting: boolean }
-  | { phase: "failed"; reason: "download" | "failed" | "silent"; code?: number; tail: string[] };
+  | { phase: "installing"; progress: number; starting: boolean; stage?: InstallStage }
+  /**
+   * `payload`: no usable Server in this copy; `failed`: the installer's exit code; `silent`: installed, not answering;
+   * `source` / `unknown`: a Server here the client does not manage and will not install over (`detail`: its directory);
+   * `start`: the managed Server did not start.
+   */
+  | { phase: "failed"; reason: "payload" | "failed" | "silent" | "source" | "unknown" | "start"; code?: number; tail: string[]; detail?: string };
 
 /**
  * The window as the bar draws around it: full screen (macOS hides the traffic lights, so the bar
