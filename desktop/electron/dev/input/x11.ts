@@ -65,7 +65,16 @@ export async function pointer(x: number, y: number, click = false): Promise<void
   }
 }
 
-/** The window's X properties that make it an ornament: above, out of the taskbar, never taking the keyboard. */
+/**
+ * The window's X properties that make it an ornament: above, out of the taskbar, never taking the keyboard.
+ *
+ * Chromium creates a window that may not be activated (`focusable: false`) override-redirect ("an
+ * in-activatable window should not interact with the system wm", ui/ozone/platform/x11/x11_window.cc):
+ * no window manager manages it, so it carries no _NET_WM_STATE at all, is in no task list
+ * (_NET_CLIENT_LIST), and is never given the focus; a window manager stacks the windows it manages
+ * under it. For such a window the checks are those: unmanaged, mapped, not in _NET_CLIENT_LIST. That
+ * it stays above a window the window manager raises later is checked with real clicks (the `click` cues).
+ */
 export async function inspect(window: number): Promise<{ ok: boolean; detail: string; unverified?: string }> {
   const run = async (cmd: string[]) => {
     try {
@@ -86,10 +95,22 @@ export async function inspect(window: number): Promise<{ ok: boolean; detail: st
   const above = /_NET_WM_STATE_ABOVE/.test(props);
   const skip = /_NET_WM_STATE_SKIP_TASKBAR/.test(props);
   const noInput = /Client accepts input or input focus: False/.test(props);
-  const geo = (await run(["xwininfo", "-id", id]))?.match(/Absolute upper-left X:\s+(-?\d+)[\s\S]*?Absolute upper-left Y:\s+(-?\d+)[\s\S]*?Width:\s+(\d+)[\s\S]*?Height:\s+(\d+)[\s\S]*?Map State:\s+(\w+)/);
+  const info = (await run(["xwininfo", "-id", id])) ?? "";
+  const geo = info.match(/Absolute upper-left X:\s+(-?\d+)[\s\S]*?Absolute upper-left Y:\s+(-?\d+)[\s\S]*?Width:\s+(\d+)[\s\S]*?Height:\s+(\d+)[\s\S]*?Map State:\s+(\w+)/);
+  const unmanaged = /Override Redirect State:\s+yes/.test(info);
+  const mapped = geo?.[5] === "IsViewable";
   const flat = props.split("\n").filter((l) => /_NET_WM_STATE|_NET_WM_WINDOW_TYPE|WM_HINTS|input|_NET_WM_USER_TIME|WM_TRANSIENT|_MOTIF/.test(l)).join(" ").replace(/\s+/g, " ").trim();
   const wmAbove = /_NET_WM_STATE_ABOVE/.test(supported);
-  const detail = `above ${above}, skip taskbar ${skip}, takes no input focus ${noInput}; ${geo ? `at ${geo[1]},${geo[2]} ${geo[3]}x${geo[4]} ${geo[5]}` : "no geometry"}; ${flat.slice(0, 500)}`;
+  const where = `${geo ? `at ${geo[1]},${geo[2]} ${geo[3]}x${geo[4]} ${geo[5]}` : "no geometry"}; ${flat.slice(0, 400)}`;
+  if (unmanaged) {
+    // The task list a taskbar shows: the windows the window manager manages.
+    const list = (await run(["xprop", "-root", "_NET_CLIENT_LIST"])) ?? "";
+    const listed = (list.match(/0x[0-9a-f]+/gi) ?? []).some((w) => Number.parseInt(w, 16) === window);
+    const detail = `override-redirect (no window manager manages it, so no _NET_WM_STATE and never focused), in the task list ${listed}; ${where}`;
+    if (!wmAbove) return { ok: true, detail, unverified: `the window manager supports no _NET_WM_STATE_ABOVE (${supported.replace(/\s+/g, " ").slice(0, 200)}); ${detail}` };
+    return { ok: mapped && !listed, detail };
+  }
+  const detail = `managed: above ${above}, skip taskbar ${skip}, takes no input focus ${noInput}; ${where}`;
   if (!wmAbove) return { ok: true, detail, unverified: `the window manager supports no _NET_WM_STATE_ABOVE (${supported.replace(/\s+/g, " ").slice(0, 200)}); ${detail}` };
-  return { ok: above && skip, detail };
+  return { ok: above && skip && mapped, detail };
 }

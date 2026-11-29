@@ -714,7 +714,7 @@ What runs where, how, and how far it was checked (see [Testing](#testing) for th
 | --- | --- | --- | --- |
 | ball: above everything, never focused, its place | macOS | panel window, floating level, all Spaces and full screen | machine-tested: CGWindow layer 3, frontmost app unchanged, focus and work area (screen locked) |
 | | Windows | tool window, topmost, not activating | CI only (`electron-desktop windows`), not run yet |
-| | Linux X11 | `focusable: false`, `skipTaskbar`, always on top | machine-tested on a bare X server (rootful XWayland): place, focus; _NET_WM_STATE_ABOVE through a window manager: CI only (openbox) |
+| | Linux X11 | `focusable: false`, `skipTaskbar`, always on top; Chromium makes a window that cannot be activated override-redirect, so no window manager manages it (no `_NET_WM_STATE`, in no task list, never focused) and it stacks over the managed windows | machine-tested on a bare X server (rootful XWayland): place, focus; under a window manager (openbox): override-redirect, not in `_NET_CLIENT_LIST`, and a real click on it not reaching an ordinary window raised after it: CI only |
 | | Linux Wayland | itself moved to XWayland | machine-tested under headless weston: the relaunch, place, focus; weston's XWayland keeps no window above (no `_NET_WM_STATE_ABOVE`) |
 | dial on hover, clicks through outside the ball | macOS | the page's hit test on forwarded moves | machine-tested by the page's events; a real pointer is not posted on macOS |
 | | Windows | the same | CI only (`SetCursorPos`, `SendInput`) |
@@ -918,18 +918,20 @@ no fixture for.
 - **The desktop self-test** (`bun run desktop-selftest` in `desktop/electron`,
   `dev/desktop-selftest.ts`, with `src/main/features/desktop-selftest.ts` in the client) runs the
   real client hidden against the fake Space, with the floating ball and notes on and a WAV as the
-  microphone. The client asks the harness for real input by cues on its stdout, and the harness
-  answers on stdin:
+  microphone. The client asks the harness for real input by cues, POSTs to the harness's own
+  loopback address (`AI_SPACE_SELFTEST_CUES`; Electron's main process reads no standard input on
+  Windows), each answered once it is done:
   - The ball's window as Electron says it: always on top, not focusable, no focus taken, at its
     place, inside the work area. In a Wayland session it also checks that the client moved itself
     to XWayland.
   - The ball's window as the system says it: on macOS the window server's list (layer 3, the
     frontmost app unchanged); on Windows its styles (topmost, tool window, not activating); on X11
-    `xprop`.
+    `xprop` and `xwininfo` (override-redirect, mapped, not in the window manager's `_NET_CLIENT_LIST`).
   - The dial opening on the page's hover and closing away. Then with a real pointer: the dial opens
     on the ball and closes away; a click on the transparent corner does not reach the ball (and
     reaches a window under it where a window manager keeps the ball above); a click on the ball
-    reaches it without taking the keyboard.
+    reaches it without taking the keyboard, and not that window, an ordinary one brought to the
+    front after the ball.
   - A note: the key held for real (XTEST on X11, `SendInput` on Windows, also as AltGr) or, with
     `--wayland`, the portal's shortcut pressed. It must reach the fake Space's Orders. On macOS the
     key is fed in.

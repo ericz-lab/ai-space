@@ -184,12 +184,34 @@ async function answer(name: string, d: Cue): Promise<Cue> {
 
 // ---------------------------------------------------------------- the run
 
-const env = { ...process.env, ...busEnv, AI_SPACE_DEV_DRIVE: "1", AI_SPACE_LOGIN_DRY: "1", ...(wayland ? { XDG_SESSION_TYPE: "wayland" } : {}) };
+// The client's cues come here (src/main/features/desktop-selftest.ts `cue`), each answered once it is done.
+const cues = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  idleTimeout: 0,
+  routes: {
+    "/cue/:name": {
+      POST: async (req) => {
+        const name = req.params.name;
+        let reply: Cue;
+        try {
+          reply = await answer(name, (await req.json()) as Cue);
+        } catch (e) {
+          say(false, `cue ${name}`, (e as Error).message);
+          reply = { skip: (e as Error).message };
+        }
+        return Response.json(reply);
+      },
+    },
+  },
+});
+
+const env = { ...process.env, ...busEnv, AI_SPACE_DEV_DRIVE: "1", AI_SPACE_LOGIN_DRY: "1", AI_SPACE_SELFTEST_CUES: `http://127.0.0.1:${cues.port}`, ...(wayland ? { XDG_SESSION_TYPE: "wayland" } : {}) };
 const args = [...electron, `--user-data=${userData}`, "--hidden", "--desktop-selftest", `--voice-wav=${wavFile}`];
 console.log(`[desktop] ${os}${wayland ? " (Wayland: the portal's shortcut)" : x11 ? ` (X11 display ${process.env.DISPLAY})` : ""}: ${args.slice(-4).join(" ")}`);
 
 async function launch(): Promise<{ code: number; done: boolean; started: boolean }> {
-  const p = Bun.spawn(args, { stdin: "pipe", stdout: "pipe", stderr: "pipe", env });
+  const p = Bun.spawn(args, { stdin: "ignore", stdout: "pipe", stderr: "pipe", env });
   const killer = setTimeout(() => {
     console.log("[desktop] fail: timed out; stopping the client");
     failed = true;
@@ -210,23 +232,11 @@ async function launch(): Promise<{ code: number; done: boolean; started: boolean
       if (l.startsWith("[voice]")) console.log(`  ${l}`);
       if (!l.startsWith("[desktop]")) continue;
       started = true;
-      const m = /^\[desktop\] cue (\S+) (.*)$/.exec(l);
-      if (!m) {
-        console.log(l);
-        if (l.startsWith("[desktop] fail")) failed = true;
-        if (l.startsWith("[desktop] done")) done = true;
-        continue;
-      }
-      const [, name, json] = m;
-      let reply: Cue;
-      try {
-        reply = await answer(name!, JSON.parse(json!) as Cue);
-      } catch (e) {
-        say(false, `cue ${name}`, (e as Error).message);
-        reply = { skip: (e as Error).message };
-      }
-      p.stdin.write(`ack ${name} ${JSON.stringify(reply)}\n`);
-      p.stdin.flush();
+      // A cue as it is asked (answered over HTTP, see `cues`); one that got no answer is printed.
+      if (l.startsWith("[desktop] cue ") && !l.includes(": no answer")) continue;
+      console.log(l);
+      if (l.startsWith("[desktop] fail")) failed = true;
+      if (l.startsWith("[desktop] done")) done = true;
     }
   }
   const code = await p.exited;
@@ -243,6 +253,7 @@ if (!r.started) {
 }
 say(r.code === 0 && r.done, "the client ran the self-test and quit", `exit code ${r.code}, finished ${r.done}`);
 
+cues.stop(true);
 fake.stop();
 backend?.close();
 portalProc?.kill();

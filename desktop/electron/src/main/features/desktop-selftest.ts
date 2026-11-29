@@ -18,12 +18,11 @@
  *   is fed to the hook's rules), the WAV plays as the microphone, and the harness checks that the
  *   fake Space got the note, in Orders.
  *
- * The protocol on standard streams: `[desktop] ok|fail <check>: <what it found>`, and
- * `[desktop] cue <name> <json>` answered by a line `ack <name> <json>` on standard input
- * (`{"done":true}` or `{"skip":"<why>"}`).
+ * The protocol: `[desktop] ok|fail <check>: <what it found>` on standard output, and each cue a
+ * POST of `<json>` to `$AI_SPACE_SELFTEST_CUES/cue/<name>`, answered with `{"done":true}` or
+ * `{"skip":"<why>"}` once the harness has done it.
  */
 import { app, BrowserWindow, screen } from "electron";
-import { createInterface } from "node:readline";
 import { HOOK_CODE, type HoldKeyId } from "../../shared/hold-key.ts";
 import type { Feature } from "../ctx.ts";
 import { desktopSelftest, selftestHooks } from "../selftest-hooks.ts";
@@ -41,41 +40,29 @@ const until = async (ok: () => boolean, ms: number) => {
   return ok();
 };
 
-const acks = new Map<string, (v: Record<string, unknown>) => void>();
-function listen(): void {
-  const rl = createInterface({ input: process.stdin });
-  rl.on("line", (line) => {
-    const m = /^ack (\S+)\s*(.*)$/.exec(line.trim());
-    if (!m) return;
-    let v: Record<string, unknown> = {};
-    try {
-      v = m[2] ? (JSON.parse(m[2]) as Record<string, unknown>) : {};
-    } catch {}
-    acks.get(m[1]!)?.(v);
-    acks.delete(m[1]!);
-  });
-}
-
-/** A cue to the harness and its answer (`{ skip }` when it cannot do that here, `{ timeout }` when it does not answer). */
-function cue(name: string, data: Record<string, unknown>, ms = 30_000): Promise<Record<string, unknown>> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      acks.delete(name);
-      resolve({ timeout: true });
-    }, ms);
-    acks.set(name, (v) => {
-      clearTimeout(timer);
-      resolve(v);
-    });
-    console.log(`[desktop] cue ${name} ${JSON.stringify(data)}`);
-  });
+/**
+ * A cue to the harness and its answer (`{ skip }` when it cannot do that here, `{ timeout }` when it
+ * does not answer): a POST to the harness's own loopback address (`AI_SPACE_SELFTEST_CUES`), which
+ * answers once it has done it. Not the standard streams: Electron's main process reads no standard
+ * input on Windows.
+ */
+async function cue(name: string, data: Record<string, unknown>, ms = 30_000): Promise<Record<string, unknown>> {
+  const base = process.env.AI_SPACE_SELFTEST_CUES;
+  console.log(`[desktop] cue ${name} ${JSON.stringify(data)}`);
+  if (!base) return { skip: "no harness (AI_SPACE_SELFTEST_CUES)" };
+  try {
+    const r = await fetch(`${base}/cue/${encodeURIComponent(name)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data), signal: AbortSignal.timeout(ms) });
+    return (await r.json()) as Record<string, unknown>;
+  } catch (e) {
+    console.log(`[desktop] cue ${name}: no answer (${(e as Error).message})`);
+    return { timeout: true };
+  }
 }
 
 export const desktopSelftestFeature: Feature = {
   name: "desktopSelftest",
   register(ctx) {
     if (!desktopSelftest()) return;
-    listen();
     app.whenReady().then(() => setTimeout(() => void run(ctx.platform, () => ctx.spaces.selected()?.monitor.status.kind, (ctx.settings.feature("voice") as { notesKey?: HoldKeyId } | undefined)?.notesKey), 500));
   },
 };
@@ -190,8 +177,11 @@ const isOver = (win: BrowserWindow) => {
 };
 
 /**
- * A window of this client under the ball (not on top), whose page counts the clicks it gets: a real
- * click on the ball's transparent corner must reach it, a click on the ball must not.
+ * A window of this client under the ball, whose page counts the clicks it gets: a real click on the
+ * ball's transparent corner must reach it, a click on the ball must not. Where a window manager keeps
+ * windows above, the probe is an ordinary window (focusable, so the window manager manages it), shown
+ * and raised after the ball: the ball must still be above it, as it must be above any window a person
+ * brings to the front.
  */
 async function clickThrough(first: BrowserWindow, scale: number): Promise<void> {
   const b = first.getBounds();
@@ -199,18 +189,24 @@ async function clickThrough(first: BrowserWindow, scale: number): Promise<void> 
   // With no window manager that keeps a window above (a bare X server; weston's XWayland) nothing keeps the ball above another window: the probe then
   // covers only the ball's corner, so a click on the ball's middle still tests the ball's own input.
   const under = wm ? { x: b.x - 40, y: b.y - 40, width: b.width + 80, height: b.height + 80 } : { x: b.x - 40, y: b.y - 40, width: 50, height: 50 };
-  const probe = new BrowserWindow({ ...under, show: false, frame: false, focusable: false, skipTaskbar: true, backgroundColor: "#336699", webPreferences: { sandbox: true, contextIsolation: true } });
+  const probe = new BrowserWindow({ ...under, show: false, frame: false, focusable: wm, skipTaskbar: true, backgroundColor: "#336699", webPreferences: { sandbox: true, contextIsolation: true } });
   await probe.loadURL("data:text/html,<body style='margin:0;height:100vh;background:%23369'><script>window.clicks=[];addEventListener('mousedown',e=>clicks.push([e.screenX,e.screenY]))</script></body>");
-  probe.showInactive();
+  if (wm) {
+    // Brought to the front after the ball, as a person's window would be.
+    probe.show();
+    probe.moveTop();
+    probe.focus();
+  } else probe.showInactive();
   // A window manager may have placed it itself.
   holdPlace(probe, under);
   await sleep(1700);
-  // The ball stays above it: a window manager keeps it there (always on top); a bare X server with none
-  // stacks the newest window first (and Electron raises a window there only through the window manager),
-  // so the ball's window is made again, after the probe.
-  selftestHooks.ball!.again();
-  await until(() => !!selftestHooks.ball!.win()?.isVisible(), 5000);
-  await sleep(1700);
+  if (!wm) {
+    // A bare X server stacks the newest window first (and Electron raises a window there only through
+    // the window manager), so the ball's window is made again, after the probe.
+    selftestHooks.ball!.again();
+    await until(() => !!selftestHooks.ball!.win()?.isVisible(), 5000);
+    await sleep(1700);
+  }
   const ball = selftestHooks.ball!.win()!;
   const clicks = async () => ((await probe.webContents.executeJavaScript("window.clicks.length").catch(() => -1)) as number);
   const where = async () => `probe at ${JSON.stringify(probe.getBounds())}, its clicks ${JSON.stringify(await probe.webContents.executeJavaScript("window.clicks").catch(() => null))}`;
@@ -232,7 +228,7 @@ async function clickThrough(first: BrowserWindow, scale: number): Promise<void> 
     say(!ball.isFocused(), "a real click on the ball does not take the keyboard", `ball focused ${ball.isFocused()}`);
     if (wm) {
       say(afterCorner === 1, "the corner's click reaches the window under the ball", `${await where()}`);
-      say(afterBall === afterCorner, "the ball's click does not reach the window under it (the ball stays above it)", `clicks under the ball ${afterCorner} → ${afterBall}; ball at ${JSON.stringify(ball.getBounds())}`);
+      say(afterBall === afterCorner, "the ball's click does not reach the window raised after it (the ball stays above it)", `clicks under the ball ${afterCorner} → ${afterBall}; ball at ${JSON.stringify(ball.getBounds())}`);
     } else console.log(`[desktop] unverified: no window manager here keeps a window above (_NET_WM_STATE_ABOVE), so the ball over another window is not checked (the window at its corner got ${afterCorner} then ${afterBall} clicks)`);
   }
   probe.destroy();
