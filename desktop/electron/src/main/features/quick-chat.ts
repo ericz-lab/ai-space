@@ -305,7 +305,7 @@ class QuickChat {
       if (/^\/\?(?:.*&)?page=chat(?:&|$)/.test(path)) {
         this.hide();
         if (this.ctx.spaces.selected()?.conn.id !== conn.id) this.ctx.spaces.select(conn.id);
-        return this.ctx.nav.perform({ kind: "tab", id: "builtin:chat", title: this.ctx.i18n.t("chat"), url: resolved }, conn.id);
+        return this.ctx.nav.perform({ kind: "tab", id: "builtin:chat", title: this.ctx.i18n.t("chat"), icon: "💬", url: resolved }, conn.id);
       }
       target = resolved;
     }

@@ -43,6 +43,9 @@
  * The inbox keeps what `POST /api/inbox/mark` sets; `addThread()` brings a new unread thread.
  */
 import type { ServerWebSocket } from "bun";
+import { rmSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Screen, seedScreens } from "../../../src/web/screens.ts";
 import { newVoiceState, type VoiceState, voiceRoute, voiceSocket, type WsData } from "./fake-voice.ts";
@@ -106,6 +109,19 @@ export type FakeSpace = {
 export type FakeRun = { id: string; agent: string; message: string; sessionId: string; status: "running" | "done"; events: string[]; listeners: Set<(frame: string) => void>; waiting?: () => void; stopped?: boolean };
 
 const PUBLIC = resolve(import.meta.dir, "..", "..", "..", "src", "web", "public");
+
+/** The web panel's own page, built once per process into a temporary folder (as `bun build src/web/index.html`). */
+let panelBuild: Promise<string> | null = null;
+function webPanel(): Promise<string> {
+  panelBuild ??= (async () => {
+    const out = await mkdtemp(join(tmpdir(), "fake-space-web-"));
+    const r = await Bun.build({ entrypoints: [resolve(import.meta.dir, "..", "..", "..", "src", "web", "index.html")], outdir: out, minify: true, throw: false });
+    if (!r.success) throw new Error(`the web panel did not build: ${r.logs.map(String).join("; ")}`);
+    process.on("exit", () => rmSync(out, { recursive: true, force: true }));
+    return out;
+  })();
+  return panelBuild;
+}
 const ACCESS_COOKIE = "fake_access";
 const SESSION_COOKIE = "fake_session";
 
@@ -127,6 +143,8 @@ export const FIXTURE = {
     { id: "keep", name: "keep", title: "Keep", icon: "📌", url: "/apps/keep/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
     { id: "ai-todo", name: "ai-todo", title: "Todo", icon: "📋", url: "/apps/ai-todo/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
     { id: "ai-design", name: "ai-design", title: "Design Studio", icon: "🎨", url: "/apps/ai-design/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
+    // An app whose page loads and shows nothing (a bare ground): its tab must say so, with Reload.
+    { id: "blank", name: "blank", title: "Blank", icon: "⬜", url: "/apps/blank/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
   ],
   agents: [
     agent("space", "assistant", "Space Assistant", "🤖"),
@@ -529,9 +547,17 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
       const app = /^\/apps\/([a-z-]+)\/(.*)$/.exec(path);
       if (app) {
         const a = FIXTURE.apps.find((x) => x.name === app[1]);
+        if (a?.name === "blank") return new Response(`<!doctype html><html><head><meta charset="utf-8"><title>Blank</title></head><body style="margin:0;background:#ece8ff"></body></html>`, { headers: { "content-type": "text/html; charset=utf-8" } });
         if (a) return new Response(appPage(app[2] === "page2" ? `${a.title} · page 2` : a.title, path), { headers: { "content-type": "text/html; charset=utf-8" } });
       }
-      if (path === "/" || path === "/index.html") return new Response(`<!doctype html><title>Fake Space</title><h1>The fake Space's own panel page</h1>`, { headers: { "content-type": "text/html; charset=utf-8" } });
+      // The Space's own panel page, as a real Space serves it (src/web/index.html, built): a built-in's
+      // page (`/?page=settings`) opened in a tab, and the access layer's sign-in view, load it.
+      if (path === "/" || path === "/index.html") return new Response(Bun.file(join(await webPanel(), "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
+      const built = /^\/([a-z0-9-]+\.(?:js|css|svg|png|webmanifest))$/.exec(path);
+      if (built && /^(chunk|favicon|apple|manifest)-/.test(built[1]!)) {
+        const f = Bun.file(join(await webPanel(), built[1]!));
+        if (await f.exists()) return new Response(f);
+      }
       if (path.endsWith("/watch") || path.endsWith("/stream")) return new Response(": quiet\n\n", { headers: { "content-type": "text/event-stream" } });
       if (path.startsWith("/api/")) {
         // FAKE_LOG_FALLBACK=1 names the routes answered with a bare {ok:true}, to find what the fake lacks.

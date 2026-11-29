@@ -15,7 +15,11 @@
 import { type BrowserWindow, nativeImage, type NativeImage, WebContentsView } from "electron";
 import { crashReload, decideNavigation } from "../../../linux/src/core/navigation.ts";
 import { origin, sameOrigin } from "../../../linux/src/core/url.ts";
-import { browserUrl, failProblem, type LoadProblem, type Rect, responseProblem, viewKey, viewRect } from "../shared/app-view.ts";
+import { blankProblem, browserUrl, failProblem, type LoadProblem, type PageProbe, PROBE_SCRIPT, type Rect, responseProblem, viewKey, viewRect } from "../shared/app-view.ts";
+
+/** How long after a load, and between, the tab looks at a page that may show nothing; how long a look waits for the page. */
+const BLANK_LOOK_MS = 4000;
+const BLANK_ANSWER_MS = 3000;
 import type { TabCommand } from "../shared/ipc.ts";
 import type { Platform } from "../shared/platform.ts";
 import type { TabView } from "../shared/state.ts";
@@ -34,6 +38,8 @@ type Tab = {
   loading: boolean;
   problem: LoadProblem | null;
   crashes: number[];
+  /** Loads finished so far: a look at a blank page belongs to one load. */
+  loads?: number;
 };
 
 export type ViewsOptions = {
@@ -196,6 +202,35 @@ export class Views {
     for (const list of this.tabs.values()) for (const t of list) if (this.alive(t)) t.view.setBackgroundColor(this.o.background());
   }
 
+  /**
+   * A loaded page that shows nothing (no text, nothing drawn) or never answers is not left as a bare
+   * ground: two looks a few seconds apart (app-view.ts `blankProblem`), then the tab's card with
+   * Reload and Open in Browser. A new load starts the looks again.
+   */
+  private watchBlank(tab: Tab): void {
+    const wc = tab.view.webContents;
+    const at = (tab.loads = (tab.loads ?? 0) + 1);
+    const looks: PageProbe[] = [];
+    const look = async () => {
+      if (!this.alive(tab) || tab.loads !== at || tab.loading || tab.problem || tab.id === SIGNIN_TAB) return;
+      const answer = await Promise.race([wc.executeJavaScript(PROBE_SCRIPT).catch(() => null), new Promise((r) => setTimeout(() => r(null), BLANK_ANSWER_MS))]);
+      if (!this.alive(tab) || tab.loads !== at || tab.loading || tab.problem) return;
+      const counts = Array.isArray(answer) && answer.length === 2 ? (answer as number[]) : null;
+      looks.push(counts ? { answered: true, text: Number(counts[0]) || 0, things: Number(counts[1]) || 0 } : { answered: false });
+      if (counts && (counts[0]! > 0 || counts[1]! > 0)) return;
+      const p = blankProblem(looks);
+      if (p) {
+        this.o.log(`view: ${tab.id} ${p === "hung" ? "does not answer" : "shows nothing"}`);
+        tab.problem = p;
+        this.layout();
+        this.o.onChange();
+        return;
+      }
+      setTimeout(() => void look(), BLANK_LOOK_MS);
+    };
+    setTimeout(() => void look(), BLANK_LOOK_MS);
+  }
+
   private alive(t: Tab): boolean {
     try {
       return !t.view.webContents.isDestroyed();
@@ -267,6 +302,20 @@ export class Views {
     });
     wc.on("did-stop-loading", () => {
       tab.loading = false;
+      this.o.onChange();
+      this.watchBlank(tab);
+    });
+    // A page stuck in a script: shown as such (with Reload) until it answers again.
+    wc.on("unresponsive", () => {
+      if (tab.problem) return;
+      tab.problem = "hung";
+      this.layout();
+      this.o.onChange();
+    });
+    wc.on("responsive", () => {
+      if (tab.problem !== "hung") return;
+      tab.problem = null;
+      this.layout();
       this.o.onChange();
     });
     wc.on("page-title-updated", () => this.o.onChange());

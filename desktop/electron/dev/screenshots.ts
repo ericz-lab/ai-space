@@ -140,6 +140,7 @@ await shot("drive-signin-access", { mode: "access", drive: "signin-access" });
 await shot("drive-panel-commands", { drive: "panel-commands" });
 await shot("drive-terminal", { drive: "terminal" });
 await shot("drive-voice", { drive: "voice", extra: ["--fake-media"] });
+await shot("drive-builtins", { mode: "builtin", drive: "builtins" });
 await shot("drive-screens", { drive: "screens" });
 await shot("drive-theme", { drive: "theme", theme: "settings", settings: { appearance: "light" } });
 await shot("drive-direct-local", { drive: "direct-local", local: true, extra: ["--fake-media"] });

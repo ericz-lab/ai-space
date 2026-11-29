@@ -9,13 +9,13 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { resolveUrl } from "../../../linux/src/core/url.ts";
+import { resolveUrl, sameOrigin } from "../../../linux/src/core/url.ts";
 import { BRAND } from "../brand.ts";
 import { parseFlags, windowless } from "../shared/flags.ts";
 import { type Key, pickLang, t as translate, type Vars } from "../shared/i18n.ts";
 import { totalUnread } from "../shared/notifications.ts";
 import { buildMenu, type MenuSpec } from "../shared/menu.ts";
-import { isSpaceUrl, type OpenAction, openEntry, openLink } from "../shared/open.ts";
+import { builtinWindow, isSpaceUrl, type OpenAction, openEntry, openLink } from "../shared/open.ts";
 import { FILES, nativeDirs, userDataDirs } from "../shared/paths.ts";
 import { asPlatform, safeExternalUrl } from "../shared/platform.ts";
 import { connOfUrl, pathOfSchemeUrl, spaceOrigin } from "../shared/scheme.ts";
@@ -160,6 +160,14 @@ const views = new Views({
   onSignInPage: (connId) => void signedIn(connId),
 });
 
+function safeUrl(url: string): URL | null {
+  try {
+    return new URL(url);
+  } catch {
+    return null;
+  }
+}
+
 function external(url: string): void {
   const safe = safeExternalUrl(url);
   if (safe) void shell.openExternal(safe);
@@ -226,6 +234,15 @@ function openUrl(url: string, connId = selected): void {
   const sp = spaces.get(connId);
   if (!sp) return external(url);
   const ctx = { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps, ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) };
+  // A built-in page of the Space (a notification's or a widget's link) is the panel's own window.
+  if (isSpaceUrl(url, ctx)) {
+    const u = safeUrl(url);
+    const shown = u && sameOrigin(u.href, sp.conn.url) ? builtinWindow(u.pathname + u.search) : null;
+    if (shown) {
+      if (sp.conn.id !== selected) select(sp.conn.id);
+      return runPanel({ hash: shown });
+    }
+  }
   const a = openLink(url, ctx);
   if (a.kind === "external" && isSpaceUrl(url, ctx)) {
     const id = `page:${url.split("#")[0]}`;
@@ -235,27 +252,33 @@ function openUrl(url: string, connId = selected): void {
 }
 
 /** A link or popup of the shell page or a panel frame. */
+/** The mark of a chat page's tab (it has no icon of its own in the catalogue). */
+const CHAT_ICON = "💬";
+
 function openWindow(url: string, frameUrl: string | undefined): void {
   const own = connOfUrl(url);
   if (own) {
     const sp = spaces.get(own);
     if (!sp) return;
     const path = pathOfSchemeUrl(url);
-    const page = /^\/\?(?:.*&)?page=([a-z]+)/.exec(path)?.[1];
+    // A built-in page of the panel (`/?page=settings`, a chat page) is the panel's own window over
+    // the panel's page, as the menu opens it: the client's panel, never the Space's own page of
+    // another version in a tab of another origin (where it may show nothing, and its counts drift).
+    const shown = builtinWindow(path);
+    if (shown) {
+      if (sp.conn.id !== selected) select(sp.conn.id);
+      return runPanel({ hash: shown });
+    }
     const target = resolveUrl(path, sp.conn.url);
     if (!target) return;
-    // A built-in page of the panel (`/?page=store`) opens in a tab, as an app does.
-    if (page) return perform({ kind: "tab", id: `builtin:${page}`, title: builtinTitle(page), url: target }, sp.conn.id);
+    // A chat resuming a session: the Space's chat page in a tab, with the chat's mark.
+    if (/^\/\?(?:.*&)?page=chat(?:&|$)/.test(path)) return perform({ kind: "tab", id: "builtin:chat", title: t("chat"), icon: CHAT_ICON, url: target }, sp.conn.id);
     return openUrl(target, sp.conn.id);
   }
   if (/^https?:/i.test(url)) return openUrl(url, (frameUrl && connOfUrl(frameUrl)) || selected);
   external(url);
 }
 
-function builtinTitle(page: string): string {
-  const keys: Record<string, Key> = { store: "appStore", inbox: "inbox", shortcuts: "shortcuts", terminal: "terminal", settings: "settings", chat: "chat" };
-  return keys[page] ? t(keys[page]!) : page;
-}
 
 /**
  * Preferences › Appearance in every panel shown so far (src/renderer/panel/host.ts `setMode`): a panel
@@ -729,6 +752,8 @@ async function runSelftest(): Promise<void> {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** A page's answer, or "timed out" when the page does not answer in time (a page stuck in a loop). */
+const within = <T,>(p: Promise<T>, ms: number): Promise<T | string> => Promise.race([p.catch((e: Error) => `error ${e.message}`), new Promise<string>((r) => setTimeout(() => r("timed out"), ms))]);
 
 /** The selected Space's panel frame, as the window has it. */
 const panelFrame = () => (selected ? win?.webContents.mainFrame.framesInSubtree.find((f) => f.url.startsWith(`${spaceOrigin(selected!)}/`)) : undefined);
@@ -889,6 +914,49 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     out.push(`panel loaded again → panel ${again.panel.theme} ${again.panel.bg}, window ${again.shell.bg}`);
     checks.push(again.panel.theme === "light" && again.panel.bg === light.panel.bg && same(again));
     return { ok: checks.every(Boolean), detail: out.join("; ") };
+  }
+  if (name === "builtins") {
+    // Every built-in tile, clicked on the panel's page as a person does: the panel's own window over
+    // the page, with its content, and no tab; then an app whose page shows nothing gets its card.
+    const js = (code: string) => within(Promise.resolve(panelFrame()?.executeJavaScript(code)), 4000);
+    // A Space with its own sign-in (the owner's): signed in on the panel's card first.
+    if ((await js(`!!document.querySelector('.auth-overlay input[type=password]')`)) === true) {
+      await js(`(() => { const i = document.querySelector('.auth-overlay input[type=password]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'fake'); i.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => document.querySelector('.auth-overlay button[type=submit]').click(), 100); })()`);
+      await sleep(3000);
+    }
+    const out: string[] = [];
+    let ok = true;
+    const titles: Record<string, string> = { settings: "Settings", inbox: "Inbox", shortcuts: "Shortcuts", terminal: "Terminal", store: "App Store", orders: "Orders" };
+    for (const b of ["settings", "inbox", "shortcuts", "terminal", "store", "orders"]) {
+      // The library has every built-in tile (home may not).
+      runPanel({ page: "library" });
+      await sleep(900);
+      const clicked = await js(`(() => { const t = [...document.querySelectorAll('.tile, a, button')].find((e) => e.innerText && e.innerText.split('\\n').some((l) => l.trim() === ${JSON.stringify(titles[b])})); if (!t) return 'no tile'; t.click(); return 'clicked'; })()`);
+      await sleep(1500);
+      const text = String((await js(`[...document.querySelectorAll('.overlay:not(.off)')].map((e) => e.innerText).join(' ').replace(/\\s+/g, ' ').trim()`)) ?? "");
+      const tabs = views.list(selected).length;
+      const fine = clicked === "clicked" && hub.get().route === "/" && tabs === 0 && text.length > 20 && text.includes(titles[b]!);
+      ok &&= fine;
+      out.push(`${b}: ${clicked}, route ${hub.get().route}, tabs ${tabs}, window "${text.slice(0, 50)}"${fine ? "" : " ✗"}`);
+      await js(`document.querySelector('.overlay:not(.off)')?.click()`);
+      await sleep(500);
+    }
+    // A built-in page asked for by its address (a widget's or a notification's link): the same window.
+    openUrl(new URL("/?page=inbox", sp.conn.url).href);
+    await sleep(1500);
+    const linked = String((await js(`[...document.querySelectorAll('.overlay:not(.off)')].map((e) => e.innerText).join(' ')`)) ?? "");
+    const viaLink = hub.get().route === "/" && views.list(selected).length === 0 && linked.includes("Inbox");
+    ok &&= viaLink;
+    out.push(`link /?page=inbox: route ${hub.get().route}, inbox shown ${linked.includes("Inbox")}`);
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    // An app whose page shows nothing: its tab shows the card with Reload, not a bare ground.
+    const blank = sp.monitor.apps.find((a) => a.ref === "blank");
+    if (blank) perform(openEntry(blank, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
+    await sleep(10_000);
+    const problem = views.list(selected).find((x) => x.id === "app:blank")?.problem ?? "none";
+    ok &&= problem === "empty";
+    out.push(`app with an empty page: ${problem}`);
+    return { ok, detail: out.join("; ") };
   }
   if (name === "maximize") {
     // Windows and Linux: the drawn window buttons show Restore while the window is maximized.

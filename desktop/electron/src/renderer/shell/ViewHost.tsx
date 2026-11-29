@@ -10,7 +10,7 @@ import type { TabView } from "../../shared/state.ts";
 import { Card } from "./Panels.tsx";
 import { space, useShell } from "./bridge.ts";
 
-const PROBLEM: Record<LoadProblem, Key> = { offline: "pageOffline", signin: "pageSignIn", error: "pageError", crashed: "pageCrashedTitle" };
+const PROBLEM: Record<LoadProblem, Key> = { offline: "pageOffline", signin: "pageSignIn", error: "pageError", crashed: "pageCrashedTitle", empty: "pageEmpty", hung: "pageHung" };
 
 export function ViewHost({ tab }: { tab?: TabView | undefined }) {
   const { w } = useShell();

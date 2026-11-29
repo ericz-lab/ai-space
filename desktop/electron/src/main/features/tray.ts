@@ -41,7 +41,7 @@ export const trayFeature: Feature = {
         const run = sp?.monitor.live.running.find((r) => r.id === runId);
         if (!sp || !run) return show(id);
         const url = resolveUrl(chatHref(run.agent, run.session), sp.conn.url);
-        if (url) ctx.nav.perform({ kind: "tab", id: "builtin:chat", title: ctx.i18n.t("chat"), url }, sp.conn.id);
+        if (url) ctx.nav.perform({ kind: "tab", id: "builtin:chat", title: ctx.i18n.t("chat"), icon: "💬", url }, sp.conn.id);
       },
       thread: (id, thread) => {
         const sp = ctx.spaces.get(id);

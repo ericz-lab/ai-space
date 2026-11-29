@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { clientOf } from "../../../../src/space/feedback/client.ts";
-import { browserUrl, downloadName, failProblem, responseProblem, viewKey, viewRect } from "./app-view.ts";
+import { blankProblem, browserUrl, downloadName, failProblem, responseProblem, viewKey, viewRect } from "./app-view.ts";
 import { parseFlags, windowless } from "./flags.ts";
 import { pickLang, t, tableKeys } from "./i18n.ts";
 import { installCommand, installerSource, installPath, scriptName, scriptProblem } from "./install.ts";
 import { badgeCount, badgeText, decodeLiveInbox, decodeRuns } from "./live.ts";
 import { accelerators, buildMenu } from "./menu.ts";
-import { chatPath, isSpaceUrl, openEntry, openLink } from "./open.ts";
+import { builtinWindow, chatPath, isSpaceUrl, openEntry, openLink } from "./open.ts";
 import { FILES, nativeDirs, userDataDirs } from "./paths.ts";
 import { accelerator, asPlatform, safeExternalUrl, shortcutLabel } from "./platform.ts";
 import { connOfUrl, isShellUrl, pathOfSchemeUrl, spaceHost, spaceOrigin } from "./scheme.ts";
@@ -202,5 +202,29 @@ describe("words", () => {
     expect(t("en", "signIn")).toBe("Sign In");
     expect(t("zh", "preferencesTitle")).toBe("偏好设置");
     expect(t("en", "hide", { brand: "AI Space" })).toBe("Hide AI Space");
+  });
+});
+
+describe("built-in pages", () => {
+  test("a built-in page is the panel's own window; anything else is not", () => {
+    for (const b of ["inbox", "terminal", "settings", "shortcuts", "store", "orders"]) expect(builtinWindow(`/?page=${b}`)).toBe(b);
+    expect(builtinWindow("/index.html?lang=en&page=settings")).toBe("settings");
+    expect(builtinWindow("/?page=chat&agent=notes%2Fwriter")).toBe("chat=notes%2Fwriter");
+    expect(builtinWindow("/?page=chat&agent=notes%2Fwriter&session=s1")).toBeNull();
+    expect(builtinWindow("/?page=chat")).toBe("chat");
+    for (const p of ["/", "/?page=nope", "/apps/notes/?page=settings", "/_space/apps/x?page=inbox", "/?pages=inbox", "/#settings"]) expect(builtinWindow(p)).toBeNull();
+  });
+});
+
+describe("a blank tab", () => {
+  test("two looks at nothing make it empty, two without an answer hung; anything shown is fine", () => {
+    const none = { answered: true as const, text: 0, things: 0 };
+    const silent = { answered: false as const };
+    expect(blankProblem([none])).toBeNull();
+    expect(blankProblem([none, none])).toBe("empty");
+    expect(blankProblem([silent, silent])).toBe("hung");
+    expect(blankProblem([silent, none])).toBeNull();
+    expect(blankProblem([none, { answered: true, text: 12, things: 0 }])).toBeNull();
+    expect(blankProblem([none, { answered: true, text: 0, things: 1 }])).toBeNull();
   });
 });

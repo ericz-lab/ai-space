@@ -23,7 +23,24 @@ export function viewRect(r: Rect | null | undefined, content: { width: number; h
   return { x, y, width: right - x, height: bottom - y };
 }
 
-export type LoadProblem = "offline" | "signin" | "error" | "crashed";
+export type LoadProblem = "offline" | "signin" | "error" | "crashed" | "empty" | "hung";
+
+/** What a finished page shows, as the tab looks at it (src/main/views.ts `watchBlank`): its text and its visible things, or no answer in time. */
+export type PageProbe = { answered: false } | { answered: true; text: number; things: number };
+
+/** The script that answers a PageProbe's counts: visible text, and pictures, drawings, frames and controls. */
+export const PROBE_SCRIPT = `(() => { const b = document.body; if (!b) return [0, 0]; return [b.innerText.trim().length, [...b.querySelectorAll("img,svg,canvas,video,iframe,input,button,textarea,select,object,embed")].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4; }).length]; })()`;
+
+/**
+ * A page that loaded but shows nothing is not left as a bare ground: after two looks a few seconds
+ * apart, one with no text and nothing drawn is "empty", one whose page never answered is "hung"
+ * (stuck in a script). Any content, or one answer with content, is fine.
+ */
+export function blankProblem(looks: PageProbe[]): LoadProblem | null {
+  if (looks.length < 2) return null;
+  if (looks.every((l) => !l.answered)) return "hung";
+  return looks.every((l) => l.answered && l.text === 0 && l.things === 0) ? "empty" : null;
+}
 
 /** Chromium's net errors meaning "could not reach it" (net_error_list.h). */
 const UNREACHABLE = new Set([-7, -15, -21, -100, -101, -102, -103, -104, -105, -106, -108, -109, -118, -137, -324]);

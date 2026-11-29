@@ -62,3 +62,26 @@ export function openLink(url: string, ctx: OpenContext): OpenAction {
   if (app) return { kind: "tab", id: `app:${app.ref}`, title: app.title, ...(app.icon ? { icon: app.icon } : {}), url };
   return /^https?:\/\//i.test(url) ? { kind: "external", url } : { kind: "none" };
 }
+
+/** The panel's windows a built-in page names (src/web/panel-link.ts `WINDOWS`). */
+const BUILTIN_WINDOWS = ["inbox", "terminal", "settings", "shortcuts", "store", "orders"];
+
+/**
+ * The panel's own window for a built-in page's address (`/?page=settings`, `/?page=chat&agent=…`),
+ * as the fragment that opens it over the panel's page (`settings`, `chat=<agent>`), or null for any
+ * other address. The client shows these in its panel rather than the Space's own page in a tab. A
+ * chat page that resumes a session stays a page (null): the panel's chat link cannot name one.
+ */
+export function builtinWindow(pathAndQuery: string): string | null {
+  const q = /^\/(?:index\.html)?\?([^#]*)/.exec(pathAndQuery)?.[1];
+  if (q === undefined) return null;
+  const params = new URLSearchParams(q);
+  const page = params.get("page");
+  if (page === "chat") {
+    // A chat that resumes a session is a page of its own (a tab): the panel's link has no session.
+    if (params.get("session")) return null;
+    const agent = params.get("agent")?.trim();
+    return agent ? `chat=${encodeURIComponent(agent)}` : "chat";
+  }
+  return page && BUILTIN_WINDOWS.includes(page) ? page : null;
+}

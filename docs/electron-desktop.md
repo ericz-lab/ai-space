@@ -119,6 +119,23 @@ is its own entry in the bar, and the Panel tab is the screens only (`src/rendere
   turn one page, once per gesture, unless what is under the pointer scrolls sideways itself.
 - Search stays Cmd/Ctrl+F (Space menu) and the command box on home.
 
+### The panel's own pages
+
+Settings, Inbox, Shortcuts, Terminal, the App Store and Orders are the panel's windows over its page
+in the client, as in a browser's panel opened from its menu, never a tab. In host mode the panel's
+built-in tiles open them in the page ([panel.md](panel.md#built-in-pages)), and an address of one
+(`/?page=settings`, a widget's or a notification's link, `src/shared/open.ts` `builtinWindow`)
+opens the same window through its fragment (`#settings`). Before, a tile became a tab on the
+Space's own `/?page=…` address: a page of another origin and version, without the built-in's icon
+(the bar drew its first letter), whose counts did not reach the panel's page. A chat page
+(`/?page=chat&agent=`) opens the panel's chat the same way; one that resumes a session (the chat's
+"open as a page", a running agent from the tray) stays a tab, marked 💬.
+
+A tab whose page loaded but shows nothing (no text and nothing drawn, two looks four seconds apart)
+or does not answer shows a card instead of a bare ground: "This page shows nothing" or "This page
+is not responding", with Try Again and Open in Browser (`src/shared/app-view.ts` `blankProblem`,
+`src/main/views.ts` `watchBlank`).
+
 ### The panel's theme in the window
 
 The panel's appearance (its mode and theme, saved in the panel's own storage) is the window's:
@@ -563,6 +580,9 @@ no fixture for.
   - `theme` (no forced appearance): Dark and the Warm theme picked in the panel's Settings change the
     panel's tokens at once and the window's with them (Preferences becomes Dark), Preferences ›
     Light reaches the panel at once, and a panel loaded again keeps both;
+  - `builtins` (the fake Space serves the real panel build at `/`, behind its own sign-in): each
+    built-in tile clicked in the Library opens the panel's window with its content and no tab, a
+    `/?page=inbox` link does the same, and an app whose page is empty gets the "shows nothing" card;
   - `maximize` (with `--platform=win32|linux`): the middle window button says Restore;
   - `terminal`: a session in the panel's terminal, typing, the echo on screen, a socket let go when
     its stream is aborted and when the panel loads again;
