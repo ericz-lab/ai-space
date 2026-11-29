@@ -11,6 +11,7 @@ import type { Appearance, UiLanguage } from "../../shared/settings.ts";
 import type { Connection } from "../../shared/state.ts";
 import { space, useShell } from "./bridge.ts";
 import { IconSpaces } from "./icons.tsx";
+import { DeskPetPrefs, FloatingBallPrefs, IconBall, IconPet } from "./OrnamentPrefs.tsx";
 import { RemoteForm } from "./Welcome.tsx";
 
 export type PreferencesSection = { id: string; label: Key; icon: React.ReactNode; render: () => React.ReactNode };
@@ -19,6 +20,8 @@ export type PreferencesSection = { id: string; label: Key; icon: React.ReactNode
 export const SECTIONS: PreferencesSection[] = [
   { id: "general", label: "generalSection", icon: <SectionIcon name="general" />, render: () => <General /> },
   { id: "connections", label: "connectionsSection", icon: <IconSpaces />, render: () => <Connections /> },
+  { id: "floating-ball", label: "floatingBall", icon: <IconBall />, render: () => <FloatingBallPrefs /> },
+  { id: "desk-pet", label: "deskPet", icon: <IconPet />, render: () => <DeskPetPrefs /> },
 ];
 
 export function Preferences({ section }: { section: string }) {
