@@ -20,11 +20,12 @@ const arg = (n: string) => argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.le
 const out = resolve(argv.find((a) => !a.startsWith("--")) ?? join(HERE, "dist", "shots"));
 const lang = arg("lang") ?? "en";
 const only = arg("only") ? new RegExp(arg("only")!) : null;
-await mkdir(out, { recursive: true });
 // `--packaged=<the app's executable>` draws with a packaged build (package.ts --dir) instead of building.
 const packaged = arg("packaged");
 // AI_SPACE_MINIFY=0 keeps the bundles readable (with AI_SPACE_CONSOLE=1, page errors name their line).
 if (!packaged) await buildElectron({ minify: process.env.AI_SPACE_MINIFY !== "0" });
+// The build empties dist/ first (the default out dir is inside it), so the folder is made after it.
+await mkdir(out, { recursive: true });
 
 const electron = packaged ?? join(HERE, "node_modules", ".bin", process.platform === "win32" ? "electron.cmd" : "electron");
 /** A port nothing listens on: the first launch finds no Space there. */
