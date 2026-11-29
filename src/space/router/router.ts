@@ -30,6 +30,8 @@ export type RouterOptions = {
   logDir: string;
   /** ai-space's per-boot key for `/_space/*` (caddyfile.ts). */
   routerKey?: string;
+  /** The package gateway's port (`SPACE_PACKAGE_PORT`): the direct domain's other names go there (docs/router.md#the-direct-origin). */
+  packagePort?: number;
   backend?: CaddyBackend;
   log?: (line: string) => void;
   /** How long to wait for more changes before writing; default 200 ms. */
@@ -56,13 +58,19 @@ export class Router {
   }
 
   table(): Route[] {
-    const { domain, panelHost } = this.opts.config;
-    return routeTable(this.opts.apps(), { domain, panelHost, panelPort: this.opts.panelPort });
+    const { domain, panelHost, direct } = this.opts.config;
+    return routeTable(this.opts.apps(), { domain, panelHost, panelPort: this.opts.panelPort, ...(direct ? { direct } : {}) });
   }
 
   status(): RouterStatus {
-    const { backend, domain, port, fallback } = this.opts.config;
-    return { router: backend, domain, port, fallback, file: this.opts.file, routes: this.table(), ...(this.lastSync ? { lastSync: this.lastSync } : {}) };
+    const { backend, domain, port, fallback, direct } = this.opts.config;
+    return { router: backend, domain, port, fallback, ...(direct ? { direct: { domain: direct.domain, port: direct.port } } : {}), file: this.opts.file, routes: this.table(), ...(this.lastSync ? { lastSync: this.lastSync } : {}) };
+  }
+
+  /** Each app's direct site (`https://<label>.<direct domain>:<port>`), by app; empty when the router or the direct origin is off. */
+  directOrigins(): Map<string, string> {
+    if (!this.enabled || !this.opts.config.direct) return new Map();
+    return new Map(this.table().flatMap((r) => (r.direct ? [[r.app, r.direct] as const] : [])));
   }
 
   /** Schedule a write; every call within the window shares one run. Never rejects. */
@@ -82,9 +90,12 @@ export class Router {
     return p.promise;
   }
 
-  /** Write now, without the window; runs after any sync already in flight. */
+  /**
+   * Write now, without the window, and reload even when nothing changed (`caddy reload --force`): how a renewed
+   * direct certificate is loaded, since its file's name, and so the Caddyfile, stays the same. Runs after any sync in flight.
+   */
   syncNow(): Promise<SyncResult> {
-    const p = this.chain.then(() => this.run());
+    const p = this.chain.then(() => this.run(true));
     this.chain = p;
     return p;
   }
@@ -96,17 +107,28 @@ export class Router {
     this.pending = undefined;
   }
 
-  private async run(): Promise<SyncResult> {
+  private async run(force = false): Promise<SyncResult> {
     const at = new Date().toISOString();
     if (!this.enabled) return (this.lastSync = { at, ok: true, changed: false });
     try {
       const routes = this.table();
       for (const r of routes) if (r.status === "conflict") this.log(`${r.app}: ${r.host} is already routed to another app; not rendered`);
       await mkdir(this.opts.logDir, { recursive: true });
-      const changed = await this.backend.write(renderCaddyfile(routes, { port: this.opts.config.port, socket: this.opts.socket, logDir: this.opts.logDir, spacePort: this.opts.panelPort, fallback: this.opts.config.fallback, routerKey: this.opts.routerKey }));
+      const { direct } = this.opts.config;
+      const changed = await this.backend.write(
+        renderCaddyfile(routes, {
+          port: this.opts.config.port,
+          socket: this.opts.socket,
+          logDir: this.opts.logDir,
+          spacePort: this.opts.panelPort,
+          fallback: this.opts.config.fallback,
+          routerKey: this.opts.routerKey,
+          ...(direct ? { direct: { domain: direct.domain, port: direct.port, cert: direct.cert, key: direct.key, ...(this.opts.packagePort ? { gateway: `127.0.0.1:${this.opts.packagePort}` } : {}) } } : {}),
+        }),
+      );
       // Reload on a change, and again after a failure even when nothing changed (Caddy may be up now).
-      if (changed || !this.lastSync?.ok) {
-        await this.backend.reload();
+      if (changed || force || !this.lastSync?.ok) {
+        await this.backend.reload({ force: force && !changed });
         this.log(`${changed ? "wrote" : "kept"} ${this.opts.file} (${routes.filter((r) => r.status !== "conflict").length} routes) and reloaded caddy`);
       }
       return (this.lastSync = { at, ok: true, changed });

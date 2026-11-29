@@ -99,6 +99,11 @@ export type PanelApiOptions = {
   localViewer?: (req: Request, server: unknown) => boolean;
   /** The panel's icon packs; absent = the manifests' icons only. */
   icons?: IconPacks;
+  /**
+   * The direct origin (docs/router.md#the-direct-origin): each app's direct site by app (router.ts `directOrigins`)
+   * and this Space's id, for the `direct` of a local app's view. Absent = no app has one.
+   */
+  direct?: { origins: () => Map<string, string>; space: string };
 };
 
 type Handler = (req: Request & { params: Record<string, string> }, server?: unknown) => Response | Promise<Response>;
@@ -168,9 +173,10 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
   };
 
   const isLocal = (req: Request, server: unknown) => opts.localViewer?.(req, server) === true;
-  const viewOf = (name: string, hidden: Set<string>, local = false): AppView => {
+  const viewOf = (name: string, hidden: Set<string>, local = false, origins = opts.direct?.origins()): AppView => {
     const entry = entryOf(name);
-    return appView(entry, { hidden: hidden.has(name), health: lastHealthOf(entry), local });
+    const origin = origins?.get(name);
+    return appView(entry, { hidden: hidden.has(name), health: lastHealthOf(entry), local, ...(origin && opts.direct ? { direct: { origin, space: opts.direct.space } } : {}) });
   };
 
   // The grid holds what a person can open: apps with a `url`, not archived, not hidden by the
@@ -182,7 +188,8 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
     const lay = layout.read();
     const hidden = new Set(lay.hidden);
     const entries = registry.list().filter((e) => all || (e.manifest.url && !hidden.has(e.manifest.app) && e.manifest.status !== "archived"));
-    const views = entries.map((e) => viewOf(e.manifest.app, hidden));
+    const origins = opts.direct?.origins();
+    const views = entries.map((e) => viewOf(e.manifest.app, hidden, false, origins));
     // Peer snapshots already exclude what the peer hides or archived; the hub's own hidden set applies on top,
     // and a peer app that opens the same url as one already listed is the same page: one tile (merge.ts).
     const remote = dropSameUrl(
@@ -191,7 +198,7 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
     );
     const taken = new Set([...views, ...remote].map((v) => v.id));
     const shared = (opts.sharedApps?.(hidden) ?? []).filter((v) => !taken.has(v.id) && (all || (v.url && !v.hidden)));
-    const own = local ? entries.map((e) => viewOf(e.manifest.app, hidden, true)) : views;
+    const own = local ? entries.map((e) => viewOf(e.manifest.app, hidden, true, origins)) : views;
     return orderBy([...own, ...remote, ...shared], lay.order.apps, (v) => v.id, tier);
   };
 

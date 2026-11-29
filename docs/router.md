@@ -47,6 +47,70 @@ A panel opened on the machine that runs the app (`http://127.0.0.1:<SPACE_PORT>`
 
 On loopback the router is not in front, so the page loses what it adds: the `/_space/*` paths on the app's origin (the usage beat, Fix this; `ui.css` falls back to the app's own copy) and `X-Space-User`. That is what a Space without a domain has always given. An operator whose panel comes through an SSH port forward looks like loopback but cannot reach the app ports: `SPACE_LOCAL_OPEN=off` gives everyone the public `url`.
 
+## The direct origin
+
+The loopback form helps only a panel of this very Space. A browser on this machine that shows **another** Space's panel (the hub's, `https://space.example.com`) cannot be told apart by that Space, and the tiles of this machine's apps go out through the tunnel and the access layer and back. The direct origin is the way back in: every app under the wildcard also gets an https address that only a browser on this machine reaches, and the panel finds out for itself whether it runs here.
+
+The operator provides, once per Space:
+
+- a DNS-only wildcard record `*.lan.example.com` → `127.0.0.1` (not proxied: the name must resolve to loopback on every machine), any domain that is not `SPACE_DOMAIN`;
+- a real certificate for `*.lan.example.com` (a DNS-01 wildcard, since nothing can reach the name to validate it), as the full chain and its key, files the ai-space user can read.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SPACE_DIRECT_DOMAIN` | unset | the names' domain; on only with `SPACE_ROUTER=caddy` |
+| `SPACE_DIRECT_PORT` | `8443` | the loopback port of the https sites; not `SPACE_ROUTER_PORT` |
+| `SPACE_DIRECT_CERT`, `SPACE_DIRECT_KEY` | unset | absolute paths of the full chain and the key; both must exist when ai-space starts |
+| `SPACE_DIRECT_ORIGINS` | unset | more panel origins allowed to probe (comma-separated `https://` origins), for a hub this Space does not dial, such as a legacy peer's hub |
+
+A missing or bad value turns the direct origin off with a `[router]` warning; the router itself is unaffected.
+
+**The sites.** For every `wildcard` app route, the Caddyfile gets a second site on the same label, `https://<label>.<SPACE_DIRECT_DOMAIN>:<SPACE_DIRECT_PORT>`, with `bind 127.0.0.1`, `tls <cert> <key>` and the app site's handlers: `/_space/*` to ai-space with `X-Space-App` and the router key, everything else to the app, the same access log. The panel, `explicit` and `conflict` routes get none. Then the domain's wildcard site answers its other names: the package gateway (`SPACE_PACKAGE_PORT`, Host kept) when there is one, so a package's ticket on the direct origin arrives there ([app-packages.md](app-packages.md#direct-open)), else `no such app`. `GET /api/router` shows `direct: { domain, port }` and each route's `direct` origin.
+
+```
+# a (direct)
+https://a.lan.example.com:8443 {
+	bind 127.0.0.1
+	tls /etc/ssl/lan/fullchain.pem /etc/ssl/lan/key.pem
+	handle /_space/* {
+		reverse_proxy 127.0.0.1:8700 {
+			header_up X-Space-App a
+			header_up X-Space-Router 3f9c…
+			header_up -X-Space-User
+		}
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8710 {
+			header_up -X-Space-User
+		}
+	}
+	log { … the app's log … }
+}
+
+https://*.lan.example.com:8443 {
+	bind 127.0.0.1
+	tls /etc/ssl/lan/fullchain.pem /etc/ssl/lan/key.pem
+	reverse_proxy 127.0.0.1:8702 {
+		header_up -X-Space-User
+		header_up -X-Space-App
+	}
+}
+```
+
+What the site is and is not:
+
+- **Loopback only.** The name resolves to 127.0.0.1 and Caddy binds 127.0.0.1: the browser of whoever sits at this machine, and any program running here, reach it; nothing else does. It is not a LAN listener, and another machine resolving the same name reaches its own loopback.
+- **No access layer.** Nothing checks a login on this path, so there is no `X-Space-User`, and one a client sends is dropped. An app that relies on that header for who is signed in sees nobody here, as on loopback. ai-space never treats a name under the direct domain as one of its own (`src/space/hosts.ts`), even when `SPACE_DOMAIN` or `SPACE_ALLOWED_HOSTS` covers it: through the `/_space/*` block only the public routes answer (the usage beat, Fix this, `ui.css`, the probe), never a panel route.
+- **A real certificate**, not a local CA: the browser trusts it as it is, and an https page on another site may `fetch` it without mixed content.
+
+**The probe.** `GET /_space/direct` on any app's direct site, through the router only (with its key; ai-space's own port answers 404), answers `{ ok: true, spaceId }` with `Cache-Control: no-store`. A request whose `Origin` is allowed gets `Access-Control-Allow-Origin` with that origin, `Vary: Origin` and `Access-Control-Allow-Private-Network: true`, and an `OPTIONS` preflight is answered the same way; this is the one route that answers a preflight, and every other keeps refusing a cross-site write (`crossSiteWrite` in `src/space/auth.ts`). Allowed: the origin of each enabled outgoing connection's url (the hubs this Space dials), `https://<SPACE_PANEL_HOST>`, and `SPACE_DIRECT_ORIGINS`. Another origin gets the answer without CORS headers, which its page cannot read.
+
+**The panel.** `GET /api/apps` gives each local app with a direct site `direct: { url, space }`: its public `url` with the origin swapped (path, query and placeholders kept) and this Space's id. It passes unchanged through the peer snapshot and a hub's merge, and the loopback rewrite above does not touch it. A shared package's tile carries `spaceId`, its owner's id. In a browser that opted in (Settings › General › "Open apps of this computer directly", kept in `localStorage`, off by default; [panel.md](panel.md)), on an https page not on loopback, the panel fetches `/_space/direct` on one direct url per Space, with a 3-second limit, and takes the Space as this machine only when the answer's `spaceId` is that Space's. The result holds five minutes in the tab and is asked again when the tab becomes visible after that; a failure is silent. For a confirmed Space, every link the panel renders or opens on one of its apps' public origins (tiles, the library and the command box, widget titles, items and blocks, chat cards, inbox links) goes to the direct origin instead, and its shared packages open with `?local=1` (`src/web/direct.ts`).
+
+**The prompt.** Chromium treats a public page's request to a loopback name as a local network access and asks once per site (the panel's origin) whether to allow it. That is why the setting is off by default: a viewer on another device must not be asked about a network that is not theirs. Denied, the probe fails and the links stay public. Other browsers may block it silently, with the same result.
+
+**Renewing the certificate.** Caddy reads the files when it loads its configuration, and a renewal under the same names leaves the Caddyfile unchanged, which a plain reload skips. After the files are replaced, `space router sync` (`POST /api/router/sync`) reloads with `caddy reload --force`; a restart of ai-space or of the Caddy unit does it too. Hook it into the renewal (certbot's `--deploy-hook`, acme.sh's `--reloadcmd`).
+
 ## Routing table
 
 From the registry, for every app that has a `service.port` and a `url` whose host is not a loopback address, one route:
@@ -125,12 +189,13 @@ Workspace `.env`:
 | `SPACE_ROUTER_CADDY` | `caddy` | the binary |
 | `SPACE_ROUTER_FALLBACK` | unset | a loopback port (`9071` or `127.0.0.1:9071`) that answers the hostnames no app claims, instead of the 404 |
 | `SPACE_LOCAL_OPEN` | on | `off` (or `0`, `false`, `no`): a viewer at this machine gets the public `url` too ([above](#a-viewer-on-this-machine)) |
+| `SPACE_DIRECT_DOMAIN`, `SPACE_DIRECT_PORT`, `SPACE_DIRECT_CERT`, `SPACE_DIRECT_KEY`, `SPACE_DIRECT_ORIGINS` | unset, `8443` | the direct origin ([above](#the-direct-origin)) |
 
 `run/` joins the workspace layout (`workspace.ts`): `run/Caddyfile`, `run/caddy.sock`. `logs/router/` holds the per-app access logs.
 
 ## API
 
-`GET /api/router` (panel route, no token; the panel sits behind the access layer like the rest); `POST /api/router/sync` writes and reloads now and answers the result:
+`GET /api/router` (panel route, no token; the panel sits behind the access layer like the rest); `POST /api/router/sync` writes and reloads now, even when the file did not change (`caddy reload --force`), and answers the result:
 
 ```json
 {

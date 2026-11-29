@@ -18,6 +18,12 @@ describe("hostAllowed", () => {
     for (const h of ["evil.test:8700", "example.com", "space.example.com.evil.test", "evilapps.example.net", "lan.example.org", "localhost.evil.test"]) expect(hostAllowed(h, rules)).toBe(false);
   });
 
+  test("a name under the direct domain is refused, even where the router's domain or SPACE_ALLOWED_HOSTS covers it", () => {
+    const direct = hostRules({ domain: "example.com", allowed: "*.lan.example.com", direct: "lan.example.com" });
+    for (const h of ["a.lan.example.com:8443", "lan.example.com", "A.LAN.example.com."]) expect(hostAllowed(h, direct)).toBe(false);
+    for (const h of ["a.example.com", "notlan.example.com", "127.0.0.1:8700"]) expect(hostAllowed(h, direct)).toBe(true);
+  });
+
   test("hostName drops the port and keeps IPv6 brackets", () => {
     expect(hostName("Evil.Test:8700")).toBe("evil.test");
     expect(hostName("[::1]:8700")).toBe("[::1]");

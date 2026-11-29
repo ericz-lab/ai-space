@@ -14,7 +14,7 @@ const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const f of cleanups.splice(0).reverse()) await f(); });
 type OpenHandler = (connection: Connection, meta: Record<string, unknown>) => Promise<Response>;
 /** `open: false` is an owner of an older version, which has no `open` operation; a function answers it instead of the gateway. */
-async function machine(label: string, { publicBase, open }: { publicBase?: string; open?: false | OpenHandler } = {}) {
+async function machine(label: string, { publicBase, directBase, open }: { publicBase?: string; directBase?: string; open?: false | OpenHandler } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "space-gateway-")); cleanups.push(() => rm(dir, { recursive: true, force: true }));
   const db = new Database(":memory:"); cleanups.push(() => db.close());
   const connections = new Connections(db, crypto.randomUUID());
@@ -40,12 +40,12 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.PORT)
   let gateway: PackageGateway;
   const env: Record<string, string | undefined> = {};
   const opens: Record<string, unknown>[] = [];
-  const direct: OpenHandler = open || ((c, meta) => gateway.openFor(c.id, meta.app as string, meta.path ?? "/"));
+  const direct: OpenHandler = open || ((c, meta) => gateway.openFor(c.id, meta.app as string, meta.path ?? "/", { local: meta.local === true }));
   const links = new PackageLinks(connections, { env, apps: () => [{ app: "notes", title: label, version: "1.0.0" }] satisfies SharedApp[], handle: (_c, meta, body, signal) => gateway.local(meta, body, signal),
     ...(open === false ? {} : { open: (c: Connection, meta: Record<string, unknown>) => { opens.push(meta); return direct(c, meta); } }) });
   cleanups.push(() => links.close());
   gateway = new PackageGateway(runtime, links, connections.spaceId);
-  const port = gateway.start(0, publicBase); cleanups.push(() => gateway.close());
+  const port = gateway.start(0, publicBase, directBase); cleanups.push(() => gateway.close());
   return { gateway, connections, links, runtime, port, env, opens, db };
 }
 
@@ -68,7 +68,7 @@ async function link(owner: Awaited<ReturnType<typeof machine>>, opener: Awaited<
 }
 
 /** `port`: the gateway the URL's host is served by when that is not the URL's own port (a public origin's edge in front of it). */
-async function browser(gateway: PackageGateway, target: Parameters<PackageGateway["open"]>[0], port?: number, opts?: { local?: boolean }) {
+async function browser(gateway: PackageGateway, target: Parameters<PackageGateway["open"]>[0], port?: number, opts?: { local?: boolean; atOwner?: boolean }) {
   const opened = await gateway.open(target, "/", opts);
   const url = new URL(opened.url);
   const request = (path: string, init: RequestInit = {}) => {
@@ -331,6 +331,51 @@ test("an app not granted gets no ticket, and the refusal is not remembered", asy
   owner.connections.update(l.incoming.id, { apps: ["notes"] });
   expect((await opener.gateway.open(l.target)).direct).toBe(true);
   expect(l.sent).toHaveLength(2);
+});
+
+// The direct origin (docs/router.md#the-direct-origin): the panel found the browser on the machine of the app's Space.
+test("a viewer at the owner's machine opens a local app on the direct origin, with a Secure session of its own", async () => {
+  const m = await machine("here", { publicBase: "https://apps.test", directBase: "https://lan.test:8443" });
+  const target = { app: "notes", spaceId: m.connections.spaceId };
+  const label = originLabel(m.connections.spaceId, "notes");
+  const lan = await browser(m.gateway, target, m.port, { atOwner: true });
+  expect(lan.url.host).toBe(`${label}.lan.test:8443`);
+  expect(await (await lan.request("/api/echo")).json()).toMatchObject({ label: "here" });
+  const ticket = new URL((await m.gateway.open(target, "/", { atOwner: true })).url);
+  expect((await fetch(`http://127.0.0.1:${m.port}${ticket.pathname}${ticket.search}`, { headers: { host: ticket.host } })).headers.get("set-cookie")).toContain("Secure");
+  const pub = await browser(m.gateway, target, m.port);
+  expect(pub.url.host).toBe(`${label}.apps.test`);
+  expect((await pub.request("/api/echo", { headers: { cookie: lan.cookie } })).status).toBe(401);
+  // At this machine's own loopback the loopback origin still wins; without a direct origin nothing changes.
+  expect(new URL((await m.gateway.open(target, "/", { local: true, atOwner: true })).url).hostname).toBe(`${label}.localhost`);
+  const plain = await machine("plain", { publicBase: "https://apps.test" });
+  expect(new URL((await plain.gateway.open({ app: "notes", spaceId: plain.connections.spaceId }, "/", { atOwner: true })).url).hostname).toMatch(/\.apps\.test$/);
+  // Another Space asking for the viewer at this machine gets the direct origin; asking plainly, the public one.
+  expect(new URL(((await (await m.gateway.openFor("connection-id", "notes", "/", { local: true })).json()) as { url: string }).url).host).toBe(`${label}.lan.test:8443`);
+  expect(new URL(((await (await m.gateway.openFor("connection-id", "notes")).json()) as { url: string }).url).host).toBe(`${label}.apps.test`);
+});
+
+test("an opener asks the owner for its direct origin only for a viewer at the owner's machine; an owner that cannot is asked plainly", async () => {
+  const owner = await machine("owner", { publicBase: "https://apps.test", directBase: "https://lan.test:8443" }), opener = await machine("opener");
+  const l = await link(owner, opener);
+  const label = originLabel(owner.connections.spaceId, "notes");
+  const lan = await opener.gateway.open(l.target, "/", { atOwner: true });
+  expect(lan).toMatchObject({ direct: true });
+  expect(new URL(lan.url).host).toBe(`${label}.lan.test:8443`);
+  expect(new URL((await opener.gateway.open(l.target)).url).host).toBe(`${label}.apps.test`);
+  expect(l.sent).toEqual([{ operation: "open", app: "notes", path: "/", local: true }, { operation: "open", app: "notes", path: "/" }]);
+  // An owner with only a public gateway answers that one, in the same round trip.
+  const pubOnly = await machine("pub", { publicBase: "https://apps.test" }), opener2 = await machine("opener2");
+  const l2 = await link(pubOnly, opener2);
+  expect(new URL((await opener2.gateway.open(l2.target, "/", { atOwner: true })).url).host).toBe(`${originLabel(pubOnly.connections.spaceId, "notes")}.apps.test`);
+  expect(l2.sent).toHaveLength(1);
+  // An older owner refuses the unknown key: the plain open follows, and the key is not sent again for a while.
+  let older: PackageGateway;
+  const old = await machine("old", { publicBase: "https://apps.test", open: async (c, meta) => meta.local ? Response.json({ error: 'request has unknown key "local"' }, { status: 400 }) : older.openFor(c.id, meta.app as string) }), opener3 = await machine("opener3");
+  older = old.gateway;
+  const l3 = await link(old, opener3);
+  for (let i = 0; i < 2; i++) expect((await opener3.gateway.open(l3.target, "/", { atOwner: true })).direct).toBe(true);
+  expect(l3.sent.map((m) => (m as { local?: boolean }).local ?? false)).toEqual([true, false, false]);
 });
 
 test("an owner without a public gateway, or of an older version, is proxied as before and not asked again", async () => {

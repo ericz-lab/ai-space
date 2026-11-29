@@ -22,6 +22,25 @@ export type RouterConfig = {
    * the 404. Empty = the 404. Set by the operator, never by a manifest: it receives every unknown name.
    */
   fallback: string;
+  /** The direct origin (docs/router.md#the-direct-origin); unset = off. */
+  direct?: DirectConfig;
+};
+
+/**
+ * `SPACE_DIRECT_*`: a second, https site per wildcard app on `<label>.<domain>:<port>`, bound to
+ * loopback, for a browser at this very machine. The operator points `*.<domain>` at 127.0.0.1 and
+ * provides a certificate for it; nothing else reaches it.
+ */
+export type DirectConfig = {
+  /** `SPACE_DIRECT_DOMAIN`: the names' domain, e.g. `lan.example.com`. */
+  domain: string;
+  /** `SPACE_DIRECT_PORT`: the loopback port the https sites bind (8443). */
+  port: number;
+  /** `SPACE_DIRECT_CERT`, `SPACE_DIRECT_KEY`: absolute paths of the full chain and its key, for `*.<domain>`. */
+  cert: string;
+  key: string;
+  /** `SPACE_DIRECT_ORIGINS`: more panel origins (besides the connections' hubs and `SPACE_PANEL_HOST`) allowed to probe. */
+  origins: string[];
 };
 
 /**
@@ -39,6 +58,8 @@ export type Route = {
   /** `127.0.0.1:<port>`. */
   target: string;
   status: RouteStatus;
+  /** `https://<label>.<direct domain>:<port>`: the app's direct site, for a `wildcard` app route while the direct origin is on. */
+  direct?: string;
 };
 
 export type SyncResult = {
@@ -56,6 +77,8 @@ export type RouterStatus = {
   port: number;
   /** `127.0.0.1:<port>` for hostnames no app claims; empty when they get the 404. */
   fallback: string;
+  /** The direct origin's domain and port, when it is on. */
+  direct?: { domain: string; port: number };
   /** Where the configuration is written. */
   file: string;
   routes: Route[];

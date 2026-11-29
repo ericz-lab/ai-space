@@ -10,6 +10,7 @@ import { AuthService } from "../auth/service.ts";
 import { AuthStore } from "../auth/store.ts";
 import { localViewer } from "../hosts.ts";
 import type { PeerHub } from "../peers/hub.ts";
+import { mergeApps } from "../peers/merge.ts";
 import { createPeerServeRoutes } from "../peers/serve.ts";
 import { loadManifest } from "../scheduler/manifest.ts";
 import { workspacePaths } from "../workspace.ts";
@@ -41,7 +42,7 @@ const viaTunnel = { "x-forwarded-for": "203.0.113.9" };
 const client = (r: Request) => personsClient(r, { isDevice: () => false });
 
 /** One registry and one panel per switch setting and client test; the peer is a stub hub with one app. */
-async function panel(on: boolean, isClient = client) {
+async function panel(on: boolean, isClient = client, direct?: { origins: () => Map<string, string>; space: string }) {
   const home = await mkdtemp(join(tmpdir(), "space-local-"));
   const ws = workspacePaths(home);
   const registry = new AppRegistry();
@@ -64,6 +65,7 @@ async function panel(on: boolean, isClient = client) {
     ws, registry, layout: new LayoutStore(new Database(":memory:")), widgets: new WidgetFeed(registry, { fetch: fakeFetch }), pets: new PetFeed(registry, { fetch: fakeFetch }),
     health: new HealthProbe({ fetch: fakeFetch }), onCreate: async () => {}, onRemove: async () => {}, fetch: fakeFetch, peers,
     localViewer: (req, server) => localViewer(req, server, { on, client: isClient }),
+    ...(direct ? { direct } : {}),
   }) as unknown as Record<string, Record<string, H>>;
   const get = async (path: string, server: unknown, headers: Record<string, string> = {}): Promise<Body> => {
     const req = Object.assign(new Request(`http://127.0.0.1:8700${path}`, { headers }), { params: { app: "notes", name: "cat" } });
@@ -139,6 +141,44 @@ describe("a viewer at this machine", () => {
     expect(snap.widgets[0].items[0].url).toBe("https://notes.example.com/n/1");
     // A peer's call mirrored onto a panel route is not a viewer here either.
     expect(localViewer(new Request("http://127.0.0.1:8700/api/peer/agents/notes/a/sessions/x"), loopback, { client })).toBe(false);
+  });
+});
+
+// The direct origin (docs/router.md#the-direct-origin): the owner tells which of its apps have a direct site.
+describe("an app's direct site", () => {
+  const direct = { origins: () => new Map([["notes", "https://notes.lan.example.com:8443"]]), space: "space-1" };
+
+  test("a local app with a direct site carries it, derived from the public url whatever the viewer; the others none", async () => {
+    const p = await panel(true, client, direct);
+    const want = { url: "https://notes.lan.example.com:8443/docs", space: "space-1" };
+    const remote = (await p.get("/api/apps", loopback, viaTunnel)).apps;
+    expect(byName(remote, "notes")).toMatchObject({ url: "https://notes.example.com/docs", direct: want });
+    const local = (await p.get("/api/apps", loopback)).apps;
+    expect(byName(local, "notes")).toMatchObject({ url: "http://127.0.0.1:8712/docs", direct: want });
+    expect(byName(local, "usage").direct).toBeUndefined();
+    expect(byName(local, "david/notes").direct).toBeUndefined();
+    expect((await p.get("/api/apps/notes", loopback, viaTunnel)).app.direct).toEqual(want);
+    expect(byName((await on.get("/api/apps", loopback)).apps, "notes").direct).toBeUndefined();
+  });
+
+  test("it reaches the peer snapshot, and a hub's /api/apps passes it on unchanged", async () => {
+    const p = await panel(true, client, direct);
+    const empty = () => Response.json({ ok: true, agents: [] });
+    const agents = new Proxy({}, { get: () => ({ GET: empty, POST: empty }) });
+    const serve = createPeerServeRoutes({ token: "s3cret", name: "box", panel: p.routes as never, agents: agents as never }) as unknown as Record<string, Record<string, H>>;
+    const req = Object.assign(new Request("http://127.0.0.1:8700/api/peer/snapshot", { headers: { authorization: "Bearer s3cret" } }), { params: {} });
+    const snap = (await (await serve["/api/peer/snapshot"]!.GET!(req, loopback))!.json()) as Body;
+    expect(byName(snap.apps, "notes").direct).toEqual({ url: "https://notes.lan.example.com:8443/docs", space: "space-1" });
+    const merged = mergeApps("box", snap, new Set(), false);
+    // The hub runs none of these apps (one opening the same url would be the same tile).
+    const hub = { registry: new AppRegistry() };
+    const peers = { apps: () => merged, widgets: () => [], services: () => [], status: () => [], agents: () => [] } as unknown as PeerHub;
+    const hubRoutes = createPanelRoutes({
+      ws: workspacePaths(await mkdtemp(join(tmpdir(), "space-hub-"))), registry: hub.registry, layout: new LayoutStore(new Database(":memory:")), widgets: new WidgetFeed(hub.registry, { fetch: fakeFetch }),
+      health: new HealthProbe({ fetch: fakeFetch }), onCreate: async () => {}, onRemove: async () => {}, fetch: fakeFetch, peers,
+    }) as unknown as Record<string, Record<string, H>>;
+    const list = (await (await hubRoutes["/api/apps"]!.GET!(Object.assign(new Request("https://space.example.com/api/apps", { headers: viaTunnel }), { params: {} }), undefined))!.json()) as Body;
+    expect(byName(list.apps, "box/notes")).toMatchObject({ peer: "box", url: "https://notes.example.com/docs", direct: { url: "https://notes.lan.example.com:8443/docs", space: "space-1" } });
   });
 });
 

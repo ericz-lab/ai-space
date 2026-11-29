@@ -195,7 +195,8 @@ export class PackageLinks {
   private async handle(id: string, meta: unknown, body: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<Response> {
     const c = this.connections.get(id);
     if (!c?.enabled) return Response.json({ error: "connection revoked" }, { status: 403 });
-    const m = mapping(meta, "request", ["operation", "app", "path", "method", "headers", "socket"]);
+    // `local`: an `open` for a viewer whose browser runs on this machine (gateway.ts `openFor`).
+    const m = mapping(meta, "request", ["operation", "app", "path", "method", "headers", "socket", "local"]);
     // What this Space shares with the other: its apps, and what it lets the other do through `peer` (none, some scopes, or full trust).
     if (m.operation === "catalogue") return Response.json({ spaceId: this.connections.spaceId, ...(this.options.name ? { name: this.options.name } : {}), apps: this.options.apps().filter((a) => this.connections.allows(id, a.app)), peer: { scopes: grantedScopes(c), fullTrust: c.fullTrust } });
     if (m.operation === "peer") return this.peer ? this.peer(c, m, body, signal) : Response.json({ ok: false, error: "peer API not available" }, { status: 404 });
