@@ -12,13 +12,14 @@ The window is the web panel (`src/web`), with a bar above it.
 
 - **The panel is the client's interface.** The client bundles the panel's own page
   (`src/web/main.tsx` and `styles.css`, unchanged) and shows it for the Space on show: its
-  screens with the dock and edge navigation, the library, the command box, tiles, widgets, the
-  inbox, chat, terminal and settings windows, its themes and its words. The client draws no
-  launcher of its own.
+  screens with edge navigation, the library, the command box, tiles, widgets, the inbox, chat,
+  terminal and settings windows, its themes and its words. The client draws no launcher of its
+  own; the library and the screens are reached from the bar ([The Library and the Panel](#the-library-and-the-panel)).
 - **The bar** is what a browser tab does not have:
   - the Space switcher, with the Space's state (a system menu of the saved Spaces, plus Edit
     Connections);
-  - the tabs: the panel first, with the unread count, then each app opened as a tab;
+  - the tabs: the Library, the Panel (the screens, with the unread count and, while it is shown,
+    a dot per screen and ＋ for a new one), then each app opened as a tab;
   - the shown tab's Back, Forward, Reload and Open in Browser;
   - Preferences;
   - on Windows and Linux, the window's own buttons (the window has no frame there).
@@ -88,8 +89,52 @@ Because each Space is its own origin, the panel's own storage (its theme, langua
 section) is per Space. The panel's frame has no preload, so it cannot reach the window's bridge.
 
 The panel's language follows the client's when Preferences names one. Each change is applied
-once, and the panel's own language picker stands otherwise. The panel's "system" appearance
-follows Preferences › Appearance. The panel's presets stay the panel's.
+once, and the panel's own language picker stands otherwise. The light/dark mode is one for the
+client and its panels, and the panel's theme is the window's too
+([The panel's theme in the window](#the-panels-theme-in-the-window)).
+
+### The Library and the Panel
+
+The panel's page is one row: the library on the left, then the screens. In the client the library
+is its own entry in the bar, and the Panel tab is the screens only (`src/renderer/panel/host.ts`,
+`src/renderer/shell/TopBar.tsx`):
+
+- The client's panel page marks its root `data-panel-host="desktop"` before the panel runs. The
+  panel then keeps the library out of the row (←/→, a swipe and the edges move between the screens
+  only, the first and last screen are the ends), draws no dock and no first-use hint, and says on
+  its root which page it shows and how many screens it has ([panel.md](panel.md#screens)). That is
+  the one hook the client needs in `src/web`.
+- The panel's page posts that to the window's page (`postMessage` to the shell's origin, checked
+  there to come from a panel frame of that Space). The bar marks **Library** or **Panel** from it;
+  with an app's tab in front neither is marked.
+- **Library** (the bar, or Library ⇧⌘L / Ctrl+Shift+L in the Space menu) shows the library: the
+  panel's `#library` [page link](panel.md#panel-links). **Panel** shows the screen shown last
+  (`#screen`), Screens ⇧⌘M the first (`#screen=1`). Both bring the panel to the front over an app's
+  tab.
+- While the Panel is shown its tab carries a dot per screen (when there is more than one; the one on
+  show filled, a click goes there) and ＋, which makes an empty screen and shows it (`#new-screen`;
+  also Space › New Screen). The panel's right edge on the last screen still offers ＋ too.
+- Previous and Next Page (⌥⌘← / ⌥⌘→) press the panel's arrows, so they stop at the ends. A sideways
+  two-finger swipe on a trackpad does the same: the wheel's sideways deltas of one gesture past 90 px
+  turn one page, once per gesture, unless what is under the pointer scrolls sideways itself.
+- Search stays Cmd/Ctrl+F (Space menu) and the command box on home.
+
+### The panel's theme in the window
+
+The panel's appearance (its mode and theme, saved in the panel's own storage) is the window's:
+
+- The panel's page posts its scheme and the tokens it paints on its root whenever they change. The
+  window's page puts them on its own root, so the bar, Preferences and the client's cards wear the
+  panel's theme as soon as it is picked or previewed. The last ones per Space are kept in the
+  window page's storage, so a start has them before the panel loads.
+- A light/dark mode picked in the panel's Settings becomes Preferences › Appearance (`panel.mode`),
+  so the system scheme of every page follows: app tabs, Quick Chat (which also takes the panel's
+  theme from the shared storage of the Space's origin), the floating ball, the desk pet and the voice
+  overlay.
+- Preferences › Appearance reaches every loaded panel at once (`__aispaceDesktop.setMode`): a panel
+  that saved a mode of its own takes the client's and paints it; one that saved none follows the
+  system scheme, which is the client's. A panel that loads later takes it before it paints
+  (`?desktop-mode=`).
 
 ## Signing in
 
@@ -160,8 +205,9 @@ With no saved Space the window offers two ways in:
   on the panel through what it already answers to (`src/main/panel-commands.ts`):
   - Inbox, Chat, Terminal and Settings set the panel's fragment links (`#inbox`, …).
   - Search presses Mod+K.
-  - Previous and Next Page press the arrow keys.
-  - Home is the library (the leftmost page), and Screens is the first screen.
+  - Previous and Next Page press the arrow keys (between the screens only).
+  - Library, Screens and New Screen set the panel's page links (`#library`, `#screen=1`,
+    `#new-screen`), see [The Library and the Panel](#the-library-and-the-panel).
 - **Tray / menu bar icon** (`src/main/features/tray.ts`, `src/main/tray-menu.ts`). For each saved
   Space it shows:
   - its state: Sign In…, Offline, or "N working";
@@ -177,6 +223,15 @@ With no saved Space the window offers two ways in:
   - an overlay dot on the taskbar button on Windows, with the count in its tooltip;
   - `app.setBadgeCount` on Linux launchers that support it.
 - **Refresh.** Every Space is looked at again every 30 seconds and when the computer wakes.
+- **The bar and the window's states.** The bar is 44 px high, its row level with the traffic lights
+  (at 16 px, 12 px high). On macOS it leaves 84 px for them, except in full screen, where macOS hides
+  them: the main process passes `enter-full-screen`/`leave-full-screen` to the page and the switcher
+  then starts at the bar's normal 10 px. On macOS the height and that room are divided by the page's
+  zoom, so they stay level with the lights at any zoom. On Windows and Linux the drawn Maximize
+  button becomes Restore while the window is maximized (`maximize`/`unmaximize`). The idea is
+  Magpie's (`yetone/magpie`, Wails): the page draws the bar under a hidden title bar, its sizes kept
+  in screen points with `--zoom`, and the window's state pushed to the page for the Windows
+  caption's Restore glyph; Magpie keeps its 96 px inset in full screen, this bar does not.
 - **Window.** Closing the window hides it (the client keeps running while the tray icon is on, and
   always on macOS). The Dock or taskbar opens it again. There is a single instance.
 - **`aispace://` links.** The client registers for them (`package.ts` declares the scheme too):
@@ -489,7 +544,9 @@ no fixture for.
 - **Tests** (`bun run electron:check`) check the pure rules and the main services against the fake
   Space. They run without Electron.
 - **Screenshots** (`bun run electron:shots`) draw every page in light and dark, with the Windows
-  and Linux bars. `bun run ornament-shots` (in `desktop/electron`) draws the floating ball (closed,
+  and Linux bars: among them the Panel on home and on its second screen, the Library entry, the bar
+  as in full screen (`--full-screen-layout`: a hidden run cannot go full screen, so the bar is drawn
+  without the traffic lights as macOS shows it there) and at 125 % (`--zoom=1.25`). `bun run ornament-shots` (in `desktop/electron`) draws the floating ball (closed,
   open, a section pointed at, an empty section, a picture over Keep) and the desk pet in each mood,
   on a neutral backdrop, into `dist/shots/ornaments`. Two driven runs there check the ball with Quick
   Chat (`[drive] ok|fail`): a click on Keep and a picture dropped on Todo each open Quick Chat beside
@@ -499,6 +556,14 @@ no fixture for.
   what it found:
   - the Space's own sign-in and the access layer's sign-in;
   - the menu's panel commands;
+  - `screens`: the Library and the Panel in the bar (two screens on the fake Space): Next and
+    Previous Page stop at the ends and never reach the library, the bar's Library and Panel and the
+    menu's Library, a dot, a swipe (wheel events), New Screen, an app's tab in front (neither
+    marked), and no dock, hint or left edge on home;
+  - `theme` (no forced appearance): Dark and the Warm theme picked in the panel's Settings change the
+    panel's tokens at once and the window's with them (Preferences becomes Dark), Preferences ›
+    Light reaches the panel at once, and a panel loaded again keeps both;
+  - `maximize` (with `--platform=win32|linux`): the middle window button says Restore;
   - `terminal`: a session in the panel's terminal, typing, the echo on screen, a socket let go when
     its stream is aborted and when the panel loads again;
   - `voice` (with `--fake-media`, Chromium's made-up microphone): the command box's mic button
@@ -531,7 +596,8 @@ no fixture for.
   folder or URL, never the release's.
 - **What a person checks**: a real click on the Dock icon and the menu bar icon, a shortcut typed on
   the keyboard (a synthetic key event does not reach the system's menu), a link opened from another
-  app, the system's microphone prompt, and Windows and Linux.
+  app, the system's microphone prompt, a real two-finger swipe on a trackpad, real full screen
+  (the traffic lights gone), and Windows and Linux.
 
 ## Releases and updates
 
