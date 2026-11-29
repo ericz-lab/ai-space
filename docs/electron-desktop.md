@@ -232,3 +232,131 @@ no fixture for.
 - **What a person checks**: a real click on the Dock icon and the menu bar icon, a shortcut typed on
   the keyboard (a synthetic key event does not reach the system's menu), a link opened from another
   app, the system's microphone prompt, and Windows and Linux.
+
+## Releases and updates
+
+Every release builds the client for macOS (arm64, x64), Windows (x64, arm64) and Linux (x64, arm64)
+with `release/electron.ts`; while the native clients are AI Space Desktop its files are attached as
+`ai-space-desktop-electron-…`, and one line, `DESKTOP_CLIENT` in `release/manifest.ts`, makes it AI
+Space Desktop ([release.md](release.md#the-electron-app)). Its `package.json` carries the
+repository's version, rewritten by `bun run set-version` with the other copies.
+
+**Updates.** The native Windows client replaced its installed copy when a newer download ran; the
+Mac and Linux clients were updated by hand. This client does not update itself yet. The plan, in
+two steps:
+
+1. **"A newer version is available"** in Preferences › About (to build in `src/main/features/`,
+   with its words and its section):
+   - It reads the latest release's `manifest.json`: `https://bucket.ai-space.me/releases/latest/manifest.json`
+     first, `https://github.com/ericz-lab/ai-space/releases/latest/download/manifest.json` when the
+     mirror does not answer. No token, no cookies, no Space involved.
+   - When: once at start, then every 24 hours, and on "Check Now" in About. A failure is logged and
+     shown in About as "Could not check", never as a dialog.
+   - Newer: the manifest's `version` is a higher x.y.z than the client's own (`ctx.version`); a
+     client whose version has a `-` suffix (a `-dev.<sha>` build) never offers one.
+   - The file: when the manifest's `desktop` is `"electron"`, the stable name
+     `ai-space-desktop-<os>-<arch>.<ext>`; when it is `"native"` (or missing), the `artifacts` entry
+     `ai-space-desktop-electron-<version>-<os>-<arch>[-unsigned].<ext>`, and none when there is no
+     such entry. `<ext>` is `.dmg` on macOS, `.exe` on Windows, and on Linux `.AppImage` when the
+     client runs from one (`APPIMAGE` is set), else `.tar.gz`.
+   - What it does: About shows "AI Space Desktop <version> is available" with Download, which opens
+     the file's URL on the mirror in the browser (`shell.openExternal`); nothing is downloaded or
+     replaced by the client. With Preferences' tray on, the tray menu gets the same item.
+   - Words in en and zh; a test against a manifest fixture for each system and both values of
+     `desktop`.
+2. **electron-updater** later, once the Mac build is signed and notarized (Squirrel.Mac refuses an
+   unsigned app). electron-builder already writes what it needs (`latest-mac.yml`, `latest.yml`,
+   `latest-linux.yml` and `.blockmap`s next to the files, and the Mac `.zip`); `release/electron.ts`
+   copies only the installers today, so that step also publishes those files and points the
+   updater at the mirror. Linux updates only the AppImage; the tarball stays manual.
+
+## Retiring the native clients
+
+Flipping `DESKTOP_CLIENT` stops building the native clients; deleting them is a later, separate
+change, done once the Electron client has shipped as AI Space Desktop in a release. It can be done
+from this list in order (paths are from the repository root). Verify with `git grep -n -E
+"desktop/(macos|linux|windows)|macos-desktop|linux-desktop|windows-desktop"` at the end: what is left
+should be historical mentions only.
+
+**1. Move what others still use.**
+
+- The iPhone client's shared Swift files, from `desktop/macos/AISpace/` to `mobile/ios/AISpace/Shared/`
+  (keeping their names): `Services/Connection.swift`, `ConnectionStore.swift`, `SpaceCheck.swift`,
+  `SpaceAPI.swift`, `SpaceModels.swift`, `OmniboxRules.swift`, `ChatImage.swift`, `ChatMarkdown.swift`,
+  `ChatStream.swift`, `DesktopRules.swift`, `PetRules.swift`, `Web/NavigationPolicy.swift`,
+  `Web/WebCookieSession.swift`. Update `mobile/ios/project.yml` (both targets' `../../desktop/macos/…`
+  paths, the `Shared` group), `mobile/ios/scripts/sources.sh` (`SHARED_DIR`, its comment) and
+  `mobile/ios/README.md`.
+- Their tests, from `desktop/macos/AISpaceTests/` to `mobile/ios/AISpaceTests/`: `ChatImageTests`,
+  `ChatMarkdownTests`, `ChatStreamTests`, `ConnectionRulesTests`, `ConnectionStoreTests`,
+  `DesktopRulesTests`, `NavigationPolicyTests`, `OmniboxRulesTests`, `PetRulesTests`,
+  `SpaceCheckTests`, `VoiceLanguageTests` (each one that tests only moved files; `mobile/ios/scripts/test.sh` compiles them).
+- The Electron client's core, from `desktop/linux/src/core/` to `desktop/electron/src/core/`:
+  `agents.ts`, `catalogue.ts`, `check.ts`, `connections.ts`, `desktop.ts`, `first-launch.ts`,
+  `i18n.ts`, `navigation.ts`, `peer.ts`, `url.ts`, with `first-launch.test.ts`, `peer.test.ts` and
+  the cases of `core.test.ts` for those files (it also tests `format.ts`, `markdown.ts` and `sse.ts`,
+  which go). Fix their `../../../../src/...` imports (one level less), every
+  `../../../linux/src/core/` import in `desktop/electron/src` (`git grep -n "linux/src/core" desktop/electron`),
+  `desktop/electron/tsconfig.json` if needed, and `desktop/electron/README.md` ("Shared code is
+  imported where it lives").
+
+**2. Delete.** `desktop/macos/` (with `ShareExtension/`), `desktop/linux/`, `desktop/windows/`,
+`release/linux.ts`, `release/windows.ts`, `docs/macos-desktop.md`, `docs/linux-desktop.md`,
+`docs/windows-desktop.md` (or keep each as a short page saying it is retired and pointing here).
+
+**3. Update every reference.**
+
+- `package.json` scripts: remove `release:client`, `release:linux`, `release:windows`,
+  `desktop:build`, `desktop:test`, `desktop:share:build`, `desktop:xcode`, `linux:build`, `linux:run`,
+  `linux:install`, `linux:soak`, `windows:build`, `windows:icon`, `windows:test`.
+- `.github/workflows/check.yml`: remove the `windows` job (Windows client); in `native`, drop
+  `desktop/macos/scripts/test.sh` and `CONFIG=release desktop/macos/scripts/build.sh`, keep
+  `mobile/ios/scripts/test.sh`, rename it "iPhone client"; fix the file's first comment.
+- `.github/workflows/release.yml`: remove the jobs `client`, `linux`, `windows`, them from the
+  `release` job's `needs` and from the download `pattern`; remove the `desktop` output of `version`
+  and the first comment's paragraph on the switch.
+- `release/manifest.ts`: remove `DesktopClient`, `DESKTOP_CLIENT`, `desktopProblems` and the native
+  branches of `notes()` (GTK tarball, Windows program file, native Mac DMG); `electronPrefix()` becomes
+  the constant `ai-space-desktop`; drop `desktop` from `Manifest` or keep it fixed at `"electron"`
+  for the update check above (decide with step 1 of Updates). `release/electron.ts` follows.
+- `release/release.test.ts`: the imports of `linux.ts` and `windows.ts` and their name cases, the test
+  "leaves the Linux and Windows apps out too", the shell-syntax list's
+  `desktop/macos/scripts/package.sh`, `desktop/linux/install.sh`, `desktop/linux/ai-space.sh`, and
+  the native position of the Electron tests. `release/get.test.ts` and `get-ps1.test.ts` keep their
+  fixtures (names a release may still carry).
+- `src/space/version.ts`: remove the copies `desktop/macos/AISpace/Info.plist`,
+  `desktop/macos/project.yml`, `desktop/windows/Directory.Build.props`; its comment ("the native
+  projects", the Xcode note stays for the iPhone).
+- `src/space/feedback/client.ts` and `context.test.ts`: this client sends `AISpaceDesktop/<v>` and,
+  on Windows and Linux, `AISpaceWindows/<v>` / `AISpaceLinux/<v>`, so the tokens stay; rewrite the
+  comment (lines 4–6: "the native clients", WebKitGTK, WebView2) to name the Electron client, and
+  decide whether the labels "Mac client", "Linux client", "Windows client" stay.
+- Comments in `src/web` and `src/space` that point at the native ports: `src/web/Pet.tsx` (line 7)
+  and `src/web/pet-claude.test.ts` (lines 24–25, which reads `PetRules.swift`: its new path under
+  `mobile/ios`), `src/web/messages.ts` (line 2, "desktop/linux"), `src/web/widget-layout.ts`
+  (line 6), `src/web/widget-rules.ts` (lines 4–5), `src/web/widget-interact.ts` (line 4),
+  `src/web/call-trace.ts` (line 6), `src/web/styles.css` (line 2014, "as on the Mac client"),
+  `src/space/shortcuts/ranking.ts` (lines 11–12, `OmniboxRules.swift`, now the iPhone's). The
+  mentions of "native clients" in `src/web/shortcuts.ts`, `Shortcuts.tsx`, `src/space/panel/api.ts`
+  and `panel.test.ts` still hold for the phones.
+- `.gitignore`: `desktop/macos/AISpace.xcodeproj/`, `desktop/windows/**/bin/`, `desktop/windows/**/obj/`.
+- Android comments that name the Mac client's files: `mobile/android/.../core/VoiceModels.kt`
+  (lines 7, 51), `.../test/.../DesktopTests.kt` (line 16); `mobile/ios/AISpace/Views/PetView.swift`.
+- Docs: `AGENTS.md` (the map's `desktop/macos/`, `desktop/macos/ShareExtension/`, `desktop/linux/`,
+  `desktop/windows/` entries and the electron entry's "imports `desktop/linux/src/core/`", the
+  `docs/` entry's native client pages, the `release/` entry's `linux.ts`, `windows.ts` and Mac DMG,
+  Validation's `desktop/windows/` line); `README.md` and `README.zh-CN.md` (the Desktop apps line);
+  `NOTICE.md` (the agent icons row under `desktop/macos/AISpace/Resources/`, SwiftTerm "the Mac and
+  iPhone clients", @xterm "the Linux client", the build files sentence); `docs/release.md` (what a
+  release contains, the run's steps 3–4, Linux app, Windows app, the native checks before
+  publishing, the switch section), `docs/editions.md` (Client edition, the install progress bar's
+  three implementations, which become the Electron client's and the iPhone's), this file's first
+  paragraph and "What changed from the native clients' model", and the mentions in
+  `docs/app-spec.md`, `events.md`, `i18n.md`, `install.md`, `orders.md`, `panel.md`, `peers.md`,
+  `speech.md`.
+
+**4. Outside this repository**: the landing's download words (`app-src/ai-space-landing`), the
+mirror's content types and the download counter's pattern ([release.md](release.md#the-switch)).
+
+Then `HOME=$(mktemp -d) bun run check`, `bun run electron:check`, `mobile/ios/scripts/test.sh` on a
+Mac, and a dispatched release run.

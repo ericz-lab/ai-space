@@ -13,7 +13,8 @@ A release carries two products, and their files say which is which
 | Name people see | Edition in this document | Files |
 | --- | --- | --- |
 | **AI Space** | Server: the service with its web panel, installed by one command | `ai-space-<version>-<os>-<arch>.tar.gz` |
-| **AI Space Desktop** | Client: the native app, which connects to an AI Space | `ai-space-desktop-<version>-<os>-<arch>.{dmg,tar.gz,zip}` |
+| **AI Space Desktop** | Client: the native app, which connects to an AI Space | `ai-space-desktop-<version>-<os>-<arch>.{dmg,tar.gz,exe}` |
+| (preview) | Client: the Electron app meant to replace the native ones | `ai-space-desktop-electron-<version>-<os>-<arch>.{dmg,zip,exe,AppImage,tar.gz}` |
 
 A third edition, Local (a desktop app that carried the service and managed it through
 `space local`), was retired on 2026-11-24 and its code removed. The desktop app instead looks for
@@ -107,13 +108,36 @@ still need Access in front of them ([auth.md](auth.md#not-done-yet)).
 
 ## AI Space Client
 
-**Contains** the native client: the Mac app (`desktop/macos/`), the Linux app (`desktop/linux/`),
-the Windows app (`desktop/windows/`), the
+**Contains** the client: on computers the native Mac app (`desktop/macos/`), Linux app
+(`desktop/linux/`) and Windows app (`desktop/windows/`), and the Electron client
+(`desktop/electron/`, [electron-desktop.md](electron-desktop.md)) that is to replace all three; the
 iPhone app (`mobile/ios/`), the Android app (`mobile/android/`).
+
+**The Electron client** is one codebase for macOS, Windows and Linux: the web panel in a window of
+its own, with a bar for Spaces and app tabs. Every release builds it on all three systems and
+attaches it as `ai-space-desktop-electron-…`; one switch, `DESKTOP_CLIENT` in
+`release/manifest.ts`, makes it AI Space Desktop, with the download names the native clients have
+now, and stops building them ([release.md](release.md#the-electron-app)). The native clients are
+then retired: no longer built or published, while their folders stay until a later change removes
+them. Retired does not yet mean deleted, because three things still depend on those folders:
+
+- the iPhone client compiles Foundation-only files from `desktop/macos/AISpace/` where they live
+  (`mobile/ios/project.yml`, `mobile/ios/scripts/sources.sh`), and their tests are in
+  `desktop/macos/AISpaceTests/`; they move to `mobile/ios/` first;
+- the Electron client imports ten files of `desktop/linux/src/core/` (connections, URLs, checks,
+  catalogue, first launch, navigation, words); they move under `desktop/electron/` with their tests;
+- `src/web` and `src/space` have tests and comments that read or name the native clients' files
+  (the pet table in `PetRules.swift`, the Linux client's widget rules), and the version writer
+  rewrites their copies of the version.
+
+The concrete list for that change is
+[electron-desktop.md](electron-desktop.md#retiring-the-native-clients).
 
 **Installs** as a signed, notarized `.app` in a `.dmg` on the Mac, and from a tarball whose
 `install.sh` installs it for the user on Linux ([linux-desktop.md](linux-desktop.md)), and from a
-zip whose program installs itself for the user on Windows ([windows-desktop.md](windows-desktop.md)).
+program file that installs itself for the user on Windows ([windows-desktop.md](windows-desktop.md)).
+The Electron client installs from a DMG on the Mac, an NSIS installer on Windows and an AppImage or
+a tarball on Linux.
 Phones install through their stores or a test channel.
 
 **Phones are Client only.** iOS and Android do not get a Server edition: a phone cannot keep the
@@ -136,7 +160,8 @@ no Git and no developer tools on the client machine.
 behind its access layer. A connection counts only after the client has checked the panel and a known
 API answer, not because a port answered ([macos-desktop.md](macos-desktop.md#connections-and-first-launch)).
 
-**Today:** the Mac, Linux, Windows and iPhone clients connect to existing Spaces. A release tag
+**Today:** the Mac, Linux, Windows and iPhone clients connect to existing Spaces, and the Electron
+client is built for macOS (arm64, x64), Windows and Linux (x64, arm64) as a preview. A release tag
 builds the Linux app into tarballs and the Windows app into one `.exe` per CPU (not signed yet), for x64 and
 arm64, and the Mac app into a `.dmg`, signed and notarized once the Developer ID secrets are configured
 ([release.md](release.md)). Missing: the Developer ID certificate itself, the Share extension in

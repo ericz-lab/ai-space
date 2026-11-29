@@ -27,6 +27,8 @@ export const VERSION_COPIES: VersionCopy[] = [
   { path: "mobile/ios/scripts/build.sh", pattern: /(s\/\$\(MARKETING_VERSION\)\/)([^/]+)(\/)/ },
   { path: "mobile/android/app/build.gradle.kts", pattern: /(versionName = ")([^"]+)(")/ },
   { path: "desktop/windows/Directory.Build.props", pattern: /(<Version>)([^<]+)(<\/Version>)/ },
+  // The Electron client builds and packages with the root version; its own package.json keeps an equal copy.
+  { path: "desktop/electron/package.json", pattern: /("version":\s*")([^"]+)(")/ },
 ];
 
 /** Every version a copy holds; empty when the pattern no longer matches the file. */

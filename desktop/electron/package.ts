@@ -1,5 +1,5 @@
 /**
- * `bun desktop/electron/package.ts [--dir] [--mac|--win|--linux]`: package the built client
+ * `bun desktop/electron/package.ts [--dir] [--mac|--win|--linux] [--arch x64|arm64]`: package the built client
  * (dist/, from build.ts) with electron-builder into desktop/electron/release/.
  *
  *   macOS    dmg + zip, arm64 and x64
@@ -7,10 +7,12 @@
  *   Linux    AppImage + tar.gz, x64 and arm64
  *
  * `--dir` makes only the unpacked app for this machine (no installer), which is what can be
- * checked on one Mac. Without a platform flag it packages for the system it runs on. The name,
+ * checked on one Mac. Without a platform flag it packages for the system it runs on. `--arch`
+ * keeps one CPU's packages only (release/electron.ts builds each CPU on its own runner). The name,
  * id and executable come from src/brand.ts; the version is the repository's (root package.json).
  * Signing: unsigned unless electron-builder's own variables name an identity (CSC_NAME /
- * CSC_LINK on macOS, CSC_LINK on Windows); notarization is not set up. Release CI is a later step.
+ * CSC_LINK on macOS, CSC_LINK on Windows), and notarized when APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD
+ * and APPLE_TEAM_ID are set; release/electron.ts sets them from the release's secrets.
  *
  * The `aispace://` scheme is registered with the system by the package (macOS Info.plist, the NSIS
  * installer, the Linux .desktop file). macOS gets the microphone's usage text (a Space's voice
@@ -24,6 +26,8 @@ const HERE = import.meta.dir;
 const ROOT = resolve(HERE, "..", "..");
 const argv = process.argv.slice(2);
 const dirOnly = argv.includes("--dir");
+const onlyArch = argv.includes("--arch") ? argv[argv.indexOf("--arch") + 1] : undefined;
+if (onlyArch !== undefined && onlyArch !== "x64" && onlyArch !== "arm64") throw new Error("--arch is x64 or arm64");
 
 async function icons(): Promise<string> {
   const out = join(HERE, "build", "icons");
@@ -74,10 +78,16 @@ export function config(version: string, iconDir: string): Configuration {
   };
 }
 
+/** The same configuration with every target of every system built for `arch` only. */
+export function forArch(c: Configuration, arch: "x64" | "arm64"): Configuration {
+  const pin = <T>(t: T): T => (Array.isArray(t) ? (t.map((x: unknown) => (typeof x === "string" ? { target: x, arch: [arch] } : { ...(x as object), arch: [arch] })) as T) : t);
+  return { ...c, mac: { ...c.mac, target: pin(c.mac?.target) }, win: { ...c.win, target: pin(c.win?.target) }, linux: { ...c.linux, target: pin(c.linux?.target) } };
+}
+
 if (import.meta.main) {
   const version = ((await Bun.file(join(ROOT, "package.json")).json()) as { version: string }).version;
   const iconDir = await icons();
   const platform = argv.includes("--mac") ? Platform.MAC : argv.includes("--win") ? Platform.WINDOWS : argv.includes("--linux") ? Platform.LINUX : Platform.current();
-  const out = await build({ projectDir: HERE, targets: platform.createTarget(), config: config(version, iconDir), publish: "never" });
+  const out = await build({ projectDir: HERE, targets: platform.createTarget(), config: onlyArch ? forArch(config(version, iconDir), onlyArch) : config(version, iconDir), publish: "never" });
   console.log(out.join("\n") || join(HERE, "release"));
 }
