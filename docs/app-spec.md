@@ -734,6 +734,19 @@ The built-in apps share one stylesheet, served at `/_space/ui.css`; a page that 
 
 Before shipping a page, look at it at 1440 px and 375 px wide, in both languages and both themes: nothing frames the app, every string switches, and the theme button cycles and survives a reload.
 
+### Pages with a message box
+
+A page where the person types a message to an agent or a model (a chat, a "tell it what to change" box) is checked against four more rules before it ships, whether it mounts the space's chat widget ([Chat](#chat)) or builds its own box. They were all missing from the first version of an app that built its own (web-slides, 2026-11), and each had to be asked for by hand.
+
+| # | Rule | How to check | Passes when |
+| --- | --- | --- | --- |
+| 1 | **Enter sends.** | Type and press Enter; press Shift+Enter; press Enter while an input method is composing (send a `keydown` with `isComposing: true`, or type Chinese with a real input method). | The first sends, the second adds a line, the third does neither. A line next to the box says so. On a touch screen Enter may stay a new line. |
+| 2 | **The model can be picked.** | Look next to the box; pick a model, send, read the answer. | A picker sits by the box. Its options come from the space (`GET /api/agents` `modelOptions` for an agent, the chat widget's own picker for a model chat), never from a list in the app. A choice the space does not offer is refused with a message. The answer names the model that wrote it. |
+| 3 | **Files can be attached.** | Attach a file from the box and send; attach two and remove one. | The message is sent with the file, the file's name shows under the message, the agent's answer used it, and each chosen file can be removed alone before sending. The limits (types, count, size) are visible. |
+| 4 | **The answer keeps the content's language.** | With Chinese content, send a message, then switch the model (another runtime if there is one) and send again. | Both answers are in Chinese. A prompt written for a new session states the language the content is in. |
+
+Rules 1 to 3 can be checked by a browser script; rule 4 needs the answers read. Report each of the four as passed or failed with what was seen; "not checked" is a failure.
+
 ## Full example
 
 ```yaml
