@@ -221,7 +221,8 @@ describe("delegation to an agent on another machine", () => {
     // Edit is acceptEdits there; the picture rode in the chat body.
     expect(turn).toMatchObject({ agent: "space/engineer", runtime: "claude", permissionMode: "acceptEdits", images: 1 });
     expect(link.requests).toContain("POST /api/peer/agents/space/engineer/chat");
-    // show: the steps are the peer's.
+    // show: the steps are the peer's, as the hub has read them off the peer's stream.
+    await seen(del.id);
     const shown = (await (await call(d.token, "GET", `/api/delegations/${del.id}`)).json()) as { tail: string[] };
     expect(shown.tail.length).toBeGreaterThan(0);
     // say: through the peer's steer route; its steer event marks it read.
