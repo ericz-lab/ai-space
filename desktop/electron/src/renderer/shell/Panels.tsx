@@ -43,7 +43,7 @@ function Frame({ conn, on, lang, onDrawn }: { conn: Connection; on: boolean; lan
       <iframe
         ref={ref}
         title={conn.name}
-        src={`${spaceOrigin(conn.id)}/?desktop-lang=${lang}`}
+        src={`${spaceOrigin(conn.id)}/?desktop-lang=${lang}${(s.features.deskPet as { panelPetHidden?: boolean } | undefined)?.panelPetHidden ? "&desktop-pet=off" : ""}`}
         allow={`microphone ${spaceOrigin(conn.id)}; clipboard-write ${spaceOrigin(conn.id)}`}
         onLoad={() => on && setTimeout(onDrawn, 400)}
       />

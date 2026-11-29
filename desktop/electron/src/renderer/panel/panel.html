@@ -7,10 +7,12 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <meta name="theme-color" content="#f6f7fb">
 <link rel="stylesheet" href="/_desktop/panel.css">
+<style>html[data-desktop-pet="off"] .pet { display: none !important; }</style>
 <!-- The web panel (src/web/index.html) as the desktop client serves it. The boot script is the
      panel's own (paint the saved appearance before the bundle runs), plus one step: the client's
      language, when the client names one (`?desktop-lang=`) and it changed since it was last
-     applied, becomes the panel's saved language; the panel's own choice stands otherwise. -->
+     applied, becomes the panel's saved language; the panel's own choice stands otherwise. And
+     `?desktop-pet=off` hides the panel's pet while the client's desk pet is on the desktop or off. -->
 <script>
 (function () {
   try {
@@ -21,8 +23,11 @@
         localStorage.setItem("desktop-lang-applied", want);
       }
     } else if (q.has("desktop-lang")) localStorage.removeItem("desktop-lang-applied");
-    if (q.has("desktop-lang")) {
+    // The desk pet walks on the desktop (or is off): the panel's own pet is not drawn, its setting untouched.
+    if (q.get("desktop-pet") === "off") document.documentElement.dataset.desktopPet = "off";
+    if (q.has("desktop-lang") || q.has("desktop-pet")) {
       q.delete("desktop-lang");
+      q.delete("desktop-pet");
       var rest = q.toString();
       history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
     }

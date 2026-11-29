@@ -6,6 +6,7 @@
  *   preload.cjs               the window's bridge, run sandboxed (src/preload/index.ts)
  *   renderer/shell/           the window's own page: index.html (with its CSP), shell.js, shell.css
  *                             (src/renderer/shell/), served at aispace-ui://shell/
+ *   renderer/shell/ball.*, pet.*  the desktop ornaments (src/renderer/overlay/), with overlay-preload.cjs
  *   renderer/panel/           the web panel (src/web/main.tsx and src/web/styles.css, unchanged):
  *                             panel.html, panel.js, panel.css, served at aispace-ui://space-<id>/
  *                             (the page) and /_desktop/ (its files)
@@ -67,8 +68,24 @@ export async function buildElectron(opts: { minify?: boolean } = {}): Promise<st
   await cp(join(src, "renderer", "shell", "index.html"), join(shell, "index.html"));
   await cp(join(ROOT, "docs", "logo.svg"), join(shell, "logo.svg"));
   await cp(join(src, "renderer", "panel", "panel.html"), join(panel, "panel.html"));
+  await buildOverlays(src, shell, o);
   console.error(`[electron] built ${version} → ${DIST}`);
   return DIST;
+}
+
+/**
+ * The desktop ornaments (src/renderer/overlay/: the floating ball, the desk pet), served beside the
+ * shell's page at aispace-ui://shell/ball.html and pet.html, with their own preload
+ * (overlay-preload.cjs) and the panel's pet sheet (src/web/public/pet-claude.webp).
+ */
+async function buildOverlays(src: string, shell: string, o: { minify: boolean; version: string }): Promise<void> {
+  await bundle(join(src, "preload", "overlay.ts"), DIST, "overlay-preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
+  await rename(DIST, "overlay-preload.js", "overlay-preload.cjs");
+  for (const page of ["ball", "pet"]) {
+    await bundle(join(src, "renderer", "overlay", `${page}.tsx`), shell, page, { ...o, target: "browser", format: "esm" });
+    await cp(join(src, "renderer", "overlay", `${page}.html`), join(shell, `${page}.html`));
+  }
+  await cp(join(ROOT, "src", "web", "public", "pet-claude.webp"), join(shell, "pet-claude.webp"));
 }
 
 async function rename(dir: string, from: string, to: string): Promise<void> {
