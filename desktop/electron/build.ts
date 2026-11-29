@@ -4,11 +4,13 @@
  *
  *   main.cjs                  the main process (src/main/index.ts; `electron` stays external)
  *   preload.cjs               the window's bridge, run sandboxed (src/preload/index.ts)
+ *   quick-chat-preload.cjs    Quick Chat's window's bridge (src/preload/quick-chat.ts)
  *   renderer/shell/           the window's own page: index.html (with its CSP), shell.js, shell.css
  *                             (src/renderer/shell/), served at aispace-ui://shell/
  *   renderer/panel/           the web panel (src/web/main.tsx and src/web/styles.css, unchanged):
  *                             panel.html, panel.js, panel.css, served at aispace-ui://space-<id>/
- *                             (the page) and /_desktop/ (its files)
+ *                             (the page) and /_desktop/ (its files); quick-chat.html, .js, .css beside
+ *                             them: Quick Chat's page, the panel's chat (src/renderer/quick-chat/)
  *
  * The panel's files import react, react-dom, @xterm and croner from the repository's root; this folder has
  * its own node_modules, so those names resolve here (one React for the whole bundle). The version
@@ -62,11 +64,15 @@ export async function buildElectron(opts: { minify?: boolean } = {}): Promise<st
   await rename(DIST, "main.js", "main.cjs");
   await bundle(join(src, "preload", "index.ts"), DIST, "preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
   await rename(DIST, "preload.js", "preload.cjs");
+  await bundle(join(src, "preload", "quick-chat.ts"), DIST, "quick-chat-preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
+  await rename(DIST, "quick-chat-preload.js", "quick-chat-preload.cjs");
   await bundle(join(src, "renderer", "shell", "index.tsx"), shell, "shell", { ...o, target: "browser", format: "esm" });
   await bundle(join(src, "renderer", "panel", "entry.ts"), panel, "panel", { ...o, target: "browser", format: "esm" });
+  await bundle(join(src, "renderer", "quick-chat", "index.tsx"), panel, "quick-chat", { ...o, target: "browser", format: "esm" });
   await cp(join(src, "renderer", "shell", "index.html"), join(shell, "index.html"));
   await cp(join(ROOT, "docs", "logo.svg"), join(shell, "logo.svg"));
   await cp(join(src, "renderer", "panel", "panel.html"), join(panel, "panel.html"));
+  await cp(join(src, "renderer", "quick-chat", "quick-chat.html"), join(panel, "quick-chat.html"));
   console.error(`[electron] built ${version} → ${DIST}`);
   return DIST;
 }

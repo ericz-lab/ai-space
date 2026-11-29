@@ -18,6 +18,9 @@
  *   --local-ports=<p,…>    the ports the first launch asks on this computer instead of the workspace's
  *   --devtools             allow the developer tools (View menu)
  *   --hidden               start in the tray, no window (launch at login passes it)
+ *   --quick-chat           open Quick Chat (also given to the running client: a second start passes it on)
+ *   --quick-chat-shot=<s>  with --screenshot: the picture is of Quick Chat, driven to a state first
+ *                          (empty, typed, streaming, approval, picker)
  */
 import type { Platform } from "./platform.ts";
 
@@ -37,6 +40,8 @@ export type Flags = {
   localPorts?: number[];
   devtools: boolean;
   hidden: boolean;
+  quickChat: boolean;
+  quickChatShot?: string;
 };
 
 export function parseFlags(argv: readonly string[]): Flags {
@@ -70,5 +75,7 @@ export function parseFlags(argv: readonly string[]): Flags {
     ...(value("local-ports") !== undefined ? { localPorts: ports } : {}),
     devtools: has("devtools"),
     hidden: has("hidden"),
+    quickChat: has("quick-chat"),
+    ...(/^[a-z-]{1,32}$/.test(value("quick-chat-shot") ?? "") ? { quickChatShot: value("quick-chat-shot") } : {}),
   };
 }

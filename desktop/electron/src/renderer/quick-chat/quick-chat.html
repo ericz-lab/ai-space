@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quick Chat</title>
+<link rel="stylesheet" href="/_desktop/quick-chat.css">
+<!-- Quick Chat (src/main/features/quick-chat.ts): the web panel's chat in a small window, on the
+     Space's own origin. The boot script is the panel page's own (panel.html): the client's
+     language once it changed, then the saved appearance painted before the bundle runs. -->
+<script>
+(function () {
+  try {
+    var q = new URLSearchParams(location.search), want = q.get("desktop-lang");
+    if (want === "zh" || want === "en") {
+      if (localStorage.getItem("desktop-lang-applied") !== want) {
+        localStorage.setItem("panel-lang", want);
+        localStorage.setItem("desktop-lang-applied", want);
+      }
+    } else if (q.has("desktop-lang")) localStorage.removeItem("desktop-lang-applied");
+    if (q.has("desktop-lang")) {
+      q.delete("desktop-lang");
+      var rest = q.toString();
+      history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
+    }
+  } catch (e) {}
+  try {
+    var root = document.documentElement, dark = matchMedia("(prefers-color-scheme: dark)").matches, scheme;
+    var boot = JSON.parse(localStorage.getItem("panel-appearance-boot") || "null");
+    if (boot && typeof boot === "object") {
+      scheme = boot.mode === "light" || boot.mode === "dark" ? boot.mode : dark ? "dark" : "light";
+      var vars = boot[scheme] || {};
+      for (var k in vars) if (/^--[a-z0-9-]+$/.test(k) && typeof vars[k] === "string") root.style.setProperty(k, vars[k]);
+    } else {
+      var legacy = localStorage.getItem("panel-theme");
+      scheme = legacy === "light" || legacy === "dark" ? legacy : dark ? "dark" : "light";
+    }
+    root.dataset.theme = scheme;
+    root.style.colorScheme = scheme;
+  } catch (e) {}
+})();
+</script>
+</head>
+<body class="qc-body">
+<div id="root"></div>
+<script type="module" src="/_desktop/quick-chat.js"></script>
+</body>
+</html>
