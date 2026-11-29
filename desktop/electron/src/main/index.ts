@@ -770,7 +770,13 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     // address, a click opens it as the app's tab in the Space's session, and the tab's own origin gets
     // the microphone (with --fake-media).
     const js = (code: string) => panelFrame()?.executeJavaScript(code);
-    const href = String(await js(`[...document.querySelectorAll('a')].find((a) => a.innerText.split('\\n').some((l) => l.trim() === 'Clock'))?.href ?? ''`));
+    const clockHref = async () => String(await js(`[...document.querySelectorAll('a')].find((a) => a.innerText.split('\\n').some((l) => l.trim() === 'Clock'))?.href ?? ''`));
+    // The home screen seeds only the first apps; with more in the catalogue the tile is in the library.
+    if (!(await clockHref())) {
+      runPanel({ page: "library" });
+      await sleep(1500);
+    }
+    const href = await clockHref();
     await js(`[...document.querySelectorAll('a')].find((a) => a.innerText.split('\\n').some((l) => l.trim() === 'Clock'))?.click()`);
     await sleep(2500);
     const view = views.tab(sp.conn.id, "app:clock")?.view.webContents;
