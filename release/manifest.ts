@@ -1,6 +1,9 @@
 /**
  * `bun release/manifest.ts <dir> --version V --commit SHA [--run URL]`: what the release job
- * publishes next to the artifacts in <dir> (docs/release.md):
+ * publishes next to the artifacts in <dir> (docs/release.md). A release carries AI Space Desktop
+ * for each system and CPU, with the Server inside it, and no Server archive of its own; beside it
+ * only the two compatibility stubs `install.sh` and `install.ps1` (release/stub-install.sh, .ps1),
+ * where older clients and `curl … | bash` still look, which point to AI Space Desktop.
  *
  *   SHA256SUMS      one `<sha256>  <file>` line per artifact, for `sha256sum -c`
  *   manifest.json   version, commit, the run that built it, every artifact with size and sha256
@@ -68,6 +71,17 @@ function desktopWhat(name: string): string | undefined {
   return undefined;
 }
 
+/** The compatibility stubs a release publishes beside the client (release/stub-install.sh, .ps1). */
+export const STUBS = ["install.sh", "install.ps1"];
+
+/**
+ * The files in a release that are neither AI Space Desktop's (or their stable copies) nor the two
+ * stubs: a Server archive of its own above all, which a release no longer publishes.
+ */
+export function unexpected(list: Artifact[]): string[] {
+  return list.map((a) => a.name).filter((n) => !STUBS.includes(n) && !desktopWhat(n) && !list.some((b) => b.name !== n && stableName(b.name) === n));
+}
+
 export function notes(m: Manifest): string {
   const lines = [`AI Space ${m.version}, built from ${m.commit.slice(0, 12)}${m.run ? ` ([run](${m.run}))` : ""}.`, "", "| File | What it is |", "| --- | --- |"];
   for (const a of m.artifacts) {
@@ -76,11 +90,9 @@ export function notes(m: Manifest): string {
     const desktop = desktopWhat(a.name);
     if (same) what = `The same file as \`${same.name}\`, under a name that stays the same in every release (\`releases/latest/download/${a.name}\`, the ai-space.me download page)`;
     else if (desktop) what = desktop;
-    else if (a.name === "install.sh") what = "The one-command installer: `curl -fsSL https://ai-space.me/install.sh | bash` sends curl here; it installs this release's AI Space for the machine it runs on (docs/release.md#one-command-install)";
-    else if (a.name === "install.ps1") what = "The one-command installer for Windows: `irm https://ai-space.me/install.ps1 | iex` fetches this; it installs this release's AI Space on Windows itself, without WSL (docs/release.md#one-command-install)";
-    else if (/^ai-space-\d.*-windows-/.test(a.name)) what = "AI Space (the service and its web panel) for Windows 10 and 11 (x64), without WSL; the one-command installer fetches it. By hand: unpack, then `powershell -ExecutionPolicy Bypass -File <dir>\\install.ps1` (a Task Scheduler task; docs/release.md)";
-    else if (/^ai-space-\d.*-macos-/.test(a.name)) what = "AI Space (the service and its web panel) for a Mac (Apple silicon); the one-command installer fetches it. By hand: unpack, then `bash <dir>/install.sh` (a LaunchAgent; docs/release.md)";
-    else if (/^ai-space-\d.*-linux-/.test(a.name)) what = "AI Space (the service and its web panel) for Linux; the one-command installer fetches it. By hand: unpack, then `bash <dir>/install.sh` (a systemd user unit; docs/release.md)";
+    else if (a.name === "install.sh") what = "A compatibility stub where `curl -fsSL https://ai-space.me/install.sh \\| bash`, older AI Space Desktop clients and `space upgrade` of older Servers still look: it installs nothing and points to AI Space Desktop, which carries the Server (docs/release.md)";
+    else if (a.name === "install.ps1") what = "The same compatibility stub for Windows (`irm https://ai-space.me/install.ps1 \\| iex`): it installs nothing and points to AI Space Desktop";
+    // A `|` in a cell, even in code, ends it in GitHub's tables unless escaped: the stubs' texts escape theirs.
     lines.push(`| \`${a.name}\` | ${what} |`);
   }
   lines.push("", "Verify a download with `sha256sum -c SHA256SUMS --ignore-missing` (on a Mac: `shasum -a 256 -c`).");
@@ -102,6 +114,8 @@ if (import.meta.main) {
   await addStableNames(dir);
   const list = await artifacts(dir);
   if (!list.length) throw new Error(`${dir}: no artifacts`);
+  const stray = unexpected(list);
+  if (stray.length) throw new Error(`${dir}: a release publishes AI Space Desktop and the install stubs only, not ${stray.join(", ")}`);
   const run = flag("run");
   const m: Manifest = { product: "ai-space", version, commit, ...(run ? { run } : {}), created: new Date().toISOString(), artifacts: list };
   await Bun.write(join(dir, "SHA256SUMS"), sums(list));

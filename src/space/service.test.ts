@@ -12,6 +12,7 @@ import {
   type ServiceDeps,
   ServiceError,
   planUninstall,
+  releaseInstaller,
   renderServerPlist,
   renderServerUnit,
   runUninstall,
@@ -22,6 +23,7 @@ import {
   serviceRestart,
   serviceStatus,
   serviceWorkspace,
+  userPathScript,
   workspaceOfUnit,
 } from "./service.ts";
 import { PLIST_HEAD, plistString } from "./services/plist.ts";
@@ -353,5 +355,27 @@ describe("info", () => {
     expect(rootOfUnit(template, "linux", "/h")).toBe("/h/.ai-space/core");
     expect(rootOfUnit(renderServerPlist(u), "darwin", "/h")).toBe(u.root);
     expect(rootOfUnit('@echo off\r\ncd /d "C:\\Users\\a%%b\\ai-space\\current"\r\n', "win32", "C:\\Users\\a")).toBe("C:\\Users\\a%b\\ai-space\\current");
+  });
+});
+
+// Moved from release/get-ps1.test.ts when the one-command installers were retired.
+describe("a Server archive's installer and the Windows user Path", () => {
+  test("space upgrade runs the installer its system can run", () => {
+    expect(releaseInstaller("linux", {})).toMatchObject({ asset: "install.sh" });
+    expect(releaseInstaller("darwin", {}).argv("/tmp/install.sh")).toEqual(["bash", "/tmp/install.sh"]);
+    const w = releaseInstaller("win32", { SystemRoot: "C:\\Windows" });
+    expect(w.asset).toBe("install.ps1");
+    expect(w.argv("C:\\t\\install.ps1").slice(1)).toEqual(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\t\\install.ps1"]);
+    expect(w.argv("x")[0]).toEndWith("powershell.exe");
+  });
+
+  test("the user's Path is changed only when the directory is to be added or removed, in the registry's own form", () => {
+    const add = userPathScript("add", "C:\\Users\\o'brien\\ai-space\\bin");
+    expect(add).toContain("$dir = 'C:\\Users\\o''brien\\ai-space\\bin'");
+    expect(add).toContain("'DoNotExpandEnvironmentNames'");
+    expect(add).toContain("if (-not $has) { $key.SetValue('Path'");
+    expect(add).not.toContain("GetEnvironmentVariable('Path'");
+    const remove = userPathScript("remove", "C:\\p\\bin");
+    expect(remove).toContain("if ($has) { $key.SetValue('Path', (@($parts | Where-Object { $_ -ne $dir }) -join ';'), $kind) }");
   });
 });
