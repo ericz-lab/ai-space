@@ -25,6 +25,9 @@
  *   --fake-media           a made-up microphone (Chromium's fake device), granted without asking the
  *                          system: the voice flow records without a person or a permission prompt
  *   --local-ports=<p,…>    the ports the first launch asks on this computer instead of the workspace's
+ *   --payload=<dir>        the Server payload (an archive and its payload.json) to install from, instead
+ *                          of the one in the package's resources/space/ (a development run has none:
+ *                          desktop/electron/build/space/<os>-<arch>/ after a package, or a stub's folder)
  *   --devtools             allow the developer tools (View menu)
  *   --hidden               start in the tray, no window (launch at login passes it)
  *   --quick-chat           open Quick Chat (also given to the running client: a second start passes it on)
@@ -52,6 +55,7 @@ export type Flags = {
   shotWait: number;
   drive?: string;
   localPorts?: number[];
+  payload?: string;
   devtools: boolean;
   hidden: boolean;
   fakeMedia: boolean;
@@ -93,6 +97,7 @@ export function parseFlags(argv: readonly string[]): Flags {
     shotWait: Number.isFinite(wait) && wait >= 0 ? wait : 800,
     ...(value("drive") ? { drive: value("drive") } : {}),
     ...(value("local-ports") !== undefined ? { localPorts: ports } : {}),
+    ...(value("payload") ? { payload: value("payload") } : {}),
     devtools: has("devtools"),
     hidden: has("hidden"),
     fakeMedia: has("fake-media"),

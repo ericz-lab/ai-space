@@ -1,5 +1,5 @@
 /**
- * `bun release/electron.ts [--out dist] [--arch x64|arm64] [--dir]`: AI Space Desktop, the Electron
+ * `bun release/electron.ts [--out dist] [--arch x64|arm64] [--dir] [--check-payload <release dir>]`: AI Space Desktop, the Electron
  * client (desktop/electron, docs/electron-desktop.md), packaged for the system this runs on, with the
  * repository's version, named for the release (docs/release.md#ai-space-desktop):
  *
@@ -14,6 +14,11 @@
  * that it builds. It builds with desktop/electron's own build.ts and package.ts, in a process
  * of their own: they need that folder's node_modules (installed here when missing).
  *
+ * Every system's package carries the Server for its CPU (desktop/electron/package.ts builds it with
+ * release/server.ts into resources/space/, docs/release.md#the-server-inside-the-client). After
+ * packaging, `checkPackagedPayload` reads it back from each unpacked app: payload.json, the archive's
+ * SHA-256, and the same version as the client (`--check-payload <dir>` runs only that check).
+ *
  * Signing comes from the environment and is optional:
  *   macOS    SIGN_IDENTITY, the "Developer ID Application: …" identity that
  *            .github/actions/macos-signing put in $RUNNER_TEMP/release.keychain-db, with APPLE_ID,
@@ -25,6 +30,7 @@
  */
 import { copyFile, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { PAYLOAD_JSON, type PayloadInfo, sha256 } from "./server.ts";
 import { SPACE_ROOT } from "../src/space/config.ts";
 import { readVersion } from "../src/space/version.ts";
 import { DESKTOP_PREFIX } from "./manifest.ts";
@@ -96,6 +102,59 @@ async function step(cmd: string[], cwd: string, env: Record<string, string> = {}
   return text;
 }
 
+/**
+ * A file inside an asar archive (electron's format: a pickled JSON header, then the files), or
+ * undefined. Enough to read the packaged client's own package.json without Electron.
+ */
+export async function readAsarFile(asar: string, path: string): Promise<Uint8Array | undefined> {
+  const bytes = await Bun.file(asar).bytes();
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const headerSize = view.getUint32(4, true);
+  const jsonSize = view.getUint32(12, true);
+  const header = JSON.parse(new TextDecoder().decode(bytes.subarray(16, 16 + jsonSize))) as AsarDir;
+  let node: AsarNode | undefined = header;
+  for (const part of path.split("/")) node = node && "files" in node ? node.files[part] : undefined;
+  if (!node || !("offset" in node)) return undefined;
+  const start = 8 + headerSize + Number(node.offset);
+  return bytes.subarray(start, start + node.size);
+}
+type AsarDir = { files: Record<string, AsarNode> };
+type AsarNode = AsarDir | { offset: string; size: number };
+
+/** The `resources` folders of the unpacked apps electron-builder left in `release/`. */
+export async function packagedResources(releaseDir: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const d of (await readdir(releaseDir).catch(() => [] as string[])).filter((n) => /^(mac|win|linux)/.test(n))) {
+    const dir = join(releaseDir, d);
+    if (!(await stat(dir)).isDirectory()) continue;
+    const apps = (await readdir(dir)).filter((n) => n.endsWith(".app"));
+    if (apps.length) out.push(...apps.map((a) => join(dir, a, "Contents", "Resources")));
+    else if (await exists(join(dir, "resources"))) out.push(join(dir, "resources"));
+  }
+  return out;
+}
+
+/**
+ * The Server inside one packaged app: `space/payload.json` names an archive that is there with that
+ * SHA-256, of the client's own version (its app.asar package.json), for `os`. Returns what it found.
+ */
+export async function checkPackagedPayload(resources: string, expect: { version?: string; os?: ElectronOs } = {}): Promise<PayloadInfo & { clientVersion: string }> {
+  const dir = join(resources, "space");
+  const p = (await Bun.file(join(dir, PAYLOAD_JSON)).json().catch(() => undefined)) as PayloadInfo | undefined;
+  if (!p) throw new Error(`${dir}: no ${PAYLOAD_JSON}`);
+  const names = (await readdir(dir)).filter((n) => n !== PAYLOAD_JSON);
+  if (names.length !== 1 || names[0] !== p.file) throw new Error(`${dir}: expected only ${p.file} beside ${PAYLOAD_JSON}, found ${names.join(", ") || "nothing"}`);
+  const got = sha256(await Bun.file(join(dir, p.file)).bytes());
+  if (got !== p.sha256) throw new Error(`${join(dir, p.file)}: SHA-256 ${got}, payload.json says ${p.sha256}`);
+  const pkg = await readAsarFile(join(resources, "app.asar"), "package.json");
+  if (!pkg) throw new Error(`${resources}/app.asar: no package.json`);
+  const clientVersion = (JSON.parse(new TextDecoder().decode(pkg)) as { version: string }).version;
+  if (clientVersion !== p.version) throw new Error(`the client is ${clientVersion} and the Server inside it ${p.version}`);
+  if (expect.version && p.version !== expect.version) throw new Error(`the Server inside is ${p.version}, this release is ${expect.version}`);
+  if (expect.os && p.os !== expect.os) throw new Error(`the Server inside is for ${p.os}, this package for ${expect.os}`);
+  return { ...p, clientVersion };
+}
+
 export async function releaseElectron(opts: { out: string; arch?: ElectronArch; dir?: boolean; root?: string }): Promise<string[]> {
   const root = opts.root ?? SPACE_ROOT;
   const app = join(root, "desktop", "electron");
@@ -109,6 +168,13 @@ export async function releaseElectron(opts: { out: string; arch?: ElectronArch; 
   await step([bun, "build.ts"], app);
   await rm(join(app, "release"), { recursive: true, force: true });
   const printed = await step([bun, "package.ts", "--arch", arch, ...(opts.dir ? ["--dir"] : [])], app, sign.env);
+
+  const resources = await packagedResources(join(app, "release"));
+  if (!resources.length) throw new Error(`${app}/release: no unpacked app to check the Server inside`);
+  for (const r of resources) {
+    const p = await checkPackagedPayload(r, { version, os });
+    console.error(`[electron] ${r}: the Server ${p.version} (${p.commit.slice(0, 12)}, ${p.os}-${p.arch}, ${(p.size / 1e6).toFixed(1)} MB) matches payload.json and the client ${p.clientVersion}`);
+  }
 
   if (opts.dir) {
     const dirs = (await readdir(join(app, "release"))).filter((n) => /^(mac|win|linux)/.test(n));
@@ -148,6 +214,13 @@ if (import.meta.main) {
     const i = argv.indexOf(flag);
     return i >= 0 ? argv[i + 1] : undefined;
   };
+  const only = value("--check-payload");
+  if (only) {
+    const found = await packagedResources(only);
+    if (!found.length) throw new Error(`${only}: no unpacked app`);
+    for (const r of found) console.log(JSON.stringify(await checkPackagedPayload(r, { version: await readVersion(SPACE_ROOT) })));
+    process.exit(0);
+  }
   const arch = value("--arch");
   if (arch !== undefined && arch !== "x64" && arch !== "arm64") throw new Error("--arch is x64 or arm64");
   const files = await releaseElectron({ out: value("--out") ?? join(SPACE_ROOT, "dist"), dir: argv.includes("--dir"), ...(arch ? { arch } : {}) });

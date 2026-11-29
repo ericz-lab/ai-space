@@ -19,7 +19,14 @@
  * input, and holding a key to talk in any app) and the entitlement a signed, hardened build needs
  * to open it. The native key hook of voice (uiohook-napi, src/main/voice-keys.ts) ships its
  * prebuilt .node files; they are unpacked from the asar (a native module cannot load from inside it).
+ *
+ * The Server goes inside, as one file (docs/electron-desktop.md#this-computers-space): for each
+ * system and CPU packaged, release/server.ts builds its archive into build/space/<os>-<arch>/ (or
+ * keeps the one there when it is this tree's, `--if-stale`), and the package carries it with its
+ * payload.json in `resources/space/`. It is never unpacked into the app, so the app's signature
+ * covers it as one opaque file; the client installs from it (src/main/local-space.ts).
  */
+import { readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { build, Platform, type Configuration } from "electron-builder";
 import { BRAND } from "./src/brand.ts";
@@ -39,6 +46,33 @@ async function icons(): Promise<string> {
   return out;
 }
 
+/** electron-builder's name of a system (its `${os}`), and the Server archive's. */
+const SYSTEMS = { mac: "macos", win: "windows", linux: "linux" } as const;
+type BuilderOs = keyof typeof SYSTEMS;
+
+/** The folder a system and CPU's Server payload is kept in before it is packaged. */
+export const payloadDir = (os: BuilderOs, arch: "x64" | "arm64") => join(HERE, "build", "space", `${os}-${arch}`);
+
+/** The CPUs a run packages for a system: what its targets build (see `config`), or the one `--arch` names. */
+export function packagedArchs(os: BuilderOs, o: { dirOnly: boolean; onlyArch?: "x64" | "arm64"; hostArch?: string }): ("x64" | "arm64")[] {
+  if (o.onlyArch) return [o.onlyArch];
+  if (o.dirOnly) return [os === "mac" && o.hostArch === "arm64" ? "arm64" : "x64"];
+  return ["arm64", "x64"];
+}
+
+/** Builds (or keeps, when current) the Server payload of each CPU, leaving only its archive and payload.json in its folder. */
+async function payloads(os: BuilderOs, archs: ("x64" | "arm64")[]): Promise<void> {
+  for (const arch of archs) {
+    const dir = payloadDir(os, arch);
+    const p = Bun.spawn([process.execPath, join(ROOT, "release", "server.ts"), "--out", dir, "--os", SYSTEMS[os], "--arch", arch, "--if-stale"], { cwd: ROOT, stdout: "pipe", stderr: "inherit" });
+    const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
+    if (code !== 0) throw new Error(`the Server payload for ${os}-${arch} was not built`);
+    const keep = new Set(["payload.json", out.trim().split(/[\\/]/).pop()!]);
+    for (const n of await readdir(dir)) if (!keep.has(n)) await rm(join(dir, n), { recursive: true, force: true });
+    console.error(`[package] the Server inside ${os}-${arch}: ${out.trim()}`);
+  }
+}
+
 export function config(version: string, iconDir: string): Configuration {
   const both = (target: string, archs: string[]) => ({ target, arch: archs as ("x64" | "arm64")[] });
   return {
@@ -51,6 +85,8 @@ export function config(version: string, iconDir: string): Configuration {
     extraMetadata: { name: BRAND.executable, productName: BRAND.name, version, main: "dist/main.cjs" },
     asar: true,
     asarUnpack: ["**/node_modules/uiohook-napi/**"],
+    // The Server payload of the system and CPU being packaged (electron-builder fills in ${os} and ${arch}).
+    extraResources: [{ from: "build/space/${os}-${arch}", to: "space", filter: ["payload.json", "*.tar.gz"] }],
     artifactName: `${BRAND.executable}-desktop-\${version}-\${os}-\${arch}.\${ext}`,
     mac: {
       target: dirOnly ? [both("dir", [process.arch === "arm64" ? "arm64" : "x64"])] : [both("dmg", ["arm64", "x64"]), both("zip", ["arm64", "x64"])],
@@ -91,6 +127,8 @@ if (import.meta.main) {
   const version = ((await Bun.file(join(ROOT, "package.json")).json()) as { version: string }).version;
   const iconDir = await icons();
   const platform = argv.includes("--mac") ? Platform.MAC : argv.includes("--win") ? Platform.WINDOWS : argv.includes("--linux") ? Platform.LINUX : Platform.current();
+  const os = (platform === Platform.MAC ? "mac" : platform === Platform.WINDOWS ? "win" : "linux") as BuilderOs;
+  await payloads(os, packagedArchs(os, { dirOnly, hostArch: process.arch, ...(onlyArch ? { onlyArch } : {}) }));
   const out = await build({ projectDir: HERE, targets: platform.createTarget(), config: onlyArch ? forArch(config(version, iconDir), onlyArch) : config(version, iconDir), publish: "never" });
   console.log(out.join("\n") || join(HERE, "release"));
 }

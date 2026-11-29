@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addStableNames, artifacts, notes, stableName, sums } from "./manifest.ts";
-import { electronFileName, electronOs, signing } from "./electron.ts";
+import { checkPackagedPayload, electronFileName, electronOs, packagedResources, readAsarFile, signing } from "./electron.ts";
 import { archiveName, bunAsset, fetchBun, included, nativeFiles, parseTarget, runtimeBun, sumOf } from "./server.ts";
 
 describe("the server archive", () => {
@@ -240,6 +240,82 @@ describe("the Electron client's files", () => {
       expect(server.map((l) => l.split("  ")[1])).toEqual(["ai-space-1.0.0-linux-x64.tar.gz"]);
     } finally {
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+/** An asar as Electron writes it: a pickled JSON header, then the files' bytes. */
+function asar(files: Record<string, string>): Uint8Array {
+  const enc = new TextEncoder();
+  const bodies = Object.values(files).map((t) => enc.encode(t));
+  let offset = 0;
+  const entries: Record<string, { size: number; offset: string }> = {};
+  Object.keys(files).forEach((name, i) => {
+    entries[name] = { size: bodies[i]!.byteLength, offset: String(offset) };
+    offset += bodies[i]!.byteLength;
+  });
+  const json = enc.encode(JSON.stringify({ files: entries }));
+  const padded = Math.ceil(json.byteLength / 4) * 4;
+  const headerPickle = 8 + padded;
+  const out = new Uint8Array(8 + headerPickle + offset);
+  const v = new DataView(out.buffer);
+  v.setUint32(0, 4, true);
+  v.setUint32(4, headerPickle, true);
+  v.setUint32(8, headerPickle - 4, true);
+  v.setUint32(12, json.byteLength, true);
+  out.set(json, 16);
+  let at = 8 + headerPickle;
+  for (const b of bodies) {
+    out.set(b, at);
+    at += b.byteLength;
+  }
+  return out;
+}
+
+describe("the Server inside a packaged client", () => {
+  async function app(o: { client?: string; server?: string; sum?: string; extra?: boolean } = {}) {
+    const dir = await mkdtemp(join(tmpdir(), "space-packaged-"));
+    const res = join(dir, "linux-unpacked", "resources");
+    const archive = "ai-space-1.2.3-linux-x64.tar.gz";
+    await Bun.write(join(res, "space", archive), "the archive");
+    const sum = o.sum ?? new Bun.CryptoHasher("sha256").update("the archive").digest("hex");
+    await Bun.write(join(res, "space", "payload.json"), JSON.stringify({ product: "ai-space", version: o.server ?? "1.2.3", commit: "abc", os: "linux", arch: "x64", file: archive, sha256: sum, size: 11, bun: "1.3.0" }));
+    if (o.extra) await Bun.write(join(res, "space", "ai-space-1.2.2-linux-x64.tar.gz"), "old");
+    await Bun.write(join(res, "app.asar"), asar({ "dist.js": "x", "package.json": JSON.stringify({ name: "ai-space", version: o.client ?? "1.2.3" }) }));
+    return { dir, res };
+  }
+
+  test("reads a file out of an asar", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "space-asar-"));
+    try {
+      await Bun.write(join(dir, "app.asar"), asar({ "a.txt": "first", "package.json": '{"version":"9"}' }));
+      expect(new TextDecoder().decode(await readAsarFile(join(dir, "app.asar"), "package.json"))).toBe('{"version":"9"}');
+      expect(await readAsarFile(join(dir, "app.asar"), "missing.json")).toBeUndefined();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("matches payload.json, its SHA-256 and the client's version", async () => {
+    const good = await app();
+    try {
+      expect(await packagedResources(good.dir)).toEqual([good.res]);
+      expect(await checkPackagedPayload(good.res, { version: "1.2.3", os: "linux" })).toMatchObject({ version: "1.2.3", clientVersion: "1.2.3", os: "linux" });
+      await expect(checkPackagedPayload(good.res, { os: "macos" })).rejects.toThrow(/for linux/);
+    } finally {
+      await rm(good.dir, { recursive: true, force: true });
+    }
+    for (const [o, why] of [
+      [{ client: "1.2.4" }, /the client is 1.2.4/],
+      [{ sum: "0".repeat(64) }, /SHA-256/],
+      [{ extra: true }, /expected only/],
+    ] as const) {
+      const bad = await app(o);
+      try {
+        await expect(checkPackagedPayload(bad.res)).rejects.toThrow(why);
+      } finally {
+        await rm(bad.dir, { recursive: true, force: true });
+      }
     }
   });
 });

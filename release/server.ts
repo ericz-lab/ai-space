@@ -1,5 +1,5 @@
 /**
- * `bun release/server.ts [--out dist] [--os linux|macos|windows] [--arch x64|arm64]`: the Server,
+ * `bun release/server.ts [--out dist] [--os linux|macos|windows] [--arch x64|arm64] [--if-stale]`: the Server,
  * packed as one archive for a system and CPU (this machine's unless named), which AI Space Desktop
  * carries inside it as its payload (docs/release.md#the-server-inside-the-client). Beside the
  * archive it writes `payload.json` (version, commit, the archive's name and SHA-256).
@@ -214,6 +214,22 @@ export async function buildServer(opts: { root?: string; out: string; target?: T
   return archive;
 }
 
+/**
+ * The payload already in `out` when it is this tree's for `target`: same version and commit, no
+ * change to a file that goes into it since, and the archive the SHA-256 says. `--if-stale` builds
+ * only otherwise, so a release job builds, smoke-tests and then packages one archive.
+ */
+export async function payloadCurrent(out: string, target: Target, root: string = SPACE_ROOT): Promise<PayloadInfo | undefined> {
+  const p = (await Bun.file(join(out, PAYLOAD_JSON)).json().catch(() => undefined)) as PayloadInfo | undefined;
+  if (!p || p.os !== target.os || p.arch !== target.arch || p.version !== (await readVersion(root))) return undefined;
+  if (p.commit !== (process.env.GITHUB_SHA || (await run(["git", "rev-parse", "HEAD"], root))).trim()) return undefined;
+  const dirty = await run(["git", "status", "--porcelain", "--", ...INCLUDE, "release/install.sh", "release/install.ps1"], root);
+  if (dirty.trim()) return undefined;
+  const file = Bun.file(join(out, p.file));
+  if (!(await file.exists()) || sha256(await file.bytes()) !== p.sha256) return undefined;
+  return p;
+}
+
 export function parseTarget(argv: readonly string[]): Target {
   const value = (flag: string) => {
     const i = argv.indexOf(flag);
@@ -231,5 +247,8 @@ if (import.meta.main) {
   const argv = process.argv.slice(2);
   const i = argv.indexOf("--out");
   const out = i >= 0 ? argv[i + 1]! : join(SPACE_ROOT, "dist");
-  console.log(await buildServer({ out, target: parseTarget(argv) }));
+  const target = parseTarget(argv);
+  const ready = argv.includes("--if-stale") ? await payloadCurrent(resolve(out), target) : undefined;
+  if (ready) console.error(`[release] ${ready.file} is current (${ready.commit.slice(0, 12)}), not built again`);
+  console.log(ready ? join(resolve(out), ready.file) : await buildServer({ out, target }));
 }

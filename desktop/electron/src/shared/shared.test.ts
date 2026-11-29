@@ -62,6 +62,8 @@ describe("flags", () => {
     const f = parseFlags(["electron", ".", "--user-data=/tmp/x", "--size=1280x800", "--theme=dark", "--local-ports=1,8700,x", "--hidden", "--drive=signin-access"]);
     expect(f).toMatchObject({ userData: "/tmp/x", size: { width: 1280, height: 800 }, theme: "dark", localPorts: [1, 8700], hidden: true, devtools: false, shotWait: 800, drive: "signin-access" });
     expect(parseFlags([]).localPorts).toBeUndefined();
+    expect(parseFlags(["--payload=/tmp/payload"]).payload).toBe("/tmp/payload");
+    expect(parseFlags([]).payload).toBeUndefined();
     expect(parseFlags(["--zoom=1.25", "--full-screen-layout"])).toMatchObject({ zoom: 1.25, fullScreenLayout: true });
     expect(parseFlags(["--zoom=9"]).zoom).toBeUndefined();
     expect(parseFlags([]).fullScreenLayout).toBe(false);
