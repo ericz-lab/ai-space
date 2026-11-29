@@ -1,6 +1,6 @@
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { SPACE_ROOT } from "../space/config.ts";
 import { ServiceError, type ServiceStatus, ownedByLocalApp, planUninstall, readRelease, realServiceDeps, releasePrefix, runUninstall, releaseInstaller, serviceInfo, serviceInstall, serviceRemove, serviceRestart, serviceStart, serviceStatus, serviceStop, serviceWorkspace } from "../space/service.ts";
 import { noMore, parseArgs } from "./args.ts";
@@ -8,12 +8,10 @@ import { type Ctx, type Noun, UsageError } from "./types.ts";
 
 /**
  * ai-space's own installation on this machine (docs/release.md): `space service` drives its
- * background service under systemd, launchd or the Task Scheduler, `space upgrade` installs the newest release over
- * this one, `space uninstall` removes it, `space open` opens the panel. They touch the disk and
+ * background service under systemd, launchd or the Task Scheduler, `space upgrade --from` installs a Server archive over
+ * this release installation, `space uninstall` removes it, `space open` opens the panel. They touch the disk and
  * the service manager directly, so they work with ai-space down.
  */
-
-const REPO = "ericz-lab/ai-space";
 
 const deps = (ctx: Ctx, over: { root?: string; bun?: string } = {}) => ({ ...realServiceDeps(ctx.flags.json ? () => {} : (l) => ctx.io.err(`[service] ${l}`), over), env: ctx.io.env });
 
@@ -97,21 +95,6 @@ export const serviceNoun: Noun = {
 
 // ------------------------------------------------------------------ upgrade
 
-type ReleaseManifest = { version: string; commit: string };
-
-function downloadBase(env: Record<string, string | undefined>, version: string | undefined): string {
-  const mirror = env.AI_SPACE_DOWNLOAD?.trim();
-  if (mirror) return mirror.replace(/\/+$/, "");
-  return version ? `https://github.com/${REPO}/releases/download/v${version}` : `https://github.com/${REPO}/releases/latest/download`;
-}
-
-async function download(ctx: Ctx, url: string): Promise<Response> {
-  // `file://` is what a mirror on disk and the tests use; fetch reads it like any other address.
-  const r = await ctx.io.fetch(url, { redirect: "follow", signal: AbortSignal.timeout(60_000) });
-  if (!r.ok) throw new Error(`could not download ${url} (HTTP ${r.status})`);
-  return r;
-}
-
 /** Numeric comparison of `major.minor.patch`; anything after the numbers is ignored. */
 export function newer(a: string, b: string): boolean {
   const n = (v: string) => v.replace(/^v/, "").split(/[.+-]/).slice(0, 3).map((x) => Number(x) || 0);
@@ -120,44 +103,85 @@ export function newer(a: string, b: string): boolean {
   return false;
 }
 
+/** Where a newer Server comes from now that a release publishes no Server archive of its own. */
+export const UPGRADE_POINTER = [
+  "AI Space Desktop updates the Server on a computer with the desktop app: it carries the Server and installs its newer one when it starts.",
+  "A headless machine runs the Server from source (deploy/install.sh, docs/install.md) and is updated with git.",
+  "To install a Server archive by hand: space upgrade --from ai-space-<version>-<os>-<arch>.tar.gz",
+].join(" ");
+
+/** The system in a Server archive's RELEASE.json. */
+const archiveOs = (platform: string): string => (platform === "darwin" ? "macos" : platform === "win32" ? "windows" : platform);
+
+/** The unpacked release directory in `dir`: the one entry with a RELEASE.json, or `dir` itself. */
+async function unpackedRelease(dir: string): Promise<string | undefined> {
+  if (await readRelease(dir)) return dir;
+  const found: string[] = [];
+  for (const e of await readdir(dir, { withFileTypes: true })) if (e.isDirectory() && (await readRelease(join(dir, e.name)))) found.push(join(dir, e.name));
+  return found.length === 1 ? found[0] : undefined;
+}
+
+function refuse(ctx: Ctx, message: string): number {
+  if (ctx.flags.json) ctx.print.data({ ok: false, error: message });
+  else ctx.io.err(`error: ${message}`);
+  return 1;
+}
+
 /**
- * `space upgrade`: the one-command installer of the release asked for, run over this
- * installation: same program directory, same workspace. It checks the archive against the
- * release's SHA256SUMS, switches `current`, restarts the service, waits for its health check and
- * puts the previous release back when the new one does not answer (release/install.sh).
+ * `space upgrade` of the code at `root`. A release publishes no Server archive any more (AI Space
+ * Desktop carries the Server and installs its own), so there is nothing to download: `--from`
+ * installs a Server archive at hand over this installation, same program directory, same
+ * workspace, through the archive's own installer, which switches `current`, restarts the service,
+ * waits for its health check and puts the previous release back when the new one does not answer
+ * (release/install.sh, install.ps1). `root` is a parameter so tests can name a release tree.
  */
-const upgrade = async (ctx: Ctx, argv: string[]) => {
-  const { flags, positional } = parseArgs(argv, { version: { kind: "value" }, check: { kind: "bool" }, force: { kind: "bool" } });
+export const upgradeAt = (root: string) => async (ctx: Ctx, argv: string[]): Promise<number> => {
+  const { flags, positional } = parseArgs(argv, { from: { kind: "value" }, check: { kind: "bool" }, force: { kind: "bool" } });
   noMore(positional, 0);
   const d = deps(ctx);
-  const here = await readRelease(await realpath(SPACE_ROOT).catch(() => SPACE_ROOT));
-  const prefix = await releasePrefix(SPACE_ROOT);
-  if (await ownedByLocalApp(await serviceWorkspace(d))) throw new UsageError("this workspace belongs to the AI Space app (the retired Local edition), which may run its own background service on it; remove that service from the app first");
-  if (!here || !prefix) throw new UsageError(`${SPACE_ROOT} is a checkout, not a release: update it with git pull, then ${d.platform === "win32" ? "space service install" : "bash deploy/install.sh"}`);
-  const want = typeof flags.version === "string" ? flags.version.replace(/^v/, "") : undefined;
-  const base = downloadBase(ctx.io.env, want);
-  const latest = (await (await download(ctx, `${base}/manifest.json`)).json()) as ReleaseManifest;
-  const target = latest.version;
-  const upToDate = target === here.version && latest.commit === here.commit;
-  if (flags.check || (upToDate && !flags.force)) {
-    if (ctx.flags.json) ctx.print.data({ ok: true, installed: here.version, available: target, newer: newer(target, here.version), upToDate });
-    else ctx.print.line(upToDate ? `ai-space ${here.version} is the ${want ? "release asked for" : "newest release"}` : `ai-space ${here.version} is installed; ${target} is available${flags.check ? ": space upgrade" : ""}`);
+  const here = await readRelease(await realpath(root).catch(() => root));
+  const prefix = await releasePrefix(root);
+  const workspace = await serviceWorkspace(d);
+  if (await ownedByLocalApp(workspace)) throw new UsageError("this workspace belongs to the AI Space app (the retired Local edition), which may run its own background service on it; remove that service from the app first");
+  if (!here || !prefix) throw new UsageError(`${root} is a checkout, not a release: update it with git pull, then ${d.platform === "win32" ? "space service install" : "bash deploy/install.sh"}`);
+  if (flags.check) {
+    if (ctx.flags.json) ctx.print.data({ ok: true, installed: here.version, commit: here.commit, prefix });
+    else ctx.print.lines([`ai-space ${here.version} (${here.commit.slice(0, 12)}) is installed in ${prefix}`, UPGRADE_POINTER]);
     return 0;
   }
+  if (typeof flags.from !== "string") throw new UsageError(UPGRADE_POINTER);
+  const archive = resolve(ctx.io.cwd, flags.from);
+  if (!(await Bun.file(archive).exists())) return refuse(ctx, `${archive} does not exist`);
   const tmp = await mkdtemp(join(tmpdir(), "ai-space-upgrade-"));
   try {
+    const tar = d.platform === "win32" ? join(ctx.io.env.SystemRoot?.trim() || ctx.io.env.windir?.trim() || "C:\\Windows", "System32", "tar.exe") : "tar";
+    const unpack = Bun.spawn([tar, "-xzf", archive, "-C", tmp], { env: ctx.io.env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+    const [unpacked, unpackErr] = await Promise.all([unpack.exited, new Response(unpack.stderr).text()]);
+    if (unpacked !== 0) return refuse(ctx, `could not unpack ${archive}: ${unpackErr.trim() || `tar exited with ${unpacked}`}`);
+    const dir = await unpackedRelease(tmp);
+    const next = dir ? await readRelease(dir) : undefined;
+    if (!dir || !next) return refuse(ctx, `${archive} is not a Server archive (no RELEASE.json)`);
+    if (next.product !== "ai-space") return refuse(ctx, `${archive} is not an ai-space Server archive (product ${next.product})`);
+    const os = archiveOs(d.platform);
+    if (next.os !== os) return refuse(ctx, `${archive} is the Server for ${next.os ?? "an unnamed system"}, and this is ${os}`);
+    if (!flags.force && next.version === here.version && next.commit === here.commit) {
+      if (ctx.flags.json) ctx.print.data({ ok: true, installed: here.version, upToDate: true });
+      else ctx.print.line(`ai-space ${here.version} (${here.commit.slice(0, 12)}) is already installed`);
+      return 0;
+    }
+    if (!flags.force && newer(here.version, next.version)) return refuse(ctx, `${archive} holds ai-space ${next.version}, older than the installed ${here.version}; --force installs it anyway (docs/release.md#rollback)`);
     const installer = releaseInstaller(d.platform, ctx.io.env);
-    const script = join(tmp, installer.asset);
-    await Bun.write(script, await (await download(ctx, `${base}/${installer.asset}`)).text());
-    ctx.io.err(`[upgrade] ai-space ${here.version} → ${target}`);
+    const script = join(dir, installer.asset);
+    if (!(await Bun.file(script).exists())) return refuse(ctx, `${archive} has no ${installer.asset}`);
+    ctx.io.err(`[upgrade] ai-space ${here.version} → ${next.version}`);
     const proc = Bun.spawn(installer.argv(script), {
-      env: { ...ctx.io.env, AI_SPACE_VERSION: target, AI_SPACE_PREFIX: prefix, SPACE_HOME: await serviceWorkspace(d), AI_SPACE_NO_OPEN: "1" },
+      env: { ...ctx.io.env, AI_SPACE_PREFIX: prefix, SPACE_HOME: workspace, AI_SPACE_NO_OPEN: "1" },
       stdin: "ignore",
       stdout: ctx.flags.json ? "ignore" : "inherit",
       stderr: "inherit",
     });
     const code = await proc.exited;
-    if (ctx.flags.json) ctx.print.data({ ok: code === 0, from: here.version, to: target });
+    if (ctx.flags.json) ctx.print.data({ ok: code === 0, from: here.version, to: next.version });
     return code === 0 ? 0 : 1;
   } finally {
     await rm(tmp, { recursive: true, force: true });
@@ -167,9 +191,9 @@ const upgrade = async (ctx: Ctx, argv: string[]) => {
 export const upgradeNoun: Noun = {
   name: "upgrade",
   bare: true,
-  summary: "install the newest release over this one (a release installation; the workspace is kept)",
+  summary: "install a Server archive over this release installation (the workspace is kept); AI Space Desktop updates the Server it carries itself",
   defaultVerb: "run",
-  verbs: { run: { usage: "[--version <x.y.z>] [--check] [--force]", summary: "download, check and install it, restart the service, roll back if it does not answer; --check only says what is available", run: upgrade } },
+  verbs: { run: { usage: "--from <archive.tar.gz> [--force] | --check", summary: "unpack the archive, check its RELEASE.json (ai-space, this system, not older, not the same build), run its installer, restart the service, roll back if it does not answer; --force installs an older or the same build; --check prints the installed version and where a newer one comes from", run: upgradeAt(SPACE_ROOT) } },
 };
 
 // ---------------------------------------------------------------- uninstall
