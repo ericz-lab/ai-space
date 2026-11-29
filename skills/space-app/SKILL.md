@@ -154,6 +154,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:<port>/healthz"     
 cat "$WS/data/<name>/space.env"                                                 # provisioned variables, never edited by hand
 ```
 
+A page with a message box (a chat, a "tell it what to change" box) is then checked in a browser against the four rules of docs/app-spec.md#pages-with-a-message-box: Enter sends (Shift+Enter adds a line, nothing is sent while an input method composes), the model can be picked from the space's options, files can be attached, the answer keeps the content's language. Report each as passed or failed with what was seen.
+
 Then record what went live in the app's `AGENTS.md` (host, port, unit, deploy command, public URL) and report to the operator: repository, host and port, public URL or "no page", what the panel shows, and every step skipped with its reason.
 
 ## Pitfalls
