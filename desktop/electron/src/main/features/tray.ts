@@ -1,49 +1,67 @@
 /**
- * The tray icon (the menu bar on macOS), while Preferences › General has it on: the saved Spaces
- * (one to pick), the state, unread count and agents working of the Space on show, Open,
- * Preferences, Quit.
+ * The tray icon (the menu bar on macOS), while Preferences › General has it on, as the Mac's menu
+ * bar window and the Windows notification area: each saved Space with its state (Sign In, Offline,
+ * "N working"), up to three running turns (each opens its conversation as the panel's chat page in a
+ * tab) and up to four unread threads (each opens its link, else the Inbox, and is marked read), the
+ * Inbox with its count; then Quick Chat with its shortcut, Open, Preferences, Quit. The unread count
+ * of every Space stands beside the icon on macOS and in the tooltip; the icon carries a dot while an
+ * agent works anywhere.
  */
 import { join } from "node:path";
 import { app } from "electron";
-import type { Key } from "../../shared/i18n.ts";
-import type { Ctx, Feature } from "../ctx.ts";
-import { AppTray, type TrayModel } from "../tray.ts";
+import { clickTarget, markBody } from "../../shared/notifications.ts";
+import { chatHref } from "../../../../../src/web/panel-link.ts";
+import type { Feature } from "../ctx.ts";
+import { AppTray } from "../tray.ts";
+import { trayModel } from "../tray-menu.ts";
+import { resolveUrl } from "../../../../linux/src/core/url.ts";
 
-const STATUS: Record<string, Key> = { ready: "statusConnected", connecting: "statusConnecting", signin: "statusSignedOut", unreachable: "statusUnreachable", incompatible: "statusIncompatible" };
-
-export function trayModel(ctx: Pick<Ctx, "brand" | "i18n" | "connections" | "spaces">): TrayModel {
-  const t = ctx.i18n.t;
-  const sel = ctx.spaces.selected();
-  const lines: string[] = [];
-  if (sel) {
-    lines.push(t("trayStatus", { name: sel.conn.name, status: t(STATUS[sel.monitor.status.kind] ?? "statusConnecting") }));
-    const live = sel.monitor.live;
-    if (sel.monitor.status.kind === "ready") {
-      lines.push(live.unread ? t("unread", { n: live.unread }) : t("noUnread"));
-      if (live.running.length) lines.push(t("agentsWorking", { n: live.running.length }));
-    }
-  }
-  return {
-    tooltip: ctx.brand,
-    spacesLabel: t("traySpaces"),
-    spaces: ctx.connections.all().map((c) => ({ id: c.id, label: c.name, selected: c.id === sel?.conn.id })),
-    lines,
-    open: t("trayOpen", { brand: ctx.brand }),
-    preferences: t("preferences"),
-    quit: t("trayQuit", { brand: ctx.brand }),
-  };
-}
+/** The accelerator Quick Chat published (src/main/features/quick-chat.ts), for the tray's label. */
+type QuickChatState = { accelerator?: string | null; registered?: boolean } | undefined;
 
 export const trayFeature: Feature = {
   name: "tray",
   register(ctx) {
     if (ctx.flags.screenshot) return;
+    const show = (id: string) => {
+      ctx.spaces.select(id);
+      ctx.windows.show();
+    };
     const tray = new AppTray(join(app.getAppPath(), "assets"), {
       open: () => ctx.windows.show(),
-      select: (id) => {
-        ctx.spaces.select(id);
-        ctx.windows.show();
+      select: show,
+      signIn: (id) => {
+        show(id);
+        const sp = ctx.spaces.get(id);
+        // The access layer's sign-in is the window's; the Space's own card is in the panel already.
+        if (sp?.monitor.status.kind === "signin" && sp.monitor.status.via === "access") ctx.nav.go("/signin");
       },
+      run: (id, runId) => {
+        const sp = ctx.spaces.get(id);
+        const run = sp?.monitor.live.running.find((r) => r.id === runId);
+        if (!sp || !run) return show(id);
+        const url = resolveUrl(chatHref(run.agent, run.session), sp.conn.url);
+        if (url) ctx.nav.perform({ kind: "tab", id: "builtin:chat", title: ctx.i18n.t("chat"), url }, sp.conn.id);
+      },
+      thread: (id, thread) => {
+        const sp = ctx.spaces.get(id);
+        const item = sp?.monitor.live.inbox?.find((i) => i.thread === thread);
+        if (!sp || !item) return show(id);
+        void sp.client.send("POST", "/api/inbox/mark", markBody(thread, "read")).then(() => sp.monitor.look()).catch((e) => ctx.log(`tray: mark: ${(e as Error).message}`));
+        const to = clickTarget(item, sp.conn.url);
+        if (to.kind === "url") {
+          if (ctx.spaces.selected()?.conn.id !== sp.conn.id) ctx.spaces.select(sp.conn.id);
+          ctx.nav.openUrl(to.url, sp.conn.id);
+        } else {
+          ctx.spaces.select(sp.conn.id);
+          ctx.nav.panel({ hash: "inbox" });
+        }
+      },
+      inbox: (id) => {
+        ctx.spaces.select(id);
+        ctx.nav.panel({ hash: "inbox" });
+      },
+      quickChat: () => ctx.commands.run("quickChat.open"),
       preferences: () => ctx.commands.run("preferences"),
       quit: () => ctx.commands.run("quit"),
     });
@@ -54,7 +72,8 @@ export const trayFeature: Feature = {
         last = "";
         return;
       }
-      const m = trayModel(ctx);
+      const qc = ctx.state.get().features["quick-chat"] as QuickChatState;
+      const m = trayModel(ctx, qc ? (qc.accelerator && qc.registered ? { accelerator: qc.accelerator } : {}) : null);
       const key = JSON.stringify(m);
       if (key === last && tray.shown) return;
       last = key;
@@ -63,6 +82,7 @@ export const trayFeature: Feature = {
     ctx.settings.onChange(update);
     ctx.spaces.onChange(update);
     ctx.connections.onChange(update);
+    ctx.state.onChange(update);
     update();
   },
 };

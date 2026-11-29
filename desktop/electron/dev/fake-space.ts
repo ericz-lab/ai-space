@@ -17,6 +17,13 @@
  *
  * Every request is recorded in `hits` with whether it carried the cookie, its user agent and its
  * Origin, so a test can check what the client sent.
+ *
+ * Chat (`POST /api/agents/<app>/<agent>/chat`) answers as a Space's run does: server-sent events
+ * with `id:` sequence numbers and the run in `X-Run-Id`, replayed and followed by
+ * `/runs/<id>/events?after=`, ended by `/runs/<id>/stop`, joined by `/runs/<id>/steer`. The reply is
+ * scripted by the message: "approv…" asks for an approval first (answered by
+ * `/runs/<id>/approvals/<rid>`), "slow" writes for a minute, anything else a short reply.
+ * The inbox keeps what `POST /api/inbox/mark` sets; `addThread()` brings a new unread thread.
  */
 import { join, resolve } from "node:path";
 
@@ -36,8 +43,15 @@ export type FakeSpace = {
   setMode(m: FakeMode): void;
   /** Unread threads in the inbox. */
   unread: number;
+  /** A new unread thread at the top of the inbox (a notification's worth). */
+  addThread(t: { thread: string; app: string; title?: string; text: string; url?: string; level?: string }): void;
+  /** The chat runs started, by id. */
+  runs: Map<string, FakeRun>;
   stop(): void;
 };
+
+/** One chat turn of the fake Space: its events so far and who follows them. */
+export type FakeRun = { id: string; agent: string; message: string; sessionId: string; status: "running" | "done"; events: string[]; listeners: Set<(frame: string) => void>; waiting?: () => void; stopped?: boolean };
 
 const PUBLIC = resolve(import.meta.dir, "..", "..", "..", "src", "web", "public");
 const ACCESS_COOKIE = "fake_access";
@@ -94,8 +108,10 @@ export const FIXTURE = {
   ],
 };
 
-function inbox(unread: number) {
-  const items = Array.from({ length: Math.max(unread, 1) + 1 }, (_, i) => ({
+type Thread = { thread: string; app: string; level: string; title?: string; text: string; url?: string; count: number; lastAt: string; unread: boolean; done: boolean };
+
+function inbox(unread: number, extra: Thread[] = [], marks: Map<string, { read?: boolean; done?: boolean }> = new Map()) {
+  const base: Thread[] = Array.from({ length: Math.max(unread, 1) + 1 }, (_, i) => ({
     thread: `t${i}`,
     app: i % 2 ? "ledger" : "notes",
     level: "info",
@@ -106,7 +122,51 @@ function inbox(unread: number) {
     unread: i < unread,
     done: false,
   }));
-  return { items, summary: { unread, open: items.length } };
+  const items = [...extra, ...base]
+    .map((t) => {
+      const m = marks.get(t.thread);
+      return { ...t, ...(m?.read !== undefined ? { unread: !m.read } : {}), ...(m?.done !== undefined ? { done: m.done } : {}) };
+    })
+    .filter((t) => !t.done);
+  return { items, summary: { unread: items.filter((t) => t.unread).length, open: items.length } };
+}
+
+const sse = (seq: number, ev: unknown) => `id: ${seq}\ndata: ${JSON.stringify(ev)}\n\n`;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The scripted turn: what the fake agent "does" for a message (see the file's head). */
+async function script(run: FakeRun, push: (ev: unknown) => void): Promise<void> {
+  const say = async (text: string, every: number) => {
+    for (const word of text.split(/(?<= )/)) {
+      if (run.stopped) return;
+      push({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: word } } });
+      await pause(every);
+    }
+  };
+  push({ type: "system", subtype: "init", session_id: run.sessionId, model: "claude-fake" });
+  await pause(150);
+  const m = run.message.toLowerCase();
+  if (m.includes("approv")) {
+    const first = "I'll clear out the old build output first. ";
+    await say(first, 40);
+    push({ type: "assistant", message: { content: [{ type: "text", text: first }, { type: "tool_use", id: "tool1", name: "Bash", input: { command: "rm -rf build/" } }] } });
+    push({ type: "approval_request", id: "req1", tool: "Bash", title: "rm -rf build/", detail: "Removes the build folder before a clean build." });
+    await new Promise<void>((r) => (run.waiting = r));
+    if (run.stopped) return;
+    const rest = "Done: the build folder is gone, and the next build starts clean.";
+    await say(rest, 40);
+    push({ type: "assistant", message: { content: [{ type: "text", text: rest }] } });
+  } else if (m.includes("slow")) {
+    const text = "Here is a plan for the weekend. **Saturday:** the farmers' market in the morning, then a long walk by the river and lunch with friends. **Sunday:** a slow breakfast, tidy the flat, prepare the week's meals, and read in the evening. Keep the afternoon free for whatever comes up; nothing on this list has to happen. ".repeat(3);
+    await say(text, 450);
+    if (run.stopped) return;
+    push({ type: "assistant", message: { content: [{ type: "text", text }] } });
+  } else {
+    const text = `Hello! You wrote: “${run.message.slice(0, 200)}”. How can I help next?`;
+    await say(text, 30);
+    push({ type: "assistant", message: { content: [{ type: "text", text }] } });
+  }
+  push({ type: "result", subtype: "success", session_id: run.sessionId, is_error: false });
 }
 
 const appPage = (title: string, url: string) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
@@ -121,6 +181,54 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
   const hits: Hit[] = [];
   const writes: FakeSpace["writes"] = [];
   const state = { mode: o.mode ?? "ready", unread: o.unread ?? 3 };
+  const extra: Thread[] = [];
+  const marks = new Map<string, { read?: boolean; done?: boolean }>();
+  const runs = new Map<string, FakeRun>();
+  let runSerial = 0;
+  /** The events of a run after `after`, then the live ones, as an event stream that ends with the run. */
+  const follow = (run: FakeRun, after: number) => {
+    let listener: ((frame: string) => void) | undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        const enc = new TextEncoder();
+        run.events.slice(after).forEach((f) => c.enqueue(enc.encode(f)));
+        if (run.status === "done") return c.close();
+        listener = (frame) => {
+          try {
+            if (frame) c.enqueue(enc.encode(frame));
+            else c.close();
+          } catch {}
+        };
+        run.listeners.add(listener);
+      },
+      cancel() {
+        if (listener) run.listeners.delete(listener);
+      },
+    });
+    return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-run-id": run.id } });
+  };
+  const startRun = (agentId: string, message: string, sessionId?: string) => {
+    const run: FakeRun = { id: `run-${++runSerial}`, agent: agentId, message, sessionId: sessionId || `sess-${runSerial}`, status: "running", events: [], listeners: new Set() };
+    runs.set(run.id, run);
+    const push = (ev: unknown) => {
+      if (run.status === "done") return;
+      const frame = sse(run.events.length + 1, ev);
+      run.events.push(frame);
+      for (const l of run.listeners) l(frame);
+    };
+    const end = () => {
+      if (run.status === "done") return;
+      push({ type: "done" });
+      run.status = "done";
+      for (const l of run.listeners) l("");
+      run.listeners.clear();
+    };
+    (run as FakeRun & { push: typeof push; end: typeof end }).push = push;
+    (run as FakeRun & { push: typeof push; end: typeof end }).end = end;
+    void script(run, push).finally(() => !run.stopped && end());
+    return run;
+  };
+  type Live = FakeRun & { push: (ev: unknown) => void; end: () => void };
   let spaceUrl = "";
 
   const access = Bun.serve({
@@ -188,9 +296,17 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
         case "/api/widgets":
           return json({ ok: true, widgets: FIXTURE.widgets, hidden: [] });
         case "/api/inbox":
-          return json({ ok: true, ...inbox(state.unread) });
+          return json({ ok: true, ...inbox(state.unread, extra, marks) });
+        case "/api/inbox/mark": {
+          const b = writes[writes.length - 1]?.body as { threads?: unknown; read?: unknown; done?: unknown } | null;
+          if (req.method !== "POST" || !b || !Array.isArray(b.threads) || !b.threads.length || (b.read === undefined && b.done === undefined)) return json({ ok: false, error: "set read or done" }, 400);
+          for (const t of b.threads as string[]) marks.set(t, { ...marks.get(t), ...(typeof b.read === "boolean" ? { read: b.read } : {}), ...(typeof b.done === "boolean" ? { done: b.done } : {}) });
+          return json({ ok: true, changed: b.threads.length, summary: inbox(state.unread, extra, marks).summary });
+        }
         case "/api/agents/runs":
-          return json({ ok: true, runs: [{ id: "r1", agent: "notes/writer", status: "running" }] });
+          return json({ ok: true, runs: [{ id: "r1", agent: "notes/writer", status: "running", message: "Tidy up last week's meeting notes", sessionId: "sess-r1", sid: "sess-r1", trigger: "chat" }] });
+        case "/api/team":
+          return json({ ok: true, members: [] });
         case "/api/peers":
           return json({ ok: true, peers: [] });
         case "/api/router":
@@ -199,6 +315,55 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
           return json({ ok: true, count: 0 });
         case "/api/usage":
           return json({ ok: true, usage: [] });
+      }
+      // The agents' chat routes (src/space/agents/api.ts), on this Space only.
+      const ag = /^\/api\/agents\/([a-z0-9-]+)\/([a-z0-9-]+)\/(chat|sessions|runs|watch)(?:\/([^/]+))?(?:\/(events|stop|steer|approvals))?(?:\/([^/]+))?$/.exec(path);
+      if (ag) {
+        const agentId = `${ag[1]}/${ag[2]}`;
+        const [, , , what, id, sub] = ag;
+        if (what === "watch") return new Response(": quiet\n\n", { headers: { "content-type": "text/event-stream" } });
+        if (what === "chat" && req.method === "POST") {
+          const b = writes[writes.length - 1]?.body as { message?: unknown; sessionId?: unknown } | null;
+          const message = typeof b?.message === "string" ? b.message : "";
+          if (!message.trim()) return json({ ok: false, error: "message required" }, 400);
+          return follow(startRun(agentId, message, typeof b?.sessionId === "string" ? b.sessionId : undefined), 0);
+        }
+        if (what === "sessions") return id ? json({ ok: true, messages: [] }) : json({ ok: true, sessions: [...runs.values()].filter((r) => r.agent === agentId).map((r) => ({ sid: r.sessionId, title: r.message.slice(0, 60), ts: now })) });
+        if (what === "runs" && !id) return json({ ok: true, runs: [] });
+        const run = id ? (runs.get(id) as Live | undefined) : undefined;
+        // The turn the live state lists as running (notes/writer): it goes on for as long as it is followed.
+        if (what === "runs" && id === "r1" && sub === "events") {
+          const body = new ReadableStream<Uint8Array>({ start: (c) => c.enqueue(new TextEncoder().encode(": working\n\n")) });
+          return new Response(body, { headers: { "content-type": "text/event-stream", "x-run-id": "r1" } });
+        }
+        if (!run) return json({ ok: false, error: "no such run" }, 404);
+        if (sub === "events") return follow(run, Number(u.searchParams.get("after") ?? 0) || 0);
+        if (sub === "stop" && req.method === "POST") {
+          run.stopped = true;
+          run.waiting?.();
+          run.push({ type: "error", status: "stopped", error: "stopped" });
+          run.end();
+          return json({ ok: true });
+        }
+        if (sub === "steer" && req.method === "POST") {
+          const b = writes[writes.length - 1]?.body as { message?: unknown } | null;
+          if (run.status === "done") return json({ ok: false, error: "the turn has ended" }, 409);
+          run.push({ type: "steer", text: typeof b?.message === "string" ? b.message : "" });
+          return json({ ok: true });
+        }
+        if (sub === "approvals" && req.method === "POST") {
+          const b = writes[writes.length - 1]?.body as { decision?: unknown } | null;
+          const decision = b?.decision === "allow" ? "allow" : "deny";
+          run.push({ type: "approval_resolved", id: ag[6], decision });
+          if (decision === "deny") {
+            run.stopped = true;
+            run.push({ type: "assistant", message: { content: [{ type: "text", text: "All right, I left the build folder as it is." }] } });
+            run.end();
+          }
+          run.waiting?.();
+          return json({ ok: true });
+        }
+        return json({ ok: false, error: "not found" }, 404);
       }
       const app = /^\/apps\/([a-z]+)\/(.*)$/.exec(path);
       if (app) {
@@ -230,6 +395,10 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
     set unread(n: number) {
       state.unread = n;
     },
+    addThread(t) {
+      extra.unshift({ level: "info", count: 1, done: false, unread: true, lastAt: new Date().toISOString(), ...t });
+    },
+    runs,
     stop() {
       server.stop(true);
       access.stop(true);
