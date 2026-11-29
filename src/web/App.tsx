@@ -101,11 +101,16 @@ const IN_PHONE_APP = typeof navigator !== "undefined" && /\bAISpaceMobile\//.tes
  * runs. The library then leaves the row: the arrows, a swipe and the edges move between the screens
  * only, and the library is reached by a page link (`#library`). The dock and its hint are not drawn,
  * and the root says where the page is (`data-panel-page`: "library" or the screen's index;
- * `data-panel-screens`: how many) for the host to show. Without the attribute nothing changes.
+ * `data-panel-screens`: how many) for the host to show. A built-in tile opens its window over the
+ * page rather than a page of its own in a new tab. Without the attribute nothing changes.
  */
 const HOST_NAV = typeof document !== "undefined" && document.documentElement.dataset.panelHost === "desktop";
-/** A built-in tile opens its page in a new tab, as an app's does; the phone app has no tabs, so there it opens over the page. */
-const BUILTIN_PAGES = !IN_PHONE_APP;
+/**
+ * A built-in tile opens its page in a new tab, as an app's does. The phone app has no tabs, and the
+ * desktop client (HOST_NAV) shows the panel's own windows over its page as it does from its menu
+ * (the page and its counts stay one), so there it opens over the page.
+ */
+const BUILTIN_PAGES = !IN_PHONE_APP && !HOST_NAV;
 // A built-in page fills its tab (styles.css `.page-mode`).
 if (PAGE && typeof document !== "undefined") document.documentElement.classList.add("page-mode");
 
