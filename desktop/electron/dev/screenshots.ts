@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { buildElectron } from "../build.ts";
 import { type FakeMode, startFakeSpace } from "./fake-space.ts";
+import { stubPayload } from "./stub-payload.ts";
 
 const HERE = resolve(import.meta.dir, "..");
 const argv = process.argv.slice(2);
@@ -58,6 +59,11 @@ type Shot = {
   screens?: number;
   /** A picture of Quick Chat in this state instead of the window (src/main/features/quick-chat.ts `shot`). */
   quickChat?: string;
+  /**
+   * This computer's Space, from a stub payload (dev/stub-payload.ts): what its `space service info`
+   * says, the payload's version, and whether the fake Space answers as the local one.
+   */
+  localSpace?: { info: Record<string, unknown>; version?: string; answering?: boolean };
 };
 
 async function shot(name: string, s: Shot): Promise<void> {
@@ -73,6 +79,18 @@ async function shot(name: string, s: Shot): Promise<void> {
       await Bun.write(join(userData, "config", "connections.json"), JSON.stringify(conns, null, 2));
     }
     if (s.settings) await Bun.write(join(userData, "config", "desktop-settings.json"), JSON.stringify(s.settings));
+    const localEnv: Record<string, string> = {};
+    const localFlags: string[] = [];
+    if (s.localSpace) {
+      const info = join(userData, "local-info.json");
+      await Bun.write(info, JSON.stringify({ ok: true, workspace: "/Users/you/.ai-space", port: 8700, logs: "", ...s.localSpace.info }));
+      localFlags.push(`--payload=${await stubPayload(userData, s.localSpace.version ? { version: s.localSpace.version } : {})}`);
+      if (s.localSpace.answering && fake) localFlags.push(`--local-ports=${new URL(fake.url).port}`);
+      localEnv.AI_SPACE_SHOT_INFO = info;
+      // The payload is unpacked under the run's own folder, removed with it.
+      await mkdir(join(userData, "tmp"), { recursive: true });
+      localEnv.TMPDIR = join(userData, "tmp");
+    }
     const p = Bun.spawn(
       [
         electron,
@@ -82,7 +100,8 @@ async function shot(name: string, s: Shot): Promise<void> {
         ...(s.theme === "settings" ? [] : [`--theme=${s.theme ?? "light"}`]),
         `--lang=${lang}`,
         "--size=1280x800",
-        `--local-ports=${NO_SPACE}`,
+        ...(localFlags.some((f) => f.startsWith("--local-ports=")) ? [] : [`--local-ports=${NO_SPACE}`]),
+        ...localFlags,
         `--shot-wait=${s.quickChat ? 60_000 : (s.wait ?? 1200)}`,
         ...(s.quickChat ? [`--quick-chat-shot=${s.quickChat}`] : []),
         ...(s.route ? [`--route=${s.route}`] : []),
@@ -92,7 +111,7 @@ async function shot(name: string, s: Shot): Promise<void> {
         ...(s.drive ? [`--drive=${s.drive}`] : []),
         ...(s.extra ?? []),
       ],
-      { stdout: "inherit", stderr: process.env.AI_SPACE_CONSOLE === "1" ? "inherit" : "pipe", env: { ...process.env, AI_SPACE_LOGIN_DRY: "1" } },
+      { stdout: "inherit", stderr: process.env.AI_SPACE_CONSOLE === "1" ? "inherit" : "pipe", env: { ...process.env, AI_SPACE_LOGIN_DRY: "1", ...localEnv } },
     );
     const code = await p.exited;
     if (code !== 0) console.error(`[shot] ${name} exited ${code}`, p.stderr instanceof ReadableStream ? (await new Response(p.stderr).text()).slice(-2000) : "");
@@ -104,6 +123,16 @@ async function shot(name: string, s: Shot): Promise<void> {
 
 for (const theme of ["light", "dark"] as const) {
   await shot(`first-launch-${theme}`, { mode: "none", theme });
+  if (process.platform !== "win32") {
+    const PREFIX = "/Users/you/.local/share/ai-space";
+    const managed = (version: string, running = true) => ({ installed: true, running, root: `${PREFIX}/current`, source: "release", prefix: PREFIX, release: { version, commit: "shot" }, logs: "/Users/you/.ai-space/logs/space.log" });
+    await shot(`first-launch-installing-${theme}`, { mode: "none", theme, drive: "first-launch-install", localSpace: { info: { installed: false, running: false } } });
+    await shot(`local-space-running-${theme}`, { theme, route: "/preferences/local-space", wait: 2000, localSpace: { info: managed("0.3.9"), answering: true } });
+    await shot(`local-space-stopped-${theme}`, { theme, route: "/preferences/local-space", wait: 2000, localSpace: { info: managed("0.3.9", false) } });
+    await shot(`local-space-update-${theme}`, { theme, route: "/preferences/local-space", wait: 2000, localSpace: { info: managed("0.3.8"), version: "0.3.9", answering: true } });
+    await shot(`local-space-source-${theme}`, { theme, route: "/preferences/local-space", wait: 2000, localSpace: { info: { installed: true, running: true, root: "/Users/you/.ai-space/core", source: "checkout", logs: "/Users/you/.ai-space/logs/space.log" }, answering: true } });
+    await shot(`local-space-none-${theme}`, { theme, route: "/preferences/local-space", wait: 2000, localSpace: { info: { installed: false, running: false } } });
+  }
   await shot(`home-${theme}`, { theme, two: true });
   await shot(`library-${theme}`, { theme, page: "library", wait: 2500 });
   await shot(`screen-2-${theme}`, { theme, page: "2", wait: 2500 });

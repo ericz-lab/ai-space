@@ -793,6 +793,13 @@ const panelText = async () => String((await panelFrame()?.executeJavaScript("doc
 
 /** A developer flow, run in the window as a person would (`--drive`), with what it found. */
 async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
+  if (name === "first-launch-install") {
+    // Connect to Local on a computer with none: the bundled Server's installer runs (a stub payload).
+    await win!.webContents.executeJavaScript("document.querySelector('.dk-choice')?.click()");
+    await sleep(2500);
+    const fl = hub.get().firstLaunch;
+    return { ok: fl.phase === "installing" && fl.stage === "placing", detail: fl.phase === "installing" ? `installing ${fl.stage} ${fl.progress.toFixed(3)}` : `phase ${fl.phase}` };
+  }
   const sp = spaces.get(selected);
   if (!sp) return { ok: false, detail: "no Space" };
   if (name === "signin-builtin") {

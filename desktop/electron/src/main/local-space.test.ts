@@ -12,7 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FakeSpace, startFakeSpace } from "../../dev/fake-space.ts";
 import type { Clock } from "../core/first-launch.ts";
-import { LocalSpace, type LocalSpaceOptions } from "./local-space.ts";
+import { localControls } from "../shared/local-space.ts";
+import { LocalSpace, type LocalSpaceOptions, type LocalState, localView } from "./local-space.ts";
 
 // The stubs are shell scripts: a Windows runner has no /bin/sh to run them.
 const posix = describe.skipIf(process.platform === "win32");
@@ -332,5 +333,33 @@ posix("a managed Server", () => {
     } finally {
       fake?.stop();
     }
+  });
+});
+
+describe("what the window shows", () => {
+  const base = { workspace: "/w", port: 8700, logs: "/w/logs/space.log" };
+  const managedSt = (o: Partial<LocalState> = {}): LocalState => ({ kind: "managed", info: { installed: true, running: true, source: "release", prefix: "/p", root: "/p/current", release: { version: "1.0.0", commit: "a" }, ...base }, url: "http://127.0.0.1:8700/", version: "1.0.0", payload: { version: "1.1.0", commit: "b" }, update: true, ...o });
+
+  test("a managed Server: its place, the update, and every control", () => {
+    const v = localView(managedSt());
+    expect(v).toMatchObject({ kind: "managed", running: true, version: "1.0.0", location: "/p", workspace: "/w", port: 8700, logs: "/w/logs/space.log", bundled: "1.1.0", update: { state: "available", version: "1.1.0" } });
+    expect(localControls(v)).toEqual({ start: false, stop: true, restart: true, update: true, uninstall: true, install: false });
+    expect(localControls(localView(managedSt({ url: undefined, update: false })))).toMatchObject({ start: true, stop: false, update: false });
+    // While something runs, nothing else is offered.
+    expect(localControls(localView(managedSt(), { action: "stop" }))).toEqual({ start: false, stop: false, restart: false, update: false, uninstall: false, install: false });
+    expect(localView(managedSt(), { update: { state: "deferred", version: "1.1.0", items: ["space/assistant"] } }).update).toEqual({ state: "deferred", version: "1.1.0", items: ["space/assistant"] });
+  });
+
+  test("from source, foreign or unknown: shown, never controlled, never updated", () => {
+    for (const kind of ["source", "foreign", "unknown"] as const) {
+      const v = localView(managedSt({ kind }));
+      expect(v.update).toEqual({ state: "current" });
+      expect(Object.values(localControls(v)).some(Boolean)).toBe(false);
+    }
+  });
+
+  test("none: install is offered only with a payload", () => {
+    expect(localControls(localView({ kind: "none", payload: { version: "1.1.0", commit: "b" }, update: false })).install).toBe(true);
+    expect(localControls(localView({ kind: "none", payloadProblem: "none", update: false })).install).toBe(false);
   });
 });

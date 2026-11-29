@@ -3,6 +3,7 @@
  * src/web/SettingsNav.tsx): a floating panel over the page, the sections on the left, the picked
  * one's rows in cards. General: the tray / menu bar icon, open at login, language, appearance.
  * Connections: the saved Spaces (default, edit, remove with or without their sign-in, add).
+ * This Computer's Space: the Server here (src/renderer/shell/LocalSpacePrefs.tsx).
  */
 import { useState } from "react";
 import { SectionIcon } from "../../../../../src/web/SettingsNav.tsx";
@@ -11,6 +12,7 @@ import type { Appearance, UiLanguage } from "../../shared/settings.ts";
 import type { Connection } from "../../shared/state.ts";
 import { space, useShell } from "./bridge.ts";
 import { IconSpaces } from "./icons.tsx";
+import { LocalSpaceIcon, LocalSpacePrefs } from "./LocalSpacePrefs.tsx";
 import { NotificationsIcon, NotificationsPrefs } from "./NotificationsPrefs.tsx";
 import { DeskPetPrefs, FloatingBallPrefs, IconBall, IconPet } from "./OrnamentPrefs.tsx";
 import { QuickChatIcon, QuickChatPrefs } from "./QuickChatPrefs.tsx";
@@ -23,6 +25,7 @@ export type PreferencesSection = { id: string; label: Key; icon: React.ReactNode
 export const SECTIONS: PreferencesSection[] = [
   { id: "general", label: "generalSection", icon: <SectionIcon name="general" />, render: () => <General /> },
   { id: "connections", label: "connectionsSection", icon: <IconSpaces />, render: () => <Connections /> },
+  { id: "local-space", label: "localSpaceSection", icon: <LocalSpaceIcon />, render: () => <LocalSpacePrefs /> },
   { id: "quick-chat", label: "quickChatSection", icon: <QuickChatIcon />, render: () => <QuickChatPrefs /> },
   { id: "notifications", label: "notificationsSection", icon: <NotificationsIcon />, render: () => <NotificationsPrefs /> },
   { id: "voice", label: "voiceSection", icon: <IconVoice />, render: () => <VoicePrefs /> },

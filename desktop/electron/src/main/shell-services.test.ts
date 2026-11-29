@@ -9,6 +9,7 @@ import { t } from "../shared/i18n.ts";
 import { SeenRecord } from "../shared/notifications.ts";
 import { SpaceMonitor } from "./monitor.ts";
 import { SpaceClient } from "./space-client.ts";
+import type { LocalSpaceView } from "../shared/local-space.ts";
 import { trayModel, trayTemplate } from "./tray-menu.ts";
 
 let fake: FakeSpace;
@@ -130,7 +131,7 @@ describe("inbox, notifications and tray against the fake Space", () => {
     expect(m.working).toBe(true);
     expect(m.tooltip).toContain("unread");
     const noop = () => {};
-    const items = trayTemplate(m, { open: noop, select: noop, signIn: noop, run: noop, thread: noop, inbox: noop, quickChat: noop, preferences: noop, quit: noop });
+    const items = trayTemplate(m, { open: noop, select: noop, signIn: noop, run: noop, thread: noop, inbox: noop, quickChat: noop, startLocal: noop, preferences: noop, quit: noop });
     const labels = items.map((i) => i.label ?? i.type);
     expect(labels[0]).toBe("Spaces");
     expect(labels).toContain("Studio");
@@ -142,5 +143,25 @@ describe("inbox, notifications and tray against the fake Space", () => {
     expect(labels).toContain("    Offline");
     expect(labels.slice(-6)).toEqual(["Quick Chat", "Open AI Space", "separator", "Preferences…", "separator", "Quit AI Space"]);
     expect(items.find((i) => i.label === "Quick Chat")).toMatchObject({ accelerator: "Option+Space", registerAccelerator: false });
+    // No Space on this computer: no line for it.
+    expect(m.local).toBeUndefined();
+  });
+
+  test("the tray: this computer's Space, with Start only while the client's own Server is stopped", () => {
+    const ctx = { brand: "AI Space", i18n: { t: en }, connections: { all: () => [] }, spaces: { selected: () => undefined, get: () => undefined } };
+    const view = (o: Partial<LocalSpaceView>): LocalSpaceView => ({ kind: "managed", running: false, update: { state: "current" }, ...o });
+    let started = 0;
+    const acts = { open: () => {}, select: () => {}, signIn: () => {}, run: () => {}, thread: () => {}, inbox: () => {}, quickChat: () => {}, startLocal: () => void started++, preferences: () => {}, quit: () => {} };
+    const stopped = trayTemplate(trayModel(ctx, null, view({})), acts);
+    expect(stopped.slice(0, 3).map((i) => i.label ?? i.type)).toEqual(["This computer's Space: stopped", "Start This Computer's Space", "separator"]);
+    (stopped[1]!.click as () => void)();
+    expect(started).toBe(1);
+    expect(trayModel(ctx, null, view({ running: true })).local).toEqual({ status: "This computer's Space: running" });
+    // From source, or not the client's: the line, never Start.
+    expect(trayModel(ctx, null, view({ kind: "source" })).local).toEqual({ status: "This computer's Space: stopped" });
+    expect(trayModel(ctx, null, view({ kind: "foreign", running: true })).local).toEqual({ status: "This computer's Space: running" });
+    expect(trayModel(ctx, null, view({ update: { state: "updating", version: "1" } })).local).toEqual({ status: "This computer's Space: updating…" });
+    expect(trayModel(ctx, null, view({ kind: "none" })).local).toBeUndefined();
+    expect(trayModel(ctx, null, { ...view({}), loading: true }).local).toBeUndefined();
   });
 });

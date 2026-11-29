@@ -37,6 +37,7 @@ import {
 } from "../core/first-launch.ts";
 import { parseEnvText } from "../core/peer.ts";
 import { installCommand, installPath } from "../shared/install.ts";
+import type { LocalSpaceView, LocalUpdate } from "../shared/local-space.ts";
 import type { Platform } from "../shared/platform.ts";
 
 /** `payload.json` beside the archive (release/server.ts `PayloadInfo`). */
@@ -454,4 +455,24 @@ export class LocalSpace {
       return undefined;
     }
   }
+}
+
+/** What the window and the tray show of one look, with the update and action the feature tracks. */
+export function localView(st: LocalState, o: { update?: LocalUpdate; action?: LocalSpaceView["action"]; error?: string } = {}): LocalSpaceView {
+  const info = st.info;
+  const update: LocalUpdate = o.update && o.update.state !== "current" ? o.update : st.update && st.payload ? { state: "available", version: st.payload.version } : { state: "current" };
+  return {
+    kind: st.kind,
+    running: !!st.url,
+    ...(st.version ? { version: st.version } : {}),
+    ...(info?.prefix ? { location: info.prefix } : info?.root ? { location: info.root } : {}),
+    ...(info?.installed || st.kind === "foreign" ? { workspace: info?.workspace } : {}),
+    ...(info ? { port: info.port } : st.url ? { port: Number(new URL(st.url).port) || STANDARD_PORT } : {}),
+    ...(info?.installed && info.logs ? { logs: info.logs } : {}),
+    ...(st.payload ? { bundled: st.payload.version } : {}),
+    // A Server that is no longer older than the payload has nothing to update.
+    update: st.kind === "managed" && (st.update || update.state === "updating" || update.state === "failed") ? update : { state: "current" },
+    ...(o.action ? { action: o.action } : {}),
+    ...(o.error ? { error: o.error } : {}),
+  };
 }

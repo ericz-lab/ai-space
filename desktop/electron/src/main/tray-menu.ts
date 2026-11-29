@@ -7,6 +7,7 @@
  */
 import type { MenuItemConstructorOptions } from "electron";
 import type { Key, Vars } from "../shared/i18n.ts";
+import { type LocalSpaceView, localTrayLine } from "../shared/local-space.ts";
 import { totalUnread } from "../shared/notifications.ts";
 import type { Ctx } from "./ctx.ts";
 import type { Space } from "./spaces.ts";
@@ -34,6 +35,8 @@ export type TrayModel = {
   spacesLabel: string;
   spaces: TraySpace[];
   quickChat: { label: string; accelerator?: string } | null;
+  /** This computer's Space: its status line, and Start while the client's own Server is stopped; absent with none here. */
+  local?: { status: string; start?: string };
   open: string;
   preferences: string;
   quit: string;
@@ -47,9 +50,12 @@ export type TrayActions = {
   thread: (spaceId: string, thread: string) => void;
   inbox: (spaceId: string) => void;
   quickChat: () => void;
+  startLocal: () => void;
   preferences: () => void;
   quit: () => void;
 };
+
+const LOCAL_STATUS = { running: "localTrayRunning", stopped: "localTrayStopped", updating: "localTrayUpdating" } as const satisfies Record<string, Key>;
 
 const STATUS: Record<string, Key> = { connecting: "statusConnecting", unreachable: "trayOffline", incompatible: "statusIncompatible" };
 
@@ -71,7 +77,7 @@ export function traySpace(t: (key: Key, vars?: Vars) => string, sp: Pick<Space, 
   };
 }
 
-export function trayModel(ctx: { brand: string; i18n: Pick<Ctx["i18n"], "t">; connections: { all(): { id: string }[] }; spaces: { selected(): Pick<Space, "conn"> | undefined; get(id: string): Pick<Space, "conn" | "monitor"> | undefined } }, quickChat: { accelerator?: string } | null = null): TrayModel {
+export function trayModel(ctx: { brand: string; i18n: Pick<Ctx["i18n"], "t">; connections: { all(): { id: string }[] }; spaces: { selected(): Pick<Space, "conn"> | undefined; get(id: string): Pick<Space, "conn" | "monitor"> | undefined } }, quickChat: { accelerator?: string } | null = null, local?: LocalSpaceView): TrayModel {
   const t = ctx.i18n.t;
   const sel = ctx.spaces.selected();
   const spaces = ctx.connections
@@ -80,6 +86,7 @@ export function trayModel(ctx: { brand: string; i18n: Pick<Ctx["i18n"], "t">; co
     .filter((sp): sp is Pick<Space, "conn" | "monitor"> => !!sp);
   const unread = totalUnread(spaces.map((sp) => (sp.monitor.status.kind === "ready" ? sp.monitor.live : undefined)));
   const working = spaces.reduce((n, sp) => n + (sp.monitor.status.kind === "ready" ? sp.monitor.live.running.length : 0), 0);
+  const line = localTrayLine(local);
   const tip = [ctx.brand, ...(unread ? [t("unread", { n: unread })] : []), ...(working ? [t("agentsWorking", { n: working })] : [])];
   return {
     tooltip: tip.join(" · "),
@@ -88,6 +95,7 @@ export function trayModel(ctx: { brand: string; i18n: Pick<Ctx["i18n"], "t">; co
     spacesLabel: t("traySpaces"),
     spaces: spaces.map((sp) => traySpace(t, sp, sp.conn.id === sel?.conn.id)),
     quickChat: quickChat ? { label: t("quickChat"), ...(quickChat.accelerator ? { accelerator: quickChat.accelerator } : {}) } : null,
+    ...(line ? { local: { status: t(LOCAL_STATUS[line.status]), ...(line.start ? { start: t("localTrayStart") } : {}) } } : {}),
     open: t("trayOpen", { brand: ctx.brand }),
     preferences: t("preferences"),
     quit: t("trayQuit", { brand: ctx.brand }),
@@ -114,6 +122,11 @@ export function trayTemplate(m: TrayModel, a: TrayActions): MenuItemConstructorO
       if (s.inbox) items.push({ label: `    ${s.inbox}`, click: () => a.inbox(s.id) });
       items.push({ type: "separator" });
     }
+  }
+  if (m.local) {
+    items.push({ label: m.local.status, enabled: false });
+    if (m.local.start) items.push({ label: m.local.start, click: a.startLocal });
+    items.push({ type: "separator" });
   }
   if (m.quickChat) items.push({ label: m.quickChat.label, ...(m.quickChat.accelerator ? { accelerator: m.quickChat.accelerator, registerAccelerator: false } : {}), click: a.quickChat });
   items.push({ label: m.open, click: a.open }, { type: "separator" }, { label: m.preferences, click: a.preferences }, { type: "separator" }, { label: m.quit, click: a.quit });

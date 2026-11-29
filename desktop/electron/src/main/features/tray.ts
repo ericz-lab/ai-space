@@ -9,6 +9,7 @@
  */
 import { join } from "node:path";
 import { app } from "electron";
+import type { LocalSpaceView } from "../../shared/local-space.ts";
 import { clickTarget, markBody } from "../../shared/notifications.ts";
 import { chatHref } from "../../../../../src/web/panel-link.ts";
 import type { Feature } from "../ctx.ts";
@@ -62,6 +63,7 @@ export const trayFeature: Feature = {
         ctx.nav.panel({ hash: "inbox" });
       },
       quickChat: () => ctx.commands.run("quickChat.open"),
+      startLocal: () => ctx.commands.run("localSpace.start"),
       preferences: () => ctx.commands.run("preferences"),
       quit: () => ctx.commands.run("quit"),
     });
@@ -73,7 +75,7 @@ export const trayFeature: Feature = {
         return;
       }
       const qc = ctx.state.get().features["quick-chat"] as QuickChatState;
-      const m = trayModel(ctx, qc ? (qc.accelerator && qc.registered ? { accelerator: qc.accelerator } : {}) : null);
+      const m = trayModel(ctx, qc ? (qc.accelerator && qc.registered ? { accelerator: qc.accelerator } : {}) : null, ctx.state.get().features["local-space"] as LocalSpaceView | undefined);
       const key = JSON.stringify(m);
       if (key === last && tray.shown) return;
       last = key;

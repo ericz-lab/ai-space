@@ -176,3 +176,19 @@ button.dk-tab { padding: 0 10px; }
 .dk-shot-new:hover .dk-shot-face { color: var(--accent); border-color: var(--accent); }
 .dk-tab-home.open .dk-tab-main { color: var(--text); }
 .dk-view-frozen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
+
+/* Preferences › This Computer's Space (LocalSpacePrefs.tsx). */
+.dk-local-icon { display: flex; color: var(--muted); flex: none; }
+.dk-local-on { background: color-mix(in srgb, var(--success) 18%, transparent); color: color-mix(in srgb, var(--success) 70%, var(--text)); }
+.dk-local-off { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
+.dk-local-busy { background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--tone-warning, var(--warning)); }
+.dk-kv { gap: 16px; }
+.dk-kv code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; min-width: 0; text-align: right; }
+.dk-local-msg { padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.dk-local-msg .setnote { margin: 0; }
+.dk-local-msg .actions { display: flex; justify-content: flex-end; }
+.dk-wrap { white-space: normal !important; }
+.dk-danger { color: var(--danger); }
+.dk-local-msg b { font-size: 14px; font-weight: 600; }
+.dk-local-msg .actions { margin: 4px 0 0; }
+.dk-local-msg .actions .btn2 { padding: 4px 12px; font-size: 12px; }

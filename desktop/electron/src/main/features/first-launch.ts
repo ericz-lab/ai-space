@@ -18,6 +18,7 @@ export const firstLaunchFeature: Feature = {
         ctx.spaces.select(c.id);
         ctx.state.set({ firstLaunch: { phase: "choose", found: true } });
         ctx.nav.go("/");
+        ctx.commands.run("localSpace.look");
       },
       log: ctx.log,
     });

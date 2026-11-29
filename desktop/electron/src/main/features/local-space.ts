@@ -1,12 +1,40 @@
 /**
  * This computer's Space (docs/electron-desktop.md#this-computers-space): the Server the client
- * carries, installed and managed here (src/main/local-space.ts).
+ * carries, installed and managed here through src/main/local-space.ts, never as a child of the app.
+ *
+ * - At launch: one look; a managed Server older than the payload is upgraded when the Space is
+ *   idle (`GET /api/space/activity`), else the update waits for "Update Now" in Preferences.
+ * - Preferences › This Computer's Space: version, running or stopped, where it is installed,
+ *   Start / Stop / Restart, Open Logs, the update, Uninstall (the workspace stays). A Server from a
+ *   source checkout, or one the client cannot tell, is shown read-only with the reason.
+ * - The tray: a status line, and Start while a managed Server is stopped (src/main/tray-menu.ts).
+ *
+ * The state goes to the window as `features["local-space"]` (`LocalSpaceView`).
  */
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { app } from "electron";
-import type { Ctx } from "../ctx.ts";
-import { LocalSpace } from "../local-space.ts";
+import { app, clipboard, shell } from "electron";
+import { LOCAL_LOADING, type LocalSpaceView, type LocalUpdate } from "../../shared/local-space.ts";
+import type { Ctx, Feature } from "../ctx.ts";
+import { type InstallHooks, LocalSpace, type LocalState, localView } from "../local-space.ts";
+
+declare module "../../shared/ipc.ts" {
+  interface Invokes {
+    /** Look again (Preferences shows the section). */
+    "localSpace.refresh": () => Result<true>;
+    "localSpace.start": () => Result<true>;
+    "localSpace.stop": () => Result<true>;
+    "localSpace.restart": () => Result<true>;
+    /** Install the newer Server the client carries now, busy or not. */
+    "localSpace.update": () => Result<true>;
+    /** Install the Server the client carries on a computer with none, and save it as a Space. */
+    "localSpace.install": () => Result<true>;
+    /** Remove the managed Server; the workspace stays. */
+    "localSpace.uninstall": () => Result<true>;
+    /** The log file opened, or on Linux the journal command copied (`copied`). */
+    "localSpace.openLogs": () => Result<{ copied?: string }>;
+  }
+}
 
 /** The payload: `--payload=<dir>`, else the package's resources/space (a development run has none). */
 export function payloadDirOf(ctx: Pick<Ctx, "flags">): string | undefined {
@@ -29,3 +57,117 @@ export function localSpaceOf(ctx: Pick<Ctx, "flags" | "platform" | "log">): Loca
     log: ctx.log,
   });
 }
+
+/** How often the client looks again while it runs, for the tray's line. */
+const LOOK_EVERY_MS = 2 * 60_000;
+
+export const localSpaceFeature: Feature = {
+  name: "local-space",
+  register(ctx) {
+    const local = localSpaceOf(ctx);
+    let last: LocalState | undefined;
+    let update: LocalUpdate | undefined;
+    let action: LocalSpaceView["action"];
+    let error: string | undefined;
+    const publish = () => ctx.state.feature("local-space", last ? localView(last, { ...(update ? { update } : {}), ...(action ? { action } : {}), ...(error ? { error } : {}) }) : LOCAL_LOADING);
+    publish();
+
+    let looking: Promise<LocalState> | undefined;
+    const look = () =>
+      (looking ??= local
+        .inspect()
+        .then((st) => {
+          last = st;
+          // The update was installed by someone else, or the payload is no longer newer.
+          if (!st.update && update?.state !== "updating") update = undefined;
+          publish();
+          return st;
+        })
+        .catch((e) => {
+          ctx.log(`local-space: look: ${(e as Error).message}`);
+          return last ?? ({ kind: "unknown", update: false } as LocalState);
+        })
+        .finally(() => (looking = undefined)));
+
+    const run = async (what: NonNullable<LocalSpaceView["action"]>, fn: () => Promise<{ ok: boolean; error?: string }>) => {
+      if (action) return { ok: false as const, error: "busy" };
+      action = what;
+      error = undefined;
+      publish();
+      try {
+        const r = await fn();
+        if (!r.ok) error = r.error;
+      } catch (e) {
+        error = (e as Error).message;
+      } finally {
+        action = undefined;
+        await look();
+      }
+      return error ? { ok: false as const, error } : { ok: true as const, data: true as const };
+    };
+
+    /** Installs the newer payload over the managed Server; `idleOnly` at launch. */
+    const upgrade = async (idleOnly: boolean) => {
+      const version = last?.payload?.version ?? "";
+      const hooks: InstallHooks = {
+        onStage: () => {
+          update = { state: "updating", version };
+          publish();
+        },
+      };
+      if (idleOnly) {
+        const r = await local.upgradeIfIdle(hooks);
+        if (r.result === "deferred") update = { state: "deferred", version, items: r.items.map((i) => i.label) };
+        else if (r.result === "failed") update = { state: "failed", version, error: r.outcome.tail.at(-1) ?? `exit ${r.outcome.code ?? "?"}` };
+        else update = undefined;
+        if (r.result !== "current") ctx.log(`local-space: launch upgrade to ${version}: ${r.result}`);
+      } else {
+        update = { state: "updating", version };
+        publish();
+        const r = await local.upgrade(hooks);
+        update = r.ok ? undefined : { state: "failed", version, error: r.tail.at(-1) ?? `exit ${r.code ?? "?"}` };
+      }
+      await look();
+      return update?.state === "failed" ? { ok: false as const, error: update.error } : { ok: true as const, data: true as const };
+    };
+
+    ctx.ipc.handle("localSpace.refresh", async () => (await look(), { ok: true, data: true }));
+    ctx.ipc.handle("localSpace.start", () => run("start", () => local.start()));
+    ctx.ipc.handle("localSpace.stop", () => run("stop", () => local.stop()));
+    ctx.ipc.handle("localSpace.restart", () => run("restart", () => local.restart()));
+    ctx.ipc.handle("localSpace.uninstall", () => run("uninstall", () => local.uninstall()));
+    ctx.ipc.handle("localSpace.update", () => upgrade(false));
+    ctx.ipc.handle("localSpace.install", () =>
+      run("start", async () => {
+        const out = await local.install();
+        if (!out.ok) return { ok: false, error: out.tail.at(-1) ?? out.reason };
+        if (!ctx.connections.all().some((c) => c.url === out.url)) {
+          const c = await ctx.connections.add(ctx.i18n.t(ctx.platform === "darwin" ? "localSpaceMac" : "localSpaceName"), out.url, { makeDefault: ctx.connections.all().length === 0 });
+          ctx.spaces.select(c.id);
+        }
+        return { ok: true };
+      }),
+    );
+    ctx.ipc.handle("localSpace.openLogs", async () => {
+      const logs = last && local.logsPath(last);
+      if (!logs) return { ok: false, error: "no log" };
+      if (ctx.platform === "linux") {
+        // The journal: no file to open, so the command that shows it.
+        clipboard.writeText(logs);
+        return { ok: true, data: { copied: logs } };
+      }
+      const err = await shell.openPath(logs);
+      return err ? { ok: false, error: err } : { ok: true, data: {} };
+    });
+    ctx.commands.register("localSpace.start", () => void run("start", () => local.start()));
+    // The first launch installed or started it.
+    ctx.commands.register("localSpace.look", () => void look());
+
+    void look().then((st) => {
+      // Screenshots show the states; they never install.
+      if (st.update && !ctx.flags.screenshot) void upgrade(true);
+    });
+    const timer = setInterval(() => void (action || update?.state === "updating" ? undefined : look()), LOOK_EVERY_MS);
+    timer.unref?.();
+  },
+};
