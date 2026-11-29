@@ -34,6 +34,11 @@ The contract is docs/app-studio.md of ai-space. In short:
   the reason (an invalid `space.yaml`, a symlink, an app that does not start or answer `/healthz`):
   fix it and build again.
 - **Check it:** `space app open <name>` prints a one-use URL; or ask the user to open the tile.
+  A page with a message box (a chat, a "tell it what to change" box) also passes the four checks of
+  docs/app-spec.md#pages-with-a-message-box before you report it done: Enter sends (Shift+Enter
+  adds a line, nothing is sent while an input method composes), the model can be picked from the
+  space's options, files can be attached, and the answer keeps the content's language. Say which
+  passed and what you saw.
   `space logs <name>` is not for packages: read `logs/<name>/package.log` in the workspace.
 
 Tell the user what you built, what you could not do, and how to use it. Never push anything to
