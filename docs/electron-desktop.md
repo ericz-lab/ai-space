@@ -1,8 +1,11 @@
 # The desktop client (Electron)
 
 `desktop/electron/` is one desktop client for macOS, Windows and Linux, built with Electron,
-TypeScript and React: AI Space Desktop in a release. It is a client of a Space that runs elsewhere
-or on this computer; it carries no Space of its own. Native clients for each system came before it
+TypeScript and React: AI Space Desktop, the one thing a release publishes. It is a client of a
+Space that runs elsewhere or on this computer, and it carries the Server for its system and CPU,
+which it installs and manages as this computer's Space when there is none
+([This computer's Space](#this-computers-space)); the Server never runs as a child of the app.
+Native clients for each system came before it
 and were removed on 2026-11-28 ([editions.md](editions.md#ai-space-client)); what they had that
 this client has not is [listed below](#not-in-this-client-yet). Working on it:
 [desktop/electron/README.md](../desktop/electron/README.md).
@@ -242,16 +245,138 @@ finds their Spaces here:
 
 With no saved Space the window offers two ways in:
 
-- **Connect to Local AI Space.** The client asks this computer: `SPACE_PORT` from
-  `$SPACE_HOME/.env` or `~/.ai-space/.env`, then 8700. `GET /api/space` must say
-  `product: "ai-space"`.
-  - If a Space answers, it is saved as the default and shown.
-  - If none answers, the release's one-command installer runs behind one progress bar:
-    `install.sh` with `/bin/bash` on macOS, core's command on Linux, and `install.ps1` with
-    PowerShell's full path on Windows. `AI_SPACE_DOWNLOAD` names a mirror. The client then waits
-    for the Space the installer started.
+- **Connect to Local AI Space.** The client looks at this computer's Space
+  ([below](#this-computers-space)): the unit, through `space service info --json`, and the port it
+  names (else `SPACE_PORT` from `$SPACE_HOME/.env` or `~/.ai-space/.env`, then 8700), where
+  `GET /api/space` must say `product: "ai-space"`. The welcome screen looks once when it shows, only
+  to say under the entry whether one is there; a click looks again and then:
+  - a Space answers: it is saved as the default and shown;
+  - the client's own Server (`managed`) is stopped: `space service start`, then the same;
+  - a Server from a source checkout (`source`) or one the client cannot tell (`unknown`): nothing
+    is installed; the screen says why and names the unit's directory;
+  - nothing here (`none`): the client installs the Server it carries behind one progress bar
+    ([First launch](#first-launch)), then saves it as "This Mac" (on a Mac) or "This Computer".
 - **Connect to a Remote AI Space.** The address is checked before it is saved. It must be an
   ai-space, or a Space behind an access layer's sign-in.
+
+## This computer's Space
+
+Each package of the client carries the Server for its system and CPU: the archive
+`ai-space-<version>-<os>-<arch>.tar.gz` that `release/server.ts` builds, with its `payload.json`
+`{product, version, commit, os, arch, file, sha256, size, bun}`, as one opaque file in the app's
+`resources/space/` (not in `app.asar`, never unpacked into the app;
+[release.md](release.md#the-server-inside-the-client)). `src/main/local-space.ts` (no
+Electron) installs, upgrades, starts, stops and removes it with the archive's own installer and the
+installed `space` command. A development run carries none; `--payload=<dir>` points it at a payload
+folder (`dev/stub-payload.ts` makes a stand-in for the screenshots).
+
+The install is the standard Server, the same one `deploy/install.sh` writes from source: the
+per-user background service (the systemd user unit `ai-space.service`, the LaunchAgent
+`ai.space.server`, the Task Scheduler task `ai-space`;
+[release.md](release.md#the-background-service)), the program in `~/.local/share/ai-space`
+(`%LOCALAPPDATA%\ai-space` on Windows) as `releases/<version>` with `current`, the workspace
+`~/.ai-space`, the command `~/.local/bin/space`. It is not a child of the app: it keeps running after
+the app quits, and starts at login (or at boot with lingering on Linux). There is no "Local"
+edition and no marker in the workspace.
+
+### Who manages it
+
+Ownership is decided by the **unit**, never by a folder existing. The client asks
+`space service info --json` of the installed release (`<prefix>/current`, `AI_SPACE_PREFIX` or the
+installers' default), else of the payload's own `space`, unpacked to a temporary folder; the answer
+names the unit, whether it runs, its `root` and its `source` (core's `classifyLocal`):
+
+| State on this computer | Client does |
+| --- | --- |
+| No unit, and nothing answers on the port (`none`) | Offers to install from the bundle |
+| The unit runs `<prefix>/current` of a release (`managed`) | Manages it: start, stop, restart; upgrades it when the payload is newer; never downgrades |
+| The unit runs a source checkout (`source`) | Connects only; shows "Managed from source"; never installs over it, even while it is stopped |
+| Something answers on the port, but there is no unit (`foreign`) | Connects only |
+| A unit it cannot tell, or no `space` could be asked (`unknown`) | Connects only |
+
+A copy with a payload can always ask its own `space`, so a computer it could not ask is `unknown`,
+never `none`.
+
+### First launch
+
+Connect to Local AI Space ([above](#connections-and-the-first-launch)) on a `none` computer:
+
+1. `payload.json` is read and the archive's SHA-256 checked against it; a copy without a usable
+   payload installs nothing.
+2. The archive is unpacked to a temporary folder (Windows' own `tar.exe` there) and its installer
+   run: `install.sh` with bash (`/bin/bash` on macOS), `install.ps1` with Windows PowerShell's full
+   path, with `AI_SPACE_NO_OPEN=1`; on macOS `PATH` starts with `/usr/bin:/bin:/usr/sbin:/sbin`,
+   since a GUI app's is bare. The temporary folder is removed afterwards.
+3. The client waits for the Space to answer (30 s, one look a second), then saves it as "This Mac"
+   or "This Computer" and shows it. An installer that failed, or a Space that did not answer, leaves
+   the last lines of the installer's output on the screen.
+
+### The install progress bar
+
+The installer prints no percentages, so the bar moves by steps: the client unpacking the archive,
+then the lines `release/install.sh` and `deploy/install.sh` (or `install.ps1`) print. In a step the
+bar goes in a straight line, from where it stood when the step began toward the step's ceiling,
+covering 0.8 of the way in the step's usual length; a step that runs over then slows down near its
+ceiling, so a long step never looks stuck, and one that ends early makes no jump: the next step
+starts where the bar is and only goes a little faster. The ceilings follow from the usual lengths,
+set so that steps of their usual length move the bar evenly to 95 %. The bar only goes forward and
+reaches the end only when the Space answers.
+
+| Step | Begins with | Usual length |
+| --- | --- | --- |
+| unpacking | the client unpacking the archive | 2 s |
+| placing | the line `ai-space <version> (<commit>) in <dir>` | 12 s |
+| apps | the line `ai-space core: installed …` | 5 s |
+| starting | the installer ended well; the client waits for the Space | 4 s |
+
+The bar is a function of the clock alone (core's `InstallProgress.value(now)`): it is drawn at each
+step and at each look while waiting, plus a 250 ms tick in the app, and how often it is drawn
+changes nothing. The table is `desktop/electron/src/core/first-launch.ts`; a change to those lines
+in the installers needs the same change there.
+
+### Upgrades
+
+At launch, and on a look every two minutes for the tray, the client compares its payload with the
+installed release. The payload is newer when its version is higher (core's `newer`), or the same
+version built from another commit; a lower version is never installed. When it is newer, the client
+asks the Space `GET /api/space/activity` as this computer's operator (the bearer is the workspace
+`.env`'s `SPACE_API_TOKEN`, else `run/operator-token`):
+
+- **idle**: it runs the payload's installer with `AI_SPACE_PREFIX=<prefix>` and
+  `SPACE_HOME=<workspace>` of the installed unit; `release/install.sh` puts the earlier release back
+  when the new one does not come up;
+- **busy, or the answer cannot be read**: the upgrade waits, and Preferences shows "Update Now"
+  with what kept it busy.
+
+A failed upgrade says so in Preferences; the installed version keeps running.
+
+### Preferences › This Computer's Space
+
+- Status (running, stopped, not installed), version, install location, workspace and port.
+- Start, Stop, Restart (`space service start|stop|restart` of the managed release); Open Logs opens
+  the log file (macOS, Windows), or on Linux copies the `journalctl` command.
+- Updates: up to date, the version ready to install, why it waited, or the failure; Update Now.
+- Uninstall…, behind a confirmation that says the workspace with its apps, data and settings stays:
+  it runs `space uninstall --yes` (the services, the `space` command and the program go; installing
+  again picks up the workspace).
+- `source`, `foreign` and `unknown` are shown read only, with the reason and what to use instead
+  (for a source checkout: `space service start`, `git pull` and `deploy/install.sh` there).
+- `none` with a payload: Install, which does what the first launch does.
+
+The tray has a status line, "This computer's Space: running", "stopped" or "updating…", and "Start
+This Computer's Space" while the client's own Server is stopped.
+
+### Size and signing
+
+Measured on a Mac (macOS arm64, 0.3.9): the archive is 26.9 MB (about 76 MB unpacked: Bun 58 MB,
+`node_modules` 10 MB); the unpacked `AI Space.app` of a `--dir` build is 307 MB.
+
+**Not verified yet: notarization of the nested archive.** Apple's notary service may or may not
+inspect the `tar.gz`; the Bun inside is already signed with a Developer ID by Oven, with the
+hardened runtime. Also unchecked: whether the quarantine attribute reaches the `runtime/bun` the
+client unpacks. If notarization or Gatekeeper rejects it, the fallback is to ship the release tree
+unpacked in `Resources` and sign `runtime/bun` with the app's identity and the JIT entitlements
+Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-validation`).
 
 ## The shell
 
@@ -270,7 +395,9 @@ With no saved Space the window offers two ways in:
   - up to 4 unread threads, each marked read and opened;
   - the Inbox.
 
-  Then come Quick Chat (with its shortcut), Open, Preferences and Quit. The title (macOS) and the
+  Then come this computer's Space's status line (and Start while the client's own Server is
+  stopped; [This computer's Space](#preferences--this-computers-space)), Quick Chat (with its
+  shortcut), Open, Preferences and Quit. The title (macOS) and the
   tooltip carry the unread count of every Space. While an agent works anywhere, the icon has a dot,
   drawn on the icon's own pixels (`src/shared/tray-icon.ts`).
 - **Badge.** It shows the unread count of every reachable Space together:
@@ -311,8 +438,9 @@ With no saved Space the window offers two ways in:
   no window, at the first launch (the window is made hidden) and from a second launch, so the words
   go into the app in front; beside a link, `--route` or `--open` those still show it.
 - **Close** is Cmd/Ctrl+W (on macOS in the Window menu): it hides the window.
-- **Quit** ends the client only. The Space, its apps and its runs go on; the client has no Stop
-  Space, and a run whose stream it was showing is found again when it reconnects. A computer that
+- **Quit** ends the client only. The Space, its apps and its runs go on (stopping this computer's
+  Space is Preferences' Stop, [This computer's Space](#this-computers-space)), and a run whose
+  stream it was showing is found again when it reconnects. A computer that
   sleeps does not keep its Space working: the client looks at every Space again when it wakes, and
   work that must go on while a laptop sleeps belongs on a machine that does not
   ([release.md](release.md#the-background-service)).
@@ -322,6 +450,8 @@ With no saved Space the window offers two ways in:
   - General: the tray or menu bar icon, open at login, language and appearance.
   - Connections: the list, Make Default, Edit, Add, and Remove with "also remove its saved
     sign-in".
+  - This Computer's Space: the Server on this computer
+    ([This computer's Space](#preferences--this-computers-space)).
   - Quick Chat: the global shortcut ([Quick Chat](#quick-chat)).
   - Notifications: on or off.
   - Voice: see [Voice in any app](#voice-in-any-app).
@@ -696,8 +826,12 @@ no fixture for.
   and the keyboard in its message field.
 - **The packaged app**: `bun run electron:package -- --dir`, then the screenshots and the self-test
   with `--packaged=<the app's executable>`.
-- **The first launch's installer** runs in the tests against a stub `install.sh` from a mirror
-  folder or URL, never the release's.
+- **This computer's Space** (`src/main/local-space.test.ts`, `first-launch.test.ts`) runs against
+  stub payloads and stub `space` commands, never this computer's installed release. The
+  screenshots use `dev/stub-payload.ts`, whose `runtime/bun` answers `space service info --json`
+  from a file and whose `install.sh` prints the first step's line and waits: the driven flow
+  `first-launch-install` and the Preferences section's states, in light and dark. Nothing in it
+  installs anything.
 - **What a person checks**: a real click on the Dock icon and the menu bar icon, a shortcut typed on
   the keyboard (a synthetic key event does not reach the system's menu), a link opened from another
   app, the system's microphone prompt, a real two-finger swipe on a trackpad, real full screen
@@ -707,11 +841,12 @@ no fixture for.
 
 Every release builds the client for macOS (arm64, x64), Windows (x64, arm64) and Linux (x64, arm64)
 with `release/electron.ts` as `ai-space-desktop-<version>-<os>-<arch>…`, with copies under the
-stable names `ai-space-desktop-<os>-<arch>.<ext>` ([release.md](release.md#ai-space-desktop)). Its
-`package.json` carries the repository's version, rewritten by `bun run set-version` with the other
-copies.
+stable names `ai-space-desktop-<os>-<arch>.<ext>` ([release.md](release.md#ai-space-desktop)),
+each with the Server of the same commit inside. Its `package.json` carries the repository's version,
+rewritten by `bun run set-version` with the other copies.
 
-**Updates.** This client does not update itself yet. The plan, in two steps:
+**Updates.** A newer client brings a newer Server, which it installs over the one it manages
+([Upgrades](#upgrades)). The client itself does not update itself yet. The plan, in two steps:
 
 1. **"A newer version is available"** in Preferences › About (to build in `src/main/features/`,
    with its words and its section):

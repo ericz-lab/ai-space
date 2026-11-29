@@ -42,7 +42,7 @@ Starting it inside the checkout matters: the agent reads `AGENTS.md` and the doc
 
 In both shapes, `bun run setup` is interactive and made for a terminal; an agent fills `~/.ai-space/.env` from `.env.example` instead (`deploy/install.sh` creates the file), restarts the unit, and runs the checks of step 10. Ask it to show you the `.env` values it chose before it writes them.
 
-The short way, without this file: `curl -fsSL https://ai-space.me/install.sh | bash` installs the newest release on Linux or on a Mac (no git, no Bun, nothing asked; [release.md](release.md#one-command-install)) and leaves the panel on `http://127.0.0.1:8700/`. It still needs one coding agent signed in on the machine, as step 2 here. This file is the full path: from source, with the extensions.
+On a computer a person sits at (a Mac, a Windows PC, a Linux desktop), the short way is AI Space Desktop: it carries the Server and installs it on that computer at its first launch, with no git, no Bun and nothing asked, then connects to it ([electron-desktop.md](electron-desktop.md#this-computers-space)). It still needs one coding agent signed in on the machine, as step 2 here. A release publishes no Server download of its own any more, and `curl -fsSL https://ai-space.me/install.sh | bash` now only prints where to get AI Space Desktop ([release.md](release.md#what-a-release-contains)). This file is the way for a headless Linux machine or a server: from source, with the extensions. The Server it installs is the same one, with the same background service and workspace.
 
 Secrets end up in exactly two places: the workspace `.env` (`~/.ai-space/.env`, read by ai-space and by `${VAR}` in manifests) and the tools' own stores (`~/.claude`, `~/.config/gh`, `~/.cloudflared`). Nothing is committed.
 
@@ -423,13 +423,9 @@ Then check, in this order:
 
 ## Windows
 
-The Server runs on Windows itself, without WSL. The short way installs the newest release, with no Bun and nothing asked ([release.md](release.md#one-command-install)):
+The Server runs on Windows itself, without WSL. The short way is AI Space Desktop for Windows: it carries the Server and installs it, with no Bun and nothing asked, into `%LOCALAPPDATA%\ai-space` with the workspace `%USERPROFILE%\.ai-space` and a Task Scheduler task as its background service ([electron-desktop.md](electron-desktop.md#this-computers-space), [release.md](release.md#installing-the-server)). `irm https://ai-space.me/install.ps1 | iex` no longer installs anything: it prints where to get the client.
 
-```powershell
-irm https://ai-space.me/install.ps1 | iex
-```
-
-To remove it, in a new terminal (the installer put `space` on your `Path`):
+To remove it, use Preferences › This Computer's Space › Uninstall… in the client, or in a new terminal (the installer put `space` on your `Path`):
 
 ```powershell
 space uninstall --dry-run     # what it would do
@@ -437,7 +433,7 @@ space uninstall               # stop the service, take space off your Path, dele
 space uninstall --workspace   # also delete %USERPROFILE%\.ai-space: every app, database and setting
 ```
 
-Without `--workspace` your apps and data stay, and installing again picks them up. The program directory goes a few seconds after the command ends, since Windows will not delete a running program; close a terminal or an Explorer window that is open inside it first, or that part is left behind. What a browser stored for the panel and the apps' pages is the browser's to clear ([release.md](release.md#one-command-install)).
+Without `--workspace` your apps and data stay, and installing again picks them up. The program directory goes a few seconds after the command ends, since Windows will not delete a running program; close a terminal or an Explorer window that is open inside it first, or that part is left behind. What a browser stored for the panel and the apps' pages is the browser's to clear ([release.md](release.md#installing-the-server)).
 
 From a checkout it needs Bun (the version in `.bun-version` or newer), Git, and an agent CLI that is signed in (`claude`). In PowerShell:
 
@@ -468,6 +464,10 @@ Not there yet on Windows: an app run on its own (`space app mode APP standalone`
 - **Handing a running machine over to `SPACE_SUPERVISOR=space`.** Done by hand, app by app, as [supervision.md](supervision.md#rollout) describes; a command that does it with a health check and a rollback is still to come. An app installer that writes its own unit must skip that when it sees `SPACE_SUPERVISOR=space` in its environment (`install-defaults` passes it), or its unit and the space's conflict.
 - **PostgreSQL.** Only if an app declares `storage.database: postgres`: install the server, create a superuser for ai-space, set `SPACE_PG_ADMIN_URL`.
 - **Codex.** The chat runtime is Claude Code only; a `codex` agent answers 501.
+
+## Outside this repository
+
+Since a release publishes only AI Space Desktop, three things outside this repository have to follow; this change does not do them ([release.md](release.md#outside-this-repository)): the install command on ai-space.me (its `curl … | bash` now reaches a stub that installs nothing; the site should link to the AI Space Desktop downloads), the R2 mirror job (`jobs/github-release/mirror.ts`, which will mirror the clients only; anything expecting Server archives there must change), and the download counter (the Cloudflare Worker `ai-space-downloads`, counting into D1: Server archive counts stop, the client files are what is counted).
 
 ## Reinstall and recovery
 

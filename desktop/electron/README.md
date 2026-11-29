@@ -10,8 +10,10 @@ bun run electron:dev         # build and run, with its files in dist/dev-data (n
 bun run electron:check       # typecheck + tests
 bun run electron:shots       # PNGs of every page into dist/shots, and the driven flows
 bun run ornament-shots       # (here) PNGs of the floating ball and the desk pet into dist/shots/ornaments
-bun run electron:package     # installers into release/ (--dir for an unpacked app)
+bun run electron:package     # installers into release/ (--dir for an unpacked app), each with the Server inside
 bun run release:electron     # (from the root) a release's files for this system into dist/ (docs/release.md#ai-space-desktop)
+bun release/electron.ts --dir                       # (from the root) the unpacked app; builds and checks its Server payload
+bun release/electron.ts --check-payload desktop/electron/release   # only the check of the Server inside a package
 bun dev/fake-space.ts --mode=access   # a stand-in Space on :8790 (modes: ready, access, builtin, not-a-space; --local)
 bun dev/lifecycle.ts         # a visible self-test: window, tray, menus, links, second launch, quit
                              # (both take --packaged=<the app's executable> to run a package.ts --dir build)
@@ -19,6 +21,13 @@ bun dev/lifecycle.ts         # a visible self-test: window, tray, menus, links, 
 
 Run tests with a throwaway HOME (`HOME=$(mktemp -d) bun test src dev`), and Electron with
 `--user-data=<dir>` (the dev script does). The developer flags are in `src/shared/flags.ts`.
+
+The Server the client carries (docs/electron-desktop.md#this-computers-space): `package.ts` builds
+it with `release/server.ts` into `build/space/<mac|win|linux>-<arch>/` (kept when it is this tree's)
+and puts the archive and `payload.json` in the package's `resources/space/`. A development run
+carries none: `--payload=<dir>` points it at a payload folder, such as one `release/server.ts --out
+<dir>` wrote, or the stand-in of `dev/stub-payload.ts`, which installs nothing. Never let a
+development run install over this computer's own Server: the service's name is fixed per user.
 
 ## Layout
 
@@ -37,7 +46,7 @@ src/renderer/panel/          the web panel's page as the client serves it (src/w
 src/renderer/overlay/        the desktop ornaments' pages (the floating ball, the desk pet)
 src/renderer/quick-chat/     Quick Chat's page: the panel's Chat.tsx on the Space's origin (preload/quick-chat.ts)
 src/renderer/voice/          the voice overlay (features/voice.ts with src/main/voice-*.ts)
-dev/                         the fake Space, the screenshots, the voice drive (`bun run voice`)
+dev/                         the fake Space, the screenshots, the voice drive (`bun run voice`), a stub Server payload
 ```
 
 `src/core/` holds the rules that need neither Electron nor a DOM (connections, URLs, checks, the

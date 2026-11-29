@@ -4,6 +4,7 @@ This is the procedure for a coding agent (Claude Code, Codex, or any tool with a
 
 ## Ground rules
 
+- **This is the source install, for a server or a headless Linux machine.** On a computer the person sits at (a Mac, a Windows PC, a Linux desktop), the way is AI Space Desktop: it carries the Server and installs it at its first launch ([electron-desktop.md](electron-desktop.md#this-computers-space)); point the person to it rather than running this procedure there. A release has no Server download of its own: do not use `curl -fsSL https://ai-space.me/install.sh | bash`, which now only prints where to get the client. If `space service info` on the machine already shows a unit (`source: release` for one the client installed), say so and stop before installing over it.
 - **Two shapes.** Either you run on the person's machine and reach the server over `ssh <host>`, or you run on the server itself inside the checkout at `~/.ai-space/core`. Say which shape you are in at the start; every command below is meant for the server.
 - **Root only for step 1.** Create the user, packages, time zone, swap and firewall with `sudo`, then do everything else as the user that owns ai-space. Never run the service, Bun, Claude Code or `gh` as root.
 - **Stop at the browser.** The Claude login, `gh auth login` and `cf auth login` (or, on the dashboard route, the Cloudflare tunnel and the Access application) need a browser. Print the URL or code, tell the person exactly what to do, wait.

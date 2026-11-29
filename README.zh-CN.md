@@ -62,13 +62,15 @@
 - 💾 **存储与备份。** 每个 app 一个 SQLite 或 PostgreSQL 数据库加一个对象存储；每日快照到任意 S3 桶，每周校验，可恢复。→ [storage](docs/storage.md) · [backup](docs/backup.md)
 - 🛠️ **服务托管。** ai-space 可以把每个 app 的服务作为 systemd 用户单元（macOS 上是 LaunchAgent）运行，并与 manifest 保持一致。→ [supervision](docs/supervision.md)
 - 🖥️ **面板。** App 启动器、agent 聊天、widget、任务历史、收件箱，支持中英文；统计每个 app 和 agent 的打开次数与使用时长。→ [panel](docs/panel.md) · [usage](docs/usage.md)
-- 💻 **桌面应用。** Mac、Windows 和 Linux 共用一个客户端：窗口里就是 web 面板，上方一栏用来切换 Space 和 app 标签页；还有托盘或菜单栏图标、收件箱通知、可在任何应用上方打开的快速对话、在任何应用里语音输入，以及悬浮球；首次启动时有两个入口：连接本机 AI Space（本机没有时先下载安装，只显示一个进度条），或者连接远程 AI Space。→ [桌面客户端](docs/electron-desktop.md)
+- 💻 **桌面应用。** Mac、Windows 和 Linux 共用一个客户端：窗口里就是 web 面板，上方一栏用来切换 Space 和 app 标签页；还有托盘或菜单栏图标、收件箱通知、可在任何应用上方打开的快速对话、在任何应用里语音输入，以及悬浮球；首次启动时有两个入口：连接本机 AI Space（本机没有时先安装应用自带的服务端，只显示一个进度条；之后在偏好设置里启动、停止、更新和卸载），或者连接远程 AI Space。→ [桌面客户端](docs/electron-desktop.md)
 - 🌐 **Peers。** 多台机器共用一个面板。→ [peers](docs/peers.md)
 - ⌨️ **Web 终端**（默认关闭），以及覆盖全部 API 能力的 **`space` 命令行**。→ [terminal](docs/terminal.md) · [cli](docs/cli.md)
 
 ## 🚀 快速开始
 
-推荐的安装方式是**让 coding agent 来装**。它按一份写好的流程执行，遇到浏览器登录会停下来，告诉你该点什么。
+在你自己的电脑上（Mac、Windows 或 Linux），从[最新发布版](https://github.com/ericz-lab/ai-space/releases/latest)下载 **AI Space Desktop**：它自带服务端，首次启动时把它装到这台电脑上并连接（[桌面客户端](docs/electron-desktop.md#this-computers-space)）。
+
+在服务器或无界面的 Linux 机器上，推荐的安装方式是**让 coding agent 来装**。它按一份写好的流程执行，遇到浏览器登录会停下来，告诉你该点什么。
 
 ```text
 # 在你笔记本上的 checkout 里，用 Claude Code 或 Codex：
@@ -127,7 +129,7 @@ git push <host> main      # 检出到 ~/.ai-space/core，运行 deploy/install.s
 </picture>
 
 - **客户端。** 任意浏览器里的 web 面板、Mac / Linux / Windows 上的 AI Space Desktop、移动端 app、`space` CLI，以及用共享 skills 开发 app 的编程 agent。它们都通过同一个 Space API 访问 Space。
-- **AI Space Server。** 每台机器一个 Space，一条命令安装：Linux 或 macOS 上 `curl -fsSL https://ai-space.me/install.sh | bash`，Windows 上 `irm https://ai-space.me/install.ps1 | iex`。Space 服务（Bun）提供 Space API 和面板，处理登录，维护 app 注册表，为 app 分配主机名，并运行 package gateway。
+- **AI Space Server。** 每台机器一个 Space。在桌面电脑上，它由 AI Space Desktop 自带并安装；在无界面的 Linux 机器或服务器上，从源码安装（`deploy/install.sh`）。发布版只提供 AI Space Desktop，不再单独提供服务端下载。Space 服务（Bun）提供 Space API 和面板，处理登录，维护 app 注册表，为 app 分配主机名，并运行 package gateway。
 - **App。** 来自 app 目录的签名包，或在 `app-src` 和 App Studio 里构建的源码 app。每个 app 可以带一个服务、widget、agent、任务和桌宠，并调用共享服务而不是各自造轮子：调度、总线、通知、对话、语音、存储、备份、服务托管、快捷指令、模型、终端和随手改。
 - **Agent 运行时。** Agent 运行和模型调用交给 Claude Code、Codex、DeepSeek Harness 或 Anthropic API，按四个能力档位选择。
 - **工作区。** Space 拥有的一切都以普通文件和 SQLite 存在 `~/.ai-space` 里。
