@@ -83,11 +83,12 @@ The script is recommended, not required (see [app-spec.md](app-spec.md#usage)). 
 
 ## Device usage
 
-The **Devices** section of web App usage and **Device usage** section of the native iOS/macOS App usage pages report foreground use of the Space client,
+The **Devices** section of web App usage and the **Device usage** section of the iPhone client's App usage page report foreground use of the Space client,
 separately from application opens and agent execution time. It uses the same
 7/30/90-day and all-time controls. Application-kind filters do not affect it.
 
-- `client` is `web`, `ios`, `macos`, or `android`.
+- `client` is `web`, `ios`, `macos`, or `android`. `macos` is the desktop client on a Mac
+  (docs/electron-desktop.md#device-usage); on Windows and Linux it does not report yet.
 - `deviceId` is a random UUID persisted in browser local storage or native
   preferences, scoped to the Space origin. Two iOS installations have separate
   IDs and separate rows. This is a client installation/profile identity, not a
@@ -96,8 +97,8 @@ separately from application opens and agent execution time. It uses the same
   raw User-Agent is stored. The UI abbreviates the ID and exposes the full value
   in its title; the API returns it in full.
 - `session` is a new random UUID for each foreground visit. Web visibility,
-  pagehide/pageshow (including BFCache), iOS scene phase, macOS application
-  activation and Android resume/pause start and stop reporting. Native clients
+  pagehide/pageshow (including BFCache), iOS scene phase, the desktop client's window
+  focus and Android resume/pause start and stop reporting. Native clients
   target the selected Space, including embedded app pages. Changing the selected
   Space closes the old visit. Background catalogue refreshes do not report use.
 - Web measures the panel page while visible, including idle visible time. It

@@ -4,12 +4,12 @@ Status: implemented. A release publishes two things ([editions.md](editions.md))
 
 - **AI Space**: the service with its web panel (the Server edition), for Linux x64 and arm64, a Mac
   on Apple silicon and Windows x64. One command installs it ([below](#one-command-install)).
-- **AI Space Desktop**: the native app that connects to an AI Space (the Client edition), for a Mac
-  on Apple silicon, Linux and Windows on x64 and arm64 (Windows not signed yet).
+- **AI Space Desktop**: the desktop client that connects to an AI Space (the Client edition), the
+  Electron app in `desktop/electron` ([electron-desktop.md](electron-desktop.md)), for macOS, Windows
+  and Linux on x64 and arm64 (Windows not signed yet).
 
-The Electron client, one app for all three systems that is to replace the native ones
-([electron-desktop.md](electron-desktop.md)), is built by every release too and attached beside them
-as a preview, until one switch makes it AI Space Desktop ([below](#the-electron-app)).
+The native Mac, Linux and Windows clients that were AI Space Desktop up to 0.3.x were removed on
+2026-11-28 ([editions.md](editions.md#ai-space-client)).
 
 The Local edition (the app with the service inside) was retired on 2026-11-24 and its builders
 removed ([editions.md](editions.md#what-is-published-2026-11-21)).
@@ -29,26 +29,21 @@ find those.
 | `ai-space-<version>-linux-arm64.tar.gz` | The same for arm64 |
 | `ai-space-<version>-macos-arm64.tar.gz` | The same for a Mac on Apple silicon |
 | `ai-space-<version>-windows-x64.tar.gz` | The same for Windows itself, without WSL (`bun.exe` inside) |
-| `ai-space-desktop-<version>-macos-arm64.dmg` | AI Space Desktop for Mac, signed with a Developer ID and notarized |
-| `ai-space-desktop-<version>-macos-arm64-unsigned.dmg` | Built when no signing identity is configured: for testing, macOS blocks it for everyone else |
-| `ai-space-desktop-<version>-linux-x64.tar.gz`, `…-linux-arm64.tar.gz` | AI Space Desktop for Linux ([linux-desktop.md](linux-desktop.md)); `./install.sh` in it installs it for the user |
-| `ai-space-desktop-<version>-windows-x64.exe`, `…-windows-arm64.exe` | AI Space Desktop for Windows ([windows-desktop.md](windows-desktop.md)), not signed; one program file that runs and offers to install itself for the user |
+| `ai-space-desktop-<version>-macos-<arch>[-unsigned].dmg`, `.zip` | AI Space Desktop for Mac (arm64 and x64), signed with a Developer ID and notarized; `-unsigned` when no signing identity is configured: for testing, macOS blocks it for everyone else ([below](#ai-space-desktop)) |
+| `ai-space-desktop-<version>-windows-<arch>[-unsigned].exe` | Its installer for Windows (x64 and arm64), per user; not signed yet |
+| `ai-space-desktop-<version>-linux-<arch>.AppImage`, `.tar.gz` | It for Linux (x64 and arm64): one file to run, or the unpacked app |
 | `ai-space-desktop-<os>-<arch>.<ext>` | Copies of the AI Space Desktop files above without the version (and without `-unsigned`), so `releases/latest/download/ai-space-desktop-macos-arm64.dmg` and the download links on ai-space.me stay the same from release to release |
-| `ai-space-desktop-electron-<version>-macos-<arch>[-unsigned].dmg`, `.zip` | The Electron client's preview for Mac (arm64 and x64), signed and notarized with the same secrets as the native DMG, `-unsigned` without them ([below](#the-electron-app)); no versionless copy |
-| `ai-space-desktop-electron-<version>-windows-<arch>[-unsigned].exe` | Its installer for Windows (x64 and arm64) |
-| `ai-space-desktop-electron-<version>-linux-<arch>.AppImage`, `.tar.gz` | It for Linux (x64 and arm64): one file to run, or the unpacked app |
 | `install.sh`, `install.ps1` | The one-command installers of AI Space ([below](#one-command-install)); `release/get.sh` and `release/get.ps1` in the repository |
 | `SHA256SUMS` | `sha256sum -c SHA256SUMS --ignore-missing` checks a download |
 | `manifest.json` | Version, commit, the run that built it, every file's size and SHA-256 |
 
-Only systems and architectures that are built and checked are published. Not yet: the Mac Share
-extension (it needs an Xcode build with a development team, `desktop:share:build`), Intel Macs,
-a signed Windows app, AI Space for Intel Macs.
+Only systems and architectures that are built and checked are published. Not yet: a signed
+Windows app, AI Space for Intel Macs.
 
 ## Cutting a release
 
 ```bash
-bun run set-version 0.2.0          # package.json and every native copy of the version
+bun run set-version 0.2.0          # package.json and every copy of the version
 bun run check
 git commit -am "chore(release): 0.2.0"
 git tag v0.2.0
@@ -58,21 +53,17 @@ git push origin main v0.2.0        # origin is GitHub; the deploy remotes are se
 The tag must equal `package.json`'s version, or the run stops at its first job. The run
 (`.github/workflows/release.yml`):
 
-1. **check**: the same checks as every push (`check.yml`: typecheck and tests on Linux; the Mac and
-   iPhone clients' tests and a Mac build on macOS; the Windows client's tests and build on
-   Windows).
+1. **check**: the same checks as every push (`check.yml`: typecheck and tests on Linux and Windows,
+   the Electron client's checks and its unpacked package on each system, the Android and iPhone
+   clients' tests).
 2. **server** (x64 and arm64, each on its own runner): `bun release/server.ts` builds the archive
    from committed files, then `bun release/smoke.ts` unpacks it, starts it with `PATH=/usr/bin:/bin`
    (no Bun of the machine's), checks `/healthz`, `GET /api/space`, the panel page and `space help`,
    stops it, and starts it again on the same workspace to prove the Space id survives.
-3. **client**: `desktop/macos/scripts/package.sh` builds the app, puts it in a DMG, and when the
-   signing secrets exist signs it, notarizes it with `notarytool`, staples the ticket and checks it
-   with `spctl`. A signed build without notarization credentials fails instead of shipping.
-4. **linux** and **windows**: the Linux and Windows apps ([below](#linux-app), [below](#windows-app)).
-   Steps 3 and 4 run while `DESKTOP_CLIENT` is `"native"` and are skipped once it is `"electron"`.
-5. **electron-macos**, **electron-windows**, **electron-linux**: the Electron client
-   ([below](#the-electron-app)), in either position of the switch.
-6. **draft release**: `bun release/manifest.ts` copies each Desktop file to its versionless name, writes `SHA256SUMS`, `manifest.json` and the notes;
+3. **electron-macos**, **electron-windows**, **electron-linux**: AI Space Desktop
+   ([below](#ai-space-desktop)), signed, notarized and checked on the Mac when the signing secrets
+   exist. A signed build without notarization credentials fails instead of shipping.
+4. **draft release**: `bun release/manifest.ts` copies each Desktop file to its versionless name, writes `SHA256SUMS`, `manifest.json` and the notes;
    the draft is created, or refreshed when a rerun built the same commit. A published release, or a
    draft holding another commit's files, is never overwritten.
 
@@ -81,8 +72,7 @@ it on GitHub. A run started by hand (Actions → release → Run workflow) build
 `<version>-dev.<sha>` and keeps them on the run, without a release.
 
 Every step is a script in the repository, so the same commands run locally:
-`bun run release:server`, `bun run release:smoke dist/<archive>`, `bun run release:client`,
-`bun run release:electron`.
+`bun run release:server`, `bun run release:smoke dist/<archive>`, `bun run release:electron`.
 
 ## Signing secrets
 
@@ -100,8 +90,8 @@ The certificate comes from an Apple Developer Program membership (Certificates �
 Application). An "Apple Development" certificate does not notarize. Without these secrets the run
 still produces the `-unsigned` DMG.
 
-The Electron client's Mac jobs read the same secrets, and its Windows jobs two more, in the same
-environment; neither exists yet, so its Windows installer is unsigned like the native `.exe`:
+The Windows jobs read two more, in the same environment; neither exists yet, so the Windows
+installer is unsigned:
 
 | Secret | What it is |
 | --- | --- |
@@ -263,49 +253,22 @@ it in a shape the older release does not read; then restore the snapshot taken b
 ([backup.md](backup.md)), which is why a backup target is worth setting before upgrading a space
 that matters.
 
-## Linux app
+## AI Space Desktop
 
-The `linux` job of the release workflow, after the checks, on x64 and arm64. By hand on Linux:
-
-```bash
-bun run release:linux                     # dist/ai-space-desktop-<version>-linux-<arch>.tar.gz
-```
-
-`release/linux.ts` runs `desktop/linux/build.ts`: the app bundled for GJS, the
-terminal page, the icon, the launcher and `install.sh`. Nothing is signed: Linux has no counterpart of the Mac's
-notarization, so `SHA256SUMS` is what a download is checked against.
-
-## Windows app
-
-The **windows** job runs on Windows for x64 and arm64, after the checks, where the program file
-gets its icon and version: `bun release/windows.ts --arch <arch>` publishes the app self-contained
-as one program file (`dotnet publish -r win-<arch> --self-contained -p:PublishSingleFile=true`) and
-names it after the release. By hand:
-
-```bash
-bun release/windows.ts --arch x64            # dist/ai-space-desktop-<version>-windows-x64.exe
-```
-
-On Linux the app builds without its icon. Nothing is signed yet; SmartScreen asks once, and
-`SHA256SUMS` is what a download is checked against. A release no longer carries the Local zip that
-set the service up in WSL 2: AI Space runs on Windows itself ([above](#one-command-install)).
-
-## The Electron app
-
-The Electron client ([electron-desktop.md](electron-desktop.md)) is built by `release/electron.ts`
+The desktop client ([electron-desktop.md](electron-desktop.md)) is built by `release/electron.ts`
 for the system it runs on, with the repository's version: `desktop/electron/build.ts` bundles it,
 `desktop/electron/package.ts --arch <arch>` packages it with electron-builder, and the files are
 copied to `dist/` under the release's names. By hand, on each system:
 
 ```bash
 bun run electron:install                     # once: desktop/electron/node_modules
-bun release/electron.ts --arch arm64         # dist/ai-space-desktop-electron-<version>-macos-arm64-unsigned.dmg and .zip
+bun release/electron.ts --arch arm64         # dist/ai-space-desktop-<version>-macos-arm64-unsigned.dmg and .zip
 bun release/electron.ts --dir                # only the unpacked app, in desktop/electron/release/
 ```
 
 | Job | Runner | Files | Signing |
 | --- | --- | --- | --- |
-| **electron-macos** (arm64, x64) | `macos-26`; the x64 app is packaged there too | `…-macos-<arch>.dmg`, `.zip` | The `release` environment's Developer ID through `.github/actions/macos-signing`: `SIGN_IDENTITY` becomes electron-builder's `CSC_NAME` (without its `Developer ID Application:` prefix) and `CSC_KEYCHAIN`, and `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` notarize the app (`APPLE_APP_SPECIFIC_PASSWORD`), which is stapled and then checked with `codesign --verify`, `stapler validate` and `spctl`. As for the native DMG, an identity without the notarization secrets fails the job, and without secrets the files are `-unsigned` |
+| **electron-macos** (arm64, x64) | `macos-26`; the x64 app is packaged there too | `…-macos-<arch>.dmg`, `.zip` | The `release` environment's Developer ID through `.github/actions/macos-signing`: `SIGN_IDENTITY` becomes electron-builder's `CSC_NAME` (without its `Developer ID Application:` prefix) and `CSC_KEYCHAIN`, and `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` notarize the app (`APPLE_APP_SPECIFIC_PASSWORD`), which is stapled and then checked with `codesign --verify`, `stapler validate` and `spctl`. An identity without the notarization secrets fails the job, and without secrets the files are `-unsigned` |
 | **electron-windows** (x64, arm64) | `windows-2025`; the arm64 installer is packaged there too | `…-windows-<arch>.exe`, NSIS, installs for the user | `WINDOWS_CERT_PFX_BASE64` when set, else unsigned (`-unsigned`) |
 | **electron-linux** (x64, arm64) | `ubuntu-24.04`, `ubuntu-24.04-arm` | `…-linux-<arch>.AppImage`, `.tar.gz` | none; `SHA256SUMS` |
 
@@ -317,41 +280,21 @@ Electron, so the job runs it under `xvfb-run` and lets Chromium's sandbox use us
 Every push also checks it (`check.yml`): typecheck, tests and the bundle on Linux, and
 `bun release/electron.ts --dir` on Linux, macOS and Windows.
 
-### The switch
+### Outside this repository
 
-`DESKTOP_CLIENT` in `release/manifest.ts`, one line:
-
-| `DESKTOP_CLIENT` | `"native"` (now) | `"electron"` |
-| --- | --- | --- |
-| Jobs **client**, **linux**, **windows** | run | skipped (their `if:`) |
-| The Electron client's files | `ai-space-desktop-electron-<version>-…` | `ai-space-desktop-<version>-…` |
-| `ai-space-desktop-<os>-<arch>.<ext>` (stable names) | the native files | the Electron files: `macos-arm64.dmg`, `macos-x64.dmg`, the `.zip`s, `windows-<arch>.exe`, `linux-<arch>.AppImage` and `linux-<arch>.tar.gz` |
-| `manifest.json` `desktop` | `"native"` | `"electron"` |
-
-The release workflow's first job reads the line (`sed`, so keep it on one line) and the native jobs
-run only for `"native"`; `release/electron.ts` names its files and `release/manifest.ts` writes the
-stable names and the notes from the same constant, and refuses a set of files named for the other
-position (`desktopProblems`). Going back is the same one-line change. What flipping it leaves to do
-outside this repository:
-
-- **ai-space.me** (`app-src/ai-space-landing`): its links keep working (the same stable names), but
-  `ai-space-desktop-linux-<arch>.tar.gz` becomes the unpacked Electron app (run `ai-space` in it)
-  instead of the GTK app with `install.sh`; the page's words, and perhaps a link to the AppImage,
-  follow. The macOS x64 file is new.
+- **ai-space.me** (`app-src/ai-space-landing`): its links use the stable names. Until 0.3.x,
+  `ai-space-desktop-linux-<arch>.tar.gz` was the native GTK app with `install.sh`; it is now the
+  unpacked Electron app (run `ai-space` in it), and the page's words, and perhaps a link to the
+  AppImage, follow. The macOS x64 file is new.
 - **The download counter** (the landing's `workers/downloads`) counts `.tar.gz`, `.dmg` and `.exe`
   only; `.zip` and `.AppImage` downloads are not counted until its pattern takes them.
 - **The R2 mirror** (`mirror.ts` of the `github-release` Task Shelf job) uploads every file, but
   sends `.zip` and `.AppImage` as `text/plain`: add `application/zip` and
   `application/vnd.appimage` to its types.
-- **Windows, the folder both clients take**: the native client installs itself into
-  `%LOCALAPPDATA%\Programs\AI Space\` (and replaces that folder whole when a newer copy runs), and
-  electron-builder's per-user NSIS installer picks the same folder from the product name. Before the
-  preview is installed beside a native client, or the switch flipped, decide between another folder
-  for the Electron client (`nsis` in `desktop/electron/package.ts`) and an installer that removes the
-  native client first. Both clients read the same `connections.json`.
-
-Removing the native clients' code afterwards is its own change:
-[electron-desktop.md](electron-desktop.md#retiring-the-native-clients).
+- **Windows, a copy of the native client still installed**: it lives in
+  `%LOCALAPPDATA%\Programs\AI Space\`, the folder electron-builder's per-user NSIS installer
+  picks from the product name. Whether the installer replaces it cleanly is not checked yet. Both
+  read the same `connections.json`.
 
 ## Checks before publishing
 
@@ -362,15 +305,9 @@ Removing the native clients' code afterwards is its own change:
   `gh release download v<version> --dir rel && AI_SPACE_DOWNLOAD=file://$PWD/rel bash rel/install.sh`
   on a clean Linux machine, then the panel opens and `space status` answers. After publishing,
   `curl -fsSL https://ai-space.me/install.sh | bash` on another one.
-- On a GNOME desktop (Ubuntu 24.04): unpack AI Space Desktop, `./install.sh`, open it from the app
-  grid, connect it to a Space, send a chat message, open a terminal.
-- On Windows 11 and Windows 10 (x64; arm64 when there is one): run the downloaded AI Space Desktop `.exe`,
-  install it, connect it to a Space, get an inbox notification and open it, open Quick Chat with
-  its shortcut, open an `aispace://inbox` link; uninstall from Installed apps.
-- On a clean Mac: open the DMG, drag the app to Applications, open it without a Gatekeeper warning,
-  connect it to a Space.
-- The Electron client (before `DESKTOP_CLIENT` becomes `"electron"`, on every system it is
-  published for): open the DMG on a clean Mac without a Gatekeeper warning (Apple silicon and
-  Intel), run the Windows installer on Windows 11 and 10, run the AppImage and the unpacked tarball
-  on Ubuntu 24.04; connect to a local and a remote Space, sign in through an access layer, open an
-  app tab and an `aispace://inbox` link.
+- AI Space Desktop, on every system it is published for: open the DMG on a clean Mac without a
+  Gatekeeper warning (Apple silicon and Intel), drag the app to Applications; run the Windows
+  installer on Windows 11 and 10 and uninstall it from Installed apps; run the AppImage and the
+  unpacked tarball on Ubuntu 24.04. On each: connect to a local and a remote Space, sign in through
+  an access layer, open an app tab, get an inbox notification and open it, open Quick Chat with its
+  shortcut, open an `aispace://inbox` link.

@@ -323,7 +323,7 @@ ai-space reads the sheet and the mood (`/api/pets`, `/api/pets/:app/:name/sheet`
 
 #### Space mood
 
-The pets that come with ai-space (the panel's Claude, and the native clients' pets) show the Space itself rather than one app. ai-space works the mood out from what it already holds, and the clients only read it: `GET /api/pets/mood` (the panel's session, like `/api/pets`; `src/space/panel/mood.ts`) returns
+The pets that come with ai-space (the panel's Claude, and the same Claude in the desktop and iPhone clients) show the Space itself rather than one app. ai-space works the mood out from what it already holds, and the clients only read it: `GET /api/pets/mood` (the panel's session, like `/api/pets`; `src/space/panel/mood.ts`) returns
 
 ```json
 { "ok": true, "state": "waiting", "reason": "approval", "move": "stay", "say": { "en": "Planner is waiting for you", "zh": "规划师 在等你" }, "open": { "kind": "chat", "agent": "ai-todo/planner" }, "counts": { "running": 2, "waiting": 1, "failed": 0, "unread": 3, "alerts": 0, "feedback": 0 }, "asOf": "2026-11-13T10:00:00.000Z" }
@@ -342,7 +342,7 @@ The first rule that holds sets it:
 | `sleep` | no turn started or ended for two hours | `stay` | none |
 | `idle` | otherwise | `roam` | none |
 
-Plain unread notifications (`info`, `success`, `report`) do not make the pet wait: an inbox fed by news and reports is rarely empty, and a pet that always waits says nothing. `counts.unread` still reports every unread thread. `say` names the agent by its title (in Chinese when the manifest translates it) or counts them ("2 agents are working"); `idle` and `sleep` say nothing. A read is served again for 3 seconds. The turns are this machine's: a hub's mood does not include work running on its peers. Each client maps the state onto its pet's animations; for Claude (12 × 5 sheet: walk, sleep, look, hop, jump) the table is the same everywhere (`src/web/Pet.tsx` `CLAUDE.moods`, `desktop/macos/AISpace/Services/PetRules.swift`, `desktop/linux/src/core/pet.ts`):
+Plain unread notifications (`info`, `success`, `report`) do not make the pet wait: an inbox fed by news and reports is rarely empty, and a pet that always waits says nothing. `counts.unread` still reports every unread thread. `say` names the agent by its title (in Chinese when the manifest translates it) or counts them ("2 agents are working"); `idle` and `sleep` say nothing. A read is served again for 3 seconds. The turns are this machine's: a hub's mood does not include work running on its peers. Each client maps the state onto its pet's animations; for Claude (12 × 5 sheet: walk, sleep, look, hop, jump) the table is the same everywhere (`src/web/Pet.tsx` `CLAUDE.moods`, `mobile/ios/AISpace/Shared/PetRules.swift`, `desktop/electron/src/core/pet.ts`):
 
 | `state` | Claude rests in | played once as it begins |
 | --- | --- | --- |
@@ -801,9 +801,9 @@ notify:
 | Built-in model gateway, `/api/model-gateway/*` | Implemented (`src/space/gateway/`): passthrough of Anthropic Messages, OpenAI audio and OpenAI Images for ai-space's own runtimes and speech, never for apps ([model-gateway.md](model-gateway.md)) |
 | Speech service, `/api/speech/*`, `speech` | Implemented (`src/space/speech/`): `voice-studio`, `speech-server`, `openai-compatible` and `minimax` providers; `dashscope`, live through an API and `clone` later ([speech.md](speech.md#later)) |
 | Chat service, `/api/chat/*`, the widget | Implemented (`src/space/chat/`, `src/web/chat-widget/`) |
-| `widgets`, `/api/widgets` | Implemented (`src/space/panel/`); views, copy, actions and refresh on the web panel (`src/web/WidgetBlocks.tsx`, `src/web/Tiles.tsx`); the Mac, iPhone and Linux clients ignore them and show `blocks` |
+| `widgets`, `/api/widgets` | Implemented (`src/space/panel/`); views, copy, actions and refresh on the web panel (`src/web/WidgetBlocks.tsx`, `src/web/Tiles.tsx`), which the desktop client shows; the iPhone client ports them (`mobile/ios/AISpace/Core/WidgetInteract.swift`) |
 | `pets`, `/api/pets` | Implemented (`src/space/panel/pet-spec.ts`, `src/space/panel/pets.ts`, `src/web/Pet.tsx`); this space only, not across peers; not in package manifests |
-| Space mood, `/api/pets/mood` | Implemented (`src/space/panel/mood.ts`); read by the panel's Claude pet and the Mac, iPhone and Linux clients' pets; this machine's turns only |
+| Space mood, `/api/pets/mood` | Implemented (`src/space/panel/mood.ts`); read by the panel's Claude pet, the desktop client's pet on the desktop and the iPhone client's pet; this machine's turns only |
 | `checks`, `/api/checks` | Implemented (`src/space/checks/`, `src/space/panel/api.ts`); the inspection page is space-ops |
 | Panel (web UI, layout, manifest-only apps) | Implemented ([panel.md](panel.md)) |
 | `skills`, shared skills under `skills/` | Linked into `<workspace>/.claude/skills/` for sessions started by hand (`src/space/skills.ts`); an agent's own, shared and other apps' skills indexed in its chat prompt; scheduled agent tasks not yet |

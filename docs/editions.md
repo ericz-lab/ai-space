@@ -13,8 +13,11 @@ A release carries two products, and their files say which is which
 | Name people see | Edition in this document | Files |
 | --- | --- | --- |
 | **AI Space** | Server: the service with its web panel, installed by one command | `ai-space-<version>-<os>-<arch>.tar.gz` |
-| **AI Space Desktop** | Client: the native app, which connects to an AI Space | `ai-space-desktop-<version>-<os>-<arch>.{dmg,tar.gz,exe}` |
-| (preview) | Client: the Electron app meant to replace the native ones | `ai-space-desktop-electron-<version>-<os>-<arch>.{dmg,zip,exe,AppImage,tar.gz}` |
+| **AI Space Desktop** | Client: the desktop app, which connects to an AI Space | `ai-space-desktop-<version>-<os>-<arch>.{dmg,zip,exe,AppImage,tar.gz}` |
+
+Up to 0.3.x AI Space Desktop was three native apps (Mac, Linux, Windows), with the Electron app
+beside them as a preview (`ai-space-desktop-electron-…`). The native apps were removed on
+2026-11-28; the Electron app is AI Space Desktop on every system.
 
 A third edition, Local (a desktop app that carried the service and managed it through
 `space local`), was retired on 2026-11-24 and its code removed. The desktop app instead looks for
@@ -44,7 +47,7 @@ gets a desktop app that installs the same AI Space on their own computer and con
 | Edition | What it contains | How it is used | Who it is for |
 | --- | --- | --- | --- |
 | **AI Space Server** | The Space service, the web panel, the app runtime | Installed on a server or an always-on machine; reached from a browser or a client | People who need it running all day and reachable from elsewhere |
-| **AI Space Client** | The native client only | Installed, then connected to a Space: the one it finds on this computer (or offers to install there), or one on another machine | People who already have a Space, or only use Spaces on other machines |
+| **AI Space Client** | The client only | Installed, then connected to a Space: the one it finds on this computer (or offers to install there), or one on another machine | People who already have a Space, or only use Spaces on other machines |
 
 Both are one product: the same source tree, the same version number, the same Space API.
 What differs is how each one is packaged, installed, started and updated.
@@ -52,8 +55,9 @@ What differs is how each one is packaged, installed, started and updated.
 ## Rules every edition keeps
 
 1. **One codebase, one version.** A release tag builds both. The version lives in
-   `package.json`; the native projects carry copies that `bun run set-version <x.y.z>` rewrites and
-   a test keeps equal (for the Apple clients, in `project.yml`; the Xcode projects are generated). Which clients work with which services is decided by the API level the
+   `package.json`; the phone projects and the desktop client's `package.json` carry copies that
+   `bun run set-version <x.y.z>` rewrites and a test keeps equal (for the iPhone, in `project.yml`;
+   the Xcode project is generated). Which clients work with which services is decided by the API level the
    service reports ([Service identity](#service-identity)), checked when connecting, not assumed.
 2. **Program and data are separate.** The workspace stays `$SPACE_HOME` or `~/.ai-space`
    ([machines.md](machines.md)): apps, databases, logs, configuration and credentials. The program
@@ -70,7 +74,7 @@ What differs is how each one is packaged, installed, started and updated.
    upgrades an agent CLI silently.
 5. **Mac first.** Each edition is published only for the systems and CPU architectures that were
    built and tested. Mac on Apple Silicon is first. Linux x64 and arm64 follow for Server, then for
-   Client (a GNOME/GTK desktop app). Windows x64 and arm64 are built for Client
+   Client. Windows x64 and arm64 are built for Client
    and go out once they pass the install checks on Windows
    ([release.md](release.md#checks-before-publishing)). Intel Macs are accepted one by one.
 
@@ -108,68 +112,53 @@ still need Access in front of them ([auth.md](auth.md#not-done-yet)).
 
 ## AI Space Client
 
-**Contains** the client: on computers the native Mac app (`desktop/macos/`), Linux app
-(`desktop/linux/`) and Windows app (`desktop/windows/`), and the Electron client
-(`desktop/electron/`, [electron-desktop.md](electron-desktop.md)) that is to replace all three; the
-iPhone app (`mobile/ios/`), the Android app (`mobile/android/`).
+**Contains** the client: on computers the desktop client (`desktop/electron/`,
+[electron-desktop.md](electron-desktop.md)), one Electron codebase for macOS, Windows and Linux:
+the web panel in a window of its own, with a bar for Spaces and app tabs; the iPhone app
+(`mobile/ios/`), the Android app (`mobile/android/`).
 
-**The Electron client** is one codebase for macOS, Windows and Linux: the web panel in a window of
-its own, with a bar for Spaces and app tabs. Every release builds it on all three systems and
-attaches it as `ai-space-desktop-electron-…`; one switch, `DESKTOP_CLIENT` in
-`release/manifest.ts`, makes it AI Space Desktop, with the download names the native clients have
-now, and stops building them ([release.md](release.md#the-electron-app)). The native clients are
-then retired: no longer built or published, while their folders stay until a later change removes
-them. Retired does not yet mean deleted, because three things still depend on those folders:
+Until 2026-11-28 the computers had three native clients instead: a SwiftUI/AppKit Mac app, a
+GTK app for Linux and a WPF app for Windows, with the Electron client as a preview beside them.
+They were removed in one change: the files the iPhone shared with the Mac app moved to
+`mobile/ios/AISpace/Shared/`, the rules the Electron client took from the Linux app to
+`desktop/electron/src/core/`. What the Mac app had that the desktop client does not yet is listed
+in [electron-desktop.md](electron-desktop.md#not-in-this-client-yet). Removing the source
+uninstalls nothing: a copy already installed keeps working against a Space until it is removed by
+hand.
 
-- the iPhone client compiles Foundation-only files from `desktop/macos/AISpace/` where they live
-  (`mobile/ios/project.yml`, `mobile/ios/scripts/sources.sh`), and their tests are in
-  `desktop/macos/AISpaceTests/`; they move to `mobile/ios/` first;
-- the Electron client imports ten files of `desktop/linux/src/core/` (connections, URLs, checks,
-  catalogue, first launch, navigation, words); they move under `desktop/electron/` with their tests;
-- `src/web` and `src/space` have tests and comments that read or name the native clients' files
-  (the pet table in `PetRules.swift`, the Linux client's widget rules), and the version writer
-  rewrites their copies of the version.
-
-The concrete list for that change is
-[electron-desktop.md](electron-desktop.md#retiring-the-native-clients).
-
-**Installs** as a signed, notarized `.app` in a `.dmg` on the Mac, and from a tarball whose
-`install.sh` installs it for the user on Linux ([linux-desktop.md](linux-desktop.md)), and from a
-program file that installs itself for the user on Windows ([windows-desktop.md](windows-desktop.md)).
-The Electron client installs from a DMG on the Mac, an NSIS installer on Windows and an AppImage or
-a tarball on Linux.
-Phones install through their stores or a test channel.
+**Installs** from a DMG (or a zip) on the Mac, signed and notarized once the Developer ID secrets
+are configured; from a per-user NSIS installer on Windows; from an AppImage or a tarball on Linux
+([release.md](release.md#ai-space-desktop)). Phones install through their stores or a test channel.
 
 **Phones are Client only.** iOS and Android do not get a Server edition: a phone cannot keep the
 Space service, its scheduler and the apps' processes running in the background. Server is for
 computers; a phone always connects to a Space on another machine.
 
-**At first launch** with no saved Space, the desktop apps show two entries: **Connect to Local AI
+**At first launch** with no saved Space, the desktop app shows two entries: **Connect to Local AI
 Space** and **Connect to a Remote AI Space**. They look for an AI Space on the computer (the
 workspace's `SPACE_PORT`, then 8700; `GET /api/space` must say `product: "ai-space"`) only to say
 under the first entry whether one is there. A click on it connects straight to the one found; with
 none, it runs the release's one-command installer on this computer first (the same `install.sh` or
 `install.ps1`, with `AI_SPACE_NO_OPEN=1`) behind a single progress bar, then connects. The remote
-entry is the address form ([macos-desktop.md](macos-desktop.md#connections-and-first-launch),
-[linux-desktop.md](linux-desktop.md#first-launch), [windows-desktop.md](windows-desktop.md#this-computer)). That is all the app does to
+entry is the address form ([electron-desktop.md](electron-desktop.md#connections-and-the-first-launch)). That is all the app does to
 a service: it **never** carries, starts, stops, upgrades or removes one. `space upgrade` and
 `space uninstall` do that, and removing the app leaves AI Space in place. Remote use needs no Bun,
 no Git and no developer tools on the client machine.
 
 **Connects** to a Space by URL: a local one on `http://127.0.0.1:8700`, a remote one over HTTPS
 behind its access layer. A connection counts only after the client has checked the panel and a known
-API answer, not because a port answered ([macos-desktop.md](macos-desktop.md#connections-and-first-launch)).
+API answer, not because a port answered ([electron-desktop.md](electron-desktop.md#connections-and-the-first-launch)).
 
-**Today:** the Mac, Linux, Windows and iPhone clients connect to existing Spaces, and the Electron
-client is built for macOS (arm64, x64), Windows and Linux (x64, arm64) as a preview. A release tag
-builds the Linux app into tarballs and the Windows app into one `.exe` per CPU (not signed yet), for x64 and
-arm64, and the Mac app into a `.dmg`, signed and notarized once the Developer ID secrets are configured
-([release.md](release.md)). Missing: the Developer ID certificate itself, the Share extension in
-the release build, and store or test-channel distribution for the phones.
+**Today:** the desktop client (macOS arm64 and x64, Windows and Linux x64 and arm64) and the
+iPhone client connect to existing Spaces. A release tag builds the desktop client on all three
+systems: a `.dmg` and `.zip` signed and notarized once the Developer ID secrets are configured, the
+Windows installer not signed yet, the Linux AppImage and tarball ([release.md](release.md)).
+Missing: the Developer ID certificate itself, a Windows signing certificate, and store or
+test-channel distribution for the phones.
 
 ### The install progress bar
 
-The installers print no percentages, so all three apps move one bar by the lines `release/get.sh`
+The installers print no percentages, so the desktop app moves one bar by the lines `release/get.sh`
 and `release/get.ps1` print at each step, at one pace. In a step the bar goes in a straight line,
 from where it stood when the step began toward the step's ceiling, covering 0.8 of the way in the
 step's usual length; a step that runs over then slows down near its ceiling, so a long download
@@ -187,9 +176,8 @@ end only when the Space answers.
 | apps | `ai-space core: installed, answering …` | 88.1 % | 5 s |
 | starting | `ai-space is running…`, or the installer ended well | 97.5 % | 4 s |
 
-The same table is `InstallProgress` in `desktop/macos/AISpace/Services/SpaceInstaller.swift`,
-`desktop/linux/src/core/first-launch.ts` and `desktop/windows/AISpace.Core/InstallProgress.cs`;
-a change to those lines in the installers needs the same change there.
+The same table is `desktop/electron/src/core/first-launch.ts`; a change to those lines in the
+installers needs the same change there.
 
 ## Service identity
 
@@ -222,7 +210,7 @@ clients do not call it yet.
           one release tag, one version
         ┌──────────────┴──────────────┐
      Server                         Client
-     service + panel                native client
+     service + panel                desktop or phone client
      + app runtime                       │
         ◄────── HTTPS / loopback ────────┘
 ```
@@ -236,7 +224,7 @@ backup and restore ([backup.md](backup.md)), and the desktop keeps the Client si
 | # | Work | Unblocks |
 | --- | --- | --- |
 | 1 | GitHub CLI and Cloudflare become optional extensions of the Server's setup (built, [install.md](install.md)) | A basic install with no accounts and no domain |
-| 2 | Release pipeline, phase 1: checks on every push, a version from the tag, the Client signed, notarized, in a `.dmg`, published as a draft release (built; signing waits for a Developer ID certificate) | Client edition |
+| 2 | Release pipeline, phase 1: checks on every push, a version from the tag, the Client signed, notarized, in a `.dmg` (built for the native Mac app, now the Electron app's), published as a draft release (built; signing waits for a Developer ID certificate) | Client edition |
 | 3 | Built-in user system: owner login, sessions, revocation, one access policy across the API (stage 1 built, [auth.md](auth.md); app hostnames, more accounts and roles are stages 2 and 3) | A Server reachable without Cloudflare Access |
 | 4 | Release pipeline, phase 2: the Server release archive, install script, health check, upgrade test (built, [release.md](release.md)) | Server edition as a download |
 | 5 | Creating, changing and installing apps from inside ai-space (built, [app-studio.md](app-studio.md)) | Apps without GitHub and a coding tool outside the product |

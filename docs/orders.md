@@ -1,12 +1,12 @@
 # Orders: a spoken order handled by a built-in Director, who may delegate
 
-Status: phases 1 and 2 ([Phases](#phases)) are implemented as [Phase 1 as built](#phase-1-as-built) and [Phase 2 as built](#phase-2-as-built) describe: the capture target, the orders store, topics, the Director, the `space/order.*` events, the notification and the Orders page (phase 1); the team table and its page section, the built-in Engineer, delegation with its run token, routes, CLI, record, result delivery, chat step and `space/delegation.*` events (phase 2); delegation to an agent on another machine (phase 4) and the import of the old path's history (the import half of phase 3), as [Cross-machine and import as built](#cross-machine-and-import-as-built) describes. Retiring the old path (switching the client's default target, removing `decree`, `hive`'s order pieces and `agent-org`) is still a proposal. It builds on [panel.md](panel.md) (agent runs, sessions, approvals, steering), [runtimes.md](runtimes.md) (what a live turn can do per runtime), [events.md](events.md#capture) (capture targets), [macos-desktop.md](macos-desktop.md#voice-input) (the capture key and its screenshot) and [peers.md](peers.md) (agents on other machines). It replaces a path that today runs through three apps: `decree`, `hive` and `agent-org`. The person's decisions of 2026-11-27 are built in: one Director per Space, a built-in Engineer and a built-in team (the roster `agent-org` holds today), events on the bus, a permission setting per team member up to full permission, and a notification when a topic waits for the person.
+Status: phases 1 and 2 ([Phases](#phases)) are implemented as [Phase 1 as built](#phase-1-as-built) and [Phase 2 as built](#phase-2-as-built) describe: the capture target, the orders store, topics, the Director, the `space/order.*` events, the notification and the Orders page (phase 1); the team table and its page section, the built-in Engineer, delegation with its run token, routes, CLI, record, result delivery, chat step and `space/delegation.*` events (phase 2); delegation to an agent on another machine (phase 4) and the import of the old path's history (the import half of phase 3), as [Cross-machine and import as built](#cross-machine-and-import-as-built) describes. Retiring the old path (switching the client's default target, removing `decree`, `hive`'s order pieces and `agent-org`) is still a proposal. It builds on [panel.md](panel.md) (agent runs, sessions, approvals, steering), [runtimes.md](runtimes.md) (what a live turn can do per runtime), [events.md](events.md#capture) (capture targets), [electron-desktop.md](electron-desktop.md#a-spoken-note) (the capture key and its screenshot) and [peers.md](peers.md) (agents on other machines). It replaces a path that today runs through three apps: `decree`, `hive` and `agent-org`. The person's decisions of 2026-11-27 are built in: one Director per Space, a built-in Engineer and a built-in team (the roster `agent-org` holds today), events on the bus, a permission setting per team member up to full permission, and a notification when a topic waits for the person.
 
 ## Problem
 
 The person holds a key, says one sentence, and expects someone to deal with it. Today that sentence crosses seven steps:
 
-1. The Mac client posts the words (and a screenshot) to the Space's capture route.
+1. The desktop client on the Mac posts the words (and a screenshot) to the Space's capture route.
 2. The Space forwards them to the `decree` app, which stores them and publishes `decree.issued`.
 3. The hub mirrors the event from the Mac to the machine where `hive` lives.
 4. `hive` asks a model which topic the order belongs to, then calls back to the Mac to fetch the screenshot.
@@ -21,7 +21,7 @@ The parts that do real work already belong to the platform: the agent run, its s
 ## Shape
 
 ```
-Mac client (hold right ⌥)
+desktop client (hold the note key, right ⌥ on a Mac)
    │  POST /api/capture/image|text?to=space/order      words + screenshot
    ▼
 ai-space on that machine
@@ -289,7 +289,7 @@ The person answers the delegate's approvals and questions on the Orders page, th
 
 ## Trust
 
-- A screenshot holds whatever was on the screen. It is stored on the machine that took the order and sent to the model provider of the Director's runtime, and to a delegate's when the Director passes it on. The client's setting and mark ([macos-desktop.md](macos-desktop.md#voice-input)) stay the person's control.
+- A screenshot holds whatever was on the screen. It is stored on the machine that took the order and sent to the model provider of the Director's runtime, and to a delegate's when the Director passes it on. The client's setting and mark ([electron-desktop.md](electron-desktop.md#a-spoken-note)) stay the person's control.
 - The Director is read-only by default. Every write goes through an approval or through a delegate whose permission mode the person set in the team.
 - The run token reaches only its own session's delegations. A delegate cannot delegate.
 - Events tell every app on the Space that an order exists, its first words and how it ended. They never carry the picture. An app that should not see them is not subscribed; the bus has no per-event secrecy today.
@@ -346,7 +346,7 @@ Code: `src/space/orders/` (store, sorting, prompt, service, routes, status line)
 - **Settings.** `orders.topicDays` and `orders.notify` (`off`, `default`, or a notify channel's name) are in `panel_kv`. The sorting call's model is the model service's tag `orders.topic` of the app `space` (default tier `basic`), set on Settings → Models like an app's tags.
 - **Sessions.** A session an unarchived topic points at is exempt from the 10-per-agent retention and is listed in the Director's sessions besides the newest ten.
 - **Prompt.** In English, as the repository's other built-in prompts; the Director answers in the order's language. In phase 1 it had no delegation: when an order needs code changed it says what and where and asks the person how to proceed.
-- **The Linux client** draws the new built-in tile and opens it as the panel's page (`/?page=orders`); the Mac and Windows clients are unchanged and skip a built-in they do not know.
+- **The native desktop clients** of the time: the Linux client drew the new built-in tile and opened it as the panel's page (`/?page=orders`); the Mac and Windows clients skipped a built-in they did not know. All three were removed on 2026-11-28; the desktop client shows the panel's own tile.
 
 ## Phase 2 as built
 

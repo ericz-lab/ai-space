@@ -27,7 +27,7 @@ Where Android differs:
 
 ## Voice input
 
-The command box and the chat's message field have a microphone, shown when `GET /api/voice` says the Space can transcribe (asked once per Space while the app runs; a failed request is asked again). A tap records 16 kHz mono PCM and streams it to `WS /api/voice/realtime` ([docs/speech.md](../../docs/speech.md#live-protocol)): what is said before the transcriber is ready is held, up to 50 s, and sent first; a second tap stops; recording ends by itself after 90 s. The transcript fills the field after the text already there and is never sent: the field is read-only and Send is off while a recording runs. Segments are joined by a space, except between two Chinese or Japanese characters. When the live route is refused or drops before it was ready, the recording goes up as a WAV clip to `POST /api/voice/transcribe` instead, as on the Mac. Leaving the app, the page, or switching Space, chat or machine ends a recording.
+The command box and the chat's message field have a microphone, shown when `GET /api/voice` says the Space can transcribe (asked once per Space while the app runs; a failed request is asked again). A tap records 16 kHz mono PCM and streams it to `WS /api/voice/realtime` ([docs/speech.md](../../docs/speech.md#live-protocol)): what is said before the transcriber is ready is held, up to 50 s, and sent first; a second tap stops; recording ends by itself after 90 s. The transcript fills the field after the text already there and is never sent: the field is read-only and Send is off while a recording runs. Segments are joined by a space, except between two Chinese or Japanese characters. When the live route is refused or drops before it was ready, the recording goes up as a WAV clip to `POST /api/voice/transcribe` instead, as the desktop client does. Leaving the app, the page, or switching Space, chat or machine ends a recording.
 
 The `start` message (and the clip's `language` field) names the language, the rule of the other clients ([docs/speech.md](../../docs/speech.md#languages), `core/VoiceModels.kt` `VoiceLanguage`): Settings › General › Voice language (语音输入语言) offers Same as AI Space (the default: the app's language, `Lang.current`, when it is `zh`, `en`, `ja` or `ko`, else nothing), Detect automatically (sends nothing) and those four languages; the choice is kept in the app's preferences (`voiceLanguage`).
 
@@ -39,7 +39,7 @@ mobile/android/
   app/src/main/java/dev/aispace/android/
     AppModel.kt          saved Spaces, sessions, what is on show, link routing (AppModel.swift)
     AISpaceApplication.kt, MainActivity.kt, DebugLaunch.kt
-    core/                pure Kotlin, no android.*: iOS Core/ and the Mac client's shared Foundation files
+    core/                pure Kotlin, no android.*: iOS Core/ and Shared/ (once the Mac client's files)
                          (Connection, ConnectionStore, SpaceCheck, SpaceApi on OkHttp, models, ChatStream,
                          DesktopRules, NavigationPolicy), HubModels, TerminalModels, TerminalKeys (the
                          terminal's key row, the same table as iOS and the panel), widget blocks, screens,
@@ -52,7 +52,7 @@ mobile/android/
     ui/                  theme/ (presets, backdrop, glass, mark), common/, home/, settings/, hub/,
                          terminal/, shell/ (root, pager, app page, web panel, connect)
     terminal/            vendored Termux emulator and view, RemoteTerminalSession, TerminalSurface
-  app/src/test/java/     JVM tests: core/ (ported from AISpaceTests and the Mac tests), live/, web/
+  app/src/test/java/     JVM tests: core/ (ported from the iPhone's AISpaceTests), live/, web/
 ```
 
 ## Build and run

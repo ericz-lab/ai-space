@@ -96,7 +96,7 @@ A provider only has to trust requests that come from loopback and carry `x-space
 
 ## Capture
 
-A capability can offer itself as a place to keep what a client captures: a picture (`image`: the iPhone client's screenshots, mobile/ios/README.md#screenshots, and the Mac's Share Picture) or a note in words (`text`: the Mac's hold right ⌥ to capture, docs/macos-desktop.md#voice-input). Several apps may declare it; the client lists them and the operator picks one.
+A capability can offer itself as a place to keep what a client captures: a picture (`image`: the iPhone client's screenshots, mobile/ios/README.md#screenshots, and the desktop client's spoken note with a screenshot) or a note in words (`text`: the desktop client's spoken note, docs/electron-desktop.md#a-spoken-note). Several apps may declare it; the client lists them and the operator picks one.
 
 ```yaml
 provides:

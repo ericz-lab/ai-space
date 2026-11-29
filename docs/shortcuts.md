@@ -280,15 +280,14 @@ The catalogue and executor, the six templates with their providers, the command 
 ### Phase 2 Personalization and native access
 
 Add saved defaults, editing, favorites, ordering, save-from-search, screen pinning,
-and recent-action ranking. Extend the iPhone's shared search and action experience
-to macOS. Add model-assisted parameter filling for complex natural language,
+and recent-action ranking. Add model-assisted parameter filling for complex natural language,
 with editable previews and explicit handling of ambiguity. Avoid conflicts with
-the Mac client's existing Quick Chat shortcut when selecting a keyboard entry.
+the desktop client's Quick Chat shortcut when selecting a keyboard entry.
 
 Acceptance:
 
 - A configured search action can be saved, found by name, edited, and pinned.
-- Web, macOS, and iPhone use the same action definitions and execution records.
+- The web panel (and the desktop client, which shows it) and the iPhone use the same action definitions and execution records.
 - Native clients display the supported structured result types.
 - Natural-language parsing cannot silently choose an ambiguous write target or time.
 
@@ -317,7 +316,7 @@ The web command box and iPhone call `POST /api/shortcuts/resolve` after a short 
 
 The response contains the existing intent union (`calc` with `expression`; `convert` or `action` with an action descriptor and `args`), available or unavailable `agentIntents`, and `ambiguous`. Input labels and translations remain in the action descriptor. Clients keep catalogue search local, ignore superseded responses, and use the existing preview/run/chat endpoints only after resolution. A request must supply the device/browser IANA timezone; calendar dates and local times remain strings, and execution validates and resolves them in that zone.
 
-The iPhone places universal search at the top of its first Panel; Home retains ordinary catalogue filtering. The command box scrolls with Panel 1. The two inputs are independent. The iPhone uses the shared Mac `OmniboxRules` for catalogue ranking. Native forms support text, number, date, time, period, choice and task inputs. Selecting a complete read action runs it; writes and task runs require Create/Run. An uncertain transport failure preserves the exact submission body and request ID. Accepted runs continue on the Space after the sheet or app closes. List, receipt, value and task results render natively. Skill-agent selection opens a fresh native chat with the original sentence, `intentId` and timezone; an already-running chat is left intact.
+The iPhone places universal search at the top of its first Panel; Home retains ordinary catalogue filtering. The command box scrolls with Panel 1. The two inputs are independent. The iPhone uses `OmniboxRules` (`mobile/ios/AISpace/Shared/`) for catalogue ranking. Native forms support text, number, date, time, period, choice and task inputs. Selecting a complete read action runs it; writes and task runs require Create/Run. An uncertain transport failure preserves the exact submission body and request ID. Accepted runs continue on the Space after the sheet or app closes. List, receipt, value and task results render natively. Skill-agent selection opens a fresh native chat with the original sentence, `intentId` and timezone; an already-running chat is left intact.
 
 The iPhone and web microphones stream at most 90 seconds of mono 16 kHz PCM, the iPhone over `/api/voice/realtime` and the web panel over `/api/speech/live`, the same live speech session ([speech.md](speech.md#live-protocol)). Partial transcripts replace their current segment in the search field; final events commit that segment. The microphone button appears immediately without waiting for a capability request; connection failures are shown on use. Leaving the search cancels capture; a late transcript cannot fill a different Space's input. Transcription fills the field without submitting. Catalogue matching still works if the resolver cannot be reached; command errors are shown and an explicit Ask Space Assistant remains available.
 

@@ -308,7 +308,7 @@ launchctl kickstart -k gui/$(id -u)/ai.space.<name>-tunnel          # restart wi
 launchctl print gui/$(id -u)/ai.space.<name>-tunnel | grep -E 'state|pid|last exit'
 ```
 
-A sleeping Mac closes its tunnel: Cloudflare answers the hub itself with 530 `error code: 1033`, and `space peer ls` on the hub shows `tunnel not connected (Cloudflare 1033)`. A 502 instead means the tunnel is up and ai-space on the Mac is not answering. ai-space does not keep the Mac awake ([macos-desktop.md](macos-desktop.md#window-and-background-behavior)); to keep it reachable while it is on power:
+A sleeping Mac closes its tunnel: Cloudflare answers the hub itself with 530 `error code: 1033`, and `space peer ls` on the hub shows `tunnel not connected (Cloudflare 1033)`. A 502 instead means the tunnel is up and ai-space on the Mac is not answering. ai-space does not keep the Mac awake ([release.md](release.md#the-background-service)); to keep it reachable while it is on power:
 
 - System Settings › Battery › Options (on a desktop Mac, Energy): turn on **Prevent automatic sleeping on power adapter when the display is off**, and set **Wake for network access** to *Only on Power Adapter* or *Always*.
 - The same from a terminal: `sudo pmset -c sleep 0 displaysleep 10 womp 1 tcpkeepalive 1`; `pmset -g` shows what is in effect.

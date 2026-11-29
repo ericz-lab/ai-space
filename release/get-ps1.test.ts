@@ -76,7 +76,7 @@ describe.skipIf(!windows)("get.ps1", () => {
 
   test("a release without a windows archive says so", async () => {
     const mirror = await mkdtemp(join(root, "mirror-"));
-    // The desktop client's Windows files are no Server archive, in either position of DESKTOP_CLIENT.
+    // The desktop client's Windows files are no Server archive, nor the 0.3.x preview's names.
     await Bun.write(join(mirror, "SHA256SUMS"), ["ai-space-9.9.9-linux-x64.tar.gz", "ai-space-desktop-9.9.9-windows-x64-unsigned.exe", "ai-space-desktop-windows-x64.exe", "ai-space-desktop-electron-9.9.9-windows-x64-unsigned.exe"].map((n) => `${"a".repeat(64)}  ${n}\n`).join(""));
     const r = await install(mirror);
     expect(r.code).not.toBe(0);

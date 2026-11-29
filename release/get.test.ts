@@ -33,8 +33,8 @@ async function release(dir: string, opts: { version: string; badSum?: boolean; m
   const bytes = await Bun.file(join(dir, `${name}.tar.gz`)).bytes();
   const sum = opts.badSum ? "0".repeat(64) : new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
   // Another system's archive of the same release sits beside it and must not be taken, nor the
-  // desktop client's tarballs in either position of DESKTOP_CLIENT (release/manifest.ts): the native or
-  // Electron one as ai-space-desktop-…, its stable copy, the Electron preview as ai-space-desktop-electron-….
+  // desktop client's files: ai-space-desktop-…, its stable copy, and the names 0.3.x releases also
+  // carried (the Electron preview as ai-space-desktop-electron-…).
   const desktop = [`ai-space-desktop-${opts.version}-linux-x64.tar.gz`, "ai-space-desktop-linux-x64.tar.gz", `ai-space-desktop-electron-${opts.version}-linux-x64.tar.gz`, `ai-space-desktop-electron-${opts.version}-macos-arm64-unsigned.zip`];
   await Bun.write(join(dir, "SHA256SUMS"), `${desktop.map((n) => `${"1".repeat(64)}  ${n}\n`).join("")}${"2".repeat(64)}  ai-space-${opts.version}-linux-arm64.tar.gz\n${sum}  ${name}.tar.gz\n`);
   return dir;

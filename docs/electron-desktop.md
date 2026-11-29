@@ -1,9 +1,10 @@
 # The desktop client (Electron)
 
 `desktop/electron/` is one desktop client for macOS, Windows and Linux, built with Electron,
-TypeScript and React. It is meant to replace the three native clients (`desktop/macos`,
-`desktop/windows`, `desktop/linux`), which stay as they are until it does. It is a client of a
-Space that runs elsewhere or on this computer; it carries no Space of its own. Working on it:
+TypeScript and React: AI Space Desktop in a release. It is a client of a Space that runs elsewhere
+or on this computer; it carries no Space of its own. Native clients for each system came before it
+and were removed on 2026-11-28 ([editions.md](editions.md#ai-space-client)); what they had that
+this client has not is [listed below](#not-in-this-client-yet). Working on it:
 [desktop/electron/README.md](../desktop/electron/README.md).
 
 ## What the window is
@@ -172,8 +173,8 @@ The panel's appearance (its mode and theme, saved in the panel's own storage) is
 
 ## Signing in
 
-There is one persistent Electron session per saved Space, `persist:space-<id>`, as the Mac client
-keeps one WebKit data store per connection. There are no bearer tokens.
+There is one persistent Electron session per saved Space, `persist:space-<id>`. There are no bearer
+tokens.
 
 - **The Space's own sign-in** (`SPACE_AUTH=builtin`): the panel shows its own sign-in card inside
   the window. The password goes through the proxy, the session keeps the cookie, and the client
@@ -188,8 +189,8 @@ keeps one WebKit data store per connection. There are no bearer tokens.
   `session.fetch` fails a manual redirect instead of answering it.
 - **The user agent** is Chromium's, without Electron's token, plus `AISpaceDesktop/<v>`. On
   Windows it also carries `AISpaceWindows/<v>`, on Linux `AISpaceLinux/<v>`, because
-  `src/space/feedback/client.ts` reads those first. A Space therefore names the client as the
-  native client of that system.
+  `src/space/feedback/client.ts` reads those first. A Space therefore names it "Windows client"
+  or "Linux client" there, and "Mac client" on a Mac.
 - **Microphone**: only for the panel's frame, pages of the Space's own origin and, in an app's tab,
   that app's own origin (an app on its own host or loopback port).
 - **Apps of this computer.** A client on the Space's own machine (a connection to `127.0.0.1`) is a
@@ -217,8 +218,6 @@ keeps one WebKit data store per connection. There are no bearer tokens.
   - the windows close with their tab, with the Space's tabs when it is signed out or removed, and
     when the client quits; hiding the main window leaves them open. The panel's frame keeps its
     own rule (its links).
-  The native Mac client keeps the old rule (a page of the app's origin opens in the tab itself,
-  everything else in the browser).
 - **HTML fullscreen** (`requestFullscreen`, a slide show, a video) is allowed in tabs and these
   windows. In a tab the window goes full screen and the tab's view covers it, bar included; Escape
   returns.
@@ -228,8 +227,8 @@ keeps one WebKit data store per connection. There are no bearer tokens.
 
 ## Connections and the first launch
 
-The saved Spaces are the native clients' own file, so a person who used one of them finds their
-Spaces here:
+The saved Spaces are kept in the file the native clients used, so a person who used one of them
+finds their Spaces here:
 
 - **File**: `connections.json`, `[{id, name, url, isDefault}]`, with upper-case UUID ids.
 - **Location**:
@@ -256,8 +255,7 @@ With no saved Space the window offers two ways in:
 
 ## The shell
 
-- **App menu.** It has the Mac client's Space menu and shortcuts, with Cmd on macOS and Ctrl
-  elsewhere: Back to Space, Home, Screens, Settings, Previous and Next Page, Inbox, Chat,
+- **App menu.** The Space menu and its shortcuts, with Cmd on macOS and Ctrl elsewhere: Back to Space, Home, Screens, Settings, Previous and Next Page, Inbox, Chat,
   Terminal, Web Panel, Reload, Open in Browser, and Cmd/Ctrl+1–9 for the Spaces. The commands act
   on the panel through what it already answers to (`src/main/panel-commands.ts`):
   - Inbox, Chat, Terminal and Settings set the panel's fragment links (`#inbox`, …).
@@ -313,6 +311,11 @@ With no saved Space the window offers two ways in:
   no window, at the first launch (the window is made hidden) and from a second launch, so the words
   go into the app in front; beside a link, `--route` or `--open` those still show it.
 - **Close** is Cmd/Ctrl+W (on macOS in the Window menu): it hides the window.
+- **Quit** ends the client only. The Space, its apps and its runs go on; the client has no Stop
+  Space, and a run whose stream it was showing is found again when it reconnects. A computer that
+  sleeps does not keep its Space working: the client looks at every Space again when it wakes, and
+  work that must go on while a laptop sleeps belongs on a machine that does not
+  ([release.md](release.md#the-background-service)).
 - **Open at login** starts the client hidden. It is a login item on macOS and Windows, and an XDG
   autostart entry on Linux.
 - **Preferences** has these sections:
@@ -334,7 +337,7 @@ With no saved Space the window offers two ways in:
   - it grows upward from 96 to 420 px, keeping its bottom edge;
   - Esc or a click elsewhere hides it, and a reply being written goes on.
 
-  It is placed as on the Mac: from the shortcut, in the upper middle of the screen; beside an
+  It is placed from the shortcut in the upper middle of the screen; beside an
   anchor when a caller passes one (the floating ball).
 - **The page is the panel's own chat.** `/_desktop/quick-chat.html` is served on the Space's
   `aispace-ui://space-<id>/` origin, so it shares the panel's sign-in. It renders the panel's
@@ -355,9 +358,8 @@ With no saved Space the window offers two ways in:
   - `--quick-chat` (a second launch hands it to the running client);
   - the command `quickChat.open` for other features, which takes
     `{spaceId?, agent?, text?, images?, anchor?}`, checked by `parseOpen`.
-- **Not ported: the Mac's Services entry** ("Send to AI Space" in other apps' Services menu).
-  Electron has no clean way to declare an NSServices provider. Other apps can use an
-  `aispace://chat?text=` link instead.
+- **No Services menu entry** on macOS: Electron has no clean way to declare an NSServices
+  provider. Other apps can use an `aispace://chat?text=` link instead.
 
 ### Notifications
 
@@ -365,7 +367,7 @@ With no saved Space the window offers two ways in:
 
 - **What is posted.** After each look at a Space (every 30 s, every saved Space), its unread
   threads that are new or changed are posted as system notifications, at most five a look.
-  - The rule is the Mac's `InboxSeen`: the first look at a Space only records what is there.
+  - The first look at a Space only records what is there.
   - The record is kept per Space in `config/desktop-inbox-seen.json`, so a restart posts nothing
     twice.
 - **Content.** The title is the thread's title or its app. The subtitle (macOS) is the app, plus
@@ -396,7 +398,7 @@ until the Space knows those clients.
 
 ## Voice in any app
 
-The native clients' system-wide voice, in `src/main/features/voice.ts`. Both keys are off until
+System-wide voice input, in `src/main/features/voice.ts`. Both keys are off until
 turned on in Preferences › Voice. The receiving Space is always the selected one.
 
 ### Hold a key to talk
@@ -406,7 +408,7 @@ Hold the key anywhere, talk, and let go. The words go into the field in front.
 - **The hold.** A press counts after 0.25 s; a shorter tap does nothing. Another key pressed while
   recording cancels it (a shortcut, not dictation). A recording stops by itself at 90 s.
 - **The speech.** The microphone streams to the Space's live route `WS /api/voice/realtime`
-  (`LiveSession` from `desktop/linux/src/core/voice.ts`), so the words show as they are said. When
+  (`LiveSession` from `src/core/voice.ts`), so the words show as they are said. When
   the Space has no live route, the clip goes to `POST /api/voice/transcribe` on release.
   `GET /api/voice` is asked first; "not configured", "offline" and "not signed in" are shown in
   the overlay instead of recording.
@@ -415,7 +417,7 @@ Hold the key anywhere, talk, and let go. The words go into the field in front.
   are ([WebSockets](#websockets), `src/main/space-socket.ts`): Node's built-in WebSocket with the
   session's cookies for its address, the Space's origin and the client's user agent, trusting the
   system's certificates too; it does not use the session's proxy.
-- **Which route.** Voice input keeps the native clients' `/api/voice/realtime` (and
+- **Which route.** Voice input uses `/api/voice/realtime` (and
   `/api/voice`, `/api/voice/transcribe`), the compatibility routes a Space keeps with the tag
   `voice-input` ([speech.md](speech.md)), so it also works with an older Space; the panel's own
   mic button uses `/api/speech/live`.
@@ -490,7 +492,7 @@ It shows:
 
 ## On the desktop
 
-Two ornaments of the native clients live outside the window: the floating ball and the desk pet.
+Two ornaments live outside the window: the floating ball and the desk pet.
 Each is a small window of its own (`src/main/overlay-window.ts`, the rules in
 `src/shared/overlay.ts`): transparent, frameless, always on top at the floating level, never
 focused, out of the Dock, the taskbar and Alt+Tab. Its page is the client's own
@@ -508,7 +510,7 @@ under it.
 ### The floating ball
 
 Off until Preferences › Floating Ball (or Space → Show Floating Ball) turns it on. The rules are
-core's (`desktop/linux/src/core/floating-ball.ts`, the Mac's `FloatingBallRules`): the 52 px ball,
+core's (`src/core/floating-ball.ts`): the 52 px ball,
 the 168 px dial with its 60 px hub, the four sections and their slots, which agent takes a
 section's work, what a drag offers. `src/shared/floating-ball.ts` adds the windows, the saved
 settings (`features.floatingBall`: `enabled`, `origin`, `slots` by connection), the drag and the
@@ -528,8 +530,8 @@ Quick Chat requests.
   on the hub or the closed ball does nothing.
 - **A picture dropped** (one file of an image type, at most 5 MB, or an image dragged as a data
   URL) on a section opens Quick Chat on its agent with the picture. On the hub it goes to Space
-  Assistant the same way: the Mac opens Share Picture there, but this client has no picture-share
-  flow and the web panel has no such page. A section that cannot take it refuses the drop.
+  Assistant the same way: this client has no picture-share flow, and the web panel has no such
+  page. A section that cannot take it refuses the drop.
 - **Drag** the ball to move it: the main process follows the cursor between the press and the
   release, so the move never depends on the page's events. Dragging the open dial closes it around
   its hub first.
@@ -551,7 +553,7 @@ On the desktop it walks and rests along the bottom of the primary display's work
 Dock or the taskbar) in a window as wide as that area, which takes the pointer only over the
 sprite. It is drawn with the panel's markup and styles (`.pet`, `.pet-say` in `src/web/styles.css`)
 and the same sheet (`src/web/public/pet-claude.webp`, copied by `build.ts`), moved by core's
-`PetMotion` (`desktop/linux/src/core/pet.ts`). `Pet.tsx` itself is not mounted there: it takes no
+`PetMotion` (`src/core/pet.ts`). `Pet.tsx` itself is not mounted there: it takes no
 place to start from, no drag, no size and no pause, which the desktop pet needs; core's port of
 it has them and its tests compare its table with `Pet.tsx`'s.
 
@@ -581,12 +583,11 @@ it has them and its tests compare its table with `Pet.tsx`'s.
 - A screen already locked when the client starts is not known to be locked (Electron reports only
   the change), so the pet walks until the next lock and unlock.
 
-## What changed from the native clients' model
+## How it differs from a browser tab
 
-- **No launcher of its own.** The Mac client draws its own Home, library and screens (the screens
-  kept on that Mac, `screens.json`). This client shows the panel's own, which the Space stores. So
-  this client neither reads nor writes `screens.json`.
-- **No native pages.** There is no native chat, inbox or terminal. The panel's windows are used.
+- **The screens are the Space's.** The client draws no Home, library or screens of its own; it
+  shows the panel's, which the Space stores. The `screens.json` a native client kept per computer
+  is neither read nor written.
 - **WebSockets** reach the Space through the main process (above). The socket is Node's, not
   Chromium's: a system proxy is not used for it.
 - **The panel's opt-in "open apps of this computer directly"** has no effect in the client. The
@@ -596,6 +597,30 @@ it has them and its tests compare its table with `Pet.tsx`'s.
   loopback addresses itself.
 - **Open at login on macOS** registers the app without `--hidden` (macOS 13+ login items take no
   arguments), so the window shows when it starts at login.
+
+## Not in this client yet
+
+The native Mac client had these, and this client does not (yet):
+
+- **fn (Globe) held to talk.** The key hook cannot see fn; voice uses right ⌘ or right ⌥ instead
+  ([The keys](#the-keys)).
+- **A Services menu entry** ("Ask ai-space" on selected text in other apps) and a **Share
+  extension** in the system share sheet. Other apps can open an `aispace://chat?text=` link.
+- **Pictures**: Share Picture…, Paste Picture and the Pending Shares window (a picture sent to an
+  app that keeps pictures); the floating ball's hub opened it, and took more picture kinds (TIFF,
+  file promises, a right-click on a picture). Here a picture dropped on the ball (PNG, JPEG, GIF or
+  WebP, at most 5 MB) goes into Quick Chat.
+- **Native chat, inbox and terminal** (the terminal on SwiftTerm): here they are the panel's.
+- **The Dock menu**, **an app's tab moved to a window of its own** (⌥⌘T), and **the apps in the
+  menu bar icon's menu**.
+- **Screens kept per computer** and **the main window's size and place remembered**: here the
+  screens are the Space's, and the window opens at 1280 × 820 each time.
+
+The native Linux and Windows clients also had Mark as Read and Done buttons on notifications, an
+update offer (Windows: a newer `.exe` replaced the installed one) where this client has none yet
+([Releases and updates](#releases-and-updates)), the Windows jump list, and on Linux
+Settings › Peer (a hub token and an SSH reverse tunnel) and the ball and pet on Wayland without
+`--ozone-platform=x11`.
 
 ## Testing
 
@@ -681,14 +706,12 @@ no fixture for.
 ## Releases and updates
 
 Every release builds the client for macOS (arm64, x64), Windows (x64, arm64) and Linux (x64, arm64)
-with `release/electron.ts`; while the native clients are AI Space Desktop its files are attached as
-`ai-space-desktop-electron-…`, and one line, `DESKTOP_CLIENT` in `release/manifest.ts`, makes it AI
-Space Desktop ([release.md](release.md#the-electron-app)). Its `package.json` carries the
-repository's version, rewritten by `bun run set-version` with the other copies.
+with `release/electron.ts` as `ai-space-desktop-<version>-<os>-<arch>…`, with copies under the
+stable names `ai-space-desktop-<os>-<arch>.<ext>` ([release.md](release.md#ai-space-desktop)). Its
+`package.json` carries the repository's version, rewritten by `bun run set-version` with the other
+copies.
 
-**Updates.** The native Windows client replaced its installed copy when a newer download ran; the
-Mac and Linux clients were updated by hand. This client does not update itself yet. The plan, in
-two steps:
+**Updates.** This client does not update itself yet. The plan, in two steps:
 
 1. **"A newer version is available"** in Preferences › About (to build in `src/main/features/`,
    with its words and its section):
@@ -699,109 +722,15 @@ two steps:
      shown in About as "Could not check", never as a dialog.
    - Newer: the manifest's `version` is a higher x.y.z than the client's own (`ctx.version`); a
      client whose version has a `-` suffix (a `-dev.<sha>` build) never offers one.
-   - The file: when the manifest's `desktop` is `"electron"`, the stable name
-     `ai-space-desktop-<os>-<arch>.<ext>`; when it is `"native"` (or missing), the `artifacts` entry
-     `ai-space-desktop-electron-<version>-<os>-<arch>[-unsigned].<ext>`, and none when there is no
-     such entry. `<ext>` is `.dmg` on macOS, `.exe` on Windows, and on Linux `.AppImage` when the
-     client runs from one (`APPIMAGE` is set), else `.tar.gz`.
+   - The file: the stable name `ai-space-desktop-<os>-<arch>.<ext>`, when the manifest's
+     `artifacts` list it. `<ext>` is `.dmg` on macOS, `.exe` on Windows, and on Linux `.AppImage`
+     when the client runs from one (`APPIMAGE` is set), else `.tar.gz`.
    - What it does: About shows "AI Space Desktop <version> is available" with Download, which opens
      the file's URL on the mirror in the browser (`shell.openExternal`); nothing is downloaded or
      replaced by the client. With Preferences' tray on, the tray menu gets the same item.
-   - Words in en and zh; a test against a manifest fixture for each system and both values of
-     `desktop`.
+   - Words in en and zh; a test against a manifest fixture for each system.
 2. **electron-updater** later, once the Mac build is signed and notarized (Squirrel.Mac refuses an
    unsigned app). electron-builder already writes what it needs (`latest-mac.yml`, `latest.yml`,
    `latest-linux.yml` and `.blockmap`s next to the files, and the Mac `.zip`); `release/electron.ts`
    copies only the installers today, so that step also publishes those files and points the
    updater at the mirror. Linux updates only the AppImage; the tarball stays manual.
-
-## Retiring the native clients
-
-Flipping `DESKTOP_CLIENT` stops building the native clients; deleting them is a later, separate
-change, done once the Electron client has shipped as AI Space Desktop in a release. It can be done
-from this list in order (paths are from the repository root). Verify with `git grep -n -E
-"desktop/(macos|linux|windows)|macos-desktop|linux-desktop|windows-desktop"` at the end: what is left
-should be historical mentions only.
-
-**1. Move what others still use.**
-
-- The iPhone client's shared Swift files, from `desktop/macos/AISpace/` to `mobile/ios/AISpace/Shared/`
-  (keeping their names): `Services/Connection.swift`, `ConnectionStore.swift`, `SpaceCheck.swift`,
-  `SpaceAPI.swift`, `SpaceModels.swift`, `OmniboxRules.swift`, `ChatImage.swift`, `ChatMarkdown.swift`,
-  `ChatStream.swift`, `DesktopRules.swift`, `PetRules.swift`, `Web/NavigationPolicy.swift`,
-  `Web/WebCookieSession.swift`. Update `mobile/ios/project.yml` (both targets' `../../desktop/macos/…`
-  paths, the `Shared` group), `mobile/ios/scripts/sources.sh` (`SHARED_DIR`, its comment) and
-  `mobile/ios/README.md`.
-- Their tests, from `desktop/macos/AISpaceTests/` to `mobile/ios/AISpaceTests/`: `ChatImageTests`,
-  `ChatMarkdownTests`, `ChatStreamTests`, `ConnectionRulesTests`, `ConnectionStoreTests`,
-  `DesktopRulesTests`, `NavigationPolicyTests`, `OmniboxRulesTests`, `PetRulesTests`,
-  `SpaceCheckTests`, `VoiceLanguageTests` (each one that tests only moved files; `mobile/ios/scripts/test.sh` compiles them).
-- The Electron client's core, from `desktop/linux/src/core/` to `desktop/electron/src/core/`:
-  `agents.ts`, `catalogue.ts`, `check.ts`, `connections.ts`, `desktop.ts`, `first-launch.ts`,
-  `i18n.ts`, `navigation.ts`, `peer.ts`, `url.ts`, with `first-launch.test.ts`, `peer.test.ts` and
-  the cases of `core.test.ts` for those files (it also tests `format.ts`, `markdown.ts` and `sse.ts`,
-  which go). Fix their `../../../../src/...` imports (one level less), every
-  `../../../linux/src/core/` import in `desktop/electron/src` (`git grep -n "linux/src/core" desktop/electron`),
-  `desktop/electron/tsconfig.json` if needed, and `desktop/electron/README.md` ("Shared code is
-  imported where it lives").
-
-**2. Delete.** `desktop/macos/` (with `ShareExtension/`), `desktop/linux/`, `desktop/windows/`,
-`release/linux.ts`, `release/windows.ts`, `docs/macos-desktop.md`, `docs/linux-desktop.md`,
-`docs/windows-desktop.md` (or keep each as a short page saying it is retired and pointing here).
-
-**3. Update every reference.**
-
-- `package.json` scripts: remove `release:client`, `release:linux`, `release:windows`,
-  `desktop:build`, `desktop:test`, `desktop:share:build`, `desktop:xcode`, `linux:build`, `linux:run`,
-  `linux:install`, `linux:soak`, `windows:build`, `windows:icon`, `windows:test`.
-- `.github/workflows/check.yml`: remove the `windows` job (Windows client); in `native`, drop
-  `desktop/macos/scripts/test.sh` and `CONFIG=release desktop/macos/scripts/build.sh`, keep
-  `mobile/ios/scripts/test.sh`, rename it "iPhone client"; fix the file's first comment.
-- `.github/workflows/release.yml`: remove the jobs `client`, `linux`, `windows`, them from the
-  `release` job's `needs` and from the download `pattern`; remove the `desktop` output of `version`
-  and the first comment's paragraph on the switch.
-- `release/manifest.ts`: remove `DesktopClient`, `DESKTOP_CLIENT`, `desktopProblems` and the native
-  branches of `notes()` (GTK tarball, Windows program file, native Mac DMG); `electronPrefix()` becomes
-  the constant `ai-space-desktop`; drop `desktop` from `Manifest` or keep it fixed at `"electron"`
-  for the update check above (decide with step 1 of Updates). `release/electron.ts` follows.
-- `release/release.test.ts`: the imports of `linux.ts` and `windows.ts` and their name cases, the test
-  "leaves the Linux and Windows apps out too", the shell-syntax list's
-  `desktop/macos/scripts/package.sh`, `desktop/linux/install.sh`, `desktop/linux/ai-space.sh`, and
-  the native position of the Electron tests. `release/get.test.ts` and `get-ps1.test.ts` keep their
-  fixtures (names a release may still carry).
-- `src/space/version.ts`: remove the copies `desktop/macos/AISpace/Info.plist`,
-  `desktop/macos/project.yml`, `desktop/windows/Directory.Build.props`; its comment ("the native
-  projects", the Xcode note stays for the iPhone).
-- `src/space/feedback/client.ts` and `context.test.ts`: this client sends `AISpaceDesktop/<v>` and,
-  on Windows and Linux, `AISpaceWindows/<v>` / `AISpaceLinux/<v>`, so the tokens stay; rewrite the
-  comment (lines 4–6: "the native clients", WebKitGTK, WebView2) to name the Electron client, and
-  decide whether the labels "Mac client", "Linux client", "Windows client" stay.
-- Comments in `src/web` and `src/space` that point at the native ports: `src/web/Pet.tsx` (line 7)
-  and `src/web/pet-claude.test.ts` (lines 24–25, which reads `PetRules.swift`: its new path under
-  `mobile/ios`), `src/web/messages.ts` (line 2, "desktop/linux"), `src/web/widget-layout.ts`
-  (line 6), `src/web/widget-rules.ts` (lines 4–5), `src/web/widget-interact.ts` (line 4),
-  `src/web/call-trace.ts` (line 6), `src/web/styles.css` (line 2014, "as on the Mac client"),
-  `src/space/shortcuts/ranking.ts` (lines 11–12, `OmniboxRules.swift`, now the iPhone's). The
-  mentions of "native clients" in `src/web/shortcuts.ts`, `Shortcuts.tsx`, `src/space/panel/api.ts`
-  and `panel.test.ts` still hold for the phones.
-- `.gitignore`: `desktop/macos/AISpace.xcodeproj/`, `desktop/windows/**/bin/`, `desktop/windows/**/obj/`.
-- Android comments that name the Mac client's files: `mobile/android/.../core/VoiceModels.kt`
-  (lines 7, 51), `.../test/.../DesktopTests.kt` (line 16); `mobile/ios/AISpace/Views/PetView.swift`.
-- Docs: `AGENTS.md` (the map's `desktop/macos/`, `desktop/macos/ShareExtension/`, `desktop/linux/`,
-  `desktop/windows/` entries and the electron entry's "imports `desktop/linux/src/core/`", the
-  `docs/` entry's native client pages, the `release/` entry's `linux.ts`, `windows.ts` and Mac DMG,
-  Validation's `desktop/windows/` line); `README.md` and `README.zh-CN.md` (the Desktop apps line);
-  `NOTICE.md` (the agent icons row under `desktop/macos/AISpace/Resources/`, SwiftTerm "the Mac and
-  iPhone clients", @xterm "the Linux client", the build files sentence); `docs/release.md` (what a
-  release contains, the run's steps 3–4, Linux app, Windows app, the native checks before
-  publishing, the switch section), `docs/editions.md` (Client edition, the install progress bar's
-  three implementations, which become the Electron client's and the iPhone's), this file's first
-  paragraph and "What changed from the native clients' model", and the mentions in
-  `docs/app-spec.md`, `events.md`, `i18n.md`, `install.md`, `orders.md`, `panel.md`, `peers.md`,
-  `speech.md`.
-
-**4. Outside this repository**: the landing's download words (`app-src/ai-space-landing`), the
-mirror's content types and the download counter's pattern ([release.md](release.md#the-switch)).
-
-Then `HOME=$(mktemp -d) bun run check`, `bun run electron:check`, `mobile/ios/scripts/test.sh` on a
-Mac, and a dispatched release run.
