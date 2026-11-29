@@ -14,7 +14,7 @@ bun run electron:package     # installers into release/ (--dir for an unpacked a
 bun run release:electron     # (from the root) a release's files for this system into dist/ (docs/release.md#ai-space-desktop)
 bun release/electron.ts --dir                       # (from the root) the unpacked app; builds and checks its Server payload
 bun release/electron.ts --check-payload desktop/electron/release   # only the check of the Server inside a package
-bun dev/fake-space.ts --mode=access   # a stand-in Space on :8790 (modes: ready, access, builtin, not-a-space; --local)
+bun dev/fake-space.ts --mode=access   # a stand-in Space on :8790 (modes: ready, access, builtin, not-a-space; --local, --app-origin, --files)
 bun dev/lifecycle.ts         # a visible self-test: window, tray, menus, links, second launch, quit
 bun run desktop-selftest     # (here) the floating ball and the note's key with real input (--wayland on Linux)
 bun run portal-check         # (here, Linux) the Wayland GlobalShortcuts module against the real xdg-desktop-portal
@@ -22,7 +22,8 @@ bun run portal-check         # (here, Linux) the Wayland GlobalShortcuts module 
 ```
 
 Run tests with a throwaway HOME (`HOME=$(mktemp -d) bun test src dev`), and Electron with
-`--user-data=<dir>` (the dev script does). The developer flags are in `src/shared/flags.ts`.
+`--user-data=<dir>` (the dev script does) and, to keep test files out of the real Downloads folder,
+`--downloads=<dir>` (the screenshots do). The developer flags are in `src/shared/flags.ts`.
 
 The Server the client carries (docs/electron-desktop.md#this-computers-space): `package.ts` builds
 it with `release/server.ts` into `build/space/<mac|win|linux>-<arch>/` (kept when it is this tree's)
@@ -52,7 +53,7 @@ src/renderer/quick-chat/     Quick Chat's page: the panel's Chat.tsx on the Spac
 src/renderer/voice/          the voice overlay (features/voice.ts with src/main/voice-*.ts)
 native/<os>/                 helpers run beside the client, copied by build.ts to dist/native and unpacked
                              from the asar (now only win32/foreground.ps1, a script: nothing prebuilt)
-dev/                         the fake Space, the screenshots, the voice drive (`bun run voice`), the desktop
+dev/                         the fake Space (with fake-files.ts, each way to download a file), the screenshots, the voice drive (`bun run voice`), the desktop
                              self-test and its input on each system (dev/input/), the stand-in portal,
                              a stub Server payload
 ```

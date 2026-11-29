@@ -493,6 +493,8 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
     ([This computer's Space](#preferences--this-computers-space)).
   - Quick Chat: the global shortcut ([Quick Chat](#quick-chat)).
   - Notifications: on or off.
+  - Downloads: the folder, a save dialog for each file, the list opened at each start
+    ([Downloads](#downloads)).
   - Voice: see [Voice in any app](#voice-in-any-app).
   - Floating Ball and Desk Pet ([On the desktop](#on-the-desktop)).
 
@@ -564,6 +566,70 @@ the Mac does:
 The device id is one per Space address. A Space accepts only the clients web, ios, macos and
 android (`src/space/usage/types.ts`), so **only macOS reports** (`macos`). Windows and Linux wait
 until the Space knows those clients.
+
+### Downloads
+
+`src/main/features/downloads.ts`, `src/shared/downloads.ts`, the bar's part in
+`src/renderer/shell/Downloads.tsx`.
+
+- **Where a file goes.** Every session a page of the client runs in takes part: each Space's (its
+  app tabs and the windows they open) and the window's own (the panel's frames, Quick Chat). A
+  download is saved into the folder Preferences › Downloads names (the system's Downloads by
+  default), under a name `downloadName` makes safe and not taken yet, also by a download of the
+  same file still running ("report (1).pdf"). With "Ask where to save each file" on, the system's
+  save dialog asks first. A development or test run passes `--downloads=<dir>` and never writes
+  into the real Downloads folder.
+- **The rule: a download the person starts inside the client stays in the client.** Whether an
+  address is a file is not known before it answers, so the navigation rules stay as they are and
+  the client deals with what turned out to be a file:
+
+  | the shape | before | now |
+  | --- | --- | --- |
+  | a link to an attachment on the tab's own origin | saved silently | saved, shown |
+  | a link with a `download` attribute (same origin) | saved silently | saved, shown |
+  | a blob or `data:` a script saves | saved silently | saved, shown |
+  | `target=_blank` or `window.open` (after a click) to an attachment on the tab's own origins | a window of the client, left blank | the window carried it and closes itself |
+  | the Space's own address (or another app host of its router) from a page on another origin, a link or a new window | a tab of the client, left showing "This page shows nothing" | the tab carried it and closes itself; the window goes back to what it showed |
+  | the panel's `target=_blank` / `window.open` to a file of the Space | the same blank tab | the same: it closes |
+  | a link the panel itself saves (a blob, as Settings' theme export, a chat picture's `download`) | the window's session had no handler: Electron's own save dialog | saved, shown |
+  | an attachment on another site (object storage, a presigned address) | the browser | the browser (the limit below) |
+
+  A tab or a window counts as only a carrier when it never showed a page (no main-frame navigation
+  committed) and its first load became a download (`views.ts` `dropCarrier`,
+  `downloads.ts` `carrierAction`); one that showed a page stays.
+- **The limit.** A link to another site still goes to the system browser, and a file there is the
+  browser's download. The client cannot know beforehand that such an address is a file, a `download`
+  attribute is ignored across origins by Chromium itself (and the client's pages have no preload to
+  read it), and loading another site in a tab to find out would break the rule that no third-party
+  page loads inside the client. Preferences › Downloads says so.
+- **What the person sees** (the panel's look, not a native redraw):
+  - a downloads button in the bar, before Preferences, once something was downloaded in this run:
+    a ring of the progress (a turning arc while a size is unknown) and the count of running ones
+    while files run, a red dot when one failed;
+  - its list, a card under it: each download's kind, name, size or "512 KB of 3 MB · 16%" with a
+    bar, or Saved to Downloads, Cancelled, or why it failed; Open and Show in Finder (Show in Folder
+    elsewhere) for a saved one, Cancel while it runs, Retry for a failed or cancelled one, × and
+    Clear for finished ones, and Open Folder. Over an app's tab the tab is a picture while the list
+    is open, as under the screen switcher;
+  - a brief notice in the bar, to the left of the button: "Downloading report.pdf", then "Saved
+    report.pdf to Downloads" with Show, or "… did not download: the connection was lost" with
+    Retry. It sits in the bar because an app's tab is a view drawn over the window's page under the
+    bar, so it shows over an app's tab too (it covers the tab's buttons for those few seconds);
+  - the progress of all running downloads on the Dock (macOS), the taskbar button (Windows) and the
+    launcher where the desktop has Unity's API (Linux), `setProgressBar`; on macOS the Dock's
+    Downloads stack bounces when one is saved (`app.dock.downloadFinished`);
+  - a system notification when one ends while no window of the client has the focus (a download
+    from Quick Chat, the window hidden).
+- **Failures are said.** The folder that cannot be written to, a connection that broke (Chromium
+  resumes a broken download by itself up to five times; an interruption that lasts 1.5 s after that
+  is a failure), a server that sent no file. Retry resumes the same download where Chromium can,
+  else starts it again.
+- **A second click** on a file still running starts another copy, as a browser does, under its own
+  name; the notice says "report.pdf is already downloading. Another copy started", the button
+  pulses and its count shows both.
+- **Kept**: the list is of this run only and never written to disk. The address of a download stays
+  in memory for Retry only; the list the window gets and the log carry its name, size and origin,
+  never a path, query or token.
 
 ## Voice in any app
 
@@ -914,6 +980,18 @@ no fixture for.
     `target=_blank rel="noopener noreferrer"` link clicked with CDP mouse input, opens one window
     of the client on that origin without an opener and nothing goes to the browser, and its link to
     another site goes to the browser;
+  - `downloads` (the fake Space's app Files on an origin of its own, `dev/fake-files.ts`, saving
+    into the run's own `--downloads` folder; real mouse input through CDP): an attachment, a
+    `download` attribute, `target=_blank` and `window.open` to an attachment and a blob a script
+    saves each land in the folder and the list with no window left, nothing sent to the browser and
+    the tab still in front; the Space's own file linked from Files (a tab of the client carries it
+    and closes, Files in front again); an attachment on another site goes to the browser and not
+    the list; a slow one shows on the bar's ring and the Dock's progress, a second click on it is
+    said ("again", two running, count 2), and Cancel in the list cancels both and leaves no file; one
+    that breaks is said ("The connection was lost") and Retry in the list saves it; Decks'
+    `target=_blank` to the Space's file (its window closes); the panel saving a blob and its
+    `target=_blank` link to a Space file (the tab closes, the panel in front). `downloads-running`,
+    `-failed`, `-toast`, `-saved` and `preferences-downloads` are the pictures, light and dark;
   - `inbox`: three unread threads read with Mark all read in the panel's Inbox; the bar's badge,
     the Inbox tile, the tray's title and the Dock's count are 0 within 3 s;
 - **Quick Chat pictures** (`--only='^quick-chat-'`) show it empty, with a draft, streaming, at an
