@@ -36,6 +36,15 @@ function tokens(): Record<string, string> {
 
 let lastMode: Mode = savedMode(localStorage);
 let lastSent = "";
+/** What each screen holds (src/web/host-preview.ts), as the panel wrote it on its root. */
+function preview(): unknown {
+  try {
+    return JSON.parse(root.dataset.panelPreview ?? "null");
+  } catch {
+    return null;
+  }
+}
+
 function report(): void {
   if (window.parent === window) return;
   const mode = savedMode(localStorage);
@@ -45,6 +54,7 @@ function report(): void {
     type: "aispace-panel",
     page: root.dataset.panelPage ?? null,
     screens: Number(root.dataset.panelScreens ?? 0),
+    preview: preview(),
     look: { scheme: root.dataset.theme === "dark" ? "dark" : "light", vars: tokens() },
     ...(changed ? { mode } : {}),
   };
@@ -62,7 +72,7 @@ const soon = () => {
     report();
   }, 0);
 };
-new MutationObserver(soon).observe(root, { attributes: true, attributeFilter: ["style", "data-theme", "data-panel-page", "data-panel-screens"] });
+new MutationObserver(soon).observe(root, { attributes: true, attributeFilter: ["style", "data-theme", "data-panel-page", "data-panel-screens", "data-panel-preview"] });
 // A mode picked while the scheme stays the same paints nothing new: the select's change says it.
 document.addEventListener("change", soon, true);
 document.addEventListener("click", soon, true);

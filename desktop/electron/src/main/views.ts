@@ -361,12 +361,34 @@ export class Views {
   }
 
   /** Attach the shown view over the page's rectangle, or detach it (no tab, no rectangle, a problem shown instead). */
+  private frozen = false;
+  /**
+   * The tab in front, as a picture (a data URL), and its view taken off the window until `thaw`:
+   * the window's page draws the picture under something of its own that must be over the page
+   * (the bar's screen switcher), as a view always draws over the window's page. Null with no tab.
+   */
+  async freeze(): Promise<string | null> {
+    const tab = this.active;
+    if (!tab || tab.problem || !this.alive(tab) || !this.attached) return null;
+    const shot = await tab.view.webContents.capturePage().catch(() => null);
+    if (!shot || shot.isEmpty()) return null;
+    this.frozen = true;
+    this.layout();
+    return shot.toDataURL();
+  }
+
+  thaw(): void {
+    if (!this.frozen) return;
+    this.frozen = false;
+    this.layout();
+  }
+
   private layout(): void {
     const win = this.win;
     if (!win || win.isDestroyed()) return;
     const tab = this.active;
     const [width, height] = win.getContentSize();
-    const r = tab && !tab.problem && this.alive(tab) ? viewRect(this.rect, { width: width ?? 0, height: height ?? 0 }) : null;
+    const r = tab && !tab.problem && !this.frozen && this.alive(tab) ? viewRect(this.rect, { width: width ?? 0, height: height ?? 0 }) : null;
     const want = tab && r ? tab.view : null;
     if (this.attached && this.attached !== want) {
       const old = this.attached;

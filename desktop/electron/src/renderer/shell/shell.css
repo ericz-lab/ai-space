@@ -62,14 +62,6 @@ button.dk-tab { padding: 0 10px; }
 .dk-tab:hover .dk-tab-close, .dk-tab.on .dk-tab-close { opacity: 1; }
 .dk-tab-close:hover { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
 /* The Panel's screens, inside its tab while it is shown: a dot each (the one on show filled), then ＋. */
-.dk-pages { display: inline-flex; align-items: center; gap: 0; margin-right: 4px; padding-left: 4px; }
-.dk-pages button { height: 22px; justify-content: center; color: var(--muted); }
-.dk-page { width: 14px; padding: 0; }
-.dk-page i { width: 6px; height: 6px; border-radius: 50%; background: color-mix(in srgb, var(--text) 24%, transparent); transition: background 0.15s, transform 0.15s; }
-.dk-page:hover i { background: color-mix(in srgb, var(--text) 50%, transparent); }
-.dk-page.on i { background: var(--accent); transform: scale(1.15); }
-.dk-page-new { width: 22px; margin-left: 2px; border-radius: 6px !important; }
-.dk-page-new:hover { background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); }
 .dk-count {
   min-width: 16px; height: 16px; padding: 0 5px; border-radius: 8px; font-size: 10px; line-height: 16px; text-align: center;
   background: var(--danger); color: #fff; font-weight: 700;
@@ -150,3 +142,37 @@ button.dk-tab { padding: 0 10px; }
 .dk-progress.busy i { width: 30%; animation: dk-busy 1.3s ease-in-out infinite; }
 @keyframes dk-busy { 0% { transform: translateX(-100%); } 100% { transform: translateX(340%); } }
 .dk-form .field input { width: 100%; }
+
+/* ---------------------------------------------------------------- the screen switcher (ScreenSwitcher.tsx) */
+.dk-screens {
+  position: fixed; z-index: 50; box-sizing: border-box; max-width: min(560px, calc(100vw - 16px)); height: 180px;
+  padding: 12px; border-radius: var(--radius-md, 14px); -webkit-app-region: no-drag;
+  background: var(--glass-strong); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
+  border: 1px solid var(--glass-border); box-shadow: var(--shadow); color: var(--text);
+  animation: dk-screens-in 0.14s ease-out;
+}
+@keyframes dk-screens-in { from { opacity: 0; transform: translateY(-4px); } }
+.dk-screens-row { display: flex; gap: 10px; height: 100%; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x proximity; scrollbar-width: thin; }
+.dk-shot { all: unset; flex: none; width: 152px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; scroll-snap-align: start; border-radius: var(--radius-sm, 10px); }
+.dk-shot-face {
+  position: relative; flex: none; height: 118px; box-sizing: border-box; padding: 9px; overflow: hidden;
+  display: flex; flex-direction: column; gap: 6px; border-radius: var(--radius-sm, 10px);
+  background: color-mix(in srgb, var(--bg) 70%, var(--text) 4%); border: 1px solid var(--hairline);
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+.dk-shot:hover .dk-shot-face { border-color: color-mix(in srgb, var(--accent) 45%, var(--hairline)); }
+.dk-shot.on .dk-shot-face { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+.dk-shot:focus-visible .dk-shot-face { outline: 2px solid var(--focus); outline-offset: 2px; }
+.dk-shot-name { font-size: 12px; text-align: center; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; }
+.dk-shot.on .dk-shot-name { color: var(--text); font-weight: 600; }
+.dk-shot-tiles { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+.dk-shot-tile { aspect-ratio: 1; border-radius: 4px; overflow: hidden; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--text) 6%, transparent); }
+.dk-shot-tile img { width: 100%; height: 100%; object-fit: cover; }
+.dk-shot-tile i { font-style: normal; font-size: 9px; line-height: 1; color: var(--muted); }
+.dk-shot-widgets { display: flex; gap: 4px; }
+.dk-shot-widget { flex-basis: 0; border-radius: 4px; background: color-mix(in srgb, var(--text) 9%, transparent); }
+.dk-shot-empty { flex: 1; border: 1px dashed var(--hairline); border-radius: 6px; }
+.dk-shot-new .dk-shot-face { align-items: center; justify-content: center; color: var(--muted); background: transparent; border: 1.5px dashed color-mix(in srgb, var(--text) 22%, transparent); }
+.dk-shot-new:hover .dk-shot-face { color: var(--accent); border-color: var(--accent); }
+.dk-tab-home.open .dk-tab-main { color: var(--text); }
+.dk-view-frozen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }

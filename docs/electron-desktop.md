@@ -111,9 +111,26 @@ is its own entry in the bar, and the Panel tab is the screens only (`src/rendere
   panel's `#library` [page link](panel.md#panel-links). **Panel** shows the screen shown last
   (`#screen`), Screens ⇧⌘M the first (`#screen=1`). Both bring the panel to the front over an app's
   tab.
-- While the Panel is shown its tab carries a dot per screen (when there is more than one; the one on
-  show filled, a click goes there) and ＋, which makes an empty screen and shows it (`#new-screen`;
-  also Space › New Screen). The panel's right edge on the last screen still offers ＋ too.
+- The Panel tab is its icon, "Panel" and the unread count. The pointer resting on it (150 ms), a
+  click on it while the Panel is in front, or ↓ on it opens the **screen switcher** under it
+  (`src/renderer/shell/ScreenSwitcher.tsx`): a card about 560 × 180 px with a preview of each
+  screen (its tiles' icons in a grid, its widget cards as blocks of their widths, its name; the one
+  on show ringed), then a ＋ card. A preview shows that screen, bringing the Panel to the front over
+  the Library or an app's tab; ＋ makes an empty screen and shows it (`#new-screen`; also Space ›
+  New Screen, and the panel's right edge on the last screen). Many screens scroll sideways. ←/→,
+  Home and End move between the cards, Enter or Space picks, Escape closes it and gives the tab the
+  focus back; it also closes 200 ms after the pointer leaves the tab and the card, on a click
+  elsewhere and when the window loses the focus.
+- The previews are the panel's own layout: in host mode the panel writes what each screen holds on
+  its root (`data-panel-preview`, `src/web/host-preview.ts`: the screen's name, up to 24 tiles with
+  their icon (a URL of the Space or an emoji) and title, up to 8 widgets with their frame), kept
+  current as the layout, the catalogue or the icon pack change, and the report carries it (checked
+  and bounded in `panel-reports.ts`). Icons load through the Space's session, as the tabs' do.
+- The card is part of the window's page, so it draws over the panel's frame. An app's tab is a
+  WebContentsView, which always draws over the page: while the card is open over a tab, the tab's
+  view is taken off the window and a picture of it (`capturePage`) shown in its place
+  (`views.ts` `freeze` / `thaw`; any route change puts the view back). A separate view for the card
+  would draw over the tab too, but would need its own page, bridge and copy of the report.
 - Previous and Next Page (⌥⌘← / ⌥⌘→) press the panel's arrows, so they stop at the ends. A sideways
   two-finger swipe on a trackpad does the same: the wheel's sideways deltas of one gesture past 90 px
   turn one page, once per gesture, unless what is under the pointer scrolls sideways itself.
@@ -582,8 +599,12 @@ no fixture for.
   - the menu's panel commands;
   - `screens`: the Library and the Panel in the bar (two screens on the fake Space): Next and
     Previous Page stop at the ends and never reach the library, the bar's Library and Panel and the
-    menu's Library, a dot, a swipe (wheel events), New Screen, an app's tab in front (neither
-    marked), and no dock, hint or left edge on home;
+    menu's Library, a swipe (wheel events), New Screen, an app's tab in front (neither marked), and
+    no dock, hint or left edge on home; the screen switcher with the pointer moved as a person
+    does (closed 60 ms after the pointer came, open with two previews and ＋ after 450 ms, preview 2
+    shows screen 2, ＋ adds a screen it then previews, Escape and the pointer leaving close it, a
+    click on the active tab opens it, and over an app's tab it opens over the tab's picture and a
+    preview brings the Panel back); `screen-switcher-<1|2|6>-<light|dark>` are its pictures;
   - `theme` (no forced appearance): Dark and the Warm theme picked in the panel's Settings change the
     panel's tokens at once and the window's with them (Preferences becomes Dark), Preferences ›
     Light reaches the panel at once, and a panel loaded again keeps both;

@@ -5,16 +5,17 @@
  * and Linux the window's own buttons (the window has no frame there). The bar drags the window.
  *
  * The Library and the Panel are two pages of the same panel frame: the bar shows which one the panel
- * says it is on (panel-reports.ts) and moves it with a page link (`panel.page`). While the Panel is
- * shown, its screens follow its name as dots, the one on show filled, then ＋ for a new screen.
+ * says it is on (panel-reports.ts) and moves it with a page link (`panel.page`). The pointer resting
+ * on the Panel tab opens the screen switcher under it (ScreenSwitcher.tsx).
  * On macOS the bar leaves room for the traffic lights, except in full screen, where there are none.
  */
-import type { MouseEvent } from "react";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { hostOf } from "../../../../linux/src/core/url.ts";
 import type { TabView } from "../../shared/state.ts";
 import { space, spaceImage, useShell } from "./bridge.ts";
-import { IconBack, IconBrowser, IconChevron, IconClose, IconForward, IconGear, IconLibrary, IconMaximize, IconMinimize, IconPlus, IconReload, IconRestore, IconScreens, IconWinClose } from "./icons.tsx";
+import { IconBack, IconBrowser, IconChevron, IconClose, IconForward, IconGear, IconLibrary, IconMaximize, IconMinimize, IconReload, IconRestore, IconScreens, IconWinClose } from "./icons.tsx";
 import { usePanelReport } from "./panel-reports.ts";
+import { ScreenSwitcher, useSwitcher } from "./ScreenSwitcher.tsx";
 
 const STATUS_CLASS: Record<string, string> = { ready: "ok", connecting: "wait", signin: "warn", unreachable: "bad", incompatible: "bad" };
 
@@ -32,9 +33,14 @@ export function TopBar() {
   const onPanel = s.route === "/";
   const libraryOn = onPanel && report?.page === "library";
   const screensOn = onPanel && !libraryOn;
-  const screens = report?.screens ?? 0;
   const screenAt = typeof report?.page === "number" ? report.page : 0;
   const page = (to: "library" | "screens" | "new-screen" | number) => void space.invoke("panel.page", to);
+  const homeTab = useRef<HTMLDivElement>(null);
+  const sw = useSwitcher(!!tab);
+  const [focusCard, setFocusCard] = useState(false);
+  useEffect(() => {
+    if (!sw.open) setFocusCard(false);
+  }, [sw.open]);
 
   const openSwitcher = (e: MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -57,29 +63,66 @@ export function TopBar() {
             <IconLibrary />
             <span>{w.t("library")}</span>
           </button>
-          <div className={`dk-tab dk-tab-home${screensOn ? " on" : ""}`}>
-            <button className="dk-tab-main" onClick={() => page("screens")} title={w.t("backToSpace")} aria-current={screensOn ? "page" : undefined}>
+          <div
+            ref={homeTab}
+            className={`dk-tab dk-tab-home${screensOn ? " on" : ""}${sw.open ? " open" : ""}`}
+            onPointerEnter={sw.enter}
+            onPointerLeave={sw.leave}
+          >
+            <button
+              className="dk-tab-main"
+              onClick={() => {
+                // The Panel already in front: the click opens (or closes) the screens instead.
+                if (screensOn) {
+                  setFocusCard(true);
+                  sw.toggle();
+                } else {
+                  sw.close();
+                  page("screens");
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setFocusCard(true);
+                  sw.show();
+                }
+              }}
+              title={w.t("backToSpace")}
+              aria-current={screensOn ? "page" : undefined}
+              aria-haspopup="true"
+              aria-expanded={sw.open}
+            >
               <IconScreens />
               <span>{w.t("panel")}</span>
               {!!live?.unread && <b className="dk-count">{live.unread > 99 ? "99+" : live.unread}</b>}
             </button>
-            {screensOn && report && (
-              <span className="dk-pages" role="group" aria-label={w.t("panelScreens")}>
-                {screens > 1 &&
-                  Array.from({ length: screens }, (_, i) => {
-                    const name = i === 0 ? w.p("screens.home") : w.p("screens.defaultName", { n: i + 1 });
-                    return (
-                      <button key={i} className={`dk-page${i === screenAt ? " on" : ""}`} onClick={() => page(i + 1)} title={name} aria-label={name} aria-current={i === screenAt ? "page" : undefined}>
-                        <i />
-                      </button>
-                    );
-                  })}
-                <button className="dk-page-new" onClick={() => page("new-screen")} title={w.t("newScreen")} aria-label={w.t("newScreen")}>
-                  <IconPlus size={11} />
-                </button>
-              </span>
-            )}
           </div>
+          {sw.open && conn && report?.preview && (
+            <ScreenSwitcher
+              anchor={homeTab}
+              connId={conn.id}
+              spaceUrl={conn.url}
+              screens={report.preview}
+              current={screensOn ? screenAt : null}
+              focusOnOpen={focusCard}
+              onPick={(i) => {
+                sw.close();
+                page(i + 1);
+              }}
+              onNew={() => {
+                sw.close();
+                page("new-screen");
+              }}
+              onClose={(refocus) => {
+                sw.close();
+                setFocusCard(false);
+                if (refocus) homeTab.current?.querySelector("button")?.focus();
+              }}
+              onEnter={sw.enter}
+              onLeave={sw.leave}
+            />
+          )}
           {s.tabs.map((x) => (
             <Tab key={x.id} tab={x} on={x.id === shownTab} connId={conn.id} spaceUrl={conn.url} />
           ))}

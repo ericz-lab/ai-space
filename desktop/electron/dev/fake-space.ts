@@ -259,7 +259,7 @@ const parseCookies = (h: string | null) => Object.fromEntries((h ?? "").split(/;
 
 const FORWARDED = ["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"];
 
-export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean; mood?: FakeMood } = {}): FakeSpace {
+export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean; mood?: FakeMood; screens?: number } = {}): FakeSpace {
   const clock = o.local
     ? Bun.serve({
         port: 0,
@@ -283,7 +283,13 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
       FIXTURE.widgets.map((w) => w.id),
     ),
     { id: "desk", name: "", items: ["app:ai-design", "app:ledger", "widget:ledger/month"] },
-  ];
+    // More screens when asked (the screen switcher's pictures): a few tiles each, some with a card.
+    ...Array.from({ length: Math.max(0, (o.screens ?? 2) - 2) }, (_, i) => ({
+      id: `more${i}`,
+      name: i === 1 ? "Reading" : "",
+      items: [...FIXTURE.apps.slice(i, i + 3 + (i % 3) * 2).map((a) => `app:${a.id}`), ...(i % 2 ? [] : [`widget:${FIXTURE.widgets[i % FIXTURE.widgets.length]!.id}`])],
+    })),
+  ].slice(0, Math.max(1, o.screens ?? 2));
   const state = { mode: o.mode ?? "ready", unread: o.unread ?? 3, mood: o.mood ?? ("idle" as FakeMood) };
   const extra: Thread[] = [];
   const marks = new Map<string, { read?: boolean; done?: boolean }>();

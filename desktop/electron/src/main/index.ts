@@ -196,6 +196,8 @@ function go(route: string): void {
   const r = connections.all().length === 0 ? (route.startsWith("/preferences") ? route : "/welcome") : route === "/welcome" ? "/" : route;
   // The panel shown again over an app's tab (where threads may have been read): it reads its counts again.
   if (r === "/" && hub.get().route !== "/") freshen(selected);
+  // A tab frozen under the screen switcher is put back whatever comes to the front.
+  views.thaw();
   if (r.startsWith("/app/")) views.select(selected, decodeURIComponent(r.slice(5)));
   else if (r === "/signin") views.select(selected, SIGNIN_TAB);
   else views.select(selected, null);
@@ -603,6 +605,8 @@ ipc.handle("view.bounds", (_e, rect) => {
   const r = rect && typeof rect === "object" ? (rect as { x: number; y: number; width: number; height: number }) : null;
   views.setBounds(r && [r.x, r.y, r.width, r.height].every((v) => typeof v === "number" && Number.isFinite(v)) ? r : null);
 });
+ipc.handle("view.freeze", () => views.freeze());
+ipc.handle("view.thaw", () => views.thaw());
 ipc.handle("window.control", (e, action) => {
   const w = BrowserWindow.fromWebContents(e.sender);
   if (!w) return;
@@ -1013,14 +1017,29 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     const label = String(await win!.webContents.executeJavaScript(`document.querySelectorAll('.dk-wincontrols button')[1]?.getAttribute('aria-label') ?? 'none'`));
     return { ok: hub.get().window.maximized && label === t("windowRestore"), detail: `maximized ${hub.get().window.maximized}; middle button "${label}"` };
   }
+  if (name === "switcher") {
+    // The Panel tab's screen switcher open under the pointer, for its picture.
+    const shell = (code: string) => win!.webContents.executeJavaScript(code);
+    const r = (await shell(`(() => { const r = document.querySelector('.dk-tab-home')?.getBoundingClientRect(); return r ? [r.left + r.width / 2, r.top + r.height / 2] : null; })()`)) as [number, number] | null;
+    let shown = "closed";
+    // The panel may still be sending what its screens hold: the pointer comes again until it opens.
+    for (let i = 0; i < 6 && shown === "closed" && r; i++) {
+      win!.webContents.sendInputEvent({ type: "mouseMove", x: 500, y: 520 });
+      await sleep(250);
+      win!.webContents.sendInputEvent({ type: "mouseMove", x: Math.round(r[0]), y: Math.round(r[1]) });
+      await sleep(600);
+      shown = String(await shell(`(() => { const c = document.querySelector('.dk-screens'); return c ? c.querySelectorAll('.dk-shot:not(.dk-shot-new)').length + ' previews' : 'closed'; })()`));
+    }
+    return { ok: shown !== "closed", detail: shown };
+  }
   if (name === "screens") {
     // The Library and the Panel as two entries of the bar: the Panel's screens move with the menu's
-    // Previous/Next Page and a swipe, never into the library; the bar marks where the panel is.
+    // Previous/Next Page, a swipe and the Panel tab's screen switcher, never into the library.
     const js = (code: string) => panelFrame()?.executeJavaScript(code);
     const shell = (code: string) => win!.webContents.executeJavaScript(code);
     const where = async () => {
       const page = String(await js(`document.documentElement.dataset.panelPage`));
-      const bar = String(await shell(`[document.querySelector('.dk-tab-lib.on') ? 'library' : '', document.querySelector('.dk-tab-home.on') ? 'panel' : '', document.querySelectorAll('.dk-page').length + ' dots', 'on ' + [...document.querySelectorAll('.dk-page')].findIndex((b) => b.classList.contains('on'))].filter(Boolean).join(' ')`));
+      const bar = String(await shell(`[document.querySelector('.dk-tab-lib.on') ? 'library' : '', document.querySelector('.dk-tab-home.on') ? 'panel' : '', document.querySelector('.dk-pages, .dk-page') ? 'dots' : ''].filter(Boolean).join(' ')`));
       return `${page} [${bar}]`;
     };
     const out: string[] = [];
@@ -1030,6 +1049,21 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
       const w = await where();
       out.push(`${label}: ${w}`);
       return w;
+    };
+    // The pointer, as a person moves it: onto the Panel tab, and away over the page.
+    const pointAt = async (sel: string) => {
+      const r = (await shell(`(() => { const r = document.querySelector(${JSON.stringify(sel)})?.getBoundingClientRect(); return r ? [r.left + r.width / 2, r.top + r.height / 2] : null; })()`)) as [number, number] | null;
+      if (r) win!.webContents.sendInputEvent({ type: "mouseMove", x: Math.round(r[0]), y: Math.round(r[1]) });
+      return !!r;
+    };
+    const away = () => win!.webContents.sendInputEvent({ type: "mouseMove", x: 500, y: 520 });
+    const card = async () => String(await shell(`(() => { const c = document.querySelector('.dk-screens'); if (!c) return 'closed'; const shots = [...c.querySelectorAll('.dk-shot:not(.dk-shot-new)')]; return shots.length + ' previews (' + shots.map((s) => s.querySelectorAll('.dk-shot-tile').length + 't' + s.querySelectorAll('.dk-shot-widget').length + 'w' + (s.classList.contains('on') ? '*' : '')).join(' ') + ')' + (c.querySelector('.dk-shot-new') ? ' +' : ''); })()`));
+    const hover = async () => {
+      away();
+      await sleep(300);
+      await pointAt(".dk-tab-home");
+      await sleep(450);
+      return card();
     };
     const chrome = String(await js(`[document.querySelector('.dock') ? 'dock' : '', document.querySelector('.screens-hint') ? 'hint' : '', document.querySelector('.edge.left') ? 'left edge' : ''].filter(Boolean).join(',') || 'none'`));
     out.push(`panel's own dock, hint, left edge at home: ${chrome}`);
@@ -1043,35 +1077,89 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     const libKey = await step("→ in the library", () => js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`));
     const lib2 = await step("Library (menu)", () => runCommand("home"), 1200);
     const back = await step("bar's Panel", () => shell(`document.querySelector('.dk-tab-home .dk-tab-main').click()`), 1200);
-    const dot = await step("dot 2", () => shell(`document.querySelectorAll('.dk-page')[1]?.click()`));
+    // The screen switcher: the pointer resting on the Panel tab opens it; a preview shows its screen.
+    const quick = await (async () => {
+      await pointAt(".dk-tab-home");
+      await sleep(60);
+      return card();
+    })();
+    out.push(`switcher 60 ms after the pointer came: ${quick}`);
+    const opened = await hover();
+    out.push(`switcher on hover: ${opened}`);
+    const picked = await step("switcher preview 2", () => shell(`document.querySelectorAll('.dk-screens .dk-shot')[1]?.click()`));
+    const closedAfterPick = await card();
     // A two-finger swipe to the right (wheel deltas to the left), then to the left.
+    away();
     const wheel = (dx: number) => js(`(async () => { for (let i = 0; i < 12; i++) { document.querySelector('.shell').dispatchEvent(new WheelEvent('wheel', { deltaX: ${dx}, deltaY: 0, bubbles: true })); await new Promise((r) => setTimeout(r, 16)); } })()`);
     const swipeBack = await step("swipe right", () => wheel(-25));
     const swipeNext = await step("swipe left", () => wheel(25));
     const made = await step("New Screen (menu)", () => runCommand("new-screen"), 1200);
-    // An app's tab in front: neither entry is marked; Library (menu) brings the panel back on it.
+    // ＋ in the switcher makes a screen and shows it; the switcher then has one more preview.
+    await hover();
+    const plus = await step("switcher ＋", () => shell(`document.querySelector('.dk-screens .dk-shot-new')?.click()`), 1200);
+    const four = await hover();
+    out.push(`switcher after ＋: ${four}`);
+    // Escape closes it; the pointer leaving closes it too.
+    await shell(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await sleep(200);
+    const esc = await card();
+    out.push(`after Escape: ${esc}`);
+    away();
+    await sleep(300);
+    await hover();
+    away();
+    await sleep(500);
+    const left = await card();
+    out.push(`pointer gone: ${left}`);
+    // A click on the Panel tab while the Panel is in front opens it too.
+    await shell(`document.querySelector('.dk-tab-home .dk-tab-main').click()`);
+    await sleep(300);
+    const clickOpen = await card();
+    out.push(`click on the active Panel tab: ${clickOpen}`);
+    await shell(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    // An app's tab in front: neither entry is marked; the switcher opens over the tab (its picture)
+    // and a preview brings the Panel to that screen.
     const sp2 = spaces.get(selected)!;
     const entry = sp2.monitor.apps.find((a) => a.ref === "notes");
     if (entry) perform(openEntry(entry, { space: sp2.conn.url, lang: lang(), apps: sp2.monitor.apps }), sp2.conn.id);
     const inTab = await step("an app's tab", () => undefined, 1500);
+    const overTab = await hover();
+    const frozenShown = (await shell(`!!document.querySelector('.dk-view-frozen')`)) === true;
+    out.push(`switcher over the tab: ${overTab}, tab's picture ${frozenShown}`);
+    const fromTabPick = await step("switcher preview 1 from the tab", () => shell(`document.querySelectorAll('.dk-screens .dk-shot')[0]?.click()`), 1200);
+    const routeAfterPick = hub.get().route;
+    away();
+    if (entry) perform(openEntry(entry, { space: sp2.conn.url, lang: lang(), apps: sp2.monitor.apps }), sp2.conn.id);
+    await sleep(1200);
     const fromTab = await step("Library (menu) from the tab", () => runCommand("home"), 1500);
     const ok =
       chrome === "none" &&
-      start === "0 [panel 2 dots on 0]" &&
-      next === "1 [panel 2 dots on 1]" &&
+      start === "0 [panel]" &&
+      next === "1 [panel]" &&
       end === next &&
       prev === start &&
       first === start &&
-      lib === "library [library 0 dots on -1]" &&
+      lib === "library [library]" &&
       libKey === lib &&
       lib2 === lib &&
       back === start &&
-      dot === next &&
+      quick === "closed" &&
+      /^2 previews \(\d+t\d+w\* \d+t\d+w\) \+$/.test(opened) &&
+      picked === next &&
+      closedAfterPick === "closed" &&
       swipeBack === start &&
       swipeNext === next &&
-      made === "2 [panel 3 dots on 2]" &&
-      /\[0 dots on -1\]$/.test(inTab) &&
-      hub.get().route === "/" &&
+      made === "2 [panel]" &&
+      plus === "3 [panel]" &&
+      /^4 previews .*\+$/.test(four) &&
+      esc === "closed" &&
+      left === "closed" &&
+      clickOpen.startsWith("4 previews") &&
+      /\[\]$/.test(inTab) &&
+      overTab.startsWith("4 previews") &&
+      frozenShown &&
+      fromTabPick === "0 [panel]" &&
+      routeAfterPick === "/" &&
       fromTab.startsWith("library [library");
     return { ok, detail: out.join("; ") };
   }

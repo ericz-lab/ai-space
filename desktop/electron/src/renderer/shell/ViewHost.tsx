@@ -9,12 +9,15 @@ import type { Key } from "../../shared/i18n.ts";
 import type { TabView } from "../../shared/state.ts";
 import { Card } from "./Panels.tsx";
 import { space, useShell } from "./bridge.ts";
+import { useFrozenView } from "./ScreenSwitcher.tsx";
 
 const PROBLEM: Record<LoadProblem, Key> = { offline: "pageOffline", signin: "pageSignIn", error: "pageError", crashed: "pageCrashedTitle", empty: "pageEmpty", hung: "pageHung" };
 
 export function ViewHost({ tab }: { tab?: TabView | undefined }) {
   const { w } = useShell();
   const ref = useRef<HTMLDivElement>(null);
+  // The tab's picture while the screen switcher is open over it (its view is off the window then).
+  const frozen = useFrozenView();
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -34,6 +37,7 @@ export function ViewHost({ tab }: { tab?: TabView | undefined }) {
   }, []);
   return (
     <div className="dk-view" ref={ref}>
+      {frozen && tab && !tab.problem && <img className="dk-view-frozen" src={frozen} alt="" draggable={false} />}
       {tab?.problem && (
         <Card title={w.t(PROBLEM[tab.problem])} body={tab.problem === "crashed" ? w.t("pageCrashed") : tab.url}>
           <button className="btn2" onClick={() => void space.invoke("tabs.command", tab.id, "browser")}>

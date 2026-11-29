@@ -54,6 +54,8 @@ type Shot = {
   extra?: string[];
   /** Saved client settings (config/desktop-settings.json). */
   settings?: Record<string, unknown>;
+  /** How many screens the fake Space's panel has (2 by default). */
+  screens?: number;
   /** A picture of Quick Chat in this state instead of the window (src/main/features/quick-chat.ts `shot`). */
   quickChat?: string;
 };
@@ -61,7 +63,7 @@ type Shot = {
 async function shot(name: string, s: Shot): Promise<void> {
   if (only && !only.test(name)) return;
   const mode = s.mode ?? "ready";
-  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode, local: !!s.local });
+  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode, local: !!s.local, ...(s.screens ? { screens: s.screens } : {}) });
   const userData = await mkdtemp(join(tmpdir(), "ai-space-shot-"));
   try {
     if (mode !== "none") {
@@ -142,6 +144,8 @@ await shot("drive-terminal", { drive: "terminal" });
 await shot("drive-voice", { drive: "voice", extra: ["--fake-media"] });
 await shot("drive-builtins", { mode: "builtin", drive: "builtins" });
 await shot("drive-inbox", { drive: "inbox" });
+for (const theme of ["light", "dark"] as const)
+  for (const n of [1, 2, 6]) await shot(`screen-switcher-${n}-${theme}`, { theme, screens: n, drive: "switcher", wait: 300 });
 await shot("drive-screens", { drive: "screens" });
 await shot("drive-theme", { drive: "theme", theme: "settings", settings: { appearance: "light" } });
 await shot("drive-direct-local", { drive: "direct-local", local: true, extra: ["--fake-media"] });

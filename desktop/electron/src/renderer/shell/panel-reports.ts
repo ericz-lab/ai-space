@@ -1,6 +1,6 @@
 /**
  * What each Space's panel says about itself (src/renderer/panel/host.ts): the page it shows (the
- * library or a screen, and how many screens there are) and its look (its scheme and the tokens it
+ * library or a screen, how many screens there are and what each holds) and its look (its scheme and the tokens it
  * paints). The bar draws the library entry, the Panel tab and its screens from it, and the window
  * takes the panel's look, so the bar, Preferences and the client's cards wear the panel's theme.
  *
@@ -12,7 +12,9 @@ import { connOfUrl } from "../../shared/scheme.ts";
 import { space } from "./bridge.ts";
 
 export type PanelLook = { scheme: "light" | "dark"; vars: Record<string, string> };
-export type PanelReport = { page: "library" | number | null; screens: number; look?: PanelLook };
+/** A screen's contents for the screen switcher (src/web/host-preview.ts): tiles' icons, widgets' frames. */
+export type PreviewScreen = { name: string; tiles: { icon: string; title: string }[]; widgets: { w: number; h: number; title: string }[] };
+export type PanelReport = { page: "library" | number | null; screens: number; look?: PanelLook; preview?: PreviewScreen[] };
 
 const reports = new Map<string, PanelReport>();
 const listeners = new Set<() => void>();
@@ -38,6 +40,19 @@ export function cleanPage(raw: unknown): PanelReport["page"] {
   return Number.isInteger(n) ? n : null;
 }
 
+const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
+const num = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo);
+/** The screens' contents as the panel sent them, bounded: at most 100 screens, 24 tiles and 8 widgets each. */
+export function cleanPreview(raw: unknown): PreviewScreen[] | null {
+  if (!Array.isArray(raw)) return null;
+  return raw.slice(0, 100).map((x) => {
+    const s = (x && typeof x === "object" ? x : {}) as { name?: unknown; tiles?: unknown; widgets?: unknown };
+    const tiles = Array.isArray(s.tiles) ? s.tiles.slice(0, 24).map((t) => ({ icon: str((t as { icon?: unknown })?.icon, 2000), title: str((t as { title?: unknown })?.title, 120) })) : [];
+    const widgets = Array.isArray(s.widgets) ? s.widgets.slice(0, 8).map((w) => ({ w: num((w as { w?: unknown })?.w, 0.1, 1), h: num((w as { h?: unknown })?.h, 60, 900), title: str((w as { title?: unknown })?.title, 120) })) : [];
+    return { name: str(s.name, 80), tiles, widgets };
+  });
+}
+
 function emit(): void {
   version++;
   for (const l of listeners) l();
@@ -61,9 +76,10 @@ if (typeof window !== "undefined")
     // From a panel frame of this page, and the one of that Space.
     const frame = [...document.querySelectorAll<HTMLIFrameElement>(".dk-frame iframe")].find((f) => f.contentWindow === e.source);
     if (!frame || connOfUrl(frame.src) !== id) return;
-    const d = e.data as { page?: unknown; screens?: unknown; look?: unknown; mode?: unknown };
+    const d = e.data as { page?: unknown; screens?: unknown; look?: unknown; mode?: unknown; preview?: unknown };
     const look = cleanLook(d.look);
-    reports.set(id, { page: cleanPage(d.page), screens: typeof d.screens === "number" && d.screens >= 0 && d.screens < 1000 ? Math.floor(d.screens) : 0, ...(look ? { look } : {}) });
+    const preview = cleanPreview(d.preview);
+    reports.set(id, { page: cleanPage(d.page), screens: typeof d.screens === "number" && d.screens >= 0 && d.screens < 1000 ? Math.floor(d.screens) : 0, ...(look ? { look } : {}), ...(preview ? { preview } : {}) });
     if (look)
       try {
         localStorage.setItem(LOOK_KEY(id), JSON.stringify(look));
