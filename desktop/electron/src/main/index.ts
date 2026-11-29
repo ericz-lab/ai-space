@@ -4,6 +4,8 @@
  * `aispace://` links, and the features (src/main/features/index.ts). Bundled to dist/main.cjs by
  * build.ts. The developer flags are src/shared/flags.ts.
  */
+// First: on Linux in a Wayland session this starts again through XWayland, before Electron opens a display.
+import "./linux/ozone.ts";
 import { app, BrowserWindow, Menu, type MenuItemConstructorOptions, nativeTheme, screen, session, shell } from "electron";
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";

@@ -50,7 +50,8 @@ describe("what each system gives the ornaments", () => {
     expect(overlaySupport("linux", { DISPLAY: ":0" }, [])).toBe("full");
     expect(overlaySupport("linux", { WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":0" }, [])).toBe("wayland");
     expect(overlaySupport("linux", { XDG_SESSION_TYPE: "wayland", DISPLAY: ":0" }, ["--ozone-platform=x11"])).toBe("xwayland");
-    expect(overlaySupport("linux", { WAYLAND_DISPLAY: "w", DISPLAY: ":1", ELECTRON_OZONE_PLATFORM_HINT: "x11" }, [])).toBe("xwayland");
+    // Electron 38+ ignores ELECTRON_OZONE_PLATFORM_HINT: only the command line counts.
+    expect(overlaySupport("linux", { WAYLAND_DISPLAY: "w", DISPLAY: ":1", ELECTRON_OZONE_PLATFORM_HINT: "x11" }, [])).toBe("wayland");
     // XWayland asked for, but no X server to reach.
     expect(overlaySupport("linux", { WAYLAND_DISPLAY: "w" }, ["--ozone-platform=x11"])).toBe("wayland");
     expect(overlaySupport("linux", {}, [])).toBe("none");
@@ -106,7 +107,10 @@ describe("the floating ball's settings and place", () => {
   test("with no saved place: the right edge of the primary display, a third of the way down", () => {
     const o = placeBall(undefined, [MAC, SIDE], MAC);
     expect(o.x).toBe(1440 - DIAMETER - 12);
-    expect(o.y).toBeCloseTo(25 + 850 / 3 - DIAMETER / 2, 5);
+    expect(o.y).toBe(Math.round(25 + 850 / 3 - DIAMETER / 2));
+    // Whole pixels, always: Electron centres a window whose x or y is not an integer (found on Linux, a 1000 px work area).
+    const l = placeBall(undefined, [{ workArea: { x: 0, y: 0, width: 1600, height: 1000 } }], { workArea: { x: 0, y: 0, width: 1600, height: 1000 } });
+    expect([Number.isInteger(l.x), Number.isInteger(l.y), Number.isInteger(ballWindow(l).y), Number.isInteger(ballWindow({ x: 1.5, y: 2.25 }).x)]).toEqual([true, true, true, true]);
   });
 
   test("a saved place is kept on its display, clamped into its work area; a place off every display comes to the nearest", () => {
