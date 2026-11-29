@@ -360,6 +360,13 @@ export class DelegationService {
   private readonly followed = new Map<number, Followed>();
   /** Delegations being stopped, and by whom. */
   private readonly stopping = new Map<number, "delegator" | "person">();
+  /**
+   * Messages on their way to a delegate, by delegation id: how many, and the end of its run held
+   * until they are recorded. A turn that takes a message and ends before the runtime's answer to the
+   * steer is read (Codex answers in the same breath, a peer's route answers late) would otherwise
+   * have its result recorded before the message it heard.
+   */
+  private readonly saying = new Map<number, { n: number; then: (() => void)[] }>();
   private readonly listeners = new Set<(d: DelegationView) => void>();
   private readonly heldListeners = new Set<(d: DelegationView) => void>();
   private unwatch: (() => void) | null = null;
@@ -617,30 +624,43 @@ export class DelegationService {
     if (text.length > MAX_SAY) throw new DelegationError(400, `the message is ${text.length} characters; the limit is ${MAX_SAY}`);
     let outcome: SayOutcome;
     const running = (d.state === "running" || d.state === "waiting") && !!d.runId && (d.toMachine ? true : this.runs.get(d.runId)?.status === "running");
-    if (d.toMachine && running) outcome = await this.sayRemote(d, text);
-    else if (!running) outcome = { ok: false, reason: "ended", error: `${delegationLabel(id)} has ended; start again with --continue ${id} to go on in its session` };
-    else if (!this.runs.steerable(d.runId!)) outcome = { ok: false, reason: "unsupported", error: "the delegate's runtime cannot take a message while it runs; stop it and start again, or wait for the result" };
-    else {
-      try {
-        await this.runs.steer(d.runId!, { message: text });
-        outcome = { ok: true };
-      } catch (e) {
-        if (!(e instanceof RunStateError)) throw e;
-        outcome = this.runs.get(d.runId!)?.status === "running"
-          ? { ok: false, reason: "unsupported", error: `the delegate's runtime did not take the message now (${e.message})` }
-          : { ok: false, reason: "ended", error: `${delegationLabel(id)} ended just now; start again with --continue ${id} to go on in its session` };
+    // Taken before the message goes: the run may end, and stop being followed, while it is on its way.
+    const followed = this.followed.get(id);
+    const held = this.saying.get(id) ?? { n: 0, then: [] };
+    held.n++;
+    this.saying.set(id, held);
+    try {
+      if (d.toMachine && running) outcome = await this.sayRemote(d, text);
+      else if (!running) outcome = { ok: false, reason: "ended", error: `${delegationLabel(id)} has ended; start again with --continue ${id} to go on in its session` };
+      else if (!this.runs.steerable(d.runId!)) outcome = { ok: false, reason: "unsupported", error: "the delegate's runtime cannot take a message while it runs; stop it and start again, or wait for the result" };
+      else {
+        try {
+          await this.runs.steer(d.runId!, { message: text });
+          outcome = { ok: true };
+        } catch (e) {
+          if (!(e instanceof RunStateError)) throw e;
+          outcome = this.runs.get(d.runId!)?.status === "running"
+            ? { ok: false, reason: "unsupported", error: `the delegate's runtime did not take the message now (${e.message})` }
+            : { ok: false, reason: "ended", error: `${delegationLabel(id)} ended just now; start again with --continue ${id} to go on in its session` };
+        }
+      }
+      this.store.note(id, "say", text, { taken: outcome.ok, ...(outcome.ok ? {} : { reason: outcome.reason }) });
+      // Read already, before the runtime's answer to the steer came back.
+      const unread = followed?.unread;
+      const early = outcome.ok && unread ? unread.findIndex((u) => u.trim() === text) : -1;
+      if (early >= 0) {
+        unread!.splice(early, 1);
+        this.store.markRead(id, text);
+      }
+      this.publish("delegation.noted", { id, kind: "say", taken: outcome.ok });
+      this.changed(id);
+    } finally {
+      // The last message on its way recorded: a run that ended meanwhile is finished now, after it.
+      if (--held.n === 0) {
+        this.saying.delete(id);
+        for (const fn of held.then) fn();
       }
     }
-    this.store.note(id, "say", text, { taken: outcome.ok, ...(outcome.ok ? {} : { reason: outcome.reason }) });
-    // Read already, before the runtime's answer to the steer came back.
-    const unread = this.followed.get(id)?.unread;
-    const early = outcome.ok && unread ? unread.findIndex((u) => u.trim() === text) : -1;
-    if (early >= 0) {
-      unread!.splice(early, 1);
-      this.store.markRead(id, text);
-    }
-    this.publish("delegation.noted", { id, kind: "say", taken: outcome.ok });
-    this.changed(id);
     return outcome;
   }
 
@@ -907,6 +927,9 @@ export class DelegationService {
   private finish(id: number, state: DelegationState, error: string, reply: string): void {
     const d = this.store.get(id);
     if (!d || ENDED_STATES.includes(d.state)) return;
+    // A message on its way is recorded first: it went before the run ended.
+    const held = this.saying.get(id);
+    if (held) return void held.then.push(() => this.finish(id, state, error, reply));
     const by = this.stopping.get(id);
     this.stopping.delete(id);
     const f = this.followed.get(id);

@@ -28,7 +28,9 @@ export function fakeLiveBin(which: "claude" | "codex"): string[] {
 type Json = Record<string, unknown>;
 /** The start of an event line longer than live chat reads (`MAX_EVENT_LINE`), never ended. */
 const HUGE_LINE = `{"type":"assistant","padding":"${"x".repeat(8_500_000)}`;
-const out = (m: unknown) => process.stdout.write(JSON.stringify(m) + "\n");
+/** Lines held for one write, while set. */
+let batch: string[] | null = null;
+const out = (m: unknown) => (batch ? batch.push(JSON.stringify(m) + "\n") : process.stdout.write(JSON.stringify(m) + "\n"));
 
 async function* lines(): AsyncGenerator<Json> {
   const reader = Bun.stdin.stream().getReader();
@@ -217,12 +219,17 @@ async function codex(args: string[]): Promise<void> {
         out({ id: m.id, error: { code: -32600, message: "no active turn" } });
         continue;
       }
+      // The answer and the turn's end in one write, so the host reads them in one chunk: the turn
+      // ends before the host's steer call has returned, the hardest order for it.
+      batch = [];
       out({ id: m.id, result: { turnId: turn.id } });
       const input = p.input as { text?: string }[];
       note("item/started", { item: { type: "userMessage", id: `u-${++serial}`, content: input } });
       note("item/completed", { item: { type: "commandExecution", id: "cmd-1", command: "sleep", status: "completed", exitCode: 0, aggregatedOutput: "" } });
       say(`heard: ${input.map((i) => i.text).join(" ")}`);
       complete("completed");
+      process.stdout.write(batch.join(""));
+      batch = null;
     } else if (m.method === "turn/interrupt") {
       out({ id: m.id, result: {} });
       if (turn) complete("interrupted");

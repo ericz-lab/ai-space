@@ -287,17 +287,22 @@ describe("start", () => {
 
   test("Codex: a message steered into its running turn, and its result", async () => {
     team.update("engineer", { model: "codex/intermediate" });
+    let directorRun: string | undefined;
     try {
       const d = await director("wait", { plain: true });
+      directorRun = d.runId;
       const del = (await start(d.token, { to: "engineer", brief: "wait" })).body.delegation;
       await until(() => linesOf(del.to.runId!).some((l) => (l.params as { item?: { type?: string } } | undefined)?.item?.type === "commandExecution" || l.type === "assistant" || l.type === "item"));
       await Bun.sleep(50);
       expect(await (await call(d.token, "POST", `/api/delegations/${del.id}/steer`, { message: "go on" })).json()).toEqual({ ok: true });
       await until(() => view(del.id).state === "done");
+      // Codex answers the steer and ends the turn in the same breath: the message is still recorded before the result.
+      expect(view(del.id).notes.map((n) => n.kind)).toEqual(["brief", "say", "result"]);
       expect(view(del.id).notes.at(-1)!.text).toContain("heard: go on");
       expect(view(del.id).notes[1]!.readAt).toBeString();
-      runs.stop(d.runId);
     } finally {
+      // Stopped whatever happened above: a delegator's turn left running holds this delegation's delivery, and `service.idle()` in the tests after.
+      if (directorRun) runs.stop(directorRun);
       team.update("engineer", { model: null });
     }
   });
