@@ -122,6 +122,7 @@ const spaces = new Spaces({
     publish();
     for (const l of spaceListeners) l(id);
   },
+  tabHome: (wc) => views.homeOf(wc),
 });
 
 const hub = new StateHub({
@@ -593,7 +594,6 @@ async function start(): Promise<void> {
     onWrite: (id) => void spaces.get(id)?.monitor.look(),
     sockets,
   });
-  directOriginShim();
 
   await connections.load();
   if (connections.setAside) say(`connections: unreadable, set aside as ${connections.setAside}`);
@@ -648,21 +648,6 @@ async function start(): Promise<void> {
     whenLooked(() => setTimeout(() => runPanel({ page: page === "library" ? "library" : "home" }), 1500));
   }
   if (flags.screenshot) void screenshot(resolve(flags.screenshot));
-}
-
-/**
- * The panel's own "open apps of this computer directly" (src/web/direct.ts) asks a direct site for
- * `/_space/direct` from its page's origin. That site answers CORS only for the origins it knows,
- * which a panel frame's `aispace-ui://space-<id>` is not; the answer is let through to that frame
- * alone, for that path alone.
- */
-function directOriginShim(): void {
-  session.defaultSession.webRequest.onHeadersReceived({ urls: ["https://*/_space/direct", "https://*/_space/direct?*"] }, (details, done) => {
-    const from = details.frame?.url ?? details.referrer ?? "";
-    const conn = connOfUrl(from);
-    if (!conn) return done({});
-    done({ responseHeaders: { ...details.responseHeaders, "Access-Control-Allow-Origin": [spaceOrigin(conn)], Vary: ["Origin"] } });
-  });
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -741,6 +726,24 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     return {
       ok: !!open && during === 1 && echoed && peak === before + 1 && afterAbort === before && afterReload === 0,
       detail: `tab open ${open}; sockets ${during}; echo on screen ${echoed}; aborted stream ${before}→${peak}→${afterAbort}; after reload ${afterReload}`,
+    };
+  }
+  if (name === "direct-local") {
+    // A Space on this computer (the fake with `local`): the panel's tile carries the app's loopback
+    // address, a click opens it as the app's tab in the Space's session, and the tab's own origin gets
+    // the microphone (with --fake-media).
+    const js = (code: string) => panelFrame()?.executeJavaScript(code);
+    const href = String(await js(`[...document.querySelectorAll('a')].find((a) => a.innerText.split('\\n').some((l) => l.trim() === 'Clock'))?.href ?? ''`));
+    await js(`[...document.querySelectorAll('a')].find((a) => a.innerText.split('\\n').some((l) => l.trim() === 'Clock'))?.click()`);
+    await sleep(2500);
+    const view = views.tab(sp.conn.id, "app:clock")?.view.webContents;
+    const at = view?.getURL() ?? "";
+    const text = String((await view?.executeJavaScript("document.body.innerText").catch(() => "")) ?? "");
+    const mic = String((await view?.executeJavaScript(`navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => (s.getTracks().forEach((t) => t.stop()), 'granted'), (e) => e.name)`).catch((e: Error) => e.message)) ?? "");
+    const loopback = /^http:\/\/127\.0\.0\.1:\d+\/$/.test(href);
+    return {
+      ok: loopback && at === href && hub.get().route === "/app/app%3Aclock" && text.includes("Clock") && mic === "granted",
+      detail: `tile ${href}; route ${hub.get().route}; tab at ${at}; tab shows Clock: ${text.includes("Clock")}; microphone in the tab ${mic}`,
     };
   }
   if (name === "voice") {

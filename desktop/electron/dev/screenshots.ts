@@ -40,6 +40,8 @@ type Shot = {
   drive?: string;
   /** A second saved Space (for the switcher). */
   two?: boolean;
+  /** The Space runs on this computer, with an app on its own loopback port (fake-space.ts `local`). */
+  local?: boolean;
   /** More flags for the run. */
   extra?: string[];
 };
@@ -47,7 +49,7 @@ type Shot = {
 async function shot(name: string, s: Shot): Promise<void> {
   if (only && !only.test(name)) return;
   const mode = s.mode ?? "ready";
-  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode });
+  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode, local: !!s.local });
   const userData = await mkdtemp(join(tmpdir(), "ai-space-shot-"));
   try {
     if (mode !== "none") {
@@ -108,4 +110,5 @@ await shot("drive-signin-access", { mode: "access", drive: "signin-access" });
 await shot("drive-panel-commands", { drive: "panel-commands" });
 await shot("drive-terminal", { drive: "terminal" });
 await shot("drive-voice", { drive: "voice", extra: ["--fake-media"] });
+await shot("drive-direct-local", { drive: "direct-local", local: true, extra: ["--fake-media"] });
 console.log(`[shots] ${out}`);

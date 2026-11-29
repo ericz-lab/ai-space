@@ -80,6 +80,12 @@ export class Views {
     return { id: t.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), url: this.alive(t) ? t.view.webContents.getURL() || t.home : t.home, loading: t.loading, canGoBack: !!h?.canGoBack(), canGoForward: !!h?.canGoForward(), problem: t.problem };
   }
 
+  /** The address a tab opened, by its page (the microphone's rule, src/main/spaces.ts). */
+  homeOf(wc: { id: number }): string | undefined {
+    for (const list of [...this.tabs.values(), [...this.signins.values()]]) for (const t of list) if (this.alive(t) && t.view.webContents.id === wc.id) return t.home;
+    return undefined;
+  }
+
   tab(connId: string, id: string): Tab | undefined {
     if (id === SIGNIN_TAB) return this.signins.get(connId.toLowerCase());
     return this.tabs.get(connId.toLowerCase())?.find((t) => t.id === id);

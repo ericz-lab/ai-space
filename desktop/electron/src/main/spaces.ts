@@ -9,7 +9,7 @@
  * the microphone for a page of the Space's own origin once the system allows it, writing to the
  * clipboard, nothing else. Downloads go to the Downloads folder. Sign Out clears the partition.
  */
-import { app, session as electronSession, type Session, systemPreferences } from "electron";
+import { app, session as electronSession, type Session, systemPreferences, type WebContents } from "electron";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Connection } from "../../../linux/src/core/connections.ts";
@@ -34,7 +34,15 @@ export type Space = {
   cache: FileCache;
 };
 
-export type SpacesOptions = { platform: Platform; version: string; cacheDir: string; log: (line: string) => void; onChange: (connId: string) => void };
+export type SpacesOptions = {
+  platform: Platform;
+  version: string;
+  cacheDir: string;
+  log: (line: string) => void;
+  onChange: (connId: string) => void;
+  /** The page a tab of the window opened (its app's address), for the tab's own WebContents. */
+  tabHome?: (wc: WebContents) => string | undefined;
+};
 
 let fakeMicrophone = false;
 /** A developer run with Chromium's made-up microphone (`--fake-media`): the system is not asked. */
@@ -52,20 +60,20 @@ export async function microphoneAllowed(platform: Platform): Promise<boolean> {
 }
 
 /** Permissions of a session: the microphone for `allowed` origins only, clipboard writes, nothing else. */
-export function guardPermissions(ses: Session, platform: Platform, allowed: (requestingUrl: string) => boolean): void {
-  ses.setPermissionRequestHandler((_wc, permission, cb, details) => {
+export function guardPermissions(ses: Session, platform: Platform, allowed: (requestingUrl: string, wc: WebContents | null) => boolean): void {
+  ses.setPermissionRequestHandler((wc, permission, cb, details) => {
     if (permission === "clipboard-sanitized-write") return cb(true);
     if (permission === "media") {
       const types = (details as { mediaTypes?: string[] }).mediaTypes ?? [];
-      if (!types.length || types.some((t) => t !== "audio") || !allowed(details.requestingUrl ?? "")) return cb(false);
+      if (!types.length || types.some((t) => t !== "audio") || !allowed(details.requestingUrl ?? "", wc)) return cb(false);
       void microphoneAllowed(platform).then(cb, () => cb(false));
       return;
     }
     cb(false);
   });
-  ses.setPermissionCheckHandler((_wc, permission, requestingOrigin, details) => {
+  ses.setPermissionCheckHandler((wc, permission, requestingOrigin, details) => {
     if (permission === "clipboard-sanitized-write") return true;
-    if (permission === "media" && (details as { mediaType?: string }).mediaType === "audio") return allowed(requestingOrigin);
+    if (permission === "media" && (details as { mediaType?: string }).mediaType === "audio") return allowed(requestingOrigin, wc);
     return false;
   });
   ses.setDevicePermissionHandler(() => false);
@@ -93,7 +101,9 @@ export class Spaces {
     }
     const ses = electronSession.fromPartition(partitionOf(conn.id));
     ses.setUserAgent(userAgent(ses.getUserAgent(), this.o.version, this.o.platform));
-    guardPermissions(ses, this.o.platform, (url) => grantsMicrophone("microphone", url, conn.url, conn.url));
+    // The microphone for the Space's own pages and, in an app's tab, for that app's own origin (an
+    // app on its own host or loopback port is not the Space's origin).
+    guardPermissions(ses, this.o.platform, (url, wc) => grantsMicrophone("microphone", url, (wc && this.o.tabHome?.(wc)) || conn.url, conn.url));
     if (!had) {
       ses.on("will-download", (_e, item) => {
         const dir = app.getPath("downloads");

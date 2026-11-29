@@ -15,6 +15,11 @@
  *                sets the session cookie
  *   not-a-space  `/api/space` answers, but not as an ai-space
  *
+ * `--local` (`{ local: true }`): the Space runs on this computer and its app Clock on a port of its
+ * own, as with the router on (docs/router.md#a-viewer-at-this-machine): a viewer here (a request
+ * from loopback with no forwarding header and no bearer, `localViewer` in src/space/hosts.ts) gets
+ * the app's loopback address, anyone else its public one, and both get its `direct` site.
+ *
  * Every request is recorded in `hits` with whether it carried the cookie, its user agent and its
  * Origin, so a test can check what the client sent.
  *
@@ -48,6 +53,8 @@ export type FakeSpace = {
   setMode(m: FakeMode): void;
   /** Unread threads in the inbox. */
   unread: number;
+  /** With `local`: the app Clock's own server (its loopback address) and its public address. */
+  localApp?: { url: string; publicUrl: string };
   stop(): void;
 };
 
@@ -129,7 +136,18 @@ const appPage = (title: string, url: string) => `<!doctype html><html><head><met
 
 const parseCookies = (h: string | null) => Object.fromEntries((h ?? "").split(/;\s*/).filter(Boolean).map((p) => [p.split("=")[0]!, p.slice(p.indexOf("=") + 1)]));
 
-export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number } = {}): FakeSpace {
+const FORWARDED = ["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"];
+
+export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean } = {}): FakeSpace {
+  const clock = o.local
+    ? Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: (req) => new Response(appPage("Clock", new URL(req.url).pathname), { headers: { "content-type": "text/html; charset=utf-8" } }),
+      })
+    : undefined;
+  const clockPublic = "https://clock.space.example.invalid/";
+  const clockApp = clock && { id: "clock", name: "clock", title: "Clock", description: "The time, on this computer", icon: "⏰", status: "active", manifestOnly: false, hidden: false, service: { port: clock.port, health: "ok" }, agents: [], widgets: [], direct: { url: "https://clock.lan.example.invalid:8443/", space: FIXTURE.identity.id } };
   const hits: Hit[] = [];
   const sockets: SocketHit[] = [];
   let ticket = 0;
@@ -231,8 +249,11 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
       switch (path) {
         case "/api/panel/layout":
           return json({ ok: true, layout: { order: { apps: [], agents: [], widgets: [] }, hidden: [], sizes: {}, hiddenWidgets: [], screens: null, frames: {}, widgetAlign: "start" } });
-        case "/api/apps":
-          return json({ ok: true, apps: FIXTURE.apps });
+        case "/api/apps": {
+          if (!clockApp) return json({ ok: true, apps: FIXTURE.apps });
+          const here = !FORWARDED.some((h) => req.headers.has(h)) && !req.headers.has("authorization");
+          return json({ ok: true, apps: [...FIXTURE.apps, { ...clockApp, url: here ? `http://127.0.0.1:${clock!.port}/` : clockPublic }] });
+        }
         case "/api/agents":
           return json({ ok: true, agents: FIXTURE.agents });
         case "/api/widgets":
@@ -313,7 +334,9 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
     set unread(n: number) {
       state.unread = n;
     },
+    ...(clock ? { localApp: { url: `http://127.0.0.1:${clock.port}/`, publicUrl: clockPublic } } : {}),
     stop() {
+      clock?.stop(true);
       server.stop(true);
       access.stop(true);
     },
@@ -322,6 +345,6 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
 
 if (import.meta.main) {
   const arg = (n: string) => process.argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
-  const s = startFakeSpace({ port: Number(arg("port") ?? 8790), mode: (arg("mode") as FakeMode | undefined) ?? "ready" });
+  const s = startFakeSpace({ port: Number(arg("port") ?? 8790), mode: (arg("mode") as FakeMode | undefined) ?? "ready", local: process.argv.includes("--local") });
   console.log(`fake Space at ${s.url} (mode ${s.mode}; access layer at ${s.accessUrl})`);
 }
