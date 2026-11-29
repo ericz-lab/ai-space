@@ -86,6 +86,8 @@ describe("space upgrade on a release installation", () => {
   const os = process.platform === "darwin" ? "macos" : WINDOWS ? "windows" : "linux";
   const arch = process.arch === "arm64" ? "arm64" : "x64";
   const tar = WINDOWS ? join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "tar";
+  // A test that runs the archive's installer: Windows PowerShell takes seconds to start on a runner.
+  const INSTALLER_MS = WINDOWS ? 60_000 : 5_000;
 
   /** A release tree `<prefix>/releases/<version>` with `<prefix>/current`, as release/install.sh leaves it. */
   async function release(version = "1.0.0", commit = "a".repeat(40)) {
@@ -95,7 +97,9 @@ describe("space upgrade on a release installation", () => {
     await mkdir(tree, { recursive: true });
     await mkdir(join(prefix, "current"));
     await Bun.write(join(tree, "RELEASE.json"), JSON.stringify({ product: "ai-space", edition: "server", version, commit, os, arch }));
-    const e: Record<string, string> = { ...(await env()), PATH: process.env.PATH ?? "", ...(WINDOWS ? { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" } : {}), STUB_OUT: join(dir, "installer.env") };
+    // Windows PowerShell runs the installer there, and it does not start in a bare environment (no
+    // USERPROFILE, TEMP, PSModulePath, …): it gets this process's own, as `space upgrade` does.
+    const e: Record<string, string> = { ...(WINDOWS ? (process.env as Record<string, string>) : {}), ...(await env()), PATH: process.env.PATH ?? "", ...(WINDOWS ? { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" } : {}), STUB_OUT: join(dir, "installer.env") };
     return { dir, prefix, tree, env: e };
   }
 
@@ -149,7 +153,7 @@ describe("space upgrade on a release installation", () => {
     expect(recorded).toContain(`AI_SPACE_PREFIX=${await realpath(r.prefix)}`);
     expect(recorded).toContain(`SPACE_HOME=${r.env.SPACE_HOME}`);
     expect(recorded).toContain("AI_SPACE_NO_OPEN=1");
-  });
+  }, INSTALLER_MS);
 
   test("the same version and commit runs nothing, unless --force", async () => {
     const r = await release("9.9.9", "b".repeat(40));
@@ -160,7 +164,7 @@ describe("space upgrade on a release installation", () => {
     expect(await Bun.file(r.env.STUB_OUT!).exists()).toBe(false);
     expect((await upgrade(r.tree, ["--from", file, "--force"], r.env)).code).toBe(EXIT.ok);
     expect(await Bun.file(r.env.STUB_OUT!).exists()).toBe(true);
-  });
+  }, INSTALLER_MS);
 
   test("an older archive is refused", async () => {
     const r = await release("10.0.0");
@@ -187,7 +191,7 @@ describe("space upgrade on a release installation", () => {
     expect(run.code).toBe(EXIT.failed);
     expect(JSON.parse(run.out.join("\n"))).toEqual({ ok: false, from: "1.0.0", to: "9.9.9" });
     expect(await Bun.file(r.env.STUB_OUT!).exists()).toBe(true);
-  });
+  }, INSTALLER_MS);
 });
 
 describe("space uninstall", () => {
