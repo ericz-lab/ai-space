@@ -8,6 +8,7 @@ import { deepLinksFeature } from "./deep-links.ts";
 import { deskPetFeature } from "./desk-pet.ts";
 import { desktopSelftestFeature } from "./desktop-selftest.ts";
 import { deviceUsageFeature } from "./device-usage.ts";
+import { downloadsFeature } from "./downloads.ts";
 import { firstLaunchFeature } from "./first-launch.ts";
 import { floatingBallFeature } from "./floating-ball.ts";
 import { liveFeature } from "./live.ts";
@@ -18,4 +19,4 @@ import { quickChatFeature } from "./quick-chat.ts";
 import { trayFeature } from "./tray.ts";
 import { voiceFeature } from "./voice.ts";
 
-export const FEATURES: Feature[] = [preferencesFeature, connectionsFeature, firstLaunchFeature, localSpaceFeature, liveFeature, quickChatFeature, notificationsFeature, deviceUsageFeature, trayFeature, deepLinksFeature, voiceFeature, floatingBallFeature, deskPetFeature, desktopSelftestFeature];
+export const FEATURES: Feature[] = [preferencesFeature, connectionsFeature, firstLaunchFeature, localSpaceFeature, liveFeature, quickChatFeature, notificationsFeature, downloadsFeature, deviceUsageFeature, trayFeature, deepLinksFeature, voiceFeature, floatingBallFeature, deskPetFeature, desktopSelftestFeature];

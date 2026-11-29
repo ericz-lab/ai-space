@@ -13,6 +13,7 @@ import type { Connection } from "../../shared/state.ts";
 import { space, useShell } from "./bridge.ts";
 import { IconSpaces } from "./icons.tsx";
 import { LocalSpaceIcon, LocalSpacePrefs } from "./LocalSpacePrefs.tsx";
+import { DownloadsIcon, DownloadsPrefs } from "./Downloads.tsx";
 import { NotificationsIcon, NotificationsPrefs } from "./NotificationsPrefs.tsx";
 import { DeskPetPrefs, FloatingBallPrefs, IconBall, IconPet } from "./OrnamentPrefs.tsx";
 import { QuickChatIcon, QuickChatPrefs } from "./QuickChatPrefs.tsx";
@@ -28,6 +29,7 @@ export const SECTIONS: PreferencesSection[] = [
   { id: "local-space", label: "localSpaceSection", icon: <LocalSpaceIcon />, render: () => <LocalSpacePrefs /> },
   { id: "quick-chat", label: "quickChatSection", icon: <QuickChatIcon />, render: () => <QuickChatPrefs /> },
   { id: "notifications", label: "notificationsSection", icon: <NotificationsIcon />, render: () => <NotificationsPrefs /> },
+  { id: "downloads", label: "downloadsSection", icon: <DownloadsIcon />, render: () => <DownloadsPrefs /> },
   { id: "voice", label: "voiceSection", icon: <IconVoice />, render: () => <VoicePrefs /> },
   { id: "floating-ball", label: "floatingBall", icon: <IconBall />, render: () => <FloatingBallPrefs /> },
   { id: "desk-pet", label: "deskPet", icon: <IconPet />, render: () => <DeskPetPrefs /> },

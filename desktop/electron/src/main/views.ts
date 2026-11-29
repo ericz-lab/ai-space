@@ -16,6 +16,7 @@
 import { type BrowserWindow, type HandlerDetails, nativeImage, type NativeImage, type WebContents, WebContentsView, type WindowOpenHandlerResponse } from "electron";
 import { crashReload } from "../core/navigation.ts";
 import { origin, sameOrigin } from "../core/url.ts";
+import { carrierAction } from "../shared/downloads.ts";
 import { blankProblem, browserUrl, decidePopup, failProblem, GESTURE_MS, type LoadProblem, type PageProbe, popupLogLine, popupSize, PROBE_SCRIPT, type Rect, redirectOrigin, responseProblem, tabNavigation, tabOrigins, viewKey, viewRect } from "../shared/app-view.ts";
 
 /** How long after a load, and between, the tab looks at a page that may show nothing; how long a look waits for the page. */
@@ -43,8 +44,10 @@ type Tab = {
   crashes: number[];
   /** Loads finished so far: a look at a blank page belongs to one load. */
   loads?: number;
-  /** Windows its pages opened on the app's own origin (`decidePopup`), with their names. */
-  popups: { win: BrowserWindow; name: string }[];
+  /** Windows its pages opened on the app's own origin (`decidePopup`), with their names, and whether each has shown a page yet. */
+  popups: { win: BrowserWindow; name: string; committed?: boolean }[];
+  /** Its view has shown a page (a main-frame navigation committed): a first load that became a download did not. */
+  committed?: boolean;
   /** The page is in HTML fullscreen: its view covers the whole window, bar included. */
   fullscreen?: boolean;
 };
@@ -71,6 +74,8 @@ export type ViewsOptions = {
   onChange: () => void;
   /** The sign-in view reached the Space's own origin again. */
   onSignInPage?: (connId: string) => void;
+  /** A tab opened only to carry a download was closed (`dropCarrier`): the window goes back to what it showed before. */
+  onCarrierClosed?: (connId: string, id: string) => void;
 };
 
 export class Views {
@@ -115,6 +120,37 @@ export class Views {
         if (t.popups.some((p) => !p.win.isDestroyed() && p.win.webContents.id === wc.id)) return t.origins;
       }
     return undefined;
+  }
+
+  /**
+   * A download came from this page (a Space session's `will-download`): when it is a tab, or a window
+   * of a tab, that never showed a page, it was opened only to carry the download (a `target=_blank`
+   * link, `window.open`, or a Space's address leaving a page that turned out to be a file) and is
+   * closed, as a browser closes such a tab (src/shared/downloads.ts `carrierAction`). Any page that
+   * showed something stays. Returns what was closed.
+   */
+  dropCarrier(wc: { id: number } | null | undefined): "tab" | "window" | null {
+    if (!wc) return null;
+    for (const list of this.tabs.values())
+      for (const t of list) {
+        if (this.alive(t) && t.view.webContents.id === wc.id) {
+          if (carrierAction({ kind: "tab", committed: !!t.committed }) !== "close-tab") return null;
+          this.o.log(`view: ${t.id} carried a download only; closed`);
+          setTimeout(() => {
+            this.close(t.connId, t.id);
+            this.o.onCarrierClosed?.(t.connId, t.id);
+          }, 0);
+          return "tab";
+        }
+        const p = t.popups.find((x) => !x.win.isDestroyed() && x.win.webContents.id === wc.id);
+        if (p) {
+          if (carrierAction({ kind: "window", committed: !!p.committed }) !== "close-window") return null;
+          this.o.log(`view: ${t.id} a window carried a download only; closed`);
+          setTimeout(() => !p.win.isDestroyed() && p.win.close(), 0);
+          return "window";
+        }
+      }
+    return null;
   }
 
   tab(connId: string, id: string): Tab | undefined {
@@ -283,11 +319,15 @@ export class Views {
     });
     wc.on("did-create-window", (child, d) => {
       const name = d.frameName && !/^_(blank|self|parent|top)$/i.test(d.frameName) ? d.frameName : "";
-      tab.popups.push({ win: child, name });
+      const entry: Tab["popups"][number] = { win: child, name };
+      tab.popups.push(entry);
       child.on("closed", () => {
         tab.popups = tab.popups.filter((p) => p.win !== child);
       });
       const cwc = child.webContents;
+      cwc.on("did-navigate", () => {
+        entry.committed = true;
+      });
       cwc.on("will-navigate", (e) => {
         if (e.isMainFrame && this.o.panelLink?.(space.conn.id, e.url)) return e.preventDefault();
         const n = tabNavigation(e.url, e.isMainFrame, cwc.getURL() || tab.home, tab.origins);
@@ -438,6 +478,7 @@ export class Views {
     });
     wc.on("page-title-updated", () => this.o.onChange());
     wc.on("did-navigate", (_e, url, status) => {
+      tab.committed = true;
       tab.problem = t.id === SIGNIN_TAB ? null : responseProblem(url, status, space.conn.url);
       if (t.id === SIGNIN_TAB && sameOrigin(url, space.conn.url) && status >= 200 && status < 300) this.o.onSignInPage?.(space.conn.id);
       this.layout();

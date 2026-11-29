@@ -37,6 +37,30 @@ export const useFrozenView = () =>
     () => frozen,
   );
 
+/**
+ * While `active`, the app's tab in front is a picture (src/main/views.ts `freeze`), so a card of the
+ * window's page (the screen switcher, the downloads list) draws over it; put back after. Several
+ * cards may hold it at once: the view comes back when the last lets go.
+ */
+let holders = 0;
+export function useFrozenTab(active: boolean): void {
+  useEffect(() => {
+    if (!active) return;
+    holders++;
+    if (holders === 1)
+      void space.invoke("view.freeze").then((url) => {
+        if (holders > 0) setFrozen(url);
+        else if (url) void space.invoke("view.thaw");
+      });
+    return () => {
+      holders--;
+      if (holders > 0) return;
+      setFrozen(null);
+      void space.invoke("view.thaw");
+    };
+  }, [active]);
+}
+
 /** The switcher's open state and the pointer timing, for the tab and the card. */
 export function useSwitcher(tabOver: boolean) {
   const [open, setOpen] = useState(false);
@@ -50,19 +74,7 @@ export function useSwitcher(tabOver: boolean) {
     timer.current = setTimeout(fn, ms);
   };
   // An app's tab in front is frozen into a picture while the card is open, and put back after.
-  useEffect(() => {
-    if (!open || !tabOver) return;
-    let gone = false;
-    void space.invoke("view.freeze").then((url) => {
-      if (!gone) setFrozen(url);
-      else if (url) void space.invoke("view.thaw");
-    });
-    return () => {
-      gone = true;
-      setFrozen(null);
-      void space.invoke("view.thaw");
-    };
-  }, [open, tabOver]);
+  useFrozenTab(open && tabOver);
   useEffect(() => clear, []);
   return {
     open,

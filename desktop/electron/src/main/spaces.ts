@@ -6,14 +6,13 @@
  *
  * The session's user agent carries `AISpaceDesktop/<v>` (src/shared/user-agent.ts). Permissions:
  * the microphone for a page of the Space's own origin once the system allows it, writing to the
- * clipboard, nothing else. Downloads go to the Downloads folder. Sign Out clears the partition.
+ * clipboard, nothing else. Downloads are src/main/features/downloads.ts's (it takes each session's
+ * `will-download`). Sign Out clears the partition.
  */
-import { app, session as electronSession, type Session, systemPreferences, type WebContents } from "electron";
-import { existsSync } from "node:fs";
+import { session as electronSession, type Session, systemPreferences, type WebContents } from "electron";
 import { join } from "node:path";
 import type { Connection } from "../core/connections.ts";
 import { grantsMicrophone } from "../core/navigation.ts";
-import { downloadName } from "../shared/app-view.ts";
 import type { Platform } from "../shared/platform.ts";
 import { userAgent } from "../shared/user-agent.ts";
 import { FileCache } from "./files.ts";
@@ -107,13 +106,6 @@ export class Spaces {
       const own = wc && this.o.tabOrigins?.(wc);
       return own?.length ? own.some((h) => grantsMicrophone("microphone", url, h, conn.url)) : grantsMicrophone("microphone", url, conn.url, conn.url);
     });
-    if (!had) {
-      ses.on("will-download", (_e, item) => {
-        const dir = app.getPath("downloads");
-        item.setSavePath(join(dir, downloadName(item.getFilename(), (n) => existsSync(join(dir, n)))));
-        this.o.log(`download to ${dir}`);
-      });
-    }
     const fetchImpl: ProxyFetch = sessionFetch(ses);
     const client = new SpaceClient(conn.url, fetchImpl);
     const cache = new FileCache(join(this.o.cacheDir, "panel", key));

@@ -10,7 +10,8 @@
  *
  * Every run is hidden (no window shown, no focus taken, no Dock icon: src/main/index.ts) and keeps
  * all its files in a throwaway `--user-data` folder; the first launch asks only an unused port
- * (`--local-ports`), never this computer's own Space. The default out dir is dist/shots.
+ * (`--local-ports`), never this computer's own Space, and saves downloads into that folder too
+ * (`--downloads`), never this computer's Downloads. The default out dir is dist/shots.
  */
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -53,6 +54,8 @@ type Shot = {
   local?: boolean;
   /** The fake Space has the package app Decks on an origin of its own (fake-space.ts `appOrigin`). */
   appOrigin?: boolean;
+  /** The fake Space has the app Files, each way to download a file (dev/fake-files.ts). */
+  files?: boolean;
   /** More flags for the run. */
   extra?: string[];
   /** Saved client settings (config/desktop-settings.json). */
@@ -71,7 +74,7 @@ type Shot = {
 async function shot(name: string, s: Shot): Promise<void> {
   if (only && !only.test(name)) return;
   const mode = s.mode ?? "ready";
-  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode, local: !!s.local, appOrigin: !!s.appOrigin, ...(s.screens ? { screens: s.screens } : {}) });
+  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode, local: !!s.local, appOrigin: !!s.appOrigin, files: !!s.files, ...(s.screens ? { screens: s.screens } : {}) });
   const userData = await mkdtemp(join(tmpdir(), "ai-space-shot-"));
   try {
     if (mode !== "none") {
@@ -99,6 +102,8 @@ async function shot(name: string, s: Shot): Promise<void> {
         ...(packaged ? [] : [HERE]),
         `--screenshot=${join(out, `${name}.png`)}`,
         `--user-data=${userData}`,
+        // Downloads go into the run's own folder, never this computer's Downloads.
+        `--downloads=${join(userData, "Downloads")}`,
         ...(s.theme === "settings" ? [] : [`--theme=${s.theme ?? "light"}`]),
         `--lang=${lang}`,
         "--size=1280x800",
@@ -179,6 +184,11 @@ await shot("drive-voice", { drive: "voice", extra: ["--fake-media"] });
 await shot("drive-builtins", { mode: "builtin", drive: "builtins" });
 await shot("drive-inbox", { drive: "inbox" });
 await shot("drive-popups", { drive: "popups", appOrigin: true });
+await shot("drive-downloads", { drive: "downloads", files: true, appOrigin: true });
+for (const theme of ["light", "dark"] as const) {
+  for (const state of ["running", "failed", "toast", "saved"]) await shot(`downloads-${state}-${theme}`, { theme, files: true, drive: `downloads-${state}`, wait: 300 });
+  await shot(`preferences-downloads-${theme}`, { theme, route: "/preferences/downloads" });
+}
 for (const theme of ["light", "dark"] as const)
   for (const n of [1, 2, 6]) await shot(`screen-switcher-${n}-${theme}`, { theme, screens: n, drive: "switcher", wait: 300 });
 await shot("drive-screens", { drive: "screens" });

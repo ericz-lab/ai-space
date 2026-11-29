@@ -19,7 +19,8 @@
  *   --drive=<name>         with --screenshot: drive the window through a flow first and print what
  *                          happened (`[drive] ok|fail …`): signin-builtin, signin-access, panel-commands,
  *                          terminal, voice (with --fake-media), direct-local, theme, screens, builtins,
- *                          inbox, popups
+ *                          inbox, popups, downloads (and downloads-<running|failed|toast|saved>
+ *                          for their pictures)
  *   --selftest             a visible run checks the window's life, the tray, the menus, links and a
  *                          second launch, prints `[selftest] ok|fail …` and quits (dev/lifecycle.ts)
  *   --fake-media           a made-up microphone (Chromium's fake device), granted without asking the
@@ -28,6 +29,8 @@
  *   --payload=<dir>        the Server payload (an archive and its payload.json) to install from, instead
  *                          of the one in the package's resources/space/ (a development run has none:
  *                          desktop/electron/build/space/<os>-<arch>/ after a package, or a stub's folder)
+ *   --downloads=<dir>      save downloads there instead of the folder Preferences names (a test run
+ *                          never writes into the real Downloads folder)
  *   --devtools             allow the developer tools (View menu)
  *   --hidden               start in the tray, no window (launch at login passes it)
  *   --quick-chat           open Quick Chat (also given to the running client: a second start passes it on)
@@ -57,6 +60,7 @@ export type Flags = {
   drive?: string;
   localPorts?: number[];
   payload?: string;
+  downloads?: string;
   devtools: boolean;
   hidden: boolean;
   fakeMedia: boolean;
@@ -100,6 +104,7 @@ export function parseFlags(argv: readonly string[]): Flags {
     ...(value("drive") ? { drive: value("drive") } : {}),
     ...(value("local-ports") !== undefined ? { localPorts: ports } : {}),
     ...(value("payload") ? { payload: value("payload") } : {}),
+    ...(value("downloads") ? { downloads: value("downloads") } : {}),
     devtools: has("devtools"),
     hidden: has("hidden"),
     fakeMedia: has("fake-media"),
