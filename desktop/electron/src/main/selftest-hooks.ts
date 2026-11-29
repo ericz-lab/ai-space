@@ -11,7 +11,8 @@ export type BallProbe = {
   /** The ball's window made again (mapped after every other window: a bare X server stacks the newest first). */
   again(): void;
   /** The ball's own view of itself: the dial open, the clicks let through (forwarding), the input shape (Linux). */
-  state(): { open: boolean; through: boolean | null; shape: Rect[] | null; origin: { x: number; y: number }; presses: number };
+  /** `passes`: the last page hit-test answers (`ball.pass`), as `<ms since start> through|takes`, for a failure's detail. */
+  state(): { open: boolean; through: boolean | null; shape: Rect[] | null; origin: { x: number; y: number }; presses: number; passes: string[] };
 };
 
 export type VoiceProbe = {

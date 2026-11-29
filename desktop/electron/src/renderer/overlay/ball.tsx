@@ -59,6 +59,10 @@ function Ball() {
   useEffect(() => {
     const off = bridge.on("ball.state", (p) => {
       const next = p as View;
+      // The main process takes the pointer itself when the dial opens or closes (and then sends the
+      // state): the next hit test is sent whatever it says, or a "through" the page sent before would
+      // keep the ball taking every click at its corners.
+      through.current = undefined;
       if (!next.open && !shotHighlight.current) setHighlight(undefined);
       setV(next);
     });
@@ -81,10 +85,11 @@ function Ball() {
 
   // The hit test: where nothing is drawn, the pointer goes through (macOS, Windows: forwarded moves).
   useEffect(() => {
-    const pass = (t: boolean) => {
+    // `why` (the move or the pointer leaving) is only for the desktop self-test's record.
+    const pass = (t: boolean, why: "move" | "leave") => {
       if (!forward || through.current === t) return;
       through.current = t;
-      bridge.send("ball.pass", t);
+      bridge.send("ball.pass", t, why);
     };
     const move = (e: MouseEvent) => {
       const s = view.current;
@@ -96,7 +101,7 @@ function Ball() {
         if (e.buttons === 0) release(e);
         return;
       }
-      pass(!on);
+      pass(!on, "move");
       setHover(on && !s.open);
       if (s.open) setHighlight(sectionAt(p, s.center));
       else if (on && !opening.current)
@@ -114,7 +119,7 @@ function Ball() {
       setHover(false);
       if (opening.current) clearTimeout(opening.current);
       opening.current = undefined;
-      if (!pressed.current) pass(false);
+      if (!pressed.current) pass(false, "leave");
     };
     document.addEventListener("mousemove", move);
     document.documentElement.addEventListener("mouseleave", leave);

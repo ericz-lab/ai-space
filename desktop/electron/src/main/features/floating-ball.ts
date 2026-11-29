@@ -158,7 +158,7 @@ class FloatingBall {
     this.publish();
     void this.catalogue();
     this.sync();
-    if (desktopSelftest()) selftestHooks.ball = { win: () => this.win, again: () => (this.hide(), this.sync()), state: () => ({ open: this.open, through: this.through, shape: this.ctx.platform === "linux" ? this.lastShape : null, origin: this.origin, presses: this.presses }) };
+    if (desktopSelftest()) selftestHooks.ball = { win: () => this.win, again: () => (this.hide(), this.sync()), state: () => ({ open: this.open, through: this.through, shape: this.ctx.platform === "linux" ? this.lastShape : null, origin: this.origin, presses: this.presses, passes: [...this.passes] }) };
   }
 
   // ------------------------------------------------------------ the window
@@ -211,7 +211,7 @@ class FloatingBall {
       this.expand(dragging === true);
       return true;
     });
-    onMessage(win, "ball.pass", (_e, through) => this.pass(win, through === true));
+    onMessage(win, "ball.pass", (_e, through, why) => this.pass(win, through === true, typeof why === "string" ? why : ""));
     onMessage(win, "ball.dragEnd", () => {
       this.dragging = false;
       this.push();
@@ -249,7 +249,13 @@ class FloatingBall {
     setInputShape(this.win, this.ctx.platform, this.lastShape);
   }
 
-  private pass(win: BrowserWindow, through: boolean): void {
+  /** The desktop self-test's record of the page's hit-test answers (only kept in a self-test run). */
+  private readonly passes: string[] = [];
+  private pass(win: BrowserWindow, through: boolean, why = ""): void {
+    if (desktopSelftest()) {
+      this.passes.push(`${Math.round(performance.now())} ${through ? "through" : "takes"}${why ? ` (${why})` : ""}`);
+      if (this.passes.length > 20) this.passes.shift();
+    }
     this.through = through;
     passThrough(win, this.ctx.platform, through);
   }

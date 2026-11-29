@@ -132,9 +132,15 @@ async function run(platform: string, status: () => string | undefined, notesKey:
         }
         return ok();
       };
+      let moves = 0;
+      const counted = (_e: unknown, input: { type: string }) => void (input.type === "mouseMove" && moves++);
+      wc.on("input-event", counted);
+      const sent = Math.round(performance.now());
       const through = await moveUntil(1, 1, () => ball.state().through === true);
+      wc.off("input-event", counted);
+      const backFrom = Math.round(performance.now());
       const back = await moveUntil(Math.round(half), Math.round(half), () => ball.state().through === false);
-      say(through && back, "clicks through outside the ball (the page's hit test)", `corner → through ${through}; ball → takes the pointer ${back}; window ${JSON.stringify(win.getBounds())}, open ${ball.state().open}`);
+      say(through && back, "clicks through outside the ball (the page's hit test)", `corner → through ${through}; ball → takes the pointer ${back}; window ${JSON.stringify(win.getBounds())}, open ${ball.state().open}; moves to the corner from ${sent}: ${moves} delivered, to the ball from ${backFrom}; the page's answers ${ball.state().passes.join(", ")}`);
       await until(() => !ball.state().open, 3000);
     }
 
