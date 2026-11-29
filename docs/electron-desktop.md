@@ -178,11 +178,100 @@ With no saved Space the window offers two ways in:
 - **Close** is Cmd/Ctrl+W (on macOS in the Window menu): it hides the window.
 - **Open at login** starts the client hidden. It is a login item on macOS and Windows, and an XDG
   autostart entry on Linux.
-- **Preferences** has four sections:
+- **Preferences** has these sections:
   - General: the tray or menu bar icon, open at login, language and appearance.
   - Connections: the list, Make Default, Edit, Add, and Remove with "also remove its saved
     sign-in".
+  - Voice: see [Voice in any app](#voice-in-any-app).
   - Floating Ball and Desk Pet ([On the desktop](#on-the-desktop)).
+
+## Voice in any app
+
+The native clients' system-wide voice, in `src/main/features/voice.ts`. Both keys are off until
+turned on in Preferences › Voice. The receiving Space is always the selected one.
+
+### Hold a key to talk
+
+Hold the key anywhere, talk, and let go. The words go into the field in front.
+
+- **The hold.** A press counts after 0.25 s; a shorter tap does nothing. Another key pressed while
+  recording cancels it (a shortcut, not dictation). A recording stops by itself at 90 s.
+- **The speech.** The microphone streams to the Space's live route `WS /api/voice/realtime`
+  (`LiveSession` from `desktop/linux/src/core/voice.ts`), so the words show as they are said. When
+  the Space has no live route, the clip goes to `POST /api/voice/transcribe` on release.
+  `GET /api/voice` is asked first; "not configured", "offline" and "not signed in" are shown in
+  the overlay instead of recording.
+- **Sign-in.** Every call, the socket included, goes with the Space's Electron session cookies
+  and the Space's own `Origin` (`src/main/voice-space.ts`). The socket is Node's built-in
+  WebSocket with those headers; it does not use the session's proxy.
+- **The paste.** When this client's own window has a text field focused, the words are typed
+  into it. Otherwise they go on the clipboard (marked transient on macOS), the paste keystroke
+  (⌘V, or Ctrl+V) is posted, and the earlier clipboard (every type) is put back 0.8 s later
+  unless something else was copied meanwhile. Electron has no clipboard change count, so "still
+  ours" compares the text. When no keystroke can be posted (no Accessibility on macOS, Wayland),
+  the words stay on the clipboard and the overlay says so.
+- **Language.** Same as the client, detect, or 中文 / English / 日本語 / 한국어 (Preferences ›
+  Voice). It is sent in the socket's `start` message and with the clip.
+
+### The keys
+
+The key hook is `uiohook-napi` 1.5.5 (libuiohook), `src/main/voice-keys.ts`. It ships prebuilt
+binaries, so it is not in `trustedDependencies`. `package.ts` unpacks it from the asar, and
+`build.ts` keeps it external.
+
+| OS | What the hook can see | Dictation | Note |
+| --- | --- | --- | --- |
+| macOS | Left and right ⌘ ⌥ ⌃ ⇧, Caps Lock, and every ordinary key. **Not fn (Globe)**: libuiohook's modifier handler skips it, so it gives no event. Needs Accessibility. | right ⌘ (or right ⌥) | right ⌥ (or right ⌘) |
+| Windows | Right Ctrl and Right Alt as separate keys | Right Ctrl (or Right Alt) | Right Alt (or Right Ctrl) |
+| Linux (X11) | Right Ctrl, Right Alt, Right Super, Menu, Pause, Scroll Lock | any of these, Right Ctrl by default | any other, Right Alt by default |
+| Linux (Wayland) | nothing: a global hook is not allowed | `--dictate` | — |
+
+- On macOS, Preferences says fn cannot be used.
+- On Windows, holding Right Alt or Right Ctrl taps F24 first, so the app in front does not take
+  a lone Alt as "open the menu".
+- **Missed releases.** libuiohook can miss a key-up (for example, when a secure field has the
+  keyboard). Every other key, mouse move, click or wheel event carries the modifier flags. When
+  the held key's flag is gone, the hold ends. The 90 s cap is the last backstop.
+- **Wayland, or any desktop shortcut.** `ai-space-desktop --dictate` starts dictation, and running
+  it again stops it. Bind it to a key in the desktop's own keyboard settings. Preferences shows
+  the exact command.
+
+### A spoken note
+
+The second key sends the words to an app of the Space instead of pasting them.
+
+- **Targets.** They come from `GET /api/capture`; Preferences picks one per Space. A note goes to
+  `POST /api/capture/text?to=`, or with a screenshot to `POST /api/capture/image?to=`.
+- **The screenshot.** It is of the display under the pointer (desktopCapturer). It is a JPEG
+  stepped down to fit 3 MiB, and the overlay is left out (content protection). It needs Screen
+  Recording on macOS.
+- **Fallbacks.** If the image route answers 400, 404 or 413, the note goes as text. A network
+  failure is retried once. A failure leaves the words on the clipboard and says so.
+
+### The overlay
+
+`src/main/voice-overlay.ts` with the page `src/renderer/voice/`. It is a small window at the bottom
+of the screen: always on top, never focused, click-through, kept out of screenshots, in its own
+in-memory session. It uses the web panel's tokens and its microphone look. The microphone is
+opened only while a recording runs, through the web panel's own capture worklet at 16 kHz.
+
+It shows:
+
+- listening (live words, meter, elapsed time, red from 80 s) and transcribing;
+- for a note, sending, then kept (with the app's label);
+- what went wrong: nothing heard, the Space offline or not signed in, speech not set up there, the
+  microphone refused, no app taking notes, or the text left on the clipboard.
+
+### Preferences › Voice
+
+- Toggles and key choices for both keys; a warning if both use the same key.
+- The note's app, "attach a screenshot", and the voice language.
+- Permissions:
+  - macOS: Accessibility, Microphone and Screen Recording, each with Open Settings (the
+    microphone offers Allow while the system has not asked yet).
+  - Windows: the microphone switch.
+  - Every OS: the key hook's state.
+- **Try it**: records and shows what was heard, without pasting.
 
 ## On the desktop
 
@@ -315,6 +404,16 @@ no fixture for.
   - `voice` (with `--fake-media`, Chromium's made-up microphone): the command box's mic button
     records and the transcript comes back;
   - `direct-local`: a Space on this computer, its app's tile on loopback, the tab, its microphone.
+- **Voice** (`bun run voice` in `desktop/electron`, `dev/voice-drive.ts`). It drives voice in hidden
+  runs with `AI_SPACE_DEV_DRIVE=1`:
+  - a key held and let go through the client's own key rules (no native hook);
+  - a WAV file as the microphone;
+  - the fake Space's live socket, clip route and capture routes (`dev/fake-voice.ts`).
+
+  Each run prints what would be pasted or sent (`[voice] …`) and what the fake Space got: the
+  socket's `start`, `Origin` and cookie, the notes. Nothing is pasted, no microphone or screen is
+  read, and every `--screenshot` run keeps the key hook off. `bun run voice --shots` saves every
+  overlay state in light, dark and Chinese to `dist/shots/voice`.
 - **The self-test** (`bun dev/lifecycle.ts`) is a visible run of about twenty seconds with
   `--selftest`. It checks the window's life (close hides, the Dock's `activate` and the tray's Open
   bring it back), the tray's menu and icon, the application menu's shortcuts and a click on its

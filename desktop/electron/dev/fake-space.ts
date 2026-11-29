@@ -21,6 +21,8 @@
  * the app's loopback address, anyone else its public one, and both get its `direct` site.
  * `/api/pets/mood` answers the mood set with `--mood=` / `mood` (`space.mood = …` while it runs):
  * idle, working, waiting, error, done or sleep, each as src/space/panel/mood.ts words it.
+ * Voice input's routes (`/api/voice`, `/api/voice/transcribe`, the live socket `/api/voice/realtime`)
+ * and capture (`/api/capture`) are dev/fake-voice.ts's, with their records in `voice`.
  *
  * Every request is recorded in `hits` with whether it carried the cookie, its user agent and its
  * Origin, so a test can check what the client sent.
@@ -30,10 +32,13 @@
  *   /api/terminal/ws?ticket=   the terminal (a ticket from POST /api/terminal/sessions): binary comes
  *                              back as it was sent, as a shell's echo; text `close:<code>:<reason>`
  *                              closes with that code; other text comes back as `text:<it>`
- *   /api/speech/live           live dictation (docs/speech.md#live-protocol): `start` → `ready`;
+ *   /api/speech/live           the panel's live dictation (docs/speech.md#live-protocol): `start` → `ready`;
  *                              binary audio is counted; `stop` → a `final` naming the bytes, `done`
+ * and voice input's `/api/voice/realtime` (dev/fake-voice.ts, recorded in `voice.live`, not here).
  */
+import type { ServerWebSocket } from "bun";
 import { join, resolve } from "node:path";
+import { newVoiceState, type VoiceState, voiceRoute, voiceSocket, type WsData } from "./fake-voice.ts";
 
 export type FakeMode = "ready" | "access" | "builtin" | "not-a-space";
 
@@ -60,7 +65,8 @@ export function moodAnswer(state: FakeMood) {
 
 export type Hit = { method: string; path: string; cookie: boolean; ua: string; origin: string | null };
 export type SocketHit = { path: string; cookie: boolean; ua: string; origin: string | null; protocols: string; received: number; closed?: { code: number; reason: string } };
-type SocketData = { kind: "terminal" | "voice"; hit: SocketHit; audio: number };
+/** The fake's own sockets (the terminal, the panel's live dictation) and voice input's live socket. */
+type SocketData = { kind: "terminal" | "speech"; hit: SocketHit; audio: number } | WsData;
 
 export type FakeSpace = {
   url: string;
@@ -80,6 +86,8 @@ export type FakeSpace = {
   localApp?: { url: string; publicUrl: string };
   /** What `/api/pets/mood` answers. */
   mood: FakeMood;
+  /** The speech and capture routes' state (dev/fake-voice.ts). */
+  voice: VoiceState;
   stop(): void;
 };
 
@@ -190,6 +198,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
   const writes: FakeSpace["writes"] = [];
   const state = { mode: o.mode ?? "ready", unread: o.unread ?? 3, mood: o.mood ?? ("idle" as FakeMood) };
   let spaceUrl = "";
+  const voice = newVoiceState();
 
   const access = Bun.serve({
     port: 0,
@@ -205,17 +214,21 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
     },
   });
 
-  const server = Bun.serve<SocketData>({
+  const realtime = voiceSocket(voice);
+  // One handler for every socket, by the kind its upgrade put in `ws.data`.
+  const server = Bun.serve<SocketData, never>({
     port: o.port ?? 0,
     hostname: "127.0.0.1",
     idleTimeout: 0,
     websocket: {
       open(ws) {
-        sockets.push(ws.data.hit);
+        if (ws.data.kind !== "realtime") sockets.push(ws.data.hit);
       },
       message(ws, m) {
-        ws.data.hit.received++;
-        if (ws.data.kind === "terminal") {
+        const d = ws.data;
+        if (d.kind === "realtime") return realtime.message(ws as ServerWebSocket<WsData>, m);
+        d.hit.received++;
+        if (d.kind === "terminal") {
           if (typeof m !== "string") return void ws.send(m);
           const c = /^close:(\d+):(.*)$/.exec(m);
           if (c) return ws.close(Number(c[1]), c[2]);
@@ -223,7 +236,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
           return void ws.send(`text:${m}`);
         }
         if (typeof m !== "string") {
-          ws.data.audio += m.byteLength;
+          d.audio += m.byteLength;
           return;
         }
         const e = (() => {
@@ -235,13 +248,13 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
         })();
         if (e.type === "start") ws.send(JSON.stringify({ type: "ready" }));
         else if (e.type === "stop") {
-          ws.send(JSON.stringify({ type: "final", segment_id: 0, text: `Heard ${ws.data.audio} bytes from the desktop` }));
+          ws.send(JSON.stringify({ type: "final", segment_id: 0, text: `Heard ${d.audio} bytes from the desktop` }));
           ws.send(JSON.stringify({ type: "done" }));
           ws.close(1000, "done");
         }
       },
       close(ws, code, reason) {
-        ws.data.hit.closed = { code, reason };
+        if (ws.data.kind !== "realtime") ws.data.hit.closed = { code, reason };
       },
     },
     async fetch(req, srv) {
@@ -253,7 +266,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
       if (req.method !== "GET" && req.method !== "HEAD") {
         let body: unknown = null;
         try {
-          body = await req.json();
+          body = await req.clone().json();
         } catch {}
         writes.push({ method: req.method, path, body });
       }
@@ -275,6 +288,9 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
         return json({ ok: true }, 200, { "set-cookie": `${SESSION_COOKIE}=ok; Path=/; HttpOnly; SameSite=Lax` });
       }
       if (builtinOut && path.startsWith("/api/")) return json({ error: "sign in required", auth: "builtin" }, 401);
+      const spoken = await voiceRoute(req, srv, voice, spaceUrl, !!(cookies[ACCESS_COOKIE] || cookies[SESSION_COOKIE]));
+      if (spoken === "upgraded") return undefined;
+      if (spoken) return spoken;
 
       const pub = /^\/([a-z-]+\.(?:svg|png|webp|webmanifest))$/.exec(path);
       if (pub) {
@@ -328,7 +344,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
         // The Space's own rule: a socket comes from the panel's own origin.
         const from = req.headers.get("origin");
         if (from !== null && (() => { try { return new URL(from).host; } catch { return ""; } })() !== req.headers.get("host")) return json({ ok: false, error: "cross-origin request refused" }, 403);
-        const kind = path === "/api/terminal/ws" ? "terminal" : "voice";
+        const kind = path === "/api/terminal/ws" ? "terminal" : "speech";
         if (kind === "terminal" && !tickets.delete(u.searchParams.get("ticket") ?? "")) return json({ ok: false, error: "ticket is unknown, used or expired" }, 401);
         const hit: SocketHit = { path: path + u.search, cookie: !!(cookies[ACCESS_COOKIE] || cookies[SESSION_COOKIE]), ua: req.headers.get("user-agent") ?? "", origin: from, protocols: req.headers.get("sec-websocket-protocol") ?? "", received: 0 };
         if (srv.upgrade(req, { data: { kind, hit, audio: 0 } })) return undefined;
@@ -376,6 +392,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
       state.mood = m;
     },
     ...(clock ? { localApp: { url: `http://127.0.0.1:${clock.port}/`, publicUrl: clockPublic } } : {}),
+    voice,
     stop() {
       clock?.stop(true);
       server.stop(true);

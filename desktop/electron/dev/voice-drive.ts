@@ -1,0 +1,110 @@
+/**
+ * `bun desktop/electron/dev/voice-drive.ts [--shots] [--only=<regex>]`: voice in any app driven in
+ * hidden Electron runs against the fake Space (src/main/features/voice.ts, the developer drive):
+ * each flow holds the key (fed to the client's own key rules, no native hook), plays a WAV file as
+ * the microphone, and prints what the client would paste or send, then what the fake Space got
+ * (the live socket's start, its Origin and cookie, the notes, the clips). Nothing is pasted, no
+ * microphone is opened, no real Space or folder is touched: each run has its own `--user-data`.
+ *
+ * `--shots` instead saves the overlay in each of its states, light and dark, English and Chinese,
+ * into dist/shots/voice (and Preferences › Voice through dev/screenshots.ts's own run).
+ */
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { wav } from "../../linux/src/core/voice.ts";
+import { buildElectron } from "../build.ts";
+import { pcm16FromFloat } from "../src/shared/audio.ts";
+import { type FakeMode, startFakeSpace } from "./fake-space.ts";
+
+const HERE = resolve(import.meta.dir, "..");
+const argv = process.argv.slice(2);
+const only = argv.find((a) => a.startsWith("--only="))?.slice(7);
+const electron = join(HERE, "node_modules", ".bin", process.platform === "win32" ? "electron.cmd" : "electron");
+const CONN = "5F0E8C2A-1B7D-4E2A-9C61-0D6A3B9E7F10";
+await buildElectron();
+
+const tmp = await mkdtemp(join(tmpdir(), "ai-space-voice-"));
+// Two seconds of a voice-like tone at 48 kHz stereo: the drive brings it to 16 kHz mono as a microphone would.
+const wavFile = join(tmp, "speech.wav");
+{
+  const rate = 48_000;
+  const f = new Float32Array(rate * 2 * 2);
+  for (let i = 0; i < f.length / 2; i++) {
+    const s = 0.25 * Math.sin((2 * Math.PI * 180 * i) / rate) * (0.6 + 0.4 * Math.sin((2 * Math.PI * 3 * i) / rate));
+    f[i * 2] = s;
+    f[i * 2 + 1] = s;
+  }
+  const file = wav(pcm16FromFloat(f), rate);
+  new DataView(file.buffer).setUint16(22, 2, true); // stereo
+  new DataView(file.buffer).setUint32(28, rate * 4, true);
+  new DataView(file.buffer).setUint16(32, 4, true);
+  await Bun.write(wavFile, file);
+}
+
+type Run = { mode?: FakeMode; speech?: "live" | "clip" | "none"; flow?: string; voice?: Record<string, unknown>; cookie?: string; lang?: string; theme?: string; shots?: string; captureFail?: number[]; noTargets?: boolean };
+
+async function run(name: string, r: Run): Promise<boolean> {
+  if (only && !new RegExp(only).test(name)) return true;
+  const fake = startFakeSpace({ mode: r.mode ?? "ready" });
+  fake.voice.speech = r.speech ?? "live";
+  fake.voice.captureFail = r.captureFail ?? [];
+  fake.voice.noTargets = !!r.noTargets;
+  const userData = await mkdtemp(join(tmpdir(), "ai-space-voice-run-"));
+  try {
+    await Bun.write(join(userData, "config", "connections.json"), JSON.stringify([{ id: CONN, name: "Studio", url: fake.url, isDefault: true }]));
+    await Bun.write(join(userData, "config", "desktop-settings.json"), JSON.stringify({ menuBar: false, features: { voice: r.voice ?? {} } }));
+    const p = Bun.spawn(
+      [
+        electron,
+        HERE,
+        `--screenshot=${join(userData, "window.png")}`,
+        "--shot-wait=60000",
+        `--user-data=${userData}`,
+        `--lang=${r.lang ?? "en"}`,
+        `--theme=${r.theme ?? "light"}`,
+        ...(r.flow ? [`--voice-drive=${r.flow}`, `--voice-wav=${wavFile}`] : []),
+        ...(r.cookie ? [`--voice-cookie=${r.cookie}`] : []),
+        ...(r.shots ? [`--voice-shots=${r.shots}`] : []),
+      ],
+      { stdout: "pipe", stderr: "pipe", env: { ...process.env, AI_SPACE_DEV_DRIVE: "1", AI_SPACE_LOGIN_DRY: "1" } },
+    );
+    const timer = setTimeout(() => p.kill(), 90_000);
+    const [stdout, stderr, code] = [await new Response(p.stdout).text(), await new Response(p.stderr).text(), await p.exited];
+    clearTimeout(timer);
+    console.log(`\n=== ${name} (exit ${code})`);
+    for (const l of stdout.split("\n")) if (l.startsWith("[voice]")) console.log(`  ${l}`);
+    if (code !== 0) console.log(stderr.slice(-1500));
+    if (!r.shots) {
+      for (const l of fake.voice.live) console.log(`  [fake] live socket: start ${JSON.stringify(l.start)}, ${l.audioBytes} bytes, stopped ${l.stopped}, Origin ${l.origin}, cookie ${l.cookie}, UA ${/AISpaceDesktop\/\S+/.exec(l.ua)?.[0] ?? l.ua}`);
+      for (const c of fake.voice.clips) console.log(`  [fake] clip: ${c.bytes} bytes, language ${c.language}`);
+      for (const n of fake.voice.notes) console.log(`  [fake] note ${n.route} to ${n.to}: "${n.text}" via ${n.via}${n.file ? `, ${n.file} bytes ${n.fileType}` : ""}`);
+    }
+    return code === 0;
+  } finally {
+    fake.stop();
+    await rm(userData, { recursive: true, force: true });
+  }
+}
+
+let ok = true;
+if (argv.includes("--shots")) {
+  const out = join(HERE, "dist", "shots", "voice");
+  await mkdir(out, { recursive: true });
+  for (const theme of ["light", "dark"]) ok = (await run(`overlay shots ${theme}`, { theme, shots: out })) && ok;
+  ok = (await run("overlay shots zh", { lang: "zh", shots: out })) && ok;
+} else {
+  ok = (await run("hold, talk, let go (live)", { flow: "field" })) && ok;
+  ok = (await run("a tap does nothing", { flow: "tap" })) && ok;
+  ok = (await run("no live socket: the clip", { flow: "field", speech: "clip" })) && ok;
+  ok = (await run("speech not set up on the Space", { flow: "field", speech: "none" })) && ok;
+  ok = (await run("Chinese, behind the access layer with its cookie", { flow: "field", mode: "access", cookie: "fake_access=ok", voice: { language: "zh" } })) && ok;
+  ok = (await run("a note with a screenshot", { flow: "note" })) && ok;
+  ok = (await run("a note to the chosen app, no screenshot", { flow: "note", voice: { notesTargets: { [CONN]: "notes/keep" }, screenshot: false } })) && ok;
+  ok = (await run("a note refused: the clipboard", { flow: "note", captureFail: [500], voice: { screenshot: false } })) && ok;
+  ok = (await run("no app takes notes", { flow: "note", noTargets: true })) && ok;
+  ok = (await run("--dictate toggles", { flow: "toggle" })) && ok;
+  ok = (await run("Try it", { flow: "try" })) && ok;
+}
+await rm(tmp, { recursive: true, force: true });
+process.exit(ok ? 0 : 1);

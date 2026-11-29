@@ -15,7 +15,8 @@
     "package": "bun build.ts && bun package.ts",
     "shots": "bun dev/screenshots.ts",
     "ornament-shots": "bun dev/ornament-shots.ts",
-    "fake-space": "bun dev/fake-space.ts"
+    "fake-space": "bun dev/fake-space.ts",
+    "voice": "bun dev/voice-drive.ts"
   },
   "devDependencies": {
     "@types/bun": "1.4.0",
@@ -33,5 +34,8 @@
   },
   "trustedDependencies": [
     "electron"
-  ]
+  ],
+  "dependencies": {
+    "uiohook-napi": "1.5.5"
+  }
 }

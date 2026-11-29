@@ -16,7 +16,9 @@
  *
  * The `aispace://` scheme is registered with the system by the package (macOS Info.plist, the NSIS
  * installer, the Linux .desktop file). macOS gets the microphone's usage text (a Space's voice
- * input) and the entitlement a signed, hardened build needs to open it.
+ * input, and holding a key to talk in any app) and the entitlement a signed, hardened build needs
+ * to open it. The native key hook of voice (uiohook-napi, src/main/voice-keys.ts) ships its
+ * prebuilt .node files; they are unpacked from the asar (a native module cannot load from inside it).
  */
 import { join, resolve } from "node:path";
 import { build, Platform, type Configuration } from "electron-builder";
@@ -48,6 +50,7 @@ export function config(version: string, iconDir: string): Configuration {
     protocols: [{ name: BRAND.name, schemes: ["aispace"] }],
     extraMetadata: { name: BRAND.executable, productName: BRAND.name, version, main: "dist/main.cjs" },
     asar: true,
+    asarUnpack: ["**/node_modules/uiohook-napi/**"],
     artifactName: `${BRAND.executable}-desktop-\${version}-\${os}-\${arch}.\${ext}`,
     mac: {
       target: dirOnly ? [both("dir", [process.arch === "arm64" ? "arm64" : "x64"])] : [both("dmg", ["arm64", "x64"]), both("zip", ["arm64", "x64"])],
@@ -59,7 +62,7 @@ export function config(version: string, iconDir: string): Configuration {
       entitlements: join(HERE, "entitlements.mac.plist"),
       entitlementsInherit: join(HERE, "entitlements.mac.plist"),
       extendInfo: {
-        NSMicrophoneUsageDescription: `Your AI Space's pages use the microphone when you speak to them. / 你对 AI Space 的页面说话时使用麦克风。`,
+        NSMicrophoneUsageDescription: `Your AI Space's pages, and holding a key to talk in any app, use the microphone while you speak. / 你对 AI Space 的页面说话、或按住按键说话时使用麦克风。`,
       },
     },
     win: {

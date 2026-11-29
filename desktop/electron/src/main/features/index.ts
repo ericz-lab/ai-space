@@ -11,5 +11,6 @@ import { floatingBallFeature } from "./floating-ball.ts";
 import { liveFeature } from "./live.ts";
 import { preferencesFeature } from "./preferences.ts";
 import { trayFeature } from "./tray.ts";
+import { voiceFeature } from "./voice.ts";
 
-export const FEATURES: Feature[] = [preferencesFeature, connectionsFeature, firstLaunchFeature, liveFeature, trayFeature, deepLinksFeature, floatingBallFeature, deskPetFeature];
+export const FEATURES: Feature[] = [preferencesFeature, connectionsFeature, firstLaunchFeature, liveFeature, trayFeature, deepLinksFeature, voiceFeature, floatingBallFeature, deskPetFeature];

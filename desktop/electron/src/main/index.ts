@@ -565,7 +565,8 @@ app.on("second-instance", (_e, argv) => {
     showWindow();
     openKey(asked.open);
   }
-  if (!link && !asked.route && !asked.open) showWindow();
+  // `--dictate` alone is voice's (features/voice.ts toggles a recording): the window stays as it is.
+  if (!link && !asked.route && !asked.open && !argv.includes("--dictate")) showWindow();
   for (const l of secondListeners) l(argv);
 });
 

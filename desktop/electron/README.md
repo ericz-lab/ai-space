@@ -33,7 +33,8 @@ src/renderer/shell/          the window's own page (bar, frames, first launch, P
 src/renderer/panel/          the web panel's page as the client serves it (src/web, unchanged),
                              and its WebSocket stand-in (ws-shim.ts; the main side is main/ws-bridge.ts)
 src/renderer/overlay/        the desktop ornaments' pages (the floating ball, the desk pet)
-dev/                         the fake Space and the screenshots
+src/renderer/voice/          the voice overlay (features/voice.ts with src/main/voice-*.ts)
+dev/                         the fake Space, the screenshots, the voice drive (`bun run voice`)
 ```
 
 Shared code is imported where it lives, never copied: `desktop/linux/src/core/*.ts` (connections,
