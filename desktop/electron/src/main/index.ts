@@ -548,7 +548,7 @@ for (const a of process.argv) if (/^aispace:/i.test(a)) pendingLinks.push(a);
 app.on("second-instance", (_e, argv) => {
   const link = argv.find((a) => /^aispace:/i.test(a));
   if (link) onLink(link);
-  else showWindow();
+  else if (!argv.includes("--dictate")) showWindow(); // `--dictate` is voice's (features/voice.ts)
 });
 
 app.on("before-quit", () => {

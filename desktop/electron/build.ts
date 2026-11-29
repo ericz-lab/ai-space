@@ -2,13 +2,17 @@
  * `bun desktop/electron/build.ts [--dev]`: the desktop client bundled into desktop/electron/dist,
  * the folder Electron runs (`electron .` here) and electron-builder packages (package.ts):
  *
- *   main.cjs                  the main process (src/main/index.ts; `electron` stays external)
+ *   main.cjs                  the main process (src/main/index.ts; `electron` and the native key
+ *                             hook `uiohook-napi` stay external, loaded from node_modules)
  *   preload.cjs               the window's bridge, run sandboxed (src/preload/index.ts)
  *   renderer/shell/           the window's own page: index.html (with its CSP), shell.js, shell.css
  *                             (src/renderer/shell/), served at aispace-ui://shell/
  *   renderer/panel/           the web panel (src/web/main.tsx and src/web/styles.css, unchanged):
  *                             panel.html, panel.js, panel.css, served at aispace-ui://space-<id>/
  *                             (the page) and /_desktop/ (its files)
+ *   voice-overlay.cjs, renderer/voice/
+ *                             the voice overlay's bridge and page (src/preload/voice-overlay.ts,
+ *                             src/renderer/voice/), loaded from disk in a session of its own
  *
  * The panel's files import react, react-dom, @xterm and croner from the repository's root; this folder has
  * its own node_modules, so those names resolve here (one React for the whole bundle). The version
@@ -58,10 +62,14 @@ export async function buildElectron(opts: { minify?: boolean } = {}): Promise<st
   await mkdir(shell, { recursive: true });
   await mkdir(panel, { recursive: true });
   const o = { minify, version };
-  await bundle(join(src, "main", "index.ts"), DIST, "main", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
+  await bundle(join(src, "main", "index.ts"), DIST, "main", { ...o, minify: false, target: "node", format: "cjs", external: ["electron", "uiohook-napi"] });
   await rename(DIST, "main.js", "main.cjs");
   await bundle(join(src, "preload", "index.ts"), DIST, "preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
   await rename(DIST, "preload.js", "preload.cjs");
+  await bundle(join(src, "preload", "voice-overlay.ts"), DIST, "voice-overlay", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
+  await rename(DIST, "voice-overlay.js", "voice-overlay.cjs");
+  await bundle(join(src, "renderer", "voice", "overlay.tsx"), join(DIST, "renderer", "voice"), "overlay", { ...o, target: "browser", format: "iife" });
+  await cp(join(src, "renderer", "voice", "overlay.html"), join(DIST, "renderer", "voice", "overlay.html"));
   await bundle(join(src, "renderer", "shell", "index.tsx"), shell, "shell", { ...o, target: "browser", format: "esm" });
   await bundle(join(src, "renderer", "panel", "entry.ts"), panel, "panel", { ...o, target: "browser", format: "esm" });
   await cp(join(src, "renderer", "shell", "index.html"), join(shell, "index.html"));

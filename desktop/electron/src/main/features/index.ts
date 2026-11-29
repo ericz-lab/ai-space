@@ -9,5 +9,6 @@ import { firstLaunchFeature } from "./first-launch.ts";
 import { liveFeature } from "./live.ts";
 import { preferencesFeature } from "./preferences.ts";
 import { trayFeature } from "./tray.ts";
+import { voiceFeature } from "./voice.ts";
 
-export const FEATURES: Feature[] = [preferencesFeature, connectionsFeature, firstLaunchFeature, liveFeature, trayFeature, deepLinksFeature];
+export const FEATURES: Feature[] = [preferencesFeature, connectionsFeature, firstLaunchFeature, liveFeature, trayFeature, deepLinksFeature, voiceFeature];
