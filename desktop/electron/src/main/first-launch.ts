@@ -1,6 +1,6 @@
 /**
- * The first launch (no saved Space), as the Mac client's (`FirstLaunch.swift`, docs/macos-desktop.md
- * #connections-and-first-launch) and core's rules (src/core/first-launch.ts): look for
+ * The first launch (no saved Space; docs/electron-desktop.md#connections-and-the-first-launch) with
+ * core's rules (src/core/first-launch.ts): look for
  * the AI Space on this computer (`SPACE_PORT` of `$SPACE_HOME/.env` or `~/.ai-space/.env`, then 8700;
  * `GET /api/space` must say `product: "ai-space"`), and when there is none run the release's own
  * one-command installer (src/shared/install.ts per system) behind one progress bar, then wait for

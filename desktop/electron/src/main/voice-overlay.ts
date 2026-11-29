@@ -1,5 +1,5 @@
 /**
- * The voice overlay (docs/electron-desktop.md#voice): a window that never takes the keyboard or
+ * The voice overlay (docs/electron-desktop.md#voice-in-any-app): a window that never takes the keyboard or
  * the pointer, over every app and every desktop, at the bottom of the screen under the pointer:
  * the listening card (src/renderer/voice/overlay.tsx), in the web panel's tokens. Left out of
  * screenshots (`setContentProtection`), so a note's screenshot never shows it.

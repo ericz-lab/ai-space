@@ -1,8 +1,7 @@
 /**
- * URL rules of the Linux client, without the WHATWG `URL` class: GJS does not have it, and this
- * core runs under GJS (the app) and Bun (the tests) alike. The rules are the Mac client's
- * `ConnectionRules` (desktop/macos/AISpace/Services/Connection.swift): HTTPS anywhere, plain HTTP
- * only to this computer's loopback.
+ * URL rules, written without the WHATWG `URL` class (they were the retired GJS Linux client's, which
+ * had none). They are the iPhone's `ConnectionRules` (mobile/ios/AISpace/Shared/Connection.swift):
+ * HTTPS anywhere, plain HTTP only to this computer's loopback.
  */
 
 export type ParsedUrl = {

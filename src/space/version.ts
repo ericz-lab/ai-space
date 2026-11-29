@@ -3,9 +3,10 @@ import { SPACE_ROOT } from "./config.ts";
 
 /**
  * The one version of ai-space (docs/editions.md): `package.json` holds it, and every edition is
- * built from it. The native projects cannot read `package.json`, so they carry a copy that
- * `bun run set-version <x.y.z>` rewrites and `version.test.ts` checks. The Xcode projects are
- * generated from `project.yml` and not tracked, so their copy is the one in `project.yml`.
+ * built from it. The phone clients' projects cannot read `package.json`, and the Electron client
+ * has a `package.json` of its own, so they carry a copy that `bun run set-version <x.y.z>` rewrites
+ * and `version.test.ts` checks. The iPhone's Xcode project is generated from `project.yml` and not
+ * tracked, so its copy is the one in `project.yml`.
  */
 
 export const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -21,12 +22,9 @@ export async function readVersion(root = SPACE_ROOT): Promise<string> {
 export type VersionCopy = { path: string; pattern: RegExp };
 
 export const VERSION_COPIES: VersionCopy[] = [
-  { path: "desktop/macos/AISpace/Info.plist", pattern: /(<key>CFBundleShortVersionString<\/key>\s*<string>)([^<$]+)(<\/string>)/ },
-  { path: "desktop/macos/project.yml", pattern: /(MARKETING_VERSION: )(\S+)()/ },
   { path: "mobile/ios/project.yml", pattern: /(MARKETING_VERSION: )(\S+)()/ },
   { path: "mobile/ios/scripts/build.sh", pattern: /(s\/\$\(MARKETING_VERSION\)\/)([^/]+)(\/)/ },
   { path: "mobile/android/app/build.gradle.kts", pattern: /(versionName = ")([^"]+)(")/ },
-  { path: "desktop/windows/Directory.Build.props", pattern: /(<Version>)([^<]+)(<\/Version>)/ },
   // The Electron client builds and packages with the root version; its own package.json keeps an equal copy.
   { path: "desktop/electron/package.json", pattern: /("version":\s*")([^"]+)(")/ },
 ];

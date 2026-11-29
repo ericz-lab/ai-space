@@ -1,7 +1,7 @@
 import { hostOf, isLoopback, sameOrigin } from "./url.ts";
 
 /**
- * The saved Spaces, as the Mac client keeps them (`ConnectionStore.swift`): one JSON file under
+ * The saved Spaces, as the retired native clients kept them (and the iPhone's `ConnectionStore.swift`): one JSON file under
  * the user's configuration directory, separate from any workspace. Exactly one is the default
  * while any exist. Removing one changes only this computer, never the server.
  */

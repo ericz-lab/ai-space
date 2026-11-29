@@ -1,9 +1,9 @@
 /**
- * The saved Spaces, in the native clients' own file (`connections.json`,
+ * The saved Spaces, in the file the retired native clients used too (`connections.json`,
  * `[{id, name, url, isDefault}]`, src/shared/paths.ts for where), with core's rules
  * (src/core/connections.ts, url.ts): https anywhere, plain http only to this
  * computer's loopback; exactly one default while any exist. A file that cannot be read is set
- * aside as `connections.unreadable.json` and the list starts empty, as the Linux client does. No
+ * aside as `connections.unreadable.json` and the list starts empty. No
  * Electron here.
  */
 import { randomUUID } from "node:crypto";
@@ -15,7 +15,7 @@ import { JsonFile } from "./files.ts";
 
 export type { Connection };
 
-/** A new id as the Mac client writes them (an upper-case UUID). */
+/** A new id as the native clients wrote them (an upper-case UUID). */
 export const newConnectionId = () => randomUUID().toUpperCase();
 
 export class Connections {

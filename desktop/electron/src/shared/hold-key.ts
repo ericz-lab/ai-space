@@ -1,19 +1,19 @@
 /**
- * The keys held to talk in any app (docs/electron-desktop.md#voice), and when holding one means
+ * The keys held to talk in any app (docs/electron-desktop.md#voice-in-any-app), and when holding one means
  * "talk". Pure: src/main/voice-keys.ts feeds it what the native key hook (uiohook-napi, libuiohook)
  * sees and runs its timer; the tests check the decisions.
  *
- * The keys are the native clients' where libuiohook can see them:
+ * The keys are the retired native clients' where libuiohook can see them:
  *
- * - **macOS**: the Mac client holds fn, but libuiohook reports no event for fn (its `flagsChanged`
+ * - **macOS**: the native Mac client held fn, but libuiohook reports no event for fn (its `flagsChanged`
  *   handler knows only ⇧ ⌃ ⌥ ⌘ on either side and Caps Lock), so fn cannot be used here. Voice
  *   input holds **right ⌘** by default (or right ⌥); a spoken note holds **right ⌥** (the Mac's
  *   key), or right ⌘.
- * - **Windows**: **Right Ctrl** (default) or Right Alt, as the Windows client.
+ * - **Windows**: **Right Ctrl** (default) or Right Alt, as the native Windows client had them.
  * - **Linux (X11)**: Right Ctrl (default), Right Alt, Right Super, Menu, Pause or Scroll Lock. Under
  *   Wayland no app sees another's keys: `ai-space --dictate`, bound to a shortcut, toggles instead.
  *
- * The rule (the Mac's `FnHoldRules`, the Windows client's `HoldKeyRules`): a press arms a 0.25 s
+ * The rule (the native clients' `FnHoldRules` and `HoldKeyRules`): a press arms a 0.25 s
  * timer and recording starts only if the key is still held alone when it runs out. A tap does
  * nothing; the key pressed while another key is down, or another key pressed before the timer runs
  * out, is a combination and does nothing until it comes up. Every key offered is a modifier people
@@ -40,7 +40,7 @@ export const HOOK_ESCAPE = 0x0001;
 export const HOOK_V = 0x002f;
 export const HOOK_CTRL = 0x001d;
 export const HOOK_META = 0x0e5b;
-/** Tapped on Windows when a hold starts, so letting go of Alt alone does not open a menu bar (the Windows client types 0xE8). */
+/** Tapped on Windows when a hold starts, so letting go of Alt alone does not open a menu bar (the native Windows client typed 0xE8). */
 export const HOOK_F24 = 0x0076;
 
 /** The keys offered on each system, the default first. */
@@ -166,7 +166,7 @@ export class HoldRules {
 /**
  * `ai-space --dictate` (Wayland, or wherever the hook cannot run): each run toggles. The first
  * starts a recording, the next stops it; while the text is on its way a press does nothing, and a
- * press while the Space is still being asked cancels (the Linux client's rule).
+ * press while the Space is still being asked cancels (the native Linux client's rule).
  */
 export function toggleAction(busy: "idle" | "asking" | "recording" | "finishing"): "start" | "stop" | "cancel" | "none" {
   switch (busy) {

@@ -1,10 +1,12 @@
 import type { ClientInfo, ClientKind } from "./types.ts";
 
 /**
- * Which client a page runs in, from its `User-Agent`. The native clients add a token of their own
- * to their web views: `AISpaceDesktop/<v>` (Mac), `AISpaceMobile/<v>` (iPhone and Android) and
- * `AISpaceLinux/<v>` (Linux, WebKitGTK) and `AISpaceWindows/<v>` (Windows, WebView2); anything else
- * is a browser, on a phone, a tablet or a desktop.
+ * Which client a page runs in, from its `User-Agent`. The clients add a token of their own to their
+ * pages: the desktop client (desktop/electron) `AISpaceDesktop/<v>` everywhere and, on Windows and
+ * Linux, `AISpaceWindows/<v>` or `AISpaceLinux/<v>` after it, which are read first, so the label
+ * names its system; the phone clients `AISpaceMobile/<v>` (iPhone and Android). Anything else is a
+ * browser, on a phone, a tablet or a desktop. Clients built before 2026-11-28 sent the same tokens
+ * from the native Mac, Linux and Windows clients.
  */
 export function clientOf(ua: string): ClientInfo {
   const u = ua.slice(0, 1000);

@@ -12,7 +12,7 @@ import { pollWhileVisible } from "./poll.ts";
 // Only the actions that can run are listed: one the Space lists as unavailable (a template no app
 // fills, a capability it lacks) is left out until something provides it.
 //
-// `/?page=shortcuts&run=<text>` (what the native clients' command boxes open) has the Space read the
+// `/?page=shortcuts&run=<text>` (what a client's own command box can open) has the Space read the
 // sentence and opens the action it names with what it filled: a complete read runs at once, a write
 // waits for Create. The parameter is then dropped from the address, so a reload does not run it again.
 

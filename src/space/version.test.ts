@@ -10,7 +10,7 @@ describe("the version", () => {
     expect(await readVersion()).toMatch(/^\d+\.\d+\.\d+/);
   });
 
-  test("every native copy matches package.json", async () => {
+  test("every copy matches package.json", async () => {
     const version = await readVersion();
     for (const copy of VERSION_COPIES) {
       const found = versionsIn(await Bun.file(join(SPACE_ROOT, copy.path)).text(), copy.pattern);

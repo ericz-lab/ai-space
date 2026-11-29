@@ -6,7 +6,7 @@ import {
 } from "./pet.ts";
 import type { Rect } from "./floating-ball.ts";
 
-// The Mac's PetRulesTests (desktop/macos/AISpaceTests/PetRulesTests.swift), with y pointing down.
+// The cases of the iPhone's PetRulesTests (mobile/ios/AISpaceTests/PetRulesTests.swift), with y pointing down.
 
 /** A random source that plays back fixed numbers, the last one again once they run out. */
 function fixed(values: number[]): () => number {

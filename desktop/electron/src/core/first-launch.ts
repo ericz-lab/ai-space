@@ -177,8 +177,7 @@ export async function installLocalSpace(deps: InstallDeps): Promise<InstallOutco
  * in release/get.sh and release/get.ps1). In a step it goes in a straight line, from where it stood
  * when the step began toward the step's ceiling, over the step's usual length; only a step that runs
  * over slows down near its ceiling, so a long download never looks stuck. A step that ends early
- * makes no jump: the next one starts where the bar is and goes a little faster. The Mac's
- * `InstallProgress` (SpaceInstaller.swift) and the Windows client's are the same.
+ * makes no jump: the next one starts where the bar is and goes a little faster (docs/editions.md#the-install-progress-bar).
  */
 export type InstallStage = "fetching" | "looking" | "downloading" | "placing" | "apps" | "starting";
 

@@ -1,4 +1,4 @@
-/* The voice overlay (overlay.tsx): the Mac client's listening card in the web panel's tokens
+/* The voice overlay (overlay.tsx): the listening card, in the web panel's tokens
    (src/web/styles.css, imported first). A transparent window: only the card is drawn. */
 
 html, body { background: transparent !important; min-height: 0; height: 100%; overflow: hidden; }

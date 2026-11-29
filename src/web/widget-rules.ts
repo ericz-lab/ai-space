@@ -1,8 +1,8 @@
 import type { WidgetBlock } from "../space/panel/blocks.ts";
 
 // The pure rules of a widget card's interactions (docs/app-spec.md#views-copy-and-actions): no DOM,
-// no browser globals, so the panel (widget-interact.ts re-exports them) and the Linux client
-// (desktop/linux/src/core/widget-interact.ts, run by GJS) share one copy.
+// no browser globals, so the tests run them as they are (widget-interact.ts re-exports them for the
+// panel).
 
 /** The point of a spark under the pointer: each point owns a slot of equal width, as the svg draws it. */
 export function nearestIndex(x: number, width: number, n: number): number {

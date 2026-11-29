@@ -1,9 +1,9 @@
 /**
  * The token the client adds to its pages' and its own requests' user agent, so the Space knows a
  * page runs in a desktop client (src/space/feedback/client.ts `clientOf`). `AISpaceDesktop/<v>`
- * always, as the brief of this client and the Mac client have it; on Windows and Linux also the
- * token those systems' native clients send (`AISpaceWindows`, `AISpaceLinux`), which `clientOf`
- * reads first, so a page reports the right client there instead of "Mac client".
+ * always; on Windows and Linux also `AISpaceWindows/<v>` or `AISpaceLinux/<v>` (the tokens the
+ * retired native clients of those systems sent), which `clientOf` reads first, so a page reports
+ * "Windows client" or "Linux client" there instead of "Mac client".
  */
 import type { Platform } from "./platform.ts";
 

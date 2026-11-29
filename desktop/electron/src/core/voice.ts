@@ -1,13 +1,13 @@
 import { VOICE_LANGUAGES, voiceLanguage } from "../../../../src/web/voice.ts";
 
 /**
- * Voice input's rules without GTK, so `bun test` runs them (docs/linux-desktop.md#voice-input).
- * They are the Mac's (`LiveVoice.swift`, `DictationRules.swift`, `VoiceLanguage` in
- * `SpaceModels.swift`) and the iPhone's (`VoiceTranscript`, `VoicePCMFrames`): the language sent,
+ * Voice input's rules without Electron, so `bun test` runs them (docs/electron-desktop.md#voice-in-any-app).
+ * They were the retired native Mac client's (`LiveVoice.swift`, `DictationRules.swift`) and are the
+ * iPhone's (`VoiceLanguage`, `VoiceTranscript`, `VoicePCMFrames`): the language sent,
  * the live protocol's messages (docs/speech.md#live-protocol), frames of at most 100 ms, the
  * transcript built from `partial` and `final` events, a WAV for the upload, and `LiveSession`, the
- * state of one recording from the first sample to the text. The app's side (`app/voice.ts`) records
- * with GStreamer and talks to the Space with libsoup, and only feeds this class and does what it says.
+ * state of one recording from the first sample to the text. The main process's side
+ * (src/main/voice-flow.ts) records and talks to the Space, and only feeds this class and does what it says.
  */
 
 /** 16 kHz mono signed 16-bit PCM: 32,000 bytes a second. */

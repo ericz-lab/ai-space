@@ -8,8 +8,9 @@ function matches(query: string, ...text: (string | undefined)[]): boolean {
 }
 
 // The home screen's command box (docs/panel.md#omnibox): what it lists while the operator types, and
-// whether Enter opens the first match or asks Space Assistant. The Mac client ports these rules to
-// `OmniboxRules.swift`; keep the two in step.
+// whether Enter opens the first match or asks Space Assistant. The desktop client's catalogue search
+// imports them (desktop/electron/src/core/catalogue.ts); the iPhone client ports them to
+// `mobile/ios/AISpace/Shared/OmniboxRules.swift`: keep the two in step.
 
 /** What the box ranks: `names` are the entry's titles in every language and its id; `text` is everything the library search reads. */
 export type Candidate = { names: string[]; text: string; peer?: string };

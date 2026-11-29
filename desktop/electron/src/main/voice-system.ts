@@ -1,7 +1,7 @@
 /**
  * What voice needs of the system beyond the key hook (src/main/voice-keys.ts): the paste into the
  * field in front with the clipboard put back, a screenshot of the display under the pointer, and
- * the permissions Preferences › Voice shows (docs/electron-desktop.md#voice).
+ * the permissions Preferences › Voice shows (docs/electron-desktop.md#voice-in-any-app).
  */
 import { BrowserWindow, clipboard, type ClipboardBookmark, ClipboardItem, desktopCapturer, type NativeImage, nativeImage, screen, shell, systemPreferences, webContents, type WebContents } from "electron";
 import { type Delivery, delivery, firstFitting, RESTORE_MS, restores, shotSize } from "../shared/dictation.ts";
@@ -44,7 +44,7 @@ async function restore(s: Saved): Promise<void> {
   await clipboard.write(s.map((r) => new ClipboardItem(r)));
 }
 
-/** macOS: the pasted words are marked transient, so clipboard managers skip them (the Mac client's `org.nspasteboard.TransientType`). */
+/** macOS: the pasted words are marked transient, so clipboard managers skip them (`org.nspasteboard.TransientType`). */
 async function writeTransient(text: string, platform: Platform): Promise<void> {
   if (platform === "darwin") {
     try {

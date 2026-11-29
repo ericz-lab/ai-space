@@ -1,6 +1,5 @@
 /**
- * One Electron session per saved Space (docs/electron-desktop.md#signing-in), as the Mac client keeps
- * one WebKit data store per connection: `persist:space-<id>`. The person signs in on the Space's
+ * One Electron session per saved Space (docs/electron-desktop.md#signing-in), `persist:space-<id>`. The person signs in on the Space's
  * own pages inside the window, the session keeps the cookies, and every request of the client to
  * that Space goes through it: the panel's (src/main/proxy.ts), the client's own
  * (src/main/space-client.ts), its apps' tabs (src/main/views.ts). No bearer token anywhere.

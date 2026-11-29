@@ -7,9 +7,9 @@ import { type AgentGroup, groupAgents, primaryIds } from "./agents.ts";
 import { escapeSegment, resolveUrl } from "./url.ts";
 
 /**
- * The Space's catalogue as the Linux client reads it: `GET /api/apps`, `/api/agents`,
- * `/api/widgets`, `/api/peers`, `/api/panel/layout` and `/api/router`, decoded as the iPhone and
- * Mac clients do (mobile/ios/AISpace/Core/Catalogue.swift). Every field the client can live
+ * The Space's catalogue as the client's main process reads it: `GET /api/apps`, `/api/agents`,
+ * `/api/widgets`, `/api/peers`, `/api/panel/layout` and `/api/router`, decoded as the iPhone client
+ * does (mobile/ios/AISpace/Core/Catalogue.swift). Every field the client can live
  * without is optional and a malformed row is skipped, so an older or newer server still decodes.
  */
 

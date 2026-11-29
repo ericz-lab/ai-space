@@ -4,13 +4,10 @@ import { entriesByKey } from "./catalogue.ts";
 /**
  * The floating ball: a small round window over every app that takes a dropped picture and opens
  * into a dial of four sections, each handing text and pictures to an agent through Quick Chat.
- * These are its rules without GTK, ported from the Mac's `FloatingBallRules.swift`
- * (desktop/macos/AISpace/Services/), so `bun test` runs them. One difference: coordinates here
- * are the desktop's, y pointing down (X11 and GTK), where the Mac's point up.
- *
- * The ball itself runs in a process of its own (`src/ball/ball.ts`, GTK 3 on X11, through
- * XWayland on a Wayland desktop), because a Wayland client may neither stay above other windows
- * nor place itself; the two processes talk in the JSON lines below.
+ * These are its rules without Electron, so `bun test` runs them; they were ported from the retired
+ * native Mac client's `FloatingBallRules.swift`. Coordinates are the screen's, y pointing down.
+ * The ball's window and page are src/main/features/floating-ball.ts and
+ * src/renderer/overlay/ball.tsx (docs/electron-desktop.md#the-floating-ball).
  */
 
 export type Point = { x: number; y: number };
@@ -142,7 +139,7 @@ export function agentFor(section: Section, refs: string[]): string | undefined {
   return matches.find((r) => parts(r).length === 2) ?? matches[0];
 }
 
-/** What a drag offers the ball. GTK has no file promises; `promised` stays for the Mac's rule. */
+/** What a drag offers the ball. The page sees no file promises; `promised` stays for that case. */
 export type Offer = "file" | "picture" | "promise" | "nothing";
 
 /**

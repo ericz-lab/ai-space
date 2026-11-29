@@ -1,8 +1,8 @@
 /**
- * Voice in any app (docs/electron-desktop.md#voice), the decisions without Electron: Preferences ›
+ * Voice in any app (docs/electron-desktop.md#voice-in-any-app), the decisions without Electron: Preferences ›
  * Voice's values, how a transcript goes in, what the overlay says and for how long, where a spoken
- * note goes and with what, and the screenshot's size. They are the Mac client's
- * (`DictationRules.swift`, `CaptureShotRules.swift`) and the Windows client's; the recording itself
+ * note goes and with what, and the screenshot's size. They were the retired native clients'
+ * (the Mac's `DictationRules.swift`, `CaptureShotRules.swift`); the recording itself
  * is core's `LiveSession` (src/core/voice.ts). Pure; the tests check them.
  */
 import { type VoiceLanguageSetting, voiceSetting } from "../core/voice.ts";

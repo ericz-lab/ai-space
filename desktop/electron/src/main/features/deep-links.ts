@@ -1,8 +1,7 @@
 /**
- * `aispace://` links (core's `parseDeepLink`, the Mac client's): `show` (or none) brings the window,
+ * `aispace://` links (core's `parseDeepLink`): `show` (or none) brings the window,
  * `open?app=<id>` that app's tab in the Space on show, `inbox` the panel's Inbox, `chat?agent=&text=`
- * Quick Chat on that agent with the text in its field, never sent (the Mac's "Ask ai-space" service
- * and links; 20,000 characters at most). The client registers itself for the scheme
+ * Quick Chat on that agent with the text in its field, never sent (20,000 characters at most). The client registers itself for the scheme
  * (the packaged app also declares it, package.ts).
  */
 import { app } from "electron";

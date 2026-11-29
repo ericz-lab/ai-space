@@ -1,13 +1,13 @@
 /**
- * Where the client keeps its files: the same folder the native clients use, so a person who used
- * one finds their saved Spaces and screens here (`connections.json`, `screens.json`):
+ * Where the client keeps its files: the same folder the retired native clients used, so a person who
+ * used one finds their saved Spaces here (`connections.json`; their `screens.json` is not read):
  *
  *   macOS    ~/Library/Application Support/ai-space/
  *   Windows  %APPDATA%\ai-space\
  *   Linux    $XDG_CONFIG_HOME/ai-space/ (~/.config/ai-space/)
  *
- * The client's own preferences go beside them as `desktop-settings.json` (the Linux client's
- * `preferences.json` has another shape). Caches (the last catalogue, icons) go under the cache
+ * The client's own preferences go beside them as `desktop-settings.json` (the native Linux client's
+ * `preferences.json` had another shape). Caches (the last catalogue, icons) go under the cache
  * folder of the system. `--user-data=<dir>` puts all of it, and Electron's own data, in that
  * folder instead, so a development or screenshot run never touches the real files.
  */

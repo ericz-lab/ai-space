@@ -1,5 +1,5 @@
 /**
- * This computer's foreground use of the Space on show, reported as the Mac client does
+ * This computer's foreground use of the Space on show
  * (src/shared/device-usage.ts; docs/usage.md): a beat every 30 seconds while one of the client's
  * windows has the focus, one on every navigation (another tab, another Space), an inactive beat
  * when the focus leaves the client, and an app open when the tab on show becomes another app. The

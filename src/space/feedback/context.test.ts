@@ -104,12 +104,17 @@ describe("parseImages", () => {
 describe("clientOf", () => {
   const CHROME_LINUX = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
   const SAFARI_IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
-  test("tells the native clients by their tokens", () => {
+  test("tells the clients by their tokens", () => {
     expect(clientOf(`Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15 AISpaceLinux/0.9.1`)).toEqual({ kind: "linux-client", os: "Linux", browser: "webview", version: "0.9.1" });
     expect(clientOf("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 AISpaceDesktop/1.2").kind).toBe("mac-client");
     expect(clientOf(`${SAFARI_IPHONE} AISpaceMobile/1.0`).kind).toBe("iphone-client");
     expect(clientOf("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36 AISpaceMobile/1.0").kind).toBe("android-client");
     expect(clientOf("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36 Edg/141.0.0.0 AISpaceWindows/0.1.0")).toEqual({ kind: "windows-client", os: "Windows", browser: "webview", version: "0.1.0" });
+    // The desktop client (desktop/electron/src/shared/user-agent.ts): Chromium's agent and its tokens.
+    const chrome = (os: string) => `Mozilla/5.0 (${os}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36`;
+    expect(clientOf(`${chrome("Macintosh; Intel Mac OS X 10_15_7")} AISpaceDesktop/0.3.9`)).toEqual({ kind: "mac-client", os: "macOS", browser: "webview", version: "0.3.9" });
+    expect(clientOf(`${chrome("Windows NT 10.0; Win64; x64")} AISpaceDesktop/0.3.9 AISpaceWindows/0.3.9`).kind).toBe("windows-client");
+    expect(clientOf(`${chrome("X11; Linux x86_64")} AISpaceDesktop/0.3.9 AISpaceLinux/0.3.9`).kind).toBe("linux-client");
   });
 
   test("anything else is a browser on a desktop, a phone or a tablet", () => {

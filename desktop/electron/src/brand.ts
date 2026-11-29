@@ -5,7 +5,7 @@
 export const BRAND = {
   /** What the person sees: title bar, window title, app menu, installer, Dock / taskbar. */
   name: "AI Space",
-  /** The packaged app's id (macOS bundle id, Windows AppUserModelID). Distinct from the native Mac client's `dev.ai-space.desktop`. */
+  /** The packaged app's id (macOS bundle id, Windows AppUserModelID). Distinct from the retired native Mac client's `dev.ai-space.desktop`, which may still be installed beside it. */
   appId: "dev.ai-space.client",
   /** The executable and artifact base name on Windows and Linux. */
   executable: "ai-space",

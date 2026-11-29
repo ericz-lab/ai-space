@@ -1,5 +1,5 @@
 /**
- * The panel's words (see docs/i18n.md), without React, so other clients (desktop/linux) can use the
+ * The panel's words (see docs/i18n.md), without React, so other clients (desktop/electron) can use the
  * same strings. The English dictionary defines the key set; every other dictionary is typed against
  * it so a missing key fails `tsc`. `{name}` placeholders are filled by `translate`.
  */

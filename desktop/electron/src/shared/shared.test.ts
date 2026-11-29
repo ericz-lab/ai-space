@@ -80,7 +80,7 @@ describe("flags", () => {
 });
 
 describe("paths", () => {
-  test("the native clients' folders per system", () => {
+  test("the folders per system, the native clients' too", () => {
     expect(nativeDirs("darwin", {}, "/Users/a").config).toBe("/Users/a/Library/Application Support/ai-space");
     expect(nativeDirs("win32", { APPDATA: "C:\\Users\\a\\AppData\\Roaming" }, "C:\\Users\\a").config).toBe("C:\\Users\\a\\AppData\\Roaming\\ai-space");
     expect(nativeDirs("linux", { XDG_CONFIG_HOME: "/x/cfg" }, "/home/a").config).toBe("/x/cfg/ai-space");

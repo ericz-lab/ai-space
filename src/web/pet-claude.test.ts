@@ -20,9 +20,9 @@ test("the Claude pet's sprite says what pets/claude.py renders", async () => {
   for (const name of [...Object.values(sprite.moods!.rest), ...Object.values(sprite.moods!.once ?? {})]) expect(sprite.anims[name]).toBeDefined();
 });
 
-test("the Mac and iPhone pet plays the sheet as the web does", async () => {
-  // desktop/macos/AISpace/Services/PetRules.swift holds the same table for the native clients.
-  const swift = await Bun.file(join(import.meta.dir, "../../desktop/macos/AISpace/Services/PetRules.swift")).text();
+test("the iPhone pet plays the sheet as the web does", async () => {
+  // mobile/ios/AISpace/Shared/PetRules.swift holds the same table for the iPhone client.
+  const swift = await Bun.file(join(import.meta.dir, "../../mobile/ios/AISpace/Shared/PetRules.swift")).text();
   const sprite = BUILTIN.claude!.sprite;
   const anims: Record<string, { row: number; frames: number; ms: number; pause?: number }> = {};
   for (const m of swift.matchAll(/"(\w+)": PetAnimation\(row: (\d+), frames: (\d+), ms: (\d+)(?:, pause: (\d+))?\)/g)) {

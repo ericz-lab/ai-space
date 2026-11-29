@@ -1,6 +1,6 @@
 /**
- * One spoken thing, from the press to where the words go (docs/electron-desktop.md#voice): the Mac
- * client's `Dictation` without AppKit. Whatever touches the system is injected (the Space's calls,
+ * One spoken thing, from the press to where the words go (docs/electron-desktop.md#voice-in-any-app):
+ * what the retired native Mac client's `Dictation` did, without AppKit. Whatever touches the system is injected (the Space's calls,
  * the live socket, the microphone, the overlay, the paste, the screenshot, the clock), so the
  * tests run it against the fake Space without Electron; src/main/features/voice.ts gives it the
  * real ones.

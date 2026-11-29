@@ -1,6 +1,5 @@
 /**
- * The main process's own calls to one Space (the Mac's `SpaceAPI`, the Linux client's
- * `SpaceClient`): through that Space's session, so the cookies the person got by signing in on the
+ * The main process's own calls to one Space: through that Space's session, so the cookies the person got by signing in on the
  * panel ride along and no token is used. A redirect is never followed: with a 401 or 403 it means
  * "sign in" (core's `checkResponse`). A write names the Space's origin, as the panel's page does.
  * No Electron here: `fetch` is the session's (src/main/spaces.ts), a test's otherwise.

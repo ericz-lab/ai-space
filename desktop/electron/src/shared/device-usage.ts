@@ -1,6 +1,6 @@
 /**
- * This computer's foreground use of a Space, as the Mac client reports it (`DeviceUsageReporter` in
- * desktop/macos/AISpace/Services/SpaceAPI.swift; docs/usage.md): while the client is the active app,
+ * This computer's foreground use of a Space, as the iPhone reports its own (`DeviceUsageReporter` in
+ * mobile/ios/AISpace/Shared/SpaceAPI.swift; docs/usage.md): while the client is the active app,
  * a beat every 30 seconds and on every navigation (`POST /api/panel/usage/device`
  * `{deviceId, client, session, active, app, sequence}`), an inactive beat when it stops or the
  * Space changes, and an app open (`/device/open {deviceId, client, key, eventId}`) when the tab on

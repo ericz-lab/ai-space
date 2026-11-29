@@ -1,7 +1,6 @@
 /**
- * The application menu as data (src/main/menu.ts turns it into Electron's): the Mac client's menus
- * (desktop/macos/AISpace/AISpaceApp.swift `SpaceCommands`) with the items that exist in this client
- * so far, the same shortcuts written with `Mod` (Cmd on macOS, Ctrl elsewhere; `accelerator` in
+ * The application menu as data (src/main/menu.ts turns it into Electron's): the retired native Mac
+ * client's Space menu with the items that exist in this client so far, the same shortcuts written with `Mod` (Cmd on macOS, Ctrl elsewhere; `accelerator` in
  * platform.ts). A command is named by id; src/main/commands.ts runs it. A feature adds its own
  * items with `ctx.menu.add(menu, item)`, which land in `extra`. Pure.
  */

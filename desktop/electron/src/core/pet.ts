@@ -3,13 +3,13 @@ import type { Rect, Size } from "./floating-ball.ts";
 /**
  * The desk pet (docs/app-spec.md#space-mood): the web panel's Claude, drawn from the same sheet
  * (src/web/public/pet-claude.webp, made by src/web/pets/claude.py) with the same animations and the
- * same table for the Space's mood as src/web/Pet.tsx. These are its rules without GTK, ported from
- * the Mac's `PetRules.swift` (desktop/macos/AISpace/Services/), so `bun test` runs them; pet.test.ts
- * checks this table against the web's. Coordinates are the desktop's, y pointing down.
+ * same table for the Space's mood as src/web/Pet.tsx. These are its rules without Electron, ported
+ * from `PetRules.swift` (now the iPhone's, mobile/ios/AISpace/Shared/), so `bun test` runs them;
+ * pet.test.ts checks this table against the web's. Coordinates are the screen's, y pointing down.
  *
- * The pet walks in the main window (app/pet.ts) or on the desktop over every app: like the floating
- * ball, a process of its own (`src/pet/pet.ts`, GTK 3 on X11, through XWayland on a Wayland
- * desktop), since a Wayland window can neither stay above the others nor place itself.
+ * On the desktop the pet walks in a window of its own (src/main/features/desk-pet.ts,
+ * src/renderer/overlay/pet.tsx; docs/electron-desktop.md#the-desk-pet); in the main window it is the
+ * panel's own pet.
  */
 
 /** The Space's mood as `GET /api/pets/mood` answers it. Every field but `state` may be missing. */

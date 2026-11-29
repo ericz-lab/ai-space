@@ -1,7 +1,7 @@
 /**
- * The Linux client's own words in English and Chinese, as the Mac client has its two string
- * tables. The language follows the desktop's (`LANGUAGE`/`LANG` as GLib reads them); manifest
- * text comes in the same language through `pickText`.
+ * The desktop client's core words in English and Chinese, which src/shared/i18n.ts extends with
+ * each feature's (src/shared/strings/). `detectLang` reads the desktop's language (`LANGUAGE`/`LANG`);
+ * manifest text comes in the same language through `pickText`.
  */
 
 const en = {

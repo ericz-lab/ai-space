@@ -1,6 +1,6 @@
 /**
- * The voice overlay's page (src/main/voice-overlay.ts): the listening card the Mac client draws
- * (`DictationOverlay.swift`), in the web panel's tokens and its voice look (the omnibox's
+ * The voice overlay's page (src/main/voice-overlay.ts): the listening card the retired native Mac
+ * client drew (`DictationOverlay.swift`), in the web panel's tokens and its voice look (the omnibox's
  * microphone, src/web/Omnibox.tsx `.omni-mic`). It draws what the main process sends, every word
  * already in the client's language (src/shared/dictation.ts `overlayView`), and holds the
  * microphone while a recording runs: 16 kHz through the web panel's own worklet

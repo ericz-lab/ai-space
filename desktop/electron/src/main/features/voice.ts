@@ -1,5 +1,5 @@
 /**
- * Voice in any app (docs/electron-desktop.md#voice), the native clients' system-wide voice input:
+ * Voice in any app (docs/electron-desktop.md#voice-in-any-app), system-wide voice input:
  *
  * - **Hold a key, talk, let go** (Preferences › Voice, off by default): the overlay shows what is
  *   heard; the text goes into the field in front (this window's own field, else a paste into the

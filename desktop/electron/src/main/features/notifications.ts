@@ -1,6 +1,5 @@
 /**
- * Inbox notifications (docs/electron-desktop.md#notifications; the Mac's `Notifier.swift`, the
- * Windows client's toasts): after each 30-second look at a Space (src/main/monitor.ts, every saved
+ * Inbox notifications (docs/electron-desktop.md#notifications): after each 30-second look at a Space (src/main/monitor.ts, every saved
  * Space), its unread threads new or changed since the last look are posted as system notifications,
  * at most five a look. The first look at a Space only records what is there (`InboxSeen`); the
  * record is kept per Space in `desktop-inbox-seen.json`, so a restart posts nothing twice.

@@ -1,5 +1,5 @@
 /**
- * Voice in any app without Electron (docs/electron-desktop.md#voice): the hold key's rules, the
+ * Voice in any app without Electron (docs/electron-desktop.md#voice-in-any-app): the hold key's rules, the
  * settings, the overlay's words, the note's routes and the screenshot's size (src/shared), and the
  * whole flow (src/main/voice-flow.ts) against the fake Space's live socket, clip route and capture
  * routes (dev/fake-voice.ts), with a scripted microphone. Never a real microphone, never a paste.

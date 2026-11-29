@@ -1,5 +1,5 @@
 /**
- * The hold keys on this computer (docs/electron-desktop.md#voice), through a native key hook:
+ * The hold keys on this computer (docs/electron-desktop.md#voice-in-any-app), through a native key hook:
  * uiohook-napi (libuiohook), which sees every key's down and up in every app. Electron's own
  * `globalShortcut` cannot take a bare modifier and has no key-up, so the hook is the only way. The
  * decisions are the pure `HoldRules` (src/shared/hold-key.ts); this feeds them and runs the timers.
@@ -13,7 +13,7 @@
  *
  * It keeps no key (every key goes on to the app in front) and posts two: the paste keystroke, and
  * on Windows an F24 tap when a hold starts, so letting go of Alt alone does not open a menu bar
- * (the Windows client types the unassigned 0xE8). A release the hook missed is caught by reading
+ * (the retired Windows client typed the unassigned 0xE8). A release the hook missed is caught by reading
  * the modifier state that every later event of the hook carries (a mouse move is enough); one no
  * later event reveals ends with the recording's 90 seconds.
  */

@@ -4,7 +4,8 @@ import type { Key } from "./messages.ts";
 
 // Desk pet: a sprite sheet the panel walks along the bottom edge. The pets bundled with the panel are
 // in BUILTIN; at present that is Claude alone, a 3D model rendered into a sheet by pets/claude.ts. It shows the Space's mood (/api/pets/mood, docs/app-spec.md#space-mood) as
-// the native clients' pets do (desktop/macos/AISpace/Services/PetRules.swift holds the same table).
+// the other clients' pets do (the iPhone's mobile/ios/AISpace/Shared/PetRules.swift and the desktop
+// client's desktop/electron/src/core/pet.ts hold the same table; their tests compare them with this one).
 // The sheet is an <img> moved inside a clipping box rather than a CSS background.
 
 /** `pause`: the first cell is held this much longer after each loop (a hop in bursts). */
