@@ -1,6 +1,11 @@
 # Builds AI Space (the service with its web panel) and AI Space Desktop (the native app) for Mac, Linux
 # and Windows from one commit and one version (docs/release.md).
 #
+# Which client is AI Space Desktop is DESKTOP_CLIENT in release/manifest.ts (docs/release.md#the-electron-app):
+# "native" builds the Mac, Linux and Windows native clients (jobs client, linux, windows) and attaches the
+# Electron client beside them as ai-space-desktop-electron-…; "electron" skips the native jobs and the
+# Electron client's files are AI Space Desktop. The Electron jobs (electron-*) run in both positions.
+#
 # A tag vX.Y.Z (equal to package.json's version, set with `bun run set-version`) builds, checks and
 # packages everything, then creates a draft GitHub Release with the artifacts, SHA256SUMS and
 # manifest.json. Publishing the draft stays a person's decision, after the install checks.
@@ -26,10 +31,14 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       release: ${{ steps.v.outputs.release }}
+      desktop: ${{ steps.v.outputs.desktop }}
     steps:
       - uses: actions/checkout@v4
       - id: v
         run: |
+          desktop=$(sed -n 's/^export const DESKTOP_CLIENT[^"]*"\([a-z]*\)".*/\1/p' release/manifest.ts)
+          case "$desktop" in native|electron) ;; *) echo "::error::release/manifest.ts: DESKTOP_CLIENT must be \"native\" or \"electron\", found '$desktop'"; exit 1 ;; esac
+          echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
           base=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' package.json | head -n1)
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             [ "$GITHUB_REF_NAME" = "v$base" ] || { echo "::error::tag $GITHUB_REF_NAME does not match package.json version $base (bun run set-version)"; exit 1; }
@@ -96,6 +105,8 @@ jobs:
   linux:
     name: desktop linux ${{ matrix.arch }}
     needs: [version, check]
+    # A native client: built while DESKTOP_CLIENT is "native" (release/manifest.ts).
+    if: needs.version.outputs.desktop == 'native'
     strategy:
       matrix:
         include:
@@ -127,6 +138,8 @@ jobs:
   windows:
     name: desktop windows ${{ matrix.arch }}
     needs: [version, check]
+    # A native client: built while DESKTOP_CLIENT is "native" (release/manifest.ts).
+    if: needs.version.outputs.desktop == 'native'
     strategy:
       matrix:
         arch: [x64, arm64]
@@ -157,6 +170,8 @@ jobs:
   client:
     name: desktop macOS
     needs: [version, check]
+    # A native client: built while DESKTOP_CLIENT is "native" (release/manifest.ts).
+    if: needs.version.outputs.desktop == 'native'
     runs-on: macos-26
     timeout-minutes: 60
     # The signing secrets live in this environment; protect it (required reviewers, tags only).
@@ -192,10 +207,146 @@ jobs:
         if: always() && env.MACOS_CERT_P12_BASE64 != ''
         run: security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
 
+  # The Electron client (desktop/electron, docs/electron-desktop.md), in both positions of the switch:
+  # `bun release/electron.ts` names its files by DESKTOP_CLIENT. Both Macs and both Windows CPUs are
+  # built on one runner each: electron-builder packages the other CPU's Electron, and the one native
+  # module (uiohook-napi) ships N-API prebuilds for every system and CPU.
+  electron-macos:
+    name: desktop electron macOS ${{ matrix.arch }}
+    needs: [version, check]
+    strategy:
+      matrix:
+        arch: [arm64, x64]
+    runs-on: macos-26
+    timeout-minutes: 60
+    # The same signing secrets as the native Mac client (job client, docs/release.md#signing-secrets).
+    environment: release
+    env:
+      MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: desktop/electron
+      - name: version
+        run: bun run set-version "${{ needs.version.outputs.version }}"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('desktop/electron/bun.lock') }}
+      - name: signing keychain
+        uses: ./.github/actions/macos-signing
+        with:
+          p12-base64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          p12-password: ${{ secrets.MACOS_CERT_PASSWORD }}
+          identity: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      - name: package
+        # Unsigned (named -unsigned) unless the keychain step set SIGN_IDENTITY; then signed, notarized and checked.
+        run: bun release/electron.ts --out dist --arch ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: electron-macos-${{ matrix.arch }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: error
+      - name: remove keychain
+        if: always() && env.MACOS_CERT_P12_BASE64 != ''
+        run: security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
+
+  electron-windows:
+    name: desktop electron windows ${{ matrix.arch }}
+    needs: [version, check]
+    strategy:
+      matrix:
+        arch: [x64, arm64]
+    runs-on: windows-2025
+    timeout-minutes: 45
+    # Signed only when the environment has a code-signing certificate; none exists yet.
+    environment: release
+    env:
+      WIN_CSC_LINK: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+      WIN_CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: desktop/electron
+      - name: version
+        run: bun run set-version "${{ needs.version.outputs.version }}"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('desktop/electron/bun.lock') }}
+      - run: bun release/electron.ts --out dist --arch ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: electron-windows-${{ matrix.arch }}
+          path: dist/*.exe
+          if-no-files-found: error
+
+  electron-linux:
+    name: desktop electron linux ${{ matrix.arch }}
+    needs: [version, check]
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: desktop/electron
+      - name: version
+        run: bun run set-version "${{ needs.version.outputs.version }}"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+          key: electron-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('desktop/electron/bun.lock') }}
+      - name: let Electron start
+        # package.ts draws the icons with Electron: a display (xvfb-run) and Chromium's sandbox, which
+        # Ubuntu 24.04's AppArmor keeps from unprivileged user namespaces.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: xvfb-run -a bun release/electron.ts --out dist --arch ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: electron-linux-${{ matrix.arch }}
+          path: |
+            dist/*.AppImage
+            dist/*.tar.gz
+          if-no-files-found: error
+
   release:
     name: draft release
-    needs: [version, server, linux, windows, client]
-    if: needs.version.outputs.release == 'true'
+    needs: [version, server, linux, windows, client, electron-macos, electron-windows, electron-linux]
+    # The native jobs are skipped once DESKTOP_CLIENT is "electron"; a skipped job is not a failure.
+    if: ${{ !cancelled() && !failure() && needs.version.outputs.release == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -208,7 +359,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
-          pattern: "{server,linux,windows,client}-*"
+          pattern: "{server,linux,windows,client,electron}-*"
           merge-multiple: true
       - name: the one-command installer
         # ai-space.me/install.sh sends curl to this release asset (docs/release.md#one-command-install).
