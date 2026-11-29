@@ -14,7 +14,9 @@ bun run electron:package     # installers into release/ (--dir for an unpacked a
 bun run release:electron     # (from the root) a release's files for this system into dist/ (docs/release.md#ai-space-desktop)
 bun dev/fake-space.ts --mode=access   # a stand-in Space on :8790 (modes: ready, access, builtin, not-a-space; --local)
 bun dev/lifecycle.ts         # a visible self-test: window, tray, menus, links, second launch, quit
-                             # (both take --packaged=<the app's executable> to run a package.ts --dir build)
+bun run desktop-selftest     # (here) the floating ball and the note's key with real input (--wayland on Linux)
+bun run portal-check         # (here, Linux) the Wayland GlobalShortcuts module against the real xdg-desktop-portal
+                             # (the self-tests take --packaged=<the app's executable> to run a package.ts --dir build)
 ```
 
 Run tests with a throwaway HOME (`HOME=$(mktemp -d) bun test src dev`), and Electron with
@@ -28,6 +30,8 @@ src/core/                    rules with no Electron and no DOM: connections, URL
 src/shared/                  pure rules (no Electron): settings, menu, scheme, open, live, i18n, …
 src/main/                    the main process: index.ts wires it; spaces, proxy, monitor, views, …
 src/main/features/           the features, one file each, listed in features/index.ts
+src/main/{mac,win,linux}/    per-system pieces with injected dependencies: macOS's key-release probe, Windows'
+                             elevated-window watch, Linux's XWayland relaunch, D-Bus and GlobalShortcuts portal
 src/preload/index.ts         window.space: invoke(<feature>.<call>, …) and on("state")
 src/renderer/routes.tsx      the window's pages by route
 src/renderer/shell/          the window's own page (bar, frames, first launch, Preferences)
@@ -37,7 +41,10 @@ src/renderer/panel/          the web panel's page as the client serves it (src/w
 src/renderer/overlay/        the desktop ornaments' pages (the floating ball, the desk pet)
 src/renderer/quick-chat/     Quick Chat's page: the panel's Chat.tsx on the Space's origin (preload/quick-chat.ts)
 src/renderer/voice/          the voice overlay (features/voice.ts with src/main/voice-*.ts)
-dev/                         the fake Space, the screenshots, the voice drive (`bun run voice`)
+native/<os>/                 helpers run beside the client, copied by build.ts to dist/native and unpacked
+                             from the asar (now only win32/foreground.ps1, a script: nothing prebuilt)
+dev/                         the fake Space, the screenshots, the voice drive (`bun run voice`), the desktop
+                             self-test and its input on each system (dev/input/), the stand-in portal
 ```
 
 `src/core/` holds the rules that need neither Electron nor a DOM (connections, URLs, checks, the

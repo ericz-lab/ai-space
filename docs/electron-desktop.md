@@ -436,29 +436,66 @@ The key hook is `uiohook-napi` 1.5.5 (libuiohook), `src/main/voice-keys.ts`. It 
 binaries, so it is not in `trustedDependencies`. `package.ts` unpacks it from the asar, and
 `build.ts` keeps it external.
 
-| OS | What the hook can see | Dictation | Note |
-| --- | --- | --- | --- |
-| macOS | Left and right ⌘ ⌥ ⌃ ⇧, Caps Lock, and every ordinary key. **Not fn (Globe)**: libuiohook's modifier handler skips it, so it gives no event. Needs Accessibility. | right ⌘ (or right ⌥) | right ⌥ (or right ⌘) |
-| Windows | Right Ctrl and Right Alt as separate keys | Right Ctrl (or Right Alt) | Right Alt (or Right Ctrl) |
-| Linux (X11) | Right Ctrl, Right Alt, Right Super, Menu, Pause, Scroll Lock | any of these, Right Ctrl by default | any other, Right Alt by default |
-| Linux (Wayland) | nothing: a global hook is not allowed | `--dictate` | — |
+Which way the keys reach the client is decided per desktop session (`src/shared/key-modes.ts`), and
+Preferences › Voice says which one is in use and why ("How the key is seen"):
 
-- On macOS, Preferences says fn cannot be used.
-- On Windows, holding Right Alt or Right Ctrl taps F24 first, so the app in front does not take
-  a lone Alt as "open the menu".
+| Session | How | Dictation | Note |
+| --- | --- | --- | --- |
+| macOS | the hook. It sees left and right ⌘ ⌥ ⌃ ⇧, Caps Lock, and every ordinary key. **Not fn (Globe)**: libuiohook's modifier handler skips it, so it gives no event. Needs Accessibility. | right ⌘ (or right ⌥) | right ⌥ (or right ⌘) |
+| Windows | the hook. Right Ctrl and Right Alt as separate keys. | Right Ctrl (or Right Alt) | Right Alt (or Right Ctrl) |
+| Linux (X11) | the hook (XRecord). Right Ctrl, Right Alt, Right Super, Menu, Pause, Scroll Lock. | any of these, Right Ctrl by default | any other, Right Alt by default |
+| Linux (Wayland) | xdg-desktop-portal's **GlobalShortcuts** (KDE Plasma 6, GNOME 48+, Hyprland): the person picks the key in the system's dialog | suggested Ctrl+Alt+D | suggested Ctrl+Alt+Space |
+| Linux (Wayland, no portal shortcuts) | a command bound to a key in the desktop's own settings, run once to start and again to send | `ai-space-desktop --dictate` | `ai-space-desktop --note` |
+
+- **macOS.** Preferences says fn cannot be used. A held key's release is also watched outside the
+  hook: while a hold runs, a small `osascript -l JavaScript` loop reads
+  `CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState)` every 100 ms
+  (`src/main/mac/flags-probe.ts`), and two readings without the key's device bit (right ⌥
+  `0x40`, right ⌘ `0x10`) end the hold. It needs no permission of its own, and nothing native is
+  built for it.
+- **Windows.**
+  - Holding Right Alt or Right Ctrl taps F24 first, so the app in front does not take a lone Alt
+    as "open the menu".
+  - **AltGr.** On a keyboard layout with AltGr (German, French, Polish…) Windows sends Right Alt as
+    a made-up Left Ctrl followed by Right Alt. `AltGrFilter` (`src/shared/hold-key.ts`) drops that
+    Left Ctrl (it comes within 30 ms, at the same time stamp), so the hold is Right Alt's alone and
+    no Ctrl is left held. Preferences then says Right Alt is AltGr here, where it also types
+    characters, and offers **Use Right Ctrl**.
+  - **An elevated window in front** (one run as administrator) hides every key from a
+    low-level hook (UIPI). `native/win32/foreground.ps1`, run by `src/main/win/foreground.ts`
+    while a key is on, prints the window in front and whether its process is elevated every
+    400 ms. While one is in front, a running hold is let go, the overlay says the keys cannot
+    reach that app once per app, and Preferences says so too. The client itself running elevated
+    is said as well.
+  - **Sleep and lock.** After the computer wakes or the screen is unlocked, the hook is stopped and
+    started again, and any hold is let go (also on macOS and Linux).
 - **Missed releases.** libuiohook can miss a key-up (for example, when a secure field has the
   keyboard). Every other key, mouse move, click or wheel event carries the modifier flags. When
   the held key's flag is gone, the hold ends. The 90 s cap is the last backstop.
-- **Wayland, or any desktop shortcut.** `ai-space-desktop --dictate` starts dictation, and running
-  it again stops it. Bind it to a key in the desktop's own keyboard settings. Preferences shows
-  the exact command.
+- **Wayland.** No app may see another's keys there, and this client never reads `/dev/input`.
+  - `src/main/linux/global-shortcuts.ts` speaks to the portal over the session bus with a D-Bus
+    client of its own (`src/shared/dbus-wire.ts`, `src/main/linux/dbus.ts`: no new dependency).
+    It calls `CreateSession`, then `BindShortcuts`, with the ids `ai-space-dictation` and
+    `ai-space-note`, and follows `Activated`, `Deactivated`, `ShortcutsChanged` and the
+    session's `Closed`.
+  - A shortcut's press and release make the same hold as a key (`PortalHold`). A desktop that
+    reports no releases makes it a toggle: press once to start, again to send.
+  - Preferences shows the key the system chose. **Change…** opens the system's dialog
+    (`ConfigureShortcuts`, portal version 2). **Ask again** binds once more after a refusal.
+  - When the portal has no GlobalShortcuts, refuses, or the session closes, Preferences says which,
+    and shows the `--note` and `--dictate` commands instead.
 
 ### A spoken note
 
 The second key sends the words to an app of the Space instead of pasting them.
 
-- **Targets.** They come from `GET /api/capture`; Preferences picks one per Space. A note goes to
-  `POST /api/capture/text?to=`, or with a screenshot to `POST /api/capture/image?to=`.
+- **Targets.** They come from `GET /api/capture`; Preferences picks one per Space and remembers it
+  per Space. With none picked a note goes to **Orders** (`space/order`) when the Space has it, else
+  to the first target. A note goes to `POST /api/capture/text?to=`, or with a screenshot to
+  `POST /api/capture/image?to=`.
+- **`--note`** (`ai-space-desktop --note`, also to the running client) starts a note's recording,
+  and run again sends it. It is the Wayland fallback, and works for a desktop shortcut on any
+  system.
 - **The screenshot.** It is of the display under the pointer (desktopCapturer). It is a JPEG
   stepped down to fit 3 MiB, and the overlay is left out (content protection). It needs Screen
   Recording on macOS.
@@ -481,7 +518,13 @@ It shows:
 
 ### Preferences › Voice
 
-- Toggles and key choices for both keys; a warning if both use the same key.
+- **How the key is seen**: the hook, the portal's shortcut (with its key, Change… and Ask again), or
+  the command to bind and why the portal could not be used; on Windows the AltGr and elevated
+  warnings.
+- **Set up**, until the key has been seen once: Accessibility (macOS), the microphone, "press the key
+  once" (Seen ✓), then "hold it, speak, let go: the words go to <app>". It is a short checklist,
+  not a wizard.
+- Toggles for both keys and, with the hook, their key choices; a warning if both use the same key.
 - The note's app, "attach a screenshot", and the voice language.
 - Permissions:
   - macOS: Accessibility, Microphone and Screen Recording, each with Open Settings (the
@@ -505,7 +548,33 @@ under it.
 | --- | --- | --- | --- |
 | window | `type: "panel"` (non-activating), `setAlwaysOnTop(true, "floating")`, `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })`, hidden in Mission Control, shown with `showInactive` | `type: "toolbar"` (a tool window: no taskbar button, not in Alt+Tab), `focusable: false`, always on top | `focusable: false`, `skipTaskbar`, always on top |
 | clicks through | `setIgnoreMouseEvents(true, { forward: true })`, toggled by the page's hit test on the forwarded moves | the same | `setShape` to what is drawn (Electron forwards no ignored moves there) |
-| not possible | | | native Wayland: a window can neither keep above the others nor place itself, so neither ornament opens and Preferences says so. Started with `--ozone-platform=x11` (or `ELECTRON_OZONE_PLATFORM_HINT=x11`) it runs through XWayland: above normal windows, under full-screen ones |
+| Wayland | | | native Wayland: a window can neither keep above the others nor place itself. So in a Wayland session that has XWayland (`DISPLAY` set) the client moves itself to XWayland at start, before Chromium starts (`src/main/linux/ozone.ts`: `process.execve` with `--ozone-platform=x11`, same pid). The ornaments are then above normal windows, under full-screen ones. With no XWayland, or `AI_SPACE_OZONE=wayland`, or an `--ozone-platform` given, it stays native and neither ornament opens; Preferences says so |
+
+The cost of XWayland in a Wayland session is the whole client's, not only the ornaments': on a
+fractionally scaled display its windows are drawn at a whole scale and stretched (a little
+blurry), and input methods go through XIM. `AI_SPACE_OZONE=wayland` keeps it native for a person
+who prefers that to the ornaments.
+
+### Per-system support
+
+What runs where, how, and how far it was checked (see [Testing](#testing) for the runs).
+
+| Feature | Session | How | Checked |
+| --- | --- | --- | --- |
+| ball: above everything, never focused, its place | macOS | panel window, floating level, all Spaces and full screen | machine-tested: CGWindow layer 3, frontmost app unchanged, focus and work area (screen locked) |
+| | Windows | tool window, topmost, not activating | CI only (`electron-desktop windows`), not run yet |
+| | Linux X11 | `focusable: false`, `skipTaskbar`, always on top | machine-tested on a bare X server (rootful XWayland): place, focus; _NET_WM_STATE_ABOVE through a window manager: CI only (openbox) |
+| | Linux Wayland | itself moved to XWayland | machine-tested under headless weston: the relaunch, place, focus; weston's XWayland keeps no window above (no `_NET_WM_STATE_ABOVE`) |
+| dial on hover, clicks through outside the ball | macOS | the page's hit test on forwarded moves | machine-tested by the page's events; a real pointer is not posted on macOS |
+| | Windows | the same | CI only (`SetCursorPos`, `SendInput`) |
+| | Linux (X11 and XWayland) | `setShape` | machine-tested with a real (XTEST) pointer and clicks: the dial opens and closes, the corner's click passes, the ball's reaches it |
+| a section's click → Quick Chat, a picture dropped | all | the page's `ball.release`, `ball.drop` | the driven ornament runs on macOS; a real drag from another app: a person |
+| hold a key → note to Orders | macOS | the hook (right ⌥), the flags probe for a missed release | machine-tested with the key fed in (posting keys needs Accessibility); the hook and the probe on a real key: a person |
+| | Windows | the hook, AltGr filter, elevated-window watch | unit-tested; a real `SendInput` Right Alt (and AltGr) in CI, not run yet |
+| | Linux X11 | the hook | machine-tested: a real XTEST Right Alt held → uiohook → the note in the fake Space's Orders |
+| | Linux Wayland | the portal's GlobalShortcuts | machine-tested against the real xdg-desktop-portal 1.18.4 with a stand-in backend (`dev/fake-portal.ts`): bind, Activated/Deactivated, the hold → the note in Orders. A real desktop's dialog (KDE, GNOME 48+): a person |
+| | Wayland, no portal shortcuts | `--note` | unit-tested |
+| Preferences › Voice, › Floating Ball texts | all | per session | drawn in the screenshots: the hook on macOS, Windows and Linux; Wayland with the portal bound and with none (`preferences-voice-wayland-*`; Chinese with `--lang=zh`) |
 
 ### The floating ball
 
@@ -578,8 +647,10 @@ it has them and its tests compare its table with `Pet.tsx`'s.
   on macOS showed both windows at the floating level (CGWindow layer 3) with the ball at its saved
   place, but the screen was locked, so focus, hovering, click-through, drags and drops were not
   tried by hand.
-- Windows and Linux were not run at all; their window kinds and the Linux input shape follow
-  Electron's documentation.
+- Windows has not been run: its checks are in CI's `electron-desktop windows` job, which has not
+  run yet. Linux ran on a machine without a window manager of its own (see
+  [Per-system support](#per-system-support)), so "kept above another window" there waits for CI
+  (openbox) or a person.
 - A screen already locked when the client starts is not known to be locked (Electron reports only
   the change), so the pet walks until the next lock and unlock.
 
@@ -619,8 +690,7 @@ The native Mac client had these, and this client does not (yet):
 The native Linux and Windows clients also had Mark as Read and Done buttons on notifications, an
 update offer (Windows: a newer `.exe` replaced the installed one) where this client has none yet
 ([Releases and updates](#releases-and-updates)), the Windows jump list, and on Linux
-Settings › Peer (a hub token and an SSH reverse tunnel) and the ball and pet on Wayland without
-`--ozone-platform=x11`.
+Settings › Peer (a hub token and an SSH reverse tunnel).
 
 ## Testing
 
@@ -694,14 +764,41 @@ no fixture for.
   unread thread, "Inbox (N unread)", then Quick Chat, Open, Preferences, Quit) and clicks Open by
   its label; Quick Chat opened from the tray must be shown, the key window, with the page focused
   and the keyboard in its message field.
-- **The packaged app**: `bun run electron:package -- --dir`, then the screenshots and the self-test
+- **The desktop self-test** (`bun run desktop-selftest` in `desktop/electron`,
+  `dev/desktop-selftest.ts`, with `src/main/features/desktop-selftest.ts` in the client) runs the
+  real client hidden against the fake Space, with the floating ball and notes on and a WAV as the
+  microphone. The client asks the harness for real input by cues on its stdout, and the harness
+  answers on stdin:
+  - The ball's window as Electron says it: always on top, not focusable, no focus taken, at its
+    place, inside the work area. In a Wayland session it also checks that the client moved itself
+    to XWayland.
+  - The ball's window as the system says it: on macOS the window server's list (layer 3, the
+    frontmost app unchanged); on Windows its styles (topmost, tool window, not activating); on X11
+    `xprop`.
+  - The dial opening on the page's hover and closing away. Then with a real pointer: the dial opens
+    on the ball and closes away; a click on the transparent corner does not reach the ball (and
+    reaches a window under it where a window manager keeps the ball above); a click on the ball
+    reaches it without taking the keyboard.
+  - A note: the key held for real (XTEST on X11, `SendInput` on Windows, also as AltGr) or, with
+    `--wayland`, the portal's shortcut pressed. It must reach the fake Space's Orders. On macOS the
+    key is fed in.
+
+  Each check prints `[desktop] ok|fail|unverified`; any fail exits 1. Linux needs a display of its
+  own: CI uses `xvfb-run` with openbox. `--wayland` runs inside `dbus-run-session` with the real
+  xdg-desktop-portal and the stand-in backend, against a headless `weston --xwayland`.
+  `--electron-arg=--no-sandbox` passes a switch on.
+  `bun run portal-check` checks the GlobalShortcuts module alone against the real portal. CI runs
+  both on each system (`electron-desktop` in `.github/workflows/check.yml`).
+- **The packaged app**: `bun run electron:package -- --dir`, then the screenshots and the self-tests
   with `--packaged=<the app's executable>`.
 - **The first launch's installer** runs in the tests against a stub `install.sh` from a mirror
   folder or URL, never the release's.
 - **What a person checks**: a real click on the Dock icon and the menu bar icon, a shortcut typed on
   the keyboard (a synthetic key event does not reach the system's menu), a link opened from another
   app, the system's microphone prompt, a real two-finger swipe on a trackpad, real full screen
-  (the traffic lights gone), and Windows and Linux.
+  (the traffic lights gone), right ⌥ held on a Mac (the hook and the flags probe), an AltGr layout
+  and an elevated window on Windows, a real Wayland desktop's shortcut dialog (KDE Plasma 6,
+  GNOME 48+), and a picture dragged from another app onto the ball.
 
 ## Releases and updates
 
