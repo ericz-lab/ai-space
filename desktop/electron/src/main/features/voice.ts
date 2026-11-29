@@ -32,7 +32,9 @@ import type { Ctx, Feature } from "../ctx.ts";
 import { type FlowDeps, type MicEvents, type VoiceKey, VoiceFlow } from "../voice-flow.ts";
 import { isWayland, KeyHook, type HookStatus } from "../voice-keys.ts";
 import { VoiceOverlay } from "../voice-overlay.ts";
-import { deferredSocket, headerSocket, postForm, socketHeaders, socketUrl } from "../voice-space.ts";
+import { sessionCookies } from "../protocol.ts";
+import { spaceSocketHeaders, spaceSocketUrl } from "../space-socket.ts";
+import { deferredSocket, headerSocket, postForm } from "../voice-space.ts";
 import { ask, fakeScreen, openPane, type PermissionKind, type Permissions, permissions, putText, screenShot } from "../voice-system.ts";
 
 /** What Preferences › Voice draws (`features.voice` of the window's state). */
@@ -160,7 +162,11 @@ export const voiceFeature: Feature = {
       },
       openSocket: (conn, path) => {
         const sp = need(conn);
-        return deferredSocket(async () => headerSocket(socketUrl(sp.conn.url, path), socketHeaders(sp.conn.url, await sp.session.cookies.get({ url: sp.conn.url }), sp.session.getUserAgent())));
+        return deferredSocket(async () => {
+          const url = spaceSocketUrl(sp.conn.url, path);
+          if (!url) throw new Error(`not a socket of the Space: ${path}`);
+          return headerSocket(url, spaceSocketHeaders(sp.conn.url, await sessionCookies(sp, url.replace(/^ws/i, "http")), sp.session.getUserAgent()));
+        });
       },
       mic,
       overlay: (s) => {

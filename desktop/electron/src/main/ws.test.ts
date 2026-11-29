@@ -8,7 +8,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { type FakeSpace, startFakeSpace } from "../../dev/fake-space.ts";
 import { socketClass } from "../renderer/panel/ws-shim.ts";
 import { decodeFrames, encodeFrames, FrameReader, jsonFrame, Kind, ownSocketPath, textFrame } from "../shared/ws-wire.ts";
-import { type BridgeSpace, type Connect, SocketBridge, type SocketLike, spaceSocketUrl } from "./ws-bridge.ts";
+import { spaceSocketUrl } from "./space-socket.ts";
+import { type BridgeSpace, type Connect, SocketBridge, type SocketLike } from "./ws-bridge.ts";
 
 let fake: FakeSpace;
 beforeAll(() => {

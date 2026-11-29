@@ -205,8 +205,14 @@ Hold the key anywhere, talk, and let go. The words go into the field in front.
   `GET /api/voice` is asked first; "not configured", "offline" and "not signed in" are shown in
   the overlay instead of recording.
 - **Sign-in.** Every call, the socket included, goes with the Space's Electron session cookies
-  and the Space's own `Origin` (`src/main/voice-space.ts`). The socket is Node's built-in
-  WebSocket with those headers; it does not use the session's proxy.
+  and the Space's own `Origin` (`src/main/voice-space.ts`). The socket is opened as the panel's
+  are ([WebSockets](#websockets), `src/main/space-socket.ts`): Node's built-in WebSocket with the
+  session's cookies for its address, the Space's origin and the client's user agent, trusting the
+  system's certificates too; it does not use the session's proxy.
+- **Which route.** Voice input keeps the native clients' `/api/voice/realtime` (and
+  `/api/voice`, `/api/voice/transcribe`), the compatibility routes a Space keeps with the tag
+  `voice-input` ([speech.md](speech.md)), so it also works with an older Space; the panel's own
+  mic button uses `/api/speech/live`.
 - **The paste.** When this client's own window has a text field focused, the words are typed
   into it. Otherwise they go on the clipboard (marked transient on macOS), the paste keystroke
   (⌘V, or Ctrl+V) is posted, and the earlier clipboard (every type) is put back 0.8 s later

@@ -2,10 +2,9 @@
  * Voice's calls to a Space beyond JSON (src/main/space-client.ts has those): a multipart upload
  * (the clip to `POST /api/voice/transcribe`, a note with its screenshot to
  * `POST /api/capture/image`) through the Space's session fetch, with the Space's origin, never
- * following a redirect; and the live socket's address and headers. The live socket goes through
- * the Space's sign-in as every other call does: the session's cookies for the Space's address in a
- * `Cookie` header, the Space's origin as `Origin`, the session's user agent (src/main/voice-socket.ts
- * reads them from the Electron session). No Electron here.
+ * following a redirect; and the live socket, a header-taking WebSocket handed out at once. Its
+ * address and headers are the panel's sockets' own (src/main/space-socket.ts): the session's
+ * cookies, the Space's origin as `Origin`, the session's user agent. No Electron here.
  */
 import { checkResponse, SpaceError } from "../../../linux/src/core/check.ts";
 import { origin } from "../../../linux/src/core/url.ts";
@@ -53,20 +52,6 @@ export async function postForm(fetchImpl: ProxyFetch, space: string, path: strin
   } catch {
     return {};
   }
-}
-
-/** The live socket's address: the Space's own, ws for http and wss for https. */
-export function socketUrl(space: string, path: string): string {
-  const base = origin(space) ?? space.replace(/\/+$/, "");
-  return base.replace(/^http/i, "ws") + path;
-}
-
-/** The headers a socket to the Space sends: its cookies, its origin, the client's user agent. */
-export function socketHeaders(space: string, cookies: readonly { name: string; value: string }[], userAgent: string): Record<string, string> {
-  const base = origin(space) ?? space.replace(/\/+$/, "");
-  const h: Record<string, string> = { Origin: base, "User-Agent": userAgent };
-  if (cookies.length) h.Cookie = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
-  return h;
 }
 
 /** The runtime's WebSocket (Node's undici in Electron's main process, Bun's in a test), which take headers. */

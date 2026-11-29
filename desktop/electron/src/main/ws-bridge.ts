@@ -16,7 +16,7 @@
  * No Electron here: `connect` is the runtime's WebSocket (Node's in the main process, Bun's in tests).
  */
 import * as tls from "node:tls";
-import { origin } from "../../../linux/src/core/url.ts";
+import { spaceSocketHeaders, spaceSocketUrl } from "./space-socket.ts";
 import { decodeFrames, encodeFrames, type Frame, frameJson, frameText, jsonFrame, Kind, textFrame, WS_PATH } from "../shared/ws-wire.ts";
 
 /** What this uses of a WebSocket (the WHATWG one: Node's, Bun's). */
@@ -85,13 +85,6 @@ export function trustSystemCertificates(log?: (line: string) => void): void {
   }
 }
 
-/** `ws(s)://<the Space's origin><path>`. */
-export function spaceSocketUrl(space: string, path: string): string | undefined {
-  const o = origin(space);
-  if (!o || !path.startsWith("/")) return undefined;
-  return o.replace(/^http/i, "ws") + path;
-}
-
 export class SocketBridge {
   private readonly sockets = new Map<string, Entry>();
   private readonly connect: Connect;
@@ -129,9 +122,7 @@ export class SocketBridge {
     if (!protocols.every((p): p is string => typeof p === "string" && PROTOCOL.test(p))) return new Response("bad protocols", { status: 400 });
     const url = spaceSocketUrl(sp.space, path);
     if (!url) return new Response("bad url", { status: 400 });
-    const headers: Record<string, string> = { Origin: origin(sp.space)!, "User-Agent": sp.userAgent };
-    const cookie = await sp.cookies(url.replace(/^ws/i, "http")).catch(() => "");
-    if (cookie) headers.Cookie = cookie;
+    const headers = spaceSocketHeaders(sp.space, await sp.cookies(url.replace(/^ws/i, "http")).catch(() => ""), sp.userAgent);
 
     const id = crypto.randomUUID();
     let entry: Entry | undefined;

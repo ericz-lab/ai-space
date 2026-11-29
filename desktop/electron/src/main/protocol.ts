@@ -10,6 +10,7 @@ import { extname, join, normalize, sep } from "node:path";
 import { connOfUrl, SCHEME, SHELL_HOST } from "../shared/scheme.ts";
 import { WS_PATH } from "../shared/ws-wire.ts";
 import { proxy } from "./proxy.ts";
+import { cookieHeader } from "./space-socket.ts";
 import type { Space } from "./spaces.ts";
 import type { SocketBridge } from "./ws-bridge.ts";
 
@@ -52,8 +53,7 @@ export type ProtocolOptions = {
 
 /** The Cookie header a Space's session sends to `url` (HttpOnly ones included: this is the main process). */
 export async function sessionCookies(space: Space, url: string): Promise<string> {
-  const list = await space.session.cookies.get({ url });
-  return list.map((c) => `${c.name}=${c.value}`).join("; ");
+  return cookieHeader(await space.session.cookies.get({ url }));
 }
 
 export function handleScheme(o: ProtocolOptions): void {

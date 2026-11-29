@@ -35,7 +35,8 @@ import {
 import { defaultHoldKey, HOOK_CODE, HoldRules, holdKeyOf, holdKeys, toggleAction } from "../shared/hold-key.ts";
 import { en } from "../shared/strings/voice.ts";
 import { type FlowDeps, type MicEvents, VoiceFlow } from "./voice-flow.ts";
-import { deferredSocket, headerSocket, multipart, postForm, socketHeaders, socketUrl } from "./voice-space.ts";
+import { cookieHeader, spaceSocketHeaders, spaceSocketUrl } from "./space-socket.ts";
+import { deferredSocket, headerSocket, multipart, postForm } from "./voice-space.ts";
 import { wav } from "../../../linux/src/core/voice.ts";
 
 describe("hold key", () => {
@@ -317,7 +318,7 @@ function harness(o: { status?: string; shot?: Uint8Array | null; target?: string
     getJson: (_c, p) => jsonCall("GET", p),
     postJson: (_c, p, b) => jsonCall("POST", p, b),
     postForm: (_c, p, f, file) => postForm((u, init) => fetch(u, { ...init, redirect: "manual" }), fake.url, p, f, file),
-    openSocket: (_c, p) => deferredSocket(async () => headerSocket(socketUrl(fake.url, p), socketHeaders(fake.url, [{ name: "fake_access", value: "ok" }], "test AISpaceDesktop/0"))),
+    openSocket: (_c, p) => deferredSocket(async () => headerSocket(spaceSocketUrl(fake.url, p)!, spaceSocketHeaders(fake.url, "fake_access=ok", "test AISpaceDesktop/0"))),
     mic: {
       start(e: MicEvents) {
         mic.started++;
@@ -520,15 +521,16 @@ describe("the Space's calls", () => {
     expect(m.contentType).toBe("multipart/form-data; boundary=B");
     expect(text).toContain('name="language"\r\n\r\nen\r\n');
     expect(text).toContain('filename="voice.wav"\r\nContent-Type: audio/wav');
-    expect(socketUrl("https://space.example.com/x", "/api/voice/realtime")).toBe("wss://space.example.com/api/voice/realtime");
-    expect(socketUrl("http://127.0.0.1:8700", "/a")).toBe("ws://127.0.0.1:8700/a");
-    expect(socketHeaders("https://s.example.com", [{ name: "a", value: "1" }, { name: "b", value: "2" }], "UA")).toEqual({ Origin: "https://s.example.com", "User-Agent": "UA", Cookie: "a=1; b=2" });
+    expect(spaceSocketUrl("https://space.example.com/x", "/api/voice/realtime")).toBe("wss://space.example.com/api/voice/realtime");
+    expect(spaceSocketUrl("http://127.0.0.1:8700", "/a")).toBe("ws://127.0.0.1:8700/a");
+    expect(spaceSocketHeaders("https://s.example.com", cookieHeader([{ name: "a", value: "1" }, { name: "b", value: "2" }]), "UA")).toEqual({ Origin: "https://s.example.com", "User-Agent": "UA", Cookie: "a=1; b=2" });
+    expect(spaceSocketHeaders("https://s.example.com", "", "UA")).toEqual({ Origin: "https://s.example.com", "User-Agent": "UA" });
   });
   test("the access layer: the socket without its cookie never reaches the Space; with it, it does", async () => {
     fake.setMode("access");
     const opened = (cookies: { name: string; value: string }[]) =>
       new Promise<boolean>((res) => {
-        const ws = headerSocket(socketUrl(fake.url, "/api/voice/realtime"), socketHeaders(fake.url, cookies, "t"));
+        const ws = headerSocket(spaceSocketUrl(fake.url, "/api/voice/realtime")!, spaceSocketHeaders(fake.url, cookieHeader(cookies), "t"));
         ws.onopen = () => (ws.close(), res(true));
         ws.onerror = () => res(false);
       });
@@ -537,7 +539,7 @@ describe("the Space's calls", () => {
   });
   test("an Origin other than the Space's is refused", async () => {
     const ok = await new Promise<boolean>((res) => {
-      const ws = headerSocket(socketUrl(fake.url, "/api/voice/realtime"), { Origin: "https://evil.example" });
+      const ws = headerSocket(spaceSocketUrl(fake.url, "/api/voice/realtime")!, { Origin: "https://evil.example" });
       ws.onopen = () => res(true);
       ws.onerror = () => res(false);
     });
