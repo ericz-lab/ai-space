@@ -8,8 +8,10 @@ import { protocol, session } from "electron";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
 import { connOfUrl, SCHEME, SHELL_HOST } from "../shared/scheme.ts";
+import { WS_PATH } from "../shared/ws-wire.ts";
 import { proxy } from "./proxy.ts";
 import type { Space } from "./spaces.ts";
+import type { SocketBridge } from "./ws-bridge.ts";
 
 export function registerScheme(): void {
   protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true, codeCache: true } }]);
@@ -44,7 +46,15 @@ export type ProtocolOptions = {
   onSignIn: (connId: string) => void;
   onUnreachable: (connId: string) => void;
   onWrite: (connId: string) => void;
+  /** The panel's WebSockets (`/_desktop/ws…`), opened on the Space (src/main/ws-bridge.ts). */
+  sockets: SocketBridge;
 };
+
+/** The Cookie header a Space's session sends to `url` (HttpOnly ones included: this is the main process). */
+export async function sessionCookies(space: Space, url: string): Promise<string> {
+  const list = await space.session.cookies.get({ url });
+  return list.map((c) => `${c.name}=${c.value}`).join("; ");
+}
 
 export function handleScheme(o: ProtocolOptions): void {
   const shellDir = join(o.rendererDir, "shell");
@@ -58,6 +68,14 @@ export function handleScheme(o: ProtocolOptions): void {
     const connId = connOfUrl(req.url);
     const space = connId ? o.space(connId) : undefined;
     if (!space) return new Response("no such Space", { status: 404 });
+    if (u.pathname === WS_PATH || u.pathname.startsWith(`${WS_PATH}/`))
+      return o.sockets.handle(req, {
+        connId: space.conn.id,
+        space: space.conn.url,
+        cookies: (url) => sessionCookies(space, url),
+        userAgent: space.session.getUserAgent(),
+        onFailed: () => space.monitor.nudge(),
+      });
     return proxy(req, {
       space: space.conn.url,
       fetch: space.fetch,

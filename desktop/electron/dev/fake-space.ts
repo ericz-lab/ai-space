@@ -17,12 +17,22 @@
  *
  * Every request is recorded in `hits` with whether it carried the cookie, its user agent and its
  * Origin, so a test can check what the client sent.
+ *
+ * Its sockets, as the Space's (each refused unless `Origin` is the Space's own, as `sameOrigin` in
+ * src/space/auth.ts, and behind the same sign-ins as the API); each is recorded in `sockets`:
+ *   /api/terminal/ws?ticket=   the terminal (a ticket from POST /api/terminal/sessions): binary comes
+ *                              back as it was sent, as a shell's echo; text `close:<code>:<reason>`
+ *                              closes with that code; other text comes back as `text:<it>`
+ *   /api/speech/live           live dictation (docs/speech.md#live-protocol): `start` → `ready`;
+ *                              binary audio is counted; `stop` → a `final` naming the bytes, `done`
  */
 import { join, resolve } from "node:path";
 
 export type FakeMode = "ready" | "access" | "builtin" | "not-a-space";
 
 export type Hit = { method: string; path: string; cookie: boolean; ua: string; origin: string | null };
+export type SocketHit = { path: string; cookie: boolean; ua: string; origin: string | null; protocols: string; received: number; closed?: { code: number; reason: string } };
+type SocketData = { kind: "terminal" | "voice"; hit: SocketHit; audio: number };
 
 export type FakeSpace = {
   url: string;
@@ -30,6 +40,8 @@ export type FakeSpace = {
   /** The access layer's sign-in origin. */
   accessUrl: string;
   hits: Hit[];
+  /** The sockets opened, with what they carried and how they closed. */
+  sockets: SocketHit[];
   /** Writes the client sent (method, path, JSON body). */
   writes: { method: string; path: string; body: unknown }[];
   mode: FakeMode;
@@ -119,6 +131,9 @@ const parseCookies = (h: string | null) => Object.fromEntries((h ?? "").split(/;
 
 export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number } = {}): FakeSpace {
   const hits: Hit[] = [];
+  const sockets: SocketHit[] = [];
+  let ticket = 0;
+  const tickets = new Set<string>();
   const writes: FakeSpace["writes"] = [];
   const state = { mode: o.mode ?? "ready", unread: o.unread ?? 3 };
   let spaceUrl = "";
@@ -137,11 +152,46 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
     },
   });
 
-  const server = Bun.serve({
+  const server = Bun.serve<SocketData>({
     port: o.port ?? 0,
     hostname: "127.0.0.1",
     idleTimeout: 0,
-    async fetch(req) {
+    websocket: {
+      open(ws) {
+        sockets.push(ws.data.hit);
+      },
+      message(ws, m) {
+        ws.data.hit.received++;
+        if (ws.data.kind === "terminal") {
+          if (typeof m !== "string") return void ws.send(m);
+          const c = /^close:(\d+):(.*)$/.exec(m);
+          if (c) return ws.close(Number(c[1]), c[2]);
+          if (m.startsWith("{")) return;
+          return void ws.send(`text:${m}`);
+        }
+        if (typeof m !== "string") {
+          ws.data.audio += m.byteLength;
+          return;
+        }
+        const e = (() => {
+          try {
+            return JSON.parse(m) as { type?: string };
+          } catch {
+            return {};
+          }
+        })();
+        if (e.type === "start") ws.send(JSON.stringify({ type: "ready" }));
+        else if (e.type === "stop") {
+          ws.send(JSON.stringify({ type: "final", segment_id: 0, text: `Heard ${ws.data.audio} bytes from the desktop` }));
+          ws.send(JSON.stringify({ type: "done" }));
+          ws.close(1000, "done");
+        }
+      },
+      close(ws, code, reason) {
+        ws.data.hit.closed = { code, reason };
+      },
+    },
+    async fetch(req, srv) {
       const u = new URL(req.url);
       const path = u.pathname;
       const cookies = parseCookies(req.headers.get("cookie"));
@@ -199,6 +249,34 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
           return json({ ok: true, count: 0 });
         case "/api/usage":
           return json({ ok: true, usage: [] });
+        // The real routes' shapes (a bare {ok:true} breaks the panel: `v.apps.some`, `found.filter`).
+        case "/api/app-catalog":
+          return json({ ok: true, sources: [], apps: [], trusted: [], git: false });
+        case "/api/shortcuts/runs":
+          return json({ ok: true, runs: [] });
+        case "/api/pets/mood":
+          return json({ ok: true, state: "working", move: "roam" });
+        case "/api/terminal":
+          return json({ ok: true, enabled: true, shell: "/bin/zsh", passphrase: false, idleMs: 1_800_000, maxSessions: 4, active: 0, machines: [{ name: "Studio", enabled: true, health: "ok" }], sessions: [], recent: [] });
+      }
+      if (path === "/api/shortcuts/interpret" && req.method === "POST") return json({ ok: true, interpretation: null });
+      if (path === "/api/shortcuts/resolve" && req.method === "POST") return json({ ok: true, intents: [], agentIntents: [], ambiguous: false });
+      // A run that is still working: its event stream stays open (the panel would ask again for one that ended without `done`).
+      if (/^\/api\/agents\/[^/]+\/[^/]+\/runs\/[^/]+\/events$/.test(path)) return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(": working\n\n")) }), { headers: { "content-type": "text/event-stream" } });
+      if (path === "/api/terminal/sessions" && req.method === "POST") {
+        const t = `fake-ticket-${++ticket}`;
+        tickets.add(t);
+        return json({ ok: true, id: `s${ticket}`, ticket: t });
+      }
+      if (path === "/api/terminal/ws" || path === "/api/speech/live") {
+        // The Space's own rule: a socket comes from the panel's own origin.
+        const from = req.headers.get("origin");
+        if (from !== null && (() => { try { return new URL(from).host; } catch { return ""; } })() !== req.headers.get("host")) return json({ ok: false, error: "cross-origin request refused" }, 403);
+        const kind = path === "/api/terminal/ws" ? "terminal" : "voice";
+        if (kind === "terminal" && !tickets.delete(u.searchParams.get("ticket") ?? "")) return json({ ok: false, error: "ticket is unknown, used or expired" }, 401);
+        const hit: SocketHit = { path: path + u.search, cookie: !!(cookies[ACCESS_COOKIE] || cookies[SESSION_COOKIE]), ua: req.headers.get("user-agent") ?? "", origin: from, protocols: req.headers.get("sec-websocket-protocol") ?? "", received: 0 };
+        if (srv.upgrade(req, { data: { kind, hit, audio: 0 } })) return undefined;
+        return json({ ok: false, error: "expected a websocket upgrade" }, 426);
       }
       const app = /^\/apps\/([a-z]+)\/(.*)$/.exec(path);
       if (app) {
@@ -207,7 +285,11 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
       }
       if (path === "/" || path === "/index.html") return new Response(`<!doctype html><title>Fake Space</title><h1>The fake Space's own panel page</h1>`, { headers: { "content-type": "text/html; charset=utf-8" } });
       if (path.endsWith("/watch") || path.endsWith("/stream")) return new Response(": quiet\n\n", { headers: { "content-type": "text/event-stream" } });
-      if (path.startsWith("/api/")) return json({ ok: true });
+      if (path.startsWith("/api/")) {
+        // FAKE_LOG_FALLBACK=1 names the routes answered with a bare {ok:true}, to find what the fake lacks.
+        if (process.env.FAKE_LOG_FALLBACK) console.error(`[fake] no fixture: ${req.method} ${path}`);
+        return json({ ok: true });
+      }
       return new Response("not found", { status: 404 });
     },
   });
@@ -217,6 +299,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
     port: server.port!,
     accessUrl: access.url.origin,
     hits,
+    sockets,
     writes,
     get mode() {
       return state.mode;

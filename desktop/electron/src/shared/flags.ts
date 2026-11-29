@@ -14,7 +14,10 @@
  *   --screenshot=<file>    draw hidden, save a PNG of the window there, quit
  *   --shot-wait=<ms>       how long a screenshot waits after the page says it has drawn (default 800)
  *   --drive=<name>         with --screenshot: drive the window through a flow first and print what
- *                          happened (`[drive] ok|fail …`): signin-builtin, signin-access, panel-commands
+ *                          happened (`[drive] ok|fail …`): signin-builtin, signin-access, panel-commands,
+ *                          terminal, voice (with --fake-media), direct-local
+ *   --fake-media           a made-up microphone (Chromium's fake device), granted without asking the
+ *                          system: the voice flow records without a person or a permission prompt
  *   --local-ports=<p,…>    the ports the first launch asks on this computer instead of the workspace's
  *   --devtools             allow the developer tools (View menu)
  *   --hidden               start in the tray, no window (launch at login passes it)
@@ -37,6 +40,7 @@ export type Flags = {
   localPorts?: number[];
   devtools: boolean;
   hidden: boolean;
+  fakeMedia: boolean;
 };
 
 export function parseFlags(argv: readonly string[]): Flags {
@@ -70,5 +74,6 @@ export function parseFlags(argv: readonly string[]): Flags {
     ...(value("local-ports") !== undefined ? { localPorts: ports } : {}),
     devtools: has("devtools"),
     hidden: has("hidden"),
+    fakeMedia: has("fake-media"),
   };
 }

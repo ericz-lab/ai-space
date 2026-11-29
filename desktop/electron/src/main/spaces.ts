@@ -36,9 +36,13 @@ export type Space = {
 
 export type SpacesOptions = { platform: Platform; version: string; cacheDir: string; log: (line: string) => void; onChange: (connId: string) => void };
 
+let fakeMicrophone = false;
+/** A developer run with Chromium's made-up microphone (`--fake-media`): the system is not asked. */
+export const useFakeMicrophone = () => void (fakeMicrophone = true);
+
 /** The system's microphone permission, asked for on macOS the first time. */
 export async function microphoneAllowed(platform: Platform): Promise<boolean> {
-  if (platform === "linux") return true;
+  if (platform === "linux" || fakeMicrophone) return true;
   try {
     const s = systemPreferences.getMediaAccessStatus("microphone");
     if (s === "granted") return true;

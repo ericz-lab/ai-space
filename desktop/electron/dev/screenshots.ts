@@ -21,7 +21,8 @@ const out = resolve(argv.find((a) => !a.startsWith("--")) ?? join(HERE, "dist", 
 const lang = arg("lang") ?? "en";
 const only = arg("only") ? new RegExp(arg("only")!) : null;
 await mkdir(out, { recursive: true });
-await buildElectron();
+// AI_SPACE_MINIFY=0 keeps the bundles readable (with AI_SPACE_CONSOLE=1, page errors name their line).
+await buildElectron({ minify: process.env.AI_SPACE_MINIFY !== "0" });
 
 const electron = join(HERE, "node_modules", ".bin", process.platform === "win32" ? "electron.cmd" : "electron");
 /** A port nothing listens on: the first launch finds no Space there. */
@@ -39,6 +40,8 @@ type Shot = {
   drive?: string;
   /** A second saved Space (for the switcher). */
   two?: boolean;
+  /** More flags for the run. */
+  extra?: string[];
 };
 
 async function shot(name: string, s: Shot): Promise<void> {
@@ -69,6 +72,7 @@ async function shot(name: string, s: Shot): Promise<void> {
         ...(s.open ? [`--open=${s.open}`] : []),
         ...(s.platform ? [`--platform=${s.platform}`] : []),
         ...(s.drive ? [`--drive=${s.drive}`] : []),
+        ...(s.extra ?? []),
       ],
       { stdout: "inherit", stderr: process.env.AI_SPACE_CONSOLE === "1" ? "inherit" : "pipe", env: { ...process.env, AI_SPACE_LOGIN_DRY: "1" } },
     );
@@ -102,4 +106,6 @@ for (const platform of ["win32", "linux"] as const) {
 await shot("drive-signin-builtin", { mode: "builtin", drive: "signin-builtin" });
 await shot("drive-signin-access", { mode: "access", drive: "signin-access" });
 await shot("drive-panel-commands", { drive: "panel-commands" });
+await shot("drive-terminal", { drive: "terminal" });
+await shot("drive-voice", { drive: "voice", extra: ["--fake-media"] });
 console.log(`[shots] ${out}`);

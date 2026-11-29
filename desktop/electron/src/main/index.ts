@@ -31,10 +31,11 @@ import { FileLog } from "./log.ts";
 import { AutostartLoginItem, DryLoginItem, ElectronLoginItem, type LoginItem } from "./login.ts";
 import { panelScript } from "./panel-commands.ts";
 import { handleScheme, registerScheme } from "./protocol.ts";
-import { guardPermissions, type Space, Spaces } from "./spaces.ts";
+import { guardPermissions, type Space, Spaces, useFakeMicrophone } from "./spaces.ts";
 import { StateHub } from "./state.ts";
 import { composeShot, SIGNIN_TAB, Views } from "./views.ts";
 import { background, createMainWindow } from "./window.ts";
+import { SocketBridge, trustSystemCertificates } from "./ws-bridge.ts";
 
 declare const __VERSION__: string;
 
@@ -62,6 +63,10 @@ if (flags.userData) {
   app.setAppLogsPath(join(resolve(flags.userData), "logs"));
 }
 if (flags.lang) app.commandLine.appendSwitch("lang", flags.lang === "zh" ? "zh-CN" : "en-US");
+if (flags.fakeMedia) {
+  app.commandLine.appendSwitch("use-fake-device-for-media-stream");
+  useFakeMicrophone();
+}
 registerScheme();
 
 const DIST = join(app.getAppPath(), "dist");
@@ -107,6 +112,7 @@ const loginItem: LoginItem =
         )
       : new ElectronLoginItem(app, process.platform);
 
+const sockets = new SocketBridge({ log: say });
 const spaces = new Spaces({
   platform,
   version: VERSION,
@@ -304,7 +310,7 @@ function openMainWindow(): void {
   });
   // A developer run can see what the pages say (the shell and each panel frame).
   if (process.env.AI_SPACE_CONSOLE === "1")
-    win.webContents.on("console-message", (e) => console.error(`[page ${e.frame?.url?.slice(0, 40) ?? ""}] ${e.level}: ${e.message}`));
+    win.webContents.on("console-message", (e) => console.error(`[page ${e.frame?.url?.slice(0, 40) ?? ""}] ${e.level}: ${e.message}${e.level === "error" ? ` (${e.sourceId.replace(/^.*\//, "")}:${e.lineNumber})` : ""}`));
   if (!quiet && !flags.hidden) win.once("ready-to-show", () => win?.show());
   if (quiet) {
     // A screenshot run draws a window nobody sees: shown fully transparent, inactive and letting every
@@ -445,6 +451,7 @@ const ctx: Ctx = {
       await Promise.all((id ? [spaces.get(id)] : spaces.all()).map((sp) => sp?.monitor.look()));
     },
     async signOut(id) {
+      sockets.closeSpace(id);
       await spaces.signOut(id);
       views.forget(id);
       await spaces.get(id)?.monitor.look();
@@ -554,6 +561,7 @@ app.on("second-instance", (_e, argv) => {
 app.on("before-quit", () => {
   quitting = true;
 });
+app.on("will-quit", () => sockets.closeAll());
 app.on("activate", () => showWindow());
 app.on("window-all-closed", () => {
   if (platform !== "darwin" && !settings.menuBar) app.quit();
@@ -574,6 +582,7 @@ async function start(): Promise<void> {
   });
   app.setAboutPanelOptions({ applicationName: BRAND.name, applicationVersion: VERSION, version: "" });
 
+  trustSystemCertificates(say);
   // The panel frames are of this client's own origins: only they get the microphone in the window's session.
   guardPermissions(session.defaultSession, platform, (url) => !!connOfUrl(url));
   handleScheme({
@@ -582,6 +591,7 @@ async function start(): Promise<void> {
     onSignIn: (id) => spaces.get(id)?.monitor.nudge(),
     onUnreachable: (id) => spaces.get(id)?.monitor.nudge(),
     onWrite: (id) => void spaces.get(id)?.monitor.look(),
+    sockets,
   });
   directOriginShim();
 
@@ -590,6 +600,10 @@ async function start(): Promise<void> {
   for (const c of connections.all()) spaces.ensure(c);
   connections.onChange(() => {
     const all = connections.all();
+    for (const sp of spaces.all()) {
+      const c = all.find((x) => x.id.toLowerCase() === sp.conn.id.toLowerCase());
+      if (!c || c.url !== sp.conn.url) sockets.closeSpace(sp.conn.id);
+    }
     spaces.prune(all);
     for (const c of all) spaces.ensure(c);
     if (selected && !connections.get(selected)) {
@@ -699,6 +713,49 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     const home = await panelFrame()?.executeJavaScript("!document.querySelector('.shell.wide')");
     out.push(`home ${home}`);
     return { ok: !!inbox && !!lib && !!home, detail: out.join(", ") };
+  }
+  if (name === "terminal") {
+    // The panel's own terminal window: a session, its socket (through ws-bridge.ts), typing, the echo.
+    const js = (code: string) => panelFrame()?.executeJavaScript(code);
+    runCommand("terminal");
+    await sleep(1500);
+    await js(`document.querySelector('.term .task-head .chat-hbtn')?.click()`);
+    await sleep(2000);
+    const open = await js(`!!document.querySelector('.term-tab.open')`);
+    const during = sockets.count;
+    await js(`(() => { const t = document.querySelector('.term-pane:not([hidden]) .xterm-helper-textarea') || [...document.querySelectorAll('.xterm-helper-textarea')].pop(); t.focus(); t.dispatchEvent(new InputEvent('input', { data: 'echo hello-desktop', inputType: 'insertText', bubbles: true })); })()`);
+    await sleep(1200);
+    const screen = String((await js(`[...document.querySelectorAll('.xterm-rows')].map((r) => r.innerText).join('\\n')`)) ?? "");
+    // Aborting the page's stream lets go of the Space's socket (Electron cancels the handler's stream).
+    const before = sockets.count;
+    await js(`(async () => { const a = (window.__driveAbort = new AbortController()); const t = await (await fetch('/api/terminal/sessions', { method: 'POST', body: '{}' })).json(); const r = await fetch('/_desktop/ws', { method: 'POST', body: JSON.stringify({ url: '/api/terminal/ws?ticket=' + t.ticket }), signal: a.signal }); await r.body.getReader().read(); })()`);
+    const peak = sockets.count;
+    await js(`window.__driveAbort.abort()`);
+    await sleep(1000);
+    const afterAbort = sockets.count;
+    // A panel loaded again (Reload): its sockets go with the page.
+    runCommand("reload");
+    await sleep(2500);
+    const afterReload = sockets.count;
+    const echoed = screen.includes("echo hello-desktop");
+    return {
+      ok: !!open && during === 1 && echoed && peak === before + 1 && afterAbort === before && afterReload === 0,
+      detail: `tab open ${open}; sockets ${during}; echo on screen ${echoed}; aborted stream ${before}→${peak}→${afterAbort}; after reload ${afterReload}`,
+    };
+  }
+  if (name === "voice") {
+    // The panel's own mic button in the command box: the microphone of this origin, its socket, the transcript.
+    const js = (code: string) => panelFrame()?.executeJavaScript(code);
+    const mic = String(await js(`navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => (s.getTracks().forEach((t) => t.stop()), 'granted'), (e) => e.name)`));
+    await js(`document.querySelector('.omni-mic.idle')?.click()`);
+    await sleep(2500);
+    const recording = String(await js(`document.querySelector('.omni-mic')?.className ?? 'none'`));
+    await js(`document.querySelector('.omni-mic')?.click()`);
+    await sleep(2500);
+    const text = String(await js(`document.querySelector('.omni-field')?.value ?? ''`));
+    const error = String(await js(`document.querySelector('.omni-error')?.innerText ?? ''`));
+    const bytes = Number(/Heard (\d+) bytes/.exec(text)?.[1] ?? 0);
+    return { ok: mic === "granted" && recording.includes("recording") && bytes > 0 && sockets.count === 0, detail: `microphone ${mic}; button ${recording}; field "${text}"${error ? `; error "${error}"` : ""}; sockets left ${sockets.count}` };
   }
   return { ok: false, detail: "unknown flow" };
 }
