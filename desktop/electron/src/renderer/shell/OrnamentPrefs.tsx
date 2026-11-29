@@ -44,6 +44,8 @@ export function FloatingBallPrefs() {
   if (!v) return null;
   const can = v.support === "full" || v.support === "xwayland";
   const note = v.support === "wayland" ? w.t("ballWayland") : v.support === "none" ? w.t("floatingBallNoDisplay") : v.support === "xwayland" ? w.t("ballXWayland") : undefined;
+  // How it stands on this desktop (docs/electron-desktop.md#on-the-desktop).
+  const mode = v.support === "full" ? w.t(s.platform === "darwin" ? "ballModeMac" : s.platform === "win32" ? "ballModeWin" : "ballModeX11") : undefined;
   return (
     <>
       <div className="setcard">
@@ -52,6 +54,7 @@ export function FloatingBallPrefs() {
           <input type="checkbox" role="switch" disabled={!can} checked={can && v.enabled} onChange={() => void space.invoke("floatingBall.set", { enabled: !v.enabled })} />
         </label>
         <p className="setnote">{w.t("floatingBallHint")}</p>
+        {mode && <p className="setnote">{mode}</p>}
         {note && <p className="setnote ornament-warn">{note}</p>}
       </div>
       <p className="setnote dk-lead ornament-subhead">{v.space ? w.t("ballSectionsFor", { name: v.space.name }) : w.t("ballNoSpace")}</p>

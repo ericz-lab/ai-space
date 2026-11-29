@@ -18,3 +18,5 @@
 .voice-try { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 /* Listening: the panel's microphone look (`.omni-mic.recording`). */
 .voice-try.on { background: var(--danger); border-color: transparent; color: #fff; animation: omni-pulse 1.2s ease-in-out infinite; }
+/* A portal shortcut as the system describes it ("Ctrl+Alt+Space"): a key cap. */
+.voice-key { font: 12px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; padding: 2px 8px; border-radius: 6px; background: var(--code-bg); white-space: nowrap; }
