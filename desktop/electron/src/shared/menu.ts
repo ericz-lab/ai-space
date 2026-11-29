@@ -124,7 +124,8 @@ export function buildMenu(s: MenuState): MenuSpec[] {
     id: "window",
     label: w("windowMenu"),
     ...(mac ? { role: "windowMenu" } : {}),
-    items: [cmd("main-window", w("mainWindow"), "Mod+0"), { type: "separator" }, { type: "role", role: "minimize", label: w("minimize") }, { type: "role", role: "zoom", label: w("zoom") }, ...extra("window")],
+    // macOS has no File menu: Close (Cmd+W, which hides the window) lives here.
+    items: [cmd("main-window", w("mainWindow"), "Mod+0"), ...(mac ? [cmd("close-window", w("closeTab"), "Mod+W")] : []), { type: "separator" }, { type: "role", role: "minimize", label: w("minimize") }, { type: "role", role: "zoom", label: w("zoom") }, ...extra("window")],
   });
 
   menus.push({ id: "help", label: w("helpMenu"), ...(mac ? { role: "help" } : {}), items: [cmd("documentation", w("documentation")), ...extra("help")] });

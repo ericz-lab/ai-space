@@ -12,6 +12,8 @@ import { type TrayActions, type TrayModel, trayTemplate } from "./tray-menu.ts";
 export type { TrayActions, TrayModel };
 
 export class AppTray {
+  /** The icon shown, and its menu, for a self-test run (src/main/selftest.ts) to look at and click. */
+  static current: { tray: Tray; menu: Menu } | null = null;
   private tray: Tray | null = null;
   constructor(
     private readonly assetsDir: string,
@@ -31,11 +33,14 @@ export class AppTray {
       if (!mac) this.tray.on("click", () => this.actions.open());
     }
     this.tray.setToolTip(m.tooltip);
-    this.tray.setContextMenu(Menu.buildFromTemplate(trayTemplate(m, this.actions)));
+    const menu = Menu.buildFromTemplate(trayTemplate(m, this.actions));
+    this.tray.setContextMenu(menu);
+    AppTray.current = { tray: this.tray, menu };
   }
 
   hide(): void {
     this.tray?.destroy();
     this.tray = null;
+    AppTray.current = null;
   }
 }

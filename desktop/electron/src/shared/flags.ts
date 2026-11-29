@@ -16,6 +16,8 @@
  *   --drive=<name>         with --screenshot: drive the window through a flow first and print what
  *                          happened (`[drive] ok|fail …`): signin-builtin, signin-access, panel-commands,
  *                          terminal, voice (with --fake-media), direct-local
+ *   --selftest             a visible run checks the window's life, the tray, the menus, links and a
+ *                          second launch, prints `[selftest] ok|fail …` and quits (dev/lifecycle.ts)
  *   --fake-media           a made-up microphone (Chromium's fake device), granted without asking the
  *                          system: the voice flow records without a person or a permission prompt
  *   --local-ports=<p,…>    the ports the first launch asks on this computer instead of the workspace's
@@ -41,6 +43,7 @@ export type Flags = {
   devtools: boolean;
   hidden: boolean;
   fakeMedia: boolean;
+  selftest: boolean;
 };
 
 export function parseFlags(argv: readonly string[]): Flags {
@@ -75,5 +78,6 @@ export function parseFlags(argv: readonly string[]): Flags {
     devtools: has("devtools"),
     hidden: has("hidden"),
     fakeMedia: has("fake-media"),
+    selftest: has("selftest"),
   };
 }

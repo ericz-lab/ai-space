@@ -1,0 +1,127 @@
+/**
+ * `--selftest` (src/shared/flags.ts): a visible run of the client checks what only a running app
+ * shows, as far as a program can drive it, and prints one line per check (`[selftest] ok|fail <name>:
+ * <what it found>`): the window shown, closing it hides it, the Dock (`activate`) and the tray's Open
+ * bring it back, the tray's menu and the application menu (their items, shortcuts and a click on
+ * each kind), a link given at launch, links and pages handed over by a second launch, a link to the
+ * running app (`open-url`), open at login, and Quit. dev/lifecycle.ts runs it against the fake Space
+ * and makes the second launches; it reads `[selftest] second <n>` as its cue.
+ *
+ * What a program cannot do here, a person checks: a real click on the Dock icon and on the menu bar
+ * icon, a shortcut typed on the keyboard (an application menu's key equivalents are handled by the
+ * system's menu, which a synthetic key event does not reach), and a link opened from another app.
+ */
+import { app, type BrowserWindow, Menu, type MenuItem } from "electron";
+import type { LoginItem } from "./login.ts";
+import { AppTray } from "./tray.ts";
+import type { Settings } from "../shared/settings.ts";
+
+export type SelftestHooks = {
+  win: () => BrowserWindow | null;
+  route: () => string;
+  go: (route: string) => void;
+  runCommand: (id: string) => void;
+  loginItem: LoginItem;
+  setLaunchAtLogin: (on: boolean) => Promise<unknown>;
+  settings: () => Settings;
+  panelEval: (code: string) => Promise<unknown>;
+  onSecondInstance: (fn: (argv: string[]) => void) => void;
+  quit: () => void;
+};
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const until = async (ok: () => boolean, ms = 5000) => {
+  for (let t = 0; t < ms && !ok(); t += 50) await sleep(50);
+  return ok();
+};
+const say = (ok: boolean, name: string, detail: string) => console.log(`[selftest] ${ok ? "ok" : "fail"} ${name}: ${detail}`);
+
+function items(menu: Menu): MenuItem[] {
+  return menu.items.flatMap((i) => [i, ...(i.submenu ? items(i.submenu) : [])]);
+}
+
+export async function selftest(h: SelftestHooks): Promise<void> {
+  const visible = () => !!h.win()?.isVisible();
+  const second: string[][] = [];
+  h.onSecondInstance((argv) => second.push(argv));
+
+  // The window comes up, on the link given at launch (dev/lifecycle.ts passes aispace://open?app=notes).
+  say(await until(visible, 10_000), "window shown", `visible ${visible()}, focused ${!!h.win()?.isFocused()}`);
+  const launched = await until(() => h.route() === "/app/app%3Anotes", 8000);
+  say(launched, "link at launch", `route ${h.route()}`);
+
+  // Closing hides it; the Dock brings it back (the `activate` a Dock click sends).
+  h.win()?.close();
+  await sleep(400);
+  const hidden = !!h.win() && !h.win()!.isDestroyed() && !visible();
+  say(hidden, "close hides", `window kept ${!!h.win() && !h.win()!.isDestroyed()}, visible ${visible()}`);
+  app.emit("activate");
+  say(await until(visible, 2000), "dock reopens", `visible ${visible()} after activate`);
+
+  // The tray: its menu, Open after a close, Preferences.
+  const tray = AppTray.current;
+  const labels = tray ? tray.menu.items.map((i) => (i.type === "separator" ? "—" : i.label)) : [];
+  say(!!tray && h.settings().menuBar, "tray shown", `menuBar ${h.settings().menuBar}; menu: ${labels.join(" | ")}`);
+  if (tray) {
+    h.win()?.close();
+    await sleep(300);
+    tray.menu.items[0]!.click();
+    say(await until(visible, 2000), "tray open", `${labels[0]} → visible ${visible()}`);
+    tray.menu.items.find((i) => /^Preferences/.test(i.label))?.click();
+    const prefs = await until(() => h.route().startsWith("/preferences"), 2000);
+    say(prefs, "tray preferences", `route ${h.route()}`);
+    h.go("/");
+  }
+
+  // The application menu: every command with a shortcut, then a click on a few of them.
+  const appMenu = Menu.getApplicationMenu();
+  const all = appMenu ? items(appMenu) : [];
+  const shortcuts = all.filter((i) => i.accelerator).map((i) => `${i.label} ${i.accelerator}`);
+  const accs = all.filter((i) => i.accelerator).map((i) => String(i.accelerator));
+  const unique = new Set(accs).size === accs.length;
+  const want = ["Preferences", "Inbox", "Chat", "Terminal", "Reload", "Open in Browser", "Main Window", "Home", "Screens"];
+  const missing = want.filter((w) => !all.some((i) => i.label.startsWith(w) && i.accelerator));
+  say(!!appMenu && unique && !missing.length, "app menu", `${appMenu?.items.map((m) => m.label).join(", ")}; ${accs.length} shortcuts, unique ${unique}${missing.length ? `; missing ${missing.join(", ")}` : ""}`);
+  console.log(`[selftest] shortcuts: ${shortcuts.join("; ")}`);
+  const click = (label: string) => all.find((i) => i.label.startsWith(label))?.click();
+  click("Inbox");
+  await sleep(1500);
+  const inbox = await h.panelEval("!!document.querySelector('.overlay:not(.off) [aria-label=Inbox]')").catch(() => false);
+  say(!!inbox, "menu inbox", `the panel's Inbox open ${inbox}`);
+  await h.panelEval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))").catch(() => {});
+  click("Preferences");
+  say(await until(() => h.route().startsWith("/preferences"), 2000), "menu preferences", `route ${h.route()}`);
+  click("Back to Space");
+  say(await until(() => h.route() === "/", 2000), "menu back to space", `route ${h.route()}`);
+  click("Close");
+  await sleep(400);
+  const closed = !visible();
+  click("Main Window");
+  say(closed && (await until(visible, 2000)), "menu close and main window", `hidden after Close ${closed}, shown after Main Window ${visible()}`);
+
+  // Open at login: the toggle reaches the login item (the dry one: nothing is registered with the system here).
+  await h.setLaunchAtLogin(true);
+  const on = await h.loginItem.get();
+  await h.setLaunchAtLogin(false);
+  const off = await h.loginItem.get();
+  say(on && !off && !h.settings().launchAtLogin, "open at login", `dry ${h.loginItem.dry}; on ${on}, then off ${!off}`);
+
+  // A link to the running app (macOS sends it as open-url).
+  app.emit("open-url", { preventDefault() {} }, "aispace://open?app=photos");
+  say(await until(() => h.route() === "/app/app%3Aphotos", 4000), "link to the running app", `route ${h.route()}`);
+
+  // Second launches: dev/lifecycle.ts starts them on cue; this instance gets their arguments.
+  h.go("/");
+  h.win()?.hide();
+  console.log("[selftest] second 1");
+  const a = await until(() => second.length >= 1, 20_000);
+  const linked = await until(() => h.route() === "/app/app%3Aledger" && visible(), 4000);
+  say(a && linked, "second launch with a link", `argv had ${second[0]?.find((x) => x.startsWith("aispace:")) ?? "no link"}; route ${h.route()}; visible ${visible()}`);
+  console.log("[selftest] second 2");
+  const b = await until(() => second.length >= 2, 20_000);
+  const paged = await until(() => h.route() === "/preferences/connections", 4000);
+  say(b && paged, "second launch with a page", `route ${h.route()}`);
+
+  console.log("[selftest] quitting");
+  h.quit();
+}

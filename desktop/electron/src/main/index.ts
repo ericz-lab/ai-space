@@ -31,6 +31,7 @@ import { FileLog } from "./log.ts";
 import { AutostartLoginItem, DryLoginItem, ElectronLoginItem, type LoginItem } from "./login.ts";
 import { panelScript } from "./panel-commands.ts";
 import { handleScheme, registerScheme } from "./protocol.ts";
+import { selftest } from "./selftest.ts";
 import { guardPermissions, type Space, Spaces, useFakeMicrophone } from "./spaces.ts";
 import { StateHub } from "./state.ts";
 import { composeShot, SIGNIN_TAB, Views } from "./views.ts";
@@ -553,10 +554,19 @@ app.on("open-url", (e, url) => {
   onLink(url);
 });
 for (const a of process.argv) if (/^aispace:/i.test(a)) pendingLinks.push(a);
+const secondListeners = new Set<(argv: string[]) => void>();
 app.on("second-instance", (_e, argv) => {
+  // A second launch hands over what it was asked: an `aispace://` link, a page, an entry to open.
   const link = argv.find((a) => /^aispace:/i.test(a));
+  const asked = parseFlags(argv);
   if (link) onLink(link);
-  else showWindow();
+  if (asked.route) showWindow(asked.route);
+  if (asked.open) {
+    showWindow();
+    openKey(asked.open);
+  }
+  if (!link && !asked.route && !asked.open) showWindow();
+  for (const l of secondListeners) l(argv);
 });
 
 app.on("before-quit", () => {
@@ -629,25 +639,49 @@ async function start(): Promise<void> {
     if (win && !win.isDestroyed()) win.webContents.send("state", s);
   });
   go(start === "/signin" ? "/" : start);
-  const whenLooked = (fn: (sp: Space) => void, tries = 0) => {
-    const sp = spaces.get(selected);
-    if (sp && sp.monitor.status.kind !== "connecting") return fn(sp);
-    if (tries < 100) setTimeout(() => whenLooked(fn, tries + 1), 100);
-  };
   if (start === "/signin") whenLooked((sp) => (views.signIn(sp), go("/signin")));
-  if (flags.open) {
-    const key = flags.open;
-    whenLooked((sp) => {
-      const entry = sp.monitor.apps.find((a) => `app:${a.ref}` === key);
-      if (entry) perform(openEntry(entry, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps, ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) }), sp.conn.id);
-      else say(`--open: no ${key}`);
-    });
-  }
+  if (flags.open) openKey(flags.open);
   if (flags.page === "library" || flags.page === "home") {
     const page = flags.page;
     whenLooked(() => setTimeout(() => runPanel({ page: page === "library" ? "library" : "home" }), 1500));
   }
   if (flags.screenshot) void screenshot(resolve(flags.screenshot));
+  if (flags.selftest) void runSelftest();
+}
+
+/** Once the Space on show has been looked at (or after ten seconds). */
+function whenLooked(fn: (sp: Space) => void, tries = 0): void {
+  const sp = spaces.get(selected);
+  if (sp && sp.monitor.status.kind !== "connecting") return fn(sp);
+  if (tries < 100) setTimeout(() => whenLooked(fn, tries + 1), 100);
+}
+
+/** `--open=app:<id>`: that entry of the Space on show, once its catalogue is in. */
+function openKey(key: string): void {
+  whenLooked((sp) => {
+    const entry = sp.monitor.apps.find((a) => `app:${a.ref}` === key);
+    if (entry) perform(openEntry(entry, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps, ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) }), sp.conn.id);
+    else say(`--open: no ${key}`);
+  });
+}
+
+/** `--selftest`: the window's life, the tray, the menus, links and a second launch, checked in a visible run (src/main/selftest.ts). */
+async function runSelftest(): Promise<void> {
+  await selftest({
+    win: () => win,
+    route: () => hub.get().route,
+    go,
+    runCommand,
+    loginItem,
+    setLaunchAtLogin: async (on) => {
+      await ctx.settings.set({ launchAtLogin: on });
+      return loginItem.set(on);
+    },
+    settings: () => settings,
+    panelEval: async (code) => panelFrame()?.executeJavaScript(code),
+    onSecondInstance: (fn) => secondListeners.add(fn),
+    quit: () => runCommand("quit"),
+  });
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
