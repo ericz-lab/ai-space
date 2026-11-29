@@ -32,7 +32,7 @@ import { describeSkillLinks, linkSkills } from "./space/skills.ts";
 import { applyEnvOverrides, loopbackUrl } from "./space/defaults.ts";
 import { localMachine, syncGuide } from "./space/guide.ts";
 import { TerminalService, TerminalStore, createTerminalRoutes, terminalWebSocket } from "./space/terminal/index.ts";
-import { Router, createRouterRoutes } from "./space/router/index.ts";
+import { Router, createDirectProbeRoutes, createRouterRoutes, directOriginRule } from "./space/router/index.ts";
 import { createLogsRoutes } from "./space/logs/index.ts";
 import { APP_HEADER, ROUTER_KEY_HEADER, UsageService, UsageStore, createUsageRoutes } from "./space/usage/index.ts";
 import { FeedbackService, FeedbackStore, PeerFeedbackSync, createFeedbackPeerServeRoutes, createFeedbackRoutes, deployFromOrigin, fixerModels, fixerPort, localFixer, peerFixer, todoSinkFor } from "./space/feedback/index.ts";
@@ -150,7 +150,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     env,
     name: config.name,
     handle: (_connection, meta, body, signal) => packageGateway.local(meta, body, signal),
-    open: (connection, meta) => packageGateway.openFor(connection.id, meta.app as string, meta.path ?? "/"),
+    open: (connection, meta) => packageGateway.openFor(connection.id, meta.app as string, meta.path ?? "/", { local: meta.local === true }),
     // Installed packages, then spec-1 apps with a service port, API-only (docs/app-packages.md#source-apps-over-a-connection).
     apps: () => [...packageStore.installed().filter((o) => packageRuntime.get(o.app)).map((o) => {
       const app = packageRuntime.get(o.app)!;
@@ -164,7 +164,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     const m = registry.get(app)?.manifest;
     return m && m.spec !== 2 && !isPackage(app) ? m.service?.port : undefined;
   };
-  if (config.packagePort !== undefined) packageGateway.start(config.packagePort, config.packageBaseUrl);
+  if (config.packagePort !== undefined) packageGateway.start(config.packagePort, config.packageBaseUrl, config.router.direct ? `https://${config.router.direct.domain}:${config.router.direct.port}` : undefined);
   packageLinks.refresh();
   const packageCatalogue = new RemoteCatalogue(packageLinks);
   setTimeout(() => void packageCatalogue.refresh(), 8000).unref();
@@ -440,6 +440,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     file: join(ws.run, "Caddyfile"),
     socket: join(ws.run, "caddy.sock"),
     logDir: join(ws.logs, "router"),
+    ...(config.packagePort !== undefined ? { packagePort: config.packagePort } : {}),
     log: (l) => console.error(`[router] ${l}`),
   });
 
@@ -567,6 +568,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const isLocalViewer = (req: Request, server: unknown) => localViewer(req, server, { on: config.localOpen, client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) });
   const panelRoutes = createPanelRoutes({
     localViewer: isLocalViewer,
+    ...(config.router.direct ? { direct: { origins: () => router.directOrigins(), space: packageStore.spaceId } } : {}),
     // "Add an app from a link" reads the page on whichever runtime this space has, as every other
     // model call does: a machine with only Codex has no `claude` to spawn.
     resolveLink: async (link) => {
@@ -876,6 +878,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createPackageOpenRoutes(packageGateway, config.apiToken, isLocalViewer)],
       ["owner", createRouterRoutes({ router })],
       ["owner", createUsageRoutes({ service: usage, knownApp: (app) => Boolean(registry.get(app)), routerKey })],
+      // The direct origin's probe (docs/router.md#the-direct-origin): through the router only, CORS for the panels allowed to ask.
+      ["public", createDirectProbeRoutes({ spaceId: packageStore.spaceId, routerKey, allowed: directOriginRule({ connections: () => packageConnections.list(), panelHost: config.router.panelHost, extra: config.router.direct?.origins }) })],
       ["owner", feedbackRoutes],
       ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name } })],
       ["owner", createTeamRoutes({
@@ -935,6 +939,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       "/_space/feedback/config": "public",
       "/_space/feedback/recent": "public",
       "/_space/feedback": "public",
+      // Probed from another Space's panel before any sign-in and with no access layer in front; it only names this Space.
+      "/_space/direct": "public",
       // Checked by the connection's own token and the remote space's id.
       "/api/connections/channel": "self",
       // What apps read about the space today (space-ops, ai-usage, ai-spark, voice-chat), with their app token.
@@ -990,7 +996,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // Each module types its own table; the merged one is a plain record, hence the cast.
     // A name this space does not know, without a credential, is refused (DNS rebinding; src/space/hosts.ts).
     routes: guardHosts(guardBrowserWrites(gateRoutes(routes, policies, { mode: config.auth, auth, operatorToken: config.apiToken, isAppCredential: async (t) => Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)) })), policies, {
-      rules: hostRules({ panelHost: config.router.panelHost, domain: config.router.domain, allowed: config.allowedHosts }),
+      rules: hostRules({ panelHost: config.router.panelHost, domain: config.router.domain, allowed: config.allowedHosts, ...(config.router.direct ? { direct: config.router.direct.domain } : {}) }),
       hasCredential: async (req) => {
         const t = bearer(req);
         if (!t) return false;

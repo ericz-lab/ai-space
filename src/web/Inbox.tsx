@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { type AppInfo, type InboxItem, type InboxSummary, dateTime, getJson, relTime, sendJson } from "./api.ts";
+import { useDirectHref } from "./direct.ts";
 import { type Key, localized, useLang } from "./i18n.ts";
 import { PAGE } from "./panel-link.ts";
 import { pollWhileVisible } from "./poll.ts";
@@ -23,6 +24,7 @@ const LEVEL_DOT: Record<InboxItem["level"], string> = { alert: "down", warn: "pa
 
 export default function Inbox({ open, onClose, onSummary }: { open: boolean; onClose: () => void; onSummary: (s: InboxSummary) => void }) {
   const { lang, t } = useLang();
+  const direct = useDirectHref();
   const [filter, setFilter] = useState<Filter>("all");
   const [app, setApp] = useState("");
   const [items, setItems] = useState<InboxItem[] | null>(null);
@@ -168,7 +170,7 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
                   {i.count > 1 && <p className="task-desc">{t("inbox.since", { n: i.count, at: dateTime(i.firstAt, lang) })}</p>}
                   <div className="inbox-actions">
                     {i.url && (
-                      <a className="inbox-pill" href={i.url} target="_blank" rel="noopener noreferrer">
+                      <a className="inbox-pill" href={direct(i.url)} target="_blank" rel="noopener noreferrer">
                         {t("inbox.openLink")} ↗
                       </a>
                     )}

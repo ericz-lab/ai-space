@@ -43,9 +43,12 @@ export class CaddyBackend {
     return true;
   }
 
-  /** Ask the running instance to load the file; throws with Caddy's last line on failure. */
-  async reload(): Promise<void> {
-    const r = await this.run([this.opts.bin, "reload", "--config", this.opts.file, "--adapter", "caddyfile", "--address", `unix/${this.opts.socket}`]);
+  /**
+   * Ask the running instance to load the file; throws with Caddy's last line on failure. `force`: even when
+   * the file is unchanged, which Caddy otherwise skips (a renewed certificate under the same name).
+   */
+  async reload(opts: { force?: boolean } = {}): Promise<void> {
+    const r = await this.run([this.opts.bin, "reload", "--config", this.opts.file, "--adapter", "caddyfile", "--address", `unix/${this.opts.socket}`, ...(opts.force ? ["--force"] : [])]);
     if (r.code !== 0) throw new Error(lastLine(r.stderr || r.stdout) || `caddy reload exited with ${r.code}`);
   }
 

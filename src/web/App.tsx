@@ -26,13 +26,14 @@ import ScreenNav, { PhoneNav } from "./ScreenNav.tsx";
 import { BUILTINS, type Builtin, HOME, type Screen, addScreen, entryKey, move, parseKey, pin, removeScreen, seedScreens, unpin } from "./screens.ts";
 import { canonicalItems, groupAgents, groupById, groupOf, preferredMachine } from "./agent-groups.ts";
 import { BUILTIN_ICONS, fmtDuration, getJson, recordOpen, relTime, repoUrl, sendJson, type AgentInfo, type AppInfo, type BuiltinIcons, type InboxSummary, type UsageKind, type UsageRow, type WidgetInfo } from "./api.ts";
-import { LANGS, type Lang, localized, saveLang, useLang, withLang } from "./i18n.ts";
+import { LANGS, type Lang, localized, saveLang, useLang } from "./i18n.ts";
 import { loadVoiceLanguage, saveVoiceLanguage, VOICE_LANGUAGES, type VoiceLanguageSetting } from "./voice.ts";
 import SettingsStatus from "./SettingsStatus.tsx";
 import { SECTION_LABEL, type SettingsSection, SettingsNav, saveSection, savedSection } from "./SettingsNav.tsx";
 import Packages from "./Packages.tsx";
 import FeedbackSettings from "./FeedbackSettings.tsx";
-import { backdropOf, previewAppearance, useAccentParam, useAppearance, withAccent } from "./theme.ts";
+import { backdropOf, previewAppearance, useAccentParam, useAppearance } from "./theme.ts";
+import { DirectContext, appHref, directLinks, loadDirectOpen, saveDirectOpen, useDirectSpaces } from "./direct.ts";
 import ThemeSettings from "./ThemeSettings.tsx";
 import { type DragProps, HEALTH, STATUS, Tile } from "./Tiles.tsx";
 import { WidgetArea } from "./WidgetArea.tsx";
@@ -115,6 +116,11 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   const { scheme } = useAppearance();
   // App pages get the accent of this browser's theme through `{accent}` (docs/ui-kit.md#accent).
   const accent = useAccentParam();
+  // This browser's opt-in to open the apps of its own computer there (direct.ts, docs/router.md#the-direct-origin).
+  const [directOpen, setDirectOpen] = useState(loadDirectOpen);
+  const directSpaces = useDirectSpaces(apps, directOpen);
+  const direct = useMemo(() => directLinks(apps, directSpaces), [apps, directSpaces]);
+  const appLink = (url: string) => appHref(url, { lang, accent, direct });
   const [editing, setEditing] = useState(false);
   // The screen an app added from a link is pinned to; `null` when added from the library.
   const [adding, setAdding] = useState<{ pinTo: string | null } | null>(null);
@@ -612,7 +618,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   };
   const appUrl = (name: string) => {
     const p = apps.find((a) => a.name === name && !a.peer && !a.connection);
-    return p?.url ? withAccent(withLang(p.url, lang), accent) : undefined;
+    return p?.url ? appLink(p.url) : undefined;
   };
 
   // Keys: ⌘K / Ctrl+K goes home and focuses the box there; ← and → move between screens and
@@ -722,7 +728,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
         }
       : undefined;
 
-  const entries = useMemo(() => libraryEntries({ apps, agents: shownAgents, widgets: prefs.noWidget ? [] : widgets, builtins, builtinPages: BUILTIN_PAGES }, lang, t, accent), [apps, shownAgents, widgets, builtins, prefs.noWidget, lang, t, accent]);
+  const entries = useMemo(() => libraryEntries({ apps, agents: shownAgents, widgets: prefs.noWidget ? [] : widgets, builtins, builtinPages: BUILTIN_PAGES }, lang, t, accent, direct), [apps, shownAgents, widgets, builtins, prefs.noWidget, lang, t, accent, direct]);
 
   /** Opens an agent's chat or one of the panel's own windows, from the library. */
   const openEntry = (key: string) => {
@@ -850,7 +856,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       icon={p.icon}
       fallback="📦"
       name={localized(lang, p).title}
-      href={p.url ? withAccent(withLang(p.url, lang), accent) : undefined}
+      href={p.url ? appLink(p.url) : undefined}
       onUse={p.url ? () => recordOpen("app", p.id, "panel") : undefined}
       editing={editing}
       onRemove={onRemove}
@@ -985,7 +991,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   settingsEscape.current = () => (settingsPage ? (settingsPage === "tasks" && tasksApp ? setTasksApp(null) : setSettingsPage(null)) : setPanel(null));
 
   return (
-    <>
+    <DirectContext.Provider value={direct}>
       <Backdrop />
       <div className={`shell${pos === -1 ? " wide" : ""}`}>
         {/* A phone has no dock: its buttons head the page instead (ScreenNav.tsx). */}
@@ -1120,6 +1126,11 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
                       </button>
                     )}
                     <label className="setrow">
+                      {t("settings.directOpen")}
+                      <input type="checkbox" role="switch" checked={directOpen} onChange={() => { saveDirectOpen(!directOpen); setDirectOpen(!directOpen); }} />
+                    </label>
+                    <p className="setnote">{t("settings.directOpenHelp")}</p>
+                    <label className="setrow">
                       {t("settings.language")}
                       <select className="setselect" value={lang} onChange={pickLang}>
                         {LANGS.map((l) => (
@@ -1225,6 +1236,6 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       {/* Mounted only while open: it reads the catalog when it mounts. */}
       {panel === "store" && <Store open onClose={close} onChange={storeChanged} openUrl={appUrl} />}
       <Chat open={panel === "chat"} agent={chatAgent} agents={agents} apps={apps} onClose={close} onSwitch={openChat} newTab={BUILTIN_PAGES && PAGE !== "chat"} session={pageSessionId ?? undefined} ask={ask} draft={draft} onTurnSettled={() => { void reload(); }} />
-    </>
+    </DirectContext.Provider>
   );
 }

@@ -149,6 +149,10 @@ export type AppInfo = {
   i18n?: I18n;
   icon: string;
   url?: string;
+  /** The app's direct site and its Space's id, for a browser on that machine (direct.ts, docs/router.md#the-direct-origin). */
+  direct?: { url: string; space: string };
+  /** The owning Space's id, for a package shared over a connection. */
+  spaceId?: string;
   repo?: string;
   status: "active" | "paused" | "archived";
   manifestOnly: boolean;

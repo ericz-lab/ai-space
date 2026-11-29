@@ -1,10 +1,11 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { isImgIcon, recordOpen, type AgentInfo, type AppInfo, type BuiltinIcons, type UsageRow, type WidgetInfo } from "./api.ts";
-import { type Key, type Lang, localized, searchKeyText, searchText, useLang, withLang } from "./i18n.ts";
+import { appHref, useDirectHref } from "./direct.ts";
+import { type Key, type Lang, localized, searchKeyText, searchText, useLang } from "./i18n.ts";
 import { pageHref } from "./panel-link.ts";
 import { BUILTINS, type Builtin, WIDGET_SIZES, type EntryKind, type Screen, entryKey, matches, parseKey } from "./screens.ts";
 import { Icon, Tile, Widget } from "./Tiles.tsx";
-import { useAccentParam, withAccent } from "./theme.ts";
+import { useAccentParam } from "./theme.ts";
 
 // The library: the screen left of home, with every app, agent and widget whether pinned or not.
 // One search over the three kinds and a filter by kind. By default a card opens its entry, like a
@@ -37,9 +38,12 @@ export type Entry = { key: string; kind: EntryKind; widget?: WidgetInfo; icon: s
 
 const titles = (x: { title: string; i18n?: Record<string, { title?: string } | undefined> }) => [x.title, ...Object.values(x.i18n ?? {}).map((e) => e?.title)].filter((n): n is string => !!n);
 
-/** Every app, built-in tile, agent and widget, in that order: the library's cards and the box's candidates. */
-export function libraryEntries(lists: { apps: AppInfo[]; agents: AgentInfo[]; widgets: WidgetInfo[]; builtins: BuiltinIcons; builtinPages?: boolean }, lang: Lang, t: (key: Key) => string, accent: string): Entry[] {
-  const open = (url: string) => withAccent(withLang(url, lang), accent);
+/**
+ * Every app, built-in tile, agent and widget, in that order: the library's cards and the box's candidates. `direct`:
+ * the panel's link rewriter for the apps of this browser's own computer (direct.ts).
+ */
+export function libraryEntries(lists: { apps: AppInfo[]; agents: AgentInfo[]; widgets: WidgetInfo[]; builtins: BuiltinIcons; builtinPages?: boolean }, lang: Lang, t: (key: Key) => string, accent: string, direct?: (url: string) => string): Entry[] {
+  const open = (url: string) => appHref(url, { lang, accent, direct });
   const out: Entry[] = [];
   for (const a of lists.apps) {
     const shown = localized(lang, a);
@@ -144,7 +148,8 @@ export default function Library({
     return () => clearTimeout(timer);
   }, [toast]);
 
-  const entries = useMemo(() => libraryEntries({ apps, agents, widgets, builtins, builtinPages }, lang, t, accent), [apps, agents, widgets, builtins, builtinPages, lang, t, accent]);
+  const direct = useDirectHref();
+  const entries = useMemo(() => libraryEntries({ apps, agents, widgets, builtins, builtinPages }, lang, t, accent, direct), [apps, agents, widgets, builtins, builtinPages, lang, t, accent, direct]);
 
   const kindOf = (e: Entry): Filter => (e.kind === "builtin" ? "app" : e.kind);
   const counts = useMemo(() => {

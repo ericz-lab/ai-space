@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { getJson, sendJson } from "./api.ts";
+import { useDirectHref } from "./direct.ts";
 import { useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
 import { requestId } from "./shortcuts.ts";
@@ -24,6 +25,7 @@ const spaceName = (c: Connection | undefined, id: string) => c?.alias || c?.remo
 
 export default function Packages({ onChange }: { onChange?: () => void }) {
   const { t } = useLang();
+  const direct = useDirectHref();
   // The section has a page of its own, so its rows start shown (as the Status section's do).
   const [open, setOpen] = useState(true), [data, setData] = useState<Catalogue | null>(null);
   const [connections, setConnections] = useState<Connection[]>([]), [operations, setOperations] = useState<Operation[]>([]);
@@ -83,7 +85,7 @@ export default function Packages({ onChange }: { onChange?: () => void }) {
   };
   const cards = (apps: App[], local: boolean) => apps.map((a) => (
     <div className="package-card" key={a.app}>
-      <div className="package-line"><b>{a.title}</b><span>{a.version}</span>{a.page !== false && <a href={a.url} target="_blank" rel="noopener noreferrer">{t("packages.open")}</a>}</div>
+      <div className="package-line"><b>{a.title}</b><span>{a.version}</span>{a.page !== false && <a href={a.url ? direct(a.url) : a.url} target="_blank" rel="noopener noreferrer">{t("packages.open")}</a>}</div>
       {a.offline && <p className="setnote">{t("packages.offline")}: {a.offline.features.join(" · ") || t("packages.none")}<br />{t("packages.online")}: {a.offline.online.join(" · ") || t("packages.none")}</p>}
       {local && <>
         <p className="setnote">{t(`packages.runtime.${a.state ?? "unavailable"}` as Parameters<typeof t>[0])}
