@@ -217,14 +217,16 @@ async function clickThrough(first: BrowserWindow, scale: number): Promise<void> 
   await sleep(500);
   const afterCorner = await clicks();
   const p1 = presses();
+  const throughAtCorner = selftestHooks.ball!.state().through;
   const r2 = await cue("click", { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2), scale });
   await sleep(500);
   const afterBall = await clicks();
   const p2 = presses();
+  const throughAtBall = selftestHooks.ball!.state().through;
   if (r1.skip || r2.skip) console.log("[desktop] skipped the real clicks");
   else {
     say(p1 === p0, "a real click on the ball's transparent corner does not reach the ball", `the ball's presses ${p0} → ${p1}`);
-    say(p2 === p1 + 1, "a real click on the ball reaches the ball", `the ball's presses ${p1} → ${p2}`);
+    say(p2 === p1 + 1, "a real click on the ball reaches the ball", `the ball's presses ${p1} → ${p2}; letting clicks through (forwarding) after the corner ${throughAtCorner}, after the ball ${throughAtBall}`);
     say(!ball.isFocused(), "a real click on the ball does not take the keyboard", `ball focused ${ball.isFocused()}`);
     if (wm) {
       say(afterCorner === 1, "the corner's click reaches the window under the ball", `${await where()}`);

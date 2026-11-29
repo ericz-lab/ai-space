@@ -3,7 +3,7 @@
 #
 #   windows.ps1 key-hold <ms> [altgr]       Right Alt held for <ms> (with altgr: Left Ctrl first, as an
 #                                           AltGr keyboard layout sends it), then released
-#   windows.ps1 pointer <x> <y> [click]     the cursor to x,y (physical pixels), then a left click
+#   windows.ps1 pointer <x> <y> [click]     the pointer moved to x,y (physical pixels) by SendInput, then a left click
 #   windows.ps1 inspect <hwnd>              the window's extended styles, the window in front, its DPI
 #
 # Only for the test's own windows on a runner's desktop: it never runs on a person's computer.
@@ -28,6 +28,21 @@ public static uint Key(ushort vk, ushort scan, uint flags) {
   i[0].type = 1; i[0].u.ki.wVk = vk; i[0].u.ki.wScan = scan; i[0].u.ki.dwFlags = flags;
   return SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
 }
+[DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+// The pointer moved by an input event (absolute, over the whole virtual desktop): what a mouse sends, so the
+// low-level hook Electron forwards an ignoring window's moves through sees it (SetCursorPos makes no event).
+public static uint MoveTo(int x, int y) {
+  int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
+  var i = new INPUT[1];
+  i[0].type = 0;
+  i[0].u.mi.dx = (int)Math.Round((x - vx) * 65535.0 / Math.Max(1, vw - 1));
+  i[0].u.mi.dy = (int)Math.Round((y - vy) * 65535.0 / Math.Max(1, vh - 1));
+  i[0].u.mi.dwFlags = 0x0001 | 0x4000 | 0x8000;
+  var sent = SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
+  // The normalised position can round a pixel off: exactly there after the event.
+  SetCursorPos(x, y);
+  return sent;
+}
 public static uint Mouse(uint flags) {
   var i = new INPUT[1];
   i[0].type = 0; i[0].u.mi.dwFlags = flags;
@@ -48,12 +63,12 @@ switch ($action) {
     "sent $sent"
   }
   'pointer' {
-    $null = $T::SetCursorPos([int]$a1, [int]$a2)
+    $null = $T::MoveTo([int]$a1, [int]$a2)
     if ($a3 -eq 'click') {
       Start-Sleep -Milliseconds 300
       # A small move first, so a window that lets clicks through by forwarded moves has seen the pointer there.
-      $null = $T::SetCursorPos([int]$a1 + 1, [int]$a2)
-      $null = $T::SetCursorPos([int]$a1, [int]$a2)
+      $null = $T::MoveTo([int]$a1 + 1, [int]$a2)
+      $null = $T::MoveTo([int]$a1, [int]$a2)
       Start-Sleep -Milliseconds 300
       $null = $T::Mouse(0x2)
       Start-Sleep -Milliseconds 80
