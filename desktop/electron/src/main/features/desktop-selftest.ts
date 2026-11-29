@@ -123,11 +123,18 @@ async function run(platform: string, status: () => string | undefined, notesKey:
       const w = shape.length ? Math.max(...shape.map((r) => r.x + r.width)) - Math.min(...shape.map((r) => r.x)) : 0;
       say(shape.length > 0 && w >= 52 && w <= 60, "clicks through outside the ball (input shape)", `${shape.length} strips, ${w} px wide, in a ${win.getBounds().width} px window`);
     } else {
-      wc.sendInputEvent({ type: "mouseMove", x: 1, y: 1 });
-      const through = await until(() => ball.state().through === true, 2000);
-      wc.sendInputEvent({ type: "mouseMove", x: Math.round(half), y: Math.round(half) });
-      const back = await until(() => ball.state().through === false, 2000);
-      say(through && back, "clicks through outside the ball (the page's hit test)", `corner → through ${through}; ball → takes the pointer ${back}`);
+      // The page's move, sent again until its hit test answers: on a macOS runner one move, sent just
+      // after the window shrank back from the dial, once went unanswered for 2 s.
+      const moveUntil = async (x: number, y: number, ok: () => boolean) => {
+        for (let t = 0; t < 3000 && !ok(); t += 250) {
+          wc.sendInputEvent({ type: "mouseMove", x, y });
+          await until(ok, 250);
+        }
+        return ok();
+      };
+      const through = await moveUntil(1, 1, () => ball.state().through === true);
+      const back = await moveUntil(Math.round(half), Math.round(half), () => ball.state().through === false);
+      say(through && back, "clicks through outside the ball (the page's hit test)", `corner → through ${through}; ball → takes the pointer ${back}; window ${JSON.stringify(win.getBounds())}, open ${ball.state().open}`);
       await until(() => !ball.state().open, 3000);
     }
 
