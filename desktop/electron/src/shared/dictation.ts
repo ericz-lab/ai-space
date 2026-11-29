@@ -301,8 +301,11 @@ export function textTargets(body: unknown): CaptureTarget[] {
 /** A target's name in the client's language. */
 export const targetTitle = (t: CaptureTarget, lang: string) => t.i18n?.[lang]?.title || t.title;
 
-/** The note's app: the one chosen for this Space while it still takes words, else the first. */
-export const captureTarget = (targets: readonly CaptureTarget[], chosen: string | undefined) => targets.find((t) => t.id === chosen) ?? targets[0];
+/** Every Space's own target: an order for its Director (docs/orders.md#the-capture-target), the spoken note's default. */
+export const ORDERS_TARGET = "space/order";
+
+/** The note's app: the one chosen for this Space while it still takes words, else Orders when the Space has it, else the first. */
+export const captureTarget = (targets: readonly CaptureTarget[], chosen: string | undefined) => targets.find((t) => t.id === chosen) ?? targets.find((t) => t.id === ORDERS_TARGET) ?? targets[0];
 
 /** A target that takes pictures as well as words. */
 export const takesImage = (t: CaptureTarget) => !!t.kinds?.includes("image");

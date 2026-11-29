@@ -13,6 +13,8 @@
  *                             panel.html, panel.js, panel.css, served at aispace-ui://space-<id>/
  *                             (the page) and /_desktop/ (its files); quick-chat.html, .js, .css beside
  *                             them: Quick Chat's page, the panel's chat (src/renderer/quick-chat/)
+ *   native/                   native/ as it is: what runs beside the client on one system (Windows'
+ *                             foreground watch, native/win32/foreground.ps1)
  *   voice-overlay.cjs, renderer/voice/
  *                             the voice overlay's bridge and page (src/preload/voice-overlay.ts,
  *                             src/renderer/voice/), loaded from disk in a session of its own
@@ -83,6 +85,8 @@ export async function buildElectron(opts: { minify?: boolean } = {}): Promise<st
   await cp(join(src, "renderer", "panel", "panel.html"), join(panel, "panel.html"));
   await buildOverlays(src, shell, o);
   await cp(join(src, "renderer", "quick-chat", "quick-chat.html"), join(panel, "quick-chat.html"));
+  // What the client runs beside itself on one system (native/: scripts, no binaries), unpacked from the asar by package.ts.
+  await cp(join(HERE, "native"), join(DIST, "native"), { recursive: true });
   console.error(`[electron] built ${version} → ${DIST}`);
   return DIST;
 }

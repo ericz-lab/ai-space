@@ -34,8 +34,9 @@
  *   --quick-chat-shot=<s>  with --screenshot: the picture is of Quick Chat, driven to a state first
  *                          (empty, typed, streaming, approval, picker)
  *
- * Not a developer flag: `--dictate` toggles voice input (features/voice.ts). Asked alone, at the first
- * launch or a second one, it and `--quick-chat` leave the main window as it is (`windowless`).
+ * Not developer flags: `--dictate` toggles voice input and `--note` a spoken note (features/voice.ts).
+ * Asked alone, at the first launch or a second one, they and `--quick-chat` leave the main window as
+ * it is (`windowless`).
  */
 import type { Platform } from "./platform.ts";
 
@@ -61,6 +62,7 @@ export type Flags = {
   fakeMedia: boolean;
   selftest: boolean;
   dictate: boolean;
+  note: boolean;
   quickChat: boolean;
   quickChatShot?: string;
 };
@@ -103,18 +105,19 @@ export function parseFlags(argv: readonly string[]): Flags {
     fakeMedia: has("fake-media"),
     selftest: has("selftest"),
     dictate: has("dictate"),
+    note: has("note"),
     quickChat: has("quick-chat"),
     ...(/^[a-z-]{1,32}$/.test(value("quick-chat-shot") ?? "") ? { quickChatShot: value("quick-chat-shot") } : {}),
   };
 }
 
 /**
- * A launch that asks only for what has a window of its own or none, `--dictate` (voice input) or
- * `--quick-chat`, with no `aispace://` link, `--route` or `--open` beside it: it shows no main
+ * A launch that asks only for what has a window of its own or none, `--dictate` (voice input),
+ * `--note` (a spoken note) or `--quick-chat`, with no `aispace://` link, `--route` or `--open` beside it: it shows no main
  * window (at the first launch the window is made hidden), so dictated words go into the app in
  * front and Quick Chat opens alone.
  */
 export function windowless(argv: readonly string[]): boolean {
   const f = parseFlags(argv);
-  return (f.dictate || f.quickChat) && !f.route && !f.open && !argv.some((a) => /^aispace:/i.test(a));
+  return (f.dictate || f.note || f.quickChat) && !f.route && !f.open && !argv.some((a) => /^aispace:/i.test(a));
 }

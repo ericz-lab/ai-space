@@ -93,9 +93,24 @@ export function showOverlay(win: BrowserWindow, quiet: boolean): void {
     win.setOpacity(0);
     win.setIgnoreMouseEvents(true);
   }
+  const asked = win.getBounds();
   win.showInactive();
   // Some window managers drop the level on show.
   win.setAlwaysOnTop(true, "floating");
+  // And some place a new window themselves once it is mapped (weston's XWayland centres it): its own place again.
+  if (process.platform === "linux") holdPlace(win, asked);
+}
+
+/** Linux: the window's place again while the window manager may still move a newly mapped window (looked at for 1.5 s). */
+export function holdPlace(win: BrowserWindow, asked: { x: number; y: number; width: number; height: number }): void {
+  for (const ms of [100, 300, 700, 1500])
+    setTimeout(() => {
+      if (win.isDestroyed()) return;
+      const now = win.getBounds();
+      // Moved since by the ornament itself (a drag, the dial): that place is its own.
+      if (now.width !== asked.width || now.height !== asked.height) return;
+      if (now.x !== asked.x || now.y !== asked.y) win.setBounds(asked);
+    }, ms);
 }
 
 /**

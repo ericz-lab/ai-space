@@ -18,7 +18,8 @@
  * installer, the Linux .desktop file). macOS gets the microphone's usage text (a Space's voice
  * input, and holding a key to talk in any app) and the entitlement a signed, hardened build needs
  * to open it. The native key hook of voice (uiohook-napi, src/main/voice-keys.ts) ships its
- * prebuilt .node files; they are unpacked from the asar (a native module cannot load from inside it).
+ * prebuilt .node files; they are unpacked from the asar (a native module cannot load from inside it),
+ * as is dist/native/ (Windows' foreground watch, a PowerShell script PowerShell must read from disk).
  *
  * The Server goes inside, as one file (docs/electron-desktop.md#this-computers-space): for each
  * system and CPU packaged, release/server.ts builds its archive into build/space/<os>-<arch>/ (or
@@ -84,7 +85,7 @@ export function config(version: string, iconDir: string): Configuration {
     protocols: [{ name: BRAND.name, schemes: ["aispace"] }],
     extraMetadata: { name: BRAND.executable, productName: BRAND.name, version, main: "dist/main.cjs" },
     asar: true,
-    asarUnpack: ["**/node_modules/uiohook-napi/**"],
+    asarUnpack: ["**/node_modules/uiohook-napi/**", "dist/native/**"],
     // The Server payload of the system and CPU being packaged (electron-builder fills in ${os} and ${arch}).
     extraResources: [{ from: "build/space/${os}-${arch}", to: "space", filter: ["payload.json", "*.tar.gz"] }],
     artifactName: `${BRAND.executable}-desktop-\${version}-\${os}-\${arch}.\${ext}`,

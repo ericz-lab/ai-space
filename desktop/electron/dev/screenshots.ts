@@ -162,6 +162,9 @@ for (const platform of ["win32", "linux"] as const) {
   await shot(`first-launch-${platform}`, { platform, mode: "none" });
   await shot(`preferences-voice-${platform}`, { platform, route: "/preferences/voice", wait: 2500, settings: { features: { voice: { dictation: true, notes: true } } } });
 }
+// A Wayland session's Preferences › Voice (`--lang=zh` for Chinese): the portal's shortcuts bound, and no portal (the --note command).
+for (const portal of ["bound", "unavailable"] as const)
+  await shot(`preferences-voice-wayland-${portal}`, { platform: "linux", route: "/preferences/voice", wait: 2500, extra: ["--key-session=wayland", `--portal-shot=${portal}`], settings: { features: { voice: { dictation: true, notes: true } } } });
 for (const theme of ["light", "dark"] as const) {
   for (const state of ["empty", "draft", "streaming", "approval", "replied", "picker"]) await shot(`quick-chat-${state}-${theme}`, { theme, quickChat: state, two: state === "picker" });
 }

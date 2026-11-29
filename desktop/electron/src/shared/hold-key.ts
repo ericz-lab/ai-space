@@ -180,3 +180,150 @@ export function toggleAction(busy: "idle" | "asking" | "recording" | "finishing"
       return "none";
   }
 }
+
+/** `ai-space --note`: the same toggle for a spoken note (a Wayland desktop without the portal's shortcuts, or any desktop shortcut). */
+export const noteToggleAction = toggleAction;
+
+// ---------------------------------------------------------------- Windows: AltGr
+
+/** libuiohook's Left Ctrl (VC_CONTROL_L). */
+export const HOOK_CTRL_L = 0x001d;
+/** How close before Right Alt's down the made-up Left Ctrl of AltGr comes (Windows sends both at once). */
+export const ALTGR_WINDOW_MS = 30;
+
+/**
+ * On a keyboard layout with AltGr (German, French, Polish, …), Windows reports Right Alt as Left
+ * Ctrl + Right Alt: a Left Ctrl down comes just before every Right Alt down (and its repeats), and
+ * its up with Right Alt's. Fed to the hold rules as they come, that Left Ctrl would make every hold of
+ * Right Alt a combination, so nothing would ever record. This filter drops the made-up Left Ctrl
+ * while Right Alt is down and says that the layout has AltGr (Preferences then offers Right Ctrl,
+ * since AltGr with a letter types a character there). A real Left Ctrl, pressed on its own or more
+ * than 30 ms before Right Alt, passes.
+ */
+export class AltGrFilter {
+  /** A Left Ctrl down held back: AltGr's, if Right Alt follows at once. */
+  private pending: number | null = null;
+  /** A real Left Ctrl, given to the rules, is down: its repeats pass. */
+  private realCtrl = false;
+  /** AltGr's made-up Left Ctrl is down: its repeats and its up are dropped. */
+  private phantom = false;
+  /** Right Alt is down as AltGr. */
+  private altGrAlt = false;
+  /** Seen at least once: this layout makes Right Alt into AltGr. */
+  seen = false;
+
+  /** Which events go on to the hold rules, in order (a held-back Left Ctrl down is given back when it was real). */
+  feed(code: number, down: boolean, at: number): { code: number; down: boolean }[] {
+    if (code === HOOK_CTRL_L) {
+      if (down) {
+        if (this.realCtrl) return [{ code, down }];
+        if (this.phantom || this.altGrAlt) {
+          this.phantom = true;
+          return [];
+        }
+        if (this.pending === null) this.pending = at;
+        return [];
+      }
+      if (this.phantom) {
+        this.phantom = false;
+        return [];
+      }
+      if (this.pending !== null) {
+        this.pending = null;
+        return [
+          { code, down: true },
+          { code, down: false },
+        ];
+      }
+      this.realCtrl = false;
+      return [{ code, down: false }];
+    }
+    const out: { code: number; down: boolean }[] = [];
+    if (this.pending !== null) {
+      if (code === HOOK_CODE.rightAlt && down && at - this.pending <= ALTGR_WINDOW_MS) {
+        this.phantom = true;
+        this.altGrAlt = true;
+        this.seen = true;
+      } else {
+        this.realCtrl = true;
+        out.push({ code: HOOK_CTRL_L, down: true });
+      }
+      this.pending = null;
+    }
+    if (code === HOOK_CODE.rightAlt && !down) this.altGrAlt = false;
+    out.push({ code, down });
+    return out;
+  }
+
+  /** A Left Ctrl held back longer than the window is a real one: give it to the rules. */
+  flush(at: number): { code: number; down: boolean }[] {
+    if (this.pending === null || at - this.pending <= ALTGR_WINDOW_MS) return [];
+    this.pending = null;
+    this.realCtrl = true;
+    return [{ code: HOOK_CTRL_L, down: true }];
+  }
+}
+
+// ---------------------------------------------------------------- macOS: the modifier state, read while a hold lasts
+
+/** NX_DEVICE*KEYMASK: the one key's own bit in CGEventSourceFlagsState (device-dependent flags). */
+export const MAC_DEVICE_BIT: Partial<Record<HoldKeyId, number>> = { rightOption: 0x40, rightCommand: 0x10 };
+
+/**
+ * One reading of the modifier flags while a key is held (macOS, `CGEventSourceFlagsState` of the
+ * HID system): `up` once the key's own bit, seen set during this hold, has been clear for two
+ * readings in a row. A hold whose bit was never seen set says nothing (a system that does not
+ * report the device bits never ends a hold early).
+ */
+export class FlagsProbe {
+  private seenDown = false;
+  private clear = 0;
+  constructor(private readonly bit: number) {}
+  read(flags: number): "down" | "up" | "unknown" {
+    if (flags & this.bit) {
+      this.seenDown = true;
+      this.clear = 0;
+      return "down";
+    }
+    if (!this.seenDown) return "unknown";
+    this.clear++;
+    return this.clear >= 2 ? "up" : "down";
+  }
+}
+
+// ---------------------------------------------------------------- Wayland: the portal's shortcuts as a held key
+
+/**
+ * The portal's `Activated` and `Deactivated` as a key's down and up. A backend that reports no
+ * release (never a `Deactivated`) turns the shortcut into a toggle: a second press, more than 150 ms
+ * after the last, ends the hold; closer ones are the key's repeats.
+ */
+export class PortalHold {
+  private down = false;
+  private releases = false;
+  private last = 0;
+  feed(activated: boolean, at: number): "down" | "up" | "none" {
+    if (!activated) {
+      this.releases = true;
+      if (!this.down) return "none";
+      this.down = false;
+      return "up";
+    }
+    const gap = at - this.last;
+    this.last = at;
+    if (!this.down) {
+      this.down = true;
+      return "down";
+    }
+    if (this.releases || gap < 150) return "none";
+    this.down = false;
+    return "up";
+  }
+  /** The backend has been seen to report releases. */
+  get holds(): boolean {
+    return this.releases;
+  }
+  reset(): void {
+    this.down = false;
+  }
+}

@@ -46,9 +46,10 @@ import {
   slotValue,
   CLOSE_TICKS,
 } from "../../shared/floating-ball.ts";
-import { circleStrips, type OrnamentShot, overlaySupport, overlayUsable, parseOrnamentShot } from "../../shared/overlay.ts";
+import { circleStrips, type OrnamentShot, overlaySupport, overlayUsable, parseOrnamentShot, type Rect } from "../../shared/overlay.ts";
 import type { Ctx, Feature } from "../ctx.ts";
 import { createOverlay, onCall, onMessage, passThrough, setInputShape, showOverlay } from "../overlay-window.ts";
+import { desktopSelftest, selftestHooks } from "../selftest-hooks.ts";
 
 declare module "../../shared/ipc.ts" {
   interface Invokes {
@@ -90,6 +91,10 @@ class FloatingBall {
   private readonly catalogues = new Map<string, { at: number; catalogue: Catalogue; loading?: boolean }>();
   private readonly support: ReturnType<typeof overlaySupport>;
   private readonly shot: OrnamentShot | undefined;
+  /** What the window was last told: clicks through (forwarding), its input shape (Linux). The desktop self-test reads them. */
+  private through: boolean | null = null;
+  private lastShape: Rect[] | null = null;
+  private presses = 0;
 
   constructor(private readonly ctx: Ctx) {
     this.support = overlaySupport(ctx.platform, process.env, process.argv);
@@ -153,6 +158,7 @@ class FloatingBall {
     this.publish();
     void this.catalogue();
     this.sync();
+    if (desktopSelftest()) selftestHooks.ball = { win: () => this.win, again: () => (this.hide(), this.sync()), state: () => ({ open: this.open, through: this.through, shape: this.ctx.platform === "linux" ? this.lastShape : null, origin: this.origin, presses: this.presses }) };
   }
 
   // ------------------------------------------------------------ the window
@@ -205,7 +211,7 @@ class FloatingBall {
       this.expand(dragging === true);
       return true;
     });
-    onMessage(win, "ball.pass", (_e, through) => passThrough(win, ctx.platform, through === true));
+    onMessage(win, "ball.pass", (_e, through) => this.pass(win, through === true));
     onMessage(win, "ball.dragEnd", () => {
       this.dragging = false;
       this.push();
@@ -239,7 +245,13 @@ class FloatingBall {
     if (!this.win) return;
     const size = this.open ? DIAL_WINDOW : this.win.getBounds().width;
     const r = this.open ? DIAL_DIAMETER / 2 : DIAMETER / 2;
-    setInputShape(this.win, this.ctx.platform, circleStrips(size / 2, size / 2, r + 2));
+    this.lastShape = circleStrips(size / 2, size / 2, r + 2);
+    setInputShape(this.win, this.ctx.platform, this.lastShape);
+  }
+
+  private pass(win: BrowserWindow, through: boolean): void {
+    this.through = through;
+    passThrough(win, this.ctx.platform, through);
   }
 
   /** What the page draws. */
@@ -286,7 +298,7 @@ class FloatingBall {
     this.center = dialCenter(mid, displayAt(mid, all, primary).workArea);
     this.open = true;
     w.setBounds(dialWindow(this.center));
-    passThrough(w, this.ctx.platform, false);
+    this.pass(w, false);
     this.shape();
     void this.catalogue();
     this.push();
@@ -302,7 +314,7 @@ class FloatingBall {
     if (at) this.origin = { x: Math.round(at.x - DIAMETER / 2), y: Math.round(at.y - DIAMETER / 2) };
     if (this.win) {
       this.win.setBounds(ballWindow(this.origin));
-      passThrough(this.win, this.ctx.platform, false);
+      this.pass(this.win, false);
     }
     this.shape();
     this.push();
@@ -329,6 +341,7 @@ class FloatingBall {
 
   /** A press: a drag once it moves (the window follows the pointer, read by the main process so it never depends on the page's events), else a click. */
   private startPress(): void {
+    this.presses++;
     if (this.press) return;
     const pressed = screen.getCursorScreenPoint();
     const p = { pressed, start: this.origin, moved: false, timer: setInterval(() => this.follow(), 16) };

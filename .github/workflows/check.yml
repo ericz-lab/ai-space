@@ -1,5 +1,6 @@
-# The checks every change must pass (AGENTS.md#validation), the Electron desktop client's checks, build
-# and unpacked package on each system, and the phone clients' tests and build.
+# The checks every change must pass (AGENTS.md#validation), the Electron desktop client's checks, build,
+# unpacked package and desktop self-test (the floating ball, the hold-to-speak key) on each system, and
+# the phone clients' tests and build.
 # Also called by release.yml before anything is packaged.
 name: check
 
@@ -110,6 +111,74 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}bun release/electron.ts --dir
+
+  # The floating ball and the hold-to-speak key on each system, in a real client on the runner's own
+  # desktop (dev/desktop-selftest.ts, docs/electron-desktop.md#per-system-support): the ball's window
+  # (always on top, never focused, its place), the dial on a real pointer, clicks through its corner, and
+  # a note sent by a real key held (SendInput on Windows, XTEST on X11, the portal's shortcut on Wayland;
+  # on macOS the key is fed in, since posting keys needs Accessibility) to a fake Space's Orders.
+  electron-desktop:
+    name: Electron desktop ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            name: linux-x11
+          - runner: ubuntu-24.04
+            name: linux-wayland
+          - runner: macos-26
+            name: macos
+          - runner: windows-2025
+            name: windows
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: desktop/electron
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/electron
+            ~/Library/Caches/electron
+            ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/electron/bun.lock') }}
+      - name: a desktop for the client (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends xvfb x11-utils openbox weston xwayland xdg-desktop-portal dbus-daemon
+      - name: X11 (Xvfb and openbox, a window manager that keeps a window above)
+        if: matrix.name == 'linux-x11'
+        working-directory: desktop/electron
+        run: |
+          export XDG_SESSION_TYPE=x11
+          xvfb-run -a -s "-screen 0 1600x1000x24" sh -c 'openbox & sleep 2; bun dev/desktop-selftest.ts'
+      - name: Wayland (headless weston with XWayland; the real xdg-desktop-portal)
+        if: matrix.name == 'linux-wayland'
+        working-directory: desktop/electron
+        run: |
+          export XDG_RUNTIME_DIR=$(mktemp -d) && chmod 700 "$XDG_RUNTIME_DIR"
+          weston --backend=headless --renderer=pixman --width=1600 --height=1000 --xwayland --socket=ci-wl > "$RUNNER_TEMP/weston.log" 2>&1 &
+          for i in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/ci-wl" ] && ls /tmp/.X11-unix/X* >/dev/null 2>&1 && break; sleep 0.2; done
+          export WAYLAND_DISPLAY=ci-wl DISPLAY=:$(ls /tmp/.X11-unix | sed -n 's/^X//p' | sort -n | tail -1)
+          bun dev/portal-check.ts
+          bun dev/desktop-selftest.ts --wayland
+      - name: macOS and Windows (the runner's own desktop)
+        if: runner.os != 'Linux'
+        working-directory: desktop/electron
+        run: bun dev/desktop-selftest.ts
+      - if: failure() && matrix.name == 'linux-wayland'
+        run: cat "$RUNNER_TEMP/weston.log" || true
 
   android:
     name: Android client

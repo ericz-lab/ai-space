@@ -10,7 +10,7 @@
  *   hit test on the forwarded moves.
  * - Windows: a tool window (`type: "toolbar"`: not in the taskbar, not in Alt+Tab), not focusable,
  *   always on top; clicks pass through the same way.
- * - Linux on X11 (or XWayland, when the client was started with `--ozone-platform=x11`): kept above
+ * - Linux on X11 (or XWayland: in a Wayland session the client starts itself with `--ozone-platform=x11`): kept above
  *   by the window manager; Electron cannot forward ignored mouse moves there, so the window's input
  *   shape (`setShape`) is cut to what it draws instead. A native Wayland window can neither keep
  *   itself above the others nor choose where it stands: the ornaments are not opened there, and
@@ -25,12 +25,13 @@ export const overlayUsable = (s: OverlaySupport) => s === "full" || s === "xwayl
 
 /**
  * What this system gives the ornaments. On Linux a Wayland session runs Electron natively on
- * Wayland (its default ozone platform is `auto`) unless `--ozone-platform=x11` (or
- * `ELECTRON_OZONE_PLATFORM_HINT=x11`) sends it through XWayland.
+ * Wayland unless it was started with `--ozone-platform=x11`, which src/main/linux/ozone.ts does
+ * by itself wherever XWayland is there (src/shared/linux-session.ts); Electron 38 and later ignore
+ * `ELECTRON_OZONE_PLATFORM_HINT`.
  */
 export function overlaySupport(platform: Platform, env: Record<string, string | undefined>, argv: readonly string[]): OverlaySupport {
   if (platform !== "linux") return "full";
-  const flag = argv.find((a) => a.startsWith("--ozone-platform="))?.slice("--ozone-platform=".length) ?? argv.find((a) => a.startsWith("--ozone-platform-hint="))?.slice("--ozone-platform-hint=".length) ?? env.ELECTRON_OZONE_PLATFORM_HINT;
+  const flag = argv.find((a) => a.startsWith("--ozone-platform="))?.slice("--ozone-platform=".length);
   const wayland = !!env.WAYLAND_DISPLAY || env.XDG_SESSION_TYPE === "wayland";
   if (wayland) return flag === "x11" && env.DISPLAY ? "xwayland" : "wayland";
   return env.DISPLAY ? "full" : "none";

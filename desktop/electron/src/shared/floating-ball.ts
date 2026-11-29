@@ -77,10 +77,12 @@ const distance = (r: Rect, p: Point) => Math.hypot(Math.max(r.x - p.x, 0, p.x - 
  */
 export function placeBall(saved: Point | undefined, displays: Display[], primary: Display): Point {
   const size = { width: DIAMETER, height: DIAMETER };
-  if (!saved) return origin(undefined, size, primary.workArea);
+  // Whole pixels: Electron centres a window whose x or y is not an integer (a third of a 1000 px work area is not).
+  const whole = (p: Point): Point => ({ x: Math.round(p.x), y: Math.round(p.y) });
+  if (!saved) return whole(origin(undefined, size, primary.workArea));
   const mid = { x: saved.x + DIAMETER / 2, y: saved.y + DIAMETER / 2 };
   const on = displays.find((d) => contains(d.workArea, mid)) ?? [...displays].sort((a, b) => distance(a.workArea, mid) - distance(b.workArea, mid))[0] ?? primary;
-  return origin(saved, size, on.workArea);
+  return whole(origin(saved, size, on.workArea));
 }
 
 /** The display a point is on, else the nearest. */
@@ -91,7 +93,7 @@ export function displayAt<D extends Display>(p: Point, displays: D[], primary: D
 export const ballRect = (o: Point): Rect => ({ x: o.x, y: o.y, width: DIAMETER, height: DIAMETER });
 export const ballCenter = (o: Point): Point => ({ x: o.x + DIAMETER / 2, y: o.y + DIAMETER / 2 });
 /** The closed ball's window: the ball and the room for its shadow. */
-export const ballWindow = (o: Point): Rect => ({ x: o.x - BALL_PAD, y: o.y - BALL_PAD, width: BALL_WINDOW, height: BALL_WINDOW });
+export const ballWindow = (o: Point): Rect => ({ x: Math.round(o.x - BALL_PAD), y: Math.round(o.y - BALL_PAD), width: BALL_WINDOW, height: BALL_WINDOW });
 /** The open dial's window, centred on the dial (core's `dialCenter` keeps that whole on the screen). */
 export const dialWindow = (center: Point): Rect => ({ x: Math.round(center.x - DIAL_WINDOW / 2), y: Math.round(center.y - DIAL_WINDOW / 2), width: DIAL_WINDOW, height: DIAL_WINDOW });
 

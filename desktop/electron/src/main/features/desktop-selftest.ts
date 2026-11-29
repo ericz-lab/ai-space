@@ -1,0 +1,239 @@
+/**
+ * The desktop self-test (dev/desktop-selftest.ts runs it; only with `AI_SPACE_DEV_DRIVE=1` and
+ * `--desktop-selftest`, against the fake Space, in a throwaway `--user-data`): the two features that
+ * must work on every system, checked in the running client as far as a program can.
+ *
+ * - **The floating ball's window**: shown, always on top, not focusable, not focused, the app not
+ *   made active, inside its display's work area; then its native properties, read by the harness
+ *   with the system's own tools (cue `native`).
+ * - **The dial through the page's own events** (`sendInputEvent`): the pointer resting on the ball
+ *   opens it, the real pointer being elsewhere closes it, and the page's hit test lets clicks through
+ *   outside the ball (forwarding; on Linux the input shape is the circle).
+ * - **The dial and click-through with the real pointer** where the harness can move it (X11 through
+ *   XTest, Windows through SendInput): hover opens it, away closes it, a click on the ball's
+ *   transparent corner reaches a window under it and a click on the ball does not.
+ * - **A spoken note from a real key**: the harness holds the note's key (X11: XTest Right Alt,
+ *   Windows: SendInput Right Alt, and again as AltGr's Left Ctrl + Right Alt; Wayland: the portal's
+ *   shortcut through the real xdg-desktop-portal; macOS: no Accessibility in a test run, so the key
+ *   is fed to the hook's rules), the WAV plays as the microphone, and the harness checks that the
+ *   fake Space got the note, in Orders.
+ *
+ * The protocol on standard streams: `[desktop] ok|fail <check>: <what it found>`, and
+ * `[desktop] cue <name> <json>` answered by a line `ack <name> <json>` on standard input
+ * (`{"done":true}` or `{"skip":"<why>"}`).
+ */
+import { app, BrowserWindow, screen } from "electron";
+import { createInterface } from "node:readline";
+import { HOOK_CODE, type HoldKeyId } from "../../shared/hold-key.ts";
+import type { Feature } from "../ctx.ts";
+import { desktopSelftest, selftestHooks } from "../selftest-hooks.ts";
+import { holdPlace } from "../overlay-window.ts";
+import { isWaylandSession } from "../../shared/linux-session.ts";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let failed = false;
+const say = (ok: boolean, name: string, detail: string) => {
+  if (!ok) failed = true;
+  console.log(`[desktop] ${ok ? "ok" : "fail"} ${name}: ${detail}`);
+};
+const until = async (ok: () => boolean, ms: number) => {
+  for (let t = 0; t < ms && !ok(); t += 50) await sleep(50);
+  return ok();
+};
+
+const acks = new Map<string, (v: Record<string, unknown>) => void>();
+function listen(): void {
+  const rl = createInterface({ input: process.stdin });
+  rl.on("line", (line) => {
+    const m = /^ack (\S+)\s*(.*)$/.exec(line.trim());
+    if (!m) return;
+    let v: Record<string, unknown> = {};
+    try {
+      v = m[2] ? (JSON.parse(m[2]) as Record<string, unknown>) : {};
+    } catch {}
+    acks.get(m[1]!)?.(v);
+    acks.delete(m[1]!);
+  });
+}
+
+/** A cue to the harness and its answer (`{ skip }` when it cannot do that here, `{ timeout }` when it does not answer). */
+function cue(name: string, data: Record<string, unknown>, ms = 30_000): Promise<Record<string, unknown>> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      acks.delete(name);
+      resolve({ timeout: true });
+    }, ms);
+    acks.set(name, (v) => {
+      clearTimeout(timer);
+      resolve(v);
+    });
+    console.log(`[desktop] cue ${name} ${JSON.stringify(data)}`);
+  });
+}
+
+export const desktopSelftestFeature: Feature = {
+  name: "desktopSelftest",
+  register(ctx) {
+    if (!desktopSelftest()) return;
+    listen();
+    app.whenReady().then(() => setTimeout(() => void run(ctx.platform, () => ctx.spaces.selected()?.monitor.status.kind, (ctx.settings.feature("voice") as { notesKey?: HoldKeyId } | undefined)?.notesKey), 500));
+  },
+};
+
+async function run(platform: string, status: () => string | undefined, notesKey: HoldKeyId | undefined): Promise<void> {
+  try {
+    say(await until(() => status() === "ready", 20_000), "the fake Space", `status ${status()}`);
+    const ball = selftestHooks.ball;
+    const voice = selftestHooks.voice;
+    const shown = await until(() => !!ball?.win()?.isVisible(), 15_000);
+    const win = ball?.win();
+    if (!ball || !win || !shown) {
+      say(false, "ball window", "not shown");
+      return;
+    }
+    // The real pointer parked away from the ball (where the harness can move it), so the dial starts closed.
+    {
+      const d = screen.getDisplayMatching(win.getBounds()).workArea;
+      await cue("pointer", { x: d.x + 10, y: d.y + d.height - 10, scale: 1 });
+    }
+    await until(() => !ball.state().open, 3000);
+    await sleep(1200);
+
+    // 1. The window as Electron reports it.
+    const b = win.getBounds();
+    const display = screen.getDisplayMatching(b);
+    const wa = display.workArea;
+    const inside = b.x >= wa.x && b.y >= wa.y && b.x + b.width <= wa.x + wa.width && b.y + b.height <= wa.y + wa.height;
+    const focused = BrowserWindow.getFocusedWindow();
+    if (process.platform === "linux" && isWaylandSession(process.env))
+      say(process.argv.includes("--ozone-platform=x11"), "in a Wayland session the client moved itself to XWayland", `pid ${process.pid}, argv ${process.argv.filter((a) => a.startsWith("--ozone")).join(" ") || "(no ozone switch)"}`);
+    say(win.isAlwaysOnTop(), "ball always on top", `isAlwaysOnTop ${win.isAlwaysOnTop()}`);
+    say(!win.isFocusable(), "ball never focusable", `isFocusable ${win.isFocusable()}`);
+    say(!win.isFocused() && focused === null, "ball took no focus", `ball focused ${win.isFocused()}, the app's focused window ${focused ? focused.webContents.getURL().slice(0, 50) : "none"}`);
+    const origin = ball.state().origin;
+    say(Math.abs(b.x + b.width / 2 - (origin.x + 26)) <= 2 && Math.abs(b.y + b.height / 2 - (origin.y + 26)) <= 2, "ball at its own place", `window centre ${b.x + b.width / 2},${b.y + b.height / 2}; the ball's place ${origin.x},${origin.y} (+26)`);
+    say(inside, "ball inside its display's work area", `bounds ${b.x},${b.y} ${b.width}x${b.height}; display ${display.id} (${screen.getAllDisplays().length} in all) work area ${wa.x},${wa.y} ${wa.width}x${wa.height}, scale ${display.scaleFactor}`);
+    const handle = win.getNativeWindowHandle();
+    const id = platform === "linux" ? handle.readUInt32LE(0) : platform === "win32" ? Number(handle.length >= 8 ? handle.readBigUInt64LE(0) : handle.readUInt32LE(0)) : 0;
+
+    // 2. Its native properties, read by the harness with the system's tools.
+    await cue("native", { pid: process.pid, window: id, bounds: b, scale: display.scaleFactor });
+
+    // 3. The dial through the page's own events.
+    const wc = win.webContents;
+    const half = b.width / 2;
+    wc.sendInputEvent({ type: "mouseEnter", x: Math.round(half), y: Math.round(half) });
+    wc.sendInputEvent({ type: "mouseMove", x: Math.round(half), y: Math.round(half) });
+    const opened = await until(() => ball.state().open, 3000);
+    say(opened, "dial opens on the page's hover", `open ${ball.state().open}, window ${JSON.stringify(win.getBounds())}`);
+    // The real pointer is elsewhere: the main process sees it outside the rim and closes the dial.
+    const away = !isOver(win);
+    if (away) say(await until(() => !ball.state().open, 3000), "dial closes when the pointer is away", `open ${ball.state().open}`);
+    else console.log("[desktop] note: the real pointer is over the dial; its closing is not checked here");
+    await until(() => !ball.state().open, 3000);
+    if (platform === "linux") {
+      const shape = ball.state().shape ?? [];
+      const w = shape.length ? Math.max(...shape.map((r) => r.x + r.width)) - Math.min(...shape.map((r) => r.x)) : 0;
+      say(shape.length > 0 && w >= 52 && w <= 60, "clicks through outside the ball (input shape)", `${shape.length} strips, ${w} px wide, in a ${win.getBounds().width} px window`);
+    } else {
+      wc.sendInputEvent({ type: "mouseMove", x: 1, y: 1 });
+      const through = await until(() => ball.state().through === true, 2000);
+      wc.sendInputEvent({ type: "mouseMove", x: Math.round(half), y: Math.round(half) });
+      const back = await until(() => ball.state().through === false, 2000);
+      say(through && back, "clicks through outside the ball (the page's hit test)", `corner → through ${through}; ball → takes the pointer ${back}`);
+      await until(() => !ball.state().open, 3000);
+    }
+
+    // 4. The real pointer, where the harness can move it.
+    const c = win.getBounds();
+    const center = { x: c.x + c.width / 2, y: c.y + c.height / 2 };
+    const hover = await cue("pointer", { x: Math.round(center.x), y: Math.round(center.y), scale: display.scaleFactor });
+    if (hover.skip) console.log(`[desktop] skipped the real pointer: ${String(hover.skip)}`);
+    else {
+      say(await until(() => ball.state().open, 3000), "the real pointer on the ball opens the dial", `open ${ball.state().open}`);
+      await cue("pointer", { x: Math.round(center.x - 400), y: Math.round(center.y + 200), scale: display.scaleFactor });
+      say(await until(() => !ball.state().open, 3000), "the real pointer away closes the dial", `open ${ball.state().open}`);
+      await clickThrough(win, display.scaleFactor);
+    }
+
+    // 5. A spoken note from a real key.
+    const key = notesKey ?? (platform === "darwin" ? "rightOption" : "rightAlt");
+    const mechanism = voice?.mechanism() ?? "none";
+    const notes = mechanism === "portal" ? [{ cue: "portal-hold", data: { id: "ai-space-note", ms: 1500 } }] : [{ cue: "key-hold", data: { key, ms: 1500 } }, ...(platform === "win32" ? [{ cue: "key-hold-altgr", data: { key, ms: 1500 } }] : [])];
+    for (const n of notes) {
+      const r = await cue(n.cue, { ...n.data, mechanism }, 40_000);
+      if (r.skip) {
+        // No real key here (macOS without Accessibility in a test run): the hook's rules get it instead.
+        console.log(`[desktop] ${n.cue}: ${String(r.skip)}; the key is fed to the hook's rules`);
+        voice?.feed(HOOK_CODE[key], true);
+        await sleep(1500);
+        voice?.feed(HOOK_CODE[key], false);
+      }
+      await until(() => voice?.busy() !== "idle", 2000);
+      const done = await until(() => voice?.busy() === "idle", 25_000);
+      await sleep(400);
+      console.log(`[desktop] note via ${n.cue} (${mechanism}${r.skip ? ", fed" : ""}): flow ${done ? "finished" : `still ${voice?.busy()}`}`);
+      await cue("note-check", { via: n.cue });
+    }
+  } catch (e) {
+    say(false, "self-test", (e as Error).stack ?? String(e));
+  } finally {
+    console.log(`[desktop] done ${failed ? "fail" : "ok"}`);
+    setTimeout(() => app.exit(failed ? 1 : 0), 300);
+  }
+}
+
+const isOver = (win: BrowserWindow) => {
+  const p = screen.getCursorScreenPoint();
+  const b = win.getBounds();
+  return p.x >= b.x && p.y >= b.y && p.x < b.x + b.width && p.y < b.y + b.height;
+};
+
+/**
+ * A window of this client under the ball (not on top), whose page counts the clicks it gets: a real
+ * click on the ball's transparent corner must reach it, a click on the ball must not.
+ */
+async function clickThrough(first: BrowserWindow, scale: number): Promise<void> {
+  const b = first.getBounds();
+  const wm = (await cue("wm", {})).wm !== false;
+  // With no window manager that keeps a window above (a bare X server; weston's XWayland) nothing keeps the ball above another window: the probe then
+  // covers only the ball's corner, so a click on the ball's middle still tests the ball's own input.
+  const under = wm ? { x: b.x - 40, y: b.y - 40, width: b.width + 80, height: b.height + 80 } : { x: b.x - 40, y: b.y - 40, width: 50, height: 50 };
+  const probe = new BrowserWindow({ ...under, show: false, frame: false, focusable: false, skipTaskbar: true, backgroundColor: "#336699", webPreferences: { sandbox: true, contextIsolation: true } });
+  await probe.loadURL("data:text/html,<body style='margin:0;height:100vh;background:%23369'><script>window.clicks=[];addEventListener('mousedown',e=>clicks.push([e.screenX,e.screenY]))</script></body>");
+  probe.showInactive();
+  // A window manager may have placed it itself.
+  holdPlace(probe, under);
+  await sleep(1700);
+  // The ball stays above it: a window manager keeps it there (always on top); a bare X server with none
+  // stacks the newest window first (and Electron raises a window there only through the window manager),
+  // so the ball's window is made again, after the probe.
+  selftestHooks.ball!.again();
+  await until(() => !!selftestHooks.ball!.win()?.isVisible(), 5000);
+  await sleep(1700);
+  const ball = selftestHooks.ball!.win()!;
+  const clicks = async () => ((await probe.webContents.executeJavaScript("window.clicks.length").catch(() => -1)) as number);
+  const where = async () => `probe at ${JSON.stringify(probe.getBounds())}, its clicks ${JSON.stringify(await probe.webContents.executeJavaScript("window.clicks").catch(() => null))}`;
+  const presses = () => selftestHooks.ball!.state().presses;
+  const corner = { x: b.x + 3, y: b.y + 3 };
+  const p0 = presses();
+  const r1 = await cue("click", { x: corner.x, y: corner.y, scale });
+  await sleep(500);
+  const afterCorner = await clicks();
+  const p1 = presses();
+  const r2 = await cue("click", { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2), scale });
+  await sleep(500);
+  const afterBall = await clicks();
+  const p2 = presses();
+  if (r1.skip || r2.skip) console.log("[desktop] skipped the real clicks");
+  else {
+    say(p1 === p0, "a real click on the ball's transparent corner does not reach the ball", `the ball's presses ${p0} → ${p1}`);
+    say(p2 === p1 + 1, "a real click on the ball reaches the ball", `the ball's presses ${p1} → ${p2}`);
+    say(!ball.isFocused(), "a real click on the ball does not take the keyboard", `ball focused ${ball.isFocused()}`);
+    if (wm) {
+      say(afterCorner === 1, "the corner's click reaches the window under the ball", `${await where()}`);
+      say(afterBall === afterCorner, "the ball's click does not reach the window under it (the ball stays above it)", `clicks under the ball ${afterCorner} → ${afterBall}; ball at ${JSON.stringify(ball.getBounds())}`);
+    } else console.log(`[desktop] unverified: no window manager here keeps a window above (_NET_WM_STATE_ABOVE), so the ball over another window is not checked (the window at its corner got ${afterCorner} then ${afterBall} clicks)`);
+  }
+  probe.destroy();
+}
