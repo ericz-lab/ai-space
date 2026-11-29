@@ -123,11 +123,15 @@ async function run(platform: string, status: () => string | undefined, notesKey:
       const w = shape.length ? Math.max(...shape.map((r) => r.x + r.width)) - Math.min(...shape.map((r) => r.x)) : 0;
       say(shape.length > 0 && w >= 52 && w <= 60, "clicks through outside the ball (input shape)", `${shape.length} strips, ${w} px wide, in a ${win.getBounds().width} px window`);
     } else {
-      // The page's move, sent again until its hit test answers: on a macOS runner one move, sent just
-      // after the window shrank back from the dial, once went unanswered for 2 s.
+      // The page's move, sent again until its hit test answers. On the macOS runner the ball, just
+      // shrunk back from the dial, answered late or not at all: 4 moves over 0.9 s before an answer on
+      // one run, 12 over 3 s and none on others, though each reached the page's widget. Chromium hands a
+      // page its mouse moves with its next frame, so the likely cause is a window that drew no frame
+      // then: each move also asks for a repaint, and the answer is waited for up to 8 s.
       const moveUntil = async (x: number, y: number, ok: () => boolean) => {
-        for (let t = 0; t < 3000 && !ok(); t += 250) {
+        for (let t = 0; t < 8000 && !ok(); t += 250) {
           wc.sendInputEvent({ type: "mouseMove", x, y });
+          wc.invalidate();
           await until(ok, 250);
         }
         return ok();
