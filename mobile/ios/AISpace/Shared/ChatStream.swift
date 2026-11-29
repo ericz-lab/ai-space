@@ -77,8 +77,7 @@ struct ChatTurnRequest: Equatable {
     }
 }
 
-/// How long a client keeps following a turn whose event stream keeps dropping, shared by the Mac
-/// and iPhone clients. Only consecutive failures count: an event that arrives resets the count, so
+/// How long the client keeps following a turn whose event stream keeps dropping. Only consecutive failures count: an event that arrives resets the count, so
 /// a long turn on a flaky network is not cut off by drops it recovered from. The wait between
 /// tries grows to 10 s, so a turn is given up after about three minutes without any event.
 enum ChatReconnect {

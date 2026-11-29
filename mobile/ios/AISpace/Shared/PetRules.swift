@@ -1,9 +1,9 @@
 import Foundation
 
-/// The desk pet (docs/app-spec.md#space-mood): the panel's Claude, drawn by the native clients from
-/// the same sheet (src/web/public/pet-claude.webp, made by src/web/pets/claude.py) with the same
-/// animations and the same table for the Space's mood as src/web/Pet.tsx. These are its rules
-/// without AppKit or UIKit, so the tests can run them; the iPhone client compiles this file too.
+/// The desk pet (docs/app-spec.md#space-mood): the panel's Claude, drawn from the same sheet
+/// (src/web/public/pet-claude.webp, made by src/web/pets/claude.py) with the same animations and
+/// the same table for the Space's mood as src/web/Pet.tsx (src/web/pet-claude.test.ts compares
+/// them). These are its rules without UIKit, so the tests can run them on a Mac.
 
 /// The Space's mood as `GET /api/pets/mood` answers it. Every field but `state` may be missing,
 /// and a state this client does not know rests as `idle`.
@@ -86,7 +86,7 @@ struct PetSprite {
 }
 
 /// Where the pet walks: along the bottom of the main window, or along the bottom of the screen
-/// over every app (the Mac and Linux; the iPhone has the window only).
+/// over every app (a desktop client's choice; the iPhone has the window only).
 enum PetPlace: String, CaseIterable, Identifiable {
     case window, desktop
     var id: String { rawValue }

@@ -1,12 +1,11 @@
 #!/bin/sh
 # Builds and runs AISpaceTests (swift-testing) with swiftc for this Mac, from the Command Line
-# Tools or Xcode. The tests cover the Foundation-only code in AISpace/Core, the catalogue loader
-# and the files shared with the Mac client; none of it needs an iOS SDK or a simulator.
+# Tools or Xcode. The tests cover the Foundation-only code in AISpace/Core and AISpace/Shared and
+# the catalogue and page stores; none of it needs an iOS SDK or a simulator.
 set -eu
 cd "$(dirname "$0")/.."
 
 [ "$(uname -s)" = Darwin ] || { echo "the iOS client's tests run on macOS only" >&2; exit 1; }
-. scripts/sources.sh
 
 DEV=$(xcode-select -p)
 first() { for d in "$@"; do [ -e "$d" ] && { echo "$d"; return; }; done; }
@@ -17,12 +16,12 @@ PLUGINS=$(first "$DEV/usr/lib/swift/host/plugins/testing" "$DEV/Toolchains/Xcode
 
 OUT=build/tests
 mkdir -p "$OUT"
-# shellcheck disable=SC2046,SC2086
+# shellcheck disable=SC2046
 xcrun --sdk macosx swiftc -parse-as-library -swift-version 5 -module-name AISpaceTests \
   -target "$(uname -m)-apple-macos14.0" \
   -F "$FW" -Xlinker -rpath -Xlinker "$FW" ${LIB:+-Xlinker -rpath -Xlinker "$LIB"} \
   ${PLUGINS:+-plugin-path "$PLUGINS"} \
-  $SHARED $(find AISpace/Core -name '*.swift' | sort) AISpace/Live/CatalogueLoader.swift AISpace/Live/HubStores.swift AISpace/Live/ChatCardStore.swift AISpace/Live/OmniboxStore.swift \
+  $(find AISpace/Shared AISpace/Core -name '*.swift' | sort) AISpace/Live/CatalogueLoader.swift AISpace/Live/HubStores.swift AISpace/Live/ChatCardStore.swift AISpace/Live/OmniboxStore.swift \
   $(find AISpaceTests -name '*.swift' | sort) scripts/TestMain.swift \
   -o "$OUT/AISpaceTests"
 exec "$OUT/AISpaceTests" "$@"

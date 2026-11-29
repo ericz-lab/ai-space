@@ -2,7 +2,7 @@ import Foundation
 
 /// One card's live side (src/web/ChatCards.tsx `ChatCard`): its items' current state, read from the
 /// app each time the card is shown and merged over what was printed; Undo through the token; and
-/// read-only once ai-space says the token is gone. Shared by the Mac and the iPhone.
+/// read-only once ai-space says the token is gone.
 @MainActor
 final class ChatCardStore: ObservableObject {
     /// Posts a JSON body to a route of the Space and hands back the status and the body.

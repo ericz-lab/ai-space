@@ -28,8 +28,7 @@ enum Lang {
     }
 }
 
-/// The language voice input asks the Space to transcribe in (docs/speech.md#languages), the same
-/// rule on the Mac and the iPhone: by default the app's own language (`Lang.current`), else what
+/// The language voice input asks the Space to transcribe in (docs/speech.md#languages): by default the app's own language (`Lang.current`), else what
 /// Settings › General › Voice Language names. Sending one makes the transcriber faster and keeps
 /// Mandarin from being heard as Cantonese.
 enum VoiceLanguage {

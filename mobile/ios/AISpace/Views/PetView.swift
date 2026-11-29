@@ -2,10 +2,9 @@ import Combine
 import ImageIO
 import SwiftUI
 
-/// The desk pet's drawing, shared by the iPhone and the Mac client (docs/app-spec.md#space-mood):
-/// the sheet cut into cells, the motion of PetRules.swift driven by a timer that runs only while
-/// something changes and only while the pet is on show, the bubble and the click. The Mac compiles
-/// this file from here (desktop/macos/scripts/sources.sh), as it does SharedCaptureView.swift.
+/// The desk pet's drawing (docs/app-spec.md#space-mood): the sheet cut into cells, the motion of
+/// PetRules.swift driven by a timer that runs only while something changes and only while the pet
+/// is on show, the bubble and the click.
 
 /// The pet's sheet from the app's resources, cut into cells as they are first drawn.
 @MainActor

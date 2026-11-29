@@ -755,8 +755,8 @@ final class ChatStore: ObservableObject {
         var failures = 0
         var asks: [String: Ask] = [:]
         var cards: [ShownChatCard] = []
-        // The phone has no permission picker: its turns run as the Mac's default, "Ask before
-        // changes", whose approvals the reply shows as cards.
+        // The phone has no permission picker: its turns run as "Ask before changes", whose
+        // approvals the reply shows as cards.
         var body = ChatTurnRequest(message: turn.text, permission: .readOnly, images: turn.images).body(sessionID: sessionID)
         if let intentID = turn.intentID {
             body["intentId"] = intentID

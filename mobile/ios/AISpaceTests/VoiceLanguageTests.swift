@@ -4,7 +4,7 @@ import Testing
 @testable import AISpace
 #endif
 
-/// The language voice input sends, on the Mac and the iPhone alike (VoiceLanguage in SpaceModels.swift).
+/// The language voice input sends (VoiceLanguage in AISpace/Shared/SpaceModels.swift).
 struct VoiceLanguageTests {
     @Test func theDefaultIsTheAppsLanguage() {
         #expect(VoiceLanguage.code(setting: nil, appLanguage: "zh") == "zh")

@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// An agent's text with its Markdown blocks laid out: headings, lists (ordered and nested),
-/// quotes, code blocks and tables, as the panel and the Mac draw them. Foundation parses the
-/// Markdown (`ChatMarkdown`, shared with the Mac client); SwiftUI draws the inline styles.
+/// quotes, code blocks and tables, as the panel draws them. Foundation parses the Markdown
+/// (`ChatMarkdown`, AISpace/Shared/ChatMarkdown.swift); SwiftUI draws the inline styles.
 struct ChatMarkdownText: View {
     let text: String
 

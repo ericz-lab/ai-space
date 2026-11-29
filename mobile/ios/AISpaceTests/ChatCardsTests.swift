@@ -4,7 +4,7 @@ import Testing
 @testable import AISpace
 #endif
 
-/// Chat cards (docs/chat-cards.md and plan section 11) as the Mac and the iPhone read them.
+/// Chat cards (docs/chat-cards.md and plan section 11) as the iPhone reads them.
 struct ChatCardsTests {
     private static func json(_ text: String) -> Any { try! JSONSerialization.jsonObject(with: Data(text.utf8)) }
 

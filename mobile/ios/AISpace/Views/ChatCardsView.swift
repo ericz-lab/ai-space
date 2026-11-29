@@ -29,7 +29,7 @@ extension EnvironmentValues {
     }
 }
 
-/// The cards under an agent's reply (docs/chat-cards.md), shared by the Mac and the iPhone: each a
+/// The cards under an agent's reply (docs/chat-cards.md): each a
 /// narrow solid frame headed by the app that did it, its items in the card's style (plan 11.3).
 struct ChatCardsView: View {
     let cards: [ShownChatCard]
