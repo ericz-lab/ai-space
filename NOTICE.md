@@ -33,12 +33,16 @@ Fetched at build time and shipped inside the downloads:
 | What | Shipped in | License |
 | --- | --- | --- |
 | Bun | the Server and Local archives (`runtime/`) | MIT, with the components its own license file lists |
-| react, react-dom | the web panel | MIT |
-| @xterm/xterm, @xterm/addon-fit | the web terminal, the Linux client | MIT |
-| croner | the scheduler | MIT |
+| react, react-dom | the web panel, the Electron client | MIT |
+| @xterm/xterm, @xterm/addon-fit | the web terminal, the Linux client, the Electron client | MIT |
+| croner | the scheduler, the Electron client (in the panel it bundles) | MIT |
+| Electron, with Chromium and Node.js inside it | the Electron client (`desktop/electron`) | MIT; Chromium's and Node.js's own licenses are `LICENSE` and `LICENSES.chromium.html` in every package of it |
+| marked | the Electron client | MIT |
+| uiohook-napi, with libuiohook compiled into its prebuilt `.node` files | the Electron client's key hook, unpacked beside `app.asar` so the library can be replaced | MIT; libuiohook LGPL-3.0-or-later (its source: https://github.com/kwhat/libuiohook) |
 | SwiftTerm | the Mac and iPhone clients | MIT |
 | AndroidX, Jetpack Compose, kotlinx.coroutines, OkHttp | the Android client | Apache-2.0 |
 
 Each package's full license text is in its own distribution (`node_modules/<package>/` in a Server
 archive). The native clients' dependencies are declared in their build files (`mobile/android/app/build.gradle.kts`,
-`mobile/ios/project.yml`, `desktop/macos/project.yml`, `desktop/windows/`).
+`mobile/ios/project.yml`, `desktop/macos/project.yml`, `desktop/windows/`); the Electron client's in
+`desktop/electron/package.json` (Bun bundles them into the app, apart from Electron and the key hook).

@@ -10,6 +10,7 @@ bun run electron:dev         # build and run, with its files in dist/dev-data (n
 bun run electron:check       # typecheck + tests
 bun run electron:shots       # PNGs of every page into dist/shots, and the driven flows
 bun run electron:package     # installers into release/ (--dir for an unpacked app)
+bun run release:electron     # (from the root) a release's files for this system into dist/ (docs/release.md#the-electron-app)
 bun dev/fake-space.ts --mode=access   # a stand-in Space on :8790 (modes: ready, access, builtin, not-a-space)
 ```
 
