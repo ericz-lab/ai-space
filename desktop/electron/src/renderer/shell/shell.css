@@ -97,7 +97,8 @@ button.dk-tab { padding: 0 10px; }
 }
 .dk-banner .btn2 { padding: 4px 14px; font-size: 13px; }
 
-.dk-view { background: var(--bg); }
+/* Clear: what was shown before stays visible until the tab's view has drawn and comes over it. */
+.dk-view.problem, .dk-signin .dk-view { background: var(--bg); }
 .dk-signin { display: flex; flex-direction: column; }
 .dk-signin-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px 8px 16px; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--hairline); }
 .dk-signin-head .btn2 { padding: 4px 14px; font-size: 13px; }

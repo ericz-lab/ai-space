@@ -7,16 +7,38 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <meta name="theme-color" content="#f6f7fb">
 <link rel="stylesheet" href="/_desktop/panel.css">
-<style>html[data-desktop-pet="off"] .pet { display: none !important; }</style>
+<style>html[data-desktop-pet="off"] .pet { display: none !important; }
+/* The panel coming back from under a tab shows the page it was asked for as it ends, without the
+   slide between pages (src/main/index.ts `revealPanel`); the slide is the panel's own otherwise. */
+html[data-desktop-still] .screen, html[data-desktop-still] .screen * { animation-duration: 0s !important; }</style>
 <!-- The web panel (src/web/index.html) as the desktop client serves it. The boot script is the
      panel's own (paint the saved appearance before the bundle runs), plus one step: the client's
      language, when the client names one (`?desktop-lang=`) and it changed since it was last
      applied, becomes the panel's saved language; the panel's own choice stands otherwise.
      `?desktop-mode=` is the client's light/dark mode (Preferences › Appearance, which the panel's
      own picker also sets): a panel that saved another mode takes it before it paints (host.ts keeps
-     the two together after that). And `?desktop-pet=off` hides the panel's pet while the client's
-     desk pet is on the desktop or off. -->
+     the two together after that). `?desktop-hold=1` (a built-in's tab) keeps the page invisible until
+     the client lets it show, once it has drawn (src/main/views.ts `release`). And `?desktop-pet=off` hides the panel's pet while the client's
+     desk pet is on the desktop or off. `__aispaceDesktopBusy(before)` counts the page's requests in flight
+     (until their answer starts), those started before `before` (performance.now()) when given: a
+     built-in's tab is shown once the ones it started while first drawing are answered, not the polls
+     that follow (src/main/views.ts `ready`). -->
 <script>
+(function () {
+  var open = [], fetch0 = window.fetch;
+  window.fetch = function () {
+    var p = fetch0.apply(this, arguments), at = performance.now();
+    open.push(at);
+    var done = function () { open.splice(open.indexOf(at), 1); };
+    p.then(done, done);
+    return p;
+  };
+  window.__aispaceDesktopBusy = function (before) {
+    var n = 0;
+    for (var i = 0; i < open.length; i++) if (before === undefined || open[i] < before) n++;
+    return n;
+  };
+})();
 (function () {
   try {
     var q = new URLSearchParams(location.search), want = q.get("desktop-lang");
@@ -41,10 +63,19 @@
     }
     // The desk pet walks on the desktop (or is off): the panel's own pet is not drawn, its setting untouched.
     if (q.get("desktop-pet") === "off") document.documentElement.dataset.desktopPet = "off";
-    if (q.has("desktop-lang") || q.has("desktop-pet") || q.has("desktop-mode")) {
+    // A built-in's tab is drawn unseen until it has drawn its first meaningful frame; the client then lets it show.
+    // (Its ground too: the root's and the body's backgrounds are drawn even under `visibility: hidden`.)
+    if (q.get("desktop-hold") === "1") {
+      var hold = document.createElement("style");
+      hold.id = "desktop-hold";
+      hold.textContent = "html, body { opacity: 0.002 !important; background: transparent !important; pointer-events: none !important; }";
+      document.head.appendChild(hold);
+    }
+    if (q.has("desktop-lang") || q.has("desktop-pet") || q.has("desktop-mode") || q.has("desktop-hold")) {
       q.delete("desktop-lang");
       q.delete("desktop-mode");
       q.delete("desktop-pet");
+      q.delete("desktop-hold");
       var rest = q.toString();
       history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
     }

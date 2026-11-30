@@ -64,7 +64,9 @@ function Shell() {
 
   const w = useMemo(() => (s ? words(s.lang, s.brand) : null), [s?.lang, s?.brand]);
   if (!s || !w) return null;
-  const panelShown = s.connections.length > 0 && (route === "/" || !!entry?.over);
+  // Under a tab the panel shows until the tab's view covers it (a new tab is drawn off the window
+  // first; a leaving one waits for the panel to be drawn: src/main/views.ts).
+  const panelShown = s.connections.length > 0 && (route === "/" || !!entry?.over || (route.startsWith("/app/") && !s.covered));
   return (
     <StateContext.Provider value={{ s, w }}>
       <div className="dk-window">

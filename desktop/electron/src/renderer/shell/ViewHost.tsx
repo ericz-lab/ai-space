@@ -1,7 +1,8 @@
 /**
  * Where a page in a WebContentsView goes (src/main/views.ts): this box reports its rectangle, and
- * the main process lays the view over it. A tab whose page failed shows why here instead (the
- * view is taken away), with Try Again and Open in Browser.
+ * the main process lays the view over it. The box is clear: until the view comes in front (once its
+ * page has drawn) what was shown before stays visible through it. A tab whose page failed shows why
+ * here instead (the view is taken away), with Try Again and Open in Browser.
  */
 import { useEffect, useRef } from "react";
 import type { LoadProblem } from "../../shared/app-view.ts";
@@ -36,7 +37,7 @@ export function ViewHost({ tab }: { tab?: TabView | undefined }) {
     };
   }, []);
   return (
-    <div className="dk-view" ref={ref}>
+    <div className={`dk-view${tab?.problem ? " problem" : ""}`} ref={ref}>
       {frozen && tab && !tab.problem && <img className="dk-view-frozen" src={frozen} alt="" draggable={false} />}
       {tab?.problem && (
         <Card title={w.t(PROBLEM[tab.problem])} body={tab.problem === "crashed" ? w.t("pageCrashed") : tab.url}>
