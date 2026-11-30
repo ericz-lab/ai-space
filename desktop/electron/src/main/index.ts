@@ -18,6 +18,7 @@ import { type Key, pickLang, t as translate, type Vars } from "../shared/i18n.ts
 import { totalUnread } from "../shared/notifications.ts";
 import { buildMenu, type MenuSpec } from "../shared/menu.ts";
 import { builtinOf, builtinPage, type OpenAction, openEntry, type PanelPage, pageTab, panelUrl, routeUrl, spaceAddress } from "../shared/open.ts";
+import { type ClientSection, clientKey, isClientSection, SETTINGS_TAB, settingsPlace, settingsRoute, settingsTabMayCall } from "../shared/client-settings.ts";
 import { FILES, nativeDirs, userDataDirs } from "../shared/paths.ts";
 import { asPlatform, safeExternalUrl } from "../shared/platform.ts";
 import { connOfUrl, pathOfSchemeUrl, spaceOrigin } from "../shared/scheme.ts";
@@ -96,7 +97,8 @@ let settings: Settings = parseSettings(null);
 const settingsListeners = new Set<(s: Settings, prev: Settings) => void>();
 const settingsFile = new JsonFile<Settings>(join(dirs.config, FILES.settings));
 const connections = new Connections(dirs.config, FILES.connections);
-const ipc = new Ipc();
+// The window's own page, and for the client's settings channels the Settings tab's page (its main frame only).
+const ipc = new Ipc((e, channel) => settingsTabMayCall({ tab: views.tabOf(e.sender), mainFrame: !!e.senderFrame && e.senderFrame.parent === null, frameUrl: e.senderFrame?.url ?? "", channel }));
 const commands = new Map<string, Command>();
 const extraMenu: Record<string, { id: string; label: () => string; shortcut?: string }[]> = {};
 const spaceListeners = new Set<(id: string) => void>();
@@ -175,6 +177,7 @@ const views = new Views({
   },
   pageLink: (connId, url, from) => pageLink(connId, url, from),
   openExternal: (url) => external(url),
+  pagePreload: join(DIST, "page-preload.cjs"),
   onChange: () => publish(),
   onSignInPage: (connId) => void signedIn(connId),
   // A tab opened only to carry a download closed itself: the window shows what it showed before.
@@ -219,8 +222,15 @@ function publish(): void {
   rebuildMenu();
 }
 
+/** A route of the window; the client's settings (`/settings/<id>`, the older `/preferences/<id>`) go where `openSettings` says. */
 function go(route: string): void {
-  const r = connections.all().length === 0 ? (route.startsWith("/preferences") ? route : "/welcome") : route === "/welcome" ? "/" : route;
+  const asked = settingsRoute(route);
+  if (asked) return openSettings(asked.section);
+  show(route);
+}
+
+function show(route: string): void {
+  const r = connections.all().length === 0 ? (route.startsWith("/settings/") ? route : "/welcome") : route === "/welcome" ? "/" : route;
   const was = hub.get().route;
   // The panel shown again over an app's tab (where threads may have been read): it reads its counts again.
   if (r === "/" && was !== "/") freshen(selected);
@@ -262,6 +272,37 @@ function select(id: string): void {
   const sp = spaces.ensure(c);
   void sp.monitor.look();
   go("/");
+}
+
+/** The client's section each Space's Settings tab shows now (src/renderer/panel/settings-host.tsx tells). */
+const clientShown = new Map<string, ClientSection>();
+
+/**
+ * The client's own settings at a section, else the one shown last (docs/electron-desktop.md#settings):
+ * the Settings tab of the Space on show, at the client's group, when the Space answers; the window's
+ * own Settings page (`/settings/<id>`, the client's group alone) when there is no Space, or it wants
+ * a sign-in, is out of reach or is not an ai-space. While the Space is still being looked at it waits
+ * for the answer (at most five seconds).
+ */
+function openSettings(section: ClientSection | null = null, tries = 0): void {
+  const id = section ?? (isClientSection(settings.preferencesSection) ? settings.preferencesSection : "general");
+  const sp = spaces.get(selected);
+  const place = sp && connections.all().length ? settingsPlace(sp.monitor.status.kind) : "window";
+  if (place === "wait" && tries < 50) {
+    setTimeout(() => openSettings(id, tries + 1), 100);
+    return;
+  }
+  if (settings.preferencesSection !== id) void ctx.settings.set({ preferencesSection: id });
+  if (place === "tab" && sp) return perform({ kind: "page", page: "settings", search: `?page=settings&section=${encodeURIComponent(clientKey(id))}` }, sp.conn.id);
+  show(`/settings/${id}`);
+  showWindow();
+}
+
+/** The client's section on show: in the Settings tab in front, or the window's own Settings page. */
+function clientSection(): ClientSection | null {
+  const r = hub.get().route;
+  if (r.startsWith("/settings/")) return settingsRoute(r)?.section ?? null;
+  return selected && r === `/app/${encodeURIComponent(SETTINGS_TAB)}` ? (clientShown.get(selected.toLowerCase()) ?? null) : null;
 }
 
 function perform(a: OpenAction, connId = selected): void {
@@ -507,8 +548,9 @@ function shownTab(): string | undefined {
 }
 
 register("about", () => app.showAboutPanel());
-register("preferences", () => showWindow(`/preferences/${settings.preferencesSection}`));
-register("edit-connections", () => showWindow("/preferences/connections"));
+// Settings… (the app menu, ⌘, , the tray, the bar's gear): Settings at the client's own sections.
+register("preferences", () => openSettings());
+register("edit-connections", () => openSettings("connections"));
 register("quit", () => {
   quitting = true;
   app.quit();
@@ -605,7 +647,7 @@ const ctx: Ctx = {
     },
   },
   windows: { main: () => win, show: showWindow },
-  nav: { route: () => hub.get().route, go, perform, openUrl, panel: runPanel },
+  nav: { route: () => hub.get().route, go, perform, openUrl, panel: runPanel, settings: (section) => openSettings(section ?? null), clientSection },
   tabs: views,
   ipc: { handle: (channel, fn) => ipc.handle(channel, fn) },
   state: { get: () => hub.get(), set: (patch) => hub.set(patch), feature: (name, value) => hub.feature(name, value), onChange: (fn) => hub.onChange(fn) },
@@ -635,7 +677,7 @@ ipc.handle("space.select", (_e, id) => {
 });
 ipc.handle("space.menu", (e, x, y) => {
   const items: MenuItemConstructorOptions[] = connections.all().map((c) => ({ label: c.name, type: "checkbox", checked: c.id === selected, click: () => select(c.id) }));
-  items.push({ type: "separator" }, { label: t("editConnections"), click: () => go("/preferences/connections") });
+  items.push({ type: "separator" }, { label: t("editConnections"), click: () => openSettings("connections") });
   const w = BrowserWindow.fromWebContents(e.sender);
   Menu.buildFromTemplate(items).popup({ ...(w ? { window: w } : {}), x: Math.round(Number(x) || 0), y: Math.round(Number(y) || 0) });
 });
@@ -688,6 +730,16 @@ ipc.handle("panel.mode", (_e, mode) => {
 });
 ipc.handle("shell.openExternal", (_e, url) => external(String(url)));
 ipc.handle("shot.ready", () => shotReady?.());
+// The Settings tab's page says which of the client's sections it shows (null: none): remembered as the last one shown.
+ipc.handle("clientSettings.shown", (e, section) => {
+  const tab = views.tabOf(e.sender);
+  if (!tab) return;
+  if (section === null) clientShown.delete(tab.connId.toLowerCase());
+  else if (isClientSection(section)) {
+    clientShown.set(tab.connId.toLowerCase(), section);
+    if (settings.preferencesSection !== section) void ctx.settings.set({ preferencesSection: section });
+  }
+});
 
 // ---------------------------------------------------------------- deep links (before ready they wait)
 
@@ -785,12 +837,15 @@ async function start(): Promise<void> {
 
   publish();
   const start = connections.all().length ? (flags.route ?? "/") : "/welcome";
-  hub.set({ route: start });
+  // A start on the client's settings shows the panel until they open where they belong.
+  hub.set({ route: settingsRoute(start) ? "/" : start });
   if (selected) void spaces.get(selected)?.monitor.look();
   // Started at login (`--hidden`): the window is made but stays hidden until asked for.
   openMainWindow();
   hub.onChange((s) => {
     if (win && !win.isDestroyed()) win.webContents.send("state", s);
+    // The Settings tab draws the client's own sections from the same state.
+    for (const wc of views.settingsPages()) wc.send("state", s);
   });
   go(start === "/signin" ? "/" : start);
   if (start === "/signin") whenLooked((sp) => (views.signIn(sp), go("/signin")));

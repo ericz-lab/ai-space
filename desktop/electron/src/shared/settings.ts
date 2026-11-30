@@ -1,5 +1,5 @@
 /**
- * The client's own preferences (Preferences › General; the panel's own settings, its theme
+ * The client's own preferences (Settings › Desktop Client; the panel's own settings, its theme
  * included, stay the panel's), one JSON file next to the saved Spaces
  * (`desktop-settings.json`; src/main/paths.ts). A typed schema with defaults and parsing that never
  * throws: a missing or wrong field falls back to its default and the rest is kept. `features` holds
@@ -18,7 +18,7 @@ export type Settings = {
   launchAtLogin: boolean;
   language: UiLanguage;
   appearance: Appearance;
-  /** The Preferences section last shown. */
+  /** The client's settings section shown last (src/shared/client-settings.ts; the name is the one Preferences gave it). */
   preferencesSection: string;
   /** Each feature's own values, by feature name. */
   features: Record<string, unknown>;

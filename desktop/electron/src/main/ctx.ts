@@ -8,6 +8,7 @@ import type { BrowserWindow } from "electron";
 import type { LiveView } from "../shared/live.ts";
 import type { Flags } from "../shared/flags.ts";
 import type { Key, Lang, Vars } from "../shared/i18n.ts";
+import type { ClientSection } from "../shared/client-settings.ts";
 import type { Channel, Result } from "../shared/ipc.ts";
 import type { OpenAction } from "../shared/open.ts";
 import type { Dirs } from "../shared/paths.ts";
@@ -91,6 +92,15 @@ export type Ctx = {
     openUrl(url: string, connId?: string): void;
     /** The panel of the selected Space, shown, with a command run in it (a window by its fragment, a key, a page). */
     panel(cmd?: PanelCommand): void;
+    /**
+     * The client's own settings at a section (the last one shown when none is named): the Settings
+     * tab of the Space on show, or the window's own Settings page with no Space to host them
+     * (src/shared/client-settings.ts). A route `/settings/<id>` (or the older `/preferences/<id>`)
+     * given to `go` or `windows.show` does the same.
+     */
+    settings(section?: ClientSection | null): void;
+    /** The client's section on show (in the Settings tab in front, or the window's page), or null. */
+    clientSection(): ClientSection | null;
   };
 
   /** The tabs of each Space (apps and the Space's other pages in WebContentsViews). */

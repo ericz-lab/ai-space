@@ -3,7 +3,7 @@
  * shows, as far as a program can drive it, and prints one line per check (`[selftest] ok|fail <name>:
  * <what it found>`): the window shown, closing it hides it, the Dock (`activate`) and the tray's Open
  * bring it back, the tray's menu (each Space with its state, turns, unread threads and Inbox, then
- * Quick Chat, Open, Preferences, Quit) and the application menu (their items, shortcuts and a click on
+ * Quick Chat, Open, Settings, Quit) and the application menu (their items, shortcuts and a click on
  * each kind), Quick Chat opened from the tray with the keyboard in its field, a link given at launch, links and pages handed over by a second launch, a link to the
  * running app (`open-url`), open at login, and Quit. dev/lifecycle.ts runs it against the fake Space
  * and makes the second launches; it reads `[selftest] second <n>` as its cue.
@@ -62,12 +62,14 @@ export async function selftest(h: SelftestHooks): Promise<void> {
   say(await until(visible, 2000), "dock reopens", `visible ${visible()} after activate`);
 
   // The tray: its menu (the fake Space "Studio": one turn working, unread threads), Open after a
-  // close, Preferences, Quick Chat.
+  // close, Settings, Quick Chat.
   await until(() => !!AppTray.current?.menu.items.some((i) => /Inbox \(\d+ unread\)/.test(i.label)), 5000);
   const tray = AppTray.current;
   const labels = tray ? tray.menu.items.map((i) => (i.type === "separator" ? "—" : i.label.trim())) : [];
   const has = (re: RegExp) => labels.some((l) => re.test(l));
-  const parts = { space: has(/^Studio$/), working: has(/^\d+ working$/), turn: has(/^↻ /), thread: has(/^● /), inbox: has(/^Inbox \(\d+ unread\)$/), quickChat: has(/^Quick Chat$/), open: has(/^Open /), preferences: has(/^Preferences/), quit: has(/^Quit /) };
+  // The client's settings: the Settings tab of the Space on show, or the window's own page without one.
+  const settingsShown = () => h.route().startsWith("/settings/") || h.route() === `/app/${encodeURIComponent("builtin:settings")}`;
+  const parts = { space: has(/^Studio$/), working: has(/^\d+ working$/), turn: has(/^↻ /), thread: has(/^● /), inbox: has(/^Inbox \(\d+ unread\)$/), quickChat: has(/^Quick Chat$/), open: has(/^Open /), settings: has(/^Settings/), quit: has(/^Quit /) };
   const absent = Object.entries(parts).filter(([, ok]) => !ok).map(([k]) => k);
   say(!!tray && h.settings().menuBar && tray.size.width > 0 && !absent.length, "tray shown", `menuBar ${h.settings().menuBar}; icon ${tray?.size.width}x${tray?.size.height}; menu: ${labels.join(" | ")}${absent.length ? `; missing ${absent.join(", ")}` : ""}`);
   const item = (re: RegExp) => tray?.menu.items.find((i) => re.test(i.label.trim()));
@@ -77,9 +79,9 @@ export async function selftest(h: SelftestHooks): Promise<void> {
     const open = item(/^Open /);
     open?.click();
     say(!!open && (await until(visible, 2000)), "tray open", `${open?.label ?? "no Open item"} → visible ${visible()}`);
-    item(/^Preferences/)?.click();
-    const prefs = await until(() => h.route().startsWith("/preferences"), 2000);
-    say(prefs, "tray preferences", `route ${h.route()}`);
+    item(/^Settings/)?.click();
+    const prefs = await until(settingsShown, 4000);
+    say(prefs, "tray settings", `route ${h.route()}`);
     h.go("/");
 
     // Quick Chat from the tray: shown, the key window, the keyboard in its message field.
@@ -110,7 +112,7 @@ export async function selftest(h: SelftestHooks): Promise<void> {
   const shortcuts = all.filter((i) => i.accelerator).map((i) => `${i.label} ${i.accelerator}`);
   const accs = all.filter((i) => i.accelerator).map((i) => String(i.accelerator));
   const unique = new Set(accs).size === accs.length;
-  const want = ["Preferences", "Inbox", "Chat", "Terminal", "Reload", "Open in Browser", "Main Window", "Library", "Screens"];
+  const want = ["Settings", "Inbox", "Chat", "Terminal", "Reload", "Open in Browser", "Main Window", "Library", "Screens"];
   const missing = want.filter((w) => !all.some((i) => i.label.startsWith(w) && i.accelerator));
   say(!!appMenu && unique && !missing.length, "app menu", `${appMenu?.items.map((m) => m.label).join(", ")}; ${accs.length} shortcuts, unique ${unique}${missing.length ? `; missing ${missing.join(", ")}` : ""}`);
   console.log(`[selftest] shortcuts: ${shortcuts.join("; ")}`);
@@ -122,8 +124,8 @@ export async function selftest(h: SelftestHooks): Promise<void> {
   await sleep(1500);
   const inbox = await h.tabEval("builtin:inbox", "!!document.querySelector('[aria-label=Inbox]') && document.body.innerText.length > 20").catch(() => false);
   say(inboxTab && !!inbox, "menu inbox", `route ${h.route()}; the Inbox's page shown ${inbox}`);
-  click("Preferences");
-  say(await until(() => h.route().startsWith("/preferences"), 2000), "menu preferences", `route ${h.route()}`);
+  click("Settings");
+  say(await until(settingsShown, 4000), "menu settings", `route ${h.route()}`);
   click("Back to Space");
   say(await until(() => h.route() === "/", 2000), "menu back to space", `route ${h.route()}`);
   click("Close");
@@ -152,7 +154,8 @@ export async function selftest(h: SelftestHooks): Promise<void> {
   say(a && linked, "second launch with a link", `argv had ${second[0]?.find((x) => x.startsWith("aispace:")) ?? "no link"}; route ${h.route()}; visible ${visible()}`);
   console.log("[selftest] second 2");
   const b = await until(() => second.length >= 2, 20_000);
-  const paged = await until(() => h.route() === "/preferences/connections", 4000);
+  // The older Preferences route still leads to the client's settings (the Settings tab, at Connections).
+  const paged = await until(() => settingsShown() && h.settings().preferencesSection === "connections", 4000);
   say(b && paged, "second launch with a page", `route ${h.route()}`);
 
   console.log("[selftest] quitting");

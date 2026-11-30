@@ -69,7 +69,7 @@ export function SettingsNav({ sections, current, onPick, t, groups = [] }: { sec
   );
   return (
     <nav className={`setnav${groups.length ? " grouped" : ""}`} aria-label={t("settings.title")}>
-      {groups.length > 0 && <h4 className="setnav-group">{t("settings.group.space")}</h4>}
+      {groups.length > 0 && sections.length > 0 && <h4 className="setnav-group">{t("settings.group.space")}</h4>}
       {sections.map((s) => item(s, <SectionIcon name={s} />, t(SECTION_LABEL[s])))}
       {groups.map((g) => (
         <div key={g.id} className="setnav-host" role="group" aria-label={g.title}>

@@ -1,12 +1,15 @@
 /**
  * The window's pages by route (src/shared/state.ts `route`), first match wins. `/` is the Space's
  * web panel (drawn always, under everything, src/renderer/shell/Panels.tsx); a route here is drawn
- * over it (`over: true`, the panel stays visible behind, as Preferences) or instead of it. A
- * feature adds its page with one entry, and its main side goes there with `ctx.nav.go(route)`.
+ * over it (`over: true`, the panel stays visible behind) or instead of it. A feature adds its page
+ * with one entry, and its main side goes there with `ctx.nav.go(route)`. `/settings/<id>` is the
+ * client's settings as the window's own page, only while no Space can show its Settings page
+ * (src/shared/client-settings.ts `settingsPlace`; the main process decides).
  */
 import type { ReactNode } from "react";
 import type { ClientState } from "../shared/state.ts";
-import { Preferences } from "./shell/Preferences.tsx";
+import { isClientSection } from "../shared/client-settings.ts";
+import { ClientSettingsPage } from "./shell/ClientSettings.tsx";
 import { SignInHost, ViewHost } from "./shell/ViewHost.tsx";
 import { Welcome } from "./shell/Welcome.tsx";
 
@@ -14,7 +17,13 @@ export type RouteEntry = { match: (route: string) => boolean; over?: boolean; re
 
 export const ROUTES: RouteEntry[] = [
   { match: (r) => r === "/welcome", render: () => <Welcome /> },
-  { match: (r) => r.startsWith("/preferences"), over: true, render: (r) => <Preferences section={r.split("/")[2] ?? "general"} /> },
+  {
+    match: (r) => r.startsWith("/settings"),
+    render: (r) => {
+      const id = r.split("/")[2];
+      return <ClientSettingsPage section={isClientSection(id) ? id : "general"} />;
+    },
+  },
   { match: (r) => r === "/signin", render: () => <SignInHost /> },
   {
     match: (r) => r.startsWith("/app/"),

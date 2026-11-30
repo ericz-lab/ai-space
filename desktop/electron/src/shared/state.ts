@@ -69,7 +69,8 @@ export type ClientState = {
   selected?: string;
   /**
    * What the window shows: `/` the Space's panel, `/app/<tab id>` a tab, `/signin` the Space's own
-   * sign-in page, `/preferences/<section>`, `/welcome` the first launch; features add theirs
+   * sign-in page, `/settings/<section>` the client's own settings while no Space can show its
+   * Settings page (src/shared/client-settings.ts), `/welcome` the first launch; features add theirs
    * (src/renderer/routes.tsx).
    */
   route: string;

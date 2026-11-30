@@ -41,6 +41,8 @@ export interface Invokes {
   "connections.remove": (id: string, removeSignIn: boolean) => Result<true>;
   "connections.setDefault": (id: string) => Result<true>;
   "settings.set": (patch: SettingsPatch) => Result<Settings>;
+  /** The client's section the Settings tab's page shows now (null: none), src/renderer/panel/settings-host.tsx. */
+  "clientSettings.shown": (section: string | null) => void;
   "firstLaunch.connectLocal": () => void;
   "firstLaunch.look": () => void;
   "tabs.select": (id: string) => void;

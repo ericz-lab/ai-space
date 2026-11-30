@@ -317,9 +317,11 @@ h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 
 .setnav-group { margin: 10px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; color: var(--faint); }
 .setnav-group:first-child { margin-top: 2px; }
 .setnav-host { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--hairline); }
+.setnav-host:first-child { margin-top: 0; padding-top: 0; border-top: none; }
 .setnav-icon { flex: none; width: 16px; height: 16px; background: currentColor; -webkit-mask: center / 16px 16px no-repeat; mask: center / 16px 16px no-repeat; }
 .setnav-icon.blank { background: none; }
 .setnav button span:not(.setnav-icon) { overflow: hidden; text-overflow: ellipsis; }
+.setnav-host button { white-space: normal; line-height: 1.3; }
 .setnav-note { margin: 8px 10px 0; font-size: 11px; line-height: 1.45; color: var(--faint); white-space: normal; }
 .panel.settings .setbody { padding: 4px 20px calc(20px + env(safe-area-inset-bottom)) 8px; }
 .setpage-title { margin: 6px 2px 12px; font-size: 13px; font-weight: 500; color: var(--muted); }

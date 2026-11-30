@@ -1,29 +1,39 @@
 /**
- * The client's Preferences, drawn as the panel's own Settings (src/web/App.tsx `.panel.settings`,
- * src/web/SettingsNav.tsx): a floating panel over the page, the sections on the left, the picked
- * one's rows in cards. General: the tray / menu bar icon, open at login, language, appearance.
- * Connections: the saved Spaces (default, edit, remove with or without their sign-in, add).
- * This Computer's Space: the Server here (src/renderer/shell/LocalSpacePrefs.tsx).
+ * The client's own settings (docs/electron-desktop.md#settings): the "Desktop Client" group of the
+ * Settings page, under the Space's own sections (src/shared/client-settings.ts). Each section is
+ * drawn in the panel's Settings cards, rows and switches (src/web/styles.css), wherever it is
+ * shown:
+ *
+ * - in the Settings tab, the panel's own page, which hands the client an element for the section
+ *   picked in its navigation (src/renderer/panel/settings-host.tsx, src/web/settings-host.ts);
+ * - with no Space to host them, as the window's own Settings page (`/settings/<id>`,
+ *   `ClientSettingsPage`), the same navigation with this group alone.
+ *
+ * A feature adds its section with one entry in `SECTIONS` and its id in `CLIENT_SECTIONS`.
  */
-import { useState } from "react";
-import { SectionIcon } from "../../../../../src/web/SettingsNav.tsx";
+import { type ReactNode, useMemo, useState } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { SectionIcon, SettingsNav } from "../../../../../src/web/SettingsNav.tsx";
+import type { HostGroup } from "../../../../../src/web/settings-host.ts";
+import { CLIENT_GROUP, CLIENT_SECTIONS, type ClientSection, clientKey, clientSectionOfKey } from "../../shared/client-settings.ts";
 import type { Key } from "../../shared/i18n.ts";
 import type { Appearance, UiLanguage } from "../../shared/settings.ts";
 import type { Connection } from "../../shared/state.ts";
-import { space, useShell } from "./bridge.ts";
+import { space, useShell, type Words } from "./bridge.ts";
+import { DownloadsIcon, DownloadsPrefs } from "./Downloads.tsx";
 import { IconSpaces } from "./icons.tsx";
 import { LocalSpaceIcon, LocalSpacePrefs } from "./LocalSpacePrefs.tsx";
-import { DownloadsIcon, DownloadsPrefs } from "./Downloads.tsx";
 import { NotificationsIcon, NotificationsPrefs } from "./NotificationsPrefs.tsx";
 import { DeskPetPrefs, FloatingBallPrefs, IconBall, IconPet } from "./OrnamentPrefs.tsx";
 import { QuickChatIcon, QuickChatPrefs } from "./QuickChatPrefs.tsx";
 import { IconVoice, VoicePrefs } from "./Voice.tsx";
 import { RemoteForm } from "./Welcome.tsx";
+import "./client-settings.css";
 
-export type PreferencesSection = { id: string; label: Key; icon: React.ReactNode; render: () => React.ReactNode };
+export type ClientSectionEntry = { id: ClientSection; label: Key; icon: ReactNode; render: () => ReactNode };
 
-/** The sections, in order; a feature adds its own here (one entry). */
-export const SECTIONS: PreferencesSection[] = [
+/** The sections, in the order of `CLIENT_SECTIONS`. */
+export const SECTIONS: ClientSectionEntry[] = [
   { id: "general", label: "generalSection", icon: <SectionIcon name="general" />, render: () => <General /> },
   { id: "connections", label: "connectionsSection", icon: <IconSpaces />, render: () => <Connections /> },
   { id: "local-space", label: "localSpaceSection", icon: <LocalSpaceIcon />, render: () => <LocalSpacePrefs /> },
@@ -34,39 +44,72 @@ export const SECTIONS: PreferencesSection[] = [
   { id: "floating-ball", label: "floatingBall", icon: <IconBall />, render: () => <FloatingBallPrefs /> },
   { id: "desk-pet", label: "deskPet", icon: <IconPet />, render: () => <DeskPetPrefs /> },
 ];
+if (SECTIONS.map((x) => x.id).join() !== CLIENT_SECTIONS.join()) throw new Error("client settings: SECTIONS and CLIENT_SECTIONS differ");
 
-export function Preferences({ section }: { section: string }) {
-  const { s, w } = useShell();
-  const current = SECTIONS.find((x) => x.id === section) ?? SECTIONS[0]!;
-  const close = () => void space.invoke("nav.go", s.connections.length ? "/" : "/welcome");
-  const pick = (id: string) => {
-    void space.invoke("settings.set", { preferencesSection: id });
-    void space.invoke("nav.go", `/preferences/${id}`);
+/** An icon as a picture the panel's navigation draws in its text's colour (a `data:` SVG). */
+const icons = new Map<ClientSection, string>();
+function iconUri(x: ClientSectionEntry): string {
+  const known = icons.get(x.id);
+  if (known) return known;
+  // Rendered to markup, not into the page: the panel asks for the group while it renders itself.
+  let markup = renderToStaticMarkup(<>{x.icon}</>);
+  if (!markup.includes("xmlns=")) markup = markup.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
+  // A mask takes the shape only: the strokes are drawn in black, whatever colour they asked for.
+  markup = markup.replace(/currentColor/g, "#000");
+  const uri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`;
+  icons.set(x.id, uri);
+  return uri;
+}
+
+/** The group as the Settings page's navigation lists it (src/web/settings-host.ts `HostGroup`). */
+export function clientGroup(w: Words, note: "beside" | "alone" = "beside"): HostGroup {
+  return {
+    id: CLIENT_GROUP,
+    title: w.t("clientSettingsGroup"),
+    note: w.t(note === "beside" ? "clientSettingsNote" : "clientSettingsAlone"),
+    items: SECTIONS.map((x) => ({ id: x.id, title: w.t(x.label), icon: iconUri(x) })),
   };
+}
+
+/** One section's body, as the page around it titles it; the client's name and version under it. */
+export function ClientSectionBody({ id }: { id: ClientSection }) {
+  const { s, w } = useShell();
+  const x = SECTIONS.find((e) => e.id === id) ?? SECTIONS[0]!;
   return (
-    <div className="overlay top dk-overlay" onClick={close}>
-      <div className="panel settings dk-prefs" role="dialog" aria-label={w.t("preferencesTitle")} onClick={(e) => e.stopPropagation()}>
+    <div className="dk-client" data-client-section={x.id}>
+      {x.render()}
+      <p className="setnote dk-version">
+        {s.brand} · {w.t("version", { v: s.version })}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * The window's own Settings page, for when no Space can show its Settings page (none saved, signed
+ * out, out of reach): the panel's Settings layout in page mode with the client's group alone.
+ */
+export function ClientSettingsPage({ section }: { section: ClientSection }) {
+  const { w } = useShell();
+  const group = useMemo(() => clientGroup(w, "alone"), [w]);
+  const pick = (key: string) => {
+    const id = clientSectionOfKey(key);
+    if (id) void space.invoke("nav.go", `/settings/${id}`);
+  };
+  const x = SECTIONS.find((e) => e.id === section) ?? SECTIONS[0]!;
+  return (
+    <div className="dk-settings-page">
+      <div className="panel settings" role="region" aria-label={w.p("settings.title")}>
         <div className="panel-head">
-          <b>{w.t("preferencesTitle")}</b>
-          <button className="set-close" title={w.p("common.close")} aria-label={w.p("common.close")} onClick={close}>
-            ✕
-          </button>
+          <b>{w.p("settings.title")}</b>
         </div>
         <div className="setlayout">
-          <nav className="setnav" aria-label={w.t("preferencesTitle")}>
-            {SECTIONS.map((x) => (
-              <button key={x.id} className={x.id === current.id ? "on" : ""} aria-current={x.id === current.id ? "page" : undefined} onClick={() => pick(x.id)}>
-                {x.icon}
-                <span>{w.t(x.label)}</span>
-              </button>
-            ))}
-          </nav>
-          <div className="setbody" key={current.id}>
-            <h3 className="setpage-title">{w.t(current.label)}</h3>
-            {current.render()}
-            <p className="setnote dk-version">
-              {s.brand} · {w.t("version", { v: s.version })}
-            </p>
+          <SettingsNav sections={[]} current={clientKey(x.id)} onPick={pick} t={w.p} groups={[group]} />
+          <div className="setbody" key={x.id}>
+            <h3 className="setpage-title">{w.t(x.label)}</h3>
+            <div className="sethost">
+              <ClientSectionBody id={x.id} />
+            </div>
           </div>
         </div>
       </div>

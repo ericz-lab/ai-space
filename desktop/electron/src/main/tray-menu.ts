@@ -51,6 +51,8 @@ export type TrayActions = {
   inbox: (spaceId: string) => void;
   quickChat: () => void;
   startLocal: () => void;
+  /** This computer's Space's status line: Settings at its section. */
+  localSettings: () => void;
   preferences: () => void;
   quit: () => void;
 };
@@ -124,7 +126,7 @@ export function trayTemplate(m: TrayModel, a: TrayActions): MenuItemConstructorO
     }
   }
   if (m.local) {
-    items.push({ label: m.local.status, enabled: false });
+    items.push({ label: m.local.status, click: a.localSettings });
     if (m.local.start) items.push({ label: m.local.start, click: a.startLocal });
     items.push({ type: "separator" });
   }

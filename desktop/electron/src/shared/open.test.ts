@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Entry } from "../core/catalogue.ts";
-import { builtinOf, builtinPage, BUILTIN_PAGES, chatPath, isSpaceUrl, type OpenAction, openEntry, openLink, pageNeedsLoad, pageTab, pageTabId, panelAddress, panelUrl, routeUrl, spaceAddress } from "./open.ts";
+import { builtinOf, builtinPage, BUILTIN_PAGES, chatPath, isSpaceUrl, type OpenAction, openEntry, openLink, pageNeedsLoad, pageSectionHash, pageTab, pageTabId, panelAddress, panelUrl, routeUrl, spaceAddress } from "./open.ts";
 
 const ID = "5f0e8c2a-1b7d-4e2a-9c61-0d6a3b9e7f10";
 
@@ -115,6 +115,15 @@ describe("a page's tab", () => {
     expect(pageNeedsLoad(`aispace-ui://space-${ID}/?page=chat&agent=a&session=s1`, `aispace-ui://space-${ID}/?page=chat&agent=a&session=s2`)).toBe(true);
     expect(pageNeedsLoad(`aispace-ui://space-${ID}/?page=chat&agent=a&session=s1`, `aispace-ui://space-${ID}/?page=chat&agent=a&session=s1&desktop-lang=en`)).toBe(false);
     expect(pageNeedsLoad(`aispace-ui://space-${ID}/?page=shortcuts`, `aispace-ui://space-${ID}/?page=shortcuts&run=x`)).toBe(true);
+  });
+  test("a Settings tab asked for at a section moves there by its link, without loading again", () => {
+    const at = `aispace-ui://space-${ID}/?page=settings`;
+    expect(pageSectionHash(`${at}&section=client%3Avoice&desktop-lang=en&desktop-mode=light`)).toBe("settings=client%3Avoice");
+    expect(pageSectionHash(`${at}&section=models`)).toBe("settings=models");
+    expect(pageSectionHash(at)).toBeNull();
+    expect(pageSectionHash(`aispace-ui://space-${ID}/?page=inbox&section=models`)).toBeNull();
+    expect(pageSectionHash(`${at}&section=client%3Avoice&run=x`)).toBeNull();
+    expect(pageSectionHash(`${at}&section=%3Cscript%3E`)).toBeNull();
   });
   test("its address on the Space, as a browser has it", () => {
     expect(spaceAddress(`aispace-ui://space-${ID}/?page=settings`, "http://127.0.0.1:8700/")).toBe("http://127.0.0.1:8700/?page=settings");

@@ -4,13 +4,15 @@
  * as it does in a browser; this turns each request into the same request to the Space, sent
  * through that Space's own session (its cookies, the client's user agent), and the answer back:
  *
- * - `/`, any query, is the panel's page; `/_desktop/…` its bundled files (`files`).
+ * - `/`, any query, is the panel's page; `/_desktop/…` its bundled files (`files`), and
+ *   `/backdrops/<name>.html` the bundled backdrops (the panel's own, read into from its page).
  * - A write carries the Space's own origin as `Origin`, as the panel's page does in a browser.
  * - A redirect is not followed. One to the Space's own origin comes back as a redirect to the same
  *   path here; one anywhere else (an access layer's sign-in) means "sign in": the panel gets a 401
  *   and `onSignIn` tells the window, which shows the Space's own sign-in.
- * - A page of the Space (an embedded widget, a backdrop) gets a sandbox CSP: it runs in a frame of
- *   the panel's origin and must not act as the panel.
+ * - A page of the Space (an embedded widget) gets a sandbox CSP without `allow-same-origin`: it
+ *   runs in a frame of the panel's origin and must not act as the panel (nor reach the Settings
+ *   tab's bridge, src/preload/page.ts).
  * - The catalogue routes and pictures are kept (`cache`), and answered from there when the Space
  *   cannot be reached, marked `X-Desktop-Last-Known: <ms>`, so the panel shows what it last had.
  * - A stream that stays open as long as its page (an `EventSource`, `…/watch`, a run's `…/events`;
@@ -51,6 +53,8 @@ export type ProxyTarget = {
 /** Routes whose last answer the panel can be shown again offline (what its launcher draws from). */
 export const CACHED_ROUTES = ["/api/apps", "/api/agents", "/api/widgets", "/api/panel/layout", "/api/peers", "/api/router", "/api/space", "/api/app-catalog"];
 const MAX_CACHED = 4 * 1024 * 1024;
+/** The panel's own backdrop pages (src/web/public/backdrops/), answered from its bundle. */
+const BACKDROP = /^\/backdrops\/[a-z0-9-]{1,40}\.html$/;
 
 const DROP_REQUEST = new Set(["host", "origin", "referer", "cookie", "connection", "content-length", "user-agent", "accept-encoding"]);
 const DROP_RESPONSE = new Set(["set-cookie", "content-encoding", "content-length", "transfer-encoding", "connection", "strict-transport-security", "alt-svc"]);
@@ -72,6 +76,11 @@ export async function proxy(req: Request, target: ProxyTarget): Promise<Response
   const path = u.pathname + u.search;
   const now = target.now ?? Date.now;
   if (req.method === "GET" && (u.pathname === "/" || u.pathname === "/index.html")) return (await target.files("")) ?? new Response("missing", { status: 500 });
+  // The panel's backdrops (src/web/App.tsx `Backdrop`, a frame the panel reads into) are its own files, bundled with it.
+  if (BACKDROP.test(u.pathname)) {
+    if (req.method !== "GET") return new Response(null, { status: 405 });
+    return (await target.files(u.pathname.slice(1))) ?? new Response("not found", { status: 404 });
+  }
   if (u.pathname.startsWith(PANEL_FILES)) {
     if (req.method !== "GET") return new Response(null, { status: 405 });
     return (await target.files(u.pathname.slice(PANEL_FILES.length))) ?? new Response("not found", { status: 404 });
@@ -119,8 +128,10 @@ export async function proxy(req: Request, target: ProxyTarget): Promise<Response
     if (!DROP_RESPONSE.has(k.toLowerCase())) out.set(k, v);
   });
   const type = res.headers.get("content-type") ?? "";
-  // A page of the Space shown in a frame of the panel's origin runs sandboxed: scripts, but never a top-level navigation or a popup.
-  if (/^text\/html/i.test(type)) out.set("content-security-policy", "sandbox allow-scripts allow-same-origin allow-forms");
+  // A page of the Space shown in a frame of the panel's origin runs sandboxed: scripts, but never a
+  // top-level navigation or a popup, and never as that origin (its storage, its parent page and,
+  // in the Settings tab, the client's bridge stay out of its reach).
+  if (/^text\/html/i.test(type)) out.set("content-security-policy", "sandbox allow-scripts allow-forms");
 
   if (req.method === "GET" && res.status === 200 && target.cache && isCacheable(path, type)) {
     const bytes = new Uint8Array(await res.arrayBuffer());

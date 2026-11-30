@@ -148,13 +148,12 @@ export function TopBar() {
         </div>
       )}
       {!welcome && <DownloadsButton />}
-      {!welcome && (
-        <div className="dk-tools">
-          <button className={s.route.startsWith("/preferences") ? "on" : ""} onClick={() => void space.invoke("nav.go", `/preferences/${s.settings.preferencesSection}`)} title={w.t("preferencesTitle")} aria-label={w.t("preferencesTitle")}>
-            <IconGear />
-          </button>
-        </div>
-      )}
+      {/* Settings at the client's own sections (the Settings tab, or the window's own page with no Space to host them). */}
+      <div className="dk-tools">
+        <button className={`dk-settings-btn${s.route.startsWith("/settings") ? " on" : ""}`} onClick={() => void space.invoke("nav.go", "/settings")} title={w.t("preferencesTitle")} aria-label={w.t("preferencesTitle")}>
+          <IconGear />
+        </button>
+      </div>
       {!mac && (
         <div className="dk-wincontrols">
           <button onClick={() => void space.invoke("window.control", "minimize")} title={w.t("windowMinimize")} aria-label={w.t("windowMinimize")}>

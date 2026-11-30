@@ -115,6 +115,16 @@ describe("proxy", () => {
   test("a page of the Space runs sandboxed in the panel's origin", async () => {
     const r = await proxy(req("/apps/notes/"), { space: fake.url, fetch: jar(), files });
     expect(r.headers.get("content-security-policy")).toStartWith("sandbox");
+    // Never as the panel's origin: no storage, no parent page, no Settings tab bridge within its reach.
+    expect(r.headers.get("content-security-policy")).not.toContain("allow-same-origin");
+  });
+  test("the panel's backdrops are its own bundled files, never the Space's", async () => {
+    let asked = 0;
+    const mine = async (path: string) => (path === "backdrops/prism.html" ? new Response("<prism>", { headers: { "content-type": "text/html" } }) : undefined);
+    const r = await proxy(req("/backdrops/prism.html?v=2"), { space: fake.url, fetch: async (...a) => (asked++, fetch(...a)), files: mine });
+    expect(await r.text()).toBe("<prism>");
+    expect((await proxy(req("/backdrops/gone.html"), { space: fake.url, fetch: async (...a) => (asked++, fetch(...a)), files: mine })).status).toBe(404);
+    expect(asked).toBe(0);
   });
   test("the catalogue is kept and shown again when the Space cannot be reached", async () => {
     const cache = new FileCache(join(dir, "cache"));

@@ -9,7 +9,9 @@
  * kind (`page`): the bundled panel in page mode on the client's own origin for that Space
  * (`aispace-ui://space-<id>/?page=…`, src/shared/open.ts `pageTab`), so in the window's own session,
  * where that origin is served (its requests go through the Space's session, src/main/proxy.ts; its
- * sockets through ws-bridge.ts), with the same hardening and no preload, as the panel's frame. Every
+ * sockets through ws-bridge.ts), with the same hardening and no preload, as the panel's frame; the
+ * Settings tab alone has one (`pagePreload`, src/preload/page.ts), for the client's own sections
+ * among the Space's (src/shared/client-settings.ts). Every
  * link and window it asks for goes to `pageLink`, which applies the one rule (another built-in's
  * tab, an app's tab, the panel, the browser); it never navigates itself away.
  *
@@ -25,7 +27,8 @@ import { type BrowserWindow, type HandlerDetails, nativeImage, type NativeImage,
 import { crashReload } from "../core/navigation.ts";
 import { origin, sameOrigin } from "../core/url.ts";
 import { carrierAction } from "../shared/downloads.ts";
-import { pageNeedsLoad, spaceAddress } from "../shared/open.ts";
+import { SETTINGS_TAB } from "../shared/client-settings.ts";
+import { pageNeedsLoad, pageSectionHash, spaceAddress } from "../shared/open.ts";
 import { blankProblem, browserUrl, decidePopup, failProblem, GESTURE_MS, type LoadProblem, type PageProbe, popupLogLine, popupSize, PROBE_SCRIPT, type Rect, redirectOrigin, responseProblem, tabNavigation, tabOrigins, viewKey, viewRect } from "../shared/app-view.ts";
 
 /** How long after a load, and between, the tab looks at a page that may show nothing; how long a look waits for the page. */
@@ -89,6 +92,8 @@ export type ViewsOptions = {
    */
   pageLink?: (connId: string, url: string, from: { id: string; navigate: boolean }) => void;
   openExternal: (url: string) => void;
+  /** The Settings tab's bridge (dist/page-preload.cjs): that tab alone gets it. */
+  pagePreload?: string;
   onChange: () => void;
   /** The sign-in view reached the Space's own origin again. */
   onSignInPage?: (connId: string) => void;
@@ -187,7 +192,10 @@ export class Views {
     let tab = this.tab(key, t.id);
     if (tab && this.alive(tab)) {
       const now = tab.view.webContents.getURL();
-      if (t.page ? pageNeedsLoad(now, t.url) : now !== t.url) void tab.view.webContents.loadURL(t.url).catch(() => {});
+      // A Settings tab asked for at a section moves there in place (its link), without loading again.
+      const hash = t.page ? pageSectionHash(t.url) : null;
+      if (hash) void tab.view.webContents.executeJavaScript(`location.hash = ${JSON.stringify(hash)}`).catch(() => {});
+      else if (t.page ? pageNeedsLoad(now, t.url) : now !== t.url) void tab.view.webContents.loadURL(t.url).catch(() => {});
       if (t.icon && !tab.icon) tab.icon = t.icon;
     } else {
       tab = this.create(space, t);
@@ -284,6 +292,19 @@ export class Views {
       if (connId && k !== connId.toLowerCase()) continue;
       for (const t of list) if (t.page && this.alive(t)) out.push(t.view.webContents);
     }
+    return out;
+  }
+
+  /** The tab a page's view is (its sender), with its Space: the Settings tab's calls are checked by it (src/main/ipc.ts). */
+  tabOf(wc: { id: number }): { id: string; connId: string } | undefined {
+    for (const list of this.tabs.values()) for (const t of list) if (this.alive(t) && t.view.webContents.id === wc.id) return { id: t.id, connId: t.connId };
+    return undefined;
+  }
+
+  /** The Settings tabs that are loaded: the client's state goes to them as to the window's page. */
+  settingsPages(): WebContents[] {
+    const out: WebContents[] = [];
+    for (const list of this.tabs.values()) for (const t of list) if (t.id === SETTINGS_TAB && t.page && this.alive(t)) out.push(t.view.webContents);
     return out;
   }
 
@@ -439,6 +460,8 @@ export class Views {
       webPreferences: {
         // A page of the panel is on the client's own origin, served in the window's own session.
         ...(t.page ? {} : { session: space.session }),
+        // The Settings tab draws the client's own sections too: it alone has their bridge.
+        ...(t.page && t.id === SETTINGS_TAB && this.o.pagePreload ? { preload: this.o.pagePreload } : {}),
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,

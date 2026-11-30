@@ -189,6 +189,19 @@ export function pageNeedsLoad(current: string, asked: string): boolean {
 }
 
 /**
+ * A Settings page already open, asked for again at a section (`?page=settings&section=client:voice`,
+ * the client's own settings): the panel's link that moves it there without loading the page again
+ * (`settings=client%3Avoice`, set as its fragment, src/web/panel-link.ts), so what it shows and
+ * holds stays; null for any other ask (it loads, or only comes to the front, as `pageNeedsLoad` says).
+ */
+export function pageSectionHash(asked: string): string | null {
+  const q = pageQuery(asked.includes("?") ? asked.slice(asked.indexOf("?")).split("#")[0]! : "");
+  const section = q.get("section");
+  if (q.get("page") !== "settings" || !section || [...q.keys()].some((k) => k !== "page" && k !== "section")) return null;
+  return /^[a-z][a-z0-9-]{0,31}(?::[a-z][a-z0-9-]{0,31})?$/.test(section) ? `settings=${encodeURIComponent(section)}` : null;
+}
+
+/**
  * The Space's own address for a page of its client origin (`aispace-ui://space-<id>/?page=settings`
  * → `<Space>/?page=settings`), as a browser shows it (Open in Browser, a link of a page tab).
  * Any other URL is returned as it is.

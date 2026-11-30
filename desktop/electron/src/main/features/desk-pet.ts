@@ -199,7 +199,7 @@ class DeskPet {
         { label: t("petToWindow"), click: () => void this.save({ place: "window" }) },
         { label: t("petHide"), click: () => void this.save({ place: "off" }) },
         { type: "separator" },
-        { label: t("preferences"), click: () => ctx.windows.show("/preferences/desk-pet") },
+        { label: t("preferences"), click: () => ctx.nav.settings("desk-pet") },
       ]).popup({ window: win });
       return true;
     });

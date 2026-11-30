@@ -6,12 +6,14 @@
  *                             hook `uiohook-napi` stay external, loaded from node_modules)
  *   preload.cjs               the window's bridge, run sandboxed (src/preload/index.ts)
  *   quick-chat-preload.cjs    Quick Chat's window's bridge (src/preload/quick-chat.ts)
+ *   page-preload.cjs          the Settings tab's bridge, for the client's own sections there (src/preload/page.ts)
  *   renderer/shell/           the window's own page: index.html (with its CSP), shell.js, shell.css
  *                             (src/renderer/shell/), served at aispace-ui://shell/
  *   renderer/shell/ball.*, pet.*  the desktop ornaments (src/renderer/overlay/), with overlay-preload.cjs
  *   renderer/panel/           the web panel (src/web/main.tsx and src/web/styles.css, unchanged):
  *                             panel.html, panel.js, panel.css, served at aispace-ui://space-<id>/
- *                             (the page) and /_desktop/ (its files); quick-chat.html, .js, .css beside
+ *                             (the page) and /_desktop/ (its files), its backdrops/ (at /backdrops/,
+ *                             the panel's own, not the Space's); quick-chat.html, .js, .css beside
  *                             them: Quick Chat's page, the panel's chat (src/renderer/quick-chat/)
  *   native/                   native/ as it is: what runs beside the client on one system (Windows'
  *                             foreground watch, native/win32/foreground.ps1)
@@ -77,12 +79,16 @@ export async function buildElectron(opts: { minify?: boolean } = {}): Promise<st
   await cp(join(src, "renderer", "voice", "overlay.html"), join(DIST, "renderer", "voice", "overlay.html"));
   await bundle(join(src, "preload", "quick-chat.ts"), DIST, "quick-chat-preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
   await rename(DIST, "quick-chat-preload.js", "quick-chat-preload.cjs");
+  await bundle(join(src, "preload", "page.ts"), DIST, "page-preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
+  await rename(DIST, "page-preload.js", "page-preload.cjs");
   await bundle(join(src, "renderer", "shell", "index.tsx"), shell, "shell", { ...o, target: "browser", format: "esm" });
   await bundle(join(src, "renderer", "panel", "entry.ts"), panel, "panel", { ...o, target: "browser", format: "esm" });
   await bundle(join(src, "renderer", "quick-chat", "index.tsx"), panel, "quick-chat", { ...o, target: "browser", format: "esm" });
   await cp(join(src, "renderer", "shell", "index.html"), join(shell, "index.html"));
   await cp(join(ROOT, "docs", "logo.svg"), join(shell, "logo.svg"));
   await cp(join(src, "renderer", "panel", "panel.html"), join(panel, "panel.html"));
+  // The panel's backdrops are its own files, served from here as /backdrops/ (src/main/proxy.ts), never the Space's.
+  await cp(join(ROOT, "src", "web", "public", "backdrops"), join(panel, "backdrops"), { recursive: true });
   await buildOverlays(src, shell, o);
   await cp(join(src, "renderer", "quick-chat", "quick-chat.html"), join(panel, "quick-chat.html"));
   // What the client runs beside itself on one system (native/: scripts, no binaries), unpacked from the asar by package.ts.

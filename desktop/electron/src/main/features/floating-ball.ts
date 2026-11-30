@@ -463,7 +463,7 @@ class FloatingBall {
     const t = this.ctx.i18n.t;
     this.collapse();
     Menu.buildFromTemplate([
-      { label: t("preferences"), click: () => this.ctx.windows.show("/preferences/floating-ball") },
+      { label: t("preferences"), click: () => this.ctx.nav.settings("floating-ball") },
       { type: "separator" },
       { label: t("ballHide"), click: () => void this.save({ enabled: false }) },
     ]).popup({ window: w });

@@ -1,9 +1,10 @@
 /**
- * The tray icon (the menu bar on macOS), while Preferences › General has it on, as the Mac's menu
+ * The tray icon (the menu bar on macOS), while Settings › Desktop Client › General has it on, as the Mac's menu
  * bar window and the Windows notification area: each saved Space with its state (Sign In, Offline,
  * "N working"), up to three running turns (each opens its conversation as the panel's chat page in a
  * tab) and up to four unread threads (each opens its link, else the Inbox's tab, and is marked read), the
- * Inbox (its tab) with its count; then Quick Chat with its shortcut, Open, Preferences, Quit. The unread count
+ * Inbox (its tab) with its count; this computer's Space's status line (Settings at its section); then Quick
+ * Chat with its shortcut, Open, Settings, Quit. The unread count
  * of every Space stands beside the icon on macOS and in the tooltip; the icon carries a dot while an
  * agent works anywhere.
  */
@@ -60,6 +61,7 @@ export const trayFeature: Feature = {
       inbox: (id) => ctx.nav.perform(builtinPage("inbox"), id),
       quickChat: () => ctx.commands.run("quickChat.open"),
       startLocal: () => ctx.commands.run("localSpace.start"),
+      localSettings: () => ctx.nav.settings("local-space"),
       preferences: () => ctx.commands.run("preferences"),
       quit: () => ctx.commands.run("quit"),
     });
