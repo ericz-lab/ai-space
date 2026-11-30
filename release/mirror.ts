@@ -3,22 +3,24 @@
  * Release to Cloudflare R2, for downloads where GitHub is slow (docs/release.md#the-r2-mirror):
  *
  *   https://bucket.ai-space.me/releases/v<version>/<file>   every file of that release, as GitHub has it
- *   https://bucket.ai-space.me/releases/latest/<file>       the Latest release: the AI Space Desktop files and
- *                                                           Server archives under their names without the
- *                                                           version (stableName), SHA256SUMS, manifest.json,
- *                                                           install.sh and install.ps1
+ *   https://bucket.ai-space.me/releases/latest/<file>       the Latest release's small metadata files
+ *                                                           and installers only (SHA256SUMS, manifest.json,
+ *                                                           install.sh, install.ps1); the Cloudflare Worker
+ *                                                           in front of bucket.ai-space.me/releases/*
+ *                                                           302-redirects stable names (`stable` in
+ *                                                           manifest.json) to releases/v<version>/<name>,
+ *                                                           so each binary is stored once in R2
  *
  * `.github/workflows/mirror.yml` runs it when a release is published (and by hand); it runs the same
  * on any machine with `gh` and the `aws` CLI. The files come from the release itself (`gh release
  * download`, one at a time, so the runner's disk holds one file at once), and each is uploaded once,
  * to v<version>/, through R2's S3 API (multipart, `--endpoint-url https://<account>.r2.cloudflarestorage.com`);
  * a file already there with the same size is neither downloaded nor sent again. When the tag is the
- * Latest release, latest/ is then filled by copies inside R2 (nothing goes over the runner's network
- * again), in an order that never pairs a new SHA256SUMS with a file still missing: the Desktop files
- * and Server archives first, then SHA256SUMS and manifest.json, the installers last. latest/ objects
- * get `Cache-Control: public, max-age=300` (LATEST_CACHE), so the CDN in front of the bucket serves a
- * replaced one for five minutes at most. Then files of an older release are removed from latest/,
- * and every older releases/v<other>/ is deleted: the mirror keeps one version.
+ * Latest release, latest/ is then updated by copying only the small metadata files and installers
+ * inside R2 (SHA256SUMS, manifest.json, install.sh, install.ps1) with `Cache-Control: public, max-age=300`
+ * (LATEST_CACHE), so the CDN in front of the bucket serves a replaced one for five minutes at most.
+ * Then any leftover files under latest/ (such as big files copied by an older mirror) and every
+ * older releases/v<other>/ are deleted: the mirror keeps one version.
  *
  * Environment: R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (a token for this one
  * bucket), and GH_TOKEN (or a signed-in `gh`). The cache purge of bucket.ai-space.me/releases/ runs
@@ -32,7 +34,6 @@ import { $ } from "bun";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stableName } from "./manifest.ts";
 
 export const REPO = "ericz-lab/ai-space";
 export const HOST = "bucket.ai-space.me";
@@ -61,30 +62,16 @@ export function ordered(names: string[]): string[] {
   return [...names.filter((n) => !LAST.includes(n)).sort(), ...LAST.filter((n) => names.includes(n))];
 }
 
-/**
- * A file's name in latest/: its stableName, or the same loose rule for releases up to 0.4.1 (which
- * also carried a Mac .zip and a Windows arm64 client), or its own name (SHA256SUMS, the installers).
- */
-export function latestName(name: string): string {
-  const stable = stableName(name);
-  if (stable) return stable;
-  const old = /^ai-space-desktop-\d.*?-(macos|windows|linux)-(x64|arm64)(?:-unsigned)?(\.dmg|\.zip|\.exe|\.tar\.gz|\.AppImage)$/.exec(name);
-  return old ? `ai-space-desktop-${old[1]}-${old[2]}${old[3]}` : name;
-}
-
 export type Copy = { from: string; to: string };
 
 /**
- * What latest/ gets, as copies from releases/<tag>/, in order. A release that also carried a file
- * under its name without the version (up to 0.4.1) is copied once: the first file to a name wins.
+ * What latest/ gets, as copies from releases/<tag>/: only the small metadata files and installers
+ * (LAST). The Desktop and Server binaries stay once, under releases/<tag>/, and the Worker in
+ * front of bucket.ai-space.me/releases/* 302-redirects `releases/latest/<stable>` using
+ * `releases/latest/manifest.json`.
  */
 export function latestPlan(names: string[]): Copy[] {
-  const out: Copy[] = [];
-  for (const n of ordered(names)) {
-    const to = latestName(n);
-    if (!out.some((c) => c.to === to)) out.push({ from: n, to });
-  }
-  return out;
+  return LAST.filter((n) => names.includes(n)).map((n) => ({ from: n, to: n }));
 }
 
 /** The keys to delete once latest/ is `tag`: latest/ keys it no longer has, and every other version's. */
@@ -182,10 +169,8 @@ export async function mirror(tag: string, o: { dryRun?: boolean; repo?: string; 
       console.log(`  ${n}  ${((sizes.get(n) ?? 0) / 1e6).toFixed(1)} MB  ${typeOf(n)}${there ? "  (already there, skipped)" : ""}`);
     }
     if (!isLatest) return;
-    console.log(`\ncopy inside R2 to releases/latest/ (Cache-Control: ${LATEST_CACHE}), in this order:`);
-    for (const c of plan) console.log(`  ${c.from === c.to ? c.to : `${c.from} -> ${c.to}`}  ${typeOf(c.to)}`);
-    const skipped = names.filter((n) => !plan.some((c) => c.from === n));
-    if (skipped.length) console.log(`  (not copied, the release also carries them under the name above: ${skipped.join(", ")})`);
+    console.log(`\ncopy inside R2 to releases/latest/ (Cache-Control: ${LATEST_CACHE}), metadata and installers only:`);
+    for (const c of plan) console.log(`  ${c.to}  ${typeOf(c.to)}`);
     if (store) {
       const gone = deletions(tag, plan, [...(await store.list("releases/latest/")).keys(), ...(await store.list("releases/v")).keys()]);
       console.log(`\ndelete:${gone.length ? "" : " nothing"}`);

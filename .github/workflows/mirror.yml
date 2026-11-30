@@ -1,9 +1,11 @@
 # Mirrors a published GitHub Release to the Cloudflare R2 bucket behind bucket.ai-space.me
 # (docs/release.md#the-r2-mirror): releases/v<version>/ gets every file of the release as GitHub has
-# it, and when the release is the Latest one, releases/latest/ gets copies made inside R2 (the big
-# files under their names without the version), the older release's files leave latest/ and older
-# versions are deleted. All of it is release/mirror.ts; this runs it from GitHub's network, so no
-# machine downloads the release and uploads it again over a home connection.
+# it, and when the release is the Latest one, releases/latest/ gets only the small metadata files
+# and installers (SHA256SUMS, manifest.json, install.sh, install.ps1; the Worker in front of
+# bucket.ai-space.me/releases/* 302-redirects stable download names via manifest.json so binaries
+# stay once in R2), any other files leave latest/, and older versions are deleted. All of it is
+# release/mirror.ts; this runs it from GitHub's network, so no machine downloads the release and
+# uploads it again over a home connection.
 #
 # It starts when a release is published (a person publishes the draft that release.yml made; a
 # release published with the workflow's own GITHUB_TOKEN would not start it), or by hand with a tag

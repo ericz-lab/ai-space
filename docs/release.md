@@ -57,9 +57,12 @@ That is 7 Desktop files (macOS arm64 and x64 `.dmg`, Windows x64 `.exe`, Linux x
 a copy under a name without the version) and a release that lacks one of them.
 
 **Names without the version.** `ai-space-desktop-<os>-<arch>.<ext>` (without `-unsigned`) and
-`ai-space-server-<os>-<arch>.tar.gz` exist only on the R2 mirror's `releases/latest/`
+`ai-space-server-<os>-<arch>.tar.gz` are served only at the R2 mirror's `releases/latest/`
 ([below](#the-r2-mirror)), where the ai-space.me download links point
-(`https://bucket.ai-space.me/releases/latest/ai-space-desktop-macos-arm64.dmg`). On GitHub there is no
+(`https://bucket.ai-space.me/releases/latest/ai-space-desktop-macos-arm64.dmg`): the Cloudflare
+Worker in front of `bucket.ai-space.me/releases/*` reads `releases/latest/manifest.json` (`stable`
+→ `name`) and 302-redirects to `releases/v<version>/<name>`, so R2 keeps only one copy of the
+binaries. On GitHub there is no
 such name, so `releases/latest/download/<name without the version>` answers 404: whatever wants the
 latest file from GitHub reads `releases/latest/download/manifest.json` (or `SHA256SUMS`), which keep
 their names, and takes the file's `name` from it. The one-command installers and `space upgrade` do.
@@ -130,13 +133,16 @@ bucket:
    `when_required`). A file already there with the same size is skipped. The big files go first,
    then `SHA256SUMS`, `manifest.json`, `install.sh`, `install.ps1`; then every file is checked to be
    there with the release's size.
-2. Only when the tag is the Latest release: `releases/latest/` is filled by copies inside R2,
-   nothing over the network again, in the same order (the Desktop files and Server archives under
-   their names without the version, then `SHA256SUMS` and `manifest.json`, the installers last), each
-   with `Cache-Control: public, max-age=300`.
-3. Then the files of an older release leave `latest/`, and every other `releases/v<version>/` is
-   deleted: the mirror keeps one version, so `space upgrade --version` and `AI_SPACE_VERSION` of an
-   older release find it on GitHub.
+2. Only when the tag is the Latest release: `releases/latest/` gets copies inside R2 of the four
+   small metadata files and installers only (`SHA256SUMS`, `manifest.json`, `install.sh`,
+   `install.ps1`), each with `Cache-Control: public, max-age=300`. The Desktop and Server binaries
+   are not copied a second time: the `ai-space-downloads` Worker on `bucket.ai-space.me/releases/*`
+   reads `releases/latest/manifest.json` and 302-redirects `releases/latest/<stable>` (e.g.
+   `ai-space-desktop-macos-arm64.dmg`) to `releases/v<version>/<name>`.
+3. Then any other files leave `latest/` (including any binaries left by an older mirror), and every
+   other `releases/v<version>/` is deleted: the mirror keeps one version and one copy of its
+   binaries, so `space upgrade --version` and `AI_SPACE_VERSION` of an older release find it on
+   GitHub.
 
 The run needs what the environment allows: with the environment restricted to tags (as
 [Signing secrets](#signing-secrets) advises), a run by hand is started from the tag (Run workflow →

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { LAST, LATEST_CACHE, deletions, isTag, latestName, latestPlan, ordered, typeOf } from "./mirror.ts";
-import { RELEASE_FILES } from "./manifest.ts";
+import { LAST, LATEST_CACHE, deletions, isTag, latestPlan, ordered, typeOf } from "./mirror.ts";
 
 /** A release as release.yml publishes it from now on: every file once, under its versioned name. */
 const RELEASE = [
@@ -28,22 +27,12 @@ describe("the R2 mirror", () => {
     expect(o.slice(0, -4).every((n) => /\.(dmg|exe|AppImage|tar\.gz)$/.test(n))).toBe(true);
   });
 
-  test("latest/ holds the big files under the names without the version, the rest under their own", () => {
+  test("latest/ holds only the small metadata files and installers, not a second copy of the binaries", () => {
     const plan = latestPlan(RELEASE);
-    expect(plan.map((c) => c.to).sort()).toEqual([...RELEASE_FILES.filter((n) => !LAST.includes(n)), ...LAST].sort());
-    expect(plan).toContainEqual({ from: "ai-space-desktop-0.5.0-windows-x64-unsigned.exe", to: "ai-space-desktop-windows-x64.exe" });
-    expect(plan).toContainEqual({ from: "ai-space-0.5.0-macos-arm64.tar.gz", to: "ai-space-server-macos-arm64.tar.gz" });
-    expect(plan.slice(-4)).toEqual(LAST.map((n) => ({ from: n, to: n })));
-    expect(latestName("SHA256SUMS")).toBe("SHA256SUMS");
+    expect(plan).toEqual(LAST.map((n) => ({ from: n, to: n })));
   });
 
-  test("a release up to 0.4.1, which carried the names without the version too, is copied once per name", () => {
-    const old = ["ai-space-desktop-0.4.1-macos-arm64-unsigned.zip", "ai-space-desktop-macos-arm64.zip", "ai-space-desktop-0.4.1-windows-arm64-unsigned.exe", "ai-space-desktop-windows-arm64.exe", "ai-space-0.4.1-linux-x64.tar.gz", "ai-space-server-linux-x64.tar.gz", "SHA256SUMS"];
-    const plan = latestPlan(old);
-    expect(plan.map((c) => c.to)).toEqual(["ai-space-server-linux-x64.tar.gz", "ai-space-desktop-macos-arm64.zip", "ai-space-desktop-windows-arm64.exe", "SHA256SUMS"]);
-  });
-
-  test("removes latest/'s files of an older release and every other version, nothing else", () => {
+  test("removes any binaries left in latest/ and every other version, nothing else", () => {
     const plan = latestPlan(RELEASE);
     const keys = [
       "releases/latest/ai-space-desktop-macos-arm64.dmg",
@@ -51,6 +40,7 @@ describe("the R2 mirror", () => {
       "releases/latest/ai-space-desktop-windows-arm64.exe",
       "releases/latest/ai-space-0.4.1-linux-x64.tar.gz",
       "releases/latest/SHA256SUMS",
+      "releases/latest/manifest.json",
       "releases/v0.5.0/ai-space-0.5.0-linux-x64.tar.gz",
       "releases/v0.4.1/ai-space-0.4.1-linux-x64.tar.gz",
       "releases/v0.4.1/SHA256SUMS",
@@ -59,6 +49,7 @@ describe("the R2 mirror", () => {
       "other/file",
     ];
     expect(deletions("v0.5.0", plan, keys)).toEqual([
+      "releases/latest/ai-space-desktop-macos-arm64.dmg",
       "releases/latest/ai-space-desktop-macos-arm64.zip",
       "releases/latest/ai-space-desktop-windows-arm64.exe",
       "releases/latest/ai-space-0.4.1-linux-x64.tar.gz",
