@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { hostGroups, hostItem, hostKey, hostKeys, isSectionName, parseGroups, parseHostKey, shownSection } from "./settings-host.ts";
+import { hostGroups, hostItem, hostKey, hostKeys, hostSlots, isSectionName, parseGroups, parseHostKey, shownSection, slotKey } from "./settings-host.ts";
 
 const ICON = "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%2F%3E";
 const client = { id: "client", title: "Desktop Client", note: "This computer only.", items: [{ id: "general", title: "General", icon: ICON }, { id: "voice", title: "Voice" }] };
@@ -57,4 +57,15 @@ test("the section shown: the one asked for when it is there, else a sane fallbac
   expect(shownSection("account", own, groups)).toBe("general");
   expect(shownSection(null, own, groups)).toBe("general");
   expect(shownSection("%%", own, groups)).toBe("general");
+});
+
+test("an inline group is kept as such, and a host's slots are the panel's own places only", () => {
+  expect(parseGroups([{ ...client, inline: true }])[0]!.inline).toBe(true);
+  expect(parseGroups([{ ...client, inline: "yes" }])[0]!.inline).toBeUndefined();
+  const host = (slots: () => unknown) => ({ __panelHost: { settings: { groups: () => [], slots, mount() {}, unmount() {} } } });
+  expect(hostSlots(host(() => ["general/pet", "models", "general"]))).toEqual(["general", "general/pet"]);
+  expect(hostSlots(host(() => { throw new Error("x"); }))).toEqual([]);
+  expect(hostSlots({ __panelHost: { settings: { groups: () => [], mount() {}, unmount() {} } } })).toEqual([]);
+  expect(hostSlots(undefined)).toEqual([]);
+  expect(slotKey("general/pet")).toBe("+general/pet");
 });

@@ -429,9 +429,9 @@ export const voiceFeature: Feature = {
         void loadTargets();
       }
     });
-    // Permissions change in System Settings, not here: looked at again while Settings › Desktop Client › Voice is shown.
+    // Permissions change in System Settings, not here: looked at again while Settings › Desktop Client (its Voice card among the others) is shown.
     const looking = setInterval(() => {
-      if (ctx.nav.clientSection() === "voice") publish();
+      if (ctx.nav.clientSection()) publish();
     }, 2000);
     looking.unref?.();
     app.on("will-quit", () => {

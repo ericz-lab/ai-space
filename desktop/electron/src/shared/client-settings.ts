@@ -12,12 +12,32 @@
  */
 import type { SpaceState } from "../core/check.ts";
 
-/** The client's sections, in their order (each one's words and body are src/renderer/shell/ClientSettings.tsx). */
-export const CLIENT_SECTIONS = ["general", "connections", "local-space", "quick-chat", "notifications", "downloads", "voice", "floating-ball", "desk-pet"] as const;
+/**
+ * The client's sections, in their order: the headed cards of its one page, "Desktop Client" (each
+ * one's words and body are src/renderer/shell/ClientSettings.tsx). Next to a Space's Settings page
+ * `desk-pet` is not among them: its rows are under the pet row of the Space's General
+ * (`PET_SLOT`), and the client's language and appearance are the Space's own controls.
+ */
+export const CLIENT_SECTIONS = ["connections", "local-space", "quick-chat", "voice", "floating-ball", "downloads", "notifications", "general", "desk-pet"] as const;
 export type ClientSection = (typeof CLIENT_SECTIONS)[number];
 
-/** The group's id in the Settings page's navigation: a section's key there is `client:<id>`. */
+/** The group's id in the Settings page's navigation; its one item is `client:desktop`, a part of it `client:<section>`. */
 export const CLIENT_GROUP = "client";
+/** The one item the client adds to the Settings page's navigation, at the end of the Space's own sections. */
+export const CLIENT_ITEM = "desktop";
+export const CLIENT_PAGE_KEY = `${CLIENT_GROUP}:${CLIENT_ITEM}`;
+/** Where the desk pet's rows go in the Space's Settings page (src/web/settings-host.ts `slots`). */
+export const PET_SLOT = "general/pet";
+
+/**
+ * The Settings page's section a client section opens at, next to a Space's Settings: its part of
+ * the Desktop Client page (`client:voice`, which the page falls back from to `client:desktop` and
+ * scrolls to), the Space's General for the desk pet, the page's top for none.
+ */
+export function tabSection(id: ClientSection | null): string {
+  if (!id) return CLIENT_PAGE_KEY;
+  return id === "desk-pet" ? "general" : clientKey(id);
+}
 
 export const isClientSection = (s: unknown): s is ClientSection => typeof s === "string" && (CLIENT_SECTIONS as readonly string[]).includes(s);
 

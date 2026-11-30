@@ -236,7 +236,7 @@ The panel's appearance (its mode and theme, saved in the panel's own storage) is
   window's page puts them on its own root, so the bar, the client's own Settings page and its cards wear the
   panel's theme as soon as it is picked or previewed. The last ones per Space are kept in the
   window page's storage, so a start has them before the panel loads.
-- A light/dark mode picked in the panel's own Appearance section becomes the client's (Desktop Client › General › Appearance, `panel.mode`),
+- A light/dark mode picked in the panel's own Appearance section becomes the client's (`panel.mode`; the client's own Appearance row shows only with no Space),
   so the system scheme of every page follows: app tabs, Quick Chat (which also takes the panel's
   theme from the shared storage of the Space's origin), the floating ball, the desk pet and the voice
   overlay.
@@ -569,37 +569,44 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
 
 ### Settings
 
-The client has one settings place: the panel's own Settings page in the Settings tab. The Space's
-sections are listed first, as in a browser. Under them, in the client only, comes a second group,
-**Desktop Client** (桌面客户端). The page says once that the first group is stored on the Space
-and is the same on every device, and that the second belongs to this computer.
-
-The Desktop Client sections are listed in this order. They are kept in `desktop-settings.json`.
-- **General**: the tray or menu bar icon, open at login, language and appearance.
+The client has one settings place: the panel's own Settings page in the Settings tab. Its nav is the
+Space's sections, as in a browser, plus one item at the end, **Desktop Client** (桌面客户端), in the
+client only. That item is one scrolling page: a note that these settings belong to this computer,
+a row of chips that jump to each part, then one headed card group per part, in this order. They are
+kept in `desktop-settings.json`.
 - **Connections**: the list, Make Default, Sign Out, Edit, Add, and Remove with "also remove its
   saved sign-in".
 - **This Computer's Space**: the Server on this computer
   ([This computer's Space](#settings--this-computers-space)).
 - **Quick Chat**: the global shortcut ([Quick Chat](#quick-chat)).
-- **Notifications**: on or off.
+- **Voice**: see [Voice in any app](#voice-in-any-app).
+- **Floating Ball** ([On the desktop](#on-the-desktop)).
 - **Downloads**: the folder, a save dialog for each file, the list opened at each start
   ([Downloads](#downloads)).
-- **Voice**: see [Voice in any app](#voice-in-any-app).
-- **Floating Ball** and **Desk Pet** ([On the desktop](#on-the-desktop)).
+- **Notifications**: on or off.
+- **General**: the tray or menu bar icon, open at login.
 
-**How it is built.** The client's sections stay the client's: their React code is
+What the Space's page already has is one control there, not a second one here:
+- **Language**: the Space's General › Language. The client's own words (bar, menus, tray, overlays,
+  notifications) follow it: the panel reports its language and the client takes it (`panel.lang`;
+  a client on "system" stays so while that is what it resolves to).
+- **Appearance**: the Space's Appearance (its mode is the client's, as before).
+- **Voice language**: the Space's General › Voice language; the client's dictation uses it (the
+  panel reports it, `voice.set`).
+- **The pet**: the Space's General › pet row; under it, in the client only, "Show the pet on the
+  desktop" and, when on, its size (the desk pet). The desk pet's Settings… opens General.
+
+**How it is built.** The client's parts stay the client's: their React code is
 `src/renderer/shell/ClientSettings.tsx`, and their ids and rules are `src/shared/client-settings.ts`.
 - The panel knows nothing of them. It has one generic host hook,
-  `window.__panelHost.settings` ([panel.md](panel.md#a-hosts-own-settings-sections)), with:
-  - the groups it adds to the nav;
-  - `mount(el, key)`, which draws a section into the element the panel gives;
-  - `unmount(el)`.
-- `src/renderer/panel/settings-host.tsx` sets the hook in the panel's frame, for its Settings page. Each section is
-  drawn there in the panel's cards, rows, switches and selects (`client-settings.css` uses only the
-  panel's tokens), so it follows the page's theme, light or dark.
-- A section's key is `client:<id>`. The panel remembers the section shown last (`settings-section`)
-  for these keys as it does for its own. A key that is gone falls back to its group's first
-  section, then to General.
+  `window.__panelHost.settings` ([panel.md](panel.md#a-hosts-own-settings-sections)): the client
+  adds one inline item (`client:desktop`) and fills one slot, `general/pet`, under the pet row.
+- `src/renderer/panel/settings-host.tsx` sets the hook in the panel's frame. Everything is drawn in
+  the panel's cards, rows, switches and selects (`client-settings.css` uses only the panel's
+  tokens), so it follows the page's theme, light or dark.
+- A part is named `client:<id>` (`client:voice`): the page falls back to `client:desktop` and the
+  client scrolls to that part's heading. An old remembered `settings-section` of a removed item
+  (`client:downloads`) does the same.
 
 **Who has the bridge.** The panel's frame has no preload; its `window.space` is a message channel
 to the window's page (`src/renderer/panel/frame-bridge.ts`, set before the panel's modules).
@@ -614,21 +621,23 @@ to the window's page (`src/renderer/panel/frame-bridge.ts`, set before the panel
   served from the client's own bundle (`/backdrops/`) for that reason.
 
 **Ways in.** All of them open the Space's one Settings tab:
-- the bar's gear (tooltip "Settings");
-- the app menu's Settings… (⌘, on macOS, Ctrl+, elsewhere) and the tray's Settings…;
+- the bar's gear (tooltip "Settings"), at the Desktop Client page's top;
+- the app menu's Settings… (⌘, on macOS, Ctrl+, elsewhere) and the tray's Settings…, the same;
 - the Space menu's Edit Connections, at Connections;
 - the tray's This Computer's Space line, at that section;
-- the floating ball's and the desk pet's Settings…, at their sections;
+- the floating ball's Settings…, at its part; the desk pet's, at the Space's General;
 - a `--route=/settings/<id>` (the older `/preferences/<id>` too), from a start or a second launch.
 
-The tab opens at the client's section named, else at the one shown last. When the tab is already
-open, it moves to that section through its link (`#settings=client:<id>`) without loading again.
+The tab opens at the client's part named, else at the Desktop Client page's top. When the tab is
+already open, it moves there through its link (`#settings=client:<id>`) without loading again.
 The Settings tile and the app menu's Space Settings (⌘⇧,) open the same tab at the section the
 panel showed last, as in a browser.
 
 **With no Space to host it.** This covers no Space saved, the Space wanting a sign-in, out of
 reach, or not an ai-space. The same ways in open the window's own Settings page
-(`/settings/<id>`): the same layout and nav, showing the Desktop Client group alone. This keeps
+(`/settings/<id>`): the same layout, the Desktop Client item alone. Its page then also holds what
+lives in the Space's sections otherwise (language with "follow system", appearance, voice
+language, the desk pet), so nothing is out of reach. This keeps
 Connections (add a Space, sign in again) and This Computer's Space (start the Server) reachable
 when they matter most. The gear shows on the first-launch page too. While the Space is still being
 looked at, the client waits for the answer, for up to five seconds (`settingsPlace`).

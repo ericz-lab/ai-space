@@ -8,7 +8,7 @@ import ModelPreference from "./ModelPreference.tsx";
 import { AccountSettings, loadAuth } from "./Auth.tsx";
 import Chat, { type Ask, type Draft } from "./Chat.tsx";
 import { PAGE, chatHref, linkedAgent, pageAgent, pageHref, pageSection, pageSession, type PageLink, type PanelLink, parsePageLink, parsePanelLink } from "./panel-link.ts";
-import { HOST_EVENT, hostGroups, hostItem, shownSection } from "./settings-host.ts";
+import { HOST_EVENT, type HostSlot, hostGroups, hostItem, hostSlots, shownSection, slotKey } from "./settings-host.ts";
 import { type HostPage, type HostPageLink, hostPageSection, openHostPage, pageAddress, parseHostPageLink, reloadHostPage } from "./host-pages.ts";
 import { PageContext } from "./page-context.ts";
 import Pet, { BUILTIN, DEFAULT_PET } from "./Pet.tsx";
@@ -96,23 +96,26 @@ function Backdrop() {
  * A section a host draws (settings-host.ts): an empty element handed to the host while it is
  * shown, taken back when it goes. The panel puts nothing in it.
  */
-function HostSection({ section }: { section: string }) {
+function HostSection({ section, asked, className = "sethost" }: { section: string; asked?: string; className?: string }) {
   const el = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const host = window.__panelHost?.settings;
     const node = el.current;
     if (!host || !node) return;
     try {
-      host.mount(node, section);
+      host.mount(node, section, asked && asked !== section ? asked : undefined);
     } catch { /* the host's own failure leaves the section empty */ }
     return () => {
       try {
         host.unmount(node);
       } catch { /* as above */ }
     };
-  }, [section]);
-  return <div ref={el} className="sethost" data-section={section} />;
+  }, [section, asked]);
+  return <div ref={el} className={className} data-section={section} />;
 }
+
+/** A host's rows in a place of a Space's own section (settings-host.ts `slots`), nothing when it fills none. */
+const HostRows = ({ slot, slots }: { slot: HostSlot; slots: HostSlot[] }) => (slots.includes(slot) ? <HostSection key={slot} section={slotKey(slot)} className="sethost-rows" /> : null);
 
 /** `onLang` changes the language of the whole page; the root (main.tsx) owns the value and provides it. */
 /**
@@ -229,8 +232,12 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   const setSections: SettingsSection[] = ["general", "appearance", "models", "gateway", "automation", "feedback", "usage", "status", "packages", ...(hasAccount ? ["account" as const] : [])];
   // What a host adds to the navigation (settings-host.ts; the desktop client's own sections), none in a browser.
   const [hostSets, setHostSets] = useState(hostGroups);
+  const [hostRows, setHostRows] = useState(hostSlots);
   useEffect(() => {
-    const read = () => setHostSets(hostGroups());
+    const read = () => {
+      setHostSets(hostGroups());
+      setHostRows(hostSlots());
+    };
     window.addEventListener(HOST_EVENT, read);
     read();
     return () => window.removeEventListener(HOST_EVENT, read);
@@ -1250,7 +1257,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
                   {settingsPage === "events" && <Events />}
                 </> : <>
                 <h3 className="setpage-title">{hostShown ? hostShown.item.title : t(SECTION_LABEL[ownSection])}</h3>
-                {hostShown && <HostSection key={setSection} section={setSection} />}
+                {hostShown && <HostSection key={setSection} section={setSection} asked={setSectionPicked} />}
                 {setSection === "general" && (
                   <div className="setcard">
                     <label className="setrow">
@@ -1262,6 +1269,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
                       <input type="checkbox" role="switch" checked={!prefs.noPet} onChange={() => togglePref("noPet")} />
                     </label>
                     {!prefs.noPet && <PetField pet={pet} onPet={setPet} />}
+                    <HostRows slot="general/pet" slots={hostRows} />
                     <label className="setrow">
                       {t("settings.widgets")}
                       <input type="checkbox" role="switch" checked={!prefs.noWidget} onChange={() => togglePref("noWidget")} />
@@ -1307,6 +1315,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
                         ))}
                       </select>
                     </label>
+                    <HostRows slot="general" slots={hostRows} />
                   </div>
                 )}
                 {setSection === "appearance" && (

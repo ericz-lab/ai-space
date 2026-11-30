@@ -20,7 +20,7 @@ import { buildMenu, type MenuSpec } from "../shared/menu.ts";
 import { parseQuickChatSettings } from "../shared/quick-chat.ts";
 import { builtinOf, builtinPage, type OpenAction, openEntry, type PanelPage, pageFragment, pageTabId, panelUrl, routeUrl, tabFragment } from "../shared/open.ts";
 import { type Key as PageKey, translate as pageWords } from "../../../../src/web/messages.ts";
-import { CLIENT_SECTIONS, type ClientSection, clientKey, isClientSection, SETTINGS_TAB, settingsPlace, settingsRoute } from "../shared/client-settings.ts";
+import { CLIENT_PAGE_KEY, CLIENT_SECTIONS, type ClientSection, isClientSection, SETTINGS_TAB, settingsPlace, settingsRoute, tabSection } from "../shared/client-settings.ts";
 import { FILES, nativeDirs, userDataDirs } from "../shared/paths.ts";
 import { asPlatform, safeExternalUrl } from "../shared/platform.ts";
 import { connOfUrl, pathOfSchemeUrl, spaceOrigin } from "../shared/scheme.ts";
@@ -238,7 +238,7 @@ function go(route: string): void {
 }
 
 function show(route: string): void {
-  const r = connections.all().length === 0 ? (route.startsWith("/settings/") ? route : "/welcome") : route === "/welcome" ? "/" : route;
+  const r = connections.all().length === 0 ? (route === "/settings" || route.startsWith("/settings/") ? route : "/welcome") : route === "/welcome" ? "/" : route;
   const was = hub.get().route;
   // The panel shown again over an app's tab (where threads may have been read): it reads its counts again.
   if (r === "/" && was !== "/") freshen(selected);
@@ -341,23 +341,24 @@ const clientShown = new Map<string, ClientSection>();
  * for the answer (at most five seconds).
  */
 function openSettings(section: ClientSection | null = null, tries = 0): void {
-  const id = section ?? (isClientSection(settings.preferencesSection) ? settings.preferencesSection : "general");
   const sp = spaces.get(selected);
   const place = sp && connections.all().length ? settingsPlace(sp.monitor.status.kind) : "window";
   if (place === "wait" && tries < 50) {
-    setTimeout(() => openSettings(id, tries + 1), 100);
+    setTimeout(() => openSettings(section, tries + 1), 100);
     return;
   }
-  if (settings.preferencesSection !== id) void ctx.settings.set({ preferencesSection: id });
-  if (place === "tab" && sp) return perform({ kind: "page", page: "settings", search: `?page=settings&section=${encodeURIComponent(clientKey(id))}` }, sp.conn.id);
-  show(`/settings/${id}`);
+  if (section && settings.preferencesSection !== section) void ctx.settings.set({ preferencesSection: section });
+  // No section named (the gear, Settings…): the Desktop Client page's top.
+  if (place === "tab" && sp) return perform({ kind: "page", page: "settings", search: `?page=settings&section=${encodeURIComponent(tabSection(section))}` }, sp.conn.id);
+  show(section ? `/settings/${section}` : "/settings");
   showWindow();
 }
 
 /** The client's section on show: in the Settings tab in front, or the window's own Settings page. */
 function clientSection(): ClientSection | null {
   const r = hub.get().route;
-  if (r.startsWith("/settings/")) return settingsRoute(r)?.section ?? null;
+  // The window's own page shows every card at once: the part asked for, else its first.
+  if (r === "/settings" || r.startsWith("/settings/")) return settingsRoute(r)?.section ?? "connections";
   return selected && r === `/app/${encodeURIComponent(SETTINGS_TAB)}` ? (clientShown.get(selected.toLowerCase()) ?? null) : null;
 }
 
@@ -764,6 +765,15 @@ ipc.handle("panel.page", (_e, to) => {
 // every other panel then takes (`pushMode`), so the window, its bar, Quick Chat and the ornaments follow.
 ipc.handle("panel.mode", (_e, mode) => {
   if ((mode === "system" || mode === "light" || mode === "dark") && mode !== settings.appearance) void ctx.settings.set({ appearance: mode });
+});
+// The language picked in a panel's own Settings › General is the client's (its bar, menus, tray,
+// overlays, notifications): the panel has no "system", so the client's stays "system" while that
+// is what it resolves to; with no Space, the client's own row (the window's Settings page) sets it.
+ipc.handle("panel.lang", (_e, l) => {
+  if (l !== "zh" && l !== "en" || flags.lang) return;
+  const system = pickLang(app.getPreferredSystemLanguages());
+  const next = settings.language === "system" && l === system ? "system" : l;
+  if (next !== settings.language) void ctx.settings.set({ language: next });
 });
 ipc.handle("shell.openExternal", (_e, url) => external(String(url)));
 ipc.handle("shot.ready", () => shotReady?.());
@@ -1840,7 +1850,9 @@ async function driveSettings(sp: Space): Promise<{ ok: boolean; detail: string }
   const js = (code: string) => pageEval(ID, code);
   // The Settings tab is a page of the panel's own document: opening it makes no page of its own.
   const contents0 = contentsCount();
-  const shownKey = async () => String(await js(`(() => { const b = document.querySelector('.setnav button.on, .setnav button[aria-current]'); const c = document.querySelector('.sethost [data-client-section]'); const k = b?.dataset.section ?? 'none'; return c ? 'client:' + c.dataset.clientSection : k.startsWith('client:') ? 'loading ' + k : k; })()`));
+  const shownKey = async () => String(await js(`(() => { const b = document.querySelector('.setnav button.on, .setnav button[aria-current]'); const c = document.querySelector('.sethost [data-client-page]'); const k = b?.dataset.section ?? 'none'; return c ? '${CLIENT_PAGE_KEY}' : k.startsWith('client:') ? 'loading ' + k : k; })()`));
+  /** The Desktop Client part at the top of the page's scroll (a deep link lands on its heading), or none. */
+  const topPart = async () => String(await js(`(() => { const body = document.querySelector('.setbody'); const parts = [...document.querySelectorAll('.sethost [data-client-section]')]; if (!body || !parts.length) return 'none'; const top = body.getBoundingClientRect().top; const p = parts.find((e) => e.getBoundingClientRect().bottom > top + 40); return p ? p.dataset.clientSection : 'none'; })()`));
   const until = async (test: () => boolean | Promise<boolean>, ms = 4000) => {
     for (let t = 0; t < ms; t += 150) {
       if (await test()) return true;
@@ -1859,11 +1871,10 @@ async function driveSettings(sp: Space): Promise<{ ok: boolean; detail: string }
 
   // The bar's gear (the window's own page): the tab at the client's section shown last (General, at first).
   const gear = await personClick(win!.webContents, `document.querySelector('.dk-settings-btn')`);
-  await inTab(`bar gear (${gear})`, "client:general");
-  const group = String(await js(`[...document.querySelectorAll('.setnav-host button')].map((b) => b.dataset.section).join(',')`));
-  note("the client's group in the nav", group === CLIENT_SECTIONS.map(clientKey).join(","), group);
-  const spaceSections = Number(await js(`document.querySelectorAll('.setnav button[data-section]:not([data-section*=":"])').length`));
-  note("the Space's own sections above it", spaceSections >= 5, String(spaceSections));
+  await inTab(`bar gear (${gear})`, CLIENT_PAGE_KEY);
+  const nav = JSON.parse(String(await js(`JSON.stringify([...document.querySelectorAll('.setnav button[data-section]')].map((b) => b.dataset.section))`))) as string[];
+  note("one Desktop Client item, last in the nav", nav.filter((k) => k.includes(":")).join() === CLIENT_PAGE_KEY && nav.at(-1) === CLIENT_PAGE_KEY && !(await js(`!!document.querySelector('.setnav h4')`)), nav.join(","));
+  note("the Space's own sections above it", nav.length - 1 >= 5, String(nav.length - 1));
   go("/");
   await sleep(500);
 
@@ -1889,37 +1900,38 @@ async function driveSettings(sp: Space): Promise<{ ok: boolean; detail: string }
   const items = (m: Electron.Menu): Electron.MenuItem[] => m.items.flatMap((i) => [i, ...(i.submenu ? items(i.submenu) : [])]);
   const menuItem = items(Menu.getApplicationMenu() ?? new Menu()).find((i) => /(^|\+)(,|Comma)$/i.test(String(i.accelerator ?? "")) && !/shift/i.test(String(i.accelerator)));
   menuItem?.click();
-  await inTab(`app menu "${menuItem?.label ?? "none"}" ${String(menuItem?.accelerator ?? "")}`, "client:general");
+  await inTab(`app menu "${menuItem?.label ?? "none"}" ${String(menuItem?.accelerator ?? "")}`, CLIENT_PAGE_KEY);
 
-  // Each of the client's sections, picked in the tab's nav with the mouse: its own content, titled as the nav names it.
-  for (const id of CLIENT_SECTIONS) {
-    const did = await pageClick(`document.querySelector('.setnav button[data-section="client:${id}"]')`);
-    const there = await until(async () => (await shownKey()) === `client:${id}`, 2500);
-    const r = JSON.parse(String(await js(`JSON.stringify((() => { const c = document.querySelector('.sethost [data-client-section="${id}"]'); const nav = document.querySelector('.setnav button[data-section="client:${id}"]'); return { text: (c?.innerText ?? '').replace(/\\s+/g, ' ').trim(), cards: c ? c.querySelectorAll('.setcard, .setrow').length : 0, title: document.querySelector('.setpage-title')?.innerText ?? '', nav: nav?.innerText.trim() ?? '', wide: document.documentElement.scrollWidth > document.documentElement.clientWidth }; })())`)) || "{}") as { text: string; cards: number; title: string; nav: string; wide: boolean };
-    const fine = did === "clicked" && there && r.text.length > 40 && r.cards > 0 && r.title === r.nav && !r.wide;
-    note(`section ${id}`, fine, `(${did}): ${r.cards} rows, "${r.text.slice(0, 48)}…"${r.title === r.nav ? "" : `, title "${r.title}" ≠ nav "${r.nav}"`}${r.wide ? ", wider than the page" : ""}`);
+  // The Desktop Client page: each part under its heading with its own content, a chip that jumps to it; what is merged into the Space's sections is not here.
+  const parts = CLIENT_SECTIONS.filter((id) => id !== "desk-pet");
+  const listed = String(await js(`[...document.querySelectorAll('.sethost [data-client-section]')].map((e) => e.dataset.clientSection).join(',')`));
+  note("its parts, in order", listed === parts.join(","), listed);
+  for (const id of parts) {
+    const r = JSON.parse(String(await js(`JSON.stringify((() => { const c = document.querySelector('.sethost [data-client-section="${id}"]'); return { text: (c?.innerText ?? '').replace(/\\s+/g, ' ').trim(), cards: c ? c.querySelectorAll('.setcard, .setrow').length : 0, head: c?.querySelector('.dk-part-title')?.innerText ?? '', wide: document.documentElement.scrollWidth > document.documentElement.clientWidth }; })())`)) || "{}") as { text: string; cards: number; head: string; wide: boolean };
+    const did = await pageClick(`document.querySelector('.dk-chip[data-jump="${id}"]')`);
+    // A part near the end lands as far as the page scrolls.
+    const end = async () => Boolean(await js(`(() => { const b = document.querySelector('.setbody'); return !!b && b.scrollTop + b.clientHeight >= b.scrollHeight - 2; })()`));
+    const landed = await until(async () => (await topPart()) === id || (await end()), 2000);
+    note(`part ${id}`, r.text.length > 40 && r.cards > 0 && !!r.head && !r.wide && did === "clicked" && landed, `"${r.head}": ${r.cards} rows, chip ${did}${landed ? "" : `, top ${await topPart()}`}${r.wide ? ", wider than the page" : ""}`);
   }
-  note("last shown remembered", settings.preferencesSection === "desk-pet", settings.preferencesSection);
+  const merged = JSON.parse(String(await js(`JSON.stringify({ lang: !!document.querySelector('.sethost [data-client-section="general"] select'), voiceLang: !!document.querySelector('.sethost [data-client-section="voice"] select option[value="same"]') })`))) as { lang: boolean; voiceLang: boolean };
+  note("no language, appearance or voice language rows of its own", !merged.lang && !merged.voiceLang, JSON.stringify(merged));
 
   // A switch end to end: Downloads › "Open the list when a download starts", clicked; the main process has it.
-  await pageClick(`document.querySelector('.setnav button[data-section="client:downloads"]')`);
-  await until(async () => (await shownKey()) === "client:downloads");
   const openList = () => !!(settings.features.downloads as { openList?: boolean } | undefined)?.openList;
   const before = openList();
-  const sw = await pageClick(`[...document.querySelectorAll('.sethost input[role=switch]')].pop()`);
+  const sw = await pageClick(`[...document.querySelectorAll('.sethost [data-client-section="downloads"] input[role=switch]')].pop()`);
   const flipped = await until(() => openList() !== before, 2500);
-  const drawnNow = async () => String(await js(`[...document.querySelectorAll('.sethost input[role=switch]')].pop()?.checked`));
+  const drawnNow = async () => String(await js(`[...document.querySelectorAll('.sethost [data-client-section="downloads"] input[role=switch]')].pop()?.checked`));
   await until(async () => (await drawnNow()) === String(!before), 2500);
   const drawn = await drawnNow();
   note("downloads open-list switch", sw === "clicked" && flipped && drawn === String(!before), `(${sw}) main process ${before} → ${openList()}, switch drawn ${drawn}`);
 
   // A choice end to end: Quick Chat's shortcut, to Off. The select is focused and changed as a keyboard does it
   // (a mouse would open the system's own menu, which a hidden run cannot close).
-  await pageClick(`document.querySelector('.setnav button[data-section="client:quick-chat"]')`);
-  await until(async () => (await shownKey()) === "client:quick-chat");
   const shortcut = () => parseQuickChatSettings(settings.features["quick-chat"]).shortcut;
   const was = shortcut();
-  await js(`(() => { const s = document.querySelector('.sethost select.setselect'); s.focus(); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'off'); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await js(`(() => { const s = document.querySelector('.sethost [data-client-section="quick-chat"] select.setselect'); s.focus(); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'off'); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   const changed = await until(() => shortcut() === "off", 2500);
   const qcState = () => hub.get().features["quick-chat"] as { accelerator?: string | null } | undefined;
   await until(() => !qcState()?.accelerator, 2500);
@@ -1936,6 +1948,14 @@ async function driveSettings(sp: Space): Promise<{ ok: boolean; detail: string }
   const tile = await personClick(win!.webContents, `document.querySelector('.tile[data-entry="builtin:settings"]')`, true);
   await inTab(`Settings tile (${tile})`, "appearance");
 
+  // The desk pet's rows under the pet row of the Space's General, one place for the pet.
+  await pageClick(`document.querySelector('.setnav button[data-section="general"]')`);
+  await until(async () => (await shownKey()) === "general");
+  const petText = async () => String(await js(`(() => { const r = document.querySelector('.setcard .sethost-rows [data-client-rows="desk-pet"]'); return r ? r.innerText.trim() : 'none'; })()`));
+  await until(async () => (await petText()) !== "none", 2500);
+  const petRows = await petText();
+  note("the desk pet's rows in General", petRows !== "none", petRows);
+
   // Every place that named a section lands on it, in the same tab, without loading it again.
   await js(`window.__kept = 1`);
   const deep: [string, () => void, string][] = [
@@ -1950,7 +1970,13 @@ async function driveSettings(sp: Space): Promise<{ ok: boolean; detail: string }
     go("/");
     await sleep(300);
     act();
-    await inTab(how, `client:${id}`);
+    if (id === "desk-pet") {
+      await inTab(how, "general");
+      continue;
+    }
+    await inTab(how, CLIENT_PAGE_KEY);
+    const at = await until(async () => (await topPart()) === id, 1500);
+    note(`  at its heading`, at, await topPart());
   }
   note("never loaded again", (await js(`window.__kept`)) === 1);
 
@@ -1988,17 +2014,20 @@ async function driveSettingsAlone(): Promise<{ ok: boolean; detail: string }> {
   const gear = await personClick(win!.webContents, `document.querySelector('.dk-settings-btn')`);
   await sleep(1200);
   note(`(${status}, route was ${hub.get().route}) bar gear (${gear})`, hub.get().route.startsWith("/settings/") && views.list(selected).length === 0, `→ ${hub.get().route}`);
-  for (const id of ["connections", "local-space", "general"] as const) {
-    const did = await personClick(win!.webContents, `document.querySelector('.setnav button[data-section="client:${id}"]')`);
+  for (const id of ["connections", "local-space", "general", "desk-pet"] as const) {
+    go(`/settings/${id}`);
     await sleep(800);
     const r = JSON.parse(String(await shell(`JSON.stringify((() => { const c = document.querySelector('.sethost [data-client-section="${id}"]'); return { text: (c?.innerText ?? '').replace(/\\s+/g, ' ').trim(), rows: c ? c.querySelectorAll('.setrow, .setcard').length : 0 }; })())`)) || "{}") as { text: string; rows: number };
-    note(`section ${id}`, did === "clicked" && hub.get().route === `/settings/${id}` && r.text.length > 20 && r.rows > 0, `(${did}) ${hub.get().route}: ${r.rows} rows, "${r.text.slice(0, 48)}…"`);
+    note(`part ${id}`, hub.get().route === `/settings/${id}` && r.text.length > 20 && r.rows > 0, `${hub.get().route}: ${r.rows} rows, "${r.text.slice(0, 48)}…"`);
   }
+  // Nothing merged into a Space's section is out of reach here: the language row is the client's own.
+  const langRow = Boolean(await shell(`!!document.querySelector('.sethost [data-client-section="general"] select option[value="system"]')`));
+  note("language and appearance here", langRow);
   go("/");
   await sleep(400);
   runCommand("preferences");
   await sleep(800);
-  note("Settings…", hub.get().route === "/settings/general", `→ ${hub.get().route}`);
+  note("Settings…", hub.get().route === "/settings", `→ ${hub.get().route}`);
   // The picture: Connections, where a Space is added or signed in again.
   go("/settings/connections");
   await sleep(800);

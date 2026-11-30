@@ -220,18 +220,21 @@ own to Settings. The panel keeps no knowledge of them: no strings, no logic, onl
 
 ```ts
 type HostItem = { id: string; title: string; icon?: string };
-type HostGroup = { id: string; title: string; note?: string; items: HostItem[] };
+type HostGroup = { id: string; title: string; note?: string; inline?: boolean; items: HostItem[] };
 window.__panelHost = {
   settings: {
-    groups(): HostGroup[];                         // read on start and on each `panel-host` event
-    mount(el: HTMLElement, key: string): void;     // draw section `<group>:<item>` into el
-    unmount(el: HTMLElement): void;                // let go of el
+    groups(): HostGroup[];                              // read on start and on each `panel-host` event
+    slots?(): string[];                                 // places in the Space's sections it fills
+    mount(el: HTMLElement, key: string, asked?: string): void; // draw `<group>:<item>` or `+<slot>` into el
+    unmount(el: HTMLElement): void;                     // let go of el
   },
 };
 ```
 
 - The groups are listed in the nav under the Space's own sections, each under its title. The
   Space's own sections then get the heading "This Space"; a group's `note` shows under its items. On a phone a group is a row of its own.
+  An `inline` group's items follow the Space's sections with no heading (the desktop client adds
+  one item this way).
 - A section's key is `<group>:<item>`. Ids are lower-case words with dashes; at most 4 groups of 24
   items. An icon is a `data:` image (SVG, PNG, WebP) or a path, drawn as a mask in the text's
   colour; anything else is left out (`parseGroups`).
@@ -241,8 +244,12 @@ window.__panelHost = {
   `setselect`), so its sections look like the panel's in either theme.
 - The section shown last (`settings-section` in the browser's storage) may be a host's key. A key
   whose host is absent, or whose item is gone, falls back to its group's first item, then to
-  General (`shownSection`).
-- A host changes its groups (its language, say) by firing `panel-host` on `window`.
+  General (`shownSection`). When it falls back to a host's item, `mount` gets the key asked for as
+  `asked`, so the host can show that part (an item it folded into another).
+- **Slots** (`HOST_SLOTS`): `general` (the end of General's card) and `general/pet` (under its pet
+  row). For each one `slots()` names, the panel mounts an element inside that card
+  (`.sethost-rows`, `display: contents`) with the key `+<slot>`; the host draws rows there.
+- A host changes its groups or slots (its language, say) by firing `panel-host` on `window`.
 - A browser has no host, so it never shows any of this.
 
 ### Background runs

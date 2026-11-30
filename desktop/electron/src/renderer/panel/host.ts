@@ -56,6 +56,15 @@ function pages(): unknown {
   }
 }
 
+/** The panel's voice input language as it saved it (src/web/voice.ts): "" its language, "auto", or a code. */
+function voiceLanguage(): string {
+  try {
+    return localStorage.getItem("panel-voice-language") ?? "";
+  } catch {
+    return "";
+  }
+}
+
 function report(): void {
   if (window.parent === window) return;
   const mode = savedMode(localStorage);
@@ -72,6 +81,9 @@ function report(): void {
     doc: performance.timeOrigin,
     front: root.dataset.panelFront ?? null,
     look: { scheme: root.dataset.theme === "dark" ? "dark" : "light", vars: tokens() },
+    // Its language and voice input language (Settings › General): the client's follow them.
+    lang: /^zh/i.test(root.lang) ? "zh" : "en",
+    voiceLang: voiceLanguage(),
     ...(changed ? { mode } : {}),
   };
   const key = JSON.stringify(msg);

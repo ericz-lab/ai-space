@@ -3,6 +3,15 @@
    the window's own Settings page. Only the panel's tokens and classes (src/web/styles.css) are
    assumed here, never the window's (shell.css), since the tab's page has none of them. */
 
+/* The Desktop Client page: chips that jump to each card, then a headed card per section. */
+.dk-jump { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 2px 16px; }
+.dk-chip { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--card-border, color-mix(in srgb, var(--text) 14%, transparent)); background: transparent; color: var(--muted); cursor: pointer; }
+.dk-chip:hover { color: var(--text); background: color-mix(in srgb, var(--text) 6%, transparent); }
+.dk-part { scroll-margin-top: 8px; }
+.dk-part + .dk-part { margin-top: 22px; }
+.dk-part-title { display: flex; align-items: center; gap: 8px; margin: 0 4px 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.dk-part-icon { display: flex; }
+.dk-part-icon svg { width: 16px; height: 16px; }
 .dk-version { margin-top: 18px; text-align: center; color: var(--faint); }
 .dk-lead { margin: 0 4px 10px; }
 .dk-card-body { font-size: 14px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
@@ -46,3 +55,4 @@
 .dk-settings-page { position: absolute; inset: 0; display: flex; background: var(--bg); }
 .dk-settings-page > .panel.settings { width: 100%; height: 100%; max-height: none; border: none; border-radius: 0; box-shadow: none; background: var(--panel); }
 .dk-settings-page > .panel.settings > * { width: min(100%, 1080px); align-self: center; box-sizing: border-box; }
+.sethost-rows .dk-host-box { display: contents; }

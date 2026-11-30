@@ -56,3 +56,11 @@ export function ago(lang: Lang, at: number, now = Date.now()): string {
   if (s < 86400) return rtf.format(-Math.round(s / 3600), "hour");
   return rtf.format(-Math.round(s / 86400), "day");
 }
+
+/**
+ * No Space's Settings page beside the client's settings (the window's own page): the rows the
+ * Space's page would hold (language, appearance, voice language, the desk pet) are the client's own
+ * there (src/renderer/shell/ClientSettings.tsx).
+ */
+export const AloneContext = createContext(false);
+export const useAlone = () => useContext(AloneContext);

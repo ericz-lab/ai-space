@@ -156,7 +156,7 @@ for (const theme of ["light", "dark"] as const) {
   await shot(`signin-builtin-${theme}`, { theme, mode: "builtin" });
   // The client's own settings: each section in the Settings tab (its group under the Space's own), in both languages.
   for (const l of ["en", "zh"] as const) {
-    for (const id of ["general", "connections", "local-space", "quick-chat", "notifications", "downloads", "voice", "floating-ball", "desk-pet"])
+    for (const id of ["connections", "local-space", "quick-chat", "voice", "floating-ball", "downloads", "notifications", "general", "desk-pet"])
       await shot(`settings-${id}-${theme}-${l}`, { theme, lang: l, route: `/settings/${id}`, wait: 2500, two: id === "connections" || id === "notifications" });
     // With no Space to show them (none saved; one out of reach): the window's own Settings page.
     await shot(`settings-alone-none-${theme}-${l}`, { theme, lang: l, mode: "none", route: "/settings/connections", wait: 1500 });

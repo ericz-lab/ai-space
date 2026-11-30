@@ -55,8 +55,10 @@ export function saveSection(s: string): void {
   try { localStorage.setItem(STORE, s); } catch { /* storage blocked */ }
 }
 
+const hostIcon = (icon?: string) => (icon ? <span className="setnav-icon" aria-hidden="true" style={{ WebkitMaskImage: `url("${icon}")`, maskImage: `url("${icon}")` }} /> : <span className="setnav-icon blank" aria-hidden="true" />);
+
 /**
- * The navigation: the Space's own sections, then each group a host adds (settings-host.ts) under
+ * The navigation: the Space's own sections, an inline group's items right after them, then each group a host adds (settings-host.ts) under
  * its title, its items with the host's icons (drawn in the text's colour), and the host's note.
  * With host groups the Space's sections get a title of their own too, so the two are told apart.
  */
@@ -67,14 +69,16 @@ export function SettingsNav({ sections, current, onPick, t, groups = [] }: { sec
       <span>{label}</span>
     </button>
   );
+  const headed = groups.filter((g) => !g.inline);
   return (
-    <nav className={`setnav${groups.length ? " grouped" : ""}`} aria-label={t("settings.title")}>
-      {groups.length > 0 && sections.length > 0 && <h4 className="setnav-group">{t("settings.group.space")}</h4>}
+    <nav className={`setnav${headed.length ? " grouped" : ""}`} aria-label={t("settings.title")}>
+      {headed.length > 0 && sections.length > 0 && <h4 className="setnav-group">{t("settings.group.space")}</h4>}
       {sections.map((s) => item(s, <SectionIcon name={s} />, t(SECTION_LABEL[s])))}
-      {groups.map((g) => (
+      {groups.filter((g) => g.inline).flatMap((g) => g.items.map((i) => item(hostKey(g.id, i.id), hostIcon(i.icon), i.title)))}
+      {headed.map((g) => (
         <div key={g.id} className="setnav-host" role="group" aria-label={g.title}>
           <h4 className="setnav-group">{g.title}</h4>
-          {g.items.map((i) => item(hostKey(g.id, i.id), i.icon ? <span className="setnav-icon" aria-hidden="true" style={{ WebkitMaskImage: `url("${i.icon}")`, maskImage: `url("${i.icon}")` }} /> : <span className="setnav-icon blank" aria-hidden="true" />, i.title))}
+          {g.items.map((i) => item(hostKey(g.id, i.id), hostIcon(i.icon), i.title))}
           {g.note && <p className="setnav-note">{g.note}</p>}
         </div>
       ))}

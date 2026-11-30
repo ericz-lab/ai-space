@@ -21,7 +21,7 @@ export const ROUTES: RouteEntry[] = [
     match: (r) => r.startsWith("/settings"),
     render: (r) => {
       const id = r.split("/")[2];
-      return <ClientSettingsPage section={isClientSection(id) ? id : "general"} />;
+      return <ClientSettingsPage section={isClientSection(id) ? id : null} />;
     },
   },
   { match: (r) => r === "/signin", render: () => <SignInHost /> },

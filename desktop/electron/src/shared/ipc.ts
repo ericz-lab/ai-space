@@ -61,6 +61,7 @@ export interface Invokes {
   "panel.page": (to: PanelPageTo) => void;
   /** The light/dark mode the person picked in the panel's own Settings: the client's from now on. */
   "panel.mode": (mode: string) => void;
+  "panel.lang": (lang: string) => void;
   /** The built-in pages open in a Space's panel and the one in front (src/web/host-pages.ts): the bar's tabs of them. */
   /** `doc`: the panel's document (its `performance.timeOrigin`); another one is the panel loaded again. */
   "pages.report": (conn: string, pages: { id: string; title: string; href: string }[], front: string | null, doc?: number) => void;

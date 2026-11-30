@@ -87,6 +87,9 @@ export function lookOf(id: string | undefined): PanelLook | null {
   }
 }
 
+/** Each Space's panel's last language and voice language, as said (`lang voiceLang`). */
+const lastLangs = new Map<string, string>();
+
 if (typeof window !== "undefined")
   window.addEventListener("message", (e: MessageEvent) => {
     const id = connOfUrl(`${e.origin}/`);
@@ -94,7 +97,7 @@ if (typeof window !== "undefined")
     // From a panel frame of this page, and the one of that Space.
     const frame = [...document.querySelectorAll<HTMLIFrameElement>(".dk-frame iframe")].find((f) => f.contentWindow === e.source);
     if (!frame || connOfUrl(frame.src) !== id) return;
-    const d = e.data as { page?: unknown; screens?: unknown; look?: unknown; mode?: unknown; preview?: unknown; pages?: unknown; front?: unknown; doc?: unknown };
+    const d = e.data as { page?: unknown; screens?: unknown; look?: unknown; mode?: unknown; preview?: unknown; pages?: unknown; front?: unknown; doc?: unknown; lang?: unknown; voiceLang?: unknown };
     // The built-in pages open in it, once the panel has said: to the main process when they change (it draws their tabs).
     const pages = cleanPages(d.pages);
     const front = typeof d.front === "string" && pages.some((p) => p.id === d.front) ? d.front : null;
@@ -114,6 +117,15 @@ if (typeof window !== "undefined")
         /* the next start waits for the panel instead */
       }
     if (typeof d.mode === "string") void space.invoke("panel.mode", d.mode);
+    // The panel's language and voice input language are the client's (one control each, in the panel's General).
+    const said2 = `${String(d.lang)} ${String(d.voiceLang)}`;
+    if (lastLangs.get(id) !== said2) {
+      const first = !lastLangs.has(id);
+      const was = lastLangs.get(id)?.split(" ") ?? [];
+      lastLangs.set(id, said2);
+      if ((d.lang === "zh" || d.lang === "en") && (first || was[0] !== d.lang)) void space.invoke("panel.lang", d.lang);
+      if (typeof d.voiceLang === "string" && ["", "auto", "zh", "en", "ja", "ko"].includes(d.voiceLang) && (first || was[1] !== d.voiceLang)) void space.invoke("voice.set", { language: d.voiceLang as "" });
+    }
     emit();
   });
 

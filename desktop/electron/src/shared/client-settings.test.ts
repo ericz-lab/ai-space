@@ -1,8 +1,12 @@
 import { expect, test } from "bun:test";
-import { CLIENT_SECTIONS, clientKey, clientSectionOfKey, SETTINGS_TAB_CHANNELS, settingsPlace, settingsRoute } from "./client-settings.ts";
+import { CLIENT_SECTIONS, clientKey, clientSectionOfKey, SETTINGS_TAB_CHANNELS, settingsPlace, settingsRoute, tabSection } from "./client-settings.ts";
 
 test("the client's sections keep the order Preferences had", () => {
-  expect([...CLIENT_SECTIONS]).toEqual(["general", "connections", "local-space", "quick-chat", "notifications", "downloads", "voice", "floating-ball", "desk-pet"]);
+  expect([...CLIENT_SECTIONS]).toEqual(["connections", "local-space", "quick-chat", "voice", "floating-ball", "downloads", "notifications", "general", "desk-pet"]);
+  expect(tabSection(null)).toBe("client:desktop");
+  expect(tabSection("voice")).toBe("client:voice");
+  expect(tabSection("desk-pet")).toBe("general");
+  expect(clientSectionOfKey("client:desktop")).toBeNull();
   expect(clientKey("voice")).toBe("client:voice");
   expect(clientSectionOfKey("client:local-space")).toBe("local-space");
   expect(clientSectionOfKey("client:gone")).toBeNull();

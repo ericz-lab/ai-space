@@ -8,7 +8,7 @@
  */
 import type { VoiceView } from "../../main/features/voice.ts";
 import type { VoicePatch } from "../../shared/dictation.ts";
-import { space, useShell } from "./bridge.ts";
+import { space, useAlone, useShell } from "./bridge.ts";
 import "./voice.css";
 
 const Mic = () => (
@@ -21,6 +21,7 @@ export const IconVoice = Mic;
 
 export function VoicePrefs() {
   const { s, w } = useShell();
+  const alone = useAlone();
   const v = s.features.voice as VoiceView | undefined;
   if (!v) return null;
   const set = (patch: VoicePatch) => void space.invoke("voice.set", patch);
@@ -179,7 +180,8 @@ export function VoicePrefs() {
 
       {v.settings.notes && <Setup v={v} cap={portal ? trigger("ai-space-note") : noteCap} app={chosenTitle} />}
 
-      <div className="setcard">
+      {/* Next to a Space's Settings this is its General › Voice language, which the client's dictation follows. */}
+      {alone && <div className="setcard">
         <label className="setrow">
           {w.t("voiceLanguage")}
           <select className="setselect" value={v.settings.language || "same"} onChange={(e) => set({ language: (e.target.value === "same" ? "" : e.target.value) as VoicePatch["language"] })}>
@@ -191,7 +193,7 @@ export function VoicePrefs() {
             <option value="ko">한국어</option>
           </select>
         </label>
-      </div>
+      </div>}
 
       {(v.permissions.accessibility || v.permissions.microphone || v.permissions.screen || !v.wayland) && (
         <>

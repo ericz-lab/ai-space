@@ -5,20 +5,26 @@
  * nothing of what they are; it reads the groups, draws their names and icons in its navigation,
  * and for one that is picked hands an empty element to the host and takes it back when it goes.
  *
- *   window.__panelHost = { settings: { groups(), mount(el, key), unmount(el) } }
+ *   window.__panelHost = { settings: { groups(), slots?(), mount(el, key, asked?), unmount(el) } }
  *
- * `groups()` answers `[{ id, title, note?, items: [{ id, title, icon? }] }]`; a section's key is
- * `<group>:<item>` (`client:voice`). The host fires `panel-host` on `window` when its groups
- * change (their words in another language). Without a host (any browser) there are no groups.
+ * `groups()` answers `[{ id, title, note?, inline?, items: [{ id, title, icon? }] }]`; a section's
+ * key is `<group>:<item>` (`client:desktop`). An `inline` group's items are listed with the Space's
+ * own sections, at their end, with no heading. `asked` is the key the page was asked for when it
+ * fell back to that section (`client:voice`, an item the host no longer lists): the host may show
+ * that part of its section. `slots()` names places in the Space's own sections where the host adds
+ * rows (`general`, the end of General; `general/pet`, under its pet row): each is mounted with the
+ * key `+<slot>`. The host fires `panel-host` on `window` when its groups or slots change (their
+ * words in another language). Without a host (any browser) there are no groups and no slots.
  * No React here, so the rules are tested without a DOM.
  */
 
 export type HostItem = { id: string; title: string; icon?: string };
-export type HostGroup = { id: string; title: string; note?: string; items: HostItem[] };
+export type HostGroup = { id: string; title: string; note?: string; inline?: boolean; items: HostItem[] };
 
 export type PanelHostSettings = {
   groups(): unknown;
-  mount(el: HTMLElement, key: string): void;
+  slots?(): unknown;
+  mount(el: HTMLElement, key: string, asked?: string): void;
   unmount(el: HTMLElement): void;
 };
 
@@ -67,7 +73,7 @@ export function parseGroups(raw: unknown): HostGroup[] {
     if (!items.length) continue;
     seen.add(id);
     const note = text(o.note, 400);
-    out.push({ id, title, ...(note ? { note } : {}), items });
+    out.push({ id, title, ...(note ? { note } : {}), ...(o.inline === true ? { inline: true } : {}), items });
   }
   return out;
 }
@@ -80,6 +86,23 @@ export function hostGroups(w: { __panelHost?: { settings?: PanelHostSettings } }
     return [];
   }
 }
+
+/** The places in the Space's own sections the panel offers a host for rows of its own. */
+export const HOST_SLOTS = ["general", "general/pet"] as const;
+export type HostSlot = (typeof HOST_SLOTS)[number];
+
+/** The slots the host fills now, none without a host (or for one that names none). */
+export function hostSlots(w: { __panelHost?: { settings?: PanelHostSettings } } | undefined = typeof window === "undefined" ? undefined : window): HostSlot[] {
+  try {
+    const raw = w?.__panelHost?.settings?.slots?.();
+    return Array.isArray(raw) ? HOST_SLOTS.filter((s) => raw.includes(s)) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The key a slot is mounted with. */
+export const slotKey = (slot: HostSlot) => `+${slot}`;
 
 export const hostKey = (group: string, item: string) => `${group}:${item}`;
 
