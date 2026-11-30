@@ -3,10 +3,10 @@
  * It runs before the panel's modules, in the panel's own page, and uses only what the panel already
  * has or says:
  *
- * - `data-panel-host="desktop"` on the root: the library leaves the row of screens, the dock and
- *   its hint are not drawn (src/web/App.tsx `HOST_NAV`); the bar has the library and the screens.
- * - What the bar draws from: the page shown (`data-panel-page`, `data-panel-screens`, which the
- *   panel sets under that attribute), the built-in pages open in it and the one in front
+ * - `data-panel-host="desktop"` on the root: the dock and its hint are not drawn, and the panel
+ *   says on its root which page it shows (src/web/App.tsx `HOST_NAV`); the library stays left of
+ *   home in the row, as in a browser.
+ * - What the bar draws from: the built-in pages open in it and the one in front
  *   (`data-panel-pages`, `data-panel-front`: the bar's tabs of them), and the panel's look, its scheme and the tokens it paints on
  *   the root (src/web/theme.ts), posted to the window's page whenever they change. A light/dark mode
  *   the person picks in the panel's Settings goes with it (`mode`), once per change.
@@ -14,7 +14,8 @@
  *   changes: the panel's saved mode becomes that one and the panel paints it at once (a `storage`
  *   event, as when another tab saves). A panel that saved no appearance follows the system's
  *   scheme, which is the client's already, and is left alone.
- * - A sideways two-finger swipe on a trackpad moves one screen, as the panel's arrows do.
+ * - A sideways two-finger swipe on a trackpad moves one page of the row, as the panel's arrows do
+ *   (from home, the previous page is the library).
  *
  * The frame has no bridge: messages go to the window's page only (the shell's origin), which checks
  * they come from a panel frame of its own.
@@ -37,15 +38,6 @@ function tokens(): Record<string, string> {
 
 let lastMode: Mode = savedMode(localStorage);
 let lastSent = "";
-/** What each screen holds (src/web/host-preview.ts), as the panel wrote it on its root. */
-function preview(): unknown {
-  try {
-    return JSON.parse(root.dataset.panelPreview ?? "null");
-  } catch {
-    return null;
-  }
-}
-
 /** The built-in pages open (src/web/App.tsx `data-panel-pages`), or null before the panel has said. */
 function pages(): unknown {
   if (root.dataset.panelPages === undefined) return null;
@@ -72,9 +64,6 @@ function report(): void {
   lastMode = mode;
   const msg = {
     type: "aispace-panel",
-    page: root.dataset.panelPage ?? null,
-    screens: Number(root.dataset.panelScreens ?? 0),
-    preview: preview(),
     // The built-in pages open in this document and the one in front (src/web/host-pages.ts): the bar's tabs.
     pages: pages(),
     // This document (a reload is another): its first word on its pages is not a close of the last one's.
@@ -100,7 +89,7 @@ const soon = () => {
     report();
   }, 0);
 };
-new MutationObserver(soon).observe(root, { attributes: true, attributeFilter: ["style", "data-theme", "data-panel-page", "data-panel-screens", "data-panel-preview", "data-panel-pages", "data-panel-front"] });
+new MutationObserver(soon).observe(root, { attributes: true, attributeFilter: ["style", "data-theme", "data-panel-pages", "data-panel-front"] });
 // A mode picked while the scheme stays the same paints nothing new: the select's change says it.
 document.addEventListener("change", soon, true);
 document.addEventListener("click", soon, true);

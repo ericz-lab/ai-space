@@ -1,9 +1,8 @@
 /**
- * What each Space's panel says about itself (src/renderer/panel/host.ts): the page it shows (the
- * library or a screen, how many screens there are and what each holds), the built-in pages open in
+ * What each Space's panel says about itself (src/renderer/panel/host.ts): the built-in pages open in
  * it and the one in front (passed on to the main process, which draws their tabs: `pages.report`),
- * and its look (its scheme and the tokens it paints). The bar draws the library entry, the Panel tab and its screens from it, and the window
- * takes the panel's look, so the bar, Settings and the client's cards wear the panel's theme.
+ * its look (its scheme and the tokens it paints), and its languages. The window takes the panel's
+ * look, so the bar, Settings and the client's cards wear the panel's theme.
  *
  * A message counts only from a panel frame of this page, on that Space's own origin. A Space's last
  * look is kept (this page's storage), so the window has it before the panel loads again.
@@ -13,9 +12,7 @@ import { connOfUrl } from "../../shared/scheme.ts";
 import { space } from "./bridge.ts";
 
 export type PanelLook = { scheme: "light" | "dark"; vars: Record<string, string> };
-/** A screen's contents for the screen switcher (src/web/host-preview.ts): tiles' icons, widgets' frames. */
-export type PreviewScreen = { name: string; tiles: { icon: string; title: string }[]; widgets: { w: number; h: number; title: string }[] };
-export type PanelReport = { page: "library" | number | null; screens: number; look?: PanelLook; preview?: PreviewScreen[] };
+export type PanelReport = { look?: PanelLook };
 
 const reports = new Map<string, PanelReport>();
 const listeners = new Set<() => void>();
@@ -32,13 +29,6 @@ export function cleanLook(raw: unknown): PanelLook | null {
   if (r.vars && typeof r.vars === "object")
     for (const [k, v] of Object.entries(r.vars as Record<string, unknown>).slice(0, 80)) if (VAR.test(k) && typeof v === "string" && v.length < 120 && !/[;{}<>]|url\(/i.test(v)) vars[k] = v;
   return { scheme: r.scheme, vars };
-}
-
-/** The page a report names: "library", a screen's index, or null before the panel has its screens. */
-export function cleanPage(raw: unknown): PanelReport["page"] {
-  if (raw === "library") return "library";
-  const n = typeof raw === "string" && /^\d{1,3}$/.test(raw) ? Number(raw) : NaN;
-  return Number.isInteger(n) ? n : null;
 }
 
 /** A built-in page open in a panel (src/web/host-pages.ts), as its tab needs it. */
@@ -59,18 +49,6 @@ export function cleanPages(raw: unknown): ReportedPage[] {
 const lastPages = new Map<string, string>();
 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
-const num = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo);
-/** The screens' contents as the panel sent them, bounded: at most 100 screens, 24 tiles and 8 widgets each. */
-export function cleanPreview(raw: unknown): PreviewScreen[] | null {
-  if (!Array.isArray(raw)) return null;
-  return raw.slice(0, 100).map((x) => {
-    const s = (x && typeof x === "object" ? x : {}) as { name?: unknown; tiles?: unknown; widgets?: unknown };
-    const tiles = Array.isArray(s.tiles) ? s.tiles.slice(0, 24).map((t) => ({ icon: str((t as { icon?: unknown })?.icon, 2000), title: str((t as { title?: unknown })?.title, 120) })) : [];
-    const widgets = Array.isArray(s.widgets) ? s.widgets.slice(0, 8).map((w) => ({ w: num((w as { w?: unknown })?.w, 0.1, 1), h: num((w as { h?: unknown })?.h, 60, 900), title: str((w as { title?: unknown })?.title, 120) })) : [];
-    return { name: str(s.name, 80), tiles, widgets };
-  });
-}
-
 function emit(): void {
   version++;
   for (const l of listeners) l();
@@ -97,7 +75,7 @@ if (typeof window !== "undefined")
     // From a panel frame of this page, and the one of that Space.
     const frame = [...document.querySelectorAll<HTMLIFrameElement>(".dk-frame iframe")].find((f) => f.contentWindow === e.source);
     if (!frame || connOfUrl(frame.src) !== id) return;
-    const d = e.data as { page?: unknown; screens?: unknown; look?: unknown; mode?: unknown; preview?: unknown; pages?: unknown; front?: unknown; doc?: unknown; lang?: unknown; voiceLang?: unknown };
+    const d = e.data as { look?: unknown; mode?: unknown; pages?: unknown; front?: unknown; doc?: unknown; lang?: unknown; voiceLang?: unknown };
     // The built-in pages open in it, once the panel has said: to the main process when they change (it draws their tabs).
     const pages = cleanPages(d.pages);
     const front = typeof d.front === "string" && pages.some((p) => p.id === d.front) ? d.front : null;
@@ -108,8 +86,7 @@ if (typeof window !== "undefined")
       void space.invoke("pages.report", id, pages, front, doc);
     }
     const look = cleanLook(d.look);
-    const preview = cleanPreview(d.preview);
-    reports.set(id, { page: cleanPage(d.page), screens: typeof d.screens === "number" && d.screens >= 0 && d.screens < 1000 ? Math.floor(d.screens) : 0, ...(look ? { look } : {}), ...(preview ? { preview } : {}) });
+    reports.set(id, look ? { look } : {});
     if (look)
       try {
         localStorage.setItem(LOOK_KEY(id), JSON.stringify(look));

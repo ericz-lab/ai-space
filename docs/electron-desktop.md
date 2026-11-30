@@ -19,14 +19,14 @@ The window is the web panel (`src/web`), with a bar above it.
   screens with edge navigation, the library, the command box, tiles, widgets, the floating chat
   and the windows its links open, its themes and its words; its built-in pages (Settings, Inbox,
   Shortcuts, Terminal, App Store, Orders) open as tabs ([The panel's own pages](#the-panels-own-pages)). The client draws no launcher of its
-  own; the library and the screens are reached from the bar ([The Library and the Panel](#the-library-and-the-panel)).
+  own; the library is the page left of home, and the bar's Panel tab brings the screens back
+  ([The Library and the Panel](#the-library-and-the-panel)).
 - **The bar** is what a browser tab does not have:
   - the Space switcher, with the Space's state (a system menu of the saved Spaces, plus Edit
     Connections);
-  - the tabs: the Library, the Panel (the screens, with the unread count and, while it is shown,
-    a dot per screen and ＋ for a new one), then each app or built-in opened as a tab;
+  - the tabs: the Panel (the panel's page, its library and screens, with the unread count), then
+    each app or built-in opened as a tab;
   - the shown tab's Back, Forward, Reload and Open in Browser;
-  - Settings (the gear: the Settings tab at the client's own sections, [Settings](#settings));
   - on Windows and Linux, the window's own buttons (the window has no frame there).
 - **App tabs.** An app opens in a tab, a `WebContentsView` in the Space's session, laid under the
   bar. This happens when its tile is clicked in the panel, a link in a page leads to it, or an
@@ -102,45 +102,28 @@ client and its panels, and the panel's theme is the window's too
 
 ### The Library and the Panel
 
-The panel's page is one row: the library on the left, then the screens. In the client the library
-is its own entry in the bar, and the Panel tab is the screens only (`src/renderer/panel/host.ts`,
-`src/renderer/shell/TopBar.tsx`):
+The panel's page is one row: the library on the left, then home and the other screens. The client
+keeps the row as a browser shows it; the bar's Panel tab is the whole row
+(`src/renderer/panel/host.ts`, `src/renderer/shell/TopBar.tsx`):
 
 - The client's panel page marks its root `data-panel-host="desktop"` before the panel runs. The
-  panel then keeps the library out of the row (←/→, a swipe and the edges move between the screens
-  only, the first and last screen are the ends), draws no dock and no first-use hint, and says on
-  its root which page it shows and how many screens it has ([panel.md](panel.md#screens)). That is
-  the one hook the client needs in `src/web`.
-- The panel's page posts that to the window's page (`postMessage` to the shell's origin, checked
-  there to come from a panel frame of that Space). The bar marks **Library** or **Panel** from it;
-  with an app's tab in front neither is marked.
-- **Library** (the bar, or Library ⇧⌘L / Ctrl+Shift+L in the Space menu) shows the library: the
-  panel's `#library` [page link](panel.md#panel-links). **Panel** shows the screen shown last
-  (`#screen`), Screens ⇧⌘M the first (`#screen=1`). Both bring the panel to the front over an app's
-  tab.
-- The Panel tab is its icon, "Panel" and the unread count. The pointer resting on it (150 ms), a
-  click on it while the Panel is in front, or ↓ on it opens the **screen switcher** under it
-  (`src/renderer/shell/ScreenSwitcher.tsx`): a card about 560 × 180 px with a preview of each
-  screen (its tiles' icons in a grid, its widget cards as blocks of their widths, its name; the one
-  on show ringed), then a ＋ card. A preview shows that screen, bringing the Panel to the front over
-  the Library or an app's tab; ＋ makes an empty screen and shows it (`#new-screen`; also Space ›
-  New Screen, and the panel's right edge on the last screen). Many screens scroll sideways. ←/→,
-  Home and End move between the cards, Enter or Space picks, Escape closes it and gives the tab the
-  focus back; it also closes 200 ms after the pointer leaves the tab and the card, on a click
-  elsewhere and when the window loses the focus.
-- The previews are the panel's own layout: in host mode the panel writes what each screen holds on
-  its root (`data-panel-preview`, `src/web/host-preview.ts`: the screen's name, up to 24 tiles with
-  their icon (a URL of the Space or an emoji) and title, up to 8 widgets with their frame), kept
-  current as the layout, the catalogue or the icon pack change, and the report carries it (checked
-  and bounded in `panel-reports.ts`). Icons load through the Space's session, as the tabs' do.
-- The card is part of the window's page, so it draws over the panel's frame. An app's tab is a
-  WebContentsView, which always draws over the page: while the card is open over a tab, the tab's
-  view is taken off the window and a picture of it (`capturePage`) shown in its place
-  (`views.ts` `freeze` / `thaw`; any route change puts the view back). The view leaves only once
-  the picture is drawn, and comes back before it goes ([No flashes between pages](#no-flashes-between-pages)). A separate view for the card
-  would draw over the tab too, but would need its own page, bridge and copy of the report.
-- Previous and Next Page (⌥⌘← / ⌥⌘→) press the panel's arrows, so they stop at the ends. A sideways
-  two-finger swipe on a trackpad does the same: the wheel's sideways deltas of one gesture past 90 px
+  panel then draws no dock and no first-use hint, Escape in the library goes back to the screen
+  shown last (not home), and it says on its root which page it shows (`data-panel-page`,
+  [panel.md](panel.md#screens)), which the menu's commands read. That is the one hook the client
+  needs in `src/web`.
+- From home, the previous page is the library: ←, the left edge, Previous Page and a two-finger
+  swipe to the right reach it, and →, the right edge, Next Page and a swipe to the left come back
+  to home. The library has no left edge; the last screen's right edge is ＋.
+- **Panel** is on whenever the panel's page is in front, the library included; with an app's tab
+  in front it is not. A click shows the screen shown last (`#screen`), from the library or over an
+  app's tab. Library ⇧⌘L / Ctrl+Shift+L in the Space menu shows the library (the panel's `#library`
+  [page link](panel.md#panel-links)), Screens ⇧⌘M the first screen (`#screen=1`); both bring the
+  panel to the front over an app's tab.
+- The Panel tab is its icon, "Panel" and the unread count, a plain tab: a click shows the screens,
+  and nothing opens under it. A new screen comes from Space › New Screen (`#new-screen`) or the
+  panel's right edge on the last screen.
+- Previous and Next Page (⌥⌘← / ⌥⌘→) press the panel's arrows, so they stop at the ends: the
+  library and the last screen. A sideways two-finger swipe on a trackpad does the same: the wheel's sideways deltas of one gesture past 90 px
   turn one page, once per gesture, unless what is under the pointer scrolls sideways itself.
 - Search stays Cmd/Ctrl+F (Space menu) and the command box on home.
 
@@ -264,8 +247,11 @@ can be seen.
   leaves once the window's page and the panel have drawn (`revealPanel` in `src/main/index.ts`, at
   most about 0.3 s, usually two frames).
 - **A closed tab's view** stays until what replaces it is in front.
-- **The screen switcher over a tab**: the tab's picture is decoded and drawn before its view leaves,
-  and the view is back before the picture goes (`useFrozenTab`, `view.frozen`, `view.thaw`).
+- **A card of the window's page over a tab** (the downloads list): the tab's view always draws over
+  the page, so while the card is open the view is taken off the window and a picture of it
+  (`capturePage`) shown in its place (`views.ts` `freeze` / `thaw`; any route change puts the view
+  back). The picture is decoded and drawn before the view leaves, and the view is back before the
+  picture goes (`frozen-tab.ts` `useFrozenTab`, `view.frozen`, `view.thaw`).
 - **The panel's own slide and fade** between the Library and a screen (0.28 s) stays, as in a
   browser.
 - **In the background**: a tab not in front has its view off the window, as before (it draws
@@ -630,8 +616,8 @@ to the window's page (`src/renderer/panel/frame-bridge.ts`, set before the panel
   served from the client's own bundle (`/backdrops/`) for that reason.
 
 **Ways in.** All of them open the Space's one Settings tab:
-- the bar's gear (tooltip "Settings"), at the Desktop Client page's top;
-- the app menu's Settings… (⌘, on macOS, Ctrl+, elsewhere) and the tray's Settings…, the same;
+- the app menu's Settings… (⌘, on macOS, Ctrl+, elsewhere) and the tray's Settings…, at the
+  Desktop Client page's top;
 - the Space menu's Edit Connections, at Connections;
 - the tray's This Computer's Space line, at that section;
 - the floating ball's Settings…, at its part; the desk pet's, at the Space's General;
@@ -648,7 +634,10 @@ reach, or not an ai-space. The same ways in open the window's own Settings page
 lives in the Space's sections otherwise (language with "follow system", appearance, voice
 language, the desk pet), so nothing is out of reach. This keeps
 Connections (add a Space, sign in again) and This Computer's Space (start the Server) reachable
-when they matter most. The gear shows on the first-launch page too. While the Space is still being
+when they matter most; on the first-launch page Settings… and the tray's Settings… reach it. The
+bar has no Settings button: on Windows and Linux the window has no frame and no menu bar, so the
+pointer's ways there are the tray's Settings…, the Space menu's Edit Connections and the Settings
+tile, and Ctrl+, the keyboard's. While the Space is still being
 looked at, the client waits for the answer, for up to five seconds (`settingsPlace`).
 
 ### Quick Chat
@@ -756,14 +745,14 @@ until the Space knows those clients.
   read it), and loading another site in a tab to find out would break the rule that no third-party
   page loads inside the client. Settings › Downloads says so.
 - **What the person sees** (the panel's look, not a native redraw):
-  - a downloads button in the bar, before Settings, once something was downloaded in this run:
+  - a downloads button in the bar, after the shown tab's buttons, once something was downloaded in this run:
     a ring of the progress (a turning arc while a size is unknown) and the count of running ones
     while files run, a red dot when one failed;
   - its list, a card under it: each download's kind, name, size or "512 KB of 3 MB · 16%" with a
     bar, or Saved to Downloads, Cancelled, or why it failed; Open and Show in Finder (Show in Folder
     elsewhere) for a saved one, Cancel while it runs, Retry for a failed or cancelled one, × and
     Clear for finished ones, and Open Folder. Over an app's tab the tab is a picture while the list
-    is open, as under the screen switcher;
+    is open ([No flashes between pages](#no-flashes-between-pages));
   - a brief notice in the bar, to the left of the button: "Downloading report.pdf", then "Saved
     report.pdf to Downloads" with Show, or "… did not download: the connection was lost" with
     Retry. It sits in the bar because an app's tab is a view drawn over the window's page under the
@@ -1091,7 +1080,7 @@ no fixture for.
 - **Tests** (`bun run electron:check`) check the pure rules and the main services against the fake
   Space. They run without Electron.
 - **Screenshots** (`bun run electron:shots`) draw every page in light and dark, with the Windows
-  and Linux bars: among them the Panel on home and on its second screen, the Library entry, the bar
+  and Linux bars: among them the Panel on home and on its second screen, the library, the bar
   as in full screen (`--full-screen-layout`: a hidden run cannot go full screen, so the bar is drawn
   without the traffic lights as macOS shows it there), at 125 % (`--zoom=1.25`) and each built-in's
   tab (`builtin-<name>-<light|dark>`). `bun run ornament-shots` (in `desktop/electron`) draws the floating ball (closed,
@@ -1104,14 +1093,13 @@ no fixture for.
   what it found:
   - the Space's own sign-in and the access layer's sign-in;
   - `panel-commands`: the menu's Inbox opens the Inbox's tab, Home the Library, Screens home;
-  - `screens`: the Library and the Panel in the bar (two screens on the fake Space): Next and
-    Previous Page stop at the ends and never reach the library, the bar's Library and Panel and the
-    menu's Library, a swipe (wheel events), New Screen, an app's tab in front (neither marked), and
-    no dock, hint or left edge on home; the screen switcher with the pointer moved as a person
-    does (closed 60 ms after the pointer came, open with two previews and ＋ after 450 ms, preview 2
-    shows screen 2, ＋ adds a screen it then previews, Escape and the pointer leaving close it, a
-    click on the active tab opens it, and over an app's tab it opens over the tab's picture and a
-    preview brings the Panel back); `screen-switcher-<1|2|6>-<light|dark>` are its pictures;
+  - `screens`: the row and the Panel tab (two screens on the fake Space): Next and Previous Page
+    stop at the ends, the library and the last screen, Previous Page, ← and a swipe from home reach
+    the library and Next Page, → and a swipe come back, both edges at home and only the right one in
+    the library, the menu's Library, the bar's Panel from the library and from an app's tab (the tab
+    in front leaves the Panel unmarked), Escape in the library back to the screen shown last, New
+    Screen, no dock or hint, the Panel tab marked in the library too and plain (no popup, a click
+    with a screen in front stays put), and no Settings button in the bar;
   - `theme` (no forced appearance): Dark and the Warm theme picked in the Settings tab change that
     page's, the panel's and the window's tokens at once (the client's Appearance becomes Dark), the
     client's Light reaches the panel and the tab at once, and a panel loaded again keeps both;
@@ -1159,8 +1147,8 @@ no fixture for.
     `target=_blank` to the Space's file (its window closes); the panel saving a blob and its
     `target=_blank` link to a Space file (the tab closes, the panel in front). `downloads-running`,
     `-failed`, `-toast`, `-saved` and `settings-downloads-open-list` are the pictures, light and dark;
-  - `settings` (`drive-settings-en`, `-zh`; [Settings](#settings)): the bar's gear (a CDP click),
-    the app menu's Settings… (its item, found by its ⌘, accelerator), the Settings tile and every
+  - `settings` (`drive-settings-en`, `-zh`; [Settings](#settings)): Settings… (the
+    `preferences` command), the app menu's Settings… (its item, found by its ⌘, accelerator), the Settings tile and every
     place that names a section (Edit Connections, the old `/preferences/voice`, the floating ball's
     and desk pet's menus, the tray's This Computer's Space line, `/settings/downloads`) all land in
     the one Settings tab, at that section, with no new page made; each client section,
@@ -1174,7 +1162,7 @@ no fixture for.
     to the first frame holding its page, first open and again, for Settings, the Inbox and the
     Terminal, with the requests the open made; it fails above 100 ms or on any new page;
   - `settings-alone` (`drive-settings-alone-none`, `-down`, `-access`): with no Space saved, one out
-    of reach and one asking for a sign-in, the gear and Settings… open the window's own Settings
+    of reach and one asking for a sign-in, Settings… opens the window's own Settings
     page, and Connections, This Computer's Space and General each show their rows;
   - the built-ins flow runs in both languages (`drive-builtins-en`, `-zh`): tiles are found by their
     entry (`data-entry="builtin:settings"`), the command box is given the built-in's id, and the
@@ -1185,9 +1173,8 @@ no fixture for.
   `src/main/flicker.ts`, the judge `src/shared/flicker.ts`): the window recorded as the system
   composites it (its own window only, through Chromium's desktop capture, 40 to 100 frames a second)
   while it is driven, with the pointer through CDP, through every change of page: each built-in
-  opened from its tile (first and again), an app's tab, a tab to the Library and to the Panel, the
-  screen switcher over a tab (opening, closing, a click on the Panel tab), the Library and the
-  Panel, one tab to another, a tab closed with ✕; in dark and light with a wallpaper theme, and
+  opened from its tile (first and again), an app's tab, a tab to the Library (the menu) and to the
+  Panel (the bar), the Library and the Panel (home's left edge, the bar), one tab to another, a tab closed with ✕; in dark and light with a wallpaper theme, and
   again with every answer of the fake Space 300 ms late. Each frame after an action is the picture
   before, the picture after, between the two (a cross-fade), or a flash: `flat` (one colour) or
   `foreign` (anything else); the panel's own slide between its pages is allowed 450 ms. It first

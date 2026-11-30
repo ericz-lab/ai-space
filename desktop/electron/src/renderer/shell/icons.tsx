@@ -46,13 +46,6 @@ export const IconChevron = () => (
     <path d="M4 6L8 10L12 6" />
   </Svg>
 );
-/** A cog: eight teeth round a ring with a hole, unmistakably Settings (not the sun General's section draws). */
-export const IconGear = () => (
-  <Svg>
-    <path d="M6.9 1.6H9.1L9.4 3.3A4.9 4.9 0 0 1 10.7 3.9L12.1 2.9L13.7 4.5L12.7 5.9A4.9 4.9 0 0 1 13.3 7.2L15 7.5V9.7L13.3 10A4.9 4.9 0 0 1 12.7 11.3L13.7 12.7L12.1 14.3L10.7 13.3A4.9 4.9 0 0 1 9.4 13.9L9.1 15.6H6.9L6.6 13.9A4.9 4.9 0 0 1 5.3 13.3L3.9 14.3L2.3 12.7L3.3 11.3A4.9 4.9 0 0 1 2.7 10L1 9.7V7.5L2.7 7.2A4.9 4.9 0 0 1 3.3 5.9L2.3 4.5L3.9 2.9L5.3 3.9A4.9 4.9 0 0 1 6.6 3.3Z" transform="translate(0 -0.6)" />
-    <circle cx="8" cy="8" r="2.1" />
-  </Svg>
-);
 export const IconLink = () => (
   <Svg>
     <path d="M6.6 9.4L9.4 6.6" />
@@ -96,25 +89,11 @@ export const IconWinClose = () => (
     <path d="M1.5 1.5L8.5 8.5M8.5 1.5L1.5 8.5" stroke="currentColor" strokeWidth="1" />
   </svg>
 );
-/** The library: everything, as the panel's dock drew it (a 2×2 grid). */
-export const IconLibrary = () => (
-  <Svg>
-    <rect x="2.3" y="2.3" width="4.6" height="4.6" rx="1.2" />
-    <rect x="9.1" y="2.3" width="4.6" height="4.6" rx="1.2" />
-    <rect x="2.3" y="9.1" width="4.6" height="4.6" rx="1.2" />
-    <rect x="9.1" y="9.1" width="4.6" height="4.6" rx="1.2" />
-  </Svg>
-);
 /** The panel's screens: a monitor, as the panel's dock drew one. */
 export const IconScreens = () => (
   <Svg>
     <rect x="2" y="2.8" width="12" height="8.2" rx="1.6" />
     <path d="M8 11V13.6M5.4 13.6H10.6" />
-  </Svg>
-);
-export const IconPlus = ({ size = 12 }: { size?: number }) => (
-  <Svg size={size}>
-    <path d="M8 3.2V12.8M3.2 8H12.8" />
   </Svg>
 );
 /** Restore Down: two overlapping squares (a maximized window). */

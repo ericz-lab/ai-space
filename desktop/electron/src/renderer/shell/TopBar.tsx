@@ -1,23 +1,21 @@
 /**
  * The window's bar, the one thing the client draws over the web panel: the Space switcher (the
- * saved Spaces in a system menu, with the state of the one on show), the tabs (the Library, the
- * Panel with its screens, then each open app), the shown tab's buttons, Settings, and on Windows
- * and Linux the window's own buttons (the window has no frame there). The downloads button
- * (Downloads.tsx) comes before Settings once something was downloaded in this run. The bar drags the window.
+ * saved Spaces in a system menu, with the state of the one on show), the tabs (the Panel, then each
+ * open app or built-in page), the shown tab's buttons, and on Windows and Linux
+ * the window's own buttons (the window has no frame there). The downloads button (Downloads.tsx)
+ * comes after the tab's buttons once something was downloaded in this run. The bar drags the window.
  *
- * The Library and the Panel are two pages of the same panel frame: the bar shows which one the panel
- * says it is on (panel-reports.ts) and moves it with a page link (`panel.page`). The pointer resting
- * on the Panel tab opens the screen switcher under it (ScreenSwitcher.tsx).
+ * The Panel is the panel's frame, its library and its screens alike (the library is the page left of
+ * home): the tab is on whenever the frame is in front, and a click brings the screens back with a
+ * page link (`panel.page`), from the library or from another tab.
  * On macOS the bar leaves room for the traffic lights, except in full screen, where there are none.
  */
-import { type MouseEvent, useEffect, useRef, useState } from "react";
+import type { MouseEvent } from "react";
 import { hostOf } from "../../core/url.ts";
 import type { TabView } from "../../shared/state.ts";
 import { space, spaceImage, useShell } from "./bridge.ts";
 import { DownloadsButton } from "./Downloads.tsx";
-import { IconBack, IconBrowser, IconChevron, IconClose, IconForward, IconGear, IconLibrary, IconMaximize, IconMinimize, IconReload, IconRestore, IconScreens, IconWinClose } from "./icons.tsx";
-import { usePanelReport } from "./panel-reports.ts";
-import { ScreenSwitcher, useSwitcher } from "./ScreenSwitcher.tsx";
+import { IconBack, IconBrowser, IconChevron, IconClose, IconForward, IconMaximize, IconMinimize, IconReload, IconRestore, IconScreens, IconWinClose } from "./icons.tsx";
 
 const STATUS_CLASS: Record<string, string> = { ready: "ok", connecting: "wait", signin: "warn", unreachable: "bad", incompatible: "bad" };
 
@@ -31,18 +29,7 @@ export function TopBar() {
   const welcome = s.route === "/welcome";
   const mac = s.platform === "darwin";
   const fullScreen = !!s.window?.fullScreen;
-  const report = usePanelReport(conn?.id);
   const onPanel = s.route === "/";
-  const libraryOn = onPanel && report?.page === "library";
-  const screensOn = onPanel && !libraryOn;
-  const screenAt = typeof report?.page === "number" ? report.page : 0;
-  const page = (to: "library" | "screens" | "new-screen" | number) => void space.invoke("panel.page", to);
-  const homeTab = useRef<HTMLDivElement>(null);
-  const sw = useSwitcher(!!tab);
-  const [focusCard, setFocusCard] = useState(false);
-  useEffect(() => {
-    if (!sw.open) setFocusCard(false);
-  }, [sw.open]);
 
   const openSwitcher = (e: MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -61,70 +48,13 @@ export function TopBar() {
       )}
       {!welcome && conn && (
         <nav className="dk-tabs" aria-label={w.t("openTabs")}>
-          <button className={`dk-tab dk-tab-lib${libraryOn ? " on" : ""}`} onClick={() => page("library")} aria-current={libraryOn ? "page" : undefined}>
-            <IconLibrary />
-            <span>{w.t("library")}</span>
-          </button>
-          <div
-            ref={homeTab}
-            className={`dk-tab dk-tab-home${screensOn ? " on" : ""}${sw.open ? " open" : ""}`}
-            onPointerEnter={sw.enter}
-            onPointerLeave={sw.leave}
-          >
-            <button
-              className="dk-tab-main"
-              onClick={() => {
-                // The Panel already in front: the click opens (or closes) the screens instead.
-                if (screensOn) {
-                  setFocusCard(true);
-                  sw.toggle();
-                } else {
-                  sw.close();
-                  page("screens");
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  setFocusCard(true);
-                  sw.show();
-                }
-              }}
-              title={w.t("backToSpace")}
-              aria-current={screensOn ? "page" : undefined}
-              aria-haspopup="true"
-              aria-expanded={sw.open}
-            >
+          <div className={`dk-tab dk-tab-home${onPanel ? " on" : ""}`}>
+            <button className="dk-tab-main" onClick={() => void space.invoke("panel.page", "screens")} title={w.t("backToSpace")} aria-current={onPanel ? "page" : undefined}>
               <IconScreens />
               <span>{w.t("panel")}</span>
               {!!live?.unread && <b className="dk-count">{live.unread > 99 ? "99+" : live.unread}</b>}
             </button>
           </div>
-          {sw.open && conn && report?.preview && (
-            <ScreenSwitcher
-              anchor={homeTab}
-              connId={conn.id}
-              spaceUrl={conn.url}
-              screens={report.preview}
-              current={screensOn ? screenAt : null}
-              focusOnOpen={focusCard}
-              onPick={(i) => {
-                sw.close();
-                page(i + 1);
-              }}
-              onNew={() => {
-                sw.close();
-                page("new-screen");
-              }}
-              onClose={(refocus) => {
-                sw.close();
-                setFocusCard(false);
-                if (refocus) homeTab.current?.querySelector("button")?.focus();
-              }}
-              onEnter={sw.enter}
-              onLeave={sw.leave}
-            />
-          )}
           {s.tabs.map((x) => (
             <Tab key={x.id} tab={x} on={x.id === shownTab} connId={conn.id} spaceUrl={conn.url} />
           ))}
@@ -148,12 +78,6 @@ export function TopBar() {
         </div>
       )}
       {!welcome && <DownloadsButton />}
-      {/* Settings at the client's own sections (the Settings tab, or the window's own page with no Space to host them). */}
-      <div className="dk-tools">
-        <button className={`dk-settings-btn${s.route.startsWith("/settings") ? " on" : ""}`} onClick={() => void space.invoke("nav.go", "/settings")} title={w.t("preferencesTitle")} aria-label={w.t("preferencesTitle")}>
-          <IconGear />
-        </button>
-      </div>
       {!mac && (
         <div className="dk-wincontrols">
           <button onClick={() => void space.invoke("window.control", "minimize")} title={w.t("windowMinimize")} aria-label={w.t("windowMinimize")}>

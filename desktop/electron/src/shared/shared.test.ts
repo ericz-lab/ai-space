@@ -176,7 +176,7 @@ describe("words", () => {
   test("both languages have every word, and core's words come through", () => {
     expect(tableKeys("zh").sort()).toEqual(tableKeys("en").sort());
     expect(t("en", "signIn")).toBe("Sign In");
-    expect(t("zh", "preferencesTitle")).toBe("设置");
+    expect(t("zh", "settings")).toBe("设置");
     expect(t("en", "hide", { brand: "AI Space" })).toBe("Hide AI Space");
   });
 });

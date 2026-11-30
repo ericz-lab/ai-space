@@ -1,5 +1,5 @@
 /* Downloads (Downloads.tsx): the bar's button with its ring and count, its notice beside it in the
-   bar, its list under it, Settings › Downloads. The panel's tokens, as the screen switcher's card. */
+   bar, its list under it, Settings › Downloads. The panel's tokens. */
 
 .dk-dl { position: relative; display: flex; align-items: center; flex: none; }
 .dk-dl-btn { position: relative; }
@@ -42,8 +42,9 @@
   display: flex; flex-direction: column; padding: 6px 0; border-radius: var(--radius-md, 14px); -webkit-app-region: no-drag;
   background: var(--glass-strong); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
   border: 1px solid var(--glass-border); box-shadow: var(--shadow); color: var(--text); font-size: 13px;
-  animation: dk-screens-in 0.14s ease-out;
+  animation: dk-dl-in 0.14s ease-out;
 }
+@keyframes dk-dl-in { from { opacity: 0; transform: translateY(-4px); } }
 .dk-dl-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 14px 8px; }
 .dk-dl-head b { font-weight: 600; }
 .dk-dl-link { border: none; background: none; font: inherit; font-size: 12px; color: var(--link); padding: 2px 4px; border-radius: 6px; }

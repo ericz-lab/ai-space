@@ -651,7 +651,7 @@ export class Views {
   private frozen = false;
   /**
    * The tab in front, as a picture (a data URL), for the window's page to draw under something of
-   * its own that must be over the page (the bar's screen switcher, the downloads list), as a view
+   * its own that must be over the page (the downloads list), as a view
    * always draws over the window's page. The view stays in front until the page says it drew the
    * picture (`frozenDrawn`), so the swap shows no frame without either. Null with no tab.
    */
