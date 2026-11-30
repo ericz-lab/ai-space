@@ -291,7 +291,7 @@ class QuickChat {
 
   /**
    * A link or popup of the page: the chat's "open as a page" button (`/?page=chat&agent=&session=`)
-   * opens that conversation in the main window's panel chat; another page of the Space or an app
+   * opens that conversation as the chat page's tab of the main window; another page of the Space or an app
    * opens as from the panel (src/shared/open.ts `routeUrl`); anything else goes to the browser.
    */
   private leave(url: string): void {

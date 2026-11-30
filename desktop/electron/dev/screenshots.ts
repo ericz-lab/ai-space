@@ -3,7 +3,7 @@
  * save a PNG of each page and state against the fake Space (dev/fake-space.ts): the first launch,
  * the panel's home screen, its second screen and the library (the bar's Library entry), the bar in
  * full screen (`--full-screen-layout`: a hidden run cannot go full screen, so the bar is drawn as in
- * it, without the traffic lights) and at a zoom of 125 %, an app's tab, the access layer's sign-in, the Space's own
+ * it, without the traffic lights) and at a zoom of 125 %, an app's tab, each built-in's tab, the access layer's sign-in, the Space's own
  * sign-in, an unreachable Space, Preferences; in light and dark, and with the Windows and Linux bars.
  * Quick Chat's window is drawn on its own (`--quick-chat-shot`): empty, with a draft, a streaming
  * reply, an approval card, a reply, and the agent list.
@@ -145,6 +145,8 @@ for (const theme of ["light", "dark"] as const) {
   await shot(`screen-2-${theme}`, { theme, page: "2", wait: 2500 });
   await shot(`home-full-screen-${theme}`, { theme, extra: ["--full-screen-layout"] });
   await shot(`app-tab-${theme}`, { theme, open: "app:notes", wait: 2500 });
+  // Each built-in as its tab: the panel's page in page mode on the client's origin (`--open=builtin:<name>`).
+  for (const b of ["settings", "inbox", "shortcuts", "terminal", "store", "orders"]) await shot(`builtin-${b}-${theme}`, { theme, open: `builtin:${b}`, wait: 3000 });
   await shot(`signin-access-${theme}`, { theme, mode: "access" });
   await shot(`signin-builtin-${theme}`, { theme, mode: "builtin" });
   await shot(`preferences-${theme}`, { theme, route: "/preferences/general" });

@@ -26,6 +26,8 @@ export type SelftestHooks = {
   setLaunchAtLogin: (on: boolean) => Promise<unknown>;
   settings: () => Settings;
   panelEval: (code: string) => Promise<unknown>;
+  /** Runs in the page of a tab of the selected Space (a built-in's tab, `builtin:inbox`). */
+  tabEval: (id: string, code: string) => Promise<unknown>;
   onSecondInstance: (fn: (argv: string[]) => void) => void;
   quit: () => void;
 };
@@ -115,9 +117,11 @@ export async function selftest(h: SelftestHooks): Promise<void> {
   const click = (label: string) => all.find((i) => i.label.startsWith(label))?.click();
   click("Inbox");
   await sleep(1500);
-  const inbox = await h.panelEval("!!document.querySelector('.overlay:not(.off) [aria-label=Inbox]')").catch(() => false);
-  say(!!inbox, "menu inbox", `the panel's Inbox open ${inbox}`);
-  await h.panelEval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))").catch(() => {});
+  // The Inbox's tab, as its tile opens it (src/shared/open.ts).
+  const inboxTab = await until(() => h.route() === `/app/${encodeURIComponent("builtin:inbox")}`, 3000);
+  await sleep(1500);
+  const inbox = await h.tabEval("builtin:inbox", "!!document.querySelector('[aria-label=Inbox]') && document.body.innerText.length > 20").catch(() => false);
+  say(inboxTab && !!inbox, "menu inbox", `route ${h.route()}; the Inbox's page shown ${inbox}`);
   click("Preferences");
   say(await until(() => h.route().startsWith("/preferences"), 2000), "menu preferences", `route ${h.route()}`);
   click("Back to Space");

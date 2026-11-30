@@ -1,23 +1,39 @@
 /**
- * What opening something of a Space does outside the panel's own launcher (an `aispace://open`
- * link, `--open`, a link leaving a page), as the Mac's `AppModel.open` and `openLink`: an app
- * becomes a tab of the window, a plain link to another site goes to the browser, an agent opens its
- * chat in the panel, a widget opens its link as a link from a page would, and an address of the
- * panel's own page (a built-in's `/?page=settings`, a link into it such as `/#order=12`, the bare
- * `/`) is the client's panel, never a tab (`panelRoute`). Pure: the caller acts on
- * the answer (src/main/index.ts `perform`).
+ * What opening something of a Space does outside the panel's own launcher (a tile's link, a widget's
+ * or a notification's link, an `aispace://open` link, `--open`, a link leaving a page), as the Mac's
+ * `AppModel.open` and `openLink`. The one rule, the same as the web panel's in a browser
+ * (docs/electron-desktop.md#the-panels-own-pages):
+ *
+ * - an app becomes a tab of the window, a plain link to another site goes to the browser, an agent
+ *   opens its chat in the panel, a widget opens its link as a link from a page would;
+ * - a built-in's page (`/?page=settings`) and a chat page (`/?page=chat&agent=&session=`), which a
+ *   browser opens in a new tab, are a tab of the client: the bundled panel in page mode on the
+ *   client's own origin for that Space (`pageTab`), one per built-in (per agent for a chat);
+ * - a link into the panel (`/#inbox`, `/#order=12`, `/#chat=…`), which a browser opens as the
+ *   launcher with that window over it, and the bare `/`, are the client's panel.
+ *
+ * Pure: the caller acts on the answer (src/main/index.ts `perform`).
  */
 import { type Entry, pageUrl } from "../core/catalogue.ts";
 import { appForUrl } from "../core/desktop.ts";
-import { hostOf, sameOrigin } from "../core/url.ts";
+import { hostOf, resolveUrl, sameOrigin } from "../core/url.ts";
+import { pathOfSchemeUrl, spaceOrigin } from "./scheme.ts";
+
+/** The built-ins that have a page of their own (src/web/panel-link.ts `WINDOWS`). */
+export const BUILTIN_PAGES = ["inbox", "terminal", "settings", "shortcuts", "store", "orders"] as const;
+export type BuiltinPage = (typeof BUILTIN_PAGES)[number];
+/** A page of the panel that is a tab: a built-in's, or the chat's. */
+export type PanelPage = BuiltinPage | "chat";
 
 export type OpenAction =
   /** A tab of the window: `app:<id>` for an app, `page:<url>` for another page of the Space (never the panel's own page). */
   | { kind: "tab"; id: string; title: string; icon?: string; url: string }
+  /** A page of the panel as a tab of its own (`pageTab`): `search` is the page's query, `?page=settings`. */
+  | { kind: "page"; page: PanelPage; search: string }
   | { kind: "external"; url: string }
   /** A page of the window (the route table, src/renderer/routes.tsx). */
   | { kind: "route"; route: string }
-  /** The Space's panel, shown; a fragment (`/#inbox`, `/#chat=<agent>`) opens one of its windows. */
+  /** The Space's panel, shown; a fragment (`/#inbox`, `/#chat=<agent>`) opens one of its windows over it. */
   | { kind: "panel"; path: string }
   | { kind: "none" };
 
@@ -49,13 +65,16 @@ export const chatPath = (agent?: string, text?: string) => {
   return `/#${q.toString()}`;
 };
 
+/** A built-in's page, as an open action. */
+export const builtinPage = (page: BuiltinPage): OpenAction => ({ kind: "page", page, search: `?page=${page}` });
+
 export function openEntry(entry: Entry, ctx: OpenContext): OpenAction {
   if (entry.kind === "agent") return { kind: "panel", path: chatPath(entry.ref) };
   const raw = pageUrl(entry.link, ctx.space, ctx.lang);
   if (!raw) return { kind: "panel", path: "/" };
-  // An entry whose link is the panel's own page (a built-in's page) opens in the panel.
-  const panel = panelPath(raw, ctx.space);
-  if (panel !== null) return { kind: "panel", path: panel };
+  // An entry whose link is the panel's own page (a built-in's page) opens as the panel would.
+  const own = panelUrl(raw, ctx.space);
+  if (own) return own;
   const url = ctx.direct ? ctx.direct(raw) : raw;
   if (entry.kind === "widget") return openLink(url, ctx);
   // A plain link to another site is the browser's; an app of the Space is a tab.
@@ -72,64 +91,52 @@ export function openLink(url: string, ctx: OpenContext): OpenAction {
 
 /**
  * Any address a page asks for, of a Space or not (a link leaving a page, a widget's or a
- * notification's link, a window a page opens): the panel for the panel's own page, an app's tab, a
- * tab for another page of the Space, the browser for anything else.
+ * notification's link, a window a page opens): a page of the panel as its tab, the panel for a link
+ * into it, an app's tab, a tab for another page of the Space, the browser for anything else.
  */
 export function routeUrl(url: string, ctx: OpenContext): OpenAction {
-  const panel = panelPath(url, ctx.space);
-  if (panel !== null) return { kind: "panel", path: panel };
+  const own = panelUrl(url, ctx.space);
+  if (own) return own;
   const a = openLink(url, ctx);
   if (a.kind === "external" && isSpaceUrl(url, ctx)) return { kind: "tab", id: `page:${url.split("#")[0]}`, title: ctx.name ?? (hostOf(url) || url), url };
   return a;
 }
 
-/** The panel's windows a built-in page names (src/web/panel-link.ts `WINDOWS`). */
-export const BUILTIN_WINDOWS = ["inbox", "terminal", "settings", "shortcuts", "store", "orders"] as const;
-
 /** A built-in a name stands for (`settings`, `builtin:settings`), as `aispace://open?app=` and `--open` name them; null for any other name. */
-export function builtinOf(ref: string): (typeof BUILTIN_WINDOWS)[number] | null {
+export function builtinOf(ref: string): BuiltinPage | null {
   const name = ref.replace(/^builtin:/, "");
-  return (BUILTIN_WINDOWS as readonly string[]).includes(name) ? (name as (typeof BUILTIN_WINDOWS)[number]) : null;
+  return (BUILTIN_PAGES as readonly string[]).includes(name) ? (name as BuiltinPage) : null;
 }
 
 /** A fragment the panel reads as a link (src/web/panel-link.ts): a name, then `=`, `&` or nothing. */
 const LINK_FRAGMENT = /^[a-z][a-z-]{0,31}(?:[=&]|$)/;
 
+export type PanelAddress = { page: PanelPage; search: string } | { hash: string | null };
+
 /**
- * What the client shows for an address of the panel's own page (a path with its query and
- * fragment, on the Space's origin), or null for any other path:
+ * What an address of the panel's own page (a path with its query and fragment, on the Space's
+ * origin) is, as a browser shows it; null for any other path:
  *
- * - a built-in's page (`/?page=settings`) is that window over the panel's page: `settings`;
- * - a chat page (`/?page=chat&agent=…&session=…`) is the panel's chat on that agent, resuming that
- *   conversation: `chat=<agent>&session=<sid>` (the panel reads the session in host mode);
+ * - a built-in's page (`/?page=settings`, with whatever else its query says) or a chat page
+ *   (`/?page=chat&agent=…&session=…`): that page, which a browser opens in a tab of its own;
  * - a link into the panel (`/#order=12`, `/#inbox`, `/#chat=…`) keeps its fragment, which the panel
- *   reads; `#orders=<topic>` (an Orders notification without an order) is the Orders window;
+ *   reads and opens that window over its launcher; `#orders=<topic>` (an Orders notification without
+ *   an order) is the Orders window;
  * - the page itself (`/`, `/index.html`, any other query) is the panel, shown as it is: `hash` null.
- *
- * The client's panel is the Space's panel page in host mode; the same page of the Space's own
- * origin, in a tab, is another copy without host mode, whose built-in tiles open new windows.
  */
-export function panelRoute(pathQueryHash: string): { hash: string | null } | null {
+export function panelAddress(pathQueryHash: string): PanelAddress | null {
   const m = /^\/(?:index\.html)?(?:\?([^#]*))?(?:#(.*))?$/.exec(pathQueryHash);
   if (!m) return null;
-  const params = new URLSearchParams(m[1] ?? "");
-  const page = params.get("page");
-  if (page === "chat") {
-    const agent = params.get("agent")?.trim();
-    const session = params.get("session")?.trim();
-    return { hash: `${agent ? `chat=${encodeURIComponent(agent)}` : "chat"}${session ? `&session=${encodeURIComponent(session)}` : ""}` };
-  }
-  if (page && (BUILTIN_WINDOWS as readonly string[]).includes(page)) return { hash: page };
+  const query = m[1] ?? "";
+  const page = new URLSearchParams(query).get("page");
+  if (page === "chat" || (page && (BUILTIN_PAGES as readonly string[]).includes(page))) return { page: page as PanelPage, search: `?${query}` };
   const fragment = m[2] ?? "";
   if (/^orders=/.test(fragment)) return { hash: "orders" };
   return { hash: LINK_FRAGMENT.test(fragment) ? fragment : null };
 }
 
-/**
- * The panel path (`/#settings`, or `/` for the panel as it is) an address of the Space's own panel
- * page opens, or null when the address is anything else (an app, another page, another site).
- */
-export function panelPath(url: string, space: string): string | null {
+/** The open action for an address of the panel's own page on the Space's origin, or null for any other address. */
+export function panelUrl(url: string, space: string): OpenAction | null {
   if (!sameOrigin(url, space)) return null;
   let u: URL;
   try {
@@ -137,6 +144,58 @@ export function panelPath(url: string, space: string): string | null {
   } catch {
     return null;
   }
-  const r = panelRoute(u.pathname + u.search + u.hash);
-  return r ? (r.hash ? `/#${r.hash}` : "/") : null;
+  const a = panelAddress(u.pathname + u.search + u.hash);
+  if (!a) return null;
+  if ("page" in a) return { kind: "page", page: a.page, search: a.search };
+  return { kind: "panel", path: a.hash ? `/#${a.hash}` : "/" };
+}
+
+/** The query of a page tab without the client's own parameters (`desktop-lang`, …) the page drops as it loads. */
+function pageQuery(search: string): URLSearchParams {
+  const q = new URLSearchParams(search.replace(/^\?/, ""));
+  for (const k of [...q.keys()]) if (k.startsWith("desktop-")) q.delete(k);
+  return q;
+}
+
+/** The tab's id for a page: one per built-in, one per agent for the chat. */
+export function pageTabId(page: PanelPage, search: string): string {
+  if (page !== "chat") return `builtin:${page}`;
+  return `chat:${pageQuery(search).get("agent")?.trim() ?? ""}`;
+}
+
+/**
+ * A page of the panel as a tab: the client's own origin for that Space with the page's query, so
+ * the bundled panel shows it in page mode with its proxy, its socket shim and the client's look
+ * (`extra`: the `desktop-*` parameters the panel's page takes, as the panel's frame gets them). The
+ * title and icon are the built-in's (a chat's is its agent's name once the page names it).
+ */
+export function pageTab(a: { page: PanelPage; search: string }, connId: string, o: { title: string; icon?: string; extra?: Record<string, string> }): { id: string; title: string; icon?: string; url: string } {
+  const q = pageQuery(a.search);
+  for (const [k, v] of Object.entries(o.extra ?? {})) q.set(k, v);
+  return { id: pageTabId(a.page, a.search), title: o.title, ...(o.icon ? { icon: o.icon } : {}), url: `${spaceOrigin(connId)}/?${q.toString()}` };
+}
+
+/**
+ * Whether a page tab already open must load the asked address, or is only brought to the front:
+ * a built-in's page asked again by name is the same page (the person's place in it stays); an
+ * address that says more (a shortcut to run, a conversation to resume) and is not the one shown loads.
+ */
+export function pageNeedsLoad(current: string, asked: string): boolean {
+  const ask = pageQuery(asked.includes("?") ? asked.slice(asked.indexOf("?")) : "");
+  const more = [...ask.keys()].filter((k) => k !== "page" && k !== "agent");
+  if (!more.length) return false;
+  const cur = pageQuery(current.includes("?") ? current.slice(current.indexOf("?")).split("#")[0]! : "");
+  return more.some((k) => cur.get(k) !== ask.get(k));
+}
+
+/**
+ * The Space's own address for a page of its client origin (`aispace-ui://space-<id>/?page=settings`
+ * → `<Space>/?page=settings`), as a browser shows it (Open in Browser, a link of a page tab).
+ * Any other URL is returned as it is.
+ */
+export function spaceAddress(url: string, space: string): string {
+  if (!/^aispace-ui:/i.test(url)) return url;
+  const m = /^([^?#]*)(?:\?([^#]*))?(#.*)?$/.exec(pathOfSchemeUrl(url))!;
+  const q = pageQuery(m[2] ?? "").toString();
+  return resolveUrl(`${m[1]}${q ? `?${q}` : ""}${m[3] ?? ""}`, space) ?? space;
 }

@@ -16,14 +16,15 @@ The window is the web panel (`src/web`), with a bar above it.
 
 - **The panel is the client's interface.** The client bundles the panel's own page
   (`src/web/main.tsx` and `styles.css`, unchanged) and shows it for the Space on show: its
-  screens with edge navigation, the library, the command box, tiles, widgets, the inbox, chat,
-  terminal and settings windows, its themes and its words. The client draws no launcher of its
+  screens with edge navigation, the library, the command box, tiles, widgets, the floating chat
+  and the windows its links open, its themes and its words; its built-in pages (Settings, Inbox,
+  Shortcuts, Terminal, App Store, Orders) open as tabs ([The panel's own pages](#the-panels-own-pages)). The client draws no launcher of its
   own; the library and the screens are reached from the bar ([The Library and the Panel](#the-library-and-the-panel)).
 - **The bar** is what a browser tab does not have:
   - the Space switcher, with the Space's state (a system menu of the saved Spaces, plus Edit
     Connections);
   - the tabs: the Library, the Panel (the screens, with the unread count and, while it is shown,
-    a dot per screen and ＋ for a new one), then each app opened as a tab;
+    a dot per screen and ＋ for a new one), then each app or built-in opened as a tab;
   - the shown tab's Back, Forward, Reload and Open in Browser;
   - Preferences;
   - on Windows and Linux, the window's own buttons (the window has no frame there).
@@ -90,7 +91,7 @@ itself is unchanged.
   the system's permission on macOS.
 
 Because each Space is its own origin, the panel's own storage (its theme, language, last settings
-section) is per Space. The panel's frame has no preload, so it cannot reach the window's bridge.
+section) is per Space, and shared by its frame and its built-in tabs. The panel's frame has no preload, so it cannot reach the window's bridge.
 
 The panel's language follows the client's when Preferences names one. Each change is applied
 once, and the panel's own language picker stands otherwise. The light/dark mode is one for the
@@ -142,36 +143,65 @@ is its own entry in the bar, and the Panel tab is the screens only (`src/rendere
 
 ### The panel's own pages
 
-Settings, Inbox, Shortcuts, Terminal, the App Store and Orders are the panel's windows over its page
-in the client, as in a browser's panel opened from its menu, never a tab. In host mode the panel's
-built-in tiles open them in the page ([panel.md](panel.md#built-in-pages)), on a screen, in the
-Library and from the command box. Every other way to one is an address of the panel's own page on
-the Space's origin, and that address never loads in a tab or a window of the client: it is the
-client's panel (`src/shared/open.ts` `panelRoute` and `routeUrl`), shown in front of an app's tab,
-and of the Library when a window opens:
+The client mirrors the web panel in a browser: where the browser opens a new tab, the client opens
+a tab; where the browser stays in the panel, so does the client. One rule decides it for every way
+in (`src/shared/open.ts` `panelUrl`, `routeUrl`, `openEntry`, `builtinPage`):
 
-| the address | what the client does |
+| the address (on the Space's origin) | in a browser | in the client |
+| --- | --- | --- |
+| a built-in's page, `/?page=settings` (also `inbox`, `shortcuts`, `terminal`, `store`, `orders`) | a new tab of that page | that built-in's tab |
+| a chat page, `/?page=chat&agent=…&session=…` (the floating chat's "Open in a new tab", Orders' Open in chat, the tray's running turn, Quick Chat's link) | a new tab of that page | that agent's chat tab, on that conversation |
+| a link into the panel, `/#order=12` (an Orders notification), `/#inbox`, `/#chat=…` | the launcher, with that window over it | the panel, which reads the fragment; `#orders=<topic>` opens Orders there |
+| the page itself, `/` or `/index.html` | the launcher | the panel |
+| an app (`/_space/apps/<id>`, an app's own origin) | a new tab | the app's tab |
+| any other path of the Space (`/api/…`) | a new tab | a tab of that page |
+| another site | a new tab | the system browser |
+
+The ways in, all through that rule:
+
+| the way in | what it names |
 | --- | --- |
-| a built-in's page, `/?page=settings` | that window (`#settings`) |
-| a chat page, `/?page=chat&agent=…&session=…` (the chat's "open as a page", Orders' Open in chat, a running turn in the tray, Quick Chat's link) | the panel's chat on that agent, resuming the conversation (`#chat=…&session=…`, read in host mode) |
-| a link into the panel, `/#order=12` (an Orders notification), `/#inbox`, `/#chat=…` | the panel, which reads the fragment; `#orders=<topic>` opens Orders |
-| the page itself, `/` or `/index.html` | the panel as it is |
-| any other path of the Space (`/_space/apps/<id>`, `/api/…`) | the app's tab, or a tab of that page |
+| a built-in's tile on a screen, in the Library, the command box | `/?page=<name>` (the panel's own `BUILTIN_PAGES`, [panel.md](panel.md#built-in-pages)) |
+| a widget's row or link, an Inbox thread's link | its link |
+| a notification's click, a tray thread, the tray's running turn | its link; without one, the Inbox's tab |
+| Quick Chat's "open in window" | the chat page |
+| the app menu's Settings, Inbox, Terminal | that built-in's tab; Chat stays the floating chat, as an agent's tile does |
+| `aispace://open?app=settings` (or `builtin:settings`), `aispace://inbox`, `--open=builtin:settings` | that built-in's tab |
+| a link or `window.open` of an app's tab (a package app on the Space's origin, another origin), or of a built-in's tab | its address (`views.ts` `panelLink`, `pageLink`) |
+| a catalogue entry whose link is the panel's page | its link |
 
-It applies to every way in: a link or window of the panel's frame, a widget's or an Inbox thread's
-link, a notification, the tray, Quick Chat, `aispace://open?app=settings` (or `builtin:settings`)
-and `--open=builtin:settings`, a catalogue entry whose link is such an address, and a page of a tab
-on the Space's own origin (a package app under `/_space/apps/`), whose links and windows to it go
-to the panel (`views.ts` `panelLink`) rather than load the Space's panel in the tab or open it as a
-window. Menu items that open a window (Settings, Inbox, Terminal, Chat) also leave the Library for
-the screens first.
+**A built-in's tab** is the bundled panel in page mode on the client's own origin for that Space
+(`aispace-ui://space-<id>/?page=settings`, `pageTab`), in the default session as the panel's
+frame is, so it has the proxy, the socket shim, the client's language and mode
+(`?desktop-lang=`, `?desktop-mode=`) and host mode. It is never the Space's own panel page in a
+tab: that would be another copy of the panel, of another origin and version, outside host mode.
 
-The Space's own panel page in a tab is another copy of the panel, without host mode: its built-in
-tiles are links to `/?page=…` in new windows, of another origin and version, without the
-built-in's icon (the bar drew its first letter), and their counts do not reach the client's panel.
-That is what a person saw as "built-ins open as a new page": a tile became such a tab before the
-built-in pages were routed, and later an Orders thread's link (`/#order=<id>`), which no rule
-named, opened the Space's panel as a tab whose Settings tile then opened a window of its own.
+- **One per built-in per Space** (`builtin:<name>`; a chat's is one per agent, `chat:<agent>`).
+  Opened again, it comes to the front as it is; only an address that says more (a shortcut to run,
+  another conversation) loads (`pageNeedsLoad`).
+- **Its name and icon** are the built-in's (the client's words, the Space's `builtinIcons` or
+  `/<name>.svg`; 💬 and the agent's name for a chat). It closes as an app's tab does.
+- **Back and Forward** are off: the page keeps one entry (it moves by `replaceState`). **Reload**
+  loads it again; **Open in Browser** opens the Space's `/?page=…`. Its ✕ (which goes to `/` in a
+  browser's tab) closes the tab and shows the panel.
+- **Its links** go through the same rule (`pageRules` in `views.ts`): it never navigates itself,
+  and a window it opens is never a window.
+- **One storage.** The panel's frame lives under the window's page and a built-in's tab is a
+  top-level page of the same origin; the client turns off Chromium's third-party storage
+  partitioning so they share one `localStorage` (the appearance, the language, the last Settings
+  section) as a browser's tabs of one site do. The Inbox's unread counts and the catalogue reach
+  both through the Space (the panel re-reads on focus, `go`/`freshen` focus the shown page).
+- **Long streams.** Each page of the panel holds an `EventSource` on `/api/agents/watch` (and a
+  run's `…/events` while it follows one). Chromium keeps at most six HTTP/1.1 connections to a
+  host per session, so with the panel and five built-in tabs open the sixth page's requests would
+  wait for ever. Those streams go through Node's `fetch` with the session's cookies and user agent
+  (`proxy.ts` `longStream`, `session-fetch.ts` `streamFetch`), as the sockets do; they do not use
+  the session's proxy.
+
+The earlier rule (a built-in in the client was a window over the panel, never a tab) is gone. What
+it worked around was a blank Settings: the panel's Account section called a hook after an early
+return (`src/web/Auth.tsx`), React's error #310 unmounted the whole page, and Settings opens on the
+section shown last, so a Settings tab on a Space with its own sign-in came up empty.
 
 A tab whose page loaded but shows nothing (no text and nothing drawn, two looks four seconds apart)
 or does not answer shows a card instead of a bare ground: "This page shows nothing" or "This page
@@ -422,7 +452,8 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
 - **App menu.** The Space menu and its shortcuts, with Cmd on macOS and Ctrl elsewhere: Back to Space, Home, Screens, Settings, Previous and Next Page, Inbox, Chat,
   Terminal, Web Panel, Reload, Open in Browser, and Cmd/Ctrl+1–9 for the Spaces. The commands act
   on the panel through what it already answers to (`src/main/panel-commands.ts`):
-  - Inbox, Chat, Terminal and Settings set the panel's fragment links (`#inbox`, …).
+  - Settings, Inbox and Terminal open that built-in's tab ([The panel's own pages](#the-panels-own-pages));
+    Chat sets the panel's `#chat` link (the floating chat).
   - Search presses Mod+K.
   - Previous and Next Page press the arrow keys (between the screens only).
   - Library, Screens and New Screen set the panel's page links (`#library`, `#screen=1`,
@@ -430,9 +461,9 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
 - **Tray / menu bar icon** (`src/main/features/tray.ts`, `src/main/tray-menu.ts`). For each saved
   Space it shows:
   - its state: Sign In…, Offline, or "N working";
-  - up to 3 running turns, each opening its conversation in the panel's chat;
+  - up to 3 running turns, each opening its conversation in its agent's chat tab;
   - up to 4 unread threads, each marked read and opened;
-  - the Inbox.
+  - the Inbox (its tab).
 
   Then come this computer's Space's status line (and Start while the client's own Server is
   stopped; [This computer's Space](#preferences--this-computers-space)), Quick Chat (with its
@@ -464,8 +495,8 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   always on macOS). The Dock or taskbar opens it again. There is a single instance.
 - **`aispace://` links.** The client registers for them (`package.ts` declares the scheme too):
   - `show`
-  - `open?app=<id>` (a built-in's name, `settings` or `builtin:settings`, opens that window in the panel)
-  - `inbox`
+  - `open?app=<id>` (a built-in's name, `settings` or `builtin:settings`, opens that built-in's tab)
+  - `inbox` (the Inbox's tab)
   - `chat?agent=&text=` opens Quick Chat with that agent. The text goes into the field without
     being sent (at most 20,000 characters).
 - **Second launch.** A second launch hands over its `aispace://` link, `--route`, `--open`,
@@ -545,7 +576,7 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   the Space's name when there are several Spaces. The text is the thread's text. Alerts and
   warnings play a sound.
 - **Clicks and buttons.**
-  - A click selects the Space and opens the thread's link, or the panel's Inbox when it has none.
+  - A click selects the Space and opens the thread's link, or the Inbox's tab when it has none.
   - Mark as Read and Done are buttons on macOS (`POST /api/inbox/mark`).
   - Windows and Linux notifications have no buttons: Electron's actions are macOS only.
 - **Preferences › Notifications** turns posting off. The record still follows, so turning it on
@@ -940,7 +971,8 @@ no fixture for.
 - **Screenshots** (`bun run electron:shots`) draw every page in light and dark, with the Windows
   and Linux bars: among them the Panel on home and on its second screen, the Library entry, the bar
   as in full screen (`--full-screen-layout`: a hidden run cannot go full screen, so the bar is drawn
-  without the traffic lights as macOS shows it there) and at 125 % (`--zoom=1.25`). `bun run ornament-shots` (in `desktop/electron`) draws the floating ball (closed,
+  without the traffic lights as macOS shows it there), at 125 % (`--zoom=1.25`) and each built-in's
+  tab (`builtin-<name>-<light|dark>`). `bun run ornament-shots` (in `desktop/electron`) draws the floating ball (closed,
   open, a section pointed at, an empty section, a picture over Keep) and the desk pet in each mood,
   on a neutral backdrop, into `dist/shots/ornaments`. Two driven runs there check the ball with Quick
   Chat (`[drive] ok|fail`): a click on Keep and a picture dropped on Todo each open Quick Chat beside
@@ -949,7 +981,7 @@ no fixture for.
 - **Driven flows** run with the screenshots, in hidden runs. Each prints `[drive] ok|fail` with
   what it found:
   - the Space's own sign-in and the access layer's sign-in;
-  - the menu's panel commands;
+  - `panel-commands`: the menu's Inbox opens the Inbox's tab, Home the Library, Screens home;
   - `screens`: the Library and the Panel in the bar (two screens on the fake Space): Next and
     Previous Page stop at the ends and never reach the library, the bar's Library and Panel and the
     menu's Library, a swipe (wheel events), New Screen, an app's tab in front (neither marked), and
@@ -958,15 +990,26 @@ no fixture for.
     shows screen 2, ＋ adds a screen it then previews, Escape and the pointer leaving close it, a
     click on the active tab opens it, and over an app's tab it opens over the tab's picture and a
     preview brings the Panel back); `screen-switcher-<1|2|6>-<light|dark>` are its pictures;
-  - `theme` (no forced appearance): Dark and the Warm theme picked in the panel's Settings change the
-    panel's tokens at once and the window's with them (Preferences becomes Dark), Preferences ›
-    Light reaches the panel at once, and a panel loaded again keeps both;
-  - `builtins` (the fake Space serves the real panel build at `/`, behind its own sign-in): each
-    built-in tile clicked in the Library opens the panel's window with its content and no tab, a
-    `/?page=inbox` link does the same, and an app whose page is empty gets the "shows nothing" card;
+  - `theme` (no forced appearance): Dark and the Warm theme picked in the Settings tab change that
+    page's, the panel's and the window's tokens at once (Preferences becomes Dark), Preferences ›
+    Light reaches the panel and the tab at once, and a panel loaded again keeps both;
+  - `builtins` (the fake Space serves the real panel build at `/`, behind its own sign-in, with the
+    real Space's shapes: Orders on screen 2, a widget whose rows link to `/?page=…`, an Orders
+    thread linking `/#order=7`, a package app on the Space's origin; clicks and keys are CDP
+    input): each built-in opened from its screen tile, its Library tile, the command box, a widget
+    link, `aispace://open?app=` and `--open=builtin:`, and Settings, Inbox and Terminal from the menu
+    over an app's tab, is that built-in's tab with its name, its icon drawn in the bar and its
+    content (Settings on its Account section, the Inbox's threads, …), the same tab when opened
+    again, no window and no tab of the Space's own panel; the Terminal tab's ＋ opens a session over
+    the socket shim (let go when the tab closes); the Inbox tab's `/#order=7`, a notification's
+    `/#order=7` and `/#inbox` stay in the panel; a chat page link and the floating chat's "Open in a
+    new tab" open the agent's chat tab; the package app's links to Settings and the Inbox open their
+    tabs and its link to `/` shows the panel; a built-in tab's link to an app opens the app's tab;
+    ✕ on the Settings page closes its tab; an app's tile still opens the app's tab; an app whose
+    page is empty gets the "shows nothing" card;
   - `maximize` (with `--platform=win32|linux`): the middle window button says Restore;
-  - `terminal`: a session in the panel's terminal, typing, the echo on screen, a socket let go when
-    its stream is aborted and when the panel loads again;
+  - `terminal`: a session in the Terminal's tab, typing, the echo on screen, a socket let go when
+    its stream is aborted and when the tab loads again;
   - `voice` (with `--fake-media`, Chromium's made-up microphone): the command box's mic button
     records and the transcript comes back;
   - `direct-local`: a Space on this computer, its app's tile on loopback, the tab, its microphone.
@@ -992,8 +1035,8 @@ no fixture for.
     `target=_blank` to the Space's file (its window closes); the panel saving a blob and its
     `target=_blank` link to a Space file (the tab closes, the panel in front). `downloads-running`,
     `-failed`, `-toast`, `-saved` and `preferences-downloads` are the pictures, light and dark;
-  - `inbox`: three unread threads read with Mark all read in the panel's Inbox; the bar's badge,
-    the Inbox tile, the tray's title and the Dock's count are 0 within 3 s;
+  - `inbox`: three unread threads read with Mark all read in the Inbox's tab; back on the Panel, the
+    bar's badge, the Inbox tile, the tray's title and the Dock's count are 0 within 3 s;
 - **Quick Chat pictures** (`--only='^quick-chat-'`) show it empty, with a draft, streaming, at an
   approval, replied, and with the agent list, in light and dark. They come from hidden runs that
   drive the real page against the fake Space's scripted chat ("slow" streams, "approval" asks).

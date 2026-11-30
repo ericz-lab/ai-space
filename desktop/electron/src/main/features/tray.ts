@@ -2,8 +2,8 @@
  * The tray icon (the menu bar on macOS), while Preferences › General has it on, as the Mac's menu
  * bar window and the Windows notification area: each saved Space with its state (Sign In, Offline,
  * "N working"), up to three running turns (each opens its conversation as the panel's chat page in a
- * tab) and up to four unread threads (each opens its link, else the Inbox, and is marked read), the
- * Inbox with its count; then Quick Chat with its shortcut, Open, Preferences, Quit. The unread count
+ * tab) and up to four unread threads (each opens its link, else the Inbox's tab, and is marked read), the
+ * Inbox (its tab) with its count; then Quick Chat with its shortcut, Open, Preferences, Quit. The unread count
  * of every Space stands beside the icon on macOS and in the tooltip; the icon carries a dot while an
  * agent works anywhere.
  */
@@ -16,6 +16,7 @@ import type { Feature } from "../ctx.ts";
 import { AppTray } from "../tray.ts";
 import { trayModel } from "../tray-menu.ts";
 import { resolveUrl } from "../../core/url.ts";
+import { builtinPage } from "../../shared/open.ts";
 
 /** The accelerator Quick Chat published (src/main/features/quick-chat.ts), for the tray's label. */
 type QuickChatState = { accelerator?: string | null; registered?: boolean } | undefined;
@@ -41,7 +42,7 @@ export const trayFeature: Feature = {
         const sp = ctx.spaces.get(id);
         const run = sp?.monitor.live.running.find((r) => r.id === runId);
         if (!sp || !run) return show(id);
-        // The panel's chat, resuming that conversation (src/shared/open.ts `panelRoute`).
+        // The chat page of that conversation, as its tab (src/shared/open.ts `routeUrl`).
         const url = resolveUrl(chatHref(run.agent, run.session), sp.conn.url);
         if (url) ctx.nav.openUrl(url, sp.conn.id);
       },
@@ -54,15 +55,9 @@ export const trayFeature: Feature = {
         if (to.kind === "url") {
           if (ctx.spaces.selected()?.conn.id !== sp.conn.id) ctx.spaces.select(sp.conn.id);
           ctx.nav.openUrl(to.url, sp.conn.id);
-        } else {
-          ctx.spaces.select(sp.conn.id);
-          ctx.nav.panel({ hash: "inbox" });
-        }
+        } else ctx.nav.perform(builtinPage("inbox"), sp.conn.id);
       },
-      inbox: (id) => {
-        ctx.spaces.select(id);
-        ctx.nav.panel({ hash: "inbox" });
-      },
+      inbox: (id) => ctx.nav.perform(builtinPage("inbox"), id),
       quickChat: () => ctx.commands.run("quickChat.open"),
       startLocal: () => ctx.commands.run("localSpace.start"),
       preferences: () => ctx.commands.run("preferences"),

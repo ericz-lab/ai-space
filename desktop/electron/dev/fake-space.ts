@@ -533,6 +533,8 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
         return json({ ok: true }, 200, { "set-cookie": `${SESSION_COOKIE}=ok; Path=/; HttpOnly; SameSite=Lax` });
       }
       if (builtinOut && path.startsWith("/api/")) return json({ error: "sign in required", auth: "builtin" }, 401);
+      // Settings › Account's sessions (src/web/Auth.tsx), as the owner's Space lists them.
+      if (path === "/api/auth/sessions" && state.mode === "builtin") return json({ sessions: [{ id: 1, createdAt: iso(86_400_000), lastSeenAt: iso(60_000), userAgent: "AISpaceDesktop (this client)", current: true }, { id: 2, createdAt: iso(172_800_000), lastSeenAt: iso(3_600_000), userAgent: "Safari on iPhone", current: false }] });
       const spoken = await voiceRoute(req, srv, voice, spaceUrl, !!(cookies[ACCESS_COOKIE] || cookies[SESSION_COOKIE]));
       if (spoken === "upgraded") return undefined;
       if (spoken) return spoken;
@@ -676,8 +678,8 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
         if (a?.name === "blank") return new Response(`<!doctype html><html><head><meta charset="utf-8"><title>Blank</title></head><body style="margin:0;background:#ece8ff"></body></html>`, { headers: { "content-type": "text/html; charset=utf-8" } });
         if (a) return new Response(appPage(app[2] === "page2" ? `${a.title} · page 2` : a.title, path), { headers: { "content-type": "text/html; charset=utf-8" } });
       }
-      // The Space's own panel page, as a real Space serves it (src/web/index.html, built): a built-in's
-      // page (`/?page=settings`) opened in a tab, and the access layer's sign-in view, load it.
+      // The Space's own panel page, as a real Space serves it (src/web/index.html, built): the access
+      // layer's sign-in view loads it, and the builtins flow checks that no tab ever does.
       if (path === "/" || path === "/index.html") return new Response(Bun.file(join(await webPanel(), "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
       const built = /^\/([a-z0-9-]+\.(?:js|css|svg|png|webmanifest))$/.exec(path);
       if (built && /^(chunk|favicon|apple|manifest)-/.test(built[1]!)) {

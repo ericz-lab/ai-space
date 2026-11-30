@@ -19,6 +19,8 @@ export class SpaceMonitor {
   status: SpaceStatus = { kind: "connecting" };
   apps: Entry[] = [];
   domain?: string;
+  /** The built-ins' icons the Space names (its icon pack's), for their tabs in the bar. */
+  builtinIcons: Record<string, string> = {};
   identity?: Identity;
   live: LiveView = EMPTY_LIVE;
   private running: Promise<void> | null = null;
@@ -106,6 +108,7 @@ export class SpaceMonitor {
       const c = decodeCatalogue({ apps, agents: { agents: [] }, widgets: { widgets: [] }, router });
       this.apps = c.apps;
       this.domain = c.domain;
+      this.builtinIcons = c.builtinIcons;
     } catch {
       this.apps = [];
     }

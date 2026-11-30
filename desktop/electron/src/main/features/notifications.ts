@@ -5,7 +5,7 @@
  * record is kept per Space in `desktop-inbox-seen.json`, so a restart posts nothing twice.
  *
  * - A click opens the main window on the thread's link (an app's tab, else the browser), or on the
- *   panel's Inbox when the thread has none.
+ *   Inbox's tab when the thread has none.
  * - Mark as Read and Done are buttons on the notification where the system has them (macOS);
  *   they `POST /api/inbox/mark` and the Space is looked at again.
  * - Preferences › Notifications turns posting off; the seen record still follows, so turning it on
@@ -17,6 +17,7 @@ import { app, nativeImage, Notification } from "electron";
 import { join } from "node:path";
 import type { InboxItem } from "../../core/desktop.ts";
 import { clickTarget, MAX_PER_LOOK, type MarkAction, markBody, noticeContent, parseNotifySettings, parseSeenFile, SeenRecord, totalUnread } from "../../shared/notifications.ts";
+import { builtinPage } from "../../shared/open.ts";
 import { dotBitmap } from "../../shared/tray-icon.ts";
 import type { Feature } from "../ctx.ts";
 import { JsonFile } from "../files.ts";
@@ -66,7 +67,7 @@ export const notificationsFeature: Feature = {
       if (to.kind === "url") {
         ctx.windows.show();
         ctx.nav.openUrl(to.url, sp.conn.id);
-      } else ctx.nav.panel({ hash: "inbox" });
+      } else ctx.nav.perform(builtinPage("inbox"), sp.conn.id);
     };
 
     const post = (connId: string, items: InboxItem[]) => {

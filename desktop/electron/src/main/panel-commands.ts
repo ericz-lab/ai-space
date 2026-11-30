@@ -2,7 +2,7 @@
  * The script a menu command runs in a Space's panel frame (src/main/index.ts `runPanel`), using
  * only what the panel itself answers to (src/web/App.tsx, docs/panel.md#panel-links):
  *
- * - a window by its fragment (`#inbox`, `#terminal`, `#settings`, `#chat`), which the panel reads
+ * - a window by its fragment (`#chat`, the links into the panel such as `#order=12`), which the panel reads
  *   on `hashchange` and then clears; with `front`, over the screens (the library is left first);
  * - a page by its fragment: `#library`, `#screen=<n>` (1 is home), `#screen` (the screen shown last,
  *   leaving the library), `#new-screen`;

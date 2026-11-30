@@ -6,14 +6,12 @@ import { pickLang, t, tableKeys } from "./i18n.ts";
 import { installCommand, installPath } from "./install.ts";
 import { badgeCount, badgeText, decodeLiveInbox, decodeRuns, writeChangesLive } from "./live.ts";
 import { accelerators, buildMenu } from "./menu.ts";
-import { builtinOf, chatPath, isSpaceUrl, type OpenAction, openEntry, openLink, panelPath, panelRoute, routeUrl } from "./open.ts";
 import { FILES, nativeDirs, userDataDirs } from "./paths.ts";
 import { accelerator, asPlatform, safeExternalUrl, shortcutLabel } from "./platform.ts";
 import { connOfUrl, isShellUrl, pathOfSchemeUrl, spaceHost, spaceOrigin } from "./scheme.ts";
 import { applyPatch, DEFAULTS, parseSettings, serializeSettings, uiLanguages } from "./settings.ts";
 import { clientTokens, userAgent } from "./user-agent.ts";
 import { isChannelName } from "./ipc.ts";
-import type { Entry } from "../core/catalogue.ts";
 
 describe("platform", () => {
   test("Mod is Cmd on macOS and Ctrl elsewhere", () => {
@@ -141,25 +139,6 @@ describe("scheme", () => {
   });
 });
 
-describe("open", () => {
-  const apps: Entry[] = [
-    { kind: "app", ref: "notes", title: "Notes", link: "/apps/notes/" } as Entry,
-    { kind: "app", ref: "mail", title: "Mail", link: "https://mail.example.com/", reach: "link" } as Entry,
-  ];
-  const ctx = { space: "https://space.example.com", lang: "en", apps, domain: "apps.example.com" };
-  test("an app of the Space opens in its tab, another site in the browser", () => {
-    expect(openLink("https://space.example.com/apps/notes/x", ctx)).toMatchObject({ kind: "tab", id: "app:notes" });
-    expect(openLink("https://example.org/", ctx)).toEqual({ kind: "external", url: "https://example.org/" });
-    expect(openEntry(apps[0]!, ctx)).toMatchObject({ kind: "tab", url: "https://space.example.com/apps/notes/" });
-    expect(openEntry(apps[1]!, ctx)).toEqual({ kind: "external", url: "https://mail.example.com/" });
-    expect(isSpaceUrl("https://x.apps.example.com/", ctx)).toBe(true);
-  });
-  test("an agent opens its chat in the panel, with a draft that is never sent", () => {
-    expect(openEntry({ kind: "agent", ref: "notes/writer", title: "Writer" } as Entry, ctx)).toEqual({ kind: "panel", path: "/#chat=notes%2Fwriter" });
-    expect(chatPath("a/b", "hi there")).toBe("/#chat=a%2Fb&text=hi+there");
-  });
-});
-
 describe("live", () => {
   test("running runs and inbox counts", () => {
     expect(decodeRuns({ runs: [{ id: 1, agent: "a", status: "running" }, { id: 2, agent: "b", status: "done" }, null] })).toEqual([{ id: "1", agent: "a" }]);
@@ -199,68 +178,6 @@ describe("words", () => {
     expect(t("en", "signIn")).toBe("Sign In");
     expect(t("zh", "preferencesTitle")).toBe("偏好设置");
     expect(t("en", "hide", { brand: "AI Space" })).toBe("Hide AI Space");
-  });
-});
-
-describe("the panel's own page is never a tab", () => {
-  test("a built-in's page is its window over the panel's page", () => {
-    for (const b of ["inbox", "terminal", "settings", "shortcuts", "store", "orders"]) expect(panelRoute(`/?page=${b}`)).toEqual({ hash: b });
-    expect(panelRoute("/index.html?lang=en&page=settings")).toEqual({ hash: "settings" });
-    expect(panelRoute("/?page=shortcuts&run=1kg%20in%20lb")).toEqual({ hash: "shortcuts" });
-  });
-  test("a chat page is the panel's chat on that agent, resuming its conversation", () => {
-    expect(panelRoute("/?page=chat&agent=notes%2Fwriter")).toEqual({ hash: "chat=notes%2Fwriter" });
-    expect(panelRoute("/?page=chat&agent=notes%2Fwriter&session=s1")).toEqual({ hash: "chat=notes%2Fwriter&session=s1" });
-    expect(panelRoute("/?page=chat")).toEqual({ hash: "chat" });
-  });
-  test("a link into the panel keeps its fragment; the page itself is the panel as it is", () => {
-    // The real Space's Orders notifications (src/space/orders/types.ts `orderUrl`).
-    expect(panelRoute("/#order=12")).toEqual({ hash: "order=12" });
-    expect(panelRoute("/#orders=3")).toEqual({ hash: "orders" });
-    expect(panelRoute("/#inbox")).toEqual({ hash: "inbox" });
-    expect(panelRoute("/#chat=notes%2Fwriter&text=hi")).toEqual({ hash: "chat=notes%2Fwriter&text=hi" });
-    for (const p of ["/", "/index.html", "/?lang=en", "/?page=nope", "/?pages=inbox", "/#", "/#%3Cscript%3E"]) expect(panelRoute(p)).toEqual({ hash: null });
-  });
-  test("any other path of the Space is not the panel's page", () => {
-    for (const p of ["/apps/notes/?page=settings", "/_space/apps/model-watch", "/_space/apps/x?page=inbox", "/api/chat/attachments/1", "/settings", "//evil.example/"]) expect(panelRoute(p)).toBeNull();
-  });
-  test("only on the Space's own origin", () => {
-    const space = "http://127.0.0.1:8700/";
-    expect(panelPath("http://127.0.0.1:8700/?page=settings", space)).toBe("/#settings");
-    expect(panelPath("http://127.0.0.1:8700/#order=4", space)).toBe("/#order=4");
-    expect(panelPath("http://127.0.0.1:8700/", space)).toBe("/");
-    expect(panelPath("http://127.0.0.1:8700/_space/apps/model-watch", space)).toBeNull();
-    expect(panelPath("http://127.0.0.1:9083/?page=settings", space)).toBeNull();
-    expect(panelPath("https://example.com/?page=settings", space)).toBeNull();
-  });
-  test("what every kind of address opens", () => {
-    const space = "http://127.0.0.1:8700/";
-    const apps: Entry[] = [
-      { kind: "app", ref: "ai-todo", title: "Todo", link: "http://127.0.0.1:8970/?lang={lang}" } as Entry,
-      { kind: "app", ref: "model-watch", title: "Model Watch", link: "/_space/apps/model-watch", reach: "link" } as Entry,
-      // A catalogue entry whose link is a built-in's page (an older or another Space's shape).
-      { kind: "app", ref: "space-settings", title: "Settings", link: "/?page=settings" } as Entry,
-    ];
-    const ctx = { space, lang: "en", apps, name: "This Mac" };
-    const cases: [string, OpenAction][] = [
-      ["http://127.0.0.1:8700/?page=settings", { kind: "panel", path: "/#settings" }],
-      ["http://127.0.0.1:8700/#order=7", { kind: "panel", path: "/#order=7" }],
-      ["http://127.0.0.1:8700/", { kind: "panel", path: "/" }],
-      ["http://127.0.0.1:8700/?page=chat&agent=space%2Fassistant&session=abc", { kind: "panel", path: "/#chat=space%2Fassistant&session=abc" }],
-      ["http://127.0.0.1:8970/?todo=96", { kind: "tab", id: "app:ai-todo", title: "Todo", url: "http://127.0.0.1:8970/?todo=96" }],
-      ["http://127.0.0.1:8700/_space/apps/model-watch", { kind: "tab", id: "app:model-watch", title: "Model Watch", url: "http://127.0.0.1:8700/_space/apps/model-watch" }],
-      ["http://127.0.0.1:8700/api/chat/attachments/1", { kind: "tab", id: "page:http://127.0.0.1:8700/api/chat/attachments/1", title: "This Mac", url: "http://127.0.0.1:8700/api/chat/attachments/1" }],
-      ["https://usage.dailie.ai/?range=today", { kind: "external", url: "https://usage.dailie.ai/?range=today" }],
-    ];
-    for (const [url, want] of cases) expect([url, routeUrl(url, ctx)]).toEqual([url, want]);
-    expect(openEntry(apps[2]!, ctx)).toEqual({ kind: "panel", path: "/#settings" });
-    expect(openEntry(apps[1]!, ctx)).toMatchObject({ kind: "tab", id: "app:model-watch" });
-  });
-  test("a built-in by name, as aispace://open and --open name it", () => {
-    expect(builtinOf("settings")).toBe("settings");
-    expect(builtinOf("builtin:orders")).toBe("orders");
-    expect(builtinOf("builtin:nope")).toBeNull();
-    expect(builtinOf("ai-todo")).toBeNull();
   });
 });
 

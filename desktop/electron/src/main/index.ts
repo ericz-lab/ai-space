@@ -17,7 +17,7 @@ import { parseFlags, windowless } from "../shared/flags.ts";
 import { type Key, pickLang, t as translate, type Vars } from "../shared/i18n.ts";
 import { totalUnread } from "../shared/notifications.ts";
 import { buildMenu, type MenuSpec } from "../shared/menu.ts";
-import { builtinOf, type OpenAction, openEntry, panelPath, routeUrl } from "../shared/open.ts";
+import { builtinOf, builtinPage, type OpenAction, openEntry, type PanelPage, pageTab, panelUrl, routeUrl, spaceAddress } from "../shared/open.ts";
 import { FILES, nativeDirs, userDataDirs } from "../shared/paths.ts";
 import { asPlatform, safeExternalUrl } from "../shared/platform.ts";
 import { connOfUrl, pathOfSchemeUrl, spaceOrigin } from "../shared/scheme.ts";
@@ -71,6 +71,11 @@ if (flags.userData) {
   app.setAppLogsPath(join(resolve(flags.userData), "logs"));
 }
 if (flags.lang) app.commandLine.appendSwitch("lang", flags.lang === "zh" ? "zh-CN" : "en-US");
+// One storage per origin, as a browser's tabs of one site have: the panel is a frame under the window's
+// page (`aispace-ui://shell`), while a built-in's tab and Quick Chat are top-level pages of the same
+// Space origin, and Chromium would otherwise keep a frame's storage apart by its top-level site. The
+// panel's appearance, language, settings section and preferences live there and must be one.
+app.commandLine.appendSwitch("disable-features", "ThirdPartyStoragePartitioning");
 if (flags.fakeMedia) {
   app.commandLine.appendSwitch("use-fake-device-for-media-stream");
   useFakeMicrophone();
@@ -160,13 +165,15 @@ const views = new Views({
   background,
   log: say,
   openLink: (connId, url) => openUrl(url, connId),
+  // An address of the Space's panel page from an app's tab on the Space's origin: a built-in's tab, or the panel.
   panelLink: (connId, url) => {
     const sp = spaces.get(connId);
-    const path = sp ? panelPath(url, sp.conn.url) : null;
-    if (path === null) return false;
-    perform({ kind: "panel", path }, connId);
+    const own = sp ? panelUrl(url, sp.conn.url) : null;
+    if (!own) return false;
+    perform(own, connId);
     return true;
   },
+  pageLink: (connId, url, from) => pageLink(connId, url, from),
   openExternal: (url) => external(url),
   onChange: () => publish(),
   onSignInPage: (connId) => void signedIn(connId),
@@ -214,13 +221,16 @@ function publish(): void {
 
 function go(route: string): void {
   const r = connections.all().length === 0 ? (route.startsWith("/preferences") ? route : "/welcome") : route === "/welcome" ? "/" : route;
+  const was = hub.get().route;
   // The panel shown again over an app's tab (where threads may have been read): it reads its counts again.
-  if (r === "/" && hub.get().route !== "/") freshen(selected);
+  if (r === "/" && was !== "/") freshen(selected);
   // A tab frozen under the screen switcher is put back whatever comes to the front.
   views.thaw();
   if (r.startsWith("/app/")) views.select(selected, decodeURIComponent(r.slice(5)));
   else if (r === "/signin") views.select(selected, SIGNIN_TAB);
   else views.select(selected, null);
+  // A built-in's tab brought to the front reads its counts again, as the panel does (the Inbox read elsewhere).
+  if (r !== was) focusPage(views.shownPage());
   hub.set({ route: r });
   publish();
 }
@@ -237,6 +247,12 @@ function freshen(id: string | null | undefined): void {
   const origin = spaceOrigin(id);
   const frame = win?.webContents.mainFrame.framesInSubtree.find((f) => f.url.startsWith(`${origin}/`));
   void frame?.executeJavaScript(`window.dispatchEvent(new Event("focus"))`).catch(() => {});
+  focusPage(views.shownPage());
+}
+
+/** A built-in's tab told it has the focus: the panel's page reads its counts and catalogue again on it (src/web/App.tsx). */
+function focusPage(wc: Electron.WebContents | null): void {
+  void wc?.executeJavaScript(`window.dispatchEvent(new Event("focus"))`).catch(() => {});
 }
 
 function select(id: string): void {
@@ -253,14 +269,25 @@ function perform(a: OpenAction, connId = selected): void {
   switch (a.kind) {
     case "tab": {
       if (!sp) return;
-      // The panel's own page is never a tab, whoever asks (a tray's chat, a catalogue entry).
-      const panel = panelPath(a.url, sp.conn.url);
-      if (panel !== null) return perform({ kind: "panel", path: panel }, sp.conn.id);
+      // The Space's own panel page is never a tab, whoever asks: a built-in's tab, or the panel.
+      const own = panelUrl(a.url, sp.conn.url);
+      if (own) return perform(own, sp.conn.id);
       if (connId !== selected) select(sp.conn.id);
       const before = hub.get().route;
       if (before !== `/app/${encodeURIComponent(a.id)}`) tabBack.set(a.id, before);
       views.open(sp, { id: a.id, title: a.title, ...(a.icon ? { icon: a.icon } : {}), url: a.url });
       go(`/app/${encodeURIComponent(a.id)}`);
+      showWindow();
+      return;
+    }
+    case "page": {
+      if (!sp) return;
+      if (connId !== selected) select(sp.conn.id);
+      const tab = pageTab(a, sp.conn.id, { title: pageTitle(a.page), icon: pageIcon(sp, a.page), extra: { "desktop-lang": settings.language, "desktop-mode": settings.appearance } });
+      const before = hub.get().route;
+      if (before !== `/app/${encodeURIComponent(tab.id)}`) tabBack.set(tab.id, before);
+      views.open(sp, { ...tab, page: true });
+      go(`/app/${encodeURIComponent(tab.id)}`);
       showWindow();
       return;
     }
@@ -276,10 +303,41 @@ function perform(a: OpenAction, connId = selected): void {
   }
 }
 
+/** A built-in's name in the bar, in the client's language (a chat page's becomes its agent's once loaded). */
+function pageTitle(page: PanelPage): string {
+  return page === "chat" ? t("chat") : page === "store" ? t("appStore") : page === "orders" ? t("ordersTitle") : t(page);
+}
+
+/** A built-in's icon, the Space's (its icon pack's, else the panel's own picture of it); a chat's is a speech bubble. */
+function pageIcon(sp: Space, page: PanelPage): string {
+  return page === "chat" ? "💬" : (sp.monitor.builtinIcons[page] ?? `/${page}.svg`);
+}
+
 /**
- * A link leaving a page, or one that came from outside: the panel for the panel's own page (a
- * built-in's `/?page=…`, a link into it such as an Orders notification's `/#order=12`), its app's
- * tab, another page of the Space in a tab, or the browser (src/shared/open.ts `routeUrl`).
+ * A link or a window a built-in's tab asks for: an address of that Space's client origin is the same
+ * address of the Space, then the one rule (`routeUrl`): another built-in's tab, an app's tab, the
+ * panel, the browser. The page moving itself to the panel (✕ on a built-in's page goes to `/`, as it
+ * goes to the launcher in a browser's tab) closes its tab and shows the panel.
+ */
+function pageLink(connId: string, url: string, from: { id: string; navigate: boolean }): void {
+  const sp = spaces.get(connId);
+  if (!sp) return;
+  const own = connOfUrl(url);
+  if (own && own !== sp.conn.id.toLowerCase()) return;
+  const target = own ? spaceAddress(url, sp.conn.url) : url;
+  if (!/^https?:/i.test(target)) return external(target);
+  const a = routeUrl(target, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps, name: sp.conn.name, ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) });
+  if (from.navigate && a.kind === "panel" && a.path === "/") {
+    views.close(sp.conn.id, from.id);
+    tabBack.delete(from.id);
+  }
+  perform(a, sp.conn.id);
+}
+
+/**
+ * A link leaving a page, or one that came from outside: a built-in's page (`/?page=…`) as its tab,
+ * the panel for a link into it (an Orders notification's `/#order=12`), its app's tab, another page
+ * of the Space in a tab, or the browser (src/shared/open.ts `routeUrl`).
  */
 function openUrl(url: string, connId = selected): void {
   const sp = spaces.get(connId);
@@ -311,6 +369,8 @@ function pushMode(mode: string): void {
     if (!connOfUrl(f.url)) continue;
     void f.executeJavaScript(`window.__aispaceDesktop&&window.__aispaceDesktop.setMode(${JSON.stringify(mode)})`).catch(() => {});
   }
+  // The built-ins' tabs are the same page (src/renderer/panel/host.ts).
+  for (const wc of views.pages()) void wc.executeJavaScript(`window.__aispaceDesktop&&window.__aispaceDesktop.setMode(${JSON.stringify(mode)})`).catch(() => {});
 }
 
 /** Runs a command in the selected Space's panel frame (its fragment links, keys, pages). */
@@ -463,10 +523,12 @@ register("screens", () => runPanel({ page: "home" }));
 register("new-screen", () => runPanel({ page: "new-screen" }));
 register("previous-page", () => runPanel({ page: "previous" }));
 register("next-page", () => runPanel({ page: "next" }));
-register("space-settings", () => runPanel({ hash: "settings", front: true }));
-register("inbox", () => runPanel({ hash: "inbox", front: true }));
+// Settings, Inbox and Terminal are their tabs, as their tiles open them; Chat is the panel's floating
+// chat, as an agent's tile opens it (src/shared/open.ts).
+register("space-settings", () => perform(builtinPage("settings")));
+register("inbox", () => perform(builtinPage("inbox")));
 register("chat", () => runPanel({ hash: "chat", front: true }));
-register("terminal", () => runPanel({ hash: "terminal", front: true }));
+register("terminal", () => perform(builtinPage("terminal")));
 register("reload", () => {
   const tab = shownTab();
   if (tab && selected) return views.command(selected, tab, "reload");
@@ -751,7 +813,7 @@ function whenLooked(fn: (sp: Space) => void, tries = 0): void {
 /** `--open=app:<id>`: that entry of the Space on show, once its catalogue is in. */
 function openKey(key: string): void {
   const builtin = key.startsWith("builtin:") ? builtinOf(key) : null;
-  if (builtin) return whenLooked((sp) => perform({ kind: "panel", path: `/#${builtin}` }, sp.conn.id));
+  if (builtin) return whenLooked((sp) => perform(builtinPage(builtin), sp.conn.id));
   whenLooked((sp) => {
     const entry = sp.monitor.apps.find((a) => `app:${a.ref}` === key);
     if (entry) perform(openEntry(entry, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps, ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) }), sp.conn.id);
@@ -773,6 +835,7 @@ async function runSelftest(): Promise<void> {
     },
     settings: () => settings,
     panelEval: async (code) => panelFrame()?.executeJavaScript(code),
+    tabEval: async (id, code) => (selected ? views.tab(selected, id)?.view.webContents.executeJavaScript(code) : undefined),
     onSecondInstance: (fn) => secondListeners.add(fn),
     quit: () => runCommand("quit"),
   });
@@ -785,6 +848,8 @@ const within = <T,>(p: Promise<T>, ms: number): Promise<T | string> => Promise.r
 /** The selected Space's panel frame, as the window has it. */
 const panelFrame = () => (selected ? win?.webContents.mainFrame.framesInSubtree.find((f) => f.url.startsWith(`${spaceOrigin(selected!)}/`)) : undefined);
 const panelText = async () => String((await panelFrame()?.executeJavaScript("document.body.innerText").catch(() => "")) ?? "");
+/** Runs in the page of a tab of the selected Space (a built-in's tab, `builtin:inbox`), or "timed out". */
+const pageEval = (id: string, code: string) => within(Promise.resolve(selected ? views.tab(selected, id)?.view.webContents.executeJavaScript(code) : undefined), 4000);
 
 /** A developer flow, run in the window as a person would (`--drive`), with what it found. */
 async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
@@ -819,16 +884,15 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     return { ok: before === "signin" && now() === "ready" && hub.get().route === "/" && text.includes("Notes"), detail: `status ${before} → ${sp.monitor.status.kind}; sign-in page ${at.replace(/\?.*/, "")}; route ${hub.get().route}; panel shows Notes: ${text.includes("Notes")}` };
   }
   if (name === "panel-commands") {
+    // The menu's Inbox is the Inbox's tab, as its tile opens it; Home and Screens move the panel.
     const out: string[] = [];
     runCommand("inbox");
-    await sleep(800);
-    const inbox = await panelFrame()?.executeJavaScript("!!document.querySelector('.overlay:not(.off) [aria-label=Inbox]')");
-    out.push(`inbox ${inbox}`);
-    await panelFrame()?.executeJavaScript("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
-    await sleep(400);
+    await sleep(1800);
+    const inbox = hub.get().route === `/app/${encodeURIComponent("builtin:inbox")}` && (await pageEval("builtin:inbox", "document.body.innerText.includes('Mark all read')")) === true;
+    out.push(`inbox tab ${inbox}`);
     runCommand("home");
     await sleep(1200);
-    const lib = await panelFrame()?.executeJavaScript("!!document.querySelector('.shell.wide')");
+    const lib = hub.get().route === "/" && (await panelFrame()?.executeJavaScript("!!document.querySelector('.shell.wide')"));
     out.push(`library ${lib}`);
     runCommand("screens");
     await sleep(1200);
@@ -837,10 +901,11 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     return { ok: !!inbox && !!lib && !!home, detail: out.join(", ") };
   }
   if (name === "terminal") {
-    // The panel's own terminal window: a session, its socket (through ws-bridge.ts), typing, the echo.
-    const js = (code: string) => panelFrame()?.executeJavaScript(code);
+    // The Terminal's tab (the panel's page in page mode): a session, its socket (through ws-bridge.ts), typing, the echo.
     runCommand("terminal");
-    await sleep(1500);
+    await sleep(2000);
+    const id = "builtin:terminal";
+    const js = (code: string) => pageEval(id, code);
     await js(`document.querySelector('.term .task-head .chat-hbtn')?.click()`);
     await sleep(2000);
     const open = await js(`!!document.querySelector('.term-tab.open')`);
@@ -855,14 +920,14 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     await js(`window.__driveAbort.abort()`);
     await sleep(1000);
     const afterAbort = sockets.count;
-    // A panel loaded again (Reload): its sockets go with the page.
-    runCommand("reload");
+    // The tab loaded again (Reload): its sockets go with the page.
+    views.command(sp.conn.id, id, "reload");
     await sleep(2500);
     const afterReload = sockets.count;
     const echoed = screen.includes("echo hello-desktop");
     return {
       ok: !!open && during === 1 && echoed && peak === before + 1 && afterAbort === before && afterReload === 0,
-      detail: `tab open ${open}; sockets ${during}; echo on screen ${echoed}; aborted stream ${before}→${peak}→${afterAbort}; after reload ${afterReload}`,
+      detail: `route ${hub.get().route}; session open ${open}; sockets ${during}; echo on screen ${echoed}; aborted stream ${before}→${peak}→${afterAbort}; after reload ${afterReload}`,
     };
   }
   if (name === "direct-local") {
@@ -904,43 +969,44 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     return { ok: mic === "granted" && recording.includes("recording") && bytes > 0 && sockets.count === 0, detail: `microphone ${mic}; button ${recording}; field "${text}"${error ? `; error "${error}"` : ""}; sockets left ${sockets.count}` };
   }
   if (name === "theme") {
-    // A theme and a mode picked in the panel's own Settings: the panel paints them at once, the window
-    // (its bar, Preferences) takes the panel's tokens, and the mode becomes the client's; then the
-    // client's Preferences › Appearance reaches the panel at once; a reloaded panel keeps both.
+    // A theme and a mode picked in Settings (its tab, the panel's page): the page paints them at once,
+    // the panel's frame takes them from the shared storage, the window (its bar, Preferences) takes the
+    // panel's tokens, and the mode becomes the client's; then Preferences › Appearance reaches the
+    // panel and the tab at once; a reloaded panel keeps both.
     const js = (code: string) => panelFrame()?.executeJavaScript(code);
+    const tab = (code: string) => pageEval("builtin:settings", code);
     const read = `JSON.stringify({ theme: document.documentElement.dataset.theme, bg: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(), accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() })`;
     type Look = { theme: string; bg: string; accent: string };
-    const look = async () => ({ panel: JSON.parse(String(await js(read))) as Look, shell: JSON.parse(String(await win!.webContents.executeJavaScript(read))) as Look, barBg: String(await win!.webContents.executeJavaScript(`getComputedStyle(document.querySelector('.dk-bar')).backgroundColor`)) });
-    const same = (l: Awaited<ReturnType<typeof look>>) => l.panel.theme === l.shell.theme && l.panel.bg === l.shell.bg && l.panel.accent === l.shell.accent;
-    const pick = (i: number, value: string) => js(`(() => { const s = document.querySelectorAll('.setselect')[${i}]; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    const look = async () => ({ panel: JSON.parse(String(await js(read))) as Look, shell: JSON.parse(String(await win!.webContents.executeJavaScript(read))) as Look, tab: JSON.parse(String((await tab(read)) ?? "{}")) as Look, barBg: String(await win!.webContents.executeJavaScript(`getComputedStyle(document.querySelector('.dk-bar')).backgroundColor`)) });
+    const same = (l: Awaited<ReturnType<typeof look>>) => l.panel.theme === l.shell.theme && l.panel.bg === l.shell.bg && l.panel.accent === l.shell.accent && l.tab.theme === l.panel.theme && l.tab.bg === l.panel.bg;
+    const pick = (i: number, value: string) => tab(`(() => { const s = document.querySelectorAll('.setselect')[${i}]; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     const out: string[] = [];
     const checks: boolean[] = [];
-    const before = await look();
-    out.push(`before ${before.panel.theme} ${before.panel.bg}, bar follows ${same(before)}`);
-    checks.push(same(before) && before.panel.theme === "light");
     runCommand("space-settings");
-    await sleep(1200);
-    await js(`[...document.querySelectorAll('.setnav button')][1]?.click()`);
+    await sleep(2000);
+    const before = await look();
+    out.push(`before ${before.panel.theme} ${before.panel.bg}, bar and tab follow ${same(before)}`);
+    checks.push(same(before) && before.panel.theme === "light");
+    await tab(`[...document.querySelectorAll('.setnav button')][1]?.click()`);
     await sleep(500);
     await pick(0, "dark");
-    await sleep(700);
+    await sleep(900);
     const dark = await look();
-    out.push(`panel Dark → panel ${dark.panel.theme}, window ${dark.shell.theme} (bar ${dark.barBg}), Preferences ${settings.appearance}, system scheme ${nativeTheme.shouldUseDarkColors ? "dark" : "light"}`);
+    out.push(`Settings tab Dark → tab ${dark.tab.theme}, panel ${dark.panel.theme}, window ${dark.shell.theme} (bar ${dark.barBg}), Preferences ${settings.appearance}, system scheme ${nativeTheme.shouldUseDarkColors ? "dark" : "light"}`);
     checks.push(dark.panel.theme === "dark" && same(dark) && settings.appearance === "dark" && nativeTheme.shouldUseDarkColors && dark.barBg !== before.barBg);
     await pick(1, "warm");
     await sleep(500);
-    await js(`[...document.querySelectorAll('.setbtns .btn2.primary')].pop()?.click()`);
-    await sleep(700);
+    await tab(`[...document.querySelectorAll('.setbtns .btn2.primary')].pop()?.click()`);
+    await sleep(900);
     const warm = await look();
-    out.push(`theme Warm saved → panel ${warm.panel.bg} ${warm.panel.accent}, window ${warm.shell.bg} ${warm.shell.accent}`);
+    out.push(`theme Warm saved → tab ${warm.tab.bg}, panel ${warm.panel.bg} ${warm.panel.accent}, window ${warm.shell.bg} ${warm.shell.accent}`);
     checks.push(warm.panel.bg !== dark.panel.bg && same(warm));
-    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-    await sleep(400);
+    go("/");
     await ctx.settings.set({ appearance: "light" });
     await sleep(900);
     const light = await look();
     const stored = String(await js(`JSON.parse(localStorage.getItem('panel-appearance')).mode`));
-    out.push(`Preferences Light → panel ${light.panel.theme} ${light.panel.bg} (saved ${stored}), window ${light.shell.theme} ${light.shell.bg}`);
+    out.push(`Preferences Light → panel ${light.panel.theme} ${light.panel.bg} (saved ${stored}), tab ${light.tab.theme}, window ${light.shell.theme} ${light.shell.bg}`);
     checks.push(light.panel.theme === "light" && stored === "light" && same(light) && light.panel.bg !== before.panel.bg);
     runCommand("reload");
     await sleep(3000);
@@ -951,55 +1017,75 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
   }
   if (name === "builtins") {
     // Every built-in from every way a person opens one, against the shapes of the real Space (home
-    // with its built-in tiles, Orders on screen 2, a package app on the Space's origin, an Orders
-    // thread whose link is `/#order=7`): each time the panel's own window over the Panel, with its
-    // content, no new tab and no new window. Clicks are a person's (the page's input, not `.click()`).
+    // with its built-in tiles, Orders on screen 2, a package app on the Space's own origin, a widget
+    // whose rows link to `/?page=…`, an Orders thread whose link is `/#order=7`): each time that
+    // built-in's tab, the bundled panel in page mode on the client's own origin, with its content, its
+    // name and its icon in the bar; opened again, the same tab in front; never a window, never the
+    // Space's own panel in a tab. Clicks and keys are a person's (CDP input), not `.click()`.
     const js = (code: string) => within(Promise.resolve(panelFrame()?.executeJavaScript(code)), 4000);
     // A Space with its own sign-in (the owner's): signed in on the panel's card first.
     if ((await js(`!!document.querySelector('.auth-overlay input[type=password]')`)) === true) {
       await js(`(() => { const i = document.querySelector('.auth-overlay input[type=password]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'fake'); i.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => document.querySelector('.auth-overlay button[type=submit]').click(), 100); })()`);
       await sleep(3000);
     }
+    // Settings opens on the section shown last: Account, the section that once left it blank (src/web/Auth.tsx).
+    await js(`localStorage.setItem('settings-section', 'account')`);
     const cdp = async (wc: Electron.WebContents, x: number, y: number) => {
       if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
       for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await wc.debugger.sendCommand("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
     };
-    /** A person's click on what `find` (an expression of the panel's page) names: "clicked" or why not. */
-    const click = async (find: string): Promise<string> => {
-      const r = (await js(`(() => { const e = ${find}; if (!e) return null; e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.x + Math.min(b.width / 2, 30), y: b.y + Math.min(b.height / 2, 20) }; })()`)) as { x: number; y: number } | null;
+    /** A person's click on what `find` (an expression of the page) names, in the panel's frame or a tab: "clicked" or why not. */
+    const clickIn = async (wc: Electron.WebContents | undefined, find: string, frame: boolean): Promise<string> => {
+      if (!wc) return "no page";
+      const code = `(() => { const e = ${find}; if (!e) return null; e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.x + Math.min(b.width / 2, 30), y: b.y + Math.min(b.height / 2, 20) }; })()`;
+      const r = (await within(Promise.resolve(frame ? panelFrame()?.executeJavaScript(code) : wc.executeJavaScript(code)), 4000)) as { x: number; y: number } | null;
       if (!r || typeof r !== "object") return "not found";
-      const at = (await win!.webContents.executeJavaScript(`(() => { const f = [...document.querySelectorAll('iframe')].find((f) => f.src.startsWith(${JSON.stringify(spaceOrigin(sp.conn.id))}) && f.getBoundingClientRect().width > 0); const b = f.getBoundingClientRect(); return { x: b.x, y: b.y }; })()`)) as { x: number; y: number };
-      await cdp(win!.webContents, Math.round(at.x + r.x), Math.round(at.y + r.y));
+      const at = frame ? ((await win!.webContents.executeJavaScript(`(() => { const f = [...document.querySelectorAll('iframe')].find((f) => f.src.startsWith(${JSON.stringify(spaceOrigin(sp.conn.id))}) && f.getBoundingClientRect().width > 0); const b = f.getBoundingClientRect(); return { x: b.x, y: b.y }; })()`)) as { x: number; y: number }) : { x: 0, y: 0 };
+      await cdp(wc, Math.round(at.x + r.x), Math.round(at.y + r.y));
       return "clicked";
     };
+    const click = (find: string) => clickIn(win!.webContents, find, true);
     const tile = (title: string) => `[...document.querySelectorAll('.tile')].find((e) => (e.innerText || '').split('\\n').some((l) => l.trim() === ${JSON.stringify(title)}))`;
-    const others = () => new Set(BrowserWindow.getAllWindows().filter((w) => w !== win && !w.isDestroyed() && w.isVisible?.() !== undefined).map((w) => w.id));
+    const others = () => new Set(BrowserWindow.getAllWindows().filter((w) => w !== win && !w.isDestroyed()).map((w) => w.id));
     const before = others();
-    const panelPage = async () => String(await js(`document.documentElement.dataset.panelPage`));
-    const shown = async () => String((await js(`[...document.querySelectorAll('.overlay:not(.off)')].map((e) => e.innerText).join(' ').replace(/\\s+/g, ' ').trim()`)) ?? "");
-    const closeWindows = async () => {
-      await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-      await sleep(200);
-      await js(`document.querySelectorAll('.overlay:not(.off)').forEach((o) => o.dispatchEvent(new MouseEvent('click', { bubbles: true })))`);
-      await sleep(300);
-    };
+    const stray = () => [...others()].filter((id) => !before.has(id)).length;
     const titles: Record<string, string> = { settings: "Settings", inbox: "Inbox", shortcuts: "Shortcuts", terminal: "Terminal", store: "App Store", orders: "Orders" };
+    // What each page shows when it is really there (its own content, never a bare ground).
+    const shows: Record<string, string> = {
+      settings: `document.querySelectorAll('.setnav button').length >= 9 && document.body.innerText.includes('Change password') && document.body.innerText.includes('Signed-in sessions')`,
+      inbox: `document.body.innerText.includes('Waiting for you: Tidy the build') && document.body.innerText.includes('Mark all read')`,
+      shortcuts: `document.body.innerText.includes('Actions the command box runs')`,
+      terminal: `document.body.innerText.includes('closes after 30m idle')`,
+      store: `document.body.innerText.includes('No app catalog is set')`,
+      orders: `document.body.innerText.includes('No orders yet')`,
+      chat: `document.body.innerText.includes('Tidy up last week')`,
+    };
     const out: string[] = [];
     let ok = true;
-    /** One open: the built-in's window over the Panel, with its content; no new tab, no new window. */
-    const check = async (how: string, b: string, act: () => Promise<string | void>, tabsAllowed = 0) => {
-      const tabs = views.list(selected).length;
+    const seen = new Map<string, number>();
+    const tabRoute = (id: string) => `/app/${encodeURIComponent(id)}`;
+    /** One open: that built-in's tab in front, with its page, name and icon; the same tab when opened before; no window. */
+    const check = async (how: string, b: string, act: () => Promise<string | void>) => {
+      const id = b === "chat" ? "chat:notes/writer" : `builtin:${b}`;
       const did = (await act()) ?? "done";
-      await sleep(1500);
-      const text = await shown();
-      const page = await panelPage();
-      const added = views.list(selected).length - tabs;
-      const windows = [...others()].filter((id) => !before.has(id)).length;
-      // The one window shown is the built-in's (its title heads it); a chat shows its agent.
-      const fine = did !== "not found" && hub.get().route === "/" && added <= tabsAllowed && windows === 0 && text.length > 20 && (b === "chat" ? text.includes(titles[b]!) : text.startsWith(titles[b]!)) && (how.startsWith("library") || page !== "library");
+      await sleep(1800);
+      const tab = views.list(selected).find((x) => x.id === id);
+      const wc = views.tab(sp.conn.id, id)?.view.webContents;
+      const shown = await pageEval(id, shows[b]!);
+      const said = shown === true ? "" : ` "${String(await pageEval(id, "document.body.innerText.replace(/\\s+/g, ' ').slice(0, 160)"))}"`;
+      const again = seen.has(id);
+      if (wc && !again) seen.set(id, wc.id);
+      const reused = !wc || !again || seen.get(id) === wc.id;
+      const ones = views.list(selected).filter((x) => x.id === id).length;
+      const icon = String(await win!.webContents.executeJavaScript(`(() => { const i = document.querySelector('.dk-tab.on img'); return i ? (i.complete && i.naturalWidth > 0 ? 'drawn ' : 'not drawn ') + i.getAttribute('src').replace(/^.*\\//, '') : (document.querySelector('.dk-tab.on .dk-tab-glyph')?.textContent ?? 'none'); })()`));
+      const leaked = views.list(selected).filter((x) => x.id.startsWith("page:") && /\/(\?|#|$)/.test(new URL(x.url).pathname + new URL(x.url).search)).length;
+      const iconOk = b === "chat" ? icon === "💬" : icon === `drawn ${b}.svg`;
+      const titleOk = b === "chat" ? tab?.title === "Writer" : tab?.title === titles[b];
+      const fine = did !== "not found" && hub.get().route === tabRoute(id) && !!tab && titleOk && iconOk && shown === true && reused && ones === 1 && stray() === 0 && leaked === 0 && !!tab.url && !tab.url.startsWith("aispace-ui:");
       ok &&= fine;
-      out.push(`${how} ${b}: ${did === "clicked" || did === "done" ? "" : `${did}, `}route ${hub.get().route}, page ${page}, +tabs ${added}, +windows ${windows}, "${text.slice(0, 28)}"${fine ? "" : " ✗"}`);
-      await closeWindows();
+      out.push(`${how} ${b}: ${did === "clicked" || did === "done" ? "" : `${did}, `}tab "${tab?.title ?? "none"}" ${icon}, page ${shown === true ? "shown" : `${String(shown)}${said}`}, ${again ? (reused ? "same tab" : "another tab ✗") : "new tab"}${fine ? "" : ` ✗ (route ${hub.get().route}, windows ${stray()}, tabs ${views.list(selected).map((x) => x.id).join(",")})`}`);
+      go("/");
+      await sleep(300);
     };
     const layout = JSON.parse(String(await js(`fetch('/api/panel/layout').then((r) => r.text())`))) as { layout: { screens: { items: string[] }[] } };
     const screenOf = (b: string) => layout.layout.screens.findIndex((x) => x.items.includes(`builtin:${b}`)) + 1;
@@ -1026,18 +1112,19 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
         await sleep(500);
         for (const type of ["rawKeyDown", "keyUp"]) await wc.debugger.sendCommand("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
       });
-      // A widget's row that links to the built-in's page (`/?page=…`), from the Library in front.
+      // A widget's row that links to the built-in's page (`/?page=…`).
       await check("widget link", b, async () => {
         runPanel({ screen: 1 });
         await sleep(900);
         return click(`[...document.querySelectorAll('.widget-list a')].find((a) => a.innerText.includes(${JSON.stringify(`Go to ${b}`)}))`);
       });
-      // aispace://open?app=<name>, with the Library in front: the window over the Panel.
+      // aispace://open?app=<name> (or builtin:<name>) and --open=builtin:<name>, with the Library in front.
       await check("aispace://", b, async () => {
         runPanel({ page: "library" });
         await sleep(900);
         onLink(`aispace://open?app=${b === "orders" ? "builtin:orders" : b}`);
       });
+      await check("--open", b, async () => openKey(`builtin:${b}`));
     }
     // The app menu's Settings, Inbox and Terminal, with an app's tab in front.
     const notes = sp.monitor.apps.find((a) => a.ref === "notes");
@@ -1045,62 +1132,124 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
       if (notes) perform(openEntry(notes, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
       await sleep(1200);
       await check("app menu over a tab", b, async () => runCommand(cmd));
-      for (const x of views.list(selected)) views.close(selected!, x.id);
     }
-    // The real Space's Orders thread (`/#order=7`): its link in the Inbox window, and as a notification's or the tray's.
-    await check("inbox thread's link", "orders", async () => {
-      runPanel({ hash: "inbox" });
-      await sleep(1200);
-      await click(`[...document.querySelectorAll('.overlay:not(.off) .inbox-row, .overlay:not(.off) li, .overlay:not(.off) button')].find((e) => (e.innerText || '').includes('Waiting for you'))`);
+    // The Terminal's tab connects over the socket shim: ＋ makes a session, its socket opens.
+    {
+      perform(builtinPage("terminal"), sp.conn.id);
       await sleep(800);
-      return click(`[...document.querySelectorAll('.overlay:not(.off) a.inbox-pill')].find((a) => a.getAttribute('href') === '/#order=7')`);
+      const t = views.tab(sp.conn.id, "builtin:terminal")?.view.webContents;
+      const did = await clickIn(t, `document.querySelector('.term .task-head .chat-hbtn')`, false);
+      await sleep(2500);
+      const open = await pageEval("builtin:terminal", `!!document.querySelector('.term-tab.open') && !!document.querySelector('.xterm')`);
+      const fine = did === "clicked" && open === true && sockets.count >= 1;
+      ok &&= fine;
+      out.push(`terminal tab: ＋ ${did}, session ${open}, sockets ${sockets.count}${fine ? "" : " ✗"}`);
+      views.close(sp.conn.id, "builtin:terminal");
+      seen.delete("builtin:terminal");
+      await sleep(800);
+      out.push(`terminal tab closed: sockets ${sockets.count}`);
+      ok &&= sockets.count === 0;
+      go("/");
+    }
+    /** An open that stays in the panel (as a browser shows the launcher with that window over it): the panel's window, no new tab. */
+    const inPanel = async (how: string, heading: string, act: () => Promise<string | void>) => {
+      const tabs = views.list(selected).length;
+      const did = (await act()) ?? "done";
+      await sleep(1500);
+      const text = String((await js(`[...document.querySelectorAll('.overlay:not(.off)')].map((e) => e.innerText).join(' ').replace(/\\s+/g, ' ').trim()`)) ?? "");
+      const fine = did !== "not found" && hub.get().route === "/" && views.list(selected).length === tabs && stray() === 0 && text.startsWith(heading);
+      ok &&= fine;
+      out.push(`${how}: ${did === "clicked" || did === "done" ? "" : `${did}, `}route ${hub.get().route}, +tabs ${views.list(selected).length - tabs}, panel shows "${text.slice(0, 24)}"${fine ? "" : " ✗"}`);
+      await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+      await sleep(300);
+      await js(`document.querySelectorAll('.overlay:not(.off)').forEach((o) => o.dispatchEvent(new MouseEvent('click', { bubbles: true })))`);
+      await sleep(300);
+    };
+    // The real Space's Orders thread (`/#order=7`): its link in the Inbox's tab, and as a notification's.
+    await inPanel("the Inbox tab's Orders thread link", "Orders", async () => {
+      perform(builtinPage("inbox"), sp.conn.id);
+      await sleep(1200);
+      const t = views.tab(sp.conn.id, "builtin:inbox")?.view.webContents;
+      await clickIn(t, `[...document.querySelectorAll('.inbox-row, li, button')].find((e) => (e.innerText || '').includes('Waiting for you'))`, false);
+      await sleep(800);
+      return clickIn(t, `[...document.querySelectorAll('a.inbox-pill')].find((a) => a.getAttribute('href') === '/#order=7')`, false);
     });
-    await check("notification link", "orders", async () => openUrl(new URL("/#order=7", sp.conn.url).href));
-    await check("link", "inbox", async () => openUrl(new URL("/?page=inbox", sp.conn.url).href));
-    // A chat page that resumes a conversation (the tray's running turn, the chat's "open as a page"): the panel's chat.
-    // The fake's running turn of notes/writer is that session ("Tidy up last week's meeting notes").
-    titles.chat = "Tidy up last week";
+    ok &&= views.list(selected).some((x) => x.id === "builtin:inbox");
+    await inPanel("notification link /#order=7", "Orders", async () => openUrl(new URL("/#order=7", sp.conn.url).href));
+    await inPanel("link /#inbox", "Inbox", async () => openUrl(new URL("/#inbox", sp.conn.url).href));
+    // A chat page (the tray's running turn, Quick Chat's link): its tab, resuming the conversation;
+    // the fake's running turn of notes/writer is that session ("Tidy up last week's meeting notes").
     await check("chat page link", "chat", async () => openUrl(new URL("/?page=chat&agent=notes%2Fwriter&session=sess-r1", sp.conn.url).href));
-    // A package app's tab on the Space's own origin: its links into the panel open the client's
-    // panel, never the Space's own panel in that tab or a window.
+    views.close(sp.conn.id, "chat:notes/writer");
+    seen.delete("chat:notes/writer");
+    // The floating chat (an agent's tile stays in the panel), then its "Open in a new tab" button.
+    await check("floating chat's Open in a new tab", "chat", async () => {
+      runPanel({ hash: "chat=notes%2Fwriter" });
+      await sleep(1500);
+      const floating = String(await js(`!!document.querySelector('.overlay:not(.off) .chat-hbtn[aria-label="Open in a new tab"]')`));
+      if (floating !== "true") return "no floating chat";
+      await js(`(() => { const r = [...document.querySelectorAll('.chat-row, .chat-sessions button, button')].find((e) => (e.innerText || '').includes('Tidy up last week')); r && r.click(); })()`);
+      await sleep(800);
+      return click(`document.querySelector('.overlay:not(.off) .chat-hbtn[aria-label="Open in a new tab"]')`);
+    });
+    // A package app's tab on the Space's own origin: its links to a built-in open that built-in's tab
+    // (never the Space's panel in that tab or a window); its link to `/` shows the panel.
     const digest = sp.monitor.apps.find((a) => a.ref === "digest");
     if (digest) {
+      const into = (b: string, id: string) =>
+        check(`package app's ${id === "settings" ? "target=_blank" : "same-tab"} link`, b, async () => {
+          perform(openEntry(digest, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
+          await sleep(1200);
+          return clickIn(views.tab(sp.conn.id, "app:digest")?.view.webContents, `document.getElementById(${JSON.stringify(id)})`, false);
+        });
+      await into("settings", "settings");
+      await into("inbox", "inbox");
       perform(openEntry(digest, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
-      await sleep(2000);
-      const tab = views.tab(sp.conn.id, "app:digest")?.view.webContents;
-      const clickIn = async (id: string) => {
-        const r = (await tab?.executeJavaScript(`(() => { const b = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return { x: b.x + 10, y: b.y + b.height / 2 }; })()`).catch(() => null)) as { x: number; y: number } | null;
-        if (!r || !tab) return "not found";
-        await cdp(tab, Math.round(r.x), Math.round(r.y));
-        return "clicked";
-      };
-      await check("package app's link", "settings", async () => {
-        go(`/app/${encodeURIComponent("app:digest")}`);
-        await sleep(600);
-        return clickIn("settings");
-      });
-      go(`/app/${encodeURIComponent("app:digest")}`);
-      await sleep(600);
-      const home = await clickIn("home");
+      await sleep(1000);
+      const home = await clickIn(views.tab(sp.conn.id, "app:digest")?.view.webContents, `document.getElementById('home')`, false);
       await sleep(1500);
-      const stays = tab?.getURL() ?? "";
-      const back = home === "clicked" && hub.get().route === "/" && stays.includes("/_space/apps/digest") && views.list(selected).length === 1;
+      const stays = views.tab(sp.conn.id, "app:digest")?.view.webContents.getURL() ?? "";
+      const back = home === "clicked" && hub.get().route === "/" && stays.includes("/_space/apps/digest");
       ok &&= back;
-      out.push(`package app's link to /: route ${hub.get().route}, its tab still on ${stays.replace(sp.conn.url.replace(/\/$/, ""), "")}, tabs ${views.list(selected).length}${back ? "" : " ✗"}`);
-      for (const x of views.list(selected)) views.close(selected!, x.id);
+      out.push(`package app's link to /: route ${hub.get().route}, its tab still on ${stays.replace(sp.conn.url.replace(/\/$/, ""), "")}${back ? "" : " ✗"}`);
+      views.close(sp.conn.id, "app:digest");
     } else {
       ok = false;
       out.push("no package app ✗");
     }
+    // A page tab's own link to an app: the app's tab.
+    {
+      perform(builtinPage("inbox"), sp.conn.id);
+      await sleep(800);
+      await pageEval("builtin:inbox", `void window.open('/apps/notes/', '_blank')`);
+      await sleep(1500);
+      const fine = hub.get().route === tabRoute("app:notes") && stray() === 0;
+      ok &&= fine;
+      out.push(`the Inbox tab's link to Notes: route ${hub.get().route}${fine ? "" : " ✗"}`);
+      views.close(sp.conn.id, "app:notes");
+    }
+    // ✕ on a built-in's page (it goes to `/`, the launcher in a browser's tab): its tab closes, the panel shows.
+    {
+      perform(builtinPage("settings"), sp.conn.id);
+      await sleep(1000);
+      const did = await clickIn(views.tab(sp.conn.id, "builtin:settings")?.view.webContents, `document.querySelector('.set-close')`, false);
+      await sleep(1200);
+      const fine = did === "clicked" && hub.get().route === "/" && !views.list(selected).some((x) => x.id === "builtin:settings");
+      ok &&= fine;
+      out.push(`✕ on the Settings page: ${did}, route ${hub.get().route}, tabs ${views.list(selected).map((x) => x.id).join(",")}${fine ? "" : " ✗"}`);
+    }
     // A real app still opens as its tab.
-    await sleep(300);
     runPanel({ page: "library" });
     await sleep(900);
     await click(tile("Notes"));
     await sleep(1500);
-    const appTab = views.list(selected).map((x) => x.id).join(",");
-    ok &&= appTab === "app:notes";
-    out.push(`app tile: tabs [${appTab}]`);
+    const appTab = hub.get().route === tabRoute("app:notes");
+    ok &&= appTab;
+    out.push(`app tile: route ${hub.get().route}`);
+    // Nothing opened a window, and no tab ever showed the Space's own panel page.
+    const panelTabs = views.list(selected).filter((x) => x.id.startsWith("page:")).map((x) => x.id);
+    ok &&= stray() === 0 && panelTabs.length === 0;
+    out.push(`windows ${stray()}, tabs of the Space's panel [${panelTabs.join(",")}], tabs [${views.list(selected).map((x) => x.id).join(",")}]`);
     for (const x of views.list(selected)) views.close(selected!, x.id);
     go("/");
     // An app whose page shows nothing: its tab shows the card with Reload, not a bare ground.
@@ -1113,8 +1262,8 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     return { ok, detail: out.join("; ") };
   }
   if (name === "inbox") {
-    // Unread threads read in the panel's Inbox, as a person does: the bar's badge, the Inbox tile,
-    // the tray's title and the Dock's count all come down at once (not at the next 30 s look).
+    // Unread threads read in the Inbox's tab, as a person does: back on the Panel, the Inbox tile's
+    // badge, the bar's, the tray's title and the Dock's count are all 0 at once (not at the next 30 s look).
     const js = (code: string) => within(Promise.resolve(panelFrame()?.executeJavaScript(code)), 4000);
     if ((await js(`!!document.querySelector('.auth-overlay input[type=password]')`)) === true) {
       await js(`(() => { const i = document.querySelector('.auth-overlay input[type=password]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'fake'); i.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => document.querySelector('.auth-overlay button[type=submit]').click(), 100); })()`);
@@ -1130,15 +1279,17 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     await sleep(1500);
     const before = await counts();
     await js(`(() => { const t = [...document.querySelectorAll('.tile')].find((e) => e.innerText.split('\\n').some((l) => l.trim() === 'Inbox')); t && t.click(); })()`);
-    await sleep(1200);
-    const clicked = await js(`(() => { const b = document.querySelector('.overlay:not(.off) .inbox-pill'); if (!b) return 'no button'; b.click(); return 'clicked'; })()`);
+    await sleep(1800);
+    const inTab = hub.get().route === `/app/${encodeURIComponent("builtin:inbox")}`;
+    const clicked = await pageEval("builtin:inbox", `(() => { const b = [...document.querySelectorAll('.inbox-pill')].find((e) => e.innerText.includes('Mark all read')); if (!b) return 'no button'; b.click(); return 'clicked'; })()`);
     const at = Date.now();
     await sleep(2500);
-    await js(`document.querySelector('.overlay:not(.off)')?.click()`);
-    await sleep(500);
+    // Back to the Panel, as the bar's Panel tab does.
+    go("/");
+    await sleep(800);
     const after = await counts();
-    const ok = before.bar === 3 && clicked === "clicked" && after.bar === 0 && (after.tile === "" || after.tile === "0") && after.dock === 0 && !/\d/.test(after.tray);
-    return { ok, detail: `before ${JSON.stringify(before)}; mark all read: ${clicked}; ${Date.now() - at} ms later ${JSON.stringify(after)}` };
+    const ok = before.bar === 3 && inTab && clicked === "clicked" && after.bar === 0 && (after.tile === "" || after.tile === "0") && after.dock === 0 && !/\d/.test(after.tray);
+    return { ok, detail: `before ${JSON.stringify(before)}; Inbox tab ${inTab}; mark all read: ${clicked}; ${Date.now() - at} ms later, on the Panel ${JSON.stringify(after)}` };
   }
   if (name === "maximize") {
     // Windows and Linux: the drawn window buttons show Restore while the window is maximized.

@@ -5,6 +5,14 @@
  * (src/main/spaces.ts), sandboxed, with context isolation, no Node and no preload, so a page has no
  * bridge. Tabs stay alive per Space while another Space or the panel is shown.
  *
+ * A page of the panel (a built-in's, `/?page=settings`, or a chat page) is a tab too, of another
+ * kind (`page`): the bundled panel in page mode on the client's own origin for that Space
+ * (`aispace-ui://space-<id>/?page=…`, src/shared/open.ts `pageTab`), so in the window's own session,
+ * where that origin is served (its requests go through the Space's session, src/main/proxy.ts; its
+ * sockets through ws-bridge.ts), with the same hardening and no preload, as the panel's frame. Every
+ * link and window it asks for goes to `pageLink`, which applies the one rule (another built-in's
+ * tab, an app's tab, the panel, the browser); it never navigates itself away.
+ *
  * Where a link goes is core's `decideNavigation` (src/core/navigation.ts, the Mac's
  * NavigationPolicy) over the tab's own origins (app-view.ts `tabOrigins`: the origin it was opened
  * at and the app's own origin the Space's package gateway redirected it to): the page stays in its
@@ -17,6 +25,7 @@ import { type BrowserWindow, type HandlerDetails, nativeImage, type NativeImage,
 import { crashReload } from "../core/navigation.ts";
 import { origin, sameOrigin } from "../core/url.ts";
 import { carrierAction } from "../shared/downloads.ts";
+import { pageNeedsLoad, spaceAddress } from "../shared/open.ts";
 import { blankProblem, browserUrl, decidePopup, failProblem, GESTURE_MS, type LoadProblem, type PageProbe, popupLogLine, popupSize, PROBE_SCRIPT, type Rect, redirectOrigin, responseProblem, tabNavigation, tabOrigins, viewKey, viewRect } from "../shared/app-view.ts";
 
 /** How long after a load, and between, the tab looks at a page that may show nothing; how long a look waits for the page. */
@@ -46,6 +55,8 @@ type Tab = {
   loads?: number;
   /** Windows its pages opened on the app's own origin (`decidePopup`), with their names, and whether each has shown a page yet. */
   popups: { win: BrowserWindow; name: string; committed?: boolean }[];
+  /** A page of the panel (a built-in's, a chat), on the client's own origin for the Space. */
+  page?: boolean;
   /** Its view has shown a page (a main-frame navigation committed): a first load that became a download did not. */
   committed?: boolean;
   /** The page is in HTML fullscreen: its view covers the whole window, bar included. */
@@ -66,10 +77,17 @@ export type ViewsOptions = {
   openLink: (connId: string, url: string) => void;
   /**
    * An address of the Space's own panel page (`/`, `/?page=settings`, `/#order=12`), asked for by a
-   * page of a tab on the Space's origin (a package app, another page of the Space): the client's
-   * panel takes it and answers true, so it never loads in the tab or a window of its own.
+   * page of a tab on the Space's origin (a package app, another page of the Space): the one rule takes
+   * it (a built-in's tab, or the client's panel) and answers true, so the Space's own panel page never
+   * loads in the tab or a window of its own.
    */
   panelLink?: (connId: string, url: string) => boolean;
+  /**
+   * A link or window a page tab of the panel asks for (`aispace-ui://space-<id>/…` or any other
+   * address): the one rule decides (src/main/index.ts `pageLink`). `navigate` is the tab's own page
+   * moving (a link without a target, `location.assign`), which never happens in the tab.
+   */
+  pageLink?: (connId: string, url: string, from: { id: string; navigate: boolean }) => void;
   openExternal: (url: string) => void;
   onChange: () => void;
   /** The sign-in view reached the Space's own origin again. */
@@ -109,7 +127,9 @@ export class Views {
 
   private viewOf(t: Tab): TabView {
     const h = this.alive(t) ? t.view.webContents.navigationHistory : undefined;
-    return { id: t.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), url: this.alive(t) ? t.view.webContents.getURL() || t.home : t.home, loading: t.loading, canGoBack: !!h?.canGoBack(), canGoForward: !!h?.canGoForward(), problem: t.problem };
+    const at = this.alive(t) ? t.view.webContents.getURL() || t.home : t.home;
+    // A page of the panel is shown by its address on the Space, as a browser has it.
+    return { id: t.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), url: t.page ? spaceAddress(at, t.space) : at, loading: t.loading, canGoBack: !!h?.canGoBack(), canGoForward: !!h?.canGoForward(), problem: t.problem };
   }
 
   /** A tab's own origins, by its page or a window it opened (the microphone's rule, src/main/spaces.ts). */
@@ -158,12 +178,17 @@ export class Views {
     return this.tabs.get(connId.toLowerCase())?.find((t) => t.id === id);
   }
 
-  /** Opens a page as a tab (or loads it in the tab already open for it) and shows it. */
-  open(space: Space, t: { id: string; title: string; icon?: string; url: string }): void {
+  /**
+   * Opens a page as a tab (or loads it in the tab already open for it) and shows it. A page of the
+   * panel already open is only shown, unless the address says more than its page (`pageNeedsLoad`).
+   */
+  open(space: Space, t: { id: string; title: string; icon?: string; url: string; page?: boolean }): void {
     const key = space.conn.id.toLowerCase();
     let tab = this.tab(key, t.id);
     if (tab && this.alive(tab)) {
-      if (tab.view.webContents.getURL() !== t.url) void tab.view.webContents.loadURL(t.url).catch(() => {});
+      const now = tab.view.webContents.getURL();
+      if (t.page ? pageNeedsLoad(now, t.url) : now !== t.url) void tab.view.webContents.loadURL(t.url).catch(() => {});
+      if (t.icon && !tab.icon) tab.icon = t.icon;
     } else {
       tab = this.create(space, t);
       this.tabs.set(key, [...(this.tabs.get(key) ?? []).filter((x) => x.id !== t.id), tab]);
@@ -248,8 +273,24 @@ export class Views {
         this.layout();
         void wc.loadURL(wc.getURL() || tab.home).catch(() => {});
       } else wc.reload();
-    } else if (c === "browser") this.o.openExternal(browserUrl(wc.getURL() || undefined, tab.home));
+    } else if (c === "browser") this.o.openExternal(tab.page ? spaceAddress(wc.getURL() || tab.home, tab.space) : browserUrl(wc.getURL() || undefined, tab.home));
     this.o.onChange();
+  }
+
+  /** The page tabs of the panel that are loaded (a Space's, or every Space's): Preferences › Appearance and a focus reach them as the panel's frame. */
+  pages(connId?: string): WebContents[] {
+    const out: WebContents[] = [];
+    for (const [k, list] of this.tabs) {
+      if (connId && k !== connId.toLowerCase()) continue;
+      for (const t of list) if (t.page && this.alive(t)) out.push(t.view.webContents);
+    }
+    return out;
+  }
+
+  /** The page tab shown, if one is. */
+  shownPage(): WebContents | null {
+    const t = this.active;
+    return t?.page && this.alive(t) ? t.view.webContents : null;
   }
 
   /** The shown view's picture and where it sits, for a screenshot (the window's own capture leaves it out). */
@@ -393,10 +434,11 @@ export class Views {
     }
   }
 
-  private create(space: Space, t: { id: string; title: string; icon?: string; url: string }): Tab {
+  private create(space: Space, t: { id: string; title: string; icon?: string; url: string; page?: boolean }): Tab {
     const view = new WebContentsView({
       webPreferences: {
-        session: space.session,
+        // A page of the panel is on the client's own origin, served in the window's own session.
+        ...(t.page ? {} : { session: space.session }),
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
@@ -412,9 +454,47 @@ export class Views {
       },
     });
     view.setBackgroundColor(this.o.background());
-    const tab: Tab = { id: t.id, connId: space.conn.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), home: t.url, origins: tabOrigins(t.url), space: space.conn.url, view, loading: true, problem: null, crashes: [], popups: [] };
+    const tab: Tab = { id: t.id, connId: space.conn.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), home: t.url, origins: tabOrigins(t.url), space: space.conn.url, view, loading: true, problem: null, crashes: [], popups: [], ...(t.page ? { page: true } : {}) };
     const wc = view.webContents;
     const leave = (url: string) => (/^https?:/i.test(url) ? this.o.openLink(space.conn.id, url) : this.o.openExternal(url));
+    if (t.page) this.pageRules(space, tab, wc);
+    else this.appRules(space, tab, wc, t, leave);
+    this.common(space, tab, wc, t);
+    void wc.loadURL(t.url).catch(() => {});
+    return tab;
+  }
+
+  /**
+   * A page of the panel never leaves itself: its links and windows (a tile of another built-in, an
+   * app, `/` for ✕ on the page, a chat's link) go to `pageLink`, which applies the one rule. Its
+   * title follows the page's ("Settings · ai-space" → "Settings"; a chat page's is its agent's).
+   */
+  private pageRules(space: Space, tab: Tab, wc: WebContents): void {
+    wc.on("will-navigate", (e) => {
+      if (!e.isMainFrame) return;
+      e.preventDefault();
+      this.o.pageLink?.(space.conn.id, e.url, { id: tab.id, navigate: true });
+    });
+    wc.on("will-frame-navigate", (e) => {
+      // A frame of the page (a widget, a backdrop) stays on the scheme or a page's own content.
+      if (e.isMainFrame || e.url.startsWith("aispace-ui:") || /^(about|data|blob):/i.test(e.url)) return;
+      e.preventDefault();
+      this.o.pageLink?.(space.conn.id, e.url, { id: tab.id, navigate: false });
+    });
+    wc.setWindowOpenHandler((d) => {
+      this.o.pageLink?.(space.conn.id, d.url, { id: tab.id, navigate: false });
+      return { action: "deny" };
+    });
+    wc.on("page-title-updated", (_e, title) => {
+      const name = title.replace(/\s*·\s*ai-space\s*$/i, "").trim();
+      if (name && name !== tab.title) {
+        tab.title = name;
+        this.o.onChange();
+      }
+    });
+  }
+
+  private appRules(space: Space, tab: Tab, wc: WebContents, t: { id: string; url: string }, leave: (url: string) => void): void {
 
     wc.on("will-navigate", (e) => {
       // The panel's own page is the client's panel, not this tab (the sign-in view alone ends on it).
@@ -444,6 +524,9 @@ export class Views {
     // A new window the page asks for: a window of the client on the app's own origins, the browser
     // for anything else, nothing without the person's gesture (app-view.ts `decidePopup`).
     this.windowsOf(space, tab, wc);
+  }
+
+  private common(space: Space, tab: Tab, wc: WebContents, t: { id: string }): void {
     // HTML fullscreen (a slide show, a video): the view covers the whole window, bar included; Escape returns.
     wc.on("enter-html-full-screen", () => {
       tab.fullscreen = true;
@@ -515,8 +598,6 @@ export class Views {
       e.preventDefault();
       this.command(space.conn.id, t.id, k);
     });
-    void wc.loadURL(t.url).catch(() => {});
-    return tab;
   }
 
   /** Attach the shown view over the page's rectangle, or detach it (no tab, no rectangle, a problem shown instead). */
