@@ -108,7 +108,11 @@ export function AccountSettings() {
   const [next, setNext] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
-  const refresh = () => getJson<{ sessions: SessionView[] }>("/api/auth/sessions").then((d) => setSessions(d.sessions)).catch(() => {});
+  // Every hook before the early return below: a hook after it runs only once signed in is known,
+  // and React then throws (#310) and unmounts the whole panel, which left Settings blank whenever it
+  // opened on this section.
+  const [revoking, setRevoking] = useState<number | null>(null);
+  const refresh =() => getJson<{ sessions: SessionView[] }>("/api/auth/sessions").then((d) => setSessions(d.sessions)).catch(() => {});
   useEffect(() => {
     void loadAuth().then((s) => {
       setState(s);
@@ -137,7 +141,6 @@ export function AccountSettings() {
       setBusy(false);
     }
   };
-  const [revoking, setRevoking] = useState<number | null>(null);
   const revoke = async (id: number) => {
     setRevoking(id);
     setMsg("");
