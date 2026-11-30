@@ -838,9 +838,10 @@ async function start(): Promise<void> {
   for (const f of FEATURES) await f.register(ctx);
 
   publish();
-  const start = connections.all().length ? (flags.route ?? "/") : "/welcome";
-  // A start on the client's settings shows the panel until they open where they belong.
-  hub.set({ route: settingsRoute(start) ? "/" : start });
+  // With no Space saved, the first launch; a start on the client's settings still opens them (the window's own page).
+  const start = connections.all().length ? (flags.route ?? "/") : flags.route && settingsRoute(flags.route) ? flags.route : "/welcome";
+  // A start on the client's settings shows the panel (or the first launch) until they open where they belong.
+  hub.set({ route: settingsRoute(start) ? (connections.all().length ? "/" : "/welcome") : start });
   if (selected) void spaces.get(selected)?.monitor.look();
   // Started at login (`--hidden`): the window is made but stays hidden until asked for.
   openMainWindow();
