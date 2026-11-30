@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { startDeviceUsage } from "./device-usage.ts";
 import App from "./App.tsx";
 import { type AuthState, SIGNED_OUT, SignIn, loadAuth, safeNext, watchSignOut } from "./Auth.tsx";
-import { LOCALE, LangContext, loadLang } from "./i18n.ts";
+import { LOCALE, LangContext, STORAGE_KEY as LANG_KEY, loadLang } from "./i18n.ts";
 import { markRelColorMath } from "./mono-accent.ts";
 import { initAppearance } from "./theme.ts";
 
@@ -29,6 +29,14 @@ function Root() {
     return () => window.removeEventListener(SIGNED_OUT, onSignedOut);
   }, []);
   useEffect(() => (ready ? startDeviceUsage() : undefined), [ready]);
+  // Saved elsewhere (another tab, or the desktop client): taken at once, as the appearance is.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === LANG_KEY || e.key === null) setLang(loadLang());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
   useEffect(() => {
     document.documentElement.lang = LOCALE[lang];
   }, [lang]);

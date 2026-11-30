@@ -97,6 +97,8 @@ if (!single) app.quit();
 let quitting = false;
 let win: BrowserWindow | null = null;
 let settings: Settings = parseSettings(null);
+/** The language saved when the client started (the `language` flow: a panel that loads never changes it). */
+let savedLanguage: Settings["language"] = "system";
 const settingsListeners = new Set<(s: Settings, prev: Settings) => void>();
 const settingsFile = new JsonFile<Settings>(join(dirs.config, FILES.settings));
 const connections = new Connections(dirs.config, FILES.connections);
@@ -445,9 +447,18 @@ function openWindow(url: string, frameUrl: string | undefined): void {
  * it before it paints (`?desktop-mode=`, Panels.tsx).
  */
 function pushMode(mode: string): void {
+  pushPanels("setMode", mode);
+}
+
+/** The client's language in every panel shown so far, the same way ("system" names none: the panel's own stands). A panel loaded later takes it from `?desktop-lang=`. */
+function pushLang(language: string): void {
+  pushPanels("setLang", language);
+}
+
+function pushPanels(call: "setMode" | "setLang", value: string): void {
   for (const f of win && !win.isDestroyed() ? win.webContents.mainFrame.framesInSubtree : []) {
     if (!connOfUrl(f.url)) continue;
-    void f.executeJavaScript(`window.__aispaceDesktop&&window.__aispaceDesktop.setMode(${JSON.stringify(mode)})`).catch(() => {});
+    void f.executeJavaScript(`window.__aispaceDesktop&&window.__aispaceDesktop.${call}(${JSON.stringify(value)})`).catch(() => {});
   }
 }
 
@@ -872,8 +883,10 @@ app.on("window-all-closed", () => {
 async function start(): Promise<void> {
   if (flags.theme) nativeTheme.themeSource = flags.theme;
   settings = parseSettings(await settingsFile.read());
+  savedLanguage = settings.language;
   if (!flags.theme) nativeTheme.themeSource = settings.appearance;
   settingsListeners.add((s, prev) => {
+    if (s.language !== prev.language) pushLang(s.language);
     if (s.appearance === prev.appearance) return;
     if (!flags.theme) nativeTheme.themeSource = s.appearance;
     pushMode(s.appearance);
@@ -1219,6 +1232,54 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     const again = await look();
     out.push(`panel loaded again → panel ${again.panel.theme} ${again.panel.bg}, window ${again.shell.bg}`);
     checks.push(again.panel.theme === "light" && again.panel.bg === light.panel.bg && same(again));
+    return { ok: checks.every(Boolean), detail: out.join("; ") };
+  }
+  if (name === "language") {
+    // The language picked in Settings (the panel's General), both ways: the panel, its Settings tab
+    // and the client all take it and keep it, in the same document (a reload shows as a flash); a
+    // reloaded panel starts in it. Run without `--lang`, which leaves `panel.lang` out.
+    const js = (code: string) => panelFrame()?.executeJavaScript(code);
+    const find = `[...document.querySelectorAll('select.setselect')].find((s) => [...s.options].map((o) => o.value).join() === 'en,zh')`;
+    const pick = (value: string) => js(`(() => { const s = ${find}; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    const read = async () => JSON.parse(String(await js(`JSON.stringify({ doc: performance.timeOrigin, html: document.documentElement.lang, select: ${find}?.value ?? null })`))) as { doc: number; html: string; select: string | null };
+    const html = { zh: "zh-CN", en: "en" } as const;
+    const out: string[] = [];
+    const checks: boolean[] = [];
+    const start = savedLanguage;
+    const first = await read();
+    out.push(`started on ${start} → panel ${first.html}, client ${settings.language}`);
+    checks.push(settings.language === start && first.html === html[lang()]);
+    runCommand("space-settings");
+    await sleep(1500);
+    const { doc } = await read();
+    for (const to of ["en", "zh", "en", "zh"] as const) {
+      await pick(to);
+      await sleep(1500);
+      const now = await read();
+      out.push(`${to} → panel ${now.html} (select ${now.select}), client ${lang()}, same document ${now.doc === doc}`);
+      checks.push(now.html === html[to] && now.select === to && lang() === to && now.doc === doc);
+    }
+    // Two picks close together end on the last one, and stay there.
+    void pick("en");
+    await pick("zh");
+    await sleep(1500);
+    const quick = await read();
+    out.push(`en then zh at once → panel ${quick.html}, client ${lang()}, same document ${quick.doc === doc}`);
+    checks.push(quick.html === html.zh && lang() === "zh" && quick.doc === doc);
+    // The client's own setting reaches the panel live too.
+    await ctx.settings.set({ language: "en" });
+    await sleep(900);
+    const pushed = await read();
+    out.push(`client en → panel ${pushed.html}, client ${lang()}, same document ${pushed.doc === doc}`);
+    checks.push(pushed.html === html.en && lang() === "en" && pushed.doc === doc);
+    await pick("zh");
+    await sleep(900);
+    go("/");
+    runCommand("reload");
+    await sleep(3000);
+    const again = await read();
+    out.push(`loaded again → panel ${again.html}, client ${lang()}, another document ${again.doc !== doc}`);
+    checks.push(again.html === html.zh && lang() === "zh" && again.doc !== doc);
     return { ok: checks.every(Boolean), detail: out.join("; ") };
   }
   if (name === "builtins") {

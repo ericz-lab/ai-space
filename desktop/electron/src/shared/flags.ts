@@ -18,8 +18,8 @@
  *   --shot-wait=<ms>       how long a screenshot waits after the page says it has drawn (default 800)
  *   --drive=<name>         with --screenshot: drive the window through a flow first and print what
  *                          happened (`[drive] ok|fail …`): signin-builtin, signin-access, panel-commands,
- *                          terminal, voice (with --fake-media), direct-local, theme, screens, builtins,
- *                          inbox, popups, downloads (and downloads-<running|failed|toast|saved>
+ *                          terminal, voice (with --fake-media), direct-local, theme, language (without
+ *                          --lang), screens, builtins, inbox, popups, downloads (and downloads-<running|failed|toast|saved>
  *                          for their pictures), flicker (shows the window: dev/flicker.ts)
  *   --selftest             a visible run checks the window's life, the tray, the menus, links and a
  *                          second launch, prints `[selftest] ok|fail …` and quits (dev/lifecycle.ts)

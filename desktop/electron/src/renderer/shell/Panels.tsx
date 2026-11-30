@@ -23,7 +23,6 @@ export function Panels({ shown, onDrawn }: { shown: boolean; onDrawn: () => void
   useEffect(() => {
     if (s.selected && !visited.includes(s.selected)) setVisited((v) => [...v, s.selected!]);
   }, [s.selected, visited]);
-  const lang = s.settings.language === "system" ? "system" : s.settings.language;
   return (
     // Hidden, not removed from the layout (`display: none`), while a tab covers it: shown again, its
     // page goes on where it was, without starting its animations over.
@@ -31,20 +30,21 @@ export function Panels({ shown, onDrawn }: { shown: boolean; onDrawn: () => void
       {s.connections
         .filter((c) => visited.includes(c.id) || c.id === s.selected)
         .map((c) => (
-          <Frame key={`${c.id}:${s.panelEpoch[c.id] ?? 0}`} conn={c} on={c.id === s.selected} lang={lang} onDrawn={onDrawn} />
+          <Frame key={`${c.id}:${s.panelEpoch[c.id] ?? 0}`} conn={c} on={c.id === s.selected} onDrawn={onDrawn} />
         ))}
     </div>
   );
 }
 
-function Frame({ conn, on, lang, onDrawn }: { conn: Connection; on: boolean; lang: string; onDrawn: () => void }) {
+function Frame({ conn, on, onDrawn }: { conn: Connection; on: boolean; onDrawn: () => void }) {
   const { s } = useShell();
   const status = s.status[conn.id] ?? { kind: "connecting" };
   const ref = useRef<HTMLIFrameElement>(null);
   const petOff = !!(s.features.deskPet as { panelPetHidden?: boolean } | undefined)?.panelPetHidden;
-  // The client's light/dark mode as the frame loads. A later change reaches it live (index.ts
-  // `pushMode`), so it is read again only when the address changes for another reason.
-  const mode = useMemo(() => s.settings.appearance, [lang, petOff]);
+  // The client's language and light/dark mode as the frame loads. A later change reaches it live
+  // (index.ts `pushLang`, `pushMode`), so they are read again only when the address changes for another
+  // reason: a new address would load the panel again, under the person picking one in its Settings.
+  const { lang, mode } = useMemo(() => ({ lang: s.settings.language, mode: s.settings.appearance }), [petOff]);
   return (
     <div className="dk-frame" hidden={!on}>
       <iframe
