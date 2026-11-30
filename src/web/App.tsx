@@ -103,16 +103,12 @@ const IN_PHONE_APP = typeof navigator !== "undefined" && /\bAISpaceMobile\//.tes
  * only, and the library is reached by a page link (`#library`). The dock and its hint are not drawn,
  * and the root says where the page is (`data-panel-page`: "library" or the screen's index;
  * `data-panel-screens`: how many; `data-panel-preview`: what each screen holds, host-preview.ts)
- * for the host to show. A built-in tile opens its window over the
- * page rather than a page of its own in a new tab. Without the attribute nothing changes.
+ * for the host to show. Without the attribute nothing changes. A built-in tile is a page of its
+ * own there too (`BUILTIN_PAGES`): the host makes the new tab it asks for one of its own tabs.
  */
 const HOST_NAV = typeof document !== "undefined" && document.documentElement.dataset.panelHost === "desktop";
-/**
- * A built-in tile opens its page in a new tab, as an app's does. The phone app has no tabs, and the
- * desktop client (HOST_NAV) shows the panel's own windows over its page as it does from its menu
- * (the page and its counts stay one), so there it opens over the page.
- */
-const BUILTIN_PAGES = !IN_PHONE_APP && !HOST_NAV;
+/** A built-in tile opens its page in a new tab, as an app's does; the phone app has no tabs, so there it opens over the page. */
+const BUILTIN_PAGES = !IN_PHONE_APP;
 // A built-in page fills its tab (styles.css `.page-mode`).
 if (PAGE && typeof document !== "undefined") document.documentElement.classList.add("page-mode");
 
@@ -305,16 +301,9 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     }
     if (link.agent && !loaded) return;
     const target = link.agent ? linkedAgent(agents, link.agent) : null;
-    // The desktop client's way to a chat page (`/?page=chat&agent=&session=`): that agent, exactly,
-    // resuming the conversation, in the panel's chat rather than a tab. Set after the agent is shown.
-    const session = HOST_NAV && target ? link.session : undefined;
-    if (target && ((target.peer && target.id === link.agent) || session)) openChat(target);
+    if (target && target.peer && target.id === link.agent) openChat(target);
     else if (target) openAgent(target);
     else setPanel("chat");
-    if (session) {
-      setPageSession(null);
-      setTimeout(() => setPageSession(session), 0);
-    }
     const text = link.text;
     if (text) setDraft((d) => ({ id: (d?.id ?? 0) + 1, text }));
     setLink(null);
