@@ -25,7 +25,9 @@ export function Panels({ shown, onDrawn }: { shown: boolean; onDrawn: () => void
   }, [s.selected, visited]);
   const lang = s.settings.language === "system" ? "system" : s.settings.language;
   return (
-    <div className="dk-panels" hidden={!shown}>
+    // Hidden, not removed from the layout (`display: none`), while a tab covers it: shown again, its
+    // page goes on where it was, without starting its animations over.
+    <div className="dk-panels" style={shown ? undefined : { visibility: "hidden" }} aria-hidden={!shown || undefined}>
       {s.connections
         .filter((c) => visited.includes(c.id) || c.id === s.selected)
         .map((c) => (

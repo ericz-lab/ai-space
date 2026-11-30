@@ -134,7 +134,8 @@ is its own entry in the bar, and the Panel tab is the screens only (`src/rendere
 - The card is part of the window's page, so it draws over the panel's frame. An app's tab is a
   WebContentsView, which always draws over the page: while the card is open over a tab, the tab's
   view is taken off the window and a picture of it (`capturePage`) shown in its place
-  (`views.ts` `freeze` / `thaw`; any route change puts the view back). A separate view for the card
+  (`views.ts` `freeze` / `thaw`; any route change puts the view back). The view leaves only once
+  the picture is drawn, and comes back before it goes ([No flashes between pages](#no-flashes-between-pages)). A separate view for the card
   would draw over the tab too, but would need its own page, bridge and copy of the report.
 - Previous and Next Page (⌥⌘← / ⌥⌘→) press the panel's arrows, so they stop at the ends. A sideways
   two-finger swipe on a trackpad does the same: the wheel's sideways deltas of one gesture past 90 px
@@ -224,6 +225,41 @@ The panel's appearance (its mode and theme, saved in the panel's own storage) is
   that saved a mode of its own takes the client's and paints it; one that saved none follows the
   system scheme, which is the client's. A panel that loads later takes it before it paints
   (`?desktop-mode=`).
+
+### No flashes between pages
+
+Between two pages of the window (the Panel, the Library, a built-in's or an app's tab) every frame
+on screen is the page before or the page after: never a bare ground, a page without its theme or
+its wallpaper, or a page half drawn (`src/main/views.ts` `layout`). The rule: **what is in front
+stays until what replaces it has drawn.**
+
+- **A tab coming to the front** stays out of sight until its page has drawn its first meaningful
+  frame: its document parsed, something drawn, the panel's wallpaper loaded, nothing changed for
+  48 ms, and a built-in's requests that were in flight at that moment answered (not its polls that
+  follow), then two frames; at most 1.2 s, after which it is shown as it is. On the fake Space a
+  first open shows in about 0.23 s; with every answer 300 ms late, in about 1.1 s, when the page
+  stops changing. Meanwhile its view is on top, clear, with its page held invisible: by a
+  style the client inserts, and on a built-in's first load by its address (`desktop-hold=1`,
+  `src/renderer/panel/panel.html`). Held means opacity 0.002 with no ground, so it is still drawn
+  and shows at once when let go, and the tab or the panel in front shows through until then. A tab
+  shown before is held too, for one fresh frame (at most 0.2 s): a view that was off the window can
+  come back with only its ground until it draws again. A view off the window draws nothing on
+  macOS, so it cannot wait there.
+- **A tab leaving for the Panel or the Library**: the panel's frame under it is shown again first
+  (while covered it is hidden with `visibility`, never `display: none`, so its page does not start
+  its animations over), a page link such as `#library` is followed under the tab without the slide
+  between pages (`data-desktop-still`), and the view leaves once the window's page and the panel
+  have drawn (`revealPanel` in `src/main/index.ts`, at most about 0.5 s).
+- **A closed tab's view** stays until what replaces it is in front.
+- **The screen switcher over a tab**: the tab's picture is decoded and drawn before its view leaves,
+  and the view is back before the picture goes (`useFrozenTab`, `view.frozen`, `view.thaw`).
+- **The panel's own slide and fade** between the Library and a screen (0.28 s) stays, as in a
+  browser.
+- **In the background**: a tab not in front has its view off the window, as before (it draws
+  nothing); the panel's frame under a tab is hidden, not unloaded.
+
+The `flicker` check ([Testing](#testing)) records the window as the system draws it and fails on any
+other frame.
 
 ## Signing in
 
@@ -1110,6 +1146,20 @@ no fixture for.
     expected words come from the panel's own messages in the run's language;
   - `inbox`: three unread threads read with Mark all read in the Inbox's tab; back on the Panel, the
     bar's badge, the Inbox tile, the tray's title and the Dock's count are 0 within 3 s;
+- **Flicker** (`bun run flicker` in `desktop/electron`, `dev/flicker.ts`, the flow
+  `src/main/flicker.ts`, the judge `src/shared/flicker.ts`): the window recorded as the system
+  composites it (its own window only, through Chromium's desktop capture, 40 to 100 frames a second)
+  while it is driven, with the pointer through CDP, through every change of page: each built-in
+  opened from its tile (first and again), an app's tab, a tab to the Library and to the Panel, the
+  screen switcher over a tab (opening, closing, a click on the Panel tab), the Library and the
+  Panel, one tab to another, a tab closed with ✕; in dark and light with a wallpaper theme, and
+  again with every answer of the fake Space 300 ms late. Each frame after an action is the picture
+  before, the picture after, between the two (a cross-fade), or a flash: `flat` (one colour) or
+  `foreign` (anything else); the panel's own slide between its pages is allowed 450 ms. It first
+  checks that the recorder sees flashes of 25 ms drawn on purpose in the window's page and in a tab
+  (four of five at least; the window's page is tried a second time below that, as its capture drops more frames now and then). It prints each change's frames and puts the pictures of any flash in
+  `dist/flicker/`. It needs a desktop and, on macOS, the screen-recording permission for Electron,
+  and shows the window small in a corner for about a minute a run: a local check, not run in CI.
 - **Quick Chat pictures** (`--only='^quick-chat-'`) show it empty, with a draft, streaming, at an
   approval, replied, and with the agent list, in light and dark. They come from hidden runs that
   drive the real page against the fake Space's scripted chat ("slow" streams, "approval" asks).

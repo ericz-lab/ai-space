@@ -64,6 +64,14 @@ type Tab = {
   committed?: boolean;
   /** The page is in HTML fullscreen: its view covers the whole window, bar included. */
   fullscreen?: boolean;
+  /** Its view has shown its page in front once (a first meaningful frame): shown again, it needs only a fresh frame. */
+  painted?: boolean;
+  /** Since when it is being readied for the front (`ready`), so its wait is capped from there. */
+  readying?: number;
+  /** Being readied on top: clear, its page held invisible until it has drawn (`hold`). */
+  held?: boolean;
+  /** The style that holds its page invisible (`insertCSS`), while `held`. */
+  holdKey?: string;
 };
 
 /** Inputs that count as the person's gesture for a new window. */
@@ -99,14 +107,70 @@ export type ViewsOptions = {
   onSignInPage?: (connId: string) => void;
   /** A tab opened only to carry a download was closed (`dropCarrier`): the window goes back to what it showed before. */
   onCarrierClosed?: (connId: string, id: string) => void;
+  /**
+   * The view in front is about to leave and show the window's page under it (the panel, a tab's
+   * card): resolves once that page has drawn what it will show (src/main/index.ts `revealPanel`), so
+   * the view is taken off over a painted page, never over a blank one. `covering` is false by then.
+   */
+  reveal?: () => Promise<void>;
 };
+
+/** How long a new page may take to draw its first meaningful frame before it is shown as it is. */
+const FIRST_PAINT_MS = 1200;
+/** How long a page shown before may take to draw a fresh frame. */
+const FRESH_FRAME_MS = 200;
+/** Holds a tab's page invisible (still drawn) while it is readied on top; its ground too. */
+const HOLD_CSS = "html, body { opacity: 0.002 !important; background: transparent !important; pointer-events: none !important; }";
+/** Lets a page of the panel show (it was held by its address, `desktop-hold=1`: src/renderer/panel/panel.html). */
+const UNHOLD_PAGE = "document.getElementById('desktop-hold')?.remove()";
+/** A page drew a frame: two animation frames, the second after the first was presented. */
+const FRAME_SCRIPT = "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))";
+/**
+ * A page drew its first meaningful frame: its document parsed, something drawn (text or an element
+ * that shows), the panel's wallpaper loaded when it has one (src/web/App.tsx `Backdrop`), nothing
+ * changed in the page for a moment, and the requests of the panel's page in flight at the first such
+ * moment answered (src/renderer/panel/panel.html `__aispaceDesktopBusy`; not the polls started
+ * after them); then two frames. At most `ms`.
+ */
+const readyScript = (ms: number) => `new Promise((done) => {
+  const t0 = performance.now();
+  let last = t0;
+  let cut = 0;
+  const mo = new MutationObserver(() => { last = performance.now(); });
+  mo.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  const drawn = () => { const b = document.body; return !!b && (b.textContent.trim().length > 0 || !!b.querySelector('img,svg,canvas,video,iframe,input,button')); };
+  const art = () => { const f = document.querySelector('.aurora iframe'); if (!f) return true; try { const d = f.contentDocument; return !!d && d.readyState === 'complete'; } catch (e) { return true; } };
+  const busy = (before) => { try { return typeof window.__aispaceDesktopBusy === 'function' ? window.__aispaceDesktopBusy(before) : 0; } catch (e) { return 0; } };
+  const tick = () => {
+    const now = performance.now();
+    const still = document.readyState !== 'loading' && drawn() && art() && now - last > 48;
+    // The requests in flight when it first stands drawn and still are the ones it draws with; later ones are its polls.
+    if (still && !cut) cut = now;
+    if (now - t0 > ${ms} || (still && busy(cut) === 0)) {
+      mo.disconnect();
+      requestAnimationFrame(() => requestAnimationFrame(() => done(true)));
+    } else requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+})`;
 
 export class Views {
   private readonly tabs = new Map<string, Tab[]>();
   private signins = new Map<string, Tab>();
   private win: BrowserWindow | null = null;
   private active: Tab | null = null;
+  /** The view in front, on the window at its place; null when the window's page shows (the panel, a card, a tab's picture). */
   private attached: WebContentsView | null = null;
+  /** Every view on the window: the one in front, and one being readied off its edge. */
+  private onWindow = new Set<WebContentsView>();
+  /** Closed tabs whose view stays in front until what replaces it has drawn. */
+  private retired: Tab[] = [];
+  /** The view in front is leaving: the window's page under it is being drawn (`reveal`). */
+  private leaving = false;
+  /** Each layout's number: a later one supersedes what an earlier one waits for. */
+  private seq = 0;
+  /** Waiting for the window to settle on what layout wants (`thaw`). */
+  private waiters: (() => void)[] = [];
   private rect: Rect | null = null;
 
   constructor(private readonly o: ViewsOptions) {}
@@ -122,6 +186,7 @@ export class Views {
     win.on("closed", () => {
       this.win = null;
       this.attached = null;
+      this.onWindow.clear();
     });
   }
 
@@ -230,6 +295,11 @@ export class Views {
 
   get shown(): { connId: string; id: string } | null {
     return this.active ? { connId: this.active.connId, id: this.active.id } : null;
+  }
+
+  /** A tab's view is in front, over the window's page (the panel under it may be hidden then). */
+  get covering(): boolean {
+    return !!this.attached && !this.leaving;
   }
 
   private show(tab: Tab | null): void {
@@ -442,12 +512,20 @@ export class Views {
 
   private destroy(t: Tab): void {
     for (const p of t.popups.splice(0)) if (!p.win.isDestroyed()) p.win.close();
-    if (this.attached === t.view) {
-      this.attached = null;
+    // In front: it stays there until what replaces it has drawn (`settle` closes it).
+    if (this.attached === t.view && this.win && !this.win.isDestroyed()) {
+      this.retired.push(t);
+      return;
+    }
+    if (this.onWindow.delete(t.view)) {
       try {
         this.win?.contentView.removeChildView(t.view);
       } catch {}
     }
+    this.closePage(t);
+  }
+
+  private closePage(t: Tab): void {
     try {
       if (!t.view.webContents.isDestroyed()) t.view.webContents.close();
     } catch (e) {
@@ -566,6 +644,8 @@ export class Views {
     });
     wc.on("did-stop-loading", () => {
       tab.loading = false;
+      // A page of the panel loaded again while in front (an address that says more) is never left held.
+      if (tab.page && this.attached === tab.view) void wc.executeJavaScript(UNHOLD_PAGE).catch(() => {});
       this.o.onChange();
       this.watchBlank(tab);
     });
@@ -585,6 +665,11 @@ export class Views {
     wc.on("page-title-updated", () => this.o.onChange());
     wc.on("did-navigate", (_e, url, status) => {
       tab.committed = true;
+      // Each document of a tab being readied is held invisible until it has drawn.
+      if (tab.held) {
+        tab.holdKey = undefined;
+        void this.holdApp(tab);
+      }
       tab.problem = t.id === SIGNIN_TAB ? null : responseProblem(url, status, space.conn.url);
       if (t.id === SIGNIN_TAB && sameOrigin(url, space.conn.url) && status >= 200 && status < 300) this.o.onSignInPage?.(space.conn.id);
       this.layout();
@@ -623,29 +708,139 @@ export class Views {
     });
   }
 
-  /** Attach the shown view over the page's rectangle, or detach it (no tab, no rectangle, a problem shown instead). */
+  /** The tab in front is a picture drawn by the window's page (`freeze`): its view is off the window. */
   private frozen = false;
   /**
-   * The tab in front, as a picture (a data URL), and its view taken off the window until `thaw`:
-   * the window's page draws the picture under something of its own that must be over the page
-   * (the bar's screen switcher), as a view always draws over the window's page. Null with no tab.
+   * The tab in front, as a picture (a data URL), for the window's page to draw under something of
+   * its own that must be over the page (the bar's screen switcher, the downloads list), as a view
+   * always draws over the window's page. The view stays in front until the page says it drew the
+   * picture (`frozenDrawn`), so the swap shows no frame without either. Null with no tab.
    */
   async freeze(): Promise<string | null> {
     const tab = this.active;
-    if (!tab || tab.problem || !this.alive(tab) || !this.attached) return null;
+    if (!tab || tab.problem || !this.alive(tab) || !this.attached || this.attached !== tab.view || this.leaving) return null;
     const shot = await tab.view.webContents.capturePage().catch(() => null);
     if (!shot || shot.isEmpty()) return null;
-    this.frozen = true;
-    this.layout();
     return shot.toDataURL();
   }
 
-  thaw(): void {
-    if (!this.frozen) return;
-    this.frozen = false;
+  /** The window's page drew the picture `freeze` gave it: the view leaves the window. */
+  frozenDrawn(): void {
+    if (this.frozen || !this.active || this.attached !== this.active.view) return;
+    this.frozen = true;
     this.layout();
   }
 
+  /** The view comes back in front of its picture; resolves once it is there (the page then lets go of the picture). */
+  thaw(): Promise<void> {
+    if (!this.frozen) return Promise.resolve();
+    this.frozen = false;
+    const done = this.settled();
+    this.layout();
+    return done;
+  }
+
+  /** Resolves when the window shows what layout last wanted (or a second has passed). */
+  private settled(): Promise<void> {
+    return new Promise((res) => {
+      const timer = setTimeout(res, 1000);
+      this.waiters.push(() => {
+        clearTimeout(timer);
+        res();
+      });
+    });
+  }
+
+  /** A view on the window at a place: added on top when it is not on it yet (or brought to the top). */
+  private place(view: WebContentsView, r: Rect, top = false): void {
+    const win = this.win;
+    if (!win || win.isDestroyed()) return;
+    try {
+      if (!this.onWindow.has(view) || top) win.contentView.addChildView(view);
+      this.onWindow.add(view);
+      view.setBounds(r);
+    } catch (e) {
+      this.o.log(`view: layout: ${(e as Error).message}`);
+    }
+  }
+
+  /** A tab readied on top: clear, its page invisible (by a style; a page of the panel's first load by its address). */
+  private hold(tab: Tab): void {
+    if (tab.held) return;
+    tab.held = true;
+    tab.view.setBackgroundColor("#00000000");
+    if (tab.committed) void this.holdApp(tab);
+  }
+
+  private async holdApp(tab: Tab): Promise<void> {
+    if (!tab.held || tab.holdKey || !this.alive(tab)) return;
+    const key = await tab.view.webContents.insertCSS(HOLD_CSS).catch(() => undefined);
+    if (tab.held && !tab.holdKey) tab.holdKey = key;
+    else if (key) void tab.view.webContents.removeInsertedCSS(key).catch(() => {});
+  }
+
+  /** The tab's page shows, on its own ground again; then a frame is drawn. */
+  private async release(tab: Tab): Promise<void> {
+    if (!this.alive(tab)) return;
+    const wc = tab.view.webContents;
+    if (tab.page) void wc.executeJavaScript(UNHOLD_PAGE).catch(() => {});
+    if (tab.holdKey) void wc.removeInsertedCSS(tab.holdKey).catch(() => {});
+    tab.holdKey = undefined;
+    if (tab.held) tab.view.setBackgroundColor(this.o.background());
+    const was = tab.held;
+    tab.held = false;
+    if (was) await Promise.race([wc.executeJavaScript(FRAME_SCRIPT).catch(() => null), new Promise((r) => setTimeout(r, 250))]);
+  }
+
+  /** The window shows what layout wants: every other view leaves it, closed tabs' pages close, waiters go on. */
+  private settle(): void {
+    const win = this.win;
+    for (const v of [...this.onWindow]) {
+      if (v === this.attached) continue;
+      this.onWindow.delete(v);
+      try {
+        if (win && !win.isDestroyed()) win.contentView.removeChildView(v);
+      } catch {}
+    }
+    for (const t of this.retired.splice(0)) {
+      if (t.view === this.attached) {
+        this.retired.push(t);
+        continue;
+      }
+      this.closePage(t);
+    }
+    for (const w of this.waiters.splice(0)) w();
+  }
+
+  /**
+   * A tab's page is ready to be shown: on the window at its size, clear and held invisible on top,
+   * it has drawn its first meaningful frame (`readyScript`), or a
+   * fresh one when it was shown before; at most FIRST_PAINT_MS from when it started. A view the
+   * system draws nothing for (no animation frame comes) is shown at once, as before.
+   */
+  private async ready(tab: Tab): Promise<void> {
+    const wc = tab.view.webContents;
+    const since = (tab.readying ??= Date.now());
+    const left = () => (tab.painted ? FRESH_FRAME_MS : FIRST_PAINT_MS) - (Date.now() - since);
+    const within = <T>(p: Promise<T>, ms: number) => Promise.race([p.catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), Math.max(0, ms)))]);
+    // A first load: its document comes first (a script before it would run in the empty one).
+    while (!tab.committed && left() > 0 && this.alive(tab)) await new Promise((r) => setTimeout(r, 16));
+    if (!this.alive(tab) || left() <= 0) return;
+    const drew = await within(wc.executeJavaScript(FRAME_SCRIPT), Math.min(left(), 250));
+    if (drew !== true || tab.painted || left() <= 0) return;
+    await within(wc.executeJavaScript(readyScript(Math.max(0, left() - 50))), left());
+  }
+
+  /**
+   * The view in front and its place (the rectangle the window's page reports under its bar, or the
+   * whole window in HTML fullscreen), or none (no tab, a problem shown instead, a picture of it). No
+   * change of page shows a frame that is neither the page before nor the page after
+   * (docs/electron-desktop.md#no-flashes-between-pages):
+   * - a tab coming to the front is put on top clear and held invisible, and shows only once it has
+   *   drawn (`ready`, `release`); the page before shows through until then;
+   * - a tab leaving for the window's page (the panel) stays until that page has drawn (`reveal`);
+   * - a closed tab's view stays in front until what replaces it is there (`retired`).
+   */
   private layout(): void {
     const win = this.win;
     if (!win || win.isDestroyed()) return;
@@ -653,25 +848,56 @@ export class Views {
     const [width, height] = win.getContentSize();
     const content = { width: width ?? 0, height: height ?? 0 };
     const r = tab && !tab.problem && !this.frozen && this.alive(tab) ? (tab.fullscreen ? viewRect({ x: 0, y: 0, ...content }, content) : viewRect(this.rect, content)) : null;
-    const want = tab && r ? tab.view : null;
-    if (this.attached && this.attached !== want) {
-      const old = this.attached;
-      this.attached = null;
-      try {
-        win.contentView.removeChildView(old);
-      } catch {}
+    const want = tab && r ? tab : null;
+    const seq = ++this.seq;
+    if (want && r && want.view === this.attached) {
+      this.leaving = false;
+      this.place(want.view, r);
+      this.settle();
+      return;
     }
     if (want && r) {
-      try {
-        if (this.attached !== want) {
-          win.contentView.addChildView(want);
-          this.attached = want;
-        }
-        want.setBounds(r);
-      } catch (e) {
-        this.o.log(`view: layout: ${(e as Error).message}`);
-      }
+      this.leaving = false;
+      // On top, clear and its page held invisible until it has drawn (a page shown before too: the
+      // system may have let go of what it drew while it was off the window); what is in front, a tab
+      // or the window's page, shows through until then.
+      this.hold(want);
+      this.place(want.view, r, true);
+      void this.ready(want).then(async () => {
+        want.readying = undefined;
+        if (seq !== this.seq || !this.win || this.win.isDestroyed()) return;
+        await this.release(want);
+        if (seq !== this.seq || !this.win || this.win.isDestroyed()) return;
+        const [w, h] = this.win.getContentSize();
+        const now = want.fullscreen ? viewRect({ x: 0, y: 0, width: w ?? 0, height: h ?? 0 }, { width: w ?? 0, height: h ?? 0 }) : viewRect(this.rect, { width: w ?? 0, height: h ?? 0 });
+        if (!now) return;
+        this.place(want.view, now, true);
+        this.attached = want.view;
+        want.painted = true;
+        this.settle();
+        this.o.onChange();
+      });
+      return;
     }
+    if (!this.attached) return this.settle();
+    // The picture of the tab is drawn already (`frozenDrawn`): the view leaves at once.
+    if (this.frozen || !this.o.reveal) {
+      this.attached = null;
+      this.settle();
+      this.o.onChange();
+      return;
+    }
+    if (this.leaving) return;
+    this.leaving = true;
+    this.o.onChange();
+    void this.o.reveal().then(() => {
+      // A tab asked for since then keeps the view until it is ready (it cleared `leaving`).
+      if (!this.leaving) return;
+      this.attached = null;
+      this.leaving = false;
+      this.settle();
+      this.o.onChange();
+    });
   }
 }
 

@@ -34,6 +34,7 @@ import { Connections } from "./connections.ts";
 import type { Command, Ctx, PanelCommand } from "./ctx.ts";
 import { FEATURES } from "./features/index.ts";
 import { JsonFile } from "./files.ts";
+import { driveFlicker } from "./flicker.ts";
 import { Ipc } from "./ipc.ts";
 import { FileLog } from "./log.ts";
 import { AutostartLoginItem, DryLoginItem, ElectronLoginItem, type LoginItem } from "./login.ts";
@@ -157,6 +158,7 @@ const hub = new StateHub({
   tabs: [],
   firstLaunch: { phase: "looking" },
   panelEpoch: {},
+  covered: false,
   window: { fullScreen: flags.fullScreenLayout, maximized: false, zoom: flags.zoom ?? 1 },
   features: {},
 });
@@ -182,6 +184,7 @@ const views = new Views({
   pagePreload: join(DIST, "page-preload.cjs"),
   onChange: () => publish(),
   onSignInPage: (connId) => void signedIn(connId),
+  reveal: () => revealPanel(),
   // A tab opened only to carry a download closed itself: the window shows what it showed before.
   onCarrierClosed: (connId, id) => {
     const back = tabBack.get(id);
@@ -218,7 +221,7 @@ function publish(): void {
     status[sp.conn.id] = sp.monitor.status;
     live[sp.conn.id] = sp.monitor.live;
   }
-  hub.set({ lang: lang(), dark: nativeTheme.shouldUseDarkColors, settings, connections: conns, selected, status, live, tabs: views.list(selected), route: s.route });
+  hub.set({ lang: lang(), dark: nativeTheme.shouldUseDarkColors, settings, connections: conns, selected, status, live, tabs: views.list(selected), route: s.route, covered: views.covering });
   const n = totalUnread(spaces.all().map((sp) => (sp.monitor.status.kind === "ready" ? sp.monitor.live : undefined)));
   if (!quiet) app.setBadgeCount(n);
   rebuildMenu();
@@ -261,6 +264,30 @@ function freshen(id: string | null | undefined): void {
   void frame?.executeJavaScript(`window.dispatchEvent(new Event("focus"))`).catch(() => {});
   focusPage(views.shownPage());
 }
+
+/**
+ * The window's page under a tab's view is drawn before the view leaves it
+ * (docs/electron-desktop.md#no-flashes-between-pages): the state says no view covers it any more
+ * (`covered`), so the window's page shows the panel's frame again (it was hidden, not removed, so
+ * nothing in it starts over); the window's page then has drawn that, and the panel's page has drawn
+ * whatever it was asked meanwhile (a page link such as `#library` runs right after this starts,
+ * while the view still covers it), with its slide between pages held still for this once
+ * (src/renderer/panel/panel.html `data-desktop-still`). At most about half a second.
+ */
+async function revealPanel(): Promise<void> {
+  publish();
+  const w = win;
+  if (!w || w.isDestroyed()) return;
+  const frame = panelFrame();
+  void frame?.executeJavaScript(`document.documentElement.dataset.desktopStill = ""`).catch(() => {});
+  await within(w.webContents.executeJavaScript(SHELL_UNCOVERED), 300);
+  if (frame && hub.get().route === "/") await within(frame.executeJavaScript(PANEL_DRAWN), 300);
+  setTimeout(() => void panelFrame()?.executeJavaScript(`delete document.documentElement.dataset.desktopStill`).catch(() => {}), 700);
+}
+/** The window's page shows the panel's frame (no view covers it in its state) and has drawn it. */
+const SHELL_UNCOVERED = `new Promise((done) => { let n = 0; const step = () => { const p = document.querySelector('.dk-panels'); if (!p || getComputedStyle(p).visibility !== 'hidden' || n++ > 40) requestAnimationFrame(() => requestAnimationFrame(() => done(true))); else requestAnimationFrame(step); }; step(); })`;
+/** The panel's page has settled (nothing changed for a moment) and drawn it. */
+const PANEL_DRAWN = `new Promise((done) => { const t0 = performance.now(); let last = t0; const mo = new MutationObserver(() => { last = performance.now(); }); mo.observe(document, { subtree: true, childList: true, attributes: true, characterData: true }); const tick = () => { const now = performance.now(); if (now - last > 32 || now - t0 > 250) { mo.disconnect(); requestAnimationFrame(() => requestAnimationFrame(() => done(true))); } else requestAnimationFrame(tick); }; requestAnimationFrame(tick); })`;
 
 /** A built-in's tab told it has the focus: the panel's page reads its counts and catalogue again on it (src/web/App.tsx). */
 function focusPage(wc: Electron.WebContents | null): void {
@@ -326,7 +353,7 @@ function perform(a: OpenAction, connId = selected): void {
     case "page": {
       if (!sp) return;
       if (connId !== selected) select(sp.conn.id);
-      const tab = pageTab(a, sp.conn.id, { title: pageTitle(a.page), icon: pageIcon(sp, a.page), extra: { "desktop-lang": settings.language, "desktop-mode": settings.appearance } });
+      const tab = pageTab(a, sp.conn.id, { title: pageTitle(a.page), icon: pageIcon(sp, a.page), extra: { "desktop-lang": settings.language, "desktop-mode": settings.appearance, "desktop-hold": "1" } });
       const before = hub.get().route;
       if (before !== `/app/${encodeURIComponent(tab.id)}`) tabBack.set(tab.id, before);
       views.open(sp, { ...tab, page: true });
@@ -713,6 +740,7 @@ ipc.handle("view.bounds", (_e, rect) => {
   views.setBounds(r && [r.x, r.y, r.width, r.height].every((v) => typeof v === "number" && Number.isFinite(v)) ? r : null);
 });
 ipc.handle("view.freeze", () => views.freeze());
+ipc.handle("view.frozen", () => views.frozenDrawn());
 ipc.handle("view.thaw", () => views.thaw());
 ipc.handle("window.control", (e, action) => {
   const w = BrowserWindow.fromWebContents(e.sender);
@@ -1484,6 +1512,29 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     return { ok, detail: out.join("; ") };
   }
   if (name === "downloads" || name.startsWith("downloads-")) return driveDownloads(name, sp);
+  if (name === "flicker") {
+    // Every change of page recorded frame by frame as the system draws the window (src/main/flicker.ts).
+    const r = await driveFlicker(
+      {
+        win: win!,
+        panelFrame,
+        route: () => hub.get().route,
+        go,
+        tabs: () => views.list(selected),
+        tabWc: (id) => views.tab(sp.conn.id, id)?.view.webContents,
+        openApp: (ref) => {
+          const entry = sp.monitor.apps.find((a) => a.ref === ref);
+          if (entry) perform(openEntry(entry, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
+        },
+        bar: 44,
+        log: say,
+        ...(process.env.AI_SPACE_FLICKER_OUT ? { out: process.env.AI_SPACE_FLICKER_OUT } : {}),
+      },
+      { slow: process.env.AI_SPACE_FLICKER_SLOW === "1", theme: flags.theme ?? "light" },
+    );
+    if (process.env.AI_SPACE_FLICKER_JSON) await writeFile(process.env.AI_SPACE_FLICKER_JSON, JSON.stringify(r.transitions.map((t) => ({ label: t.label, flashes: t.flashes, settledMs: t.settledMs, frames: t.frames.map((f) => `${Math.round(f.t)}:${f.verdict}:${f.dPrev.toFixed(1)}/${f.dFinal.toFixed(1)}/${f.flatness.toFixed(1)}`) }))));
+    return { ok: r.ok, detail: r.detail };
+  }
   if (name === "switcher") {
     // The Panel tab's screen switcher open under the pointer, for its picture.
     const shell = (code: string) => win!.webContents.executeJavaScript(code);

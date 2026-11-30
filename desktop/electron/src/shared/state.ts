@@ -81,6 +81,11 @@ export type ClientState = {
   firstLaunch: FirstLaunchView;
   /** Bumped to make the selected Space's panel load again (after a sign-in, Reload). */
   panelEpoch: Record<string, number>;
+  /**
+   * A tab's view is in front, over the panel: the panel's frame is hidden then (not removed, so
+   * nothing in it starts over), and shown again before the view leaves (src/main/views.ts).
+   */
+  covered: boolean;
   window: WindowView;
   features: Record<string, unknown>;
 };

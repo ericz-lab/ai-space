@@ -50,8 +50,11 @@ export interface Invokes {
   "tabs.closeAll": () => void;
   /** Where the shown tab's page goes in the window (CSS px); null hides it. */
   "view.bounds": (rect: Rect | null) => void;
-  /** The tab in front as a picture, its view off the window until "view.thaw" (src/main/views.ts `freeze`). */
+  /** The tab in front as a picture (src/main/views.ts `freeze`); its view stays in front until "view.frozen". */
   "view.freeze": () => string | null;
+  /** The window's page drew the picture: the tab's view leaves the window until "view.thaw". */
+  "view.frozen": () => void;
+  /** The tab's view back in front of its picture; resolves once it is there. */
   "view.thaw": () => void;
   "window.control": (action: WindowControl) => void;
   /** A page of the selected Space's panel: the library, the screen shown last, a new screen, or the n-th (1 is home). */

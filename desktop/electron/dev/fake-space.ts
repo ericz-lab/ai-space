@@ -28,6 +28,8 @@
  * `--files` (`{ files: true }`): the app Files on an origin of its own, with each way a page can
  * start a download, a file on the Space's origin (`/files/<name>`), and a server as another site's
  * storage (dev/fake-files.ts).
+ * `{ latency: <ms> }`: every answer waits that long, as a Space farther away than loopback. A theme's
+ * wallpaper (`/backdrops/<name>.html`) is served from src/web/public, as the Space serves it.
  * `/api/pets/mood` answers the mood set with `--mood=` / `mood` (`space.mood = …` while it runs):
  * idle, working, waiting, error, done or sleep, each as src/space/panel/mood.ts words it.
  * Voice input's routes (`/api/voice`, `/api/voice/transcribe`, the live socket `/api/voice/realtime`)
@@ -335,7 +337,7 @@ const parseCookies = (h: string | null) => Object.fromEntries((h ?? "").split(/;
 
 const FORWARDED = ["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"];
 
-export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean; mood?: FakeMood; screens?: number; appOrigin?: boolean; files?: boolean } = {}): FakeSpace {
+export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean; mood?: FakeMood; screens?: number; appOrigin?: boolean; files?: boolean; latency?: number } = {}): FakeSpace {
   const files: FakeFiles | undefined = o.files ? startFiles(() => spaceUrl) : undefined;
   const filesApp = files && { id: "files", name: "files", title: "Files", description: "Each way to download a file", icon: "🗂️", url: files.url, status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] };
   // The package app Decks' own origin (`appOrigin`): a ticket from the Space's entry becomes its cookie.
@@ -508,6 +510,8 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
       const cookies = parseCookies(req.headers.get("cookie"));
       hits.push({ method: req.method, path: path + u.search, cookie: !!(cookies[ACCESS_COOKIE] || cookies[SESSION_COOKIE]), ua: req.headers.get("user-agent") ?? "", origin: req.headers.get("origin") });
       const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => Response.json(body, { status, headers });
+      // A Space farther away than this one (`latency`): every answer waits that long.
+      if (o.latency) await Bun.sleep(o.latency);
       if (req.method !== "GET" && req.method !== "HEAD") {
         let body: unknown = null;
         try {
@@ -685,6 +689,12 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
       if (built && /^(chunk|favicon|apple|manifest)-/.test(built[1]!)) {
         const f = Bun.file(join(await webPanel(), built[1]!));
         if (await f.exists()) return new Response(f);
+      }
+      // A theme's wallpaper (src/web/theme.ts `backdrop`), as the Space serves src/web/public.
+      const art = /^\/backdrops\/([a-z]+)\.html$/.exec(path);
+      if (art) {
+        const f = Bun.file(resolve(import.meta.dir, "../../../src/web/public/backdrops", `${art[1]}.html`));
+        if (await f.exists()) return new Response(f, { headers: { "content-type": "text/html; charset=utf-8" } });
       }
       if (path.endsWith("/watch") || path.endsWith("/stream")) return new Response(": quiet\n\n", { headers: { "content-type": "text/event-stream" } });
       if (path.startsWith("/api/")) {

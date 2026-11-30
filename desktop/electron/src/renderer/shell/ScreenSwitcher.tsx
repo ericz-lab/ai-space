@@ -39,24 +39,39 @@ export const useFrozenView = () =>
 
 /**
  * While `active`, the app's tab in front is a picture (src/main/views.ts `freeze`), so a card of the
- * window's page (the screen switcher, the downloads list) draws over it; put back after. Several
- * cards may hold it at once: the view comes back when the last lets go.
+ * window's page (the screen switcher, the downloads list) draws over it; put back after. The view
+ * leaves only once the picture is drawn here ("view.frozen"), and the picture goes only once the view
+ * is back ("view.thaw" resolves), so neither swap shows a frame without both. Several cards may hold
+ * it at once: the view comes back when the last lets go.
  */
 let holders = 0;
+const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
 export function useFrozenTab(active: boolean): void {
   useEffect(() => {
     if (!active) return;
     holders++;
     if (holders === 1)
-      void space.invoke("view.freeze").then((url) => {
-        if (holders > 0) setFrozen(url);
-        else if (url) void space.invoke("view.thaw");
+      void space.invoke("view.freeze").then(async (url) => {
+        if (!url) return;
+        if (holders === 0) return;
+        // Decoded before it is put in, so its first frame is the whole picture.
+        await new Promise<void>((r) => {
+          const img = new Image();
+          img.onload = img.onerror = () => r();
+          img.src = url;
+          void img.decode?.().then(r, r);
+        });
+        if (holders === 0) return;
+        setFrozen(url);
+        await nextFrame();
+        if (holders > 0) void space.invoke("view.frozen");
       });
     return () => {
       holders--;
       if (holders > 0) return;
-      setFrozen(null);
-      void space.invoke("view.thaw");
+      void space.invoke("view.thaw").then(() => {
+        if (holders === 0) requestAnimationFrame(() => setFrozen(null));
+      });
     };
   }, [active]);
 }
