@@ -1,5 +1,5 @@
-# Builds AI Space Desktop (the Electron client in desktop/electron) for Mac, Linux and Windows on
-# x64 and arm64 from one commit and one version, each carrying the Server (the service with its web
+# Builds AI Space Desktop (the Electron client in desktop/electron) for Mac and Linux on x64 and
+# arm64 and for Windows on x64 (Windows on Arm runs it emulated) from one commit and one version, each carrying the Server (the service with its web
 # panel) for its system and CPU inside it, and publishes the Server archives on their own too (Linux
 # x64 and arm64, macOS arm64 and x64, Windows x64), with the one-command installers `install.sh` and
 # `install.ps1` (release/get.sh, get.ps1) that fetch them (docs/release.md). A published Server
@@ -7,7 +7,9 @@
 #
 # A tag vX.Y.Z (equal to package.json's version, set with `bun run set-version`) builds, checks and
 # packages everything, then creates a draft GitHub Release with the artifacts, SHA256SUMS and
-# manifest.json. Publishing the draft stays a person's decision, after the install checks.
+# manifest.json: each file once, under its versioned name (the names without the version exist on
+# the R2 mirror's latest/ only, which mirror.yml fills when the release is published). Publishing
+# the draft stays a person's decision, after the install checks.
 # Run by hand (workflow_dispatch) it builds the same artifacts as X.Y.Z-dev.<sha> and keeps them
 # on the run only.
 name: release
@@ -47,9 +49,9 @@ jobs:
   check:
     uses: ./.github/workflows/check.yml
 
-  # AI Space Desktop, the Electron client (desktop/electron, docs/electron-desktop.md). Both Macs and
-  # both Windows CPUs are built on one runner each: electron-builder packages the other CPU's Electron,
-  # and the one native module (uiohook-napi) ships N-API prebuilds for every system and CPU.
+  # AI Space Desktop, the Electron client (desktop/electron, docs/electron-desktop.md). Both Macs are
+  # built on one runner: electron-builder packages the other CPU's Electron, and the one native
+  # module (uiohook-napi) ships N-API prebuilds for every system and CPU. Windows is x64 only.
   #
   # Each job first builds the Server payload of its system and CPU (release/server.ts) into
   # desktop/electron/build/space/<mac|win|linux>-<arch>, smoke-boots it where this runner can run its
@@ -122,9 +124,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: electron-macos-${{ matrix.arch }}
-          path: |
-            dist/*.dmg
-            dist/*.zip
+          # The .dmg only: the .zip comes back with auto-update (docs/electron-desktop.md#releases-and-updates).
+          path: dist/*.dmg
           if-no-files-found: error
       - name: remove keychain
         if: always() && env.MACOS_CERT_P12_BASE64 != ''
@@ -135,7 +136,8 @@ jobs:
     needs: [version, check]
     strategy:
       matrix:
-        arch: [x64, arm64]
+        # x64 only: Windows on Arm runs the x64 installer and Server emulated.
+        arch: [x64]
     runs-on: windows-2025
     timeout-minutes: 45
     # Signed only when the environment has a code-signing certificate; none exists yet.
@@ -161,14 +163,11 @@ jobs:
           bun run set-version "$VERSION"
           git -c user.name=release -c user.email=release@localhost commit -qam "release $VERSION" || true
       - name: the Server payload
-        # The arm64 payload carries the x64 bun.exe: Bun 1.3.0 has no Windows arm64 build.
         run: bun release/server.ts --out desktop/electron/build/space/win-${{ matrix.arch }} --os windows --arch ${{ matrix.arch }}
       # No smoke test on Windows, as before: release/smoke.ts starts an archive through its bash
       # launcher and runtime/bun, and the Windows archive carries runtime\bun.exe and install.ps1.
-      # Only the x64 archive is published on its own: Windows on Arm runs it emulated, and
-      # release/get.ps1 takes it there (the arm64 payload carries the x64 bun.exe anyway).
+      # Windows on Arm runs this x64 archive emulated; release/get.ps1 takes it there.
       - uses: actions/upload-artifact@v4
-        if: matrix.arch == 'x64'
         with:
           name: server-windows-${{ matrix.arch }}
           path: desktop/electron/build/space/win-${{ matrix.arch }}/ai-space-*.tar.gz
@@ -303,6 +302,7 @@ jobs:
         # ai-space.me/install.ps1 irm; `space upgrade` of a 0.3.x Server fetches them too.
         run: cp release/get.sh dist/install.sh && cp release/get.ps1 dist/install.ps1
       - name: checksums and manifest
+        # Refuses a file it does not know, a missing one, or a copy under a name without the version.
         run: bun release/manifest.ts dist --version "${{ needs.version.outputs.version }}" --commit "$GITHUB_SHA" --run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
       - name: draft release
         env:

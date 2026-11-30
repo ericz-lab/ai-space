@@ -51,15 +51,22 @@ async function bin(m: Machine, opts: { manager?: boolean } = {}): Promise<string
     launchctl: `#!/bin/sh\nexit ${exit}\n`,
     open: `#!/bin/sh\necho "$1" > "$GET_TEST_MARK.opened"\n`,
     // curl as the network: file:// as is, the R2 mirror from $GET_TEST_MIRROR and GitHub from
-    // $GET_TEST_GITHUB (a source left unset does not answer), nothing else.
+    // $GET_TEST_GITHUB (a source left unset does not answer), nothing else. As a release is
+    // published: the mirror's latest/ holds SHA256SUMS and manifest.json, and the archives under
+    // names without the version only; v<version>/ and GitHub hold every file under its own name.
+    // GitHub's latest/download/ and a tag's download/ serve the same files. Each URL asked for is
+    // written to $GET_TEST_MARK.urls.
     curl: [
       "#!/bin/sh",
       'out=""; url=""',
       'while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done',
+      'echo "$url" >> "$GET_TEST_MARK.urls"',
       'case "$url" in',
       '  file://*) src="${url#file://}" ;;',
-      '  https://bucket.ai-space.me/releases/latest/*) [ -n "$GET_TEST_MIRROR" ] || exit 6; src="$GET_TEST_MIRROR/${url##*/}" ;;',
-      '  https://github.com/ericz-lab/ai-space/releases/latest/download/*) [ -n "$GET_TEST_GITHUB" ] || exit 6; src="$GET_TEST_GITHUB/${url##*/}" ;;',
+      '  https://bucket.ai-space.me/releases/latest/SHA256SUMS | https://bucket.ai-space.me/releases/latest/manifest.json) [ -n "$GET_TEST_MIRROR" ] || exit 6; src="$GET_TEST_MIRROR/${url##*/}" ;;',
+      '  https://bucket.ai-space.me/releases/latest/*) exit 22 ;;',
+      '  https://bucket.ai-space.me/releases/v*/*) [ -n "$GET_TEST_MIRROR" ] || exit 6; src="$GET_TEST_MIRROR/${url##*/}" ;;',
+      '  https://github.com/ericz-lab/ai-space/releases/latest/download/* | https://github.com/ericz-lab/ai-space/releases/download/v*/*) [ -n "$GET_TEST_GITHUB" ] || exit 6; src="$GET_TEST_GITHUB/${url##*/}" ;;',
       "  *) exit 6 ;;",
       "esac",
       '[ -f "$src" ] || exit 22',
@@ -86,7 +93,8 @@ async function run(dir: string, env: Record<string, string> = {}, opts: { machin
   const installed = (await Bun.file(mark).exists()) ? (await Bun.file(mark).text()).trim() : undefined;
   const opened = (await Bun.file(`${mark}.opened`).exists()) ? (await Bun.file(`${mark}.opened`).text()).trim() : undefined;
   const by = (await Bun.file(`${mark}.by`).exists()) ? (await Bun.file(`${mark}.by`).text()).trim() : undefined;
-  return { code, out, err, installed, opened, by, home };
+  const urls = (await Bun.file(`${mark}.urls`).exists()) ? (await Bun.file(`${mark}.urls`).text()).trim().split("\n") : [];
+  return { code, out, err, installed, opened, by, home, urls };
 }
 
 beforeAll(async () => {
@@ -121,6 +129,8 @@ describe("the one-command installer", () => {
     expect(r.err).toBe("");
     expect(r.installed).toBe("installed 9.9.9");
     expect(r.out).toContain("from https://bucket.ai-space.me");
+    // The name from latest/SHA256SUMS, the file from that version's folder.
+    expect(r.urls).toEqual(["https://bucket.ai-space.me/releases/latest/SHA256SUMS", "https://bucket.ai-space.me/releases/v9.9.9/ai-space-9.9.9-linux-x64.tar.gz"]);
   });
 
   posixOnly("falls back to GitHub when the mirror does not answer or holds a mismatched archive", async () => {
@@ -129,6 +139,8 @@ describe("the one-command installer", () => {
     expect(down.err).toBe("");
     expect(down.installed).toBe("installed 9.9.9");
     expect(down.out).toContain("from https://github.com/ericz-lab/ai-space");
+    // GitHub carries no name without the version: the name comes from SHA256SUMS, the file from the tag.
+    expect(down.urls.slice(1)).toEqual(["https://github.com/ericz-lab/ai-space/releases/latest/download/SHA256SUMS", "https://github.com/ericz-lab/ai-space/releases/download/v9.9.9/ai-space-9.9.9-linux-x64.tar.gz"]);
     const stale = await release(await mkdtemp(join(root, "rel-")), { version: "9.9.9", badSum: true });
     const r = await run("", { AI_SPACE_DOWNLOAD: "", GET_TEST_MIRROR: stale, GET_TEST_GITHUB: github });
     expect(r.err).toBe("");

@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { chmod, cp, mkdir, mkdtemp, readlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INSTALLERS, SERVER, addStableNames, artifacts, notes, stableName, sums, unexpected } from "./manifest.ts";
-import { checkPackagedPayload, electronFileName, electronOs, packagedResources, readAsarFile, signing } from "./electron.ts";
+import { INSTALLERS, RELEASE_FILES, SERVER, artifacts, missing, notes, stableName, sums, unexpected } from "./manifest.ts";
+import { ELECTRON_ARCHS, ELECTRON_KINDS, checkPackagedPayload, electronFileName, electronOs, packagedResources, readAsarFile, signing } from "./electron.ts";
 import { archiveName, bunAsset, fetchBun, included, nativeFiles, parseTarget, releaseOs, runtimeBun, sumOf } from "./server.ts";
 
 describe("the server archive", () => {
@@ -147,13 +147,15 @@ describe("the release manifest", () => {
 });
 
 describe("stable download names", () => {
-  test("drop the version (and -unsigned) from AI Space Desktop files only", () => {
+  test("drop the version (and -unsigned) from the published AI Space Desktop files and Server archives only", () => {
     expect(stableName("ai-space-desktop-0.3.0-macos-arm64-unsigned.dmg")).toBe("ai-space-desktop-macos-arm64.dmg");
     expect(stableName("ai-space-desktop-0.3.0-macos-arm64.dmg")).toBe("ai-space-desktop-macos-arm64.dmg");
-    expect(stableName("ai-space-desktop-1.2.3-dev.abc1234-windows-arm64.exe")).toBe("ai-space-desktop-windows-arm64.exe");
+    expect(stableName("ai-space-desktop-1.2.3-dev.abc1234-windows-x64.exe")).toBe("ai-space-desktop-windows-x64.exe");
     expect(stableName("ai-space-desktop-0.3.0-linux-x64.tar.gz")).toBe("ai-space-desktop-linux-x64.tar.gz");
     expect(stableName("ai-space-desktop-0.3.0-linux-arm64.AppImage")).toBe("ai-space-desktop-linux-arm64.AppImage");
-    expect(stableName("ai-space-desktop-0.3.0-macos-x64-unsigned.zip")).toBe("ai-space-desktop-macos-x64.zip");
+    // No Mac .zip (until auto-update) and no Windows arm64 client.
+    expect(stableName("ai-space-desktop-0.3.0-macos-x64-unsigned.zip")).toBeUndefined();
+    expect(stableName("ai-space-desktop-0.3.0-windows-arm64-unsigned.exe")).toBeUndefined();
     expect(stableName("ai-space-desktop-electron-0.3.0-macos-arm64.dmg")).toBeUndefined();
     expect(stableName("ai-space-desktop-macos-arm64.dmg")).toBeUndefined();
     expect(stableName("ai-space-0.3.0-linux-x64.tar.gz")).toBe("ai-space-server-linux-x64.tar.gz");
@@ -163,31 +165,28 @@ describe("stable download names", () => {
     expect(stableName("install.sh")).toBeUndefined();
   });
 
-  test("are copies listed in SHA256SUMS, for the clients and the Server archives; anything else is refused", async () => {
+  test("are not files of the release: the manifest names them, SHA256SUMS does not, and a copy is refused", async () => {
     const dir = await mkdtemp(join(tmpdir(), "space-stable-"));
     try {
       await Bun.write(join(dir, "ai-space-desktop-1.0.0-macos-arm64-unsigned.dmg"), "mac");
-      await Bun.write(join(dir, "ai-space-desktop-1.0.0-windows-x64.exe"), "win");
-      expect(await addStableNames(dir)).toEqual(["ai-space-desktop-macos-arm64.dmg", "ai-space-desktop-windows-x64.exe"]);
-      expect(await Bun.file(join(dir, "ai-space-desktop-macos-arm64.dmg")).text()).toBe("mac");
-      const list = await artifacts(dir);
-      const text = notes({ product: "ai-space", version: "1.0.0", commit: "0123456789abcdef", created: "", artifacts: list });
-      expect(text).toContain("| `ai-space-desktop-macos-arm64.dmg` | The same file as `ai-space-desktop-1.0.0-macos-arm64-unsigned.dmg`");
-      expect(text).not.toContain("| |");
-      expect(sums(list)).toContain("  ai-space-desktop-macos-arm64.dmg\n");
-      expect(unexpected(list)).toEqual([]);
-      // A Server archive gets its stable copy too, and is a release file again.
       await Bun.write(join(dir, "ai-space-1.0.0-macos-arm64.tar.gz"), "server");
-      expect(await addStableNames(dir)).toContain("ai-space-server-macos-arm64.tar.gz");
-      const withServer = await artifacts(dir);
-      expect(unexpected(withServer)).toEqual([]);
-      const t2 = notes({ product: "ai-space", version: "1.0.0", commit: "0123456789abcdef", created: "", artifacts: withServer });
-      expect(t2).toContain("| `ai-space-1.0.0-macos-arm64.tar.gz` | AI Space Server for a Mac (Apple silicon)");
-      expect(t2).toContain("| `ai-space-server-macos-arm64.tar.gz` | The same file as `ai-space-1.0.0-macos-arm64.tar.gz`");
-      expect(t2).not.toContain("| |");
-      // The release job's manifest step refuses what is none of them.
-      await Bun.write(join(dir, "ai-space-1.0.0-linux-x64.zip"), "stray");
-      expect(unexpected(await artifacts(dir))).toEqual(["ai-space-1.0.0-linux-x64.zip"]);
+      await Bun.write(join(dir, "install.sh"), "#!/bin/sh\n");
+      const list = await artifacts(dir);
+      expect(list.map((a) => [a.name, a.stable])).toEqual([
+        ["ai-space-1.0.0-macos-arm64.tar.gz", "ai-space-server-macos-arm64.tar.gz"],
+        ["ai-space-desktop-1.0.0-macos-arm64-unsigned.dmg", "ai-space-desktop-macos-arm64.dmg"],
+        ["install.sh", undefined],
+      ]);
+      expect(sums(list)).not.toContain("ai-space-desktop-macos-arm64.dmg");
+      expect(unexpected(list)).toEqual([]);
+      const text = notes({ product: "ai-space", version: "1.0.0", commit: "0123456789abcdef", created: "", artifacts: list });
+      expect(text).toContain("| `ai-space-1.0.0-macos-arm64.tar.gz` | AI Space Server for a Mac (Apple silicon)");
+      expect(text).toContain("https://bucket.ai-space.me/releases/latest/<name>");
+      expect(text).not.toContain("| `ai-space-desktop-macos-arm64.dmg`");
+      expect(text).not.toContain("| |");
+      // The release job's manifest step refuses a stable copy, a Mac .zip, a Windows arm64 client or Server, and anything else.
+      for (const n of ["ai-space-desktop-macos-arm64.dmg", "ai-space-server-macos-arm64.tar.gz", "ai-space-desktop-1.0.0-macos-arm64.zip", "ai-space-desktop-1.0.0-windows-arm64-unsigned.exe", "ai-space-1.0.0-windows-arm64.tar.gz", "ai-space-1.0.0-linux-x64.zip"]) await Bun.write(join(dir, n), "stray");
+      expect(unexpected(await artifacts(dir))).toEqual(["ai-space-1.0.0-linux-x64.zip", "ai-space-1.0.0-windows-arm64.tar.gz", "ai-space-desktop-1.0.0-macos-arm64.zip", "ai-space-desktop-1.0.0-windows-arm64-unsigned.exe", "ai-space-desktop-macos-arm64.dmg", "ai-space-server-macos-arm64.tar.gz"]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -199,13 +198,18 @@ describe("the Electron client's files", () => {
     const one = { version: "1.2.3", arch: "arm64" as const, signed: false };
     expect(electronFileName({ ...one, os: "macos", ext: ".dmg" })).toBe("ai-space-desktop-1.2.3-macos-arm64-unsigned.dmg");
     expect(electronFileName({ ...one, os: "macos", ext: ".dmg", signed: true })).toBe("ai-space-desktop-1.2.3-macos-arm64.dmg");
-    expect(electronFileName({ ...one, os: "windows", ext: ".exe" })).toBe("ai-space-desktop-1.2.3-windows-arm64-unsigned.exe");
-    expect(electronFileName({ ...one, version: "1.2.3-dev.abc1234", os: "windows", ext: ".exe", signed: true })).toBe("ai-space-desktop-1.2.3-dev.abc1234-windows-arm64.exe");
+    expect(electronFileName({ ...one, arch: "x64", os: "windows", ext: ".exe" })).toBe("ai-space-desktop-1.2.3-windows-x64-unsigned.exe");
+    expect(electronFileName({ ...one, arch: "x64", version: "1.2.3-dev.abc1234", os: "windows", ext: ".exe", signed: true })).toBe("ai-space-desktop-1.2.3-dev.abc1234-windows-x64.exe");
     // Linux has no signing to leave out.
     expect(electronFileName({ ...one, os: "linux", ext: ".AppImage" })).toBe("ai-space-desktop-1.2.3-linux-arm64.AppImage");
     expect(electronOs("darwin")).toBe("macos");
     expect(electronOs("win32")).toBe("windows");
     expect(() => electronOs("freebsd")).toThrow();
+  });
+
+  test("are a .dmg per Mac, one Windows x64 installer, an AppImage and a tarball per Linux CPU", () => {
+    expect(ELECTRON_KINDS).toEqual({ macos: [".dmg"], windows: [".exe"], linux: [".AppImage", ".tar.gz"] });
+    expect(ELECTRON_ARCHS).toEqual({ macos: ["arm64", "x64"], windows: ["x64"], linux: ["x64", "arm64"] });
   });
 
   test("are signed from the release's secrets, and a Mac identity needs notarization", () => {
@@ -219,33 +223,35 @@ describe("the Electron client's files", () => {
     expect(signing("linux", { SIGN_IDENTITY: "x" }).signed).toBe(false);
   });
 
-  test("get the stable names the download links use", async () => {
+  test("a whole release: every file once, each with its mirror name, nothing missing", async () => {
     const dir = await mkdtemp(join(tmpdir(), "space-electron-desktop-"));
     try {
-      const files = ["ai-space-desktop-1.0.0-macos-arm64.dmg", "ai-space-desktop-1.0.0-macos-arm64.zip", "ai-space-desktop-1.0.0-macos-x64.dmg", "ai-space-desktop-1.0.0-macos-x64.zip", "ai-space-desktop-1.0.0-windows-x64-unsigned.exe", "ai-space-desktop-1.0.0-windows-arm64-unsigned.exe", "ai-space-desktop-1.0.0-linux-x64.AppImage", "ai-space-desktop-1.0.0-linux-x64.tar.gz", "ai-space-desktop-1.0.0-linux-arm64.AppImage", "ai-space-desktop-1.0.0-linux-arm64.tar.gz"];
+      const files = [
+        "ai-space-desktop-1.0.0-macos-arm64.dmg",
+        "ai-space-desktop-1.0.0-macos-x64.dmg",
+        "ai-space-desktop-1.0.0-windows-x64-unsigned.exe",
+        "ai-space-desktop-1.0.0-linux-x64.AppImage",
+        "ai-space-desktop-1.0.0-linux-x64.tar.gz",
+        "ai-space-desktop-1.0.0-linux-arm64.AppImage",
+        "ai-space-desktop-1.0.0-linux-arm64.tar.gz",
+        ...["linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "windows-x64"].map((t) => `ai-space-1.0.0-${t}.tar.gz`),
+        "install.sh",
+        "install.ps1",
+      ];
       for (const n of files) await Bun.write(join(dir, n), n);
-      expect(await addStableNames(dir)).toEqual([
-        "ai-space-desktop-linux-arm64.AppImage",
-        "ai-space-desktop-linux-arm64.tar.gz",
-        "ai-space-desktop-linux-x64.AppImage",
-        "ai-space-desktop-linux-x64.tar.gz",
-        "ai-space-desktop-macos-arm64.dmg",
-        "ai-space-desktop-macos-arm64.zip",
-        "ai-space-desktop-macos-x64.dmg",
-        "ai-space-desktop-macos-x64.zip",
-        "ai-space-desktop-windows-arm64.exe",
-        "ai-space-desktop-windows-x64.exe",
-      ]);
       const list = await artifacts(dir);
+      expect(list.length).toBe(14);
+      expect(missing(list)).toEqual([]);
+      expect(unexpected(list)).toEqual([]);
+      expect(list.map((a) => a.stable ?? a.name).sort()).toEqual([...RELEASE_FILES].sort());
+      expect(missing(list.filter((a) => !a.name.includes("windows-x64-unsigned.exe")))).toEqual(["ai-space-desktop-windows-x64.exe"]);
       const text = notes({ product: "ai-space", version: "1.0.0", commit: "0123456789abcdef", created: "", artifacts: list });
       expect(text).toContain("| `ai-space-desktop-1.0.0-macos-arm64.dmg` | AI Space Desktop for Mac: signed and notarized");
       expect(text).toContain("| `ai-space-desktop-1.0.0-windows-x64-unsigned.exe` | AI Space Desktop for Windows 10 and 11: the installer, for the user without administrator rights, **not signed**");
       expect(text).toContain("| `ai-space-desktop-1.0.0-linux-x64.tar.gz` | AI Space Desktop for Linux, unpacked: unpack, then run `ai-space` in it");
       expect(text).toContain("| `ai-space-desktop-1.0.0-linux-x64.AppImage` | AI Space Desktop for Linux: one file");
-      expect(text).toContain("| `ai-space-desktop-windows-x64.exe` | The same file as `ai-space-desktop-1.0.0-windows-x64-unsigned.exe`");
       expect(text).not.toContain("GTK desktops");
       expect(text).not.toContain("| |");
-      expect(unexpected(list)).toEqual([]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
