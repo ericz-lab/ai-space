@@ -1,7 +1,7 @@
 /**
  * `bun desktop/electron/dev/screenshots.ts [<out dir>] [--lang=zh|en] [--only=<regex>] [--packaged=<exe>]`: build, then
  * save a PNG of each page and state against the fake Space (dev/fake-space.ts): the first launch,
- * the panel's home screen, its second screen and the library (the bar's Library entry), the bar in
+ * the panel's home screen, its second screen and the library (left of home), the bar in
  * full screen (`--full-screen-layout`: a hidden run cannot go full screen, so the bar is drawn as in
  * it, without the traffic lights) and at a zoom of 125 %, an app's tab, each built-in's tab, the access layer's sign-in, the Space's own
  * sign-in, an unreachable Space, the client's settings (each section in the Settings tab, in English

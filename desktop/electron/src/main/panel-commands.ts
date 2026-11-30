@@ -7,8 +7,7 @@
  * - a page by its fragment: `#library`, `#screen=<n>` (1 is home), `#screen` (the screen shown last,
  *   leaving the library), `#new-screen`;
  * - a key as the person would press it on the page (Mod+K focuses the command box; ArrowLeft and
- *   ArrowRight move one screen, never into the library: the client's panel keeps the library apart,
- *   src/renderer/panel/host.ts).
+ *   ArrowRight move one page of the row, the library left of home, as the panel's own arrows do).
  *
  * Pure: the text is built here and run with `WebFrameMain.executeJavaScript`.
  */

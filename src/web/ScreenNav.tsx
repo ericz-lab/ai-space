@@ -8,8 +8,8 @@ import { useLang } from "./i18n.ts";
 // focus enters it); other touch screens always show it. A phone shows no dock: the same buttons
 // stand in a row at the top of the page instead (PhoneNav), which scrolls with it and covers nothing.
 // Position -1 is the library; 0 is home; the operator's screens follow.
-// Under a host that draws its own way to the library and between the screens (`hostNav`, App.tsx
-// HOST_NAV) only the edges between the screens are drawn: no dock, no hint, no edge to the library.
+// Under a host with a bar of its own (`hostNav`, App.tsx HOST_NAV) only the edges are drawn, the
+// library's included: no dock, no hint.
 
 const HINT_KEY = "panel-screens-hint";
 /** How close to the bottom of the window, in px, the pointer brings the dock up. */
@@ -56,10 +56,9 @@ export default function ScreenNav({ pos, names, onGo, onNew, onSearch, hostNav =
   const prevName = pos === 0 ? t("screens.library") : names[pos - 1];
   const nextName = pos < last ? names[pos + 1] : null;
   const label = (name: string | undefined) => t("screens.goTo", { name: name ?? "" });
-  if (hostNav && pos < 0) return null;
   return (
     <>
-      {(hostNav ? pos > 0 : pos >= 0) && (
+      {pos >= 0 && (
         <button className="edge left" onClick={() => onGo(pos - 1)} aria-label={label(prevName)}>
           <i className="edge-handle" />
           <span className="edge-btn">‹</span>

@@ -89,15 +89,6 @@ export const IconWinClose = () => (
     <path d="M1.5 1.5L8.5 8.5M8.5 1.5L1.5 8.5" stroke="currentColor" strokeWidth="1" />
   </svg>
 );
-/** The library: everything, as the panel's dock drew it (a 2×2 grid). */
-export const IconLibrary = () => (
-  <Svg>
-    <rect x="2.3" y="2.3" width="4.6" height="4.6" rx="1.2" />
-    <rect x="9.1" y="2.3" width="4.6" height="4.6" rx="1.2" />
-    <rect x="2.3" y="9.1" width="4.6" height="4.6" rx="1.2" />
-    <rect x="9.1" y="9.1" width="4.6" height="4.6" rx="1.2" />
-  </Svg>
-);
 /** The panel's screens: a monitor, as the panel's dock drew one. */
 export const IconScreens = () => (
   <Svg>

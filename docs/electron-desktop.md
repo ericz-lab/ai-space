@@ -19,12 +19,13 @@ The window is the web panel (`src/web`), with a bar above it.
   screens with edge navigation, the library, the command box, tiles, widgets, the floating chat
   and the windows its links open, its themes and its words; its built-in pages (Settings, Inbox,
   Shortcuts, Terminal, App Store, Orders) open as tabs ([The panel's own pages](#the-panels-own-pages)). The client draws no launcher of its
-  own; the library and the screens are reached from the bar ([The Library and the Panel](#the-library-and-the-panel)).
+  own; the library is the page left of home, and the bar's Panel tab brings the screens back
+  ([The Library and the Panel](#the-library-and-the-panel)).
 - **The bar** is what a browser tab does not have:
   - the Space switcher, with the Space's state (a system menu of the saved Spaces, plus Edit
     Connections);
-  - the tabs: the Library, the Panel (the screens, with the unread count and, while it is shown,
-    a dot per screen and ＋ for a new one), then each app or built-in opened as a tab;
+  - the tabs: the Panel (the panel's page, its library and screens, with the unread count), then
+    each app or built-in opened as a tab;
   - the shown tab's Back, Forward, Reload and Open in Browser;
   - on Windows and Linux, the window's own buttons (the window has no frame there).
 - **App tabs.** An app opens in a tab, a `WebContentsView` in the Space's session, laid under the
@@ -101,27 +102,28 @@ client and its panels, and the panel's theme is the window's too
 
 ### The Library and the Panel
 
-The panel's page is one row: the library on the left, then the screens. In the client the library
-is its own entry in the bar, and the Panel tab is the screens only (`src/renderer/panel/host.ts`,
-`src/renderer/shell/TopBar.tsx`):
+The panel's page is one row: the library on the left, then home and the other screens. The client
+keeps the row as a browser shows it; the bar's Panel tab is the whole row
+(`src/renderer/panel/host.ts`, `src/renderer/shell/TopBar.tsx`):
 
 - The client's panel page marks its root `data-panel-host="desktop"` before the panel runs. The
-  panel then keeps the library out of the row (←/→, a swipe and the edges move between the screens
-  only, the first and last screen are the ends), draws no dock and no first-use hint, and says on
-  its root which page it shows and how many screens it has ([panel.md](panel.md#screens)). That is
-  the one hook the client needs in `src/web`.
-- The panel's page posts that to the window's page (`postMessage` to the shell's origin, checked
-  there to come from a panel frame of that Space). The bar marks **Library** or **Panel** from it;
-  with an app's tab in front neither is marked.
-- **Library** (the bar, or Library ⇧⌘L / Ctrl+Shift+L in the Space menu) shows the library: the
-  panel's `#library` [page link](panel.md#panel-links). **Panel** shows the screen shown last
-  (`#screen`), Screens ⇧⌘M the first (`#screen=1`). Both bring the panel to the front over an app's
-  tab.
+  panel then draws no dock and no first-use hint, Escape in the library goes back to the screen
+  shown last (not home), and it says on its root which page it shows (`data-panel-page`,
+  [panel.md](panel.md#screens)), which the menu's commands read. That is the one hook the client
+  needs in `src/web`.
+- From home, the previous page is the library: ←, the left edge, Previous Page and a two-finger
+  swipe to the right reach it, and →, the right edge, Next Page and a swipe to the left come back
+  to home. The library has no left edge; the last screen's right edge is ＋.
+- **Panel** is on whenever the panel's page is in front, the library included; with an app's tab
+  in front it is not. A click shows the screen shown last (`#screen`), from the library or over an
+  app's tab. Library ⇧⌘L / Ctrl+Shift+L in the Space menu shows the library (the panel's `#library`
+  [page link](panel.md#panel-links)), Screens ⇧⌘M the first screen (`#screen=1`); both bring the
+  panel to the front over an app's tab.
 - The Panel tab is its icon, "Panel" and the unread count, a plain tab: a click shows the screens,
   and nothing opens under it. A new screen comes from Space › New Screen (`#new-screen`) or the
   panel's right edge on the last screen.
-- Previous and Next Page (⌥⌘← / ⌥⌘→) press the panel's arrows, so they stop at the ends. A sideways
-  two-finger swipe on a trackpad does the same: the wheel's sideways deltas of one gesture past 90 px
+- Previous and Next Page (⌥⌘← / ⌥⌘→) press the panel's arrows, so they stop at the ends: the
+  library and the last screen. A sideways two-finger swipe on a trackpad does the same: the wheel's sideways deltas of one gesture past 90 px
   turn one page, once per gesture, unless what is under the pointer scrolls sideways itself.
 - Search stays Cmd/Ctrl+F (Space menu) and the command box on home.
 
@@ -1078,7 +1080,7 @@ no fixture for.
 - **Tests** (`bun run electron:check`) check the pure rules and the main services against the fake
   Space. They run without Electron.
 - **Screenshots** (`bun run electron:shots`) draw every page in light and dark, with the Windows
-  and Linux bars: among them the Panel on home and on its second screen, the Library entry, the bar
+  and Linux bars: among them the Panel on home and on its second screen, the library, the bar
   as in full screen (`--full-screen-layout`: a hidden run cannot go full screen, so the bar is drawn
   without the traffic lights as macOS shows it there), at 125 % (`--zoom=1.25`) and each built-in's
   tab (`builtin-<name>-<light|dark>`). `bun run ornament-shots` (in `desktop/electron`) draws the floating ball (closed,
@@ -1091,11 +1093,13 @@ no fixture for.
   what it found:
   - the Space's own sign-in and the access layer's sign-in;
   - `panel-commands`: the menu's Inbox opens the Inbox's tab, Home the Library, Screens home;
-  - `screens`: the Library and the Panel in the bar (two screens on the fake Space): Next and
-    Previous Page stop at the ends and never reach the library, the bar's Library and Panel and the
-    menu's Library, a swipe (wheel events), New Screen, an app's tab in front (neither marked, the
-    bar's Panel brings the Panel back), no dock, hint or left edge on home, and the Panel tab a
-    plain tab (no popup, a click with the Panel in front stays put) with no Settings button in the bar;
+  - `screens`: the row and the Panel tab (two screens on the fake Space): Next and Previous Page
+    stop at the ends, the library and the last screen, Previous Page, ← and a swipe from home reach
+    the library and Next Page, → and a swipe come back, both edges at home and only the right one in
+    the library, the menu's Library, the bar's Panel from the library and from an app's tab (the tab
+    in front leaves the Panel unmarked), Escape in the library back to the screen shown last, New
+    Screen, no dock or hint, the Panel tab marked in the library too and plain (no popup, a click
+    with a screen in front stays put), and no Settings button in the bar;
   - `theme` (no forced appearance): Dark and the Warm theme picked in the Settings tab change that
     page's, the panel's and the window's tokens at once (the client's Appearance becomes Dark), the
     client's Light reaches the panel and the tab at once, and a panel loaded again keeps both;
@@ -1169,8 +1173,8 @@ no fixture for.
   `src/main/flicker.ts`, the judge `src/shared/flicker.ts`): the window recorded as the system
   composites it (its own window only, through Chromium's desktop capture, 40 to 100 frames a second)
   while it is driven, with the pointer through CDP, through every change of page: each built-in
-  opened from its tile (first and again), an app's tab, a tab to the Library and to the Panel, the
-  Library and the Panel, one tab to another, a tab closed with ✕; in dark and light with a wallpaper theme, and
+  opened from its tile (first and again), an app's tab, a tab to the Library (the menu) and to the
+  Panel (the bar), the Library and the Panel (home's left edge, the bar), one tab to another, a tab closed with ✕; in dark and light with a wallpaper theme, and
   again with every answer of the fake Space 300 ms late. Each frame after an action is the picture
   before, the picture after, between the two (a cross-fade), or a flash: `flat` (one colour) or
   `foreign` (anything else); the panel's own slide between its pages is allowed 450 ms. It first

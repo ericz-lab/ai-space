@@ -758,7 +758,7 @@ ipc.handle("window.control", (e, action) => {
   else if (action === "close") w.close();
 });
 ipc.handle("panel.page", (_e, to) => {
-  if (to === "library" || to === "screens") runPanel({ page: to });
+  if (to === "screens") runPanel({ page: to });
 });
 // The mode picked in a panel's own Settings becomes the client's (Settings › Appearance), which
 // every other panel then takes (`pushMode`), so the window, its bar, Quick Chat and the ornaments follow.
@@ -1651,6 +1651,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
           const entry = sp.monitor.apps.find((a) => a.ref === ref);
           if (entry) perform(openEntry(entry, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
         },
+        library: () => runCommand("home"),
         bar: 44,
         log: say,
         ...(process.env.AI_SPACE_FLICKER_OUT ? { out: process.env.AI_SPACE_FLICKER_OUT } : {}),
@@ -1661,15 +1662,17 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     return { ok: r.ok, detail: r.detail };
   }
   if (name === "screens") {
-    // The Library and the Panel as two entries of the bar: the Panel's screens move with the menu's
-    // Previous/Next Page and a swipe, never into the library; the menu's New Screen adds one.
+    // The Panel tab and the panel's row: the library left of home, then the screens. The menu's
+    // Previous/Next Page, the arrows and a swipe move along it, the library included; the menu's
+    // Library and New Screen, Escape in the library, the bar's Panel from the library and from a tab.
     const js = (code: string) => panelFrame()?.executeJavaScript(code);
     const shell = (code: string) => win!.webContents.executeJavaScript(code);
     const where = async () => {
       const page = String(await js(`document.documentElement.dataset.panelPage`));
-      const bar = String(await shell(`[document.querySelector('.dk-tab-lib.on') ? 'library' : '', document.querySelector('.dk-tab-home.on') ? 'panel' : '', document.querySelector('.dk-pages, .dk-page') ? 'dots' : ''].filter(Boolean).join(' ')`));
+      const bar = String(await shell(`[document.querySelector('.dk-tab-lib') ? 'library tab' : '', document.querySelector('.dk-tab-home.on') ? 'panel' : '', document.querySelector('.dk-pages, .dk-page') ? 'dots' : ''].filter(Boolean).join(' ')`));
       return `${page} [${bar}]`;
     };
+    const edges = async () => String(await js(`['left', 'right'].filter((s) => document.querySelector('.edge.' + s)).join(',') || 'none'`));
     const out: string[] = [];
     const step = async (label: string, run: () => unknown, wait = 700) => {
       await run();
@@ -1678,30 +1681,41 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
       out.push(`${label}: ${w}`);
       return w;
     };
-    // The Panel tab is a plain tab: nothing opens under it, on the pointer or on a click.
+    const key = (k: string) => () => js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: '${k}', bubbles: true }))`);
+    // A two-finger swipe to the right (wheel deltas to the left) goes to the previous page; to the left, the next.
+    const wheel = (dx: number) => () => js(`(async () => { for (let i = 0; i < 12; i++) { document.querySelector('.shell').dispatchEvent(new WheelEvent('wheel', { deltaX: ${dx}, deltaY: 0, bubbles: true })); await new Promise((r) => setTimeout(r, 16)); } })()`);
+    // The Panel tab is a plain tab: nothing opens under it; and the bar has no Settings button.
     const under = async () => String(await shell(`(() => { const b = document.querySelector('.dk-tab-home .dk-tab-main'); return [b?.hasAttribute('aria-haspopup') ? 'popup' : '', b?.hasAttribute('aria-expanded') ? 'expanded' : '', document.querySelector('.dk-settings-btn') ? 'gear' : ''].filter(Boolean).join(',') || 'plain'; })()`));
-    const chrome = String(await js(`[document.querySelector('.dock') ? 'dock' : '', document.querySelector('.screens-hint') ? 'hint' : '', document.querySelector('.edge.left') ? 'left edge' : ''].filter(Boolean).join(',') || 'none'`));
-    out.push(`panel's own dock, hint, left edge at home: ${chrome}`);
+    const chrome = String(await js(`[document.querySelector('.dock') ? 'dock' : '', document.querySelector('.screens-hint') ? 'hint' : ''].filter(Boolean).join(',') || 'none'`));
+    out.push(`panel's own dock, hint at home: ${chrome}`);
+    const homeEdges = await edges();
+    out.push(`edges at home: ${homeEdges}`);
+    const plain = await under();
+    out.push(`the Panel tab: ${plain}`);
     const start = await where();
     out.push(`start: ${start}`);
     const next = await step("Next Page", () => runCommand("next-page"));
     const end = await step("Next Page at the last", () => runCommand("next-page"));
     const prev = await step("Previous Page", () => runCommand("previous-page"));
-    const first = await step("Previous Page at home", () => runCommand("previous-page"));
-    const lib = await step("bar's Library", () => shell(`document.querySelector('.dk-tab-lib').click()`), 1200);
-    const libKey = await step("→ in the library", () => js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`));
+    const lib = await step("Previous Page at home", () => runCommand("previous-page"), 1200);
+    const libEdges = await edges();
+    out.push(`edges in the library: ${libEdges}`);
+    const libEnd = await step("Previous Page in the library", () => runCommand("previous-page"));
+    const fromLib = await step("Next Page in the library", () => runCommand("next-page"), 1200);
+    const keyLib = await step("← at home", key("ArrowLeft"), 1200);
+    const keyHome = await step("→ in the library", key("ArrowRight"), 1200);
+    const swipeLib = await step("swipe right at home", wheel(-25), 1200);
+    const swipeHome = await step("swipe left in the library", wheel(25), 1200);
     const lib2 = await step("Library (menu)", () => runCommand("home"), 1200);
-    const back = await step("bar's Panel", () => shell(`document.querySelector('.dk-tab-home .dk-tab-main').click()`), 1200);
-    const plain = await under();
-    out.push(`the Panel tab: ${plain}`);
-    const again = await step("bar's Panel with the Panel in front", () => shell(`document.querySelector('.dk-tab-home .dk-tab-main').click()`));
+    const back = await step("bar's Panel in the library", () => shell(`document.querySelector('.dk-tab-home .dk-tab-main').click()`), 1200);
+    const again = await step("bar's Panel with a screen in front", () => shell(`document.querySelector('.dk-tab-home .dk-tab-main').click()`));
     const next2 = await step("Next Page", () => runCommand("next-page"));
-    // A two-finger swipe to the right (wheel deltas to the left), then to the left.
-    const wheel = (dx: number) => js(`(async () => { for (let i = 0; i < 12; i++) { document.querySelector('.shell').dispatchEvent(new WheelEvent('wheel', { deltaX: ${dx}, deltaY: 0, bubbles: true })); await new Promise((r) => setTimeout(r, 16)); } })()`);
-    const swipeBack = await step("swipe right", () => wheel(-25));
-    const swipeNext = await step("swipe left", () => wheel(25));
+    const swipeBack = await step("swipe right", wheel(-25));
+    const swipeNext = await step("swipe left", wheel(25));
+    await step("Library (menu) from screen 2", () => runCommand("home"), 1200);
+    const esc = await step("Escape in the library", key("Escape"), 1200);
     const made = await step("New Screen (menu)", () => runCommand("new-screen"), 1200);
-    // An app's tab in front: neither entry is marked; the bar's Panel brings the Panel back, at the screen it showed.
+    // An app's tab in front: the Panel tab is not marked; the bar's Panel brings the Panel back, at the screen it showed.
     const sp2 = spaces.get(selected)!;
     const entry = sp2.monitor.apps.find((a) => a.ref === "notes");
     if (entry) perform(openEntry(entry, { space: sp2.conn.url, lang: lang(), apps: sp2.monitor.apps }), sp2.conn.id);
@@ -1713,25 +1727,32 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     const fromTab = await step("Library (menu) from the tab", () => runCommand("home"), 1500);
     const ok =
       chrome === "none" &&
+      homeEdges === "left,right" &&
+      plain === "plain" &&
       start === "0 [panel]" &&
       next === "1 [panel]" &&
       end === next &&
       prev === start &&
-      first === start &&
-      lib === "library [library]" &&
-      libKey === lib &&
+      lib === "library [panel]" &&
+      libEdges === "right" &&
+      libEnd === lib &&
+      fromLib === start &&
+      keyLib === lib &&
+      keyHome === start &&
+      swipeLib === lib &&
+      swipeHome === start &&
       lib2 === lib &&
       back === start &&
-      plain === "plain" &&
       again === start &&
       next2 === next &&
       swipeBack === start &&
       swipeNext === next &&
+      esc === next &&
       made === "2 [panel]" &&
       /\[\]$/.test(inTab) &&
       fromTabPanel === "2 [panel]" &&
       routeAfterPanel === "/" &&
-      fromTab.startsWith("library [library");
+      fromTab === lib;
     return { ok, detail: out.join("; ") };
   }
   return { ok: false, detail: "unknown flow" };

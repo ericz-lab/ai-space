@@ -124,12 +124,11 @@ const HostRows = ({ slot, slots }: { slot: HostSlot; slots: HostSlot[] }) => (sl
  */
 const IN_PHONE_APP = typeof navigator !== "undefined" && /\bAISpaceMobile\//.test(navigator.userAgent);
 /**
- * A host that draws its own way to the library and between the screens (the desktop client's bar,
- * docs/electron-desktop.md): its page sets `data-panel-host="desktop"` on the root before the bundle
- * runs. The library then leaves the row: the arrows, a swipe and the edges move between the screens
- * only, and the library is reached by a page link (`#library`). The dock and its hint are not drawn,
- * and the root says where the page is (`data-panel-page`: "library" or the screen's index;
- * `data-panel-screens`: how many) for the host to show. Without the attribute nothing changes. A built-in tile is a page of its
+ * A host with a bar of its own (the desktop client's, docs/electron-desktop.md): its page sets
+ * `data-panel-host="desktop"` on the root before the bundle runs. The row stays as in a browser,
+ * the library left of home (the arrows, a swipe and the edges reach it); the dock and its hint are
+ * not drawn, Escape in the library goes back to the screen shown last, and the root says where the
+ * page is (`data-panel-page`: "library" or the screen's index) for the host. Without the attribute nothing changes. A built-in tile is a page of its
  * own there too (`BUILTIN_PAGES`): the host makes the new tab it asks for one of its own tabs.
  */
 const HOST_NAV = typeof document !== "undefined" && document.documentElement.dataset.panelHost === "desktop";
@@ -746,16 +745,8 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   // The screen shown last, for a host's "back to the screens" (`#screen`) and Escape in its library.
   const lastScreen = useRef(0);
   if (pos >= 0) lastScreen.current = pos;
-  /**
-   * One page left or right, for the arrows, a swipe and the edges. Under a host that draws the
-   * library apart (HOST_NAV) the row is the screens only: the first and last screens are its ends,
-   * and the library moves nowhere.
-   */
-  const step = (by: number) => {
-    if (!HOST_NAV) return go(pos + by);
-    if (pos === -1) return;
-    go(Math.max(0, pos + by));
-  };
+  /** One page left or right, for the arrows, a swipe and the edges: the library is left of home. */
+  const step = (by: number) => go(pos + by);
   /** The library, with Add pointed at `target`, the search focused when `search` is set, and in add mode when `add` is. */
   const openLibrary = (target = HOME, search = false, add = false) => {
     void pullUsage();
@@ -791,7 +782,6 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     if (!HOST_NAV || !screens) return;
     const root = document.documentElement;
     root.dataset.panelPage = pos === -1 ? "library" : String(pos);
-    root.dataset.panelScreens = String(screens.length);
   }, [pos, screens?.length]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   useEffect(() => setConfirmDelete(false), [pos, editing]);

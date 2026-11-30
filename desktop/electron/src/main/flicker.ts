@@ -2,8 +2,8 @@
  * The `flicker` flow (`--drive=flicker`, dev/flicker.ts; docs/electron-desktop.md#no-flashes-between-pages):
  * the window recorded as the system composites it, the bar, the panel's frame and the tabs' views
  * together, while it is driven through every change of page a person makes (a built-in's tab opened
- * from a tile, first and again, a page of the panel's own document; an app's tab; a tab to the Library and to the Panel, by a click;
- * the Library and the Panel; one tab to another; a tab closed). Each
+ * from a tile, first and again, a page of the panel's own document; an app's tab; a tab to the Library (the menu) and to the
+ * Panel (the bar); the Library and the Panel (home's left edge, the bar); one tab to another; a tab closed). Each
  * change is judged frame by frame (src/shared/flicker.ts `judge`): any frame that is neither the
  * picture before nor the one after, nor on the way between them, is a flash, and the flow fails.
  *
@@ -29,6 +29,8 @@ export type FlickerDeps = {
   tabWc: (id: string) => WebContents | undefined;
   /** Opens the fake Space's app by its ref (an app's tab). */
   openApp: (ref: string) => void;
+  /** The menu's Library (Space › Library). */
+  library: () => void;
   /** Where the pictures of the flashes go (one PNG per flash frame). */
   out?: string;
   /** The bar's height in the window's points (cut off the pictures: its hover and tab marks are not the page). */
@@ -144,6 +146,16 @@ export async function driveFlicker(d: FlickerDeps, o: { slow: boolean; theme: st
     const r = await rectIn(`[...document.querySelectorAll('.tile')].find((e) => (e.innerText || '').split('\\n').some((l) => l.trim() === ${JSON.stringify(title)}))`, f);
     return r && box ? ([box[0] + r[0], box[1] + r[1]] as [number, number]) : null;
   };
+  /** The panel's edge button on that side, in the window. */
+  const edgeAt = async (side: "left" | "right") => {
+    const box = await frameBox();
+    const r = await rectIn(`document.querySelector('.edge.${side} .edge-btn')`, d.panelFrame());
+    return r && box ? ([box[0] + r[0], box[1] + r[1]] as [number, number]) : null;
+  };
+  const menuLibrary = async () => {
+    d.library();
+    return true;
+  };
   const panelPage = async () => String(await d.panelFrame()?.executeJavaScript("document.documentElement.dataset.panelPage").catch(() => "?"));
   const away = () => mouse("mouseMoved", 860, 560);
 
@@ -224,7 +236,7 @@ export async function driveFlicker(d: FlickerDeps, o: { slow: boolean; theme: st
     const tabRoute = (id: string) => `/app/${encodeURIComponent(id)}`;
     // The panel's own slide and fade between its pages (designed, as in a browser): only a flat frame counts.
     const SLIDE = 450;
-    await measure("Panel → Library (bar)", () => clickAt(barAt(".dk-tab-lib")), { expect: PANEL, designedMs: SLIDE });
+    await measure("Panel → Library (home's left edge)", () => clickAt(edgeAt("left")), { expect: PANEL, designedMs: SLIDE });
     await measure("Library → Panel (bar)", () => clickAt(barAt(".dk-tab-home .dk-tab-main")), { expect: PANEL, designedMs: SLIDE });
 
     // ---- each built-in from its tile on home (Orders on screen 2), first open and again
@@ -248,7 +260,7 @@ export async function driveFlicker(d: FlickerDeps, o: { slow: boolean; theme: st
       await toScreen(screenN);
       await away();
       await measure(`open ${title} from its tile (again)`, () => clickAt(tileAt(title)), { expect: tabRoute(id) });
-      await measure(`${title} tab → Library (bar)`, () => clickAt(barAt(".dk-tab-lib")), { expect: PANEL });
+      await measure(`${title} tab → Library (menu)`, menuLibrary, { expect: PANEL });
       // Settings stays for the tab-to-tab changes below; the others are closed (the bar keeps room for Notes).
       if (b !== "settings") await clickAt(closeAt(title));
     }
@@ -259,7 +271,7 @@ export async function driveFlicker(d: FlickerDeps, o: { slow: boolean; theme: st
     await measure("open an app's tab (Notes) from its tile", () => clickAt(tileAt("Notes")), { wait: o.slow ? 1500 : 1000, expect: /^\/app\/.*notes/, ground: true });
     probeView = await probe("probe: 5 flashes of 25 ms in a tab's view", d.tabWc(d.tabs().find((x) => x.id.includes("notes"))?.id ?? "app:notes"));
     if (process.env.AI_SPACE_FLICKER_PROBE_ONLY === "1") return { ok: probeShell >= 4 && probeView >= 4, detail: `recorder saw ${probeShell}/5 in the page, ${probeView}/5 in a view\n  ${out.join("\n  ")}`, transitions };
-    await measure("Notes tab → Library (bar)", () => clickAt(barAt(".dk-tab-lib")), { expect: PANEL });
+    await measure("Notes tab → Library (menu)", menuLibrary, { expect: PANEL });
     await measure("Library → Notes tab (bar)", () => clickAt(tabAt(notes())), { expect: /^\/app\/.*notes/ });
     await measure("Notes tab → Panel (bar)", () => clickAt(barAt(".dk-tab-home .dk-tab-main")), { expect: PANEL });
     await measure("Panel → Notes tab (bar)", () => clickAt(tabAt(notes())), { expect: /^\/app\/.*notes/ });

@@ -4,8 +4,8 @@
  * the Space (src/main/proxy.ts), so it needs no change to run here. panel.html is its page.
  *
  * Two things are put in place before the panel runs: `WebSocket` for its own origin (ws-shim.ts),
- * which the scheme has none of, and the panel's side of the window (host.ts: the bar's library and
- * screens, its look, the built-in pages open in it, a trackpad swipe). The client's own sections
+ * which the scheme has none of, and the panel's side of the window (host.ts: the host mark, its
+ * look, the built-in pages open in it, a trackpad swipe). The client's own sections
  * join the panel's Settings page (settings-host.tsx, over frame-bridge.ts). Imports run in order, so
  * they are there when the panel's modules load.
  */

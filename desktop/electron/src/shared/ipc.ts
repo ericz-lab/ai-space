@@ -22,7 +22,7 @@ export type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
 export type TabCommand = "back" | "forward" | "reload" | "browser" | "close";
 export type WindowControl = "minimize" | "maximize" | "close";
-export type PanelPageTo = "library" | "screens";
+export type PanelPageTo = "screens";
 export type SpaceInput = { name: string; url: string };
 
 export interface Invokes {

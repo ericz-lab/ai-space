@@ -1,12 +1,13 @@
 /**
  * The window's bar, the one thing the client draws over the web panel: the Space switcher (the
- * saved Spaces in a system menu, with the state of the one on show), the tabs (the Library, the
- * Panel with its screens, then each open app), the shown tab's buttons, and on Windows and Linux
+ * saved Spaces in a system menu, with the state of the one on show), the tabs (the Panel, then each
+ * open app or built-in page), the shown tab's buttons, and on Windows and Linux
  * the window's own buttons (the window has no frame there). The downloads button (Downloads.tsx)
  * comes after the tab's buttons once something was downloaded in this run. The bar drags the window.
  *
- * The Library and the Panel are two pages of the same panel frame: the bar shows which one the panel
- * says it is on (panel-reports.ts) and moves it with a page link (`panel.page`).
+ * The Panel is the panel's frame, its library and its screens alike (the library is the page left of
+ * home): the tab is on whenever the frame is in front, and a click brings the screens back with a
+ * page link (`panel.page`), from the library or from another tab.
  * On macOS the bar leaves room for the traffic lights, except in full screen, where there are none.
  */
 import type { MouseEvent } from "react";
@@ -14,8 +15,7 @@ import { hostOf } from "../../core/url.ts";
 import type { TabView } from "../../shared/state.ts";
 import { space, spaceImage, useShell } from "./bridge.ts";
 import { DownloadsButton } from "./Downloads.tsx";
-import { IconBack, IconBrowser, IconChevron, IconClose, IconForward, IconLibrary, IconMaximize, IconMinimize, IconReload, IconRestore, IconScreens, IconWinClose } from "./icons.tsx";
-import { usePanelReport } from "./panel-reports.ts";
+import { IconBack, IconBrowser, IconChevron, IconClose, IconForward, IconMaximize, IconMinimize, IconReload, IconRestore, IconScreens, IconWinClose } from "./icons.tsx";
 
 const STATUS_CLASS: Record<string, string> = { ready: "ok", connecting: "wait", signin: "warn", unreachable: "bad", incompatible: "bad" };
 
@@ -29,11 +29,7 @@ export function TopBar() {
   const welcome = s.route === "/welcome";
   const mac = s.platform === "darwin";
   const fullScreen = !!s.window?.fullScreen;
-  const report = usePanelReport(conn?.id);
   const onPanel = s.route === "/";
-  const libraryOn = onPanel && report?.page === "library";
-  const screensOn = onPanel && !libraryOn;
-  const page = (to: "library" | "screens") => void space.invoke("panel.page", to);
 
   const openSwitcher = (e: MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -52,12 +48,8 @@ export function TopBar() {
       )}
       {!welcome && conn && (
         <nav className="dk-tabs" aria-label={w.t("openTabs")}>
-          <button className={`dk-tab dk-tab-lib${libraryOn ? " on" : ""}`} onClick={() => page("library")} aria-current={libraryOn ? "page" : undefined}>
-            <IconLibrary />
-            <span>{w.t("library")}</span>
-          </button>
-          <div className={`dk-tab dk-tab-home${screensOn ? " on" : ""}`}>
-            <button className="dk-tab-main" onClick={() => page("screens")} title={w.t("backToSpace")} aria-current={screensOn ? "page" : undefined}>
+          <div className={`dk-tab dk-tab-home${onPanel ? " on" : ""}`}>
+            <button className="dk-tab-main" onClick={() => void space.invoke("panel.page", "screens")} title={w.t("backToSpace")} aria-current={onPanel ? "page" : undefined}>
               <IconScreens />
               <span>{w.t("panel")}</span>
               {!!live?.unread && <b className="dk-count">{live.unread > 99 ? "99+" : live.unread}</b>}

@@ -50,7 +50,7 @@ src/renderer/shell/          the window's own page (bar, frames, first launch); 
                              (ClientSettings.tsx), drawn in the Settings tab and, with no Space, as /settings/<id>
 src/renderer/panel/          the web panel's page as the client serves it (src/web, unchanged), its
                              WebSocket stand-in (ws-shim.ts; the main side is main/ws-bridge.ts) and its
-                             side of the window (host.ts: the bar's Library and screens, its theme, a swipe), and
+                             side of the window (host.ts: the host mark, the open pages, its theme, a swipe), and
                              in the Settings tab the client's sections (settings-host.tsx, the panel's host hook)
 src/renderer/overlay/        the desktop ornaments' pages (the floating ball, the desk pet)
 src/renderer/quick-chat/     Quick Chat's page: the panel's Chat.tsx on the Space's origin (preload/quick-chat.ts)
