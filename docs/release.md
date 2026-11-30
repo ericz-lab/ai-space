@@ -100,7 +100,7 @@ The tag must equal `package.json`'s version, or the run stops at its first job. 
    build serves both, so the standalone Server and the one inside the client are the same file.
    Packaging has a 15-minute limit on Linux and Windows (40 on the Mac, for notarization), and its
    stdin is `/dev/null`: a hang fails that step with its log instead of eating the job's time. On
-   Linux arm64 electron-builder runs on Electron's own Node, not on Bun
+   Linux (x64 and arm64) electron-builder runs on Electron's own Node, not on Bun
    ([below](#ai-space-desktop)).
 3. **draft release**, only when every build job succeeded (a job cancelled at its time limit is
    no `failure()`, which let the v0.4.0 draft go out without its Linux arm64 client): copies
@@ -465,12 +465,13 @@ Electron, the client's one native module (the key hook, `uiohook-napi`) ships N-
 for every system and CPU, and `release/server.ts` downloads that CPU's Bun. Electron's and
 electron-builder's downloads are cached between runs (`actions/cache`, keyed on
 `desktop/electron/bun.lock`). On Linux, package.ts draws the icons with Electron, so the job runs it
-under `xvfb-run` and lets Chromium's sandbox use user namespaces. On Linux arm64 package.ts runs
-electron-builder on Electron's own Node (`ELECTRON_RUN_AS_NODE=1`, `desktop/electron/scripts/builder.cjs`)
+under `xvfb-run` and lets Chromium's sandbox use user namespaces. On Linux, x64 and arm64, package.ts
+runs electron-builder on Electron's own Node (`ELECTRON_RUN_AS_NODE=1`, `desktop/electron/scripts/builder.cjs`)
 instead of Bun: there Bun 1.3.0's `node:zlib` inflate stream stalls now and then (a 200 MB inflate had
 not finished after 5 minutes on the `ubuntu-24.04-arm` runner in two runs, where Node takes a
-second; a 50 MB one finished), and the
-v0.4.0 job hung after electron-builder's node_modules traversal until it was cancelled at 30 minutes
+second; a 50 MB one finished; on 2026-11-30 a Linux x64 release run hung the same way after
+electron-builder downloaded the AppImage tools, until its 15-minute limit), and the
+v0.4.0 arm64 job hung after electron-builder's node_modules traversal until it was cancelled at 30 minutes
 (`AI_SPACE_BUILDER=bun|electron` overrides the choice). Every push also checks it (`check.yml`):
 typecheck, tests and the bundle on Linux, and `bun release/electron.ts --dir` (which builds and
 checks the Server payload) on Linux x64 and arm64, macOS and Windows.

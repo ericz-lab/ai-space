@@ -125,15 +125,19 @@ export function config(version: string, iconDir: string): Configuration {
 }
 
 /**
- * What runs electron-builder: Bun, as everything else here, except on Linux arm64, where Bun 1.3.0's
- * node:zlib and node:stream stall now and then (an inflate stream that does not end; the v0.4.0 release's Linux
- * arm64 package hung after the node_modules traversal for 29 minutes): there Electron's own Node
- * runs it (scripts/builder.cjs). `AI_SPACE_BUILDER=bun|electron` chooses either.
+ * What runs electron-builder: Bun, as everything else here, except on Linux (x64 and arm64), where
+ * Bun 1.3.0's node:zlib and node:stream stall now and then (an inflate stream that does not end): the
+ * v0.4.0 release's Linux arm64 package hung after the node_modules traversal for 29 minutes, and a
+ * release run of 2026-11-30 hung the Linux x64 one after the AppImage tools' download until its
+ * 15-minute limit. There Electron's own Node runs it (scripts/builder.cjs). macOS and Windows stay on
+ * Bun (no stall seen; the Mac's signing and notarization run inside electron-builder).
+ * `AI_SPACE_BUILDER=bun|electron` chooses either.
  */
 export function builderRuntime(platform: string, arch: string, env: Record<string, string | undefined> = {}): "bun" | "electron" {
   const asked = env.AI_SPACE_BUILDER?.trim();
   if (asked === "bun" || asked === "electron") return asked;
-  return platform === "linux" && arch === "arm64" ? "electron" : "bun";
+  void arch;
+  return platform === "linux" ? "electron" : "bun";
 }
 
 /** electron-builder under Electron as Node, with `c` written to a file it reads; returns what it made, one path a line. */
