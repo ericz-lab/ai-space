@@ -253,6 +253,7 @@ export default function Library({
         onUse={() => use(e)}
         showPop={!!details}
         className={`lib-tile ${e.kind}${!opens && !e.href ? " off" : ""}`}
+        entry={e.key}
       >
         {details?.(e.key)}
       </Tile>

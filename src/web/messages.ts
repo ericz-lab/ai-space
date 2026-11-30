@@ -416,6 +416,7 @@ const en = {
   "uninstall.zoneHint": "drop an app here to stop its service and remove it from the space; its data stays",
 
   "settings.title": "Settings",
+  "settings.group.space": "This Space",
   "settings.section.general": "General",
   "settings.section.appearance": "Appearance",
   "settings.section.models": "Models",
@@ -1726,6 +1727,7 @@ const zh: Record<Key, string> = {
   "uninstall.zoneHint": "把应用拖到这里以停止其服务并从空间移除；数据保留",
 
   "settings.title": "设置",
+  "settings.group.space": "这个 Space",
   "settings.section.general": "通用",
   "settings.section.appearance": "外观",
   "settings.section.models": "模型",

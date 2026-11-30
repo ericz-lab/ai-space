@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { Key } from "./i18n.ts";
+import { type HostGroup, hostKey, isSectionName } from "./settings-host.ts";
 
 // The settings dialog's sections: a list on the left, one section's cards on the right.
 export type SettingsSection = "general" | "appearance" | "models" | "gateway" | "automation" | "feedback" | "usage" | "status" | "packages" | "account";
@@ -38,26 +39,44 @@ export const SectionIcon = ({ name }: { name: SettingsSection }) => (
 );
 
 const STORE = "settings-section";
-/** The section shown last, so reopening the dialog lands where the person left it. */
-export function savedSection(sections: SettingsSection[]): SettingsSection {
+/**
+ * The section shown last, so reopening the settings lands where the person left it: a Space's
+ * section or a host's (`client:voice`, settings-host.ts). What is stored is only a name; whether
+ * it is still there is `shownSection`'s to decide, so a section that went away falls back sanely.
+ */
+export function savedSection(): string | null {
   try {
-    const s = localStorage.getItem(STORE) as SettingsSection | null;
-    if (s && sections.includes(s)) return s;
+    const s = localStorage.getItem(STORE);
+    if (isSectionName(s)) return s;
   } catch { /* storage blocked */ }
-  return sections[0]!;
+  return null;
 }
-export function saveSection(s: SettingsSection): void {
+export function saveSection(s: string): void {
   try { localStorage.setItem(STORE, s); } catch { /* storage blocked */ }
 }
 
-export function SettingsNav({ sections, current, onPick, t }: { sections: SettingsSection[]; current: SettingsSection; onPick: (s: SettingsSection) => void; t: (k: Key) => string }) {
+/**
+ * The navigation: the Space's own sections, then each group a host adds (settings-host.ts) under
+ * its title, its items with the host's icons (drawn in the text's colour), and the host's note.
+ * With host groups the Space's sections get a title of their own too, so the two are told apart.
+ */
+export function SettingsNav({ sections, current, onPick, t, groups = [] }: { sections: SettingsSection[]; current: string; onPick: (s: string) => void; t: (k: Key) => string; groups?: HostGroup[] }) {
+  const item = (key: string, icon: ReactNode, label: string) => (
+    <button key={key} className={key === current ? "on" : ""} aria-current={key === current ? "page" : undefined} data-section={key} onClick={() => onPick(key)}>
+      {icon}
+      <span>{label}</span>
+    </button>
+  );
   return (
-    <nav className="setnav" aria-label={t("settings.title")}>
-      {sections.map((s) => (
-        <button key={s} className={s === current ? "on" : ""} aria-current={s === current ? "page" : undefined} onClick={() => onPick(s)}>
-          <SectionIcon name={s} />
-          <span>{t(SECTION_LABEL[s])}</span>
-        </button>
+    <nav className={`setnav${groups.length ? " grouped" : ""}`} aria-label={t("settings.title")}>
+      {groups.length > 0 && <h4 className="setnav-group">{t("settings.group.space")}</h4>}
+      {sections.map((s) => item(s, <SectionIcon name={s} />, t(SECTION_LABEL[s])))}
+      {groups.map((g) => (
+        <div key={g.id} className="setnav-host" role="group" aria-label={g.title}>
+          <h4 className="setnav-group">{g.title}</h4>
+          {g.items.map((i) => item(hostKey(g.id, i.id), i.icon ? <span className="setnav-icon" aria-hidden="true" style={{ WebkitMaskImage: `url("${i.icon}")`, maskImage: `url("${i.icon}")` }} /> : <span className="setnav-icon blank" aria-hidden="true" />, i.title))}
+          {g.note && <p className="setnav-note">{g.note}</p>}
+        </div>
       ))}
     </nav>
   );

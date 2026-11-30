@@ -312,6 +312,15 @@ h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 
 .setnav button svg { flex: none; }
 .setnav button:hover { color: var(--text); background: color-mix(in srgb, var(--text) 5%, transparent); }
 .setnav button.on { color: var(--text); background: color-mix(in srgb, var(--text) 10%, transparent); font-weight: 500; }
+/* Groups a host adds (settings-host.ts): a title over each, the host's icons drawn as masks in the
+   text's colour, and the host's note under its items. */
+.setnav-group { margin: 10px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; color: var(--faint); }
+.setnav-group:first-child { margin-top: 2px; }
+.setnav-host { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--hairline); }
+.setnav-icon { flex: none; width: 16px; height: 16px; background: currentColor; -webkit-mask: center / 16px 16px no-repeat; mask: center / 16px 16px no-repeat; }
+.setnav-icon.blank { background: none; }
+.setnav button span:not(.setnav-icon) { overflow: hidden; text-overflow: ellipsis; }
+.setnav-note { margin: 8px 10px 0; font-size: 11px; line-height: 1.45; color: var(--faint); white-space: normal; }
 .panel.settings .setbody { padding: 4px 20px calc(20px + env(safe-area-inset-bottom)) 8px; }
 .setpage-title { margin: 6px 2px 12px; font-size: 13px; font-weight: 500; color: var(--muted); }
 .setcard {
@@ -437,6 +446,8 @@ button.gw-chip { cursor: pointer; }
   .setlayout { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .setnav { flex-direction: row; overflow-x: auto; overflow-y: hidden; padding: 0 12px 8px; border-bottom: 1px solid var(--hairline); scrollbar-width: none; }
   .setnav button { width: auto; flex: none; }
+  .setnav-group, .setnav-note { display: none; }
+  .setnav-host { flex-direction: row; margin: 0 0 0 6px; padding: 0 0 0 6px; border-top: none; border-left: 1px solid var(--hairline); }
   .panel.settings .setbody { padding: 4px 12px calc(20px + env(safe-area-inset-bottom)); }
 }
 .panel-head {

@@ -7,7 +7,8 @@ import GatewaySettings from "./GatewaySettings.tsx";
 import ModelPreference from "./ModelPreference.tsx";
 import { AccountSettings, loadAuth } from "./Auth.tsx";
 import Chat, { type Ask, type Draft } from "./Chat.tsx";
-import { PAGE, chatHref, linkedAgent, pageAgent, pageHref, pageSession, type PageLink, type PanelLink, parsePageLink, parsePanelLink } from "./panel-link.ts";
+import { PAGE, chatHref, linkedAgent, pageAgent, pageHref, pageSection, pageSession, type PageLink, type PanelLink, parsePageLink, parsePanelLink } from "./panel-link.ts";
+import { HOST_EVENT, hostGroups, hostItem, shownSection } from "./settings-host.ts";
 import Pet, { BUILTIN, DEFAULT_PET } from "./Pet.tsx";
 import PetField from "./PetField.tsx";
 import Tasks from "./Tasks.tsx";
@@ -87,6 +88,28 @@ function Backdrop() {
       )}
     </div>
   );
+}
+
+/**
+ * A section a host draws (settings-host.ts): an empty element handed to the host while it is
+ * shown, taken back when it goes. The panel puts nothing in it.
+ */
+function HostSection({ section }: { section: string }) {
+  const el = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const host = window.__panelHost?.settings;
+    const node = el.current;
+    if (!host || !node) return;
+    try {
+      host.mount(node, section);
+    } catch { /* the host's own failure leaves the section empty */ }
+    return () => {
+      try {
+        host.unmount(node);
+      } catch { /* as above */ }
+    };
+  }, [section]);
+  return <div ref={el} className="sethost" data-section={section} />;
 }
 
 /** `onLang` changes the language of the whole page; the root (main.tsx) owns the value and provides it. */
@@ -190,8 +213,28 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     if (setsOpen) void loadAuth().then((s) => setHasAccount(s.mode === "builtin" && !!s.signedIn)).catch(() => {});
   }, [setsOpen]);
   const setSections: SettingsSection[] = ["general", "appearance", "models", "gateway", "automation", "feedback", "usage", "status", "packages", ...(hasAccount ? ["account" as const] : [])];
-  const [setSectionPicked, setSetSection] = useState<SettingsSection>(() => savedSection([...setSections, "account"]));
-  const setSection = setSections.includes(setSectionPicked) ? setSectionPicked : "general";
+  // What a host adds to the navigation (settings-host.ts; the desktop client's own sections), none in a browser.
+  const [hostSets, setHostSets] = useState(hostGroups);
+  useEffect(() => {
+    const read = () => setHostSets(hostGroups());
+    window.addEventListener(HOST_EVENT, read);
+    read();
+    return () => window.removeEventListener(HOST_EVENT, read);
+  }, []);
+  // The section asked for: the page's address (`?section=`, read once and dropped from it, so a
+  // reload shows the section shown last), else the one shown last; shown as `shownSection` decides.
+  const [setSectionPicked, setSetSection] = useState<string>(() => {
+    const asked = pageSection(location.search);
+    if (asked) {
+      const q = new URLSearchParams(location.search);
+      q.delete("section");
+      history.replaceState(history.state, "", `${location.pathname}?${q.toString()}${location.hash}`);
+    }
+    return asked ?? savedSection() ?? "general";
+  });
+  const setSection = shownSection(setSectionPicked, setSections, hostSets);
+  const hostShown = hostItem(hostSets, setSection);
+  const ownSection = (hostShown ? "general" : setSection) as SettingsSection;
   const [settingsPage, setSettingsPageRaw] = useState<"appModels" | "tasks" | "events" | "usage" | "activity" | null>(null);
   // The app whose model page Settings shows: the Models section lists the apps itself, and a click
   // opens that app's page as the section's sub-page, so back returns to the list.
@@ -207,7 +250,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     setAppModelsApp(app);
     setSettingsPageRaw(app ? "appModels" : null);
   };
-  const pickSection = (s: SettingsSection) => {
+  const pickSection = (s: string) => {
     setSettingsPage(null);
     setSetSection(s);
     saveSection(s);
@@ -296,6 +339,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     if (link.open !== "chat") {
       setLink(null);
       if (link.open === "orders" && link.order) setOrderFocus({ order: link.order, at: Date.now() });
+      if (link.open === "settings" && link.section) pickSection(link.section);
       setPanel(link.open);
       return;
     }
@@ -907,6 +951,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
         showPop={false}
         dragProps={drag}
         className="builtin"
+        entry={key}
         badge={b === "inbox" && inbox ? { n: inbox.unread, title: t("inbox.badge", { n: inbox.unread }) } : b === "store" && storeUpdates ? { n: storeUpdates, title: t("store.badge", { n: storeUpdates }) } : undefined}
       />
     );
@@ -925,6 +970,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       showPop={false}
       dragProps={drag}
       stale={p.stale}
+      entry={key}
     />
   );
   const agentTile = (a: AgentInfo, key: string, onRemove: () => void, drag: DragProps) => (
@@ -941,6 +987,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       dragProps={drag}
       corner={a.app !== "space" && a.appIcon !== a.avatar ? a.appIcon : undefined}
       className="agent"
+      entry={key}
     />
   );
   const renderScreen = (s: Screen) => {
@@ -1152,11 +1199,11 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
               </button>
             </div>
             <div className="setlayout">
-              <SettingsNav sections={setSections} current={setSection} onPick={pickSection} t={t} />
+              <SettingsNav sections={setSections} current={setSection} onPick={pickSection} t={t} groups={hostSets} />
               <div className="setbody" key={settingsPage ?? setSection}>
                 {settingsPage ? <>
                   <button className="setpage-back" onClick={() => (settingsPage === "tasks" && tasksApp ? setTasksApp(null) : setSettingsPage(null))}>
-                    <span aria-hidden="true">‹</span> {settingsPage === "tasks" && tasksApp ? t("tasks.title") : t(SECTION_LABEL[setSection])}
+                    <span aria-hidden="true">‹</span> {settingsPage === "tasks" && tasksApp ? t("tasks.title") : t(SECTION_LABEL[ownSection])}
                   </button>
                   {settingsPage === "usage" && <Usage />}
                   {settingsPage === "activity" && <Activity nameOf={nameOf} />}
@@ -1164,7 +1211,8 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
                   {settingsPage === "tasks" && <Tasks open embedded onClose={close} selected={tasksApp} onSelect={setTasksApp} />}
                   {settingsPage === "events" && <Events />}
                 </> : <>
-                <h3 className="setpage-title">{t(SECTION_LABEL[setSection])}</h3>
+                <h3 className="setpage-title">{hostShown ? hostShown.item.title : t(SECTION_LABEL[ownSection])}</h3>
+                {hostShown && <HostSection key={setSection} section={setSection} />}
                 {setSection === "general" && (
                   <div className="setcard">
                     <label className="setrow">

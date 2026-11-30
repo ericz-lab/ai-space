@@ -35,6 +35,7 @@ export function Tile({
   corner,
   badge,
   className,
+  entry,
   children,
 }: {
   icon: string;
@@ -56,6 +57,8 @@ export function Tile({
   /** A count over the icon's top-right corner (the inbox's unread threads); hidden when empty. */
   badge?: { n: number; title: string };
   className?: string;
+  /** The entry's key (`builtin:settings`, `app:notes`), on the tile as `data-entry` for whatever finds tiles without reading their words. */
+  entry?: string;
   children?: ReactNode;
 }) {
   // onOpen wins over href: agent tiles open the chat window; links move into the pop-over.
@@ -101,6 +104,7 @@ export function Tile({
   };
   const common = {
     className: `tile${stale ? " stale" : ""}${className ? ` ${className}` : ""}`,
+    ...(entry ? { "data-entry": entry } : {}),
     ...(dragProps as object),
     onMouseLeave: () => setPopHidden(false),
     onClick: activate,
