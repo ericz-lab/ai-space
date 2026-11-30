@@ -77,6 +77,11 @@ jobs:
         include:
           - runner: ubuntu-24.04
             os: linux
+          # Linux arm64 too, on its own CPU: a release builds it there, and electron-builder runs on
+          # Electron's Node on it (package.ts builderRuntime) because Bun's streams stall there.
+          - runner: ubuntu-24.04-arm
+            os: linux-arm64
+            args: --arch arm64
           - runner: macos-26
             os: macos
           - runner: windows-2025
@@ -110,7 +115,9 @@ jobs:
         # Chromium's sandbox, which Ubuntu 24.04's AppArmor keeps from unprivileged user namespaces.
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}bun release/electron.ts --dir
+      - name: package
+        timeout-minutes: 15
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}bun release/electron.ts --dir ${{ matrix.args }} </dev/null
 
   # The floating ball and the hold-to-speak key on each system, in a real client on the runner's own
   # desktop (dev/desktop-selftest.ts, docs/electron-desktop.md#per-system-support): the ball's window
