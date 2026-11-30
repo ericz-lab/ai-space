@@ -242,7 +242,7 @@ function show(route: string): void {
   const was = hub.get().route;
   // The panel shown again over an app's tab (where threads may have been read): it reads its counts again.
   if (r === "/" && was !== "/") freshen(selected);
-  // A tab frozen under the screen switcher is put back whatever comes to the front.
+  // A tab frozen under a card of the window's page is put back whatever comes to the front.
   views.thaw();
   const id = r.startsWith("/app/") ? decodeURIComponent(r.slice(5)) : null;
   // The panel's document shows the page of a page tab, and leaves it for the Panel (`#screen`); an app's tab covers it as it is.
@@ -348,7 +348,7 @@ function openSettings(section: ClientSection | null = null, tries = 0): void {
     return;
   }
   if (section && settings.preferencesSection !== section) void ctx.settings.set({ preferencesSection: section });
-  // No section named (the gear, Settings…): the Desktop Client page's top.
+  // No section named (Settings…): the Desktop Client page's top.
   if (place === "tab" && sp) return perform({ kind: "page", page: "settings", search: `?page=settings&section=${encodeURIComponent(tabSection(section))}` }, sp.conn.id);
   show(section ? `/settings/${section}` : "/settings");
   showWindow();
@@ -585,7 +585,7 @@ function shownTab(): string | undefined {
 }
 
 register("about", () => app.showAboutPanel());
-// Settings… (the app menu, ⌘, , the tray, the bar's gear): Settings at the client's own sections.
+// Settings… (the app menu, ⌘, , the tray): Settings at the client's own sections.
 register("preferences", () => openSettings());
 register("edit-connections", () => openSettings("connections"));
 register("quit", () => {
@@ -758,8 +758,7 @@ ipc.handle("window.control", (e, action) => {
   else if (action === "close") w.close();
 });
 ipc.handle("panel.page", (_e, to) => {
-  if (to === "library" || to === "screens" || to === "new-screen") return runPanel({ page: to });
-  if (typeof to === "number" && Number.isInteger(to) && to >= 1 && to <= 999) runPanel({ screen: to });
+  if (to === "library" || to === "screens") runPanel({ page: to });
 });
 // The mode picked in a panel's own Settings becomes the client's (Settings › Appearance), which
 // every other panel then takes (`pushMode`), so the window, its bar, Quick Chat and the ornaments follow.
@@ -1661,24 +1660,9 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     if (process.env.AI_SPACE_FLICKER_JSON) await writeFile(process.env.AI_SPACE_FLICKER_JSON, JSON.stringify(r.transitions.map((t) => ({ label: t.label, flashes: t.flashes, settledMs: t.settledMs, frames: t.frames.map((f) => `${Math.round(f.t)}:${f.verdict}:${f.dPrev.toFixed(1)}/${f.dFinal.toFixed(1)}/${f.flatness.toFixed(1)}`) }))));
     return { ok: r.ok, detail: r.detail };
   }
-  if (name === "switcher") {
-    // The Panel tab's screen switcher open under the pointer, for its picture.
-    const shell = (code: string) => win!.webContents.executeJavaScript(code);
-    const r = (await shell(`(() => { const r = document.querySelector('.dk-tab-home')?.getBoundingClientRect(); return r ? [r.left + r.width / 2, r.top + r.height / 2] : null; })()`)) as [number, number] | null;
-    let shown = "closed";
-    // The panel may still be sending what its screens hold: the pointer comes again until it opens.
-    for (let i = 0; i < 6 && shown === "closed" && r; i++) {
-      win!.webContents.sendInputEvent({ type: "mouseMove", x: 500, y: 520 });
-      await sleep(250);
-      win!.webContents.sendInputEvent({ type: "mouseMove", x: Math.round(r[0]), y: Math.round(r[1]) });
-      await sleep(600);
-      shown = String(await shell(`(() => { const c = document.querySelector('.dk-screens'); return c ? c.querySelectorAll('.dk-shot:not(.dk-shot-new)').length + ' previews' : 'closed'; })()`));
-    }
-    return { ok: shown !== "closed", detail: shown };
-  }
   if (name === "screens") {
     // The Library and the Panel as two entries of the bar: the Panel's screens move with the menu's
-    // Previous/Next Page, a swipe and the Panel tab's screen switcher, never into the library.
+    // Previous/Next Page and a swipe, never into the library; the menu's New Screen adds one.
     const js = (code: string) => panelFrame()?.executeJavaScript(code);
     const shell = (code: string) => win!.webContents.executeJavaScript(code);
     const where = async () => {
@@ -1694,21 +1678,8 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
       out.push(`${label}: ${w}`);
       return w;
     };
-    // The pointer, as a person moves it: onto the Panel tab, and away over the page.
-    const pointAt = async (sel: string) => {
-      const r = (await shell(`(() => { const r = document.querySelector(${JSON.stringify(sel)})?.getBoundingClientRect(); return r ? [r.left + r.width / 2, r.top + r.height / 2] : null; })()`)) as [number, number] | null;
-      if (r) win!.webContents.sendInputEvent({ type: "mouseMove", x: Math.round(r[0]), y: Math.round(r[1]) });
-      return !!r;
-    };
-    const away = () => win!.webContents.sendInputEvent({ type: "mouseMove", x: 500, y: 520 });
-    const card = async () => String(await shell(`(() => { const c = document.querySelector('.dk-screens'); if (!c) return 'closed'; const shots = [...c.querySelectorAll('.dk-shot:not(.dk-shot-new)')]; return shots.length + ' previews (' + shots.map((s) => s.querySelectorAll('.dk-shot-tile').length + 't' + s.querySelectorAll('.dk-shot-widget').length + 'w' + (s.classList.contains('on') ? '*' : '')).join(' ') + ')' + (c.querySelector('.dk-shot-new') ? ' +' : ''); })()`));
-    const hover = async () => {
-      away();
-      await sleep(300);
-      await pointAt(".dk-tab-home");
-      await sleep(450);
-      return card();
-    };
+    // The Panel tab is a plain tab: nothing opens under it, on the pointer or on a click.
+    const under = async () => String(await shell(`(() => { const b = document.querySelector('.dk-tab-home .dk-tab-main'); return [b?.hasAttribute('aria-haspopup') ? 'popup' : '', b?.hasAttribute('aria-expanded') ? 'expanded' : '', document.querySelector('.dk-settings-btn') ? 'gear' : ''].filter(Boolean).join(',') || 'plain'; })()`));
     const chrome = String(await js(`[document.querySelector('.dock') ? 'dock' : '', document.querySelector('.screens-hint') ? 'hint' : '', document.querySelector('.edge.left') ? 'left edge' : ''].filter(Boolean).join(',') || 'none'`));
     out.push(`panel's own dock, hint, left edge at home: ${chrome}`);
     const start = await where();
@@ -1721,58 +1692,22 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     const libKey = await step("→ in the library", () => js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`));
     const lib2 = await step("Library (menu)", () => runCommand("home"), 1200);
     const back = await step("bar's Panel", () => shell(`document.querySelector('.dk-tab-home .dk-tab-main').click()`), 1200);
-    // The screen switcher: the pointer resting on the Panel tab opens it; a preview shows its screen.
-    const quick = await (async () => {
-      await pointAt(".dk-tab-home");
-      await sleep(60);
-      return card();
-    })();
-    out.push(`switcher 60 ms after the pointer came: ${quick}`);
-    const opened = await hover();
-    out.push(`switcher on hover: ${opened}`);
-    const picked = await step("switcher preview 2", () => shell(`document.querySelectorAll('.dk-screens .dk-shot')[1]?.click()`));
-    const closedAfterPick = await card();
+    const plain = await under();
+    out.push(`the Panel tab: ${plain}`);
+    const again = await step("bar's Panel with the Panel in front", () => shell(`document.querySelector('.dk-tab-home .dk-tab-main').click()`));
+    const next2 = await step("Next Page", () => runCommand("next-page"));
     // A two-finger swipe to the right (wheel deltas to the left), then to the left.
-    away();
     const wheel = (dx: number) => js(`(async () => { for (let i = 0; i < 12; i++) { document.querySelector('.shell').dispatchEvent(new WheelEvent('wheel', { deltaX: ${dx}, deltaY: 0, bubbles: true })); await new Promise((r) => setTimeout(r, 16)); } })()`);
     const swipeBack = await step("swipe right", () => wheel(-25));
     const swipeNext = await step("swipe left", () => wheel(25));
     const made = await step("New Screen (menu)", () => runCommand("new-screen"), 1200);
-    // ＋ in the switcher makes a screen and shows it; the switcher then has one more preview.
-    await hover();
-    const plus = await step("switcher ＋", () => shell(`document.querySelector('.dk-screens .dk-shot-new')?.click()`), 1200);
-    const four = await hover();
-    out.push(`switcher after ＋: ${four}`);
-    // Escape closes it; the pointer leaving closes it too.
-    await shell(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-    await sleep(200);
-    const esc = await card();
-    out.push(`after Escape: ${esc}`);
-    away();
-    await sleep(300);
-    await hover();
-    away();
-    await sleep(500);
-    const left = await card();
-    out.push(`pointer gone: ${left}`);
-    // A click on the Panel tab while the Panel is in front opens it too.
-    await shell(`document.querySelector('.dk-tab-home .dk-tab-main').click()`);
-    await sleep(300);
-    const clickOpen = await card();
-    out.push(`click on the active Panel tab: ${clickOpen}`);
-    await shell(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-    // An app's tab in front: neither entry is marked; the switcher opens over the tab (its picture)
-    // and a preview brings the Panel to that screen.
+    // An app's tab in front: neither entry is marked; the bar's Panel brings the Panel back, at the screen it showed.
     const sp2 = spaces.get(selected)!;
     const entry = sp2.monitor.apps.find((a) => a.ref === "notes");
     if (entry) perform(openEntry(entry, { space: sp2.conn.url, lang: lang(), apps: sp2.monitor.apps }), sp2.conn.id);
     const inTab = await step("an app's tab", () => undefined, 1500);
-    const overTab = await hover();
-    const frozenShown = (await shell(`!!document.querySelector('.dk-view-frozen')`)) === true;
-    out.push(`switcher over the tab: ${overTab}, tab's picture ${frozenShown}`);
-    const fromTabPick = await step("switcher preview 1 from the tab", () => shell(`document.querySelectorAll('.dk-screens .dk-shot')[0]?.click()`), 1200);
-    const routeAfterPick = hub.get().route;
-    away();
+    const fromTabPanel = await step("bar's Panel from the tab", () => shell(`document.querySelector('.dk-tab-home .dk-tab-main').click()`), 1200);
+    const routeAfterPanel = hub.get().route;
     if (entry) perform(openEntry(entry, { space: sp2.conn.url, lang: lang(), apps: sp2.monitor.apps }), sp2.conn.id);
     await sleep(1200);
     const fromTab = await step("Library (menu) from the tab", () => runCommand("home"), 1500);
@@ -1787,23 +1722,15 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
       libKey === lib &&
       lib2 === lib &&
       back === start &&
-      quick === "closed" &&
-      /^2 previews \(\d+t\d+w\* \d+t\d+w\) \+$/.test(opened) &&
-      picked === next &&
-      closedAfterPick === "closed" &&
+      plain === "plain" &&
+      again === start &&
+      next2 === next &&
       swipeBack === start &&
       swipeNext === next &&
       made === "2 [panel]" &&
-      plus === "3 [panel]" &&
-      /^4 previews .*\+$/.test(four) &&
-      esc === "closed" &&
-      left === "closed" &&
-      clickOpen.startsWith("4 previews") &&
       /\[\]$/.test(inTab) &&
-      overTab.startsWith("4 previews") &&
-      frozenShown &&
-      fromTabPick === "0 [panel]" &&
-      routeAfterPick === "/" &&
+      fromTabPanel === "2 [panel]" &&
+      routeAfterPanel === "/" &&
       fromTab.startsWith("library [library");
     return { ok, detail: out.join("; ") };
   }
@@ -1834,7 +1761,7 @@ async function cdpClick(w: Electron.WebContents, at: string | [number, number]):
  */
 /**
  * The client's settings in the Settings tab (docs/electron-desktop.md#settings), as a person reaches
- * them: the bar's gear, ⌘, , the app menu's Settings… and the Settings tile all end in the one tab of
+ * them: Settings… (the "preferences" command the menu and the tray run), ⌘, , the app menu's item and the Settings tile all end in the one tab of
  * the Space; each of the client's sections there shows its own content; a switch and a choice reach
  * the main process; every place that named a section lands on it; no other page has the bridge.
  */
@@ -1869,9 +1796,9 @@ async function driveSettings(sp: Space): Promise<{ ok: boolean; detail: string }
     note(how, there && ones() === 1 && same, `→ route ${hub.get().route}, section ${key}, tabs ${ones()}${same ? "" : `, ${contentsCount() - contents0} new pages`}`);
   };
 
-  // The bar's gear (the window's own page): the tab at the client's section shown last (General, at first).
-  const gear = await personClick(win!.webContents, `document.querySelector('.dk-settings-btn')`);
-  await inTab(`bar gear (${gear})`, CLIENT_PAGE_KEY);
+  // Settings… (the app menu's, the tray's): the tab at the Desktop Client page.
+  runCommand("preferences");
+  await inTab("Settings… (preferences)", CLIENT_PAGE_KEY);
   const nav = JSON.parse(String(await js(`JSON.stringify([...document.querySelectorAll('.setnav button[data-section]')].map((b) => b.dataset.section))`))) as string[];
   note("one Desktop Client item, last in the nav", nav.filter((k) => k.includes(":")).join() === CLIENT_PAGE_KEY && nav.at(-1) === CLIENT_PAGE_KEY && !(await js(`!!document.querySelector('.setnav h4')`)), nav.join(","));
   note("the Space's own sections above it", nav.length - 1 >= 5, String(nav.length - 1));
@@ -1998,8 +1925,8 @@ async function driveSettings(sp: Space): Promise<{ ok: boolean; detail: string }
 }
 
 /**
- * The client's settings with no Space to show them (none saved, signed out, out of reach): the bar's
- * gear and Settings… open the window's own Settings page, Connections and This Computer's Space among it.
+ * The client's settings with no Space to show them (none saved, signed out, out of reach):
+ * Settings… opens the window's own Settings page, Connections and This Computer's Space among it.
  */
 async function driveSettingsAlone(): Promise<{ ok: boolean; detail: string }> {
   const out: string[] = [];
@@ -2011,9 +1938,10 @@ async function driveSettingsAlone(): Promise<{ ok: boolean; detail: string }> {
   const shell = (code: string) => within(win!.webContents.executeJavaScript(code), 3000);
   const status = spaces.get(selected)?.monitor.status.kind ?? "no Space";
   await sleep(1500);
-  const gear = await personClick(win!.webContents, `document.querySelector('.dk-settings-btn')`);
+  const was = hub.get().route;
+  runCommand("preferences");
   await sleep(1200);
-  note(`(${status}, route was ${hub.get().route}) bar gear (${gear})`, hub.get().route.startsWith("/settings/") && views.list(selected).length === 0, `→ ${hub.get().route}`);
+  note(`(${status}, route was ${was}) Settings…`, hub.get().route === "/settings" && views.list(selected).length === 0, `→ ${hub.get().route}`);
   for (const id of ["connections", "local-space", "general", "desk-pet"] as const) {
     go(`/settings/${id}`);
     await sleep(800);
@@ -2023,11 +1951,6 @@ async function driveSettingsAlone(): Promise<{ ok: boolean; detail: string }> {
   // Nothing merged into a Space's section is out of reach here: the language row is the client's own.
   const langRow = Boolean(await shell(`!!document.querySelector('.sethost [data-client-section="general"] select option[value="system"]')`));
   note("language and appearance here", langRow);
-  go("/");
-  await sleep(400);
-  runCommand("preferences");
-  await sleep(800);
-  note("Settings…", hub.get().route === "/settings", `→ ${hub.get().route}`);
   // The picture: Connections, where a Space is added or signed in again.
   go("/settings/connections");
   await sleep(800);

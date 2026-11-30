@@ -37,15 +37,6 @@ function tokens(): Record<string, string> {
 
 let lastMode: Mode = savedMode(localStorage);
 let lastSent = "";
-/** What each screen holds (src/web/host-preview.ts), as the panel wrote it on its root. */
-function preview(): unknown {
-  try {
-    return JSON.parse(root.dataset.panelPreview ?? "null");
-  } catch {
-    return null;
-  }
-}
-
 /** The built-in pages open (src/web/App.tsx `data-panel-pages`), or null before the panel has said. */
 function pages(): unknown {
   if (root.dataset.panelPages === undefined) return null;
@@ -74,7 +65,6 @@ function report(): void {
     type: "aispace-panel",
     page: root.dataset.panelPage ?? null,
     screens: Number(root.dataset.panelScreens ?? 0),
-    preview: preview(),
     // The built-in pages open in this document and the one in front (src/web/host-pages.ts): the bar's tabs.
     pages: pages(),
     // This document (a reload is another): its first word on its pages is not a close of the last one's.
@@ -100,7 +90,7 @@ const soon = () => {
     report();
   }, 0);
 };
-new MutationObserver(soon).observe(root, { attributes: true, attributeFilter: ["style", "data-theme", "data-panel-page", "data-panel-screens", "data-panel-preview", "data-panel-pages", "data-panel-front"] });
+new MutationObserver(soon).observe(root, { attributes: true, attributeFilter: ["style", "data-theme", "data-panel-page", "data-panel-screens", "data-panel-pages", "data-panel-front"] });
 // A mode picked while the scheme stays the same paints nothing new: the select's change says it.
 document.addEventListener("change", soon, true);
 document.addEventListener("click", soon, true);

@@ -2,8 +2,8 @@
  * The `flicker` flow (`--drive=flicker`, dev/flicker.ts; docs/electron-desktop.md#no-flashes-between-pages):
  * the window recorded as the system composites it, the bar, the panel's frame and the tabs' views
  * together, while it is driven through every change of page a person makes (a built-in's tab opened
- * from a tile, first and again, a page of the panel's own document; an app's tab; a tab to the Library and to the Panel, by a click and
- * through the screen switcher; the Library and the Panel; one tab to another; a tab closed). Each
+ * from a tile, first and again, a page of the panel's own document; an app's tab; a tab to the Library and to the Panel, by a click;
+ * the Library and the Panel; one tab to another; a tab closed). Each
  * change is judged frame by frame (src/shared/flicker.ts `judge`): any frame that is neither the
  * picture before nor the one after, nor on the way between them, is a flash, and the flow fails.
  *
@@ -268,27 +268,9 @@ export async function driveFlicker(d: FlickerDeps, o: { slow: boolean; theme: st
     await measure("Notes tab → Settings tab (bar)", () => clickAt(tabAt("Settings")), { expect: tabRoute("builtin:settings") });
     await measure("Settings tab → Notes tab (bar)", () => clickAt(tabAt(notes())), { expect: /^\/app\/.*notes/ });
 
-    // ---- the screen switcher over a tab: the pointer rests on the Panel tab, then a click on it
-    await away();
-    await measure("pointer on the Panel tab over a tab (switcher opens)", async () => {
-      const p = await barAt(".dk-tab-home .dk-tab-main");
-      if (!p) return false;
-      await mouse("mouseMoved", p[0], p[1]);
-      return true;
-    }, { expect: /^\/app\/.*notes/ });
-    await measure("click on the Panel tab with the switcher open", () => clickAt(barAt(".dk-tab-home .dk-tab-main")), { expect: PANEL });
-    await away();
+    // ---- the Panel between two tabs, so Settings is in front when it is closed
+    await measure("Notes tab → Panel (bar), again", () => clickAt(barAt(".dk-tab-home .dk-tab-main")), { expect: PANEL });
     await measure("Panel → Settings tab (bar)", () => clickAt(tabAt("Settings")), { expect: tabRoute("builtin:settings") });
-    await measure("pointer on the Panel tab over a tab again (switcher opens)", async () => {
-      const p = await barAt(".dk-tab-home .dk-tab-main");
-      if (!p) return false;
-      await mouse("mouseMoved", p[0], p[1]);
-      return true;
-    }, { expect: tabRoute("builtin:settings") });
-    await measure("pointer away from the switcher (it closes, the tab comes back)", async () => {
-      await away();
-      return true;
-    }, { expect: tabRoute("builtin:settings") });
 
     // ---- a tab closed with ✕: the next tab, then the panel
     await measure("close the Settings tab with ✕ (Notes in front)", () => clickAt(closeAt("Settings")), { expect: /^\/app\/.*notes/ });

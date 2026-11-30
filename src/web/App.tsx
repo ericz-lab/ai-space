@@ -26,7 +26,6 @@ import Omnibox from "./Omnibox.tsx";
 import Shortcuts from "./Shortcuts.tsx";
 import Store from "./Store.tsx";
 import ScreenNav, { PhoneNav } from "./ScreenNav.tsx";
-import { hostPreview } from "./host-preview.ts";
 import { BUILTINS, type Builtin, HOME, type Screen, addScreen, entryKey, move, parseKey, pin, removeScreen, seedScreens, unpin } from "./screens.ts";
 import { canonicalItems, groupAgents, groupById, groupOf, preferredMachine } from "./agent-groups.ts";
 import { BUILTIN_ICONS, fmtDuration, getJson, recordOpen, relTime, repoUrl, sendJson, type AgentInfo, type AppInfo, type BuiltinIcons, type InboxSummary, type UsageKind, type UsageRow, type WidgetInfo } from "./api.ts";
@@ -130,8 +129,7 @@ const IN_PHONE_APP = typeof navigator !== "undefined" && /\bAISpaceMobile\//.tes
  * runs. The library then leaves the row: the arrows, a swipe and the edges move between the screens
  * only, and the library is reached by a page link (`#library`). The dock and its hint are not drawn,
  * and the root says where the page is (`data-panel-page`: "library" or the screen's index;
- * `data-panel-screens`: how many; `data-panel-preview`: what each screen holds, host-preview.ts)
- * for the host to show. Without the attribute nothing changes. A built-in tile is a page of its
+ * `data-panel-screens`: how many) for the host to show. Without the attribute nothing changes. A built-in tile is a page of its
  * own there too (`BUILTIN_PAGES`): the host makes the new tab it asks for one of its own tabs.
  */
 const HOST_NAV = typeof document !== "undefined" && document.documentElement.dataset.panelHost === "desktop";
@@ -956,11 +954,6 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   // the screens' own tiles, and not in add mode.
   const builtinText = (b: Builtin) =>
     b === "store" ? { title: t("store.title"), blurb: t("store.blurb"), fallback: "🛍️" } : b === "orders" ? { title: t("orders.title"), blurb: t("orders.blurb"), fallback: "📜" } : b === "inbox" ? { title: t("inbox.title"), blurb: t("inbox.blurb"), fallback: "📥" } : b === "shortcuts" ? { title: t("sc.title"), blurb: t("sc.blurb"), fallback: "⚡" } : b === "terminal" ? { title: t("term.title"), blurb: t("term.blurb"), fallback: "⌨️" } : { title: t("settings.title"), blurb: t("settings.blurb"), fallback: "⚙️" };
-  // What each screen holds, for a host that draws previews of them (HOST_NAV; host-preview.ts).
-  useEffect(() => {
-    if (!HOST_NAV || !screens) return;
-    document.documentElement.dataset.panelPreview = JSON.stringify(hostPreview(screens, apps, agents, builtins, widgets, (b) => builtinText(b).title));
-  }, [screens, apps, agents, builtins, widgets, lang]);
   // A built-in page's tab is named after it, as an app's is.
   useEffect(() => {
     if (PAGE) document.title = `${PAGE === "chat" ? localized(lang, chatAgent).title : builtinText(PAGE).title} · ai-space`;

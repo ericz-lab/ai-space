@@ -51,7 +51,7 @@ type Shot = {
   wait?: number;
   /** A flow driven before the picture (src/main/index.ts `drive`). */
   drive?: string;
-  /** A second saved Space (for the switcher). */
+  /** A second saved Space (for the Space switcher). */
   two?: boolean;
   /** The Space runs on this computer, with an app on its own loopback port (fake-space.ts `local`). */
   local?: boolean;
@@ -63,8 +63,6 @@ type Shot = {
   extra?: string[];
   /** Saved client settings (config/desktop-settings.json). */
   settings?: Record<string, unknown>;
-  /** How many screens the fake Space's panel has (2 by default). */
-  screens?: number;
   /** A picture of Quick Chat in this state instead of the window (src/main/features/quick-chat.ts `shot`). */
   quickChat?: string;
   /**
@@ -79,7 +77,7 @@ type Shot = {
 async function shot(name: string, s: Shot): Promise<void> {
   if (only && !only.test(name)) return;
   const mode = s.mode ?? "ready";
-  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode, local: !!s.local, appOrigin: !!s.appOrigin, files: !!s.files, ...(s.screens ? { screens: s.screens } : {}), ...(s.latency ? { latency: s.latency } : {}) });
+  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode, local: !!s.local, appOrigin: !!s.appOrigin, files: !!s.files, ...(s.latency ? { latency: s.latency } : {}) });
   const userData = await mkdtemp(join(tmpdir(), "ai-space-shot-"));
   try {
     if (mode !== "none") {
@@ -204,8 +202,6 @@ for (const theme of ["light", "dark"] as const) {
   for (const state of ["running", "failed", "toast", "saved"]) await shot(`downloads-${state}-${theme}`, { theme, files: true, drive: `downloads-${state}`, wait: 300 });
   await shot(`settings-downloads-open-list-${theme}`, { theme, route: "/settings/downloads", wait: 2500, settings: { features: { downloads: { openList: true, ask: true } } } });
 }
-for (const theme of ["light", "dark"] as const)
-  for (const n of [1, 2, 6]) await shot(`screen-switcher-${n}-${theme}`, { theme, screens: n, drive: "switcher", wait: 300 });
 await shot("drive-screens", { drive: "screens" });
 await shot("drive-theme", { drive: "theme", theme: "settings", settings: { appearance: "light" } });
 await shot("drive-direct-local", { drive: "direct-local", local: true, extra: ["--fake-media"] });

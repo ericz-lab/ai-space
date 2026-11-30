@@ -10,14 +10,14 @@ import type { Key } from "../../shared/i18n.ts";
 import type { TabView } from "../../shared/state.ts";
 import { Card } from "./Panels.tsx";
 import { space, useShell } from "./bridge.ts";
-import { useFrozenView } from "./ScreenSwitcher.tsx";
+import { useFrozenView } from "./frozen-tab.ts";
 
 const PROBLEM: Record<LoadProblem, Key> = { offline: "pageOffline", signin: "pageSignIn", error: "pageError", crashed: "pageCrashedTitle", empty: "pageEmpty", hung: "pageHung" };
 
 export function ViewHost({ tab }: { tab?: TabView | undefined }) {
   const { w } = useShell();
   const ref = useRef<HTMLDivElement>(null);
-  // The tab's picture while the screen switcher is open over it (its view is off the window then).
+  // The tab's picture while a card of the window's page is open over it (its view is off the window then).
   const frozen = useFrozenView();
   useEffect(() => {
     const el = ref.current;

@@ -337,7 +337,7 @@ const parseCookies = (h: string | null) => Object.fromEntries((h ?? "").split(/;
 
 const FORWARDED = ["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"];
 
-export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean; mood?: FakeMood; screens?: number; appOrigin?: boolean; files?: boolean; latency?: number } = {}): FakeSpace {
+export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean; mood?: FakeMood; appOrigin?: boolean; files?: boolean; latency?: number } = {}): FakeSpace {
   const files: FakeFiles | undefined = o.files ? startFiles(() => spaceUrl) : undefined;
   const filesApp = files && { id: "files", name: "files", title: "Files", description: "Each way to download a file", icon: "🗂️", url: files.url, status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] };
   // The package app Decks' own origin (`appOrigin`): a ticket from the Space's entry becomes its cookie.
@@ -387,13 +387,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
   let screens: Screen[] = [
     { ...seeded[0]!, items: [...seeded[0]!.items.filter((k) => k !== "builtin:orders"), "widget:digest/today"] },
     { id: "desk", name: "", items: ["app:ai-design", "app:ledger", "builtin:orders", "app:digest", "widget:ledger/month"] },
-    // More screens when asked (the screen switcher's pictures): a few tiles each, some with a card.
-    ...Array.from({ length: Math.max(0, (o.screens ?? 2) - 2) }, (_, i) => ({
-      id: `more${i}`,
-      name: i === 1 ? "Reading" : "",
-      items: [...FIXTURE.apps.slice(i, i + 3 + (i % 3) * 2).map((a) => `app:${a.id}`), ...(i % 2 ? [] : [`widget:${FIXTURE.widgets[i % FIXTURE.widgets.length]!.id}`])],
-    })),
-  ].slice(0, Math.max(1, o.screens ?? 2));
+  ];
   const state = { mode: o.mode ?? "ready", unread: o.unread ?? 3, mood: o.mood ?? ("idle" as FakeMood) };
   // The real inbox's Orders thread: its link is the panel's `/#order=<id>` (src/space/orders/service.ts).
   const extra: Thread[] = [{ thread: "orders:3", app: "space", level: "warn", title: "Waiting for you: Tidy the build", text: "The Director asks which folder to keep.", url: "/#order=7", count: 1, lastAt: iso(5 * 60_000), unread: false, done: false }];

@@ -6,7 +6,7 @@
  *
  * The notice sits in the bar, beside the button, because an app's tab is a view drawn over the
  * window's page under the bar: a notice there would be hidden by it. The list is a card under the
- * button; over an app's tab the tab is a picture while it is open (ScreenSwitcher.tsx `useFrozenTab`).
+ * button; over an app's tab the tab is a picture while it is open (frozen-tab.ts `useFrozenTab`).
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -14,7 +14,7 @@ import { type DownloadsView, type DownloadToast, type DownloadView, downloadsSum
 import type { Key } from "../../shared/i18n.ts";
 import { space, useShell } from "./bridge.ts";
 import { IconClose } from "./icons.tsx";
-import { useFrozenTab } from "./ScreenSwitcher.tsx";
+import { useFrozenTab } from "./frozen-tab.ts";
 import "./downloads.css";
 
 /** How long each notice stays (the pointer on it keeps it). */
