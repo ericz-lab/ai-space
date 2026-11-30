@@ -92,9 +92,17 @@ function Install-AISpace {
       if (-not $line) { $why = "the release has no Server archive for $plat-$arch"; continue }
       $want = $line.Substring(0, 64).ToLower()
       $candidate = $line.Substring(66)
+      # The latest release's SHA256SUMS names its version; its files are in that version's folder
+      # (the mirror's v<version>/ or the GitHub tag): the names without the version are only on the
+      # mirror's latest/ (docs/release.md#the-r2-mirror).
+      $files = $base
+      if (-not $env:AI_SPACE_DOWNLOAD -and $version -eq 'latest') {
+        $rel = $candidate -replace '^ai-space-', '' -replace "-$plat-$arch\.tar\.gz$", ''
+        $files = if ($base.StartsWith("$mirror/")) { "$mirror/v$rel" } else { "https://github.com/$repo/releases/download/v$rel" }
+      }
       Write-Host "ai-space: downloading $candidate from $(($base -split '/releases')[0])"
       $archive = Join-Path $tmp $candidate
-      try { Get-ReleaseFile $base $candidate $archive } catch { $why = "could not download $base/$candidate"; continue }
+      try { Get-ReleaseFile $files $candidate $archive } catch { $why = "could not download $files/$candidate"; continue }
       # .NET's own hash, so the check depends on no module being found.
       $sha = [System.Security.Cryptography.SHA256]::Create()
       $stream = [System.IO.File]::OpenRead($archive)

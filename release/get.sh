@@ -19,6 +19,11 @@
 #   SPACE_HOME=<dir>           where the workspace goes (default ~/.ai-space)
 #   AI_SPACE_DOWNLOAD=<url>    where the release's files are (a mirror, or file:// for tests); by
 #                              default bucket.ai-space.me/releases (R2), then GitHub
+#
+# The archive's name comes from the release's SHA256SUMS (ai-space-<version>-<os>-<arch>.tar.gz) and
+# is fetched from that version's own folder, the mirror's v<version>/ or the GitHub tag: a release
+# publishes each file once, under its versioned name, and the names without the version exist only
+# on the mirror's latest/ (docs/release.md#the-r2-mirror).
 #   AI_SPACE_NO_OPEN=1         do not open a browser at the end
 set -euo pipefail
 
@@ -49,7 +54,7 @@ find_cli() {
 }
 
 main() {
-  local os plat arch version base bases why tmp line name want got dir port url ws
+  local os plat arch version base bases why tmp line name want got dir port url ws files rel
   os="$(uname -s)"
   case "$os" in
     Linux) plat=linux ;;
@@ -112,8 +117,18 @@ main() {
     if [ -z "$line" ]; then why="the release has no Server archive for $plat-$arch"; continue; fi
     want="${line%% *}"
     name="${line##* }"
+    # The latest release's SHA256SUMS names its version; its files are in that version's folder.
+    files="$base"
+    if [ -z "${AI_SPACE_DOWNLOAD:-}" ] && [ "$version" = latest ]; then
+      rel="${name#ai-space-}"
+      rel="${rel%-$plat-$arch.tar.gz}"
+      case "$base" in
+        "$MIRROR"/*) files="$MIRROR/v$rel" ;;
+        *) files="https://github.com/$REPO/releases/download/v$rel" ;;
+      esac
+    fi
     say "ai-space: downloading $name from ${base%%/releases*}"
-    if ! fetch "$base/$name" "$tmp/$name"; then why="could not download $base/$name"; name=""; continue; fi
+    if ! fetch "$files/$name" "$tmp/$name"; then why="could not download $files/$name"; name=""; continue; fi
     got="$(sha256_of "$tmp/$name")"
     if [ "$got" != "$want" ]; then why="$name does not match the release's SHA256SUMS (expected $want, got $got); nothing was installed"; rm -f "$tmp/$name"; name=""; continue; fi
     break

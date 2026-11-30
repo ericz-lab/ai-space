@@ -1260,10 +1260,14 @@ no fixture for.
 
 ## Releases and updates
 
-Every release builds the client for macOS (arm64, x64), Windows (x64, arm64) and Linux (x64, arm64)
-with `release/electron.ts` as `ai-space-desktop-<version>-<os>-<arch>…`, with copies under the
-stable names `ai-space-desktop-<os>-<arch>.<ext>` ([release.md](release.md#ai-space-desktop)),
-each with the Server of the same commit inside. Its `package.json` carries the repository's version,
+Every release builds the client for macOS (arm64, x64: a `.dmg`), Windows (x64: the NSIS `.exe`;
+Windows on Arm runs it emulated, there is no arm64 build since the release after 0.4.1) and Linux
+(x64, arm64: an `.AppImage` and a `.tar.gz`) with `release/electron.ts` as
+`ai-space-desktop-<version>-<os>-<arch>…` ([release.md](release.md#ai-space-desktop)), each with the
+Server of the same commit inside. The GitHub Release carries each file under that name only; the
+names without the version, `ai-space-desktop-<os>-<arch>.<ext>`, exist on the R2 mirror's
+`releases/latest/` ([release.md](release.md#the-r2-mirror)). The Mac `.zip` is not published: it is
+what an auto-update downloads, and comes back with step 2 below. Its `package.json` carries the repository's version,
 rewritten by `bun run set-version` with the other copies.
 
 **Updates.** A newer client brings a newer Server, which it installs over the one it manages
@@ -1278,15 +1282,17 @@ rewritten by `bun run set-version` with the other copies.
      shown in About as "Could not check", never as a dialog.
    - Newer: the manifest's `version` is a higher x.y.z than the client's own (`ctx.version`); a
      client whose version has a `-` suffix (a `-dev.<sha>` build) never offers one.
-   - The file: the stable name `ai-space-desktop-<os>-<arch>.<ext>`, when the manifest's
-     `artifacts` list it. `<ext>` is `.dmg` on macOS, `.exe` on Windows, and on Linux `.AppImage`
-     when the client runs from one (`APPIMAGE` is set), else `.tar.gz`.
+   - The file: the manifest's artifact whose `stable` is `ai-space-desktop-<os>-<arch>.<ext>`, and
+     its `name` (the versioned one) is what is downloaded. `<ext>` is `.dmg` on macOS, `.exe` on
+     Windows (x64; Windows on Arm runs the x64 one), and on Linux `.AppImage` when the client runs
+     from one (`APPIMAGE` is set), else `.tar.gz`. GitHub has no file under the `stable` name.
    - What it does: About shows "AI Space Desktop <version> is available" with Download, which opens
-     the file's URL on the mirror in the browser (`shell.openExternal`); nothing is downloaded or
+     the file's URL in the browser: the mirror's `releases/v<version>/<name>` when the manifest came
+     from the mirror, else `https://github.com/ericz-lab/ai-space/releases/download/v<version>/<name>` (`shell.openExternal`); nothing is downloaded or
      replaced by the client. With Settings' tray on, the tray menu gets the same item.
    - Words in en and zh; a test against a manifest fixture for each system.
 2. **electron-updater** later, once the Mac build is signed and notarized (Squirrel.Mac refuses an
    unsigned app). electron-builder already writes what it needs (`latest-mac.yml`, `latest.yml`,
-   `latest-linux.yml` and `.blockmap`s next to the files, and the Mac `.zip`); `release/electron.ts`
-   copies only the installers today, so that step also publishes those files and points the
-   updater at the mirror. Linux updates only the AppImage; the tarball stays manual.
+   `latest-linux.yml` and `.blockmap`s next to the files, and the Mac `.zip`, which releases after
+   0.4.1 no longer publish); `release/electron.ts` copies only the installers today, so that step
+   brings the Mac `.zip` back, also publishes those files, and points the updater at the mirror. Linux updates only the AppImage; the tarball stays manual.

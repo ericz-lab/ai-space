@@ -2,8 +2,8 @@
  * `bun desktop/electron/package.ts [--dir] [--mac|--win|--linux] [--arch x64|arm64]`: package the built client
  * (dist/, from build.ts) with electron-builder into desktop/electron/release/.
  *
- *   macOS    dmg + zip, arm64 and x64
- *   Windows  NSIS installer, x64 and arm64
+ *   macOS    dmg, arm64 and x64 (the zip comes back with auto-update, docs/electron-desktop.md#releases-and-updates)
+ *   Windows  NSIS installer, x64 (Windows on Arm runs it emulated)
  *   Linux    AppImage + tar.gz, x64 and arm64
  *
  * `--dir` makes only the unpacked app for this machine (no installer), which is what can be
@@ -54,11 +54,12 @@ type BuilderOs = keyof typeof SYSTEMS;
 /** The folder a system and CPU's Server payload is kept in before it is packaged. */
 export const payloadDir = (os: BuilderOs, arch: "x64" | "arm64") => join(HERE, "build", "space", `${os}-${arch}`);
 
-/** The CPUs a run packages for a system: what its targets build (see `config`), or the one `--arch` names. */
+/** The CPUs a run packages for a system: what its targets build (see `config`), or the one `--arch` names. Windows is x64 only. */
 export function packagedArchs(os: BuilderOs, o: { dirOnly: boolean; onlyArch?: "x64" | "arm64"; hostArch?: string }): ("x64" | "arm64")[] {
+  if (os === "win" && o.onlyArch === "arm64") throw new Error("there is no Windows arm64 client: Windows on Arm runs the x64 one");
   if (o.onlyArch) return [o.onlyArch];
   if (o.dirOnly) return [os === "mac" && o.hostArch === "arm64" ? "arm64" : "x64"];
-  return ["arm64", "x64"];
+  return os === "win" ? ["x64"] : ["arm64", "x64"];
 }
 
 /** Builds (or keeps, when current) the Server payload of each CPU, leaving only its archive and payload.json in its folder. */
@@ -95,7 +96,7 @@ export function config(version: string, iconDir: string): Configuration {
     extraResources: [{ from: "build/space/${os}-${arch}", to: "space", filter: ["payload.json", "*.tar.gz"] }],
     artifactName: `${BRAND.executable}-desktop-\${version}-\${os}-\${arch}.\${ext}`,
     mac: {
-      target: dirOnly ? [both("dir", [process.arch === "arm64" ? "arm64" : "x64"])] : [both("dmg", ["arm64", "x64"]), both("zip", ["arm64", "x64"])],
+      target: dirOnly ? [both("dir", [process.arch === "arm64" ? "arm64" : "x64"])] : [both("dmg", ["arm64", "x64"])],
       icon: join(iconDir, "icon-mac.png"),
       category: "public.app-category.productivity",
       // Unsigned unless an identity is configured (see the file's comment).
@@ -108,7 +109,7 @@ export function config(version: string, iconDir: string): Configuration {
       },
     },
     win: {
-      target: dirOnly ? [both("dir", ["x64"])] : [both("nsis", ["x64", "arm64"])],
+      target: dirOnly ? [both("dir", ["x64"])] : [both("nsis", ["x64"])],
       icon: join(iconDir, "icon.ico"),
     },
     nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, shortcutName: BRAND.name },
@@ -124,15 +125,19 @@ export function config(version: string, iconDir: string): Configuration {
 }
 
 /**
- * What runs electron-builder: Bun, as everything else here, except on Linux arm64, where Bun 1.3.0's
- * node:zlib and node:stream stall now and then (an inflate stream that does not end; the v0.4.0 release's Linux
- * arm64 package hung after the node_modules traversal for 29 minutes): there Electron's own Node
- * runs it (scripts/builder.cjs). `AI_SPACE_BUILDER=bun|electron` chooses either.
+ * What runs electron-builder: Bun, as everything else here, except on Linux (x64 and arm64), where
+ * Bun 1.3.0's node:zlib and node:stream stall now and then (an inflate stream that does not end): the
+ * v0.4.0 release's Linux arm64 package hung after the node_modules traversal for 29 minutes, and a
+ * release run of 2026-11-30 hung the Linux x64 one after the AppImage tools' download until its
+ * 15-minute limit. There Electron's own Node runs it (scripts/builder.cjs). macOS and Windows stay on
+ * Bun (no stall seen; the Mac's signing and notarization run inside electron-builder).
+ * `AI_SPACE_BUILDER=bun|electron` chooses either.
  */
 export function builderRuntime(platform: string, arch: string, env: Record<string, string | undefined> = {}): "bun" | "electron" {
   const asked = env.AI_SPACE_BUILDER?.trim();
   if (asked === "bun" || asked === "electron") return asked;
-  return platform === "linux" && arch === "arm64" ? "electron" : "bun";
+  void arch;
+  return platform === "linux" ? "electron" : "bun";
 }
 
 /** electron-builder under Electron as Node, with `c` written to a file it reads; returns what it made, one path a line. */

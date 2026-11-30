@@ -3,8 +3,8 @@
 Status: implemented. A release publishes two downloads of one Server ([editions.md](editions.md)):
 
 - **AI Space Desktop**, the desktop client in `desktop/electron`
-  ([electron-desktop.md](electron-desktop.md)), for macOS, Windows and Linux on x64 and arm64
-  (Windows not signed yet), for a computer a person sits at. Each copy carries the Server (the
+  ([electron-desktop.md](electron-desktop.md)), for macOS and Linux on x64 and arm64 and for Windows
+  on x64 (not signed yet; Windows on Arm runs it emulated), for a computer a person sits at. Each copy carries the Server (the
   service with its web panel) for its own system and CPU inside it
   ([below](#the-server-inside-the-client)) and installs it on the computer it runs on
   ([electron-desktop.md](electron-desktop.md#this-computers-space)).
@@ -27,27 +27,42 @@ were AI Space Desktop up to 0.3.x were removed on 2026-11-28
 ([editions.md](editions.md#what-is-published)).
 
 One tag builds every file from one commit and one version. Nothing is published without a
-person: the pipeline ends in a draft GitHub Release.
+person: the pipeline ends in a draft GitHub Release. Publishing it starts the R2 mirror
+([below](#the-r2-mirror)).
+
+Since the release after 0.4.1 (decided 2026-11-30) a release is 16 files of about 1.7 GB instead of
+34 of 3.6 GB: no Windows arm64 client (the x64 installer runs on Windows on Arm, emulated), no Mac
+`.zip` (it is the input of an auto-update the client does not have yet, and comes back with it,
+[electron-desktop.md](electron-desktop.md#releases-and-updates)), and no second copy of a file
+under a name without the version on GitHub.
 
 ## What a release contains
 
 Every file is named product, version, system, CPU: `ai-space-desktop-…` for the client,
-`ai-space-…` for the Server.
+`ai-space-…` for the Server. The GitHub Release carries each file once, under that name:
 
 | File | What it is |
 | --- | --- |
-| `ai-space-desktop-<version>-macos-<arch>[-unsigned].dmg`, `.zip` | AI Space Desktop for Mac (arm64 and x64), signed with a Developer ID and notarized; `-unsigned` when no signing identity is configured: for testing, macOS blocks it for everyone else ([below](#ai-space-desktop)) |
-| `ai-space-desktop-<version>-windows-<arch>[-unsigned].exe` | Its installer for Windows (x64 and arm64), per user; not signed yet |
+| `ai-space-desktop-<version>-macos-<arch>[-unsigned].dmg` | AI Space Desktop for Mac (arm64 and x64), signed with a Developer ID and notarized; `-unsigned` when no signing identity is configured: for testing, macOS blocks it for everyone else ([below](#ai-space-desktop)) |
+| `ai-space-desktop-<version>-windows-x64[-unsigned].exe` | Its installer for Windows (x64; Windows on Arm runs it emulated), per user; not signed yet |
 | `ai-space-desktop-<version>-linux-<arch>.AppImage`, `.tar.gz` | It for Linux (x64 and arm64): one file to run, or the unpacked app |
-| `ai-space-desktop-<os>-<arch>.<ext>` | Copies of the files above without the version (and without `-unsigned`), so `releases/latest/download/ai-space-desktop-macos-arm64.dmg` and the download links on ai-space.me stay the same from release to release |
 | `ai-space-<version>-<os>-<arch>.tar.gz` | The Server on its own: Linux x64 and arm64 (a systemd user unit), macOS arm64 and x64 (a LaunchAgent), Windows x64 (a Task Scheduler task; Windows on Arm runs it emulated). Each is the payload its client job built and packaged, the same bytes as inside AI Space Desktop for that target ([below](#the-server-inside-the-client)) |
-| `ai-space-server-<os>-<arch>.tar.gz` | Copies of the Server archives without the version, for `releases/latest/download/` and the mirror's `latest/` |
 | `install.sh`, `install.ps1` | The one-command installers (`release/get.sh`, `release/get.ps1`): `curl -fsSL https://ai-space.me/install.sh \| bash` and `irm https://ai-space.me/install.ps1 \| iex` reach them ([below](#one-command-install)); `space upgrade` of a 0.3.x Server fetches them too |
 | `SHA256SUMS` | `sha256sum -c SHA256SUMS --ignore-missing` checks a download |
-| `manifest.json` | Version, commit, the run that built it, every file's size and SHA-256 |
+| `manifest.json` | Version, commit, the run that built it, every file's size and SHA-256, and for each Desktop file and Server archive its `stable` name on the mirror |
 
-`release/manifest.ts` refuses any other file. There is no Windows arm64 Server archive of its own:
-the x64 one runs there, and the Windows arm64 client's payload carries the x64 `bun.exe` anyway.
+That is 7 Desktop files (macOS arm64 and x64 `.dmg`, Windows x64 `.exe`, Linux x64 and arm64
+`.AppImage` and `.tar.gz`), 5 Server archives, the two installers, `SHA256SUMS` and `manifest.json`.
+`release/manifest.ts` refuses any other file (a Mac `.zip`, a Windows arm64 client or Server archive,
+a copy under a name without the version) and a release that lacks one of them.
+
+**Names without the version.** `ai-space-desktop-<os>-<arch>.<ext>` (without `-unsigned`) and
+`ai-space-server-<os>-<arch>.tar.gz` exist only on the R2 mirror's `releases/latest/`
+([below](#the-r2-mirror)), where the ai-space.me download links point
+(`https://bucket.ai-space.me/releases/latest/ai-space-desktop-macos-arm64.dmg`). On GitHub there is no
+such name, so `releases/latest/download/<name without the version>` answers 404: whatever wants the
+latest file from GitHub reads `releases/latest/download/manifest.json` (or `SHA256SUMS`), which keep
+their names, and takes the file's `name` from it. The one-command installers and `space upgrade` do.
 
 Only systems and architectures that are built and checked are published. Not yet: a signed
 Windows app.
@@ -68,7 +83,7 @@ The tag must equal `package.json`'s version, or the run stops at its first job. 
 1. **check**: the same checks as every push (`check.yml`: typecheck and tests on Linux and Windows,
    the Electron client's checks and its unpacked package with its Server on each system, the
    Android and iPhone clients' tests).
-2. **electron-macos**, **electron-windows**, **electron-linux** (x64 and arm64 each): AI Space
+2. **electron-macos**, **electron-linux** (x64 and arm64 each), **electron-windows** (x64): AI Space
    Desktop ([below](#ai-space-desktop)). Each job first builds the Server payload of its system and
    CPU (`bun release/server.ts --out desktop/electron/build/space/<mac|win|linux>-<arch> --os … --arch …`),
    then smoke-boots it where the runner's CPU runs its Bun (`bun release/smoke.ts <archive>`: macOS
@@ -81,22 +96,66 @@ The tag must equal `package.json`'s version, or the run stops at its first job. 
    Then it packages the client, signed, notarized and checked on the Mac when the signing secrets
    exist (a signed build without notarization credentials fails instead of shipping), and runs
    `bun release/electron.ts --check-payload desktop/electron/release`. Right after the smoke test it
-   uploads the payload archive as the artifact `server-<os>-<arch>` (not for Windows arm64): one
+   uploads the payload archive as the artifact `server-<os>-<arch>`: one
    build serves both, so the standalone Server and the one inside the client are the same file.
    Packaging has a 15-minute limit on Linux and Windows (40 on the Mac, for notarization), and its
    stdin is `/dev/null`: a hang fails that step with its log instead of eating the job's time. On
-   Linux arm64 electron-builder runs on Electron's own Node, not on Bun
+   Linux (x64 and arm64) electron-builder runs on Electron's own Node, not on Bun
    ([below](#ai-space-desktop)).
 3. **draft release**, only when every build job succeeded (a job cancelled at its time limit is
    no `failure()`, which let the v0.4.0 draft go out without its Linux arm64 client): copies
-   `release/get.sh` and `.ps1` in as `install.sh` and `install.ps1`; `bun release/manifest.ts` copies
-   each Desktop file and each Server archive to its versionless name, writes `SHA256SUMS`,
-   `manifest.json` and the notes; the draft is created, or refreshed when a rerun built the same
+   `release/get.sh` and `.ps1` in as `install.sh` and `install.ps1`; `bun release/manifest.ts` checks
+   that the files are exactly the release's (above), writes `SHA256SUMS`, `manifest.json` and the
+   notes; the draft is created, or refreshed when a rerun built the same
    commit. A published release, or a draft holding another commit's files, is never overwritten.
 
-Then install the draft's files on clean machines (the checks below) and publish it on GitHub. A run
-started by hand (Actions → release → Run workflow) builds the same files as `<version>-dev.<sha>`
-and keeps them on the run, without a release.
+Then install the draft's files on clean machines (the checks below) and publish it on GitHub, which
+starts the mirror ([below](#the-r2-mirror)). A run started by hand (Actions → release → Run workflow)
+builds the same files as `<version>-dev.<sha>` and keeps them on the run, without a release.
+
+## The R2 mirror
+
+`https://bucket.ai-space.me/releases/` (the Cloudflare R2 bucket behind it) serves the releases
+where GitHub is slow (China). `.github/workflows/mirror.yml` fills it when a release is published
+(`on: release: types: [published]`; a release published with a workflow's own `GITHUB_TOKEN` would
+not start it), or by hand with a tag (Actions → mirror → Run workflow, with "dry run" to print the
+plan only). It runs `bun release/mirror.ts v<version>`, in the `release` environment, whose secrets
+`R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` are a token for this one
+bucket:
+
+1. Each file of the published release is downloaded from it (`gh release download`, one at a time)
+   and uploaded to `releases/v<version>/` under its own name with its content type, through R2's S3
+   API with the runner's `aws` CLI (`--endpoint-url https://<account>.r2.cloudflarestorage.com`,
+   `AWS_REQUEST_CHECKSUM_CALCULATION` and `AWS_RESPONSE_CHECKSUM_VALIDATION` set to
+   `when_required`). A file already there with the same size is skipped. The big files go first,
+   then `SHA256SUMS`, `manifest.json`, `install.sh`, `install.ps1`; then every file is checked to be
+   there with the release's size.
+2. Only when the tag is the Latest release: `releases/latest/` is filled by copies inside R2,
+   nothing over the network again, in the same order (the Desktop files and Server archives under
+   their names without the version, then `SHA256SUMS` and `manifest.json`, the installers last), each
+   with `Cache-Control: public, max-age=300`.
+3. Then the files of an older release leave `latest/`, and every other `releases/v<version>/` is
+   deleted: the mirror keeps one version, so `space upgrade --version` and `AI_SPACE_VERSION` of an
+   older release find it on GitHub.
+
+The run needs what the environment allows: with the environment restricted to tags (as
+[Signing secrets](#signing-secrets) advises), a run by hand is started from the tag (Run workflow →
+"Use workflow from" the tag), and a required reviewer approves the mirror run too. The tag's own
+`release/mirror.ts` runs, so a tag cut before this script existed (v0.4.1 and older) can only be mirrored
+from a branch that has it, where the environment allows that branch.
+
+The same runs by hand on any machine with `gh`, the `aws` CLI and those four variables;
+`bun release/mirror.ts v<version> --dry-run` prints the plan from GitHub alone (and what would be
+deleted when the R2 variables are set) and changes nothing.
+
+**The cache.** Cloudflare caches the bucket's custom domain. `latest/` objects say `max-age=300`, so
+the edge serves a replaced one for five minutes at most, as long as no Cache Rule of the zone
+overrides the edge TTL; the versioned folders never change a file. Nothing needs a replaced file at
+once: the installers and `space upgrade` read `latest/SHA256SUMS` or `manifest.json` and take the
+archive from `v<version>/`, and fall back to GitHub when the mirror holds a mismatch. A purge of
+`bucket.ai-space.me/releases/` is still the quickest way to make the download links show the new
+release: `mirror.ts` purges when `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZONE_ID` are set; the
+repository has neither yet, so the owner's Mac release job purges after the mirror run ends.
 
 Every step is a script in the repository, so the same commands run locally:
 `bun release/server.ts --out <dir> --os <os> --arch <arch>`, `bun run release:smoke <archive>`,
@@ -141,8 +200,8 @@ the Server for any system and CPU, on any of them:
 The tree is the same for every target because the production dependencies must be pure JavaScript:
 a native file among them fails the build. Only the Bun differs. For another target than the host it
 is downloaded from Bun's own release (oven-sh) and checked against its `SHASUMS256.txt`. Bun 1.3.0
-has no Windows arm64 build, so the Windows arm64 archive carries the x64 `bun.exe`, which Windows on
-Arm runs emulated (`bunArch` in `RELEASE.json`). `--if-stale` keeps an archive already in `<dir>`
+has no Windows arm64 build, so a Windows arm64 archive would carry the x64 `bun.exe`, which Windows on
+Arm runs emulated (`bunArch` in `RELEASE.json`); no release builds one, the x64 archive serves there. `--if-stale` keeps an archive already in `<dir>`
 that was built from this tree.
 
 `desktop/electron/package.ts` builds (or keeps) the payload into
@@ -178,10 +237,12 @@ irm https://ai-space.me/install.ps1 | iex                  # Windows 10 and 11, 
 ```
 
 ai-space.me sends these to the latest release's `install.sh` and `install.ps1` (`release/get.sh`,
-`release/get.ps1`). The script picks the Server archive for this system and CPU, downloads
-`SHA256SUMS` and the archive from the R2 mirror (`https://bucket.ai-space.me/releases/latest/`, or
-`v<version>/`) and falls back to GitHub (`releases/latest/download/`) when the mirror does not answer
-or holds a file that does not match; it checks the archive's SHA-256 before anything runs, unpacks it
+`release/get.ps1`). The script reads `SHA256SUMS` from the R2 mirror (`https://bucket.ai-space.me/releases/latest/`,
+or `v<version>/`), takes from it the name of the Server archive for this system and CPU
+(`ai-space-<version>-<os>-<arch>.tar.gz`) and downloads that file from the same version's folder
+(`v<version>/`); it falls back to GitHub (`releases/latest/download/SHA256SUMS`, then the archive from
+the tag, `releases/download/v<version>/`) when the mirror does not answer or holds a file that does
+not match; it checks the archive's SHA-256 before anything runs, unpacks it
 and runs the archive's own `install.sh` or `install.ps1` ([below](#installing-the-server)): the
 per-user service, no sudo, no Bun, Git or account. Then the panel opens (or, over SSH, it prints the
 `ssh -L` forward), and it says how to get an agent CLI when none is found.
@@ -388,15 +449,15 @@ By hand, on each system:
 
 ```bash
 bun run electron:install                     # once: desktop/electron/node_modules
-bun release/electron.ts --arch arm64         # dist/ai-space-desktop-<version>-macos-arm64-unsigned.dmg and .zip
+bun release/electron.ts --arch arm64         # dist/ai-space-desktop-<version>-macos-arm64-unsigned.dmg
 bun release/electron.ts --dir                # only the unpacked app, with its Server, in desktop/electron/release/
 bun release/electron.ts --check-payload desktop/electron/release   # only the check of the Server inside
 ```
 
 | Job | Runner | Files | Signing |
 | --- | --- | --- | --- |
-| **electron-macos** (arm64, x64) | `macos-26`; the x64 app is packaged there too | `…-macos-<arch>.dmg`, `.zip` | The `release` environment's Developer ID through `.github/actions/macos-signing`: `SIGN_IDENTITY` becomes electron-builder's `CSC_NAME` (without its `Developer ID Application:` prefix) and `CSC_KEYCHAIN`, and `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` notarize the app (`APPLE_APP_SPECIFIC_PASSWORD`), which is stapled and then checked with `codesign --verify`, `stapler validate` and `spctl`. An identity without the notarization secrets fails the job, and without secrets the files are `-unsigned` |
-| **electron-windows** (x64, arm64) | `windows-2025`; the arm64 installer is packaged there too | `…-windows-<arch>.exe`, NSIS, installs for the user | `WINDOWS_CERT_PFX_BASE64` when set, else unsigned (`-unsigned`) |
+| **electron-macos** (arm64, x64) | `macos-26`; the x64 app is packaged there too | `…-macos-<arch>.dmg` | The `release` environment's Developer ID through `.github/actions/macos-signing`: `SIGN_IDENTITY` becomes electron-builder's `CSC_NAME` (without its `Developer ID Application:` prefix) and `CSC_KEYCHAIN`, and `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` notarize the app (`APPLE_APP_SPECIFIC_PASSWORD`), which is stapled and then checked with `codesign --verify`, `stapler validate` and `spctl`. An identity without the notarization secrets fails the job, and without secrets the files are `-unsigned` |
+| **electron-windows** (x64) | `windows-2025` | `…-windows-x64.exe`, NSIS, installs for the user; Windows on Arm runs it emulated | `WINDOWS_CERT_PFX_BASE64` when set, else unsigned (`-unsigned`) |
 | **electron-linux** (x64, arm64) | `ubuntu-24.04`, `ubuntu-24.04-arm` | `…-linux-<arch>.AppImage`, `.tar.gz` | none; `SHA256SUMS` |
 
 Packaging a CPU on the other's runner works because electron-builder downloads that CPU's
@@ -404,12 +465,13 @@ Electron, the client's one native module (the key hook, `uiohook-napi`) ships N-
 for every system and CPU, and `release/server.ts` downloads that CPU's Bun. Electron's and
 electron-builder's downloads are cached between runs (`actions/cache`, keyed on
 `desktop/electron/bun.lock`). On Linux, package.ts draws the icons with Electron, so the job runs it
-under `xvfb-run` and lets Chromium's sandbox use user namespaces. On Linux arm64 package.ts runs
-electron-builder on Electron's own Node (`ELECTRON_RUN_AS_NODE=1`, `desktop/electron/scripts/builder.cjs`)
+under `xvfb-run` and lets Chromium's sandbox use user namespaces. On Linux, x64 and arm64, package.ts
+runs electron-builder on Electron's own Node (`ELECTRON_RUN_AS_NODE=1`, `desktop/electron/scripts/builder.cjs`)
 instead of Bun: there Bun 1.3.0's `node:zlib` inflate stream stalls now and then (a 200 MB inflate had
 not finished after 5 minutes on the `ubuntu-24.04-arm` runner in two runs, where Node takes a
-second; a 50 MB one finished), and the
-v0.4.0 job hung after electron-builder's node_modules traversal until it was cancelled at 30 minutes
+second; a 50 MB one finished; on 2026-11-30 a Linux x64 release run hung the same way after
+electron-builder downloaded the AppImage tools, until its 15-minute limit), and the
+v0.4.0 arm64 job hung after electron-builder's node_modules traversal until it was cancelled at 30 minutes
 (`AI_SPACE_BUILDER=bun|electron` overrides the choice). Every push also checks it (`check.yml`):
 typecheck, tests and the bundle on Linux, and `bun release/electron.ts --dir` (which builds and
 checks the Server payload) on Linux x64 and arm64, macOS and Windows.
@@ -428,22 +490,25 @@ What has to follow this change, and is not done by it:
 
 - **The ai-space.me site** (`app-src/ai-space-landing`): `curl -fsSL https://ai-space.me/install.sh | bash`
   and `irm https://ai-space.me/install.ps1 | iex` keep sending curl and irm to the latest release's
-  `install.sh` and `install.ps1`, which install the Server again from the next release on (v0.4.0's
-  are still the stubs). The site should show two ways: AI Space Desktop (the stable
-  `ai-space-desktop-<os>-<arch>.<ext>` links) for a computer you sit at, and the one-command Server
-  install for a server or a headless machine; from source only for development.
-- **The R2 mirror** (`jobs/github-release/mirror.ts`, the `github-release` Task Shelf job on the
-  Mac): it copies every file of a release, so the Server archives and their `ai-space-server-…`
-  copies reach `releases/v<version>/` and `latest/` with no change, and its order (everything else,
-  then `SHA256SUMS`, `manifest.json`, `install.sh`, `install.ps1`) already puts the installers after
-  the archives they fetch. Only its comment ("a release is AI Space Desktop only … the install
-  stubs") is out of date. It keeps one version (`v<version>/` of the latest only): `space upgrade
-  --version` of an older release finds it on GitHub instead.
+  `install.sh` and `install.ps1`. The site shows two ways: AI Space Desktop for a computer you sit
+  at, and the one-command Server install for a server or a headless machine; from source only for
+  development. Its download links are the mirror's `https://bucket.ai-space.me/releases/latest/<name
+  without the version>`, which stay; a link to `github.com/…/releases/latest/download/<name without
+  the version>` no longer works (no such file on GitHub) and goes to the release page or the mirror
+  instead. From the release after 0.4.1 it lists no Windows Arm client and no Mac `.zip`
+  (`ai-space-desktop-windows-arm64.exe`, `ai-space-desktop-macos-<arch>.zip` leave `latest/`).
+- **The owner's Mac release job** (`jobs/github-release/run.ts`, the `github-release` Task Shelf
+  job): it publishes the draft and then ran its own `mirror.ts`, which downloaded the whole release
+  and uploaded it again from the Mac. Publishing now starts `mirror.yml`, so the job stops calling
+  its `mirror.ts`; it waits for that run (`gh run list -R ericz-lab/ai-space --workflow mirror.yml
+  --event release -L 1`, then `gh run watch <id> --exit-status`) and, when it succeeds, purges the
+  cache of `bucket.ai-space.me/releases/` as before (`cf cache purge … --body
+  '{"prefixes":["bucket.ai-space.me/releases/"]}'`). The job's R2 key in its `.env` is no longer
+  needed there.
 - **The download counter** (the Cloudflare Worker `ai-space-downloads`, counting downloads into D1):
-  Server archives are downloaded again; a `.tar.gz` is either a Server archive (`ai-space-<v>-…`,
-  `ai-space-server-…`) or the Linux client (`ai-space-desktop-…`), so its pattern should tell them
-  apart by name. It counted `.tar.gz`, `.dmg` and `.exe` only, so `.zip` and `.AppImage` are not
-  counted until its pattern takes them.
+  a `.tar.gz` is either a Server archive (`ai-space-<v>-…`, `ai-space-server-…`) or the Linux client
+  (`ai-space-desktop-…`), so its pattern should tell them apart by name. It counted `.tar.gz`, `.dmg`
+  and `.exe` only, so `.AppImage` is not counted until its pattern takes it.
 - **Windows, a copy of the native client still installed**: it lives in
   `%LOCALAPPDATA%\Programs\AI Space\`, the folder electron-builder's per-user NSIS installer
   picks from the product name. Whether the installer replaces it cleanly is not checked yet. Both
@@ -457,7 +522,7 @@ What has to follow this change, and is not done by it:
   service, the panel answers, `space upgrade --check` reads the release; over the previous release's
   one-command install it upgrades in place and keeps the workspace.
 - AI Space Desktop, on every system it is published for: open the DMG on a clean Mac without a
-  Gatekeeper warning (Apple silicon and Intel), drag the app to Applications; run the Windows
+  Gatekeeper warning (Apple silicon and Intel), drag the app to Applications; run the Windows x64
   installer on Windows 11 and 10 and uninstall it from Installed apps; run the AppImage and the
   unpacked tarball on Ubuntu 24.04. On each: connect to a local and a remote Space, sign in through
   an access layer, open an app tab, get an inbox notification and open it, open Quick Chat with its
