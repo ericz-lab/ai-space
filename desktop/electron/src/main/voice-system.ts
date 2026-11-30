@@ -1,7 +1,7 @@
 /**
  * What voice needs of the system beyond the key hook (src/main/voice-keys.ts): the paste into the
  * field in front with the clipboard put back, a screenshot of the display under the pointer, and
- * the permissions Preferences › Voice shows (docs/electron-desktop.md#voice-in-any-app).
+ * the permissions Settings › Voice shows (docs/electron-desktop.md#voice-in-any-app).
  */
 import { BrowserWindow, clipboard, type ClipboardBookmark, ClipboardItem, desktopCapturer, type NativeImage, nativeImage, screen, shell, systemPreferences, webContents, type WebContents } from "electron";
 import { type Delivery, delivery, firstFitting, RESTORE_MS, restores, shotSize } from "../shared/dictation.ts";
@@ -138,7 +138,7 @@ export function fakeScreen(): Uint8Array | null {
 export type Grant = "granted" | "denied" | "not-determined" | "restricted" | "unknown";
 export type Permissions = { accessibility?: Grant; microphone?: Grant; screen?: Grant };
 
-/** What Preferences shows: macOS all three, Windows the microphone's switch, Linux none. */
+/** What Settings shows: macOS all three, Windows the microphone's switch, Linux none. */
 export function permissions(platform: Platform): Permissions {
   const media = (k: "microphone" | "screen"): Grant => {
     try {

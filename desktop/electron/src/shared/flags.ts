@@ -3,7 +3,7 @@
  * it keeps its files):
  *
  *   --user-data=<dir>      every file of the client and of Electron there (src/shared/paths.ts)
- *   --route=<route>        open on a page: /, /panel, /app/<tab id>, /chat/<agent>, /preferences/<section>
+ *   --route=<route>        open on a page: /, /panel, /app/<tab id>, /chat/<agent>, /settings/<section>
  *   --page=<id>            the panel's page: library, home, or a screen by its number (1 is home)
  *   --open=<key>           once the catalogue is in, open this entry (`app:<id>`, `builtin:<name>`)
  *   --query=<text>         type this into the command box
@@ -29,7 +29,7 @@
  *   --payload=<dir>        the Server payload (an archive and its payload.json) to install from, instead
  *                          of the one in the package's resources/space/ (a development run has none:
  *                          desktop/electron/build/space/<os>-<arch>/ after a package, or a stub's folder)
- *   --downloads=<dir>      save downloads there instead of the folder Preferences names (a test run
+ *   --downloads=<dir>      save downloads there instead of the folder Settings names (a test run
  *                          never writes into the real Downloads folder)
  *   --devtools             allow the developer tools (View menu)
  *   --hidden               start in the tray, no window (launch at login passes it)

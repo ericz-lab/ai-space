@@ -6,13 +6,13 @@
  *
  * - 380 wide, no frame, always on top, on every desktop; it starts at the header and the field and
  *   grows upward with the replies to 420 (the page says how tall it wants to be).
- * - Opened by the global shortcut (Preferences › Quick Chat; ⌥Space / Alt+Space by default), the
+ * - Opened by the global shortcut (Settings › Quick Chat; ⌥Space / Alt+Space by default), the
  *   tray, the Space menu (Mod+K), `aispace://chat?agent=&text=` (the text goes into the field and is
  *   never sent), `--quick-chat`, and other features: `ctx.commands.run("quickChat.open", {spaceId?,
  *   agent?, text?, images?, anchor?})` (src/shared/quick-chat.ts `QuickChatOpen`).
  * - Esc, Close or a click elsewhere hides it (its own file picker does not); a reply being written
  *   goes on, and the conversation is there when it opens again.
- * - It remembers the last agent of each Space (Preferences' `features["quick-chat"].lastAgent`).
+ * - It remembers the last agent of each Space (Settings' `features["quick-chat"].lastAgent`).
  */
 import { app, BrowserWindow, globalShortcut, nativeTheme, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, screen } from "electron";
 import { readFile, stat, writeFile } from "node:fs/promises";
@@ -45,13 +45,13 @@ import type { Ctx, Feature } from "../ctx.ts";
 
 declare module "../../shared/ipc.ts" {
   interface Invokes {
-    /** Preferences › Quick Chat: the global shortcut. */
+    /** Settings › Quick Chat: the global shortcut. */
     "quickChat.setShortcut": (id: ShortcutId) => Result<true>;
     "quickChat.open": () => void;
   }
 }
 
-/** What Preferences and the tray read of Quick Chat (`state.features["quick-chat"]`). */
+/** What Settings and the tray read of Quick Chat (`state.features["quick-chat"]`). */
 export type QuickChatState = { shortcut: ShortcutId; accelerator: string | null; registered: boolean; taken: boolean; wayland: boolean };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -97,7 +97,7 @@ class QuickChat {
     await this.ctx.settings.setFeature("quick-chat", { ...this.settings(), ...patch });
   }
 
-  /** The global shortcut, registered again; whether another app holds it goes to Preferences. */
+  /** The global shortcut, registered again; whether another app holds it goes to Settings. */
   bindShortcut(): void {
     const { shortcut } = this.settings();
     if (this.boundAccelerator) globalShortcut.unregister(this.boundAccelerator);

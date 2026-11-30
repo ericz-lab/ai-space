@@ -285,7 +285,7 @@ export class Views {
     this.o.onChange();
   }
 
-  /** The page tabs of the panel that are loaded (a Space's, or every Space's): Preferences › Appearance and a focus reach them as the panel's frame. */
+  /** The page tabs of the panel that are loaded (a Space's, or every Space's): Settings › Appearance and a focus reach them as the panel's frame. */
   pages(connId?: string): WebContents[] {
     const out: WebContents[] = [];
     for (const [k, list] of this.tabs) {

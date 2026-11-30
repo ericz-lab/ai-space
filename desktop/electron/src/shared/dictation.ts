@@ -1,5 +1,5 @@
 /**
- * Voice in any app (docs/electron-desktop.md#voice-in-any-app), the decisions without Electron: Preferences ›
+ * Voice in any app (docs/electron-desktop.md#voice-in-any-app), the decisions without Electron: Settings ›
  * Voice's values, how a transcript goes in, what the overlay says and for how long, where a spoken
  * note goes and with what, and the screenshot's size. They were the retired native clients'
  * (the Mac's `DictationRules.swift`, `CaptureShotRules.swift`); the recording itself
@@ -9,7 +9,7 @@ import { type VoiceLanguageSetting, voiceSetting } from "../core/voice.ts";
 import { type HoldKeyId, holdKeyOf } from "./hold-key.ts";
 import type { Platform } from "./platform.ts";
 
-// ---------------------------------------------------------------- Preferences › Voice
+// ---------------------------------------------------------------- Settings › Voice
 
 export type VoiceSettings = {
   /** Hold a key in any app to talk into the field in front (off by default, as on the Mac). */
@@ -73,12 +73,12 @@ export function applyVoicePatch(s: VoiceSettings, patch: unknown, platform: Plat
   return next;
 }
 
-/** Both keys on and the same key: the note's key gives way (Preferences says so). */
+/** Both keys on and the same key: the note's key gives way (Settings says so). */
 export const keysClash = (s: VoiceSettings) => s.dictation && s.notes && s.dictationKey === s.notesKey;
 
 // ---------------------------------------------------------------- where the words go
 
-/** fn's job (field), the second key's (note), or Preferences' "Try it" (nothing is pasted). */
+/** fn's job (field), the second key's (note), or Settings' "Try it" (nothing is pasted). */
 export type Destination = "field" | "note" | "try";
 
 export type Delivery =

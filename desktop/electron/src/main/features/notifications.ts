@@ -8,7 +8,7 @@
  *   Inbox's tab when the thread has none.
  * - Mark as Read and Done are buttons on the notification where the system has them (macOS);
  *   they `POST /api/inbox/mark` and the Space is looked at again.
- * - Preferences › Notifications turns posting off; the seen record still follows, so turning it on
+ * - Settings › Notifications turns posting off; the seen record still follows, so turning it on
  *   again brings back nothing old.
  * - The unread count of every Space: the Dock badge (src/main/index.ts), the taskbar's overlay dot
  *   on Windows (here), the tray's title and tooltip (src/main/features/tray.ts).
@@ -24,7 +24,7 @@ import { JsonFile } from "../files.ts";
 
 declare module "../../shared/ipc.ts" {
   interface Invokes {
-    /** Preferences › Notifications: post them or not. */
+    /** Settings › Notifications: post them or not. */
     "notifications.set": (enabled: boolean) => Result<true>;
   }
 }

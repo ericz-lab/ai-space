@@ -53,7 +53,8 @@ function install(): void {
       mount(el, key) {
         const id = clientSectionOfKey(key);
         if (!id || !(el instanceof HTMLElement)) return;
-        shown.get(el)?.root.unmount();
+        const was = shown.get(el);
+        if (was) setTimeout(() => was.root.unmount(), 0);
         el.classList.add("dk-host");
         shown.set(el, { root: createRoot(el), key });
         draw(el);
@@ -64,8 +65,12 @@ function install(): void {
         const m = shown.get(el);
         if (!m) return;
         shown.delete(el);
-        m.root.unmount();
-        if (!shown.size) void space.invoke("clientSettings.shown", null);
+        // The panel lets go of the element while it renders itself: a root is not unmounted in the middle of another's render.
+        setTimeout(() => m.root.unmount(), 0);
+        // Told after the next section (if any) says itself, so a move between sections never reads as none shown.
+        setTimeout(() => {
+          if (!shown.size) void space.invoke("clientSettings.shown", null);
+        }, 0);
       },
     },
   };

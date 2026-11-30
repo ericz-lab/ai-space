@@ -43,11 +43,14 @@ src/main/features/           the features, one file each, listed in features/ind
 src/main/{mac,win,linux}/    per-system pieces with injected dependencies: macOS's key-release probe, Windows'
                              elevated-window watch, Linux's XWayland relaunch, D-Bus and GlobalShortcuts portal
 src/preload/index.ts         window.space: invoke(<feature>.<call>, …) and on("state")
+src/preload/page.ts          the Settings tab's window.space: only the client's settings channels (shared/client-settings.ts)
 src/renderer/routes.tsx      the window's pages by route
-src/renderer/shell/          the window's own page (bar, frames, first launch, Preferences)
+src/renderer/shell/          the window's own page (bar, frames, first launch); the client's settings sections
+                             (ClientSettings.tsx), drawn in the Settings tab and, with no Space, as /settings/<id>
 src/renderer/panel/          the web panel's page as the client serves it (src/web, unchanged), its
                              WebSocket stand-in (ws-shim.ts; the main side is main/ws-bridge.ts) and its
-                             side of the window (host.ts: the bar's Library and screens, its theme, a swipe)
+                             side of the window (host.ts: the bar's Library and screens, its theme, a swipe), and
+                             in the Settings tab the client's sections (settings-host.tsx, the panel's host hook)
 src/renderer/overlay/        the desktop ornaments' pages (the floating ball, the desk pet)
 src/renderer/quick-chat/     Quick Chat's page: the panel's Chat.tsx on the Space's origin (preload/quick-chat.ts)
 src/renderer/voice/          the voice overlay (features/voice.ts with src/main/voice-*.ts)
@@ -87,14 +90,14 @@ export const notesFeature: Feature = {
 | --- | --- |
 | `brand`, `version`, `platform`, `flags`, `dirs`, `log(line)` | the client, its developer flags, its folders, its log (no secrets) |
 | `i18n.lang()`, `i18n.t(key, vars)` | the window's language and words |
-| `settings.get/set/onChange`, `settings.feature(name)`, `settings.setFeature(name, v)` | Preferences; a feature's own values under `features.<name>` |
+| `settings.get/set/onChange`, `settings.feature(name)`, `settings.setFeature(name, v)` | the client's settings; a feature's own values under `features.<name>` |
 | `loginItem` | open at login |
 | `connections` | the saved Spaces (`add`, `update`, `remove`, `setDefault`, `onChange`) |
 | `spaces.selected/get/all/select/refresh/signOut/live/onChange` | each Space: `session`, `client.get/send` (its cookies; a redirect, 401 or 403 means sign in), `fetch`, `monitor` (state, apps, live counts) |
 | `windows.main()`, `windows.show(route?)` | the window |
-| `nav.route/go/perform/openUrl/panel(cmd)` | routes, an app's tab or the browser, a command in the panel (`{hash}`, `{key, mod}`, `{page}`) |
+| `nav.route/go/perform/openUrl/panel(cmd)`, `nav.settings(section?)`, `nav.clientSection()` | routes, an app's tab or the browser, a command in the panel (`{hash}`, `{key, mod}`, `{page}`); the client's settings at a section (the Settings tab, or the window's page with no Space), and the one on show |
 | `tabs` | the app tabs (`open`, `select`, `close`, `command`) |
-| `ipc.handle(channel, fn)` | a bridge call, accepted only from the window's own page |
+| `ipc.handle(channel, fn)` | a bridge call, accepted only from the window's own page (and, for the channels in `SETTINGS_TAB_CHANNELS`, the Settings tab's page) |
 | `state.get/set/feature(name, value)`, `state.onChange(fn)` | the window's state; a feature's own part under `features.<name>` |
 | `links.onLink(fn)` | `aispace://` links (one taker: deep-links.ts) |
 | `commands.register/run`, `menu.add(menu, item, run)`, `menu.rebuild()` | commands for the menu, the tray and shortcuts; `run(id, arg?)` hands another feature's command an argument (`quickChat.open` takes `{spaceId?, agent?, text?, images?, anchor?}`) |
@@ -110,5 +113,9 @@ The rest of a feature lives beside it under the same name:
   and one entry in `FEATURE_STRINGS` (`src/shared/i18n.ts`).
 - **Styles**: `src/renderer/shell/<name>.css` imported by its page; class names start with its
   name, and the panel's tokens and classes (`setcard`, `btn2`, `modal`, …) are there to use.
-- **Preferences**: one entry in `SECTIONS` (`src/renderer/shell/Preferences.tsx`).
+- **Settings**: a section of the Desktop Client group is one entry in `SECTIONS`
+  (`src/renderer/shell/ClientSettings.tsx`) and its id in `CLIENT_SECTIONS`
+  (`src/shared/client-settings.ts`); the channels it calls go in `SETTINGS_TAB_CHANNELS` there, or
+  the Settings tab cannot call them. Open it with `ctx.nav.settings("<id>")`
+  ([docs/electron-desktop.md](../../docs/electron-desktop.md#settings)).
 - **Tests**: `<name>.test.ts` beside it, without Electron, against `dev/fake-space.ts`.

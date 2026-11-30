@@ -5,7 +5,7 @@
  * the pointer only over the sprite (src/renderer/overlay/pet.tsx). Either way it shows the selected
  * Space's mood (`GET /api/pets/mood`, through the Space's session); a click on the desktop pet
  * opens the chat or the inbox the mood points at in the main window. It stops while the screen is
- * locked or asleep, and while it is not on the desktop. Preferences › Desk Pet: where (in the
+ * locked or asleep, and while it is not on the desktop. Settings › Desk Pet: where (in the
  * window, on the desktop, off) and its size; where it was left is kept as a fraction of the
  * screen's width. On the desktop, or off, the panel's own pet is hidden (src/renderer/panel/panel.html).
  */
@@ -20,12 +20,12 @@ import { createOverlay, onCall, onMessage, passThrough, setInputShape, showOverl
 
 declare module "../../shared/ipc.ts" {
   interface Invokes {
-    /** Preferences › Desk Pet: where it is, and its size on the desktop. */
+    /** Settings › Desk Pet: where it is, and its size on the desktop. */
     "deskPet.set": (patch: { place?: PetPlace; size?: PetSize }) => Result<true>;
   }
 }
 
-/** What Preferences › Desk Pet and the panel's frame read (`state.features.deskPet`). */
+/** What Settings › Desk Pet and the panel's frame read (`state.features.deskPet`). */
 export type PetPrefsView = { support: ReturnType<typeof overlaySupport>; place: PetPlace; size: PetSize; panelPetHidden: boolean };
 
 const NAME = "deskPet";
@@ -121,7 +121,7 @@ class DeskPet {
     this.sync();
   }
 
-  /** What Preferences and the panel's frame see. */
+  /** What Settings and the panel's frame see. */
   private publish(): void {
     const s = this.settings;
     const view: PetPrefsView = { support: this.support, place: s.place, size: s.size, panelPetHidden: panelPetHidden(s.place) };

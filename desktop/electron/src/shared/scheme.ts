@@ -2,7 +2,7 @@
  * The client's own pages are served from one custom scheme (src/main/protocol.ts), on two kinds of
  * host:
  *
- *   aispace-ui://shell/…          the window's own page (the bar, the Space switcher, Preferences,
+ *   aispace-ui://shell/…          the window's own page (the bar, the Space switcher, Settings,
  *                                 the first launch); it alone has the bridge
  *   aispace-ui://space-<id>/…     the web panel of one saved Space (src/web, bundled with the
  *                                 client): its own files under /_desktop/, and every other path

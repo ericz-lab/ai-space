@@ -21,7 +21,7 @@ export type PortalKeysDeps = {
   /** The shortcut's name in the system's dialog. */
   describe: (id: "dictation" | "notes") => string;
   onState: (s: PortalState) => void;
-  /** A press of a bound key was seen (Preferences' first-use check). */
+  /** A press of a bound key was seen (Settings' first-use check). */
   onSeen?: (id: string) => void;
   now?: () => number;
 };

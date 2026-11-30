@@ -1,6 +1,6 @@
 /**
  * Quick Chat's rules (docs/electron-desktop.md#quick-chat; the Mac's `QuickChat.swift`,
- * `Preferences.Shortcut`): the global shortcut's choices, where the window goes and how it grows,
+ * `Settings.Shortcut`): the global shortcut's choices, where the window goes and how it grows,
  * what it remembers, and what a caller may ask of it (`quickChat.open`). Pure; the window is
  * src/main/features/quick-chat.ts, its page src/renderer/quick-chat/.
  */
@@ -36,7 +36,7 @@ export function shortcutAccelerator(id: ShortcutId, platform: Platform): string 
   }
 }
 
-/** A choice as Preferences and the tray show it ("⌥ Space", "Ctrl+Alt+Space"); "" for Off. */
+/** A choice as Settings and the tray show it ("⌥ Space", "Ctrl+Alt+Space"); "" for Off. */
 export function shortcutText(id: ShortcutId, platform: Platform): string {
   const mac = platform === "darwin";
   switch (id) {
@@ -51,7 +51,7 @@ export function shortcutText(id: ShortcutId, platform: Platform): string {
   }
 }
 
-/** What Quick Chat keeps in Preferences (`features["quick-chat"]`): the shortcut, the last agent of each Space. */
+/** What Quick Chat keeps in its settings (`features["quick-chat"]`): the shortcut, the last agent of each Space. */
 export type QuickChatSettings = { shortcut: ShortcutId; lastAgent: Record<string, string> };
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);

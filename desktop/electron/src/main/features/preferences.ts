@@ -1,5 +1,5 @@
 /**
- * Preferences › General: the tray / menu bar icon, open at login (started hidden), the language
+ * Settings › General: the tray / menu bar icon, open at login (started hidden), the language
  * and the appearance (the panel's "system" theme mode follows it; its presets stay the panel's).
  */
 import type { Feature } from "../ctx.ts";

@@ -377,7 +377,7 @@ export class LocalSpace {
 
   /**
    * The launch-time upgrade: a managed Server older than the payload is upgraded when it is idle;
-   * busy, or when its activity cannot be read, the upgrade waits ("Update now" in Preferences).
+   * busy, or when its activity cannot be read, the upgrade waits ("Update now" in Settings).
    */
   async upgradeIfIdle(hooks: InstallHooks = {}): Promise<UpgradeResult> {
     const st = await this.inspect();

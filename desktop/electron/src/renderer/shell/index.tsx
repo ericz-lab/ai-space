@@ -21,7 +21,7 @@ function Shell() {
     return space.on("state", setS);
   }, []);
   // The window wears the shown Space's panel theme (its tokens and scheme, panel-reports.ts), so the
-  // bar, Preferences and the client's cards change with it; with no Space shown, the client's own.
+  // bar, Settings and the client's cards change with it; with no Space shown, the client's own.
   const report = usePanelReport(s?.selected);
   const look = s?.connections.length ? (report?.look ?? lookOf(s.selected)) : null;
   const painted = useRef<string[]>([]);

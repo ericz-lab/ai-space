@@ -1,5 +1,5 @@
 /* Downloads (Downloads.tsx): the bar's button with its ring and count, its notice beside it in the
-   bar, its list under it, Preferences › Downloads. The panel's tokens, as the screen switcher's card. */
+   bar, its list under it, Settings › Downloads. The panel's tokens, as the screen switcher's card. */
 
 .dk-dl { position: relative; display: flex; align-items: center; flex: none; }
 .dk-dl-btn { position: relative; }

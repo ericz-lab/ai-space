@@ -1,5 +1,5 @@
 /**
- * Preferences › Floating Ball and Preferences › Desk Pet (src/main/features/floating-ball.ts,
+ * Settings › Floating Ball and Settings › Desk Pet (src/main/features/floating-ball.ts,
  * desk-pet.ts), drawn as the client's other sections: the panel's Settings cards, rows, switches
  * and menus, the words from core's table where it has them (`floatingBall`, `ballTop`, `deskPet`,
  * `deskPetWhere`, …). What each system cannot do (native Wayland) is said here, not attempted.

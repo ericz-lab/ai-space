@@ -6,7 +6,7 @@
  * - each feature's own file under strings/, listed in `FEATURE_STRINGS` (one line per feature).
  *
  * A key of a later table wins over core's. The language follows the system's preferred languages
- * unless Preferences or `--lang` names one (`pickLang`). Manifest text (app and agent titles) comes
+ * unless Settings or `--lang` names one (`pickLang`). Manifest text (app and agent titles) comes
  * through core's `pickText` in the same language.
  */
 import { type Key as CoreKey, type Lang, detectLang, translate as coreTranslate } from "../core/i18n.ts";

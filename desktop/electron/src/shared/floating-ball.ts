@@ -44,7 +44,7 @@ export const MAX_PICTURE = 5 * 1024 * 1024;
 
 // ---------------------------------------------------------------- settings
 
-/** Preferences › Floating Ball, kept under `features.floatingBall`: shown or not, where (the ball's top-left), and each Space's sections (core's slots, by connection id). */
+/** Settings › Floating Ball, kept under `features.floatingBall`: shown or not, where (the ball's top-left), and each Space's sections (core's slots, by connection id). */
 export type BallSettings = { enabled: boolean; origin?: Point; slots: Record<string, string[]> };
 
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -60,7 +60,7 @@ export function parseBallSettings(raw: unknown): BallSettings {
   return { enabled: o.enabled === true, ...(p ? { origin: p } : {}), slots };
 }
 
-/** A section's choice from Preferences: "" the default, `-` none, else an entry key of the catalogue. */
+/** A section's choice from Settings: "" the default, `-` none, else an entry key of the catalogue. */
 export const isSlotValue = (v: unknown): v is string => typeof v === "string" && (v === "" || v === EMPTY_SLOT || /^(app|agent):[\w./-]{1,200}$/.test(v));
 
 // ---------------------------------------------------------------- where the ball stands
@@ -121,7 +121,7 @@ export type DialItem = {
   round: boolean;
   /** It has an agent: a click opens Quick Chat on it and a picture may be dropped on it. */
   usable: boolean;
-  /** Preferences left it empty: a dashed circle with a plus. */
+  /** Settings left it empty: a dashed circle with a plus. */
   hidden: boolean;
 };
 
@@ -153,7 +153,7 @@ export function hubLabel(items: Record<Section, DialItem>, highlighted: Section 
   return it.title;
 }
 
-/** The choices of one section in Preferences, as core's Linux settings list them: the default (naming the app it is), none, every app, every agent. */
+/** The choices of one section in Settings, as core's Linux settings list them: the default (naming the app it is), none, every app, every agent. */
 export function slotChoices(catalogue: Catalogue | undefined, section: Section, lang: string, words: { byDefault: (name: string) => string; none: string }): { value: string; label: string }[] {
   const pool = section === "assistant" ? (catalogue?.agents ?? []) : (catalogue?.apps ?? []);
   const ref = refFor(section, pool.map((e) => e.ref));

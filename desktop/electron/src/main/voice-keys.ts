@@ -40,7 +40,7 @@ export type ModifierProbe = (key: HoldKeyId, onUp: () => void) => (() => void) |
 
 export type KeyHookOptions = {
   probe?: ModifierProbe;
-  /** A bound key went down (Preferences' first-use check: the hook sees it). */
+  /** A bound key went down (Settings' first-use check: the hook sees it). */
   onSeen?: (id: string) => void;
   /** The layout was seen to make Right Alt into AltGr (Windows). */
   onAltGr?: () => void;

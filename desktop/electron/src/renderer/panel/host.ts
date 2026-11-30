@@ -9,7 +9,7 @@
  *   panel sets under that attribute), and the panel's look, its scheme and the tokens it paints on
  *   the root (src/web/theme.ts), posted to the window's page whenever they change. A light/dark mode
  *   the person picks in the panel's Settings goes with it (`mode`), once per change.
- * - `__aispaceDesktop.setMode(mode)`, which the main process calls when Preferences › Appearance
+ * - `__aispaceDesktop.setMode(mode)`, which the main process calls when Settings › Appearance
  *   changes: the panel's saved mode becomes that one and the panel paints it at once (a `storage`
  *   event, as when another tab saves). A panel that saved no appearance follows the system's
  *   scheme, which is the client's already, and is left alone.

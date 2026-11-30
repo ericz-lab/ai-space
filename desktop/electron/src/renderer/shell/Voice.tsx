@@ -1,10 +1,10 @@
 /**
- * Preferences › Voice (src/main/features/voice.ts): hold a key to talk in any app, the second key
+ * Settings › Voice (src/main/features/voice.ts): hold a key to talk in any app, the second key
  * for a spoken note (its app, the screenshot), how the key is seen on this desktop (the key hook,
  * the Wayland portal's shortcut, or a command to bind: src/shared/key-modes.ts) with its setup steps
  * (the permissions, the key seen once, then a hold), the voice language, the permissions with the
  * system's panes, the key hook's state, and Try it. Drawn with the panel's settings cards, as the
- * rest of Preferences.
+ * rest of Settings.
  */
 import type { VoiceView } from "../../main/features/voice.ts";
 import type { VoicePatch } from "../../shared/dictation.ts";

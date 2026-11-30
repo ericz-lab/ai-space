@@ -26,7 +26,7 @@ The window is the web panel (`src/web`), with a bar above it.
   - the tabs: the Library, the Panel (the screens, with the unread count and, while it is shown,
     a dot per screen and ＋ for a new one), then each app or built-in opened as a tab;
   - the shown tab's Back, Forward, Reload and Open in Browser;
-  - Preferences;
+  - Settings (the gear: the Settings tab at the client's own sections, [Settings](#settings));
   - on Windows and Linux, the window's own buttons (the window has no frame there).
 - **App tabs.** An app opens in a tab, a `WebContentsView` in the Space's session, laid under the
   bar. This happens when its tile is clicked in the panel, a link in a page leads to it, or an
@@ -35,7 +35,7 @@ The window is the web panel (`src/web`), with a bar above it.
 - **The client's own pages** use the panel's tokens, cards, fields, buttons and its Settings
   layout:
   - the first launch;
-  - Preferences;
+  - the client's own sections of Settings ([Settings](#settings));
   - the card over the panel when the Space cannot help itself.
 
 ### The panel inside the window
@@ -93,7 +93,7 @@ itself is unchanged.
 Because each Space is its own origin, the panel's own storage (its theme, language, last settings
 section) is per Space, and shared by its frame and its built-in tabs. The panel's frame has no preload, so it cannot reach the window's bridge.
 
-The panel's language follows the client's when Preferences names one. Each change is applied
+The panel's language follows the client's when Settings names one. Each change is applied
 once, and the panel's own language picker stands otherwise. The light/dark mode is one for the
 client and its panels, and the panel's theme is the window's too
 ([The panel's theme in the window](#the-panels-theme-in-the-window)).
@@ -213,14 +213,14 @@ is not responding", with Try Again and Open in Browser (`src/shared/app-view.ts`
 The panel's appearance (its mode and theme, saved in the panel's own storage) is the window's:
 
 - The panel's page posts its scheme and the tokens it paints on its root whenever they change. The
-  window's page puts them on its own root, so the bar, Preferences and the client's cards wear the
+  window's page puts them on its own root, so the bar, the client's own Settings page and its cards wear the
   panel's theme as soon as it is picked or previewed. The last ones per Space are kept in the
   window page's storage, so a start has them before the panel loads.
-- A light/dark mode picked in the panel's Settings becomes Preferences › Appearance (`panel.mode`),
+- A light/dark mode picked in the panel's own Appearance section becomes the client's (Desktop Client › General › Appearance, `panel.mode`),
   so the system scheme of every page follows: app tabs, Quick Chat (which also takes the panel's
   theme from the shared storage of the Space's origin), the floating ball, the desk pet and the voice
   overlay.
-- Preferences › Appearance reaches every loaded panel at once (`__aispaceDesktop.setMode`): a panel
+- The client's Appearance reaches every loaded panel at once (`__aispaceDesktop.setMode`): a panel
   that saved a mode of its own takes the client's and paints it; one that saved none follows the
   system scheme, which is the client's. A panel that loads later takes it before it paints
   (`?desktop-mode=`).
@@ -293,7 +293,7 @@ tokens.
 - **HTML fullscreen** (`requestFullscreen`, a slide show, a video) is allowed in tabs and these
   windows. In a tab the window goes full screen and the tab's view covers it, bar included; Escape
   returns.
-- **Sign Out** (Preferences › Connections, or removing a Space with "also remove its saved
+- **Sign Out** (Settings › Connections, or removing a Space with "also remove its saved
   sign-in") clears the partition and the panel's kept answers.
 - A page whose process ends is loaded again after a wait, as core's `crashReload` decides.
 
@@ -310,7 +310,7 @@ finds their Spaces here:
 - **Rules**: https is required, except plain http to this computer's loopback. There is exactly
   one default.
 - **Unreadable file**: it is set aside as `connections.unreadable.json`.
-- **Preferences**: the client's own preferences are `desktop-settings.json` beside it.
+- **Settings**: the client's own settings (Settings › Desktop Client) are `desktop-settings.json` beside it.
 
 With no saved Space the window offers two ways in:
 
@@ -414,12 +414,12 @@ asks the Space `GET /api/space/activity` as this computer's operator (the bearer
 - **idle**: it runs the payload's installer with `AI_SPACE_PREFIX=<prefix>` and
   `SPACE_HOME=<workspace>` of the installed unit; `release/install.sh` puts the earlier release back
   when the new one does not come up;
-- **busy, or the answer cannot be read**: the upgrade waits, and Preferences shows "Update Now"
+- **busy, or the answer cannot be read**: the upgrade waits, and Settings shows "Update Now"
   with what kept it busy.
 
-A failed upgrade says so in Preferences; the installed version keeps running.
+A failed upgrade says so in Settings; the installed version keeps running.
 
-### Preferences › This Computer's Space
+### Settings › This Computer's Space
 
 - Status (running, stopped, not installed), version, install location, workspace and port.
 - Start, Stop, Restart (`space service start|stop|restart` of the managed release); Open Logs opens
@@ -466,8 +466,8 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   - the Inbox (its tab).
 
   Then come this computer's Space's status line (and Start while the client's own Server is
-  stopped; [This computer's Space](#preferences--this-computers-space)), Quick Chat (with its
-  shortcut), Open, Preferences and Quit. The title (macOS) and the
+  stopped; [This computer's Space](#settings--this-computers-space)), Quick Chat (with its
+  shortcut), Open, Settings and Quit. The title (macOS) and the
   tooltip carry the unread count of every Space. While an agent works anywhere, the icon has a dot,
   drawn on the icon's own pixels (`src/shared/tray-icon.ts`).
 - **Badge.** It shows the unread count of every reachable Space together:
@@ -509,25 +509,81 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   go into the app in front; beside a link, `--route` or `--open` those still show it.
 - **Close** is Cmd/Ctrl+W (on macOS in the Window menu): it hides the window.
 - **Quit** ends the client only. The Space, its apps and its runs go on (stopping this computer's
-  Space is Preferences' Stop, [This computer's Space](#this-computers-space)), and a run whose
+  Space is Settings' Stop, [This computer's Space](#this-computers-space)), and a run whose
   stream it was showing is found again when it reconnects. A computer that
   sleeps does not keep its Space working: the client looks at every Space again when it wakes, and
   work that must go on while a laptop sleeps belongs on a machine that does not
   ([release.md](release.md#the-background-service)).
 - **Open at login** starts the client hidden. It is a login item on macOS and Windows, and an XDG
   autostart entry on Linux.
-- **Preferences** has these sections:
-  - General: the tray or menu bar icon, open at login, language and appearance.
-  - Connections: the list, Make Default, Edit, Add, and Remove with "also remove its saved
-    sign-in".
-  - This Computer's Space: the Server on this computer
-    ([This computer's Space](#preferences--this-computers-space)).
-  - Quick Chat: the global shortcut ([Quick Chat](#quick-chat)).
-  - Notifications: on or off.
-  - Downloads: the folder, a save dialog for each file, the list opened at each start
-    ([Downloads](#downloads)).
-  - Voice: see [Voice in any app](#voice-in-any-app).
-  - Floating Ball and Desk Pet ([On the desktop](#on-the-desktop)).
+- **Settings**: one place for the Space's settings and the client's, see [Settings](#settings).
+
+### Settings
+
+The client has one settings place: the panel's own Settings page in the Settings tab. The Space's
+sections are listed first, as in a browser. Under them, in the client only, comes a second group,
+**Desktop Client** (桌面客户端). The page says once that the first group is stored on the Space
+and is the same on every device, and that the second belongs to this computer.
+
+The Desktop Client sections are listed in this order. They are kept in `desktop-settings.json`.
+- **General**: the tray or menu bar icon, open at login, language and appearance.
+- **Connections**: the list, Make Default, Sign Out, Edit, Add, and Remove with "also remove its
+  saved sign-in".
+- **This Computer's Space**: the Server on this computer
+  ([This computer's Space](#settings--this-computers-space)).
+- **Quick Chat**: the global shortcut ([Quick Chat](#quick-chat)).
+- **Notifications**: on or off.
+- **Downloads**: the folder, a save dialog for each file, the list opened at each start
+  ([Downloads](#downloads)).
+- **Voice**: see [Voice in any app](#voice-in-any-app).
+- **Floating Ball** and **Desk Pet** ([On the desktop](#on-the-desktop)).
+
+**How it is built.** The client's sections stay the client's: their React code is
+`src/renderer/shell/ClientSettings.tsx`, and their ids and rules are `src/shared/client-settings.ts`.
+- The panel knows nothing of them. It has one generic host hook,
+  `window.__panelHost.settings` ([panel.md](panel.md#a-hosts-own-settings-sections)), with:
+  - the groups it adds to the nav;
+  - `mount(el, key)`, which draws a section into the element the panel gives;
+  - `unmount(el)`.
+- `src/renderer/panel/settings-host.tsx` sets the hook in the Settings tab's page. Each section is
+  drawn there in the panel's cards, rows, switches and selects (`client-settings.css` uses only the
+  panel's tokens), so it follows the page's theme, light or dark.
+- A section's key is `client:<id>`. The panel remembers the section shown last (`settings-section`)
+  for these keys as it does for its own. A key that is gone falls back to its group's first
+  section, then to General.
+
+**Who has the bridge.** Only the Settings tab gets a preload (`src/preload/page.ts`, built to
+`dist/page-preload.cjs`).
+- It exposes `window.space` only on that tab's page (`aispace-ui://space-<id>/?page=settings`).
+  The bridge allows only the channels the sections use (`SETTINGS_TAB_CHANNELS`) plus the `state`
+  event.
+- The main process checks every call again (`settingsTabMayCall`, `src/main/ipc.ts`). The sender
+  must be that tab's main frame, on the panel's page of that tab's Space, on a listed channel.
+- App tabs, other built-ins' tabs and the panel's frame get nothing. A browser never shows the
+  group, because the hook is absent there.
+- A page of the Space framed inside the panel's origin is sandboxed without `allow-same-origin`.
+  This keeps it from reaching that bridge. The panel's backdrops, which the panel reads into, are
+  served from the client's own bundle (`/backdrops/`) for that reason.
+
+**Ways in.** All of them open the Space's one Settings tab:
+- the bar's gear (tooltip "Settings");
+- the app menu's Settings… (⌘, on macOS, Ctrl+, elsewhere) and the tray's Settings…;
+- the Space menu's Edit Connections, at Connections;
+- the tray's This Computer's Space line, at that section;
+- the floating ball's and the desk pet's Settings…, at their sections;
+- a `--route=/settings/<id>` (the older `/preferences/<id>` too), from a start or a second launch.
+
+The tab opens at the client's section named, else at the one shown last. When the tab is already
+open, it moves to that section through its link (`#settings=client:<id>`) without loading again.
+The Settings tile and the app menu's Space Settings (⌘⇧,) open the same tab at the section the
+panel showed last, as in a browser.
+
+**With no Space to host it.** This covers no Space saved, the Space wanting a sign-in, out of
+reach, or not an ai-space. The same ways in open the window's own Settings page
+(`/settings/<id>`): the same layout and nav, showing the Desktop Client group alone. This keeps
+Connections (add a Space, sign in again) and This Computer's Space (start the Server) reachable
+when they matter most. The gear shows on the first-launch page too. While the Space is still being
+looked at, the client waits for the answer, for up to five seconds (`settingsPlace`).
 
 ### Quick Chat
 
@@ -553,7 +609,7 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   window" link opens the conversation in the main window's panel chat.
 - **Ways to open it:**
   - the global shortcut: Off, ⌥ Space (the default), ⌃⌥ Space, or ⌘⇧ Space (Ctrl elsewhere).
-    Preferences says when another app holds it, or when a Wayland desktop gives none;
+    Settings says when another app holds it, or when a Wayland desktop gives none;
   - the Space menu (Mod+K; the panel's search is Mod+F);
   - the tray;
   - `aispace://chat?agent=&text=`;
@@ -579,7 +635,7 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   - A click selects the Space and opens the thread's link, or the Inbox's tab when it has none.
   - Mark as Read and Done are buttons on macOS (`POST /api/inbox/mark`).
   - Windows and Linux notifications have no buttons: Electron's actions are macOS only.
-- **Preferences › Notifications** turns posting off. The record still follows, so turning it on
+- **Settings › Notifications** turns posting off. The record still follows, so turning it on
   again brings back nothing old.
 
 ### Device usage
@@ -605,7 +661,7 @@ until the Space knows those clients.
 
 - **Where a file goes.** Every session a page of the client runs in takes part: each Space's (its
   app tabs and the windows they open) and the window's own (the panel's frames, Quick Chat). A
-  download is saved into the folder Preferences › Downloads names (the system's Downloads by
+  download is saved into the folder Settings › Downloads names (the system's Downloads by
   default), under a name `downloadName` makes safe and not taken yet, also by a download of the
   same file still running ("report (1).pdf"). With "Ask where to save each file" on, the system's
   save dialog asks first. A development or test run passes `--downloads=<dir>` and never writes
@@ -632,9 +688,9 @@ until the Space knows those clients.
   browser's download. The client cannot know beforehand that such an address is a file, a `download`
   attribute is ignored across origins by Chromium itself (and the client's pages have no preload to
   read it), and loading another site in a tab to find out would break the rule that no third-party
-  page loads inside the client. Preferences › Downloads says so.
+  page loads inside the client. Settings › Downloads says so.
 - **What the person sees** (the panel's look, not a native redraw):
-  - a downloads button in the bar, before Preferences, once something was downloaded in this run:
+  - a downloads button in the bar, before Settings, once something was downloaded in this run:
     a ring of the progress (a turning arc while a size is unknown) and the count of running ones
     while files run, a red dot when one failed;
   - its list, a card under it: each download's kind, name, size or "512 KB of 3 MB · 16%" with a
@@ -665,7 +721,7 @@ until the Space knows those clients.
 ## Voice in any app
 
 System-wide voice input, in `src/main/features/voice.ts`. Both keys are off until
-turned on in Preferences › Voice. The receiving Space is always the selected one.
+turned on in Settings › Voice. The receiving Space is always the selected one.
 
 ### Hold a key to talk
 
@@ -693,7 +749,7 @@ Hold the key anywhere, talk, and let go. The words go into the field in front.
   unless something else was copied meanwhile. Electron has no clipboard change count, so "still
   ours" compares the text. When no keystroke can be posted (no Accessibility on macOS, Wayland),
   the words stay on the clipboard and the overlay says so.
-- **Language.** Same as the client, detect, or 中文 / English / 日本語 / 한국어 (Preferences ›
+- **Language.** Same as the client, detect, or 中文 / English / 日本語 / 한국어 (Settings ›
   Voice). It is sent in the socket's `start` message and with the clip.
 
 ### The keys
@@ -703,7 +759,7 @@ binaries, so it is not in `trustedDependencies`. `package.ts` unpacks it from th
 `build.ts` keeps it external.
 
 Which way the keys reach the client is decided per desktop session (`src/shared/key-modes.ts`), and
-Preferences › Voice says which one is in use and why ("How the key is seen"):
+Settings › Voice says which one is in use and why ("How the key is seen"):
 
 | Session | How | Dictation | Note |
 | --- | --- | --- | --- |
@@ -713,7 +769,7 @@ Preferences › Voice says which one is in use and why ("How the key is seen"):
 | Linux (Wayland) | xdg-desktop-portal's **GlobalShortcuts** (KDE Plasma 6, GNOME 48+, Hyprland): the person picks the key in the system's dialog | suggested Ctrl+Alt+D | suggested Ctrl+Alt+Space |
 | Linux (Wayland, no portal shortcuts) | a command bound to a key in the desktop's own settings, run once to start and again to send | `ai-space-desktop --dictate` | `ai-space-desktop --note` |
 
-- **macOS.** Preferences says fn cannot be used. A held key's release is also watched outside the
+- **macOS.** Settings says fn cannot be used. A held key's release is also watched outside the
   hook: while a hold runs, a small `osascript -l JavaScript` loop reads
   `CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState)` every 100 ms
   (`src/main/mac/flags-probe.ts`), and two readings without the key's device bit (right ⌥
@@ -725,13 +781,13 @@ Preferences › Voice says which one is in use and why ("How the key is seen"):
   - **AltGr.** On a keyboard layout with AltGr (German, French, Polish…) Windows sends Right Alt as
     a made-up Left Ctrl followed by Right Alt. `AltGrFilter` (`src/shared/hold-key.ts`) drops that
     Left Ctrl (it comes within 30 ms, at the same time stamp), so the hold is Right Alt's alone and
-    no Ctrl is left held. Preferences then says Right Alt is AltGr here, where it also types
+    no Ctrl is left held. Settings then says Right Alt is AltGr here, where it also types
     characters, and offers **Use Right Ctrl**.
   - **An elevated window in front** (one run as administrator) hides every key from a
     low-level hook (UIPI). `native/win32/foreground.ps1`, run by `src/main/win/foreground.ts`
     while a key is on, prints the window in front and whether its process is elevated every
     400 ms. While one is in front, a running hold is let go, the overlay says the keys cannot
-    reach that app once per app, and Preferences says so too. The client itself running elevated
+    reach that app once per app, and Settings says so too. The client itself running elevated
     is said as well.
   - **Sleep and lock.** After the computer wakes or the screen is unlocked, the hook is stopped and
     started again, and any hold is let go (also on macOS and Linux).
@@ -746,16 +802,16 @@ Preferences › Voice says which one is in use and why ("How the key is seen"):
     session's `Closed`.
   - A shortcut's press and release make the same hold as a key (`PortalHold`). A desktop that
     reports no releases makes it a toggle: press once to start, again to send.
-  - Preferences shows the key the system chose. **Change…** opens the system's dialog
+  - Settings shows the key the system chose. **Change…** opens the system's dialog
     (`ConfigureShortcuts`, portal version 2). **Ask again** binds once more after a refusal.
-  - When the portal has no GlobalShortcuts, refuses, or the session closes, Preferences says which,
+  - When the portal has no GlobalShortcuts, refuses, or the session closes, Settings says which,
     and shows the `--note` and `--dictate` commands instead.
 
 ### A spoken note
 
 The second key sends the words to an app of the Space instead of pasting them.
 
-- **Targets.** They come from `GET /api/capture`; Preferences picks one per Space and remembers it
+- **Targets.** They come from `GET /api/capture`; Settings picks one per Space and remembers it
   per Space. With none picked a note goes to **Orders** (`space/order`) when the Space has it, else
   to the first target. A note goes to `POST /api/capture/text?to=`, or with a screenshot to
   `POST /api/capture/image?to=`.
@@ -782,7 +838,7 @@ It shows:
 - what went wrong: nothing heard, the Space offline or not signed in, speech not set up there, the
   microphone refused, no app taking notes, or the text left on the clipboard.
 
-### Preferences › Voice
+### Settings › Voice
 
 - **How the key is seen**: the hook, the portal's shortcut (with its key, Change… and Ask again), or
   the command to bind and why the portal could not be used; on Windows the AltGr and elevated
@@ -814,7 +870,7 @@ under it.
 | --- | --- | --- | --- |
 | window | `type: "panel"` (non-activating), `setAlwaysOnTop(true, "floating")`, `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })`, hidden in Mission Control, shown with `showInactive` | `type: "toolbar"` (a tool window: no taskbar button, not in Alt+Tab), `focusable: false`, always on top | `focusable: false`, `skipTaskbar`, always on top |
 | clicks through | `setIgnoreMouseEvents(true, { forward: true })`, toggled by the page's hit test on the forwarded moves | the same | `setShape` to what is drawn (Electron forwards no ignored moves there) |
-| Wayland | | | native Wayland: a window can neither keep above the others nor place itself. So in a Wayland session that has XWayland (`DISPLAY` set) the client moves itself to XWayland at start, before Chromium starts (`src/main/linux/ozone.ts`: `process.execve` with `--ozone-platform=x11`, same pid). The ornaments are then above normal windows, under full-screen ones. With no XWayland, or `AI_SPACE_OZONE=wayland`, or an `--ozone-platform` given, it stays native and neither ornament opens; Preferences says so |
+| Wayland | | | native Wayland: a window can neither keep above the others nor place itself. So in a Wayland session that has XWayland (`DISPLAY` set) the client moves itself to XWayland at start, before Chromium starts (`src/main/linux/ozone.ts`: `process.execve` with `--ozone-platform=x11`, same pid). The ornaments are then above normal windows, under full-screen ones. With no XWayland, or `AI_SPACE_OZONE=wayland`, or an `--ozone-platform` given, it stays native and neither ornament opens; Settings says so |
 
 The cost of XWayland in a Wayland session is the whole client's, not only the ornaments': on a
 fractionally scaled display its windows are drawn at a whole scale and stretched (a little
@@ -840,24 +896,24 @@ What runs where, how, and how far it was checked (see [Testing](#testing) for th
 | | Linux X11 | the hook | machine-tested: a real XTEST Right Alt held → uiohook → the note in the fake Space's Orders |
 | | Linux Wayland | the portal's GlobalShortcuts | machine-tested against the real xdg-desktop-portal 1.18.4 with a stand-in backend (`dev/fake-portal.ts`): bind, Activated/Deactivated, the hold → the note in Orders. A real desktop's dialog (KDE, GNOME 48+): a person |
 | | Wayland, no portal shortcuts | `--note` | unit-tested |
-| Preferences › Voice, › Floating Ball texts | all | per session | drawn in the screenshots: the hook on macOS, Windows and Linux; Wayland with the portal bound and with none (`preferences-voice-wayland-*`; Chinese with `--lang=zh`) |
+| Settings › Voice, › Floating Ball texts | all | per session | drawn in the screenshots: the hook on macOS, Windows and Linux; Wayland with the portal bound and with none (`settings-voice-wayland-*`; Chinese with `--lang=zh`) |
 
 ### The floating ball
 
-Off until Preferences › Floating Ball (or Space → Show Floating Ball) turns it on. The rules are
+Off until Settings › Floating Ball (or Space → Show Floating Ball) turns it on. The rules are
 core's (`src/core/floating-ball.ts`): the 52 px ball,
 the 168 px dial with its 60 px hub, the four sections and their slots, which agent takes a
 section's work, what a drag offers. `src/shared/floating-ball.ts` adds the windows, the saved
 settings (`features.floatingBall`: `enabled`, `origin`, `slots` by connection), the drag and the
 Quick Chat requests.
 
-- **Where.** Its top-left is kept in Preferences. It is placed on the display that has it (else the
+- **Where.** Its top-left is kept in Settings. It is placed on the display that has it (else the
   nearest), inside that display's work area, and again when a display is added, removed or changed.
   With no saved place it stands at the right edge, a third of the way down.
 - **The dial.** Resting the pointer on the ball for 120 ms opens the dial (the window grows to
   232 px around the dial's centre, moved in to stay whole on the screen). It closes once the
   pointer has been past its rim for three looks 100 ms apart (the main process reads the cursor).
-  The sections are Keep, Space Assistant, Todo and Design Studio unless Preferences sets an app,
+  The sections are Keep, Space Assistant, Todo and Design Studio unless Settings sets an app,
   an agent or None for the selected Space; the catalogue is read again when older than a minute.
   An empty section is a dashed circle with a plus; the hub names the section under the pointer.
 - **A click on a section** opens Quick Chat on its agent beside the ball. An app with no agent of
@@ -870,7 +926,7 @@ Quick Chat requests.
 - **Drag** the ball to move it: the main process follows the cursor between the press and the
   release, so the move never depends on the page's events. Dragging the open dial closes it around
   its hub first.
-- **Right-click**: Preferences…, Hide Floating Ball.
+- **Right-click**: Settings…, Hide Floating Ball.
 - **Quick Chat** ([Quick Chat](#quick-chat)) is another feature's. The ball calls
   `ctx.commands.run("quickChat.open", request)` with `{ spaceId, agent, text?, images?, anchor }`:
   `agent` is the catalogue's agent id (`<app>/<name>`, `<peer>/<app>/<name>`), `images` are Quick
@@ -880,7 +936,7 @@ Quick Chat requests.
 
 ### The desk pet
 
-Preferences › Desk Pet: Where (In the window, On the desktop, Off) and Size (small 60, medium 80,
+Settings › Desk Pet: Where (In the window, On the desktop, Off) and Size (small 60, medium 80,
 large 110 px). In the window, the default, it is the web panel's own pet (`src/web/Pet.tsx`),
 which the panel draws inside its frame with its own setting.
 
@@ -900,7 +956,7 @@ it has them and its tests compare its table with `Pet.tsx`'s.
   says.
 - **Drag** it along the bottom to move it; where it was left is kept as a fraction of the width
   (`features.deskPet.spot`).
-- **Right-click**: Put the Pet in the Window, Hide the Desk Pet, Preferences….
+- **Right-click**: Put the Pet in the Window, Hide the Desk Pet, Settings….
 - **Pauses** while the screen is locked or the computer sleeps (`powerMonitor`), and closes when it
   is not on the desktop. Under Reduce Motion it is hidden, as the panel's is.
 - **The panel's own pet** is hidden while the pet is on the desktop or off: the panel's frame is
@@ -991,8 +1047,8 @@ no fixture for.
     click on the active tab opens it, and over an app's tab it opens over the tab's picture and a
     preview brings the Panel back); `screen-switcher-<1|2|6>-<light|dark>` are its pictures;
   - `theme` (no forced appearance): Dark and the Warm theme picked in the Settings tab change that
-    page's, the panel's and the window's tokens at once (Preferences becomes Dark), Preferences ›
-    Light reaches the panel and the tab at once, and a panel loaded again keeps both;
+    page's, the panel's and the window's tokens at once (the client's Appearance becomes Dark), the
+    client's Light reaches the panel and the tab at once, and a panel loaded again keeps both;
   - `builtins` (the fake Space serves the real panel build at `/`, behind its own sign-in, with the
     real Space's shapes: Orders on screen 2, a widget whose rows link to `/?page=…`, an Orders
     thread linking `/#order=7`, a package app on the Space's origin; clicks and keys are CDP
@@ -1034,7 +1090,24 @@ no fixture for.
     that breaks is said ("The connection was lost") and Retry in the list saves it; Decks'
     `target=_blank` to the Space's file (its window closes); the panel saving a blob and its
     `target=_blank` link to a Space file (the tab closes, the panel in front). `downloads-running`,
-    `-failed`, `-toast`, `-saved` and `preferences-downloads` are the pictures, light and dark;
+    `-failed`, `-toast`, `-saved` and `settings-downloads-open-list` are the pictures, light and dark;
+  - `settings` (`drive-settings-en`, `-zh`; [Settings](#settings)): the bar's gear (a CDP click),
+    the app menu's Settings… (its item, found by its ⌘, accelerator), the Settings tile and every
+    place that names a section (Edit Connections, the old `/preferences/voice`, the floating ball's
+    and desk pet's menus, the tray's This Computer's Space line, `/settings/downloads`) all land in
+    the one Settings tab, at that section, without loading the page again; each client section,
+    picked in the tab's nav with the mouse, shows its own rows under its own title, never wider
+    than the page; Downloads' "Open the list when a download starts", clicked, is read back from
+    the main process and drawn again; Quick Chat's shortcut set to Off unregisters it; an app's tab,
+    the Inbox's tab and the panel's frame have no `window.space`, the main process refuses them the
+    channels and refuses the tab any channel outside its list. ⌘, itself is tried as keys and
+    reported: a hidden run has no key window for the menu's accelerator, so it is a person's check;
+  - `settings-alone` (`drive-settings-alone-none`, `-down`, `-access`): with no Space saved, one out
+    of reach and one asking for a sign-in, the gear and Settings… open the window's own Settings
+    page, and Connections, This Computer's Space and General each show their rows;
+  - the built-ins flow runs in both languages (`drive-builtins-en`, `-zh`): tiles are found by their
+    entry (`data-entry="builtin:settings"`), the command box is given the built-in's id, and the
+    expected words come from the panel's own messages in the run's language;
   - `inbox`: three unread threads read with Mark all read in the Inbox's tab; back on the Panel, the
     bar's badge, the Inbox tile, the tray's title and the Dock's count are 0 within 3 s;
 - **Quick Chat pictures** (`--only='^quick-chat-'`) show it empty, with a draft, streaming, at an
@@ -1055,7 +1128,7 @@ no fixture for.
   bring it back), the tray's menu and icon, the application menu's shortcuts and a click on its
   commands, open at login (dry), links at launch and to the running app (`open-url`), two second
   launches, and Quit. The tray check asserts the per-Space menu (the Space, "N working", a turn, an
-  unread thread, "Inbox (N unread)", then Quick Chat, Open, Preferences, Quit) and clicks Open by
+  unread thread, "Inbox (N unread)", then Quick Chat, Open, Settings, Quit) and clicks Open by
   its label; Quick Chat opened from the tray must be shown, the key window, with the page focused
   and the keyboard in its message field.
 - **The desktop self-test** (`bun run desktop-selftest` in `desktop/electron`,
@@ -1091,7 +1164,7 @@ no fixture for.
   stub payloads and stub `space` commands, never this computer's installed release. The
   screenshots use `dev/stub-payload.ts`, whose `runtime/bun` answers `space service info --json`
   from a file and whose `install.sh` prints the first step's line and waits: the driven flow
-  `first-launch-install` and the Preferences section's states, in light and dark. Nothing in it
+  `first-launch-install` and This Computer's Space section's states (`settings-local-space-*`), in light and dark. Nothing in it
   installs anything.
 - **What a person checks**: a real click on the Dock icon and the menu bar icon, a shortcut typed on
   the keyboard (a synthetic key event does not reach the system's menu), a link opened from another
@@ -1111,7 +1184,7 @@ rewritten by `bun run set-version` with the other copies.
 **Updates.** A newer client brings a newer Server, which it installs over the one it manages
 ([Upgrades](#upgrades)). The client itself does not update itself yet. The plan, in two steps:
 
-1. **"A newer version is available"** in Preferences › About (to build in `src/main/features/`,
+1. **"A newer version is available"** in Settings › Desktop Client › About (to build in `src/main/features/`,
    with its words and its section):
    - It reads the latest release's `manifest.json`: `https://bucket.ai-space.me/releases/latest/manifest.json`
      first, `https://github.com/ericz-lab/ai-space/releases/latest/download/manifest.json` when the
@@ -1125,7 +1198,7 @@ rewritten by `bun run set-version` with the other copies.
      when the client runs from one (`APPIMAGE` is set), else `.tar.gz`.
    - What it does: About shows "AI Space Desktop <version> is available" with Download, which opens
      the file's URL on the mirror in the browser (`shell.openExternal`); nothing is downloaded or
-     replaced by the client. With Preferences' tray on, the tray menu gets the same item.
+     replaced by the client. With Settings' tray on, the tray menu gets the same item.
    - Words in en and zh; a test against a manifest fixture for each system.
 2. **electron-updater** later, once the Mac build is signed and notarized (Squirrel.Mac refuses an
    unsigned app). electron-builder already writes what it needs (`latest-mac.yml`, `latest.yml`,

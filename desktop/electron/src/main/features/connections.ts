@@ -1,5 +1,5 @@
 /**
- * Preferences › Connections and the remote form of the first launch: the saved Spaces, checked
+ * Settings › Connections and the remote form of the first launch: the saved Spaces, checked
  * before they are saved (core's `classifyIdentity`: an ai-space this client can talk to, or one
  * behind a sign-in), made default, renamed, moved, removed, and Sign Out of one.
  */

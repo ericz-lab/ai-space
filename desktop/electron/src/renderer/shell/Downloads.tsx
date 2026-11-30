@@ -2,7 +2,7 @@
  * Downloads in the window (src/main/features/downloads.ts): the bar's downloads button, there once
  * something was downloaded in this run, with a ring of the progress and the count while files
  * run; its list (name, size or progress, state; Open, Show in Folder, Cancel, Retry, Clear); a brief
- * notice in the bar when one starts and when it ends; and Preferences › Downloads.
+ * notice in the bar when one starts and when it ends; and Settings › Downloads.
  *
  * The notice sits in the bar, beside the button, because an app's tab is a view drawn over the
  * window's page under the bar: a notice there would be hidden by it. The list is a card under the
@@ -39,7 +39,7 @@ export function DownloadsButton() {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   useFrozenTab(open && s.route.startsWith("/app/"));
-  // Preferences › Open the list when a download starts.
+  // Settings › Open the list when a download starts.
   const seenOpen = useRef(v.openSeq);
   useEffect(() => {
     if (v.openSeq === seenOpen.current) return;
@@ -266,7 +266,7 @@ const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 export const DownloadsIcon = () => <IconDownload />;
 
-/** Preferences › Downloads. */
+/** Settings › Downloads. */
 export function DownloadsPrefs() {
   const { s, w } = useShell();
   const v = useDownloads();

@@ -1,7 +1,7 @@
 /**
  * Downloads (docs/electron-desktop.md#downloads). Every session a page of the client runs in takes
  * part: each Space's (its app tabs and the windows they open) and the window's own (the panel's
- * frames, Quick Chat). A download is saved in the folder Preferences › Downloads names (the
+ * frames, Quick Chat). A download is saved in the folder Settings › Downloads names (the
  * system's Downloads by default; `--downloads=<dir>` in a development or test run), under a name
  * `downloadName` makes safe and free, or where a save dialog says when "Ask where to save each
  * file" is on. Then the person sees it:
@@ -35,9 +35,9 @@ declare module "../../shared/ipc.ts" {
     "downloads.clear": (id?: string) => Result<true>;
     /** The folder downloads go to, opened in the system's file manager. */
     "downloads.folder": () => Result<true>;
-    /** Preferences › Downloads: `ask`, `openList`, or `folder: null` for the system's Downloads again. */
+    /** Settings › Downloads: `ask`, `openList`, or `folder: null` for the system's Downloads again. */
     "downloads.set": (patch: { ask?: boolean; openList?: boolean; folder?: null }) => Result<true>;
-    /** Preferences › Downloads › Change…: a folder picked in the system's dialog. */
+    /** Settings › Downloads › Change…: a folder picked in the system's dialog. */
     "downloads.pickFolder": () => Result<string | null>;
   }
 }
@@ -128,7 +128,7 @@ export const downloadsFeature: Feature = {
         }
       };
       if (ask) {
-        // The system's save dialog, in the folder of Preferences; the list shows it once a place is picked.
+        // The system's save dialog, in the folder of Settings; the list shows it once a place is picked.
         item.setSaveDialogOptions({ defaultPath: join(dir, downloadName(asked, (n) => existsSync(join(dir, n)))) });
       } else {
         try {

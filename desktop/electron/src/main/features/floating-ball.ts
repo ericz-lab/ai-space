@@ -1,12 +1,12 @@
 /**
  * The floating ball (docs/electron-desktop.md#the-floating-ball; the Mac's Desktop/FloatingBall.swift):
  * a small round window over every app. Resting the pointer on it opens a dial of four sections
- * (Keep, Space Assistant, Todo and Design Studio by default; each Space sets its own in Preferences,
+ * (Keep, Space Assistant, Todo and Design Studio by default; each Space sets its own in Settings,
  * and a section may be empty). A click on a section opens Quick Chat on its agent beside the ball;
  * a picture dropped on a section opens Quick Chat on it with the picture; a picture dropped on the
  * hub goes to Space Assistant the same way (this client has no picture-share flow). Drag the ball
  * to move it: its place is kept and held inside a display's work area, again when the displays
- * change. Right-click: Preferences, Hide. It never takes the keyboard, and clicks outside what it
+ * change. Right-click: Settings, Hide. It never takes the keyboard, and clicks outside what it
  * draws go through (src/main/overlay-window.ts).
  *
  * Quick Chat is another feature's (src/main/features/quick-chat.ts): the ball calls
@@ -53,12 +53,12 @@ import { desktopSelftest, selftestHooks } from "../selftest-hooks.ts";
 
 declare module "../../shared/ipc.ts" {
   interface Invokes {
-    /** Preferences › Floating Ball: show or hide it, or set one section of a Space (`value`: "" default, "-" none, an entry key). */
+    /** Settings › Floating Ball: show or hide it, or set one section of a Space (`value`: "" default, "-" none, an entry key). */
     "floatingBall.set": (patch: { enabled: boolean } | { space: string; section: string; value: string }) => Result<true>;
   }
 }
 
-/** What Preferences › Floating Ball draws (`state.features.floatingBall`). */
+/** What Settings › Floating Ball draws (`state.features.floatingBall`). */
 export type BallPrefsView = {
   support: ReturnType<typeof overlaySupport>;
   enabled: boolean;

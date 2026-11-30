@@ -1,7 +1,7 @@
 /**
  * Downloads (docs/electron-desktop.md#downloads; src/main/features/downloads.ts): the list of this
  * run's downloads as the bar shows it, the brief notices, the progress the Dock and the taskbar
- * show, what a failure says, what a page opened only to carry a download becomes, Preferences ›
+ * show, what a failure says, what a page opened only to carry a download becomes, Settings ›
  * Downloads, and the log line. Pure: no Electron, no DOM.
  *
  * The list is per run and never written to disk. A download's address is kept only in the main
@@ -42,14 +42,14 @@ export type DownloadToast = { seq: number; id: string; kind: "start" | "again" |
 export type DownloadsView = {
   items: DownloadView[];
   toast: DownloadToast | null;
-  /** Bumped when the list should open by itself (Preferences › Open the list when a download starts). */
+  /** Bumped when the list should open by itself (Settings › Open the list when a download starts). */
   openSeq: number;
   /** The progress shown on the Dock, the taskbar or the launcher (`setProgressBar`): -1 none, 0–1, 2 unknown size. */
   progress: number;
   /** The folder files are saved to, and its name. */
   folder: string;
   folderName: string;
-  /** The folder is the one `--downloads=<dir>` names (a development or test run), not Preferences'. */
+  /** The folder is the one `--downloads=<dir>` names (a development or test run), not the one Settings names. */
   folderFromFlag: boolean;
 };
 
@@ -183,7 +183,7 @@ export function carrierAction(o: { kind: CarrierKind; committed: boolean }): "cl
   return o.kind === "tab" ? "close-tab" : "close-window";
 }
 
-/** Preferences › Downloads: the folder (the system's Downloads when unset), a save dialog for each file, the list opened at each start. */
+/** Settings › Downloads: the folder (the system's Downloads when unset), a save dialog for each file, the list opened at each start. */
 export type DownloadSettings = { folder?: string; ask: boolean; openList: boolean };
 
 export function parseDownloadSettings(v: unknown): DownloadSettings {
@@ -192,7 +192,7 @@ export function parseDownloadSettings(v: unknown): DownloadSettings {
   return { ...(folder ? { folder } : {}), ask: o.ask === true, openList: o.openList === true };
 }
 
-/** A patch from Preferences: `ask` and `openList` as booleans, `folder` null to go back to the system's Downloads. Null when it is anything else. */
+/** A patch from Settings: `ask` and `openList` as booleans, `folder` null to go back to the system's Downloads. Null when it is anything else. */
 export function applyDownloadPatch(s: DownloadSettings, patch: unknown): DownloadSettings | null {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) return null;
   const p = patch as Record<string, unknown>;

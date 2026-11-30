@@ -1,7 +1,7 @@
 /**
  * Voice in any app (docs/electron-desktop.md#voice-in-any-app), system-wide voice input:
  *
- * - **Hold a key, talk, let go** (Preferences › Voice, off by default): the overlay shows what is
+ * - **Hold a key, talk, let go** (Settings › Voice, off by default): the overlay shows what is
  *   heard; the text goes into the field in front (this window's own field, else a paste into the
  *   app in front, else the clipboard).
  * - **Hold a second key** for a spoken note: the words go to an app of the Space
@@ -9,8 +9,8 @@
  * - **Under Wayland** the keys are shortcuts of xdg-desktop-portal's GlobalShortcuts
  *   (src/main/linux/portal-keys.ts): the system reports their press and release. Where the portal
  *   has none, **`ai-space --note`** and **`--dictate`**, bound to keys in the desktop's settings,
- *   toggle a recording (src/shared/key-modes.ts says which one is in use, and Preferences shows it).
- * - **Try it** in Preferences shows what the Space heard, without pasting.
+ *   toggle a recording (src/shared/key-modes.ts says which one is in use, and Settings shows it).
+ * - **Try it** in Settings shows what the Space heard, without pasting.
  *
  * The flow is src/main/voice-flow.ts (core's `LiveSession` underneath), the keys
  * src/main/voice-keys.ts, the overlay src/main/voice-overlay.ts, the paste and the screenshot
@@ -50,7 +50,7 @@ import { spaceSocketHeaders, spaceSocketUrl } from "../space-socket.ts";
 import { deferredSocket, headerSocket, postForm } from "../voice-space.ts";
 import { ask, fakeScreen, openPane, type PermissionKind, type Permissions, permissions, putText, screenShot } from "../voice-system.ts";
 
-/** What Preferences › Voice draws (`features.voice` of the window's state). */
+/** What Settings › Voice draws (`features.voice` of the window's state). */
 export type VoiceView = {
   settings: VoiceSettings;
   keys: { dictation: { id: HoldKeyId; label: string }[]; notes: { id: HoldKeyId; label: string }[] };
@@ -63,7 +63,7 @@ export type VoiceView = {
   /** The commands to bind where a key cannot be held (Wayland without the portal's shortcuts, or any desktop shortcut). */
   dictateCommand: string;
   noteCommand: string;
-  /** When each key was last seen pressed (Preferences' first-use check), ms since the epoch. */
+  /** When each key was last seen pressed (Settings' first-use check), ms since the epoch. */
   seen: { dictation?: number; notes?: number };
   /** Windows: this layout's Right Alt is AltGr (Left Ctrl + Right Alt). */
   altGr: boolean;
@@ -310,7 +310,7 @@ export const voiceFeature: Feature = {
         }, 3000);
     };
 
-    // ------------------------------------------------------------ Preferences › Voice
+    // ------------------------------------------------------------ Settings › Voice
 
     const loadTargets = async () => {
       const sp = ctx.spaces.selected();
@@ -353,7 +353,7 @@ export const voiceFeature: Feature = {
       };
     }
     const command = `${process.env.APPIMAGE || process.execPath}${app.isPackaged ? "" : ` ${app.getAppPath()}`}`;
-    /** A screenshot run's portal, as `--portal-shot=bound|unavailable` asks (Preferences' pictures). */
+    /** A screenshot run's portal, as `--portal-shot=bound|unavailable` asks (Settings' pictures). */
     function screenshotPortal(): PortalState {
       return argValue("portal-shot") === "unavailable"
         ? { state: "unavailable", reason: "no-portal", detail: "org.freedesktop.portal.GlobalShortcuts is not offered" }

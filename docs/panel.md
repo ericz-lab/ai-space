@@ -162,7 +162,8 @@ a [panel link](#panel-links), and every window in the phone app, which has no ta
 
 A link can open one of the panel's windows once the page is up, through the address's fragment
 (`src/web/panel-link.ts`): `#inbox`, `#terminal`, `#settings`, `#shortcuts`, `#store`, `#orders`,
-`#order=<id>` for one order (the Orders window opened on its topic; the link an order's capture
+`#settings=<section>` for Settings at that section (`#settings=models`, `#settings=client:voice`;
+[a host's own sections](#a-hosts-own-settings-sections)), `#order=<id>` for one order (the Orders window opened on its topic; the link an order's capture
 answers with), and `#chat=<app>/<agent>&text=…` for an agent's chat (`#chat` alone opens the chat on the agent it
 shows). The agent is found by its id, else by app and name on the machine chosen last for it, the
 local one by default; an agent the Space does not have leaves the chat on the agent it shows. The
@@ -173,10 +174,49 @@ open opens another window by changing the fragment, without reloading. The deskt
 its Inbox, Chat, Terminal and Settings entries this way
 ([electron-desktop.md](electron-desktop.md#the-shell)).
 
+The Settings page also takes its section in its address, `/?page=settings&section=<key>`: read
+once when the page loads, then dropped from the address, so a reload shows the section shown last.
+
+Tiles carry what they open as `data-entry` (`builtin:settings`, `app:notes`, `agent:<id>`), so a
+test or a host finds one without its name in any language.
+
 Page links (`parsePageLink`) move the page itself and are cleared the same way: `#library` shows the
 library, `#screen=<n>` the n-th screen (1 is home; past the last, the last), `#screen` alone leaves
 the library for the screen shown last, and `#new-screen` makes an empty screen and shows it. They
 wait for the screens to be read. The desktop client's bar and menu use them.
+
+### A host's own settings sections
+
+A page that hosts the panel (the desktop client's Settings tab) can add groups of sections of its
+own to Settings. The panel keeps no knowledge of them: no strings, no logic, only a generic hook
+(`src/web/settings-host.ts`), on `window.__panelHost.settings` before the panel's modules load:
+
+```ts
+type HostItem = { id: string; title: string; icon?: string };
+type HostGroup = { id: string; title: string; note?: string; items: HostItem[] };
+window.__panelHost = {
+  settings: {
+    groups(): HostGroup[];                         // read on start and on each `panel-host` event
+    mount(el: HTMLElement, key: string): void;     // draw section `<group>:<item>` into el
+    unmount(el: HTMLElement): void;                // let go of el
+  },
+};
+```
+
+- The groups are listed in the nav under the Space's own sections, each under its title. The
+  Space's own sections then get the heading "This Space"; a group's `note` shows under its items. On a phone a group is a row of its own.
+- A section's key is `<group>:<item>`. Ids are lower-case words with dashes; at most 4 groups of 24
+  items. An icon is a `data:` image (SVG, PNG, WebP) or a path, drawn as a mask in the text's
+  colour; anything else is left out (`parseGroups`).
+- The page's title is the item's title. The body is an empty element (`.sethost`) handed to
+  `mount`, and taken back with `unmount` when another section is shown. A host that throws leaves
+  it empty. The host draws in the panel's own classes (`setcard`, `setrow`, `setnote`, switches,
+  `setselect`), so its sections look like the panel's in either theme.
+- The section shown last (`settings-section` in the browser's storage) may be a host's key. A key
+  whose host is absent, or whose item is gone, falls back to its group's first item, then to
+  General (`shownSection`).
+- A host changes its groups (its language, say) by firing `panel-host` on `window`.
+- A browser has no host, so it never shows any of this.
 
 ### Background runs
 

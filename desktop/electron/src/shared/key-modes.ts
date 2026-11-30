@@ -1,6 +1,6 @@
 /**
  * Which way the hold keys of voice reach this client on this desktop (docs/electron-desktop.md#the-keys),
- * decided without Electron so Preferences › Voice can say exactly which one is in use and why:
+ * decided without Electron so Settings › Voice can say exactly which one is in use and why:
  *
  * - **hook**: the native key hook (uiohook-napi) sees every key: macOS (with Accessibility),
  *   Windows, and Linux on X11.

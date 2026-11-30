@@ -1,5 +1,5 @@
 /**
- * Preferences › Notifications (src/main/features/notifications.ts): new inbox threads as system
+ * Settings › Notifications (src/main/features/notifications.ts): new inbox threads as system
  * notifications, on or off, and where the unread count shows.
  */
 import { parseNotifySettings } from "../../shared/notifications.ts";

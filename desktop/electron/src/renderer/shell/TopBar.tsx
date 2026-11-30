@@ -1,9 +1,9 @@
 /**
  * The window's bar, the one thing the client draws over the web panel: the Space switcher (the
  * saved Spaces in a system menu, with the state of the one on show), the tabs (the Library, the
- * Panel with its screens, then each open app), the shown tab's buttons, Preferences, and on Windows
+ * Panel with its screens, then each open app), the shown tab's buttons, Settings, and on Windows
  * and Linux the window's own buttons (the window has no frame there). The downloads button
- * (Downloads.tsx) comes before Preferences once something was downloaded in this run. The bar drags the window.
+ * (Downloads.tsx) comes before Settings once something was downloaded in this run. The bar drags the window.
  *
  * The Library and the Panel are two pages of the same panel frame: the bar shows which one the panel
  * says it is on (panel-reports.ts) and moves it with a page link (`panel.page`). The pointer resting

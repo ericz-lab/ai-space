@@ -17,7 +17,7 @@ export { PET_SIZES, type PetSize };
 export type PetPlace = "window" | "desktop" | "off";
 export const PET_PLACES: readonly PetPlace[] = ["window", "desktop", "off"];
 
-/** Preferences › Desk Pet, kept under `features.deskPet`; `spot` is where it was left on the desktop, a fraction of the screen's width (core's `spotFraction`). */
+/** Settings › Desk Pet, kept under `features.deskPet`; `spot` is where it was left on the desktop, a fraction of the screen's width (core's `spotFraction`). */
 export type PetSettings = { place: PetPlace; size: PetSize; spot?: number };
 
 /** In the window and medium by default: the panel's pet, as before this feature. */

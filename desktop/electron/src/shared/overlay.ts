@@ -14,7 +14,7 @@
  *   by the window manager; Electron cannot forward ignored mouse moves there, so the window's input
  *   shape (`setShape`) is cut to what it draws instead. A native Wayland window can neither keep
  *   itself above the others nor choose where it stands: the ornaments are not opened there, and
- *   Preferences says so.
+ *   Settings says so.
  */
 import type { Platform } from "./platform.ts";
 

@@ -3,8 +3,8 @@
  * carries, installed and managed here through src/main/local-space.ts, never as a child of the app.
  *
  * - At launch: one look; a managed Server older than the payload is upgraded when the Space is
- *   idle (`GET /api/space/activity`), else the update waits for "Update Now" in Preferences.
- * - Preferences › This Computer's Space: version, running or stopped, where it is installed,
+ *   idle (`GET /api/space/activity`), else the update waits for "Update Now" in Settings.
+ * - Settings › This Computer's Space: version, running or stopped, where it is installed,
  *   Start / Stop / Restart, Open Logs, the update, Uninstall (the workspace stays). A Server from a
  *   source checkout, or one the client cannot tell, is shown read-only with the reason.
  * - The tray: a status line, and Start while a managed Server is stopped (src/main/tray-menu.ts).
@@ -20,7 +20,7 @@ import { type InstallHooks, LocalSpace, type LocalState, localView } from "../lo
 
 declare module "../../shared/ipc.ts" {
   interface Invokes {
-    /** Look again (Preferences shows the section). */
+    /** Look again (Settings shows the section). */
     "localSpace.refresh": () => Result<true>;
     "localSpace.start": () => Result<true>;
     "localSpace.stop": () => Result<true>;

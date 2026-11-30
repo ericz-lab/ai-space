@@ -4,7 +4,8 @@
  * the panel's home screen, its second screen and the library (the bar's Library entry), the bar in
  * full screen (`--full-screen-layout`: a hidden run cannot go full screen, so the bar is drawn as in
  * it, without the traffic lights) and at a zoom of 125 %, an app's tab, each built-in's tab, the access layer's sign-in, the Space's own
- * sign-in, an unreachable Space, Preferences; in light and dark, and with the Windows and Linux bars.
+ * sign-in, an unreachable Space, the client's settings (each section in the Settings tab, in English
+ * and Chinese, and as the window's own page with no Space); in light and dark, and with the Windows and Linux bars.
  * Quick Chat's window is drawn on its own (`--quick-chat-shot`): empty, with a draft, a streaming
  * reply, an approval card, a reply, and the agent list.
  *
@@ -39,6 +40,8 @@ const NO_SPACE = "1";
 
 type Shot = {
   mode?: FakeMode | "none" | "down";
+  /** The run's language, else `--lang`'s. */
+  lang?: "en" | "zh";
   /** The appearance forced for the run; "settings" forces none (Preferences › Appearance decides). */
   theme?: "light" | "dark" | "settings";
   platform?: "win32" | "linux";
@@ -105,7 +108,7 @@ async function shot(name: string, s: Shot): Promise<void> {
         // Downloads go into the run's own folder, never this computer's Downloads.
         `--downloads=${join(userData, "Downloads")}`,
         ...(s.theme === "settings" ? [] : [`--theme=${s.theme ?? "light"}`]),
-        `--lang=${lang}`,
+        `--lang=${s.lang ?? lang}`,
         "--size=1280x800",
         ...(localFlags.some((f) => f.startsWith("--local-ports=")) ? [] : [`--local-ports=${NO_SPACE}`]),
         ...localFlags,
@@ -134,11 +137,11 @@ for (const theme of ["light", "dark"] as const) {
     const PREFIX = "/Users/you/.local/share/ai-space";
     const managed = (version: string, running = true) => ({ installed: true, running, root: `${PREFIX}/current`, source: "release", prefix: PREFIX, release: { version, commit: "shot" }, logs: "/Users/you/.ai-space/logs/space.log" });
     await shot(`first-launch-installing-${theme}`, { mode: "none", theme, drive: "first-launch-install", localSpace: { info: { installed: false, running: false } } });
-    await shot(`local-space-running-${theme}`, { theme, route: "/preferences/local-space", wait: 2000, localSpace: { info: managed("0.3.9"), answering: true } });
-    await shot(`local-space-stopped-${theme}`, { theme, route: "/preferences/local-space", wait: 2000, localSpace: { info: managed("0.3.9", false) } });
-    await shot(`local-space-update-${theme}`, { theme, route: "/preferences/local-space", wait: 2000, localSpace: { info: managed("0.3.8"), version: "0.3.9", answering: true } });
-    await shot(`local-space-source-${theme}`, { theme, route: "/preferences/local-space", wait: 2000, localSpace: { info: { installed: true, running: true, root: "/Users/you/.ai-space/core", source: "checkout", logs: "/Users/you/.ai-space/logs/space.log" }, answering: true } });
-    await shot(`local-space-none-${theme}`, { theme, route: "/preferences/local-space", wait: 2000, localSpace: { info: { installed: false, running: false } } });
+    await shot(`settings-local-space-running-${theme}`, { theme, route: "/settings/local-space", wait: 2000, localSpace: { info: managed("0.3.9"), answering: true } });
+    await shot(`settings-local-space-stopped-${theme}`, { theme, route: "/settings/local-space", wait: 2000, localSpace: { info: managed("0.3.9", false) } });
+    await shot(`settings-local-space-update-${theme}`, { theme, route: "/settings/local-space", wait: 2000, localSpace: { info: managed("0.3.8"), version: "0.3.9", answering: true } });
+    await shot(`settings-local-space-source-${theme}`, { theme, route: "/settings/local-space", wait: 2000, localSpace: { info: { installed: true, running: true, root: "/Users/you/.ai-space/core", source: "checkout", logs: "/Users/you/.ai-space/logs/space.log" }, answering: true } });
+    await shot(`settings-local-space-none-${theme}`, { theme, route: "/settings/local-space", wait: 2000, localSpace: { info: { installed: false, running: false } } });
   }
   await shot(`home-${theme}`, { theme, two: true });
   await shot(`library-${theme}`, { theme, page: "library", wait: 2500 });
@@ -149,15 +152,16 @@ for (const theme of ["light", "dark"] as const) {
   for (const b of ["settings", "inbox", "shortcuts", "terminal", "store", "orders"]) await shot(`builtin-${b}-${theme}`, { theme, open: `builtin:${b}`, wait: 3000 });
   await shot(`signin-access-${theme}`, { theme, mode: "access" });
   await shot(`signin-builtin-${theme}`, { theme, mode: "builtin" });
-  await shot(`preferences-${theme}`, { theme, route: "/preferences/general" });
-  await shot(`preferences-voice-${theme}`, { theme, route: "/preferences/voice", wait: 2000 });
-  await shot(`preferences-voice-on-${theme}`, { theme, route: "/preferences/voice", wait: 2500, settings: { features: { voice: { dictation: true, notes: true } } } });
+  // The client's own settings: each section in the Settings tab (its group under the Space's own), in both languages.
+  for (const l of ["en", "zh"] as const) {
+    for (const id of ["general", "connections", "local-space", "quick-chat", "notifications", "downloads", "voice", "floating-ball", "desk-pet"])
+      await shot(`settings-${id}-${theme}-${l}`, { theme, lang: l, route: `/settings/${id}`, wait: 2500, two: id === "connections" || id === "notifications" });
+    // With no Space to show them (none saved; one out of reach): the window's own Settings page.
+    await shot(`settings-alone-none-${theme}-${l}`, { theme, lang: l, mode: "none", route: "/settings/connections", wait: 1500 });
+    await shot(`settings-alone-down-${theme}-${l}`, { theme, lang: l, mode: "down", route: "/settings/local-space", wait: 2500 });
+  }
+  await shot(`settings-voice-on-${theme}`, { theme, route: "/settings/voice", wait: 2500, settings: { features: { voice: { dictation: true, notes: true } } } });
 }
-await shot("preferences-connections", { route: "/preferences/connections", two: true });
-await shot("preferences-quick-chat", { route: "/preferences/quick-chat" });
-await shot("preferences-notifications-dark", { theme: "dark", route: "/preferences/notifications", two: true });
-await shot("preferences-floating-ball", { route: "/preferences/floating-ball", wait: 2500 });
-await shot("preferences-desk-pet-dark", { route: "/preferences/desk-pet", theme: "dark" });
 await shot("home-zoom-125", { extra: ["--zoom=1.25"] });
 await shot("home-full-screen-zoom-125", { extra: ["--zoom=1.25", "--full-screen-layout"] });
 await shot("unreachable", { mode: "down" });
@@ -169,11 +173,11 @@ for (const platform of ["win32", "linux"] as const) {
   await shot(`home-${platform}-maximized`, { platform, drive: "maximize" });
   await shot(`app-tab-${platform}`, { platform, open: "app:notes", wait: 2500 });
   await shot(`first-launch-${platform}`, { platform, mode: "none" });
-  await shot(`preferences-voice-${platform}`, { platform, route: "/preferences/voice", wait: 2500, settings: { features: { voice: { dictation: true, notes: true } } } });
+  await shot(`settings-voice-${platform}`, { platform, route: "/settings/voice", wait: 2500, settings: { features: { voice: { dictation: true, notes: true } } } });
 }
-// A Wayland session's Preferences › Voice (`--lang=zh` for Chinese): the portal's shortcuts bound, and no portal (the --note command).
+// A Wayland session's Settings › Desktop Client › Voice (`--lang=zh` for Chinese): the portal's shortcuts bound, and no portal (the --note command).
 for (const portal of ["bound", "unavailable"] as const)
-  await shot(`preferences-voice-wayland-${portal}`, { platform: "linux", route: "/preferences/voice", wait: 2500, extra: ["--key-session=wayland", `--portal-shot=${portal}`], settings: { features: { voice: { dictation: true, notes: true } } } });
+  await shot(`settings-voice-wayland-${portal}`, { platform: "linux", route: "/settings/voice", wait: 2500, extra: ["--key-session=wayland", `--portal-shot=${portal}`], settings: { features: { voice: { dictation: true, notes: true } } } });
 for (const theme of ["light", "dark"] as const) {
   for (const state of ["empty", "draft", "streaming", "approval", "replied", "picker"]) await shot(`quick-chat-${state}-${theme}`, { theme, quickChat: state, two: state === "picker" });
 }
@@ -183,13 +187,18 @@ await shot("drive-signin-access", { mode: "access", drive: "signin-access" });
 await shot("drive-panel-commands", { drive: "panel-commands" });
 await shot("drive-terminal", { drive: "terminal" });
 await shot("drive-voice", { drive: "voice", extra: ["--fake-media"] });
-await shot("drive-builtins", { mode: "builtin", drive: "builtins" });
+// Every built-in from every way in, in both languages (tiles and checks go by ids, not by names).
+for (const l of ["en", "zh"] as const) await shot(`drive-builtins-${l}`, { mode: "builtin", drive: "builtins", lang: l });
+// The client's settings: every way in, each section, a switch and a choice end to end, deep links, the bridge's reach.
+for (const l of ["en", "zh"] as const) await shot(`drive-settings-${l}`, { drive: "settings", lang: l, wait: 300 });
+// And with no Space to show them: none saved, out of reach, signed out.
+for (const mode of ["none", "down", "access"] as const) await shot(`drive-settings-alone-${mode}`, { mode, drive: "settings-alone", wait: 300 });
 await shot("drive-inbox", { drive: "inbox" });
 await shot("drive-popups", { drive: "popups", appOrigin: true });
 await shot("drive-downloads", { drive: "downloads", files: true, appOrigin: true });
 for (const theme of ["light", "dark"] as const) {
   for (const state of ["running", "failed", "toast", "saved"]) await shot(`downloads-${state}-${theme}`, { theme, files: true, drive: `downloads-${state}`, wait: 300 });
-  await shot(`preferences-downloads-${theme}`, { theme, route: "/preferences/downloads" });
+  await shot(`settings-downloads-open-list-${theme}`, { theme, route: "/settings/downloads", wait: 2500, settings: { features: { downloads: { openList: true, ask: true } } } });
 }
 for (const theme of ["light", "dark"] as const)
   for (const n of [1, 2, 6]) await shot(`screen-switcher-${n}-${theme}`, { theme, screens: n, drive: "switcher", wait: 300 });

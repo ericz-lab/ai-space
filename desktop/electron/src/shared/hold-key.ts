@@ -58,7 +58,7 @@ export function holdKeyOf(saved: unknown, platform: Platform, use: "dictation" |
   return typeof saved === "string" && (offered as string[]).includes(saved) ? (saved as HoldKeyId) : offered[0]!;
 }
 
-/** The key cap as the overlay and Preferences show it. */
+/** The key cap as the overlay and Settings show it. */
 export function holdKeyLabel(key: HoldKeyId, lang: "en" | "zh"): string {
   const zh = lang === "zh";
   switch (key) {
@@ -196,7 +196,7 @@ export const ALTGR_WINDOW_MS = 30;
  * Ctrl + Right Alt: a Left Ctrl down comes just before every Right Alt down (and its repeats), and
  * its up with Right Alt's. Fed to the hold rules as they come, that Left Ctrl would make every hold of
  * Right Alt a combination, so nothing would ever record. This filter drops the made-up Left Ctrl
- * while Right Alt is down and says that the layout has AltGr (Preferences then offers Right Ctrl,
+ * while Right Alt is down and says that the layout has AltGr (Settings then offers Right Ctrl,
  * since AltGr with a letter types a character there). A real Left Ctrl, pressed on its own or more
  * than 30 ms before Right Alt, passes.
  */

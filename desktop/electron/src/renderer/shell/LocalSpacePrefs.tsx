@@ -1,5 +1,5 @@
 /**
- * Preferences › This Computer's Space (src/main/features/local-space.ts): the Server on this
+ * Settings › This Computer's Space (src/main/features/local-space.ts): the Server on this
  * computer, managed by the client when it runs from the client's own release; read-only, with the
  * reason, when it runs from a source checkout or is not the client's.
  */

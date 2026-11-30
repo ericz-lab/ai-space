@@ -1,5 +1,5 @@
 /**
- * Preferences › Quick Chat (src/main/features/quick-chat.ts): the global shortcut, with what
+ * Settings › Quick Chat (src/main/features/quick-chat.ts): the global shortcut, with what
  * happened to it (another app holds it; a Wayland desktop gives none), in the panel's Settings rows.
  */
 import { SectionIcon } from "../../../../../src/web/SettingsNav.tsx";

@@ -2,7 +2,7 @@
  * What each Space's panel says about itself (src/renderer/panel/host.ts): the page it shows (the
  * library or a screen, how many screens there are and what each holds) and its look (its scheme and the tokens it
  * paints). The bar draws the library entry, the Panel tab and its screens from it, and the window
- * takes the panel's look, so the bar, Preferences and the client's cards wear the panel's theme.
+ * takes the panel's look, so the bar, Settings and the client's cards wear the panel's theme.
  *
  * A message counts only from a panel frame of this page, on that Space's own origin. A Space's last
  * look is kept (this page's storage), so the window has it before the panel loads again.
