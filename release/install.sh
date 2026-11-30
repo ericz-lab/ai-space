@@ -32,6 +32,22 @@ fi
 DEST="$PREFIX/releases/$VERSION"
 mkdir -p "$PREFIX/releases"
 
+# One installer at a time in a program directory: AI Space Desktop and `space upgrade` (or the
+# one-command install) run this same script and may meet. A lock left by a process that is gone is
+# taken over.
+LOCK="$PREFIX/install.lock"
+if ! mkdir "$LOCK" 2>/dev/null; then
+  holder="$(cat "$LOCK/pid" 2>/dev/null || true)"
+  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+    echo "another ai-space installer (pid $holder) is installing into $PREFIX; nothing was changed, try again when it is done" >&2
+    exit 1
+  fi
+  rm -rf "$LOCK"
+  mkdir "$LOCK" || { echo "could not lock $LOCK" >&2; exit 1; }
+fi
+echo "$$" > "$LOCK/pid"
+trap 'rm -rf "$LOCK"' EXIT
+
 # Copy the release into place unless this very build is already there. Another build of the same
 # version (the one that may be running) is moved aside, not deleted: it comes back if this one fails.
 REPLACED=""
@@ -54,6 +70,10 @@ switch "releases/$VERSION"
 echo "ai-space $VERSION ($COMMIT) in $DEST"
 
 if BUN="$PREFIX/current/runtime/bun" bash "$PREFIX/current/deploy/install.sh"; then
+  # Who installed this program directory, when the caller says (`desktop` from AI Space Desktop's
+  # first install, `script` from the one-command install): `space upgrade` leaves one the desktop
+  # client installed to the client. An upgrade that says nothing keeps what is there.
+  if [ -n "${AI_SPACE_INSTALLED_BY:-}" ]; then printf '%s\n' "$AI_SPACE_INSTALLED_BY" > "$PREFIX/installed-by"; fi
   # Keep the three newest releases, and always the one that runs and the one before it.
   if [ -n "$REPLACED" ]; then rm -rf "$REPLACED"; fi
   cd "$PREFIX/releases"

@@ -1,16 +1,16 @@
 /**
  * `bun release/manifest.ts <dir> --version V --commit SHA [--run URL]`: what the release job
  * publishes next to the artifacts in <dir> (docs/release.md). A release carries AI Space Desktop
- * for each system and CPU, with the Server inside it, and no Server archive of its own; beside it
- * only the two compatibility stubs `install.sh` and `install.ps1` (release/stub-install.sh, .ps1),
- * where older clients and `curl … | bash` still look, which point to AI Space Desktop.
+ * for each system and CPU, with the Server inside it; the Server archives on their own
+ * (`ai-space-<version>-<os>-<arch>.tar.gz`, the same bytes as the client's payload of that target);
+ * and the one-command installers `install.sh` and `install.ps1` (release/get.sh, get.ps1).
  *
  *   SHA256SUMS      one `<sha256>  <file>` line per artifact, for `sha256sum -c`
  *   manifest.json   version, commit, the run that built it, every artifact with size and sha256
  *   NOTES.md        the draft release's text: what each file is, whether the Mac build is signed
  *
- * Before hashing it copies every AI Space Desktop file to a name without the version
- * (`ai-space-desktop-macos-arm64.dmg`, ...: stableName), so
+ * Before hashing it copies every AI Space Desktop file and every Server archive to a name without
+ * the version (`ai-space-desktop-macos-arm64.dmg`, `ai-space-server-linux-x64.tar.gz`, ...: stableName), so
  * `releases/latest/download/<name>` and the ai-space.me download links keep working across releases.
  */
 import { copyFile, readdir } from "node:fs/promises";
@@ -35,13 +35,17 @@ export async function artifacts(dir: string): Promise<Artifact[]> {
 }
 
 const DESKTOP = /^ai-space-desktop-\d.*?-(macos|windows|linux)-(x64|arm64)(?:-unsigned)?(\.dmg|\.zip|\.exe|\.tar\.gz|\.AppImage)$/;
-/** The name an AI Space Desktop file also gets, the same in every release; undefined for any other file. */
+/** A Server archive (release/server.ts archiveName): `ai-space-<version>-<os>-<arch>.tar.gz`. */
+export const SERVER = /^ai-space-(\d[^-]*(?:-[0-9A-Za-z.]+)?)-(macos|windows|linux)-(x64|arm64)\.tar\.gz$/;
+/** The name an AI Space Desktop file or a Server archive also gets, the same in every release; undefined for any other file. */
 export function stableName(name: string): string | undefined {
   const m = DESKTOP.exec(name);
-  return m ? `ai-space-desktop-${m[1]}-${m[2]}${m[3]}` : undefined;
+  if (m) return `ai-space-desktop-${m[1]}-${m[2]}${m[3]}`;
+  const s = SERVER.exec(name);
+  return s ? `ai-space-server-${s[2]}-${s[3]}.tar.gz` : undefined;
 }
 
-/** Copies each AI Space Desktop file in <dir> to its stableName; returns the names written. */
+/** Copies each AI Space Desktop file and Server archive in <dir> to its stableName; returns the names written. */
 export async function addStableNames(dir: string): Promise<string[]> {
   const written: string[] = [];
   for (const name of (await readdir(dir)).sort()) {
@@ -71,15 +75,25 @@ function desktopWhat(name: string): string | undefined {
   return undefined;
 }
 
-/** The compatibility stubs a release publishes beside the client (release/stub-install.sh, .ps1). */
-export const STUBS = ["install.sh", "install.ps1"];
+/** What a Server archive is, by its system; undefined for any other file. */
+function serverWhat(name: string): string | undefined {
+  const m = SERVER.exec(name);
+  if (!m) return undefined;
+  const one = "the one-command installer fetches it; `space upgrade` installs a newer one";
+  if (m[2] === "windows") return `AI Space Server for Windows 10 and 11 (x64, also on Arm), for a computer without the desktop app: ${one}. By hand: unpack with Windows' tar.exe, then \`powershell -ExecutionPolicy Bypass -File <dir>\\install.ps1\` (a Task Scheduler task)`;
+  if (m[2] === "macos") return `AI Space Server for a Mac (${m[3] === "arm64" ? "Apple silicon" : "Intel"}), for a Mac without the desktop app: ${one}. By hand: unpack, then \`bash <dir>/install.sh\` (a LaunchAgent). The same archive is inside AI Space Desktop for this Mac`;
+  return `AI Space Server for Linux (${m[3]}), for a server or a headless machine: ${one}. By hand: unpack, then \`bash <dir>/install.sh\` (a systemd user unit). The same archive is inside AI Space Desktop for Linux`;
+}
+
+/** The one-command installers a release publishes (release/get.sh as install.sh, release/get.ps1 as install.ps1). */
+export const INSTALLERS = ["install.sh", "install.ps1"];
 
 /**
- * The files in a release that are neither AI Space Desktop's (or their stable copies) nor the two
- * stubs: a Server archive of its own above all, which a release no longer publishes.
+ * The files in a release that are neither AI Space Desktop's, nor a Server archive (or their stable
+ * copies), nor the two installers: anything else is a mistake of the release job.
  */
 export function unexpected(list: Artifact[]): string[] {
-  return list.map((a) => a.name).filter((n) => !STUBS.includes(n) && !desktopWhat(n) && !list.some((b) => b.name !== n && stableName(b.name) === n));
+  return list.map((a) => a.name).filter((n) => !INSTALLERS.includes(n) && !desktopWhat(n) && !SERVER.test(n) && !list.some((b) => b.name !== n && stableName(b.name) === n));
 }
 
 export function notes(m: Manifest): string {
@@ -88,11 +102,13 @@ export function notes(m: Manifest): string {
     let what = "";
     const same = m.artifacts.find((b) => b.name !== a.name && stableName(b.name) === a.name);
     const desktop = desktopWhat(a.name);
+    const server = serverWhat(a.name);
     if (same) what = `The same file as \`${same.name}\`, under a name that stays the same in every release (\`releases/latest/download/${a.name}\`, the ai-space.me download page)`;
     else if (desktop) what = desktop;
-    else if (a.name === "install.sh") what = "A compatibility stub where `curl -fsSL https://ai-space.me/install.sh \\| bash`, older AI Space Desktop clients and `space upgrade` of older Servers still look: it installs nothing and points to AI Space Desktop, which carries the Server (docs/release.md)";
-    else if (a.name === "install.ps1") what = "The same compatibility stub for Windows (`irm https://ai-space.me/install.ps1 \\| iex`): it installs nothing and points to AI Space Desktop";
-    // A `|` in a cell, even in code, ends it in GitHub's tables unless escaped: the stubs' texts escape theirs.
+    else if (server) what = server;
+    else if (a.name === "install.sh") what = "The one-command Server install for Linux and macOS: `curl -fsSL https://ai-space.me/install.sh \\| bash` sends curl here; it installs this release's Server archive for the machine it runs on, as a per-user service (docs/release.md#one-command-install)";
+    else if (a.name === "install.ps1") what = "The one-command Server install for Windows: `irm https://ai-space.me/install.ps1 \\| iex` fetches this; it installs this release's Windows Server archive, without WSL (docs/release.md#one-command-install)";
+    // A `|` in a cell, even in code, ends it in GitHub's tables unless escaped: the installers' texts escape theirs.
     lines.push(`| \`${a.name}\` | ${what} |`);
   }
   lines.push("", "Verify a download with `sha256sum -c SHA256SUMS --ignore-missing` (on a Mac: `shasum -a 256 -c`).");
@@ -115,7 +131,7 @@ if (import.meta.main) {
   const list = await artifacts(dir);
   if (!list.length) throw new Error(`${dir}: no artifacts`);
   const stray = unexpected(list);
-  if (stray.length) throw new Error(`${dir}: a release publishes AI Space Desktop and the install stubs only, not ${stray.join(", ")}`);
+  if (stray.length) throw new Error(`${dir}: a release publishes AI Space Desktop, the Server archives and the two installers only, not ${stray.join(", ")}`);
   const run = flag("run");
   const m: Manifest = { product: "ai-space", version, commit, ...(run ? { run } : {}), created: new Date().toISOString(), artifacts: list };
   await Bun.write(join(dir, "SHA256SUMS"), sums(list));

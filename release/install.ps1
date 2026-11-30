@@ -38,6 +38,22 @@ $Current = Join-Path $Prefix 'current'
 $Dest = Join-Path $Releases $Version
 New-Item -ItemType Directory -Force -Path $Releases | Out-Null
 
+# One installer at a time in a program directory: AI Space Desktop and `space upgrade` (or the
+# one-command install) run this same script and may meet. A lock left by a process that is gone is
+# taken over.
+$Lock = Join-Path $Prefix 'install.lock'
+function Enter-InstallLock {
+  try { New-Item -ItemType Directory -Path $Lock -ErrorAction Stop | Out-Null; return }
+  catch {
+    $holder = Get-Content -LiteralPath (Join-Path $Lock 'pid') -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($holder -and (Get-Process -Id ([int]$holder) -ErrorAction SilentlyContinue)) { Fail "another ai-space installer (pid $holder) is installing into $Prefix; nothing was changed, try again when it is done" }
+    Remove-Item -LiteralPath $Lock -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Path $Lock -ErrorAction Stop | Out-Null
+  }
+}
+Enter-InstallLock
+Set-Content -LiteralPath (Join-Path $Lock 'pid') -Value $PID
+
 # A junction needs no privilege, and removing one never follows it into the release.
 function Get-CurrentRelease {
   if (-not (Test-Path -LiteralPath $Current)) { return $null }
@@ -125,6 +141,7 @@ function Start-Current {
   return $false
 }
 
+try {
 $Prev = Get-CurrentRelease
 
 # Copy the release into place unless this very build is already there.
@@ -149,6 +166,9 @@ if (Start-Current) {
   $keep = @(Get-ChildItem -LiteralPath $Releases -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 3 | ForEach-Object { $_.Name }) + $Version
   if ($Prev) { $keep += $Prev }
   Get-ChildItem -LiteralPath $Releases -Directory | Where-Object { $keep -notcontains $_.Name -and $_.Name -notlike '*.new' } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
+  # Who installed this program directory, when the caller says (`desktop` from AI Space Desktop's
+  # first install, `script` from the one-command install); an upgrade that says nothing keeps it.
+  if ($env:AI_SPACE_INSTALLED_BY) { Set-Content -LiteralPath (Join-Path $Prefix 'installed-by') -Value $env:AI_SPACE_INSTALLED_BY }
   exit 0
 }
 
@@ -160,3 +180,7 @@ if ($Prev -and ($Prev -ne $Version) -and (Test-Path -LiteralPath (Join-Path $Rel
   [Console]::Error.WriteLine("rolled back to $Prev; the program changed back, the workspace data was not touched. If $Version migrated a database, see docs/release.md#rollback")
 }
 exit 1
+} finally {
+  # `exit` inside the try runs this too.
+  Remove-Item -LiteralPath $Lock -Recurse -Force -ErrorAction SilentlyContinue
+}
