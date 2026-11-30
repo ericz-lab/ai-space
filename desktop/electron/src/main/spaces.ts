@@ -18,7 +18,7 @@ import { userAgent } from "../shared/user-agent.ts";
 import { FileCache } from "./files.ts";
 import { SpaceMonitor } from "./monitor.ts";
 import type { ProxyFetch } from "./proxy.ts";
-import { sessionFetch } from "./session-fetch.ts";
+import { sessionFetch, streamFetch } from "./session-fetch.ts";
 import { SpaceClient } from "./space-client.ts";
 
 export const partitionOf = (connId: string) => `persist:space-${connId.toLowerCase()}`;
@@ -27,6 +27,8 @@ export type Space = {
   conn: Connection;
   session: Session;
   fetch: ProxyFetch;
+  /** The fetch for the panel's long-lived streams, outside the session's connection pool (src/main/proxy.ts `longStream`). */
+  stream: ProxyFetch;
   client: SpaceClient;
   monitor: SpaceMonitor;
   cache: FileCache;
@@ -109,7 +111,7 @@ export class Spaces {
     const fetchImpl: ProxyFetch = sessionFetch(ses);
     const client = new SpaceClient(conn.url, fetchImpl);
     const cache = new FileCache(join(this.o.cacheDir, "panel", key));
-    const space: Space = { conn, session: ses, fetch: fetchImpl, client, cache, monitor: new SpaceMonitor(client, { cache, onChange: () => this.o.onChange(conn.id) }) };
+    const space: Space = { conn, session: ses, fetch: fetchImpl, stream: streamFetch(ses), client, cache, monitor: new SpaceMonitor(client, { cache, onChange: () => this.o.onChange(conn.id) }) };
     this.spaces.set(key, space);
     return space;
   }

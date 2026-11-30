@@ -16,7 +16,7 @@ import { FirstLaunch } from "./first-launch.ts";
 import { LocalSpace } from "./local-space.ts";
 import { SpaceMonitor } from "./monitor.ts";
 import { pageHash, panelScript } from "./panel-commands.ts";
-import { type ProxyFetch, proxy } from "./proxy.ts";
+import { longStream, type ProxyFetch, proxy } from "./proxy.ts";
 import { SpaceClient } from "./space-client.ts";
 import { StateHub } from "./state.ts";
 
@@ -61,6 +61,20 @@ describe("proxy", () => {
     const apps = await proxy(req("/api/apps"), t);
     expect(apps.status).toBe(200);
     expect(((await apps.json()) as { apps: unknown[] }).apps.length).toBeGreaterThan(3);
+  });
+  test("a stream that stays open goes by the stream fetch, outside the session's six connections; the rest by the session", async () => {
+    fake.setMode("ready");
+    const used: string[] = [];
+    const by = (name: string): ProxyFetch => (url, init) => (used.push(`${name} ${new URL(url).pathname}`), jar()(url, init));
+    const t = { space: fake.url, fetch: by("session"), stream: by("stream"), files };
+    await proxy(req("/api/agents/watch", { headers: { accept: "text/event-stream" } }), t).then((r) => r.body?.cancel());
+    await proxy(req("/api/agents/notes/writer/runs/r1/events?after=0"), t).then((r) => r.body?.cancel());
+    await proxy(req("/api/apps"), t);
+    await proxy(req("/api/panel/layout", { method: "PUT", headers: { accept: "text/event-stream" }, body: "{}" }), t);
+    expect(used).toEqual(["stream /api/agents/watch", "stream /api/agents/notes/writer/runs/r1/events", "session /api/apps", "session /api/panel/layout"]);
+    expect(longStream("GET", "/api/peers/mac/agents/a/b/watch", null)).toBe(true);
+    expect(longStream("GET", "/api/agents/watchers", null)).toBe(false);
+    expect(longStream("GET", "/_space/apps/x/watch", "text/html")).toBe(false);
   });
   test("a write names the Space's own origin, and drops the page's", async () => {
     fake.setMode("ready");

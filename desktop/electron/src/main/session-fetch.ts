@@ -8,6 +8,7 @@
  */
 import { net, type Session } from "electron";
 import type { ProxyFetch } from "./proxy.ts";
+import { cookieHeader } from "./space-socket.ts";
 
 /** Headers Chromium sets itself and refuses from a caller. */
 const REFUSED = new Set(["host", "content-length", "connection", "cookie", "transfer-encoding", "upgrade", "keep-alive", "expect", "te", "trailer"]);
@@ -71,4 +72,21 @@ export function sessionFetch(ses: Session): ProxyFetch {
       else if (typeof b === "string") req.write(b);
       req.end();
     });
+}
+
+/**
+ * `fetch` for a long-lived stream of one Space (src/main/proxy.ts `longStream`): Node's own, with
+ * what the session would send (its cookies for the address, the client's user agent) and the
+ * system's certificates as well as Node's (ws-bridge.ts `trustSystemCertificates`), never following
+ * a redirect. It is outside Chromium's pool of six connections per host, as the panel's sockets are
+ * (src/main/ws-bridge.ts); like them, it does not use the session's proxy. A stream sets no cookie.
+ */
+export function streamFetch(ses: Session): ProxyFetch {
+  return async (url, init) => {
+    const headers = new Headers(init.headers);
+    const cookie = cookieHeader(await ses.cookies.get({ url }));
+    if (cookie) headers.set("cookie", cookie);
+    headers.set("user-agent", ses.getUserAgent());
+    return fetch(url, { ...init, headers, redirect: "manual" });
+  };
 }

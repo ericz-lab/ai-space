@@ -79,6 +79,7 @@ export function handleScheme(o: ProtocolOptions): void {
     return proxy(req, {
       space: space.conn.url,
       fetch: space.fetch,
+      stream: space.stream,
       cache: space.cache,
       files: (path) => serveFile(panelDir, path || "panel.html"),
       onSignIn: () => o.onSignIn(space.conn.id),

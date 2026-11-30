@@ -13,6 +13,10 @@
  *   the panel's origin and must not act as the panel.
  * - The catalogue routes and pictures are kept (`cache`), and answered from there when the Space
  *   cannot be reached, marked `X-Desktop-Last-Known: <ms>`, so the panel shows what it last had.
+ * - A stream that stays open as long as its page (an `EventSource`, `…/watch`, a run's `…/events`;
+ *   `longStream`) goes through `stream` when given: Chromium keeps at most six HTTP/1.1 connections
+ *   to one host per session, and every page of the panel (the panel's frame and each built-in's tab)
+ *   holds at least one such stream, so a sixth page's requests would wait for ever.
  *
  * No Electron here: `fetch` is the Space session's (src/main/spaces.ts), a test's otherwise.
  */
@@ -32,6 +36,8 @@ export type ProxyTarget = {
   /** The Space's panel URL. */
   space: string;
   fetch: ProxyFetch;
+  /** The fetch for a long-lived stream (`longStream`), outside the session's connection pool; `fetch` without one. */
+  stream?: ProxyFetch;
   /** The panel's page and its bundled files, by path under /_desktop/ ("" for the page). */
   files: (path: string) => Promise<Response | undefined>;
   cache?: ProxyCache;
@@ -48,6 +54,12 @@ const MAX_CACHED = 4 * 1024 * 1024;
 
 const DROP_REQUEST = new Set(["host", "origin", "referer", "cookie", "connection", "content-length", "user-agent", "accept-encoding"]);
 const DROP_RESPONSE = new Set(["set-cookie", "content-encoding", "content-length", "transfer-encoding", "connection", "strict-transport-security", "alt-svc"]);
+
+/** A request whose answer stays open as long as its page: an event stream, a watch, a run's events. */
+export function longStream(method: string, pathname: string, accept: string | null): boolean {
+  if (method !== "GET") return false;
+  return /\btext\/event-stream\b/i.test(accept ?? "") || /^\/api\/.*\/(?:watch|runs\/[^/]+\/events)$/.test(pathname);
+}
 
 export const isCacheable = (path: string, type: string) => CACHED_ROUTES.includes(path.split("?")[0]!) || /^image\//i.test(type);
 
@@ -77,7 +89,8 @@ export async function proxy(req: Request, target: ProxyTarget): Promise<Response
 
   let res: Response;
   try {
-    res = await target.fetch(url, { method: req.method, headers, ...(body && body.byteLength ? { body } : {}), redirect: "manual" });
+    const send = target.stream && longStream(req.method, u.pathname, req.headers.get("accept")) ? target.stream : target.fetch;
+    res = await send(url, { method: req.method, headers, ...(body && body.byteLength ? { body } : {}), redirect: "manual" });
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
     target.onUnreachable?.(error);
