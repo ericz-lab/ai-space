@@ -40,3 +40,19 @@ test("one sideways swipe turns one page, its momentum none, a vertical scroll no
   t(SWIPE_PX - 1, 0, 3000);
   expect(turns).toEqual([1, -1]);
 });
+
+test("a swipe that starts during the last one's momentum turns a page too", () => {
+  const turns: number[] = [];
+  const t = swipeTracker((d) => turns.push(d));
+  // No pause between the events: only the start tells the swipes apart.
+  let at = 1000;
+  const swipe = (dx: number) => {
+    t(0, 0, at, true);
+    for (let i = 0; i < 30; i++) t(dx, 0, (at += 16));
+  };
+  swipe(20);
+  swipe(20);
+  swipe(20);
+  swipe(-20);
+  expect(turns).toEqual([1, 1, 1, -1]);
+});
