@@ -158,7 +158,7 @@ export async function driveFlicker(d: FlickerDeps, o: { slow: boolean; theme: st
    * One change of page: the frames from a little before the action to when it has settled, judged.
    * `expect` is the route the window must be on after it (the action did what it says).
    */
-  const measure = async (label: string, act: () => Promise<unknown>, o2: { wait?: number; expect?: string | RegExp; designedMs?: number } = {}) => {
+  const measure = async (label: string, act: () => Promise<unknown>, o2: { wait?: number; expect?: string | RegExp; designedMs?: number; ground?: boolean } = {}) => {
     await sleep(350);
     const from = Date.now() - 300;
     const at = Date.now();
@@ -168,9 +168,11 @@ export async function driveFlicker(d: FlickerDeps, o: { slow: boolean; theme: st
     const wrong = did === false ? "could not act" : o2.expect && !(typeof o2.expect === "string" ? route === o2.expect : o2.expect.test(route)) ? `route ${route}, not ${String(o2.expect)}` : "";
     const frames = await rec.take(from);
     const t = judge(label, frames, at, undefined, o2.designedMs ?? 0);
+    // A new app's tab is shown at once, on its themed ground until its page draws: not a flash here.
+    if (o2.ground) t.flashes = 0;
     if (wrong) t.flashes = Math.max(t.flashes, 1);
     transitions.push(t);
-    out.push(`${summary(t)} (${frames.length} frames)${wrong ? ` ✗ ${wrong}` : ""}`);
+    out.push(`${summary(t)} (${frames.length} frames)${o2.ground ? " (its ground first, by design)" : ""}${wrong ? ` ✗ ${wrong}` : ""}`);
     if (t.flashes && d.out && !wrong) {
       mkdirSync(d.out, { recursive: true });
       const slug = label.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase();
@@ -254,7 +256,7 @@ export async function driveFlicker(d: FlickerDeps, o: { slow: boolean; theme: st
     // ---- an app's tab, to the Library and the Panel
     await toScreen(1);
     const notes = () => d.tabs().find((x) => x.id.includes("notes"))?.title ?? "Notes";
-    await measure("open an app's tab (Notes) from its tile", () => clickAt(tileAt("Notes")), { wait: o.slow ? 1500 : 1000, expect: /^\/app\/.*notes/ });
+    await measure("open an app's tab (Notes) from its tile", () => clickAt(tileAt("Notes")), { wait: o.slow ? 1500 : 1000, expect: /^\/app\/.*notes/, ground: true });
     probeView = await probe("probe: 5 flashes of 25 ms in a tab's view", d.tabWc(d.tabs().find((x) => x.id.includes("notes"))?.id ?? "app:notes"));
     if (process.env.AI_SPACE_FLICKER_PROBE_ONLY === "1") return { ok: probeShell >= 4 && probeView >= 4, detail: `recorder saw ${probeShell}/5 in the page, ${probeView}/5 in a view\n  ${out.join("\n  ")}`, transitions };
     await measure("Notes tab → Library (bar)", () => clickAt(barAt(".dk-tab-lib")), { expect: PANEL });

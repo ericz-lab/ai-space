@@ -254,13 +254,9 @@ can be seen.
 
 - **The Panel, the Library and a built-in's page** are one document: a change between them is one
   render of the panel, with nothing to wait for and no frame between by construction.
-- **A new app's tab coming to the front** stays out of sight until its page has drawn its first
-  themed frame (its document parsed and something drawn, then two frames), at most 150 ms, after
-  which it is shown as it is; nothing waits for its requests. Meanwhile its view is on top, clear,
-  with its page held invisible by a style the client inserts (opacity 0.002 with no ground, so it
-  is still drawn and shows at once when let go), and what was in front shows through. A tab shown
-  before comes to the front at once. A view off the window draws nothing on macOS, so it cannot
-  wait there.
+- **An app's tab coming to the front** is shown at once, a tab shown before as it was, a new one
+  on its view's ground in the panel's theme until its page draws; nothing waits for its page. (It
+  used to be held invisible until its first frame, up to 150 ms; the owner preferred no delay.)
 - **A tab leaving for the panel's document** (the Panel, the Library, a built-in's page): the
   panel's frame under it is shown again first (while covered it is hidden with `visibility`, never
   `display: none`, so its page does not start its animations over), a page link such as `#library`
@@ -276,7 +272,7 @@ can be seen.
   nothing); the panel's frame under a tab is hidden, not unloaded.
 
 The `flicker` check ([Testing](#testing)) records the window as the system draws it and fails on any
-other frame.
+other frame, except a new app's tab, whose themed ground before its page is by design.
 
 ## Signing in
 
