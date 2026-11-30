@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { type AppInfo, type InboxItem, type InboxSummary, dateTime, getJson, relTime, sendJson } from "./api.ts";
 import { useDirectHref } from "./direct.ts";
 import { type Key, localized, useLang } from "./i18n.ts";
-import { PAGE } from "./panel-link.ts";
+import { usePage } from "./page-context.ts";
 import { pollWhileVisible } from "./poll.ts";
 
 // Inbox window (a floating panel): every app's notifications in one list (docs/notify.md#inbox).
@@ -23,6 +23,8 @@ const QUERY: Record<Filter, string> = { all: "filter=all", unread: "filter=unrea
 const LEVEL_DOT: Record<InboxItem["level"], string> = { alert: "down", warn: "paused", success: "ok", report: "", info: "" };
 
 export default function Inbox({ open, onClose, onSummary }: { open: boolean; onClose: () => void; onSummary: (s: InboxSummary) => void }) {
+  // Shown as a page (a browser's tab of its own, or a host's page): no Escape, it is not a window over the launcher.
+  const shownAs = usePage();
   const { lang, t } = useLang();
   const direct = useDirectHref();
   const [filter, setFilter] = useState<Filter>("all");
@@ -79,7 +81,7 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
   }, [open, filter, app]);
 
   useEffect(() => {
-    if (!open || PAGE) return;
+    if (!open || shownAs.page) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);

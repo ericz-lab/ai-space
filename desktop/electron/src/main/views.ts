@@ -5,15 +5,11 @@
  * (src/main/spaces.ts), sandboxed, with context isolation, no Node and no preload, so a page has no
  * bridge. Tabs stay alive per Space while another Space or the panel is shown.
  *
- * A page of the panel (a built-in's, `/?page=settings`, or a chat page) is a tab too, of another
- * kind (`page`): the bundled panel in page mode on the client's own origin for that Space
- * (`aispace-ui://space-<id>/?page=…`, src/shared/open.ts `pageTab`), so in the window's own session,
- * where that origin is served (its requests go through the Space's session, src/main/proxy.ts; its
- * sockets through ws-bridge.ts), with the same hardening and no preload, as the panel's frame; the
- * Settings tab alone has one (`pagePreload`, src/preload/page.ts), for the client's own sections
- * among the Space's (src/shared/client-settings.ts). Every
- * link and window it asks for goes to `pageLink`, which applies the one rule (another built-in's
- * tab, an app's tab, the panel, the browser); it never navigates itself away.
+ * A built-in's page (`/?page=settings`, a chat page) is a tab of another kind with no view at all
+ * (`PageTab`): the panel's own document of that Space, already running in the window's page, shows
+ * it (src/web/host-pages.ts, docs/electron-desktop.md#the-panels-own-pages). Selecting one only
+ * takes the view in front away, as the Panel does; the main process tells the panel which page to
+ * show, and the panel tells which ones are open (`setPages`).
  *
  * Where a link goes is core's `decideNavigation` (src/core/navigation.ts, the Mac's
  * NavigationPolicy) over the tab's own origins (app-view.ts `tabOrigins`: the origin it was opened
@@ -27,8 +23,6 @@ import { type BrowserWindow, type HandlerDetails, nativeImage, type NativeImage,
 import { crashReload } from "../core/navigation.ts";
 import { origin, sameOrigin } from "../core/url.ts";
 import { carrierAction } from "../shared/downloads.ts";
-import { SETTINGS_TAB } from "../shared/client-settings.ts";
-import { pageNeedsLoad, pageSectionHash, spaceAddress } from "../shared/open.ts";
 import { blankProblem, browserUrl, decidePopup, failProblem, GESTURE_MS, type LoadProblem, type PageProbe, popupLogLine, popupSize, PROBE_SCRIPT, type Rect, redirectOrigin, responseProblem, tabNavigation, tabOrigins, viewKey, viewRect } from "../shared/app-view.ts";
 
 /** How long after a load, and between, the tab looks at a page that may show nothing; how long a look waits for the page. */
@@ -58,13 +52,13 @@ type Tab = {
   loads?: number;
   /** Windows its pages opened on the app's own origin (`decidePopup`), with their names, and whether each has shown a page yet. */
   popups: { win: BrowserWindow; name: string; committed?: boolean }[];
-  /** A page of the panel (a built-in's, a chat), on the client's own origin for the Space. */
-  page?: boolean;
+  /** When it was opened: the bar lists app and page tabs in that order. */
+  order: number;
   /** Its view has shown a page (a main-frame navigation committed): a first load that became a download did not. */
   committed?: boolean;
   /** The page is in HTML fullscreen: its view covers the whole window, bar included. */
   fullscreen?: boolean;
-  /** Its view has shown its page in front once (a first meaningful frame): shown again, it needs only a fresh frame. */
+  /** Its view has shown its page in front once: shown again, it comes to the front at once. */
   painted?: boolean;
   /** Since when it is being readied for the front (`ready`), so its wait is capped from there. */
   readying?: number;
@@ -73,6 +67,9 @@ type Tab = {
   /** The style that holds its page invisible (`insertCSS`), while `held`. */
   holdKey?: string;
 };
+
+/** A built-in's page as a tab: drawn by the panel's own document, so no view; `url` is its address on the Space (Open in Browser). */
+export type PageTab = { id: string; connId: string; title: string; icon?: string; url: string; order: number };
 
 /** Inputs that count as the person's gesture for a new window. */
 const GESTURE_INPUTS = new Set(["mouseDown", "mouseUp", "keyDown", "rawKeyDown", "char", "gestureTap", "touchStart", "touchEnd"]);
@@ -93,15 +90,9 @@ export type ViewsOptions = {
    * loads in the tab or a window of its own.
    */
   panelLink?: (connId: string, url: string) => boolean;
-  /**
-   * A link or window a page tab of the panel asks for (`aispace-ui://space-<id>/…` or any other
-   * address): the one rule decides (src/main/index.ts `pageLink`). `navigate` is the tab's own page
-   * moving (a link without a target, `location.assign`), which never happens in the tab.
-   */
-  pageLink?: (connId: string, url: string, from: { id: string; navigate: boolean }) => void;
   openExternal: (url: string) => void;
-  /** The Settings tab's bridge (dist/page-preload.cjs): that tab alone gets it. */
-  pagePreload?: string;
+  /** A page tab's ✕ or Reload in the bar: the panel's document closes that page, or mounts it afresh (src/main/index.ts). */
+  onPageCommand?: (connId: string, id: string, c: "close" | "reload") => void;
   onChange: () => void;
   /** The sign-in view reached the Space's own origin again. */
   onSignInPage?: (connId: string) => void;
@@ -115,47 +106,33 @@ export type ViewsOptions = {
   reveal?: () => Promise<void>;
 };
 
-/** How long a new page may take to draw its first meaningful frame before it is shown as it is. */
-const FIRST_PAINT_MS = 1200;
-/** How long a page shown before may take to draw a fresh frame. */
-const FRESH_FRAME_MS = 200;
+/** How long a new app page may take to draw its first themed frame before it is shown as it is: never a perceptible wait. */
+const FIRST_PAINT_MS = 150;
 /** Holds a tab's page invisible (still drawn) while it is readied on top; its ground too. */
 const HOLD_CSS = "html, body { opacity: 0.002 !important; background: transparent !important; pointer-events: none !important; }";
-/** Lets a page of the panel show (it was held by its address, `desktop-hold=1`: src/renderer/panel/panel.html). */
-const UNHOLD_PAGE = "document.getElementById('desktop-hold')?.remove()";
 /** A page drew a frame: two animation frames, the second after the first was presented. */
 const FRAME_SCRIPT = "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))";
 /**
- * A page drew its first meaningful frame: its document parsed, something drawn (text or an element
- * that shows), the panel's wallpaper loaded when it has one (src/web/App.tsx `Backdrop`), nothing
- * changed in the page for a moment, and the requests of the panel's page in flight at the first such
- * moment answered (src/renderer/panel/panel.html `__aispaceDesktopBusy`; not the polls started
- * after them); then two frames. At most `ms`.
+ * A page drew its first themed frame: its document parsed and something drawn (text or an element
+ * that shows), then two frames. At most `ms`; nothing waits for its requests.
  */
 const readyScript = (ms: number) => `new Promise((done) => {
   const t0 = performance.now();
-  let last = t0;
-  let cut = 0;
-  const mo = new MutationObserver(() => { last = performance.now(); });
-  mo.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   const drawn = () => { const b = document.body; return !!b && (b.textContent.trim().length > 0 || !!b.querySelector('img,svg,canvas,video,iframe,input,button')); };
-  const art = () => { const f = document.querySelector('.aurora iframe'); if (!f) return true; try { const d = f.contentDocument; return !!d && d.readyState === 'complete'; } catch (e) { return true; } };
-  const busy = (before) => { try { return typeof window.__aispaceDesktopBusy === 'function' ? window.__aispaceDesktopBusy(before) : 0; } catch (e) { return 0; } };
   const tick = () => {
-    const now = performance.now();
-    const still = document.readyState !== 'loading' && drawn() && art() && now - last > 48;
-    // The requests in flight when it first stands drawn and still are the ones it draws with; later ones are its polls.
-    if (still && !cut) cut = now;
-    if (now - t0 > ${ms} || (still && busy(cut) === 0)) {
-      mo.disconnect();
-      requestAnimationFrame(() => requestAnimationFrame(() => done(true)));
-    } else requestAnimationFrame(tick);
+    if (performance.now() - t0 > ${ms} || (document.readyState !== 'loading' && drawn())) requestAnimationFrame(() => requestAnimationFrame(() => done(true)));
+    else requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
 })`;
 
 export class Views {
   private readonly tabs = new Map<string, Tab[]>();
+  /** Each Space's built-in pages as tabs (no view: the panel's document shows them). */
+  private readonly pageTabs = new Map<string, PageTab[]>();
+  /** The page tab in front (the panel's frame shows it); null when a view's tab or the panel is. */
+  private activePage: PageTab | null = null;
+  private order = 0;
   private signins = new Map<string, Tab>();
   private win: BrowserWindow | null = null;
   private active: Tab | null = null;
@@ -192,14 +169,53 @@ export class Views {
 
   list(connId: string | undefined): TabView[] {
     if (!connId) return [];
-    return (this.tabs.get(connId.toLowerCase()) ?? []).map((t) => this.viewOf(t));
+    const key = connId.toLowerCase();
+    const all: (TabView & { order: number })[] = [
+      ...(this.tabs.get(key) ?? []).map((t) => ({ ...this.viewOf(t), order: t.order })),
+      ...(this.pageTabs.get(key) ?? []).map((p) => ({ id: p.id, title: p.title, ...(p.icon ? { icon: p.icon } : {}), url: p.url, loading: false, canGoBack: false, canGoForward: false, problem: null, page: true, order: p.order })),
+    ];
+    return all.sort((a, b) => a.order - b.order).map(({ order: _, ...v }) => v);
   }
 
   private viewOf(t: Tab): TabView {
     const h = this.alive(t) ? t.view.webContents.navigationHistory : undefined;
     const at = this.alive(t) ? t.view.webContents.getURL() || t.home : t.home;
-    // A page of the panel is shown by its address on the Space, as a browser has it.
-    return { id: t.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), url: t.page ? spaceAddress(at, t.space) : at, loading: t.loading, canGoBack: !!h?.canGoBack(), canGoForward: !!h?.canGoForward(), problem: t.problem };
+    return { id: t.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), url: at, loading: t.loading, canGoBack: !!h?.canGoBack(), canGoForward: !!h?.canGoForward(), problem: t.problem };
+  }
+
+  /** A Space's page tab by id. */
+  page(connId: string, id: string): PageTab | undefined {
+    return this.pageTabs.get(connId.toLowerCase())?.find((p) => p.id === id);
+  }
+
+  /**
+   * A built-in's page as a tab, added (last) or its name, icon and address kept current, and shown:
+   * the view in front leaves, as it does for the panel; the panel's document shows the page.
+   */
+  openPage(p: Omit<PageTab, "order">): void {
+    const key = p.connId.toLowerCase();
+    const list = this.pageTabs.get(key) ?? [];
+    const cur = list.find((x) => x.id === p.id);
+    const tab: PageTab = cur ? Object.assign(cur, { title: p.title || cur.title, url: p.url || cur.url, ...(p.icon ? { icon: p.icon } : {}) }) : { ...p, order: ++this.order };
+    if (!cur) this.pageTabs.set(key, [...list, tab]);
+    this.showPage(tab);
+  }
+
+  /**
+   * The pages the panel's document says are open (src/web/host-pages.ts): one it closed itself (its
+   * ✕) leaves the bar, one it opened itself (a tile) joins it; `make` gives a new one its name, icon
+   * and address. Answers whether the list changed.
+   */
+  setPages(connId: string, open: { id: string }[], make: (id: string) => Omit<PageTab, "order" | "connId" | "id">): boolean {
+    const key = connId.toLowerCase();
+    const list = this.pageTabs.get(key) ?? [];
+    const next = [...list.filter((p) => open.some((o) => o.id === p.id)), ...open.filter((o) => !list.some((p) => p.id === o.id)).map((o) => ({ ...make(o.id), id: o.id, connId, order: ++this.order }))];
+    for (const p of next) Object.assign(p, { ...make(p.id), order: p.order });
+    const changed = next.length !== list.length || next.some((p, i) => p !== list[i]);
+    this.pageTabs.set(key, next);
+    if (this.activePage && !next.includes(this.activePage) && this.activePage.connId.toLowerCase() === key) this.activePage = null;
+    this.o.onChange();
+    return changed;
   }
 
   /** A tab's own origins, by its page or a window it opened (the microphone's rule, src/main/spaces.ts). */
@@ -248,19 +264,12 @@ export class Views {
     return this.tabs.get(connId.toLowerCase())?.find((t) => t.id === id);
   }
 
-  /**
-   * Opens a page as a tab (or loads it in the tab already open for it) and shows it. A page of the
-   * panel already open is only shown, unless the address says more than its page (`pageNeedsLoad`).
-   */
-  open(space: Space, t: { id: string; title: string; icon?: string; url: string; page?: boolean }): void {
+  /** Opens a page as a tab (or loads it in the tab already open for it) and shows it. */
+  open(space: Space, t: { id: string; title: string; icon?: string; url: string }): void {
     const key = space.conn.id.toLowerCase();
     let tab = this.tab(key, t.id);
     if (tab && this.alive(tab)) {
-      const now = tab.view.webContents.getURL();
-      // A Settings tab asked for at a section moves there in place (its link), without loading again.
-      const hash = t.page ? pageSectionHash(t.url) : null;
-      if (hash) void tab.view.webContents.executeJavaScript(`location.hash = ${JSON.stringify(hash)}`).catch(() => {});
-      else if (t.page ? pageNeedsLoad(now, t.url) : now !== t.url) void tab.view.webContents.loadURL(t.url).catch(() => {});
+      if (tab.view.webContents.getURL() !== t.url) void tab.view.webContents.loadURL(t.url).catch(() => {});
       if (t.icon && !tab.icon) tab.icon = t.icon;
     } else {
       tab = this.create(space, t);
@@ -289,12 +298,23 @@ export class Views {
 
   /** Shows a tab by id (SIGNIN_TAB for the sign-in view), or nothing (the panel is shown). */
   select(connId: string | undefined, id: string | null): void {
+    const page = connId && id ? this.page(connId, id) : undefined;
+    if (page) return this.showPage(page);
     const tab = connId && id ? this.tab(connId, id) : undefined;
     this.show(tab ?? null);
   }
 
   get shown(): { connId: string; id: string } | null {
-    return this.active ? { connId: this.active.connId, id: this.active.id } : null;
+    const t = this.active ?? this.activePage;
+    return t ? { connId: t.connId, id: t.id } : null;
+  }
+
+  /** A page tab in front: no view, so the one in front leaves (over the panel's frame, as for the Panel). */
+  private showPage(p: PageTab): void {
+    this.active = null;
+    this.activePage = p;
+    this.layout();
+    this.o.onChange();
   }
 
   /** A tab's view is in front, over the window's page (the panel under it may be hidden then). */
@@ -304,6 +324,7 @@ export class Views {
 
   private show(tab: Tab | null): void {
     this.active = tab;
+    this.activePage = null;
     this.layout();
     this.o.onChange();
   }
@@ -316,6 +337,15 @@ export class Views {
 
   close(connId: string, id: string): void {
     const key = connId.toLowerCase();
+    const pages = this.pageTabs.get(key) ?? [];
+    const page = pages.find((p) => p.id === id);
+    if (page) {
+      this.pageTabs.set(key, pages.filter((p) => p !== page));
+      if (this.activePage === page) this.activePage = null;
+      this.o.onPageCommand?.(connId, id, "close");
+      this.o.onChange();
+      return;
+    }
     const list = this.tabs.get(key) ?? [];
     const tab = list.find((t) => t.id === id);
     if (!tab) return;
@@ -327,7 +357,7 @@ export class Views {
   }
 
   closeAll(connId: string): void {
-    for (const t of [...(this.tabs.get(connId.toLowerCase()) ?? [])]) this.close(connId, t.id);
+    for (const t of this.list(connId)) this.close(connId, t.id);
   }
 
   /** A Space removed or moved: its tabs and sign-in view go. */
@@ -335,9 +365,18 @@ export class Views {
     this.closeAll(connId);
     this.endSignIn(connId);
     this.tabs.delete(connId.toLowerCase());
+    this.pageTabs.delete(connId.toLowerCase());
   }
 
   command(connId: string, id: string, c: TabCommand): void {
+    const page = this.page(connId, id);
+    if (page) {
+      // Back and Forward are off (the page keeps one entry); Reload mounts that page afresh; the browser gets its address on the Space.
+      if (c === "close") return this.close(connId, id);
+      if (c === "reload") this.o.onPageCommand?.(connId, id, "reload");
+      if (c === "browser" && page.url) this.o.openExternal(page.url);
+      return;
+    }
     const tab = this.tab(connId, id);
     if (!tab) return;
     if (c === "close") return this.close(connId, id);
@@ -351,37 +390,8 @@ export class Views {
         this.layout();
         void wc.loadURL(wc.getURL() || tab.home).catch(() => {});
       } else wc.reload();
-    } else if (c === "browser") this.o.openExternal(tab.page ? spaceAddress(wc.getURL() || tab.home, tab.space) : browserUrl(wc.getURL() || undefined, tab.home));
+    } else if (c === "browser") this.o.openExternal(browserUrl(wc.getURL() || undefined, tab.home));
     this.o.onChange();
-  }
-
-  /** The page tabs of the panel that are loaded (a Space's, or every Space's): Settings › Appearance and a focus reach them as the panel's frame. */
-  pages(connId?: string): WebContents[] {
-    const out: WebContents[] = [];
-    for (const [k, list] of this.tabs) {
-      if (connId && k !== connId.toLowerCase()) continue;
-      for (const t of list) if (t.page && this.alive(t)) out.push(t.view.webContents);
-    }
-    return out;
-  }
-
-  /** The tab a page's view is (its sender), with its Space: the Settings tab's calls are checked by it (src/main/ipc.ts). */
-  tabOf(wc: { id: number }): { id: string; connId: string } | undefined {
-    for (const list of this.tabs.values()) for (const t of list) if (this.alive(t) && t.view.webContents.id === wc.id) return { id: t.id, connId: t.connId };
-    return undefined;
-  }
-
-  /** The Settings tabs that are loaded: the client's state goes to them as to the window's page. */
-  settingsPages(): WebContents[] {
-    const out: WebContents[] = [];
-    for (const list of this.tabs.values()) for (const t of list) if (t.id === SETTINGS_TAB && t.page && this.alive(t)) out.push(t.view.webContents);
-    return out;
-  }
-
-  /** The page tab shown, if one is. */
-  shownPage(): WebContents | null {
-    const t = this.active;
-    return t?.page && this.alive(t) ? t.view.webContents : null;
   }
 
   /** The shown view's picture and where it sits, for a screenshot (the window's own capture leaves it out). */
@@ -533,13 +543,10 @@ export class Views {
     }
   }
 
-  private create(space: Space, t: { id: string; title: string; icon?: string; url: string; page?: boolean }): Tab {
+  private create(space: Space, t: { id: string; title: string; icon?: string; url: string }): Tab {
     const view = new WebContentsView({
       webPreferences: {
-        // A page of the panel is on the client's own origin, served in the window's own session.
-        ...(t.page ? {} : { session: space.session }),
-        // The Settings tab draws the client's own sections too: it alone has their bridge.
-        ...(t.page && t.id === SETTINGS_TAB && this.o.pagePreload ? { preload: this.o.pagePreload } : {}),
+        session: space.session,
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
@@ -555,44 +562,13 @@ export class Views {
       },
     });
     view.setBackgroundColor(this.o.background());
-    const tab: Tab = { id: t.id, connId: space.conn.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), home: t.url, origins: tabOrigins(t.url), space: space.conn.url, view, loading: true, problem: null, crashes: [], popups: [], ...(t.page ? { page: true } : {}) };
+    const tab: Tab = { id: t.id, connId: space.conn.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), home: t.url, origins: tabOrigins(t.url), space: space.conn.url, view, loading: true, problem: null, crashes: [], popups: [], order: ++this.order };
     const wc = view.webContents;
     const leave = (url: string) => (/^https?:/i.test(url) ? this.o.openLink(space.conn.id, url) : this.o.openExternal(url));
-    if (t.page) this.pageRules(space, tab, wc);
-    else this.appRules(space, tab, wc, t, leave);
+    this.appRules(space, tab, wc, t, leave);
     this.common(space, tab, wc, t);
     void wc.loadURL(t.url).catch(() => {});
     return tab;
-  }
-
-  /**
-   * A page of the panel never leaves itself: its links and windows (a tile of another built-in, an
-   * app, `/` for ✕ on the page, a chat's link) go to `pageLink`, which applies the one rule. Its
-   * title follows the page's ("Settings · ai-space" → "Settings"; a chat page's is its agent's).
-   */
-  private pageRules(space: Space, tab: Tab, wc: WebContents): void {
-    wc.on("will-navigate", (e) => {
-      if (!e.isMainFrame) return;
-      e.preventDefault();
-      this.o.pageLink?.(space.conn.id, e.url, { id: tab.id, navigate: true });
-    });
-    wc.on("will-frame-navigate", (e) => {
-      // A frame of the page (a widget, a backdrop) stays on the scheme or a page's own content.
-      if (e.isMainFrame || e.url.startsWith("aispace-ui:") || /^(about|data|blob):/i.test(e.url)) return;
-      e.preventDefault();
-      this.o.pageLink?.(space.conn.id, e.url, { id: tab.id, navigate: false });
-    });
-    wc.setWindowOpenHandler((d) => {
-      this.o.pageLink?.(space.conn.id, d.url, { id: tab.id, navigate: false });
-      return { action: "deny" };
-    });
-    wc.on("page-title-updated", (_e, title) => {
-      const name = title.replace(/\s*·\s*ai-space\s*$/i, "").trim();
-      if (name && name !== tab.title) {
-        tab.title = name;
-        this.o.onChange();
-      }
-    });
   }
 
   private appRules(space: Space, tab: Tab, wc: WebContents, t: { id: string; url: string }, leave: (url: string) => void): void {
@@ -644,8 +620,6 @@ export class Views {
     });
     wc.on("did-stop-loading", () => {
       tab.loading = false;
-      // A page of the panel loaded again while in front (an address that says more) is never left held.
-      if (tab.page && this.attached === tab.view) void wc.executeJavaScript(UNHOLD_PAGE).catch(() => {});
       this.o.onChange();
       this.watchBlank(tab);
     });
@@ -764,7 +738,7 @@ export class Views {
     }
   }
 
-  /** A tab readied on top: clear, its page invisible (by a style; a page of the panel's first load by its address). */
+  /** A tab readied on top: clear, its page invisible (by a style). */
   private hold(tab: Tab): void {
     if (tab.held) return;
     tab.held = true;
@@ -783,7 +757,6 @@ export class Views {
   private async release(tab: Tab): Promise<void> {
     if (!this.alive(tab)) return;
     const wc = tab.view.webContents;
-    if (tab.page) void wc.executeJavaScript(UNHOLD_PAGE).catch(() => {});
     if (tab.holdKey) void wc.removeInsertedCSS(tab.holdKey).catch(() => {});
     tab.holdKey = undefined;
     if (tab.held) tab.view.setBackgroundColor(this.o.background());
@@ -813,22 +786,21 @@ export class Views {
   }
 
   /**
-   * A tab's page is ready to be shown: on the window at its size, clear and held invisible on top,
-   * it has drawn its first meaningful frame (`readyScript`), or a
-   * fresh one when it was shown before; at most FIRST_PAINT_MS from when it started. A view the
-   * system draws nothing for (no animation frame comes) is shown at once, as before.
+   * A new tab's page is ready to be shown: on the window at its size, clear and held invisible on
+   * top, it has drawn its first themed frame (`readyScript`); at most FIRST_PAINT_MS from when it
+   * started. A view the system draws nothing for (no animation frame comes) is shown at once.
    */
   private async ready(tab: Tab): Promise<void> {
     const wc = tab.view.webContents;
     const since = (tab.readying ??= Date.now());
-    const left = () => (tab.painted ? FRESH_FRAME_MS : FIRST_PAINT_MS) - (Date.now() - since);
+    const left = () => FIRST_PAINT_MS - (Date.now() - since);
     const within = <T>(p: Promise<T>, ms: number) => Promise.race([p.catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), Math.max(0, ms)))]);
     // A first load: its document comes first (a script before it would run in the empty one).
     while (!tab.committed && left() > 0 && this.alive(tab)) await new Promise((r) => setTimeout(r, 16));
     if (!this.alive(tab) || left() <= 0) return;
-    const drew = await within(wc.executeJavaScript(FRAME_SCRIPT), Math.min(left(), 250));
-    if (drew !== true || tab.painted || left() <= 0) return;
-    await within(wc.executeJavaScript(readyScript(Math.max(0, left() - 50))), left());
+    const drew = await within(wc.executeJavaScript(FRAME_SCRIPT), left());
+    if (drew !== true || left() <= 0) return;
+    await within(wc.executeJavaScript(readyScript(Math.max(0, left() - 34))), left());
   }
 
   /**
@@ -836,8 +808,9 @@ export class Views {
    * whole window in HTML fullscreen), or none (no tab, a problem shown instead, a picture of it). No
    * change of page shows a frame that is neither the page before nor the page after
    * (docs/electron-desktop.md#no-flashes-between-pages):
-   * - a tab coming to the front is put on top clear and held invisible, and shows only once it has
-   *   drawn (`ready`, `release`); the page before shows through until then;
+   * - a new tab coming to the front is put on top clear and held invisible, and shows once it has
+   *   drawn (`ready`, `release`, at most FIRST_PAINT_MS); the page before shows through until then;
+   *   a tab shown before comes to the front at once;
    * - a tab leaving for the window's page (the panel) stays until that page has drawn (`reveal`);
    * - a closed tab's view stays in front until what replaces it is there (`retired`).
    */
@@ -854,6 +827,15 @@ export class Views {
       this.leaving = false;
       this.place(want.view, r);
       this.settle();
+      return;
+    }
+    // Shown before: in front at once, no wait.
+    if (want && r && want.painted && !want.held) {
+      this.leaving = false;
+      this.place(want.view, r, true);
+      this.attached = want.view;
+      this.settle();
+      this.o.onChange();
       return;
     }
     if (want && r) {

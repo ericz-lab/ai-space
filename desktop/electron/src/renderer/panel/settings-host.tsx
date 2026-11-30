@@ -1,13 +1,14 @@
 /**
- * The client's settings inside the Settings tab (docs/electron-desktop.md#settings): the panel's
- * own Settings page lists the client's sections as a second group of its navigation and hands the
- * client an empty element for the one picked (src/web/settings-host.ts). This is the client's side
- * of that: `window.__panelHost.settings` with the group (`groups`) and the section drawn into the
- * element the panel gives (`mount`, `unmount`), from the client's state as the window's page gets it.
+ * The client's settings inside the panel's Settings page (docs/electron-desktop.md#settings): the
+ * panel's own Settings page lists the client's sections as a second group of its navigation and
+ * hands the client an empty element for the one picked (src/web/settings-host.ts). This is the
+ * client's side of that: `window.__panelHost.settings` with the group (`groups`) and the section
+ * drawn into the element the panel gives (`mount`, `unmount`), from the client's state as the
+ * window's page gets it.
  *
- * Only the Settings tab's page has the bridge (src/preload/page.ts, given to that tab alone, with
- * the channels of src/shared/client-settings.ts `SETTINGS_TAB_CHANNELS`); in the panel's frame
- * and every other page there is none, so nothing is added and a browser never shows the group.
+ * The bridge is frame-bridge.ts (messages to the window's page, which passes only the channels of
+ * src/shared/client-settings.ts `SETTINGS_TAB_CHANNELS`); a page without one (a browser) never
+ * shows the group.
  */
 import { createRoot, type Root } from "react-dom/client";
 import { HOST_EVENT } from "../../../../../src/web/settings-host.ts";

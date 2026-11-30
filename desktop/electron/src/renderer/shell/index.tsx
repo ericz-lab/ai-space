@@ -10,6 +10,7 @@ import { routeOf } from "../routes.tsx";
 import { space, StateContext, words } from "./bridge.ts";
 import { lookOf, usePanelReport } from "./panel-reports.ts";
 import { Panels } from "./Panels.tsx";
+import "./frame-bridge.ts";
 import { TopBar } from "./TopBar.tsx";
 import "../../../../../src/web/styles.css";
 import "./shell.css";

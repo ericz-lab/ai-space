@@ -49,6 +49,8 @@ export type ProtocolOptions = {
   onWrite: (connId: string) => void;
   /** The panel's WebSockets (`/_desktop/ws…`), opened on the Space (src/main/ws-bridge.ts). */
   sockets: SocketBridge;
+  /** Each request of a Space's origin, its path (a driven flow counts what an action asked the Space for). */
+  onRequest?: (connId: string, path: string) => void;
 };
 
 /** The Cookie header a Space's session sends to `url` (HttpOnly ones included: this is the main process). */
@@ -68,6 +70,7 @@ export function handleScheme(o: ProtocolOptions): void {
     const connId = connOfUrl(req.url);
     const space = connId ? o.space(connId) : undefined;
     if (!space) return new Response("no such Space", { status: 404 });
+    o.onRequest?.(space.conn.id, u.pathname + u.search);
     if (u.pathname === WS_PATH || u.pathname.startsWith(`${WS_PATH}/`))
       return o.sockets.handle(req, {
         connId: space.conn.id,

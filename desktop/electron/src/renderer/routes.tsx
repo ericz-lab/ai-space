@@ -29,7 +29,9 @@ export const ROUTES: RouteEntry[] = [
     match: (r) => r.startsWith("/app/"),
     render: (r, s) => {
       const id = decodeURIComponent(r.slice(5));
-      return <ViewHost key={id} tab={s.tabs.find((t) => t.id === id)} />;
+      const tab = s.tabs.find((t) => t.id === id);
+      // A built-in's page is the panel's own document under it (src/web/host-pages.ts): no view to place.
+      return tab?.page ? null : <ViewHost key={id} tab={tab} />;
     },
   },
 ];

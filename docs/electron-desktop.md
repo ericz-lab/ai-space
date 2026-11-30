@@ -91,7 +91,9 @@ itself is unchanged.
   the system's permission on macOS.
 
 Because each Space is its own origin, the panel's own storage (its theme, language, last settings
-section) is per Space, and shared by its frame and its built-in tabs. The panel's frame has no preload, so it cannot reach the window's bridge.
+section) is per Space, and shared by its frame and Quick Chat. The panel's frame has no preload, so it
+cannot reach the window's bridge; its Settings page reaches the client's settings channels only
+through the window's page ([Settings](#settings)).
 
 The panel's language follows the client's when Settings names one. Each change is applied
 once, and the panel's own language picker stands otherwise. The light/dark mode is one for the
@@ -168,36 +170,53 @@ The ways in, all through that rule:
 | Quick Chat's "open in window" | the chat page |
 | the app menu's Settings, Inbox, Terminal | that built-in's tab; Chat stays the floating chat, as an agent's tile does |
 | `aispace://open?app=settings` (or `builtin:settings`), `aispace://inbox`, `--open=builtin:settings` | that built-in's tab |
-| a link or `window.open` of an app's tab (a package app on the Space's origin, another origin), or of a built-in's tab | its address (`views.ts` `panelLink`, `pageLink`) |
+| a link or `window.open` of an app's tab (a package app on the Space's origin, another origin) | its address (`views.ts` `panelLink`) |
+| a link or `window.open` inside a built-in's page | the panel's own: a built-in's page in its tab, an app's tab, the browser |
 | a catalogue entry whose link is the panel's page | its link |
 
-**A built-in's tab** is the bundled panel in page mode on the client's own origin for that Space
-(`aispace-ui://space-<id>/?page=settings`, `pageTab`), in the default session as the panel's
-frame is, so it has the proxy, the socket shim, the client's language and mode
-(`?desktop-lang=`, `?desktop-mode=`) and host mode. It is never the Space's own panel page in a
-tab: that would be another copy of the panel, of another origin and version, outside host mode.
+**A built-in's tab** is a page of the panel's own document of that Space, the one already running
+in the window under the bar ([panel.md](panel.md#built-in-pages-in-a-host)): no view, no new
+process, no second copy of the panel and none of its start-up requests. It is the same component a
+browser's tab of `/?page=settings` shows, filling the area as there, with the client's language,
+mode, socket shim and proxy, since it is the same document. It is never the Space's own panel page.
 
+- **How the client asks.** The tab in the bar is a route of the panel (`src/main/views.ts`
+  `PageTab`); selecting it takes any app's view off the window and tells the panel by its fragment
+  (`#page=settings&section=…`, `#page=chat&agent=…&session=…`, `src/shared/open.ts`
+  `pageFragment`, `tabFragment`); the Panel and the Library bring the screens back (`#screen`,
+  `#library`). A tile, a library entry, the command box, a widget's row or a chat's "Open in a new
+  tab" inside the panel need no ask at all: in host mode the panel opens the page itself, in the same
+  frame of the click, and then says so (`data-panel-pages`, `data-panel-front` on its root, posted
+  with the rest of its report, `pages.report`), and the bar draws its tab and makes it the route.
+- **Stays mounted while its tab exists.** Hidden pages are out of the layout (`display: none`, the
+  window's `open` off, so their polls stop where they stop for a closed window): a Terminal keeps its
+  sessions and their screens, a chat its conversation and stream, Settings its section. ✕ (the bar's,
+  or the page's own) unmounts it: a Terminal's shells end, a chat lets go of its streams.
 - **One per built-in per Space** (`builtin:<name>`; a chat's is one per agent, `chat:<agent>`).
   Opened again, it comes to the front as it is; only an address that says more (a shortcut to run,
-  another conversation) loads (`pageNeedsLoad`).
+  another conversation) mounts it afresh on that address, and a Settings section moves it there.
 - **Its name and icon** are the built-in's (the client's words, the Space's `builtinIcons` or
-  `/<name>.svg`; 💬 and the agent's name for a chat). It closes as an app's tab does.
-- **Back and Forward** are off: the page keeps one entry (it moves by `replaceState`). **Reload**
-  loads it again; **Open in Browser** opens the Space's `/?page=…`. Its ✕ (which goes to `/` in a
-  browser's tab) closes the tab and shows the panel.
-- **Its links** go through the same rule (`pageRules` in `views.ts`): it never navigates itself,
-  and a window it opens is never a window.
-- **One storage.** The panel's frame lives under the window's page and a built-in's tab is a
-  top-level page of the same origin; the client turns off Chromium's third-party storage
-  partitioning so they share one `localStorage` (the appearance, the language, the last Settings
-  section) as a browser's tabs of one site do. The Inbox's unread counts and the catalogue reach
-  both through the Space (the panel re-reads on focus, `go`/`freshen` focus the shown page).
-- **Long streams.** Each page of the panel holds an `EventSource` on `/api/agents/watch` (and a
-  run's `…/events` while it follows one). Chromium keeps at most six HTTP/1.1 connections to a
-  host per session, so with the panel and five built-in tabs open the sixth page's requests would
-  wait for ever. Those streams go through Node's `fetch` with the session's cookies and user agent
-  (`proxy.ts` `longStream`, `session-fetch.ts` `streamFetch`), as the sockets do; they do not use
-  the session's proxy.
+  `/<name>.svg`; 💬 and the agent's name, as the panel reports it, for a chat).
+- **Back and Forward** are off. **Reload** mounts that page afresh (`#page-reload=<id>`), not the
+  panel; **Open in Browser** opens the Space's `/?page=…`.
+- **Its links** are the panel's own: an app's link is an app's tab, a link into the panel
+  (`/#order=7`) shows the panel with that window over it, another site the browser.
+- **The client's settings** in its Settings page: the panel's frame has no preload, so the client's
+  sections there call through the window's page (`src/renderer/panel/frame-bridge.ts`,
+  `src/renderer/shell/frame-bridge.ts`), which answers only a panel frame of its own and only the
+  channels those sections use (`SETTINGS_TAB_CHANNELS`), and sends the frame the client's state.
+- **Long streams.** Each page of the panel holds an `EventSource` on `/api/agents/watch`, and a
+  chat or Orders page one on a run's `…/events` while it follows one. Chromium keeps at most six
+  HTTP/1.1 connections to a host per session, and the Space's session is also the app tabs', so one
+  panel with a few chat pages following runs and an app's own streams could still reach it. Those
+  streams go through Node's `fetch` with the session's cookies and user agent (`proxy.ts`
+  `longStream`, `session-fetch.ts` `streamFetch`), as the sockets do; they do not use the session's
+  proxy.
+
+On the fake Space with every answer 300 ms late (`--drive=timing`), a built-in's tile clicked on
+home shows its page in 13–26 ms, first open and again; the only requests are the page's own data.
+Each built-in's tab used to be a view of its own loading the whole panel again: about 1.1 s on the
+same fake Space, and about 20 requests of the panel's start each time.
 
 The earlier rule (a built-in in the client was a window over the panel, never a tab) is gone. What
 it worked around was a blank Settings: the panel's Account section called a hook after an early
@@ -230,26 +249,24 @@ The panel's appearance (its mode and theme, saved in the panel's own storage) is
 
 Between two pages of the window (the Panel, the Library, a built-in's or an app's tab) every frame
 on screen is the page before or the page after: never a bare ground, a page without its theme or
-its wallpaper, or a page half drawn (`src/main/views.ts` `layout`). The rule: **what is in front
-stays until what replaces it has drawn.**
+its wallpaper, or a page half drawn (`src/main/views.ts` `layout`), and no change waits so long it
+can be seen.
 
-- **A tab coming to the front** stays out of sight until its page has drawn its first meaningful
-  frame: its document parsed, something drawn, the panel's wallpaper loaded, nothing changed for
-  48 ms, and a built-in's requests that were in flight at that moment answered (not its polls that
-  follow), then two frames; at most 1.2 s, after which it is shown as it is. On the fake Space a
-  first open shows in about 0.23 s; with every answer 300 ms late, in about 1.1 s, when the page
-  stops changing. Meanwhile its view is on top, clear, with its page held invisible: by a
-  style the client inserts, and on a built-in's first load by its address (`desktop-hold=1`,
-  `src/renderer/panel/panel.html`). Held means opacity 0.002 with no ground, so it is still drawn
-  and shows at once when let go, and the tab or the panel in front shows through until then. A tab
-  shown before is held too, for one fresh frame (at most 0.2 s): a view that was off the window can
-  come back with only its ground until it draws again. A view off the window draws nothing on
-  macOS, so it cannot wait there.
-- **A tab leaving for the Panel or the Library**: the panel's frame under it is shown again first
-  (while covered it is hidden with `visibility`, never `display: none`, so its page does not start
-  its animations over), a page link such as `#library` is followed under the tab without the slide
-  between pages (`data-desktop-still`), and the view leaves once the window's page and the panel
-  have drawn (`revealPanel` in `src/main/index.ts`, at most about 0.5 s).
+- **The Panel, the Library and a built-in's page** are one document: a change between them is one
+  render of the panel, with nothing to wait for and no frame between by construction.
+- **A new app's tab coming to the front** stays out of sight until its page has drawn its first
+  themed frame (its document parsed and something drawn, then two frames), at most 150 ms, after
+  which it is shown as it is; nothing waits for its requests. Meanwhile its view is on top, clear,
+  with its page held invisible by a style the client inserts (opacity 0.002 with no ground, so it
+  is still drawn and shows at once when let go), and what was in front shows through. A tab shown
+  before comes to the front at once. A view off the window draws nothing on macOS, so it cannot
+  wait there.
+- **A tab leaving for the panel's document** (the Panel, the Library, a built-in's page): the
+  panel's frame under it is shown again first (while covered it is hidden with `visibility`, never
+  `display: none`, so its page does not start its animations over), a page link such as `#library`
+  is followed under the tab without the slide between pages (`data-desktop-still`), and the view
+  leaves once the window's page and the panel have drawn (`revealPanel` in `src/main/index.ts`, at
+  most about 0.3 s, usually two frames).
 - **A closed tab's view** stays until what replaces it is in front.
 - **The screen switcher over a tab**: the tab's picture is decoded and drawn before its view leaves,
   and the view is back before the picture goes (`useFrozenTab`, `view.frozen`, `view.thaw`).
@@ -581,22 +598,21 @@ The Desktop Client sections are listed in this order. They are kept in `desktop-
   - the groups it adds to the nav;
   - `mount(el, key)`, which draws a section into the element the panel gives;
   - `unmount(el)`.
-- `src/renderer/panel/settings-host.tsx` sets the hook in the Settings tab's page. Each section is
+- `src/renderer/panel/settings-host.tsx` sets the hook in the panel's frame, for its Settings page. Each section is
   drawn there in the panel's cards, rows, switches and selects (`client-settings.css` uses only the
   panel's tokens), so it follows the page's theme, light or dark.
 - A section's key is `client:<id>`. The panel remembers the section shown last (`settings-section`)
   for these keys as it does for its own. A key that is gone falls back to its group's first
   section, then to General.
 
-**Who has the bridge.** Only the Settings tab gets a preload (`src/preload/page.ts`, built to
-`dist/page-preload.cjs`).
-- It exposes `window.space` only on that tab's page (`aispace-ui://space-<id>/?page=settings`).
-  The bridge allows only the channels the sections use (`SETTINGS_TAB_CHANNELS`) plus the `state`
-  event.
-- The main process checks every call again (`settingsTabMayCall`, `src/main/ipc.ts`). The sender
-  must be that tab's main frame, on the panel's page of that tab's Space, on a listed channel.
-- App tabs, other built-ins' tabs and the panel's frame get nothing. A browser never shows the
-  group, because the hook is absent there.
+**Who has the bridge.** The panel's frame has no preload; its `window.space` is a message channel
+to the window's page (`src/renderer/panel/frame-bridge.ts`, set before the panel's modules).
+- The window's page answers it (`src/renderer/shell/frame-bridge.ts`) only from one of its own
+  panel frames, on that Space's origin, and only on the channels the sections use
+  (`SETTINGS_TAB_CHANNELS`); any other channel answers "not allowed". A frame that asks gets the
+  client's `state` on every change; the section shown is told with that frame's Space.
+- The main process answers the window's own page only (`src/main/ipc.ts`). App tabs get nothing. A
+  browser never shows the group, because the hook is absent there.
 - A page of the Space framed inside the panel's origin is sandboxed without `allow-same-origin`.
   This keeps it from reaching that bridge. The panel's backdrops, which the panel reads into, are
   served from the client's own bundle (`/backdrops/`) for that reason.
@@ -1091,17 +1107,19 @@ no fixture for.
     input): each built-in opened from its screen tile, its Library tile, the command box, a widget
     link, `aispace://open?app=` and `--open=builtin:`, and Settings, Inbox and Terminal from the menu
     over an app's tab, is that built-in's tab with its name, its icon drawn in the bar and its
-    content (Settings on its Account section, the Inbox's threads, …), the same tab when opened
-    again, no window and no tab of the Space's own panel; the Terminal tab's ＋ opens a session over
-    the socket shim (let go when the tab closes); the Inbox tab's `/#order=7`, a notification's
+    content (Settings on its Account section, the Inbox's threads, …) shown by the panel's own
+    document, no new WebContents, the same tab and the same mount when opened again, no window and
+    no tab of the Space's own panel; the Terminal tab's ＋ opens a session over the socket shim,
+    which stays, hidden, while Settings is in front and is there again when its tab comes back, and
+    ✕ in the bar unmounts it and lets its socket go; the Inbox tab's `/#order=7`, a notification's
     `/#order=7` and `/#inbox` stay in the panel; a chat page link and the floating chat's "Open in a
     new tab" open the agent's chat tab; the package app's links to Settings and the Inbox open their
     tabs and its link to `/` shows the panel; a built-in tab's link to an app opens the app's tab;
-    ✕ on the Settings page closes its tab; an app's tile still opens the app's tab; an app whose
+    ✕ on the Settings page closes its tab and unmounts the page; an app's tile still opens the app's tab; an app whose
     page is empty gets the "shows nothing" card;
   - `maximize` (with `--platform=win32|linux`): the middle window button says Restore;
   - `terminal`: a session in the Terminal's tab, typing, the echo on screen, a socket let go when
-    its stream is aborted and when the tab loads again;
+    its stream is aborted and when the tab is reloaded (its page mounted afresh);
   - `voice` (with `--fake-media`, Chromium's made-up microphone): the command box's mic button
     records and the transcript comes back;
   - `direct-local`: a Space on this computer, its app's tile on loopback, the tab, its microphone.
@@ -1131,13 +1149,16 @@ no fixture for.
     the app menu's Settings… (its item, found by its ⌘, accelerator), the Settings tile and every
     place that names a section (Edit Connections, the old `/preferences/voice`, the floating ball's
     and desk pet's menus, the tray's This Computer's Space line, `/settings/downloads`) all land in
-    the one Settings tab, at that section, without loading the page again; each client section,
+    the one Settings tab, at that section, with no new page made; each client section,
     picked in the tab's nav with the mouse, shows its own rows under its own title, never wider
     than the page; Downloads' "Open the list when a download starts", clicked, is read back from
-    the main process and drawn again; Quick Chat's shortcut set to Off unregisters it; an app's tab,
-    the Inbox's tab and the panel's frame have no `window.space`, the main process refuses them the
-    channels and refuses the tab any channel outside its list. ⌘, itself is tried as keys and
+    the main process and drawn again; Quick Chat's shortcut set to Off unregisters it; the panel's
+    frame has the frame bridge and an app's tab no `window.space`, and the window's page refuses the
+    frame any channel outside its list. ⌘, itself is tried as keys and
     reported: a hidden run has no key window for the menu's accelerator, so it is a person's check;
+  - `timing` (`drive-timing`, every answer of the fake Space 300 ms late): a built-in's tile on home
+    to the first frame holding its page, first open and again, for Settings, the Inbox and the
+    Terminal, with the requests the open made; it fails above 100 ms or on any new page;
   - `settings-alone` (`drive-settings-alone-none`, `-down`, `-access`): with no Space saved, one out
     of reach and one asking for a sign-in, the gear and Settings… open the window's own Settings
     page, and Connections, This Computer's Space and General each show their rows;

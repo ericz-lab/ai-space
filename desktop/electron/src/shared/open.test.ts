@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Entry } from "../core/catalogue.ts";
-import { builtinOf, builtinPage, BUILTIN_PAGES, chatPath, isSpaceUrl, type OpenAction, openEntry, openLink, pageNeedsLoad, pageSectionHash, pageTab, pageTabId, panelAddress, panelUrl, routeUrl, spaceAddress } from "./open.ts";
+import { builtinOf, builtinPage, BUILTIN_PAGES, chatPath, isSpaceUrl, type OpenAction, openEntry, openLink, pageFragment, pageTabId, tabFragment, panelAddress, panelUrl, routeUrl } from "./open.ts";
 
-const ID = "5f0e8c2a-1b7d-4e2a-9c61-0d6a3b9e7f10";
 
 describe("apps and agents", () => {
   const apps: Entry[] = [
@@ -99,37 +98,13 @@ describe("a page's tab", () => {
     expect(pageTabId("chat", "?page=chat&agent=notes%2Fwriter&session=s")).toBe("chat:notes/writer");
     expect(pageTabId("chat", "?page=chat")).toBe("chat:");
   });
-  test("the bundled panel in page mode on the client's own origin, with the client's look", () => {
-    expect(pageTab({ page: "settings", search: "?page=settings" }, ID, { title: "Settings", icon: "/settings.svg", extra: { "desktop-lang": "zh", "desktop-mode": "dark" } })).toEqual({
-      id: "builtin:settings",
-      title: "Settings",
-      icon: "/settings.svg",
-      url: `aispace-ui://space-${ID}/?page=settings&desktop-lang=zh&desktop-mode=dark`,
-    });
-    expect(pageTab({ page: "chat", search: "?page=chat&agent=a%2Fb&session=s1" }, ID, { title: "Chat" }).url).toBe(`aispace-ui://space-${ID}/?page=chat&agent=a%2Fb&session=s1`);
+  test("the panel's document is told the page by its fragment link, without the client's own parameters", () => {
+    expect(pageFragment("?page=settings")).toBe("page=settings");
+    expect(pageFragment("?page=settings&section=client%3Avoice&desktop-lang=en")).toBe("page=settings&section=client%3Avoice");
+    expect(pageFragment("?page=chat&agent=notes%2Fwriter&session=s1")).toBe("page=chat&agent=notes%2Fwriter&session=s1");
   });
-  test("opened again it is brought forward; only an address that says more loads", () => {
-    const at = `aispace-ui://space-${ID}/?page=settings`;
-    expect(pageNeedsLoad(at, `${at}&desktop-lang=en&desktop-mode=light`)).toBe(false);
-    expect(pageNeedsLoad(`aispace-ui://space-${ID}/?page=chat&agent=a`, `aispace-ui://space-${ID}/?page=chat&agent=a&desktop-lang=en`)).toBe(false);
-    expect(pageNeedsLoad(`aispace-ui://space-${ID}/?page=chat&agent=a&session=s1`, `aispace-ui://space-${ID}/?page=chat&agent=a&session=s2`)).toBe(true);
-    expect(pageNeedsLoad(`aispace-ui://space-${ID}/?page=chat&agent=a&session=s1`, `aispace-ui://space-${ID}/?page=chat&agent=a&session=s1&desktop-lang=en`)).toBe(false);
-    expect(pageNeedsLoad(`aispace-ui://space-${ID}/?page=shortcuts`, `aispace-ui://space-${ID}/?page=shortcuts&run=x`)).toBe(true);
-  });
-  test("a Settings tab asked for at a section moves there by its link, without loading again", () => {
-    const at = `aispace-ui://space-${ID}/?page=settings`;
-    expect(pageSectionHash(`${at}&section=client%3Avoice&desktop-lang=en&desktop-mode=light`)).toBe("settings=client%3Avoice");
-    expect(pageSectionHash(`${at}&section=models`)).toBe("settings=models");
-    expect(pageSectionHash(at)).toBeNull();
-    expect(pageSectionHash(`aispace-ui://space-${ID}/?page=inbox&section=models`)).toBeNull();
-    expect(pageSectionHash(`${at}&section=client%3Avoice&run=x`)).toBeNull();
-    expect(pageSectionHash(`${at}&section=%3Cscript%3E`)).toBeNull();
-  });
-  test("its address on the Space, as a browser has it", () => {
-    expect(spaceAddress(`aispace-ui://space-${ID}/?page=settings`, "http://127.0.0.1:8700/")).toBe("http://127.0.0.1:8700/?page=settings");
-    expect(spaceAddress(`aispace-ui://space-${ID}/?page=settings&desktop-lang=en&desktop-mode=dark`, "http://127.0.0.1:8700/")).toBe("http://127.0.0.1:8700/?page=settings");
-    expect(spaceAddress(`aispace-ui://space-${ID}/?desktop-lang=en`, "http://127.0.0.1:8700/")).toBe("http://127.0.0.1:8700/");
-    expect(spaceAddress(`aispace-ui://space-${ID}/_space/apps/x?a=1#b`, "https://s.example")).toBe("https://s.example/_space/apps/x?a=1#b");
-    expect(spaceAddress("https://other.example/x", "http://127.0.0.1:8700/")).toBe("https://other.example/x");
+  test("a page tab brought to the front as it is", () => {
+    expect(tabFragment("builtin:inbox")).toBe("page=inbox");
+    expect(tabFragment("chat:notes/writer")).toBe("page=chat&agent=notes%2Fwriter");
   });
 });

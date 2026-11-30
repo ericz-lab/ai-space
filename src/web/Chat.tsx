@@ -14,7 +14,8 @@ import { agentBase, type AgentInfo, type AppInfo, type ChatSession, getJson, isI
 import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
 import { chatPermOfTeam, queuedChatTurn, teamMemberOf, teamPermOfChat, type QueuedChatTurn, type TeamPermissionMember } from "./chat-request.ts";
 import { localized, useLang } from "./i18n.ts";
-import { PAGE, chatHref, withDraft } from "./panel-link.ts";
+import { chatHref, withDraft } from "./panel-link.ts";
+import { usePage } from "./page-context.ts";
 
 // Chat window (a floating panel). The server streams the runtime's stream-json events over SSE.
 // - Every turn is a background run on the server (docs/panel.md#chat): closing or refreshing the page
@@ -103,6 +104,8 @@ export type Ask = { id: number; text: string; intentId?: string };
 export type Draft = { id: number; text: string };
 
 export default function Chat({ open, agent, agents = [], apps = [], onClose, onSwitch, newTab, session, ask, draft, onTurnSettled }: { open: boolean; agent: AgentInfo; agents?: AgentInfo[]; /** The panel's apps, for the icon and name heading a chat card. */ apps?: AppInfo[]; onClose: () => void; onSwitch?: (a: AgentInfo) => void; /** Shows the button that opens this chat as a page in a new tab. */ newTab?: boolean; /** A session of the agent to resume once shown (a chat page opened from a conversation). */ session?: string; ask?: Ask | null; draft?: Draft | null; onTurnSettled?: () => void }) {
+  // Shown as a page (a browser's tab of its own, or a host's page): no Escape, it is not a window over the launcher.
+  const shownAs = usePage();
   const { lang, t } = useLang();
   // Status lines are written into the message state while a turn streams, so they read `t` through a
   // ref: a language change mid-turn applies from the next status on.
@@ -205,6 +208,13 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   }, [input, open]);
   const runnersRef = useRef<Record<string, Runner>>({});
   const runner = (k: string): Runner => (runnersRef.current[k] ||= { queue: [], attach: [], running: false, active: null });
+  // Unmounted (a host closed the chat page it showed): its streams are let go; the turns run on, as when a browser's tab closes.
+  useEffect(
+    () => () => {
+      for (const r of Object.values(runnersRef.current)) r.active?.ctrl.abort();
+    },
+    [],
+  );
 
   const key = agent.id;
   // The same agent on several machines: one entry in the agents list, and a machine menu in the
@@ -717,7 +727,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   }, [conv.busy, key]);
   // Escape closes the window, as it does the Inbox, Tasks and Settings; what is typed stays for next time.
   useEffect(() => {
-    if (!open || PAGE) return;
+    if (!open || shownAs.page) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
       if (histRef.current) return setHist(null);

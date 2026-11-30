@@ -2,7 +2,7 @@
  * The `flicker` flow (`--drive=flicker`, dev/flicker.ts; docs/electron-desktop.md#no-flashes-between-pages):
  * the window recorded as the system composites it, the bar, the panel's frame and the tabs' views
  * together, while it is driven through every change of page a person makes (a built-in's tab opened
- * from a tile, first and again; an app's tab; a tab to the Library and to the Panel, by a click and
+ * from a tile, first and again, a page of the panel's own document; an app's tab; a tab to the Library and to the Panel, by a click and
  * through the screen switcher; the Library and the Panel; one tab to another; a tab closed). Each
  * change is judged frame by frame (src/shared/flicker.ts `judge`): any frame that is neither the
  * picture before nor the one after, nor on the way between them, is a flash, and the flow fails.
@@ -239,8 +239,8 @@ export async function driveFlicker(d: FlickerDeps, o: { slow: boolean; theme: st
       const id = `builtin:${b}`;
       await toScreen(screenN);
       await away();
-      await measure(`open ${title} from its tile (first)`, () => clickAt(tileAt(title)), { wait: o.slow ? 3200 : 2200, expect: tabRoute(id) });
-      if (probeView < 0) probeView = await probe("probe: 5 flashes of 25 ms in a tab's view", d.tabWc(id));
+      // A built-in's page is the panel's own document: no view comes in, nothing to wait for.
+      await measure(`open ${title} from its tile (first)`, () => clickAt(tileAt(title)), { expect: tabRoute(id) });
       if (process.env.AI_SPACE_FLICKER_PROBE_ONLY === "1") break;
       await measure(`${title} tab → Panel (bar)`, () => clickAt(barAt(".dk-tab-home .dk-tab-main")), { expect: PANEL });
       await toScreen(screenN);
@@ -252,10 +252,11 @@ export async function driveFlicker(d: FlickerDeps, o: { slow: boolean; theme: st
     }
 
     // ---- an app's tab, to the Library and the Panel
-    if (process.env.AI_SPACE_FLICKER_PROBE_ONLY === "1") return { ok: probeShell >= 4 && probeView >= 4, detail: `recorder saw ${probeShell}/5 in the page, ${probeView}/5 in a view\n  ${out.join("\n  ")}`, transitions };
     await toScreen(1);
     const notes = () => d.tabs().find((x) => x.id.includes("notes"))?.title ?? "Notes";
-    await measure("open an app's tab (Notes) from its tile", () => clickAt(tileAt("Notes")), { expect: /^\/app\/.*notes/ });
+    await measure("open an app's tab (Notes) from its tile", () => clickAt(tileAt("Notes")), { wait: o.slow ? 1500 : 1000, expect: /^\/app\/.*notes/ });
+    probeView = await probe("probe: 5 flashes of 25 ms in a tab's view", d.tabWc(d.tabs().find((x) => x.id.includes("notes"))?.id ?? "app:notes"));
+    if (process.env.AI_SPACE_FLICKER_PROBE_ONLY === "1") return { ok: probeShell >= 4 && probeView >= 4, detail: `recorder saw ${probeShell}/5 in the page, ${probeView}/5 in a view\n  ${out.join("\n  ")}`, transitions };
     await measure("Notes tab → Library (bar)", () => clickAt(barAt(".dk-tab-lib")), { expect: PANEL });
     await measure("Library → Notes tab (bar)", () => clickAt(tabAt(notes())), { expect: /^\/app\/.*notes/ });
     await measure("Notes tab → Panel (bar)", () => clickAt(barAt(".dk-tab-home .dk-tab-main")), { expect: PANEL });

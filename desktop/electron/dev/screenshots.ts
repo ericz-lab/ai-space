@@ -72,12 +72,14 @@ type Shot = {
    * says, the payload's version, and whether the fake Space answers as the local one.
    */
   localSpace?: { info: Record<string, unknown>; version?: string; answering?: boolean };
+  /** Every answer of the fake Space waits this long (ms), as a Space farther away than loopback. */
+  latency?: number;
 };
 
 async function shot(name: string, s: Shot): Promise<void> {
   if (only && !only.test(name)) return;
   const mode = s.mode ?? "ready";
-  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode, local: !!s.local, appOrigin: !!s.appOrigin, files: !!s.files, ...(s.screens ? { screens: s.screens } : {}) });
+  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode, local: !!s.local, appOrigin: !!s.appOrigin, files: !!s.files, ...(s.screens ? { screens: s.screens } : {}), ...(s.latency ? { latency: s.latency } : {}) });
   const userData = await mkdtemp(join(tmpdir(), "ai-space-shot-"));
   try {
     if (mode !== "none") {
@@ -194,6 +196,8 @@ for (const l of ["en", "zh"] as const) await shot(`drive-settings-${l}`, { drive
 // And with no Space to show them: none saved, out of reach, signed out.
 for (const mode of ["none", "down", "access"] as const) await shot(`drive-settings-alone-${mode}`, { mode, drive: "settings-alone", wait: 300 });
 await shot("drive-inbox", { drive: "inbox" });
+// Click on a built-in's tile → its page's first frame, first open and again, with every answer 300 ms late.
+await shot("drive-timing", { drive: "timing", latency: 300 });
 await shot("drive-popups", { drive: "popups", appOrigin: true });
 await shot("drive-downloads", { drive: "downloads", files: true, appOrigin: true });
 for (const theme of ["light", "dark"] as const) {

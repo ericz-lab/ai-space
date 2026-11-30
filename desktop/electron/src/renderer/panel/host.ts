@@ -6,7 +6,8 @@
  * - `data-panel-host="desktop"` on the root: the library leaves the row of screens, the dock and
  *   its hint are not drawn (src/web/App.tsx `HOST_NAV`); the bar has the library and the screens.
  * - What the bar draws from: the page shown (`data-panel-page`, `data-panel-screens`, which the
- *   panel sets under that attribute), and the panel's look, its scheme and the tokens it paints on
+ *   panel sets under that attribute), the built-in pages open in it and the one in front
+ *   (`data-panel-pages`, `data-panel-front`: the bar's tabs of them), and the panel's look, its scheme and the tokens it paints on
  *   the root (src/web/theme.ts), posted to the window's page whenever they change. A light/dark mode
  *   the person picks in the panel's Settings goes with it (`mode`), once per change.
  * - `__aispaceDesktop.setMode(mode)`, which the main process calls when Settings › Appearance
@@ -45,6 +46,16 @@ function preview(): unknown {
   }
 }
 
+/** The built-in pages open (src/web/App.tsx `data-panel-pages`), or null before the panel has said. */
+function pages(): unknown {
+  if (root.dataset.panelPages === undefined) return null;
+  try {
+    return JSON.parse(root.dataset.panelPages);
+  } catch {
+    return [];
+  }
+}
+
 function report(): void {
   if (window.parent === window) return;
   const mode = savedMode(localStorage);
@@ -55,6 +66,11 @@ function report(): void {
     page: root.dataset.panelPage ?? null,
     screens: Number(root.dataset.panelScreens ?? 0),
     preview: preview(),
+    // The built-in pages open in this document and the one in front (src/web/host-pages.ts): the bar's tabs.
+    pages: pages(),
+    // This document (a reload is another): its first word on its pages is not a close of the last one's.
+    doc: performance.timeOrigin,
+    front: root.dataset.panelFront ?? null,
     look: { scheme: root.dataset.theme === "dark" ? "dark" : "light", vars: tokens() },
     ...(changed ? { mode } : {}),
   };
@@ -72,7 +88,7 @@ const soon = () => {
     report();
   }, 0);
 };
-new MutationObserver(soon).observe(root, { attributes: true, attributeFilter: ["style", "data-theme", "data-panel-page", "data-panel-screens", "data-panel-preview"] });
+new MutationObserver(soon).observe(root, { attributes: true, attributeFilter: ["style", "data-theme", "data-panel-page", "data-panel-screens", "data-panel-preview", "data-panel-pages", "data-panel-front"] });
 // A mode picked while the scheme stays the same paints nothing new: the select's change says it.
 document.addEventListener("change", soon, true);
 document.addEventListener("click", soon, true);

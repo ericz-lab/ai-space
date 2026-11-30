@@ -34,6 +34,8 @@ export type TabView = {
   canGoBack: boolean;
   canGoForward: boolean;
   problem: LoadProblem | null;
+  /** A built-in's page, shown by the panel's own document (src/web/host-pages.ts), not a view of its own. */
+  page?: boolean;
 };
 
 export type FirstLaunchView =

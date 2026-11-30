@@ -1,0 +1,15 @@
+/**
+ * The page a window is shown as (docs/panel.md#built-in-pages): in a browser's tab, the address's
+ * (`PAGE`, its query); inside a host's running panel, the host page it is mounted in
+ * (host-pages.ts), given by App.tsx around it. Null for a window floating over the launcher. A
+ * window shown as a page takes no Escape (it is a tab of its own) and reads what its address says.
+ */
+import { createContext, useContext } from "react";
+import { PAGE, type PanelPage } from "./panel-link.ts";
+
+/** `search`: a host page's query; none in a browser's tab, whose address (`location.search`) is read where it is needed. */
+export type PageInfo = { page: PanelPage | "chat" | null; search?: string };
+
+export const PageContext = createContext<PageInfo>({ page: PAGE });
+
+export const usePage = () => useContext(PageContext);

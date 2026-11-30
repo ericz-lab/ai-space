@@ -11,14 +11,15 @@
  *   path here; one anywhere else (an access layer's sign-in) means "sign in": the panel gets a 401
  *   and `onSignIn` tells the window, which shows the Space's own sign-in.
  * - A page of the Space (an embedded widget) gets a sandbox CSP without `allow-same-origin`: it
- *   runs in a frame of the panel's origin and must not act as the panel (nor reach the Settings
- *   tab's bridge, src/preload/page.ts).
+ *   runs in a frame of the panel's origin and must not act as the panel (nor reach the panel
+ *   frame's bridge, src/renderer/panel/frame-bridge.ts).
  * - The catalogue routes and pictures are kept (`cache`), and answered from there when the Space
  *   cannot be reached, marked `X-Desktop-Last-Known: <ms>`, so the panel shows what it last had.
  * - A stream that stays open as long as its page (an `EventSource`, `…/watch`, a run's `…/events`;
  *   `longStream`) goes through `stream` when given: Chromium keeps at most six HTTP/1.1 connections
- *   to one host per session, and every page of the panel (the panel's frame and each built-in's tab)
- *   holds at least one such stream, so a sixth page's requests would wait for ever.
+ *   to one host per session, shared with the app tabs, and the panel holds one for each of its pages
+ *   following something (the screens' watch, each chat or Orders page following a run), so with a
+ *   few of those and an app's own streams the next requests would wait for ever.
  *
  * No Electron here: `fetch` is the Space session's (src/main/spaces.ts), a test's otherwise.
  */

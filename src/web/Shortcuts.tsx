@@ -3,7 +3,7 @@ import ActionRunner, { RunCard } from "./ActionRunner.tsx";
 import { getJson, relTime, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { type Action, type Intent, type RunView, actionKey, actionText, browserZone, intentToRun, runParam } from "./shortcuts.ts";
-import { PAGE } from "./panel-link.ts";
+import { usePage } from "./page-context.ts";
 import { pollWhileVisible } from "./poll.ts";
 
 // Shortcuts window (docs/shortcuts.md#user-experience): the action catalogue with a search, one
@@ -17,6 +17,8 @@ import { pollWhileVisible } from "./poll.ts";
 // waits for Create. The parameter is then dropped from the address, so a reload does not run it again.
 
 export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolean; onClose: () => void; onOpenTasks: () => void }) {
+  // Shown as a page (a browser's tab of its own, or a host's page): no Escape, it is not a window over the launcher.
+  const shownAs = usePage();
   const { lang, t } = useLang();
   const [actions, setActions] = useState<Action[] | null>(null);
   const [runs, setRuns] = useState<RunView[]>([]);
@@ -49,7 +51,7 @@ export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolea
   }, [open, running]);
 
   useEffect(() => {
-    if (!open || PAGE) return;
+    if (!open || shownAs.page) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -57,13 +59,16 @@ export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolea
 
   // A run= link, once the catalogue is here: the action the sentence names, opened with what it filled.
   useEffect(() => {
-    if (!open || !actions || runTaken.current || PAGE !== "shortcuts") return;
-    const text = runParam(location.search);
+    if (!open || !actions || runTaken.current || shownAs.page !== "shortcuts") return;
+    const text = runParam(shownAs.search ?? location.search);
     runTaken.current = true;
     if (!text) return;
-    const url = new URL(location.href);
-    url.searchParams.delete("run");
-    history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+    // A browser's tab drops it from its address (a host's page has its own, src/web/host-pages.ts).
+    if (shownAs.search === undefined) {
+      const url = new URL(location.href);
+      url.searchParams.delete("run");
+      history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+    }
     sendJson<{ intents: Intent[]; agentIntents: unknown[]; ambiguous: boolean }>("POST", "/api/shortcuts/resolve", { text, timezone: browserZone() })
       .then((r) => {
         const found = intentToRun(r, actions);

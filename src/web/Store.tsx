@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { relTime } from "./api.ts";
 import { type Catalog, type CatalogChange, type CatalogEntry, type CatalogView, loc, useCatalog } from "./AppCatalog.tsx";
 import { type Key, useLang } from "./i18n.ts";
-import { PAGE } from "./panel-link.ts";
+import { usePage } from "./page-context.ts";
 import { matches } from "./screens.ts";
 
 // The App Store (docs/app-catalog.md#the-app-store): the panel's built-in tile for the app
@@ -40,6 +40,8 @@ export default function Store({ open, onClose, onChange, openUrl, selecting: sta
   /** A catalog already read (tests). */
   initial?: CatalogView;
 }) {
+  // Shown as a page (a browser's tab of its own, or a host's page): no Escape, it is not a window over the launcher.
+  const shownAs = usePage();
   const { lang, t } = useLang();
   const cat = useCatalog({ initial, onChange });
   const [tab, setTab] = useState<Tab>("discover");
@@ -54,7 +56,7 @@ export default function Store({ open, onClose, onChange, openUrl, selecting: sta
   };
 
   useEffect(() => {
-    if (!open || PAGE) return;
+    if (!open || shownAs.page) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && (detail ? setDetail(null) : onClose());
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);

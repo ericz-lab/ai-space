@@ -6,7 +6,7 @@
  */
 // First: on Linux in a Wayland session this starts again through XWayland, before Electron opens a display.
 import "./linux/ozone.ts";
-import { app, BrowserWindow, Menu, type MenuItemConstructorOptions, nativeTheme, screen, session, shell } from "electron";
+import { app, BrowserWindow, Menu, type MenuItemConstructorOptions, nativeTheme, screen, session, shell, webContents } from "electron";
 import { existsSync, readdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -18,9 +18,9 @@ import { type Key, pickLang, t as translate, type Vars } from "../shared/i18n.ts
 import { totalUnread } from "../shared/notifications.ts";
 import { buildMenu, type MenuSpec } from "../shared/menu.ts";
 import { parseQuickChatSettings } from "../shared/quick-chat.ts";
-import { builtinOf, builtinPage, type OpenAction, openEntry, type PanelPage, pageTab, panelUrl, routeUrl, spaceAddress } from "../shared/open.ts";
+import { builtinOf, builtinPage, type OpenAction, openEntry, type PanelPage, pageFragment, pageTabId, panelUrl, routeUrl, tabFragment } from "../shared/open.ts";
 import { type Key as PageKey, translate as pageWords } from "../../../../src/web/messages.ts";
-import { CLIENT_SECTIONS, type ClientSection, clientKey, isClientSection, SETTINGS_TAB, settingsPlace, settingsRoute, settingsTabMayCall } from "../shared/client-settings.ts";
+import { CLIENT_SECTIONS, type ClientSection, clientKey, isClientSection, SETTINGS_TAB, settingsPlace, settingsRoute } from "../shared/client-settings.ts";
 import { FILES, nativeDirs, userDataDirs } from "../shared/paths.ts";
 import { asPlatform, safeExternalUrl } from "../shared/platform.ts";
 import { connOfUrl, pathOfSchemeUrl, spaceOrigin } from "../shared/scheme.ts";
@@ -76,9 +76,9 @@ if (flags.userData) {
 }
 if (flags.lang) app.commandLine.appendSwitch("lang", flags.lang === "zh" ? "zh-CN" : "en-US");
 // One storage per origin, as a browser's tabs of one site have: the panel is a frame under the window's
-// page (`aispace-ui://shell`), while a built-in's tab and Quick Chat are top-level pages of the same
-// Space origin, and Chromium would otherwise keep a frame's storage apart by its top-level site. The
-// panel's appearance, language, settings section and preferences live there and must be one.
+// page (`aispace-ui://shell`), while Quick Chat is a top-level page of the same Space origin, and
+// Chromium would otherwise keep a frame's storage apart by its top-level site. The panel's appearance
+// and language live there, and Quick Chat takes the panel's theme from it.
 app.commandLine.appendSwitch("disable-features", "ThirdPartyStoragePartitioning");
 if (flags.fakeMedia) {
   app.commandLine.appendSwitch("use-fake-device-for-media-stream");
@@ -100,8 +100,8 @@ let settings: Settings = parseSettings(null);
 const settingsListeners = new Set<(s: Settings, prev: Settings) => void>();
 const settingsFile = new JsonFile<Settings>(join(dirs.config, FILES.settings));
 const connections = new Connections(dirs.config, FILES.connections);
-// The window's own page, and for the client's settings channels the Settings tab's page (its main frame only).
-const ipc = new Ipc((e, channel) => settingsTabMayCall({ tab: views.tabOf(e.sender), mainFrame: !!e.senderFrame && e.senderFrame.parent === null, frameUrl: e.senderFrame?.url ?? "", channel }));
+// The window's own page only (the panel's Settings page reaches the client's settings channels through it: src/renderer/shell/frame-bridge.ts).
+const ipc = new Ipc();
 const commands = new Map<string, Command>();
 const extraMenu: Record<string, { id: string; label: () => string; shortcut?: string }[]> = {};
 const spaceListeners = new Set<(id: string) => void>();
@@ -179,9 +179,12 @@ const views = new Views({
     perform(own, connId);
     return true;
   },
-  pageLink: (connId, url, from) => pageLink(connId, url, from),
   openExternal: (url) => external(url),
-  pagePreload: join(DIST, "page-preload.cjs"),
+  // A page tab's ✕ or Reload in the bar: the panel's document closes or mounts afresh that page.
+  onPageCommand: (connId, id, c) => {
+    if (c === "close" && pageFront.get(connId.toLowerCase()) === id) pageFront.set(connId.toLowerCase(), null);
+    panelHash(connId, `page-${c}=${encodeURIComponent(id)}`);
+  },
   onChange: () => publish(),
   onSignInPage: (connId) => void signedIn(connId),
   reveal: () => revealPanel(),
@@ -241,11 +244,14 @@ function show(route: string): void {
   if (r === "/" && was !== "/") freshen(selected);
   // A tab frozen under the screen switcher is put back whatever comes to the front.
   views.thaw();
-  if (r.startsWith("/app/")) views.select(selected, decodeURIComponent(r.slice(5)));
+  const id = r.startsWith("/app/") ? decodeURIComponent(r.slice(5)) : null;
+  // The panel's document shows the page of a page tab, and leaves it for the Panel (`#screen`); an app's tab covers it as it is.
+  const page = selected && id ? views.page(selected, id) : undefined;
+  if (selected && page && pageFront.get(selected.toLowerCase()) !== page.id) showPage(selected, page.id, tabFragment(page.id));
+  else if (selected && r === "/" && pageFront.get(selected.toLowerCase())) showPage(selected, null, "screen");
+  if (id) views.select(selected, id);
   else if (r === "/signin") views.select(selected, SIGNIN_TAB);
   else views.select(selected, null);
-  // A built-in's tab brought to the front reads its counts again, as the panel does (the Inbox read elsewhere).
-  if (r !== was) focusPage(views.shownPage());
   hub.set({ route: r });
   publish();
 }
@@ -262,7 +268,6 @@ function freshen(id: string | null | undefined): void {
   const origin = spaceOrigin(id);
   const frame = win?.webContents.mainFrame.framesInSubtree.find((f) => f.url.startsWith(`${origin}/`));
   void frame?.executeJavaScript(`window.dispatchEvent(new Event("focus"))`).catch(() => {});
-  focusPage(views.shownPage());
 }
 
 /**
@@ -289,9 +294,31 @@ const SHELL_UNCOVERED = `new Promise((done) => { let n = 0; const step = () => {
 /** The panel's page has settled (nothing changed for a moment) and drawn it. */
 const PANEL_DRAWN = `new Promise((done) => { const t0 = performance.now(); let last = t0; const mo = new MutationObserver(() => { last = performance.now(); }); mo.observe(document, { subtree: true, childList: true, attributes: true, characterData: true }); const tick = () => { const now = performance.now(); if (now - last > 32 || now - t0 > 250) { mo.disconnect(); requestAnimationFrame(() => requestAnimationFrame(() => done(true))); } else requestAnimationFrame(tick); }; requestAnimationFrame(tick); })`;
 
-/** A built-in's tab told it has the focus: the panel's page reads its counts and catalogue again on it (src/web/App.tsx). */
-function focusPage(wc: Electron.WebContents | null): void {
-  void wc?.executeJavaScript(`window.dispatchEvent(new Event("focus"))`).catch(() => {});
+/**
+ * The built-in page each Space's panel document shows in front (src/web/host-pages.ts), as the
+ * client last asked or the panel last said; null: its screens or library.
+ */
+const pageFront = new Map<string, string | null>();
+/** What each panel last said is open (`pages.report`): only a change is acted on, so a report sent before an ask never undoes it. */
+const pagesSaid = new Map<string, string>();
+/** Per Space, the panel's document that said them last (a reload is another). */
+const pagesDoc = new Map<string, number>();
+
+/** A fragment link to a Space's panel document, in place: the route stays as it is (`runPanel` shows the panel). */
+function panelHash(connId: string, hash: string, tries = 20): void {
+  const origin = spaceOrigin(connId);
+  const frame = win?.webContents.mainFrame.framesInSubtree.find((f) => f.url.startsWith(`${origin}/`));
+  if (!frame) {
+    if (tries > 0) setTimeout(() => panelHash(connId, hash, tries - 1), 150);
+    return;
+  }
+  void frame.executeJavaScript(panelScript({ hash }, platform)).catch((e) => say(`panel page: ${(e as Error).message}`));
+}
+
+/** The panel's document of a Space shows a built-in's page in front (`page=…`), or none (`screen`: the screen shown last). */
+function showPage(connId: string, id: string | null, hash: string): void {
+  pageFront.set(connId.toLowerCase(), id);
+  panelHash(connId, hash);
 }
 
 function select(id: string): void {
@@ -351,13 +378,16 @@ function perform(a: OpenAction, connId = selected): void {
       return;
     }
     case "page": {
+      // A page of the panel's own document, already running: told by its fragment, shown in place (no view, no load).
       if (!sp) return;
       if (connId !== selected) select(sp.conn.id);
-      const tab = pageTab(a, sp.conn.id, { title: pageTitle(a.page), icon: pageIcon(sp, a.page), extra: { "desktop-lang": settings.language, "desktop-mode": settings.appearance, "desktop-hold": "1" } });
-      const before = hub.get().route;
-      if (before !== `/app/${encodeURIComponent(tab.id)}`) tabBack.set(tab.id, before);
-      views.open(sp, { ...tab, page: true });
-      go(`/app/${encodeURIComponent(tab.id)}`);
+      const id = pageTabId(a.page, a.search);
+      const fragment = pageFragment(a.search);
+      const url = new URL(`/?${fragment}`, sp.conn.url).href;
+      const known = views.page(sp.conn.id, id);
+      views.openPage({ id, connId: sp.conn.id, title: a.page === "chat" ? (known?.title ?? pageTitle("chat")) : pageTitle(a.page), icon: pageIcon(sp, a.page), url });
+      showPage(sp.conn.id, id, fragment);
+      go(`/app/${encodeURIComponent(id)}`);
       showWindow();
       return;
     }
@@ -381,27 +411,6 @@ function pageTitle(page: PanelPage): string {
 /** A built-in's icon, the Space's (its icon pack's, else the panel's own picture of it); a chat's is a speech bubble. */
 function pageIcon(sp: Space, page: PanelPage): string {
   return page === "chat" ? "💬" : (sp.monitor.builtinIcons[page] ?? `/${page}.svg`);
-}
-
-/**
- * A link or a window a built-in's tab asks for: an address of that Space's client origin is the same
- * address of the Space, then the one rule (`routeUrl`): another built-in's tab, an app's tab, the
- * panel, the browser. The page moving itself to the panel (✕ on a built-in's page goes to `/`, as it
- * goes to the launcher in a browser's tab) closes its tab and shows the panel.
- */
-function pageLink(connId: string, url: string, from: { id: string; navigate: boolean }): void {
-  const sp = spaces.get(connId);
-  if (!sp) return;
-  const own = connOfUrl(url);
-  if (own && own !== sp.conn.id.toLowerCase()) return;
-  const target = own ? spaceAddress(url, sp.conn.url) : url;
-  if (!/^https?:/i.test(target)) return external(target);
-  const a = routeUrl(target, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps, name: sp.conn.name, ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) });
-  if (from.navigate && a.kind === "panel" && a.path === "/") {
-    views.close(sp.conn.id, from.id);
-    tabBack.delete(from.id);
-  }
-  perform(a, sp.conn.id);
 }
 
 /**
@@ -439,8 +448,6 @@ function pushMode(mode: string): void {
     if (!connOfUrl(f.url)) continue;
     void f.executeJavaScript(`window.__aispaceDesktop&&window.__aispaceDesktop.setMode(${JSON.stringify(mode)})`).catch(() => {});
   }
-  // The built-ins' tabs are the same page (src/renderer/panel/host.ts).
-  for (const wc of views.pages()) void wc.executeJavaScript(`window.__aispaceDesktop&&window.__aispaceDesktop.setMode(${JSON.stringify(mode)})`).catch(() => {});
 }
 
 /** Runs a command in the selected Space's panel frame (its fragment links, keys, pages). */
@@ -760,15 +767,54 @@ ipc.handle("panel.mode", (_e, mode) => {
 });
 ipc.handle("shell.openExternal", (_e, url) => external(String(url)));
 ipc.handle("shot.ready", () => shotReady?.());
-// The Settings tab's page says which of the client's sections it shows (null: none): remembered as the last one shown.
-ipc.handle("clientSettings.shown", (e, section) => {
-  const tab = views.tabOf(e.sender);
-  if (!tab) return;
-  if (section === null) clientShown.delete(tab.connId.toLowerCase());
+// A panel's Settings page says which of the client's sections it shows (null: none), with its Space (the window's page adds it): remembered as the last one shown.
+ipc.handle("clientSettings.shown", (_e, section, conn) => {
+  if (typeof conn !== "string" || !spaces.get(conn)) return;
+  if (section === null) clientShown.delete(conn.toLowerCase());
   else if (isClientSection(section)) {
-    clientShown.set(tab.connId.toLowerCase(), section);
+    clientShown.set(conn.toLowerCase(), section);
     if (settings.preferencesSection !== section) void ctx.settings.set({ preferencesSection: section });
   }
+});
+// The built-in pages a Space's panel has open and the one in front (src/web/host-pages.ts): their tabs
+// in the bar. A page the panel opened itself (a tile) comes to the front as its tab; one it closed (its
+// ✕) leaves; its front going back to the screens shows the Panel.
+ipc.handle("pages.report", (_e, conn, pages, front, doc) => {
+  const sp = typeof conn === "string" ? spaces.get(conn) : undefined;
+  if (!sp || !Array.isArray(pages) || pages.length > 32) return;
+  const key = sp.conn.id.toLowerCase();
+  // The panel loaded again (Reload, a crash, a reconnect) comes up with no page: its tabs stay, and
+  // their pages open again in the new document, the one in front last.
+  const was = pagesDoc.get(key);
+  if (typeof doc === "number" && doc) pagesDoc.set(key, doc);
+  const kept = views.list(sp.conn.id).filter((t) => t.page);
+  if (typeof doc === "number" && was !== undefined && doc !== was && pages.length === 0 && kept.length) {
+    pagesSaid.delete(key);
+    pageFront.delete(key);
+    const route = hub.get().route;
+    const ahead = sp.conn.id === selected ? kept.find((t) => route === `/app/${encodeURIComponent(t.id)}`) : undefined;
+    for (const t of [...kept.filter((x) => x !== ahead), ...(ahead ? [ahead] : [])]) panelHash(sp.conn.id, t.url ? pageFragment(new URL(t.url).search) : tabFragment(t.id));
+    if (!ahead) panelHash(sp.conn.id, "screen");
+    return;
+  }
+  const list = pages.filter((p): p is { id: string; title: string; href: string } => !!p && typeof p.id === "string" && typeof p.title === "string" && typeof p.href === "string");
+  const said = JSON.stringify([list.map((p) => p.id), front]);
+  const titles = new Map(list.map((p) => [p.id, p]));
+  views.setPages(sp.conn.id, list, (id) => {
+    const p = titles.get(id);
+    const page = (id.startsWith("chat:") ? "chat" : id.slice("builtin:".length)) as PanelPage;
+    return { title: page === "chat" ? p?.title || pageTitle("chat") : pageTitle(page), icon: pageIcon(sp, page), url: p?.href ? new URL(p.href, sp.conn.url).href : "" };
+  });
+  if (pagesSaid.get(key) === said) return;
+  pagesSaid.set(key, said);
+  const now = typeof front === "string" && titles.has(front) ? front : null;
+  if (pageFront.get(key) === now) return;
+  pageFront.set(key, now);
+  if (sp.conn.id !== selected) return;
+  const route = hub.get().route;
+  if (now) {
+    if (route !== `/app/${encodeURIComponent(now)}`) go(`/app/${encodeURIComponent(now)}`);
+  } else if (/^\/app\/(builtin|chat)%3A/.test(route)) go("/");
 });
 
 // ---------------------------------------------------------------- deep links (before ready they wait)
@@ -839,6 +885,7 @@ async function start(): Promise<void> {
     onUnreachable: (id) => spaces.get(id)?.monitor.nudge(),
     onWrite: (id) => void spaces.get(id)?.monitor.fresh(),
     sockets,
+    ...(quiet ? { onRequest: (_id: string, path: string) => void requested.push({ at: Date.now(), path }) } : {}),
   });
 
   await connections.load();
@@ -875,8 +922,6 @@ async function start(): Promise<void> {
   openMainWindow();
   hub.onChange((s) => {
     if (win && !win.isDestroyed()) win.webContents.send("state", s);
-    // The Settings tab draws the client's own sections from the same state.
-    for (const wc of views.settingsPages()) wc.send("state", s);
   });
   go(start === "/signin" ? "/" : start);
   if (start === "/signin") whenLooked((sp) => (views.signIn(sp), go("/signin")));
@@ -921,32 +966,42 @@ async function runSelftest(): Promise<void> {
     },
     settings: () => settings,
     panelEval: async (code) => panelFrame()?.executeJavaScript(code),
-    tabEval: async (id, code) => (selected ? views.tab(selected, id)?.view.webContents.executeJavaScript(code) : undefined),
+    tabEval: async (id, code) => (selected && views.page(selected, id) ? panelFrame()?.executeJavaScript(code) : selected ? views.tab(selected, id)?.view.webContents.executeJavaScript(code) : undefined),
     onSecondInstance: (fn) => secondListeners.add(fn),
     quit: () => runCommand("quit"),
   });
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** What the pages asked their Space's origin for, in a test run (the panel's own files under `/_desktop/` included). */
+const requested: { at: number; path: string }[] = [];
 /** A page's answer, or "timed out" when the page does not answer in time (a page stuck in a loop). */
 const within = <T,>(p: Promise<T>, ms: number): Promise<T | string> => Promise.race([p.catch((e: Error) => `error ${e.message}`), new Promise<string>((r) => setTimeout(() => r("timed out"), ms))]);
 
 /** The selected Space's panel frame, as the window has it. */
 const panelFrame = () => (selected ? win?.webContents.mainFrame.framesInSubtree.find((f) => f.url.startsWith(`${spaceOrigin(selected!)}/`)) : undefined);
 const panelText = async () => String((await panelFrame()?.executeJavaScript("document.body.innerText").catch(() => "")) ?? "");
-/** Runs in the page of a tab of the selected Space (a built-in's tab, `builtin:inbox`), or "timed out". */
-const pageEval = (id: string, code: string) => within(Promise.resolve(selected ? views.tab(selected, id)?.view.webContents.executeJavaScript(code) : undefined), 4000);
+/**
+ * Runs in the page of a tab of the selected Space, or "timed out": an app's view, or for a built-in's
+ * tab (`builtin:inbox`) the panel's own document, which shows it (its `innerText` is the page in front).
+ */
+const pageEval = (id: string, code: string) => within(Promise.resolve(selected && views.page(selected, id) ? panelFrame()?.executeJavaScript(code) : selected ? views.tab(selected, id)?.view.webContents.executeJavaScript(code) : undefined), 4000);
+/** A person's click in a built-in's page (the panel's frame in the window). */
+const pageClick = (find: string) => personClick(win?.webContents, find, true);
+/** Every page's WebContents of the app: a built-in opened makes none. */
+const contentsCount = () => webContents.getAllWebContents().length;
 
 /**
  * A person's click on what `find` (an expression of the page) names, in a page (the window's, a
  * tab's) or, with `frame`, the selected Space's panel frame in the window: "clicked" or why not.
  */
-async function personClick(wc: Electron.WebContents | undefined, find: string, frame = false): Promise<string> {
+async function personClick(wc: Electron.WebContents | undefined, find: string, frame = false, stamp?: () => void): Promise<string> {
   if (!wc) return "no page";
   const code = `(() => { const e = ${find}; if (!e) return null; e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.x + Math.min(b.width / 2, 30), y: b.y + Math.min(b.height / 2, 20) }; })()`;
   const r = (await within(Promise.resolve(frame ? panelFrame()?.executeJavaScript(code) : wc.executeJavaScript(code)), 4000)) as { x: number; y: number } | null;
   if (!r || typeof r !== "object") return "not found";
   const at = frame && selected ? ((await win!.webContents.executeJavaScript(`(() => { const f = [...document.querySelectorAll('iframe')].find((f) => f.src.startsWith(${JSON.stringify(spaceOrigin(selected!))}) && f.getBoundingClientRect().width > 0); const b = f.getBoundingClientRect(); return { x: b.x, y: b.y }; })()`)) as { x: number; y: number }) : { x: 0, y: 0 };
+  stamp?.();
   await cdpClick(wc, [at.x + r.x, at.y + r.y]);
   return "clicked";
 }
@@ -969,6 +1024,40 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
   if (name === "settings-alone") return driveSettingsAlone();
   const sp = spaces.get(selected);
   if (!sp) return { ok: false, detail: "no Space" };
+  if (name === "timing") {
+    // A built-in's tile clicked on home → the first frame that shows its page, first open and again,
+    // and what the open asked the Space for (`requested`). The frame is the page's own animation
+    // frame in which the panel's document first holds the page in front (it is drawn right after).
+    const out: string[] = [];
+    let worst = 0;
+    // The panel's start settles first (its second look at the catalogue, its streams), so only the open's own requests are counted.
+    await sleep(4000);
+    const contents = contentsCount();
+    for (const b of ["settings", "inbox", "terminal"]) {
+      const id = `builtin:${b}`;
+      for (const round of ["first", "again"]) {
+        runPanel({ screen: 1 });
+        await sleep(1500);
+        await panelFrame()?.executeJavaScript(`(() => { window.__shownAt = 0; const look = () => { const o = document.documentElement.classList.contains('page-mode') && document.querySelector('.overlay:not(.off)'); if (o && o.innerText.trim().length > 10) window.__shownAt = performance.timeOrigin + performance.now(); else requestAnimationFrame(look); }; requestAnimationFrame(look); })()`);
+        let t0 = 0;
+        await personClick(win!.webContents, `document.querySelector('.tile[data-entry="builtin:${b}"]')`, true, () => (t0 = Date.now()));
+        let at = 0;
+        while (!at && Date.now() - t0 < 5000) {
+          at = Number(await panelFrame()?.executeJavaScript("window.__shownAt"));
+          if (!at) await sleep(5);
+        }
+        const ms = at ? Math.round(at - t0) : -1;
+        worst = Math.max(worst, ms < 0 ? 9999 : ms);
+        await sleep(1500);
+        const paths = requested.filter((r) => r.at >= t0 && !r.path.startsWith("/_desktop/")).map((r) => r.path.replace(/\?.*/, ""));
+        out.push(`${b} ${round}: ${ms} ms, route ${hub.get().route === `/app/${encodeURIComponent(id)}` ? "its tab" : hub.get().route}, requests ${paths.length} [${[...new Set(paths)].join(" ")}]`);
+        go("/");
+        await sleep(600);
+      }
+    }
+    const made = contentsCount() - contents;
+    return { ok: worst <= 100 && made === 0, detail: `${out.join("; ")}; new pages ${made}` };
+  }
   if (name === "settings") return driveSettings(sp);
   if (name === "signin-builtin") {
     const before: string = sp.monitor.status.kind;
@@ -1009,16 +1098,16 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     return { ok: !!inbox && !!lib && !!home, detail: out.join(", ") };
   }
   if (name === "terminal") {
-    // The Terminal's tab (the panel's page in page mode): a session, its socket (through ws-bridge.ts), typing, the echo.
+    // The Terminal's tab (a page of the panel's own document): a session, its socket (through ws-bridge.ts), typing, the echo.
     runCommand("terminal");
     await sleep(2000);
     const id = "builtin:terminal";
     const js = (code: string) => pageEval(id, code);
-    await js(`document.querySelector('.term .task-head .chat-hbtn')?.click()`);
+    await js(`document.querySelector('.overlay:not(.off) .term .task-head .chat-hbtn')?.click()`);
     await sleep(2000);
     const open = await js(`!!document.querySelector('.term-tab.open')`);
     const during = sockets.count;
-    await js(`(() => { const t = document.querySelector('.term-pane:not([hidden]) .xterm-helper-textarea') || [...document.querySelectorAll('.xterm-helper-textarea')].pop(); t.focus(); t.dispatchEvent(new InputEvent('input', { data: 'echo hello-desktop', inputType: 'insertText', bubbles: true })); })()`);
+    await js(`(() => { const t = document.querySelector('.overlay:not(.off) .term-pane:not([hidden]) .xterm-helper-textarea') || [...document.querySelectorAll('.overlay:not(.off) .xterm-helper-textarea')].pop(); t.focus(); t.dispatchEvent(new InputEvent('input', { data: 'echo hello-desktop', inputType: 'insertText', bubbles: true })); })()`);
     await sleep(1200);
     const screen = String((await js(`[...document.querySelectorAll('.xterm-rows')].map((r) => r.innerText).join('\\n')`)) ?? "");
     // Aborting the page's stream lets go of the Space's socket (Electron cancels the handler's stream).
@@ -1028,7 +1117,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     await js(`window.__driveAbort.abort()`);
     await sleep(1000);
     const afterAbort = sockets.count;
-    // The tab loaded again (Reload): its sockets go with the page.
+    // The tab mounted afresh (Reload): its sockets go with the page it had.
     views.command(sp.conn.id, id, "reload");
     await sleep(2500);
     const afterReload = sockets.count;
@@ -1127,9 +1216,9 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     // Every built-in from every way a person opens one, against the shapes of the real Space (home
     // with its built-in tiles, Orders on screen 2, a package app on the Space's own origin, a widget
     // whose rows link to `/?page=…`, an Orders thread whose link is `/#order=7`): each time that
-    // built-in's tab, the bundled panel in page mode on the client's own origin, with its content, its
-    // name and its icon in the bar; opened again, the same tab in front; never a window, never the
-    // Space's own panel in a tab. Clicks and keys are a person's (CDP input), not `.click()`.
+    // built-in's tab in the bar, with its name and icon, and its page shown by the panel's own
+    // document (no new page, no new process); opened again, the same tab in front; never a window,
+    // never the Space's own panel in a tab. Clicks and keys are a person's (CDP input), not `.click()`.
     const js = (code: string) => within(Promise.resolve(panelFrame()?.executeJavaScript(code)), 4000);
     // A Space with its own sign-in (the owner's): signed in on the panel's card first.
     if ((await js(`!!document.querySelector('.auth-overlay input[type=password]')`)) === true) {
@@ -1137,7 +1226,11 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
       await sleep(3000);
     }
     // Settings opens on the section shown last: Account, the section that once left it blank (src/web/Auth.tsx).
-    await js(`localStorage.setItem('settings-section', 'account')`);
+    perform({ kind: "page", page: "settings", search: "?page=settings&section=account" }, sp.conn.id);
+    await sleep(800);
+    views.close(sp.conn.id, "builtin:settings");
+    go("/");
+    await sleep(300);
     const clickIn = (wc: Electron.WebContents | undefined, find: string, frame: boolean) => personClick(wc, find, frame);
     const click = (find: string) => clickIn(win!.webContents, find, true);
     // A built-in's tile by what it is (its entry), never by its name: the flow runs in either language.
@@ -1168,26 +1261,32 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     let ok = true;
     const seen = new Map<string, number>();
     const tabRoute = (id: string) => `/app/${encodeURIComponent(id)}`;
-    /** One open: that built-in's tab in front, with its page, name and icon; the same tab when opened before; no window. */
+    /** One open: that built-in's tab in front, with its page, name and icon; the same tab when opened before; no window, no new page. */
     const check = async (how: string, b: string, act: () => Promise<string | void>) => {
       const id = b === "chat" ? "chat:notes/writer" : `builtin:${b}`;
+      const contents = contentsCount();
       const did = (await act()) ?? "done";
       await sleep(1800);
       const tab = views.list(selected).find((x) => x.id === id);
-      const wc = views.tab(sp.conn.id, id)?.view.webContents;
       const shown = await pageEval(id, shows[b]!);
       const said = shown === true ? "" : ` "${String(await pageEval(id, "document.body.innerText.replace(/\\s+/g, ' ').slice(0, 160)"))}"`;
       const again = seen.has(id);
-      if (wc && !again) seen.set(id, wc.id);
-      const reused = !wc || !again || seen.get(id) === wc.id;
+      // The page's mount stays while its tab does: a mark left in it is still there when it is opened again.
+      const mark = String(await pageEval(id, `document.querySelector('.overlay:not(.off)')?.dataset.driveSeen ?? ''`));
+      if (!again) {
+        seen.set(id, contents);
+        await pageEval(id, `(() => { const o = document.querySelector('.overlay:not(.off)'); if (o) o.dataset.driveSeen = '1'; })()`);
+      }
+      const reused = !again || mark === "1";
+      const made = contentsCount() - contents;
       const ones = views.list(selected).filter((x) => x.id === id).length;
       const icon = String(await win!.webContents.executeJavaScript(`(() => { const i = document.querySelector('.dk-tab.on img'); return i ? (i.complete && i.naturalWidth > 0 ? 'drawn ' : 'not drawn ') + i.getAttribute('src').replace(/^.*\\//, '') : (document.querySelector('.dk-tab.on .dk-tab-glyph')?.textContent ?? 'none'); })()`));
       const leaked = views.list(selected).filter((x) => x.id.startsWith("page:") && /\/(\?|#|$)/.test(new URL(x.url).pathname + new URL(x.url).search)).length;
       const iconOk = b === "chat" ? icon === "💬" : icon === `drawn ${b}.svg`;
       const titleOk = b === "chat" ? tab?.title === "Writer" : tab?.title === pageTitle(b as PanelPage);
-      const fine = did !== "not found" && hub.get().route === tabRoute(id) && !!tab && titleOk && iconOk && shown === true && reused && ones === 1 && stray() === 0 && leaked === 0 && !!tab.url && !tab.url.startsWith("aispace-ui:");
+      const fine = did !== "not found" && hub.get().route === tabRoute(id) && !!tab && !!tab.page && titleOk && iconOk && shown === true && reused && made === 0 && ones === 1 && stray() === 0 && leaked === 0 && !!tab.url && !tab.url.startsWith("aispace-ui:");
       ok &&= fine;
-      out.push(`${how} ${b}: ${did === "clicked" || did === "done" ? "" : `${did}, `}tab "${tab?.title ?? "none"}" ${icon}, page ${shown === true ? "shown" : `${String(shown)}${said}`}, ${again ? (reused ? "same tab" : "another tab ✗") : "new tab"}${fine ? "" : ` ✗ (route ${hub.get().route}, windows ${stray()}, tabs ${views.list(selected).map((x) => x.id).join(",")})`}`);
+      out.push(`${how} ${b}: ${did === "clicked" || did === "done" ? "" : `${did}, `}tab "${tab?.title ?? "none"}" ${icon}, page ${shown === true ? "shown" : `${String(shown)}${said}`}, ${again ? (reused ? "same tab" : "another tab ✗") : "new tab"}${made ? `, ${made} new pages ✗` : ""}${fine ? "" : ` ✗ (route ${hub.get().route}, windows ${stray()}, tabs ${views.list(selected).map((x) => x.id).join(",")})`}`);
       go("/");
       await sleep(300);
     };
@@ -1237,22 +1336,40 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
       await sleep(1200);
       await check("app menu over a tab", b, async () => runCommand(cmd));
     }
-    // The Terminal's tab connects over the socket shim: ＋ makes a session, its socket opens.
+    // The Terminal's tab connects over the socket shim: ＋ makes a session, its socket opens; the
+    // session and its screen stay while another page is in front and the tab comes back; ✕ ends them.
     {
       perform(builtinPage("terminal"), sp.conn.id);
       await sleep(800);
-      const t = views.tab(sp.conn.id, "builtin:terminal")?.view.webContents;
-      const did = await clickIn(t, `document.querySelector('.term .task-head .chat-hbtn')`, false);
+      const did = await pageClick(`document.querySelector('.overlay:not(.off) .term .task-head .chat-hbtn')`);
       await sleep(2500);
       const open = await pageEval("builtin:terminal", `!!document.querySelector('.term-tab.open') && !!document.querySelector('.xterm')`);
       const fine = did === "clicked" && open === true && sockets.count >= 1;
       ok &&= fine;
       out.push(`terminal tab: ＋ ${did}, session ${open}, sockets ${sockets.count}${fine ? "" : " ✗"}`);
-      views.close(sp.conn.id, "builtin:terminal");
-      seen.delete("builtin:terminal");
+      const live = sockets.count;
+      await pageEval("builtin:terminal", `document.querySelector('.term-tab.open')?.setAttribute('data-drive-kept', '1')`);
+      go("/");
+      await sleep(600);
+      perform(builtinPage("settings"), sp.conn.id);
+      await sleep(600);
+      const hidden = String(await panelFrame()?.executeJavaScript(`(() => { const t = document.querySelector('.term'); return t ? (t.closest('.overlay').classList.contains('off') ? 'hidden' : 'shown') : 'gone'; })()`));
+      await personClick(win!.webContents, `[...document.querySelectorAll('.dk-tab-main')].find((b) => b.innerText.trim() === ${JSON.stringify(pageTitle("terminal"))})`);
       await sleep(800);
-      out.push(`terminal tab closed: sockets ${sockets.count}`);
-      ok &&= sockets.count === 0;
+      const kept = await pageEval("builtin:terminal", `!!document.querySelector('.term-tab.open[data-drive-kept="1"]') && !!document.querySelector('.overlay:not(.off) .xterm')`);
+      const survived = hub.get().route === tabRoute("builtin:terminal") && hidden === "hidden" && kept === true && sockets.count === live;
+      ok &&= survived;
+      out.push(`terminal away and back: ${hidden} under Settings, session kept ${kept}, sockets ${live} → ${sockets.count}${survived ? "" : ` ✗ (route ${hub.get().route})`}`);
+      // ✕ in the bar: the page leaves the panel's document, and its session's socket with it.
+      await personClick(win!.webContents, `document.querySelector('.dk-tab.on .dk-tab-close')`);
+      seen.delete("builtin:terminal");
+      await sleep(1000);
+      const gone = String(await panelFrame()?.executeJavaScript(`document.querySelectorAll('.term-tab.open').length`));
+      const closed = gone === "0" && sockets.count === 0 && !views.list(selected).some((x) => x.id === "builtin:terminal");
+      ok &&= closed;
+      out.push(`terminal tab ✕: sessions left ${gone}, sockets ${sockets.count}${closed ? "" : " ✗"}`);
+      views.close(sp.conn.id, "builtin:settings");
+      seen.delete("builtin:settings");
       go("/");
     }
     /** An open that stays in the panel (as a browser shows the launcher with that window over it): the panel's window, no new tab. */
@@ -1273,10 +1390,9 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     await inPanel("the Inbox tab's Orders thread link", pageWords(lang(), "orders.title"), async () => {
       perform(builtinPage("inbox"), sp.conn.id);
       await sleep(1200);
-      const t = views.tab(sp.conn.id, "builtin:inbox")?.view.webContents;
-      await clickIn(t, `[...document.querySelectorAll('.inbox-row, li, button')].find((e) => (e.innerText || '').includes('Waiting for you'))`, false);
+      await pageClick(`[...document.querySelectorAll('.overlay:not(.off) :is(.inbox-row, li, button)')].find((e) => (e.innerText || '').includes('Waiting for you'))`);
       await sleep(800);
-      return clickIn(t, `[...document.querySelectorAll('a.inbox-pill')].find((a) => a.getAttribute('href') === '/#order=7')`, false);
+      return pageClick(`[...document.querySelectorAll('.overlay:not(.off) a.inbox-pill')].find((a) => a.getAttribute('href') === '/#order=7')`);
     });
     ok &&= views.list(selected).some((x) => x.id === "builtin:inbox");
     await inPanel("notification link /#order=7", pageWords(lang(), "orders.title"), async () => openUrl(new URL("/#order=7", sp.conn.url).href));
@@ -1300,12 +1416,11 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     // (never the Space's panel in that tab or a window); its link to `/` shows the panel.
     const digest = sp.monitor.apps.find((a) => a.ref === "digest");
     if (digest) {
-      const into = (b: string, id: string) =>
-        check(`package app's ${id === "settings" ? "target=_blank" : "same-tab"} link`, b, async () => {
-          perform(openEntry(digest, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
-          await sleep(1200);
-          return clickIn(views.tab(sp.conn.id, "app:digest")?.view.webContents, `document.getElementById(${JSON.stringify(id)})`, false);
-        });
+      const into = async (b: string, id: string) => {
+        perform(openEntry(digest, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
+        await sleep(1200);
+        await check(`package app's ${id === "settings" ? "target=_blank" : "same-tab"} link`, b, async () => clickIn(views.tab(sp.conn.id, "app:digest")?.view.webContents, `document.getElementById(${JSON.stringify(id)})`, false));
+      };
       await into("settings", "settings");
       await into("inbox", "inbox");
       perform(openEntry(digest, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
@@ -1336,11 +1451,12 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     {
       perform(builtinPage("settings"), sp.conn.id);
       await sleep(1000);
-      const did = await clickIn(views.tab(sp.conn.id, "builtin:settings")?.view.webContents, `document.querySelector('.set-close')`, false);
+      const did = await pageClick(`document.querySelector('.overlay:not(.off) .set-close')`);
       await sleep(1200);
-      const fine = did === "clicked" && hub.get().route === "/" && !views.list(selected).some((x) => x.id === "builtin:settings");
+      const unmounted = String(await panelFrame()?.executeJavaScript(`document.querySelectorAll('.panel.settings').length`));
+      const fine = did === "clicked" && hub.get().route === "/" && !views.list(selected).some((x) => x.id === "builtin:settings") && unmounted === "0";
       ok &&= fine;
-      out.push(`✕ on the Settings page: ${did}, route ${hub.get().route}, tabs ${views.list(selected).map((x) => x.id).join(",")}${fine ? "" : " ✗"}`);
+      out.push(`✕ on the Settings page: ${did}, route ${hub.get().route}, settings left mounted ${unmounted}, tabs ${views.list(selected).map((x) => x.id).join(",")}${fine ? "" : " ✗"}`);
     }
     // A real app still opens as its tab.
     runPanel({ page: "library" });
@@ -1385,7 +1501,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     await js(`(() => { const t = [...document.querySelectorAll('.tile')].find((e) => e.innerText.split('\\n').some((l) => l.trim() === 'Inbox')); t && t.click(); })()`);
     await sleep(1800);
     const inTab = hub.get().route === `/app/${encodeURIComponent("builtin:inbox")}`;
-    const clicked = await pageEval("builtin:inbox", `(() => { const b = [...document.querySelectorAll('.inbox-pill')].find((e) => e.innerText.includes('Mark all read')); if (!b) return 'no button'; b.click(); return 'clicked'; })()`);
+    const clicked = await pageEval("builtin:inbox", `(() => { const b = [...document.querySelectorAll('.overlay:not(.off) .inbox-pill')].find((e) => e.innerText.includes('Mark all read')); if (!b) return 'no button'; b.click(); return 'clicked'; })()`);
     const at = Date.now();
     await sleep(2500);
     // Back to the Panel, as the bar's Panel tab does.
@@ -1721,8 +1837,9 @@ async function driveSettings(sp: Space): Promise<{ ok: boolean; detail: string }
   };
   const ID = SETTINGS_TAB;
   const route = `/app/${encodeURIComponent(ID)}`;
-  const tabWc = () => views.tab(sp.conn.id, ID)?.view.webContents;
   const js = (code: string) => pageEval(ID, code);
+  // The Settings tab is a page of the panel's own document: opening it makes no page of its own.
+  const contents0 = contentsCount();
   const shownKey = async () => String(await js(`(() => { const b = document.querySelector('.setnav button.on, .setnav button[aria-current]'); const c = document.querySelector('.sethost [data-client-section]'); const k = b?.dataset.section ?? 'none'; return c ? 'client:' + c.dataset.clientSection : k.startsWith('client:') ? 'loading ' + k : k; })()`));
   const until = async (test: () => boolean | Promise<boolean>, ms = 4000) => {
     for (let t = 0; t < ms; t += 150) {
@@ -1732,15 +1849,12 @@ async function driveSettings(sp: Space): Promise<{ ok: boolean; detail: string }
     return !!(await test());
   };
   const ones = () => views.list(sp.conn.id).filter((x) => x.id === ID).length;
-  let first = 0;
-  /** The Settings tab in front at a client section (any, or `want`), its page loaded once only. */
+  /** The Settings tab in front at a client section (any, or `want`), shown by the panel's document, no page of its own made. */
   const inTab = async (how: string, want?: string) => {
     const there = await until(async () => hub.get().route === route && (await shownKey()) === (want ?? (await shownKey())) && (await shownKey()).startsWith(want ? "" : "client:"), 5000);
-    const wc = tabWc();
-    if (wc && !first) first = wc.id;
     const key = await shownKey();
-    const same = !!wc && wc.id === first;
-    note(how, there && ones() === 1 && same, `→ route ${hub.get().route}, section ${key}, tabs ${ones()}${same ? "" : ", another tab"}`);
+    const same = contentsCount() === contents0;
+    note(how, there && ones() === 1 && same, `→ route ${hub.get().route}, section ${key}, tabs ${ones()}${same ? "" : `, ${contentsCount() - contents0} new pages`}`);
   };
 
   // The bar's gear (the window's own page): the tab at the client's section shown last (General, at first).
@@ -1778,9 +1892,8 @@ async function driveSettings(sp: Space): Promise<{ ok: boolean; detail: string }
   await inTab(`app menu "${menuItem?.label ?? "none"}" ${String(menuItem?.accelerator ?? "")}`, "client:general");
 
   // Each of the client's sections, picked in the tab's nav with the mouse: its own content, titled as the nav names it.
-  const wc = tabWc();
   for (const id of CLIENT_SECTIONS) {
-    const did = await personClick(wc, `document.querySelector('.setnav button[data-section="client:${id}"]')`);
+    const did = await pageClick(`document.querySelector('.setnav button[data-section="client:${id}"]')`);
     const there = await until(async () => (await shownKey()) === `client:${id}`, 2500);
     const r = JSON.parse(String(await js(`JSON.stringify((() => { const c = document.querySelector('.sethost [data-client-section="${id}"]'); const nav = document.querySelector('.setnav button[data-section="client:${id}"]'); return { text: (c?.innerText ?? '').replace(/\\s+/g, ' ').trim(), cards: c ? c.querySelectorAll('.setcard, .setrow').length : 0, title: document.querySelector('.setpage-title')?.innerText ?? '', nav: nav?.innerText.trim() ?? '', wide: document.documentElement.scrollWidth > document.documentElement.clientWidth }; })())`)) || "{}") as { text: string; cards: number; title: string; nav: string; wide: boolean };
     const fine = did === "clicked" && there && r.text.length > 40 && r.cards > 0 && r.title === r.nav && !r.wide;
@@ -1789,11 +1902,11 @@ async function driveSettings(sp: Space): Promise<{ ok: boolean; detail: string }
   note("last shown remembered", settings.preferencesSection === "desk-pet", settings.preferencesSection);
 
   // A switch end to end: Downloads › "Open the list when a download starts", clicked; the main process has it.
-  await personClick(wc, `document.querySelector('.setnav button[data-section="client:downloads"]')`);
+  await pageClick(`document.querySelector('.setnav button[data-section="client:downloads"]')`);
   await until(async () => (await shownKey()) === "client:downloads");
   const openList = () => !!(settings.features.downloads as { openList?: boolean } | undefined)?.openList;
   const before = openList();
-  const sw = await personClick(wc, `[...document.querySelectorAll('.sethost input[role=switch]')].pop()`);
+  const sw = await pageClick(`[...document.querySelectorAll('.sethost input[role=switch]')].pop()`);
   const flipped = await until(() => openList() !== before, 2500);
   const drawnNow = async () => String(await js(`[...document.querySelectorAll('.sethost input[role=switch]')].pop()?.checked`));
   await until(async () => (await drawnNow()) === String(!before), 2500);
@@ -1802,7 +1915,7 @@ async function driveSettings(sp: Space): Promise<{ ok: boolean; detail: string }
 
   // A choice end to end: Quick Chat's shortcut, to Off. The select is focused and changed as a keyboard does it
   // (a mouse would open the system's own menu, which a hidden run cannot close).
-  await personClick(wc, `document.querySelector('.setnav button[data-section="client:quick-chat"]')`);
+  await pageClick(`document.querySelector('.setnav button[data-section="client:quick-chat"]')`);
   await until(async () => (await shownKey()) === "client:quick-chat");
   const shortcut = () => parseQuickChatSettings(settings.features["quick-chat"]).shortcut;
   const was = shortcut();
@@ -1814,7 +1927,7 @@ async function driveSettings(sp: Space): Promise<{ ok: boolean; detail: string }
   note("quick chat shortcut", changed, `${was} → ${shortcut()}, registered ${qc?.accelerator ?? "none"}`);
 
   // A Space's own section in the tab, then the Settings tile: the same tab, still on that section (as the panel keeps it).
-  await personClick(wc, `document.querySelector('.setnav button[data-section="appearance"]')`);
+  await pageClick(`document.querySelector('.setnav button[data-section="appearance"]')`);
   await until(async () => (await shownKey()) === "appearance");
   go("/");
   await sleep(600);
@@ -1841,25 +1954,17 @@ async function driveSettings(sp: Space): Promise<{ ok: boolean; detail: string }
   }
   note("never loaded again", (await js(`window.__kept`)) === 1);
 
-  // No other page has the bridge: an app's tab, another built-in's tab, the panel's frame.
+  // The bridge is the panel's frame's own (through the window's page), never an app's tab's; it answers only the client's settings channels.
   const notes = sp.monitor.apps.find((a) => a.ref === "notes");
   if (notes) perform(openEntry(notes, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
-  perform(builtinPage("inbox"), sp.conn.id);
   await sleep(2500);
-  const typeOf = async (w: Electron.WebContents | undefined) => String(w ? await within(w.executeJavaScript("typeof window.space"), 3000) : "no page");
   const appWc = views.tab(sp.conn.id, "app:notes")?.view.webContents;
-  const inboxWc = views.tab(sp.conn.id, "builtin:inbox")?.view.webContents;
-  const bridges = { app: await typeOf(appWc), inbox: await typeOf(inboxWc), panel: String(await within(Promise.resolve(panelFrame()?.executeJavaScript("typeof window.space")), 3000)), settings: await typeOf(tabWc()) };
-  note("bridge only in the Settings tab", bridges.app === "undefined" && bridges.inbox === "undefined" && bridges.panel === "undefined" && bridges.settings === "object", JSON.stringify(bridges));
-  // And the main process answers no other page on these channels, nor the tab on any other channel.
-  const asks = (w: Electron.WebContents | undefined, channel: string) => !!w && settingsTabMayCall({ tab: views.tabOf(w), mainFrame: true, frameUrl: w.getURL(), channel });
-  const rules = { app: asks(appWc, "settings.set"), inbox: asks(inboxWc, "settings.set"), tab: asks(tabWc(), "settings.set"), tabNav: asks(tabWc(), "nav.go"), tabOpen: asks(tabWc(), "open.url") };
-  note("main process check", !rules.app && !rules.inbox && rules.tab && !rules.tabNav && !rules.tabOpen, JSON.stringify(rules));
-  // The tab's own page asking for a channel outside its list is refused before it leaves the page.
-  const refused = String(await js(`window.space.invoke('nav.go', '/').then(() => 'answered', (e) => 'refused: ' + e.message)`));
-  note("the tab's other channels", refused.startsWith("refused"), refused);
+  const bridges = { app: String(appWc ? await within(appWc.executeJavaScript("typeof window.space"), 3000) : "no page"), panel: String(await within(Promise.resolve(panelFrame()?.executeJavaScript("typeof window.space")), 3000)) };
+  note("the bridge in the panel's frame only", bridges.app === "undefined" && bridges.panel === "object", JSON.stringify(bridges));
+  const ask = (channel: string, arg: string) => js(`window.space.invoke(${JSON.stringify(channel)}, ${JSON.stringify(arg)}).then((r) => 'answered ' + JSON.stringify(r).slice(0, 40), (e) => 'refused: ' + e.message)`);
+  const refused = { nav: String(await ask("nav.go", "/")), tabs: String(await ask("tabs.select", "app:notes")), state: String(await ask("state.get", "")) };
+  note("its other channels refused", refused.nav.startsWith("refused") && refused.tabs.startsWith("refused") && refused.state.startsWith("answered"), JSON.stringify(refused));
   views.close(sp.conn.id, "app:notes");
-  views.close(sp.conn.id, "builtin:inbox");
   // The picture: the tab at the client's Voice section.
   ctx.nav.settings("voice");
   await sleep(1500);

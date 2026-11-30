@@ -41,8 +41,8 @@ export interface Invokes {
   "connections.remove": (id: string, removeSignIn: boolean) => Result<true>;
   "connections.setDefault": (id: string) => Result<true>;
   "settings.set": (patch: SettingsPatch) => Result<Settings>;
-  /** The client's section the Settings tab's page shows now (null: none), src/renderer/panel/settings-host.tsx. */
-  "clientSettings.shown": (section: string | null) => void;
+  /** The client's section a panel's Settings page shows now (null: none), src/renderer/panel/settings-host.tsx; the window's page adds that panel's Space. */
+  "clientSettings.shown": (section: string | null, conn?: string) => void;
   "firstLaunch.connectLocal": () => void;
   "firstLaunch.look": () => void;
   "tabs.select": (id: string) => void;
@@ -61,6 +61,9 @@ export interface Invokes {
   "panel.page": (to: PanelPageTo) => void;
   /** The light/dark mode the person picked in the panel's own Settings: the client's from now on. */
   "panel.mode": (mode: string) => void;
+  /** The built-in pages open in a Space's panel and the one in front (src/web/host-pages.ts): the bar's tabs of them. */
+  /** `doc`: the panel's document (its `performance.timeOrigin`); another one is the panel loaded again. */
+  "pages.report": (conn: string, pages: { id: string; title: string; href: string }[], front: string | null, doc?: number) => void;
   "shell.openExternal": (url: string) => void;
   /** The page has drawn what a screenshot waits for. */
   "shot.ready": () => void;

@@ -6,7 +6,6 @@
  *                             hook `uiohook-napi` stay external, loaded from node_modules)
  *   preload.cjs               the window's bridge, run sandboxed (src/preload/index.ts)
  *   quick-chat-preload.cjs    Quick Chat's window's bridge (src/preload/quick-chat.ts)
- *   page-preload.cjs          the Settings tab's bridge, for the client's own sections there (src/preload/page.ts)
  *   renderer/shell/           the window's own page: index.html (with its CSP), shell.js, shell.css
  *                             (src/renderer/shell/), served at aispace-ui://shell/
  *   renderer/shell/ball.*, pet.*  the desktop ornaments (src/renderer/overlay/), with overlay-preload.cjs
@@ -79,8 +78,6 @@ export async function buildElectron(opts: { minify?: boolean } = {}): Promise<st
   await cp(join(src, "renderer", "voice", "overlay.html"), join(DIST, "renderer", "voice", "overlay.html"));
   await bundle(join(src, "preload", "quick-chat.ts"), DIST, "quick-chat-preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
   await rename(DIST, "quick-chat-preload.js", "quick-chat-preload.cjs");
-  await bundle(join(src, "preload", "page.ts"), DIST, "page-preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
-  await rename(DIST, "page-preload.js", "page-preload.cjs");
   await bundle(join(src, "renderer", "shell", "index.tsx"), shell, "shell", { ...o, target: "browser", format: "esm" });
   await bundle(join(src, "renderer", "panel", "entry.ts"), panel, "panel", { ...o, target: "browser", format: "esm" });
   await bundle(join(src, "renderer", "quick-chat", "index.tsx"), panel, "quick-chat", { ...o, target: "browser", format: "esm" });

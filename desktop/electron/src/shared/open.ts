@@ -7,8 +7,8 @@
  * - an app becomes a tab of the window, a plain link to another site goes to the browser, an agent
  *   opens its chat in the panel, a widget opens its link as a link from a page would;
  * - a built-in's page (`/?page=settings`) and a chat page (`/?page=chat&agent=&session=`), which a
- *   browser opens in a new tab, are a tab of the client: the bundled panel in page mode on the
- *   client's own origin for that Space (`pageTab`), one per built-in (per agent for a chat);
+ *   browser opens in a new tab, are a tab of the client: a page of the panel's own document of that
+ *   Space, already running (`pageFragment`, src/web/host-pages.ts), one per built-in (per agent for a chat);
  * - a link into the panel (`/#inbox`, `/#order=12`, `/#chat=…`), which a browser opens as the
  *   launcher with that window over it, and the bare `/`, are the client's panel.
  *
@@ -16,8 +16,7 @@
  */
 import { type Entry, pageUrl } from "../core/catalogue.ts";
 import { appForUrl } from "../core/desktop.ts";
-import { hostOf, resolveUrl, sameOrigin } from "../core/url.ts";
-import { pathOfSchemeUrl, spaceOrigin } from "./scheme.ts";
+import { hostOf, sameOrigin } from "../core/url.ts";
 
 /** The built-ins that have a page of their own (src/web/panel-link.ts `WINDOWS`). */
 export const BUILTIN_PAGES = ["inbox", "terminal", "settings", "shortcuts", "store", "orders"] as const;
@@ -28,7 +27,7 @@ export type PanelPage = BuiltinPage | "chat";
 export type OpenAction =
   /** A tab of the window: `app:<id>` for an app, `page:<url>` for another page of the Space (never the panel's own page). */
   | { kind: "tab"; id: string; title: string; icon?: string; url: string }
-  /** A page of the panel as a tab of its own (`pageTab`): `search` is the page's query, `?page=settings`. */
+  /** A page of the panel as a tab of its own (`pageFragment`): `search` is the page's query, `?page=settings`. */
   | { kind: "page"; page: PanelPage; search: string }
   | { kind: "external"; url: string }
   /** A page of the window (the route table, src/renderer/routes.tsx). */
@@ -164,51 +163,15 @@ export function pageTabId(page: PanelPage, search: string): string {
 }
 
 /**
- * A page of the panel as a tab: the client's own origin for that Space with the page's query, so
- * the bundled panel shows it in page mode with its proxy, its socket shim and the client's look
- * (`extra`: the `desktop-*` parameters the panel's page takes, as the panel's frame gets them). The
- * title and icon are the built-in's (a chat's is its agent's name once the page names it).
+ * What tells the panel's document to show a page (src/web/host-pages.ts): its fragment link,
+ * `page=settings&section=…`, `page=chat&agent=…&session=…`, from the page's query without the
+ * client's own parameters.
  */
-export function pageTab(a: { page: PanelPage; search: string }, connId: string, o: { title: string; icon?: string; extra?: Record<string, string> }): { id: string; title: string; icon?: string; url: string } {
-  const q = pageQuery(a.search);
-  for (const [k, v] of Object.entries(o.extra ?? {})) q.set(k, v);
-  return { id: pageTabId(a.page, a.search), title: o.title, ...(o.icon ? { icon: o.icon } : {}), url: `${spaceOrigin(connId)}/?${q.toString()}` };
+export function pageFragment(search: string): string {
+  return pageQuery(search).toString();
 }
 
-/**
- * Whether a page tab already open must load the asked address, or is only brought to the front:
- * a built-in's page asked again by name is the same page (the person's place in it stays); an
- * address that says more (a shortcut to run, a conversation to resume) and is not the one shown loads.
- */
-export function pageNeedsLoad(current: string, asked: string): boolean {
-  const ask = pageQuery(asked.includes("?") ? asked.slice(asked.indexOf("?")) : "");
-  const more = [...ask.keys()].filter((k) => k !== "page" && k !== "agent");
-  if (!more.length) return false;
-  const cur = pageQuery(current.includes("?") ? current.slice(current.indexOf("?")).split("#")[0]! : "");
-  return more.some((k) => cur.get(k) !== ask.get(k));
-}
-
-/**
- * A Settings page already open, asked for again at a section (`?page=settings&section=client:voice`,
- * the client's own settings): the panel's link that moves it there without loading the page again
- * (`settings=client%3Avoice`, set as its fragment, src/web/panel-link.ts), so what it shows and
- * holds stays; null for any other ask (it loads, or only comes to the front, as `pageNeedsLoad` says).
- */
-export function pageSectionHash(asked: string): string | null {
-  const q = pageQuery(asked.includes("?") ? asked.slice(asked.indexOf("?")).split("#")[0]! : "");
-  const section = q.get("section");
-  if (q.get("page") !== "settings" || !section || [...q.keys()].some((k) => k !== "page" && k !== "section")) return null;
-  return /^[a-z][a-z0-9-]{0,31}(?::[a-z][a-z0-9-]{0,31})?$/.test(section) ? `settings=${encodeURIComponent(section)}` : null;
-}
-
-/**
- * The Space's own address for a page of its client origin (`aispace-ui://space-<id>/?page=settings`
- * → `<Space>/?page=settings`), as a browser shows it (Open in Browser, a link of a page tab).
- * Any other URL is returned as it is.
- */
-export function spaceAddress(url: string, space: string): string {
-  if (!/^aispace-ui:/i.test(url)) return url;
-  const m = /^([^?#]*)(?:\?([^#]*))?(#.*)?$/.exec(pathOfSchemeUrl(url))!;
-  const q = pageQuery(m[2] ?? "").toString();
-  return resolveUrl(`${m[1]}${q ? `?${q}` : ""}${m[3] ?? ""}`, space) ?? space;
+/** The fragment that brings a page tab's page to the front as it is (by its id: `builtin:inbox`, `chat:<agent>`). */
+export function tabFragment(id: string): string {
+  return id.startsWith("chat:") ? `page=chat&agent=${encodeURIComponent(id.slice(5))}` : `page=${encodeURIComponent(id.replace(/^builtin:/, ""))}`;
 }

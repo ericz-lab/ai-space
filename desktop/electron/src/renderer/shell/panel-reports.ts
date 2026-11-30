@@ -1,7 +1,8 @@
 /**
  * What each Space's panel says about itself (src/renderer/panel/host.ts): the page it shows (the
- * library or a screen, how many screens there are and what each holds) and its look (its scheme and the tokens it
- * paints). The bar draws the library entry, the Panel tab and its screens from it, and the window
+ * library or a screen, how many screens there are and what each holds), the built-in pages open in
+ * it and the one in front (passed on to the main process, which draws their tabs: `pages.report`),
+ * and its look (its scheme and the tokens it paints). The bar draws the library entry, the Panel tab and its screens from it, and the window
  * takes the panel's look, so the bar, Settings and the client's cards wear the panel's theme.
  *
  * A message counts only from a panel frame of this page, on that Space's own origin. A Space's last
@@ -40,6 +41,23 @@ export function cleanPage(raw: unknown): PanelReport["page"] {
   return Number.isInteger(n) ? n : null;
 }
 
+/** A built-in page open in a panel (src/web/host-pages.ts), as its tab needs it. */
+export type ReportedPage = { id: string; title: string; href: string };
+const PAGE_ID = /^(?:builtin:[a-z]{1,16}|chat:[^\s#]{1,200})$/;
+/** The pages a report names, bounded: at most 32, each with an id of a built-in or a chat, and its address on the panel's page. */
+export function cleanPages(raw: unknown): ReportedPage[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ReportedPage[] = [];
+  for (const x of raw.slice(0, 32)) {
+    const p = (x && typeof x === "object" ? x : {}) as { id?: unknown; title?: unknown; href?: unknown };
+    if (typeof p.id !== "string" || !PAGE_ID.test(p.id) || out.some((o) => o.id === p.id)) continue;
+    const href = typeof p.href === "string" && p.href.length <= 2000 && p.href.startsWith("/?page=") ? p.href : "";
+    out.push({ id: p.id, title: str(p.title, 120), href });
+  }
+  return out;
+}
+const lastPages = new Map<string, string>();
+
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
 const num = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo);
 /** The screens' contents as the panel sent them, bounded: at most 100 screens, 24 tiles and 8 widgets each. */
@@ -76,7 +94,16 @@ if (typeof window !== "undefined")
     // From a panel frame of this page, and the one of that Space.
     const frame = [...document.querySelectorAll<HTMLIFrameElement>(".dk-frame iframe")].find((f) => f.contentWindow === e.source);
     if (!frame || connOfUrl(frame.src) !== id) return;
-    const d = e.data as { page?: unknown; screens?: unknown; look?: unknown; mode?: unknown; preview?: unknown };
+    const d = e.data as { page?: unknown; screens?: unknown; look?: unknown; mode?: unknown; preview?: unknown; pages?: unknown; front?: unknown; doc?: unknown };
+    // The built-in pages open in it, once the panel has said: to the main process when they change (it draws their tabs).
+    const pages = cleanPages(d.pages);
+    const front = typeof d.front === "string" && pages.some((p) => p.id === d.front) ? d.front : null;
+    const doc = typeof d.doc === "number" && Number.isFinite(d.doc) ? d.doc : 0;
+    const said = JSON.stringify([pages, front, doc]);
+    if (d.pages !== null && d.pages !== undefined && lastPages.get(id) !== said) {
+      lastPages.set(id, said);
+      void space.invoke("pages.report", id, pages, front, doc);
+    }
     const look = cleanLook(d.look);
     const preview = cleanPreview(d.preview);
     reports.set(id, { page: cleanPage(d.page), screens: typeof d.screens === "number" && d.screens >= 0 && d.screens < 1000 ? Math.floor(d.screens) : 0, ...(look ? { look } : {}), ...(preview ? { preview } : {}) });

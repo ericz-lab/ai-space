@@ -52,13 +52,14 @@ export function settingsPlace(state: SpaceState["kind"] | undefined): "tab" | "w
   return "window";
 }
 
-/** The tab whose page gets the client's bridge: the Settings page of the panel, and no other. */
+/** The Settings tab: the panel's own Settings page, where the client's sections are drawn. */
 export const SETTINGS_TAB = "builtin:settings";
 
 /**
- * What the Settings tab's page may call: what the client's sections use, and nothing that steers
- * the window (its routes, its tabs, its bar) or reads another page. Every other channel answers
- * "not allowed" there, as it does for any page but the window's own.
+ * What a panel's frame may call through the window's page (src/renderer/shell/frame-bridge.ts),
+ * for the client's sections in its Settings page: what they use, and nothing that steers the
+ * window (its routes, its tabs, its bar) or reads another page. Every other channel answers "not
+ * allowed" there; the main process answers the window's own page only.
  */
 export const SETTINGS_TAB_CHANNELS: ReadonlySet<string> = new Set([
   "state.get",
@@ -91,20 +92,3 @@ export const SETTINGS_TAB_CHANNELS: ReadonlySet<string> = new Set([
   "floatingBall.set",
   "deskPet.set",
 ]);
-
-/**
- * Whether a call comes from the Settings tab's own page and may be answered: the main frame of
- * that tab's view (its sender is the tab, never an app's tab, the panel's frame or a frame inside
- * the page), at the panel's page on the client's origin of that tab's Space, on a channel of
- * `SETTINGS_TAB_CHANNELS`.
- */
-export function settingsTabMayCall(o: { tab: { id: string; connId: string } | undefined; mainFrame: boolean; frameUrl: string; channel: string }): boolean {
-  if (!o.tab || o.tab.id !== SETTINGS_TAB || !o.mainFrame || !SETTINGS_TAB_CHANNELS.has(o.channel)) return false;
-  let u: URL;
-  try {
-    u = new URL(o.frameUrl);
-  } catch {
-    return false;
-  }
-  return u.protocol === "aispace-ui:" && u.host === `space-${o.tab.connId.toLowerCase()}` && (u.pathname === "/" || u.pathname === "/index.html");
-}
