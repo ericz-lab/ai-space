@@ -11,7 +11,7 @@ A release carries two downloads of one Server ([release.md](release.md#what-a-re
 
 | Name people see | What it is | Files |
 | --- | --- | --- |
-| **AI Space Desktop** | The desktop client, carrying the Server for its system and CPU inside it: it installs that Server on the computer it runs on, or connects to an AI Space on another machine | `ai-space-desktop-<version>-<os>-<arch>.{dmg,zip,exe,AppImage,tar.gz}` |
+| **AI Space Desktop** | The desktop client, carrying the Server for its system and CPU inside it: it installs that Server on the computer it runs on, or connects to an AI Space on another machine | `ai-space-desktop-<version>-<os>-<arch>.{dmg,exe,AppImage,tar.gz}` (macOS arm64 and x64, Windows x64, Linux x64 and arm64) |
 | **AI Space Server** | The Server on its own, for a server or a headless machine: the same archive the client carries, installed with one command | `ai-space-<version>-<os>-<arch>.tar.gz` (Linux x64 and arm64, macOS arm64 and x64, Windows x64), `install.sh`, `install.ps1` |
 
 There are three ways to get the Server, and all give the same thing (the same program, the same
@@ -94,8 +94,9 @@ the same Space API. What differs is how each one is packaged, installed, started
    found on the machine ([install.md](install.md#a-new-workspace)). ai-space never installs or
    upgrades an agent CLI silently.
 5. **Mac first.** Each edition is published only for the systems and CPU architectures that were
-   built and tested. Mac on Apple Silicon is first. Linux x64 and arm64 follow. Windows x64 and
-   arm64 are built and go out once they pass the install checks on Windows
+   built and tested. Mac on Apple Silicon is first. Linux x64 and arm64 follow. Windows x64 is
+   built and goes out once it passes the install checks on Windows (Windows on Arm runs it
+   emulated; there is no arm64 build)
    ([release.md](release.md#checks-before-publishing)).
 
 ## AI Space Server
@@ -157,8 +158,8 @@ in [electron-desktop.md](electron-desktop.md#not-in-this-client-yet). Removing t
 uninstalls nothing: a copy already installed keeps working against a Space until it is removed by
 hand.
 
-**Installs** from a DMG (or a zip) on the Mac, signed and notarized once the Developer ID secrets
-are configured; from a per-user NSIS installer on Windows; from an AppImage or a tarball on Linux
+**Installs** from a DMG on the Mac, signed and notarized once the Developer ID secrets
+are configured; from a per-user NSIS installer on Windows (x64; Windows on Arm runs it emulated); from an AppImage or a tarball on Linux
 ([release.md](release.md#ai-space-desktop)). Phones install through their stores or a test channel.
 
 **Phones are Client only.** iOS and Android do not get a Server edition: a phone cannot keep the
@@ -179,9 +180,9 @@ in place. Remote use needs no Bun, no Git and no developer tools on the client m
 behind its access layer. A connection counts only after the client has checked the panel and a known
 API answer, not because a port answered ([electron-desktop.md](electron-desktop.md#connections-and-the-first-launch)).
 
-**Today:** the desktop client (macOS arm64 and x64, Windows and Linux x64 and arm64) and the
+**Today:** the desktop client (macOS arm64 and x64, Windows x64, Linux x64 and arm64) and the
 iPhone client connect to existing Spaces, and the desktop client installs and manages the Server on
-its own computer. A release tag builds the desktop client on all three systems: a `.dmg` and `.zip`
+its own computer. A release tag builds the desktop client on all three systems: a `.dmg`
 signed and notarized once the Developer ID secrets are configured, the Windows installer not signed
 yet, the Linux AppImage and tarball ([release.md](release.md)). Missing: the Developer ID
 certificate itself, a Windows signing certificate, and store or test-channel distribution for the

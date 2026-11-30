@@ -161,7 +161,7 @@ git remote add <host> <host>:~/.ai-space/repos/ai-space.git
 git push <host> main      # checks out into the unit's checkout (~/.ai-space/core by default), runs deploy/install.sh, restarts the unit
 ```
 
-**From a release archive** instead of a checkout: a tagged release has an archive for Linux x64 and arm64 and for a Mac on Apple silicon, each with its own Bun, so the machine needs no Bun or Git for ai-space itself. `tar -xzf ai-space-<version>-linux-<arch>.tar.gz && bash ai-space-<version>-linux-<arch>/install.sh` installs the same unit (on a Mac a LaunchAgent, [release.md](release.md#the-background-service)), and installing the next archive upgrades it, with a rollback if it does not come up ([release.md](release.md)).
+**From a release archive** instead of a checkout: a tagged release has an archive for Linux x64 and arm64, macOS arm64 and x64 and Windows x64 (`ai-space-<version>-<os>-<arch>.tar.gz`, [release.md](release.md#what-a-release-contains)), each with its own Bun, so the machine needs no Bun or Git for ai-space itself. `tar -xzf ai-space-<version>-linux-<arch>.tar.gz && bash ai-space-<version>-linux-<arch>/install.sh` installs the same unit (on a Mac a LaunchAgent, [release.md](release.md#the-background-service)), and installing the next archive upgrades it, with a rollback if it does not come up ([release.md](release.md)).
 
 **Workspace `.env`**
 
@@ -429,7 +429,7 @@ Then check, in this order:
 
 ## Windows
 
-The Server runs on Windows itself, without WSL. The short way is AI Space Desktop for Windows: it carries the Server and installs it, with no Bun and nothing asked, into `%LOCALAPPDATA%\ai-space` with the workspace `%USERPROFILE%\.ai-space` and a Task Scheduler task as its background service ([electron-desktop.md](electron-desktop.md#this-computers-space), [release.md](release.md#installing-the-server)). `irm https://ai-space.me/install.ps1 | iex` no longer installs anything: it prints where to get the client.
+The Server runs on Windows itself, without WSL. The short way is AI Space Desktop for Windows: it carries the Server and installs it, with no Bun and nothing asked, into `%LOCALAPPDATA%\ai-space` with the workspace `%USERPROFILE%\.ai-space` and a Task Scheduler task as its background service ([electron-desktop.md](electron-desktop.md#this-computers-space), [release.md](release.md#installing-the-server)). Without the client, `irm https://ai-space.me/install.ps1 | iex` installs the same Server from the release's Windows x64 archive, which Windows on Arm runs emulated ([release.md](release.md#one-command-install)).
 
 To remove it, use Preferences › This Computer's Space › Uninstall… in the client, or in a new terminal (the installer put `space` on your `Path`):
 
@@ -473,7 +473,7 @@ Not there yet on Windows: an app run on its own (`space app mode APP standalone`
 
 ## Outside this repository
 
-A release publishes AI Space Desktop and the Server on its own again (after 0.4.0, whose `install.sh` was a stub); what outside this repository has to follow, and this change does not do, is listed in [release.md](release.md#outside-this-repository): the install command and the two ways on ai-space.me, the R2 mirror job's comment, and the download counter's names.
+A release publishes AI Space Desktop and the Server on its own again (after 0.4.0, whose `install.sh` was a stub); what outside this repository has to follow, and this change does not do, is listed in [release.md](release.md#outside-this-repository): the install command, the two ways and the download links on ai-space.me, the owner's Mac release job (the R2 mirror now runs in GitHub Actions, [release.md](release.md#the-r2-mirror)), and the download counter's names.
 
 ## Reinstall and recovery
 
