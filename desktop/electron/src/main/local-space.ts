@@ -360,7 +360,10 @@ export class LocalSpace {
     const st = await this.inspect();
     if (st.url) return { ok: true, url: st.url };
     if (st.kind !== "none") return { ok: false, reason: "failed", tail: [`not installed: this computer's Space is ${st.kind} (${st.info?.root ?? "no unit"})`] };
-    return this.runInstaller({}, hooks);
+    // Marks the program directory as the client's (release/install.sh writes `<prefix>/installed-by`),
+    // so `space upgrade` there leaves upgrades to the client. An upgrade below says nothing: a Server
+    // the one-command install put here stays that script's, and `space upgrade` keeps working on it.
+    return this.runInstaller({ AI_SPACE_INSTALLED_BY: "desktop" }, hooks);
   }
 
   /**

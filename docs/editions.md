@@ -7,25 +7,30 @@ pipeline, optional GitHub and Cloudflare, the built-in user system (see
 
 ## What is published
 
-Since 2026-11-28 a release carries one product ([release.md](release.md#what-a-release-contains)):
+A release carries two downloads of one Server ([release.md](release.md#what-a-release-contains)):
 
 | Name people see | What it is | Files |
 | --- | --- | --- |
 | **AI Space Desktop** | The desktop client, carrying the Server for its system and CPU inside it: it installs that Server on the computer it runs on, or connects to an AI Space on another machine | `ai-space-desktop-<version>-<os>-<arch>.{dmg,zip,exe,AppImage,tar.gz}` |
+| **AI Space Server** | The Server on its own, for a server or a headless machine: the same archive the client carries, installed with one command | `ai-space-<version>-<os>-<arch>.tar.gz` (Linux x64 and arm64, macOS arm64 and x64, Windows x64), `install.sh`, `install.ps1` |
 
-There is no separate Server download. The Server is installed in one of two ways, and both give the
-same thing (the same program, the same per-user background service, the same workspace):
+There are three ways to get the Server, and all give the same thing (the same program, the same
+per-user background service, the same workspace):
 
-- **by AI Space Desktop**, on a computer a person sits at, from the archive the client carries
+- **AI Space Desktop**, on a computer a person sits at: it installs the archive it carries
   ([electron-desktop.md](electron-desktop.md#this-computers-space));
-- **from source** (`deploy/install.sh`, or the git-push deploy of `deploy/post-receive`), on a
-  headless Linux machine or a server ([install.md](install.md)).
+- **the one-command install**, on a server or a headless machine:
+  `curl -fsSL https://ai-space.me/install.sh | bash` (Linux, macOS) or
+  `irm https://ai-space.me/install.ps1 | iex` (Windows) downloads the release's Server archive for
+  that machine, checks it and runs its installer ([release.md](release.md#one-command-install)),
+  and `space upgrade` installs the next release;
+- **from source** (`deploy/install.sh`, or the git-push deploy of `deploy/post-receive`), for
+  development and for machines deployed by `git push` ([install.md](install.md)).
 
-Up to 0.3.x a release also published the Server as archives of its own
-(`ai-space-<version>-<os>-<arch>.tar.gz`), installed by one command
-(`curl -fsSL https://ai-space.me/install.sh | bash`). That download is gone; the release's
-`install.sh` and `install.ps1` are stubs that say where to get AI Space Desktop and install nothing
-([release.md](release.md#what-a-release-contains)). Up to 0.3.x AI Space Desktop was also three
+From 0.4.0 until the next release the Server was published only inside AI Space Desktop (decided
+2026-11-28, reversed 2026-11-29: "add the Server's separate packaging back, so that a server install
+can have its own install script"); v0.4.0's `install.sh` and `install.ps1` are stubs that install
+nothing. Up to 0.3.x AI Space Desktop was also three
 native apps (Mac, Linux, Windows), with the Electron app beside them as a preview
 (`ai-space-desktop-electron-…`). The native apps were removed on 2026-11-28; the Electron app is AI
 Space Desktop on every system.
@@ -34,7 +39,9 @@ An earlier Local edition (a desktop app that carried the service and managed it 
 `space local`, with a marker file of its own in the workspace) was retired on 2026-11-24 and its
 code removed. AI Space Desktop carries the Server again, but differently: it installs the standard
 Server (the archive's own installer, program directory and background service), never runs it as a
-child of the app, writes no marker, and decides what it may manage by the installed unit alone. A
+child of the app, writes no marker in the workspace (only `installed-by` in the program directory,
+which tells `space upgrade` to leave upgrades to the client), and decides what it may manage by the
+installed unit alone. A
 workspace that an old Local install marked as its own (`installation.json` with
 `"managedBy": "ai-space-local"`) is still refused by `space service install`, `remove`,
 `uninstall`, `space upgrade` and the installers, so the Server never runs beside that app's service:
@@ -58,11 +65,11 @@ gets a desktop app that installs the same AI Space on their own computer and con
 
 | Edition | What it contains | How it is used | Who it is for |
 | --- | --- | --- | --- |
-| **AI Space Server** | The Space service, the web panel, the app runtime | Installed by AI Space Desktop on the computer it runs on, or from source on a server or an always-on machine; reached from a browser or a client | Everyone who has a Space: on their own computer, or running all day and reachable from elsewhere |
+| **AI Space Server** | The Space service, the web panel, the app runtime | Installed by AI Space Desktop on the computer it runs on, or with one command (`curl … install.sh \| bash`) on a server or an always-on machine, or from source; reached from a browser or a client | Everyone who has a Space: on their own computer, or running all day and reachable from elsewhere |
 | **AI Space Client** | The client: AI Space Desktop (with a Server archive inside it to install), the phone apps | Installed, then connected to a Space: the one on this computer (installed from its bundle when there is none) or one on another machine | Everyone; on a phone, people who use Spaces on other machines |
 
-"Server edition" now means the Server itself, wherever it runs and whoever installed it: there is no
-Server package to download. Both are one product: the same source tree, the same version number,
+"Server edition" means the Server itself, wherever it runs and whoever installed it: inside AI Space
+Desktop, or downloaded on its own as the same archive. Both are one product: the same source tree, the same version number,
 the same Space API. What differs is how each one is packaged, installed, started and updated.
 
 ## Rules every edition keeps
@@ -96,13 +103,15 @@ the same Space API. What differs is how each one is packaged, installed, started
 **Contains** the Space service, the web panel's assets, the shared skills and templates, and
 scripts that create a workspace and register a background service.
 
-**Installs** in two ways. On a desktop computer, AI Space Desktop installs the Server archive it
+**Installs** in three ways. On a desktop computer, AI Space Desktop installs the Server archive it
 carries (`ai-space-<version>-<os>-<arch>.tar.gz`, built by `release/server.ts`, in the client's
 `resources/space/`) with the archive's own installer
-([electron-desktop.md](electron-desktop.md#this-computers-space)). On a headless Linux machine or a
-server it installs from source (`deploy/install.sh`, the git-push deploy of `deploy/post-receive`,
-[install.md](install.md)). There is no Server download of its own. An archive at hand can still be
-installed by hand ([release.md](release.md#installing-the-server)).
+([electron-desktop.md](electron-desktop.md#this-computers-space)). On a server or a headless machine,
+the one-command install downloads the same archive from the release and runs the same installer
+([release.md](release.md#one-command-install)); `space upgrade` installs the next one. For
+development and git-push deploys it installs from source (`deploy/install.sh`, the git-push deploy
+of `deploy/post-receive`, [install.md](install.md)). An archive at hand can also be installed by hand
+([release.md](release.md#installing-the-server)).
 
 **Runs** under the system's service manager: a systemd user unit on Linux
 (`deploy/ai-space.service`), a LaunchAgent on a Mac, a Task Scheduler task on Windows; `space
@@ -212,13 +221,14 @@ it yet.
 ```text
           one release tag, one version
                      │
-          AI Space Desktop (per system and CPU)
-          ┌──────────┴───────────┐
-       Client                 Server archive inside
-       window, tray, …        installed on this computer
-          │                   (or the Server from source
-          │                    on a headless machine)
-          ◄──── HTTPS / loopback ────┘
+        one Server archive per system and CPU
+          ┌──────────┴────────────────┐
+   inside AI Space Desktop        on its own (install.sh / install.ps1)
+   ┌──────┴─────────┐             installed on a server or a
+ Client        installed on        headless machine
+ window, tray  this computer       (or the Server from source)
+   │                │                     │
+   ◄──── HTTPS / loopback ────────────────┘
 ```
 
 A Space on a desktop computer is a Server edition like any other: outside access, backups or peers
@@ -232,7 +242,7 @@ backup and restore ([backup.md](backup.md)), and the desktop keeps the Client si
 | 1 | GitHub CLI and Cloudflare become optional extensions of the Server's setup (built, [install.md](install.md)) | A basic install with no accounts and no domain |
 | 2 | Release pipeline, phase 1: checks on every push, a version from the tag, the Client signed, notarized, in a `.dmg` (built for the native Mac app, now the Electron app's), published as a draft release (built; signing waits for a Developer ID certificate) | Client edition |
 | 3 | Built-in user system: owner login, sessions, revocation, one access policy across the API (stage 1 built, [auth.md](auth.md); app hostnames, more accounts and roles are stages 2 and 3) | A Server reachable without Cloudflare Access |
-| 4 | Release pipeline, phase 2: the Server release archive, install script, health check, upgrade test (built, [release.md](release.md)); since 2026-11-28 carried inside AI Space Desktop instead of published on its own | The Server installed without Git or Bun |
+| 4 | Release pipeline, phase 2: the Server release archive, install script, health check, upgrade test (built, [release.md](release.md)); carried inside AI Space Desktop since 0.4.0, and published on its own beside it again after 0.4.0 | The Server installed without Git or Bun |
 | 5 | Creating, changing and installing apps from inside ai-space (built, [app-studio.md](app-studio.md)) | Apps without GitHub and a coding tool outside the product |
 | 6 | The app catalog: published apps as signed packages, or built from their source, from the panel or one command (built in the Space; the first signed releases pending, [app-catalog.md](app-catalog.md)) | Apps for any Space without Git, and the default apps as packages |
 
@@ -243,7 +253,7 @@ Step 1 and steps 2–3 do not depend on each other.
 - **Every edition:** a release tag leads to its commit, its check results, its artifacts and their
   SHA-256. Upgrading keeps workspace data; a failed database migration recovers through a
   compatible path or a backup restore.
-- **Server:** the archive inside each client installs on each published target, starts, and passes
+- **Server:** the archive (inside each client and on its own) installs on each published target, starts, and passes
   the health check with no `gh`, `cloudflared`, `cf`, S3, notifications or peers configured. The
   source install keeps working, and existing deployments that use Cloudflare keep working
   unchanged.

@@ -70,7 +70,16 @@
 
 在你自己的电脑上（Mac、Windows 或 Linux），从[最新发布版](https://github.com/ericz-lab/ai-space/releases/latest)下载 **AI Space Desktop**：它自带服务端，首次启动时把它装到这台电脑上并连接（[桌面客户端](docs/electron-desktop.md#this-computers-space)）。
 
-在服务器或无界面的 Linux 机器上，推荐的安装方式是**让 coding agent 来装**。它按一份写好的流程执行，遇到浏览器登录会停下来，告诉你该点什么。
+在服务器或无界面的机器上，用一条命令安装 **AI Space Server**，以将来拥有它的用户身份运行（不需要 sudo、git 或 Bun；装成该用户的后台服务，监听 `127.0.0.1:8700`；之后 `space upgrade` 安装下一个版本）：
+
+```bash
+curl -fsSL https://ai-space.me/install.sh | bash      # Linux（systemd）和 macOS
+irm https://ai-space.me/install.ps1 | iex             # Windows，在 PowerShell 里
+```
+
+它下载发布版里适合这台机器的服务端归档（和 AI Space Desktop 自带的是同一个），按发布版的校验和核对后安装（[一条命令安装](docs/release.md#one-command-install)）。然后用 `space setup` 添加可选扩展。
+
+从源码安装用于开发和 `git push` 部署的机器，推荐的方式是**让 coding agent 来装**。它按一份写好的流程执行，遇到浏览器登录会停下来，告诉你该点什么。
 
 ```text
 # 在你笔记本上的 checkout 里，用 Claude Code 或 Codex：
@@ -129,7 +138,7 @@ git push <host> main      # 检出到 ~/.ai-space/core，运行 deploy/install.s
 </picture>
 
 - **客户端。** 任意浏览器里的 web 面板、Mac / Linux / Windows 上的 AI Space Desktop、移动端 app、`space` CLI，以及用共享 skills 开发 app 的编程 agent。它们都通过同一个 Space API 访问 Space。
-- **AI Space Server。** 每台机器一个 Space。在桌面电脑上，它由 AI Space Desktop 自带并安装；在无界面的 Linux 机器或服务器上，从源码安装（`deploy/install.sh`）。发布版只提供 AI Space Desktop，不再单独提供服务端下载。Space 服务（Bun）提供 Space API 和面板，处理登录，维护 app 注册表，为 app 分配主机名，并运行 package gateway。
+- **AI Space Server。** 每台机器一个 Space。在桌面电脑上，它由 AI Space Desktop 自带并安装；在服务器或无界面的机器上，用一条命令从发布版的服务端归档安装（`curl -fsSL https://ai-space.me/install.sh | bash`），开发和 git-push 部署则从源码安装（`deploy/install.sh`）。Space 服务（Bun）提供 Space API 和面板，处理登录，维护 app 注册表，为 app 分配主机名，并运行 package gateway。
 - **App。** 来自 app 目录的签名包，或在 `app-src` 和 App Studio 里构建的源码 app。每个 app 可以带一个服务、widget、agent、任务和桌宠，并调用共享服务而不是各自造轮子：调度、总线、通知、对话、语音、存储、备份、服务托管、快捷指令、模型、终端和随手改。
 - **Agent 运行时。** Agent 运行和模型调用交给 Claude Code、Codex、DeepSeek Harness 或 Anthropic API，按四个能力档位选择。
 - **工作区。** Space 拥有的一切都以普通文件和 SQLite 存在 `~/.ai-space` 里。

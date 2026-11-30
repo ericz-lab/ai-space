@@ -91,7 +91,7 @@ async function payload(w: World, o: { version?: string; commit?: string; install
   const install =
     o.install ??
     `#!/bin/bash
-{ echo "installer from=$(basename "$(dirname "$0")")"; echo "AI_SPACE_NO_OPEN=$AI_SPACE_NO_OPEN"; echo "AI_SPACE_PREFIX=$AI_SPACE_PREFIX"; echo "SPACE_HOME=$SPACE_HOME"; } >> "$STUB_LOG"
+{ echo "installer from=$(basename "$(dirname "$0")")"; echo "AI_SPACE_NO_OPEN=$AI_SPACE_NO_OPEN"; echo "AI_SPACE_INSTALLED_BY=$AI_SPACE_INSTALLED_BY"; echo "AI_SPACE_PREFIX=$AI_SPACE_PREFIX"; echo "SPACE_HOME=$SPACE_HOME"; } >> "$STUB_LOG"
 echo "ai-space ${version} (c1) in $AI_SPACE_PREFIX/releases/${version}"
 echo "ai-space core: installed, answering on 127.0.0.1:0"
 `;
@@ -211,6 +211,8 @@ posix("installing from the bundle", () => {
     const marks = await w.marks();
     expect(marks).toContain("installer from=ai-space-1.1.0-macos-arm64");
     expect(marks).toContain("AI_SPACE_NO_OPEN=1");
+    // The first install marks the program directory as the client's (release/install.sh's installed-by).
+    expect(marks).toContain("AI_SPACE_INSTALLED_BY=desktop");
     expect((await readdir(w.home)).filter((n) => n.startsWith("ai-space-payload-"))).toEqual([]);
   });
 
@@ -276,6 +278,9 @@ posix("a managed Server", () => {
       const marks = await w.marks();
       expect(marks).toContain(`AI_SPACE_PREFIX=${w.prefix}`);
       expect(marks).toContain(`SPACE_HOME=${w.ws}`);
+      // An upgrade does not claim the program directory: a Server the one-command install put there stays its own.
+      expect(marks).toContain("AI_SPACE_INSTALLED_BY=");
+      expect(marks).not.toContain("AI_SPACE_INSTALLED_BY=desktop");
     } finally {
       fake.stop();
     }

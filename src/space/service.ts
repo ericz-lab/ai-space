@@ -411,7 +411,7 @@ export function rootOfUnit(text: string, platform: ServicePlatform, home: string
 /**
  * What the installed unit runs:
  * - `release`: `<prefix>/current` of a release installation (release/install.sh, install.ps1: the
- *   layout AI Space Desktop and the retired one-command installer both make);
+ *   layout AI Space Desktop and the one-command install both make);
  * - `checkout`: a source tree (deploy/install.sh, a git-push deploy), managed from source;
  * - `unknown`: a directory that is neither, or is gone.
  */
@@ -434,6 +434,8 @@ export type ServiceInfo = {
   prefix?: string;
   /** With `source: release`: its `RELEASE.json`. */
   release?: ReleaseInfo;
+  /** With `source: release`: who installed the program directory (`<prefix>/installed-by`), when one said. */
+  installedBy?: InstalledBy;
   workspace: string;
   /** The port the workspace's `.env` names, else 8700. */
   port: number;
@@ -466,7 +468,8 @@ export async function serviceInfo(d: ServiceDeps): Promise<ServiceInfo> {
   // The unit names `current` itself, so an upgrade that moves the link moves the service with it.
   if (prefix && basename(resolve(root)) === "current" && (await same(root, join(prefix, "current")))) {
     const release = await readRelease(await realpath(root).catch(() => root));
-    return { ...base, root, source: "release", prefix, ...(release ? { release } : {}) };
+    const by = await installedBy(prefix);
+    return { ...base, root, source: "release", prefix, ...(release ? { release } : {}), ...(by ? { installedBy: by } : {}) };
   }
   const checkout = (await exists(join(root, ".git"))) || ((await exists(join(root, "package.json"))) && !(await exists(join(root, "RELEASE.json"))));
   return { ...base, root, source: checkout ? "checkout" : "unknown" };
@@ -594,6 +597,20 @@ export type UninstallStep = { what: "app-service" | "service" | "link" | "progra
 export type UninstallPlan = { workspace: string; steps: UninstallStep[]; kept: string[] };
 
 /** The release installation a tree belongs to: `<prefix>/releases/<version>` with `<prefix>/current`. */
+/**
+ * Who installed a release's program directory: `desktop` (AI Space Desktop's first install),
+ * `script` (the one-command install, release/get.sh and get.ps1), or another word a caller of the
+ * archive's installer gave in `AI_SPACE_INSTALLED_BY`. release/install.sh and install.ps1 write it
+ * to `<prefix>/installed-by`; an install from before 0.4.1, or one by hand, has none. `space upgrade`
+ * leaves a `desktop` one to the client (docs/release.md#upgrading).
+ */
+export type InstalledBy = string;
+
+export async function installedBy(prefix: string): Promise<InstalledBy | undefined> {
+  const text = (await Bun.file(join(prefix, "installed-by")).text().catch(() => "")).trim();
+  return /^[a-z][a-z0-9-]{0,31}$/.test(text) ? text : undefined;
+}
+
 export async function releasePrefix(root: string): Promise<string | undefined> {
   const real = await realpath(root).catch(() => root);
   if (!(await readRelease(real))) return undefined;

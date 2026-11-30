@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmod, cp, mkdir, mkdtemp, readlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { STUBS, addStableNames, artifacts, notes, stableName, sums, unexpected } from "./manifest.ts";
+import { INSTALLERS, SERVER, addStableNames, artifacts, notes, stableName, sums, unexpected } from "./manifest.ts";
 import { checkPackagedPayload, electronFileName, electronOs, packagedResources, readAsarFile, signing } from "./electron.ts";
 import { archiveName, bunAsset, fetchBun, included, nativeFiles, parseTarget, releaseOs, runtimeBun, sumOf } from "./server.ts";
 
@@ -27,7 +27,7 @@ describe("the server archive", () => {
   });
 
   test("both installers are valid shell", async () => {
-    for (const script of ["release/install.sh", "release/stub-install.sh", "deploy/install.sh"]) {
+    for (const script of ["release/install.sh", "release/get.sh", "deploy/install.sh"]) {
       const p = Bun.spawn(["sh", "-n", script], { cwd: join(import.meta.dir, ".."), stderr: "pipe" });
       expect({ script, code: await p.exited }).toEqual({ script, code: 0 });
     }
@@ -138,10 +138,8 @@ describe("the release manifest", () => {
       expect(text).toContain("| `ai-space-desktop-1.0.0-windows-x64-unsigned.exe` | AI Space Desktop for Windows 10 and 11: the installer");
       expect(text).toContain("| `ai-space-desktop-1.0.0-macos-arm64-unsigned.dmg` | AI Space Desktop for Mac, **not signed**");
       expect(text).not.toContain("| |");
-      expect(text).toContain("| `install.sh` | A compatibility stub where `curl -fsSL https://ai-space.me/install.sh \\| bash`");
-      expect(text).toContain("| `install.ps1` | The same compatibility stub for Windows");
-      expect(text).toContain("points to AI Space Desktop");
-      expect(text).not.toContain("one-command installer");
+      expect(text).toContain("| `install.sh` | The one-command Server install for Linux and macOS: `curl -fsSL https://ai-space.me/install.sh \\| bash`");
+      expect(text).toContain("| `install.ps1` | The one-command Server install for Windows: `irm https://ai-space.me/install.ps1 \\| iex`");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -158,11 +156,14 @@ describe("stable download names", () => {
     expect(stableName("ai-space-desktop-0.3.0-macos-x64-unsigned.zip")).toBe("ai-space-desktop-macos-x64.zip");
     expect(stableName("ai-space-desktop-electron-0.3.0-macos-arm64.dmg")).toBeUndefined();
     expect(stableName("ai-space-desktop-macos-arm64.dmg")).toBeUndefined();
-    expect(stableName("ai-space-0.3.0-linux-x64.tar.gz")).toBeUndefined();
+    expect(stableName("ai-space-0.3.0-linux-x64.tar.gz")).toBe("ai-space-server-linux-x64.tar.gz");
+    expect(stableName("ai-space-1.2.3-dev.abc1234-macos-arm64.tar.gz")).toBe("ai-space-server-macos-arm64.tar.gz");
+    expect(stableName("ai-space-server-linux-x64.tar.gz")).toBeUndefined();
+    expect(SERVER.test("ai-space-desktop-0.3.0-linux-x64.tar.gz")).toBe(false);
     expect(stableName("install.sh")).toBeUndefined();
   });
 
-  test("are copies listed in SHA256SUMS, and a Server archive is no release file any more", async () => {
+  test("are copies listed in SHA256SUMS, for the clients and the Server archives; anything else is refused", async () => {
     const dir = await mkdtemp(join(tmpdir(), "space-stable-"));
     try {
       await Bun.write(join(dir, "ai-space-desktop-1.0.0-macos-arm64-unsigned.dmg"), "mac");
@@ -175,9 +176,18 @@ describe("stable download names", () => {
       expect(text).not.toContain("| |");
       expect(sums(list)).toContain("  ai-space-desktop-macos-arm64.dmg\n");
       expect(unexpected(list)).toEqual([]);
-      // The release job's manifest step refuses what is neither the client nor a stub.
+      // A Server archive gets its stable copy too, and is a release file again.
       await Bun.write(join(dir, "ai-space-1.0.0-macos-arm64.tar.gz"), "server");
-      expect(unexpected(await artifacts(dir))).toEqual(["ai-space-1.0.0-macos-arm64.tar.gz"]);
+      expect(await addStableNames(dir)).toContain("ai-space-server-macos-arm64.tar.gz");
+      const withServer = await artifacts(dir);
+      expect(unexpected(withServer)).toEqual([]);
+      const t2 = notes({ product: "ai-space", version: "1.0.0", commit: "0123456789abcdef", created: "", artifacts: withServer });
+      expect(t2).toContain("| `ai-space-1.0.0-macos-arm64.tar.gz` | AI Space Server for a Mac (Apple silicon)");
+      expect(t2).toContain("| `ai-space-server-macos-arm64.tar.gz` | The same file as `ai-space-1.0.0-macos-arm64.tar.gz`");
+      expect(t2).not.toContain("| |");
+      // The release job's manifest step refuses what is none of them.
+      await Bun.write(join(dir, "ai-space-1.0.0-linux-x64.zip"), "stray");
+      expect(unexpected(await artifacts(dir))).toEqual(["ai-space-1.0.0-linux-x64.zip"]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -355,7 +365,6 @@ describe("the archive's installer without the background service", () => {
   });
 });
 
-// Moved from release/get-ps1.test.ts when the one-command installers were retired.
 describe("the release's names on each system", () => {
   test("the archive is named for its system, and the Windows one carries bun.exe", () => {
     expect(releaseOs("win32")).toBe("windows");
@@ -367,38 +376,22 @@ describe("the release's names on each system", () => {
   });
 });
 
-describe("the install stubs a release publishes", () => {
+describe("the one-command installers a release publishes", () => {
   const repo = join(import.meta.dir, "..");
 
-  test("are what the release job copies to install.sh and install.ps1, and the manifest names them", async () => {
+  test("are what the release job copies to install.sh and install.ps1, beside the Server archives, and the manifest names them", async () => {
     const workflow = await Bun.file(join(repo, ".github", "workflows", "release.yml")).text();
-    expect(workflow).toContain("cp release/stub-install.sh dist/install.sh");
-    expect(workflow).toContain("cp release/stub-install.ps1 dist/install.ps1");
-    expect(workflow).not.toMatch(/release\/get\.(sh|ps1)/);
-    expect(STUBS).toEqual(["install.sh", "install.ps1"]);
-    for (const f of ["stub-install.sh", "stub-install.ps1"]) {
-      const text = await Bun.file(join(import.meta.dir, f)).text();
-      expect(text).toContain("AI Space Desktop");
-      expect(text).toContain("https://github.com/ericz-lab/ai-space/releases/latest");
-      expect(text).toContain("git clone https://github.com/ericz-lab/ai-space.git ~/.ai-space/core && bash ~/.ai-space/core/deploy/install.sh");
-    }
+    expect(workflow).toContain("cp release/get.sh dist/install.sh");
+    expect(workflow).toContain("cp release/get.ps1 dist/install.ps1");
+    expect(workflow).toContain('pattern: "{server,electron}-*"');
+    expect(INSTALLERS).toEqual(["install.sh", "install.ps1"]);
   });
 
-  // Older clients run the asset only when it starts with #!, with bash; `sh -n` checks it parses.
-  test.skipIf(process.platform === "win32")("the sh stub starts with #!, parses, prints the pointer and fails", async () => {
-    const script = join(import.meta.dir, "stub-install.sh");
-    expect((await Bun.file(script).text()).startsWith("#!")).toBe(true);
-    expect(await Bun.spawn(["sh", "-n", script]).exited).toBe(0);
-    for (const shell of ["sh", "bash"]) {
-      const p = Bun.spawn([shell, script], { stdout: "pipe", stderr: "pipe" });
-      const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-      expect(code).toBe(1);
-      const text = out + err;
-      expect(text).toContain("AI Space is now installed with AI Space Desktop");
-      expect(text).toContain("https://github.com/ericz-lab/ai-space/releases/latest");
-      expect(text).toContain("https://ai-space.me");
-      expect(text).toContain("deploy/install.sh");
-      expect(text).toContain("docs/install.md");
+  test("each Server archive the release publishes is the payload its client job built", async () => {
+    const workflow = await Bun.file(join(repo, ".github", "workflows", "release.yml")).text();
+    for (const [os, dir] of [["linux", "linux"], ["macos", "mac"], ["windows", "win"]]) {
+      expect(workflow).toContain(`name: server-${os}-\${{ matrix.arch }}`);
+      expect(workflow).toContain(`path: desktop/electron/build/space/${dir}-\${{ matrix.arch }}/ai-space-*.tar.gz`);
     }
   });
 });

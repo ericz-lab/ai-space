@@ -123,6 +123,39 @@ export function config(version: string, iconDir: string): Configuration {
   };
 }
 
+/**
+ * What runs electron-builder: Bun, as everything else here, except on Linux arm64, where Bun 1.3.0's
+ * node:zlib and node:stream stall now and then (an inflate stream that does not end; the v0.4.0 release's Linux
+ * arm64 package hung after the node_modules traversal for 29 minutes): there Electron's own Node
+ * runs it (scripts/builder.cjs). `AI_SPACE_BUILDER=bun|electron` chooses either.
+ */
+export function builderRuntime(platform: string, arch: string, env: Record<string, string | undefined> = {}): "bun" | "electron" {
+  const asked = env.AI_SPACE_BUILDER?.trim();
+  if (asked === "bun" || asked === "electron") return asked;
+  return platform === "linux" && arch === "arm64" ? "electron" : "bun";
+}
+
+/** electron-builder under Electron as Node, with `c` written to a file it reads; returns what it made, one path a line. */
+async function buildWithElectron(c: Configuration, os: BuilderOs): Promise<string> {
+  const file = join(HERE, "build", "builder-config.json");
+  await Bun.write(file, JSON.stringify(c));
+  const electron = String(require(join(HERE, "node_modules", "electron", "index.js")));
+  console.error(`[package] electron-builder runs on Electron's Node (${process.env.AI_SPACE_BUILDER?.trim() ? "AI_SPACE_BUILDER" : "Bun's streams stall on this system"})`);
+  // ELECTRON_NO_ASAR: Electron's Node reads an .asar as a folder; electron-builder writes them as files.
+  const p = Bun.spawn([electron, join(HERE, "scripts", "builder.cjs"), file, os], { cwd: HERE, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ASAR: "1" }, stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+  let text = "";
+  const decoder = new TextDecoder();
+  const reader = p.stdout.getReader();
+  for (let r = await reader.read(); !r.done; r = await reader.read()) {
+    const s = decoder.decode(r.value, { stream: true });
+    text += s;
+    process.stderr.write(s);
+  }
+  if ((await p.exited) !== 0) throw new Error("electron-builder failed");
+  // Only the paths: electron-builder's own log lines went to stderr above as well.
+  return text.split("\n").filter((l) => l.startsWith("/") || /^[A-Za-z]:[\\/]/.test(l)).join("\n");
+}
+
 /** The same configuration with every target of every system built for `arch` only. */
 export function forArch(c: Configuration, arch: "x64" | "arm64"): Configuration {
   const pin = <T>(t: T): T => (Array.isArray(t) ? (t.map((x: unknown) => (typeof x === "string" ? { target: x, arch: [arch] } : { ...(x as object), arch: [arch] })) as T) : t);
@@ -135,6 +168,7 @@ if (import.meta.main) {
   const platform = argv.includes("--mac") ? Platform.MAC : argv.includes("--win") ? Platform.WINDOWS : argv.includes("--linux") ? Platform.LINUX : Platform.current();
   const os = (platform === Platform.MAC ? "mac" : platform === Platform.WINDOWS ? "win" : "linux") as BuilderOs;
   await payloads(os, packagedArchs(os, { dirOnly, hostArch: process.arch, ...(onlyArch ? { onlyArch } : {}) }));
-  const out = await build({ projectDir: HERE, targets: platform.createTarget(), config: onlyArch ? forArch(config(version, iconDir), onlyArch) : config(version, iconDir), publish: "never" });
-  console.log(out.join("\n") || join(HERE, "release"));
+  const c = onlyArch ? forArch(config(version, iconDir), onlyArch) : config(version, iconDir);
+  if (builderRuntime(process.platform, process.arch, process.env) === "electron") console.log((await buildWithElectron(c, os)) || join(HERE, "release"));
+  else console.log((await build({ projectDir: HERE, targets: platform.createTarget(), config: c, publish: "never" })).join("\n") || join(HERE, "release"));
 }
