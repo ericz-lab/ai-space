@@ -127,10 +127,16 @@ const track = swipeTracker((dir) => document.dispatchEvent(new KeyboardEvent("ke
 document.addEventListener(
   "wheel",
   (e) => {
+    // A part of the page took it; Chromium then leaves the gesture's later events cancelable too.
+    if (e.defaultPrevented) return;
+    // Wheel events carry no phase, but Chromium makes only the first one of a gesture cancelable,
+    // none of its momentum. It can be a vertical one, so it counts before the checks below.
+    if (e.cancelable) track(0, 0, e.timeStamp, true);
     // A pinch (ctrlKey), a vertical scroll, or a sideways one that a part of the page takes itself.
     if (e.ctrlKey || e.deltaX === 0 || scrollsSideways(e.target instanceof Element ? e.target : null)) return;
     // Over a window (settings, chat, the inbox) the panel takes no arrows either; it decides that.
     track(e.deltaX, e.deltaY, e.timeStamp);
   },
-  { passive: true },
+  // Never prevented, but not passive: for a passive listener no event is cancelable.
+  { passive: false },
 );
