@@ -1,5 +1,5 @@
 import type { AgentIntentView } from "../space/shortcuts/agent-intents.ts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CalcError, evaluate, format } from "../space/shortcuts/calc.ts";
 import ActionRunner, { ValueCard } from "./ActionRunner.tsx";
 import { getJson, recordOpen, sendJson } from "./api.ts";
@@ -219,12 +219,23 @@ export default function Omnibox({ entries, onOpen, onAsk, focusSignal, onOpenSho
       else field.current?.blur();
     }
   };
-  // The field grows with what is typed or dictated, up to a few lines.
-  useEffect(() => {
+  // The field grows with what is typed or dictated, up to a few lines. It is measured again when its
+  // width changes: a panel drawn while hidden (`display: none`, as the desktop client hides a Space
+  // that is not selected) measures 0, and would stay a 10 px strip whose placeholder scrolls.
+  useLayoutEffect(() => {
     const el = field.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+    const resize = () => {
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+    };
+    resize();
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth !== width) { width = el.clientWidth; resize(); }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [q]);
 
   const [voice, setVoice] = useState<VoiceState | "off">("off");
