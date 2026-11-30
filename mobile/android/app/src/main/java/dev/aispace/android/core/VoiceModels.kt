@@ -4,7 +4,7 @@ import java.io.ByteArrayOutputStream
 
 /**
  * The language voice input asks the Space to transcribe in (docs/speech.md#languages), the rule of
- * the Mac and iPhone clients (`VoiceLanguage` in desktop/macos/AISpace/Services/SpaceModels.swift)
+ * the iPhone client (`VoiceLanguage` in mobile/ios/AISpace/Shared/SpaceModels.swift)
  * and the web panel (src/web/voice.ts): by default the app's own language ([Lang.current]), else
  * what Settings › General › Voice language names. Sending one makes the transcriber faster and
  * keeps Mandarin from being heard as Cantonese.
@@ -48,7 +48,7 @@ object VoiceLanguage {
 /**
  * Provisional text replaces its segment; a final event commits even an empty correction. The
  * segments follow the text already in the field, joined by a space, except between two Chinese or
- * Japanese characters (desktop/macos/AISpace/Services/DictationRules.swift `tidy`): Mandarin
+ * Japanese characters (`VoiceTranscript` in mobile/ios/AISpace/Core/OmniboxModels.swift): Mandarin
  * spoken in two breaths is one sentence, not two words.
  */
 class VoiceTranscript(private val prefix: String) {

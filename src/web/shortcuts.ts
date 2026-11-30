@@ -51,8 +51,9 @@ export function requestId(): string {
 }
 
 /**
- * The Shortcuts page opened on the action a sentence names (`/?page=shortcuts&run=<text>`): what
- * the native clients' command boxes open, the Space having read the text (`POST /api/shortcuts/resolve`).
+ * The Shortcuts page opened on the action a sentence names (`/?page=shortcuts&run=<text>`): what a
+ * client's own command box can open (the retired native desktop clients' did), the Space having read
+ * the text (`POST /api/shortcuts/resolve`).
  */
 export const shortcutsRunHref = (text: string) => `/?page=shortcuts&run=${encodeURIComponent(text)}`;
 

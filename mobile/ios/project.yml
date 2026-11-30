@@ -17,7 +17,7 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: 0.3.10
+    MARKETING_VERSION: 0.4.0
     CURRENT_PROJECT_VERSION: 1
 targets:
   # The terminal emulator behind the Terminal page, from the sources scripts/swiftterm.sh fetches
@@ -39,37 +39,9 @@ targets:
     sources:
       - path: AISpace
         excludes: [Info.plist, AISpace.entitlements]
-      # Foundation-only code shared with the Mac client, compiled from where it lives
-      # (scripts/sources.sh lists the same files).
-      - path: ../../desktop/macos/AISpace/Services/Connection.swift
-        group: Shared
-      - path: ../../desktop/macos/AISpace/Services/ConnectionStore.swift
-        group: Shared
-      - path: ../../desktop/macos/AISpace/Services/SpaceCheck.swift
-        group: Shared
-      - path: ../../desktop/macos/AISpace/Services/SpaceAPI.swift
-        group: Shared
-      - path: ../../desktop/macos/AISpace/Services/SpaceModels.swift
-        group: Shared
-      - path: ../../desktop/macos/AISpace/Services/OmniboxRules.swift
-        group: Shared
-      - path: ../../desktop/macos/AISpace/Services/ChatImage.swift
-        group: Shared
-      - path: ../../desktop/macos/AISpace/Services/ChatMarkdown.swift
-        group: Shared
-      - path: ../../desktop/macos/AISpace/Services/ChatStream.swift
-        group: Shared
-      - path: ../../desktop/macos/AISpace/Services/DesktopRules.swift
-        group: Shared
-      - path: ../../desktop/macos/AISpace/Web/NavigationPolicy.swift
-        group: Shared
-      - path: ../../desktop/macos/AISpace/Web/WebCookieSession.swift
-        group: Shared
-      # The desk pet's rules and its sheet, the panel's own.
-      - path: ../../desktop/macos/AISpace/Services/PetRules.swift
-        group: Shared
+      # The desk pet's sheet, the panel's own (its rules are AISpace/Shared/PetRules.swift).
       - path: ../../src/web/public/pet-claude.webp
-        group: Shared
+        group: AISpace/Resources
         buildPhase: resources
     dependencies:
       - target: SwiftTerm
@@ -105,18 +77,12 @@ targets:
       - path: AISpace/Resources
         includes: ["**/*.strings"]
         buildPhase: resources
-      - path: ../../desktop/macos/AISpace/Services/Connection.swift
-        group: Shared
-      - path: ../../desktop/macos/AISpace/Services/SpaceAPI.swift
-        group: Shared
-      - path: ../../desktop/macos/AISpace/Services/SpaceModels.swift
-        group: Shared
-      - path: ../../desktop/macos/AISpace/Services/SpaceCheck.swift
-        group: Shared
-      - path: ../../desktop/macos/AISpace/Services/ChatImage.swift
-        group: Shared
-      - path: ../../desktop/macos/AISpace/Services/ChatStream.swift
-        group: Shared
+      - path: AISpace/Shared/Connection.swift
+      - path: AISpace/Shared/SpaceAPI.swift
+      - path: AISpace/Shared/SpaceModels.swift
+      - path: AISpace/Shared/SpaceCheck.swift
+      - path: AISpace/Shared/ChatImage.swift
+      - path: AISpace/Shared/ChatStream.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.ai-space.ios.share

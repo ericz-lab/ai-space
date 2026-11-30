@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AgentInfo } from "./api.ts";
-import { linkedAgent, MAX_DRAFT, chatHref, pageAgent, pageHref, pageSession, parsePanelLink, parsePanelPage, withDraft } from "./panel-link.ts";
+import { linkedAgent, MAX_DRAFT, chatHref, pageAgent, pageHref, pageSection, pageSession, parsePageLink, parsePanelLink, parsePanelPage, withDraft } from "./panel-link.ts";
 
 const agent = (id: string, app: string, name: string, extra: Partial<AgentInfo> = {}): AgentInfo => ({ id, app, name, title: name, avatar: "", appIcon: "", runtime: "claude", ...extra });
 
@@ -10,6 +10,23 @@ test("a fragment opens one of the panel's windows", () => {
   expect(parsePanelLink("#settings")).toEqual({ open: "settings" });
   expect(parsePanelLink("#shortcuts")).toEqual({ open: "shortcuts" });
   expect(parsePanelLink("#orders")).toEqual({ open: "orders" });
+});
+
+test("a settings link may name a section, a Space's or a host's; a malformed one is left alone", () => {
+  expect(parsePanelLink("#settings=models")).toEqual({ open: "settings", section: "models" });
+  expect(parsePanelLink("#settings=client%3Avoice")).toEqual({ open: "settings", section: "client:voice" });
+  expect(parsePanelLink("#settings=client:voice")).toEqual({ open: "settings", section: "client:voice" });
+  expect(parsePanelLink("#settings=Models")).toBeNull();
+  expect(parsePanelLink("#settings=a:b:c")).toBeNull();
+  expect(parsePanelLink("#settings=<x>")).toBeNull();
+});
+
+test("a Settings page's address may name its section", () => {
+  expect(pageSection("?page=settings&section=client:voice")).toBe("client:voice");
+  expect(pageSection("?page=settings&section=gateway")).toBe("gateway");
+  expect(pageSection("?page=settings")).toBeNull();
+  expect(pageSection("?page=inbox&section=gateway")).toBeNull();
+  expect(pageSection("?page=settings&section=javascript:alert(1)")).toBeNull();
 });
 
 test("an order's link opens the Orders window on that order; a bad id is left alone", () => {
@@ -73,4 +90,15 @@ test("a chat page names its agent", () => {
   const resumed = chatHref("notes/writer", "s 1&x").slice(1);
   expect(pageAgent(resumed)).toBe("notes/writer");
   expect(pageSession(resumed)).toBe("s 1&x");
+});
+
+test("page links name the library, a screen by its number, the last screen, or a new one", () => {
+  expect(parsePageLink("#library")).toEqual({ to: "library" });
+  expect(parsePageLink("#screen=1")).toEqual({ to: "screen", n: 1 });
+  expect(parsePageLink("screen=12")).toEqual({ to: "screen", n: 12 });
+  expect(parsePageLink("#screen")).toEqual({ to: "screen", n: null });
+  expect(parsePageLink("#new-screen")).toEqual({ to: "new-screen" });
+  for (const h of ["", "#", "#screen=0", "#screen=x", "#screen=1&x=2", "#libraryx", "#inbox"]) expect(parsePageLink(h)).toBeNull();
+  // The window links stay as they were.
+  expect(parsePanelLink("#library")).toBeNull();
 });

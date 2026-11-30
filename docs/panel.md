@@ -49,7 +49,7 @@ library  ←  home (default)  →  screen 2  →  …  →  ＋
 
 - **Entries.** A screen is `{ id, name, items }`, and `items` are entry keys in order: `app:<id>`, `agent:<id>`, `widget:<id>` (the layout ids, peer prefix included) and `builtin:store|inbox|shortcuts|terminal|settings`. A screen draws its tiles (apps, agents, built-ins) in one grid and its widget cards below. A key whose entry is gone (an uninstalled app, a peer that left) is skipped and kept, so it comes back with the entry.
 - **The library** lists every app, agent, widget and built-in tile, pinned or not, with one search across the three kinds (every word of the query in the title, description or id; titles and descriptions are read in every language the entry has, so an English name finds an app from a Chinese panel and the other way round) and a filter by kind with counts. Apps (with the built-in tiles) and agents show as the home screen's tiles, icon and name only, in an Apps and an Agents section, as on the Mac client. The pointer over a tile shows its details (status, peer, description, use, repository), except in add mode; the screens' tiles show none. By default it is a launcher: clicking a tile opens the entry (an app or widget link in a new tab, an agent's chat or a built-in window in the page), and Enter in the search opens the only match left. The order menu puts the most used entries first (the last 30 days' time in use, then opens; [usage.md](usage.md)). The "Add to a screen" button switches it to **add mode** ("Done" switches back; leaving the library does too): each tile then carries a badge on its icon: ＋ pins it to the target screen (home unless chosen otherwise when there are several), ✓ marks an entry already there, so nothing is pinned twice, and clicking a ✓ tile (it shows − under the pointer) takes the entry off the target screen again. The library stays open after an Add, with a short notice and a link to the screen, so several entries can be added in a row; Enter in the search adds the only match left. Widgets are not tiles but live previews, the same widget cards a screen draws, in a section after the agents, with an Add button; in add mode the size menu and the Add button sit in the preview's header, and the preview takes the chosen size, which is the size it is added at (stored like a resize, below). The empty state of a screen opens the library in add mode, pointed at that screen. "Add an app from a link" is here too.
-- **Getting around.** Each side edge shows a faint handle; under the pointer it becomes a large round button, without a text label: the left one goes to the previous screen (from home, the library), the right one to the next screen, or a ＋ that creates an empty screen on the last one, at once. A dock at the bottom has the library, home, one monitor icon per screen and a search button; with a mouse it stays hidden until the pointer nears the bottom of the window (or the keyboard focus enters it). In dark mode the dock and the edge buttons are near black (`rgba(18, 20, 27, 0.9)` over the blur). Screens carry no names on the page: no screen shows a title, and the library's target menu and screen readers call them Home, Screen 2, Screen 3… by position (the `name` field of the layout stays, unused). ⌘K / Ctrl+K goes home and focuses the [command box](#omnibox) from any screen; the dock's search button opens the library with its search focused; ← and → move between screens and Escape leaves the library when no field or window has the focus. On a touch screen the edges are hidden: the dock and a horizontal swipe do the same. A phone (a touch screen 640 px wide or less, the phone layout's width) shows no dock at all, so nothing floats over the page: the dock's buttons (library, home, one monitor per screen, and search) head the page in a row instead, part of the page and scrolling with it, and swipes still move between the screens. A one-time hint over the dock explains the edges and the shortcut (dismissed per browser). Inside the iPhone client (`AISpaceMobile/` in the user agent) the page stays on home and shows none of this: the client draws its own screens, kept on the phone, and shows this page only for what it does not draw yet ([mobile/ios/README.md](../mobile/ios/README.md)).
+- **Getting around.** Each side edge shows a faint handle; under the pointer it becomes a large round button, without a text label: the left one goes to the previous screen (from home, the library), the right one to the next screen, or a ＋ that creates an empty screen on the last one, at once. A dock at the bottom has the library, home, one monitor icon per screen and a search button; with a mouse it stays hidden until the pointer nears the bottom of the window (or the keyboard focus enters it). In dark mode the dock and the edge buttons are near black (`rgba(18, 20, 27, 0.9)` over the blur). Screens carry no names on the page: no screen shows a title, and the library's target menu and screen readers call them Home, Screen 2, Screen 3… by position (the `name` field of the layout stays, unused). ⌘K / Ctrl+K goes home and focuses the [command box](#omnibox) from any screen; the dock's search button opens the library with its search focused; ← and → move between screens and Escape leaves the library when no field or window has the focus. On a touch screen the edges are hidden: the dock and a horizontal swipe do the same. A phone (a touch screen 640 px wide or less, the phone layout's width) shows no dock at all, so nothing floats over the page: the dock's buttons (library, home, one monitor per screen, and search) head the page in a row instead, part of the page and scrolling with it, and swipes still move between the screens. A one-time hint over the dock explains the edges and the shortcut (dismissed per browser). Inside the iPhone client (`AISpaceMobile/` in the user agent) the page stays on home and shows none of this: the client draws its own screens, kept on the phone, and shows this page only for what it does not draw yet ([mobile/ios/README.md](../mobile/ios/README.md)). Inside the desktop client (`data-panel-host="desktop"` on the page's root, set by the client's page before the bundle runs; `HOST_NAV` in `App.tsx`) the client's bar has the library and the screens: the library leaves the row, so ←/→, a swipe and the edges move between the screens only (the first and last screens are the ends, and there is no left edge on home), Escape in the library goes back to the screen shown last, and the library is reached by the `#library` [page link](#panel-links); the dock and its hint are not drawn; and the root says where the page is (`data-panel-page`: `library` or the screen's index from 0; `data-panel-screens`: how many; `data-panel-preview`: what each screen holds, as JSON, `host-preview.ts`) for the client's bar ([electron-desktop.md](electron-desktop.md#the-library-and-the-panel)). Without the attribute nothing of this changes. A built-in tile there is still a [page of its own](#built-in-pages), shown in the same document ([Built-in pages in a host](#built-in-pages-in-a-host)).
 - **First load.** A panel whose layout has no screens yet (`screens: null`) seeds home from what it showed before: the first eight apps, the built-in tiles (App Store, Inbox, Shortcuts, Terminal, Settings), the first four agents and the first four widgets, in the previous order, and stores it at once. From then on new apps, agents and widgets go to the library only and never crowd the home screen.
 - **Edit mode** on a screen: ✕ unpins an entry from that screen only (the app, its agents and widgets stay, and so does the library entry), dragging reorders tiles or widgets within the screen, the "Add" tile adds an app from a link and pins it there, and screens other than home can be deleted (after a second click), their entries staying in the library.
 
@@ -64,11 +64,11 @@ The home screen starts with one field, the command box (`src/web/Omnibox.tsx`, i
 - **Asking.** A question opens the chat window on this space's Space Assistant and sends it as the first message of a new conversation, with the model and permission the chat window has selected. When the assistant is still answering an earlier turn, the question waits in that conversation's queue instead of stopping it. Space Assistant runs in the workspace, where every app's skills are linked and the bus catalogue is part of its prompt ([Chat](#chat)), so a task that needs an app goes through that app's skill or capability; a step the selected permission does not allow is refused and offered again with more, as in any chat.
 - **Agent intents.** Backend-configured sentence patterns can offer an agent task below the command box. Clicking it passes the original sentence to the configured app agent with its skills loaded server-side; results stream in that agent's chat. Calculations and conversions come first, then an app action's sentence pattern, then agent intents, then action keywords and names. A sentence of six units or more (four words in English alone) is also read by the basic-tier model in parallel; its suggestion is the last row before Ask, and it only fills a form or names an agent ([shortcuts.md](shortcuts.md#model-interpretation)). Configuration is stored on the Space with no editor UI ([shortcuts.md](shortcuts.md#skill-equipped-agent-intents)).
 - **Actions.** The box also runs actions ([shortcuts.md](shortcuts.md)): arithmetic shows its value under the field as it is typed (Enter copies it), "100 USD to CNY" or "100美元换人民币" shows the conversion with its source and quote time, and an action's name or keyword at the start ("新闻 美联储", "待办 明天下午3点 写周报", "日历 本周") or a scheduler task's name offers that action first, ahead of the library's entries; a looser name match follows them. Enter on an action row opens its form under the field with what was read from the text (dates in the browser's zone, shown resolved); a read with its inputs filled runs at once, a write waits for Create and a task for Run (Enter in the field submits the open form too). The result card stays in the box; Escape closes the form. When runs are still going, the empty focused box offers the Shortcuts window.
-- **Voice.** When `GET /api/voice` reports a transcriber, the field shows a monochrome microphone in a circle, matching the native Mac control. A click connects to `WS /api/speech/live` (tag `voice-input`), a same-origin socket to the space's live speech provider: by default `voice-studio` here or on its unique peer, else what `providers.yaml` names ([speech.md](speech.md#live-protocol)). The `start` names the language spoken ([speech.md](speech.md#languages)): the panel's language, unless Settings › General › Voice language says Detect automatically or names another (kept in this browser, as the panel's language is). An AudioWorklet sends mono 16 kHz signed little-endian PCM in frames up to 100 ms; the browser audio graph resamples microphone input. Recording starts as soon as the microphone opens, not when the model is loaded: what is said before the provider answers `ready` (a cold load takes about 15 s) is held in the client, up to 50 seconds, and sent first; the iPhone client does the same. Provisional text replaces the current segment in the field; a final commits it once, including empty corrections. Existing text is retained. While recording, editing and submission wait until Stop (or Escape, or 90 seconds) flushes the final audio and transcript. Leaving Home cancels the session and releases the microphone. Errors retain the visible draft. Nothing is sent to the assistant automatically. The existing file transcription route remains available to native clients.
+- **Voice.** When `GET /api/voice` reports a transcriber, the field shows a monochrome microphone in a circle. A click connects to `WS /api/speech/live` (tag `voice-input`), a same-origin socket to the space's live speech provider: by default `voice-studio` here or on its unique peer, else what `providers.yaml` names ([speech.md](speech.md#live-protocol)). The `start` names the language spoken ([speech.md](speech.md#languages)): the panel's language, unless Settings › General › Voice language says Detect automatically or names another (kept in this browser, as the panel's language is). An AudioWorklet sends mono 16 kHz signed little-endian PCM in frames up to 100 ms; the browser audio graph resamples microphone input. Recording starts as soon as the microphone opens, not when the model is loaded: what is said before the provider answers `ready` (a cold load takes about 15 s) is held in the client, up to 50 seconds, and sent first; the iPhone client does the same. Provisional text replaces the current segment in the field; a final commits it once, including empty corrections. Existing text is retained. While recording, editing and submission wait until Stop (or Escape, or 90 seconds) flushes the final audio and transcript. Leaving Home cancels the session and releases the microphone. Errors retain the visible draft. Nothing is sent to the assistant automatically. The existing file transcription route remains available to other clients (the desktop client's voice in any app, the phones).
 
 While actions are being resolved, three dots bounce at the right of the input, beside the microphone; the status remains available to screen readers and stays still under reduced motion. Focusing the input does not add an outer outline.
 
-The Mac client draws the same box natively on its Home page and in Quick Chat, with the same ranking rules (`OmniboxRules.swift`) and the same routes ([macos-desktop.md](macos-desktop.md)).
+The iPhone client draws the same box natively, with the same ranking rules (`mobile/ios/AISpace/Shared/OmniboxRules.swift`) and the same routes; the desktop client shows the panel's own.
 
 ## Manifest-only apps
 
@@ -141,7 +141,9 @@ with no launcher behind it, and names the tab after it. The address is kept, so 
 same page. ✕ goes to the launcher in the same tab; Escape does nothing there. A window opened from
 a page (the tasks list from Shortcuts) fills the tab too, and closing it goes back to the page.
 Opening a built-in tile by name from the home screen's box or the library's search opens the same
-page.
+page. Inside the iPhone client, which has no tabs, a built-in tile opens its window over the page
+instead. The desktop client shows the page in a tab of its own, drawn by the panel's document it
+already runs ([Built-in pages in a host](#built-in-pages-in-a-host)).
 A layout key `builtin:<name>` this panel does not know (pinned by a newer client) is skipped, as an
 uninstalled app's is, and never opens another built-in page in its place.
 
@@ -156,20 +158,99 @@ itself, nor in the phone app.
 What else still opens as a floating panel over the launcher: the tasks list, a window asked for by
 a [panel link](#panel-links), and every window in the phone app, which has no tabs.
 
+### Built-in pages in a host
+
+In the desktop client (`HOST_NAV`) the panel shows a built-in's page inside the document already
+running, instead of opening `/?page=…` in a new tab (`src/web/host-pages.ts`); a browser is
+unchanged. The page is the same component and styling as a page of its own (`page-mode` on the
+root while one is in front), and its windows read what they show as from `usePage()`
+(`src/web/page-context.ts`), not from the address.
+
+- **What opens one.** A tile, a library entry or the command box's row of a built-in, a link or
+  `window.open` of `/?page=…` on the panel's origin (a widget's row, a page's own link), the chat's
+  "Open in a new tab": the page opens at once, in the same frame, with no request of its own but
+  its data. The host asks by fragment: `#page=settings[&section=<key>]`,
+  `#page=chat&agent=<id>&session=<sid>`, `#page=<name>`; `#screen`, `#screen=<n>` and `#library`
+  bring the screens back; `#page-close=<id>` unmounts a page and `#page-reload=<id>` mounts it
+  afresh (`<id>` is `builtin:<name>` or `chat:<agent>`, encoded). The fragment is read from the
+  `hashchange` event's own URL, so two set back to back both count.
+- **One per built-in** (one per agent for a chat). Opened again it comes to the front as it is; an
+  address that says more (a shortcut to run, another session) mounts it afresh there, and a Settings
+  section moves it to that section.
+- **Kept while open.** Pages not in front stay mounted but out of the layout (`display: none`),
+  with their windows' `open` off, so their polls stop as a closed window's do and Escape is theirs
+  only in front: a Terminal keeps its sessions, a chat its stream, Settings its section and scroll.
+  Unmounted, a Terminal ends its shells and a chat lets go of its streams.
+- **Said to the host.** The root carries `data-panel-pages` (JSON `[{ id, title, href }]`, `href`
+  the page's `/?page=…`) and `data-panel-front` (the id in front, absent on the screens), for the
+  host's tabs ([electron-desktop.md](electron-desktop.md#the-panels-own-pages)).
+
 ### Panel links
 
 A link can open one of the panel's windows once the page is up, through the address's fragment
 (`src/web/panel-link.ts`): `#inbox`, `#terminal`, `#settings`, `#shortcuts`, `#store`, `#orders`,
-`#order=<id>` for one order (the Orders window opened on its topic; the link an order's capture
+`#settings=<section>` for Settings at that section (`#settings=models`, `#settings=client:voice`;
+[a host's own sections](#a-hosts-own-settings-sections)), `#order=<id>` for one order (the Orders window opened on its topic; the link an order's capture
 answers with), and `#chat=<app>/<agent>&text=…` for an agent's chat (`#chat` alone opens the chat on the agent it
 shows). The agent is found by its id, else by app and name on the machine chosen last for it, the
 local one by default; an agent the Space does not have leaves the chat on the agent it shows. The
 text goes into the message field after whatever is there and is never sent, so a link from any
 page cannot make an agent act; it is capped at 20,000 characters. The panel removes the fragment
 once read and handles a later change of it the same way, so a desktop client that keeps the page
-open opens another window by changing the fragment, without reloading. The Windows client opens
-its Inbox, Chat and Terminal entries and `aispace://chat` links this way
-([windows-desktop.md](windows-desktop.md)).
+open opens another window by changing the fragment, without reloading. The desktop client opens
+its Inbox, Chat, Terminal and Settings entries this way
+([electron-desktop.md](electron-desktop.md#the-shell)).
+
+The Settings page also takes its section in its address, `/?page=settings&section=<key>`: read
+once when the page loads, then dropped from the address, so a reload shows the section shown last.
+
+Tiles carry what they open as `data-entry` (`builtin:settings`, `app:notes`, `agent:<id>`), so a
+test or a host finds one without its name in any language.
+
+Page links (`parsePageLink`) move the page itself and are cleared the same way: `#library` shows the
+library, `#screen=<n>` the n-th screen (1 is home; past the last, the last), `#screen` alone leaves
+the library for the screen shown last, and `#new-screen` makes an empty screen and shows it. They
+wait for the screens to be read. The desktop client's bar and menu use them.
+
+### A host's own settings sections
+
+A page that hosts the panel (the desktop client, for its Settings page) can add groups of sections of its
+own to Settings. The panel keeps no knowledge of them: no strings, no logic, only a generic hook
+(`src/web/settings-host.ts`), on `window.__panelHost.settings` before the panel's modules load:
+
+```ts
+type HostItem = { id: string; title: string; icon?: string };
+type HostGroup = { id: string; title: string; note?: string; inline?: boolean; items: HostItem[] };
+window.__panelHost = {
+  settings: {
+    groups(): HostGroup[];                              // read on start and on each `panel-host` event
+    slots?(): string[];                                 // places in the Space's sections it fills
+    mount(el: HTMLElement, key: string, asked?: string): void; // draw `<group>:<item>` or `+<slot>` into el
+    unmount(el: HTMLElement): void;                     // let go of el
+  },
+};
+```
+
+- The groups are listed in the nav under the Space's own sections, each under its title. The
+  Space's own sections then get the heading "This Space"; a group's `note` shows under its items. On a phone a group is a row of its own.
+  An `inline` group's items follow the Space's sections with no heading (the desktop client adds
+  one item this way).
+- A section's key is `<group>:<item>`. Ids are lower-case words with dashes; at most 4 groups of 24
+  items. An icon is a `data:` image (SVG, PNG, WebP) or a path, drawn as a mask in the text's
+  colour; anything else is left out (`parseGroups`).
+- The page's title is the item's title. The body is an empty element (`.sethost`) handed to
+  `mount`, and taken back with `unmount` when another section is shown. A host that throws leaves
+  it empty. The host draws in the panel's own classes (`setcard`, `setrow`, `setnote`, switches,
+  `setselect`), so its sections look like the panel's in either theme.
+- The section shown last (`settings-section` in the browser's storage) may be a host's key. A key
+  whose host is absent, or whose item is gone, falls back to its group's first item, then to
+  General (`shownSection`). When it falls back to a host's item, `mount` gets the key asked for as
+  `asked`, so the host can show that part (an item it folded into another).
+- **Slots** (`HOST_SLOTS`): `general` (the end of General's card) and `general/pet` (under its pet
+  row). For each one `slots()` names, the panel mounts an element inside that card
+  (`.sethost-rows`, `display: contents`) with the key `+<slot>`; the host draws rows there.
+- A host changes its groups or slots (its language, say) by firing `panel-host` on `window`.
+- A browser has no host, so it never shows any of this.
 
 ### Background runs
 
@@ -246,7 +327,7 @@ The settings open an Events window next to Tasks and Model usage: the bus's cata
 
 ## Inbox
 
-A built-in tile next to Terminal opens the Inbox: every app's notifications as threads, newest first, with a red badge for the unread ones. Filters for all, unread, to handle (`alert` and `warn` not yet done) and done, and one app. Opening a row marks it read and shows the full text, the link the notification carried and, for a repeated thread, how many times since when; it can be marked done, reopened or marked unread. A newer notification in a thread brings it back. The data and its rules are in [notify.md](notify.md#inbox); this machine's notifications only, not a peer's.
+A built-in tile next to Terminal opens the Inbox: every app's notifications as threads, newest first, with a red badge for the unread ones. Filters for all, unread, to handle (`alert` and `warn` not yet done) and done, and one app. Opening a row marks it read and shows the full text, the link the notification carried and, for a repeated thread, how many times since when; it can be marked done, reopened or marked unread. A newer notification in a thread brings it back. The data and its rules are in [notify.md](notify.md#inbox); this machine's notifications only, not a peer's. The tile's badge is read on load, every minute while the page is visible, when the page is shown or its window focused again, and after every change the Inbox makes.
 
 ## Health
 

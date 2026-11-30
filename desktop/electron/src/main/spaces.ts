@@ -1,0 +1,132 @@
+/**
+ * One Electron session per saved Space (docs/electron-desktop.md#signing-in), `persist:space-<id>`. The person signs in on the Space's
+ * own pages inside the window, the session keeps the cookies, and every request of the client to
+ * that Space goes through it: the panel's (src/main/proxy.ts), the client's own
+ * (src/main/space-client.ts), its apps' tabs (src/main/views.ts). No bearer token anywhere.
+ *
+ * The session's user agent carries `AISpaceDesktop/<v>` (src/shared/user-agent.ts). Permissions:
+ * the microphone for a page of the Space's own origin once the system allows it, writing to the
+ * clipboard, nothing else. Downloads are src/main/features/downloads.ts's (it takes each session's
+ * `will-download`). Sign Out clears the partition.
+ */
+import { session as electronSession, type Session, systemPreferences, type WebContents } from "electron";
+import { join } from "node:path";
+import type { Connection } from "../core/connections.ts";
+import { grantsMicrophone } from "../core/navigation.ts";
+import type { Platform } from "../shared/platform.ts";
+import { userAgent } from "../shared/user-agent.ts";
+import { FileCache } from "./files.ts";
+import { SpaceMonitor } from "./monitor.ts";
+import type { ProxyFetch } from "./proxy.ts";
+import { sessionFetch, streamFetch } from "./session-fetch.ts";
+import { SpaceClient } from "./space-client.ts";
+
+export const partitionOf = (connId: string) => `persist:space-${connId.toLowerCase()}`;
+
+export type Space = {
+  conn: Connection;
+  session: Session;
+  fetch: ProxyFetch;
+  /** The fetch for the panel's long-lived streams, outside the session's connection pool (src/main/proxy.ts `longStream`). */
+  stream: ProxyFetch;
+  client: SpaceClient;
+  monitor: SpaceMonitor;
+  cache: FileCache;
+};
+
+export type SpacesOptions = {
+  platform: Platform;
+  version: string;
+  cacheDir: string;
+  log: (line: string) => void;
+  onChange: (connId: string) => void;
+  /** A tab's own origins (src/shared/app-view.ts `tabOrigins`), for its page and the windows it opened. */
+  tabOrigins?: (wc: WebContents) => readonly string[] | undefined;
+};
+
+let fakeMicrophone = false;
+/** A developer run with Chromium's made-up microphone (`--fake-media`): the system is not asked. */
+export const useFakeMicrophone = () => void (fakeMicrophone = true);
+
+/** The system's microphone permission, asked for on macOS the first time. */
+export async function microphoneAllowed(platform: Platform): Promise<boolean> {
+  if (platform === "linux" || fakeMicrophone) return true;
+  try {
+    const s = systemPreferences.getMediaAccessStatus("microphone");
+    if (s === "granted") return true;
+    if (s === "not-determined" && platform === "darwin") return systemPreferences.askForMediaAccess("microphone");
+  } catch {}
+  return false;
+}
+
+/** Permissions of a session: the microphone for `allowed` origins only, clipboard writes, HTML fullscreen, nothing else. */
+export function guardPermissions(ses: Session, platform: Platform, allowed: (requestingUrl: string, wc: WebContents | null) => boolean): void {
+  ses.setPermissionRequestHandler((wc, permission, cb, details) => {
+    // HTML fullscreen (a slide show, a video): the page's own button; Escape always leaves it.
+    if (permission === "clipboard-sanitized-write" || permission === "fullscreen") return cb(true);
+    if (permission === "media") {
+      const types = (details as { mediaTypes?: string[] }).mediaTypes ?? [];
+      if (!types.length || types.some((t) => t !== "audio") || !allowed(details.requestingUrl ?? "", wc)) return cb(false);
+      void microphoneAllowed(platform).then(cb, () => cb(false));
+      return;
+    }
+    cb(false);
+  });
+  ses.setPermissionCheckHandler((wc, permission, requestingOrigin, details) => {
+    if (permission === "clipboard-sanitized-write" || permission === "fullscreen") return true;
+    if (permission === "media" && (details as { mediaType?: string }).mediaType === "audio") return allowed(requestingOrigin, wc);
+    return false;
+  });
+  ses.setDevicePermissionHandler(() => false);
+}
+
+export class Spaces {
+  private readonly spaces = new Map<string, Space>();
+  constructor(private readonly o: SpacesOptions) {}
+
+  get(id: string | undefined): Space | undefined {
+    return id ? this.spaces.get(id.toLowerCase()) : undefined;
+  }
+
+  all(): Space[] {
+    return [...this.spaces.values()];
+  }
+
+  /** The Space of a connection, made the first time and again when its address changed. */
+  ensure(conn: Connection): Space {
+    const key = conn.id.toLowerCase();
+    const had = this.spaces.get(key);
+    if (had && had.conn.url === conn.url) {
+      had.conn = conn;
+      return had;
+    }
+    const ses = electronSession.fromPartition(partitionOf(conn.id));
+    ses.setUserAgent(userAgent(ses.getUserAgent(), this.o.version, this.o.platform));
+    // The microphone for the Space's own pages and, in an app's tab, for that tab's own origins (an
+    // app on its own host or loopback port, a package app on the origin the Space's gateway gave it).
+    guardPermissions(ses, this.o.platform, (url, wc) => {
+      const own = wc && this.o.tabOrigins?.(wc);
+      return own?.length ? own.some((h) => grantsMicrophone("microphone", url, h, conn.url)) : grantsMicrophone("microphone", url, conn.url, conn.url);
+    });
+    const fetchImpl: ProxyFetch = sessionFetch(ses);
+    const client = new SpaceClient(conn.url, fetchImpl);
+    const cache = new FileCache(join(this.o.cacheDir, "panel", key));
+    const space: Space = { conn, session: ses, fetch: fetchImpl, stream: streamFetch(ses), client, cache, monitor: new SpaceMonitor(client, { cache, onChange: () => this.o.onChange(conn.id) }) };
+    this.spaces.set(key, space);
+    return space;
+  }
+
+  /** Lets go of the Spaces no longer saved. */
+  prune(saved: Connection[]): void {
+    const keep = new Set(saved.map((c) => c.id.toLowerCase()));
+    for (const k of [...this.spaces.keys()]) if (!keep.has(k)) this.spaces.delete(k);
+  }
+
+  /** Sign Out: the partition's cookies, storage and cache, and the panel's last answers, are removed. */
+  async signOut(connId: string): Promise<void> {
+    const ses = this.get(connId)?.session ?? electronSession.fromPartition(partitionOf(connId));
+    await ses.clearStorageData();
+    await ses.clearCache();
+    await this.get(connId)?.cache.clear();
+  }
+}

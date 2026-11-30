@@ -1,0 +1,47 @@
+/* The floating ball and its dial (src/renderer/overlay/ball.tsx), Design Studio's design 11 in
+   the panel's tokens: the panel's glass made nearly opaque (nothing behind a transparent window
+   can be blurred), its hairlines, its accent for the section under the pointer. */
+.fb { position: fixed; inset: 0; }
+.fb-ball { position: absolute; padding: 3px; transition: transform 0.15s ease-out; }
+.fb-ball i {
+  display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%;
+  background: var(--panel); border: 1px solid var(--hairline);
+  box-shadow: 0 4px 12px rgba(15, 18, 30, 0.2), 0 1px 2px rgba(15, 18, 30, 0.14);
+}
+.fb-ball img { width: 26px; height: 26px; display: block; }
+.fb-ball.fb-hover { transform: scale(1.08); }
+.fb-ball.fb-hover i { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+
+.fb-dial { position: absolute; animation: fb-open 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.15) both; }
+@keyframes fb-open { from { transform: scale(0.35); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.fb-disc { position: absolute; inset: 0; overflow: visible; filter: drop-shadow(0 12px 16px rgba(15, 18, 30, 0.18)) drop-shadow(0 1px 2px rgba(15, 18, 30, 0.1)); }
+.fb-rim { fill: color-mix(in srgb, var(--panel) 96%, transparent); stroke: var(--hairline); stroke-width: 1; }
+.fb-wedge { fill: transparent; transition: fill 0.12s ease; }
+.fb-wedge.fb-on { fill: color-mix(in srgb, var(--accent) 14%, transparent); }
+:root[data-theme="dark"] .fb-wedge.fb-on { fill: color-mix(in srgb, var(--accent) 26%, transparent); }
+.fb-sep { stroke: var(--hairline); stroke-width: 1; }
+
+.fb-icon { position: absolute; width: 28px; height: 28px; display: grid; place-items: center; color: var(--muted); transition: transform 0.12s ease, opacity 0.12s ease, filter 0.12s ease; pointer-events: none; }
+.fb-icon img { width: 28px; height: 28px; border-radius: 7px; object-fit: cover; display: block; }
+.fb-icon img.fb-round { border-radius: 50%; }
+.fb-icon > b { font-size: 21px; line-height: 28px; font-weight: 400; }
+.fb-icon.fb-lit { transform: scale(1.1); color: var(--text); }
+.fb-icon.fb-off { opacity: 0.3; filter: grayscale(1); }
+.fb-icon.fb-empty { color: var(--faint); }
+.fb-icon.fb-empty.fb-lit { color: var(--muted); transform: none; }
+.fb-symbol { width: 18px; height: 18px; }
+
+.fb-hub {
+  position: absolute; display: grid; place-items: center; border-radius: 50%;
+  background: var(--solid); border: 1px solid var(--hairline);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 1px 3px rgba(15, 18, 30, 0.08);
+  pointer-events: none;
+}
+:root[data-theme="dark"] .fb-hub { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 3px rgba(0, 0, 0, 0.3); }
+.fb-hub img { width: 20px; height: 20px; opacity: 0.9; }
+/* The Mac's 11 pt, two lines, shrunk to fit (its minimumScaleFactor) for a longer name. */
+.fb-hub span {
+  font-size: 11px; line-height: 1.15; font-weight: 600; letter-spacing: -0.01em; color: var(--text); text-align: center; padding: 0 4px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
+}
+.fb-hub span.fb-long { font-size: 9.5px; }

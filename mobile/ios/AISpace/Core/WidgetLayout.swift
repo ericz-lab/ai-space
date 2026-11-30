@@ -6,8 +6,8 @@ import Foundation
 /// frame `{ w, h }`: `w` a fraction of the area's width, `h` a height in points. A card `w` wide is
 /// `w * (W + gap) - gap` in an area `W` wide, so fractions that sum to 1 fill a row exactly with the
 /// gap between the cards at any width. Every card of a row takes the row's height, the largest `h`
-/// in it, and rows are the gap apart. Foundation only: the Mac and the iPhone compile it, and the
-/// tests port the web's (WidgetLayoutTests.swift).
+/// in it, and rows are the gap apart. Foundation only, and the tests port the web's
+/// (WidgetLayoutTests.swift).
 
 /// A card's frame: `w` a fraction of the area's width, `h` a height.
 struct WidgetFrame: Codable, Hashable {

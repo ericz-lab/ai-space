@@ -75,6 +75,21 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
   const bodyRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
+  // Unmounted (a host closed the page it showed, src/web/host-pages.ts): its shells end with it, as a closed tab's do.
+  useEffect(
+    () => () => {
+      for (const tab of tabsRef.current) {
+        tab.gone = true;
+        try {
+          tab.ws?.close(1000, "closed");
+        } catch {
+          /* already closed */
+        }
+        tab.term.dispose();
+      }
+    },
+    [],
+  );
   const curRef = useRef(cur);
   curRef.current = cur;
 

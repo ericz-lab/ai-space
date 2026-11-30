@@ -13,7 +13,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.time.Instant
 
-/** The tests of the Mac client's shared Foundation files (desktop/macos/AISpaceTests). */
+/** The tests of the iPhone client's shared Foundation files (mobile/ios/AISpaceTests, of AISpace/Shared). */
 
 class ChatStreamTests {
     @Test fun parsesTheRunStream() {

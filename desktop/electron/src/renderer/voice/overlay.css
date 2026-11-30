@@ -1,0 +1,84 @@
+/* The voice overlay (overlay.tsx): the listening card, in the web panel's tokens
+   (src/web/styles.css, imported first). A transparent window: only the card is drawn. */
+
+html, body { background: transparent !important; min-height: 0; height: 100%; overflow: hidden; }
+body { user-select: none; -webkit-user-select: none; cursor: default; }
+#root { height: 100%; }
+
+.vo-stage {
+  height: 100%; display: flex; align-items: flex-end; justify-content: center;
+  padding: 0 20px 28px;
+}
+/* A developer screenshot shows the card over a stand-in desktop, so its edges can be judged. */
+:root[data-shot] .vo-stage { background: linear-gradient(135deg, #5b6c8f, #9aa7c2 55%, #c8b6a6); }
+:root[data-shot][data-theme="dark"] .vo-stage { background: linear-gradient(135deg, #141824, #2a3142 55%, #3b3340); }
+
+.vo-card {
+  --tint: var(--accent);
+  width: 100%; max-width: 560px;
+  padding: 16px 20px 14px;
+  border-radius: 28px;
+  background: var(--panel);
+  border: 1px solid var(--hairline);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.22), 0 2px 8px rgba(0, 0, 0, 0.08);
+  color: var(--text);
+  font: 500 14px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+  opacity: 0; transform: translateY(6px) scale(0.97);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+.vo-stage.in .vo-card { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) { .vo-card { transform: none; } }
+:root[data-theme="dark"] .vo-card { box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.04); }
+.vo-card.tone-note { --tint: var(--warning); }
+.vo-card.tone-warn { --tint: var(--warning); }
+.vo-card.tone-ok { --tint: var(--success); }
+
+.vo-head { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.vo-badge { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.vo-icon { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: 50%; }
+/* The panel's microphone (`.omni-mic`): neutral until it listens, then red and pulsing. */
+.vo-icon.omni-mic { cursor: default; color: var(--tint); background: color-mix(in srgb, var(--tint) 14%, transparent); }
+.vo-icon.omni-mic.recording { color: #fff; background: var(--danger); }
+.vo-icon.note { color: var(--tint); background: color-mix(in srgb, var(--tint) 16%, transparent); }
+.vo-badge-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.vo-badge-text b { font-size: 14px; font-weight: 650; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tone-note .vo-badge-text b { color: color-mix(in srgb, var(--tint) 80%, var(--text)); }
+.vo-badge-text small { font-size: 12px; color: var(--muted); font-weight: 500; }
+.vo-mark {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  padding: 2px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--tint) 55%, transparent);
+  color: color-mix(in srgb, var(--tint) 80%, var(--text)); font-size: 11px; font-weight: 600;
+}
+.vo-grow { flex: 1; }
+.vo-space { font-size: 12px; color: var(--muted); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vo-time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 30px; text-align: right; }
+.vo-time.warn { color: var(--danger); font-weight: 650; }
+
+.vo-meter { height: 48px; margin: 10px 0 6px; display: flex; align-items: center; justify-content: space-between; gap: 3px; }
+.vo-meter i { flex: 1; min-width: 3px; max-width: 8px; border-radius: 999px; background: var(--tint); opacity: 0.85; transition: height 0.06s linear; }
+.vo-meter.idle i { height: 8px !important; opacity: 0.35; animation: vo-breathe 1.6s ease-in-out infinite; }
+@keyframes vo-breathe { 50% { opacity: 0.6; transform: scaleY(1.6); } }
+.vo-progress { position: relative; height: 4px; margin: 32px 0 22px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--tint) 16%, transparent); }
+.vo-progress i { position: absolute; inset: 0 auto 0 0; width: 38%; max-width: none; border-radius: 999px; background: var(--tint); animation: vo-run 1.1s ease-in-out infinite; }
+@keyframes vo-run { from { transform: translateX(-100%); } to { transform: translateX(270%); } }
+
+.vo-words {
+  font-size: 21px; line-height: 1.35; font-weight: 500; letter-spacing: -0.01em; color: var(--text);
+  /* Three lines: the window is 300 px tall, and the newest words are kept (the start is cut, "…"). */
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  min-height: 30px; word-break: break-word;
+}
+.vo-words.placeholder { color: var(--muted); font-weight: 500; }
+.vo-words.dim { opacity: 0.55; }
+
+.vo-foot { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+.vo-foot kbd {
+  font: 600 11px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; padding: 4px 7px; border-radius: 7px;
+  color: var(--text); background: color-mix(in srgb, var(--text) 7%, transparent); border: 1px solid var(--hairline);
+  box-shadow: inset 0 -1px 0 var(--hairline);
+}
+
+.vo-result { display: flex; align-items: flex-start; gap: 14px; margin: 12px 0 6px; }
+.vo-result-glyph { color: var(--tint); flex: none; line-height: 0; }
+.vo-result-text { font-size: 16px; line-height: 1.45; color: var(--text); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; padding-top: 3px; }
+.tone-warn .vo-head .vo-badge-text b { color: var(--text); }

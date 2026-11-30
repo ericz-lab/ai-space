@@ -2,7 +2,7 @@ import Foundation
 
 /// Chat cards (docs/chat-cards.md, v2 styles in plan section 11): what an app agent's tools did in
 /// a turn, drawn under the reply. ai-space extracts and checks them; a client only draws them and
-/// calls two routes. This file holds what the Mac and the iPhone share without a view: the card as
+/// calls two routes. This file holds what needs no view: the card as
 /// it arrives (live `cards` event or a restored session's `ai` message), the fallback rules of the
 /// styles, which items can be undone, the header button's words and the request bodies. It follows
 /// the web panel's behaviour (src/web/ChatCards.tsx, src/web/Chat.tsx).
@@ -369,7 +369,7 @@ struct ChatCardShownItem: Equatable, Identifiable {
     var gallerySubtitle: String? { when ?? detailSegments.first }
 }
 
-/// The web panel's rules for a card (src/web/ChatCards.tsx), shared by both clients.
+/// The web panel's rules for a card (src/web/ChatCards.tsx).
 enum ChatCardRules {
     /// An item as drawn. A removed item keeps its printed title and loses its detail, link, time,
     /// tags and progress, as the web shows it (`#id` and the Undone pill).

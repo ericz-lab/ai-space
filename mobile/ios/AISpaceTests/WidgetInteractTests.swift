@@ -6,7 +6,7 @@ import Testing
 
 /// A card's interactions: the web panel's src/web/widget-interact.test.ts case for case, then what the
 /// native clients read from the payload (views, copy, actions, frames) and how they stay whole when a
-/// Space sends none of it or sends it malformed. The Mac and the iPhone both run it.
+/// Space sends none of it or sends it malformed.
 
 private func blocks(_ json: String) -> [WidgetBlock] {
     (try? JSONDecoder().decode(Lossy<WidgetBlock>.self, from: Data(json.utf8)))?.elements ?? []

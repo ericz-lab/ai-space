@@ -41,7 +41,7 @@ What goes with the person's words (`context.ts` cleans it on the server too, so 
 | --- | --- |
 | app | named by the router (`X-Space-App`), never by the page |
 | url, path, title | the page; credentials and query or fragment parameters whose names look secret (`token`, `key`, `session`, `code`, ...) are replaced by `redacted` |
-| client | from the `User-Agent`: desktop, phone or tablet browser (with browser and system), or the Mac (`AISpaceDesktop/`), iPhone or Android (`AISpaceMobile/`), Linux (`AISpaceLinux/`) or Windows (`AISpaceWindows/`) client |
+| client | from the `User-Agent`: desktop, phone or tablet browser (with browser and system), or the desktop client on a Mac (`AISpaceDesktop/`), on Linux (`AISpaceLinux/` after it) or on Windows (`AISpaceWindows/` after it), or the iPhone or Android client (`AISpaceMobile/`) |
 | viewport, touch, theme, language, time zone | as the page sees them |
 | picked elements | selector, tag, a little text, cleaned HTML (no `<script>`/`<style>`, no `on*` handlers, no `value`, no secret-looking attributes), position |
 | script errors | the last ten `error` / `unhandledrejection` messages since the page loaded; Settings can turn this off |
@@ -107,7 +107,7 @@ Anyone who can open an app's page can send a request that an engineer with full 
 
 ## Settings
 
-Settings → Fix this (web panel and the Linux client): the switch, **What happens to a request** (fix right away / record and fix later), **Fix on** (this machine or a peer), the engineer's model (from the models of the machine **Fix on** names; a saved one that machine does not offer is shown as not available) and effort, **Attach recent script errors**, the shortcut, then the apps with their switches, then the recent requests with their state, task link and **Fix now** / **Fix again**.
+Settings → Fix this (the web panel's): the switch, **What happens to a request** (fix right away / record and fix later), **Fix on** (this machine or a peer), the engineer's model (from the models of the machine **Fix on** names; a saved one that machine does not offer is shown as not available) and effort, **Attach recent script errors**, the shortcut, then the apps with their switches, then the recent requests with their state, task link and **Fix now** / **Fix again**.
 
 ## Routes
 

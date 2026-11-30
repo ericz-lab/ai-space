@@ -62,13 +62,15 @@ Underneath, the core gives every app what a running AI system needs and nobody w
 - 💾 **Storage & backup.** Per-app SQLite or PostgreSQL and a blob store; daily snapshots to any S3 bucket, weekly verification, restore. → [storage](docs/storage.md) · [backup](docs/backup.md)
 - 🛠️ **Supervision.** ai-space can run each app's service as a systemd user unit (a LaunchAgent on macOS) and keep it in step with the manifest. → [supervision](docs/supervision.md)
 - 🖥️ **Panel.** App launcher, agent chat, widgets, task history, inbox, in English or Chinese; it counts how often each app and agent is opened and for how long. → [panel](docs/panel.md) · [usage](docs/usage.md)
-- 💻 **Desktop apps.** Native clients for Mac, Linux (GTK) and Windows: the library, agent chat, inbox notifications, terminals and the apps' pages; at first launch they offer two entries: connect to the AI Space on that computer (downloaded and installed first, behind one progress bar, when there is none) or to one on another machine. → [Mac](docs/macos-desktop.md) · [Linux](docs/linux-desktop.md) · [Windows](docs/windows-desktop.md)
+- 💻 **Desktop app.** One client for Mac, Windows and Linux: the web panel in a window of its own, with a bar for Spaces and app tabs, a tray or menu bar icon, inbox notifications, Quick Chat over any app, voice input into any app and a floating ball; at first launch it offers two entries: connect to the AI Space on that computer (installed first from the Server the app carries, behind one progress bar, when there is none; then started, stopped, updated and uninstalled from Preferences) or to one on another machine. → [desktop client](docs/electron-desktop.md)
 - 🌐 **Peers.** One panel over several machines. → [peers](docs/peers.md)
 - ⌨️ **Web terminal** (off by default) and a **`space` CLI** for everything the API does. → [terminal](docs/terminal.md) · [cli](docs/cli.md)
 
 ## 🚀 Quickstart
 
-The recommended install is to **let a coding agent do it**. It follows a written procedure, stops at the browser logins, and tells you what to click.
+On your own computer (Mac, Windows or Linux), download **AI Space Desktop** from the [latest release](https://github.com/ericz-lab/ai-space/releases/latest): it carries the Server, installs it on that computer at first launch and connects to it ([desktop client](docs/electron-desktop.md#this-computers-space)).
+
+On a server or a headless Linux machine, the recommended install is to **let a coding agent do it**. It follows a written procedure, stops at the browser logins, and tells you what to click.
 
 ```text
 # From a checkout on your laptop, in Claude Code or Codex:
@@ -127,7 +129,7 @@ With only these, the basic install is complete: the panel is on loopback, opened
 </picture>
 
 - **Clients.** The web panel in any browser, AI Space Desktop on Mac, Linux and Windows, the mobile apps, the `space` CLI, and the coding agents that build apps with the shared skills. All of them talk to a Space through the one Space API.
-- **AI Space Server.** One Space per machine, installed with one command: `curl -fsSL https://ai-space.me/install.sh | bash` on Linux or macOS, `irm https://ai-space.me/install.ps1 | iex` on Windows. The Space service (Bun) serves the Space API and the panel, handles sign-in, keeps the app registry, routes app hostnames and runs the package gateway.
+- **AI Space Server.** One Space per machine. On a desktop computer, AI Space Desktop carries it and installs it; on a headless Linux machine or a server it is installed from source (`deploy/install.sh`). A release publishes AI Space Desktop only, with no separate Server download. The Space service (Bun) serves the Space API and the panel, handles sign-in, keeps the app registry, routes app hostnames and runs the package gateway.
 - **Apps.** Signed packages from the app catalog, or source apps built in `app-src` and App Studio. Each app may bring a service, widgets, agents, tasks and a pet, and calls the shared services instead of building its own: scheduler, bus, notify, chat, speech, storage, backup, supervision, shortcuts, models, terminal and Fix this.
 - **Agent runtimes.** Agent runs and model calls go to Claude Code, Codex, DeepSeek Harness or the Anthropic API, picked by four capability tiers.
 - **Workspace.** Everything a Space owns lives in `~/.ai-space` as plain files and SQLite.

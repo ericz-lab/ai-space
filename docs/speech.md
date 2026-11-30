@@ -32,7 +32,7 @@ A failure is `{ ok: false, error, call? }` with a status: 400 a bad request or a
 
 ### Compatibility
 
-The panel's older routes stay and now go through the same layer, so the native clients keep working against a newer Space and gain its fallback and ledger:
+The panel's older routes stay and now go through the same layer, so the other clients (the desktop client's voice in any app, the phones) keep working against a newer Space and gain its fallback and ledger:
 
 | Older route | Now |
 | --- | --- |
@@ -235,7 +235,7 @@ A browser socket must come from the panel's origin, as for `/api/voice/realtime`
 
 What every provider path takes as it is: `zh`, `en`, `ja` and `ko` (voice-studio's Qwen3-ASR names and Whisper's codes, MiniMax's documented hints, OpenAI's ISO-639-1). These are the languages the clients offer.
 
-**The clients' voice input** sends one: the language the client is shown in when it is one of those four, else nothing (detect), unless the person chose otherwise in Settings › General › **Voice language** (语音输入语言): Same as AI Space (the default), Detect automatically (sends nothing), or one of the four. The web panel keeps the choice in the browser (`panel-voice-language`, `src/web/voice.ts`), the Mac and iPhone clients in their user defaults (`voiceLanguage`, `VoiceLanguage` in `desktop/macos/AISpace/Services/SpaceModels.swift`, shared by both), the Windows client in its preferences (`voiceLanguage`, `VoiceLanguage` in `desktop/windows/AISpace.Core/Voice.cs`), the Android client in its preferences (`voiceLanguage`, `VoiceLanguage` in `mobile/android/app/src/main/java/dev/aispace/android/core/VoiceModels.kt`, the same rule), the Linux client in its `preferences.json` (`voiceLanguage`, read by `desktop/linux/src/core/voice.ts` with the web panel's rule). The value sent is always a bare code, so an older Space, which passes it on untouched, works the same.
+**The clients' voice input** sends one: the language the client is shown in when it is one of those four, else nothing (detect), unless the person chose otherwise in Settings › General › **Voice language** (语音输入语言): Same as AI Space (the default), Detect automatically (sends nothing), or one of the four. The web panel keeps the choice in the browser (`panel-voice-language`, `src/web/voice.ts`), the desktop client in its Preferences › Voice (`features.voice.language` in `desktop-settings.json`, read by `desktop/electron/src/core/voice.ts` with the web panel's rule), the iPhone client in its user defaults (`voiceLanguage`, `VoiceLanguage` in `mobile/ios/AISpace/Shared/SpaceModels.swift`), the Android client in its preferences (`voiceLanguage`, `VoiceLanguage` in `mobile/android/app/src/main/java/dev/aispace/android/core/VoiceModels.kt`, the same rule). The value sent is always a bare code, so an older Space, which passes it on untouched, works the same.
 
 ## Ledger
 
@@ -287,7 +287,7 @@ Its calls then use only self-hosted providers (`voice-studio`, `speech-server`, 
 
 ## Migration
 
-Core callers, moved in this change: the web panel's voice input (`src/web/voice.ts` → `/api/speech/live`), and the routes the native clients use (`/api/voice`, `/api/voice/transcribe`, `/api/voice/realtime`), which are now the compatibility routes above. The native clients keep calling the older paths, so they work against an older Space too; they move when the oldest Space they support has `/api/speech`.
+Core callers, moved in this change: the web panel's voice input (`src/web/voice.ts` → `/api/speech/live`), and the routes the other clients use (`/api/voice`, `/api/voice/transcribe`, `/api/voice/realtime`), which are now the compatibility routes above. Those clients keep calling the older paths, so they work against an older Space too; they move when the oldest Space they support has `/api/speech`.
 
 Callers in apps, each in its own repository and deployed on its own: an app that calls `voice-studio/transcribe` or `voice-studio/speak` through the bus, or bridges `voice-studio`'s live socket through a peer, moves to `/api/speech/transcribe`, `/speak` and `/live` with its app token, and declares `speech: { local-only: true }` when its audio must stay on the operator's machines. The ones known: a notes app's dictation and an idea app's voice input (live, through the peer's app proxy), a live interpreter (live transcription and speech), a video digest that posts files to `voice-studio`'s `/api/asr` directly or runs Whisper itself, and two apps that run a local Whisper command for captions or as a fallback. None of them changes in this step.
 
@@ -296,7 +296,7 @@ Callers in apps, each in its own repository and deployed on its own: an app that
 - **`dashscope`**: Bailian's Qwen3-ASR (the same model family `voice-studio` runs) and Qwen TTS. Its request and response shapes, 10 MB / 5 minute file limit and prices need checking against the current documentation before an adapter is written; the kind is reserved so a file that names it loads.
 - **Live through an API**: OpenAI's realtime transcription and DashScope's realtime ASR speak other frame formats and voice-activity rules; their adapters translate them into the protocol above.
 - **`clone`**: `POST /api/speech/clone` for providers that can (today `voice-studio`'s own page).
-- Per-app provider overrides in Settings, like app models; a concurrency cap for API providers; the hub reading its peers' speech ledgers; the native clients' Status pages.
+- Per-app provider overrides in Settings, like app models; a concurrency cap for API providers; the hub reading its peers' speech ledgers; the phone clients' Status pages.
 - **The same template for other capabilities**: embeddings, images, OCR and translation each get a Space contract (`/api/<capability>/*`), a section in `providers.yaml`, and one adapter per kind that declares its capabilities, sharing the ledger shape, the status cells and the fallback rule.
 
 ## Code

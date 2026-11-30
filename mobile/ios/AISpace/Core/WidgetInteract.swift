@@ -3,8 +3,8 @@ import Foundation
 /// What a widget card does when it is touched (docs/app-spec.md#views-copy-and-actions): the
 /// payload's views, copy text and write-back actions as the Space sends them, and the pure rules of
 /// the web panel's src/web/widget-interact.ts (the spark's nearest point, paging, what changed
-/// between two payloads, the chosen view per widget). Foundation only, shared by the Mac and the
-/// iPhone; a field this version cannot read is dropped, never fatal.
+/// between two payloads, the chosen view per widget). Foundation only, so the tests run it on a
+/// Mac; a field this version cannot read is dropped, never fatal.
 
 /// A field decoded on its own: when it is malformed it is nil and the rest of the widget still decodes.
 struct Lenient<Value: Decodable & Hashable>: Decodable, Hashable {

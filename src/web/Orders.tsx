@@ -9,7 +9,8 @@ import { Glyph, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
 import { DelegationResult, DelegationStep, FullMark, RunSteps, useScrollToWaiting } from "./ChatWork.tsx";
 import { type ModelChoice, dateTime, getJson, relTime, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
-import { PAGE, chatHref } from "./panel-link.ts";
+import { chatHref } from "./panel-link.ts";
+import { usePage } from "./page-context.ts";
 import { pollWhileVisible } from "./poll.ts";
 import { historyBeforeRun, postAnswer, stopRunAt, useLiveRun } from "./run-follow.ts";
 
@@ -49,6 +50,8 @@ export const liveWords = (text: string) => stripStatus(text).replace(/(^|\n)[ \t
 export const personWords = (text: string) => text.replace(/^〔Order #\d+[^〕]*〕\n?/gm, "").trim();
 
 export default function Orders({ open, onClose, focus }: { open: boolean; onClose: () => void; focus?: { order: number; at: number } | null }) {
+  // Shown as a page (a browser's tab of its own, or a host's page): no Escape, it is not a window over the launcher.
+  const shownAs = usePage();
   const { lang, t } = useLang();
   const [archived, setArchived] = useState(false);
   const [list, setList] = useState<ListView | null>(null);
@@ -91,7 +94,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   }, [open, focus?.at]);
 
   useEffect(() => {
-    if (!open || PAGE) return;
+    if (!open || shownAs.page) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);

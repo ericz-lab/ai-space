@@ -103,4 +103,4 @@ if (a && re.test(a)) {
 
 `q` is the page's `URLSearchParams` and `get` reads `localStorage` inside a `try`, as in the head script of [app-spec.md](app-spec.md#app-pages). The key `space.accent` is the same in every app: each app has its own origin, so it is one value per app and browser.
 
-The native clients fill `{accent}` from their own theme where they draw one of the panel's presets (the Mac, iPhone and Android clients: the preset's light and dark accent, without the browser's per-scheme overrides); the Linux and Windows clients follow the desktop's theme and fill it with nothing, which the page ignores.
+The phone clients fill `{accent}` from their own theme where they draw one of the panel's presets (the iPhone and Android clients: the preset's light and dark accent, without the browser's per-scheme overrides). The desktop client opens app pages as the browser does.

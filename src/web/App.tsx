@@ -7,7 +7,10 @@ import GatewaySettings from "./GatewaySettings.tsx";
 import ModelPreference from "./ModelPreference.tsx";
 import { AccountSettings, loadAuth } from "./Auth.tsx";
 import Chat, { type Ask, type Draft } from "./Chat.tsx";
-import { PAGE, chatHref, linkedAgent, pageAgent, pageHref, pageSession, type PanelLink, parsePanelLink } from "./panel-link.ts";
+import { PAGE, chatHref, linkedAgent, pageAgent, pageHref, pageSection, pageSession, type PageLink, type PanelLink, parsePageLink, parsePanelLink } from "./panel-link.ts";
+import { HOST_EVENT, type HostSlot, hostGroups, hostItem, hostSlots, shownSection, slotKey } from "./settings-host.ts";
+import { type HostPage, type HostPageLink, hostPageSection, openHostPage, pageAddress, parseHostPageLink, reloadHostPage } from "./host-pages.ts";
+import { PageContext } from "./page-context.ts";
 import Pet, { BUILTIN, DEFAULT_PET } from "./Pet.tsx";
 import PetField from "./PetField.tsx";
 import Tasks from "./Tasks.tsx";
@@ -23,6 +26,7 @@ import Omnibox from "./Omnibox.tsx";
 import Shortcuts from "./Shortcuts.tsx";
 import Store from "./Store.tsx";
 import ScreenNav, { PhoneNav } from "./ScreenNav.tsx";
+import { hostPreview } from "./host-preview.ts";
 import { BUILTINS, type Builtin, HOME, type Screen, addScreen, entryKey, move, parseKey, pin, removeScreen, seedScreens, unpin } from "./screens.ts";
 import { canonicalItems, groupAgents, groupById, groupOf, preferredMachine } from "./agent-groups.ts";
 import { BUILTIN_ICONS, fmtDuration, getJson, recordOpen, relTime, repoUrl, sendJson, type AgentInfo, type AppInfo, type BuiltinIcons, type InboxSummary, type UsageKind, type UsageRow, type WidgetInfo } from "./api.ts";
@@ -88,6 +92,31 @@ function Backdrop() {
   );
 }
 
+/**
+ * A section a host draws (settings-host.ts): an empty element handed to the host while it is
+ * shown, taken back when it goes. The panel puts nothing in it.
+ */
+function HostSection({ section, asked, className = "sethost" }: { section: string; asked?: string; className?: string }) {
+  const el = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const host = window.__panelHost?.settings;
+    const node = el.current;
+    if (!host || !node) return;
+    try {
+      host.mount(node, section, asked && asked !== section ? asked : undefined);
+    } catch { /* the host's own failure leaves the section empty */ }
+    return () => {
+      try {
+        host.unmount(node);
+      } catch { /* as above */ }
+    };
+  }, [section, asked]);
+  return <div ref={el} className={className} data-section={section} />;
+}
+
+/** A host's rows in a place of a Space's own section (settings-host.ts `slots`), nothing when it fills none. */
+const HostRows = ({ slot, slots }: { slot: HostSlot; slots: HostSlot[] }) => (slots.includes(slot) ? <HostSection key={slot} section={slotKey(slot)} className="sethost-rows" /> : null);
+
 /** `onLang` changes the language of the whole page; the root (main.tsx) owns the value and provides it. */
 /**
  * The iPhone client (mobile/ios) shows this page in its Panel tab and has its own screens, library
@@ -95,10 +124,24 @@ function Backdrop() {
  * screen and leaves the ways between screens out: no dock, no edges, no swipe and no hint.
  */
 const IN_PHONE_APP = typeof navigator !== "undefined" && /\bAISpaceMobile\//.test(navigator.userAgent);
+/**
+ * A host that draws its own way to the library and between the screens (the desktop client's bar,
+ * docs/electron-desktop.md): its page sets `data-panel-host="desktop"` on the root before the bundle
+ * runs. The library then leaves the row: the arrows, a swipe and the edges move between the screens
+ * only, and the library is reached by a page link (`#library`). The dock and its hint are not drawn,
+ * and the root says where the page is (`data-panel-page`: "library" or the screen's index;
+ * `data-panel-screens`: how many; `data-panel-preview`: what each screen holds, host-preview.ts)
+ * for the host to show. Without the attribute nothing changes. A built-in tile is a page of its
+ * own there too (`BUILTIN_PAGES`): the host makes the new tab it asks for one of its own tabs.
+ */
+const HOST_NAV = typeof document !== "undefined" && document.documentElement.dataset.panelHost === "desktop";
 /** A built-in tile opens its page in a new tab, as an app's does; the phone app has no tabs, so there it opens over the page. */
 const BUILTIN_PAGES = !IN_PHONE_APP;
-// A built-in page fills its tab (styles.css `.page-mode`).
+// A built-in page fills its tab (styles.css `.page-mode`); inside a host, while a host page is in front (App's `front`).
 if (PAGE && typeof document !== "undefined") document.documentElement.classList.add("page-mode");
+
+/** The chat's default agent, before the Space's list is read. */
+const SPACE_ASSISTANT: AgentInfo = { id: "space/assistant", app: "space", name: "assistant", title: "Space Assistant", i18n: { zh: { title: "空间助手" } }, avatar: "/assistant.svg", appIcon: "✨", runtime: "claude" };
 
 export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   const { lang, t } = useLang();
@@ -129,6 +172,13 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   const [zoneHot, setZoneHot] = useState(false);
   // One floating panel at a time: opening one closes the others.
   const [panel, setPanel] = useState<Panel | null>(PAGE);
+  // Under a host (HOST_NAV): the built-in pages it has tabs for, mounted in this document, and the
+  // one in front (null: the screens or the library). host-pages.ts, docs/panel.md#built-in-pages-in-a-host.
+  const [hostPages, setHostPages] = useState<HostPage[]>([]);
+  const [front, setFront] = useState<string | null>(null);
+  const pageKey = useRef(0);
+  // The page this document shows: its address's in a browser's tab, the host page in front inside a host.
+  const pageShown = PAGE ?? (front ? (hostPages.find((p) => p.id === front)?.page ?? null) : null);
   const close = () => {
     // A built-in page has no launcher behind it: closing a window there goes back to the page
     // itself, and closing the page goes to the launcher.
@@ -153,9 +203,11 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguageSetting>(loadVoiceLanguage);
   const pet = prefs.petBuiltin && BUILTIN[prefs.petBuiltin] ? prefs.petBuiltin : DEFAULT_PET;
   const setPet = (name: string) => setPrefs((p) => savePrefs({ ...p, petBuiltin: name }));
-  const setsOpen = panel === "settings";
+  // Settings is open as a window (over the launcher, or a browser's tab of its own) or as a host's page.
+  const setsFloating = panel === "settings";
+  const setsOpen = setsFloating || hostPages.some((p) => p.page === "settings");
   useEffect(() => {
-    if (!setsOpen || PAGE) return;
+    if (!setsFloating || PAGE) return;
     // Escape goes one step back: out of the field being typed in, then from a page to its section,
     // then out of the settings. What is half typed is not lost to one key.
     const onKey = (e: KeyboardEvent) => {
@@ -166,7 +218,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [setsOpen]);
+  }, [setsFloating]);
   const settingsEscape = useRef<() => void>(() => setPanel(null));
   // An appearance draft is previewed while the settings are open, whichever section is shown, and dropped when they close.
   useEffect(() => {
@@ -178,8 +230,32 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     if (setsOpen) void loadAuth().then((s) => setHasAccount(s.mode === "builtin" && !!s.signedIn)).catch(() => {});
   }, [setsOpen]);
   const setSections: SettingsSection[] = ["general", "appearance", "models", "gateway", "automation", "feedback", "usage", "status", "packages", ...(hasAccount ? ["account" as const] : [])];
-  const [setSectionPicked, setSetSection] = useState<SettingsSection>(() => savedSection([...setSections, "account"]));
-  const setSection = setSections.includes(setSectionPicked) ? setSectionPicked : "general";
+  // What a host adds to the navigation (settings-host.ts; the desktop client's own sections), none in a browser.
+  const [hostSets, setHostSets] = useState(hostGroups);
+  const [hostRows, setHostRows] = useState(hostSlots);
+  useEffect(() => {
+    const read = () => {
+      setHostSets(hostGroups());
+      setHostRows(hostSlots());
+    };
+    window.addEventListener(HOST_EVENT, read);
+    read();
+    return () => window.removeEventListener(HOST_EVENT, read);
+  }, []);
+  // The section asked for: the page's address (`?section=`, read once and dropped from it, so a
+  // reload shows the section shown last), else the one shown last; shown as `shownSection` decides.
+  const [setSectionPicked, setSetSection] = useState<string>(() => {
+    const asked = pageSection(location.search);
+    if (asked) {
+      const q = new URLSearchParams(location.search);
+      q.delete("section");
+      history.replaceState(history.state, "", `${location.pathname}?${q.toString()}${location.hash}`);
+    }
+    return asked ?? savedSection() ?? "general";
+  });
+  const setSection = shownSection(setSectionPicked, setSections, hostSets);
+  const hostShown = hostItem(hostSets, setSection);
+  const ownSection = (hostShown ? "general" : setSection) as SettingsSection;
   const [settingsPage, setSettingsPageRaw] = useState<"appModels" | "tasks" | "events" | "usage" | "activity" | null>(null);
   // The app whose model page Settings shows: the Models section lists the apps itself, and a click
   // opens that app's page as the section's sub-page, so back returns to the list.
@@ -195,7 +271,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     setAppModelsApp(app);
     setSettingsPageRaw(app ? "appModels" : null);
   };
-  const pickSection = (s: SettingsSection) => {
+  const pickSection = (s: string) => {
     setSettingsPage(null);
     setSetSection(s);
     saveSection(s);
@@ -211,7 +287,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   /** The App Store as a tile opens it: a page in a new tab, over the page in the phone app. */
   const showStore = () => {
     recordOpen("builtin", "store", "panel");
-    if (BUILTIN_PAGES) window.open(pageHref("store"), "_blank", "noopener,noreferrer");
+    if (BUILTIN_PAGES) openPage(pageHref("store"));
     else setPanel("store");
   };
   const openTasks = () => setPanel("tasks");
@@ -221,6 +297,79 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     // A chat page's address follows the agent it shows, so a reload stays on it.
     if (PAGE === "chat") history.replaceState(history.state, "", chatHref(a.id));
   };
+  /**
+   * A host's built-in pages (HOST_NAV; host-pages.ts): one opened or brought to the front in this
+   * document, at once (no new tab, no request of its own but its data); closed; mounted afresh.
+   * A floating window closes as a page comes to the front (it belongs to the launcher).
+   */
+  const hostOpen = (search: string) => {
+    const key = ++pageKey.current;
+    const r = openHostPage([], search, key, chatAgent.id);
+    if (!r.id) return;
+    setHostPages((cur) => openHostPage(cur, search, key, chatAgent.id).pages);
+    const section = hostPageSection(search);
+    if (section) pickSection(section);
+    setPanel(null);
+    setFront(r.id);
+  };
+  const hostClose = (id: string) => {
+    setHostPages((cur) => cur.filter((p) => p.id !== id));
+    setFront((f) => (f === id ? null : f));
+  };
+  const hostReload = (id: string) => {
+    const key = ++pageKey.current;
+    setHostPages((cur) => reloadHostPage(cur, id, key));
+  };
+  /** Another agent picked on a chat page: the page follows it (its id and address), as a browser's chat page does. */
+  const hostChatSwitch = (p: HostPage, a: AgentInfo) => {
+    const id = `chat:${a.id}`;
+    const search = chatHref(a.id).slice(1);
+    setHostPages((cur) => cur.filter((x) => x.id !== id || x.key === p.key).map((x) => (x.key === p.key ? { ...x, id, search } : x)));
+    setFront((f) => (f === p.id ? id : f));
+  };
+  const hostLink = useRef<(l: HostPageLink) => void>(() => {});
+  hostLink.current = (l) => (l.do === "open" ? hostOpen(l.search) : l.do === "close" ? hostClose(l.id) : hostReload(l.id));
+  /** A built-in's page: a new tab in a browser, a page of this document inside a host. */
+  const openPage = (href: string) => (HOST_NAV ? hostOpen(href.slice(1)) : void window.open(href, "_blank", "noopener,noreferrer"));
+  /** The agent a chat page shows: the one its address names (on the machine chosen last), else the Space Assistant until the list is read. */
+  const chatAgentOf = (p: HostPage): AgentInfo => {
+    const ref = pageAgent(p.search);
+    const target = ref ? linkedAgent(agents, ref) : null;
+    if (!target) return SPACE_ASSISTANT;
+    const g = groupOf(groups, target);
+    return (target.peer && target.id === ref) || !g ? target : preferredMachine(g);
+  };
+  // Inside a host, every address of a built-in's page this document asks for (a tile's link, a
+  // widget's row, the box's Enter, a chat's "Open in a new tab", `window.open`) is shown in place.
+  const hostOpenRef = useRef(hostOpen);
+  hostOpenRef.current = hostOpen;
+  useEffect(() => {
+    if (!HOST_NAV) return;
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0) return;
+      const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
+      const search = a instanceof HTMLAnchorElement ? pageAddress(a.href, location.origin) : null;
+      if (!search) return;
+      e.preventDefault();
+      hostOpenRef.current(search);
+    };
+    const open0 = window.open;
+    window.open = ((url?: string | URL, ...rest: [string?, string?]) => {
+      const search = url ? pageAddress(String(url), location.origin) : null;
+      if (!search) return open0.call(window, url, ...rest);
+      hostOpenRef.current(search);
+      return null;
+    }) as typeof window.open;
+    document.addEventListener("click", onClick, true);
+    return () => {
+      document.removeEventListener("click", onClick, true);
+      window.open = open0;
+    };
+  }, []);
+  // A page in front fills the area (styles.css `.page-mode`), the screens under it out of the layout.
+  useEffect(() => {
+    if (HOST_NAV) document.documentElement.classList.toggle("page-mode", !!front);
+  }, [front]);
   /** A tile or library entry opens the agent on the machine chosen last time, else the local one. */
   const openAgent = (a: AgentInfo) => {
     const g = groupOf(groups, a);
@@ -259,12 +408,33 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   // fragment changes, then cleared, so the same link opens its window again. A chat link waits for
   // the agent list; its text joins the message field and is not sent.
   const [link, setLink] = useState<PanelLink | null>(null);
+  const [pageLink, setPageLink] = useState<PageLink | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   useEffect(() => {
-    const read = () => {
-      const l = parsePanelLink(location.hash);
+    const read = (e?: HashChangeEvent) => {
+      // The fragment this change set (two set at once are both read, each in its turn), else the address's.
+      const hash = e?.newURL ? new URL(e.newURL).hash : location.hash;
+      // A host's page command (`#page=…`, `#page-close=…`, `#page-reload=…`, host-pages.ts).
+      const h = HOST_NAV ? parseHostPageLink(hash) : null;
+      if (h) {
+        history.replaceState(history.state, "", location.pathname + location.search);
+        hostLink.current(h);
+        return;
+      }
+      const p = parsePageLink(hash);
+      if (p) {
+        history.replaceState(history.state, "", location.pathname + location.search);
+        // Inside a host, a page of the row (the library, a screen) comes to the front over any host page.
+        if (HOST_NAV) setFront(null);
+        // A new object each time: the same link twice still moves.
+        setPageLink({ ...p });
+        return;
+      }
+      const l = parsePanelLink(hash);
       if (!l) return;
       history.replaceState(history.state, "", location.pathname + location.search);
+      // A window over the launcher (as in a browser), so the launcher comes to the front.
+      if (HOST_NAV) setFront(null);
       setLink(l);
     };
     read();
@@ -276,6 +446,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     if (link.open !== "chat") {
       setLink(null);
       if (link.open === "orders" && link.order) setOrderFocus({ order: link.order, at: Date.now() });
+      if (link.open === "settings" && link.section) pickSection(link.section);
       setPanel(link.open);
       return;
     }
@@ -322,7 +493,12 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     void reload();
     const visible = () => { if (document.visibilityState === "visible") void reload(); };
     document.addEventListener("visibilitychange", visible);
-    return () => document.removeEventListener("visibilitychange", visible);
+    // Back from another window or tab of the same screen (no visibility change): the catalogue may have changed there.
+    window.addEventListener("focus", visible);
+    return () => {
+      document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("focus", visible);
+    };
   }, []);
 
   // Widgets: once on load, then every 5 minutes while visible; the server caches per widget refresh.
@@ -351,8 +527,8 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     };
   }, []);
 
-  // The inbox tile's badge: unread threads, once on load and every minute while visible; the inbox
-  // window reports every change it makes.
+  // The inbox tile's badge: unread threads, once on load, every minute while visible and when the
+  // page is shown or focused again; the inbox window reports every change it makes.
   const [inbox, setInbox] = useState<InboxSummary | null>(null);
   useEffect(() => {
     const pull = () => {
@@ -364,9 +540,12 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     pull();
     const t = setInterval(pull, 60_000);
     document.addEventListener("visibilitychange", pull);
+    // Back from another window or tab (threads read there): no visibility change, so on focus too.
+    window.addEventListener("focus", pull);
     return () => {
       clearInterval(t);
       document.removeEventListener("visibilitychange", pull);
+      window.removeEventListener("focus", pull);
     };
   }, []);
 
@@ -566,6 +745,19 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     window.scrollTo({ top: 0 });
   };
   const goToScreen = (id: string) => go(rows.findIndex((s) => s.id === id));
+  // The screen shown last, for a host's "back to the screens" (`#screen`) and Escape in its library.
+  const lastScreen = useRef(0);
+  if (pos >= 0) lastScreen.current = pos;
+  /**
+   * One page left or right, for the arrows, a swipe and the edges. Under a host that draws the
+   * library apart (HOST_NAV) the row is the screens only: the first and last screens are its ends,
+   * and the library moves nowhere.
+   */
+  const step = (by: number) => {
+    if (!HOST_NAV) return go(pos + by);
+    if (pos === -1) return;
+    go(Math.max(0, pos + by));
+  };
   /** The library, with Add pointed at `target`, the search focused when `search` is set, and in add mode when `add` is. */
   const openLibrary = (target = HOME, search = false, add = false) => {
     void pullUsage();
@@ -588,6 +780,21 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     setDir("from-right");
     setPos(made.screens.length - 1);
   };
+  // A page link (`#library`, `#screen=<n>`, `#new-screen`), once the screens are known.
+  useEffect(() => {
+    if (!pageLink || !screens) return;
+    setPageLink(null);
+    if (pageLink.to === "library") openLibrary();
+    else if (pageLink.to === "new-screen") newScreen();
+    else go(Math.min(pageLink.n === null ? lastScreen.current : pageLink.n - 1, screens.length - 1));
+  }, [pageLink, screens]);
+  // Where the page is, for a host that shows it (HOST_NAV).
+  useEffect(() => {
+    if (!HOST_NAV || !screens) return;
+    const root = document.documentElement;
+    root.dataset.panelPage = pos === -1 ? "library" : String(pos);
+    root.dataset.panelScreens = String(screens.length);
+  }, [pos, screens?.length]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   useEffect(() => setConfirmDelete(false), [pos, editing]);
   const deleteScreen = (id: string) => {
@@ -623,13 +830,13 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
 
   // Keys: ⌘K / Ctrl+K goes home and focuses the box there; ← and → move between screens and
   // Escape leaves the library, while nothing floats over the page and no field has the focus.
-  const floating = panel !== null || adding !== null || uninstalling !== null;
+  const floating = panel !== null || adding !== null || uninstalling !== null || front !== null;
   const focusOmnibox = () => {
     go(0);
     setOmniFocus((n) => n + 1);
   };
-  const keyState = useRef({ pos, floating, editing, go, focusOmnibox });
-  keyState.current = { pos, floating, editing, go, focusOmnibox };
+  const keyState = useRef({ pos, floating, editing, go, step, focusOmnibox });
+  keyState.current = { pos, floating, editing, go, step, focusOmnibox };
   useEffect(() => {
     const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
     const onKey = (e: KeyboardEvent) => {
@@ -643,10 +850,10 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       const emptySearch = e.target instanceof HTMLInputElement && e.target.classList.contains("lib-search") && !e.target.value;
       // Escape leaves edit mode, as the Done button does.
       if (e.key === "Escape" && k.editing && !k.floating) return setEditing(false);
-      if (e.key === "Escape" && k.pos === -1 && !k.floating && (emptySearch || !typing(e.target))) return k.go(0);
+      if (e.key === "Escape" && k.pos === -1 && !k.floating && (emptySearch || !typing(e.target))) return k.go(HOST_NAV ? Math.min(lastScreen.current, (screensRef.current?.length ?? 1) - 1) : 0);
       if (IN_PHONE_APP || k.floating || k.editing || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
-      if (e.key === "ArrowLeft") k.go(k.pos - 1);
-      else if (e.key === "ArrowRight") k.go(k.pos + 1);
+      if (e.key === "ArrowLeft") k.step(-1);
+      else if (e.key === "ArrowRight") k.step(1);
     };
     // A horizontal swipe moves one screen (phones and tablets have no edge to hover).
     let start: { x: number; y: number } | null = null;
@@ -660,7 +867,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       const dx = touch.clientX - start.x;
       const dy = touch.clientY - start.y;
       start = null;
-      if (Math.abs(dx) > 70 && Math.abs(dy) < Math.abs(dx) / 2) keyState.current.go(keyState.current.pos + (dx > 0 ? -1 : 1));
+      if (Math.abs(dx) > 70 && Math.abs(dy) < Math.abs(dx) / 2) keyState.current.step(dx > 0 ? -1 : 1);
     };
     document.addEventListener("keydown", onKey);
     document.addEventListener("touchstart", onStart, { passive: true });
@@ -740,7 +947,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       // A built-in this panel does not know (a newer client's) opens nothing rather than another one.
       if (!(BUILTINS as readonly string[]).includes(e.id)) return;
       const b = e.id as Builtin;
-      if (BUILTIN_PAGES) window.open(pageHref(b), "_blank", "noopener,noreferrer");
+      if (BUILTIN_PAGES) openPage(pageHref(b));
       else setPanel(b);
     }
   };
@@ -749,10 +956,45 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   // the screens' own tiles, and not in add mode.
   const builtinText = (b: Builtin) =>
     b === "store" ? { title: t("store.title"), blurb: t("store.blurb"), fallback: "🛍️" } : b === "orders" ? { title: t("orders.title"), blurb: t("orders.blurb"), fallback: "📜" } : b === "inbox" ? { title: t("inbox.title"), blurb: t("inbox.blurb"), fallback: "📥" } : b === "shortcuts" ? { title: t("sc.title"), blurb: t("sc.blurb"), fallback: "⚡" } : b === "terminal" ? { title: t("term.title"), blurb: t("term.blurb"), fallback: "⌨️" } : { title: t("settings.title"), blurb: t("settings.blurb"), fallback: "⚙️" };
+  // What each screen holds, for a host that draws previews of them (HOST_NAV; host-preview.ts).
+  useEffect(() => {
+    if (!HOST_NAV || !screens) return;
+    document.documentElement.dataset.panelPreview = JSON.stringify(hostPreview(screens, apps, agents, builtins, widgets, (b) => builtinText(b).title));
+  }, [screens, apps, agents, builtins, widgets, lang]);
   // A built-in page's tab is named after it, as an app's is.
   useEffect(() => {
     if (PAGE) document.title = `${PAGE === "chat" ? localized(lang, chatAgent).title : builtinText(PAGE).title} · ai-space`;
   }, [lang, chatAgent]);
+  // Which host pages are open and which is in front, for the host's tabs (HOST_NAV; host-pages.ts).
+  useEffect(() => {
+    if (!HOST_NAV) return;
+    const root = document.documentElement;
+    const title = (p: HostPage) => (p.page === "chat" ? localized(lang, chatAgentOf(p)).title : builtinText(p.page).title);
+    root.dataset.panelPages = JSON.stringify(hostPages.map((p) => ({ id: p.id, title: title(p), href: `/${p.search}` })));
+    if (front) root.dataset.panelFront = front;
+    else delete root.dataset.panelFront;
+  }, [hostPages, front, lang, agents]);
+  /** A host page's window: the built-in's own, the same component a browser's tab shows. */
+  const hostPageBody = (p: HostPage): React.ReactNode => {
+    const shown = front === p.id;
+    const onClose = () => hostClose(p.id);
+    switch (p.page) {
+      case "settings":
+        return settingsWindow(shown, onClose);
+      case "terminal":
+        return <Terminal open={shown} onClose={onClose} />;
+      case "inbox":
+        return <Inbox open={shown} onClose={onClose} onSummary={setInbox} />;
+      case "orders":
+        return <Orders open={shown} onClose={onClose} focus={null} />;
+      case "shortcuts":
+        return <Shortcuts open={shown} onClose={onClose} onOpenTasks={openTasks} />;
+      case "store":
+        return <Store open={shown} onClose={onClose} onChange={storeChanged} openUrl={appUrl} />;
+      case "chat":
+        return <Chat open={shown} agent={chatAgentOf(p)} agents={agents} apps={apps} onClose={onClose} onSwitch={(a) => hostChatSwitch(p, a)} session={loaded ? (pageSession(p.search) ?? undefined) : undefined} onTurnSettled={() => void reload()} />;
+    }
+  };
   const details = (key: string): React.ReactNode => {
     const e = parseKey(key);
     if (e?.kind === "builtin") {
@@ -846,6 +1088,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
         showPop={false}
         dragProps={drag}
         className="builtin"
+        entry={key}
         badge={b === "inbox" && inbox ? { n: inbox.unread, title: t("inbox.badge", { n: inbox.unread }) } : b === "store" && storeUpdates ? { n: storeUpdates, title: t("store.badge", { n: storeUpdates }) } : undefined}
       />
     );
@@ -864,6 +1107,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       showPop={false}
       dragProps={drag}
       stale={p.stale}
+      entry={key}
     />
   );
   const agentTile = (a: AgentInfo, key: string, onRemove: () => void, drag: DragProps) => (
@@ -880,6 +1124,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       dragProps={drag}
       corner={a.app !== "space" && a.appIcon !== a.avatar ? a.appIcon : undefined}
       className="agent"
+      entry={key}
     />
   );
   const renderScreen = (s: Screen) => {
@@ -988,114 +1233,22 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     onLang(next);
   };
 
-  settingsEscape.current = () => (settingsPage ? (settingsPage === "tasks" && tasksApp ? setTasksApp(null) : setSettingsPage(null)) : setPanel(null));
-
-  return (
-    <DirectContext.Provider value={direct}>
-      <Backdrop />
-      <div className={`shell${pos === -1 ? " wide" : ""}`}>
-        {/* A phone has no dock: its buttons head the page instead (ScreenNav.tsx). */}
-        {screens && !IN_PHONE_APP && !PAGE && <PhoneNav pos={pos} names={rows.map(screenName)} onGo={go} onNew={newScreen} onSearch={searchLibrary} />}
-        {pos === -1 ? (
-          <section className={`screen ${dir}`} key="library">
-            <h2>{t("screens.library")}</h2>
-            <Library
-              apps={apps}
-              agents={shownAgents}
-              widgets={widgets}
-              builtins={builtins}
-              builtinPages={BUILTIN_PAGES}
-              screens={rows}
-              screenName={screenName}
-              target={libTarget}
-              onTarget={setLibTarget}
-              addMode={libAdd}
-              onAddMode={setLibAdd}
-              onPin={pinEntry}
-              onUnpin={(key, screenId) => updateScreens((cur) => unpin(cur, screenId, key))}
-              onOpen={openEntry}
-              usage={usage}
-              onGoTo={goToScreen}
-              onAddLink={() => setAdding({ pinTo: null })}
-              focusSignal={libFocus}
-              theme={scheme}
-              details={prefs.noPop ? undefined : details}
-            />
-          </section>
-        ) : screen ? (
-          <section className={`screen ${dir}`} key={screen.id}>
-            {/* No visible titles: a screen is the page itself, and the dock says which one it is. */}
-            <h2 className="sr-only">{screenName(screen)}</h2>
-            {editing && (
-              <div className="screen-tools">
-                <button className="btn2 primary" onClick={() => setEditing(false)}>
-                  {t("screens.done")}
-                </button>
-                {screen.id !== HOME && <button className={`btn2${confirmDelete ? " danger" : ""}`} onClick={() => (confirmDelete ? deleteScreen(screen.id) : setConfirmDelete(true))}>
-                  {confirmDelete ? t("screens.deleteConfirm") : t("screens.delete")}
-                </button>}
-              </div>
-            )}
-            {screen.id === HOME && !editing && <Omnibox entries={entries} onOpen={openEntry} onAsk={askAssistant} focusSignal={omniFocus} onOpenShortcuts={openShortcuts} onOpenTasks={openTasks} onAgentIntent={askSkillAgent} />}
-            {screen.id === HOME && !editing && <CatalogWelcome onOpen={showStore} />}
-            {renderScreen(screen)}
-          </section>
-        ) : null}
-      </div>
-      {screens && !IN_PHONE_APP && !PAGE && <ScreenNav pos={pos} names={rows.map(screenName)} onGo={go} onNew={newScreen} onSearch={searchLibrary} />}
-      {layoutUnsaved && (
-        <div className="lib-toast" role="alert">
-          <span>{t("screens.notSaved")}</span>
-          <button onClick={retryLayout}>{t("screens.retrySave")}</button>
-        </div>
-      )}
-      {!prefs.noPet && !PAGE && <Pet name={pet} />}
-      {uninstalling && (
-        <UninstallForm
-          app={uninstalling}
-          onClose={() => setUninstalling(null)}
-          onDone={() => {
-            setUninstalling(null);
-            reload();
-          }}
-        />
-      )}
-      {adding && (
-        <AddForm
-          onClose={() => setAdding(null)}
-          onOpenStore={() => {
-            setAdding(null);
-            showStore();
-          }}
-          onSaved={(app) => {
-            if (app && adding.pinTo) pinEntry(entryKey("app", app.id), adding.pinTo);
-            setAdding(null);
-            reload();
-          }}
-          onCreated={(made) => {
-            if (adding.pinTo) pinEntry(entryKey("app", made.app), adding.pinTo);
-            setAdding(null);
-            reload();
-            // The template is installed; the assistant now builds what was asked for (docs/app-studio.md).
-            askAssistant(t("create.ask", { name: made.app, what: made.description }));
-          }}
-        />
-      )}
-      {setsOpen && (
-        <div className="overlay top" onClick={close}>
+  /** The Settings window: over the launcher, the whole page in a browser's tab of its own, or a host's page (`shown` while in front). */
+  const settingsWindow = (shown: boolean, onClose: () => void) => (
+        <div className={`overlay top${shown ? "" : " off"}`} onClick={onClose}>
           <div className="panel settings" role="dialog" aria-label={t("settings.title")} onClick={(e) => e.stopPropagation()}>
             <div className="panel-head">
               <b>{t("settings.title")}</b>
-              <button className="set-close" title={t("common.close")} aria-label={t("common.close")} onClick={close}>
+              <button className="set-close" title={t("common.close")} aria-label={t("common.close")} onClick={onClose}>
                 ✕
               </button>
             </div>
             <div className="setlayout">
-              <SettingsNav sections={setSections} current={setSection} onPick={pickSection} t={t} />
+              <SettingsNav sections={setSections} current={setSection} onPick={pickSection} t={t} groups={hostSets} />
               <div className="setbody" key={settingsPage ?? setSection}>
                 {settingsPage ? <>
                   <button className="setpage-back" onClick={() => (settingsPage === "tasks" && tasksApp ? setTasksApp(null) : setSettingsPage(null))}>
-                    <span aria-hidden="true">‹</span> {settingsPage === "tasks" && tasksApp ? t("tasks.title") : t(SECTION_LABEL[setSection])}
+                    <span aria-hidden="true">‹</span> {settingsPage === "tasks" && tasksApp ? t("tasks.title") : t(SECTION_LABEL[ownSection])}
                   </button>
                   {settingsPage === "usage" && <Usage />}
                   {settingsPage === "activity" && <Activity nameOf={nameOf} />}
@@ -1103,7 +1256,8 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
                   {settingsPage === "tasks" && <Tasks open embedded onClose={close} selected={tasksApp} onSelect={setTasksApp} />}
                   {settingsPage === "events" && <Events />}
                 </> : <>
-                <h3 className="setpage-title">{t(SECTION_LABEL[setSection])}</h3>
+                <h3 className="setpage-title">{hostShown ? hostShown.item.title : t(SECTION_LABEL[ownSection])}</h3>
+                {hostShown && <HostSection key={setSection} section={setSection} asked={setSectionPicked} />}
                 {setSection === "general" && (
                   <div className="setcard">
                     <label className="setrow">
@@ -1115,6 +1269,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
                       <input type="checkbox" role="switch" checked={!prefs.noPet} onChange={() => togglePref("noPet")} />
                     </label>
                     {!prefs.noPet && <PetField pet={pet} onPet={setPet} />}
+                    <HostRows slot="general/pet" slots={hostRows} />
                     <label className="setrow">
                       {t("settings.widgets")}
                       <input type="checkbox" role="switch" checked={!prefs.noWidget} onChange={() => togglePref("noWidget")} />
@@ -1160,6 +1315,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
                         ))}
                       </select>
                     </label>
+                    <HostRows slot="general" slots={hostRows} />
                   </div>
                 )}
                 {setSection === "appearance" && (
@@ -1227,7 +1383,108 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
             </div>
           </div>
         </div>
+  );
+
+  settingsEscape.current = () => (settingsPage ? (settingsPage === "tasks" && tasksApp ? setTasksApp(null) : setSettingsPage(null)) : setPanel(null));
+
+  return (
+    <DirectContext.Provider value={direct}>
+      <Backdrop />
+      <div className={`shell${pos === -1 ? " wide" : ""}`}>
+        {/* A phone has no dock: its buttons head the page instead (ScreenNav.tsx). */}
+        {screens && !IN_PHONE_APP && !pageShown && !HOST_NAV && <PhoneNav pos={pos} names={rows.map(screenName)} onGo={go} onNew={newScreen} onSearch={searchLibrary} />}
+        {pos === -1 ? (
+          <section className={`screen ${dir}`} key="library">
+            <h2>{t("screens.library")}</h2>
+            <Library
+              apps={apps}
+              agents={shownAgents}
+              widgets={widgets}
+              builtins={builtins}
+              builtinPages={BUILTIN_PAGES}
+              screens={rows}
+              screenName={screenName}
+              target={libTarget}
+              onTarget={setLibTarget}
+              addMode={libAdd}
+              onAddMode={setLibAdd}
+              onPin={pinEntry}
+              onUnpin={(key, screenId) => updateScreens((cur) => unpin(cur, screenId, key))}
+              onOpen={openEntry}
+              usage={usage}
+              onGoTo={goToScreen}
+              onAddLink={() => setAdding({ pinTo: null })}
+              focusSignal={libFocus}
+              theme={scheme}
+              details={prefs.noPop ? undefined : details}
+            />
+          </section>
+        ) : screen ? (
+          <section className={`screen ${dir}`} key={screen.id}>
+            {/* No visible titles: a screen is the page itself, and the dock says which one it is. */}
+            <h2 className="sr-only">{screenName(screen)}</h2>
+            {editing && (
+              <div className="screen-tools">
+                <button className="btn2 primary" onClick={() => setEditing(false)}>
+                  {t("screens.done")}
+                </button>
+                {screen.id !== HOME && <button className={`btn2${confirmDelete ? " danger" : ""}`} onClick={() => (confirmDelete ? deleteScreen(screen.id) : setConfirmDelete(true))}>
+                  {confirmDelete ? t("screens.deleteConfirm") : t("screens.delete")}
+                </button>}
+              </div>
+            )}
+            {screen.id === HOME && !editing && <Omnibox entries={entries} onOpen={openEntry} onAsk={askAssistant} focusSignal={omniFocus} onOpenShortcuts={openShortcuts} onOpenTasks={openTasks} onAgentIntent={askSkillAgent} />}
+            {screen.id === HOME && !editing && <CatalogWelcome onOpen={showStore} />}
+            {renderScreen(screen)}
+          </section>
+        ) : null}
+      </div>
+      {screens && !IN_PHONE_APP && !pageShown && <ScreenNav pos={pos} names={rows.map(screenName)} onGo={go} onNew={newScreen} onSearch={searchLibrary} hostNav={HOST_NAV} />}
+      {layoutUnsaved && (
+        <div className="lib-toast" role="alert">
+          <span>{t("screens.notSaved")}</span>
+          <button onClick={retryLayout}>{t("screens.retrySave")}</button>
+        </div>
       )}
+      {!prefs.noPet && !pageShown && <Pet name={pet} />}
+      {uninstalling && (
+        <UninstallForm
+          app={uninstalling}
+          onClose={() => setUninstalling(null)}
+          onDone={() => {
+            setUninstalling(null);
+            reload();
+          }}
+        />
+      )}
+      {adding && (
+        <AddForm
+          onClose={() => setAdding(null)}
+          onOpenStore={() => {
+            setAdding(null);
+            showStore();
+          }}
+          onSaved={(app) => {
+            if (app && adding.pinTo) pinEntry(entryKey("app", app.id), adding.pinTo);
+            setAdding(null);
+            reload();
+          }}
+          onCreated={(made) => {
+            if (adding.pinTo) pinEntry(entryKey("app", made.app), adding.pinTo);
+            setAdding(null);
+            reload();
+            // The template is installed; the assistant now builds what was asked for (docs/app-studio.md).
+            askAssistant(t("create.ask", { name: made.app, what: made.description }));
+          }}
+        />
+      )}
+      {panel === "settings" && settingsWindow(true, close)}
+      {/* The built-in pages a host has tabs for (HOST_NAV): mounted while their tab exists, the one in front shown. */}
+      {HOST_NAV && hostPages.map((p) => (
+        <PageContext.Provider key={p.key} value={{ page: p.page, search: p.search }}>
+          {hostPageBody(p)}
+        </PageContext.Provider>
+      ))}
       <Tasks open={panel === "tasks"} onClose={close} onBack={openSettings} />
       <Terminal open={panel === "terminal"} onClose={close} />
       <Inbox open={panel === "inbox"} onClose={close} onSummary={setInbox} />

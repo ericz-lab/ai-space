@@ -8,7 +8,6 @@ set -eu
 cd "$(dirname "$0")/.."
 
 [ "$(uname -s)" = Darwin ] || { echo "the iOS client builds on macOS only" >&2; exit 1; }
-. scripts/sources.sh
 
 CONFIG=${CONFIG:-debug}
 APP=build/AISpace.app
@@ -34,22 +33,23 @@ xcrun swiftc $FLAGS -parse-as-library -swift-version 5 -module-name AISpace \
   -target "$(uname -m)-apple-ios17.0-macabi" -sdk "$SDK" \
   -Fsystem "$IOS/System/Library/Frameworks" -I "$IOS/usr/lib/swift" -L "$IOS/usr/lib/swift" -L "$IOS/usr/lib" \
   -I "$SWIFTTERM_DIR" "$SWIFTTERM_DIR/SwiftTerm.o" \
-  $SHARED $(find AISpace -name '*.swift' | sort) \
+  $(find AISpace -name '*.swift' | sort) \
   -o "$APP/Contents/MacOS/AISpace"
 
 # The Info.plist is Xcode's, with build settings in it; fill them in and add what a Mac bundle needs.
 sed -e 's/$(EXECUTABLE_NAME)/AISpace/' -e 's/$(PRODUCT_BUNDLE_IDENTIFIER)/dev.ai-space.ios/' \
-    -e 's/$(MARKETING_VERSION)/0.3.10/' -e 's/$(CURRENT_PROJECT_VERSION)/1/' AISpace/Info.plist > "$APP/Contents/Info.plist"
+    -e 's/$(MARKETING_VERSION)/0.4.0/' -e 's/$(CURRENT_PROJECT_VERSION)/1/' AISpace/Info.plist > "$APP/Contents/Info.plist"
 PB=/usr/libexec/PlistBuddy
 $PB -c "Delete :LSRequiresIPhoneOS" "$APP/Contents/Info.plist"
 $PB -c "Add :LSMinimumSystemVersion string 14.0" "$APP/Contents/Info.plist"
 $PB -c "Add :UIDeviceFamily array" -c "Add :UIDeviceFamily:0 integer 2" "$APP/Contents/Info.plist"
 $PB -c "Add :CFBundleSupportedPlatforms array" -c "Add :CFBundleSupportedPlatforms:0 string MacOSX" "$APP/Contents/Info.plist"
 $PB -c "Add :NSHighResolutionCapable bool true" "$APP/Contents/Info.plist"
-# The Mac client owns aispace:// on a Mac; this build must not take its links.
+# The desktop client owns aispace:// on a Mac; this build must not take its links.
 $PB -c "Delete :CFBundleURLTypes" "$APP/Contents/Info.plist"
 
-cp AISpace/Resources/Logo.png "$PET_SHEET" "$APP/Contents/Resources/"
+# The desk pet's sheet is the panel's own (src/web/public).
+cp AISpace/Resources/Logo.png ../../src/web/public/pet-claude.webp "$APP/Contents/Resources/"
 cp -R AISpace/Resources/*.lproj "$APP/Contents/Resources/"
 
 codesign --force --timestamp=none --sign - "$APP"

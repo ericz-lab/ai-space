@@ -12,14 +12,18 @@ import {
   type ServiceDeps,
   ServiceError,
   planUninstall,
+  releaseInstaller,
   renderServerPlist,
   renderServerUnit,
   runUninstall,
+  rootOfUnit,
+  serviceInfo,
   serviceInstall,
   serviceRemove,
   serviceRestart,
   serviceStatus,
   serviceWorkspace,
+  userPathScript,
   workspaceOfUnit,
 } from "./service.ts";
 import { PLIST_HEAD, plistString } from "./services/plist.ts";
@@ -290,5 +294,88 @@ describe("uninstall", () => {
     expect(await Bun.file(join(t.ws, ".env")).exists()).toBe(false);
     expect(await Bun.file(join(t.code, "deploy", "ai-space.service")).exists()).toBe(true);
     expect(t.ran).toContain("launchctl disable gui/501/ai.space.server");
+  });
+});
+
+describe("info", () => {
+  /** A release installation under `<home>/.local/share/ai-space`, as release/install.sh lays it out. */
+  async function release(home: string, version = "1.2.0") {
+    const prefix = join(home, ".local", "share", "ai-space");
+    const dir = join(prefix, "releases", version);
+    await mkdir(join(dir, "deploy"), { recursive: true });
+    await Bun.write(join(dir, "deploy", "ai-space.service"), template);
+    await Bun.write(join(dir, "RELEASE.json"), JSON.stringify({ product: "ai-space", edition: "server", version, commit: "c0ffee", os: "linux", arch: "x64" }));
+    await symlink(join("releases", version), join(prefix, "current"));
+    return { prefix, current: join(prefix, "current") };
+  }
+
+  test("no unit: not installed, no source, the workspace's port", async () => {
+    const { d, ws } = await deps("linux");
+    await mkdir(ws, { recursive: true });
+    await Bun.write(join(ws, ".env"), "SPACE_PORT=8711\n");
+    const i = await serviceInfo(d);
+    expect(i).toMatchObject({ installed: false, workspace: ws, port: 8711 });
+    expect(i.source).toBeUndefined();
+    expect(i.root).toBeUndefined();
+  });
+
+  for (const platform of ["linux", "darwin"] as const) {
+    test.skipIf(!CAN_SYMLINK)(`${platform}: a unit that runs <prefix>/current is a release, with its RELEASE.json`, async () => {
+      const t = await deps(platform);
+      const r = await release(t.home);
+      await serviceInstall({ ...t.d, root: r.current, bun: join(r.current, "runtime", "bun") });
+      t.ran.length = 0;
+      const i = await serviceInfo({ ...t.d, root: "/nowhere" });
+      expect(i).toMatchObject({ installed: true, source: "release", root: r.current, prefix: await realpath(r.prefix), release: { version: "1.2.0", commit: "c0ffee" }, port: 8700 });
+      // Read only: the manager is asked, nothing is started, stopped or written.
+      expect(t.ran.every((c) => / (show|print|print-disabled|is-system-running)\b/.test(c) || c.startsWith("launchctl print"))).toBe(true);
+    });
+
+    test(`${platform}: a unit that runs a checkout is managed from source`, async () => {
+      const t = await deps(platform);
+      await Bun.write(join(t.code, "package.json"), "{}");
+      await serviceInstall(t.d);
+      expect(await serviceInfo(t.d)).toMatchObject({ installed: true, source: "checkout", root: t.code });
+    });
+  }
+
+  test.skipIf(!CAN_SYMLINK)("a release run from its own directory and not through current, or a directory that is gone, is unknown", async () => {
+    const t = await deps("linux");
+    const r = await release(t.home);
+    await serviceInstall({ ...t.d, root: join(r.prefix, "releases", "1.2.0") });
+    expect(await serviceInfo(t.d)).toMatchObject({ installed: true, source: "unknown" });
+    await serviceInstall({ ...t.d, root: join(t.home, "gone") }).catch(() => {});
+    await Bun.write(join(t.units, SERVER_UNIT), renderServerUnit(template, { root: join(t.home, "gone"), bun: t.d.bun, workspace: t.ws, home: t.home }));
+    expect(await serviceInfo(t.d)).toMatchObject({ installed: true, source: "unknown", root: join(t.home, "gone") });
+  });
+
+  test("reads the root back from each system's unit", () => {
+    const u = { root: "/opt/a&b/current", bun: "/opt/a&b/current/runtime/bun", workspace: "/w", home: "/h" };
+    expect(rootOfUnit(renderServerUnit(template, u), "linux", "/h")).toBe(u.root);
+    expect(rootOfUnit(template, "linux", "/h")).toBe("/h/.ai-space/core");
+    expect(rootOfUnit(renderServerPlist(u), "darwin", "/h")).toBe(u.root);
+    expect(rootOfUnit('@echo off\r\ncd /d "C:\\Users\\a%%b\\ai-space\\current"\r\n', "win32", "C:\\Users\\a")).toBe("C:\\Users\\a%b\\ai-space\\current");
+  });
+});
+
+// Moved from release/get-ps1.test.ts when the one-command installers were retired.
+describe("a Server archive's installer and the Windows user Path", () => {
+  test("space upgrade runs the installer its system can run", () => {
+    expect(releaseInstaller("linux", {})).toMatchObject({ asset: "install.sh" });
+    expect(releaseInstaller("darwin", {}).argv("/tmp/install.sh")).toEqual(["bash", "/tmp/install.sh"]);
+    const w = releaseInstaller("win32", { SystemRoot: "C:\\Windows" });
+    expect(w.asset).toBe("install.ps1");
+    expect(w.argv("C:\\t\\install.ps1").slice(1)).toEqual(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\t\\install.ps1"]);
+    expect(w.argv("x")[0]).toEndWith("powershell.exe");
+  });
+
+  test("the user's Path is changed only when the directory is to be added or removed, in the registry's own form", () => {
+    const add = userPathScript("add", "C:\\Users\\o'brien\\ai-space\\bin");
+    expect(add).toContain("$dir = 'C:\\Users\\o''brien\\ai-space\\bin'");
+    expect(add).toContain("'DoNotExpandEnvironmentNames'");
+    expect(add).toContain("if (-not $has) { $key.SetValue('Path'");
+    expect(add).not.toContain("GetEnvironmentVariable('Path'");
+    const remove = userPathScript("remove", "C:\\p\\bin");
+    expect(remove).toContain("if ($has) { $key.SetValue('Path', (@($parts | Where-Object { $_ -ne $dir }) -join ';'), $kind) }");
   });
 });

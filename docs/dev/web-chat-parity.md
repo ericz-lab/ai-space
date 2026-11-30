@@ -1,5 +1,7 @@
 # Web parity review, 2026-10-18
 
+A historical note: the native Mac client it compares with was removed on 2026-11-28; the desktop client is now the web panel in Electron ([electron-desktop.md](../electron-desktop.md)).
+
 Review scope: the 20 commits ending at `0495cf0`, before this follow-up. The goal is consistent chat behavior across the Mac and Web clients, without moving native installation or service management into the browser.
 
 | Commit | Web impact and disposition |

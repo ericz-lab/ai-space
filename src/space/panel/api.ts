@@ -35,7 +35,7 @@ import type { SpaceMood } from "./mood.ts";
  *   POST   /api/widgets/:app/:name/action   { action, value? }: forwards a declared action to the widget's source, answers the fresh card
  *   POST   /api/widgets/:app/:name/refresh  drops the widget's cache and answers the fresh card (local widgets only)
  *   GET    /api/pets                     the desk pets apps declare (docs/app-spec.md#pets)
- *   GET    /api/pets/mood                the Space's mood for the panel's own pet and the native clients' (docs/app-spec.md#space-mood)
+ *   GET    /api/pets/mood                the Space's mood for the panel's own pet and the clients' (docs/app-spec.md#space-mood)
  *   GET    /api/pets/:app/:name/sheet    a pet's sprite sheet, proxied from its source
  *   GET    /api/pets/:app/:name/mood     what the pet does now, from its mood source
  *   GET    /api/panel/layout             order + hidden

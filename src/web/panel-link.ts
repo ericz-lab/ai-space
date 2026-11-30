@@ -1,5 +1,6 @@
 import type { AgentInfo } from "./api.ts";
 import { groupKeyOf } from "./agent-groups.ts";
+import { isSectionName } from "./settings-host.ts";
 
 /**
  * Links into the panel (docs/panel.md#panel-links): the address's fragment names a window to open
@@ -12,7 +13,8 @@ import { groupKeyOf } from "./agent-groups.ts";
 export type PanelLink =
   | { open: "chat"; agent: string | null; text: string }
   | { open: "orders"; order?: number }
-  | { open: "inbox" | "terminal" | "settings" | "shortcuts" | "store" };
+  | { open: "settings"; section?: string }
+  | { open: "inbox" | "terminal" | "shortcuts" | "store" };
 
 const WINDOWS = ["inbox", "terminal", "settings", "shortcuts", "store", "orders"] as const;
 
@@ -32,6 +34,15 @@ export function parsePanelPage(search: string): PanelPage | "chat" | null {
 }
 /** The agent a chat page names; null for any other page, and for a chat page that names none. */
 export const pageAgent = (search: string) => (parsePanelPage(search) === "chat" ? new URLSearchParams(search).get("agent")?.trim() || null : null);
+/**
+ * The section a Settings page names (`/?page=settings&section=models`, a host's
+ * `section=client:voice`); null for any other page, and for one that names none or a malformed one.
+ */
+export const pageSection = (search: string) => {
+  if (parsePanelPage(search) !== "settings") return null;
+  const s = new URLSearchParams(search).get("section");
+  return isSectionName(s) ? s : null;
+};
 /** The session a chat page resumes; null when it names none. */
 export const pageSession = (search: string) => (parsePanelPage(search) === "chat" ? new URLSearchParams(search).get("session")?.trim() || null : null);
 /** The page this tab was opened as; null in the launcher, and outside a browser. */
@@ -54,8 +65,31 @@ export function parsePanelLink(hash: string): PanelLink | null {
     const id = Number(params.get("order"));
     return Number.isInteger(id) && id > 0 ? { open: "orders", order: id } : null;
   }
+  // `#settings=<section>` opens Settings on that section (a Space's, or a host's `client:voice`).
+  if (first === "settings") {
+    const section = params.get("settings");
+    if (!section) return { open: "settings" };
+    return isSectionName(section) ? { open: "settings", section } : null;
+  }
   const name = WINDOWS.find((w) => w === first);
   return name && !params.get(name) ? { open: name } : null;
+}
+
+/**
+ * Links to a page of the row (docs/panel.md#panel-links), for a host that draws its own way between
+ * them (the desktop client's bar): `#library`, `#screen=<n>` (1 is home; `#screen` alone leaves the
+ * library for the screen shown last), and `#new-screen`, which makes an empty screen and shows it.
+ * Cleared once read, as the window links are.
+ */
+export type PageLink = { to: "library" } | { to: "screen"; n: number | null } | { to: "new-screen" };
+
+export function parsePageLink(hash: string): PageLink | null {
+  const raw = hash.startsWith("#") ? hash.slice(1) : hash;
+  if (raw === "library") return { to: "library" };
+  if (raw === "new-screen") return { to: "new-screen" };
+  if (raw === "screen") return { to: "screen", n: null };
+  const m = /^screen=([1-9]\d{0,2})$/.exec(raw);
+  return m ? { to: "screen", n: Number(m[1]) } : null;
 }
 
 /**

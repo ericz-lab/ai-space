@@ -35,7 +35,13 @@ async function openApp(app: string, path = "/"): Promise<(p: string) => Promise<
   return (p: string) => fetch(`http://127.0.0.1:${gatewayPort}${p}`, { headers: { host, cookie } });
 }
 
-beforeAll(async () => {
+/**
+ * The Space, started once: a Space's init and start take more than a hook's 5 s on a Windows runner,
+ * so the hook only starts it and each test (60 s) waits for it. A hook that timed out kept polling with
+ * the global fetch, which the next file's test (src/web/run-follow.test.ts) replaces.
+ */
+let ready: Promise<void> = Promise.resolve();
+async function start(): Promise<void> {
   root = await mkdtemp(join(tmpdir(), "space-studio-"));
   const port = await freePort();
   gatewayPort = await freePort();
@@ -44,19 +50,27 @@ beforeAll(async () => {
   expect(await init.exited).toBe(0);
   proc = Bun.spawn([process.execPath, join(REPO, "src", "index.ts")], { env, stdout: "ignore", stderr: "ignore" });
   base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; ; i++) {
     if ((await fetch(`${base}/healthz`).catch(() => undefined))?.ok) break;
+    if (i >= 450) throw new Error("the Space did not answer /healthz in 45 s");
     await Bun.sleep(100);
   }
+}
+
+beforeAll(() => {
+  ready = start();
+  ready.catch(() => {});
 });
 
 afterAll(async () => {
+  await ready.catch(() => {});
   proc?.kill("SIGTERM");
   await proc?.exited;
   await rm(root, { recursive: true, force: true });
 });
 
 test("make an app, open it, change it, build it again", async () => {
+  await ready;
   const made = await api("/api/studio/apps", { method: "POST", body: JSON.stringify({ name: "notes", title: "Notes", description: "Keep short notes." }) });
   const body = (await made.json()) as { ok: boolean; dir: string; build: { version: string; action: string } };
   expect(body).toMatchObject({ ok: true, build: { version: "0.1.0", action: "installed" } });
@@ -90,6 +104,7 @@ test("make an app, open it, change it, build it again", async () => {
 }, 60_000);
 
 test("a broken source is refused with the reason, and nothing installed changes", async () => {
+  await ready;
   const made = (await (await api("/api/studio/apps", { method: "POST", body: JSON.stringify({ name: "broken" }) })).json()) as { dir: string };
   await Bun.write(join(made.dir, "space.yaml"), "spec: 2\nname: broken\n");
   const r = await api("/api/studio/apps/broken/build", { method: "POST" });

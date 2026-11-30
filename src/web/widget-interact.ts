@@ -1,7 +1,7 @@
 import type { WidgetInfo } from "./api.ts";
 
 // What a widget card does when it is touched (docs/app-spec.md#views-copy-and-actions). The rules
-// that need no browser live in widget-rules.ts, shared with the Linux client; the rest is here.
+// that need no browser live in widget-rules.ts; the rest is here.
 
 export { type Change, blockChanges, nearestIndex, pagesOf, swipePage } from "./widget-rules.ts";
 

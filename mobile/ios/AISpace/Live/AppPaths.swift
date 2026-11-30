@@ -11,7 +11,7 @@ enum AppPaths {
             return URL(fileURLWithPath: dir, isDirectory: true)
         }
         #endif
-        // The bundle id keeps a Mac Catalyst build, which is not sandboxed, apart from the Mac client's files.
+        // The bundle id keeps a Mac Catalyst build, which is not sandboxed, apart from other apps' files.
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(bundleID, isDirectory: true)
     }

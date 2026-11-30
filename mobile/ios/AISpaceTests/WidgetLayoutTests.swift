@@ -5,7 +5,7 @@ import Testing
 #endif
 
 /// The stepless widget layout, case for case as the web panel's src/web/widget-layout.test.ts, so the
-/// web and every native client place the same cards in the same boxes. The Mac and the iPhone both run it.
+/// web and the phone place the same cards in the same boxes.
 
 private typealias L = WidgetLayout
 private func F(_ w: Double, _ h: Double) -> WidgetFrame { WidgetFrame(w: w, h: h) }

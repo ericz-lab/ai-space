@@ -2,9 +2,9 @@
 // fixed gap, wrapped into rows. Each card has a frame `{ w, h }`: `w` a fraction of the area's width,
 // `h` a height in px. A card `w` wide is `w * (W + GAP) - GAP` px in an area `W` wide, so fractions
 // that sum to 1 fill a row exactly with `GAP` between the cards at any width. Every card of a row
-// takes the row's height, the largest `h` in it, and rows are `GAP` apart. The page's bundle, the
-// tests and the Linux client (desktop/linux/src/core/widget-area.ts, run by GJS) share this file; it
-// imports nothing and uses no browser global.
+// takes the row's height, the largest `h` in it, and rows are `GAP` apart. The page's bundle and the
+// tests share this file, and the iPhone client ports it (mobile/ios/AISpace/Core/WidgetLayout.swift);
+// it imports nothing and uses no browser global.
 
 export const GAP = 20;
 export const MIN_W = 200;

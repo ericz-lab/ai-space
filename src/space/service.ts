@@ -394,6 +394,84 @@ export async function serviceStatus(d: ServiceDeps): Promise<ServiceStatus> {
   };
 }
 
+/** The code an installed unit runs (its working directory), read back from its text. */
+export function rootOfUnit(text: string, platform: ServicePlatform, home: string): string | undefined {
+  if (platform === "win32") {
+    const m = /^cd \/d "(.*)"\r?$/m.exec(text);
+    return m ? m[1]!.replace(/%%/g, "%") : undefined;
+  }
+  if (platform === "darwin") {
+    const m = /<key>WorkingDirectory<\/key>\s*<string>([^<]*)<\/string>/.exec(text);
+    return m ? m[1]!.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&") : undefined;
+  }
+  const m = /^WorkingDirectory=(.+)$/m.exec(text);
+  return m ? m[1]!.trim().replace(/^%h(?=$|\/)/, home) : undefined;
+}
+
+/**
+ * What the installed unit runs:
+ * - `release`: `<prefix>/current` of a release installation (release/install.sh, install.ps1: the
+ *   layout AI Space Desktop and the retired one-command installer both make);
+ * - `checkout`: a source tree (deploy/install.sh, a git-push deploy), managed from source;
+ * - `unknown`: a directory that is neither, or is gone.
+ */
+export type ServiceSource = "release" | "checkout" | "unknown";
+
+export type ServiceInfo = {
+  platform: ServicePlatform;
+  manager: ServiceStatus["manager"];
+  name: string;
+  file: string;
+  /** The unit's file exists for this user. */
+  installed: boolean;
+  running: boolean;
+  enabled: boolean;
+  pid: number;
+  /** The directory the unit runs, as the unit spells it; absent without a unit. */
+  root?: string;
+  source?: ServiceSource;
+  /** With `source: release`: the program directory, whose `current` the unit runs. */
+  prefix?: string;
+  /** With `source: release`: its `RELEASE.json`. */
+  release?: ReleaseInfo;
+  workspace: string;
+  /** The port the workspace's `.env` names, else 8700. */
+  port: number;
+  logs: string;
+};
+
+/** `SPACE_PORT` of a workspace's `.env`, else 8700: where its service answers. */
+export async function workspacePort(workspace: string): Promise<number> {
+  const text = await Bun.file(join(workspace, ".env")).text().catch(() => "");
+  const raw = /^SPACE_PORT=(.*)$/m.exec(text)?.[1]?.replace(/["'\s]/g, "") ?? "";
+  const port = Number(raw);
+  return /^\d{1,5}$/.test(raw) && port >= 1 && port <= 65535 ? port : 8700;
+}
+
+/**
+ * `space service info`: the installed unit and what it runs, read only (docs/cli.md). AI Space
+ * Desktop decides by it whether it may manage the Server on this computer: only one that runs from
+ * a release's `current` (docs/electron-desktop.md#this-computers-space).
+ */
+export async function serviceInfo(d: ServiceDeps): Promise<ServiceInfo> {
+  const s = await serviceStatus(d);
+  const port = await workspacePort(s.workspace);
+  const base: ServiceInfo = { platform: d.platform, manager: s.manager, name: s.name, file: s.file, installed: s.installed, running: s.running, enabled: s.enabled, pid: s.pid, workspace: s.workspace, port, logs: s.logs };
+  if (!s.installed) return base;
+  const text = await Bun.file(d.platform === "win32" ? launcherOf(s.file) : s.file).text().catch(() => "");
+  const root = rootOfUnit(text, d.platform, d.home);
+  if (!root) return { ...base, source: "unknown" };
+  const prefix = await releasePrefix(root);
+  const same = async (a: string, b: string) => (await realpath(a).catch(() => resolve(a))) === (await realpath(b).catch(() => resolve(b)));
+  // The unit names `current` itself, so an upgrade that moves the link moves the service with it.
+  if (prefix && basename(resolve(root)) === "current" && (await same(root, join(prefix, "current")))) {
+    const release = await readRelease(await realpath(root).catch(() => root));
+    return { ...base, root, source: "release", prefix, ...(release ? { release } : {}) };
+  }
+  const checkout = (await exists(join(root, ".git"))) || ((await exists(join(root, "package.json"))) && !(await exists(join(root, "RELEASE.json"))));
+  return { ...base, root, source: checkout ? "checkout" : "unknown" };
+}
+
 async function server(d: ServiceDeps, verb: string): Promise<{ h: Handle; p: ServicePaths }> {
   const c = await current(d);
   // There was no Local edition on Windows.

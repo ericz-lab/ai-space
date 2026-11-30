@@ -1,0 +1,22 @@
+/* Settings › Voice (Voice.tsx), in the panel's settings cards. Every class starts with voice-. */
+.voice-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-right: 12px; }
+.voice-label small { font-size: 12px; font-weight: 400; color: var(--muted); line-height: 1.35; }
+.voice-muted { color: var(--muted); font-size: 13px; text-align: right; }
+.voice-warn { color: var(--tone-warning); }
+.voice-note { margin-top: 12px !important; }
+.voice-command {
+  display: block; margin: 0 16px 14px; padding: 8px 10px; border-radius: 9px; overflow-x: auto; white-space: nowrap;
+  font: 12px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--code-bg); user-select: text; -webkit-user-select: text;
+}
+.voice-subhead { margin: 18px 4px 8px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.voice-perm { display: inline-flex; align-items: center; gap: 10px; flex: none; }
+.voice-state { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.voice-state.ok { color: var(--success-text); }
+.voice-state.bad { color: var(--tone-warning); }
+.voice-heard { color: var(--text) !important; font-weight: 500 !important; user-select: text; -webkit-user-select: text; }
+.voice-heard.bad { color: var(--tone-negative) !important; }
+.voice-try { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+/* Listening: the panel's microphone look (`.omni-mic.recording`). */
+.voice-try.on { background: var(--danger); border-color: transparent; color: #fff; animation: omni-pulse 1.2s ease-in-out infinite; }
+/* A portal shortcut as the system describes it ("Ctrl+Alt+Space"): a key cap. */
+.voice-key { font: 12px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; padding: 2px 8px; border-radius: 6px; background: var(--code-bg); white-space: nowrap; }

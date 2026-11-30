@@ -85,9 +85,9 @@ bearer device token passes the gate as the owner, with or without an owner passw
 cookie. `space auth device-revoke <id>`, or `DELETE /api/auth/devices/:id`, ends it; the sessions it
 opened live on until they are revoked or expire, like any other.
 
-## Native clients
+## Clients
 
-The Mac and iPhone clients send the cookies of their WebKit store with their own HTTP calls and treat a 401 or a redirect as "sign-in required", which opens the panel in the web view. The built-in sign-in sets an ordinary cookie there, so the same flow applies; verifying it on each client (API, SSE, WebSocket, app pages) is stage 2.
+The iPhone client sends the cookies of its WebKit store with its own HTTP calls, and the desktop client those of its Electron session ([electron-desktop.md](electron-desktop.md#signing-in)); both treat a 401 or a redirect as "sign-in required", which opens the panel in the web view. The built-in sign-in sets an ordinary cookie there, so the same flow applies; verifying it on each client (API, SSE, WebSocket, app pages) is stage 2.
 
 ## API
 

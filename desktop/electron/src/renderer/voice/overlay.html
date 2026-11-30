@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The voice overlay (src/renderer/voice/overlay.tsx): its own script and styles, the web panel's
+     worklet from a blob, no network. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>Voice</title>
+<link rel="stylesheet" href="./overlay.css">
+</head>
+<body>
+<div id="root"></div>
+<script defer src="./overlay.js"></script>
+</body>
+</html>

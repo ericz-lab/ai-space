@@ -1,5 +1,7 @@
-# Builds AI Space (the service with its web panel) and AI Space Desktop (the native app) for Mac, Linux
-# and Windows from one commit and one version (docs/release.md).
+# Builds AI Space Desktop (the Electron client in desktop/electron) for Mac, Linux and Windows on
+# x64 and arm64 from one commit and one version, each carrying the Server (the service with its web
+# panel) for its system and CPU inside it (docs/release.md). A release publishes no Server archive
+# of its own; `install.sh` and `install.ps1` are compatibility stubs that point to the client.
 #
 # A tag vX.Y.Z (equal to package.json's version, set with `bun run set-version`) builds, checks and
 # packages everything, then creates a draft GitHub Release with the artifacts, SHA256SUMS and
@@ -43,123 +45,25 @@ jobs:
   check:
     uses: ./.github/workflows/check.yml
 
-  server:
-    name: server ${{ matrix.os }} ${{ matrix.arch }}
+  # AI Space Desktop, the Electron client (desktop/electron, docs/electron-desktop.md). Both Macs and
+  # both Windows CPUs are built on one runner each: electron-builder packages the other CPU's Electron,
+  # and the one native module (uiohook-napi) ships N-API prebuilds for every system and CPU.
+  #
+  # Each job first builds the Server payload of its system and CPU (release/server.ts) into
+  # desktop/electron/build/space/<mac|win|linux>-<arch>, smoke-boots it where this runner can run its
+  # Bun, then packages; package.ts keeps that payload (--if-stale) and puts it in the app's
+  # resources/space, and electron.ts checks the packaged one against payload.json and the client.
+  # The archive takes committed files only and set-version edits tracked files, so the version
+  # step commits locally.
+  electron-macos:
+    name: desktop electron macOS ${{ matrix.arch }}
     needs: [version, check]
     strategy:
       matrix:
-        include:
-          - runner: ubuntu-24.04
-            os: linux
-            arch: x64
-          - runner: ubuntu-24.04-arm
-            os: linux
-            arch: arm64
-          # The same archive for a Mac (Apple silicon): the Bun inside is the system's own build.
-          - runner: macos-26
-            os: macos
-            arch: arm64
-          # The Server on Windows itself, no WSL: bun.exe inside, install.ps1 beside it.
-          - runner: windows-2025
-            os: windows
-            arch: x64
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
-    defaults:
-      run:
-        # One shell for every system; the steps below are written for it.
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-      - name: version
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          bun run set-version "$VERSION"
-          # set-version edits tracked files; the archive takes committed files only, so commit locally.
-          git -c user.name=release -c user.email=release@localhost commit -qam "release $VERSION" || true
-      - run: bun release/server.ts --out dist
-      - name: smoke test
-        # The smoke test starts the archive through its bash launcher; the Windows archive is covered by release/get.test.ts.
-        if: matrix.os != 'windows'
-        run: bun release/smoke.ts dist/ai-space-*.tar.gz
-      - uses: actions/upload-artifact@v4
-        with:
-          name: server-${{ matrix.os }}-${{ matrix.arch }}
-          path: dist/*.tar.gz
-          if-no-files-found: error
-
-  linux:
-    name: desktop linux ${{ matrix.arch }}
-    needs: [version, check]
-    strategy:
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            arch: x64
-          - runner: ubuntu-24.04-arm
-            arch: arm64
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-      - name: version
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          bun run set-version "$VERSION"
-          git -c user.name=release -c user.email=release@localhost commit -qam "release $VERSION" || true
-      - run: bun release/linux.ts --out dist
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-${{ matrix.arch }}
-          path: dist/*.tar.gz
-          if-no-files-found: error
-
-  windows:
-    name: desktop windows ${{ matrix.arch }}
-    needs: [version, check]
-    strategy:
-      matrix:
-        arch: [x64, arm64]
-    # Built on Windows, where the program file gets its icon and version.
-    runs-on: windows-2025
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "10.0.x"
-      - run: bun install --frozen-lockfile
-      - name: version
-        run: bun run set-version "${{ needs.version.outputs.version }}"
-      - run: bun release/windows.ts --out dist --arch ${{ matrix.arch }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-${{ matrix.arch }}
-          path: dist/*.exe
-          if-no-files-found: error
-
-  client:
-    name: desktop macOS
-    needs: [version, check]
+        arch: [arm64, x64]
     runs-on: macos-26
     timeout-minutes: 60
-    # The signing secrets live in this environment; protect it (required reviewers, tags only).
+    # The signing secrets (docs/release.md#signing-secrets).
     environment: release
     env:
       MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
@@ -171,8 +75,27 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: desktop/electron
       - name: version
-        run: bun run set-version "${{ needs.version.outputs.version }}"
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          bun run set-version "$VERSION"
+          git -c user.name=release -c user.email=release@localhost commit -qam "release $VERSION" || true
+      - name: the Server payload
+        run: bun release/server.ts --out desktop/electron/build/space/mac-${{ matrix.arch }} --os macos --arch ${{ matrix.arch }}
+      - name: smoke test the payload
+        # macos-26 is Apple silicon: it runs the arm64 payload's Bun, not the x64 one's.
+        if: matrix.arch == 'arm64'
+        run: bun release/smoke.ts desktop/electron/build/space/mac-arm64/ai-space-*.tar.gz
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('desktop/electron/bun.lock') }}
       - name: signing keychain
         uses: ./.github/actions/macos-signing
         with:
@@ -180,22 +103,153 @@ jobs:
           p12-password: ${{ secrets.MACOS_CERT_PASSWORD }}
           identity: ${{ secrets.MACOS_SIGN_IDENTITY }}
       - name: package
-        env:
-          BUILD_NUMBER: ${{ github.run_number }}
-        run: desktop/macos/scripts/package.sh
+        # Unsigned (named -unsigned) unless the keychain step set SIGN_IDENTITY; then signed, notarized and checked.
+        run: bun release/electron.ts --out dist --arch ${{ matrix.arch }}
+      - name: the Server inside the package
+        run: bun release/electron.ts --check-payload desktop/electron/release
       - uses: actions/upload-artifact@v4
         with:
-          name: client-macos
-          path: dist/*.dmg
+          name: electron-macos-${{ matrix.arch }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
           if-no-files-found: error
       - name: remove keychain
         if: always() && env.MACOS_CERT_P12_BASE64 != ''
         run: security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
 
+  electron-windows:
+    name: desktop electron windows ${{ matrix.arch }}
+    needs: [version, check]
+    strategy:
+      matrix:
+        arch: [x64, arm64]
+    runs-on: windows-2025
+    timeout-minutes: 45
+    # Signed only when the environment has a code-signing certificate; none exists yet.
+    environment: release
+    env:
+      WIN_CSC_LINK: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+      WIN_CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: desktop/electron
+      - name: version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          bun run set-version "$VERSION"
+          git -c user.name=release -c user.email=release@localhost commit -qam "release $VERSION" || true
+      - name: the Server payload
+        # The arm64 payload carries the x64 bun.exe: Bun 1.3.0 has no Windows arm64 build.
+        run: bun release/server.ts --out desktop/electron/build/space/win-${{ matrix.arch }} --os windows --arch ${{ matrix.arch }}
+      # No smoke test on Windows, as before: release/smoke.ts starts an archive through its bash
+      # launcher and runtime/bun, and the Windows archive carries runtime\bun.exe and install.ps1.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('desktop/electron/bun.lock') }}
+      - run: bun release/electron.ts --out dist --arch ${{ matrix.arch }}
+      - name: the Server inside the package
+        run: bun release/electron.ts --check-payload desktop/electron/release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: electron-windows-${{ matrix.arch }}
+          path: dist/*.exe
+          if-no-files-found: error
+
+  electron-linux:
+    name: desktop electron linux ${{ matrix.arch }}
+    needs: [version, check]
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: desktop/electron
+      - name: version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          bun run set-version "$VERSION"
+          git -c user.name=release -c user.email=release@localhost commit -qam "release $VERSION" || true
+      - name: the Server payload
+        run: bun release/server.ts --out desktop/electron/build/space/linux-${{ matrix.arch }} --os linux --arch ${{ matrix.arch }}
+      - name: smoke test the payload
+        # Each Linux job runs on its own CPU, so the payload's Bun runs here.
+        run: bun release/smoke.ts desktop/electron/build/space/linux-${{ matrix.arch }}/ai-space-*.tar.gz
+      - name: install the payload, twice, then uninstall it
+        # The archive's own installer for real: a systemd user unit, the health check, an upgrade in
+        # place, then `space uninstall`. Only where a systemd user manager answers; lingering starts
+        # one for the runner's user when the image allows it. The runner's own HOME, because the
+        # user manager reads units from its HOME; the program and the workspace are temporary, and
+        # the unit name is fixed (ai-space.service), which is fine on a throwaway runner.
+        run: |
+          sudo loginctl enable-linger "$(id -un)" || true
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 1; done
+          if ! systemctl --user show-environment >/dev/null 2>&1; then
+            echo "skipped: no systemd user manager answers on this runner (systemctl --user; XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR)"
+            exit 0
+          fi
+          tmp="$(mktemp -d)"
+          tar -xzf desktop/electron/build/space/linux-${{ matrix.arch }}/ai-space-*.tar.gz -C "$tmp"
+          dir="$(echo "$tmp"/ai-space-*)"
+          port="$(bun -e 'const s = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); console.log(s.port); s.stop(true)')"
+          export AI_SPACE_PREFIX="$tmp/prefix" SPACE_HOME="$tmp/ws" SPACE_PORT="$port" AI_SPACE_NO_OPEN=1
+          # The service reads its port from the workspace's .env; init keeps an existing one.
+          mkdir -p "$SPACE_HOME" && printf 'SPACE_PORT=%s\nSPACE_DEFAULT_APPS=none\n' "$port" > "$SPACE_HOME/.env"
+          bash "$dir/install.sh"
+          bash "$dir/install.sh"
+          "$HOME/.local/bin/space" uninstall --yes
+          ! systemctl --user is-active --quiet ai-space.service
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+          key: electron-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('desktop/electron/bun.lock') }}
+      - name: let Electron start
+        # package.ts draws the icons with Electron: a display (xvfb-run) and Chromium's sandbox, which
+        # Ubuntu 24.04's AppArmor keeps from unprivileged user namespaces.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: xvfb-run -a bun release/electron.ts --out dist --arch ${{ matrix.arch }}
+      - name: the Server inside the package
+        run: bun release/electron.ts --check-payload desktop/electron/release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: electron-linux-${{ matrix.arch }}
+          path: |
+            dist/*.AppImage
+            dist/*.tar.gz
+          if-no-files-found: error
+
   release:
     name: draft release
-    needs: [version, server, linux, windows, client]
-    if: needs.version.outputs.release == 'true'
+    needs: [version, electron-macos, electron-windows, electron-linux]
+    if: ${{ !cancelled() && !failure() && needs.version.outputs.release == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -208,12 +262,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
-          pattern: "{server,linux,windows,client}-*"
+          pattern: "electron-*"
           merge-multiple: true
-      - name: the one-command installer
-        # ai-space.me/install.sh sends curl to this release asset (docs/release.md#one-command-install).
-        # ai-space.me/install.ps1 does the same for Windows: irm https://ai-space.me/install.ps1 | iex.
-        run: cp release/get.sh dist/install.sh && cp release/get.ps1 dist/install.ps1
+      - name: the install stubs
+        # ai-space.me/install.sh and install.ps1 send curl and irm to these release assets, and older
+        # AI Space Desktop clients and `space upgrade` of older Servers fetch them from
+        # releases/latest/download: they install nothing and point to AI Space Desktop.
+        run: cp release/stub-install.sh dist/install.sh && cp release/stub-install.ps1 dist/install.ps1
       - name: checksums and manifest
         run: bun release/manifest.ts dist --version "${{ needs.version.outputs.version }}" --commit "$GITHUB_SHA" --run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
       - name: draft release

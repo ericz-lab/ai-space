@@ -8,9 +8,8 @@ Thumbs.db
 *.swp
 xcuserdata/
 *.xcuserstate
-# Generated from project.yml by `bun run ios:xcode` / `bun run desktop:xcode`
+# Generated from project.yml by `bun run ios:xcode`
 mobile/ios/AISpace.xcodeproj/
-desktop/macos/AISpace.xcodeproj/
 
 # Env / secrets
 .env
@@ -24,8 +23,6 @@ node_modules/
 dist/
 build/
 __pycache__/
-desktop/windows/**/bin/
-desktop/windows/**/obj/
 *.pyc
 .venv/
 

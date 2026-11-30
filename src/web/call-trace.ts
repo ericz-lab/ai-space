@@ -3,7 +3,7 @@ import { type Key, type Lang, translate } from "./messages.ts";
 
 /**
  * A model call's fallback and trace as text (docs/model.md#trace), for the panel's Model usage
- * window and the Linux client's: no React, so both share it. The shapes are the ones
+ * window, without React. The shapes are the ones
  * `GET /api/model/calls` sends (src/space/model/types.ts `CallTrace`).
  */
 

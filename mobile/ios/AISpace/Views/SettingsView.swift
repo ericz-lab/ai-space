@@ -35,7 +35,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-/// Settings as the panel's (src/web/App.tsx, SettingsNav.tsx) and the Mac's, opened from its tile
+/// Settings as the panel's (src/web/App.tsx, SettingsNav.tsx), opened from its tile
 /// over the pages: the sections in their order, General, Appearance, Models, Automation, Feedback,
 /// Usage, Status, Packages and Account, each an icon and a title in one glass card, drawn as the panel
 /// draws its cards over the Space's backdrop. A section opens as a page of its own with its rows
