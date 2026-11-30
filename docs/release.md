@@ -1,29 +1,38 @@
 # Releases
 
-Status: implemented. A release publishes one product ([editions.md](editions.md)): **AI Space
-Desktop**, the desktop client in `desktop/electron` ([electron-desktop.md](electron-desktop.md)),
-for macOS, Windows and Linux on x64 and arm64 (Windows not signed yet). Each copy carries the
-Server (the service with its web panel) for its own system and CPU inside it
-([below](#the-server-inside-the-client)) and installs it on the computer it runs on
-([electron-desktop.md](electron-desktop.md#this-computers-space)). There is no separate Server
-download any more (decided 2026-11-28); a headless Linux machine or a server runs the Server from
-source ([install.md](install.md)).
+Status: implemented. A release publishes two downloads of one Server ([editions.md](editions.md)):
 
-Up to 0.3.x a release also published the Server as archives of its own
-(`ai-space-<version>-<os>-<arch>.tar.gz`) with one-command installers (`release/get.sh`,
-`release/get.ps1`, reached by `curl -fsSL https://ai-space.me/install.sh | bash` and
-`irm https://ai-space.me/install.ps1 | iex`). Those installers are deleted; the release's
-`install.sh` and `install.ps1` are now stubs that install nothing ([below](#what-a-release-contains)).
-The native Mac, Linux and Windows clients that were AI Space Desktop up to 0.3.x were removed on
-2026-11-28 ([editions.md](editions.md#ai-space-client)), and the Local edition was retired on
-2026-11-24 ([editions.md](editions.md#what-is-published)).
+- **AI Space Desktop**, the desktop client in `desktop/electron`
+  ([electron-desktop.md](electron-desktop.md)), for macOS, Windows and Linux on x64 and arm64
+  (Windows not signed yet), for a computer a person sits at. Each copy carries the Server (the
+  service with its web panel) for its own system and CPU inside it
+  ([below](#the-server-inside-the-client)) and installs it on the computer it runs on
+  ([electron-desktop.md](electron-desktop.md#this-computers-space)).
+- **AI Space Server** on its own, for a server or a headless machine: the Server archives
+  (`ai-space-<version>-<os>-<arch>.tar.gz`, Linux x64 and arm64, macOS arm64 and x64, Windows x64),
+  each the very file the client of that target carries, and the one-command installers that fetch
+  them, `curl -fsSL https://ai-space.me/install.sh | bash` and
+  `irm https://ai-space.me/install.ps1 | iex` ([below](#one-command-install)).
+
+From source (`deploy/install.sh`, [install.md](install.md)) stays the way for development and for
+machines deployed by `git push`.
+
+History: up to 0.3.x a release published the Server archives and these installers (`release/get.sh`,
+`release/get.ps1`). 0.4.0 published AI Space Desktop only (decided 2026-11-28), with `install.sh` and
+`install.ps1` as stubs that installed nothing; the owner reversed that on 2026-11-29 ("add the
+Server's separate packaging back, so that a server install can have its own install script"), so
+from the release after 0.4.0 both are published again. The native Mac, Linux and Windows clients that
+were AI Space Desktop up to 0.3.x were removed on 2026-11-28
+([editions.md](editions.md#ai-space-client)), and the Local edition was retired on 2026-11-24
+([editions.md](editions.md#what-is-published)).
 
 One tag builds every file from one commit and one version. Nothing is published without a
 person: the pipeline ends in a draft GitHub Release.
 
 ## What a release contains
 
-Every client file is named product, version, system, CPU: `ai-space-desktop-…`.
+Every file is named product, version, system, CPU: `ai-space-desktop-…` for the client,
+`ai-space-…` for the Server.
 
 | File | What it is |
 | --- | --- |
@@ -31,12 +40,14 @@ Every client file is named product, version, system, CPU: `ai-space-desktop-…`
 | `ai-space-desktop-<version>-windows-<arch>[-unsigned].exe` | Its installer for Windows (x64 and arm64), per user; not signed yet |
 | `ai-space-desktop-<version>-linux-<arch>.AppImage`, `.tar.gz` | It for Linux (x64 and arm64): one file to run, or the unpacked app |
 | `ai-space-desktop-<os>-<arch>.<ext>` | Copies of the files above without the version (and without `-unsigned`), so `releases/latest/download/ai-space-desktop-macos-arm64.dmg` and the download links on ai-space.me stay the same from release to release |
-| `install.sh`, `install.ps1` | Compatibility stubs (`release/stub-install.sh`, `release/stub-install.ps1`): `curl … ai-space.me/install.sh \| bash`, AI Space Desktop clients from before the Server moved inside them and `space upgrade` of older Servers still fetch these names. They print where to get AI Space Desktop and the source install for a headless Linux machine, then exit 1, having installed nothing |
+| `ai-space-<version>-<os>-<arch>.tar.gz` | The Server on its own: Linux x64 and arm64 (a systemd user unit), macOS arm64 and x64 (a LaunchAgent), Windows x64 (a Task Scheduler task; Windows on Arm runs it emulated). Each is the payload its client job built and packaged, the same bytes as inside AI Space Desktop for that target ([below](#the-server-inside-the-client)) |
+| `ai-space-server-<os>-<arch>.tar.gz` | Copies of the Server archives without the version, for `releases/latest/download/` and the mirror's `latest/` |
+| `install.sh`, `install.ps1` | The one-command installers (`release/get.sh`, `release/get.ps1`): `curl -fsSL https://ai-space.me/install.sh \| bash` and `irm https://ai-space.me/install.ps1 \| iex` reach them ([below](#one-command-install)); `space upgrade` of a 0.3.x Server fetches them too |
 | `SHA256SUMS` | `sha256sum -c SHA256SUMS --ignore-missing` checks a download |
 | `manifest.json` | Version, commit, the run that built it, every file's size and SHA-256 |
 
-`release/manifest.ts` refuses any other file, a Server archive above all. The Server archive
-still exists, but only inside each client, never as a release asset.
+`release/manifest.ts` refuses any other file. There is no Windows arm64 Server archive of its own:
+the x64 one runs there, and the Windows arm64 client's payload carries the x64 `bun.exe` anyway.
 
 Only systems and architectures that are built and checked are published. Not yet: a signed
 Windows app.
@@ -69,12 +80,19 @@ The tag must equal `package.json`'s version, or the run stops at its first job. 
    upgrade in place) with a temporary program directory and workspace, and `space uninstall --yes`.
    Then it packages the client, signed, notarized and checked on the Mac when the signing secrets
    exist (a signed build without notarization credentials fails instead of shipping), and runs
-   `bun release/electron.ts --check-payload desktop/electron/release`.
-3. **draft release**: copies `release/stub-install.sh` and `.ps1` in as `install.sh` and
-   `install.ps1`; `bun release/manifest.ts` copies each Desktop file to its versionless name, writes
-   `SHA256SUMS`, `manifest.json` and the notes; the draft is created, or refreshed when a rerun built
-   the same commit. A published release, or a draft holding another commit's files, is never
-   overwritten.
+   `bun release/electron.ts --check-payload desktop/electron/release`. Right after the smoke test it
+   uploads the payload archive as the artifact `server-<os>-<arch>` (not for Windows arm64): one
+   build serves both, so the standalone Server and the one inside the client are the same file.
+   Packaging has a 15-minute limit on Linux and Windows (40 on the Mac, for notarization), and its
+   stdin is `/dev/null`: a hang fails that step with its log instead of eating the job's time. On
+   Linux arm64 electron-builder runs on Electron's own Node, not on Bun
+   ([below](#ai-space-desktop)).
+3. **draft release**, only when every build job succeeded (a job cancelled at its time limit is
+   no `failure()`, which let the v0.4.0 draft go out without its Linux arm64 client): copies
+   `release/get.sh` and `.ps1` in as `install.sh` and `install.ps1`; `bun release/manifest.ts` copies
+   each Desktop file and each Server archive to its versionless name, writes `SHA256SUMS`,
+   `manifest.json` and the notes; the draft is created, or refreshed when a rerun built the same
+   commit. A published release, or a draft holding another commit's files, is never overwritten.
 
 Then install the draft's files on clean machines (the checks below) and publish it on GitHub. A run
 started by hand (Actions → release → Run workflow) builds the same files as `<version>-dev.<sha>`
@@ -137,17 +155,60 @@ that check; `--dir` builds and checks it too. Measured on a Mac (macOS arm64, 0.
 26.9 MB (about 76 MB unpacked: Bun 58 MB, `node_modules` 10 MB), and the unpacked `AI Space.app` of a
 `--dir` build is 307 MB; the unsigned dmg is 155 MB and the zip 152 MB.
 
+The release also publishes each archive on its own (the `server-<os>-<arch>` artifact of the same
+job), so `sha256sum` of the download equals `payload.json`'s `sha256` inside the client of that
+target and commit.
+
 The client installs from it, never as a child of the app: it checks the SHA-256, unpacks the archive
 to a temporary folder and runs its `install.sh` or `install.ps1`
 ([electron-desktop.md](electron-desktop.md#this-computers-space)). Notarization of the nested
 archive is not verified yet ([AI Space Desktop](#ai-space-desktop)).
 
+## One-command install
+
+On a server or a headless machine, as the user that will own ai-space (not root; on Linux with
+lingering on, as in [install.md](install.md) step 1):
+
+```bash
+curl -fsSL https://ai-space.me/install.sh | bash          # Linux (systemd) and macOS
+```
+
+```powershell
+irm https://ai-space.me/install.ps1 | iex                  # Windows 10 and 11, no WSL
+```
+
+ai-space.me sends these to the latest release's `install.sh` and `install.ps1` (`release/get.sh`,
+`release/get.ps1`). The script picks the Server archive for this system and CPU, downloads
+`SHA256SUMS` and the archive from the R2 mirror (`https://bucket.ai-space.me/releases/latest/`, or
+`v<version>/`) and falls back to GitHub (`releases/latest/download/`) when the mirror does not answer
+or holds a file that does not match; it checks the archive's SHA-256 before anything runs, unpacks it
+and runs the archive's own `install.sh` or `install.ps1` ([below](#installing-the-server)): the
+per-user service, no sudo, no Bun, Git or account. Then the panel opens (or, over SSH, it prints the
+`ssh -L` forward), and it says how to get an agent CLI when none is found.
+
+It stops, having changed nothing, as root (`AI_SPACE_ALLOW_ROOT=1` overrides), without a systemd
+user manager on Linux or a login session on a Mac, on a workspace of the retired Local edition, and
+when this machine's Server runs from a source checkout (the installed `space service info` says
+`source: checkout`): that one is updated with git. Over a release installation (its own, or one AI
+Space Desktop made) it installs in place.
+
+| Variable | What it does |
+| --- | --- |
+| `AI_SPACE_VERSION` | That release (`0.4.1`) instead of the latest |
+| `AI_SPACE_PREFIX`, `SPACE_HOME` | Where the program and the workspace go (as below) |
+| `AI_SPACE_DOWNLOAD` | Where the release's files are, instead of the mirror and GitHub (a mirror, `file://` in tests) |
+| `AI_SPACE_NO_OPEN` | `1`: no browser at the end |
+| `AI_SPACE_NO_PATH` | Windows: `1` leaves the user's `Path` alone |
+
+It marks the program directory as its own (`<prefix>/installed-by` is `script`), so `space upgrade`
+upgrades it ([Upgrading](#upgrading)).
+
 ## Installing the Server
 
-AI Space Desktop does this on the computer it runs on. By hand, with an archive at hand (one taken
-out of a client's `resources/space/`, or built with `release/server.ts`), on Linux with systemd or on
-a Mac, as the user that will own ai-space (on Linux with lingering on, as in [install.md](install.md)
-step 1):
+AI Space Desktop does this on the computer it runs on, and the one-command install on a server. By
+hand, with an archive at hand (a release's, one taken out of a client's `resources/space/`, or built
+with `release/server.ts`), on Linux with systemd or on a Mac, as the user that will own ai-space (on
+Linux with lingering on, as in [install.md](install.md) step 1):
 
 ```bash
 tar -xzf ai-space-<version>-<linux|macos>-<arch>.tar.gz
@@ -187,6 +248,13 @@ signed-in CLI, and the installer never installs one. An existing workspace's `.e
 rewritten, so an upgrade changes none of its values. A new workspace needs nothing more; `space
 setup`, as in [install.md](install.md) step 4, is for the optional settings.
 
+Two installers never run at once in one program directory: `install.sh` and `install.ps1` hold
+`<prefix>/install.lock` (with the holder's pid; a lock whose process is gone is taken over) and stop
+with "another ai-space installer is installing" otherwise. When the caller names itself in
+`AI_SPACE_INSTALLED_BY` (AI Space Desktop's first install says `desktop`, the one-command install
+`script`), a successful install writes it to `<prefix>/installed-by`; an install that names nothing,
+an upgrade among them, keeps what is there. `space service info` reports it as `installedBy`.
+
 The installers stop, having changed nothing, on a workspace that belongs to the AI Space app of the
 retired Local edition (`installation.json` with `"managedBy": "ai-space-local"`): that app may still
 run ai-space there with a service of its own. Not yet: a Linux machine without a systemd user
@@ -200,8 +268,9 @@ Afterwards, on the machine:
 | Command | What it does |
 | --- | --- |
 | `space open [--print]` | Opens the panel in the browser, or prints its address |
-| `space upgrade --from <archive.tar.gz> [--force]` | Installs a Server archive at hand over this installation ([Upgrading](#upgrading)) |
-| `space upgrade --check` | Prints the installed version and where a newer one comes from |
+| `space upgrade [--version <x.y.z>] [--force]` | Downloads the latest (or that) release's Server archive for this machine, checks it and installs it when it is newer ([Upgrading](#upgrading)) |
+| `space upgrade --from <archive.tar.gz> [--force]` | Installs a Server archive at hand over this installation |
+| `space upgrade --check` | Prints the installed version and the latest release's |
 | `space uninstall [--workspace] [--yes] [--dry-run]` | Stops and unregisters ai-space's service and the apps' services it wrote, removes the `space` command and deletes the program. The workspace (apps, databases, `.env`) stays unless `--workspace` is given; it asks first unless `--yes`. On Windows a program cannot delete its own running files, so the program directory goes a few seconds after the command ends |
 | `space service status \| info \| start \| stop \| restart` | The background service ([below](#the-background-service)) |
 
@@ -256,19 +325,44 @@ sleep turned off (`sudo pmset -a sleep 0`); the installer says so and changes ne
 
 ## Upgrading
 
-On a computer with AI Space Desktop, the client upgrades the Server it installed: at launch, when
-the Server it carries is newer and the Space is idle, else from Preferences › This Computer's Space
-› Update Now ([electron-desktop.md](electron-desktop.md#this-computers-space)). It never installs an
-older one. A Server installed from source (`deploy/install.sh`) is updated with git, as
-[install.md](install.md) says, and the client leaves it alone.
+`space upgrade` on a release installation, by who installed it (`<prefix>/installed-by`):
 
-By hand, on a release installation: `space upgrade --from <archive.tar.gz>` unpacks the archive,
-checks its `RELEASE.json` (product `ai-space`, this system), refuses an older version unless
-`--force`, says "already installed" for the same version and commit (`--force` installs it again),
-and runs its installer with this installation's program directory and workspace. Without `--from`
-there is nothing to download any more: it says that AI Space Desktop updates the Server it carries
-and that a headless machine runs from source and is updated with git. Running an archive's
-`install.sh` directly does the same as `--from`.
+- **The one-command install** (`script`), or an install that left no mark (a 0.3.x one-command
+  install, a hand install, a 0.4.0 client's first install): `space upgrade` reads the latest
+  release's `manifest.json` from the R2 mirror and from GitHub and takes the higher version (a mirror
+  caught between two releases holds nothing back). When it is newer than the installed one, it
+  downloads this machine's archive (`ai-space-<version>-<os>-<arch>.tar.gz`; Windows takes the x64
+  one), from the mirror's `v<version>/` first and GitHub's tag second, checks its SHA-256 against the
+  manifest and runs its installer with this installation's program directory and workspace.
+  `--version <x.y.z>` asks for that release; `--check` says what is installed and what is available.
+  It never installs an older version, and the same version counts as current whatever its commit,
+  unless `--force`. `AI_SPACE_DOWNLOAD` replaces both sources.
+- **AI Space Desktop** (`desktop`): the client upgrades it, at launch when the Server it carries is
+  newer and the Space is idle, else from Settings › This Computer's Space › Update Now
+  ([electron-desktop.md](electron-desktop.md#this-computers-space)), and never to an older one.
+  `space upgrade` there says so and changes nothing; `--check` too.
+- `space upgrade --from <archive.tar.gz>`, on either: unpacks the archive, checks its `RELEASE.json`
+  (product `ai-space`, this system), refuses an older version unless `--force`, says "already
+  installed" for the same version and commit (`--force` installs it again), and runs its installer.
+  Running an archive's `install.sh` directly does the same.
+
+A Server installed from source (`deploy/install.sh`) is updated with git, as
+[install.md](install.md) says; `space upgrade` there says so, and the client and the one-command
+install leave it alone.
+
+**A Server from the script, then AI Space Desktop on the same computer.** The client classifies by
+the unit: it runs `<prefix>/current` of a release, so it is `managed`, and the client starts, stops
+and upgrades it when the Server it carries is newer. Its upgrade does not mark the directory, so it
+stays `script` and `space upgrade` keeps working too. The two do not fight: both run the same
+`release/install.sh` (or `install.ps1`) into the same prefix, under its lock, so never at once; both
+only go up (the client when its payload's version is higher, or the same version from another commit;
+`space upgrade` only to a higher version), so whichever brings the newer release wins and the other
+then has nothing to do; and a release's standalone archive is the client's payload of the same
+commit, so a client and a release of one version never disagree. A dev build of the client
+(`X.Y.Z-dev.<sha>`) does reinstall its own payload over release X.Y.Z, once: `space upgrade` treats
+that as current, so nothing takes turns. The opposite order (the client installed it, then the
+one-command install) hands the directory to the script: it installs the latest release in place and
+marks it `script`.
 
 `current` moves to the new release, the service restarts, and the installer waits for the health
 check. The last three releases are kept.
@@ -310,9 +404,15 @@ Electron, the client's one native module (the key hook, `uiohook-napi`) ships N-
 for every system and CPU, and `release/server.ts` downloads that CPU's Bun. Electron's and
 electron-builder's downloads are cached between runs (`actions/cache`, keyed on
 `desktop/electron/bun.lock`). On Linux, package.ts draws the icons with Electron, so the job runs it
-under `xvfb-run` and lets Chromium's sandbox use user namespaces. Every push also checks it
-(`check.yml`): typecheck, tests and the bundle on Linux, and `bun release/electron.ts --dir` (which
-builds and checks the Server payload) on Linux, macOS and Windows.
+under `xvfb-run` and lets Chromium's sandbox use user namespaces. On Linux arm64 package.ts runs
+electron-builder on Electron's own Node (`ELECTRON_RUN_AS_NODE=1`, `desktop/electron/scripts/builder.cjs`)
+instead of Bun: there Bun 1.3.0's `node:zlib` inflate stream stalls now and then (a 200 MB inflate had
+not finished after 5 minutes on the `ubuntu-24.04-arm` runner in two runs, where Node takes a
+second; a 50 MB one finished), and the
+v0.4.0 job hung after electron-builder's node_modules traversal until it was cancelled at 30 minutes
+(`AI_SPACE_BUILDER=bun|electron` overrides the choice). Every push also checks it (`check.yml`):
+typecheck, tests and the bundle on Linux, and `bun release/electron.ts --dir` (which builds and
+checks the Server payload) on Linux x64 and arm64, macOS and Windows.
 
 **Not verified yet: notarizing the Server inside.** Apple's notary service may or may not look
 inside the nested `tar.gz`; the Bun in it is already signed with a Developer ID by Oven, with the
@@ -326,19 +426,24 @@ entitlements Bun needs (`allow-jit`, `allow-unsigned-executable-memory`,
 
 What has to follow this change, and is not done by it:
 
-- **The ai-space.me install command.** The landing site (`app-src/ai-space-landing`) shows
-  `curl -fsSL https://ai-space.me/install.sh | bash`, which now reaches the stub `install.sh` and
-  installs nothing. The site should link to the AI Space Desktop downloads (the stable names above)
-  instead, and say that a headless Linux machine installs from source.
+- **The ai-space.me site** (`app-src/ai-space-landing`): `curl -fsSL https://ai-space.me/install.sh | bash`
+  and `irm https://ai-space.me/install.ps1 | iex` keep sending curl and irm to the latest release's
+  `install.sh` and `install.ps1`, which install the Server again from the next release on (v0.4.0's
+  are still the stubs). The site should show two ways: AI Space Desktop (the stable
+  `ai-space-desktop-<os>-<arch>.<ext>` links) for a computer you sit at, and the one-command Server
+  install for a server or a headless machine; from source only for development.
 - **The R2 mirror** (`jobs/github-release/mirror.ts`, the `github-release` Task Shelf job on the
-  Mac): it mirrors the release's files to R2, so from now on it mirrors the clients, the stubs and
-  the manifest only. Anything that expects Server archives there (`ai-space-<version>-<os>-<arch>.tar.gz`
-  under `releases/v<version>/` or `releases/latest/`) must change. It sent `.zip` and `.AppImage` as
-  `text/plain`: `application/zip` and `application/vnd.appimage` belong in its types.
+  Mac): it copies every file of a release, so the Server archives and their `ai-space-server-…`
+  copies reach `releases/v<version>/` and `latest/` with no change, and its order (everything else,
+  then `SHA256SUMS`, `manifest.json`, `install.sh`, `install.ps1`) already puts the installers after
+  the archives they fetch. Only its comment ("a release is AI Space Desktop only … the install
+  stubs") is out of date. It keeps one version (`v<version>/` of the latest only): `space upgrade
+  --version` of an older release finds it on GitHub instead.
 - **The download counter** (the Cloudflare Worker `ai-space-downloads`, counting downloads into D1):
-  server-archive counts stop; the client files are what is counted. It counted `.tar.gz`, `.dmg` and
-  `.exe` only, so `.zip` and `.AppImage` downloads are not counted until its pattern takes them, and a
-  `.tar.gz` is now the Linux client.
+  Server archives are downloaded again; a `.tar.gz` is either a Server archive (`ai-space-<v>-…`,
+  `ai-space-server-…`) or the Linux client (`ai-space-desktop-…`), so its pattern should tell them
+  apart by name. It counted `.tar.gz`, `.dmg` and `.exe` only, so `.zip` and `.AppImage` are not
+  counted until its pattern takes them.
 - **Windows, a copy of the native client still installed**: it lives in
   `%LOCALAPPDATA%\Programs\AI Space\`, the folder electron-builder's per-user NSIS installer
   picks from the product name. Whether the installer replaces it cleanly is not checked yet. Both
@@ -347,7 +452,10 @@ What has to follow this change, and is not done by it:
 ## Checks before publishing
 
 - The tag's run is green, and `manifest.json` names the tag's commit.
-- The stubs: `bash rel/install.sh` prints where to get AI Space Desktop and exits 1.
+- The one-command install, from the draft's files (`AI_SPACE_DOWNLOAD=<a folder or address with
+  them>`): on a clean Ubuntu 24.04 (x64 and arm64), on a Mac, and on Windows 11 it installs the
+  service, the panel answers, `space upgrade --check` reads the release; over the previous release's
+  one-command install it upgrades in place and keeps the workspace.
 - AI Space Desktop, on every system it is published for: open the DMG on a clean Mac without a
   Gatekeeper warning (Apple silicon and Intel), drag the app to Applications; run the Windows
   installer on Windows 11 and 10 and uninstall it from Installed apps; run the AppImage and the

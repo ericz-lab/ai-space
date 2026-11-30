@@ -423,7 +423,8 @@ Connect to Local AI Space ([above](#connections-and-the-first-launch)) on a `non
    payload installs nothing.
 2. The archive is unpacked to a temporary folder (Windows' own `tar.exe` there) and its installer
    run: `install.sh` with bash (`/bin/bash` on macOS), `install.ps1` with Windows PowerShell's full
-   path, with `AI_SPACE_NO_OPEN=1`; on macOS `PATH` starts with `/usr/bin:/bin:/usr/sbin:/sbin`,
+   path, with `AI_SPACE_NO_OPEN=1` and `AI_SPACE_INSTALLED_BY=desktop` (the installer writes
+   `<prefix>/installed-by`, so `space upgrade` there leaves upgrades to the client); on macOS `PATH` starts with `/usr/bin:/bin:/usr/sbin:/sbin`,
    since a GUI app's is bare. The temporary folder is removed afterwards.
 3. The client waits for the Space to answer (30 s, one look a second), then saves it as "This Mac"
    or "This Computer" and shows it. An installer that failed, or a Space that did not answer, leaves
@@ -467,6 +468,14 @@ asks the Space `GET /api/space/activity` as this computer's operator (the bearer
   with what kept it busy.
 
 A failed upgrade says so in Settings; the installed version keeps running.
+
+An upgrade passes no `AI_SPACE_INSTALLED_BY`, so it keeps who installed the release. A Server the
+one-command install put here (`installed-by` is `script`) is `managed` as well: the client starts,
+stops and upgrades it when its payload is newer, and `space upgrade` keeps upgrading it from the
+release. They do not fight: both run the same installer, which holds `<prefix>/install.lock`, so
+never at once; both only go up, and the same version counts as current for `space upgrade`
+whatever its commit, so nothing takes turns; and a release's Server archive is the client's payload
+of the same commit ([release.md](release.md#upgrading)).
 
 ### Settings › This Computer's Space
 

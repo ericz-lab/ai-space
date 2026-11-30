@@ -70,7 +70,16 @@ Underneath, the core gives every app what a running AI system needs and nobody w
 
 On your own computer (Mac, Windows or Linux), download **AI Space Desktop** from the [latest release](https://github.com/ericz-lab/ai-space/releases/latest): it carries the Server, installs it on that computer at first launch and connects to it ([desktop client](docs/electron-desktop.md#this-computers-space)).
 
-On a server or a headless Linux machine, the recommended install is to **let a coding agent do it**. It follows a written procedure, stops at the browser logins, and tells you what to click.
+On a server or a headless machine, install the **AI Space Server** with one command, as the user that will own it (no sudo, no git, no Bun; a per-user service on `127.0.0.1:8700`; `space upgrade` installs the next release):
+
+```bash
+curl -fsSL https://ai-space.me/install.sh | bash      # Linux (systemd) and macOS
+irm https://ai-space.me/install.ps1 | iex             # Windows, in PowerShell
+```
+
+It downloads the release's Server archive for that machine (the same one AI Space Desktop carries), checks it against the release's checksums and installs it ([one-command install](docs/release.md#one-command-install)). Then `space setup` adds the optional extensions.
+
+From source, for development and for machines deployed by `git push`, the recommended way is to **let a coding agent do it**. It follows a written procedure, stops at the browser logins, and tells you what to click.
 
 ```text
 # From a checkout on your laptop, in Claude Code or Codex:
@@ -129,7 +138,7 @@ With only these, the basic install is complete: the panel is on loopback, opened
 </picture>
 
 - **Clients.** The web panel in any browser, AI Space Desktop on Mac, Linux and Windows, the mobile apps, the `space` CLI, and the coding agents that build apps with the shared skills. All of them talk to a Space through the one Space API.
-- **AI Space Server.** One Space per machine. On a desktop computer, AI Space Desktop carries it and installs it; on a headless Linux machine or a server it is installed from source (`deploy/install.sh`). A release publishes AI Space Desktop only, with no separate Server download. The Space service (Bun) serves the Space API and the panel, handles sign-in, keeps the app registry, routes app hostnames and runs the package gateway.
+- **AI Space Server.** One Space per machine. On a desktop computer, AI Space Desktop carries it and installs it; on a server or a headless machine it is installed with one command from the release's Server archive (`curl -fsSL https://ai-space.me/install.sh | bash`), or from source (`deploy/install.sh`) for development and git-push deploys. The Space service (Bun) serves the Space API and the panel, handles sign-in, keeps the app registry, routes app hostnames and runs the package gateway.
 - **Apps.** Signed packages from the app catalog, or source apps built in `app-src` and App Studio. Each app may bring a service, widgets, agents, tasks and a pet, and calls the shared services instead of building its own: scheduler, bus, notify, chat, speech, storage, backup, supervision, shortcuts, models, terminal and Fix this.
 - **Agent runtimes.** Agent runs and model calls go to Claude Code, Codex, DeepSeek Harness or the Anthropic API, picked by four capability tiers.
 - **Workspace.** Everything a Space owns lives in `~/.ai-space` as plain files and SQLite.
