@@ -48,6 +48,7 @@ export function createMainWindow(o: WindowOptions): BrowserWindow {
       webSecurity: true,
       webviewTag: false,
       spellcheck: false,
+      scrollBounce: true,
       backgroundThrottling: !o.quiet,
       devTools: o.devTools,
     },

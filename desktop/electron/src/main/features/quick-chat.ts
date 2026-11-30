@@ -233,6 +233,7 @@ class QuickChat {
         webSecurity: true,
         webviewTag: false,
         spellcheck: false,
+        scrollBounce: true,
         backgroundThrottling: false,
         devTools: this.ctx.flags.devtools,
       },
