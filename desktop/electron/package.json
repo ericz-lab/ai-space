@@ -1,6 +1,6 @@
 {
   "name": "ai-space-desktop",
-  "version": "0.3.9",
+  "version": "0.3.10",
   "description": "The AI Space desktop client for macOS, Windows and Linux (docs/electron-desktop.md)",
   "private": true,
   "type": "module",
