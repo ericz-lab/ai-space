@@ -1,0 +1,63 @@
+# Mirrors a published GitHub Release to the Cloudflare R2 bucket behind bucket.ai-space.me
+# (docs/release.md#the-r2-mirror): releases/v<version>/ gets every file of the release as GitHub has
+# it, and when the release is the Latest one, releases/latest/ gets copies made inside R2 (the big
+# files under their names without the version), the older release's files leave latest/ and older
+# versions are deleted. All of it is release/mirror.ts; this runs it from GitHub's network, so no
+# machine downloads the release and uploads it again over a home connection.
+#
+# It starts when a release is published (a person publishes the draft that release.yml made; a
+# release published with the workflow's own GITHUB_TOKEN would not start it), or by hand with a tag
+# (Actions → mirror → Run workflow; "dry run" prints the plan and changes nothing).
+#
+# The Cloudflare cache purge of bucket.ai-space.me/releases/ is not done here: the repository has no
+# Cloudflare token. latest/ objects carry Cache-Control max-age=300, so the CDN serves the new ones
+# within five minutes anyway; whoever wants it at once (the owner's Mac release job) waits for this
+# run and purges then. Setting CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID in the environment below
+# makes mirror.ts purge itself.
+name: mirror
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release tag to mirror, e.g. v0.4.2"
+        required: true
+      dry_run:
+        description: "Print the plan only"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One mirror at a time: two would race over latest/.
+concurrency:
+  group: mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # The R2 secrets (docs/release.md#the-r2-mirror).
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - name: mirror
+        # The aws CLI is on the runner image.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+        run: bun release/mirror.ts "$TAG" --repo "$GITHUB_REPOSITORY" $DRY_RUN
