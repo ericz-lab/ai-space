@@ -494,14 +494,16 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
   @media (hover: hover) and (pointer: fine) {
     select, ::picker(select) { appearance: base-select; }
     /* The native box's height: base-select would take the page's 1.5 line height and a 24 px minimum. */
-    select { gap: 6px; line-height: 1.3; min-block-size: 0; font-size: 13px; }
-    /* A thin chevron like the native one, turning up while the list is open. */
+    select { align-items: center; gap: 5px; line-height: 1.3; min-block-size: 0; font-size: 13px; }
+    /* A small thin chevron, level with the label (align-items above: the box is a flex row, and a
+       fixed-size icon would sit at its top), turning up while the list is open. The shift along y
+       centers the drawn corner, which fills only half of its turned square. */
     select::picker-icon {
-      content: ""; flex: none; width: 5px; height: 5px; margin-inline: auto 3px;
-      border: solid var(--muted); border-width: 0 1.5px 1.5px 0;
-      rotate: 45deg; translate: 0 -1.5px; transition: rotate 0.15s ease, translate 0.15s ease;
+      content: ""; flex: none; box-sizing: border-box; width: 5px; height: 5px; margin-inline: auto 1px;
+      border: solid var(--muted); border-width: 0 1.2px 1.2px 0;
+      rotate: 45deg; translate: 0 -1.2px; transition: rotate 0.15s ease, translate 0.15s ease;
     }
-    select:open::picker-icon { rotate: 225deg; translate: 0 1.5px; }
+    select:open::picker-icon { rotate: 225deg; translate: 0 1.2px; }
     ::picker(select) {
       margin: 4px 0; padding: 4px; border: 1px solid var(--hairline); border-radius: 12px;
       background: var(--glass-strong); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
