@@ -74,7 +74,8 @@ jobs:
     uses: ./.github/workflows/core.yml
 
   # The Electron client packaged as an unpacked app (`bun release/electron.ts --dir`: build.ts, then
-  # electron-builder without installers or signing) on each system a release builds it on. It also
+  # electron-builder without installers or certificates; the Mac app is signed ad hoc and its
+  # signature verified) on each system a release builds it on. It also
   # builds the Server payload for that system and CPU (release/server.ts, through package.ts), puts it
   # in the app's resources/space and checks the packaged one against payload.json and the client.
   # Linux runs it under xvfb-run, since package.ts draws the icons with Electron.

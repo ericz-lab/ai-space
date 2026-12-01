@@ -11,7 +11,7 @@
  *
  * The Mac .zip (electron-builder's input to an auto-update) comes back with auto-update. The
  * names without the version exist on the R2 mirror's latest/ only (release/mirror.ts). `--dir` packages
- * the unpacked app only, unsigned and unnamed (desktop/electron/release/<system>…): the check
+ * the unpacked app only, without the release's certificates and unnamed (desktop/electron/release/<system>…): the check
  * that it builds. It builds with desktop/electron's own build.ts and package.ts, in a process
  * of their own: they need that folder's node_modules (installed here when missing).
  *
@@ -25,7 +25,9 @@
  *            .github/actions/macos-signing put in $RUNNER_TEMP/release.keychain-db, with APPLE_ID,
  *            APPLE_TEAM_ID and APPLE_APP_PASSWORD for notarytool. A signed build without them fails
  *            rather than ship un-notarized. Passed to electron-builder as CSC_NAME, CSC_KEYCHAIN and
- *            APPLE_APP_SPECIFIC_PASSWORD; the app is notarized and stapled, then checked.
+ *            APPLE_APP_SPECIFIC_PASSWORD; the app is notarized and stapled, then checked. Without
+ *            an identity the app is signed ad hoc (package.ts) and the file still named `-unsigned`.
+ *            Either way, `codesign --verify` must pass before anything is written to --out.
  *   Windows  WIN_CSC_LINK (a .pfx, base64 or a path) and WIN_CSC_KEY_PASSWORD, electron-builder's own.
  *   Linux    nothing: SHA256SUMS is what a download is checked against.
  */
@@ -57,7 +59,7 @@ export const ELECTRON_KINDS: Record<ElectronOs, string[]> = { macos: [".dmg"], w
 /** The CPUs each system's client is published for: no Windows arm64 (the x64 installer runs there emulated). */
 export const ELECTRON_ARCHS: Record<ElectronOs, ElectronArch[]> = { macos: ["arm64", "x64"], windows: ["x64"], linux: ["x64", "arm64"] };
 
-/** A published file's name; `-unsigned` marks a Mac or Windows build nobody signed (Linux has no signing). */
+/** A published file's name; `-unsigned` marks a Mac or Windows build without a certificate (a Mac's is signed ad hoc; Linux has no signing). */
 export function electronFileName(o: { version: string; os: ElectronOs; arch: ElectronArch; ext: string; signed: boolean }): string {
   const unsigned = o.os !== "linux" && !o.signed ? "-unsigned" : "";
   return `${DESKTOP_PREFIX}-${o.version}-${o.os}-${o.arch}${unsigned}${o.ext}`;
@@ -181,6 +183,10 @@ export async function releaseElectron(opts: { out: string; arch?: ElectronArch; 
     console.error(`[electron] ${r}: the Server ${p.version} (${p.commit.slice(0, 12)}, ${p.os}-${p.arch}, ${(p.size / 1e6).toFixed(1)} MB) matches payload.json and the client ${p.clientVersion}`);
   }
 
+  // Every Mac app, the ad-hoc signed ones too: macOS calls a downloaded app with an invalid signature damaged.
+  const bundles = os === "macos" ? resources.map((r) => resolve(r, "..", "..")) : [];
+  for (const path of bundles) await step(["codesign", "--verify", "--deep", "--strict", "--verbose=2", path], root);
+
   if (opts.dir) {
     const dirs = (await readdir(join(app, "release"))).filter((n) => /^(mac|win|linux)/.test(n));
     if (!dirs.length) throw new Error(`${app}/release: no unpacked app`);
@@ -199,15 +205,11 @@ export async function releaseElectron(opts: { out: string; arch?: ElectronArch; 
     await copyFile(found[0]!, name);
     written.push(name);
   }
-  if (os === "macos" && sign.signed) {
-    // A valid signature, a stapled ticket, Gatekeeper's yes.
-    for (const d of (await readdir(join(app, "release"))).filter((n) => n.startsWith("mac"))) {
-      for (const bundle of (await readdir(join(app, "release", d))).filter((n) => n.endsWith(".app"))) {
-        const path = join(app, "release", d, bundle);
-        await step(["codesign", "--verify", "--deep", "--strict", "--verbose=2", path], root);
-        await step(["xcrun", "stapler", "validate", path], root);
-        await step(["spctl", "--assess", "--type", "execute", "--verbose", path], root);
-      }
+  if (sign.signed) {
+    // A stapled ticket, Gatekeeper's yes (`bundles` is empty but on a Mac).
+    for (const path of bundles) {
+      await step(["xcrun", "stapler", "validate", path], root);
+      await step(["spctl", "--assess", "--type", "execute", "--verbose", path], root);
     }
   }
   return written;
