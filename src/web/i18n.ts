@@ -10,7 +10,7 @@ export { LANGS, LOCALE, MESSAGES, translate, type Key, type Lang, type Vars } fr
  * next to the plain field.
  */
 
-const STORAGE_KEY = "panel-lang";
+export const STORAGE_KEY = "panel-lang";
 
 const isLang = (s: unknown): s is Lang => LANGS.some((l) => l.code === s);
 const primary = (tag: string) => tag.split("-")[0]?.toLowerCase() ?? "";

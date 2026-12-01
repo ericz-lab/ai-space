@@ -1,6 +1,6 @@
 /**
  * The rules of the panel's side of the window (host.ts), without the page: its saved light/dark
- * mode, and a two-finger swipe.
+ * mode, its language, and a two-finger swipe.
  */
 export const STORAGE_KEY = "panel-appearance";
 export const BOOT_KEY = "panel-appearance-boot";
@@ -29,6 +29,39 @@ export function writeMode(storage: Pick<Storage, "getItem" | "setItem">, mode: M
     const boot = JSON.parse(storage.getItem(BOOT_KEY) ?? "null") as Record<string, unknown> | null;
     if (boot && typeof boot === "object") storage.setItem(BOOT_KEY, JSON.stringify({ ...boot, mode }));
     return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The panel's saved language (src/web/i18n.ts), and the client's last one it took (panel.html). */
+export const LANG_KEY = "panel-lang";
+export const LANG_APPLIED_KEY = "desktop-lang-applied";
+export type PanelLang = "zh" | "en";
+export const isLang = (l: unknown): l is PanelLang => l === "zh" || l === "en";
+
+/**
+ * The panel's language: the one it saved, else the one it set on its root (`<html lang>`) from the
+ * browser's. Null while it has done neither: it has not started, so nothing is known yet. The saved
+ * one comes first because the root's follows it only once the panel has rendered.
+ */
+export function panelLang(storage: Pick<Storage, "getItem">, rootLang: string): PanelLang | null {
+  try {
+    const saved = storage.getItem(LANG_KEY);
+    if (isLang(saved)) return saved;
+  } catch {
+    /* no storage: what the root says */
+  }
+  return rootLang ? (/^zh\b/i.test(rootLang) ? "zh" : "en") : null;
+}
+
+/** Saves the client's language as the panel's, and as taken (panel.html's rule). False when the panel had it saved already. */
+export function writeLang(storage: Pick<Storage, "getItem" | "setItem">, lang: PanelLang): boolean {
+  try {
+    const was = storage.getItem(LANG_KEY);
+    storage.setItem(LANG_KEY, lang);
+    storage.setItem(LANG_APPLIED_KEY, lang);
+    return was !== lang;
   } catch {
     return false;
   }

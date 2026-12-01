@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { BOOT_KEY, STORAGE_KEY, savedMode, SWIPE_PX, swipeTracker, writeMode } from "./host-rules.ts";
+import { BOOT_KEY, LANG_APPLIED_KEY, LANG_KEY, panelLang, STORAGE_KEY, savedMode, SWIPE_PX, swipeTracker, writeLang, writeMode } from "./host-rules.ts";
 
 const kv = (init: Record<string, string> = {}) => {
   const m = new Map(Object.entries(init));
@@ -23,6 +23,31 @@ test("a mode written keeps the rest of the panel's appearance and its boot recor
   const empty = kv();
   expect(writeMode(empty, "light")).toBe(false);
   expect(empty.m.size).toBe(0);
+});
+
+test("the panel's language is its saved one, then its root's, and unknown before it starts", () => {
+  // Not "en": the client would take it as the person's choice.
+  expect(panelLang(kv(), "")).toBeNull();
+  expect(panelLang(kv({ [LANG_KEY]: "fr" }), "")).toBeNull();
+  expect(panelLang(kv(), "zh-CN")).toBe("zh");
+  expect(panelLang(kv(), "en")).toBe("en");
+  // The root's follows the saved one only after a render, so a stale one never wins.
+  expect(panelLang(kv({ [LANG_KEY]: "zh" }), "")).toBe("zh");
+  expect(panelLang(kv({ [LANG_KEY]: "zh" }), "en")).toBe("zh");
+});
+
+test("the panel's page names no language of its own", async () => {
+  expect(await Bun.file(new URL("./panel.html", import.meta.url)).text()).not.toMatch(/<html[^>]*\slang=/);
+});
+
+test("the client's language is saved as the panel's and as taken", () => {
+  const s = kv({ [LANG_KEY]: "en", [LANG_APPLIED_KEY]: "zh" });
+  expect(writeLang(s, "zh")).toBe(true);
+  expect(Object.fromEntries(s.m)).toEqual({ [LANG_KEY]: "zh", [LANG_APPLIED_KEY]: "zh" });
+  // Picked in this panel: already its own, still recorded as taken.
+  const own = kv({ [LANG_KEY]: "zh", [LANG_APPLIED_KEY]: "en" });
+  expect(writeLang(own, "zh")).toBe(false);
+  expect(own.m.get(LANG_APPLIED_KEY)).toBe("zh");
 });
 
 test("one sideways swipe turns one page, its momentum none, a vertical scroll none", () => {

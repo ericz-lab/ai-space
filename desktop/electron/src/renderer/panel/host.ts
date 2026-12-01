@@ -14,6 +14,9 @@
  *   changes: the panel's saved mode becomes that one and the panel paints it at once (a `storage`
  *   event, as when another tab saves). A panel that saved no appearance follows the system's
  *   scheme, which is the client's already, and is left alone.
+ * - Its language, once it is known, and each one the person picks after that (`lang`, once per
+ *   change); `__aispaceDesktop.setLang(lang)` is the client's reaching it, the same way. One the
+ *   client set is not reported back, so two changes close together cannot chase each other.
  * - A sideways two-finger swipe on a trackpad moves one page of the row, as the panel's arrows do
  *   (from home, the previous page is the library), for a panel whose row does not scroll by itself:
  *   one that does (src/web/Pager.tsx) says so on its root, `data-panel-swipe="own"`.
@@ -22,7 +25,7 @@
  * they come from a panel frame of its own.
  */
 import { SHELL_ORIGIN } from "../../shared/scheme.ts";
-import { isMode, type Mode, STORAGE_KEY, savedMode, swipeTracker, writeMode } from "./host-rules.ts";
+import { isLang, isMode, LANG_KEY, type Mode, type PanelLang, panelLang, STORAGE_KEY, savedMode, swipeTracker, writeLang, writeMode } from "./host-rules.ts";
 
 const root = document.documentElement;
 root.dataset.panelHost = "desktop";
@@ -38,6 +41,8 @@ function tokens(): Record<string, string> {
 }
 
 let lastMode: Mode = savedMode(localStorage);
+/** The language the client knows of: the last one reported, or the last one it set. */
+let lastLang: PanelLang | null = null;
 let lastSent = "";
 /** The built-in pages open (src/web/App.tsx `data-panel-pages`), or null before the panel has said. */
 function pages(): unknown {
@@ -63,6 +68,9 @@ function report(): void {
   const mode = savedMode(localStorage);
   const changed = mode !== lastMode;
   lastMode = mode;
+  const lang = panelLang(localStorage, root.lang);
+  const langChanged = lang !== null && lang !== lastLang;
+  if (langChanged) lastLang = lang;
   const msg = {
     type: "aispace-panel",
     // The built-in pages open in this document and the one in front (src/web/host-pages.ts): the bar's tabs.
@@ -71,13 +79,14 @@ function report(): void {
     doc: performance.timeOrigin,
     front: root.dataset.panelFront ?? null,
     look: { scheme: root.dataset.theme === "dark" ? "dark" : "light", vars: tokens() },
-    // Its language and voice input language (Settings › General): the client's follow them.
-    lang: /^zh/i.test(root.lang) ? "zh" : "en",
+    // Its language (when it changed) and voice input language (Settings › General): the client's follow them.
+    ...(langChanged ? { lang } : {}),
     voiceLang: voiceLanguage(),
     ...(changed ? { mode } : {}),
   };
   const key = JSON.stringify(msg);
-  if (key === lastSent) return;
+  // A change is always said, also when the last message happened to say the same one.
+  if (key === lastSent && !changed && !langChanged) return;
   lastSent = key;
   window.parent.postMessage(msg, SHELL_ORIGIN);
 }
@@ -90,7 +99,7 @@ const soon = () => {
     report();
   }, 0);
 };
-new MutationObserver(soon).observe(root, { attributes: true, attributeFilter: ["style", "data-theme", "data-panel-pages", "data-panel-front"] });
+new MutationObserver(soon).observe(root, { attributes: true, attributeFilter: ["lang", "style", "data-theme", "data-panel-pages", "data-panel-front"] });
 // A mode picked while the scheme stays the same paints nothing new: the select's change says it.
 document.addEventListener("change", soon, true);
 document.addEventListener("click", soon, true);
@@ -98,7 +107,7 @@ window.addEventListener("load", soon);
 
 declare global {
   interface Window {
-    __aispaceDesktop?: { setMode(mode: string): void };
+    __aispaceDesktop?: { setMode(mode: string): void; setLang(lang: string): void };
   }
 }
 window.__aispaceDesktop = {
@@ -107,6 +116,12 @@ window.__aispaceDesktop = {
     lastMode = mode;
     if (writeMode(localStorage, mode)) window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEY }));
     lastMode = savedMode(localStorage);
+    soon();
+  },
+  setLang(lang) {
+    if (!isLang(lang)) return;
+    lastLang = lang;
+    if (writeLang(localStorage, lang)) window.dispatchEvent(new StorageEvent("storage", { key: LANG_KEY }));
     soon();
   },
 };

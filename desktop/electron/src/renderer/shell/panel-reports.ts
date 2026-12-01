@@ -65,8 +65,8 @@ export function lookOf(id: string | undefined): PanelLook | null {
   }
 }
 
-/** Each Space's panel's last language and voice language, as said (`lang voiceLang`). */
-const lastLangs = new Map<string, string>();
+/** Each Space's panel's last voice language, as said. */
+const lastVoiceLangs = new Map<string, string>();
 
 if (typeof window !== "undefined")
   window.addEventListener("message", (e: MessageEvent) => {
@@ -95,13 +95,11 @@ if (typeof window !== "undefined")
       }
     if (typeof d.mode === "string") void space.invoke("panel.mode", d.mode);
     // The panel's language and voice input language are the client's (one control each, in the panel's General).
-    const said2 = `${String(d.lang)} ${String(d.voiceLang)}`;
-    if (lastLangs.get(id) !== said2) {
-      const first = !lastLangs.has(id);
-      const was = lastLangs.get(id)?.split(" ") ?? [];
-      lastLangs.set(id, said2);
-      if ((d.lang === "zh" || d.lang === "en") && (first || was[0] !== d.lang)) void space.invoke("panel.lang", d.lang);
-      if (typeof d.voiceLang === "string" && ["", "auto", "zh", "en", "ja", "ko"].includes(d.voiceLang) && (first || was[1] !== d.voiceLang)) void space.invoke("voice.set", { language: d.voiceLang as "" });
+    // The language is said once per change (host.ts), so each one said counts.
+    if (d.lang === "zh" || d.lang === "en") void space.invoke("panel.lang", d.lang);
+    if (typeof d.voiceLang === "string" && lastVoiceLangs.get(id) !== d.voiceLang) {
+      lastVoiceLangs.set(id, d.voiceLang);
+      if (["", "auto", "zh", "en", "ja", "ko"].includes(d.voiceLang)) void space.invoke("voice.set", { language: d.voiceLang as "" });
     }
     emit();
   });

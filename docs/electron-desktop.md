@@ -96,7 +96,9 @@ cannot reach the window's bridge; its Settings page reaches the client's setting
 through the window's page ([Settings](#settings)).
 
 The panel's language follows the client's when Settings names one. Each change is applied
-once, and the panel's own language picker stands otherwise. The light/dark mode is one for the
+once, and the panel's own language picker stands otherwise. A panel already shown takes a change
+live (`setLang` in `src/renderer/panel/host.ts`), without loading again. It reports its language
+only once that is known, then once per change, and never one the client set. The light/dark mode is one for the
 client and its panels, and the panel's theme is the window's too
 ([The panel's theme in the window](#the-panels-theme-in-the-window)).
 
@@ -1108,6 +1110,10 @@ no fixture for.
     in front leaves the Panel unmarked), Escape in the library back to the screen shown last, New
     Screen, no dock or hint, the Panel tab marked in the library too and plain (no popup, a click
     with a screen in front stays put), and no Settings button in the bar;
+  - `language` (`drive-language-zh`, `-system`, no forced language: `--lang` leaves the panel's
+    report out): a client saved in Chinese, and one on "system", start in that language; English and
+    Chinese picked in turn in Settings, two picks at once, and the client's own setting each change
+    the panel and the client and stay, in the same document; a reloaded panel keeps it;
   - `theme` (no forced appearance): Dark and the Warm theme picked in the Settings tab change that
     page's, the panel's and the window's tokens at once (the client's Appearance becomes Dark), the
     client's Light reaches the panel and the tab at once, and a panel loaded again keeps both;

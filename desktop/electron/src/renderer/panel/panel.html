@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -14,7 +14,9 @@ html[data-desktop-still] .screen, html[data-desktop-still] .screen * { animation
 <!-- The web panel (src/web/index.html) as the desktop client serves it. The boot script is the
      panel's own (paint the saved appearance before the bundle runs), plus one step: the client's
      language, when the client names one (`?desktop-lang=`) and it changed since it was last
-     applied, becomes the panel's saved language; the panel's own choice stands otherwise.
+     applied, becomes the panel's saved language; the panel's own choice stands otherwise
+     (host.ts keeps the two together after that). The root has no `lang` until the panel sets it: a
+     made-up one would be reported to the client as the person's choice.
      `?desktop-mode=` is the client's light/dark mode (Settings › Appearance, which the panel's
      own picker also sets): a panel that saved another mode takes it before it paints (host.ts keeps
      the two together after that). And `?desktop-pet=off` hides the panel's pet while the client's

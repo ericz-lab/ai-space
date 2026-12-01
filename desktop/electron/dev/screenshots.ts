@@ -40,8 +40,8 @@ const NO_SPACE = "1";
 
 type Shot = {
   mode?: FakeMode | "none" | "down";
-  /** The run's language, else `--lang`'s. */
-  lang?: "en" | "zh";
+  /** The run's language, else `--lang`'s; "settings": none forced, the saved one counts. */
+  lang?: "en" | "zh" | "settings";
   /** The appearance forced for the run; "settings" forces none (Preferences › Appearance decides). */
   theme?: "light" | "dark" | "settings";
   platform?: "win32" | "linux";
@@ -108,7 +108,7 @@ async function shot(name: string, s: Shot): Promise<void> {
         // Downloads go into the run's own folder, never this computer's Downloads.
         `--downloads=${join(userData, "Downloads")}`,
         ...(s.theme === "settings" ? [] : [`--theme=${s.theme ?? "light"}`]),
-        `--lang=${s.lang ?? lang}`,
+        ...(s.lang === "settings" ? [] : [`--lang=${s.lang ?? lang}`]),
         "--size=1280x800",
         ...(localFlags.some((f) => f.startsWith("--local-ports=")) ? [] : [`--local-ports=${NO_SPACE}`]),
         ...localFlags,
@@ -205,6 +205,9 @@ for (const theme of ["light", "dark"] as const) {
   await shot(`settings-downloads-open-list-${theme}`, { theme, route: "/settings/downloads", wait: 2500, settings: { features: { downloads: { openList: true, ask: true } } } });
 }
 await shot("drive-screens", { drive: "screens" });
+// The language, from a client saved in Chinese and from one on the system's.
+await shot("drive-language-zh", { drive: "language", lang: "settings", settings: { language: "zh" } });
+await shot("drive-language-system", { drive: "language", lang: "settings" });
 await shot("drive-theme", { drive: "theme", theme: "settings", settings: { appearance: "light" } });
 await shot("drive-direct-local", { drive: "direct-local", local: true, extra: ["--fake-media"] });
 console.log(`[shots] ${out}`);
