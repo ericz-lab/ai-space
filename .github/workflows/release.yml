@@ -46,8 +46,10 @@ jobs:
             echo "release=false" >> "$GITHUB_OUTPUT"
           fi
 
+  # Only the checks every change passes (core.yml). The build jobs below package the client and check
+  # the Server in it on each system; check.yml's self-tests and phone clients ran on the changes.
   check:
-    uses: ./.github/workflows/check.yml
+    uses: ./.github/workflows/core.yml
 
   # AI Space Desktop, the Electron client (desktop/electron, docs/electron-desktop.md). Both Macs are
   # built on one runner: electron-builder packages the other CPU's Electron, and the one native

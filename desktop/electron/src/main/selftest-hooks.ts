@@ -19,6 +19,8 @@ export type VoiceProbe = {
   /** A key as the hook reports it (only where no native hook runs: macOS in a test run). */
   feed(code: number, down: boolean): void;
   busy(): string;
+  /** The microphone is open: what is said from here on is recorded. */
+  listening(): boolean;
   mechanism(): string;
 };
 

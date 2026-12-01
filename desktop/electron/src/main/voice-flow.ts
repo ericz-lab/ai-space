@@ -136,6 +136,10 @@ export class VoiceFlow {
     if (!r) return "idle";
     return r.phase === "sending" ? "finishing" : r.phase;
   }
+  /** The microphone is open and the recording is on. */
+  get listening(): boolean {
+    return this.run?.phase === "recording" && this.run.startedAt !== undefined;
+  }
   get destination(): Destination | undefined {
     return this.run?.dest;
   }

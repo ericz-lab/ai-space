@@ -1225,14 +1225,15 @@ no fixture for.
     front after the ball.
   - A note: the key held for real (XTEST on X11, `SendInput` on Windows, also as AltGr) or, with
     `--wayland`, the portal's shortcut pressed. It must reach the fake Space's Orders. On macOS the
-    key is fed in.
+    key is fed in, and held until the microphone is open and 1.5 s more.
 
   Each check prints `[desktop] ok|fail|unverified`; any fail exits 1. Linux needs a display of its
   own: CI uses `xvfb-run` with openbox. `--wayland` runs inside `dbus-run-session` with the real
   xdg-desktop-portal and the stand-in backend, against a headless `weston --xwayland`.
   `--electron-arg=--no-sandbox` passes a switch on.
   `bun run portal-check` checks the GlobalShortcuts module alone against the real portal. CI runs
-  both on each system (`electron-desktop` in `.github/workflows/check.yml`).
+  the self-test on each system, and `portal-check` on Wayland, when `desktop/`, the root's
+  dependencies or the Bun version change (`electron-desktop` in `.github/workflows/check.yml`).
 - **The packaged app**: `bun run electron:package -- --dir`, then the screenshots and the self-tests
   with `--packaged=<the app's executable>`.
 - **This computer's Space** (`src/main/local-space.test.ts`, `first-launch.test.ts`) runs against
