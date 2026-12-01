@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { downwards, EdgePull, missedTurn, SwipeGoal, WheelGesture } from "./pager-rules.ts";
+import { downwards, EdgePull, missedTurn, SwipeGoal, turns, WheelGesture } from "./pager-rules.ts";
 
 // The row of pages inside the desktop client (docs/panel.md#the-row-in-the-desktop-client): one
 // scroller, sideways between the pages (scroll snap, one page a swipe) and down the page in front.
@@ -18,10 +18,11 @@ const GLIDE = 320;
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** True when something between `el` and the row scrolls sideways itself (a wide table, a code block). */
-function scrollsSideways(el: Element | null, row: Element): boolean {
+/** True when something between `el` and the row scrolls that way itself (a wide table; a widget's list). */
+function scrollsItself(el: Element | null, row: Element, way: "x" | "y"): boolean {
   for (let n = el; n && n !== row; n = n.parentElement) {
-    if (n.scrollWidth > n.clientWidth + 1 && /^(auto|scroll)$/.test(getComputedStyle(n).overflowX)) return true;
+    const over = way === "x" ? n.scrollWidth - n.clientWidth : n.scrollHeight - n.clientHeight;
+    if (over > 1 && /^(auto|scroll)$/.test(getComputedStyle(n)[way === "x" ? "overflowX" : "overflowY"])) return true;
   }
   return false;
 }
@@ -52,6 +53,8 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
     flushSync(() => setFront(to));
     if (row.scrollTop) row.scrollTop = 0;
   };
+  /** Lets the row stop at other pages again (the gesture that was held to its page is over). */
+  const letGo = useRef(() => {});
   const frame = useRef(0);
   /** Stops the row's own scroll where it is. Snapping is still off: at once, it would jump to a page. */
   const halt = () => {
@@ -70,6 +73,7 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
   const glide = (to: number) => {
     const row = el.current!;
     halt();
+    letGo.current();
     const from = row.scrollLeft;
     const left = to * row.clientWidth;
     if (Math.abs(left - from) < 1 || reducedMotion()) {
@@ -135,16 +139,34 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
     const now = () => calls.current;
     const restsAt = (page: number) => Math.abs(row.scrollLeft - page * row.clientWidth) <= 1;
     const goal = new SwipeGoal();
-    /** The pages short of `aim` are no places to stop at until the row is at rest (none: all are). */
-    let aimed = "";
-    const aimAt = (aim: ReturnType<SwipeGoal["aim"]>) => {
-      const key = aim ? `${aim.page},${aim.dir}` : "";
-      if (key === aimed) return;
-      aimed = key;
+    /** The pages the row may stop at: only some until it is at rest (`key` names which; "": all). */
+    let places = "";
+    const stopAt = (key: string, may: (page: number) => boolean) => {
+      if (key === places) return;
+      places = key;
       [...row.firstElementChild!.children].forEach((page, i) => {
-        (page as HTMLElement).style.scrollSnapAlign = aim && (aim.page - i) * aim.dir > 0 ? "none" : "";
+        (page as HTMLElement).style.scrollSnapAlign = may(i) ? "" : "none";
       });
     };
+    /** The way of the swipe that the pages short of `aim` are no places for (0: none). */
+    let aimed = 0;
+    const aimAt = (aim: ReturnType<SwipeGoal["aim"]>) => {
+      aimed = aim?.dir ?? 0;
+      stopAt(aim ? `${aim.page},${aim.dir}` : "", (page) => !aim || (aim.page - page) * aim.dir <= 0);
+    };
+    /** The page a gesture is held to: it has not gone far enough to turn one, and the browser takes the row back. */
+    let held: number | null = null;
+    const hold = (page: number) => {
+      held = page;
+      stopAt(`only ${page}`, (i) => i === page);
+    };
+    letGo.current = () => {
+      if (held === null) return;
+      held = null;
+      aimAt(null);
+    };
+    /** The gesture went far enough. */
+    let meant = false;
     // Where the row was when the gesture began, and whether it was at rest there.
     let from = row.scrollLeft;
     let resting = true;
@@ -167,6 +189,7 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
       // Fingers that catch the row between two pages end its scroll there: it is still on its way.
       if (to === null || !restsAt(to)) return;
       goal.rest();
+      held = null;
       aimAt(null);
       now().report(to);
       now().settle(to);
@@ -177,6 +200,7 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
       resting = true;
       caught = null;
       goal.rest();
+      held = null;
       aimAt(null);
     };
     // The window (or the row, hidden behind a built-in page) changed size: the same page stays.
@@ -184,6 +208,7 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
     const size = new ResizeObserver(() => {
       if (!row.clientWidth || row.clientWidth === width) return;
       width = row.clientWidth;
+      letGo.current();
       now().stop();
       row.scrollTo({ left: at.current * width, behavior: "instant" });
       setFront(at.current);
@@ -192,13 +217,37 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
 
     const gesture = new WheelGesture();
     const pull = new EdgePull();
+    // The same gesture up and down, and the page pulled past its top or bottom.
+    const down = new WheelGesture();
+    const pullDown = new EdgePull();
+    let pulledDown = false;
     let pulling = 0;
     let drawn = 0;
     const draw = (t: number) => {
       const x = pull.step(t - drawn, performance.now(), row.clientWidth);
+      const y = pullDown.step(t - drawn, performance.now(), row.clientHeight);
       drawn = t;
-      row.style.translate = x ? `${x}px` : "";
-      pulling = pull.active ? requestAnimationFrame(draw) : 0;
+      row.style.translate = x || y ? `${x}px ${y}px` : "";
+      pulling = pull.active || pullDown.active ? requestAnimationFrame(draw) : 0;
+    };
+    const drawPull = () => {
+      if (pulling) return;
+      drawn = performance.now();
+      pulling = requestAnimationFrame(draw);
+    };
+    const onDown = (e: WheelEvent) => {
+      // Between pages, or at one that has not got its height yet, the row does not end where the page does.
+      if (auto.current !== null || live.current.front !== at.current || !restsAt(at.current)) return;
+      if (reducedMotion() || scrollsItself(e.target instanceof Element ? e.target : null, row, "y")) return;
+      if (down.coasting) pullDown.release();
+      pullDown.back(e.deltaY);
+      const past = e.deltaY < 0 ? row.scrollTop <= 1 : row.scrollTop >= row.scrollHeight - row.clientHeight - 1;
+      if (!past || (down.coasting && pulledDown)) return;
+      // Momentum that runs into the end pushes once; the rest of it does not hold the page there.
+      if (down.coasting) pullDown.hit(e.deltaY);
+      else pullDown.add(e.deltaY, performance.now());
+      pulledDown = true;
+      drawPull();
     };
     const onWheel = (e: WheelEvent) => {
       // A pinch, or a part of the page took it (Chromium then leaves all of the gesture cancelable).
@@ -207,17 +256,28 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
         from = row.scrollLeft;
         const page = now().nearest() ?? at.current;
         resting = auto.current === null && restsAt(page);
-        goal.begin(gesture.last, page, resting, live.current.count, auto.current);
+        // One that was held to its page went nowhere.
+        goal.begin(held === null ? gesture.last : { x: 0, y: 0 }, page, resting, live.current.count, auto.current);
         caught = null;
+        meant = false;
+        pulledDown = false;
+      }
+      down.feed(e.deltaY, e.deltaX, e.timeStamp, e.cancelable);
+      if (!meant && !live.current.locked && e.deltaX && (resting || held !== null)) {
+        if (turns(gesture, e.deltaX)) {
+          meant = true;
+          letGo.current();
+        } else if (held === null && !gesture.coasting) hold(at.current);
       }
       if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
         // Down the page the row is coming to rest at: it gets its height now. Only for a gesture
         // that is clearly down: a new layout under a swipe (its first events may go down) shakes it.
         const to = now().nearest();
         if (to !== null && auto.current === null && downwards(gesture)) now().settle(to);
+        onDown(e);
         return;
       }
-      if (live.current.locked || !e.deltaX || scrollsSideways(e.target instanceof Element ? e.target : null, row)) return;
+      if (live.current.locked || !e.deltaX || scrollsItself(e.target instanceof Element ? e.target : null, row, "x")) return;
       if (auto.current !== null && !gesture.coasting && !gesture.done) {
         caught = auto.current;
         now().halt();
@@ -233,7 +293,7 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
         const aim = goal.aim(gesture, row.scrollLeft / row.clientWidth, live.current.count);
         if (aim) aimAt(aim);
         // Turned round before it let go: the pages it came past are places to stop at again.
-        else if (aimed && gesture.x * Number(aimed.split(",")[1]) < 0) aimAt(null);
+        else if (gesture.x * aimed < 0) aimAt(null);
       }
       pull.back(e.deltaX);
       const end = row.scrollWidth - row.clientWidth;
@@ -241,10 +301,7 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
       if (past) {
         if (gesture.coasting || auto.current !== null || reducedMotion()) return;
         pull.add(e.deltaX, performance.now());
-        if (!pulling) {
-          drawn = performance.now();
-          pulling = requestAnimationFrame(draw);
-        }
+        drawPull();
         return;
       }
       // Scrolled by the browser; or on its way there, unless the gesture itself stopped it.
@@ -282,6 +339,7 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
       clearTimeout(check);
       now().stop();
       arrived.current = () => {};
+      letGo.current = () => {};
       row.style.translate = "";
       delete document.documentElement.dataset.panelSwipe;
     };

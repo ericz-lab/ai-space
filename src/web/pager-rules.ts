@@ -53,8 +53,20 @@ export class WheelGesture {
   }
 }
 
-/** How far, in px, a sideways gesture that nothing scrolled for goes before it turns a page. */
-export const TURN_PX = 60;
+/** How far, in px, a sideways gesture goes before it turns a page. */
+export const TURN_PX = 80;
+/** Or how fast, in px in one event: a short flick turns one too. */
+const FLICK_PX = 25;
+
+/**
+ * Whether a gesture from rest may turn a page, for its latest sideways delta. The browser asks only
+ * for a little momentum, however short the swipe: the fingers have to mean it, so momentum does not count.
+ */
+export function turns(g: WheelGesture, dx: number): boolean {
+  if (g.coasting || Math.abs(g.x) < Math.abs(g.y)) return false;
+  return Math.abs(g.x) >= TURN_PX || (Math.abs(dx) >= FLICK_PX && dx * g.x > 0);
+}
+
 /** How long, in ms, the browser has to scroll for a gesture before the row turns a page itself. */
 const TURN_WAIT = 80;
 
@@ -128,9 +140,12 @@ const HOLD = 120;
 /** How fast the pull is let go, and how fast the row follows it, in ms to about a third. */
 const RELEASE = 90;
 const FOLLOW = 24;
+/** How hard momentum pulls the page when it runs into the end: so many times its delta, and at most, in px. */
+const HIT = 10;
+const HIT_MAX = 260;
 
 /**
- * The row pulled past its end. It follows the fingers, stretches less the further it goes, and goes
+ * The row pulled past its end (one for sideways, one for up and down). It follows the fingers, stretches less the further it goes, and goes
  * back once they leave or stop. It is drawn a little behind the pull: there is more than one frame
  * to an event, and a row that moved by whole events would shake.
  */
@@ -143,6 +158,12 @@ export class EdgePull {
   add(dx: number, at: number): void {
     this.raw += dx;
     this.heldAt = at;
+  }
+
+  /** Momentum runs into the end at `speed` (its delta): one push, and back. */
+  hit(speed: number): void {
+    this.raw += Math.sign(speed) * Math.min(HIT_MAX, Math.abs(speed) * HIT);
+    this.release();
   }
 
   /** A delta the other way takes back what is pulled, and nothing beyond. */

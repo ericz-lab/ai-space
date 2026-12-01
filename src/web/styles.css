@@ -1905,7 +1905,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 /* Inside the desktop client the pages lie side by side in one scroller (Pager.tsx): sideways from
    page to page, one a swipe, and down the page in front. The other pages are one window tall, cut
    there (`clip`, so they are no scrollers of their own) and held at its top. Pulled past its first
-   or last page, the whole row moves (`translate`, by Pager.tsx). */
+   or last page, or past a page's top or bottom, the whole row moves (`translate`, by Pager.tsx). */
 .pager {
   height: 100vh; overflow: auto; overscroll-behavior: none; outline: none;
   scroll-snap-type: x mandatory; scrollbar-gutter: stable;
