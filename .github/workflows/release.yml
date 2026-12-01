@@ -118,7 +118,7 @@ jobs:
           p12-password: ${{ secrets.MACOS_CERT_PASSWORD }}
           identity: ${{ secrets.MACOS_SIGN_IDENTITY }}
       - name: package
-        # Unsigned (named -unsigned) unless the keychain step set SIGN_IDENTITY; then signed, notarized and checked.
+        # Signed ad hoc (named -unsigned) unless the keychain step set SIGN_IDENTITY; then Developer ID, notarized. Both are verified.
         timeout-minutes: 40
         run: bun release/electron.ts --out dist --arch ${{ matrix.arch }} </dev/null
       - name: the Server inside the package

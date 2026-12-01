@@ -1,6 +1,6 @@
 # The Developer ID certificate in a keychain of its own, for codesign and notarytool
 # (docs/release.md#signing-secrets). Sets SIGN_IDENTITY for later steps; does nothing without the
-# certificate, so the build goes on unsigned. Remove the keychain with `security delete-keychain
+# certificate, so the build is signed ad hoc. Remove the keychain with `security delete-keychain
 # "$RUNNER_TEMP/release.keychain-db"` at the end of the job.
 name: macOS signing keychain
 description: Import the Developer ID certificate when the release environment has one
