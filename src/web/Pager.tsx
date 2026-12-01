@@ -31,12 +31,6 @@ export type PagerPage = { key: string; body: () => ReactNode };
 export default function Pager({ pages, index, onIndex, locked }: { pages: PagerPage[]; index: number; onIndex: (index: number) => void; /** No swipes (edit mode). */ locked: boolean }) {
   const el = useRef<HTMLDivElement>(null);
   const [front, setFront] = useState(index);
-  // The page the panel opens on is drawn first, the rest once it is on the screen.
-  const [all, setAll] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setAll(true), 300);
-    return () => clearTimeout(timer);
-  }, []);
 
   /** The page the row is scrolling to by itself, if it is: the pages it passes are not reported. */
   const auto = useRef<number | null>(null);
@@ -295,10 +289,11 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
 
   return (
     <div className={`pager${locked ? " locked" : ""}`} ref={el} tabIndex={-1}>
+      {/* All of them from the start: a page drawn later is drawn during the first swipe, which stutters. */}
       <div className="pager-row">
         {pages.map((p, i) => (
           <div className={`page${i === front ? " front" : ""}`} key={p.key} inert={i !== index}>
-            {(all || i === index) && p.body()}
+            {p.body()}
           </div>
         ))}
       </div>
