@@ -174,9 +174,13 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
     let caught: number | null = null;
     let check: ReturnType<typeof setTimeout> | undefined;
     let left = row.scrollLeft;
+    /** Between pages, or pulled past an end (`x`): the edges are hidden (styles.css). */
+    const moving = (x: number) => row.toggleAttribute("data-moving", x !== 0 || !restsAt(now().nearest() ?? at.current));
+    let pulledX = 0;
     const onScroll = () => {
       if (row.scrollLeft === left) return;
       left = row.scrollLeft;
+      moving(pulledX);
       // The browser scrolls for the gesture that stopped the row: it snaps once that lets go.
       if (caught !== null && auto.current === null && left !== from) now().stop();
       const to = now().nearest();
@@ -212,6 +216,8 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
       now().stop();
       row.scrollTo({ left: at.current * width, behavior: "instant" });
       setFront(at.current);
+      left = row.scrollLeft;
+      moving(pulledX);
     });
     size.observe(row);
 
@@ -228,6 +234,8 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
       const y = pullDown.step(t - drawn, performance.now(), row.clientHeight);
       drawn = t;
       row.style.translate = x || y ? `${x}px ${y}px` : "";
+      if (!x !== !pulledX) moving(x);
+      pulledX = x;
       pulling = pull.active || pullDown.active ? requestAnimationFrame(draw) : 0;
     };
     const drawPull = () => {
@@ -341,6 +349,7 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
       arrived.current = () => {};
       letGo.current = () => {};
       row.style.translate = "";
+      row.removeAttribute("data-moving");
       delete document.documentElement.dataset.panelSwipe;
     };
   }, []);
