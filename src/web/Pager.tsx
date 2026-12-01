@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { downwards, EdgePull, missedTurn, SwipeGoal, turns, WheelGesture } from "./pager-rules.ts";
+import { AIM_PX, crosses, downwards, EdgePull, missedTurn, SwipeGoal, turns, WheelGesture } from "./pager-rules.ts";
 
 // The row of pages inside the desktop client (docs/panel.md#the-row-in-the-desktop-client): one
 // scroller, sideways between the pages (scroll snap, one page a swipe) and down the page in front.
@@ -15,6 +15,11 @@ import { downwards, EdgePull, missedTurn, SwipeGoal, turns, WheelGesture } from 
 
 /** How long the row takes to scroll to a page by itself, in ms. */
 const GLIDE = 320;
+
+/** A swipe whose latest delta is this much, in px, was not slowing down to stop. */
+const FAST = 12;
+/** How long, in ms, a gesture that caught the row has to show that it is a swipe. */
+const UNDECIDED = 50;
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -161,12 +166,34 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
       stopAt(`only ${page}`, (i) => i === page);
     };
     letGo.current = () => {
-      if (held === null) return;
+      if (held === null && !waiting) return;
       held = null;
+      waiting = false;
       aimAt(null);
     };
     /** The gesture went far enough. */
     let meant = false;
+    /** The page the browser last said it is snapping to, until the row rests or a gesture catches it. */
+    let snapping: number | null = null;
+    let resume: ReturnType<typeof setTimeout> | undefined;
+    /** The row scrolls on by itself to the page it was going to. */
+    const goOn = (page: number) => {
+      const to = Math.min(live.current.count - 1, page);
+      now().report(to);
+      now().glide(to);
+      return to;
+    };
+    const onSnap = (e: Event) => {
+      const page = (e as Event & { snapTargetInline?: Element | null }).snapTargetInline;
+      const i = page ? [...row.firstElementChild!.children].indexOf(page) : -1;
+      snapping = i < 0 ? null : i;
+    };
+    /** Where the row was going when the gesture caught it between pages. */
+    let bound: number | null = null;
+    /** The gesture goes up or down, and the row went on to its page by itself. */
+    let crossed = false;
+    /** The row may stop only at `bound`, until the gesture that caught it turns out to be a swipe. */
+    let waiting = false;
     // Where the row was when the gesture began, and whether it was at rest there.
     let from = row.scrollLeft;
     let resting = true;
@@ -177,14 +204,26 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
     /** Between pages, or pulled past an end (`x`): the edges are hidden (styles.css). */
     const moving = (x: number) => row.toggleAttribute("data-moving", x !== 0 || !restsAt(now().nearest() ?? at.current));
     let pulledX = 0;
+    let movedAt = Number.NEGATIVE_INFINITY;
     const onScroll = () => {
       if (row.scrollLeft === left) return;
       left = row.scrollLeft;
+      movedAt = performance.now();
       moving(pulledX);
       // The browser scrolls for the gesture that stopped the row: it snaps once that lets go.
       if (caught !== null && auto.current === null && left !== from) now().stop();
       const to = now().nearest();
       if (to !== null && auto.current === null) now().report(to);
+    };
+    const atRest = () => {
+      goal.rest();
+      snapping = null;
+      bound = null;
+      waiting = false;
+      held = null;
+      // What is left of a gesture up or down, its momentum too, turns no page.
+      if (crossed) hold(now().nearest() ?? at.current);
+      else aimAt(null);
     };
     const onScrollEnd = () => {
       // Each frame of its own scroll, or the scroll that one took over from.
@@ -192,9 +231,7 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
       const to = now().nearest();
       // Fingers that catch the row between two pages end its scroll there: it is still on its way.
       if (to === null || !restsAt(to)) return;
-      goal.rest();
-      held = null;
-      aimAt(null);
+      atRest();
       now().report(to);
       now().settle(to);
     };
@@ -203,9 +240,7 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
       from = row.scrollLeft;
       resting = true;
       caught = null;
-      goal.rest();
-      held = null;
-      aimAt(null);
+      atRest();
     };
     // The window (or the row, hidden behind a built-in page) changed size: the same page stays.
     let width = row.clientWidth;
@@ -260,6 +295,7 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
     const onWheel = (e: WheelEvent) => {
       // A pinch, or a part of the page took it (Chromium then leaves all of the gesture cancelable).
       if (e.ctrlKey || e.defaultPrevented) return;
+      const { speed } = gesture;
       if (gesture.feed(e.deltaX, e.deltaY, e.timeStamp, e.cancelable)) {
         from = row.scrollLeft;
         const page = now().nearest() ?? at.current;
@@ -267,8 +303,38 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
         // One that was held to its page went nowhere.
         goal.begin(held === null ? gesture.last : { x: 0, y: 0 }, page, resting, live.current.count, auto.current);
         caught = null;
+        // Caught before the browser said where to: a swipe still at speed goes on, others to the nearest.
+        // A gesture that did not go sideways itself leaves where the row was going.
+        if (resting || auto.current !== null) bound = null;
+        else if (snapping !== null) bound = snapping;
+        else if (gesture.last.x) bound = meant && Math.abs(speed) >= FAST ? goal.goal : null;
+        snapping = null;
         meant = false;
         pulledDown = false;
+        crossed = false;
+        // A touch too short to say which way it goes ends in the browser taking the row back, in one
+        // frame, to the last page it rested at: the only place to stop is where it was going.
+        waiting = bound !== null;
+        if (waiting) {
+          held = null;
+          aimed = 0;
+          stopAt(`only ${bound}`, (i) => i === bound);
+          // That is one frame too. Before the fingers leave, the row goes on by itself; a swipe stops it again.
+          clearTimeout(resume);
+          const { start } = gesture;
+          const on = () => {
+            if (!waiting || bound === null || gesture.start !== start || auto.current !== null) return;
+            // A touch that moves nothing does not stop the browser: two scrolls at once would shake the row.
+            if (performance.now() - movedAt < UNDECIDED / 2) resume = setTimeout(on, UNDECIDED);
+            else if (!restsAt(bound)) goOn(bound);
+          };
+          resume = setTimeout(on, UNDECIDED);
+        }
+      }
+      // It is a swipe: the rules for those say where it may stop.
+      if (waiting && Math.abs(gesture.x) >= AIM_PX && Math.abs(gesture.x) > Math.abs(gesture.y)) {
+        waiting = false;
+        aimAt(null);
       }
       down.feed(e.deltaY, e.deltaX, e.timeStamp, e.cancelable);
       if (!meant && !live.current.locked && e.deltaX && (resting || held !== null)) {
@@ -277,11 +343,24 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
           letGo.current();
         } else if (held === null && !gesture.coasting) hold(at.current);
       }
+      // Up or down while the row is between pages. The browser would leave it there until the gesture
+      // ends, and then take it back. The fingers do not move it sideways, so the row can go on itself.
+      if (!crossed && !live.current.locked && auto.current === null && crosses(gesture)) {
+        const near = now().nearest();
+        if (near !== null && !restsAt(near)) {
+          crossed = true;
+          const to = goOn(bound ?? near);
+          // Snapping is off by now: with it, a new layout would take the row back to the last page it rested at.
+          now().settle(to);
+          return;
+        }
+      }
+      if (crossed && auto.current !== null) return;
       if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
         // Down the page the row is coming to rest at: it gets its height now. Only for a gesture
         // that is clearly down: a new layout under a swipe (its first events may go down) shakes it.
         const to = now().nearest();
-        if (to !== null && auto.current === null && downwards(gesture)) now().settle(to);
+        if (to !== null && auto.current === null && restsAt(to) && downwards(gesture)) now().settle(to);
         onDown(e);
         return;
       }
@@ -333,6 +412,7 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
     };
     row.addEventListener("scroll", onScroll, { passive: true });
     row.addEventListener("scrollend", onScrollEnd);
+    row.addEventListener("scrollsnapchanging", onSnap);
     // Nothing is prevented, but to a passive listener no event is the first (pager-rules.ts). Only
     // that one waits for this page; the rest of the gesture does not.
     row.addEventListener("wheel", onWheel, { passive: false });
@@ -341,10 +421,12 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
     return () => {
       row.removeEventListener("scroll", onScroll);
       row.removeEventListener("scrollend", onScrollEnd);
+      row.removeEventListener("scrollsnapchanging", onSnap);
       row.removeEventListener("wheel", onWheel);
       size.disconnect();
       cancelAnimationFrame(pulling);
       clearTimeout(check);
+      clearTimeout(resume);
       now().stop();
       arrived.current = () => {};
       letGo.current = () => {};

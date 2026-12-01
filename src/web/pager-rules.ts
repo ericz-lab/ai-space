@@ -25,6 +25,8 @@ export class WheelGesture {
   done = false;
   /** The fingers are off: the deltas only fade. Fingers that slow down look the same for a moment. */
   coasting = false;
+  /** Its latest sideways delta. */
+  speed = 0;
   private at = Number.NEGATIVE_INFINITY;
   private run: number[] = [];
 
@@ -44,6 +46,7 @@ export class WheelGesture {
     // A step up of a pixel is rounding; more is fingers.
     if (begins || size > before + 1 || dx * this.x < 0) this.coasting = false;
     this.at = at;
+    this.speed = dx;
     this.x += dx;
     this.y += dy;
     this.run.push(size);
@@ -82,7 +85,7 @@ export function missedTurn(g: WheelGesture, at: number): -1 | 0 | 1 {
 }
 
 /** How far, in px, a swipe that caught the row on its way goes before its direction counts. */
-const AIM_PX = 16;
+export const AIM_PX = 16;
 
 /**
  * Which page swipes in a row go to. A swipe that catches the row still on its way stops it, and
@@ -128,6 +131,12 @@ export class SwipeGoal {
     this.chained = false;
   }
 }
+
+/**
+ * A gesture up or down that caught the row between two pages: it leaves the sideways way to the row
+ * (a swipe that starts a little downwards does not get this far).
+ */
+export const crosses = (g: { x: number; y: number }) => Math.abs(g.y) >= 12 && Math.abs(g.y) >= 1.5 * Math.abs(g.x);
 
 /** A gesture that scrolls down or up the page, no swipe that starts that way. */
 export const downwards = (g: { x: number; y: number }) => Math.abs(g.y) >= 24 && Math.abs(g.y) >= 2 * Math.abs(g.x);

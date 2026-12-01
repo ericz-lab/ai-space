@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { downwards, EdgePull, missedTurn, SwipeGoal, turns, WheelGesture } from "./pager-rules.ts";
+import { crosses, downwards, EdgePull, missedTurn, SwipeGoal, turns, WheelGesture } from "./pager-rules.ts";
 
 /** One trackpad swipe: the fingers, then (faster at first than their last event) the momentum. */
 const FINGERS = [2, 6, 12, 18, 24, 30, 30, 25, 20, 15, 10];
@@ -170,6 +170,15 @@ test("momentum that runs into an end pushes the page once, and it goes back", ()
   expect(Math.max(...out)).toBeLessThan(100);
   expect(out.length * 8).toBeLessThan(800);
   expect(p.active).toBe(false);
+});
+
+test("up or down between pages is told from a swipe that starts a little downwards", () => {
+  expect(crosses({ x: 0, y: 14 })).toBe(true);
+  expect(crosses({ x: 0, y: -14 })).toBe(true);
+  expect(crosses({ x: -18, y: 30 })).toBe(true);
+  expect(crosses({ x: 1, y: 2 })).toBe(false);
+  expect(crosses({ x: 0, y: 6 })).toBe(false);
+  expect(crosses({ x: 40, y: 16 })).toBe(false);
 });
 
 test("a swipe that starts a little downwards is not down the page", () => {
