@@ -17,7 +17,8 @@
  *   --screenshot=<file>    draw hidden, save a PNG of the window there, quit
  *   --shot-wait=<ms>       how long a screenshot waits after the page says it has drawn (default 800)
  *   --drive=<name>         with --screenshot: drive the window through a flow first and print what
- *                          happened (`[drive] ok|fail …`): signin-builtin, signin-access, panel-commands,
+ *                          happened (`[drive] ok|fail …`): signin-builtin, signin-access, signin-both, signin-late,
+ *                          panel-commands,
  *                          terminal, voice (with --fake-media), direct-local, theme, screens, builtins,
  *                          inbox, popups, downloads (and downloads-<running|failed|toast|saved>
  *                          for their pictures), flicker (shows the window: dev/flicker.ts)

@@ -276,8 +276,10 @@ tokens.
   looks at the Space again.
 - **An access layer** (Cloudflare Access and the like): a redirect away from the Space. The window
   shows the card "Sign in to this Space". Sign In opens the Space's own address in a view of its
-  session. When the view arrives back on the Space's origin and the panel's layout answers, the
-  view closes and the panel loads again.
+  session. The view closes, and the client's panel loads again, once the client's own look finds
+  the access layer passed: a new look when the view arrives back on the Space's origin, or any
+  later one (a sign-in need not load the view's page again). A Space that also has its own sign-in
+  asks for it on the panel's card, never in this view.
 - **The main process's own calls** (state, apps, live counts) go through the same session, with
   manual redirects and `Origin` on writes. A 3xx, 401 or 403 means "sign in". The calls use
   `net.request` with `useSessionCookies` (`src/main/session-fetch.ts`), because Electron's

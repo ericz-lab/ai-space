@@ -43,6 +43,7 @@ import { handleScheme, registerScheme } from "./protocol.ts";
 import { selftest } from "./selftest.ts";
 import { guardPermissions, type Space, Spaces, useFakeMicrophone } from "./spaces.ts";
 import { StateHub } from "./state.ts";
+import { pastAccess } from "./monitor.ts";
 import { composeShot, SIGNIN_TAB, Views } from "./views.ts";
 import { background, createMainWindow } from "./window.ts";
 import { SocketBridge, trustSystemCertificates } from "./ws-bridge.ts";
@@ -137,6 +138,7 @@ const spaces = new Spaces({
   cacheDir: dirs.cache,
   log: say,
   onChange: (id) => {
+    endSignIn(id);
     publish();
     for (const l of spaceListeners) l(id);
   },
@@ -469,11 +471,20 @@ function runPanel(cmd?: PanelCommand): void {
   attempt(20);
 }
 
+/** The sign-in view is back on the Space: a look that starts now (one under way may have read before the cookie) says whether it is over. */
 async function signedIn(connId: string): Promise<void> {
+  await spaces.get(connId)?.monitor.fresh();
+  endSignIn(connId);
+}
+
+/**
+ * Ends the sign-in view once the access layer lets this client through, whichever look found it:
+ * the view's page may not load again after a sign-in. The Space's own sign-in, when it has one too,
+ * is the panel's card. Otherwise the view would go on as a second panel, the web one.
+ */
+function endSignIn(connId: string): void {
   const sp = spaces.get(connId);
-  if (!sp) return;
-  await sp.monitor.look();
-  if (sp.monitor.status.kind !== "ready") return;
+  if (!sp || !views.tab(connId, SIGNIN_TAB) || !pastAccess(sp.monitor.status)) return;
   views.endSignIn(connId);
   const epoch = { ...hub.get().panelEpoch, [sp.conn.id]: (hub.get().panelEpoch[sp.conn.id] ?? 0) + 1 };
   hub.set({ panelEpoch: epoch });
@@ -1088,6 +1099,34 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     await sleep(3500);
     const text = await panelText();
     return { ok: before === "signin" && now() === "ready" && hub.get().route === "/" && text.includes("Notes"), detail: `status ${before} → ${sp.monitor.status.kind}; sign-in page ${at.replace(/\?.*/, "")}; route ${hub.get().route}; panel shows Notes: ${text.includes("Notes")}` };
+  }
+  if (name === "signin-both") {
+    // The access layer, then the Space's own sign-in: the view ends after the first, and the panel's card asks for the password.
+    const kind = () => sp.monitor.status.kind as string;
+    views.signIn(sp);
+    go("/signin");
+    await sleep(2000);
+    await views.tab(sp.conn.id, SIGNIN_TAB)?.view.webContents.executeJavaScript("document.getElementById('signin').click()");
+    await sleep(3500);
+    const ended = !views.tab(sp.conn.id, SIGNIN_TAB) && hub.get().route === "/";
+    const card = await panelFrame()?.executeJavaScript("!!document.querySelector('.auth-overlay input[type=password]')").catch(() => false);
+    if (!ended || !card) return { ok: false, detail: `after the access layer: view ended ${ended}; route ${hub.get().route}; status ${JSON.stringify(sp.monitor.status)}; the panel's card ${card}` };
+    await panelFrame()?.executeJavaScript(`(() => { const i = document.querySelector('.auth-overlay input[type=password]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'fake'); i.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => document.querySelector('.auth-overlay button[type=submit]').click(), 100); })()`);
+    await sleep(3000);
+    const text = await panelText();
+    return { ok: kind() === "ready" && hub.get().route === "/" && text.includes("Notes"), detail: `view ended, the panel's card asked; status ${kind()}; route ${hub.get().route}; panel shows Notes: ${text.includes("Notes")}` };
+  }
+  if (name === "signin-late") {
+    // Signed in with no page load of the view after it (it stays on the access layer's page): the client's own look ends the view.
+    views.signIn(sp);
+    go("/signin");
+    await sleep(2000);
+    await sp.session.cookies.set({ url: sp.conn.url, name: "fake_access", value: "ok", path: "/" });
+    await sp.monitor.fresh();
+    await sleep(2500);
+    const ended = !views.tab(sp.conn.id, SIGNIN_TAB);
+    const text = await panelText();
+    return { ok: ended && hub.get().route === "/" && text.includes("Notes"), detail: `status ${sp.monitor.status.kind}; view ended ${ended}; route ${hub.get().route}; panel shows Notes: ${text.includes("Notes")}` };
   }
   if (name === "panel-commands") {
     // The menu's Inbox is the Inbox's tab, as its tile opens it; Home and Screens move the panel.

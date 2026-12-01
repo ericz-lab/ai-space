@@ -14,7 +14,7 @@ import { checkSpace } from "./features/connections.ts";
 import { FileCache, JsonFile } from "./files.ts";
 import { FirstLaunch } from "./first-launch.ts";
 import { LocalSpace } from "./local-space.ts";
-import { SpaceMonitor } from "./monitor.ts";
+import { pastAccess, SpaceMonitor } from "./monitor.ts";
 import { pageHash, panelScript } from "./panel-commands.ts";
 import { longStream, type ProxyFetch, proxy } from "./proxy.ts";
 import { SpaceClient } from "./space-client.ts";
@@ -177,6 +177,13 @@ describe("space client and monitor", () => {
     await c.look();
     expect(c.status.kind).toBe("incompatible");
     fake.setMode("ready");
+  });
+  test("the sign-in view is over once past the access layer, not before and not on an error", () => {
+    expect(pastAccess({ kind: "ready" })).toBe(true);
+    expect(pastAccess({ kind: "signin", via: "space" })).toBe(true);
+    expect(pastAccess({ kind: "signin", via: "access" })).toBe(false);
+    expect(pastAccess({ kind: "connecting" })).toBe(false);
+    expect(pastAccess({ kind: "unreachable", detail: "" })).toBe(false);
   });
   test("an unreachable Space says when its apps were last read", async () => {
     const cache = new FileCache(join(dir, "mon"));

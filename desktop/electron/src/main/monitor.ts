@@ -15,6 +15,9 @@ import type { SpaceClient } from "./space-client.ts";
 
 export type MonitorView = { status: SpaceStatus; apps: Entry[]; domain?: string; identity?: Identity; live: LiveView };
 
+/** The access layer (if any) lets this client through: the Space is ready, or asks for its own sign-in (the panel's card). */
+export const pastAccess = (s: SpaceStatus): boolean => s.kind === "ready" || (s.kind === "signin" && s.via === "space");
+
 export class SpaceMonitor {
   status: SpaceStatus = { kind: "connecting" };
   apps: Entry[] = [];
