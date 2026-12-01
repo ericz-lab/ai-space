@@ -469,7 +469,7 @@ export const voiceFeature: Feature = {
     if (driveFlow) return void startDrive(ctx, hook, flow, settings, driveFlow, out, driveFlow === "note-toggle" ? toggleNote : toggle, (s) => (settings = s));
     if (selftest) out(`keys: session ${session}, ${portal ? "the portal's shortcuts" : hookDry ? "fed by the drive (no native hook)" : "the native hook"}; notes ${settings.notes ? `on (${settings.notesKey})` : "off"}`);
 
-    if (selftest) selftestHooks.voice = { feed: (code, down) => hook.feed(code, down), busy: () => flow.busy, mechanism: () => (portal ? "portal" : hookDry ? "drive" : "hook") };
+    if (selftest) selftestHooks.voice = { feed: (code, down) => hook.feed(code, down), busy: () => flow.busy, listening: () => flow.listening, mechanism: () => (portal ? "portal" : hookDry ? "drive" : "hook") };
     bindKeys();
     watchGrant();
     void loadTargets();
