@@ -1900,6 +1900,27 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 @media (prefers-reduced-motion: reduce) {
   .screen:is(.from-right, .from-left), .screen:is(.from-right, .from-left) :is(.tile, .widget, .empty, .dropzone, .screen-tools, .lib-bar > *, .lib-section) { animation: none; }
 }
+/* Inside the desktop client the pages lie side by side in one scroller (Pager.tsx): sideways from
+   page to page, one a swipe, and down the page in front. The other pages are one window tall, cut
+   there (`clip`, so they are no scrollers of their own) and held at its top. Pulled past its first
+   or last page, the whole row moves (`translate`, by Pager.tsx). */
+.pager {
+  height: 100vh; overflow: auto; overscroll-behavior: none; outline: none;
+  scroll-snap-type: x mandatory; scrollbar-gutter: stable;
+}
+.pager::-webkit-scrollbar:horizontal { display: none; }
+/* No snap either: a swipe here moves nothing, but would leave its snap target for when this ends. */
+.pager.locked { overflow-x: hidden; scroll-snap-type: none; }
+.pager-row { display: flex; align-items: flex-start; min-height: 100%; }
+.page {
+  flex: 0 0 100%; min-width: 0; height: 100vh; overflow: clip; position: sticky; top: 0;
+  scroll-snap-align: none start; scroll-snap-stop: always;
+}
+.page.front { height: auto; min-height: 100vh; overflow: clip visible; position: relative; }
+.page-mode .pager { display: none; }
+/* Each page has its own edges, a window tall and kept there while the page scrolls down. */
+.page-edges { position: sticky; top: 0; height: 0; z-index: 24; }
+.page-edges .edge { position: absolute; bottom: auto; height: 100vh; }
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .screen-tools { display: flex; gap: 8px; margin-bottom: 24px; }
 .screen-tools .btn2 { padding: 4px 14px; font-size: 13px; }

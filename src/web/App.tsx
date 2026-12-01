@@ -25,7 +25,8 @@ import Library, { libraryEntries } from "./Library.tsx";
 import Omnibox from "./Omnibox.tsx";
 import Shortcuts from "./Shortcuts.tsx";
 import Store from "./Store.tsx";
-import ScreenNav, { PhoneNav } from "./ScreenNav.tsx";
+import Pager from "./Pager.tsx";
+import ScreenNav, { PhoneNav, ScreenEdges } from "./ScreenNav.tsx";
 import { BUILTINS, type Builtin, HOME, type Screen, addScreen, entryKey, move, parseKey, pin, removeScreen, seedScreens, unpin } from "./screens.ts";
 import { canonicalItems, groupAgents, groupById, groupOf, preferredMachine } from "./agent-groups.ts";
 import { BUILTIN_ICONS, fmtDuration, getJson, recordOpen, relTime, repoUrl, sendJson, type AgentInfo, type AppInfo, type BuiltinIcons, type InboxSummary, type UsageKind, type UsageRow, type WidgetInfo } from "./api.ts";
@@ -126,7 +127,8 @@ const IN_PHONE_APP = typeof navigator !== "undefined" && /\bAISpaceMobile\//.tes
 /**
  * A host with a bar of its own (the desktop client's, docs/electron-desktop.md): its page sets
  * `data-panel-host="desktop"` on the root before the bundle runs. The row stays as in a browser,
- * the library left of home (the arrows, a swipe and the edges reach it); the dock and its hint are
+ * the library left of home (the arrows, a swipe and the edges reach it), but is one scroller with
+ * all its pages (Pager.tsx), so a swipe moves it with the fingers; the dock and its hint are
  * not drawn, Escape in the library goes back to the screen shown last, and the root says where the
  * page is (`data-panel-page`: "library" or the screen's index) for the host. Without the attribute nothing changes. A built-in tile is a page of its
  * own there too (`BUILTIN_PAGES`): the host makes the new tab it asks for one of its own tabs.
@@ -840,14 +842,17 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       if (e.key === "Escape" && k.editing && !k.floating) return setEditing(false);
       if (e.key === "Escape" && k.pos === -1 && !k.floating && (emptySearch || !typing(e.target))) return k.go(HOST_NAV ? Math.min(lastScreen.current, (screensRef.current?.length ?? 1) - 1) : 0);
       if (IN_PHONE_APP || k.floating || k.editing || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
-      if (e.key === "ArrowLeft") k.step(-1);
-      else if (e.key === "ArrowRight") k.step(1);
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      // A host's row (Pager.tsx) is a scroller, which the arrows would scroll as well.
+      if (HOST_NAV) e.preventDefault();
+      k.step(e.key === "ArrowLeft" ? -1 : 1);
     };
-    // A horizontal swipe moves one screen (phones and tablets have no edge to hover).
+    // A horizontal swipe moves one screen (phones and tablets have no edge to hover); a host's row
+    // (Pager.tsx) scrolls by itself.
     let start: { x: number; y: number } | null = null;
     const onStart = (e: TouchEvent) => {
       const touch = e.touches[0];
-      start = !IN_PHONE_APP && e.touches.length === 1 && touch && !keyState.current.floating && !keyState.current.editing && !typing(e.target) ? { x: touch.clientX, y: touch.clientY } : null;
+      start = !IN_PHONE_APP && !HOST_NAV && e.touches.length === 1 && touch && !keyState.current.floating && !keyState.current.editing && !typing(e.target) ? { x: touch.clientX, y: touch.clientY } : null;
     };
     const onEnd = (e: TouchEvent) => {
       const touch = e.changedTouches[0];
@@ -1368,61 +1373,97 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
         </div>
   );
 
+  // The pages of the row, without their frame: one at a time in a browser, all of them in a host's row (Pager.tsx).
+  const libraryBody = () => (
+    <>
+      <h2>{t("screens.library")}</h2>
+      <Library
+        apps={apps}
+        agents={shownAgents}
+        widgets={widgets}
+        builtins={builtins}
+        builtinPages={BUILTIN_PAGES}
+        screens={rows}
+        screenName={screenName}
+        target={libTarget}
+        onTarget={setLibTarget}
+        addMode={libAdd}
+        onAddMode={setLibAdd}
+        onPin={pinEntry}
+        onUnpin={(key, screenId) => updateScreens((cur) => unpin(cur, screenId, key))}
+        onOpen={openEntry}
+        usage={usage}
+        onGoTo={goToScreen}
+        onAddLink={() => setAdding({ pinTo: null })}
+        focusSignal={libFocus}
+        inFront={pos === -1}
+        theme={scheme}
+        details={prefs.noPop ? undefined : details}
+      />
+    </>
+  );
+  const screenBody = (s: Screen) => (
+    <>
+      {/* No visible titles: a screen is the page itself, and the dock says which one it is. */}
+      <h2 className="sr-only">{screenName(s)}</h2>
+      {editing && (
+        <div className="screen-tools">
+          <button className="btn2 primary" onClick={() => setEditing(false)}>
+            {t("screens.done")}
+          </button>
+          {s.id !== HOME && <button className={`btn2${confirmDelete ? " danger" : ""}`} onClick={() => (confirmDelete ? deleteScreen(s.id) : setConfirmDelete(true))}>
+            {confirmDelete ? t("screens.deleteConfirm") : t("screens.delete")}
+          </button>}
+        </div>
+      )}
+      {s.id === HOME && !editing && <Omnibox entries={entries} onOpen={openEntry} onAsk={askAssistant} focusSignal={omniFocus} onOpenShortcuts={openShortcuts} onOpenTasks={openTasks} onAgentIntent={askSkillAgent} />}
+      {s.id === HOME && !editing && <CatalogWelcome onOpen={showStore} />}
+      {renderScreen(s)}
+    </>
+  );
+
   settingsEscape.current = () => (settingsPage ? (settingsPage === "tasks" && tasksApp ? setTasksApp(null) : setSettingsPage(null)) : setPanel(null));
 
   return (
     <DirectContext.Provider value={direct}>
       <Backdrop />
-      <div className={`shell${pos === -1 ? " wide" : ""}`}>
-        {/* A phone has no dock: its buttons head the page instead (ScreenNav.tsx). */}
-        {screens && !IN_PHONE_APP && !pageShown && !HOST_NAV && <PhoneNav pos={pos} names={rows.map(screenName)} onGo={go} onNew={newScreen} onSearch={searchLibrary} />}
-        {pos === -1 ? (
-          <section className={`screen ${dir}`} key="library">
-            <h2>{t("screens.library")}</h2>
-            <Library
-              apps={apps}
-              agents={shownAgents}
-              widgets={widgets}
-              builtins={builtins}
-              builtinPages={BUILTIN_PAGES}
-              screens={rows}
-              screenName={screenName}
-              target={libTarget}
-              onTarget={setLibTarget}
-              addMode={libAdd}
-              onAddMode={setLibAdd}
-              onPin={pinEntry}
-              onUnpin={(key, screenId) => updateScreens((cur) => unpin(cur, screenId, key))}
-              onOpen={openEntry}
-              usage={usage}
-              onGoTo={goToScreen}
-              onAddLink={() => setAdding({ pinTo: null })}
-              focusSignal={libFocus}
-              theme={scheme}
-              details={prefs.noPop ? undefined : details}
-            />
-          </section>
-        ) : screen ? (
-          <section className={`screen ${dir}`} key={screen.id}>
-            {/* No visible titles: a screen is the page itself, and the dock says which one it is. */}
-            <h2 className="sr-only">{screenName(screen)}</h2>
-            {editing && (
-              <div className="screen-tools">
-                <button className="btn2 primary" onClick={() => setEditing(false)}>
-                  {t("screens.done")}
-                </button>
-                {screen.id !== HOME && <button className={`btn2${confirmDelete ? " danger" : ""}`} onClick={() => (confirmDelete ? deleteScreen(screen.id) : setConfirmDelete(true))}>
-                  {confirmDelete ? t("screens.deleteConfirm") : t("screens.delete")}
-                </button>}
-              </div>
-            )}
-            {screen.id === HOME && !editing && <Omnibox entries={entries} onOpen={openEntry} onAsk={askAssistant} focusSignal={omniFocus} onOpenShortcuts={openShortcuts} onOpenTasks={openTasks} onAgentIntent={askSkillAgent} />}
-            {screen.id === HOME && !editing && <CatalogWelcome onOpen={showStore} />}
-            {renderScreen(screen)}
-          </section>
-        ) : null}
-      </div>
-      {screens && !IN_PHONE_APP && !pageShown && <ScreenNav pos={pos} names={rows.map(screenName)} onGo={go} onNew={newScreen} onSearch={searchLibrary} hostNav={HOST_NAV} />}
+      {HOST_NAV ? (
+        screens && (
+          <Pager
+            index={pos + 1}
+            onIndex={(i) => go(i - 1)}
+            locked={editing}
+            pages={[null, ...rows].map((s, i) => ({
+              key: s?.id ?? "library",
+              body: () => (
+                <>
+                  <div className="page-edges">
+                    <ScreenEdges pos={i - 1} names={rows.map(screenName)} onGo={go} onNew={newScreen} />
+                  </div>
+                  <div className={`shell${s ? "" : " wide"}`}>
+                    <section className="screen">{s ? screenBody(s) : libraryBody()}</section>
+                  </div>
+                </>
+              ),
+            }))}
+          />
+        )
+      ) : (
+        <div className={`shell${pos === -1 ? " wide" : ""}`}>
+          {/* A phone has no dock: its buttons head the page instead (ScreenNav.tsx). */}
+          {screens && !IN_PHONE_APP && !pageShown && <PhoneNav pos={pos} names={rows.map(screenName)} onGo={go} onNew={newScreen} onSearch={searchLibrary} />}
+          {pos === -1 ? (
+            <section className={`screen ${dir}`} key="library">
+              {libraryBody()}
+            </section>
+          ) : screen ? (
+            <section className={`screen ${dir}`} key={screen.id}>
+              {screenBody(screen)}
+            </section>
+          ) : null}
+        </div>
+      )}
+      {screens && !IN_PHONE_APP && !pageShown && !HOST_NAV && <ScreenNav pos={pos} names={rows.map(screenName)} onGo={go} onNew={newScreen} onSearch={searchLibrary} />}
       {layoutUnsaved && (
         <div className="lib-toast" role="alert">
           <span>{t("screens.notSaved")}</span>

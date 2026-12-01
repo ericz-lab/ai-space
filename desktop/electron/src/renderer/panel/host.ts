@@ -15,7 +15,8 @@
  *   event, as when another tab saves). A panel that saved no appearance follows the system's
  *   scheme, which is the client's already, and is left alone.
  * - A sideways two-finger swipe on a trackpad moves one page of the row, as the panel's arrows do
- *   (from home, the previous page is the library).
+ *   (from home, the previous page is the library), for a panel whose row does not scroll by itself:
+ *   one that does (src/web/Pager.tsx) says so on its root, `data-panel-swipe="own"`.
  *
  * The frame has no bridge: messages go to the window's page only (the shell's origin), which checks
  * they come from a panel frame of its own.
@@ -124,19 +125,18 @@ function scrollsSideways(el: Element | null): boolean {
 }
 
 const track = swipeTracker((dir) => document.dispatchEvent(new KeyboardEvent("keydown", { key: dir > 0 ? "ArrowRight" : "ArrowLeft", bubbles: true, cancelable: true })));
-document.addEventListener(
-  "wheel",
-  (e) => {
-    // A part of the page took it; Chromium then leaves the gesture's later events cancelable too.
-    if (e.defaultPrevented) return;
-    // Wheel events carry no phase, but Chromium makes only the first one of a gesture cancelable,
-    // none of its momentum. It can be a vertical one, so it counts before the checks below.
-    if (e.cancelable) track(0, 0, e.timeStamp, true);
-    // A pinch (ctrlKey), a vertical scroll, or a sideways one that a part of the page takes itself.
-    if (e.ctrlKey || e.deltaX === 0 || scrollsSideways(e.target instanceof Element ? e.target : null)) return;
-    // Over a window (settings, chat, the inbox) the panel takes no arrows either; it decides that.
-    track(e.deltaX, e.deltaY, e.timeStamp);
-  },
-  // Never prevented, but not passive: for a passive listener no event is cancelable.
-  { passive: false },
-);
+const onWheel = (e: WheelEvent) => {
+  // The row scrolls by itself. Nothing may wait for this page then, so the listener goes.
+  if (root.dataset.panelSwipe === "own") return document.removeEventListener("wheel", onWheel);
+  // A part of the page took it; Chromium then leaves the gesture's later events cancelable too.
+  if (e.defaultPrevented) return;
+  // Wheel events carry no phase, but Chromium makes only the first one of a gesture cancelable,
+  // none of its momentum. It can be a vertical one, so it counts before the checks below.
+  if (e.cancelable) track(0, 0, e.timeStamp, true);
+  // A pinch (ctrlKey), a vertical scroll, or a sideways one that a part of the page takes itself.
+  if (e.ctrlKey || e.deltaX === 0 || scrollsSideways(e.target instanceof Element ? e.target : null)) return;
+  // Over a window (settings, chat, the inbox) the panel takes no arrows either; it decides that.
+  track(e.deltaX, e.deltaY, e.timeStamp);
+};
+// Never prevented, but not passive: for a passive listener no event is cancelable.
+document.addEventListener("wheel", onWheel, { passive: false });

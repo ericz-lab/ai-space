@@ -123,11 +123,14 @@ keeps the row as a browser shows it; the bar's Panel tab is the whole row
   and nothing opens under it. A new screen comes from Space › New Screen (`#new-screen`) or the
   panel's right edge on the last screen.
 - Previous and Next Page (⌥⌘← / ⌥⌘→) press the panel's arrows, so they stop at the ends: the
-  library and the last screen. A sideways two-finger swipe on a trackpad does the same: the wheel's sideways deltas of one gesture past 90 px
-  turn one page, once per gesture, unless what is under the pointer scrolls sideways itself. A new
-  swipe counts at once, also while macOS still sends the last one's momentum: a gesture starts at
-  its first wheel event, the only cancelable one (so the listener is not passive), or after a
-  260 ms pause.
+  library and the last screen. A sideways two-finger swipe on a trackpad is the panel's own: its
+  row of pages scrolls with the fingers
+  ([panel.md](panel.md#the-row-in-the-desktop-client), `data-panel-swipe="own"` on its root). For a
+  panel from before that row, the client turns a page itself: the wheel's sideways deltas of one
+  gesture past 90 px turn one page, once per gesture, unless what is under the pointer scrolls
+  sideways itself. A gesture starts at its first wheel event, the only cancelable one (so the
+  listener is not passive), or after a 260 ms pause. `scrollBounce` does nothing for the panel:
+  Chromium bounces only a window's own document, not one in a frame, nor a scroller in a page.
 - Search stays Cmd/Ctrl+F (Space menu) and the command box on home.
 
 ### The panel's own pages

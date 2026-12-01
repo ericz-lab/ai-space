@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import ScreenNav, { PhoneNav } from "./ScreenNav.tsx";
+import ScreenNav, { PhoneNav, ScreenEdges } from "./ScreenNav.tsx";
 
 const noop = () => {};
 const css = await Bun.file(new URL("./styles.css", import.meta.url)).text();
@@ -41,16 +41,16 @@ test("a phone shows no dock, only the row at the top; other screens never show t
   expect(css).not.toContain(".dock.away");
 });
 
-test("under a host's own bar: the edges, the library's included, no dock, no hint", () => {
-  const home = renderToStaticMarkup(<ScreenNav pos={0} names={["Home", "Screen 2"]} onGo={noop} onNew={noop} onSearch={noop} hostNav />);
+test("a page's edges, as a host's row draws them: the library's included, no dock, no hint", () => {
+  const home = renderToStaticMarkup(<ScreenEdges pos={0} names={["Home", "Screen 2"]} onGo={noop} onNew={noop} />);
   expect(home).not.toContain("dock");
   expect(home).not.toContain("screens-hint");
   expect(home).toContain('class="edge left" aria-label="Go to Library"');
   expect(home).toContain('class="edge right" aria-label="Go to Screen 2"');
-  const second = renderToStaticMarkup(<ScreenNav pos={1} names={["Home", "Screen 2"]} onGo={noop} onNew={noop} onSearch={noop} hostNav />);
+  const second = renderToStaticMarkup(<ScreenEdges pos={1} names={["Home", "Screen 2"]} onGo={noop} onNew={noop} />);
   expect(second).toContain('class="edge left" aria-label="Go to Home"');
   expect(second).toContain('class="edge right" aria-label="New screen"');
-  const library = renderToStaticMarkup(<ScreenNav pos={-1} names={["Home"]} onGo={noop} onNew={noop} onSearch={noop} hostNav />);
+  const library = renderToStaticMarkup(<ScreenEdges pos={-1} names={["Home"]} onGo={noop} onNew={noop} />);
   expect(library).not.toContain("edge left");
   expect(library).toContain('class="edge right" aria-label="Go to Home"');
   expect(library).not.toContain("dock");
