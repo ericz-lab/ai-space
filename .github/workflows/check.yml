@@ -1,76 +1,88 @@
-# The checks every change must pass (AGENTS.md#validation), the Electron desktop client's checks, build,
-# unpacked package and desktop self-test (the floating ball, the hold-to-speak key) on each system, and
-# the phone clients' tests and build.
-# Also called by release.yml before anything is packaged.
+# The checks of a pull request and of a push to main: core.yml always, and the slower ones only when
+# their files changed (the `changes` job): the Electron client's unpacked package and desktop
+# self-test (the floating ball, the hold-to-speak key) on each system, and the phone clients' tests
+# and build. A change to check.yml or core.yml runs all of them. The release calls core.yml alone.
 name: check
 
 on:
   push:
     branches: [main]
   pull_request:
-  workflow_call:
 
 permissions:
   contents: read
 
+# A pull request's new push replaces its older run. Each push to main keeps a run of its own: a run
+# looks only at its own push's files, so a later one does not cover for one that was replaced.
 concurrency:
-  group: check-${{ github.ref }}
+  group: check-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  bun:
-    name: typecheck and tests
+  changes:
+    name: what changed
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 5
+    outputs:
+      core: ${{ steps.paths.outputs.core }}
+      package: ${{ steps.paths.outputs.package }}
+      desktop: ${{ steps.paths.outputs.desktop }}
+      ios: ${{ steps.paths.outputs.ios }}
+      android: ${{ steps.paths.outputs.android }}
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
         with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-      - run: bun run typecheck
-      - run: bun test
+          fetch-depth: 0
+          filter: blob:none
+      - id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # A pull request is checked out as its merge into the base, whose first parent is the base.
+          if [ "$EVENT" = pull_request ]; then base=$(git rev-parse HEAD^1); else base=$BEFORE; fi
+          core=true
+          if git cat-file -e "$base^{commit}" 2>/dev/null; then
+            files=$(git diff --name-only --no-renames "$base" HEAD)
+            # The release commit alone: its tag's release run checks it.
+            if [ "$EVENT" = push ] && [ "$(git rev-parse HEAD^)" = "$base" ] &&
+              git log -1 --format=%s | grep -qE '^chore\(release\): [0-9]+\.[0-9]+\.[0-9]+$'; then
+              core=false
+              files=
+            fi
+          else
+            echo "no base commit ($base): everything runs"
+            files=.github/workflows/check.yml
+          fi
+          printf '%s\n' "$files"
+          changed() {
+            if grep -qE "^\.github/workflows/(check|core)\.yml$|$1" <<< "$files"; then echo true; else echo false; fi
+          }
+          deps='^(package\.json|bun\.lock|\.bun-version)$'
+          {
+            echo "core=$core"
+            echo "package=$(changed "^(desktop|release)/|$deps")"
+            echo "desktop=$(changed "^desktop/|$deps")"
+            # The iPhone build also copies the panel's pet (mobile/ios/scripts/build.sh).
+            echo "ios=$(changed '^mobile/ios/|^src/web/public/pet-claude\.webp$')"
+            echo "android=$(changed '^mobile/android/')"
+          } | tee -a "$GITHUB_OUTPUT"
 
-  # The Server on Windows itself (docs/install.md#windows): the same suite. A test of something Windows
-  # does not have (POSIX file modes and signals, systemd and launchd units, the sh installers) skips
-  # itself there; `src/space/testing.ts` holds what the tests share for that.
-  server-windows:
-    name: Server on Windows
-    runs-on: windows-2025
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-      - run: bun run typecheck
-      - run: bun test
-
-  # The Electron desktop client (desktop/electron, docs/electron-desktop.md): its own node_modules,
-  # typecheck and tests (the root tsconfig leaves the folder out), and its bundle.
-  electron:
-    name: Electron client
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-      - run: bun install --frozen-lockfile
-        working-directory: desktop/electron
-      - run: bun run electron:check
-      - run: bun run electron:build
+  core:
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
+    uses: ./.github/workflows/core.yml
 
   # The Electron client packaged as an unpacked app (`bun release/electron.ts --dir`: build.ts, then
-  # electron-builder without installers or signing) on each system a release builds it on. It also
+  # electron-builder without installers or certificates; the Mac app is signed ad hoc and its
+  # signature verified) on each system a release builds it on. It also
   # builds the Server payload for that system and CPU (release/server.ts, through package.ts), puts it
   # in the app's resources/space and checks the packaged one against payload.json and the client.
   # Linux runs it under xvfb-run, since package.ts draws the icons with Electron.
   electron-package:
     name: Electron package ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.package == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -126,6 +138,8 @@ jobs:
   # on macOS the key is fed in, since posting keys needs Accessibility) to a fake Space's Orders.
   electron-desktop:
     name: Electron desktop ${{ matrix.name }}
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -189,6 +203,8 @@ jobs:
 
   android:
     name: Android client
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -206,6 +222,8 @@ jobs:
   # The iPhone client (mobile/ios): its swift-testing suite and its Mac Catalyst build, both with swiftc.
   ios:
     name: iPhone client
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     steps:

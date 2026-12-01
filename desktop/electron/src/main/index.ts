@@ -43,6 +43,7 @@ import { handleScheme, registerScheme } from "./protocol.ts";
 import { selftest } from "./selftest.ts";
 import { guardPermissions, type Space, Spaces, useFakeMicrophone } from "./spaces.ts";
 import { StateHub } from "./state.ts";
+import { pastAccess } from "./monitor.ts";
 import { composeShot, SIGNIN_TAB, Views } from "./views.ts";
 import { background, createMainWindow } from "./window.ts";
 import { SocketBridge, trustSystemCertificates } from "./ws-bridge.ts";
@@ -139,6 +140,7 @@ const spaces = new Spaces({
   cacheDir: dirs.cache,
   log: say,
   onChange: (id) => {
+    endSignIn(id);
     publish();
     for (const l of spaceListeners) l(id);
   },
@@ -480,11 +482,20 @@ function runPanel(cmd?: PanelCommand): void {
   attempt(20);
 }
 
+/** The sign-in view is back on the Space: a look that starts now (one under way may have read before the cookie) says whether it is over. */
 async function signedIn(connId: string): Promise<void> {
+  await spaces.get(connId)?.monitor.fresh();
+  endSignIn(connId);
+}
+
+/**
+ * Ends the sign-in view once the access layer lets this client through, whichever look found it:
+ * the view's page may not load again after a sign-in. The Space's own sign-in, when it has one too,
+ * is the panel's card. Otherwise the view would go on as a second panel, the web one.
+ */
+function endSignIn(connId: string): void {
   const sp = spaces.get(connId);
-  if (!sp) return;
-  await sp.monitor.look();
-  if (sp.monitor.status.kind !== "ready") return;
+  if (!sp || !views.tab(connId, SIGNIN_TAB) || !pastAccess(sp.monitor.status)) return;
   views.endSignIn(connId);
   const epoch = { ...hub.get().panelEpoch, [sp.conn.id]: (hub.get().panelEpoch[sp.conn.id] ?? 0) + 1 };
   hub.set({ panelEpoch: epoch });
@@ -1062,7 +1073,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
         await sleep(1500);
         await panelFrame()?.executeJavaScript(`(() => { window.__shownAt = 0; const look = () => { const o = document.documentElement.classList.contains('page-mode') && document.querySelector('.overlay:not(.off)'); if (o && o.innerText.trim().length > 10) window.__shownAt = performance.timeOrigin + performance.now(); else requestAnimationFrame(look); }; requestAnimationFrame(look); })()`);
         let t0 = 0;
-        await personClick(win!.webContents, `document.querySelector('.tile[data-entry="builtin:${b}"]')`, true, () => (t0 = Date.now()));
+        await personClick(win!.webContents, `document.querySelector('.page:not([inert]) .tile[data-entry="builtin:${b}"]')`, true, () => (t0 = Date.now()));
         let at = 0;
         while (!at && Date.now() - t0 < 5000) {
           at = Number(await panelFrame()?.executeJavaScript("window.__shownAt"));
@@ -1102,6 +1113,34 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     const text = await panelText();
     return { ok: before === "signin" && now() === "ready" && hub.get().route === "/" && text.includes("Notes"), detail: `status ${before} → ${sp.monitor.status.kind}; sign-in page ${at.replace(/\?.*/, "")}; route ${hub.get().route}; panel shows Notes: ${text.includes("Notes")}` };
   }
+  if (name === "signin-both") {
+    // The access layer, then the Space's own sign-in: the view ends after the first, and the panel's card asks for the password.
+    const kind = () => sp.monitor.status.kind as string;
+    views.signIn(sp);
+    go("/signin");
+    await sleep(2000);
+    await views.tab(sp.conn.id, SIGNIN_TAB)?.view.webContents.executeJavaScript("document.getElementById('signin').click()");
+    await sleep(3500);
+    const ended = !views.tab(sp.conn.id, SIGNIN_TAB) && hub.get().route === "/";
+    const card = await panelFrame()?.executeJavaScript("!!document.querySelector('.auth-overlay input[type=password]')").catch(() => false);
+    if (!ended || !card) return { ok: false, detail: `after the access layer: view ended ${ended}; route ${hub.get().route}; status ${JSON.stringify(sp.monitor.status)}; the panel's card ${card}` };
+    await panelFrame()?.executeJavaScript(`(() => { const i = document.querySelector('.auth-overlay input[type=password]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'fake'); i.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => document.querySelector('.auth-overlay button[type=submit]').click(), 100); })()`);
+    await sleep(3000);
+    const text = await panelText();
+    return { ok: kind() === "ready" && hub.get().route === "/" && text.includes("Notes"), detail: `view ended, the panel's card asked; status ${kind()}; route ${hub.get().route}; panel shows Notes: ${text.includes("Notes")}` };
+  }
+  if (name === "signin-late") {
+    // Signed in with no page load of the view after it (it stays on the access layer's page): the client's own look ends the view.
+    views.signIn(sp);
+    go("/signin");
+    await sleep(2000);
+    await sp.session.cookies.set({ url: sp.conn.url, name: "fake_access", value: "ok", path: "/" });
+    await sp.monitor.fresh();
+    await sleep(2500);
+    const ended = !views.tab(sp.conn.id, SIGNIN_TAB);
+    const text = await panelText();
+    return { ok: ended && hub.get().route === "/" && text.includes("Notes"), detail: `status ${sp.monitor.status.kind}; view ended ${ended}; route ${hub.get().route}; panel shows Notes: ${text.includes("Notes")}` };
+  }
   if (name === "panel-commands") {
     // The menu's Inbox is the Inbox's tab, as its tile opens it; Home and Screens move the panel.
     const out: string[] = [];
@@ -1111,11 +1150,11 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     out.push(`inbox tab ${inbox}`);
     runCommand("home");
     await sleep(1200);
-    const lib = hub.get().route === "/" && (await panelFrame()?.executeJavaScript("!!document.querySelector('.shell.wide')"));
+    const lib = hub.get().route === "/" && (await panelFrame()?.executeJavaScript("document.documentElement.dataset.panelPage === 'library'"));
     out.push(`library ${lib}`);
     runCommand("screens");
     await sleep(1200);
-    const home = await panelFrame()?.executeJavaScript("!document.querySelector('.shell.wide')");
+    const home = await panelFrame()?.executeJavaScript("document.documentElement.dataset.panelPage !== 'library'");
     out.push(`home ${home}`);
     return { ok: !!inbox && !!lib && !!home, detail: out.join(", ") };
   }
@@ -1198,7 +1237,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     type Look = { theme: string; bg: string; accent: string };
     const look = async () => ({ panel: JSON.parse(String(await js(read))) as Look, shell: JSON.parse(String(await win!.webContents.executeJavaScript(read))) as Look, tab: JSON.parse(String((await tab(read)) ?? "{}")) as Look, barBg: String(await win!.webContents.executeJavaScript(`getComputedStyle(document.querySelector('.dk-bar')).backgroundColor`)) });
     const same = (l: Awaited<ReturnType<typeof look>>) => l.panel.theme === l.shell.theme && l.panel.bg === l.shell.bg && l.panel.accent === l.shell.accent && l.tab.theme === l.panel.theme && l.tab.bg === l.panel.bg;
-    const pick = (i: number, value: string) => tab(`(() => { const s = document.querySelectorAll('.setselect')[${i}]; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    const pick = (i: number, value: string) => tab(`(() => { const s = document.querySelectorAll('.setbody .setselect')[${i}]; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     const out: string[] = [];
     const checks: boolean[] = [];
     runCommand("space-settings");
@@ -1304,7 +1343,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     const clickIn = (wc: Electron.WebContents | undefined, find: string, frame: boolean) => personClick(wc, find, frame);
     const click = (find: string) => clickIn(win!.webContents, find, true);
     // A built-in's tile by what it is (its entry), never by its name: the flow runs in either language.
-    const tile = (b: string) => `document.querySelector('.tile[data-entry="builtin:${b}"]')`;
+    const tile = (b: string) => `document.querySelector('.page:not([inert]) .tile[data-entry="builtin:${b}"]')`;
     const others = () => new Set(BrowserWindow.getAllWindows().filter((w) => w !== win && !w.isDestroyed()).map((w) => w.id));
     const before = others();
     const stray = () => [...others()].filter((id) => !before.has(id)).length;
@@ -1389,7 +1428,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
       await check("widget link", b, async () => {
         runPanel({ screen: 1 });
         await sleep(900);
-        return click(`[...document.querySelectorAll('.widget-list a')].find((a) => a.innerText.includes(${JSON.stringify(`Go to ${b}`)}))`);
+        return click(`[...document.querySelectorAll('.page:not([inert]) .widget-list a')].find((a) => a.innerText.includes(${JSON.stringify(`Go to ${b}`)}))`);
       });
       // aispace://open?app=<name> (or builtin:<name>) and --open=builtin:<name>, with the Library in front.
       await check("aispace://", b, async () => {
@@ -1531,7 +1570,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     // A real app still opens as its tab.
     runPanel({ page: "library" });
     await sleep(900);
-    await click(`document.querySelector('.tile[data-entry="app:notes"]')`);
+    await click(`document.querySelector('.page:not([inert]) .tile[data-entry="app:notes"]')`);
     await sleep(1500);
     const appTab = hub.get().route === tabRoute("app:notes");
     ok &&= appTab;
@@ -1559,7 +1598,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
       await js(`(() => { const i = document.querySelector('.auth-overlay input[type=password]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'fake'); i.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => document.querySelector('.auth-overlay button[type=submit]').click(), 100); })()`);
       await sleep(3000);
     }
-    const tile = `(() => { const t = [...document.querySelectorAll('.tile')].find((e) => e.innerText.split('\\n').some((l) => l.trim() === 'Inbox')); return t ? (t.querySelector('.badge, [class*=badge]')?.textContent ?? '').trim() : 'no tile'; })()`;
+    const tile = `(() => { const t = [...document.querySelectorAll('.page:not([inert]) .tile')].find((e) => e.innerText.split('\\n').some((l) => l.trim() === 'Inbox')); return t ? (t.querySelector('.badge, [class*=badge]')?.textContent ?? '').trim() : 'no tile'; })()`;
     const counts = async () => {
       const live = sp.monitor.live;
       const tray = AppTray.current?.tray;
@@ -1568,7 +1607,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     runPanel({ page: "home" });
     await sleep(1500);
     const before = await counts();
-    await js(`(() => { const t = [...document.querySelectorAll('.tile')].find((e) => e.innerText.split('\\n').some((l) => l.trim() === 'Inbox')); t && t.click(); })()`);
+    await js(`(() => { const t = [...document.querySelectorAll('.page:not([inert]) .tile')].find((e) => e.innerText.split('\\n').some((l) => l.trim() === 'Inbox')); t && t.click(); })()`);
     await sleep(1800);
     const inTab = hub.get().route === `/app/${encodeURIComponent("builtin:inbox")}`;
     const clicked = await pageEval("builtin:inbox", `(() => { const b = [...document.querySelectorAll('.overlay:not(.off) .inbox-pill')].find((e) => e.innerText.includes('Mark all read')); if (!b) return 'no button'; b.click(); return 'clicked'; })()`);
@@ -1733,7 +1772,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
       const bar = String(await shell(`[document.querySelector('.dk-tab-lib') ? 'library tab' : '', document.querySelector('.dk-tab-home.on') ? 'panel' : '', document.querySelector('.dk-pages, .dk-page') ? 'dots' : ''].filter(Boolean).join(' ')`));
       return `${page} [${bar}]`;
     };
-    const edges = async () => String(await js(`['left', 'right'].filter((s) => document.querySelector('.edge.' + s)).join(',') || 'none'`));
+    const edges = async () => String(await js(`['left', 'right'].filter((s) => document.querySelector('.page:not([inert]) .edge.' + s)).join(',') || 'none'`));
     const out: string[] = [];
     const step = async (label: string, run: () => unknown, wait = 700) => {
       await run();
@@ -1744,7 +1783,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     };
     const key = (k: string) => () => js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: '${k}', bubbles: true }))`);
     // A two-finger swipe to the right (wheel deltas to the left) goes to the previous page; to the left, the next.
-    const wheel = (dx: number) => () => js(`(async () => { for (let i = 0; i < 12; i++) { document.querySelector('.shell').dispatchEvent(new WheelEvent('wheel', { deltaX: ${dx}, deltaY: 0, bubbles: true })); await new Promise((r) => setTimeout(r, 16)); } })()`);
+    const wheel = (dx: number) => () => js(`(async () => { for (let i = 0; i < 12; i++) { document.querySelector('.page:not([inert]) .shell').dispatchEvent(new WheelEvent('wheel', { deltaX: ${dx}, deltaY: 0, bubbles: true })); await new Promise((r) => setTimeout(r, 16)); } })()`);
     // The Panel tab is a plain tab: nothing opens under it; and the bar has no Settings button.
     const under = async () => String(await shell(`(() => { const b = document.querySelector('.dk-tab-home .dk-tab-main'); return [b?.hasAttribute('aria-haspopup') ? 'popup' : '', b?.hasAttribute('aria-expanded') ? 'expanded' : '', document.querySelector('.dk-settings-btn') ? 'gear' : ''].filter(Boolean).join(',') || 'plain'; })()`));
     const chrome = String(await js(`[document.querySelector('.dock') ? 'dock' : '', document.querySelector('.screens-hint') ? 'hint' : ''].filter(Boolean).join(',') || 'none'`));
@@ -1954,7 +1993,7 @@ async function driveSettings(sp: Space): Promise<{ ok: boolean; detail: string }
   await sleep(600);
   runPanel({ page: "library" });
   await sleep(1200);
-  const tile = await personClick(win!.webContents, `document.querySelector('.tile[data-entry="builtin:settings"]')`, true);
+  const tile = await personClick(win!.webContents, `document.querySelector('.page:not([inert]) .tile[data-entry="builtin:settings"]')`, true);
   await inTab(`Settings tile (${tile})`, "appearance");
 
   // The desk pet's rows under the pet row of the Space's General, one place for the pet.

@@ -83,6 +83,7 @@ export default function Library({
   onGoTo,
   onAddLink,
   focusSignal,
+  inFront = true,
   theme,
   details,
 }: {
@@ -111,6 +112,8 @@ export default function Library({
   onAddLink: () => void;
   /** Changes whenever the search field should take the focus (⌘K, the dock's search). */
   focusSignal: number;
+  /** The library is the page in front; in the desktop client's row it is mounted behind the others too. */
+  inFront?: boolean;
   /** The resolved color scheme, for embedded widget previews. */
   theme: string;
   /** An entry's details for the pop-over under the pointer; none when the operator turned them off. */
@@ -139,9 +142,11 @@ export default function Library({
   const [toast, setToast] = useState<{ name: string; screen: string; n: number } | null>(null);
   const search = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    search.current?.focus();
+    if (!inFront) return;
+    // In the desktop client's row this page may still be on its way in: the focus must not jump there.
+    search.current?.focus({ preventScroll: true });
     search.current?.select();
-  }, [focusSignal]);
+  }, [focusSignal, inFront]);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(null), 5000);

@@ -143,13 +143,13 @@ export async function driveFlicker(d: FlickerDeps, o: { slow: boolean; theme: st
   const tileAt = async (title: string) => {
     const f = d.panelFrame();
     const box = await frameBox();
-    const r = await rectIn(`[...document.querySelectorAll('.tile')].find((e) => (e.innerText || '').split('\\n').some((l) => l.trim() === ${JSON.stringify(title)}))`, f);
+    const r = await rectIn(`[...document.querySelectorAll('.page:not([inert]) .tile')].find((e) => (e.innerText || '').split('\\n').some((l) => l.trim() === ${JSON.stringify(title)}))`, f);
     return r && box ? ([box[0] + r[0], box[1] + r[1]] as [number, number]) : null;
   };
   /** The panel's edge button on that side, in the window. */
   const edgeAt = async (side: "left" | "right") => {
     const box = await frameBox();
-    const r = await rectIn(`document.querySelector('.edge.${side} .edge-btn')`, d.panelFrame());
+    const r = await rectIn(`document.querySelector('.page:not([inert]) .edge.${side} .edge-btn')`, d.panelFrame());
     return r && box ? ([box[0] + r[0], box[1] + r[1]] as [number, number]) : null;
   };
   const menuLibrary = async () => {

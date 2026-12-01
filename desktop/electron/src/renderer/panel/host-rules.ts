@@ -71,17 +71,18 @@ export function writeLang(storage: Pick<Storage, "getItem" | "setItem">, lang: P
 export const SWIPE_PX = 90;
 
 /**
- * The swipe's rule, without the page: wheel deltas of one gesture (a pause of `gap` ms ends it) add
- * up; once their sideways part passes SWIPE_PX, and is more than twice the vertical part, one page
- * is turned, and no other until the gesture ends (macOS keeps sending the swipe's momentum).
+ * The swipe's rule, without the page: wheel deltas of one gesture add up; once their sideways part
+ * passes SWIPE_PX, and is more than twice the vertical part, one page is turned, and no other until
+ * the next gesture. A gesture starts with `start` (fingers down again, even while macOS still sends
+ * the last swipe's momentum) or after a pause of `gap` ms, for input that does not say where it starts.
  */
 export function swipeTracker(turn: (dir: -1 | 1) => void, gap = 260) {
   let x = 0;
   let y = 0;
   let last = 0;
   let done = false;
-  return (dx: number, dy: number, at: number) => {
-    if (at - last > gap) {
+  return (dx: number, dy: number, at: number, start = false) => {
+    if (start || at - last > gap) {
       x = 0;
       y = 0;
       done = false;

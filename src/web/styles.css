@@ -494,14 +494,16 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
   @media (hover: hover) and (pointer: fine) {
     select, ::picker(select) { appearance: base-select; }
     /* The native box's height: base-select would take the page's 1.5 line height and a 24 px minimum. */
-    select { gap: 6px; line-height: 1.3; min-block-size: 0; font-size: 13px; }
-    /* A thin chevron like the native one, turning up while the list is open. */
+    select { align-items: center; gap: 5px; line-height: 1.3; min-block-size: 0; font-size: 13px; }
+    /* A small thin chevron, level with the label (align-items above: the box is a flex row, and a
+       fixed-size icon would sit at its top), turning up while the list is open. The shift along y
+       centers the drawn corner, which fills only half of its turned square. */
     select::picker-icon {
-      content: ""; flex: none; width: 5px; height: 5px; margin-inline: auto 3px;
-      border: solid var(--muted); border-width: 0 1.5px 1.5px 0;
-      rotate: 45deg; translate: 0 -1.5px; transition: rotate 0.15s ease, translate 0.15s ease;
+      content: ""; flex: none; box-sizing: border-box; width: 5px; height: 5px; margin-inline: auto 1px;
+      border: solid var(--muted); border-width: 0 1.2px 1.2px 0;
+      rotate: 45deg; translate: 0 -1.2px; transition: rotate 0.15s ease, translate 0.15s ease;
     }
-    select:open::picker-icon { rotate: 225deg; translate: 0 1.5px; }
+    select:open::picker-icon { rotate: 225deg; translate: 0 1.2px; }
     ::picker(select) {
       margin: 4px 0; padding: 4px; border: 1px solid var(--hairline); border-radius: 12px;
       background: var(--glass-strong); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
@@ -1900,6 +1902,27 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 @media (prefers-reduced-motion: reduce) {
   .screen:is(.from-right, .from-left), .screen:is(.from-right, .from-left) :is(.tile, .widget, .empty, .dropzone, .screen-tools, .lib-bar > *, .lib-section) { animation: none; }
 }
+/* Inside the desktop client the pages lie side by side in one scroller (Pager.tsx): sideways from
+   page to page, one a swipe, and down the page in front. The other pages are one window tall, cut
+   there (`clip`, so they are no scrollers of their own) and held at its top. Pulled past its first
+   or last page, the whole row moves (`translate`, by Pager.tsx). */
+.pager {
+  height: 100vh; overflow: auto; overscroll-behavior: none; outline: none;
+  scroll-snap-type: x mandatory; scrollbar-gutter: stable;
+}
+.pager::-webkit-scrollbar:horizontal { display: none; }
+/* No snap either: a swipe here moves nothing, but would leave its snap target for when this ends. */
+.pager.locked { overflow-x: hidden; scroll-snap-type: none; }
+.pager-row { display: flex; align-items: flex-start; min-height: 100%; }
+.page {
+  flex: 0 0 100%; min-width: 0; height: 100vh; overflow: clip; position: sticky; top: 0;
+  scroll-snap-align: none start; scroll-snap-stop: always;
+}
+.page.front { height: auto; min-height: 100vh; overflow: clip visible; position: relative; }
+.page-mode .pager { display: none; }
+/* Each page has its own edges, a window tall and kept there while the page scrolls down. */
+.page-edges { position: sticky; top: 0; height: 0; z-index: 24; }
+.page-edges .edge { position: absolute; bottom: auto; height: 100vh; }
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .screen-tools { display: flex; gap: 8px; margin-bottom: 24px; }
 .screen-tools .btn2 { padding: 4px 14px; font-size: 13px; }

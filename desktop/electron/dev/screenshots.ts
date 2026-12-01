@@ -184,6 +184,8 @@ for (const theme of ["light", "dark"] as const) {
 // Flows, driven as a person would, each ending in a picture of where it got to.
 await shot("drive-signin-builtin", { mode: "builtin", drive: "signin-builtin" });
 await shot("drive-signin-access", { mode: "access", drive: "signin-access" });
+await shot("drive-signin-both", { mode: "both", drive: "signin-both" });
+await shot("drive-signin-late", { mode: "access", drive: "signin-late" });
 await shot("drive-panel-commands", { drive: "panel-commands" });
 await shot("drive-terminal", { drive: "terminal" });
 await shot("drive-voice", { drive: "voice", extra: ["--fake-media"] });

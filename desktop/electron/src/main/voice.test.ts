@@ -506,9 +506,13 @@ describe("flow", () => {
     // The microphone opens but nothing reaches the Space before the key is let go.
     const h = harness({ silent: true });
     h.flow.press("try");
-    await until(() => h.flow.busy === "recording" && h.mic.started === 1);
+    expect(h.flow.listening).toBe(false);
+    await until(() => h.flow.listening);
+    expect(h.flow.busy).toBe("recording");
+    expect(h.mic.started).toBe(1);
     await Bun.sleep(20);
     h.flow.release("try");
+    expect(h.flow.listening).toBe(false);
     await until(() => h.tried.length === 1);
     expect(h.tried[0]).toEqual({ error: "Nothing was heard." });
   });

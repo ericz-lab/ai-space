@@ -1,0 +1,60 @@
+# The checks every change and every release must pass (AGENTS.md#validation): typecheck and tests on
+# Linux and Windows, and the Electron client's checks and bundle. None needs a macOS runner.
+# Called by check.yml (pull requests and main) and by release.yml before anything is packaged. Every
+# job here always runs: release.yml's builds need this workflow, and a skipped job could skip them.
+name: core
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  bun:
+    name: typecheck and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test
+
+  # The Server on Windows itself (docs/install.md#windows): the same suite. A test of something Windows
+  # does not have (POSIX file modes and signals, systemd and launchd units, the sh installers) skips
+  # itself there; `src/space/testing.ts` holds what the tests share for that.
+  server-windows:
+    name: Server on Windows
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      # The Windows runner now and then stalls for seconds, in any test: one that takes 0.25 s has taken
+      # 4.9 s. Bun's 5 s limit then fails a test that works, so it is 20 s here (a test's own limit wins).
+      - run: bun test --timeout 20000
+
+  # The Electron desktop client (desktop/electron, docs/electron-desktop.md): its own node_modules,
+  # typecheck and tests (the root tsconfig leaves the folder out), and its bundle.
+  electron:
+    name: Electron client
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: desktop/electron
+      - run: bun run electron:check
+      - run: bun run electron:build

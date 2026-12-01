@@ -10,9 +10,10 @@
  * checked on one Mac. Without a platform flag it packages for the system it runs on. `--arch`
  * keeps one CPU's packages only (release/electron.ts builds each CPU on its own runner). The name,
  * id and executable come from src/brand.ts; the version is the repository's (root package.json).
- * Signing: unsigned unless electron-builder's own variables name an identity (CSC_NAME /
- * CSC_LINK on macOS, CSC_LINK on Windows), and notarized when APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD
- * and APPLE_TEAM_ID are set; release/electron.ts sets them from the release's secrets.
+ * Signing: electron-builder's own variables name an identity (CSC_NAME / CSC_LINK on macOS, CSC_LINK
+ * on Windows), and the Mac app is then notarized when APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and
+ * APPLE_TEAM_ID are set; release/electron.ts sets them from the release's secrets. Without one,
+ * Windows is unsigned and the Mac app is signed ad hoc (`macSigning`).
  *
  * The `aispace://` scheme is registered with the system by the package (macOS Info.plist, the NSIS
  * installer, the Linux .desktop file). macOS gets the microphone's usage text (a Space's voice
@@ -75,6 +76,20 @@ async function payloads(os: BuilderOs, archs: ("x64" | "arm64")[]): Promise<void
   }
 }
 
+/** Whether electron-builder's variables name a Mac signing identity. */
+const hasMacIdentity = (env: Record<string, string | undefined>) => Boolean(env.CSC_NAME || env.CSC_LINK);
+
+/**
+ * How the Mac app is signed. Without an identity, ad hoc ("-") rather than not at all: Electron's
+ * executable comes with a linker signature that does not cover the packaged bundle, so a skipped
+ * signing leaves an invalid one, and macOS calls the downloaded app damaged. An ad-hoc signature has
+ * no team, so the hardened runtime's library validation would refuse Electron's own framework: it is
+ * off there, and there is nothing to notarize. Gatekeeper still does not trust such a build.
+ */
+function macSigning(env: Record<string, string | undefined>): Pick<NonNullable<Configuration["mac"]>, "identity" | "hardenedRuntime" | "notarize"> {
+  return hasMacIdentity(env) ? { hardenedRuntime: true } : { identity: "-", hardenedRuntime: false, notarize: false };
+}
+
 export function config(version: string, iconDir: string): Configuration {
   const both = (target: string, archs: string[]) => ({ target, arch: archs as ("x64" | "arm64")[] });
   return {
@@ -99,9 +114,7 @@ export function config(version: string, iconDir: string): Configuration {
       target: dirOnly ? [both("dir", [process.arch === "arm64" ? "arm64" : "x64"])] : [both("dmg", ["arm64", "x64"])],
       icon: join(iconDir, "icon-mac.png"),
       category: "public.app-category.productivity",
-      // Unsigned unless an identity is configured (see the file's comment).
-      identity: process.env.CSC_NAME || process.env.CSC_LINK ? undefined : null,
-      hardenedRuntime: true,
+      ...macSigning(process.env),
       entitlements: join(HERE, "entitlements.mac.plist"),
       entitlementsInherit: join(HERE, "entitlements.mac.plist"),
       extendInfo: {
@@ -173,6 +186,8 @@ if (import.meta.main) {
   const platform = argv.includes("--mac") ? Platform.MAC : argv.includes("--win") ? Platform.WINDOWS : argv.includes("--linux") ? Platform.LINUX : Platform.current();
   const os = (platform === Platform.MAC ? "mac" : platform === Platform.WINDOWS ? "win" : "linux") as BuilderOs;
   await payloads(os, packagedArchs(os, { dirOnly, hostArch: process.arch, ...(onlyArch ? { onlyArch } : {}) }));
+  // electron-builder signs nothing in a pull request's build, to protect certificates; ad hoc uses none.
+  if (os === "mac" && !hasMacIdentity(process.env)) process.env.CSC_FOR_PULL_REQUEST = "true";
   const c = onlyArch ? forArch(config(version, iconDir), onlyArch) : config(version, iconDir);
   if (builderRuntime(process.platform, process.arch, process.env) === "electron") console.log((await buildWithElectron(c, os)) || join(HERE, "release"));
   else console.log((await build({ projectDir: HERE, targets: platform.createTarget(), config: c, publish: "never" })).join("\n") || join(HERE, "release"));

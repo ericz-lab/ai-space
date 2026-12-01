@@ -125,8 +125,14 @@ keeps the row as a browser shows it; the bar's Panel tab is the whole row
   and nothing opens under it. A new screen comes from Space › New Screen (`#new-screen`) or the
   panel's right edge on the last screen.
 - Previous and Next Page (⌥⌘← / ⌥⌘→) press the panel's arrows, so they stop at the ends: the
-  library and the last screen. A sideways two-finger swipe on a trackpad does the same: the wheel's sideways deltas of one gesture past 90 px
-  turn one page, once per gesture, unless what is under the pointer scrolls sideways itself.
+  library and the last screen. A sideways two-finger swipe on a trackpad is the panel's own: its
+  row of pages scrolls with the fingers
+  ([panel.md](panel.md#the-row-in-the-desktop-client), `data-panel-swipe="own"` on its root). For a
+  panel from before that row, the client turns a page itself: the wheel's sideways deltas of one
+  gesture past 90 px turn one page, once per gesture, unless what is under the pointer scrolls
+  sideways itself. A gesture starts at its first wheel event, the only cancelable one (so the
+  listener is not passive), or after a 260 ms pause. `scrollBounce` does nothing for the panel:
+  Chromium bounces only a window's own document, not one in a frame, nor a scroller in a page.
 - Search stays Cmd/Ctrl+F (Space menu) and the command box on home.
 
 ### The panel's own pages
@@ -272,8 +278,10 @@ tokens.
   looks at the Space again.
 - **An access layer** (Cloudflare Access and the like): a redirect away from the Space. The window
   shows the card "Sign in to this Space". Sign In opens the Space's own address in a view of its
-  session. When the view arrives back on the Space's origin and the panel's layout answers, the
-  view closes and the panel loads again.
+  session. The view closes, and the client's panel loads again, once the client's own look finds
+  the access layer passed: a new look when the view arrives back on the Space's origin, or any
+  later one (a sign-in need not load the view's page again). A Space that also has its own sign-in
+  asks for it on the panel's card, never in this view.
 - **The main process's own calls** (state, apps, live counts) go through the same session, with
   manual redirects and `Origin` on writes. A 3xx, 401 or 403 means "sign in". The calls use
   `net.request` with `useSessionCookies` (`src/main/session-fetch.ts`), because Electron's
@@ -1228,14 +1236,15 @@ no fixture for.
     front after the ball.
   - A note: the key held for real (XTEST on X11, `SendInput` on Windows, also as AltGr) or, with
     `--wayland`, the portal's shortcut pressed. It must reach the fake Space's Orders. On macOS the
-    key is fed in.
+    key is fed in, and held until the microphone is open and 1.5 s more.
 
   Each check prints `[desktop] ok|fail|unverified`; any fail exits 1. Linux needs a display of its
   own: CI uses `xvfb-run` with openbox. `--wayland` runs inside `dbus-run-session` with the real
   xdg-desktop-portal and the stand-in backend, against a headless `weston --xwayland`.
   `--electron-arg=--no-sandbox` passes a switch on.
   `bun run portal-check` checks the GlobalShortcuts module alone against the real portal. CI runs
-  both on each system (`electron-desktop` in `.github/workflows/check.yml`).
+  the self-test on each system, and `portal-check` on Wayland, when `desktop/`, the root's
+  dependencies or the Bun version change (`electron-desktop` in `.github/workflows/check.yml`).
 - **The packaged app**: `bun run electron:package -- --dir`, then the screenshots and the self-tests
   with `--packaged=<the app's executable>`.
 - **This computer's Space** (`src/main/local-space.test.ts`, `first-launch.test.ts`) runs against

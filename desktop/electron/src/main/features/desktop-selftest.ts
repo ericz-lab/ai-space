@@ -173,7 +173,10 @@ async function run(platform: string, status: () => string | undefined, notesKey:
       if (r.skip) {
         // No real key here (macOS without Accessibility in a test run): the hook's rules get it instead.
         console.log(`[desktop] ${n.cue}: ${String(r.skip)}; the key is fed to the hook's rules`);
+        // Held until the microphone is open, then 1.5 s more: on a slow runner the start alone took
+        // most of a fixed hold, and the note came out empty.
         voice?.feed(HOOK_CODE[key], true);
+        if (!(await until(() => !!voice?.listening(), 15_000))) console.log(`[desktop] the microphone did not open in 15 s (${voice?.busy()})`);
         await sleep(1500);
         voice?.feed(HOOK_CODE[key], false);
       }

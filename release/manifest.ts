@@ -65,7 +65,7 @@ function desktopWhat(name: string): string | undefined {
   if (!DESKTOP.test(name)) return undefined;
   const app = "AI Space Desktop";
   const unsigned = /-unsigned\./.test(name);
-  if (/-macos-[a-z0-9]+(-unsigned)?\.dmg$/.test(name)) return unsigned ? `${app} for Mac, **not signed**: for testing only, macOS blocks it for everyone else` : `${app} for Mac: signed and notarized; open it and drag the app to Applications`;
+  if (/-macos-[a-z0-9]+(-unsigned)?\.dmg$/.test(name)) return unsigned ? `${app} for Mac, **not signed** with a Developer ID: macOS blocks its first launch (System Settings › Privacy & Security › Open Anyway)` : `${app} for Mac: signed and notarized; open it and drag the app to Applications`;
   if (/-windows-.*\.exe$/.test(name)) return `${app} for Windows 10 and 11: the installer, for the user without administrator rights${unsigned ? ", **not signed** (SmartScreen asks once)" : ", signed"}`;
   if (/-linux-.*\.AppImage$/.test(name)) return `${app} for Linux: one file; make it executable and run it`;
   if (/-linux-.*\.tar\.gz$/.test(name)) return `${app} for Linux, unpacked: unpack, then run \`ai-space\` in it`;

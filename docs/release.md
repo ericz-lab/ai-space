@@ -43,7 +43,7 @@ Every file is named product, version, system, CPU: `ai-space-desktop-…` for th
 
 | File | What it is |
 | --- | --- |
-| `ai-space-desktop-<version>-macos-<arch>[-unsigned].dmg` | AI Space Desktop for Mac (arm64 and x64), signed with a Developer ID and notarized; `-unsigned` when no signing identity is configured: for testing, macOS blocks it for everyone else ([below](#ai-space-desktop)) |
+| `ai-space-desktop-<version>-macos-<arch>[-unsigned].dmg` | AI Space Desktop for Mac (arm64 and x64), signed with a Developer ID and notarized; `-unsigned` when no signing identity is configured: signed ad hoc, so macOS blocks its first launch until the person allows it (System Settings › Privacy & Security › Open Anyway) ([below](#ai-space-desktop)) |
 | `ai-space-desktop-<version>-windows-x64[-unsigned].exe` | Its installer for Windows (x64; Windows on Arm runs it emulated), per user; not signed yet |
 | `ai-space-desktop-<version>-linux-<arch>.AppImage`, `.tar.gz` | It for Linux (x64 and arm64): one file to run, or the unpacked app |
 | `ai-space-<version>-<os>-<arch>.tar.gz` | The Server on its own: Linux x64 and arm64 (a systemd user unit), macOS arm64 and x64 (a LaunchAgent), Windows x64 (a Task Scheduler task; Windows on Arm runs it emulated). Each is the payload its client job built and packaged, the same bytes as inside AI Space Desktop for that target ([below](#the-server-inside-the-client)) |
@@ -83,9 +83,11 @@ git push origin main v0.2.0        # origin is GitHub; the deploy remotes are se
 The tag must equal `package.json`'s version, or the run stops at its first job. The run
 (`.github/workflows/release.yml`):
 
-1. **check**: the same checks as every push (`check.yml`: typecheck and tests on Linux and Windows,
-   the Electron client's checks and its unpacked package with its Server on each system, the
-   Android and iPhone clients' tests).
+1. **check**: the checks every change passes (`core.yml`: typecheck and tests on Linux and Windows,
+   the Electron client's typecheck, tests and bundle). The unpacked packages, the desktop self-tests
+   and the phone clients' tests are not run again: `check.yml` runs them when their files change,
+   and the jobs below package the client and check its Server for real. The push of the release
+   commit alone to `main` starts no second set of checks.
 2. **electron-macos**, **electron-linux** (x64 and arm64 each), **electron-windows** (x64): AI Space
    Desktop ([below](#ai-space-desktop)). Each job first builds the Server payload of its system and
    CPU (`bun release/server.ts --out desktop/electron/build/space/<mac|win|linux>-<arch> --os … --arch …`),
@@ -181,7 +183,10 @@ Environments; restrict it to tags and add a required reviewer so only a trusted 
 
 The certificate comes from an Apple Developer Program membership (Certificates → Developer ID
 Application). An "Apple Development" certificate does not notarize. Without these secrets the run
-still produces the `-unsigned` DMG.
+still produces the `-unsigned` DMG, with the app signed ad hoc: a valid signature from no known
+developer. Skipping signing instead leaves Electron's linker signature, which does not cover the
+packaged bundle, and macOS then calls the downloaded app damaged (v0.4.4). The ad-hoc build turns
+the hardened runtime off: its library validation refuses Electron's framework without a team.
 
 The Windows jobs read two more, in the same environment; neither exists yet, so the Windows
 installer is unsigned:
@@ -462,7 +467,7 @@ bun release/electron.ts --check-payload desktop/electron/release   # only the ch
 
 | Job | Runner | Files | Signing |
 | --- | --- | --- | --- |
-| **electron-macos** (arm64, x64) | `macos-26`; the x64 app is packaged there too | `…-macos-<arch>.dmg` | The `release` environment's Developer ID through `.github/actions/macos-signing`: `SIGN_IDENTITY` becomes electron-builder's `CSC_NAME` (without its `Developer ID Application:` prefix) and `CSC_KEYCHAIN`, and `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` notarize the app (`APPLE_APP_SPECIFIC_PASSWORD`), which is stapled and then checked with `codesign --verify`, `stapler validate` and `spctl`. An identity without the notarization secrets fails the job, and without secrets the files are `-unsigned` |
+| **electron-macos** (arm64, x64) | `macos-26`; the x64 app is packaged there too | `…-macos-<arch>.dmg` | The `release` environment's Developer ID through `.github/actions/macos-signing`: `SIGN_IDENTITY` becomes electron-builder's `CSC_NAME` (without its `Developer ID Application:` prefix) and `CSC_KEYCHAIN`, and `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` notarize the app (`APPLE_APP_SPECIFIC_PASSWORD`), which is stapled and then checked with `codesign --verify`, `stapler validate` and `spctl`. An identity without the notarization secrets fails the job, and without secrets the app is signed ad hoc and the files are `-unsigned`. Either way `codesign --verify --deep --strict` must pass before the files are written to `dist/`, and for `--dir` too |
 | **electron-windows** (x64) | `windows-2025` | `…-windows-x64.exe`, NSIS, installs for the user; Windows on Arm runs it emulated | `WINDOWS_CERT_PFX_BASE64` when set, else unsigned (`-unsigned`) |
 | **electron-linux** (x64, arm64) | `ubuntu-24.04`, `ubuntu-24.04-arm` | `…-linux-<arch>.AppImage`, `.tar.gz` | none; `SHA256SUMS` |
 
@@ -478,9 +483,10 @@ not finished after 5 minutes on the `ubuntu-24.04-arm` runner in two runs, where
 second; a 50 MB one finished; on 2026-11-30 a Linux x64 release run hung the same way after
 electron-builder downloaded the AppImage tools, until its 15-minute limit), and the
 v0.4.0 arm64 job hung after electron-builder's node_modules traversal until it was cancelled at 30 minutes
-(`AI_SPACE_BUILDER=bun|electron` overrides the choice). Every push also checks it (`check.yml`):
-typecheck, tests and the bundle on Linux, and `bun release/electron.ts --dir` (which builds and
-checks the Server payload) on Linux x64 and arm64, macOS and Windows.
+(`AI_SPACE_BUILDER=bun|electron` overrides the choice). Every push also checks it: typecheck,
+tests and the bundle on Linux (`core.yml`), and, when `desktop/`, `release/`, the root's
+dependencies or the Bun version change, `bun release/electron.ts --dir` (which builds and checks
+the Server payload) on Linux x64 and arm64, macOS and Windows (`check.yml`).
 
 **Not verified yet: notarizing the Server inside.** Apple's notary service may or may not look
 inside the nested `tar.gz`; the Bun in it is already signed with a Developer ID by Oven, with the
