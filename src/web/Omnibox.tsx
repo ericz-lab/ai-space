@@ -77,7 +77,8 @@ export default function Omnibox({ entries, onOpen, onAsk, focusSignal, onOpenSho
   useEffect(() => {
     if (focusSignal === takenSignal) return;
     takenSignal = focusSignal;
-    field.current?.focus();
+    // In the desktop client's row this page may still be on its way in: the focus must not jump there.
+    field.current?.focus({ preventScroll: true });
   }, [focusSignal]);
 
   const results = useMemo(() => rank(q, entries), [q, entries]);

@@ -1049,7 +1049,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
         await sleep(1500);
         await panelFrame()?.executeJavaScript(`(() => { window.__shownAt = 0; const look = () => { const o = document.documentElement.classList.contains('page-mode') && document.querySelector('.overlay:not(.off)'); if (o && o.innerText.trim().length > 10) window.__shownAt = performance.timeOrigin + performance.now(); else requestAnimationFrame(look); }; requestAnimationFrame(look); })()`);
         let t0 = 0;
-        await personClick(win!.webContents, `document.querySelector('.tile[data-entry="builtin:${b}"]')`, true, () => (t0 = Date.now()));
+        await personClick(win!.webContents, `document.querySelector('.page:not([inert]) .tile[data-entry="builtin:${b}"]')`, true, () => (t0 = Date.now()));
         let at = 0;
         while (!at && Date.now() - t0 < 5000) {
           at = Number(await panelFrame()?.executeJavaScript("window.__shownAt"));
@@ -1098,11 +1098,11 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     out.push(`inbox tab ${inbox}`);
     runCommand("home");
     await sleep(1200);
-    const lib = hub.get().route === "/" && (await panelFrame()?.executeJavaScript("!!document.querySelector('.shell.wide')"));
+    const lib = hub.get().route === "/" && (await panelFrame()?.executeJavaScript("document.documentElement.dataset.panelPage === 'library'"));
     out.push(`library ${lib}`);
     runCommand("screens");
     await sleep(1200);
-    const home = await panelFrame()?.executeJavaScript("!document.querySelector('.shell.wide')");
+    const home = await panelFrame()?.executeJavaScript("document.documentElement.dataset.panelPage !== 'library'");
     out.push(`home ${home}`);
     return { ok: !!inbox && !!lib && !!home, detail: out.join(", ") };
   }
@@ -1185,7 +1185,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     type Look = { theme: string; bg: string; accent: string };
     const look = async () => ({ panel: JSON.parse(String(await js(read))) as Look, shell: JSON.parse(String(await win!.webContents.executeJavaScript(read))) as Look, tab: JSON.parse(String((await tab(read)) ?? "{}")) as Look, barBg: String(await win!.webContents.executeJavaScript(`getComputedStyle(document.querySelector('.dk-bar')).backgroundColor`)) });
     const same = (l: Awaited<ReturnType<typeof look>>) => l.panel.theme === l.shell.theme && l.panel.bg === l.shell.bg && l.panel.accent === l.shell.accent && l.tab.theme === l.panel.theme && l.tab.bg === l.panel.bg;
-    const pick = (i: number, value: string) => tab(`(() => { const s = document.querySelectorAll('.setselect')[${i}]; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    const pick = (i: number, value: string) => tab(`(() => { const s = document.querySelectorAll('.setbody .setselect')[${i}]; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     const out: string[] = [];
     const checks: boolean[] = [];
     runCommand("space-settings");
@@ -1243,7 +1243,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     const clickIn = (wc: Electron.WebContents | undefined, find: string, frame: boolean) => personClick(wc, find, frame);
     const click = (find: string) => clickIn(win!.webContents, find, true);
     // A built-in's tile by what it is (its entry), never by its name: the flow runs in either language.
-    const tile = (b: string) => `document.querySelector('.tile[data-entry="builtin:${b}"]')`;
+    const tile = (b: string) => `document.querySelector('.page:not([inert]) .tile[data-entry="builtin:${b}"]')`;
     const others = () => new Set(BrowserWindow.getAllWindows().filter((w) => w !== win && !w.isDestroyed()).map((w) => w.id));
     const before = others();
     const stray = () => [...others()].filter((id) => !before.has(id)).length;
@@ -1328,7 +1328,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
       await check("widget link", b, async () => {
         runPanel({ screen: 1 });
         await sleep(900);
-        return click(`[...document.querySelectorAll('.widget-list a')].find((a) => a.innerText.includes(${JSON.stringify(`Go to ${b}`)}))`);
+        return click(`[...document.querySelectorAll('.page:not([inert]) .widget-list a')].find((a) => a.innerText.includes(${JSON.stringify(`Go to ${b}`)}))`);
       });
       // aispace://open?app=<name> (or builtin:<name>) and --open=builtin:<name>, with the Library in front.
       await check("aispace://", b, async () => {
@@ -1470,7 +1470,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     // A real app still opens as its tab.
     runPanel({ page: "library" });
     await sleep(900);
-    await click(`document.querySelector('.tile[data-entry="app:notes"]')`);
+    await click(`document.querySelector('.page:not([inert]) .tile[data-entry="app:notes"]')`);
     await sleep(1500);
     const appTab = hub.get().route === tabRoute("app:notes");
     ok &&= appTab;
@@ -1498,7 +1498,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
       await js(`(() => { const i = document.querySelector('.auth-overlay input[type=password]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'fake'); i.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => document.querySelector('.auth-overlay button[type=submit]').click(), 100); })()`);
       await sleep(3000);
     }
-    const tile = `(() => { const t = [...document.querySelectorAll('.tile')].find((e) => e.innerText.split('\\n').some((l) => l.trim() === 'Inbox')); return t ? (t.querySelector('.badge, [class*=badge]')?.textContent ?? '').trim() : 'no tile'; })()`;
+    const tile = `(() => { const t = [...document.querySelectorAll('.page:not([inert]) .tile')].find((e) => e.innerText.split('\\n').some((l) => l.trim() === 'Inbox')); return t ? (t.querySelector('.badge, [class*=badge]')?.textContent ?? '').trim() : 'no tile'; })()`;
     const counts = async () => {
       const live = sp.monitor.live;
       const tray = AppTray.current?.tray;
@@ -1507,7 +1507,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     runPanel({ page: "home" });
     await sleep(1500);
     const before = await counts();
-    await js(`(() => { const t = [...document.querySelectorAll('.tile')].find((e) => e.innerText.split('\\n').some((l) => l.trim() === 'Inbox')); t && t.click(); })()`);
+    await js(`(() => { const t = [...document.querySelectorAll('.page:not([inert]) .tile')].find((e) => e.innerText.split('\\n').some((l) => l.trim() === 'Inbox')); t && t.click(); })()`);
     await sleep(1800);
     const inTab = hub.get().route === `/app/${encodeURIComponent("builtin:inbox")}`;
     const clicked = await pageEval("builtin:inbox", `(() => { const b = [...document.querySelectorAll('.overlay:not(.off) .inbox-pill')].find((e) => e.innerText.includes('Mark all read')); if (!b) return 'no button'; b.click(); return 'clicked'; })()`);
@@ -1672,7 +1672,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
       const bar = String(await shell(`[document.querySelector('.dk-tab-lib') ? 'library tab' : '', document.querySelector('.dk-tab-home.on') ? 'panel' : '', document.querySelector('.dk-pages, .dk-page') ? 'dots' : ''].filter(Boolean).join(' ')`));
       return `${page} [${bar}]`;
     };
-    const edges = async () => String(await js(`['left', 'right'].filter((s) => document.querySelector('.edge.' + s)).join(',') || 'none'`));
+    const edges = async () => String(await js(`['left', 'right'].filter((s) => document.querySelector('.page:not([inert]) .edge.' + s)).join(',') || 'none'`));
     const out: string[] = [];
     const step = async (label: string, run: () => unknown, wait = 700) => {
       await run();
@@ -1683,7 +1683,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     };
     const key = (k: string) => () => js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: '${k}', bubbles: true }))`);
     // A two-finger swipe to the right (wheel deltas to the left) goes to the previous page; to the left, the next.
-    const wheel = (dx: number) => () => js(`(async () => { for (let i = 0; i < 12; i++) { document.querySelector('.shell').dispatchEvent(new WheelEvent('wheel', { deltaX: ${dx}, deltaY: 0, bubbles: true })); await new Promise((r) => setTimeout(r, 16)); } })()`);
+    const wheel = (dx: number) => () => js(`(async () => { for (let i = 0; i < 12; i++) { document.querySelector('.page:not([inert]) .shell').dispatchEvent(new WheelEvent('wheel', { deltaX: ${dx}, deltaY: 0, bubbles: true })); await new Promise((r) => setTimeout(r, 16)); } })()`);
     // The Panel tab is a plain tab: nothing opens under it; and the bar has no Settings button.
     const under = async () => String(await shell(`(() => { const b = document.querySelector('.dk-tab-home .dk-tab-main'); return [b?.hasAttribute('aria-haspopup') ? 'popup' : '', b?.hasAttribute('aria-expanded') ? 'expanded' : '', document.querySelector('.dk-settings-btn') ? 'gear' : ''].filter(Boolean).join(',') || 'plain'; })()`));
     const chrome = String(await js(`[document.querySelector('.dock') ? 'dock' : '', document.querySelector('.screens-hint') ? 'hint' : ''].filter(Boolean).join(',') || 'none'`));
@@ -1893,7 +1893,7 @@ async function driveSettings(sp: Space): Promise<{ ok: boolean; detail: string }
   await sleep(600);
   runPanel({ page: "library" });
   await sleep(1200);
-  const tile = await personClick(win!.webContents, `document.querySelector('.tile[data-entry="builtin:settings"]')`, true);
+  const tile = await personClick(win!.webContents, `document.querySelector('.page:not([inert]) .tile[data-entry="builtin:settings"]')`, true);
   await inTab(`Settings tile (${tile})`, "appearance");
 
   // The desk pet's rows under the pet row of the Space's General, one place for the pet.

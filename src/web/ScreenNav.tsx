@@ -8,8 +8,8 @@ import { useLang } from "./i18n.ts";
 // focus enters it); other touch screens always show it. A phone shows no dock: the same buttons
 // stand in a row at the top of the page instead (PhoneNav), which scrolls with it and covers nothing.
 // Position -1 is the library; 0 is home; the operator's screens follow.
-// Under a host with a bar of its own (`hostNav`, App.tsx HOST_NAV) only the edges are drawn, the
-// library's included: no dock, no hint.
+// Under a host with a bar of its own (App.tsx HOST_NAV) there is no dock and no hint: only the
+// edges (ScreenEdges), each page of the row with its own (Pager.tsx), the library's included.
 
 const HINT_KEY = "panel-screens-hint";
 /** How close to the bottom of the window, in px, the pointer brings the dock up. */
@@ -30,7 +30,7 @@ type NavProps = {
   onSearch: () => void;
 };
 
-export default function ScreenNav({ pos, names, onGo, onNew, onSearch, hostNav = false }: NavProps & { onNew: () => void; hostNav?: boolean }) {
+export default function ScreenNav({ pos, names, onGo, onNew, onSearch }: NavProps & { onNew: () => void }) {
   const { t } = useLang();
   const [hint, setHint] = useState(() => !hintSeen());
   const dismiss = () => {
@@ -52,6 +52,27 @@ export default function ScreenNav({ pos, names, onGo, onNew, onSearch, hostNav =
       document.documentElement.removeEventListener("mouseleave", leave);
     };
   }, []);
+  return (
+    <>
+      <ScreenEdges pos={pos} names={names} onGo={onGo} onNew={onNew} />
+      <nav className={`dock${near || hint ? " shown" : ""}`} aria-label={t("screens.nav")}>
+        <ScreenButtons pos={pos} names={names} onGo={onGo} onNew={onNew} onSearch={onSearch} />
+      </nav>
+      {hint && (
+        <div className="screens-hint" role="note">
+          <span>{t("screens.hint")}</span>
+          <button className="btn2" onClick={dismiss}>
+            {t("screens.gotIt")}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The edges of the page at `pos`: the page before it (the library has none), and the next one or a new screen. */
+export function ScreenEdges({ pos, names, onGo, onNew }: Omit<NavProps, "onSearch"> & { onNew: () => void }) {
+  const { t } = useLang();
   const last = names.length - 1;
   const prevName = pos === 0 ? t("screens.library") : names[pos - 1];
   const nextName = pos < last ? names[pos + 1] : null;
@@ -74,17 +95,6 @@ export default function ScreenNav({ pos, names, onGo, onNew, onSearch, hostNav =
           <i className="edge-handle" />
           <span className="edge-btn">＋</span>
         </button>
-      )}
-      {!hostNav && <nav className={`dock${near || hint ? " shown" : ""}`} aria-label={t("screens.nav")}>
-        <ScreenButtons pos={pos} names={names} onGo={onGo} onNew={onNew} onSearch={onSearch} />
-      </nav>}
-      {hint && !hostNav && (
-        <div className="screens-hint" role="note">
-          <span>{t("screens.hint")}</span>
-          <button className="btn2" onClick={dismiss}>
-            {t("screens.gotIt")}
-          </button>
-        </div>
       )}
     </>
   );
