@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { downwards, EdgePull, missedTurn, SwipeGoal, WheelGesture } from "./pager-rules.ts";
+import { crosses, downwards, EdgePull, missedTurn, SwipeGoal, turns, WheelGesture } from "./pager-rules.ts";
 
 /** One trackpad swipe: the fingers, then (faster at first than their last event) the momentum. */
 const FINGERS = [2, 6, 12, 18, 24, 30, 30, 25, 20, 15, 10];
@@ -130,6 +130,55 @@ test("a swipe that catches the row on its way goes one page past where it was go
   g.rest();
   g.begin(right, 4, true, 5);
   expect(g.goal).toBeNull();
+});
+
+test("a short swipe turns no page; one far or fast enough does, and momentum counts for neither", () => {
+  const swipe = (deltas: [number, number][]) => {
+    const g = new WheelGesture();
+    return deltas.some(([dx, dy], i) => {
+      g.feed(dx, dy, 1000 + i * 16, i === 0);
+      return turns(g, dx);
+    });
+  };
+  const slow = (n: number): [number, number][] => Array.from({ length: n }, () => [4, 0]);
+  expect(swipe(slow(10))).toBe(false);
+  expect(swipe(slow(20))).toBe(true);
+  expect(swipe([[2, 0], [30, 0]])).toBe(true);
+  expect(swipe([[-2, 0], [-30, 0]])).toBe(true);
+  // Mostly down the page.
+  expect(swipe([[2, 8], [30, 60], [30, 60], [30, 60]])).toBe(false);
+  // A little swipe, then momentum for far more than the distance.
+  const g = new WheelGesture();
+  let at = 1000;
+  for (const d of [3, 5, 4]) g.feed(d, 0, (at += 16), at < 1020);
+  for (let i = 0; i < 60; i++) {
+    const d = 8 * 0.93 ** i;
+    g.feed(d, 0, (at += 16), false);
+    expect(turns(g, d)).toBe(false);
+  }
+  expect(g.x).toBeGreaterThan(80);
+});
+
+test("momentum that runs into an end pushes the page once, and it goes back", () => {
+  const p = new EdgePull();
+  p.hit(-20);
+  const out: number[] = [];
+  let at = 0;
+  do out.push(p.step(8, (at += 8), 800));
+  while (p.active && out.length < 200);
+  expect(Math.max(...out)).toBeGreaterThan(20);
+  expect(Math.max(...out)).toBeLessThan(100);
+  expect(out.length * 8).toBeLessThan(800);
+  expect(p.active).toBe(false);
+});
+
+test("up or down between pages is told from a swipe that starts a little downwards", () => {
+  expect(crosses({ x: 0, y: 14 })).toBe(true);
+  expect(crosses({ x: 0, y: -14 })).toBe(true);
+  expect(crosses({ x: -18, y: 30 })).toBe(true);
+  expect(crosses({ x: 1, y: 2 })).toBe(false);
+  expect(crosses({ x: 0, y: 6 })).toBe(false);
+  expect(crosses({ x: 40, y: 16 })).toBe(false);
 });
 
 test("a swipe that starts a little downwards is not down the page", () => {

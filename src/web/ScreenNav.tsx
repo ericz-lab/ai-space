@@ -70,6 +70,15 @@ export default function ScreenNav({ pos, names, onGo, onNew, onSearch }: NavProp
   );
 }
 
+/** An edge's round button. Its sign is drawn, not a letter: a font puts that off the circle's middle. */
+const EdgeButton = ({ d }: { d: string }) => (
+  <span className="edge-btn">
+    <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+      <path d={d} />
+    </svg>
+  </span>
+);
+
 /** The edges of the page at `pos`: the page before it (the library has none), and the next one or a new screen. */
 export function ScreenEdges({ pos, names, onGo, onNew }: Omit<NavProps, "onSearch"> & { onNew: () => void }) {
   const { t } = useLang();
@@ -82,18 +91,18 @@ export function ScreenEdges({ pos, names, onGo, onNew }: Omit<NavProps, "onSearc
       {pos >= 0 && (
         <button className="edge left" onClick={() => onGo(pos - 1)} aria-label={label(prevName)}>
           <i className="edge-handle" />
-          <span className="edge-btn">‹</span>
+          <EdgeButton d="M15.25 5.5 8.75 12l6.5 6.5" />
         </button>
       )}
       {nextName !== null ? (
         <button className="edge right" onClick={() => onGo(pos + 1)} aria-label={label(nextName)}>
           <i className="edge-handle" />
-          <span className="edge-btn">›</span>
+          <EdgeButton d="M8.75 5.5l6.5 6.5-6.5 6.5" />
         </button>
       ) : (
         <button className="edge right" onClick={onNew} aria-label={t("screens.new")}>
           <i className="edge-handle" />
-          <span className="edge-btn">＋</span>
+          <EdgeButton d="M12 5v14M5 12h14" />
         </button>
       )}
     </>

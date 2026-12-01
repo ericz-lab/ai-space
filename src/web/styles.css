@@ -1905,12 +1905,13 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 /* Inside the desktop client the pages lie side by side in one scroller (Pager.tsx): sideways from
    page to page, one a swipe, and down the page in front. The other pages are one window tall, cut
    there (`clip`, so they are no scrollers of their own) and held at its top. Pulled past its first
-   or last page, the whole row moves (`translate`, by Pager.tsx). */
+   or last page, or past a page's top or bottom, the whole row moves (`translate`, by Pager.tsx). */
 .pager {
   height: 100vh; overflow: auto; overscroll-behavior: none; outline: none;
-  scroll-snap-type: x mandatory; scrollbar-gutter: stable;
+  scroll-snap-type: x mandatory;
+  /* No bars, also where the system always shows them (a mouse, Windows). */
+  scrollbar-width: none;
 }
-.pager::-webkit-scrollbar:horizontal { display: none; }
 /* No snap either: a swipe here moves nothing, but would leave its snap target for when this ends. */
 .pager.locked { overflow-x: hidden; scroll-snap-type: none; }
 .pager-row { display: flex; align-items: flex-start; min-height: 100%; }
@@ -1922,7 +1923,12 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .page-mode .pager { display: none; }
 /* Each page has its own edges, a window tall and kept there while the page scrolls down. */
 .page-edges { position: sticky; top: 0; height: 0; z-index: 24; }
-.page-edges .edge { position: absolute; bottom: auto; height: 100vh; }
+.page-edges .edge { position: absolute; bottom: auto; height: 100vh; transition: opacity 0.2s; }
+/* No handles here (the owner's choice): an edge shows its button under the pointer. With the keyboard's
+   focus in a narrow window, where there is no button, the handle shows it. */
+.page-edges .edge:not(:focus-visible) .edge-handle { opacity: 0; }
+/* Nor a button on the move: between two pages, or pulled past an end. */
+.pager[data-moving] .page-edges .edge { opacity: 0; transition-duration: 0s; }
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .screen-tools { display: flex; gap: 8px; margin-bottom: 24px; }
 .screen-tools .btn2 { padding: 4px 14px; font-size: 13px; }
@@ -1949,7 +1955,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .edge.right .edge-handle { right: 6px; }
 .edge-btn {
   flex: none; pointer-events: none; width: 52px; height: 52px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
-  font-size: 34px; line-height: 1; padding-bottom: 3px; background: var(--glass-strong); border: 1px solid var(--glass-border); box-shadow: var(--shadow);
+  background: var(--glass-strong); border: 1px solid var(--glass-border); box-shadow: var(--shadow);
   -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
   opacity: 0; transform: scale(0.8); transition: opacity 0.18s ease, transform 0.18s ease;
 }
