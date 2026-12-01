@@ -2,7 +2,7 @@
  * A stand-in Space for tests and screenshots: what the client and the web panel read, answered from
  * fixtures; it never talks to a real Space.
  *
- *   bun desktop/electron/dev/fake-space.ts [--port=8790] [--mode=ready|access|builtin|not-a-space]
+ *   bun desktop/electron/dev/fake-space.ts [--port=8790] [--mode=ready|access|builtin|both|not-a-space]
  *
  * Modes (also `space.setMode()` while it runs):
  *   ready        signed in as far as the Space cares (no sign-in anywhere)
@@ -13,6 +13,7 @@
  *   builtin      the Space's own sign-in (SPACE_AUTH=builtin): `/api/auth/session` says signed out,
  *                the API answers 401 `{auth:"builtin"}`, `POST /api/auth/login {password:"fake"}`
  *                sets the session cookie
+ *   both         the access layer in front of a Space with its own sign-in: one after the other
  *   not-a-space  `/api/space` answers, but not as an ai-space
  *
  * `--local` (`{ local: true }`): the Space runs on this computer and its app Clock on a port of its
@@ -68,7 +69,7 @@ import { type Screen, seedScreens } from "../../../src/web/screens.ts";
 import { type FakeFiles, spaceFileRoute, startFiles } from "./fake-files.ts";
 import { newVoiceState, type VoiceState, voiceRoute, voiceSocket, type WsData } from "./fake-voice.ts";
 
-export type FakeMode = "ready" | "access" | "builtin" | "not-a-space";
+export type FakeMode = "ready" | "access" | "builtin" | "both" | "not-a-space";
 
 export type FakeMood = "idle" | "working" | "waiting" | "error" | "done" | "sleep";
 
@@ -518,13 +519,14 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
         const next = u.searchParams.get("next") ?? "/";
         return new Response(null, { status: 302, headers: { location: next.startsWith("/") ? next : "/", "set-cookie": `${ACCESS_COOKIE}=ok; Path=/; HttpOnly; SameSite=Lax` } });
       }
-      if (state.mode === "access" && cookies[ACCESS_COOKIE] !== "ok") {
+      if ((state.mode === "access" || state.mode === "both") && cookies[ACCESS_COOKIE] !== "ok") {
         return new Response(null, { status: 302, headers: { location: `${access.url.origin}/login?return=${encodeURIComponent(spaceUrl + path)}` } });
       }
       if (path === "/api/space") return state.mode === "not-a-space" ? json({ hello: "world" }) : json(FIXTURE.identity);
 
-      const builtinOut = state.mode === "builtin" && cookies[SESSION_COOKIE] !== "ok";
-      if (path === "/api/auth/session") return json(state.mode === "builtin" ? { mode: "builtin", signedIn: !builtinOut, initialized: true } : { mode: "external" });
+      const builtin = state.mode === "builtin" || state.mode === "both";
+      const builtinOut = builtin && cookies[SESSION_COOKIE] !== "ok";
+      if (path === "/api/auth/session") return json(builtin ? { mode: "builtin", signedIn: !builtinOut, initialized: true } : { mode: "external" });
       if (path === "/api/auth/login" && req.method === "POST") {
         const w = writes[writes.length - 1]?.body as { password?: string } | null;
         if (w?.password !== "fake") return json({ error: "wrong password" }, 401);
@@ -532,7 +534,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
       }
       if (builtinOut && path.startsWith("/api/")) return json({ error: "sign in required", auth: "builtin" }, 401);
       // Settings › Account's sessions (src/web/Auth.tsx), as the owner's Space lists them.
-      if (path === "/api/auth/sessions" && state.mode === "builtin") return json({ sessions: [{ id: 1, createdAt: iso(86_400_000), lastSeenAt: iso(60_000), userAgent: "AISpaceDesktop (this client)", current: true }, { id: 2, createdAt: iso(172_800_000), lastSeenAt: iso(3_600_000), userAgent: "Safari on iPhone", current: false }] });
+      if (path === "/api/auth/sessions" && builtin) return json({ sessions: [{ id: 1, createdAt: iso(86_400_000), lastSeenAt: iso(60_000), userAgent: "AISpaceDesktop (this client)", current: true }, { id: 2, createdAt: iso(172_800_000), lastSeenAt: iso(3_600_000), userAgent: "Safari on iPhone", current: false }] });
       const spoken = await voiceRoute(req, srv, voice, spaceUrl, !!(cookies[ACCESS_COOKIE] || cookies[SESSION_COOKIE]));
       if (spoken === "upgraded") return undefined;
       if (spoken) return spoken;
