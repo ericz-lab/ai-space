@@ -25,6 +25,12 @@ export class WheelGesture {
   done = false;
   /** The fingers are off: the deltas only fade. Fingers that slow down look the same for a moment. */
   coasting = false;
+  /**
+   * The fingers have looked gone once in this gesture. Momentum that comes in faster than their
+   * last slow events would otherwise read as fingers again: a page pulled past its end would be
+   * pulled a second time, and go back late.
+   */
+  letGo = false;
   /** Its latest sideways delta. */
   speed = 0;
   private at = Number.NEGATIVE_INFINITY;
@@ -39,6 +45,7 @@ export class WheelGesture {
       this.y = 0;
       this.start = at;
       this.done = false;
+      this.letGo = false;
     }
     const size = Math.abs(dx);
     const before = this.run.at(-1) ?? 0;
@@ -52,6 +59,7 @@ export class WheelGesture {
     this.run.push(size);
     if (this.run.length > COAST_RUN) this.run.shift();
     if (this.run.length === COAST_RUN && size < this.run[0]! * 0.9) this.coasting = true;
+    if (this.coasting) this.letGo = true;
     return begins;
   }
 }

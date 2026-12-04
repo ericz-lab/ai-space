@@ -282,12 +282,12 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
       // Between pages, or at one that has not got its height yet, the row does not end where the page does.
       if (auto.current !== null || live.current.front !== at.current || !restsAt(at.current)) return;
       if (reducedMotion() || scrollsItself(e.target instanceof Element ? e.target : null, row, "y")) return;
-      if (down.coasting) pullDown.release();
+      if (down.letGo) pullDown.release();
       pullDown.back(e.deltaY);
       const past = e.deltaY < 0 ? row.scrollTop <= 1 : row.scrollTop >= row.scrollHeight - row.clientHeight - 1;
-      if (!past || (down.coasting && pulledDown)) return;
+      if (!past || (down.letGo && pulledDown)) return;
       // Momentum that runs into the end pushes once; the rest of it does not hold the page there.
-      if (down.coasting) pullDown.hit(e.deltaY);
+      if (down.letGo) pullDown.hit(e.deltaY);
       else pullDown.add(e.deltaY, performance.now());
       pulledDown = true;
       drawPull();
@@ -375,7 +375,7 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
           if (caught !== null && auto.current === null && row.scrollLeft === from) now().glide(caught);
         }, 300);
       }
-      if (gesture.coasting) pull.release();
+      if (gesture.letGo) pull.release();
       else if (!resting) {
         const aim = goal.aim(gesture, row.scrollLeft / row.clientWidth, live.current.count);
         if (aim) aimAt(aim);
@@ -386,7 +386,7 @@ export default function Pager({ pages, index, onIndex, locked }: { pages: PagerP
       const end = row.scrollWidth - row.clientWidth;
       const past = e.deltaX < 0 ? row.scrollLeft <= 1 : row.scrollLeft >= end - 1;
       if (past) {
-        if (gesture.coasting || auto.current !== null || reducedMotion()) return;
+        if (gesture.letGo || auto.current !== null || reducedMotion()) return;
         pull.add(e.deltaX, performance.now());
         drawPull();
         return;

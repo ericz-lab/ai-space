@@ -186,3 +186,17 @@ test("a swipe that starts a little downwards is not down the page", () => {
   expect(downwards({ x: 40, y: 30 })).toBe(false);
   expect(downwards({ x: 3, y: -30 })).toBe(true);
 });
+
+test("fingers that slowed down and left stay gone, however the momentum after them starts", () => {
+  const g = new WheelGesture();
+  let at = 0;
+  // Fingers that slow down before they leave, then momentum faster than their last events.
+  [2, 6, 12, 18, 24, 30, 30, 25, 20, 15, 10].forEach((d, i) => g.feed(d, 0, (at += 12), i === 0));
+  expect(g.letGo).toBe(true);
+  g.feed(25, 0, (at += 30), false);
+  expect(g.coasting).toBe(false);
+  expect(g.letGo).toBe(true);
+  // A new touch is fingers again.
+  g.feed(3, 0, (at += 16), true);
+  expect(g.letGo).toBe(false);
+});
