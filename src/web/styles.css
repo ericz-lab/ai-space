@@ -1841,8 +1841,9 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .widgets.flow > .widget.framed { position: absolute; }
 .widgets.column { display: flex; flex-direction: column; gap: 20px; }
 .widget.framed { min-width: 0; min-height: 0; }
-.widget.framed > .wb { overflow: hidden auto; }
-.widget.framed > .widget-list { flex: 1; min-height: 0; overflow-y: auto; }
+/* A card never scrolls: what does not fit is cut off at its bottom. */
+.widget.framed > .wb { overflow: hidden; }
+.widget.framed > .widget-list { flex: 1; min-height: 0; overflow: hidden; }
 .widget.framed > iframe { min-height: 0; }
 /* Edit mode: a handle on the right edge, one on the bottom edge and the corner grip; 12px+ to hit. */
 .wl-handle { position: absolute; z-index: 3; touch-action: none; outline: none; }
