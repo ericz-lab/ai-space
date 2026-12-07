@@ -101,7 +101,7 @@ space mesh join <name>         # name = the machine's SPACE_NAME
 It calls `mesh/join-key` and prints, for the new machine:
 
 1. The client install line for its OS (the distribution package on Linux, the app on macOS).
-2. `sudo tailscale up --login-server=<MESH_URL> --auth-key=<key> --hostname=<name> --advertise-tags=tag:space`
+2. `sudo tailscale up --login-server=<MESH_URL> --auth-key=<key> --hostname=<name>`. The key carries `tag:space`, and Headscale makes a key's tags the node's; it refuses `--advertise-tags` together with a key.
 3. The connection for both ends ([Connections over the mesh](#connections-over-the-mesh)): `space mesh join` creates the hub's incoming connection to the machine's Space ID when it is given one (`--space-id`), and prints the peer's `space connection create outgoing … --endpoint http://<hub>.<base domain>:<port> --fallback <hub's public origin>`.
 
 On a machine that already runs ai-space, `space mesh up --key <key>` does steps 2 and 3 there and asks for the password through `sudo` in the terminal; it is the only command of ai-space that calls `sudo`, and only because the operator typed it. The key is single-use and expires in an hour, so a leaked printout is harmless afterwards.
