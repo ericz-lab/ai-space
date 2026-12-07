@@ -25,6 +25,8 @@ export const CATALOGUE_SCHEMA = 1;
 export const CATALOGUE_URL = "https://bucket.ai-space.me/prices/v1.json";
 export const CATALOGUE_URL_ENV = "SPACE_PRICES_URL";
 export const CATALOGUE_CACHE = join("run", "prices-catalogue.json");
+/** How often the published catalogue is asked for. */
+const DAY_MS = 24 * 3600_000;
 /** A fetched document larger than this is refused unread. */
 export const CATALOGUE_MAX_BYTES = 4_000_000;
 
@@ -150,6 +152,8 @@ export class CatalogueFeed {
   private readonly log: (line: string) => void;
   private fetched: Cached | undefined;
   private lastError: string | undefined;
+  /** When the last fetch was tried (ms), answered or not; a failed one is not tried again for a day. */
+  private lastTry = -Infinity;
   private inflight: Promise<boolean> | undefined;
 
   constructor(o: CatalogueFeedOptions = {}) {
@@ -195,6 +199,15 @@ export class CatalogueFeed {
     return this.fetched ? this.now() - Date.parse(this.fetched.fetchedAt) : Infinity;
   }
 
+  /**
+   * Whether the daily fetch is due: the last good copy is a day old (or there is none) and no fetch
+   * was tried in the last day. A catalogue that is missing or unreachable is asked for once a day,
+   * not on every tick of the book's timer.
+   */
+  due(): boolean {
+    return !!this.url && this.age() >= DAY_MS && this.now() - this.lastTry >= DAY_MS;
+  }
+
   /** Fetch once (one at a time); resolves true when the prices in force changed. Never throws. */
   refresh(): Promise<boolean> {
     if (!this.url) return Promise.resolve(false);
@@ -204,6 +217,7 @@ export class CatalogueFeed {
 
   private async fetchOnce(): Promise<boolean> {
     const before = JSON.stringify(this.current());
+    this.lastTry = this.now();
     try {
       const headers: Record<string, string> = { accept: "application/json", "user-agent": "ai-space" };
       if (this.fetched?.etag) headers["if-none-match"] = this.fetched.etag;
@@ -232,8 +246,10 @@ export class CatalogueFeed {
       if (changed) this.log(`price catalogue of ${catalogue.asOf} from ${this.url}${this.origin() === "bundled" ? " (this release's own is newer and stays in force)" : ""}`);
       return changed;
     } catch (e) {
+      const again = this.lastError === (e as Error).message;
       this.lastError = (e as Error).message;
-      this.log(`price catalogue not fetched from ${this.url} (${this.lastError}); keeping ${this.origin() === "fetched" ? `the copy of ${this.current().asOf}` : "this release's own"}`);
+      // The same failure as last time (a catalogue not published yet answers 404 every day) is said once.
+      if (!again) this.log(`price catalogue not fetched from ${this.url} (${this.lastError}); keeping ${this.origin() === "fetched" ? `the copy of ${this.current().asOf}` : "this release's own"}`);
       return false;
     }
   }
