@@ -247,15 +247,34 @@ def pipeline_text(source, width, height, encoder, fps, bitrate_kbps):
     ]
     if video:
         parts.append(
-            f"t. ! queue max-size-buffers=1 leaky=downstream ! valve name=vvalve drop=true ! videorate drop-only=true max-rate={fps}"
+            "t. ! queue max-size-buffers=1 leaky=downstream ! valve name=vvalve drop=true ! identity name=vrate"
             f" ! {video} ! video/x-h264,profile=constrained-baseline,stream-format=byte-stream,alignment=au"
             " ! appsink name=vsink emit-signals=true sync=false async=false max-buffers=8"
         )
     parts.append(
-        "t. ! queue max-size-buffers=1 leaky=downstream ! valve name=pvalve drop=true ! videorate drop-only=true max-rate=5"
+        "t. ! queue max-size-buffers=1 leaky=downstream ! valve name=pvalve drop=true ! identity name=prate"
         " ! jpegenc quality=70 ! appsink name=psink emit-signals=true sync=false async=false max-buffers=2"
     )
     return " ".join(parts)
+
+
+def limit_rate(element, fps):
+    """Drop buffers that come sooner than 1/fps after the last one let through, before the encoder.
+
+    Not `videorate`: PipeWire's buffers carry no duration (the stream's rate is variable, damage-driven),
+    which `videorate` asserts on.
+    """
+    gap = 1.0 / max(fps, 1)
+    last = [0.0]
+
+    def probe(_pad, _info):
+        now = time.monotonic()
+        if now - last[0] < gap * 0.9:
+            return Gst.PadProbeReturn.DROP
+        last[0] = now
+        return Gst.PadProbeReturn.OK
+
+    element.get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, probe)
 
 
 def force_keyframe(pipe):
@@ -338,6 +357,9 @@ def main():
         return Gst.FlowReturn.OK
 
     vsink, psink = pipe.get_by_name("vsink"), pipe.get_by_name("psink")
+    if vsink:
+        limit_rate(pipe.get_by_name("vrate"), a.fps)
+    limit_rate(pipe.get_by_name("prate"), 5)
     if vsink:
         vsink.connect("new-sample", on_sample, 1)
     psink.connect("new-sample", on_sample, 2)

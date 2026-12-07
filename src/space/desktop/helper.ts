@@ -37,7 +37,7 @@ try:
     from gi.repository import Gst, Gio, GLib
     Gst.init(None)
     out["gi"] = True
-    for n in ["pipewiresrc", "ximagesrc", "videoconvert", "videoscale", "videorate", "valve", "jpegenc", "appsink", "vah264enc", "x264enc", "openh264enc"]:
+    for n in ["pipewiresrc", "ximagesrc", "videoconvert", "videoscale", "identity", "valve", "jpegenc", "appsink", "vah264enc", "x264enc", "openh264enc"]:
         out["elements"][n] = Gst.ElementFactory.find(n) is not None
     try:
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -68,7 +68,7 @@ export async function probeHost(platform: string = process.platform, env: Record
   if (!r.gi) return { capture: false, missing: ["PyGObject and GStreamer for the system Python (python3-gi, gir1.2-gstreamer-1.0)"] };
   const el = r.elements ?? {};
   const missing: string[] = [];
-  for (const n of ["videoconvert", "videoscale", "videorate", "valve", "jpegenc", "appsink"]) if (!el[n]) missing.push(n);
+  for (const n of ["videoconvert", "videoscale", "identity", "valve", "jpegenc", "appsink"]) if (!el[n]) missing.push(n);
   if (missing.length) return { capture: false, missing: [`GStreamer elements ${missing.join(", ")} (gstreamer1.0-plugins-base, -good)`] };
   const source = r.portal && el.pipewiresrc ? "portal" : r.display && el.ximagesrc ? "x11" : undefined;
   if (!source) {
