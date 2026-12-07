@@ -1,4 +1,5 @@
 export * from "./types.ts";
+export { agyPermissionArgs, agyStreamArgs, agyUserLine, createAgyCli, parseAgyStream, parseAgyUsage, translateAgyEvent, type ParsedAgyRun } from "./agy-cli.ts";
 export { API_MODELS, DEFAULT_API_URL, apiCost, createAnthropicApi } from "./anthropic-api.ts";
 export { PERMISSION_MODES, chatArgs, cliArgs, cliEnv, createClaudeCode, parseCliOutput, remoteCommand } from "./claude-code.ts";
 export { DEFAULT_PROFILE, TOOL_ROWS, buildPatch, createDeepseekHarness, dshCost, parseEvents, reasoningEffort, splitModel, translateEvent, type PatchOptions, type ParsedRun } from "./deepseek-harness.ts";

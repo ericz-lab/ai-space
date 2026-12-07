@@ -1,4 +1,5 @@
 import type { GatewayLink } from "../gateway/types.ts";
+import { createAgyCli } from "./agy-cli.ts";
 import { createAnthropicApi } from "./anthropic-api.ts";
 import { createClaudeCode } from "./claude-code.ts";
 import { createCodexCli } from "./codex-cli.ts";
@@ -74,6 +75,8 @@ export const TIER_DEFAULTS: Partial<Record<RuntimeSpec["kind"], TierModels>> = {
   "codex-cli": { basic: "gpt-6-luna", junior: "gpt-5.6-terra", intermediate: "gpt-6.1-sol", advanced: "gpt-6-astra" },
   // DeepSeek Harness has two routes: flash serves basic, junior and the default intermediate; only advanced is pro.
   "deepseek-harness": { basic: "deepseek-flash", junior: "deepseek-flash", intermediate: "deepseek-flash", advanced: "deepseek-v4-pro" },
+  // Antigravity CLI native Gemini 4 models (chat & agent runs only; never complete).
+  "agy-cli": { basic: "gemini-4-hydrogen-medium", junior: "gemini-4-carbon-medium", intermediate: "gemini-4-neon-high", advanced: "gemini-4-neon-xhigh" },
 };
 
 export class RuntimeRegistry {
@@ -317,6 +320,8 @@ function createAdapter(spec: RuntimeSpec, deps: RegistryDeps): RuntimeAdapter {
       return createAnthropicApi(spec, deps);
     case "deepseek-harness":
       return createDeepseekHarness(spec);
+    case "agy-cli":
+      return createAgyCli(spec);
   }
 }
 

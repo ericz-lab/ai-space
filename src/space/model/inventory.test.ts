@@ -6,7 +6,8 @@ import { markOwner } from "../auth.ts";
 import { parseRuntimesYaml } from "../runtimes/config.ts";
 import { RuntimeRegistry, type OptionAvailability } from "../runtimes/registry.ts";
 import { WINDOWS } from "../testing.ts";
-import { AGENT_CLIS, RuntimeHealth, availabilityOf, probeRuntime, readVersion, splitVersion, type ProbeResult, type ProbeTarget } from "./health.ts";
+import { AGENT_CLIS, RuntimeHealth, availabilityOf, probeRuntime, readStatus, readVersion, splitVersion, type ProbeResult, type ProbeTarget } from "./health.ts";
+import { fakeAgyBin } from "../runtimes/testing-agy.ts";
 import type { MagpieInfo } from "../runtimes/magpie.ts";
 import { addMagpieRuntimeText, addRuntimeText, createInventoryRoutes, inventory, machineRow, magpieTiers, peerRow, setTierPinsText } from "./inventory.ts";
 
@@ -76,6 +77,20 @@ describe("probing", () => {
     expect(availabilityOf({ reachable: false })).toEqual({ state: "missing" });
     expect(availabilityOf({ installed: true, signedIn: false })).toEqual({ state: "disabled", reason: "signed-out" });
     expect(availabilityOf({ installed: true, signedIn: true }, true)).toEqual({ state: "disabled", reason: "offline" });
+  });
+
+  test("agy-cli probes version and login via agy models without spending tokens", async () => {
+    expect(readStatus("agy-cli", 0, "gemini-4-neon-high\tGemini 4 Neon (High)\n", "Fetching available models...\n")).toEqual({ signedIn: true });
+    expect(readStatus("agy-cli", 1, "", "Fetching available models...\nError: Please sign in to view available models.\n")).toEqual({
+      signedIn: false,
+      detail: "Error: Please sign in to view available models.",
+    });
+    const spec = { name: "agy", kind: "agy-cli" as const, bin: fakeAgyBin() };
+    const signedIn = await probeRuntime(undefined, process.env)({ machine: "", spec });
+    expect(signedIn).toEqual({ installed: true, version: "1.5.25", signedIn: true });
+    const signedOut = await probeRuntime(undefined, { ...process.env, FAKE_AGY_SIGNED_OUT: "1" })({ machine: "", spec });
+    expect(signedOut).toMatchObject({ installed: true, version: "1.5.25", signedIn: false });
+    expect(signedOut.detail).toContain("Please sign in");
   });
 });
 

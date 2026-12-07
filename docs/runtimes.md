@@ -2,7 +2,7 @@
 
 For detailed model selection and request examples, see [Model Tiers and Request Modes](model-tiers-and-modes.md).
 
-Status: implemented for Claude Code (`claude-code`), DeepSeek Harness (`deepseek-harness`), the Anthropic Messages API (`anthropic-api`), and Codex CLI (`codex-cli`: completions, agent runs, local chat and images). Other coding agents and model APIs are added as further kinds; the interface below is what they implement.
+Status: implemented for Claude Code (`claude-code`), DeepSeek Harness (`deepseek-harness`), the Anthropic Messages API (`anthropic-api`), Codex CLI (`codex-cli`: completions, agent runs, local chat and images), and Antigravity CLI (`agy-cli`: local agent runs and chat only, never completions). Other coding agents and model APIs are added as further kinds; the interface below is what they implement.
 
 ## Why one layer
 
@@ -31,6 +31,7 @@ Every operation reports what the runtime said about the model call, token counts
 | `claude-code` | yes, local or ssh | yes | yes | the CLI's own (`claude login`) | `claude -p --output-format json` for answers and agent runs, `stream-json` for chat, `--resume` for continuity. Answers over ssh: every argument validated, the system prompt base64-encoded. Files (chat attachments) are opened with `Read`; over ssh they travel with the prompt as one tar archive unpacked into a temporary directory. |
 | `deepseek-harness` | yes, local or ssh | yes | yes, with ACP live chat | a DeepSeek API key in the harness home, or the harness's signed-in account | `dsh --profile headless --json` for answers and agent runs, the task on stdin; `--session-id` for continuity; `dsh --profile acp` (Agent Client Protocol over stdio) for live chat, approvals, resume and cancel (no steering). A `--patch` overlay per run sets the system prompt, model, thinking (`reasoningEffort`), tool rows and, for an agent task, the sandbox and approval preset: an answer runs with the harness identity, runtime context and every tool off (6,872 input tokens as shipped → 32), a chat keeps them and adds the agent's prompt as persona. `provider: deepseek-account` uses the signed-in account instead of an API key. Usage from the `step_end` events, cost from DeepSeek's list prices at peak (off-peak is half), from the price module ([prices.md](prices.md)). Chat events are translated into Claude Code's `stream-json`; transcripts read from the harness's session log. Live chat passes images when the harness advertises an image-capable route (the signed-in account route does); answers, agent runs and one-shot chats refuse files. |
 | `codex-cli` | yes, local or ssh | yes | yes, local | the CLI’s own Codex login | Slim or full completions with per-request instructions; `codex exec` agent runs in the app directory; persistent full-context chat with `exec resume`; see below. |
+| `agy-cli` | no | yes, local | yes, local, with ACP live chat | the CLI’s own login (`agy`) | `agy --input-format stream-json --output-format stream-json --disable-slash-commands` for agent runs and one-shot chat; `agy acp` (Agent Client Protocol over stdio) for live chat with approvals, cancel, images, model/mode/effort switching and `session/load` transcript replay. Intentionally does not implement `complete` (never used as a raw model proxy). Sign-in status is probed via `agy models` (token-free). |
 | `anthropic-api` | yes | no | no | an API key, or the built-in model gateway's token (`gateway: space`) | `POST /v1/messages`. Files (images) go as base64 image blocks; tools refused. Cost from Anthropic's list prices in the price module ([prices.md](prices.md)): the owner's `anthropic/<model>`, the catalogue, models.dev. With `gateway: space` (deprecated: an app names a gateway model instead; it still loads and answers, and is no longer offered in Settings) and a gateway provider with an OpenAI-style base, also `image` ([model-gateway.md](model-gateway.md#the-messages-api-anthropic-api-with-gateway-space-deprecated)). |
 
 ## Configuration
@@ -124,7 +125,7 @@ A runtime can answer through a model gateway instead of the vendor its CLI was m
 
 ## Code
 
-`src/space/runtimes/`: `types.ts` (operations, specs, adapter interface), `process.ts` (spawn, collect, kill the process group on timeout), `claude-code.ts`, `live.ts` (live chat's process pool and events), `claude-live.ts`, `codex-live.ts` and `deepseek-live.ts` (live chat over each runtime's protocol), `deepseek-harness.ts`, `anthropic-api.ts`, `magpie.ts` (finding [magpie](model-gateway.md#magpie) and a Claude Code process's environment for a model gateway, magpie or the built-in one), `transcripts.ts` (past sessions from each runtime's records), `config.ts` (`runtimes.yaml` and the environment fallback), `registry.ts` (by name, `runtime/model` resolution), `testing.ts`, `testing-dsh.ts`, `testing-dsh-acp.ts` and `testing-live.ts` (the fake CLIs tests use).
+`src/space/runtimes/`: `types.ts` (operations, specs, adapter interface), `process.ts` (spawn, collect, kill the process group on timeout), `claude-code.ts`, `live.ts` (live chat's process pool and events), `claude-live.ts`, `codex-live.ts`, `deepseek-live.ts` and `agy-live.ts` (live chat over each runtime's protocol), `deepseek-harness.ts`, `agy-cli.ts`, `anthropic-api.ts`, `magpie.ts` (finding [magpie](model-gateway.md#magpie) and a Claude Code process's environment for a model gateway, magpie or the built-in one), `transcripts.ts` (past sessions from each runtime's records), `config.ts` (`runtimes.yaml` and the environment fallback), `registry.ts` (by name, `runtime/model` resolution), `testing.ts`, `testing-dsh.ts`, `testing-dsh-acp.ts`, `testing-agy.ts` and `testing-live.ts` (the fake CLIs tests use).
 
 ## Follow-ups
 
@@ -138,12 +139,12 @@ A runtime can answer through a model gateway instead of the vendor its CLI was m
 
 Use these four names consistently when discussing models or selecting them in requests:
 
-| Tier | Request alias | Claude Code | Codex CLI (fallback; the catalogue decides) | DeepSeek Harness |
-| --- | --- | --- | --- | --- |
-| Basic | `basic` | Haiku (`haiku`) | Luna (`gpt-6-luna`) | `deepseek-flash` |
-| Junior | `junior` | Sonnet (`sonnet`) | Terra (`gpt-5.6-terra`) | `deepseek-flash` |
-| Intermediate | `intermediate` | Opus (`opus`) | Sol (`gpt-6.1-sol`) | `deepseek-flash` |
-| Advanced | `advanced` | Fable (`fable`) | Astra (`gpt-6-astra`) | `deepseek-v4-pro` |
+| Tier | Request alias | Claude Code | Codex CLI (fallback; the catalogue decides) | DeepSeek Harness | Antigravity CLI |
+| --- | --- | --- | --- | --- | --- |
+| Basic | `basic` | Haiku (`haiku`) | Luna (`gpt-6-luna`) | `deepseek-flash` | `gemini-4-hydrogen-medium` |
+| Junior | `junior` | Sonnet (`sonnet`) | Terra (`gpt-5.6-terra`) | `deepseek-flash` | `gemini-4-carbon-medium` |
+| Intermediate | `intermediate` | Opus (`opus`) | Sol (`gpt-6.1-sol`) | `deepseek-flash` | `gemini-4-neon-high` |
+| Advanced | `advanced` | Fable (`fable`) | Astra (`gpt-6-astra`) | `deepseek-v4-pro` | `gemini-4-neon-xhigh` |
 
 These are operator-defined tiers, not a claim that two providers' models perform identically. Availability depends on the CLI and account. `codex/basic` selects Codex Luna; `claude/advanced` selects Claude Fable. A bare `advanced` uses the default runtime. Concrete model IDs still work. Unknown or unavailable models fail without silently switching provider or using a more expensive model; a [fallback list](model-machines.md#fallback) switches only as written, never to a higher tier, and the ledger records it. The DeepSeek Harness tiers are defaults: Flash serves basic, junior and the default intermediate, and only advanced uses Pro; a `models` mapping pins other names. The Anthropic API has no default tier mapping; its `models:` pins give it one ([model-gateway.md](model-gateway.md)).
 

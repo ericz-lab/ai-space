@@ -1,0 +1,311 @@
+#!/usr/bin/env bun
+import { fileURLToPath } from "node:url";
+
+/**
+ * Stand-in `agy` CLI for tests: supports `--version`, `--help`, `models`,
+ * headless `--input-format stream-json --output-format stream-json`, and `acp`
+ * (ACP JSON-RPC over stdio). `fakeAgyBin()` returns the command array.
+ */
+
+export function fakeAgyBin(): string[] {
+  return [process.execPath, fileURLToPath(import.meta.url)];
+}
+
+if (import.meta.main) {
+  const argv = process.argv.slice(2);
+  if (argv[0] === "acp") {
+    await runAcp(argv.slice(1));
+  } else if (argv.includes("--version")) {
+    console.log("1.5.25");
+  } else if (argv.includes("--help")) {
+    console.log("Usage of agy:\n  --model  Model for the current CLI session\nAvailable subcommands:\n  acp  Start the Agent Client Protocol (ACP) stdio server");
+  } else if (argv[0] === "models") {
+    if (process.env.FAKE_AGY_SIGNED_OUT === "1") {
+      console.error("Fetching available models...");
+      console.error("Error: Please sign in to view available models. Launch the CLI without arguments to sign in.");
+      process.exit(1);
+    }
+    console.error("Fetching available models...");
+    console.log("gemini-4-neon-high\tGemini 4 Neon (High)");
+    console.log("gemini-4-carbon-medium\tGemini 4 Carbon (Medium)");
+    console.log("gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)");
+  } else {
+    await runHeadless(argv);
+  }
+}
+
+function flagValue(argv: string[], name: string): string | undefined {
+  const i = argv.indexOf(name);
+  return i >= 0 ? argv[i + 1] : undefined;
+}
+
+async function runHeadless(argv: string[]): Promise<void> {
+  const stdin = await new Response(Bun.stdin.stream()).text();
+  const lines = stdin.split("\n").map((l) => l.trim()).filter(Boolean);
+  let prompt = "";
+  if (lines.length) {
+    try {
+      const msg = JSON.parse(lines[0]!) as { event?: string; message?: { content?: string } };
+      prompt = typeof msg.message?.content === "string" ? msg.message.content : "";
+    } catch {
+      console.error("invalid stream-json input");
+      process.exit(1);
+    }
+  }
+  const sid = flagValue(argv, "--conversation") ?? "agy-conv-0001";
+  const model = flagValue(argv, "--model");
+  const effort = flagValue(argv, "--effort");
+  const mode = argv.includes("--dangerously-skip-permissions")
+    ? "always-proceed"
+    : flagValue(argv, "--mode") ?? (flagValue(argv, "--settings")?.includes('"default"') ? "default" : "auto");
+
+  const emit = (ev: unknown) => console.log(JSON.stringify(ev));
+  emit({ event: "init", conversation_id: sid, init: { cwd: process.cwd(), ...(model ? { model } : {}), permission_mode: mode } });
+
+  if (prompt === "sleep") {
+    await Bun.sleep(10_000);
+    return;
+  }
+  if (prompt === "fail") {
+    emit({ event: "result", result: { conversation_id: sid, status: "ERROR", response: "", error: "simulated failure", usage: { input_tokens: 10, output_tokens: 0, cache_read_tokens: 0 } } });
+    process.exit(1);
+  }
+  if (prompt === "tool") {
+    emit({
+      event: "step_update",
+      step_update: {
+        conversation_id: sid,
+        step_index: 1,
+        state: "ACTIVE",
+        step_type: "tool",
+        tool_name: "run_command",
+        tool_info: { name: "run_command", parameters: { CommandLine: "echo hi" } },
+      },
+    });
+    emit({
+      event: "step_update",
+      step_update: {
+        conversation_id: sid,
+        step_index: 1,
+        state: "DONE",
+        step_type: "tool",
+        tool_name: "run_command",
+        tool_info: { name: "run_command", parameters: { CommandLine: "echo hi" }, output: "hi\n" },
+      },
+    });
+    emit({ event: "step_update", step_update: { conversation_id: sid, step_index: 2, state: "DONE", step_type: "agent_response", text_delta: "done" } });
+    emit({ event: "result", result: { conversation_id: sid, status: "SUCCESS", response: "done", usage: { input_tokens: 120, output_tokens: 15, cache_read_tokens: 40 } } });
+    return;
+  }
+  const reply = [
+    `echo: ${prompt}`,
+    ...(model ? [`model: ${model}`] : []),
+    ...(effort ? [`effort: ${effort}`] : []),
+    `mode: ${mode}`,
+    `slashOff: ${argv.includes("--disable-slash-commands")}`,
+  ].join("\n");
+  emit({ event: "step_update", step_update: { conversation_id: sid, step_index: 1, state: "ACTIVE", step_type: "agent_response", text_delta: reply.slice(0, 8) } });
+  emit({ event: "step_update", step_update: { conversation_id: sid, step_index: 1, state: "DONE", step_type: "agent_response", text_delta: reply.slice(8) } });
+  emit({ event: "result", result: { conversation_id: sid, status: "SUCCESS", response: reply, usage: { input_tokens: 100, output_tokens: 25, cache_read_tokens: 60 } } });
+}
+
+// ------------------------------------------------------------------ fake ACP server
+
+type Rpc = { id?: number | string; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown> };
+
+async function runAcp(argv: string[]): Promise<void> {
+  const bypass = argv.includes("--dangerously-skip-permissions");
+  const allowImages = process.env.FAKE_AGY_ACP_IMAGES !== "0";
+  let sid = "agy-acp-0001";
+  let model = "gemini-4-neon-high";
+  let mode = "default";
+  let effort = "high";
+  let persona = "";
+  let activePrompt: { id: number | string; timer?: ReturnType<typeof setTimeout> } | null = null;
+  let pendingPerm: { rpcId: number; resolve: (outcome: string) => void } | null = null;
+  let serverReqId = 100;
+
+  const send = (m: unknown) => {
+    process.stdout.write(JSON.stringify(m) + "\n");
+  };
+  const update = (u: Record<string, unknown>) => send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: u } });
+
+  const reader = Bun.stdin.stream().getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+
+  const handle = (m: Rpc) => {
+    if (m.id !== undefined && !m.method && pendingPerm && Number(m.id) === pendingPerm.rpcId) {
+      const outcome = (m.result?.outcome as { outcome?: string; optionId?: string } | undefined)?.optionId ?? (m.result?.outcome as { outcome?: string } | undefined)?.outcome ?? "cancelled";
+      const p = pendingPerm;
+      pendingPerm = null;
+      p.resolve(outcome);
+      return;
+    }
+    if (m.method === "initialize") {
+      return send({
+        jsonrpc: "2.0",
+        id: m.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {
+            loadSession: true,
+            promptCapabilities: { image: allowImages, audio: false },
+            sessionCapabilities: { resume: {}, close: {}, load: {} },
+            _meta: { antigravity: { systemPrompt: { append: true } } },
+          },
+          agentInfo: { name: "Antigravity ACP Server", version: "1.5.25" },
+        },
+      });
+    }
+    if (m.method === "session/new") {
+      const meta = m.params?._meta as { systemPrompt?: { append?: string } } | undefined;
+      persona = meta?.systemPrompt?.append ?? "";
+      return send({
+        jsonrpc: "2.0",
+        id: m.id,
+        result: {
+          sessionId: sid,
+          models: { currentModelId: model },
+          modes: { currentModeId: mode },
+          configOptions: [{ id: "thought_level", currentValue: effort }],
+        },
+      });
+    }
+    if (m.method === "session/resume") {
+      sid = String(m.params?.sessionId ?? sid);
+      return send({
+        jsonrpc: "2.0",
+        id: m.id,
+        result: {
+          sessionId: sid,
+          models: { currentModelId: model },
+          modes: { currentModeId: mode },
+          configOptions: [{ id: "thought_level", currentValue: effort }],
+        },
+      });
+    }
+    if (m.method === "session/load") {
+      const wanted = String(m.params?.sessionId ?? "");
+      if (wanted === "missing-session-0001") {
+        return send({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "session not found" } });
+      }
+      sid = wanted;
+      update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "What files are here?" } });
+      update({ sessionUpdate: "tool_call", toolCallId: "tc-load-1", name: "list_dir", title: "list_dir", rawInput: { path: "." } });
+      update({ sessionUpdate: "tool_call_update", toolCallId: "tc-load-1", status: "completed", rawOutput: "README.md" });
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "There is README.md." } });
+      return send({ jsonrpc: "2.0", id: m.id, result: {} });
+    }
+    if (m.method === "session/set_model") {
+      model = String(m.params?.modelId ?? model);
+      return send({ jsonrpc: "2.0", id: m.id, result: {} });
+    }
+    if (m.method === "session/set_mode") {
+      mode = String(m.params?.modeId ?? mode);
+      return send({ jsonrpc: "2.0", id: m.id, result: {} });
+    }
+    if (m.method === "session/set_config_option") {
+      if (m.params?.configId === "thought_level") {
+        if (model === "gemini-pro-orchestrator") {
+          return send({ jsonrpc: "2.0", id: m.id, error: { code: -32602, message: "effort not adjustable" } });
+        }
+        effort = String(m.params.value);
+      }
+      return send({ jsonrpc: "2.0", id: m.id, result: {} });
+    }
+    if (m.method === "session/cancel") {
+      if (activePrompt) {
+        clearTimeout(activePrompt.timer);
+        const id = activePrompt.id;
+        activePrompt = null;
+        send({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } });
+      }
+      return;
+    }
+    if (m.method === "session/close") {
+      return send({ jsonrpc: "2.0", id: m.id, result: {} });
+    }
+    if (m.method === "session/prompt") {
+      const blocks = (Array.isArray(m.params?.prompt) ? m.params!.prompt : []) as { type?: string; text?: string; mimeType?: string }[];
+      const text = blocks.filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
+      const images = blocks.filter((b) => b.type === "image");
+      if (text === "hold") {
+        activePrompt = { id: m.id! };
+        update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "working..." } });
+        activePrompt.timer = setTimeout(() => {
+          if (!activePrompt) return;
+          const id = activePrompt.id;
+          activePrompt = null;
+          send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+        }, 10_000);
+        return;
+      }
+      if (text === "refuse") {
+        return send({ jsonrpc: "2.0", id: m.id, result: { stopReason: "refusal" } });
+      }
+      if (text === "tool") {
+        update({ sessionUpdate: "tool_call", toolCallId: "tc-1", name: "run_command", title: "run_command", rawInput: { command: "echo hi" } });
+        update({ sessionUpdate: "tool_call_update", toolCallId: "tc-1", status: "completed", content: [{ type: "text", text: "hi" }] });
+        update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "tool done" } });
+        return send({ jsonrpc: "2.0", id: m.id, result: { stopReason: "end_turn" } });
+      }
+      if (text.startsWith("approve:")) {
+        const cmd = text.slice("approve:".length);
+        update({ sessionUpdate: "tool_call", toolCallId: "tc-perm", name: "run_command", title: cmd, rawInput: { command: cmd, description: "run test command" } });
+        const rpcId = ++serverReqId;
+        pendingPerm = {
+          rpcId,
+          resolve: (choice) => {
+            update({ sessionUpdate: "tool_call_update", toolCallId: "tc-perm", status: choice === "allow_once" ? "completed" : "failed", rawOutput: choice });
+            update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `decision:${choice}` } });
+            send({ jsonrpc: "2.0", id: m.id, result: { stopReason: "end_turn" } });
+          },
+        };
+        send({
+          jsonrpc: "2.0",
+          id: rpcId,
+          method: "session/request_permission",
+          params: {
+            sessionId: sid,
+            toolCall: { toolCallId: "tc-perm" },
+            options: [
+              { optionId: "allow_once", kind: "allow_once" },
+              { optionId: "reject_once", kind: "reject_once" },
+            ],
+          },
+        });
+        return;
+      }
+      const reply = [
+        `echo: ${text}`,
+        `model: ${model}`,
+        `mode: ${mode}`,
+        `effort: ${effort}`,
+        `bypass: ${bypass}`,
+        ...(persona ? [`persona: ${persona}`] : []),
+        ...(images.length ? [`images: ${images.map((i) => i.mimeType).join(",")}`] : []),
+        `[pid:${process.pid}]`,
+      ].join("\n");
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } });
+      return send({ jsonrpc: "2.0", id: m.id, result: { stopReason: "end_turn" } });
+    }
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      try {
+        handle(JSON.parse(line) as Rpc);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}

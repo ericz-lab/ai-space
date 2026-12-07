@@ -268,13 +268,21 @@ export async function checkBasicTools(d: SetupDeps): Promise<Check[]> {
     const key = await d.run(["sh", "-c", 'test -s "$1/.credentials.yaml" || grep -qs "^DEEPSEEK_API_KEY=." "$1/.env"', "sh", home]);
     runtimes.push({ name: "dsh", ok: key.code === 0, detail: key.code === 0 ? "key or account in the harness home" : "no DeepSeek key or account", hint: "put DEEPSEEK_API_KEY in ~/.dsh/.env, or sign in to the DeepSeek Harness app", optional: true });
   }
+  if (await d.which("agy")) {
+    const status = await d.run(["agy", "models"], { timeoutMs: 30_000 });
+    const loggedIn = status.code === 0;
+    const detail = loggedIn
+      ? ((await d.run(["agy", "--version"])).stdout.trim() || "signed in")
+      : `${status.stdout}\n${status.stderr}`.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !/^Fetching available models\b/i.test(l)) ?? "not signed in";
+    runtimes.push({ name: "agy", ok: loggedIn, detail, hint: "run `agy` once to sign in", optional: true });
+  }
   checks.push(...runtimes);
   if (!runtimes.some((r) => r.ok)) {
     checks.push({
       name: "AI runtime",
       ok: false,
-      detail: runtimes.length ? "none logged in" : "no claude, codex or dsh on PATH",
-      hint: "install and log in to one: curl -fsSL https://claude.ai/install.sh | bash, or Codex, or DeepSeek Harness (docs/runtimes.md)",
+      detail: runtimes.length ? "none logged in" : "no claude, codex, dsh or agy on PATH",
+      hint: "install and log in to one: curl -fsSL https://claude.ai/install.sh | bash, or Codex, or DeepSeek Harness, or Antigravity CLI (docs/runtimes.md)",
     });
   }
 

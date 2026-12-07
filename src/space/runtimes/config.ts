@@ -131,6 +131,7 @@ function parseFallback(raw: unknown, runtimes: RuntimeSpec[], machines: MachineS
     if (!machine || machines.some((x) => x.name === machine)) {
       if (!spec && skipped.has(runtime!)) return undefined;
       if (!spec) throw new Error(`${where}: runtime ${runtime} is not configured`);
+      if (spec.kind === "agy-cli") throw new Error(`${where}: runtime ${runtime} (agy-cli) does not support completions`);
       if (machine && spec.kind === "anthropic-api") throw new Error(`${where}: runtime ${runtime} (anthropic-api) cannot run on another machine`);
       if (machine && spec.kind === "claude-code" && (spec.magpie || spec.gateway)) throw new Error(`${where}: runtime ${runtime} answers through a model gateway on this machine and cannot run on another`);
     }
@@ -184,6 +185,7 @@ function parseSpec(name: string, kind: RuntimeKind, raw: Record<string, unknown>
     "anthropic-api": ["kind", "apiKeyEnv", "url", "gateway"],
     "deepseek-harness": ["kind", "ssh", "bin", "home", "profile", "liveProfile", "provider"],
     "codex-cli": ["kind", "ssh", "bin", "streamCompletions"],
+    "agy-cli": ["kind", "bin"],
   };
   for (const key of Object.keys(raw)) if (key !== "models" && !allowed[kind].includes(key)) throw new Error(`${ctx} has unknown key "${key}"`);
   switch (kind) {
@@ -240,6 +242,8 @@ function parseSpec(name: string, kind: RuntimeKind, raw: Record<string, unknown>
         ...(home ? { home } : {}), ...(sshHost ? { sshHost } : {}),
       };
     }
+    case "agy-cli":
+      return { name, kind, bin: command(raw.bin, `${ctx}: bin`) };
   }
 }
 

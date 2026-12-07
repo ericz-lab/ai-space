@@ -267,11 +267,12 @@ const MAX_CONTEXT = 24_000;
 
 /**
  * Whether a chat turn may carry images. Claude Code and Codex take them on every turn;
- * DeepSeek Harness only through its live ACP process, which advertises an image-capable route.
+ * DeepSeek Harness and Antigravity CLI only through their live ACP process, which advertises
+ * image support.
  */
 export function supportsChatImages(kind: RuntimeKind, interactive: boolean): boolean {
   if (kind === "claude-code" || kind === "codex-cli") return true;
-  return kind === "deepseek-harness" && interactive;
+  return (kind === "deepseek-harness" || kind === "agy-cli") && interactive;
 }
 
 /**

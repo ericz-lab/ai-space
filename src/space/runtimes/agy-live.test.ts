@@ -1,0 +1,176 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { createAgyCli } from "./agy-cli.ts";
+import { acpContentText, agyAcpMode } from "./agy-live.ts";
+import { fakeAgyBin } from "./testing-agy.ts";
+import type { AgyCliSpec, ChatHandle, ChatTurn, RuntimeAdapter } from "./types.ts";
+
+const spec = (over: Partial<AgyCliSpec> = {}): AgyCliSpec => ({ name: "agy", kind: "agy-cli", bin: fakeAgyBin(), ...over });
+const turn = (over: Partial<ChatTurn> = {}): ChatTurn => ({ message: "hello", cwd: process.cwd(), env: { PATH: process.env.PATH, HOME: process.env.HOME }, interactive: true, ...over });
+
+type Collected = { events: Record<string, unknown>[]; sid?: string; error: string | null };
+
+function start(runtime: RuntimeAdapter, t: ChatTurn, onEvent?: (ev: Record<string, unknown>, handle: ChatHandle) => void): { done: Promise<Collected>; handle: ChatHandle; events: Record<string, unknown>[] } {
+  const events: Record<string, unknown>[] = [];
+  let sid: string | undefined;
+  let handle!: ChatHandle;
+  let resolve!: (c: Collected) => void;
+  const done = new Promise<Collected>((r) => (resolve = r));
+  handle = runtime.chat(t, {
+    onEvent: (line) => {
+      const ev = JSON.parse(line) as Record<string, unknown>;
+      events.push(ev);
+      onEvent?.(ev, handle);
+    },
+    onSession: (s) => (sid = s),
+    onFinish: (error) => resolve({ events, sid, error }),
+  });
+  return { done, handle, events };
+}
+
+function textOf(events: Record<string, unknown>[]): string {
+  return events
+    .filter((e) => e.type === "assistant")
+    .map((e) => ((e.message as { content: { type: string; text?: string }[] }).content).filter((c) => c.type === "text").map((c) => c.text ?? "").join(""))
+    .join("\n");
+}
+
+async function until(what: () => boolean, ms = 3000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!what()) {
+    if (Date.now() > end) throw new Error("timed out waiting for an event");
+    await Bun.sleep(5);
+  }
+}
+
+let runtimes: RuntimeAdapter[] = [];
+const make = (over: Partial<AgyCliSpec> = {}): RuntimeAdapter => {
+  const r = createAgyCli(spec(over));
+  runtimes.push(r);
+  return r;
+};
+
+afterEach(() => {
+  for (const r of runtimes) r.closeLive?.();
+  runtimes = [];
+});
+
+describe("agy-cli ACP live chat", () => {
+  test("helper functions map modes and read content blocks", () => {
+    expect(agyAcpMode(undefined)).toBe("default");
+    expect(agyAcpMode("acceptEdits")).toBe("accept-edits");
+    expect(agyAcpMode("plan")).toBe("plan");
+    expect(agyAcpMode("bypassPermissions")).toBe("default");
+    expect(acpContentText({ type: "text", text: "abc" })).toBe("abc");
+    expect(acpContentText([{ type: "content", content: { type: "text", text: "nested" } }])).toBe("nested");
+  });
+
+  test("opens a session, sets model/mode/effort, carries system prompt and reuses the process across turns", async () => {
+    const runtime = make();
+    const first = await start(runtime, turn({
+      message: "first",
+      systemPrompt: "You are Space Assistant.",
+      model: "gemini-4-carbon-medium",
+      effort: "low",
+      permissionMode: "acceptEdits",
+    })).done;
+    expect(first.error).toBeNull();
+    expect(first.sid).toBe("agy-acp-0001");
+    const t1 = textOf(first.events);
+    expect(t1).toContain("echo: first");
+    expect(t1).toContain("model: gemini-4-carbon-medium");
+    expect(t1).toContain("mode: accept-edits");
+    expect(t1).toContain("effort: low");
+    expect(t1).toContain("persona: You are Space Assistant.");
+    const pid1 = /\[pid:(\d+)\]/.exec(t1)?.[1];
+    expect(pid1).toBeTruthy();
+
+    // Second turn on the same session reuses the live process and switches model and mode dynamically.
+    const second = await start(runtime, turn({
+      message: "second",
+      sessionId: first.sid,
+      systemPrompt: "You are Space Assistant.",
+      model: "gemini-4-neon-xhigh",
+      effort: "xhigh",
+      permissionMode: "plan",
+    })).done;
+    expect(second.error).toBeNull();
+    const t2 = textOf(second.events);
+    expect(t2).toContain("model: gemini-4-neon-xhigh");
+    expect(t2).toContain("mode: plan");
+    expect(t2).toContain("effort: xhigh");
+    expect(/\[pid:(\d+)\]/.exec(t2)?.[1]).toBe(pid1);
+  });
+
+  test("bypassPermissions spawns with --dangerously-skip-permissions on its own fingerprint", async () => {
+    const runtime = make();
+    const r = await start(runtime, turn({ message: "go", permissionMode: "bypassPermissions" })).done;
+    expect(r.error).toBeNull();
+    expect(textOf(r.events)).toContain("bypass: true");
+  });
+
+  test("tool calls and approvals round-trip through ACP", async () => {
+    const runtime = make();
+    const toolRes = await start(runtime, turn({ message: "tool" })).done;
+    expect(toolRes.error).toBeNull();
+    expect(toolRes.events[1]).toMatchObject({ type: "assistant", message: { content: [{ type: "tool_use", name: "run_command" }] } });
+    expect(toolRes.events[2]).toMatchObject({ type: "user", message: { content: [{ type: "tool_result", is_error: false, content: "hi" }] } });
+
+    const approved = await start(runtime, turn({ message: "approve:echo ok" }), (ev, handle) => {
+      if (ev.type === "approval_request") handle.respond!(String(ev.id), "allow");
+    }).done;
+    expect(approved.error).toBeNull();
+    expect(approved.events.some((e) => e.type === "approval_resolved" && e.decision === "allow")).toBe(true);
+    expect(textOf(approved.events)).toContain("decision:allow_once");
+
+    const denied = await start(runtime, turn({ message: "approve:rm -rf", sessionId: approved.sid }), (ev, handle) => {
+      if (ev.type === "approval_request") handle.respond!(String(ev.id), "deny");
+    }).done;
+    expect(denied.error).toBeNull();
+    expect(denied.events.some((e) => e.type === "approval_resolved" && e.decision === "deny")).toBe(true);
+    expect(textOf(denied.events)).toContain("decision:reject_once");
+  });
+
+  test("images pass through when advertised and fail cleanly when not", async () => {
+    const runtime = make();
+    const data = Buffer.from("\x89PNG\r\n\x1a\n", "latin1").toString("base64");
+    const ok = await start(runtime, turn({ message: "look", images: [{ name: "a.png", mediaType: "image/png", data }] })).done;
+    expect(ok.error).toBeNull();
+    expect(textOf(ok.events)).toContain("images: image/png");
+
+    const no = await start(runtime, turn({ message: "look", images: [{ name: "a.png", mediaType: "image/png", data }], env: { PATH: process.env.PATH, HOME: process.env.HOME, FAKE_AGY_ACP_IMAGES: "0" } })).done;
+    expect(no.error).toContain("image support");
+  });
+
+  test("cancel stops a running turn and keeps the live process usable", async () => {
+    const runtime = make();
+    const { done, handle, events } = start(runtime, turn({ message: "hold" }));
+    await until(() => events.some((e) => e.type === "assistant"));
+    handle.kill();
+    const stopped = await done;
+    expect(stopped.error).toBe("stopped");
+    expect(stopped.events.at(-1)).toMatchObject({ type: "result", subtype: "cancelled" });
+
+    const next = await start(runtime, turn({ message: "after", sessionId: stopped.sid })).done;
+    expect(next.error).toBeNull();
+    expect(textOf(next.events)).toContain("echo: after");
+  });
+
+  test("transcript replays saved history via session/load and returns null for unknown sessions", async () => {
+    const runtime = make();
+    const msgs = await runtime.transcript!(process.cwd(), "agy-acp-0001");
+    expect(msgs).toEqual([
+      { role: "user", text: "What files are here?" },
+      {
+        role: "ai",
+        text: "There is README.md.",
+        tools: [{ name: "list_dir", hint: "." }],
+        steps: [
+          { kind: "tool", name: "list_dir", input: '{"path":"."}', output: "README.md", failed: false },
+          { kind: "text", text: "There is README.md." },
+        ],
+      },
+    ]);
+    expect(await runtime.transcript!(process.cwd(), "missing-session-0001")).toBeNull();
+    expect(await runtime.transcript!(process.cwd(), "../bad")).toBeNull();
+  });
+});

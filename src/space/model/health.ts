@@ -207,6 +207,7 @@ export const AGENT_CLIS = [
   { cli: "claude", kind: "claude-code" },
   { cli: "codex", kind: "codex-cli" },
   { cli: "dsh", kind: "deepseek-harness" },
+  { cli: "agy", kind: "agy-cli" },
 ] as const satisfies readonly { cli: string; kind: RuntimeSpec["kind"] }[];
 
 /**
@@ -252,7 +253,7 @@ export function probeRuntime(spawn: Spawn = spawnCollect, env: Record<string, st
   return async ({ spec, ssh, discover }) => {
     if (spec.kind === "anthropic-api") return spec.gateway === "space" ? { installed: true, ...viaGateway() } : { installed: true, signedIn: Boolean(spec.apiKey) };
     let bin = spec.bin.length ? spec.bin : [defaultBin(spec.kind)];
-    const host = ssh ?? spec.sshHost;
+    const host = ssh ?? ("sshHost" in spec ? spec.sshHost : undefined);
     if (host) return probeRemote(spawn, host, spec, bin);
     let path: string | undefined;
     if (discover) {
@@ -291,7 +292,7 @@ function timedOut(what: string): ProbeResult {
 }
 
 function defaultBin(kind: RuntimeSpec["kind"]): string {
-  return kind === "claude-code" ? "claude" : kind === "codex-cli" ? "codex" : "dsh";
+  return kind === "claude-code" ? "claude" : kind === "codex-cli" ? "codex" : kind === "agy-cli" ? "agy" : "dsh";
 }
 
 /** A CLI by name on the service's PATH and the user's tool directories; the harness also in its desktop app. */
@@ -313,10 +314,10 @@ async function localVersion(spawn: Spawn, bin: string[], env: Record<string, str
 }
 
 function statusArgs(kind: RuntimeSpec["kind"]): string[] {
-  return kind === "claude-code" ? ["auth", "status"] : ["login", "status"];
+  return kind === "claude-code" ? ["auth", "status"] : kind === "agy-cli" ? ["models"] : ["login", "status"];
 }
 
-/** `claude auth status` prints JSON with `loggedIn`; `codex login status` exits 0 when signed in. */
+/** `claude auth status` prints JSON with `loggedIn`; `codex login status` and `agy models` exit 0 when signed in. */
 export function readStatus(kind: RuntimeSpec["kind"], code: number | null, stdout: string, stderr: string): { signedIn: boolean; detail?: string } {
   const line = (stdout.trim() || stderr.trim()).split("\n")[0]?.slice(0, 200);
   if (kind === "claude-code") {
@@ -326,6 +327,15 @@ export function readStatus(kind: RuntimeSpec["kind"], code: number | null, stdou
     } catch {
       return code === 0 ? { signedIn: true } : { signedIn: false, ...(line ? { detail: line } : {}) };
     }
+  }
+  if (kind === "agy-cli") {
+    if (code === 0) return { signedIn: true };
+    const detail = `${stdout}\n${stderr}`
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !/^Fetching available models\b/i.test(l))[0]
+      ?.slice(0, 200);
+    return { signedIn: false, ...(detail ? { detail } : line ? { detail: line } : {}) };
   }
   return code === 0 ? { signedIn: true } : { signedIn: false, ...(line ? { detail: line } : {}) };
 }

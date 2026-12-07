@@ -71,6 +71,18 @@ runtimes:
     expect(config.runtimes[1]).toEqual({ name: "dsh", kind: "deepseek-harness", bin: ["/opt/dsh"], profile: "headless", liveProfile: "acp", provider: "deepseek-official", home: "/home/me/.dsh", sshHost: "box" });
     expect(parseRuntimesYaml("runtimes:\n  dsh: { kind: deepseek-harness }\n", {}).config.runtimes[0]).toEqual({ name: "dsh", kind: "deepseek-harness", bin: [], profile: "headless", liveProfile: "acp", provider: "deepseek-official" });
   });
+
+  test("an agy-cli runtime is local-only, has chat and agent capabilities, and cannot appear in fallback lists", () => {
+    const { config } = parseRuntimesYaml("runtimes:\n  agy: { kind: agy-cli, bin: /opt/agy }\n", {});
+    expect(config.runtimes[0]).toEqual({ name: "agy", kind: "agy-cli", bin: ["/opt/agy"] });
+    expect(() => parseRuntimesYaml("runtimes:\n  agy: { kind: agy-cli, ssh: box }\n", {})).toThrow(/unknown key "ssh"/);
+    expect(() => parseRuntimesYaml("runtimes:\n  codex: { kind: codex-cli }\n  agy: { kind: agy-cli }\nfallback:\n  codex/basic: [agy/basic]\n", {})).toThrow(/does not support completions/);
+    const reg = new RuntimeRegistry(config);
+    expect(reg.resolve("agy/basic")).toMatchObject({ model: "gemini-4-hydrogen-medium", runtime: { name: "agy", kind: "agy-cli", backend: "local", capabilities: { complete: false, agent: true, chat: true } } });
+    expect(reg.resolve("agy/junior").model).toBe("gemini-4-carbon-medium");
+    expect(reg.resolve("agy/intermediate").model).toBe("gemini-4-neon-high");
+    expect(reg.resolve("agy/advanced").model).toBe("gemini-4-neon-xhigh");
+  });
 });
 
 describe("loadRuntimes", () => {

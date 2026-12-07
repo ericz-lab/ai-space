@@ -28,7 +28,7 @@ export function probeTargets(runtimes: RuntimeRegistry): ProbeTarget[] {
   for (const m of runtimes.machineList()) {
     for (const { name } of runtimes.list()) {
       const spec = runtimes.spec(name);
-      if (spec && spec.kind !== "anthropic-api") out.push({ machine: m.name, spec: withoutSsh(spec), ssh: m.ssh });
+      if (spec && spec.kind !== "anthropic-api" && spec.kind !== "agy-cli") out.push({ machine: m.name, spec: withoutSsh(spec), ssh: m.ssh });
     }
   }
   return out;

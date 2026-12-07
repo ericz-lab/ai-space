@@ -13,7 +13,7 @@ import type { ChatImage } from "../agents/images.ts";
  * runs.
  */
 
-export const RUNTIME_KINDS = ["claude-code", "anthropic-api", "deepseek-harness", "codex-cli"] as const;
+export const RUNTIME_KINDS = ["claude-code", "anthropic-api", "deepseek-harness", "codex-cli", "agy-cli"] as const;
 export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
 
 /** A runtime's name in the configuration and in the ledger (`claude`, `api`, `dsh`). */
@@ -395,11 +395,23 @@ export type CodexCliSpec = {
   streamCompletions?: boolean;
 };
 
+/**
+ * Antigravity CLI (`agy`): `agy --input-format stream-json --output-format stream-json` for agent
+ * runs and one-shot chat, `agy acp` (Agent Client Protocol over stdio) for live chat. Local only;
+ * supports agent runs and chat, never `complete` (raw model completions stay off the CLI).
+ */
+export type AgyCliSpec = {
+  name: string;
+  kind: "agy-cli";
+  /** The CLI command; default `agy`. */
+  bin: string[];
+};
+
 export const MODEL_TIERS = ["basic", "junior", "intermediate", "advanced"] as const;
 export type ModelTier = (typeof MODEL_TIERS)[number];
 export type TierModels = Partial<Record<ModelTier, string>>;
 
-export type RuntimeSpec = (ClaudeCodeSpec | AnthropicApiSpec | DeepseekHarnessSpec | CodexCliSpec) & { models?: TierModels };
+export type RuntimeSpec = (ClaudeCodeSpec | AnthropicApiSpec | DeepseekHarnessSpec | CodexCliSpec | AgyCliSpec) & { models?: TierModels };
 
 export type RuntimesConfig = {
   /**

@@ -24,7 +24,7 @@ async function workspace(): Promise<string> {
 
 function found(r: Partial<Runtimes>): string[] {
   const asked: string[] = [];
-  initDeps.findRuntimes = async (env) => (asked.push(env.SPACE_HOME ?? ""), { claude: null, codex: null, dsh: null, ...r });
+  initDeps.findRuntimes = async (env) => (asked.push(env.SPACE_HOME ?? ""), { claude: null, codex: null, dsh: null, agy: null, ...r });
   return asked;
 }
 
@@ -72,7 +72,7 @@ describe("init on a new workspace", () => {
     found({});
     const r = await init(home);
     expect(await Bun.file(join(home, "runtimes.yaml")).exists()).toBe(false);
-    expect(r.err).toContain("[space] runtimes: no agent CLI found (claude, codex, dsh); add one later in Settings, Models");
+    expect(r.err).toContain("[space] runtimes: no agent CLI found (claude, codex, dsh, agy); add one later in Settings, Models");
   });
 
   test("SPACE_DEFAULT_APPS given at the first init is kept in the .env", async () => {
