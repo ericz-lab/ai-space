@@ -853,20 +853,24 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
       {/* Shown on a phone only (styles.css), and there always, a single conversation too: the agent's
           icon shows nowhere else on a phone. */}
       <div className="chat-tabs">
-        {avatars.map((tab) => (
-          <button
-            key={tab.key}
-            className={`chat-tab ${tab.key === group.key ? "on" : ""}`}
-            title={`${localized(lang, tab.agent).title}${tab.agent.peer ? ` · ${tab.agent.peer}` : ""}`}
-            aria-current={tab.key === group.key ? "true" : undefined}
-            onClick={() => {
-              if (tab.key !== group.key) onSwitch?.(tab.agent);
-            }}
-          >
-            <Ava icon={tab.agent.avatar} />
-            {tab.ids.some((id) => convs[id]?.busy) && <i className="tab-busy" />}
-          </button>
-        ))}
+        {avatars.map((tab) => {
+          const name = `${localized(lang, tab.agent).title}${tab.agent.peer ? ` · ${tab.agent.peer}` : ""}`;
+          return (
+            <button
+              key={tab.key}
+              className={`chat-tab ${tab.key === group.key ? "on" : ""}`}
+              title={name}
+              aria-label={name}
+              aria-current={tab.key === group.key ? "true" : undefined}
+              onClick={() => {
+                if (tab.key !== group.key) onSwitch?.(tab.agent);
+              }}
+            >
+              <Ava icon={tab.agent.avatar} />
+              {tab.ids.some((id) => convs[id]?.busy) && <i className="tab-busy" />}
+            </button>
+          );
+        })}
       </div>
       <nav className="chat-side" aria-label={t("chat.recent")}>
         <button className="chat-new" onClick={reset}>
@@ -927,7 +931,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
                 <Glyph name="popout" size={15} weight={1.3} />
               </a>
             )}
-            <button className="chat-hbtn" title={t("common.close")} onClick={onClose}>
+            <button className="chat-hbtn" title={t("common.close")} aria-label={t("common.close")} onClick={onClose}>
               ✕
             </button>
           </div>
