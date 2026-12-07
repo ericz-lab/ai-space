@@ -40,6 +40,12 @@ test("the panel's page names no language of its own", async () => {
   expect(await Bun.file(new URL("./panel.html", import.meta.url)).text()).not.toMatch(/<html[^>]*\slang=/);
 });
 
+test("the panel's page draws no scrollbars", async () => {
+  const html = await Bun.file(new URL("./panel.html", import.meta.url)).text();
+  expect(html).toContain("html, html * { scrollbar-width: none !important; }");
+  expect(html).toContain("::-webkit-scrollbar { display: none !important; }");
+});
+
 test("the client's language is saved as the panel's and as taken", () => {
   const s = kv({ [LANG_KEY]: "en", [LANG_APPLIED_KEY]: "zh" });
   expect(writeLang(s, "zh")).toBe(true);

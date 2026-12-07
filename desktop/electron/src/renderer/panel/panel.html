@@ -10,7 +10,11 @@
 <style>html[data-desktop-pet="off"] .pet { display: none !important; }
 /* The panel coming back from under a tab shows the page it was asked for as it ends, without the
    slide between pages (src/main/index.ts `revealPanel`); the slide is the panel's own otherwise. */
-html[data-desktop-still] .screen, html[data-desktop-still] .screen * { animation-duration: 0s !important; }</style>
+html[data-desktop-still] .screen, html[data-desktop-still] .screen * { animation-duration: 0s !important; }
+/* No scrollbars in the client's panel, not even while scrolling: the wheel, the touchpad and the
+   keys still scroll. Chromium draws classic, always-visible ones on Linux and Windows. */
+html, html * { scrollbar-width: none !important; }
+::-webkit-scrollbar { display: none !important; }</style>
 <!-- The web panel (src/web/index.html) as the desktop client serves it. The boot script is the
      panel's own (paint the saved appearance before the bundle runs), plus one step: the client's
      language, when the client names one (`?desktop-lang=`) and it changed since it was last
