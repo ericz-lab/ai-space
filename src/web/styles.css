@@ -1841,8 +1841,10 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .widgets.flow > .widget.framed { position: absolute; }
 .widgets.column { display: flex; flex-direction: column; gap: 20px; }
 .widget.framed { min-width: 0; min-height: 0; }
-.widget.framed > .wb { overflow: hidden auto; }
-.widget.framed > .widget-list { flex: 1; min-height: 0; overflow-y: auto; }
+/* A card never scrolls inside, no bar and no wheel or swipe: what does not fit its box is cut
+   (`clip`, so it is no scroller at all, and a wheel over it scrolls the page). */
+.widget.framed > .wb { overflow: clip; }
+.widget.framed > .widget-list { flex: 1; min-height: 0; overflow: clip; }
 .widget.framed > iframe { min-height: 0; }
 /* Edit mode: a handle on the right edge, one on the bottom edge and the corner grip; 12px+ to hit. */
 .wl-handle { position: absolute; z-index: 3; touch-action: none; outline: none; }
