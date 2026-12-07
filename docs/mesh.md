@@ -1,12 +1,12 @@
 # Mesh: a private network of the hub and its peers
 
-Status: proposed. Nothing here is implemented yet. The app is `mesh` (its own repository, like every app); the core changes are listed under [Changes in ai-space](#changes-in-ai-space).
+Status, as of 2026-12-07: the `mesh` app (its own repository, like every app) exists and has run on the hub since 2026-12-06: Headscale 0.29.8, its control endpoint and embedded relay behind the operator's own web server, STUN on UDP 3478, reachable from outside since 2026-12-07. The hub is the only node that has joined. None of [Changes in ai-space](#changes-in-ai-space) is implemented, so no traffic uses the mesh yet.
 
 ## Problem
 
 Machines of one space talk to each other through the public edge. A connection peer ([peers.md](peers.md#adding-a-peer)) dials the hub's public origin and every request in both directions rides that one WebSocket; a legacy peer is reached at its own tunnel hostname. Either way every snapshot, chat stream, terminal frame and proxied app call leaves one machine, crosses the edge and comes down to another. That costs in four ways:
 
-- **Speed.** Machine-to-machine traffic shares the edge's limits and path, and the channel's credit-based flow makes each far round trip count ([app-packages.md](app-packages.md#direct-open)). Large or long-lived transfers (a remote screen, a file, a live audio stream) feel it first.
+- **Speed.** Machine-to-machine traffic crosses the edge and the hub, and shares their limits and path. The channel's per-stream window (up to 16 chunks of 32 KiB per round trip, [app-packages.md](app-packages.md#channel-limits)) raises what one stream moves per round trip, but not the path: every request still pays the round trips to the edge and the hub, and two machines next to each other still talk through them. Large or long-lived transfers (a remote screen, a file, a live audio stream) feel it first.
 - **Bypass rules.** The hub's channel path, and every machine endpoint called by programs, needs an exemption from the access layer or a service token, and each is one more public path guarded only by a bearer.
 - **Peer to peer goes through the hub.** Two peers that should talk (an app on one reading an app on the other) have no path but the hub's, even when they sit on the same LAN.
 - **Apps that expect a port.** Apps on a peer written against `http://127.0.0.1:<port>` of an app on the hub get it from an operator-made SSH forward, which stalls for hours on a bad network and has no place in the panel.
@@ -110,6 +110,12 @@ The operator's own devices join with `tailscale login --login-server=<MESH_URL>`
 
 Removing a machine: `space mesh remove <name>` calls `mesh/remove-node`. The machine's client stops working at once; its ai-space keeps running and its connections move to their fallback, if they have one.
 
+## Which control server
+
+The core depends on the Tailscale client only: it reads `tailscale status --json` and dials a mesh address the client reports. It does not depend on which control server the client is logged in to. A space may use the `mesh` app's Headscale, or a tailnet of Tailscale's own service, and the changes below are the same for both; the `mesh` app is how a space runs its network without another account.
+
+A client is in one tailnet at a time. A machine already on another tailnet (an employer's, a personal one) has to leave it, or switch to another profile with `tailscale switch`, to join this one, and is off the other while it is on this.
+
 ## Changes in ai-space
 
 ### Knowing the network (`src/space/mesh/`)
@@ -199,6 +205,7 @@ The tunnel stays in place until the mesh has run without it; nothing is removed 
 
 - **Ingress for browsers.** The panel and app hostnames for the operator's browser stay on [ingress.md](ingress.md)'s choice. Serving them without an edge needs the access layer rebuilt in the space first ([auth.md](auth.md), stage 2); the mesh does not change that.
 - **Direct open on the mesh.** A shared package's page could open at its owner's mesh address for a browser on the operator's mesh devices ([app-packages.md](app-packages.md#direct-open)); that needs a certificate for a private name and is left for later.
+- **A viewer on the same LAN.** A browser on the same LAN as the machine it watches or uses still goes through the hub, whether over the channel or, later, over the mesh. A direct path from the browser to the machine on a LAN needs a listener reachable beyond loopback, which is the same piece as [A second listener](#a-second-listener) and is not built.
 - **Remote desktop.** It will want the mesh (a screen is the heaviest machine-to-machine stream there is) but is its own design: [desktop.md](desktop.md).
 - **More than one control server**, or a tailnet shared with other people. One space, one network, one operator.
 
