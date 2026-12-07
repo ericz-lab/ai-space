@@ -222,8 +222,9 @@ export class PackageChannel {
     if (frame.length <= DATA_HEADER || frame.length > DATA_HEADER + CHUNK || frame[0] !== DATA || (frame[1] !== 0x61 && frame[1] !== 0x62)) throw new Error("invalid body frame");
     const hex = Buffer.from(frame.subarray(2, DATA_HEADER)).toString("hex");
     const id = `${String.fromCharCode(frame[1]!)}-${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-    // Late data after a stream completed or was cancelled, or for a refused one.
-    this.states.get(id)?.body!.data(frame.slice(DATA_HEADER));
+    // Late data after a stream completed or was cancelled, or for a refused one. The payload is copied: a
+    // chunk may wait in the reader's queue, and `slice` on a Buffer (what a server socket hands over) is a view.
+    this.states.get(id)?.body!.data(new Uint8Array(frame.subarray(DATA_HEADER)));
   }
 
   /**
