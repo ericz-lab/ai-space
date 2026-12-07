@@ -2,19 +2,34 @@
 
 /**
  * The frame protocol both ends must speak; the dialer sends it on the upgrade and the acceptor in its
- * `hello` (links.ts). Version 2 added the separate budgets, the `503` refusal of one stream and the `peer`
- * operation; a version-1 end would read a refusal as a broken channel, so the two refuse each other.
+ * `hello` (links.ts). There is no negotiation: ends of different versions refuse each other. Version 2 added
+ * the separate budgets, the `503` refusal of one stream and the `peer` operation (a version-1 end would read a
+ * refusal as a broken channel). Version 3 made credit a window (`credit` carries a count `n`) and moved body
+ * chunks into binary frames (`DATA`); a version-2 end would read either as a broken channel.
  */
-export const CHANNEL_PROTOCOL = 2;
+export const CHANNEL_PROTOCOL = 3;
 const CHUNK = 32 * 1024;
 const MAX_MESSAGE = 64 * 1024;
+/**
+ * A body chunk is a binary message: byte 0 the frame kind (`DATA`), byte 1 the stream id's prefix (`a` or `b`),
+ * bytes 2..17 the id's UUID as 16 raw bytes, then 1..`CHUNK` payload bytes. Every other frame is JSON text.
+ */
+const DATA = 0x01;
+const DATA_HEADER = 18;
+const STREAM_ID = /^[ab]-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
- * How many streams a channel carries at once. A stream holds at most one 32 KiB chunk in flight (one
- * credit), so 128 per direction bound a channel's buffered body bytes to about 4 MiB each way, the same
- * as the socket's backpressure limit (links.ts). That leaves room for what stays open for hours (a chat
- * turn's SSE, an agent's watch stream, each open terminal and app socket: a panel on three devices keeps
- * a few dozen) next to bursts of short requests (a catalogue round, icons, a model call).
+ * How many streams a channel carries at once, and how much of their bodies may be in flight. That leaves
+ * room for what stays open for hours (a chat turn's SSE, an agent's watch stream, each open terminal and app
+ * socket: a panel on three devices keeps a few dozen) next to bursts of short requests (a catalogue round,
+ * icons, a model call).
+ * A body moves in 32 KiB chunks, one per credit its reader gave. `window` is how many chunks one stream's
+ * reader lets be in flight or buffered and not yet read (16: 512 KiB, so a stream moves up to 16 chunks per
+ * round trip). Every stream may always hold one credit; the credits beyond the first come from `windowPool`,
+ * shared by all the streams one side reads (64: 2 MiB). A side reads the answers of the streams it opened and
+ * the requests of the ones it accepted, up to 256, so the body bytes in flight toward it are bounded by
+ * 256 × 32 KiB + 2 MiB = 10 MiB, under the socket's limit (links.ts). Both ends must use the same `window`:
+ * a writer refuses credit beyond it.
  * `perKind` caps the streams of one consumer (one app, or one peer scope such as `agents`) in each
  * direction, so a runaway app or a dozen forgotten chat tabs cannot take the channel: at a quarter of
  * the budget, four consumers at their cap still leave room for everyone else.
@@ -22,7 +37,7 @@ const MAX_MESSAGE = 64 * 1024;
  * no credit for that long. A quiet stream (an SSE between events, an idle terminal) is waiting for data,
  * not for credit, and never meets it; a reader that stops for two minutes with data waiting is gone.
  */
-export const STREAM_LIMITS = { opened: 128, accepted: 128, perKind: 32, creditIdleMs: 120_000 };
+export const STREAM_LIMITS = { opened: 128, accepted: 128, perKind: 32, creditIdleMs: 120_000, window: 16, windowPool: 64 };
 export type StreamLimits = typeof STREAM_LIMITS;
 /** Set on a refusal the channel itself answers (a full budget); its value says why. */
 export const REFUSED_HEADER = "x-space-channel-refused";
@@ -31,11 +46,14 @@ type Wire = { kind: string; id: string; [key: string]: unknown };
 type Body = { stream: ReadableStream<Uint8Array>; data: (bytes: Uint8Array) => void; end: () => void; fail: (error: Error) => void };
 type State = {
   abort: AbortController;
+  /** The body this side reads: the response for a stream it opened, the request for one it accepted. */
   body?: Body;
   resolve?: (response: Response) => void;
   reject?: (error: Error) => void;
+  /** Wakes the writer waiting for credit. */
   credit?: () => void;
-  granted: boolean;
+  /** Chunks the other side's reader has granted this side's writer and it has not sent yet. */
+  credits: number;
   timer?: ReturnType<typeof setTimeout>;
   /** Whether the other side opened it (counted against `accepted`, not `opened`). */
   accepted: boolean;
@@ -58,7 +76,13 @@ export class PackageChannel {
   private readonly states = new Map<string, State>();
   private closed = false;
   private readonly limits: StreamLimits;
-  constructor(private readonly sendWire: (text: string) => void, private readonly handler: (meta: unknown, body: ReadableStream<Uint8Array>, signal: AbortSignal) => Promise<Response>, private readonly prefix: "a" | "b", private readonly onClose?: () => void, private readonly options: ChannelOptions = {}) {
+  /** Credits beyond each stream's first that this side's readers hold (outstanding or buffered), out of `windowPool`. */
+  private poolUsed = 0;
+  /** Whether a reader was given less than its window because the pool was short; a release then offers it again. */
+  private poolShort = false;
+  /** The readers that have started and not ended, each by its credit check. */
+  private readonly readers = new Set<() => void>();
+  constructor(private readonly sendWire: (frame: string | Uint8Array) => void, private readonly handler: (meta: unknown, body: ReadableStream<Uint8Array>, signal: AbortSignal) => Promise<Response>, private readonly prefix: "a" | "b", private readonly onClose?: () => void, private readonly options: ChannelOptions = {}) {
     this.limits = { ...STREAM_LIMITS, ...options.limits };
   }
 
@@ -73,7 +97,7 @@ export class PackageChannel {
     const full = this.full(false, kind);
     if (full) { await body?.cancel().catch(() => {}); return refused(full); }
     const id = `${this.prefix}-${crypto.randomUUID()}`;
-    const s: State = { abort: new AbortController(), granted: false, accepted: false, ...(kind ? { kind } : {}) };
+    const s: State = { abort: new AbortController(), credits: 0, accepted: false, ...(kind ? { kind } : {}) };
     this.states.set(id, s);
     const response = new Promise<Response>((resolve, reject) => { s.resolve = resolve; s.reject = reject; });
     s.body = this.body(id);
@@ -87,18 +111,20 @@ export class PackageChannel {
     return response;
   }
 
-  receive(text: string): void {
+  receive(frame: string | Uint8Array): void {
     try {
-      if (this.closed || text.length > MAX_MESSAGE) throw new Error("oversized channel frame");
-      const m = JSON.parse(text) as Wire;
-      if (!m || typeof m.kind !== "string" || typeof m.id !== "string" || !/^[ab]-[a-f0-9-]{36}$/.test(m.id)) throw new Error("invalid channel frame");
+      if (this.closed) throw new Error("channel closed");
+      if (typeof frame !== "string") { this.receiveData(frame); return; }
+      if (frame.length > MAX_MESSAGE) throw new Error("oversized channel frame");
+      const m = JSON.parse(frame) as Wire;
+      if (!m || typeof m.kind !== "string" || typeof m.id !== "string" || !STREAM_ID.test(m.id)) throw new Error("invalid channel frame");
       if (m.kind === "open") {
         if (m.id.startsWith(this.prefix) || this.states.has(m.id)) throw new Error("invalid stream open");
         const kind = this.options.classify?.(m.meta);
         const full = this.full(true, kind);
         // A full budget refuses this one request and keeps no state for it: later frames for the id are dropped.
         if (full) { this.send({ kind: "response", id: m.id, status: 503, headers: [["content-type", "application/json"], [REFUSED_HEADER, full]] }); this.send({ kind: "end", id: m.id }); return; }
-        const s: State = { abort: new AbortController(), granted: false, accepted: true, ...(kind ? { kind } : {}) };
+        const s: State = { abort: new AbortController(), credits: 0, accepted: true, ...(kind ? { kind } : {}) };
         this.states.set(m.id, s); s.body = this.body(m.id);
         void this.respond(m.id, s, m.meta);
         return;
@@ -119,14 +145,12 @@ export class PackageChannel {
           if (noBody) void s.body!.stream.cancel();
           break;
         }
-        case "data": {
-          if (typeof m.data !== "string" || m.data.length > Math.ceil(CHUNK / 3) * 4 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(m.data)) throw new Error("invalid body frame");
-          s.body!.data(Buffer.from(m.data, "base64")); break;
-        }
         case "end": s.body!.end(); if (!m.id.startsWith(this.prefix)) break; this.finish(m.id); break;
         case "credit": {
-          if (s.granted) throw new Error("duplicate stream credit");
-          s.granted = true; s.credit?.(); s.credit = undefined; break;
+          const n = m.n;
+          if (typeof n !== "number" || !Number.isInteger(n) || n < 1) throw new Error("invalid stream credit");
+          if (s.credits + n > this.limits.window) throw new Error("stream credit beyond the window");
+          s.credits += n; s.credit?.(); s.credit = undefined; break;
         }
         case "cancel": this.cancel(m.id, new Error("remote cancelled request"), false); break;
         default: throw new Error("unknown channel frame");
@@ -156,6 +180,9 @@ export class PackageChannel {
     for (const s of this.states.values()) if (s.accepted) accepted++;
     return { opened: this.states.size - accepted, accepted };
   }
+
+  /** Credits beyond each stream's first that this side's readers hold now; for tests. */
+  pool(): number { return this.poolUsed; }
 
   close(reason = "connection closed"): void {
     if (this.closed) return;
@@ -190,27 +217,91 @@ export class PackageChannel {
     } catch (e) { this.cancel(id, e as Error); }
   }
 
+  /** A binary body chunk: the stream's id from its header, the payload to the stream's reader. */
+  private receiveData(frame: Uint8Array): void {
+    if (frame.length <= DATA_HEADER || frame.length > DATA_HEADER + CHUNK || frame[0] !== DATA || (frame[1] !== 0x61 && frame[1] !== 0x62)) throw new Error("invalid body frame");
+    const hex = Buffer.from(frame.subarray(2, DATA_HEADER)).toString("hex");
+    const id = `${String.fromCharCode(frame[1]!)}-${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    // Late data after a stream completed or was cancelled, or for a refused one. The payload is copied: a
+    // chunk may wait in the reader's queue, and `slice` on a Buffer (what a server socket hands over) is a view.
+    this.states.get(id)?.body!.data(new Uint8Array(frame.subarray(DATA_HEADER)));
+  }
+
+  /**
+   * The body this side reads for one stream. No credit goes out before its consumer first reads; from then on
+   * the reader keeps up to its window granted (one credit of its own, the rest from the shared pool), and
+   * grants again once at least half of that has been read, so a fast stream sends a credit frame per half
+   * window and a stream left only its own credit works one chunk per round trip. A chunk counts against the
+   * window from its credit until the consumer takes it; the end, a cancel or a failure gives everything back.
+   */
   private body(id: string): Body {
-    let controller: ReadableStreamDefaultController<Uint8Array>;
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
     let waiting: (() => void) | undefined;
-    let done = false;
+    const queue: Uint8Array[] = [];
+    // `ended`: the writer said `end` (what is queued is still read); `closed`: nothing more is read.
+    let outstanding = 0, pooled = 0, started = false, ended = false, closed = false;
+    const settle = () => {
+      const now = ended || closed ? 0 : Math.max(0, outstanding + queue.length - 1);
+      this.poolUsed += now - pooled; pooled = now;
+    };
+    const grant = () => {
+      if (!started || ended || closed) return;
+      const wide = this.limits.window - 1;
+      const extra = Math.min(wide, Math.max(0, this.limits.windowPool - this.poolUsed + pooled));
+      if (extra < wide) this.poolShort = true;
+      const target = 1 + extra, n = target - outstanding - queue.length;
+      if (n < Math.ceil(target / 2)) return;
+      outstanding += n; settle();
+      try { this.send({ kind: "credit", id, n }); }
+      catch (e) { fail(e as Error); this.cancel(id, e as Error); }
+    };
+    /** After this reader took less from the pool: another reader the pool cut short may take it, else this one goes on. */
+    const released = () => { settle(); if (this.poolShort) this.offer(); else grant(); };
+    const stop = () => {
+      closed = true; queue.length = 0; outstanding = 0; this.readers.delete(grant);
+      waiting?.(); waiting = undefined; released();
+    };
+    const fail = (e: Error) => { if (closed || ended) return; controller.error(e); stop(); };
     const stream = new ReadableStream<Uint8Array>({
       start: (c) => { controller = c; },
       pull: () => {
-        if (done) return;
-        return new Promise<void>((resolve) => { waiting = resolve; this.send({ kind: "credit", id }); });
+        if (closed) return;
+        if (!started) { started = true; this.readers.add(grant); }
+        const next = queue.shift();
+        if (next) {
+          controller.enqueue(next);
+          if (ended && !queue.length) { closed = true; controller.close(); } else released();
+          return;
+        }
+        if (ended) { closed = true; controller.close(); return; }
+        return new Promise<void>((resolve) => { waiting = resolve; grant(); });
       },
-      cancel: () => { done = true; waiting?.(); waiting = undefined; this.cancel(id, new Error("body cancelled")); },
+      cancel: () => { if (closed) return; stop(); this.cancel(id, new Error("body cancelled")); },
     }, { highWaterMark: 0 });
     return {
       stream,
       data: (bytes) => {
-        if (done || !waiting) throw new Error("body arrived without credit");
+        if (closed) return;
+        if (ended || outstanding === 0) throw new Error("body arrived without credit");
+        outstanding--;
+        if (!waiting) { queue.push(bytes); return; }
         controller.enqueue(bytes); const resolve = waiting; waiting = undefined; resolve();
+        released();
       },
-      end: () => { if (!done) { done = true; controller.close(); waiting?.(); waiting = undefined; } },
-      fail: (e) => { if (!done) { done = true; controller.error(e); waiting?.(); waiting = undefined; } },
+      end: () => {
+        if (closed || ended) return;
+        ended = true; outstanding = 0; this.readers.delete(grant);
+        if (!queue.length) { closed = true; controller.close(); waiting?.(); waiting = undefined; }
+        settle(); if (this.poolShort) this.offer();
+      },
+      fail,
     };
+  }
+
+  /** Pool credits came back: every started reader checks whether it may grant more. */
+  private offer(): void {
+    this.poolShort = false;
+    for (const grant of [...this.readers]) grant();
   }
 
   /** Send `stream` as data frames, one per credit; with `idleMs`, a chunk left waiting that long for credit cancels the stream. */
@@ -223,14 +314,14 @@ export class PackageChannel {
         const { done, value } = await reader.read();
         if (done) break;
         for (let at = 0; at < value.length; at += CHUNK) {
-          if (!s.granted && !s.abort.signal.aborted) {
+          if (s.credits === 0 && !s.abort.signal.aborted) {
             const stalled = idleMs ? setTimeout(() => this.cancel(id, new Error("remote reader stalled")), idleMs) : undefined;
             await new Promise<void>((resolve) => { s.credit = resolve; });
             clearTimeout(stalled);
           }
           if (s.abort.signal.aborted) return;
-          s.granted = false;
-          this.send({ kind: "data", id, data: Buffer.from(value.subarray(at, at + CHUNK)).toString("base64") });
+          s.credits--;
+          this.sendData(id, value.subarray(at, at + CHUNK));
         }
       }
       if (!s.abort.signal.aborted) this.send({ kind: "end", id });
@@ -244,10 +335,20 @@ export class PackageChannel {
     if (text.length > MAX_MESSAGE) throw new Error("oversized channel frame");
     this.sendWire(text);
   }
+  private sendData(id: string, bytes: Uint8Array): void {
+    if (this.closed) throw new Error("connection closed");
+    const frame = new Uint8Array(DATA_HEADER + bytes.length);
+    frame[0] = DATA; frame[1] = id.charCodeAt(0);
+    frame.set(Buffer.from(id.slice(2).replaceAll("-", ""), "hex"), 2);
+    frame.set(bytes, DATA_HEADER);
+    this.sendWire(frame);
+  }
   private finish(id: string): void {
     const s = this.states.get(id);
     if (!s) return;
     this.states.delete(id); clearTimeout(s.timer); s.abort.abort(); s.credit?.();
+    // A body not read to its end by now never gets more data (frames for the id are dropped): fail it, which gives its credits back.
+    s.body?.fail(new Error("stream finished"));
   }
   private cancel(id: string, error: Error, notify = true): void {
     const s = this.states.get(id);
