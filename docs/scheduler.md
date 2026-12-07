@@ -57,11 +57,11 @@ The engine is a single timer plus an in-flight set.
 Rules the engine enforces:
 
 - **No overlap.** A task with `runningAt` set is never launched again. A manual run of a running task is refused.
-- **HTTP connections are per run.** Each HTTP job opens a fresh connection so a busy app cannot reject it on an expired pooled connection. A dropped POST is not automatically replayed: it may already have performed work.
+- **HTTP connections are per run.** Each HTTP job opens a fresh connection so a busy app cannot reject it on an expired pooled connection. A dropped POST is not automatically replayed: it may already have performed work. A refused connection to this machine (`127.0.0.1`, `localhost`, `[::1]`) is different: no request left, so it is tried again every 250 ms for up to 30 s (within the task's timeout), which covers a service that was just started or is restarting for a deploy. After that the run fails with "nothing listening at <host>:<port>".
 - **Timeouts are real.** HTTP requests wait until the task's `timeoutMs`, with Bun's connection idle timeout disabled so a quiet long-running job is not reported as failed early. Aborting the request does not terminate work inside the app: the app must enforce its own execution deadline. Commands and agents start in their own process group where `setsid` exists (elsewhere, as on macOS, the child and every descendant `ps` lists) and the whole tree is killed; after that the engine stops waiting on their pipes so an orphaned grandchild cannot hold a slot.
 - **Errors back off.** Consecutive failures push the next run to at least 30 s, 1 m, 5 m, 15 m, then 60 m after the failure, never earlier than the natural next slot. Success resets the counter.
 - **Missed runs execute.** A tick that finds nothing due only fills in missing `nextRunAt` values. It never advances a past-due value, so a run that was missed while the process was down or busy executes instead of being skipped.
-- **First run.** An `every` task runs as soon as it is created or re-enabled. `cron` and `at` wait for their natural moment; `manual` never has one.
+- **First run.** An `every` task runs as soon as it is created or re-enabled, so a new app's sync runs its interval tasks at once, in the moment its service is being started (the refused-connection grace above lets an `http` task wait for it). `cron` and `at` wait for their natural moment; `manual` never has one.
 - **Events coalesce.** A burst of matching events, or events arriving while the task runs, produce one more run, never one per event.
 - **Restart.** On start, stale `runningAt` markers are cleared, past-due tasks are due immediately, and the manifest sync is idempotent.
 
@@ -271,7 +271,7 @@ What stays in the app: polling loops faster than a few minutes, loops that depen
 | Clock jumps forward | Timer fires within 60 s; every past-due task runs once. |
 | More due tasks than slots | Earlier `nextRunAt` goes first; the rest wait and run as slots free up. |
 | Manifest edited with a typo | Whole app rejected with a message; existing tasks untouched. |
-| App down | `http` targets fail fast with a connection error and back off. |
+| App down | `http` targets fail with a connection error and back off; one on this machine first waits up to 30 s for the service to listen. |
 | Fifty events in a minute for one task | One run (after the debounce) with all fifty; anything published during it makes one more run. |
 | An event every ten minutes for a task with `debounce: 2h` | The quiet period never passes; the run starts `maxWait` (default 4h) after the first queued event and carries all of them. |
 | Event for a task that is disabled | Not queued; `matched` is empty. The event is still in `GET /api/events`. |
