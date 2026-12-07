@@ -315,6 +315,7 @@ Over a connection, the steps are those of [Adding a peer](#adding-a-peer), after
 - **Peer deliveries**: a peer's http or stream subscription to an event that only reaches the hub. Today each machine subscribes to what reaches its own bus; events flow peer → hub only.
 - **Peer notifications**: none needed; each machine notifies through its own channels. Backups likewise: each machine snapshots its own data under its own prefix; the hub's Backups list shows local apps only.
 - **Retiring `SPACE_PEER_*`**: a peer behind no tunnel is now a [connection peer](#adding-a-peer), and `space peer migrate` moves a legacy one onto a connection ([Moving a legacy peer](#moving-a-legacy-peer)). Once every machine has moved: removing the HTTPS peer routes, `SPACE_HUB_TOKEN`, the adopt route with them, and what `setup peers` configures.
+- **A direct network between machines**: connections still end at the hub's public origin, so every channel crosses the edge and peer-to-peer traffic goes through the hub. [mesh.md](mesh.md) proposes a private network of the hub and its peers.
 
 ## Without a peer
 
