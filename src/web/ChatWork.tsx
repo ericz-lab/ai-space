@@ -110,8 +110,8 @@ export function FullMark() {
 }
 
 /** Who a delegation went to, in words. */
-const delegateName = (d: DelegationView) => d.to.title || d.to.role || d.to.agent;
-const isEnded = (d: DelegationView) => (ENDED_STATES as readonly string[]).includes(d.state);
+export const delegateName = (d: DelegationView) => d.to.title || d.to.role || d.to.agent;
+export const isEnded = (d: DelegationView) => (ENDED_STATES as readonly string[]).includes(d.state);
 
 /** How an added message fared: read, taken but not read yet, or not taken and why. */
 function SayFate({ note }: { note: DelegationNoteView }) {
@@ -179,7 +179,7 @@ export function DelegationStep({ delegation, id, follow, onChanged }: { delegati
     {says.map((n) => <div key={n.seq} className="chat-steer chat-dlg-say"><b>↳ {t("dlg.added")}</b> {n.text} <SayFate note={n} /></div>)}
     {running && d.unreachableSince && <p className="chat-dlg-note" role="status" title={dateTime(d.unreachableSince, lang)}>{t("dlg.unreachable", { machine: d.to.machine, time: relTime(d.unreachableSince, lang) })}</p>}
     {d.asking.length > 0 && <div className="chat-dlg-asking">{d.asking.map((a, i) => <p key={i}>{a}</p>)}</div>}
-    {follow && run.steps.length > 0 && <div className="chat-dlg-run"><RunSteps steps={run.steps} live={run.live} steerBy={d.from.agent === "space/director" ? t("dlg.director") : d.from.agent} onAnswer={(rid, decision, answers) => postAnswer(base!, d.to.runId!, rid, decision, answers).then((e) => (e === null ? null : t("chat.approval.failed", { error: e })))} /></div>}
+    {follow && run.steps.length > 0 && <div className="chat-dlg-run"><RunSteps steps={run.steps} live={run.live} steerBy={(text) => (says.some((n) => n.text.trim() === text.trim()) ? (d.from.agent === "space/director" ? t("dlg.director") : d.from.agent) : t("chat.steerYou"))} onAnswer={(rid, decision, answers) => postAnswer(base!, d.to.runId!, rid, decision, answers).then((e) => (e === null ? null : t("chat.approval.failed", { error: e })))} /></div>}
     {stop && <p className="chat-dlg-note">{t(stop.reason === "person" ? "dlg.stoppedByYou" : stop.reason === "delegator" ? "dlg.stoppedByDelegator" : "dlg.stopNote")}{stop.text ? ` · ${stop.text}` : ""}</p>}
     {result && <Fold label={t("dlg.result")} text={result.text} markdown />}
     {d.delivered === "held" && <p className="chat-dlg-note">{t("dlg.held")}</p>}
@@ -214,9 +214,10 @@ export function DelegationResult({ text }: { text: string }) {
  * A followed run's steps drawn as the chat draws a live reply: tool calls stacked, text as
  * Markdown (through `text` when the caller hides part of it), approvals and questions answered
  * through `onAnswer` while it runs, notices, added messages, delegations. An added message is the
- * person's ("You") unless `steerBy` names who added it (a delegate's run: its delegator).
+ * person's ("You") unless `steerBy` names who added it (a delegate's run: its delegator for the
+ * messages the delegation recorded, the person for one added through the delegate's own run).
  */
-export function RunSteps({ steps, live, onAnswer, text = (s) => s, steerBy }: { steps: ChatStep[]; live: boolean; onAnswer?: (requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>) => Promise<string | null>; text?: (s: string) => string; steerBy?: string }) {
+export function RunSteps({ steps, live, onAnswer, text = (s) => s, steerBy }: { steps: ChatStep[]; live: boolean; onAnswer?: (requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>) => Promise<string | null>; text?: (s: string) => string; steerBy?: string | ((text: string) => string) }) {
   const { t } = useLang();
   const answer = live && onAnswer ? onAnswer : undefined;
   return <>{stepGroups(steps).map((step) => Array.isArray(step) ?
@@ -227,7 +228,7 @@ export function RunSteps({ steps, live, onAnswer, text = (s) => s, steerBy }: { 
     step.kind === "notice" ? <NoticeStep key={step.id} step={step} /> :
     step.kind === "delegation" ? <DelegationStep key={step.id} delegation={step.delegation} id={step.delegationId} /> :
     parseResultHeader(step.text) ? <DelegationResult key={step.id} text={step.text} /> :
-    <div key={step.id} className="chat-steer"><b>↳ {steerBy ?? t("chat.steerYou")}</b> {step.text}</div>,
+    <div key={step.id} className="chat-steer"><b>↳ {(typeof steerBy === "function" ? steerBy(step.text) : steerBy) ?? t("chat.steerYou")}</b> {step.text}</div>,
   )}</>;
 }
 

@@ -71,6 +71,13 @@ export type OrdersServiceOptions = {
     onChange: (fn: (d: { id: number; label: string; from: { session: string | null }; to: { title: string; role: string }; state: string; asking: string[] }) => void) => () => void;
     onHeld: (fn: (d: { id: number; label: string; from: { session: string | null }; to: { title: string; role: string } }) => void) => () => void;
   };
+  /**
+   * The models a topic may take (docs/orders.md#the-model-of-a-topic): the team route's options for
+   * this Space, `runtime/tier`. Absent: no topic or order takes a model (400).
+   */
+  modelOptions?: () => { value: string; runtime: string }[];
+  /** The runtime a Director session ran on, from the chat sessions' record; undefined when unknown. */
+  sessionRuntime?: (sessionId: string) => string | undefined;
   sortTimeoutMs?: number;
   log?: (line: string) => void;
   now?: () => number;
@@ -83,7 +90,12 @@ export type SubmitInput = {
   image?: { bytes: Uint8Array; mime?: string };
   /** The person filed it under this topic themselves (the page's box in a topic). */
   topicId?: number;
+  /** The model the person chose in the page's box; it becomes the topic's model (one of `modelOptions`). */
+  model?: string;
 };
+
+/** The runtime of a `runtime/tier` value: what the chat route compares with a session's runtime. */
+const runtimeOf = (model: string) => model.slice(0, Math.max(0, model.indexOf("/")));
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -237,7 +249,9 @@ export class OrdersService {
     if (input.via !== undefined && !(ORDER_VIA as readonly string[]).includes(input.via)) throw new OrdersError(400, `via must be one of ${ORDER_VIA.join(", ")}`);
     const repeat = this.store.byClientId(clientId);
     if (repeat) return { order: repeat, created: false };
-    if (input.topicId !== undefined && !this.store.topic(input.topicId)) throw new OrdersError(404, `unknown topic ${input.topicId}`);
+    const filed = input.topicId === undefined ? undefined : this.store.topic(input.topicId);
+    if (input.topicId !== undefined && !filed) throw new OrdersError(404, `unknown topic ${input.topicId}`);
+    if (input.model !== undefined) this.checkModel(input.model, filed);
     let image: NewOrder["image"];
     if (input.image) {
       if (input.image.bytes.byteLength > MAX_IMAGE_BYTES) throw new OrdersError(413, `the picture is ${input.image.bytes.byteLength} bytes; the limit is ${MAX_IMAGE_BYTES}`);
@@ -246,7 +260,7 @@ export class OrdersService {
       image = { bytes: input.image.bytes, mime };
     }
     // Published the moment the row exists, so `order.issued` always comes before the order's sorting.
-    const { order, created } = await this.store.add({ clientId, text, ...(input.via ? { via: input.via as OrderVia } : {}), ...(image ? { image } : {}) }, (o) => {
+    const { order, created } = await this.store.add({ clientId, text, ...(input.via ? { via: input.via as OrderVia } : {}), ...(image ? { image } : {}), ...(input.model ? { model: input.model } : {}) }, (o) => {
       this.publish("order.issued", {
         id: o.id,
         text: clip(o.text, MAX_SUMMARY),
@@ -291,10 +305,16 @@ export class OrdersService {
     void this.dispatch(order.topicId);
   }
 
-  renameTopic(id: number, patch: { title?: unknown; archived?: unknown }): Topic {
+  /** The person renames, archives or sets the model of a topic; a model applies to the next turn that starts. */
+  renameTopic(id: number, patch: { title?: unknown; archived?: unknown; model?: unknown }): Topic {
     const topic = this.store.topic(id);
     if (!topic) throw new OrdersError(404, `unknown topic ${id}`);
     const out: Partial<Topic> = {};
+    if (patch.model !== undefined) {
+      if (patch.model !== null && typeof patch.model !== "string") throw new OrdersError(400, "model must be null (the Director's setting) or one of this Space's chat models");
+      if (patch.model !== null) this.checkModel(patch.model, topic);
+      out.model = patch.model;
+    }
     if (patch.title !== undefined) {
       if (typeof patch.title !== "string" || !patch.title.trim()) throw new OrdersError(400, "title must be a non-empty string");
       out.title = clip(patch.title.trim(), MAX_TITLE);
@@ -304,6 +324,25 @@ export class OrdersService {
       out.archived = patch.archived;
     }
     return this.store.patchTopic(id, out)!;
+  }
+
+  /** The runtime of the topic's conversation, when it has one and the record knows it. */
+  sessionRuntime(topic: Topic | undefined): string | undefined {
+    return topic?.sessionId ? this.opts.sessionRuntime?.(topic.sessionId) : undefined;
+  }
+
+  /**
+   * A model the person chose for a topic (or for an order filed in it): one of the team route's
+   * options, and for a topic that has a conversation, one of its runtime's. The chat route refuses
+   * another runtime on an existing session ("start a new conversation to switch runtimes"), so the
+   * turn would fail; a new topic is how to change runtime.
+   */
+  private checkModel(model: string, topic: Topic | undefined): void {
+    const options = this.opts.modelOptions?.() ?? [];
+    const option = options.find((o) => o.value === model);
+    if (!option) throw new OrdersError(400, `model must be one of this Space's chat models (${options.map((o) => o.value).join(", ") || "none"})`);
+    const runtime = this.sessionRuntime(topic);
+    if (runtime && runtimeOf(model) !== runtime) throw new OrdersError(400, `this topic's conversation runs on ${runtime}; pick one of ${runtime}'s models, or give a new order to use ${runtimeOf(model)}`);
   }
 
   // ---------------------------------------------------------------- sorting
@@ -327,6 +366,13 @@ export class OrdersService {
   private file(order: Order, topic: Topic, created: boolean, by: RoutedBy): void {
     this.store.sort(order.id, topic.id, by);
     this.store.touch(topic.id);
+    // The model chosen with the order becomes its topic's; a topic whose conversation runs on another
+    // runtime keeps its own (the sorting put the order there, and the session cannot switch runtime).
+    if (order.model && order.model !== topic.model) {
+      const runtime = this.sessionRuntime(topic);
+      if (runtime && runtimeOf(order.model) !== runtime) this.log(`order #${order.id}: ${order.model} is not a model of topic ${topic.id}'s runtime (${runtime}); the topic keeps its model`);
+      else this.store.patchTopic(topic.id, { model: order.model });
+    }
     this.publish("order.sorted", { id: order.id, topic: { id: topic.id, title: topic.title, new: created }, by });
   }
 
@@ -424,13 +470,15 @@ export class OrdersService {
       }
       const director = this.opts.team.director();
       const permissionMode = PERMISSION_MODE[director.permission];
+      const model = this.turnModel(topic, director.model);
       // An imported topic's first turn: the old room's conversation goes before the orders, trimmed to what the chat takes.
       const imported = topic.sessionId ? undefined : this.store.transcript(topicId);
       const room = imported && imported.givenAt === null && imported.lines.length ? Math.min(12_000, MAX_TURN_MESSAGE - message.length - 400) : 0;
       const body = {
         message: room >= 1_000 ? `${transcriptPrompt(imported!.source, imported!.lines, room)}\n\n${message}` : message,
         ...(images.length ? { images } : {}),
-        ...(topic.sessionId ? { sessionId: topic.sessionId } : director.model ? { model: director.model } : {}),
+        ...(topic.sessionId ? { sessionId: topic.sessionId } : {}),
+        ...(model ? { model } : {}),
         ...(permissionMode ? { permissionMode } : {}),
         interactive: true,
       };
@@ -464,6 +512,23 @@ export class OrdersService {
       return;
     }
     this.log(`topic ${topicId}: the session stayed busy; the orders wait for its turn's end`);
+  }
+
+  /**
+   * The model a Director turn of the topic starts with: the topic's own; else, for a conversation
+   * not started yet, the Director's team model; else none, so a session keeps the model it ran on
+   * (the chat route reads it from the session's record). A topic model of another runtime than the
+   * session's (a record that changed under it) is left out rather than fail the turn.
+   */
+  private turnModel(topic: Topic, directorModel: string | null): string | undefined {
+    if (!topic.sessionId) return topic.model ?? directorModel ?? undefined;
+    if (!topic.model) return undefined;
+    const runtime = this.sessionRuntime(topic);
+    if (runtime && runtimeOf(topic.model) !== runtime) {
+      this.log(`topic ${topic.id}: its model ${topic.model} is not of its conversation's runtime (${runtime}); the turn keeps the session's model`);
+      return undefined;
+    }
+    return topic.model;
   }
 
   /** The waiting orders' screenshots as chat images; one that cannot be read is left out. */

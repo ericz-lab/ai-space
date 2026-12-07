@@ -26,6 +26,12 @@ export type Topic = {
   /** What the Director's last reply said last (status line taken out), for the list and the notification. */
   summary: string;
   archived: boolean;
+  /**
+   * The model the topic's next Director turn starts with, `runtime/tier` as the team route offers
+   * it; null: the Director's setting (its team model when the conversation starts, else the
+   * session's own). A topic with a session takes only its session's runtime (docs/orders.md#the-model-of-a-topic).
+   */
+  model: string | null;
 };
 
 export type Order = {
@@ -42,6 +48,8 @@ export type Order = {
   /** The turn that took it: started with it, or added to while running. Null while it waits. */
   runId: string | null;
   routedBy: RoutedBy | null;
+  /** The model the person chose in New order; it becomes its topic's model when the order is sorted. */
+  model: string | null;
 };
 
 export type OrdersSettings = {
