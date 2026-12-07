@@ -784,6 +784,18 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 .term-pane .xterm { height: 100%; }
 .term-state { position: absolute; right: 10px; top: 8px; font-size: 11px; color: var(--muted); }
 .term-note { flex: none; margin: 0; padding: 6px 14px calc(8px + env(safe-area-inset-bottom)); font-size: 11px; color: var(--muted); }
+/* The desktop window (Desktop.tsx): the terminal's frame, wider, a black ground and the screen fitted inside it. */
+.term.desk { width: min(1280px, 96vw); height: min(88vh, 900px); }
+.desk-body {
+  position: relative; flex: 1; min-height: 0; margin: 6px 12px 0; border-radius: 12px; overflow: hidden;
+  background: #000; border: 1px solid var(--hairline); display: flex; align-items: center; justify-content: center;
+}
+.desk-body:fullscreen { margin: 0; border: 0; border-radius: 0; }
+.desk-body .task-note { position: absolute; left: 0; right: 0; top: 0; z-index: 1; color: #d1d5db; }
+.desk-body .task-note.err { color: var(--danger); }
+/* Its own aspect kept by max-width and max-height; pointer fractions are read from its box. */
+.desk-canvas { display: block; max-width: 100%; max-height: 100%; outline: none; cursor: default; touch-action: none; }
+.desk-canvas.hidden { visibility: hidden; position: absolute; }
 /* The key row on a phone (TerminalKeyRow.tsx): keys that scroll, then the arrows and hide-keyboard
    fixed at the right. Only touch screens and narrow windows show it; with the keyboard up
    (data-kb, set by Terminal.tsx) it sits right on the keyboard and the note gives way. */

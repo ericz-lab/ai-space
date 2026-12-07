@@ -4,6 +4,7 @@ import { eventPayload } from "../scheduler/events.ts";
 import type { Store } from "../scheduler/store.ts";
 import { bearer, tokenEquals } from "../auth.ts";
 import { bridge, wantsWebSocket } from "../terminal/api.ts";
+import { DESKTOP_PATH_HEADER } from "../desktop/api.ts";
 import type { MachineInventory } from "../model/inventory.ts";
 import type { PeerModelInfo } from "./client.ts";
 
@@ -49,6 +50,8 @@ import type { PeerModelInfo } from "./client.ts";
  *   POST /api/peer/terminal/sessions               = /api/terminal/sessions   │ enabled here; the snapshot
  *   DELETE /api/peer/terminal/sessions/:id         = /api/terminal/sessions/:id │ says so with `terminal: true`
  *   GET  /api/peer/terminal/ws                     = /api/terminal/ws         ┘ (docs/terminal.md)
+ *   GET  /api/peer/desktop[/sessions[/:id]|/ws]    = /api/desktop…, the same way under `desktop: true`; a session asked for
+ *                                                  here is marked as on the channel path (docs/desktop.md)
  *   GET  /api/peer/events?since&limit              events published here (not mirrored ones) after an id, oldest first,
  *                                                  with `latestId`; the hub mirrors them (docs/events.md)
  *   POST /api/peer/call/:app/:capability           a call from the hub: forwarded to the local bus as the caller named in
@@ -85,6 +88,8 @@ export type PeerServeOptions = {
   agents: Routes;
   /** The terminal routes, when the terminal is enabled on this machine; absent = no terminal for the hub. */
   terminal?: Routes;
+  /** The desktop routes, when the desktop is enabled on this machine; absent = no screen for the hub. */
+  desktop?: Routes;
   /** The loopback port of an app's service, for the app API proxy; undefined = no service, 404. */
   servicePort?: (app: string) => number | undefined;
   /** Loopback fetch for the proxy (tests substitute one). */
@@ -212,6 +217,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
           // The space agent too: the hub groups it with its own, and the chat picks the machine (docs/peers.md#agents-on-several-machines).
           agents: own(agents.agents as { id: string; peer?: string }[]),
           terminal: opts.terminal !== undefined,
+          desktop: opts.desktop !== undefined,
           capabilities: (opts.bus?.capabilities() ?? []).filter((c) => opts.allowApp?.(c.app) !== false),
           ...(opts.model && opts.modelInfo?.() ? { model: opts.modelInfo() } : {}),
           ...(opts.inventory ? { inventory: opts.inventory() } : {}),
@@ -377,6 +383,21 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
           "/api/peer/terminal/sessions": { POST: guard(mirror(opts.terminal, "/api/terminal/sessions", "POST")) },
           "/api/peer/terminal/sessions/:id": { DELETE: guard(mirror(opts.terminal, "/api/terminal/sessions/:id", "DELETE")) },
           "/api/peer/terminal/ws": { GET: guard(mirror(opts.terminal, "/api/terminal/ws", "GET")) },
+        }
+      : {}),
+    ...(opts.desktop
+      ? {
+          "/api/peer/desktop": { GET: guard(mirror(opts.desktop, "/api/desktop", "GET")) },
+          "/api/peer/desktop/sessions": {
+            // Whatever reaches this route came through a hub: the session gets the channel's bitrate and size.
+            POST: guard((req, server) => {
+              const headers = new Headers(req.headers);
+              headers.set(DESKTOP_PATH_HEADER, "channel");
+              return mirror(opts.desktop!, "/api/desktop/sessions", "POST")(Object.assign(new Request(req, { headers }), { params: req.params }), server);
+            }),
+          },
+          "/api/peer/desktop/sessions/:id": { DELETE: guard(mirror(opts.desktop, "/api/desktop/sessions/:id", "DELETE")) },
+          "/api/peer/desktop/ws": { GET: guard(mirror(opts.desktop, "/api/desktop/ws", "GET")) },
         }
       : {}),
   };

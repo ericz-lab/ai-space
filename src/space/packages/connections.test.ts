@@ -179,7 +179,7 @@ test("scopes, full trust and the alias default to nothing, are validated strictl
     { kind: "grants", revoked: [], revokedScopes: [] },
     { kind: "grants", revoked: [], revokedScopes: ["agents", "terminal"] },
     { kind: "grants", revoked: [], revokedScopes: [] },
-    { kind: "grants", revoked: [], revokedScopes: ["agents", "events", "model", "tasks", "terminal", "apps", "manage"] },
+    { kind: "grants", revoked: [], revokedScopes: ["agents", "events", "model", "tasks", "terminal", "desktop", "apps", "manage"] },
     { kind: "label" }, { kind: "label" }, { kind: "label" },
   ]);
   // A disabled connection grants no scope, whatever it holds.

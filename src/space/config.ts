@@ -5,6 +5,7 @@ import { type S3Config, StorageService, openDatabase, sqliteUrl } from "./storag
 import { BackupStore, type BackupTarget, type TaskDefaults, missingArchiveTools, openBackupTarget } from "./storage/backup/index.ts";
 import type { Workspace } from "./workspace.ts";
 import { type TerminalConfig, loadTerminalConfig } from "./terminal/index.ts";
+import { type DesktopConfig, loadDesktopConfig } from "./desktop/config.ts";
 import { type RouterConfig, loadRouterConfig } from "./router/index.ts";
 import { catalogSources } from "./packages/catalog-sources.ts";
 
@@ -97,6 +98,8 @@ export type Config = {
   allowedHosts: string;
   /** The web terminal (docs/terminal.md): off unless SPACE_TERMINAL_ENABLED is set. */
   terminal: TerminalConfig;
+  /** The desktop, another machine's screen in the panel (docs/desktop.md): off unless SPACE_DESKTOP_ENABLED is set. */
+  desktop: DesktopConfig;
   /** The router (docs/router.md): off unless SPACE_ROUTER=caddy, with SPACE_DOMAIN as the wildcard's domain. */
   router: RouterConfig;
   /** Where snapshots go (SPACE_BACKUP_URL); default s3://<SPACE_S3_BUCKET>/backups/<SPACE_NAME>/ when S3 is configured; empty = backups off, no backup task is registered. */
@@ -132,6 +135,8 @@ export function loadConfig(ws: Workspace, env: Record<string, string | undefined
   const name = env.SPACE_NAME?.trim() || hostname();
   const terminal = loadTerminalConfig(env);
   for (const w of terminal.warnings) console.warn(`[terminal] ${w}`);
+  const desktop = loadDesktopConfig(env);
+  for (const w of desktop.warnings) console.warn(`[desktop] ${w}`);
   const router = loadRouterConfig(env);
   for (const w of router.warnings) console.warn(`[router] ${w}`);
   const supervisor = loadSupervisor(env);
@@ -175,6 +180,7 @@ export function loadConfig(ws: Workspace, env: Record<string, string | undefined
     peerModel: (env.SPACE_PEER_MODEL ?? "").split(",").map((r) => r.trim()).filter(Boolean),
     allowedHosts: env.SPACE_ALLOWED_HOSTS?.trim() ?? "",
     terminal: terminal.config,
+    desktop: desktop.config,
     router: router.config,
     model: {
       maxConcurrency: Math.max(1, Number(env.SPACE_MODEL_MAX_CONCURRENCY ?? 4) || 4),

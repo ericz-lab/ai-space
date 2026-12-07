@@ -22,8 +22,8 @@ import type { PeerRoutes } from "./serve.ts";
  * socket made of the stream's frames (packages/socket.ts `attachmentResponse`).
  */
 
-/** What a hub's request may carry into a route: its body's type, what it accepts, who calls, the terminal's passphrase. */
-const PASS_HEADERS = ["accept", "content-type", "x-space-caller", "x-terminal-passphrase", "last-event-id", "sec-websocket-protocol", "user-agent"];
+/** What a hub's request may carry into a route: its body's type, what it accepts, who calls, the terminal's and the desktop's passphrases. */
+const PASS_HEADERS = ["accept", "content-type", "x-space-caller", "x-terminal-passphrase", "x-desktop-passphrase", "last-event-id", "sec-websocket-protocol", "user-agent"];
 /** What a route's answer carries back: its type and caching, a chat's run id, a call's record, an embed's sandbox. */
 const ANSWER_HEADERS = ["content-type", "cache-control", "content-disposition", "content-security-policy", "x-content-type-options", "x-run-id", "x-space-call-id", "x-space-call-ms", "x-space-socket-protocol"];
 

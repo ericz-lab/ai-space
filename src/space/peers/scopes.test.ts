@@ -6,7 +6,7 @@ import { createPeerServeHandlers, createPeerServeRoutes, type PeerServeOptions }
 function allOptions(): Omit<PeerServeOptions, "token"> {
   const any = new Proxy({}, { get: (_t, path) => (typeof path === "string" ? { GET: () => new Response(), POST: () => new Response(), PATCH: () => new Response(), PUT: () => new Response(), DELETE: () => new Response() } : undefined) });
   return {
-    name: "x", panel: any as never, agents: any as never, terminal: any as never, bus: { capabilities: () => [] } as never, events: {} as never,
+    name: "x", panel: any as never, agents: any as never, terminal: any as never, desktop: any as never, bus: { capabilities: () => [] } as never, events: {} as never,
     model: any as never, modelInfo: () => undefined, ledger: any as never, appModels: any as never, tasks: any as never, feedback: any as never,
     adopt: () => new Response(),
   };

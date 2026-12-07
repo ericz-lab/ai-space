@@ -1,0 +1,217 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
+/**
+ * The host helper (docs/desktop.md#shape): one process per session that owns the capture, the
+ * encoders and input. On Linux it is `linux_helper.py`, run by the system Python, which has
+ * PyGObject and GStreamer from the distribution. Other systems have no helper yet.
+ *
+ * Its stdout carries records (1 byte kind, 4 bytes length, payload): frames and JSON events. Its stdin
+ * takes JSON lines. ai-space never interprets a pixel.
+ */
+
+export const LINUX_HELPER = join(import.meta.dir, "linux_helper.py");
+const SYSTEM_PYTHON = "/usr/bin/python3";
+const MAX_RECORD = 16 * 1024 * 1024;
+
+/** What this host can do, found once at boot (`probeHost`). */
+export type HostProbe = {
+  /** Whether a session can open at all. */
+  capture: boolean;
+  /** The first H.264 encoder found; undefined = pictures only. */
+  encoder?: string;
+  /** Wayland's portal or X11; undefined when capture is impossible. */
+  source?: "portal" | "x11";
+  /** What to install or change, in words for the status. */
+  missing: string[];
+};
+
+export const ENCODERS = ["vah264enc", "x264enc", "openh264enc"] as const;
+
+const PROBE_PY = `
+import json, os
+out = {"gi": False, "elements": {}, "portal": False}
+try:
+    import gi
+    gi.require_version("Gst", "1.0")
+    from gi.repository import Gst, Gio, GLib
+    Gst.init(None)
+    out["gi"] = True
+    for n in ["pipewiresrc", "ximagesrc", "videoconvert", "videoscale", "identity", "valve", "jpegenc", "appsink", "vah264enc", "x264enc", "openh264enc"]:
+        out["elements"][n] = Gst.ElementFactory.find(n) is not None
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        v = bus.call_sync("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.DBus.Properties", "Get",
+            GLib.Variant("(ss)", ("org.freedesktop.portal.RemoteDesktop", "version")), None, Gio.DBusCallFlags.NONE, 3000, None)
+        out["portal"] = v.unpack()[0] >= 2
+    except Exception:
+        pass
+except Exception as e:
+    out["error"] = str(e)
+out["display"] = bool(os.environ.get("DISPLAY"))
+print(json.dumps(out))
+`;
+
+export async function probeHost(platform: string = process.platform, env: Record<string, string | undefined> = process.env): Promise<HostProbe> {
+  if (platform !== "linux") return { capture: false, missing: [`no desktop host for ${platform} yet (Linux first, docs/desktop.md#rollout)`] };
+  if (!existsSync(SYSTEM_PYTHON)) return { capture: false, missing: ["/usr/bin/python3"] };
+  let r: { gi: boolean; elements: Record<string, boolean>; portal: boolean; display: boolean; error?: string };
+  try {
+    const p = Bun.spawn([SYSTEM_PYTHON, "-c", PROBE_PY], { stdout: "pipe", stderr: "pipe", env: env as Record<string, string> });
+    const timer = setTimeout(() => p.kill(), 10_000);
+    const text = await new Response(p.stdout).text();
+    clearTimeout(timer);
+    r = JSON.parse(text.trim().split("\n").pop() ?? "{}");
+  } catch (e) {
+    return { capture: false, missing: [`the probe failed: ${(e as Error).message}`] };
+  }
+  if (!r.gi) return { capture: false, missing: ["PyGObject and GStreamer for the system Python (python3-gi, gir1.2-gstreamer-1.0)"] };
+  const el = r.elements ?? {};
+  const missing: string[] = [];
+  for (const n of ["videoconvert", "videoscale", "identity", "valve", "jpegenc", "appsink"]) if (!el[n]) missing.push(n);
+  if (missing.length) return { capture: false, missing: [`GStreamer elements ${missing.join(", ")} (gstreamer1.0-plugins-base, -good)`] };
+  const source = r.portal && el.pipewiresrc ? "portal" : r.display && el.ximagesrc ? "x11" : undefined;
+  if (!source) {
+    const why = !r.portal ? "no xdg-desktop-portal RemoteDesktop on the session bus (is ai-space running in the desktop session?)" : "pipewiresrc (gstreamer1.0-pipewire)";
+    return { capture: false, missing: [why] };
+  }
+  const encoder = ENCODERS.find((e) => el[e]);
+  return { capture: true, source, ...(encoder ? { encoder } : {}), missing: encoder ? [] : ["an H.264 encoder for video (gstreamer1.0-plugins-ugly for x264enc); pictures only until then"] };
+}
+
+export type HelperOptions = {
+  /** The program before its arguments; default: the system Python running linux_helper.py. Tests start a fake. */
+  argv?: string[];
+  tokenFile: string;
+  mode: "video" | "pictures";
+  encoder?: string;
+  maxWidth: number;
+  fps: number;
+  bitrateKbps: number;
+  viewOnly: boolean;
+  env?: Record<string, string | undefined>;
+  onFrame: (branch: number, key: boolean, time: number, data: Uint8Array) => void;
+  onEvent: (e: Record<string, unknown>) => void;
+  /** The process ended; `detail` is the last line of its stderr, if any. */
+  onExit: (code: number | null, detail?: string) => void;
+};
+
+export type HelperHandle = {
+  send(msg: Record<string, unknown>): void;
+  kill(): void;
+  readonly pid: number;
+};
+
+export function startHelper(o: HelperOptions): HelperHandle {
+  const argv = [
+    ...(o.argv ?? [SYSTEM_PYTHON, LINUX_HELPER]),
+    "--token-file",
+    o.tokenFile,
+    "--mode",
+    o.mode,
+    ...(o.encoder ? ["--encoder", o.encoder] : []),
+    "--max-width",
+    String(o.maxWidth),
+    "--fps",
+    String(o.fps),
+    "--bitrate",
+    String(o.bitrateKbps),
+    ...(o.viewOnly ? ["--view-only"] : []),
+  ];
+  const proc = Bun.spawn(argv, { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: (o.env ?? process.env) as Record<string, string> });
+  let lastErr = "";
+  let ended = false;
+
+  (async () => {
+    const dec = new TextDecoder();
+    for await (const chunk of iterate(proc.stderr)) {
+      const lines = dec.decode(chunk).split("\n").map((l) => l.trim()).filter(Boolean);
+      if (lines.length) lastErr = lines[lines.length - 1]!.slice(0, 300);
+    }
+  })().catch(() => {});
+
+  (async () => {
+    let buf: Uint8Array = new Uint8Array(0);
+    for await (const chunk of iterate(proc.stdout)) {
+      buf = concat(buf, chunk);
+      let off = 0;
+      while (buf.length - off >= 5) {
+        const len = new DataView(buf.buffer, buf.byteOffset + off + 1, 4).getUint32(0);
+        if (len > MAX_RECORD) {
+          proc.kill();
+          return;
+        }
+        if (buf.length - off < 5 + len) break;
+        const kind = buf[off]!;
+        const body = buf.subarray(off + 5, off + 5 + len);
+        off += 5 + len;
+        if (kind === 1 && body.length >= 10) {
+          const v = new DataView(body.buffer, body.byteOffset, body.byteLength);
+          o.onFrame(v.getUint8(0), (v.getUint8(1) & 1) === 1, v.getFloat64(2), body.slice(10));
+        } else if (kind === 2) {
+          try {
+            o.onEvent(JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>);
+          } catch {
+            /* a broken event is ignored */
+          }
+        }
+      }
+      buf = off ? buf.slice(off) : buf;
+    }
+  })()
+    .catch(() => {})
+    .finally(async () => {
+      const code = await proc.exited;
+      if (ended) return;
+      ended = true;
+      o.onExit(code, lastErr || undefined);
+    });
+
+  return {
+    pid: proc.pid,
+    send(msg) {
+      try {
+        quiet(proc.stdin.write(JSON.stringify(msg) + "\n"));
+        quiet(proc.stdin.flush());
+      } catch {
+        /* the helper is gone; its exit reports it */
+      }
+    },
+    kill() {
+      try {
+        quiet(proc.stdin.write('{"type":"quit"}\n'));
+        quiet(proc.stdin.end());
+      } catch {
+        /* closed */
+      }
+      const t = setTimeout(() => proc.kill(), 1500);
+      proc.exited.then(() => clearTimeout(t));
+    },
+  };
+}
+
+/** A write to a helper that already exited fails later, as a rejected promise (EPIPE on Windows): its exit reports it. */
+function quiet(r: unknown): void {
+  if (r instanceof Promise) r.catch(() => {});
+}
+
+async function* iterate(stream: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+  const reader = stream.getReader();
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      if (value) yield value;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
+  if (!a.length) return b;
+  const out = new Uint8Array(a.length + b.length);
+  out.set(a);
+  out.set(b, a.length);
+  return out;
+}

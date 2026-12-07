@@ -1,0 +1,69 @@
+/**
+ * The desktop socket's binary frame (docs/desktop.md#the-socket), shared by the host and the viewer:
+ *
+ *   1 byte kind (1 H.264 access unit, 2 JPEG) · 1 byte flags (bit 0 keyframe) · 4 bytes frame number
+ *   · 8 bytes capture time in host milliseconds (float64) · the payload; big-endian.
+ *
+ * Text frames are JSON control messages; their shapes are below.
+ */
+
+export const KIND_VIDEO = 1;
+export const KIND_PICTURE = 2;
+export const HEADER_BYTES = 14;
+
+export type Frame = { kind: number; key: boolean; num: number; time: number; data: Uint8Array };
+
+export function encodeFrame(f: Frame): Uint8Array {
+  const out = new Uint8Array(HEADER_BYTES + f.data.byteLength);
+  const v = new DataView(out.buffer);
+  v.setUint8(0, f.kind);
+  v.setUint8(1, f.key ? 1 : 0);
+  v.setUint32(2, f.num >>> 0);
+  v.setFloat64(6, f.time);
+  out.set(f.data, HEADER_BYTES);
+  return out;
+}
+
+export function decodeFrame(buf: ArrayBuffer | Uint8Array): Frame | undefined {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  if (bytes.byteLength < HEADER_BYTES) return undefined;
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return { kind: v.getUint8(0), key: (v.getUint8(1) & 1) === 1, num: v.getUint32(2), time: v.getFloat64(6), data: bytes.subarray(HEADER_BYTES) };
+}
+
+/** Viewer → host. */
+export type ViewerMessage =
+  | { type: "ack"; num: number; bytes: number }
+  | { type: "keyframe" }
+  | { type: "mode"; mode: "video" | "pictures" }
+  | { type: "pointer"; x: number; y: number; buttons: number }
+  | { type: "wheel"; dx: number; dy: number }
+  | { type: "key"; code: string; key: string; down: boolean }
+  | { type: "ping" };
+
+/** Host → viewer. */
+export type HostMessage =
+  | { type: "ready"; id: string; mode: "video" | "pictures"; modes: ("video" | "pictures")[]; width: number; height: number; encoder: string | null; input: boolean; idleMs: number }
+  | { type: "mode"; mode: "video" | "pictures" }
+  | { type: "stats"; fps: number; kbps: number; delayMs: number | null; held: number }
+  | { type: "closed"; reason: string }
+  | { type: "error"; error: string }
+  | { type: "pong" };
+
+/**
+ * The WebCodecs codec string (`avc1.PPCCLL`) of an H.264 access unit, read from its SPS; undefined when
+ * the unit carries none. The viewer configures its decoder with it, so the level is the stream's own.
+ */
+export function codecFromAnnexB(data: Uint8Array): string | undefined {
+  for (let i = 0; i + 4 < data.length; i++) {
+    // A start code 00 00 01 (the 4-byte form ends the same way).
+    if (data[i] !== 0 || data[i + 1] !== 0 || data[i + 2] !== 1) continue;
+    const nal = data[i + 3]!;
+    if ((nal & 0x1f) === 7 && i + 6 < data.length) {
+      const hex = (n: number) => n.toString(16).padStart(2, "0").toUpperCase();
+      return `avc1.${hex(data[i + 4]!)}${hex(data[i + 5]!)}${hex(data[i + 6]!)}`;
+    }
+    i += 2;
+  }
+  return undefined;
+}
