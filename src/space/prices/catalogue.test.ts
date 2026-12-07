@@ -126,3 +126,34 @@ test("the publish guard: moves within the bound pass, a big move, a removal or a
   expect(guardChanges(before, zero).violations).toEqual(["openai/gpt-9 input: new and zero", "openai/gpt-9 output: new and zero"]);
   expect(guardChanges(newer(), before).violations.some((v) => v.includes("older than the published"))).toBe(true);
 });
+
+test("a catalogue not published yet (404) keeps the release's own, is asked for once a day, and is logged once", async () => {
+  const h = await home();
+  let t = Date.parse("2026-12-07T00:00:00Z");
+  let asked = 0;
+  const lines: string[] = [];
+  const fetcher = (async (u: string) => {
+    if (String(u).includes("models.dev")) return new Response("{}");
+    asked++;
+    return new Response("not found", { status: 404 });
+  }) as unknown as typeof fetch;
+  const book = new PriceBook({ home: h, env: { SPACE_PRICES_URL: URL_ }, fetch: fetcher, now: () => t, log: (l) => lines.push(l) });
+  await book.load();
+  await Bun.sleep(20);
+  expect(asked).toBe(1);
+  expect(book.feed.origin()).toBe("bundled");
+  expect(book.feed.status().error).toBe("HTTP 404");
+  book.watch(2);
+  try {
+    // Many ticks within the day: no new request.
+    await Bun.sleep(60);
+    expect(asked).toBe(1);
+    // A day later: asked again, and the same 404 is not logged again.
+    t += 24 * 3600_000;
+    await Bun.sleep(60);
+    expect(asked).toBe(2);
+    expect(lines.filter((l) => l.startsWith("price catalogue not fetched")).length).toBe(1);
+  } finally {
+    book.stop();
+  }
+});

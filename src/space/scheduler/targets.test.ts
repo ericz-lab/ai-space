@@ -149,6 +149,31 @@ describe("http target", () => {
     const r = await runTarget({ kind: "http", method: "GET", url: "http://127.0.0.1:${PORT}/ok" }, ctx());
     expect(r).toMatchObject({ status: "error", error: "missing environment variable PORT" });
   });
+
+  test("a service still starting on this machine is waited for; one that never listens fails after the grace", async () => {
+    // A free port: bind one, note it, let it go.
+    const probe = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
+    const port = probe.port;
+    probe.stop(true);
+    // The app's service comes up 600 ms after the run starts, as when a new app's sync starts both at once.
+    let late: ReturnType<typeof Bun.serve> | undefined;
+    const starting = Bun.sleep(600).then(() => { late = Bun.serve({ port, hostname: "127.0.0.1", fetch: async (req) => Response.json({ got: await req.text() }) }); });
+    try {
+      const r = await runTarget({ kind: "http", method: "POST", url: `http://127.0.0.1:${port}/jobs/refresh`, body: { n: 1 } }, { ...ctx(5000), startGraceMs: 3000 });
+      expect(r).toEqual({ status: "ok", output: '{"got":"{\\"n\\":1}"}' });
+    } finally {
+      await starting;
+      late?.stop(true);
+    }
+    const t0 = Date.now();
+    const down = await runTarget({ kind: "http", method: "POST", url: `http://127.0.0.1:${port}/jobs/refresh` }, { ...ctx(5000), startGraceMs: 400 });
+    expect(down.status).toBe("error");
+    expect(down.error).toContain(`nothing listening at 127.0.0.1:${port}`);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(400);
+    // The task's deadline still wins over the grace.
+    const cut = await runTarget({ kind: "http", method: "GET", url: `http://127.0.0.1:${port}/x` }, { ...ctx(300), startGraceMs: 10_000 });
+    expect(cut).toEqual({ status: "error", error: "timed out" });
+  });
 });
 
 describe("command target", () => {

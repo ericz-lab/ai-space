@@ -110,13 +110,13 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
           <button className={`inbox-pill${showSettings ? " on" : ""}`} onClick={() => setShowSettings((s) => !s)}>
             {t("orders.settings")}
           </button>
-          <button className="chat-hbtn" title={t("common.close")} onClick={onClose}>
+          <button className="chat-hbtn" title={t("common.close")} aria-label={t("common.close")} onClick={onClose}>
             ✕
           </button>
         </div>
         {showSettings && list && <OrdersSettings settings={list.settings} channels={list.channels} onSaved={load} />}
         {!showSettings && list?.full && <p className="orders-warn">{t("orders.fullWarning")}</p>}
-        <OrderBox placeholder={t("orders.placeholder")} onSent={(topic) => { if (topic) setOpenTopic(topic); void load(); }} />
+        <OrderBox label={t("orders.newOrder")} placeholder={t("orders.placeholder")} onSent={(topic) => { if (topic) setOpenTopic(topic); void load(); }} />
         <div className="inbox-filters">
           <button className={`inbox-pill${!archived ? " on" : ""}`} onClick={() => setArchived(false)}>
             {t("orders.open")}
@@ -163,7 +163,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
 }
 
 /** The typed order: words, and a picture pasted or picked with it. Inside a topic it goes there. */
-function OrderBox({ placeholder, topic, onSent }: { placeholder: string; topic?: number; onSent: (topic: number | null) => void }) {
+export function OrderBox({ label, placeholder, topic, onSent }: { label: string; placeholder: string; topic?: number; onSent: (topic: number | null) => void }) {
   const { t } = useLang();
   const [text, setText] = useState("");
   const [image, setImage] = useState<ChatImage | null>(null);
@@ -201,6 +201,7 @@ function OrderBox({ placeholder, topic, onSent }: { placeholder: string; topic?:
           rows={topic ? 1 : 2}
           value={text}
           placeholder={placeholder}
+          aria-label={label}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => {
             const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
@@ -216,7 +217,7 @@ function OrderBox({ placeholder, topic, onSent }: { placeholder: string; topic?:
             }
           }}
         />
-        <button className="chat-hbtn" title={t("orders.attach")} onClick={() => pick.current?.click()}>
+        <button className="chat-hbtn" title={t("orders.attach")} aria-label={t("orders.attach")} onClick={() => pick.current?.click()}>
           📎
         </button>
         <button className="inbox-pill on" disabled={!text.trim() || busy} onClick={() => void send()}>
@@ -227,7 +228,7 @@ function OrderBox({ placeholder, topic, onSent }: { placeholder: string; topic?:
       {image && (
         <div className="orders-thumb">
           <img src={imageURL(image)} alt="" />
-          <button className="chat-hbtn" title={t("orders.removeImage")} onClick={() => setImage(null)}>
+          <button className="chat-hbtn" title={t("orders.removeImage")} aria-label={t("orders.removeImage")} onClick={() => setImage(null)}>
             ✕
           </button>
         </div>
@@ -361,7 +362,7 @@ function TopicDetail({ topic, focusAt, onChanged }: { topic: TopicView; focusAt:
           </div>
         </div>
       )}
-      <OrderBox placeholder={t("orders.followUp")} topic={topic.id} onSent={() => { onChanged(); load(); }} />
+      <OrderBox label={t("orders.followUpLabel")} placeholder={t("orders.followUp")} topic={topic.id} onSent={() => { onChanged(); load(); }} />
       <div className="inbox-actions">
         {topic.sessionId && (
           <a className="inbox-pill" href={chatHref(DIRECTOR, topic.sessionId)} target="_blank" rel="noopener noreferrer">

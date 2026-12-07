@@ -145,7 +145,7 @@ in (`src/shared/open.ts` `panelUrl`, `routeUrl`, `openEntry`, `builtinPage`):
 | --- | --- | --- |
 | a built-in's page, `/?page=settings` (also `inbox`, `shortcuts`, `terminal`, `store`, `orders`) | a new tab of that page | that built-in's tab |
 | a chat page, `/?page=chat&agent=…&session=…` (the floating chat's "Open in a new tab", Orders' Open in chat, the tray's running turn, Quick Chat's link) | a new tab of that page | that agent's chat tab, on that conversation |
-| a link into the panel, `/#order=12` (an Orders notification), `/#inbox`, `/#chat=…` | the launcher, with that window over it | the panel, which reads the fragment; `#orders=<topic>` opens Orders there |
+| a link into the panel, `/#order=12` (an Orders notification), `/#inbox`, `/#chat=…` | the launcher, with that window over it | the panel, which reads the fragment; `#orders=<topic>` (an Orders notification without an order) becomes `#orders`, the Orders window with no topic opened |
 | the page itself, `/` or `/index.html` | the launcher | the panel |
 | an app (`/_space/apps/<id>`, an app's own origin) | a new tab | the app's tab |
 | any other path of the Space (`/api/…`) | a new tab | a tab of that page |

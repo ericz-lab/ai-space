@@ -49,6 +49,8 @@ export type RunContext = {
   events?: SpaceEvent[];
   /** The configured runtimes; an agent target names one of them. Absent = agent targets fail. */
   runtimes?: RuntimeRegistry;
+  /** How long an http target on this machine waits for a service that refuses connections; default SERVICE_START_GRACE_MS. */
+  startGraceMs?: number;
 };
 
 const MAX_OUTPUT_CHARS = 4000;
@@ -106,7 +108,7 @@ async function runHttp(target: Extract<Target, { kind: "http" }>, ctx: RunContex
   // deadline; Bun's shorter connection idle timeout must not end the wait early.
   // Jobs are infrequent and may hit a busy application's expired idle connection.
   // Start a fresh connection; retrying a dropped POST could execute a job twice.
-  const res = await fetch(interpolate(target.url, vars), { method: target.method, headers, body, signal: ctx.signal, timeout: false, keepalive: false });
+  const res = await fetchWhileStarting(interpolate(target.url, vars), { method: target.method, headers, body, signal: ctx.signal, timeout: false, keepalive: false }, ctx.signal, ctx.startGraceMs ?? SERVICE_START_GRACE_MS);
   const raw = await res.text();
   const text = truncate(raw);
   if (!res.ok) return { status: "error", error: `HTTP ${res.status}`, output: text };
@@ -115,6 +117,29 @@ async function runHttp(target: Extract<Target, { kind: "http" }>, ctx: RunContex
   const verdict = parseVerdict(raw);
   if (verdict) return { status: verdict.status, error: verdict.error, output: text };
   return { status: "ok", output: text };
+}
+
+/**
+ * How long an http target on this machine waits for a refused connection to open: an app's service
+ * that was just started (a new app's sync starts it and its interval task in the same moment) or is
+ * restarting for a deploy. A refused connection carried no request, so trying again cannot run a job twice.
+ */
+export const SERVICE_START_GRACE_MS = 30_000;
+const SERVICE_START_POLL_MS = 250;
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+async function fetchWhileStarting(url: string, init: BunFetchRequestInit, signal: AbortSignal, graceMs: number): Promise<Response> {
+  const local = (() => { try { return LOOPBACK.has(new URL(url).hostname); } catch { return false; } })();
+  const deadline = Date.now() + graceMs;
+  for (;;) {
+    try {
+      return await fetch(url, init);
+    } catch (e) {
+      if ((e as { code?: string }).code !== "ConnectionRefused" || !local || signal.aborted) throw e;
+      if (Date.now() >= deadline) throw new Error(`nothing listening at ${new URL(url).host} after ${Math.round(graceMs / 1000)} s: is the app's service running?`);
+      await Bun.sleep(SERVICE_START_POLL_MS);
+    }
+  }
 }
 
 function parseVerdict(raw: string): { status: RunStatus; error?: string } | undefined {

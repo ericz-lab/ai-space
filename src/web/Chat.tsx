@@ -16,6 +16,7 @@ import { chatPermOfTeam, queuedChatTurn, teamMemberOf, teamPermOfChat, type Queu
 import { localized, useLang } from "./i18n.ts";
 import { chatHref, withDraft } from "./panel-link.ts";
 import { usePage } from "./page-context.ts";
+import { watchWhileVisible } from "./watch-stream.ts";
 
 // Chat window (a floating panel). The server streams the runtime's stream-json events over SSE.
 // - Every turn is a background run on the server (docs/panel.md#chat): closing or refreshing the page
@@ -87,6 +88,8 @@ type WatchNews = { type: "run"; run: ChatRun } | { type: "jobs"; agent?: string;
 const RECONNECT_TRIES = 5;
 /** Runs that ended this long ago (seconds) still come back after a page load. */
 const RESTORE_RECENT_S = 1800;
+/** After a watch stream reopens, how long its replay of the job lists has to arrive (it is sent first, at once). */
+const RESYNC_SETTLE_MS = 2000;
 
 /** Stop a run on the server; before the server has named it, the stop is sent as soon as it does. */
 /** Rejects when the stop did not reach the server: the caller that shows it says so. */
@@ -550,6 +553,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   const agentsRef = useRef(agents);
   agentsRef.current = agents;
   const onNews = (peer: string | undefined, news: WatchNews) => {
+    if (news.type === "jobs") jobsSeenRef.current.get(peer ?? "")?.add(news.sessionId);
     const agentId = news.type === "run" ? news.run.agent : news.agent;
     const candidates = [...agentsRef.current, ...Object.values(convsRef.current).flatMap((c) => (c.agent ? [c.agent] : []))];
     const a = candidates.find((x) => (x.peer ?? undefined) === peer && `${x.app}/${x.name}` === agentId);
@@ -610,23 +614,44 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   };
   const newsRef = useRef(onNews);
   newsRef.current = onNews;
-  // One stream for this space's agents for as long as the page is open; a peer's agent shown in the
-  // chat gets its own, through the peer route.
-  useEffect(() => {
-    const es = new EventSource("/api/agents/watch");
-    es.onmessage = (e) => {
-      try { newsRef.current(undefined, JSON.parse(e.data) as WatchNews); } catch { /* a frame we do not know */ }
-    };
-    return () => es.close();
-  }, []);
+  // A watch stream that opens again after a gap (the page was hidden, the network dropped it) gets
+  // the server's replay: the runs going now, which attach as any run news does, and the last job
+  // list of every conversation it knows. What the replay cannot say is read here: a turn that
+  // started and ended within the gap (from the recent runs: its news reloads the transcript), and a
+  // job list the server no longer has (restarted, or the list aged out), whose running jobs would
+  // otherwise stay shown as running. A turn this window follows keeps its own stream and needs neither.
+  const jobsSeenRef = useRef(new Map<string, Set<string>>());
+  const resync = (peer: string | undefined, gapS: number) => {
+    const seen = new Set<string>();
+    jobsSeenRef.current.set(peer ?? "", seen);
+    setTimeout(() => {
+      if (jobsSeenRef.current.get(peer ?? "") !== seen) return;
+      jobsSeenRef.current.delete(peer ?? "");
+      for (const [k, c] of Object.entries(convsRef.current)) {
+        const a = c.agent ?? agentsRef.current.find((x) => x.id === k);
+        if (!a || (a.peer ?? undefined) !== peer || !c.sid || seen.has(c.sid) || !c.jobs?.some((j) => j.status === "running")) continue;
+        patch(k, (v) => ({ ...v, jobs: undefined }));
+      }
+    }, RESYNC_SETTLE_MS);
+    void getJson<{ runs: ChatRun[] }>(`${peer ? `/api/peers/${encodeURIComponent(peer)}` : "/api"}/agents/runs?recent=${gapS + 5}`)
+      .then((j) => {
+        for (const run of j.runs.slice().reverse()) if (run.status !== "running") newsRef.current(peer, { type: "run", run });
+      })
+      .catch(() => {});
+  };
+  const resyncRef = useRef(resync);
+  resyncRef.current = resync;
+  // One stream for this space's agents while the page is visible (watch-stream.ts: a hidden tab
+  // lets it go, so panel tabs do not use up the browser's connections to the host); a peer's agent
+  // shown in the chat gets its own, through the peer route.
+  useEffect(
+    () => watchWhileVisible("/api/agents/watch", { news: (n) => newsRef.current(undefined, n as WatchNews), resync: (s) => resyncRef.current(undefined, s) }),
+    [],
+  );
   const shownPeer = agent.peer;
   useEffect(() => {
     if (!shownPeer || !open) return;
-    const es = new EventSource(`${agentBase(agent)}/watch`);
-    es.onmessage = (e) => {
-      try { newsRef.current(shownPeer, JSON.parse(e.data) as WatchNews); } catch { /* a frame we do not know */ }
-    };
-    return () => es.close();
+    return watchWhileVisible(`${agentBase(agent)}/watch`, { news: (n) => newsRef.current(shownPeer, n as WatchNews), resync: (s) => resyncRef.current(shownPeer, s) });
   }, [shownPeer, open, key]);
 
   const send = (text: string, intentId?: string, images?: ChatImage[]) => {
@@ -853,20 +878,24 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
       {/* Shown on a phone only (styles.css), and there always, a single conversation too: the agent's
           icon shows nowhere else on a phone. */}
       <div className="chat-tabs">
-        {avatars.map((tab) => (
-          <button
-            key={tab.key}
-            className={`chat-tab ${tab.key === group.key ? "on" : ""}`}
-            title={`${localized(lang, tab.agent).title}${tab.agent.peer ? ` · ${tab.agent.peer}` : ""}`}
-            aria-current={tab.key === group.key ? "true" : undefined}
-            onClick={() => {
-              if (tab.key !== group.key) onSwitch?.(tab.agent);
-            }}
-          >
-            <Ava icon={tab.agent.avatar} />
-            {tab.ids.some((id) => convs[id]?.busy) && <i className="tab-busy" />}
-          </button>
-        ))}
+        {avatars.map((tab) => {
+          const name = `${localized(lang, tab.agent).title}${tab.agent.peer ? ` · ${tab.agent.peer}` : ""}`;
+          return (
+            <button
+              key={tab.key}
+              className={`chat-tab ${tab.key === group.key ? "on" : ""}`}
+              title={name}
+              aria-label={name}
+              aria-current={tab.key === group.key ? "true" : undefined}
+              onClick={() => {
+                if (tab.key !== group.key) onSwitch?.(tab.agent);
+              }}
+            >
+              <Ava icon={tab.agent.avatar} />
+              {tab.ids.some((id) => convs[id]?.busy) && <i className="tab-busy" />}
+            </button>
+          );
+        })}
       </div>
       <nav className="chat-side" aria-label={t("chat.recent")}>
         <button className="chat-new" onClick={reset}>
@@ -927,7 +956,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
                 <Glyph name="popout" size={15} weight={1.3} />
               </a>
             )}
-            <button className="chat-hbtn" title={t("common.close")} onClick={onClose}>
+            <button className="chat-hbtn" title={t("common.close")} aria-label={t("common.close")} onClick={onClose}>
               ✕
             </button>
           </div>
