@@ -32,6 +32,7 @@
     "electron:check": "cd desktop/electron && bun run check",
     "electron:package": "cd desktop/electron && bun run package",
     "electron:shots": "cd desktop/electron && bun run shots",
+    "control-space": "bun .claude/skills/verify-space/control-space.ts",
     "typecheck": "tsc --noEmit",
     "check": "bun run typecheck && bun test",
     "hooks": "git config core.hooksPath .githooks",
