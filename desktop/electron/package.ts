@@ -4,7 +4,7 @@
  *
  *   macOS    dmg, arm64 and x64 (the zip comes back with auto-update, docs/electron-desktop.md#releases-and-updates)
  *   Windows  NSIS installer, x64 (Windows on Arm runs it emulated)
- *   Linux    AppImage + tar.gz, x64 and arm64
+ *   Linux    AppImage + tar.gz (with install.sh and the icon beside the executable), x64 and arm64
  *
  * `--dir` makes only the unpacked app for this machine (no installer), which is what can be
  * checked on one Mac. Without a platform flag it packages for the system it runs on. `--arch`
@@ -133,6 +133,12 @@ export function config(version: string, iconDir: string): Configuration {
       executableName: BRAND.executable,
       synopsis: "The AI Space desktop client",
       mimeTypes: ["x-scheme-handler/aispace"],
+      // Beside the executable: the window's icon (src/main/window.ts), and for the tarball, which
+      // unlike the AppImage carries no menu entry, the script that installs one with that icon.
+      extraFiles: [
+        { from: join(iconDir, "icon.png"), to: `${BRAND.executable}.png` },
+        { from: join(HERE, "scripts", "linux-install.sh"), to: "install.sh" },
+      ],
     },
   };
 }

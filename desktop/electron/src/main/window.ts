@@ -10,6 +10,7 @@ import { BrowserWindow, nativeTheme } from "electron";
 import { join } from "node:path";
 import { BRAND } from "../brand.ts";
 import { isShellUrl, SCHEME, SHELL_URL } from "../shared/scheme.ts";
+import { linuxWindowIcon } from "./linux/window-icon.ts";
 
 /** The panel's grounds (src/web/styles.css `--bg`). */
 export const BG = { light: "#F6F7FB", dark: "#1C2030" };
@@ -29,7 +30,9 @@ export type WindowOptions = {
 
 export function createMainWindow(o: WindowOptions): BrowserWindow {
   const mac = process.platform === "darwin";
+  const icon = linuxWindowIcon(process.platform, process.execPath);
   const win = new BrowserWindow({
+    ...(icon ? { icon } : {}),
     width: o.width ?? 1280,
     height: o.height ?? 820,
     minWidth: 820,

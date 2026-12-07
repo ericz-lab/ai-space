@@ -471,6 +471,17 @@ bun release/electron.ts --check-payload desktop/electron/release   # only the ch
 | **electron-windows** (x64) | `windows-2025` | `…-windows-x64.exe`, NSIS, installs for the user; Windows on Arm runs it emulated | `WINDOWS_CERT_PFX_BASE64` when set, else unsigned (`-unsigned`) |
 | **electron-linux** (x64, arm64) | `ubuntu-24.04`, `ubuntu-24.04-arm` | `…-linux-<arch>.AppImage`, `.tar.gz` | none; `SHA256SUMS` |
 
+On Linux the AppImage carries its own icon and menu entry. The tarball is the unpacked app with two
+files beside the executable (package.ts's `extraFiles`): `ai-space.png`, the icon the window shows
+(`src/main/linux/window-icon.ts`), and `install.sh` (`desktop/electron/scripts/linux-install.sh`),
+which installs the app for the user with a launcher, a menu entry and its icon, and removes the
+retired GJS client's menu entry; `install.sh --uninstall` removes them:
+
+```bash
+tar -xzf ai-space-desktop-<version>-linux-<arch>.tar.gz
+sh ai-space-desktop-<version>-linux-<arch>/install.sh
+```
+
 Packaging a CPU on the other's runner works because electron-builder downloads that CPU's
 Electron, the client's one native module (the key hook, `uiohook-napi`) ships N-API prebuilds
 for every system and CPU, and `release/server.ts` downloads that CPU's Bun. Electron's and

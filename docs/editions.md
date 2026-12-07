@@ -159,7 +159,7 @@ uninstalls nothing: a copy already installed keeps working against a Space until
 hand.
 
 **Installs** from a DMG on the Mac, signed and notarized once the Developer ID secrets
-are configured; from a per-user NSIS installer on Windows (x64; Windows on Arm runs it emulated); from an AppImage or a tarball on Linux
+are configured; from a per-user NSIS installer on Windows (x64; Windows on Arm runs it emulated); from an AppImage or a tarball on Linux, whose `install.sh` adds the menu entry
 ([release.md](release.md#ai-space-desktop)). Phones install through their stores or a test channel.
 
 **Phones are Client only.** iOS and Android do not get a Server edition: a phone cannot keep the
