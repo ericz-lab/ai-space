@@ -19,7 +19,9 @@ GitHub and without a coding tool outside the product.
 2. **Build what was asked.** The panel then opens Space Assistant with the request: change the files
    in `app-src/NAME/` (its `AGENTS.md` says how), then run `space app build NAME`. The assistant
    runs in the workspace with the user's chosen permissions, through whichever agent runtime the
-   Space has; the `app-studio` skill gives it the rules.
+   Space has; the `app-studio` skill gives it the rules, and has it check the pages with
+   `verify-app` ([app-spec.md](app-spec.md#app-pages)) before the build: the app is not done until
+   the run is clean or each remaining finding is explained.
 3. **Change it later.** Ask the assistant again, or edit the files any other way (the web terminal,
    an editor on the machine), then `space app build NAME`.
 

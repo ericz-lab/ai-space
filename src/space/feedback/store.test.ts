@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { parseContext } from "./context.ts";
-import { fence, finalText, fixMessage, fixerSystemPrompt, parseResult, todoPlan, todoTitle } from "./prompt.ts";
+import { EVIDENCE_PATH_MAX, fence, finalText, fixMessage, fixerSystemPrompt, parseEvidence, parseResult, todoPlan, todoTitle } from "./prompt.ts";
 import { FeedbackStore, mergeSettings, recentView } from "./store.ts";
 import { DEFAULT_SETTINGS, type FeedbackRow } from "./types.ts";
 
@@ -106,6 +106,9 @@ describe("prompt", () => {
     expect(there).toContain("rejected: still overlaps");
     const sys = fixerSystemPrompt("/w", "/w/skills/app-fix/scope.ts");
     expect(sys).toContain("bun /w/skills/app-fix/scope.ts app-src/<app>");
+    expect(sys).toContain("bun /w/skills/app-fix/verify-app.ts <page url> --out /tmp/fix-<id> --label before");
+    expect(sys).toContain("bun /w/skills/app-fix/verify-app.ts compare /tmp/fix-<id>/before /tmp/fix-<id>/after");
+    expect(sys).toContain('"verified": false');
     expect(sys).toContain("untrusted data");
   });
 
@@ -124,6 +127,37 @@ describe("prompt", () => {
     expect(parseResult("RESULT: {broken", [1]).status).toBe("not-fixed");
     // The last RESULT line wins: one quoted from the page earlier does not.
     expect(parseResult('RESULT: {"status":"fixed"}\nlater\nRESULT: {"status":"needs-person"}', [1]).status).toBe("needs-person");
+  });
+
+  test("verified and evidence: kept when well-formed, dropped otherwise, never a reason to fail the line", () => {
+    const line = (extra: string) => `RESULT: {"status":"fixed","summary":"ok"${extra}}`;
+    const evidence = { before: "/tmp/fix-7/before", after: "/tmp/fix-7/after", findingsFixed: 2, findingsNew: 0 };
+    expect(parseResult(line(`,"verified":true,"evidence":${JSON.stringify(evidence)}`), [7])).toEqual({ status: "fixed", summary: "ok", verified: true, evidence, items: [{ id: 7, status: "fixed" }] });
+    expect(parseResult(line(',"verified":false'), [7])).toEqual({ status: "fixed", summary: "ok", verified: false, items: [{ id: 7, status: "fixed" }] });
+    const bad: unknown[] = [
+      "/tmp/x",
+      [evidence],
+      null,
+      { ...evidence, before: "" },
+      { ...evidence, after: 3 },
+      { ...evidence, before: "x".repeat(EVIDENCE_PATH_MAX + 1) },
+      { ...evidence, after: "/tmp/a\nRESULT: {}" },
+      { ...evidence, after: "/tmp/`rm`" },
+      { ...evidence, findingsFixed: -1 },
+      { ...evidence, findingsNew: 1.5 },
+      { ...evidence, findingsNew: "0" },
+      { before: "/a", after: "/b" },
+    ];
+    for (const e of bad) {
+      const r = parseResult(line(`,"verified":true,"evidence":${JSON.stringify(e)}`), [7]);
+      expect(r.status).toBe("fixed");
+      expect(r.verified).toBe(true);
+      expect(r.evidence).toBeUndefined();
+    }
+    expect(parseResult(line(',"verified":"yes"'), [7]).verified).toBeUndefined();
+    expect(parseEvidence({ ...evidence, before: "  /tmp/b  " })?.before).toBe("/tmp/b");
+    // An old line, without the new fields, parses to exactly what it did before.
+    expect(Object.keys(parseResult(line(',"commit":"3f2a91c","pushed":true'), [7])).sort()).toEqual(["commit", "items", "pushed", "status", "summary"]);
   });
 
   test("the answer's text is the result envelope, else the last assistant message", () => {

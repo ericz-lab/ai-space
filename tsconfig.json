@@ -26,6 +26,8 @@
     "noUnusedParameters": true,
     "noPropertyAccessFromIndexSignature": false
   },
+  // `**/*` skips dot-folders, so the repository's own skills under .claude/ are named explicitly.
+  "include": ["**/*", ".claude/skills/**/*"],
   // The desktop client typechecks on its own (`bun run electron:check`): it needs its own
   // node_modules (electron), which the root does not have.
   "exclude": ["node_modules", "desktop/electron"]

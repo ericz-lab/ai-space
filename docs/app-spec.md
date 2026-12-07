@@ -734,6 +734,8 @@ The built-in apps share one stylesheet, served at `/_space/ui.css`; a page that 
 
 Before shipping a page, look at it at 1440 px and 375 px wide, in both languages and both themes: nothing frames the app, every string switches, and the theme button cycles and survives a reload.
 
+`bun skills/app-fix/verify-app.ts <page url>` does the mechanical part: it screenshots the page at both widths in both languages and both themes and reports console errors, failed requests, horizontal overflow, an outer frame, and two input problems (a field under 16 px at phone width, Enter sending while an input method composes). In a workspace the script is at `.claude/skills/app-fix/verify-app.ts`. Its report lists under `notChecked` what a person still has to look at: every string switching, the theme button cycling and surviving a reload, no flash before the first paint.
+
 ### Pages with a message box
 
 A page where the person types a message to an agent or a model (a chat, a "tell it what to change" box) is checked against four more rules before it ships, whether it mounts the space's chat widget ([Chat](#chat)) or builds its own box. They were all missing from the first version of an app that built its own (web-slides, 2026-11), and each had to be asked for by hand.
