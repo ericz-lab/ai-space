@@ -116,6 +116,31 @@ test("one outbound peer connection carries both directions; reverse grants are e
   expect(peer.status()[0]?.connected).toBe(false);
 });
 
+test("bodies of several MiB cross a real socket intact in both directions as binary frames", async () => {
+  const hubStore = store(), peerStore = store();
+  const incoming = hubStore.create({ remoteSpaceId: peerStore.spaceId, direction: "incoming", apps: ["hub-app"] });
+  // Every byte value, so a text or encoding mistake shows; each app echoes the body it is sent.
+  const big = new Uint8Array(5 * 1024 ** 2 + 123).map((_, i) => (i * 7 + (i >> 11)) & 0xff);
+  const echo = async (_c: unknown, _meta: unknown, body: ReadableStream<Uint8Array>) => new Response(new Uint8Array(await new Response(body).arrayBuffer()));
+  const hub = new PackageLinks(hubStore, { env: {}, apps: () => [{ app: "hub-app", title: "Hub", version: "1.0.0" }], handle: echo });
+  cleanups.push(() => hub.close());
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, routes: createConnectionRoutes({ links: hub, token: "operator" }), websocket: terminalWebSocket, fetch: () => new Response("missing", { status: 404 }) });
+  cleanups.push(() => server.stop(true));
+  const outgoing = peerStore.create({ remoteSpaceId: hubStore.spaceId, direction: "outgoing", url: server.url.origin, tokenEnv: "HUB_ACCESS", apps: ["peer-app"] }).connection;
+  const peer = new PackageLinks(peerStore, { env: { HUB_ACCESS: incoming.token }, apps: () => [{ app: "peer-app", title: "Peer", version: "1.0.0" }], handle: echo });
+  cleanups.push(() => peer.close());
+  peer.refresh();
+  for (let i = 0; i < 100 && !(peer.status()[0]?.connected && hub.status()[0]?.connected); i++) await Bun.sleep(10);
+  const [up, down] = await Promise.all([
+    peer.request(outgoing.id, { operation: "fetch", app: "hub-app", path: "/" }, new Response(big).body),
+    hub.request(incoming.connection.id, { operation: "fetch", app: "peer-app", path: "/" }, new Response(big).body),
+  ]);
+  const [a, b] = await Promise.all([up.arrayBuffer(), down.arrayBuffer()]);
+  expect(Buffer.from(a).equals(Buffer.from(big))).toBe(true);
+  expect(Buffer.from(b).equals(Buffer.from(big))).toBe(true);
+  expect(peer.status()[0]?.connected).toBe(true);
+});
+
 test("a grant change reports which apps it took away; enabling and disabling reset", () => {
   const hub = store(), peer = store();
   const { connection } = hub.create({ remoteSpaceId: peer.spaceId, direction: "incoming", apps: ["a", "b"] });
@@ -143,8 +168,8 @@ test("Spaces of different channel protocols refuse each other with an error nami
   expect(hub.status()[0]?.error).toMatch(/older ai-space/);
   expect(hub.status()[0]?.connected).toBe(false);
 
-  // A Space of this version dialing one whose hello says protocol 1: no channel, and the reason on the connection.
-  const oldHub = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req, s) => (s.upgrade(req) ? undefined : new Response("no", { status: 400 })), websocket: { open: (ws) => void ws.send(JSON.stringify({ kind: "hello", spaceId: hubStore.spaceId, protocol: 1 })), message: () => {} } });
+  // A Space of this version dialing one whose hello says the previous protocol: no channel, and the reason on the connection.
+  const oldHub = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req, s) => (s.upgrade(req) ? undefined : new Response("no", { status: 400 })), websocket: { open: (ws) => void ws.send(JSON.stringify({ kind: "hello", spaceId: hubStore.spaceId, protocol: CHANNEL_PROTOCOL - 1 })), message: () => {} } });
   cleanups.push(() => oldHub.stop(true));
   const peerStore = store();
   peerStore.create({ remoteSpaceId: hubStore.spaceId, direction: "outgoing", url: oldHub.url.origin, tokenEnv: "HUB_ACCESS" });
@@ -152,7 +177,7 @@ test("Spaces of different channel protocols refuse each other with an error nami
   cleanups.push(() => peer.close());
   peer.refresh();
   for (let i = 0; i < 100 && !peer.status()[0]?.error; i++) await Bun.sleep(10);
-  expect(peer.status()[0]?.error).toMatch(/channel protocol 1, this one 2: upgrade both Spaces/);
+  expect(peer.status()[0]?.error).toContain(`channel protocol ${CHANNEL_PROTOCOL - 1}, this one ${CHANNEL_PROTOCOL}: upgrade both Spaces`);
   expect(peer.status()[0]?.connected).toBe(false);
 });
 

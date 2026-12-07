@@ -22,6 +22,13 @@ const OWN_HEADERS = new Set(["authorization", "x-space-id", PROTOCOL_HEADER, "ho
  * and a channel nothing (a pong, a frame) has come back on for `deadMs` is dropped and dialed again.
  */
 export const DIAL_TIMING = { handshakeMs: 10_000, heartbeatMs: 15_000, deadMs: 45_000 };
+/**
+ * How many bytes a channel's socket may hold unsent before a send fails (and the channel closes). The channel
+ * bounds body bytes in flight toward one side to 10 MiB (channel.ts `STREAM_LIMITS`: 256 streams' first credits
+ * and the pool); this leaves room for the JSON frames beside them, and stays under Bun's server-side
+ * `backpressureLimit` (16 MiB by default).
+ */
+const SOCKET_BUFFER_LIMIT = 12 * 1024 ** 2;
 
 /**
  * Who a stream belongs to, for the channel's per-kind cap and for ending the streams of a revoked grant:
@@ -119,12 +126,13 @@ export class PackageLinks {
         // Recheck after upgrade: a grant may have been revoked between authentication and open.
         if (!this.connections.get(c.id)?.enabled || !authorized()) { ws.close(4003, "connection revoked"); return; }
         this.disconnect(c.id);
-        const channel = new PackageChannel((data) => { if (ws.getBufferedAmount() > 4 * 1024 ** 2) throw new Error("connection backpressure limit"); ws.send(data); }, (meta, body, signal) => this.handle(c.id, meta, body, signal), "b", () => ws.close(4002, "channel closed"), { classify: streamKind });
+        const channel = new PackageChannel((data) => { if (ws.getBufferedAmount() > SOCKET_BUFFER_LIMIT) throw new Error("connection backpressure limit"); ws.send(data); }, (meta, body, signal) => this.handle(c.id, meta, body, signal), "b", () => ws.close(4002, "channel closed"), { classify: streamKind });
         live = { channel, close: () => { channel.close(); ws.close(1000, "connection changed"); } };
         this.live.set(c.id, live); this.errors.delete(c.id);
         ws.send(JSON.stringify({ kind: "hello", spaceId: this.connections.spaceId, protocol: CHANNEL_PROTOCOL }));
       },
-      message: (_ws, data) => { if (typeof data !== "string") { live?.close(); return; } live?.channel?.receive(data); },
+      // Text frames are JSON, binary ones body chunks (channel.ts); the channel exists from `open`, before `hello` goes out.
+      message: (_ws, data) => { live?.channel?.receive(data); },
       close: () => { live?.channel?.close(); if (this.live.get(c.id) === live) this.live.delete(c.id); },
     };
   }
@@ -165,17 +173,19 @@ export class PackageLinks {
     const live: Live = { close: () => drop(1000, "connection changed") };
     this.live.set(c.id, live);
     const timeout = setTimeout(() => { if (!this.errors.has(c.id)) this.errors.set(c.id, "identity handshake timed out"); drop(4002, "identity handshake timed out"); }, timing.handshakeMs);
+    socket.binaryType = "arraybuffer";
     socket.addEventListener("pong", () => { heard = Date.now(); });
     socket.onmessage = (e) => {
       heard = Date.now();
-      if (typeof e.data !== "string") { drop(4002, "invalid channel data"); return; }
+      // Body chunks come as binary frames once the channel exists; before `hello`, only text is valid.
+      if (typeof e.data !== "string" && (!channel || !(e.data instanceof ArrayBuffer))) { drop(4002, "invalid channel data"); return; }
       if (!channel) {
         try {
-          const hello = JSON.parse(e.data) as { kind: string; spaceId: string; protocol: number };
+          const hello = JSON.parse(e.data as string) as { kind: string; spaceId: string; protocol: number };
           if (hello.kind !== "hello" || hello.spaceId !== c.remoteSpaceId) throw new Error("remote Space identity mismatch");
           if (hello.protocol !== CHANNEL_PROTOCOL) throw new Error(`remote Space speaks channel protocol ${String(hello.protocol).slice(0, 8)}, this one ${CHANNEL_PROTOCOL}: upgrade both Spaces to the same ai-space version`);
           clearTimeout(timeout);
-          channel = new PackageChannel((data) => { if (socket.bufferedAmount > 4 * 1024 ** 2) throw new Error("connection backpressure limit"); socket.send(data); }, (meta, body, signal) => this.handle(c.id, meta, body, signal), "a", () => drop(4002, "channel closed"), { classify: streamKind });
+          channel = new PackageChannel((data) => { if (socket.bufferedAmount > SOCKET_BUFFER_LIMIT) throw new Error("connection backpressure limit"); socket.send(data); }, (meta, body, signal) => this.handle(c.id, meta, body, signal), "a", () => drop(4002, "channel closed"), { classify: streamKind });
           live.channel = channel; this.errors.delete(c.id);
           // A channel can die without a close reaching this end (the other Space restarted behind a proxy that
           // keeps our leg open, a sleep, a dropped route): ping it, and one that stops answering is dropped and redialed.
@@ -185,7 +195,7 @@ export class PackageLinks {
           }, timing.heartbeatMs);
           heartbeat.unref?.();
         } catch (err) { this.errors.set(c.id, (err as Error).message); drop(4003, "handshake refused"); }
-      } else channel.receive(e.data);
+      } else channel.receive(typeof e.data === "string" ? e.data : new Uint8Array(e.data as ArrayBuffer));
     };
     socket.onclose = () => drop(1000, "closed");
     // A refused upgrade (an acceptor of another protocol answers 426) reaches a WebSocket only as an error.
