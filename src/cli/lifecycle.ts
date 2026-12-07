@@ -57,7 +57,8 @@ async function newWorkspace(home: string, env: Record<string, string | undefined
     if (text) runtimes = { text, found: (Object.keys(r) as (keyof Runtimes)[]).filter((k) => r[k]) };
   }
   // SPACE_MODEL_DEFAULT's built-in `sonnet` names a Claude model; without Claude Code the default runtime's tier stands in for it.
-  const modelDefault = runtimes && !runtimes.found.includes("claude") ? "junior" : undefined;
+  // Skip when only agy was found: agy-cli has no `complete` capability so runtimes.yaml leaves `default:` unset.
+  const modelDefault = runtimes && !runtimes.found.includes("claude") && runtimes.found.some((k) => k !== "agy") ? "junior" : undefined;
   return { envText: newWorkspaceEnv(env, { packagePort: newPackagePort(env, portFree, freePort), modelDefault }), looked: wanted, runtimes };
 }
 
@@ -73,7 +74,7 @@ const init = (installDefaults: boolean) => async (ctx: Ctx, argv: string[]) => {
   if (fresh?.runtimes) {
     await Bun.write(join(ws.home, RUNTIMES_FILE), fresh.runtimes.text);
     err(`[space] runtimes: wrote ${join(ws.home, RUNTIMES_FILE)} with ${fresh.runtimes.found.join(", ")}`);
-  } else if (fresh?.looked) err("[space] runtimes: no agent CLI found (claude, codex, dsh); add one later in Settings, Models");
+  } else if (fresh?.looked) err("[space] runtimes: no agent CLI found (claude, codex, dsh, agy); add one later in Settings, Models");
   // Default apps (src/space/defaults.ts): SPACE_DEFAULT_APPS from the environment or the workspace .env.
   // `init` clones them; `install-defaults` runs their installers after boot, when their space.env exists.
   const env = { ...(await readWorkspaceEnv(ws)), ...ctx.io.env };

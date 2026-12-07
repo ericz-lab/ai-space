@@ -10,7 +10,7 @@ import { spawnCollect } from "./process.ts";
  * and what the model status table looks for (src/space/model/health.ts).
  */
 
-export type Runtimes = Record<"claude" | "codex" | "dsh", string | null>;
+export type Runtimes = Record<"claude" | "codex" | "dsh" | "agy", string | null>;
 export type AgentName = keyof Runtimes;
 
 /** Where the DeepSeek Harness desktop app keeps the `dsh` CLI it ships; it is not on PATH. */
@@ -63,10 +63,14 @@ export async function findRuntimes(env: Record<string, string | undefined> = pro
           : name === "codex" ? /^codex-cli \d+\.\d+\.\d+[^\n]*$/i.test(version)
           : /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/.test(version);
         if (!matches) continue;
-        // The app bundle's path already identifies the harness; another `dsh` must name it in help.
+        // The app bundle's path already identifies the harness; another `dsh` or `agy` must name itself in help.
         if (name === "dsh" && !isHarnessAppCli(path)) {
           const help = await spawnCollect([path, "--help"], { env: withPath({ ...env, HOME: home }, PATH), timeoutMs });
           if (help.code !== 0 || help.timedOut || !/DeepSeek Harness/i.test(help.stdout + help.stderr)) continue;
+        }
+        if (name === "agy") {
+          const help = await spawnCollect([path, "--help"], { env: withPath({ ...env, HOME: home }, PATH), timeoutMs });
+          if (help.code !== 0 || help.timedOut || !/Usage of agy:|Antigravity/i.test(help.stdout + help.stderr)) continue;
         }
         return path;
       } catch {
@@ -75,8 +79,8 @@ export async function findRuntimes(env: Record<string, string | undefined> = pro
     }
     return null;
   };
-  const [claude, codex, dsh] = await Promise.all([one("claude"), one("codex"), one("dsh")]);
-  return { claude, codex, dsh };
+  const [claude, codex, dsh, agy] = await Promise.all([one("claude"), one("codex"), one("dsh"), one("agy")]);
+  return { claude, codex, dsh, agy };
 }
 
 function executableFile(path: string): boolean {
@@ -93,11 +97,13 @@ function executableFile(path: string): boolean {
 export const RUNTIME_ENV = ["SPACE_MODEL_BIN", "SPACE_CHAT_BIN", "SPACE_MODEL_SSH_HOST", "SPACE_MODEL_API_KEY"];
 
 /**
- * `runtimes.yaml` for the agent CLIs found: Claude Code, Codex and DeepSeek Harness, each by its
- * absolute path, so the service runs them whatever PATH its service manager gives it. `default:` is
- * the first runtime found, so a bare model name has a home. The desktop app's CLI is written with
- * `provider: deepseek-account`, the login that ships with it; a `dsh` installed elsewhere follows
- * the configured route (an API key). Undefined when no CLI was found.
+ * `runtimes.yaml` for the agent CLIs found: Claude Code, Codex, DeepSeek Harness and Antigravity
+ * CLI, each by its absolute path, so the service runs them whatever PATH its service manager gives
+ * it. `default:` is the first completion-capable runtime found (Claude Code, Codex, or DeepSeek
+ * Harness); Antigravity CLI supports chat and agent runs only, so when it is the sole CLI found
+ * `default:` is omitted. The desktop app's CLI is written with `provider: deepseek-account`, the
+ * login that ships with it; a `dsh` installed elsewhere follows the configured route (an API key).
+ * Undefined when no CLI was found.
  */
 export function renderRuntimesYaml(r: Runtimes, header: string[]): string | undefined {
   const entries: string[] = [];
@@ -107,7 +113,8 @@ export function renderRuntimesYaml(r: Runtimes, header: string[]): string | unde
     const account = isHarnessAppCli(r.dsh) ? "\n    provider: deepseek-account" : "";
     entries.push(`  dsh:\n    kind: deepseek-harness\n    bin: [${JSON.stringify(r.dsh)}]${account}`);
   }
+  if (r.agy) entries.push(`  agy:\n    kind: agy-cli\n    bin: [${JSON.stringify(r.agy)}]`);
+  if (!entries.length) return undefined;
   const first = (["claude", "codex", "dsh"] as const).find((name) => r[name]);
-  if (!first) return undefined;
-  return [...header, `default: ${first}`, "runtimes:", ...entries, ""].join("\n");
+  return [...header, ...(first ? [`default: ${first}`] : []), "runtimes:", ...entries, ""].join("\n");
 }
