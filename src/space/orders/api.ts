@@ -9,12 +9,12 @@ import { MAX_IMAGE_BYTES, type Order, OrdersError, type Topic, orderLabel, order
  * HTTP surface of the orders (docs/orders.md), the owner's only: an app's token or any other
  * credential is refused (403), and so is a write from another site's page (`guardBrowserWrites`).
  *
- *   GET    /api/orders?archived=1          { topics, sorting, settings, channels, full }: topics most recently active first
- *   POST   /api/orders                     { text, id?, via?, topic?, image?: { mediaType, data } } a typed order (the page)
+ *   GET    /api/orders?archived=1          { topics, sorting, settings, channels, full, director }: topics most recently active first
+ *   POST   /api/orders                     { text, id?, via?, topic?, model?, image?: { mediaType, data } } a typed order (the page)
  *   GET    /api/orders/settings            { topicDays, notify } and the notify channels
  *   PUT    /api/orders/settings            { topicDays?, notify? }
  *   GET    /api/orders/topics/:id          one topic with its orders (and an imported room's transcript)
- *   PATCH  /api/orders/topics/:id          { title?, archived? }
+ *   PATCH  /api/orders/topics/:id          { title?, archived?, model? } (model: null = the Director's setting)
  *   GET    /api/orders/:id                 one order and its topic (a deep link's target)
  *   DELETE /api/orders/:id                 the order and its screenshot's file
  *   POST   /api/orders/:id/move            { topic } or { title } (a new topic); nothing is started
@@ -42,12 +42,14 @@ export type OrdersApiOptions = {
   delegations?: (session: string) => DelegationView[];
   /** `POST /api/orders/import` (orders/import.ts): this Space's data directory and name; absent = 404. */
   imports?: { dataDir: string; spaceName: string; fetch?: typeof fetch };
+  /** The runtime a new Director conversation starts on without a model, for the page's Default (docs/orders.md#the-model-of-a-topic). */
+  directorRuntime?: () => string;
 };
 
 /** The page's typed order: words, and a pasted picture as base64 (about 4/3 of the picture's cap). */
 const MAX_TYPED_BODY = Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 64 * 1024;
 
-export function topicView(t: Topic, extra: { orders?: number; asking?: string[]; delegations?: DelegationView[]; full?: boolean } = {}) {
+export function topicView(t: Topic, extra: { orders?: number; asking?: string[]; delegations?: DelegationView[]; full?: boolean; runtime?: string } = {}) {
   return {
     id: t.id,
     title: t.title,
@@ -58,6 +60,9 @@ export function topicView(t: Topic, extra: { orders?: number; asking?: string[];
     createdAt: new Date(t.createdAt).toISOString(),
     lastActiveAt: new Date(t.lastActiveAt).toISOString(),
     archived: t.archived,
+    model: t.model,
+    // The runtime its conversation runs on: a model for the topic must be one of this runtime's.
+    ...(extra.runtime ? { runtime: extra.runtime } : {}),
     ...(extra.orders !== undefined ? { orders: extra.orders } : {}),
     ...(extra.asking?.length ? { asking: extra.asking } : {}),
     ...(extra.delegations?.length ? { delegations: extra.delegations } : {}),
@@ -76,6 +81,7 @@ export function orderView(o: Order) {
     createdAt: new Date(o.createdAt).toISOString(),
     runId: o.runId,
     routedBy: o.routedBy,
+    ...(o.model ? { model: o.model } : {}),
     url: orderUrl(o.id),
     /** Sorted, and no turn has taken it yet. */
     waiting: o.topicId !== null && o.runId === null,
@@ -102,14 +108,19 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
   };
   const settingsView = () => ({ ok: true, settings: service.settings(), channels: opts.channels?.() ?? [] });
   /** A topic as the page lists it: its orders' count, what it waits on, its delegations, whether full permission is in force. */
-  const listed = (t: Topic, orders: number) => topicView(t, { orders, asking: service.asking(t), full: service.full(t), ...(t.sessionId && opts.delegations ? { delegations: opts.delegations(t.sessionId) } : {}) });
+  const listed = (t: Topic, orders: number) => topicView(t, { orders, asking: service.asking(t), full: service.full(t), runtime: service.sessionRuntime(t), ...(t.sessionId && opts.delegations ? { delegations: opts.delegations(t.sessionId) } : {}) });
+  /** The Director's setting, which a topic without a model of its own follows: its team model, or the runtime it starts on. */
+  const director = () => {
+    const model = opts.team.director().model;
+    return { model, runtime: model ? model.slice(0, model.indexOf("/")) : (opts.directorRuntime?.() ?? null) };
+  };
 
   return {
     "/api/orders": {
       GET: owner((req) => {
         const archived = new URL(req.url).searchParams.get("archived") === "1";
         const topics = store.topics({ archived }).map((t) => listed(t, store.ofTopic(t.id).length));
-        return json({ ...settingsView(), topics, sorting: service.sortingCount(), full: opts.team.director().permission === "full" });
+        return json({ ...settingsView(), topics, sorting: service.sortingCount(), full: opts.team.director().permission === "full", director: director() });
       }),
       POST: owner(async (req) => {
         if (Number(req.headers.get("content-length") ?? 0) > MAX_TYPED_BODY) return error(413, "the order is too large");
@@ -130,12 +141,14 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
         }
         const topic = body.topic === undefined || body.topic === null ? undefined : Number(body.topic);
         if (topic !== undefined && !Number.isInteger(topic)) return error(400, "topic must be a topic id");
+        if (body.model !== undefined && body.model !== null && typeof body.model !== "string") return error(400, "model must be one of this Space's chat models");
         const { order, created } = await service.submit({
           text: typeof body.text === "string" ? body.text : "",
           ...(typeof body.id === "string" ? { clientId: body.id } : {}),
           via: typeof body.via === "string" ? body.via : "type",
           ...(image ? { image } : {}),
           ...(topic !== undefined ? { topicId: topic } : {}),
+          ...(typeof body.model === "string" ? { model: body.model } : {}),
         });
         return json({ ok: true, order: orderView(order), created, url: orderUrl(order.id), label: orderLabel(order.id) }, created ? 201 : 200);
       }),
@@ -187,8 +200,9 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
       }),
       PATCH: owner(async (req) => {
         const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-        if (!body || typeof body !== "object") return error(400, "the body must be JSON { title?, archived? }");
-        return json({ ok: true, topic: topicView(service.renameTopic(idOf(req), body)) });
+        if (!body || typeof body !== "object") return error(400, "the body must be JSON { title?, archived?, model? }");
+        const t = service.renameTopic(idOf(req), body);
+        return json({ ok: true, topic: topicView(t, { runtime: service.sessionRuntime(t) }) });
       }),
     },
 

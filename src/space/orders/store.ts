@@ -63,12 +63,14 @@ const ADDED: [table: string, column: string, decl: string][] = [
   ["order_topics", "summary", "TEXT NOT NULL DEFAULT ''"],
   ["order_topics", "import_key", "TEXT"],
   ["orders", "import_key", "TEXT"],
+  ["order_topics", "model", "TEXT"],
+  ["orders", "model", "TEXT"],
 ];
 
-type TopicRow = { id: number; title: string; session_id: string | null; run_id: string | null; created_at: number; last_active_at: number; state: string; summary: string; archived: number };
-type OrderRow = { id: number; client_id: string; topic_id: number | null; text: string; via: string | null; image_path: string | null; image_mime: string | null; image_bytes: number | null; created_at: number; run_id: string | null; routed_by: string | null };
+type TopicRow = { id: number; title: string; session_id: string | null; run_id: string | null; created_at: number; last_active_at: number; state: string; summary: string; archived: number; model: string | null };
+type OrderRow = { id: number; client_id: string; topic_id: number | null; text: string; via: string | null; image_path: string | null; image_mime: string | null; image_bytes: number | null; created_at: number; run_id: string | null; routed_by: string | null; model: string | null };
 
-export type NewOrder = { clientId: string; text: string; via?: OrderVia; image?: { bytes: Uint8Array; mime: string } };
+export type NewOrder = { clientId: string; text: string; via?: OrderVia; image?: { bytes: Uint8Array; mime: string }; model?: string };
 
 export class OrdersStore {
   readonly imageDir: string;
@@ -107,10 +109,10 @@ export class OrdersStore {
     let row: OrderRow;
     try {
       row = this.db
-        .query<OrderRow, [string, string, string | null, string | null, string | null, number | null, number]>(
-          "INSERT INTO orders (client_id, text, via, image_path, image_mime, image_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *",
+        .query<OrderRow, [string, string, string | null, string | null, string | null, number | null, number, string | null]>(
+          "INSERT INTO orders (client_id, text, via, image_path, image_mime, image_bytes, created_at, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
         )
-        .get(input.clientId, input.text, input.via ?? null, path, input.image?.mime ?? null, input.image?.bytes.byteLength ?? null, this.now())!;
+        .get(input.clientId, input.text, input.via ?? null, path, input.image?.mime ?? null, input.image?.bytes.byteLength ?? null, this.now(), input.model ?? null)!;
     } catch (e) {
       if (path) await rm(path, { force: true });
       // The same id arrived twice at once: the first one is the order.
@@ -208,10 +210,11 @@ export class OrdersStore {
     return this.db.query<{ session_id: string }, []>("SELECT session_id FROM order_topics WHERE archived = 0 AND session_id IS NOT NULL").all().map((r) => r.session_id);
   }
 
-  patchTopic(id: number, patch: Partial<Pick<Topic, "title" | "sessionId" | "runId" | "state" | "summary" | "archived" | "lastActiveAt">>): Topic | undefined {
-    const cols: Record<string, string> = { title: "title", sessionId: "session_id", runId: "run_id", state: "state", summary: "summary", archived: "archived", lastActiveAt: "last_active_at" };
+  patchTopic(id: number, patch: Partial<Pick<Topic, "title" | "sessionId" | "runId" | "state" | "summary" | "archived" | "lastActiveAt" | "model">>): Topic | undefined {
+    const cols: Record<string, string> = { title: "title", sessionId: "session_id", runId: "run_id", state: "state", summary: "summary", archived: "archived", lastActiveAt: "last_active_at", model: "model" };
     const sets: string[] = [];
     const values: (string | number | null)[] = [];
+    // `model: null` is a value (back to the Director's setting); only undefined leaves a column alone.
     for (const [k, v] of Object.entries(patch)) {
       if (v === undefined || !cols[k]) continue;
       sets.push(`${cols[k]} = ?`);
@@ -315,7 +318,7 @@ export class OrdersStore {
 }
 
 function topicOf(r: TopicRow): Topic {
-  return { id: r.id, title: r.title, sessionId: r.session_id, runId: r.run_id, createdAt: r.created_at, lastActiveAt: r.last_active_at, state: r.state as TopicState, summary: r.summary ?? "", archived: r.archived === 1 };
+  return { id: r.id, title: r.title, sessionId: r.session_id, runId: r.run_id, createdAt: r.created_at, lastActiveAt: r.last_active_at, state: r.state as TopicState, summary: r.summary ?? "", archived: r.archived === 1, model: r.model ?? null };
 }
 
 function orderOf(r: OrderRow): Order {
@@ -331,5 +334,6 @@ function orderOf(r: OrderRow): Order {
     createdAt: r.created_at,
     runId: r.run_id,
     routedBy: r.routed_by as RoutedBy | null,
+    model: r.model ?? null,
   };
 }

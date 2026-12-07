@@ -10,7 +10,8 @@ import type { Key } from "./messages.ts";
 
 type T = (key: Key, vars?: Record<string, string | number>) => string;
 
-const reasonKey = (u: NonNullable<ModelChoice["unavailable"]>): Key => (u === "offline" ? "models.offline" : "models.signedOut");
+/** The words for why a choice is greyed. */
+export const reasonKey = (u: NonNullable<ModelChoice["unavailable"]>): Key => (u === "offline" ? "models.offline" : "models.signedOut");
 
 export function ChoiceOption({ o, label, t }: { o: Pick<ModelChoice, "value" | "unavailable">; label: string; t: T }) {
   return (

@@ -48,7 +48,10 @@ function scripted(opts: { noSteer?: boolean; steer?: (turn: Turn, input: SteerIn
 type Turn = { turn: ChatTurn; cb: ChatCallbacks; steered: SteerInput[]; end: (reply?: string, sid?: string) => void };
 
 /** The orders service over a real run registry, the chat route stood in by a starter of scripted turns. */
-function harness(opts: { decide?: (prompt: string) => Promise<string | undefined> | string | undefined; noSteer?: boolean; steer?: (turn: Turn, input: SteerInput) => void; sortTimeoutMs?: number; db?: Database; data?: string } = {}) {
+/** The chat models a topic may take in the harness: two runtimes, as the team route offers them. */
+const MODELS = [{ value: "claude/advanced", runtime: "claude" }, { value: "claude/basic", runtime: "claude" }, { value: "codex/intermediate", runtime: "codex" }];
+
+function harness(opts: { decide?: (prompt: string) => Promise<string | undefined> | string | undefined; noSteer?: boolean; steer?: (turn: Turn, input: SteerInput) => void; sortTimeoutMs?: number; db?: Database; data?: string; sessionRuntimes?: Record<string, string> } = {}) {
   const db = opts.db ?? new Database(":memory:");
   const data = opts.data ?? tempDir();
   const store = new OrdersStore(db, { dataDir: data });
@@ -83,6 +86,9 @@ function harness(opts: { decide?: (prompt: string) => Promise<string | undefined
     publish: (name, d) => events.push({ name, data: d }),
     notify: async (n) => { notes.push(n); },
     channels: () => ["default", "phone"],
+    modelOptions: () => MODELS,
+    // The chat sessions' record of a session's runtime; a test names the ones it needs.
+    sessionRuntime: (sid) => opts.sessionRuntimes?.[sid],
     sortTimeoutMs: opts.sortTimeoutMs ?? 1000,
     log: () => {},
   });
@@ -556,5 +562,166 @@ describe("capture target and routes", () => {
     for (const [path, method, params] of [["/api/orders", "GET", {}], ["/api/orders/2/image", "GET", { id: "2" }], ["/api/orders", "POST", {}], ["/api/orders/settings", "PUT", {}]] as const) {
       expect((await call(path, method, method === "GET" ? undefined : { text: "x" }, params)).status).toBe(403);
     }
+  });
+});
+
+describe("a topic's model", () => {
+  const routesOf = (h: ReturnType<typeof harness>) => {
+    const routes = createOrdersRoutes({ service: h.service, store: h.store, team: h.team, directorRuntime: () => "claude" });
+    return (path: string, method: string, body?: unknown, params: Record<string, string> = {}) => {
+      const key = Object.keys(routes).find((k) => new RegExp(`^${k.replace(/:[a-z]+/g, "[^/]+")}$`).test(path.split("?")[0]!))!;
+      return routes[key]![method as "GET"]!(Object.assign(new Request(`http://space.local${path}`, { method, ...(body !== undefined ? { body: JSON.stringify(body), headers: { "content-type": "application/json" } } : {}) }), { params }));
+    };
+  };
+
+  test("an older database gains the model columns on both tables, null for what was there", async () => {
+    const db = new Database(":memory:");
+    db.exec("CREATE TABLE order_topics (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, session_id TEXT, created_at INTEGER NOT NULL, last_active_at INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'working', archived INTEGER NOT NULL DEFAULT 0)");
+    db.exec("CREATE TABLE orders (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL UNIQUE, topic_id INTEGER, text TEXT NOT NULL, via TEXT, image_path TEXT, image_mime TEXT, image_bytes INTEGER, created_at INTEGER NOT NULL, run_id TEXT, routed_by TEXT)");
+    db.exec("INSERT INTO order_topics (title, created_at, last_active_at) VALUES ('old', 1, 1)");
+    db.exec("INSERT INTO orders (client_id, topic_id, text, created_at) VALUES ('c', 1, 'old order', 1)");
+    const store = new OrdersStore(db, { dataDir: tempDir() });
+    new OrdersStore(db, { dataDir: tempDir() }); // a second open changes nothing
+    expect(store.topic(1)!.model).toBeNull();
+    expect(store.get(1)!.model).toBeNull();
+    expect(store.patchTopic(1, { model: "claude/basic" })!.model).toBe("claude/basic");
+    expect(store.patchTopic(1, { model: null })!.model).toBeNull();
+    expect((await store.add({ clientId: uuid(), text: "new", model: "codex/intermediate" })).order.model).toBe("codex/intermediate");
+  });
+
+  test("PATCH sets a topic's model, null puts it back, an unknown one or another runtime than the conversation's is refused", async () => {
+    const h = harness({ sessionRuntimes: { "sid-c": "claude" } });
+    const call = routesOf(h);
+    const topic = h.store.addTopic("Plain");
+    const patch = (id: number, body: unknown) => call(`/api/orders/topics/${id}`, "PATCH", body, { id: String(id) });
+    const ok = await patch(topic.id, { model: "codex/intermediate" });
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { topic: { model: string | null } }).topic.model).toBe("codex/intermediate");
+    expect(h.store.topic(topic.id)!.model).toBe("codex/intermediate");
+    expect((await patch(topic.id, { model: null })).status).toBe(200);
+    expect(h.store.topic(topic.id)!.model).toBeNull();
+    const unknown = await patch(topic.id, { model: "claude/ultra" });
+    expect(unknown.status).toBe(400);
+    expect(((await unknown.json()) as { error: string }).error).toContain("claude/advanced, claude/basic, codex/intermediate");
+    expect((await patch(topic.id, { model: 7 })).status).toBe(400);
+    expect(h.store.topic(topic.id)!.model).toBeNull();
+    // A topic with a conversation on Claude takes Claude's models only: the chat route cannot switch a session's runtime.
+    const talked = h.store.addTopic("Talked");
+    h.store.patchTopic(talked.id, { sessionId: "sid-c" });
+    const other = await patch(talked.id, { model: "codex/intermediate" });
+    expect(other.status).toBe(400);
+    expect(((await other.json()) as { error: string }).error).toContain("runs on claude");
+    expect((await patch(talked.id, { model: "claude/basic" })).status).toBe(200);
+    // The views carry the model and the conversation's runtime; the list names the Director's setting.
+    const list = (await (await call("/api/orders", "GET")).json()) as { topics: { id: number; model: string | null; runtime?: string }[]; director: unknown };
+    expect(list.topics.find((t) => t.id === talked.id)).toMatchObject({ model: "claude/basic", runtime: "claude" });
+    expect(list.topics.find((t) => t.id === topic.id)).toMatchObject({ model: null });
+    expect(list.topics.find((t) => t.id === topic.id)!.runtime).toBeUndefined();
+    expect(list.director).toEqual({ model: null, runtime: "claude" });
+    h.team.update("director", { model: "codex/intermediate" });
+    expect(((await (await call("/api/orders", "GET")).json()) as { director: unknown }).director).toEqual({ model: "codex/intermediate", runtime: "codex" });
+  });
+
+  test("a new order's model lands on the topic it is sorted into, new or existing; an order without one leaves the topic's alone", async () => {
+    let answer = '{"new": "Weather"}';
+    const h = harness({ decide: () => answer });
+    const call = routesOf(h);
+    const post = (body: Record<string, unknown>) => call("/api/orders", "POST", { id: uuid(), ...body });
+    const created = await post({ text: "weather tomorrow?", model: "codex/intermediate" });
+    expect(created.status).toBe(201);
+    expect(((await created.json()) as { order: { model?: string } }).order.model).toBe("codex/intermediate");
+    await h.service.idle();
+    expect(h.store.topic(1)!.model).toBe("codex/intermediate");
+    expect(h.bodies[0]!.model).toBe("codex/intermediate");
+    h.turns[0]!.end("Sunny.");
+    await h.service.idle();
+    // An order without a model, sorted into the topic: its model stays.
+    answer = '{"continue": 1}';
+    await post({ text: "and the day after?" });
+    await h.service.idle();
+    expect(h.store.topic(1)!.model).toBe("codex/intermediate");
+    h.turns[1]!.end("Rain.");
+    await h.service.idle();
+    // One with a model, sorted into the existing topic: the topic takes it.
+    await post({ text: "and the weekend?", model: "claude/basic" });
+    await h.service.idle();
+    expect(h.store.topic(1)!.model).toBe("claude/basic");
+    expect(h.bodies[2]).toMatchObject({ sessionId: "sid-1", model: "claude/basic" });
+    // Refused before anything is stored: an unknown model, or one that is not text.
+    expect((await post({ text: "x", model: "nope/basic" })).status).toBe(400);
+    expect((await post({ text: "x", model: 3 })).status).toBe(400);
+    expect(h.store.unsorted()).toEqual([]);
+  });
+
+  test("an order sorted into a topic whose conversation runs on another runtime leaves the topic's model", async () => {
+    const h = harness({ decide: () => '{"continue": 1}', sessionRuntimes: { "sid-1": "claude" } });
+    await h.service.submit({ clientId: uuid(), text: "first" });
+    await h.service.idle();
+    h.turns[0]!.end("ok");
+    await h.service.idle();
+    await h.service.submit({ clientId: uuid(), text: "and now on codex", model: "codex/intermediate" });
+    await h.service.idle();
+    expect(h.store.get(2)!.model).toBe("codex/intermediate");
+    expect(h.store.topic(1)!.model).toBeNull();
+    expect(h.bodies[1]).toMatchObject({ sessionId: "sid-1" });
+    expect(h.bodies[1]!.model).toBeUndefined();
+    // Filed in that topic by the person, the same choice is refused outright.
+    await expect(h.service.submit({ clientId: uuid(), text: "x", topicId: 1, model: "codex/intermediate" })).rejects.toThrow("runs on claude");
+  });
+
+  test("the model a turn starts with: the topic's, else the Director's for a new conversation, else none on a session", async () => {
+    const h = harness({ decide: () => '{"continue": 1}' });
+    h.team.update("director", { model: "claude/advanced" });
+    // A new conversation without a topic model: the Director's team model.
+    await h.service.submit({ clientId: uuid(), text: "first" });
+    await h.service.idle();
+    expect(h.bodies[0]).toMatchObject({ model: "claude/advanced" });
+    expect(h.bodies[0]!.sessionId).toBeUndefined();
+    h.turns[0]!.end("ok", "sid-m");
+    await h.service.idle();
+    // A session and no topic model: nothing, the session keeps the model it ran on.
+    await h.service.submit({ clientId: uuid(), text: "second" });
+    await h.service.idle();
+    expect(h.bodies[1]).toMatchObject({ sessionId: "sid-m" });
+    expect(h.bodies[1]!.model).toBeUndefined();
+    h.turns[1]!.end("ok", "sid-m");
+    await h.service.idle();
+    // A session and a topic model: the topic's, with the session.
+    h.service.renameTopic(1, { model: "claude/basic" });
+    await h.service.submit({ clientId: uuid(), text: "third" });
+    await h.service.idle();
+    expect(h.bodies[2]).toMatchObject({ sessionId: "sid-m", model: "claude/basic" });
+    h.turns[2]!.end("ok", "sid-m");
+    await h.service.idle();
+    // A new topic with its own model: the topic's, not the Director's.
+    const fresh = h.store.addTopic("Fresh");
+    h.service.renameTopic(fresh.id, { model: "codex/intermediate" });
+    await h.service.submit({ clientId: uuid(), text: "elsewhere", topicId: fresh.id });
+    await h.service.idle();
+    expect(h.bodies[3]).toMatchObject({ model: "codex/intermediate" });
+    expect(h.bodies[3]!.sessionId).toBeUndefined();
+  });
+
+  test("a model chosen while a turn runs waits for the next turn: an order steered into the running one changes nothing", async () => {
+    const h = harness({ decide: () => '{"continue": 1}' });
+    await h.service.submit({ clientId: uuid(), text: "first" });
+    await h.service.idle();
+    expect(h.bodies[0]!.model).toBeUndefined();
+    const running = h.store.topic(1)!.runId!;
+    h.service.renameTopic(1, { model: "claude/basic" });
+    await h.service.submit({ clientId: uuid(), text: "and this", model: "claude/advanced" });
+    await h.service.idle();
+    // Steered in: no new turn, the running one is the same run, and the chat route was not called again.
+    expect(h.bodies).toHaveLength(1);
+    expect(h.turns[0]!.steered).toHaveLength(1);
+    expect(h.store.get(2)!.runId).toBe(running);
+    expect(h.runs.get(running)!.status).toBe("running");
+    // The order's model became the topic's; the next turn starts with it.
+    expect(h.store.topic(1)!.model).toBe("claude/advanced");
+    h.turns[0]!.end("ok", "sid-s");
+    await h.service.idle();
+    await h.service.submit({ clientId: uuid(), text: "next" });
+    await h.service.idle();
+    expect(h.bodies[1]).toMatchObject({ sessionId: "sid-s", model: "claude/advanced" });
   });
 });

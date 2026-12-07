@@ -73,3 +73,14 @@ test("the Director's status line is hidden while it is still being written", () 
   expect(liveWords("See 〔this〕 and [that](x)")).toBe("See 〔this〕 and [that](x)");
   expect(personWords("〔Order #12 · spoken〕\nfix it")).toBe("fix it");
 });
+
+test("in a delegate's run, a message the delegation recorded is the delegator's, any other the person's", () => {
+  const steps = [
+    { id: "steer:1", kind: "steer" as const, name: "", text: "also the footer", output: "", state: "completed" as const },
+    { id: "steer:2", kind: "steer" as const, name: "", text: "use the blue one", output: "", state: "completed" as const },
+  ];
+  const html = render(h(RunSteps, { steps, live: true, steerBy: (s: string) => (s === "also the footer" ? "Director" : "You") }));
+  expect(html).toContain("↳ Director</b> also the footer");
+  expect(html).toContain("↳ You</b> use the blue one");
+  expect(render(h(RunSteps, { steps, live: true, steerBy: "Director" }))).not.toContain("↳ You");
+});

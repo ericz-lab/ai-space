@@ -721,8 +721,13 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     },
     publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
   });
+  // The models a team member, and an order topic, may take: this Space's chat runtimes and tiers.
+  const chatModelOptions = () => runtimes.tierOptions().filter((o) => o.capabilities.chat).map(({ value, runtime, tier, model, unavailable }) => ({ value, runtime, tier, model, ...(unavailable ? { unavailable } : {}) }));
   const orders = new OrdersService({
     delegations,
+    modelOptions: chatModelOptions,
+    // A topic's conversation keeps its runtime: the chat route refuses another one on a session.
+    sessionRuntime: (sid) => sessions.get(DIRECTOR_ID, sid)?.runtime ?? undefined,
     store: ordersStore,
     team,
     runs: agentRuns,
@@ -885,11 +890,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // The direct origin's probe (docs/router.md#the-direct-origin): through the router only, CORS for the panels allowed to ask.
       ["public", createDirectProbeRoutes({ spaceId: packageStore.spaceId, routerKey, allowed: directOriginRule({ connections: () => packageConnections.list(), panelHost: config.router.panelHost, extra: config.router.direct?.origins }) })],
       ["owner", feedbackRoutes],
-      ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name } })],
+      ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_ID)?.runtime ?? "" })],
       ["owner", createTeamRoutes({
         team,
         callerApp,
-        modelOptions: () => runtimes.tierOptions().filter((o) => o.capabilities.chat).map(({ value, runtime, tier, model, unavailable }) => ({ value, runtime, tier, model, ...(unavailable ? { unavailable } : {}) })),
+        modelOptions: chatModelOptions,
         // The agents a member may be: this Space's own and its apps', and its peers' with whether this Space may run them there.
         agents: () => [
           ...builtinAgentViews().map((v) => ({ id: v.id, title: v.title, description: v.description ?? "", builtin: true })),
