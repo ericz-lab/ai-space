@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#1e3a8a"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e0f2fe"/><stop offset="1" stop-color="#93c5fd"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <rect x="1" y="1" width="62" height="62" rx="13" fill="none" stroke="#fff" stroke-opacity=".12"/>
+  <!-- A monitor on a stand, a pointer on its screen. -->
+  <rect x="12" y="15" width="40" height="27" rx="3.5" fill="#0b1220"/>
+  <rect x="15" y="18" width="34" height="21" rx="1.5" fill="url(#screen)"/>
+  <path d="M30 23 L30 34 L33 31 L35.5 36 L37.5 35 L35 30 L39 30 Z" fill="#0b1220"/>
+  <rect x="29" y="42" width="6" height="6" fill="#cbd5e1"/>
+  <rect x="22" y="48" width="20" height="3.5" rx="1.75" fill="#e2e8f0"/>
+</svg>

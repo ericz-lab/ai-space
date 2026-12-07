@@ -1,0 +1,103 @@
+import { isOn, parseIdle } from "../terminal/config.ts";
+
+/**
+ * Desktop configuration: `SPACE_DESKTOP_*` in the workspace .env (docs/desktop.md#configuration).
+ *
+ *   SPACE_DESKTOP_ENABLED=1             off by default: a screen over HTTP is opt-in
+ *   SPACE_DESKTOP_MODES=video,pictures  what this host offers; video also needs an H.264 encoder
+ *   SPACE_DESKTOP_MAX_WIDTH=1920        the picture is scaled down to this
+ *   SPACE_DESKTOP_FPS=30                most frames per second in video
+ *   SPACE_DESKTOP_BITRATE=8M            video bitrate on a local path
+ *   SPACE_DESKTOP_VIEW_ONLY=1           watch only: input is never injected
+ *   SPACE_DESKTOP_PASSPHRASE=…          typed in the viewer before a session opens
+ *   SPACE_DESKTOP_IDLE=30m              a session with no input for this long is closed; 0 = never
+ *   SPACE_DESKTOP_MAX_SESSIONS=2        open sessions (and unredeemed tickets) at the same time
+ *
+ * The viewer never chooses the screen, the encoder or the limits: everything comes from here.
+ */
+
+export type DesktopMode = "video" | "pictures";
+
+export type DesktopConfig = {
+  enabled: boolean;
+  modes: DesktopMode[];
+  maxWidth: number;
+  fps: number;
+  /** Video bitrate on a local path, kbit/s. */
+  bitrateKbps: number;
+  viewOnly: boolean;
+  passphrase: string;
+  idleMs: number;
+  maxSessions: number;
+};
+
+export const DEFAULT_DESKTOP_IDLE_MS = 30 * 60_000;
+export const DEFAULT_DESKTOP_MAX_SESSIONS = 2;
+/** What a path through the hub's channel uses at most (docs/desktop.md#bitrate). */
+export const CHANNEL_BITRATE_KBPS = 1000;
+export const CHANNEL_MAX_WIDTH = 1280;
+
+export type DesktopLoad = { config: DesktopConfig; warnings: string[] };
+
+export function loadDesktopConfig(env: Record<string, string | undefined> = process.env): DesktopLoad {
+  const warnings: string[] = [];
+  const int = (name: string, raw: string | undefined, min: number, max: number, def: number): number => {
+    const v = raw?.trim();
+    if (!v) return def;
+    const n = Number(v);
+    if (Number.isInteger(n) && n >= min && n <= max) return n;
+    warnings.push(`${name} must be an integer from ${min} to ${max}; using ${def}`);
+    return def;
+  };
+
+  let modes: DesktopMode[] = ["video", "pictures"];
+  const rawModes = env.SPACE_DESKTOP_MODES?.trim();
+  if (rawModes) {
+    const list = rawModes.split(/[\s,]+/).filter(Boolean);
+    const known = list.filter((m): m is DesktopMode => m === "video" || m === "pictures");
+    if (known.length && known.length === list.length) modes = [...new Set(known)];
+    else warnings.push(`SPACE_DESKTOP_MODES "${rawModes}" names something other than video and pictures; using video,pictures`);
+  }
+
+  let bitrateKbps = 8000;
+  const rawRate = env.SPACE_DESKTOP_BITRATE?.trim();
+  if (rawRate) {
+    const k = parseBitrate(rawRate);
+    if (k !== undefined) bitrateKbps = k;
+    else warnings.push(`SPACE_DESKTOP_BITRATE "${rawRate}" is not a bitrate from 200k to 50M; using 8M`);
+  }
+
+  let idleMs = DEFAULT_DESKTOP_IDLE_MS;
+  try {
+    idleMs = parseIdle(env.SPACE_DESKTOP_IDLE);
+  } catch {
+    warnings.push(`SPACE_DESKTOP_IDLE "${env.SPACE_DESKTOP_IDLE}" is not a duration (30m, 2h, 90s, 0); using 30m`);
+  }
+
+  const passphrase = env.SPACE_DESKTOP_PASSPHRASE ?? "";
+  if (passphrase && passphrase.length < 8) warnings.push("SPACE_DESKTOP_PASSPHRASE is shorter than 8 characters");
+
+  return {
+    config: {
+      enabled: isOn(env.SPACE_DESKTOP_ENABLED),
+      modes,
+      maxWidth: int("SPACE_DESKTOP_MAX_WIDTH", env.SPACE_DESKTOP_MAX_WIDTH, 320, 7680, 1920),
+      fps: int("SPACE_DESKTOP_FPS", env.SPACE_DESKTOP_FPS, 1, 60, 30),
+      bitrateKbps,
+      viewOnly: isOn(env.SPACE_DESKTOP_VIEW_ONLY),
+      passphrase,
+      idleMs,
+      maxSessions: int("SPACE_DESKTOP_MAX_SESSIONS", env.SPACE_DESKTOP_MAX_SESSIONS, 1, 16, DEFAULT_DESKTOP_MAX_SESSIONS),
+    },
+    warnings,
+  };
+}
+
+/** `8M`, `1500k`, or plain kbit/s; undefined outside 200k..50M. */
+export function parseBitrate(raw: string): number | undefined {
+  const m = raw.trim().match(/^(\d+(?:\.\d+)?)\s*([kKmM])?$/);
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  const kbps = Math.round(m[2]?.toLowerCase() === "m" ? n * 1000 : n);
+  return kbps >= 200 && kbps <= 50_000 ? kbps : undefined;
+}

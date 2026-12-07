@@ -1,0 +1,428 @@
+#!/usr/bin/python3
+"""
+The desktop's host helper on Linux (docs/desktop.md#shape): one process per session that owns the
+capture, the encoders and input injection.
+
+Wayland: an xdg-desktop-portal RemoteDesktop session with a ScreenCast stream in it, so the screen
+and the input belong to one grant; the PipeWire stream is read with `pipewiresrc` on the fd the portal
+hands out, and input goes through the same session's Notify* calls. X11: `ximagesrc`, view only for
+now (input through XTest is a later step).
+
+One pipeline, two branches after scaling: video (H.264) and pictures (JPEG); the viewer's mode opens
+one valve and closes the other, so changing mode needs no new grant. A `hold` valve before the
+branches drops capture frames while the viewer's acknowledgements are behind: nothing is encoded that
+cannot be sent, and the H.264 reference chain stays whole.
+
+stdout: records of 1 byte kind, 4 bytes big-endian length, payload.
+  kind 1, frame: 1 byte branch (1 video, 2 pictures), 1 byte flags (bit 0 keyframe), 8 bytes capture
+          time in milliseconds (float64, big-endian), the encoded data
+  kind 2, event: JSON ({"type":"ready",...}, {"type":"error","error":...}, {"type":"closed","reason":...})
+stdin: JSON lines: {"type":"pointer","x":0..1,"y":0..1,"buttons":n}, {"type":"wheel","dx","dy"},
+  {"type":"key","code","key","down"}, {"type":"mode","mode":"video"|"pictures"}, {"type":"hold"},
+  {"type":"go"}, {"type":"keyframe"}, {"type":"quit"}
+
+Run by the system Python (PyGObject and GStreamer come from the distribution, never from a virtualenv).
+"""
+
+import argparse
+import json
+import os
+import secrets
+import struct
+import sys
+import time
+
+import gi
+
+gi.require_version("Gst", "1.0")
+from gi.repository import Gio, GLib, Gst  # noqa: E402
+
+PORTAL = "org.freedesktop.portal.Desktop"
+PORTAL_PATH = "/org/freedesktop/portal/desktop"
+RD = "org.freedesktop.portal.RemoteDesktop"
+SC = "org.freedesktop.portal.ScreenCast"
+REQUEST = "org.freedesktop.portal.Request"
+SESSION = "org.freedesktop.portal.Session"
+DIALOG_TIMEOUT_S = 90
+
+OUT = sys.stdout.buffer
+
+
+def record(kind, payload):
+    OUT.write(struct.pack(">BI", kind, len(payload)))
+    OUT.write(payload)
+    OUT.flush()
+
+
+def event(obj):
+    record(2, json.dumps(obj).encode())
+
+
+def fail(message, code=2):
+    event({"type": "error", "error": message})
+    sys.exit(code)
+
+
+# ------------------------------------------------------------------ portal
+
+
+class Portal:
+    """The RemoteDesktop + ScreenCast session, opened through the portal's request/response calls."""
+
+    def __init__(self, loop):
+        self.loop = loop
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.sender = self.bus.get_unique_name()[1:].replace(".", "_")
+        self.session = None
+        self.node = None
+        self.size = None
+        self.devices = 0
+
+    def _request(self, iface, method, args_fn, label):
+        """Call a portal method that answers through a Request object, and wait for its Response."""
+        token = "space" + secrets.token_hex(6)
+        path = f"/org/freedesktop/portal/desktop/request/{self.sender}/{token}"
+        result = {}
+
+        def on_response(_c, _s, _p, _i, _sig, params):
+            code, results = params.unpack()
+            result["code"] = code
+            result["results"] = results
+            self.loop.quit()
+
+        sub = self.bus.signal_subscribe(PORTAL, REQUEST, "Response", path, None, Gio.DBusSignalFlags.NO_MATCH_RULE, on_response)
+        timer = GLib.timeout_add_seconds(DIALOG_TIMEOUT_S, self.loop.quit)
+        try:
+            self.bus.call_sync(PORTAL, PORTAL_PATH, iface, method, args_fn(token), None, Gio.DBusCallFlags.NONE, -1, None)
+            self.loop.run()
+        finally:
+            self.bus.signal_unsubscribe(sub)
+            GLib.source_remove(timer) if "code" in result else None
+        if "code" not in result:
+            fail(f"{label}: nobody answered the screen-sharing dialog on the machine")
+        if result["code"] == 1:
+            fail(f"{label}: screen sharing was declined on the machine")
+        if result["code"] != 0:
+            fail(f"{label}: the portal refused (code {result['code']}); is the screen locked?")
+        return result["results"]
+
+    def open(self, token_file, view_only):
+        res = self._request(RD, "CreateSession", lambda t: GLib.Variant("(a{sv})", ({"handle_token": GLib.Variant("s", t), "session_handle_token": GLib.Variant("s", "space" + secrets.token_hex(6))},)), "create session")
+        self.session = res["session_handle"]
+
+        restore = ""
+        try:
+            with open(token_file) as f:
+                restore = f.read().strip()
+        except OSError:
+            pass
+
+        def select_devices(t):
+            opts = {"handle_token": GLib.Variant("s", t), "types": GLib.Variant("u", 0 if view_only else 3), "persist_mode": GLib.Variant("u", 2)}
+            if restore:
+                opts["restore_token"] = GLib.Variant("s", restore)
+            return GLib.Variant("(oa{sv})", (self.session, opts))
+
+        self._request(RD, "SelectDevices", select_devices, "select devices")
+        # Monitor, one, cursor drawn into the picture (2 = embedded).
+        self._request(SC, "SelectSources", lambda t: GLib.Variant("(oa{sv})", (self.session, {"handle_token": GLib.Variant("s", t), "types": GLib.Variant("u", 1), "multiple": GLib.Variant("b", False), "cursor_mode": GLib.Variant("u", 2)})), "select sources")
+        res = self._request(RD, "Start", lambda t: GLib.Variant("(osa{sv})", (self.session, "", {"handle_token": GLib.Variant("s", t)})), "start")
+        streams = res.get("streams") or []
+        if not streams:
+            fail("the portal gave no screen")
+        self.node, props = streams[0]
+        self.size = props.get("size")
+        self.devices = res.get("devices", 0)
+        new_token = res.get("restore_token")
+        if new_token:
+            # Good once: each session keeps the one the portal handed back.
+            os.makedirs(os.path.dirname(token_file), exist_ok=True)
+            tmp = token_file + ".tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(new_token)
+            os.replace(tmp, token_file)
+
+        self.bus.signal_subscribe(PORTAL, SESSION, "Closed", self.session, None, Gio.DBusSignalFlags.NONE, lambda *a: closed("the screen-sharing session was closed on the machine"))
+
+        reply, fds = self.bus.call_with_unix_fd_list_sync(PORTAL, PORTAL_PATH, SC, "OpenPipeWireRemote", GLib.Variant("(oa{sv})", (self.session, {})), GLib.VariantType("(h)"), Gio.DBusCallFlags.NONE, -1, None, None)
+        return fds.get(reply.unpack()[0])
+
+    def notify(self, method, fmt, *args):
+        if not self.session:
+            return
+        self.bus.call(PORTAL, PORTAL_PATH, RD, method, GLib.Variant(fmt, (self.session, {}) + args), None, Gio.DBusCallFlags.NONE, -1, None, None, None)
+
+    def close(self):
+        if self.session:
+            try:
+                self.bus.call_sync(PORTAL, self.session, SESSION, "Close", None, None, Gio.DBusCallFlags.NONE, 2000, None)
+            except GLib.Error:
+                pass
+
+
+# ------------------------------------------------------------------ input
+
+# DOM KeyboardEvent.code -> Linux evdev key code (input-event-codes.h).
+EVDEV = {
+    "Escape": 1, "Digit1": 2, "Digit2": 3, "Digit3": 4, "Digit4": 5, "Digit5": 6, "Digit6": 7, "Digit7": 8, "Digit8": 9, "Digit9": 10, "Digit0": 11,
+    "Minus": 12, "Equal": 13, "Backspace": 14, "Tab": 15, "KeyQ": 16, "KeyW": 17, "KeyE": 18, "KeyR": 19, "KeyT": 20, "KeyY": 21, "KeyU": 22,
+    "KeyI": 23, "KeyO": 24, "KeyP": 25, "BracketLeft": 26, "BracketRight": 27, "Enter": 28, "ControlLeft": 29, "KeyA": 30, "KeyS": 31,
+    "KeyD": 32, "KeyF": 33, "KeyG": 34, "KeyH": 35, "KeyJ": 36, "KeyK": 37, "KeyL": 38, "Semicolon": 39, "Quote": 40, "Backquote": 41,
+    "ShiftLeft": 42, "Backslash": 43, "KeyZ": 44, "KeyX": 45, "KeyC": 46, "KeyV": 47, "KeyB": 48, "KeyN": 49, "KeyM": 50, "Comma": 51,
+    "Period": 52, "Slash": 53, "ShiftRight": 54, "NumpadMultiply": 55, "AltLeft": 56, "Space": 57, "CapsLock": 58,
+    "F1": 59, "F2": 60, "F3": 61, "F4": 62, "F5": 63, "F6": 64, "F7": 65, "F8": 66, "F9": 67, "F10": 68, "NumLock": 69, "ScrollLock": 70,
+    "Numpad7": 71, "Numpad8": 72, "Numpad9": 73, "NumpadSubtract": 74, "Numpad4": 75, "Numpad5": 76, "Numpad6": 77, "NumpadAdd": 78,
+    "Numpad1": 79, "Numpad2": 80, "Numpad3": 81, "Numpad0": 82, "NumpadDecimal": 83, "IntlBackslash": 86, "F11": 87, "F12": 88,
+    "NumpadEnter": 96, "ControlRight": 97, "NumpadDivide": 98, "PrintScreen": 99, "AltRight": 100, "Home": 102, "ArrowUp": 103,
+    "PageUp": 104, "ArrowLeft": 105, "ArrowRight": 106, "End": 107, "ArrowDown": 108, "PageDown": 109, "Insert": 110, "Delete": 111,
+    "Pause": 119, "MetaLeft": 125, "MetaRight": 126, "ContextMenu": 127,
+}
+# DOM MouseEvent.buttons bits -> BTN_LEFT, BTN_RIGHT, BTN_MIDDLE.
+BUTTONS = ((1, 0x110), (2, 0x111), (4, 0x112))
+
+
+class Input:
+    def __init__(self, portal, view_only):
+        self.portal = portal
+        self.view_only = view_only or not (portal.devices & 3)
+        self.buttons = 0
+
+    def handle(self, m):
+        if self.view_only:
+            return
+        t = m.get("type")
+        p = self.portal
+        if t == "pointer" and p.size:
+            w, h = p.size
+            x = min(max(float(m.get("x", 0)), 0.0), 1.0) * (w - 1)
+            y = min(max(float(m.get("y", 0)), 0.0), 1.0) * (h - 1)
+            p.notify("NotifyPointerMotionAbsolute", "(oa{sv}udd)", p.node, x, y)
+            buttons = int(m.get("buttons", 0))
+            for bit, code in BUTTONS:
+                if (buttons ^ self.buttons) & bit:
+                    p.notify("NotifyPointerButton", "(oa{sv}iu)", code, 1 if buttons & bit else 0)
+            self.buttons = buttons
+        elif t == "wheel":
+            dx, dy = float(m.get("dx", 0)), float(m.get("dy", 0))
+            # Discrete steps feel like a mouse wheel in every application; a trackpad's small deltas round to at least one.
+            for axis, d in ((0, dy), (1, dx)):
+                if d:
+                    steps = int(d / 100) or (1 if d > 0 else -1)
+                    p.notify("NotifyPointerAxisDiscrete", "(oa{sv}ui)", axis, steps)
+        elif t == "key":
+            down = 1 if m.get("down") else 0
+            code = EVDEV.get(str(m.get("code", "")))
+            if code is not None:
+                p.notify("NotifyKeyboardKeycode", "(oa{sv}iu)", code, down)
+                return
+            key = str(m.get("key", ""))
+            if len(key) == 1:
+                cp = ord(key)
+                keysym = cp if 0x20 <= cp <= 0x7E or 0xA0 <= cp <= 0xFF else 0x01000000 + cp
+                p.notify("NotifyKeyboardKeysym", "(oa{sv}iu)", keysym, down)
+
+
+# ------------------------------------------------------------------ pipeline
+
+
+def scaled(size, max_width):
+    w, h = size
+    if w <= max_width:
+        return w - w % 2, h - h % 2
+    nh = round(h * max_width / w)
+    return max_width - max_width % 2, nh - nh % 2
+
+
+def pipeline_text(source, width, height, encoder, fps, bitrate_kbps):
+    video = {
+        "x264enc": f"x264enc tune=zerolatency speed-preset=ultrafast bitrate={bitrate_kbps} vbv-buf-capacity=500 key-int-max=100000 bframes=0 byte-stream=true",
+        "openh264enc": f"openh264enc bitrate={bitrate_kbps * 1000} gop-size=100000 complexity=low rate-control=bitrate",
+        "vah264enc": f"vah264enc bitrate={bitrate_kbps} key-int-max=100000 b-frames=0 rate-control=cbr",
+    }.get(encoder)
+    parts = [
+        f"{source} ! valve name=hold drop=false",
+        f"! videoconvert ! videoscale ! video/x-raw,format=I420,width={width},height={height},pixel-aspect-ratio=1/1",
+        "! tee name=t",
+    ]
+    if video:
+        parts.append(
+            f"t. ! queue max-size-buffers=1 leaky=downstream ! valve name=vvalve drop=true ! videorate drop-only=true max-rate={fps}"
+            f" ! {video} ! video/x-h264,profile=constrained-baseline,stream-format=byte-stream,alignment=au"
+            " ! appsink name=vsink emit-signals=true sync=false async=false max-buffers=8"
+        )
+    parts.append(
+        "t. ! queue max-size-buffers=1 leaky=downstream ! valve name=pvalve drop=true ! videorate drop-only=true max-rate=5"
+        " ! jpegenc quality=70 ! appsink name=psink emit-signals=true sync=false async=false max-buffers=2"
+    )
+    return " ".join(parts)
+
+
+def force_keyframe(pipe):
+    """A GstForceKeyUnit event upstream from the video sink (what gst_video_event_new_upstream_force_key_unit builds)."""
+    sink = pipe.get_by_name("vsink")
+    if not sink:
+        return
+    s = Gst.Structure.new_empty("GstForceKeyUnit")
+    s.set_value("all-headers", True)
+    s.set_value("count", 0)
+    sink.get_static_pad("sink").send_event(Gst.Event.new_custom(Gst.EventType.CUSTOM_UPSTREAM, s))
+
+
+def closed(reason):
+    event({"type": "closed", "reason": reason})
+    os._exit(0)
+
+
+def die_with_parent():
+    """End with ai-space even while waiting on the portal's dialog, when stdin is not yet watched."""
+    try:
+        import ctypes
+        import signal
+
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+    except OSError:
+        pass
+
+
+def main():
+    die_with_parent()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--token-file", required=True)
+    ap.add_argument("--mode", choices=("video", "pictures"), default="video")
+    ap.add_argument("--encoder", default="")
+    ap.add_argument("--max-width", type=int, default=1920)
+    ap.add_argument("--fps", type=int, default=30)
+    ap.add_argument("--bitrate", type=int, default=8000, help="kbit/s")
+    ap.add_argument("--view-only", action="store_true")
+    a = ap.parse_args()
+
+    Gst.init(None)
+    loop = GLib.MainLoop()
+    portal = None
+    wayland = os.environ.get("XDG_SESSION_TYPE") == "wayland" or os.environ.get("WAYLAND_DISPLAY") or not os.environ.get("DISPLAY")
+
+    if wayland:
+        portal = Portal(loop)
+        fd = portal.open(a.token_file, a.view_only)
+        size = portal.size or (1920, 1080)
+        source = f"pipewiresrc fd={fd} path={portal.node} do-timestamp=true always-copy=true"
+    else:
+        root = Gst.ElementFactory.make("ximagesrc")
+        if root is None:
+            fail("ximagesrc is missing (gstreamer1.0-plugins-good)")
+        size = (int(os.environ.get("SPACE_DESKTOP_X11_WIDTH", "1920")), int(os.environ.get("SPACE_DESKTOP_X11_HEIGHT", "1080")))
+        source = "ximagesrc use-damage=false show-pointer=true"
+
+    encoder = a.encoder if a.encoder and Gst.ElementFactory.find(a.encoder) else ""
+    width, height = scaled(size, a.max_width)
+    try:
+        pipe = Gst.parse_launch(pipeline_text(source, width, height, encoder, a.fps, a.bitrate))
+    except GLib.Error as e:
+        fail(f"cannot build the pipeline: {e.message}")
+
+    def on_sample(sink, branch):
+        sample = sink.emit("pull-sample")
+        if sample is None:
+            return Gst.FlowReturn.EOS
+        buf = sample.get_buffer()
+        ok, info = buf.map(Gst.MapFlags.READ)
+        if not ok:
+            return Gst.FlowReturn.OK
+        try:
+            key = branch == 2 or not buf.has_flags(Gst.BufferFlags.DELTA_UNIT)
+            head = struct.pack(">BBd", branch, 1 if key else 0, time.time() * 1000)
+            record(1, head + bytes(info.data))
+        finally:
+            buf.unmap(info)
+        return Gst.FlowReturn.OK
+
+    vsink, psink = pipe.get_by_name("vsink"), pipe.get_by_name("psink")
+    if vsink:
+        vsink.connect("new-sample", on_sample, 1)
+    psink.connect("new-sample", on_sample, 2)
+
+    def set_mode(mode):
+        video = mode == "video" and vsink is not None
+        if vsink:
+            pipe.get_by_name("vvalve").set_property("drop", not video)
+        pipe.get_by_name("pvalve").set_property("drop", video)
+        if video:
+            force_keyframe(pipe)
+        return "video" if video else "pictures"
+
+    def on_bus(_bus, msg):
+        if msg.type == Gst.MessageType.ERROR:
+            err, dbg = msg.parse_error()
+            fail(f"capture failed: {err.message}")
+        elif msg.type == Gst.MessageType.EOS:
+            closed("the screen stream ended")
+        return True
+
+    bus = pipe.get_bus()
+    bus.add_signal_watch()
+    bus.connect("message", on_bus)
+
+    mode = set_mode(a.mode)
+    if pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+        fail("cannot start the capture pipeline")
+
+    inp = Input(portal, a.view_only) if portal else None
+    event({"type": "ready", "mode": mode, "width": width, "height": height, "encoder": encoder or None, "modes": (["video"] if vsink else []) + ["pictures"], "input": bool(inp and not inp.view_only), "source": "portal" if portal else "x11"})
+
+    hold = pipe.get_by_name("hold")
+    pending = b""
+
+    def on_stdin(_ch, cond):
+        nonlocal pending, mode
+        if cond & (GLib.IOCondition.HUP | GLib.IOCondition.ERR):
+            data = b""
+        else:
+            data = os.read(0, 65536)
+        if not data:
+            quit_all()
+            return False
+        pending += data
+        while b"\n" in pending:
+            line, pending = pending.split(b"\n", 1)
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            t = m.get("type")
+            if t == "hold":
+                hold.set_property("drop", True)
+            elif t == "go":
+                hold.set_property("drop", False)
+            elif t == "keyframe":
+                force_keyframe(pipe)
+            elif t == "mode":
+                mode = set_mode(m.get("mode"))
+                event({"type": "mode", "mode": mode})
+            elif t == "quit":
+                quit_all()
+                return False
+            elif inp:
+                try:
+                    inp.handle(m)
+                except (GLib.Error, ValueError, TypeError):
+                    pass
+        return True
+
+    def quit_all():
+        pipe.set_state(Gst.State.NULL)
+        if portal:
+            portal.close()
+        loop.quit()
+
+    GLib.io_add_watch(GLib.IOChannel.unix_new(0), GLib.PRIORITY_DEFAULT, GLib.IOCondition.IN | GLib.IOCondition.HUP | GLib.IOCondition.ERR, on_stdin)
+    loop.run()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BrokenPipeError:
+        os._exit(0)
+    except KeyboardInterrupt:
+        os._exit(0)
