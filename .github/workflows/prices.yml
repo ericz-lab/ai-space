@@ -9,9 +9,9 @@ name: prices
 #   3. upload it to the bucket under prices/v1.json, and keep a dated copy under prices/v1/<asOf>.json.
 #
 # Off until the repository variable PRICES_PUBLISH is "on" (Settings → Secrets and variables →
-# Actions → Variables). Secrets: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY: an R2 token
-# that may write objects in the bucket and nothing else (the one ai-space-apps' store-release uses
-# will do). Variable: R2_BUCKET (default ai-space-store).
+# Actions → Variables; `gh variable set PRICES_PUBLISH --body on`). The R2 secrets are the `release`
+# environment's, the same ones mirror.yml uploads releases with: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID,
+# R2_SECRET_ACCESS_KEY and R2_BUCKET (the bucket behind bucket.ai-space.me; ai-space-store when unset).
 
 on:
   push:
@@ -28,13 +28,15 @@ jobs:
   publish:
     if: vars.PRICES_PUBLISH == 'on'
     runs-on: ubuntu-latest
+    # The R2 secrets live in this environment only (docs/release.md#the-r2-mirror).
+    environment: release
     env:
       AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       AWS_DEFAULT_REGION: auto
       AWS_EC2_METADATA_DISABLED: "true"
       R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-      R2_BUCKET: ${{ vars.R2_BUCKET || 'ai-space-store' }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET || 'ai-space-store' }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2

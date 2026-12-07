@@ -114,7 +114,7 @@ export class PriceBook {
     if (this.offline) return;
     const age = this.catalog ? this.now() - Date.parse(this.catalog.fetchedAt) : Infinity;
     if (!(age < DAY_MS)) void this.refresh();
-    if (!(this.feed.age() < DAY_MS)) void this.refreshCatalogue();
+    if (this.feed.due()) void this.refreshCatalogue();
   }
 
   /** Fetch models.dev now; one at a time. */
@@ -166,7 +166,7 @@ export class PriceBook {
         last = this.now();
         void this.refresh();
       }
-      if (this.feed.url && this.feed.age() >= DAY_MS) void this.refreshCatalogue();
+      if (this.feed.due()) void this.refreshCatalogue();
     }, fileMs);
     (this.timer as { unref?: () => void }).unref?.();
   }

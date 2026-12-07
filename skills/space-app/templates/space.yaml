@@ -43,6 +43,7 @@ widgets:
     refresh: 60s
 
 # Scheduled work. One of at / every / schedule, one of run.http / run.command / run.agent.
+# An `every` task runs once as soon as the app is synced, then on its interval (ai-space docs/scheduler.md#engine).
 tasks:
   - name: refresh
     every: 30m

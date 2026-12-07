@@ -34,7 +34,7 @@ export default function OrdersList({ topics, err, selection, onSelect, archived,
         </button>
       </div>
       <button type="button" className={`orders-nav orders-new${selection?.kind === "new" && !settingsOn ? " on" : ""}`} aria-current={current(selection?.kind === "new" && !settingsOn)} onClick={() => onSelect({ kind: "new" })}>
-        <span aria-hidden="true">＋</span> {t("orders.new")}
+        <span aria-hidden="true">＋</span> {t("orders.newOrder")}
       </button>
       <div className="orders-side-list">
         {err && <p className="task-note">{t("common.unavailable", { error: err })}</p>}

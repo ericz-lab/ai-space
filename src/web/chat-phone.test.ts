@@ -41,7 +41,10 @@ test("a phone shows the avatar bar with one conversation, the agent's icon in it
   const bar = html.slice(html.indexOf('<div class="chat-tabs">'), html.indexOf('<nav class="chat-side"'));
   expect(bar).toStartWith('<div class="chat-tabs">');
   expect(bar.match(/class="chat-tab /g)).toHaveLength(1);
-  expect(bar).toContain('class="chat-tab on" title="Space Assistant" aria-current="true"><img src="/assistant.png" alt=""/>');
+  // The tab's content is the icon only (an emoji, or a picture with no alt): the name is its label.
+  expect(bar).toContain('class="chat-tab on" title="Space Assistant" aria-label="Space Assistant" aria-current="true"><img src="/assistant.png" alt=""/>');
+  // The close button shows a glyph; its name is the word.
+  expect(html).toMatch(/<button class="chat-hbtn" title="Close" aria-label="Close">✕<\/button>/);
   // The bar shows on a phone only; wider screens keep the sidebar and never show the bar.
   expect(css).toContain(".chat-tabs, .chat-narrow { display: none !important; }");
   expect(phoneBlocks.find((body) => body.includes(".chat-side { display: none; }"))).toContain(".chat-tabs { display: flex !important; }");

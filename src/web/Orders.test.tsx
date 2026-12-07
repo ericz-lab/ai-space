@@ -4,7 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import { LangContext } from "./i18n.ts";
 import { OrdersLayout } from "./Orders.tsx";
-import { DelegationCentre, ModelMenu, NewCentre, TopicCentre, type ModelsView } from "./OrdersConversation.tsx";
+import { translate } from "./messages.ts";
+import { DelegationCentre, ModelMenu, NewCentre, OrderBox, TopicCentre, type ModelsView } from "./OrdersConversation.tsx";
 import OrdersList from "./OrdersList.tsx";
 import OrdersRail from "./OrdersRail.tsx";
 import type { Selection, TopicView } from "./orders-rules.ts";
@@ -143,4 +144,16 @@ test("the open menu names what Default stands for, greys an unavailable model an
   expect(html).toContain(`orders-model-foot">Applies from the next turn<`);
   // A chosen model no longer offered stays shown, marked.
   expect(menu({ value: "gone/basic" })).toMatch(/<span>gone\/basic<\/span><small>not available<\/small>/);
+});
+
+test("the message box is named apart from its placeholder, as a new order or as a follow-up, and the icon buttons have names", () => {
+  for (const lang of ["en", "zh"] as const) {
+    const label = translate(lang, "orders.followUpLabel");
+    expect(label).not.toBe(translate(lang, "orders.newOrder"));
+    const html = renderToStaticMarkup(h(LangContext.Provider, { value: lang }, h(OrderBox, { label, placeholder: translate(lang, "orders.followUp"), topic: 7, onSent: () => {} })));
+    expect(html).toContain(`aria-label="${label}"`);
+    expect(html).toContain(`aria-label="${translate(lang, "orders.attach")}"`);
+  }
+  const html = renderToStaticMarkup(h(LangContext.Provider, { value: "zh" }, h(OrderBox, { label: translate("zh", "orders.newOrder"), placeholder: translate("zh", "orders.placeholder"), onSent: () => {} })));
+  expect(html).toMatch(/<textarea[^>]*aria-label="新口谕"/);
 });

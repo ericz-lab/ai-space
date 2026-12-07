@@ -219,7 +219,7 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
           </div>
         ))}
       </OrdersScroll>
-      <OrderBox placeholder={t("orders.followUp")} topic={topic.id} onSent={onSent} model={picker} error={modelErr} />
+      <OrderBox label={t("orders.followUpLabel")} placeholder={t("orders.followUp")} topic={topic.id} onSent={onSent} model={picker} error={modelErr} />
     </>
   );
 }
@@ -279,19 +279,19 @@ export function NewCentre({ empty, onSent, head, warning, models }: { empty: str
   return (
     <>
       <OrdersHead {...head}>
-        <span className="orders-title">{t("orders.new")}</span>
+        <span className="orders-title">{t("orders.newOrder")}</span>
       </OrdersHead>
       {warning}
       <OrdersScroll resetKey="new">
         <p className="orders-hello">{empty ?? t("orders.blurb")}</p>
       </OrdersScroll>
-      <OrderBox placeholder={t("orders.placeholder")} onSent={onSent} model={picker} />
+      <OrderBox label={t("orders.newOrder")} placeholder={t("orders.placeholder")} onSent={onSent} model={picker} />
     </>
   );
 }
 
 /** The typed order: words, and a picture pasted or picked with it. Inside a topic it goes there. */
-export function OrderBox({ placeholder, topic, onSent, model, error }: { placeholder: string; topic?: number; onSent: (topic: number | null) => void; model?: ModelPick; error?: string }) {
+export function OrderBox({ label, placeholder, topic, onSent, model, error }: { label: string; placeholder: string; topic?: number; onSent: (topic: number | null) => void; model?: ModelPick; error?: string }) {
   const { t } = useLang();
   const [text, setText] = useState("");
   const [image, setImage] = useState<ChatImage | null>(null);
@@ -338,7 +338,7 @@ export function OrderBox({ placeholder, topic, onSent, model, error }: { placeho
           rows={2}
           value={text}
           placeholder={placeholder}
-          aria-label={placeholder}
+          aria-label={label}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => {
             const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
