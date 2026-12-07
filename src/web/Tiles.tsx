@@ -369,7 +369,7 @@ export function Widget({
         </div>
       )}
       {w.kind === "embed" ? (
-        <iframe title={title} src={embed} sandbox="allow-scripts" loading="lazy" />
+        <iframe title={title} src={embed} sandbox="allow-scripts" loading="lazy" scrolling="no" />
       ) : w.ok && blocks?.length ? (
         <Blocks key={viewKey} blocks={blocks} size={size} fit={!!frame} ctx={ctx} flash={flash?.key === viewKey ? flash : undefined} />
       ) : w.ok ? (
