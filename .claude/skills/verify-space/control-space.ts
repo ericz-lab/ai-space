@@ -20,7 +20,7 @@ import { dirname, join, resolve, sep } from "node:path";
 
 import { STORAGE_KEY as LANG_KEY } from "../../../src/web/i18n.ts";
 import { BOOT_KEY, LEGACY_KEY, STORAGE_KEY as THEME_KEY, defaultPreferences } from "../../../src/web/theme.ts";
-import { Cdp as Client, findChrome } from "../../../skills/app-fix/cdp.ts";
+import { Cdp as Client, QUIET_CHROME_FLAGS, findChrome } from "../../../skills/app-fix/cdp.ts";
 
 const SELF = import.meta.path;
 const ROOT = resolve(import.meta.dir, "../../..");
@@ -298,17 +298,13 @@ export function serverEnv(o: { path: string; home: string; spaceHome: string; tm
 export function chromeArgs(profile: string, vp: Viewport): string[] {
   return [
     "--headless=new",
-    "--use-mock-keychain",
+    // verify-app's set, with --disable-updater-scheduler: Google Chrome starts no GoogleUpdater.
+    ...QUIET_CHROME_FLAGS,
     "--password-store=basic",
-    "--no-first-run",
-    "--no-default-browser-check",
     `--user-data-dir=${profile}`,
     "--remote-debugging-port=0",
     `--window-size=${vp.width},${vp.height}`,
     "--lang=en-US",
-    "--disable-background-networking",
-    "--disable-component-update",
-    "--disable-sync",
     // A page left for another stays alive in the back/forward cache with its open event stream; six
     // of them take all six HTTP/1.1 connections Chrome allows one host, and the next load stalls.
     "--disable-features=BackForwardCache",
@@ -1003,8 +999,9 @@ async function withPage(ctx: Ctx, fn: (cdp: Cdp, s: State) => Promise<void>): Pr
   const cdp = await attach(s);
   try {
     await cdp.send("Page.enable");
-    // Chrome may open a tab of its own (seen: chrome://settings/help after its updater ran), which
-    // hides ours: a hidden page runs no animation frames, so an opening window stays at opacity 0.
+    // Chrome may open a tab of its own (seen once: chrome://settings/help, around its updater's run;
+    // --disable-updater-scheduler in chromeArgs is the primary fix, this is the cheap safeguard), and
+    // a tile opens one; it hides ours: a hidden page runs no animation frames, so a window stays at opacity 0.
     await cdp.send("Page.bringToFront").catch(() => {});
     let off = () => {};
     const opened = new Promise<PendingDialog>((res) => {
@@ -1255,7 +1252,7 @@ type Command = { usage: string; summary: string; flags?: Record<string, string>;
 export const COMMANDS: Record<string, Command> = {
   up: {
     usage: "up [--evidence <dir>] [--timeout <s>]",
-    summary: "start an isolated Server (temp HOME and SPACE_HOME, free port, SPACE_SUPERVISOR=operator) and headless Chrome on its panel; waits until the panel renders",
+    summary: "start an isolated Server (temp HOME and SPACE_HOME, free port, SPACE_SUPERVISOR=operator) and headless Chrome on its panel ($CHROME or the installed one; temporary profile, no updater); waits until the panel renders",
     flags: { evidence: "where screenshots and logs go (kept by down); default <tmp>/control-space-evidence/<session>-<time>", timeout: "seconds to wait for the Server's boot (default 120)" },
     examples: ["up", "up --session b"],
     run: cmdUp,

@@ -156,6 +156,8 @@ describe("isolation", () => {
   test("Chrome: headless, mock keychain, own profile, DevTools on a free port", () => {
     const a = chromeArgs("/p", parseViewport("1440"));
     for (const f of ["--headless=new", "--use-mock-keychain", "--no-first-run", "--user-data-dir=/p", "--remote-debugging-port=0", "--disable-features=BackForwardCache"]) expect(a).toContain(f);
+    // Without it Google Chrome runs GoogleUpdater --install in the real ~/Library (SKILL.md).
+    expect(a).toContain("--disable-updater-scheduler");
   });
 });
 

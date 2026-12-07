@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findChrome } from "./cdp.ts";
+import { findChrome, launchArgs } from "./cdp.ts";
 import { type Combo, type Finding, NOT_CHECKED, type Report, UsageError, compare, compareReports, comboKey, comboUrl, ignoredRequest, main, parseArgs, run, shapeReport, slugPath, stable } from "./verify-app.ts";
 
 describe("arguments", () => {
@@ -130,6 +130,16 @@ describe("report and compare", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Chrome launch", () => {
+  test("headless on its own profile, and Google Chrome's updater stays off", () => {
+    const a = launchArgs("/p");
+    for (const f of ["--headless=new", "--use-mock-keychain", "--no-first-run", "--user-data-dir=/p", "--remote-debugging-port=0"]) expect(a).toContain(f);
+    // Without it Google Chrome runs GoogleUpdater --install in the real ~/Library (cdp.ts).
+    expect(a).toContain("--disable-updater-scheduler");
+    expect(a.at(-1)).toBe("about:blank");
   });
 });
 

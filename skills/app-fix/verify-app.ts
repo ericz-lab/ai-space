@@ -38,7 +38,8 @@ the new ones, and whether the screenshot bytes changed.
 
 Exit: 0 clean, 1 findings (or, for compare, findings new or remaining), 2 usage error or cannot run.
 Chrome: $CHROME, "${"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"}", then
-google-chrome, google-chrome-stable, chromium, chromium-browser on PATH.`;
+google-chrome, google-chrome-stable, chromium, chromium-browser on PATH. It runs headless on a
+temporary profile with --disable-updater-scheduler, so Google Chrome starts no GoogleUpdater.`;
 
 export const NOT_CHECKED = [
   "message box rule 1, the rest: Enter sends and Shift+Enter adds a line (only 'Enter while composing does not send' is checked)",

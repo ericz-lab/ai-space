@@ -105,16 +105,32 @@ export class Cdp {
 
 export type Browser = { cdp: Cdp; close(): Promise<void>; pid: number };
 
-/** Start Chrome headless on a temporary profile and connect to it; `close` stops only that process and removes the profile. */
-export async function launch(chrome: string, opts: { timeoutMs?: number } = {}): Promise<Browser> {
-  const profile = mkdtempSync(join(tmpdir(), "verify-app-chrome-"));
-  const args = [
-    "--headless=new", "--use-mock-keychain", "--no-first-run", "--no-default-browser-check",
-    `--user-data-dir=${profile}`, "--remote-debugging-port=0", "--hide-scrollbars", "--mute-audio",
-    "--disable-extensions", "--disable-background-networking", "--disable-sync",
+/**
+ * Flags that keep a throwaway Chrome off this machine's own state; both tools pass them.
+ * `--disable-updater-scheduler` is the one that matters on macOS: without it Google Chrome, about
+ * 20 s after start, runs its bundled `GoogleUpdater --install` and then `--wake-all`, which work in
+ * the real ~/Library/Application Support/Google/GoogleUpdater whatever HOME and --user-data-dir say
+ * (observed with Chrome 158; none of the other flags here stopped it). The rest is hygiene.
+ */
+export const QUIET_CHROME_FLAGS = [
+  "--use-mock-keychain", "--no-first-run", "--no-default-browser-check",
+  "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-updater-scheduler",
+];
+
+/** The command line `launch` starts Chrome with (minus the binary). */
+export function launchArgs(profile: string): string[] {
+  return [
+    "--headless=new", ...QUIET_CHROME_FLAGS,
+    `--user-data-dir=${profile}`, "--remote-debugging-port=0", "--hide-scrollbars", "--mute-audio", "--disable-extensions",
     ...(process.platform === "linux" ? ["--disable-dev-shm-usage", ...(process.getuid?.() === 0 ? ["--no-sandbox"] : [])] : []),
     "about:blank",
   ];
+}
+
+/** Start Chrome headless on a temporary profile and connect to it; `close` stops only that process and removes the profile. */
+export async function launch(chrome: string, opts: { timeoutMs?: number } = {}): Promise<Browser> {
+  const profile = mkdtempSync(join(tmpdir(), "verify-app-chrome-"));
+  const args = launchArgs(profile);
   // stderr to a file: Chrome is chatty, and an unread pipe fills up and stalls it.
   const logFile = join(profile, "chrome.log");
   const proc = Bun.spawn([chrome, ...args], { stdout: "ignore", stderr: Bun.file(logFile) });
