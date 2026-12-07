@@ -5,11 +5,12 @@
  * build (the bare Electron binary) has none.
  */
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { posix } from "node:path";
 import { BRAND } from "../../brand.ts";
 
 export function linuxWindowIcon(platform: string, execPath: string, exists: (p: string) => boolean = existsSync): string | undefined {
   if (platform !== "linux") return undefined;
-  const icon = join(dirname(execPath), `${BRAND.executable}.png`);
+  // Linux paths, whichever system runs the tests.
+  const icon = posix.join(posix.dirname(execPath), `${BRAND.executable}.png`);
   return exists(icon) ? icon : undefined;
 }
