@@ -171,16 +171,16 @@ export function startHelper(o: HelperOptions): HelperHandle {
     pid: proc.pid,
     send(msg) {
       try {
-        proc.stdin.write(JSON.stringify(msg) + "\n");
-        proc.stdin.flush();
+        quiet(proc.stdin.write(JSON.stringify(msg) + "\n"));
+        quiet(proc.stdin.flush());
       } catch {
         /* the helper is gone; its exit reports it */
       }
     },
     kill() {
       try {
-        proc.stdin.write('{"type":"quit"}\n');
-        proc.stdin.end();
+        quiet(proc.stdin.write('{"type":"quit"}\n'));
+        quiet(proc.stdin.end());
       } catch {
         /* closed */
       }
@@ -188,6 +188,11 @@ export function startHelper(o: HelperOptions): HelperHandle {
       proc.exited.then(() => clearTimeout(t));
     },
   };
+}
+
+/** A write to a helper that already exited fails later, as a rejected promise (EPIPE on Windows): its exit reports it. */
+function quiet(r: unknown): void {
+  if (r instanceof Promise) r.catch(() => {});
 }
 
 async function* iterate(stream: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
