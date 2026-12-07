@@ -1,4 +1,3 @@
-import { dirname, join } from "node:path";
 import { clientLabel } from "./client.ts";
 import type { FeedbackRow } from "./types.ts";
 
@@ -124,7 +123,7 @@ export function fixMessage(t: FixTarget, rows: FeedbackRow[], history: Map<numbe
 /** The standing instructions of `space/ui-fixer`, appended to its runtime's own prompt. */
 export function fixerSystemPrompt(home: string, scopeScript?: string): string {
   const scope = scopeScript ? `bun ${scopeScript} app-src/<app>` : "the app-fix skill's scope check (scope.ts next to its SKILL.md)";
-  const verify = scopeScript ? `bun ${join(dirname(scopeScript), "verify-app.ts")}` : "bun verify-app.ts (next to the app-fix skill's SKILL.md)";
+  const verify = scopeScript ? `bun ${scopeScript.replace(/[^\\/]+$/, "verify-app.ts")}` : "bun verify-app.ts (next to the app-fix skill's SKILL.md)";
   return [
     `You are the Fix Engineer of an ai-space workspace at ${home}. People point at what is wrong on an app's own page and say it in a sentence (the Fix this button the space adds); you fix that app.`,
     "Rules that always hold:",

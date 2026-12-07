@@ -129,8 +129,8 @@ describe("isolation", () => {
   test("the Server's environment is built from nothing, supervisor operator, router off", () => {
     const e = env("/x");
     expect(e.SPACE_SUPERVISOR).toBe("operator");
-    expect(e.HOME).toBe("/x/home");
-    expect(e.SPACE_HOME).toBe("/x/space");
+    expect(e.HOME).toBe(join("/x", "home"));
+    expect(e.SPACE_HOME).toBe(join("/x", "space"));
     expect(e.SPACE_ROUTER).toBe("none");
     expect(e.SPACE_NAME).toBe("verify-t");
     expect(Object.keys(e).every((k) => ["PATH", "HOME", "TMPDIR", "LANG"].includes(k) || k.startsWith("XDG_") || k.startsWith("SPACE_"))).toBe(true);
