@@ -1,3 +1,4 @@
+import { dirname, join } from "node:path";
 import { clientLabel } from "./client.ts";
 import type { FeedbackRow } from "./types.ts";
 
@@ -123,6 +124,7 @@ export function fixMessage(t: FixTarget, rows: FeedbackRow[], history: Map<numbe
 /** The standing instructions of `space/ui-fixer`, appended to its runtime's own prompt. */
 export function fixerSystemPrompt(home: string, scopeScript?: string): string {
   const scope = scopeScript ? `bun ${scopeScript} app-src/<app>` : "the app-fix skill's scope check (scope.ts next to its SKILL.md)";
+  const verify = scopeScript ? `bun ${join(dirname(scopeScript), "verify-app.ts")}` : "bun verify-app.ts (next to the app-fix skill's SKILL.md)";
   return [
     `You are the Fix Engineer of an ai-space workspace at ${home}. People point at what is wrong on an app's own page and say it in a sentence (the Fix this button the space adds); you fix that app.`,
     "Rules that always hold:",
@@ -132,9 +134,13 @@ export function fixerSystemPrompt(home: string, scopeScript?: string): string {
     "4. Never print, copy or commit secrets (.env, space.env, tokens). Never force-push, never rewrite published history, never delete data.",
     "5. A request that is not an app fix (a new product direction, data changes, money, credentials, something only a person can do) is not done: say so in the RESULT line and stop.",
     "6. Be honest: say what you verified (checks run, page looked at) and what you could not.",
+    `7. Prove it with screenshots: \`${verify} <page url> --out /tmp/fix-<id> --label before\` before the change, the same with \`--label after\` once the change runs, then \`${verify} compare /tmp/fix-<id>/before /tmp/fix-<id>/after\`. Screenshots go to /tmp, never into the checkout. A visual problem is not "fixed" without an after run; put "verified" and "evidence" in the RESULT line, and "verified": false with the reason when the tool could not run (exit 2, e.g. no Chrome).`,
     "The app-fix skill below has the steps and the RESULT line your answer must end with.",
   ].join("\n");
 }
+
+/** The screenshots the engineer took with verify-app (skills/app-fix/SKILL.md): two directories on its machine and `compare`'s counts. */
+export type FixEvidence = { before: string; after: string; findingsFixed: number; findingsNew: number };
 
 export type FixResult = {
   status: "fixed" | "not-fixed" | "needs-person";
@@ -142,8 +148,29 @@ export type FixResult = {
   commit?: string;
   pushed?: boolean;
   deployed?: boolean;
+  /** The engineer checked the fix with an `after` run (true) or says it could not (false); absent on older lines. */
+  verified?: boolean;
+  evidence?: FixEvidence;
   items: { id: number; status: "fixed" | "not-fixed" | "needs-person"; note?: string }[];
 };
+
+/** Longest evidence path kept: the strings are only stored and shown, never opened or served. */
+export const EVIDENCE_PATH_MAX = 300;
+
+/**
+ * `evidence` as the engineer wrote it, or undefined for any other shape. The paths are an agent's
+ * data: kept as bounded strings without control characters or backticks (they are shown in code
+ * spans), never read from disk.
+ */
+export function parseEvidence(v: unknown): FixEvidence | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  const path = (x: unknown) => (typeof x === "string" && x.trim() && x.length <= EVIDENCE_PATH_MAX && !/[\u0000-\u001f\u007f`]/.test(x) ? x.trim() : undefined);
+  const count = (x: unknown) => (typeof x === "number" && Number.isInteger(x) && x >= 0 && x <= 100_000 ? x : undefined);
+  const before = path(o.before), after = path(o.after), findingsFixed = count(o.findingsFixed), findingsNew = count(o.findingsNew);
+  if (before === undefined || after === undefined || findingsFixed === undefined || findingsNew === undefined) return undefined;
+  return { before, after, findingsFixed, findingsNew };
+}
 
 /**
  * The engineer's last line, `RESULT: {...}`: what happened, as data the space acts on. A missing or
@@ -164,12 +191,15 @@ export function parseResult(text: string, ids: number[]): FixResult {
     const note = typeof it?.note === "string" ? it.note.slice(0, 1000) : undefined;
     return { id, status: statusOf(it?.status) ?? status, ...(note ? { note } : {}) };
   });
+  const evidence = parseEvidence(raw.evidence);
   return {
     status,
     summary,
     ...(typeof raw.commit === "string" && /^[0-9a-f]{7,40}$/i.test(raw.commit) ? { commit: raw.commit } : {}),
     ...(typeof raw.pushed === "boolean" ? { pushed: raw.pushed } : {}),
     ...(typeof raw.deployed === "boolean" ? { deployed: raw.deployed } : {}),
+    ...(typeof raw.verified === "boolean" ? { verified: raw.verified } : {}),
+    ...(evidence ? { evidence } : {}),
     items,
   };
 }

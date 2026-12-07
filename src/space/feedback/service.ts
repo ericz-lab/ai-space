@@ -51,7 +51,7 @@ export type FeedbackServiceOptions = {
   now?: () => number;
 };
 
-type Lang = "en" | "zh";
+export type Lang = "en" | "zh";
 const WORDS = {
   started: { en: "Handed to the Fix Engineer (run {run}, {where}, {model}).", zh: "已交给修复工程师（run {run}，{where}，{model}）。" },
   model: { en: "model {model}", zh: "模型 {model}" },
@@ -66,11 +66,30 @@ const WORDS = {
   deployed: { en: "Deployed on {machine} from origin.", zh: "已在 {machine} 从 origin 拉取并部署。" },
   deployFailed: { en: "Not deployed on {machine}: {why}", zh: "没能在 {machine} 部署：{why}" },
   commit: { en: "Commit {commit}", zh: "提交 {commit}" },
+  verified: { en: "Verified with before/after screenshots at `{before}` and `{after}` on {where}: {fixed} finding(s) fixed, {new} new.", zh: "已用修改前后的截图验证，在{where}的 `{before}` 和 `{after}`：修掉 {fixed} 个问题，新增 {new} 个。" },
+  verifiedNoEvidence: { en: "The engineer says it verified the fix but gave no before/after screenshots.", zh: "修复工程师说已验证，但没有给出修改前后的截图。" },
+  notVerified: { en: "Not verified: the engineer could not check the fix with before/after screenshots (the summary says why).", zh: "未验证：修复工程师没能用修改前后的截图检查这次修复（原因见上面的总结）。" },
+  noEvidence: { en: "Not verified: the result carries no before/after screenshots.", zh: "未验证：结果里没有修改前后的截图。" },
+  thisMachine: { en: "this machine", zh: "本机" },
   screenshot: { en: "Picture sent with the request.", zh: "随手改附带的截图。" },
 } as const;
 
 function say(lang: Lang, key: keyof typeof WORDS, vars: Record<string, string> = {}): string {
   return WORDS[key][lang].replace(/\{(\w+)\}/g, (_, k: string) => vars[k] ?? "");
+}
+
+/**
+ * What the engineer's screenshots say about a fix (skills/app-fix/SKILL.md, verify-app): a line for
+ * the task and the row. A fix without them is not refused (a machine may have no Chrome), only
+ * marked unverified; a result that is not a fix gets a line only when it carries screenshots.
+ */
+export function verification(lang: Lang, result: Pick<FixResult, "verified" | "evidence">, fixed: boolean, machine: string): string {
+  const e = result.evidence;
+  if (e && result.verified !== false) return say(lang, "verified", { before: e.before, after: e.after, fixed: String(e.findingsFixed), new: String(e.findingsNew), where: machine || say(lang, "thisMachine") });
+  if (!fixed) return "";
+  if (result.verified === true) return say(lang, "verifiedNoEvidence");
+  if (result.verified === false) return say(lang, "notVerified");
+  return say(lang, "noEvidence");
 }
 
 /** How often the rows waiting on a person look at their tasks, and how long a read waits for that. */
@@ -470,8 +489,9 @@ export class FeedbackService {
       const it = result.items.find((i) => i.id === r.id)!;
       const status: Status = it.status === "fixed" && !deployFailed ? "review" : it.status === "needs-person" ? "skipped" : "failed";
       const head = it.status === "fixed" ? say(lang, "fixed") : it.status === "needs-person" ? say(lang, "needsPerson") : say(lang, "notFixed");
-      const lines = [head, result.summary, it.note ?? "", ...extra, result.commit ? say(lang, "commit", { commit: result.commit }) : "", `run ${runId}${machine ? ` · ${machine}` : ""}`].filter(Boolean);
-      this.store.patch(r.id, { status, note: [it.note, result.summary, ...extra].filter(Boolean).join("\n").slice(0, 2000) || null });
+      const proof = verification(lang, result, it.status === "fixed", machine);
+      const lines = [head, result.summary, it.note ?? "", proof, ...extra, result.commit ? say(lang, "commit", { commit: result.commit }) : "", `run ${runId}${machine ? ` · ${machine}` : ""}`].filter(Boolean);
+      this.store.patch(r.id, { status, note: [it.note, result.summary, proof, ...extra].filter(Boolean).join("\n").slice(0, 2000) || null });
       const sink = r.todoId !== null ? this.sinkOf(r) : undefined;
       if (r.todoId === null || !sink) continue;
       await sink.record(r.todoId, lines.join("\n\n")).catch((e) => this.log(`#${r.id}: record: ${(e as Error).message}`));

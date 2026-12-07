@@ -22,8 +22,7 @@ The contract is docs/app-studio.md of ai-space. In short:
     has: **full-bleed** (the layout fills the window; no outer border, card, radius or padding
     around the app), **Chinese and English** (every visible string in `app.ts`'s `zh`/`en`
     dictionary, the 中 / EN switch, an `i18n: zh:` title and description in `space.yaml`), and a **theme button** (system → light
-    → dark, saved, applied in `<head>` before the first paint). Check all of it at 1440 px and
-    375 px, in both languages and both themes, before you report the app done.
+    → dark, saved, applied in `<head>` before the first paint).
   - Bun built-ins only (`bun:sqlite`, `fetch`, `Bun.file`): there is no `bun install` step and no
     `node_modules` in a package. Keep data in `process.env.SPACE_APP_DATA_DIR`.
   - Agents, widgets, tasks and storage go in `space.yaml` as docs/app-spec.md describes them;
@@ -33,12 +32,18 @@ The contract is docs/app-studio.md of ai-space. In short:
   installed app (patch version + 1) and keeps the previous version for a rollback. A refusal names
   the reason (an invalid `space.yaml`, a symlink, an app that does not start or answer `/healthz`):
   fix it and build again.
-- **Check it:** `space app open <name>` prints a one-use URL; or ask the user to open the tile.
-  A page with a message box (a chat, a "tell it what to change" box) also passes the four checks of
-  docs/app-spec.md#pages-with-a-message-box before you report it done: Enter sends (Shift+Enter
-  adds a line, nothing is sent while an input method composes), the model can be picked from the
-  space's options, files can be attached, and the answer keeps the content's language. Say which
-  passed and what you saw.
+- **Check it:** start the source on a spare port (`PORT=4791 SPACE_APP_DATA_DIR=/tmp/<name>-data
+  bun app-src/<name>/server.ts`, stopped afterwards) and run the app-fix skill's checker, which sits
+  next to this skill in ai-space's `skills/` (in the workspace: `.claude/skills/app-fix/`):
+  `bun <this skill's dir>/../app-fix/verify-app.ts http://127.0.0.1:4791/ --out /tmp/<name>-check`.
+  It screenshots 375 and 1440 px, zh and en, light and dark (add `--path` for every page) and reports
+  errors, failed requests, overflow, full-bleed, language, theme, input font size and Enter while an
+  input method composes. A new or changed app is not done until the run is clean or you explain
+  each remaining finding; look at the screenshots too. A page with a message box also passes the
+  rest of docs/app-spec.md#pages-with-a-message-box, which the checker lists under `notChecked`:
+  Enter sends and Shift+Enter adds a line, the model can be picked from the space's options, files
+  can be attached, the answer keeps the content's language. Say which passed and what you saw.
+  `space app open <name>` prints a one-use URL for the user; or ask them to open the tile.
   `space logs <name>` is not for packages: read `logs/<name>/package.log` in the workspace.
 
 Tell the user what you built, what you could not do, and how to use it. Never push anything to

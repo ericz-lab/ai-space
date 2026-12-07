@@ -173,6 +173,34 @@ describe("fixing", () => {
     expect(String((todo.calls[4]!.body as { content: string }).content)).toContain("提交 abc1234");
   });
 
+  test("screenshots from verify-app are recorded on the row and the task; a fix without them is marked unverified, not refused", async () => {
+    const content = (todo: ReturnType<typeof fakeTodo>) => todo.calls.filter((c) => c.capability === "record").map((c) => String((c.body as { content: string }).content)).at(-1)!;
+    const cases: [string, string][] = [
+      [',"verified":true,"evidence":{"before":"/tmp/fix-1/before","after":"/tmp/fix-1/after","findingsFixed":2,"findingsNew":0}', "已用修改前后的截图验证，在本机的 `/tmp/fix-1/before` 和 `/tmp/fix-1/after`：修掉 2 个问题，新增 0 个。"],
+      [',"verified":false', "未验证：修复工程师没能用修改前后的截图检查这次修复"],
+      ['', "未验证：结果里没有修改前后的截图。"],
+      [',"verified":true,"evidence":{"before":"/tmp/a","after":42}', "修复工程师说已验证，但没有给出修改前后的截图。"],
+    ];
+    for (const [extra, line] of cases) {
+      const { service, todo, fixer, store } = setup();
+      await service.submit("ai-todo", body("Button overlaps the list"), UA);
+      await until(() => fixer.starts.length === 1);
+      await fixer.end("run-1", { text: RESULT("fixed", extra) });
+      await service.idle();
+      expect(store.get(1)!.status).toBe("review"); // never refused for want of screenshots
+      expect(content(todo)).toContain(line);
+      expect(store.get(1)!.note).toContain(line);
+    }
+    // A result that is not a fix gets no "unverified" line; an old line reads exactly as before.
+    const { service, todo, fixer, store } = setup();
+    await service.submit("ai-todo", body("Button overlaps the list"), UA);
+    await until(() => fixer.starts.length === 1);
+    await fixer.end("run-1", { text: RESULT("not-fixed") });
+    await service.idle();
+    expect(store.get(1)).toMatchObject({ status: "failed", note: "did it" });
+    expect(content(todo)).not.toContain("验证");
+  });
+
   test("one run per app: feedback meanwhile goes to the next run together", async () => {
     const { service, fixer, store } = setup();
     await service.submit("ai-todo", body("one"), UA);
