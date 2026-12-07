@@ -1,6 +1,6 @@
 # Terminal: a shell on this machine and on peers
 
-Status: implemented (`src/space/terminal/`, `src/web/Terminal.tsx`). Off by default.
+Status: implemented (`src/space/terminal/`, `src/web/Terminal.tsx`). Off by default. A machine's screen, built the same way, is [desktop.md](desktop.md).
 
 ## Problem
 

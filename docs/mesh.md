@@ -199,7 +199,7 @@ The tunnel stays in place until the mesh has run without it; nothing is removed 
 
 - **Ingress for browsers.** The panel and app hostnames for the operator's browser stay on [ingress.md](ingress.md)'s choice. Serving them without an edge needs the access layer rebuilt in the space first ([auth.md](auth.md), stage 2); the mesh does not change that.
 - **Direct open on the mesh.** A shared package's page could open at its owner's mesh address for a browser on the operator's mesh devices ([app-packages.md](app-packages.md#direct-open)); that needs a certificate for a private name and is left for later.
-- **Remote desktop.** It will want the mesh (a screen is the heaviest machine-to-machine stream there is) but is its own design.
+- **Remote desktop.** It will want the mesh (a screen is the heaviest machine-to-machine stream there is) but is its own design: [desktop.md](desktop.md).
 - **More than one control server**, or a tailnet shared with other people. One space, one network, one operator.
 
 ## Rollout
