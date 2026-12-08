@@ -14,7 +14,9 @@ import { trayModel, trayTemplate } from "./tray-menu.ts";
 
 let fake: FakeSpace;
 beforeAll(() => {
-  fake = startFakeSpace();
+  // The chat written at a tenth of its pace: the slow reply still runs some 9 s, far past the steer
+  // and the stop sent right after its first word.
+  fake = startFakeSpace({ pace: 0.1 });
 });
 afterAll(() => fake.stop());
 

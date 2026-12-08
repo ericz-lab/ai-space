@@ -7,7 +7,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, rmSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FakeSpace, startFakeSpace } from "../../dev/fake-space.ts";
@@ -19,8 +19,19 @@ import { LocalSpace, type LocalSpaceOptions, type LocalState, localView } from "
 const posix = describe.skipIf(process.platform === "win32");
 
 let root = "";
+/** The stub programs, written once: STUB_BUN, and OLD_BUN, a release's `bun` from before `service info`. */
+let stubBun = "";
+let oldBun = "";
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "electron-local-space-"));
+  stubBun = join(root, "stub-bun");
+  oldBun = join(root, "old-bun");
+  await Bun.write(stubBun, STUB_BUN);
+  await Bun.write(oldBun, OLD_BUN);
+  await chmod(stubBun, 0o755);
+  await chmod(oldBun, 0o755);
+  // Each run once now, side by side: macOS's first-run checks of the two overlap (see linkBun).
+  if (process.platform === "darwin") await Promise.all([stubBun, oldBun].map((f) => Bun.spawn([f], { cwd: root, env: {}, stdout: "ignore", stderr: "ignore" }).exited));
 });
 afterAll(async () => {
   await rm(root, { recursive: true, force: true });
@@ -45,6 +56,19 @@ case "$1 $2" in
   *) echo "unknown verb" >&2; exit 2 ;;
 esac
 `;
+const OLD_BUN = `#!/bin/sh\necho "old $*" >> "$STUB_LOG"\necho "error: unknown verb info" >&2\nexit 2\n`;
+
+/**
+ * A tree's `runtime/bun` as a link to one of the stubs: it still runs as `<tree>/runtime/bun` (its
+ * $0, which the log names the tree by), but macOS checks a new executable file the first time it
+ * runs (some 200 ms), and a link to a file already run costs nothing. Every unpacked payload would
+ * otherwise be a new file.
+ */
+async function linkBun(tree: string, to: string): Promise<void> {
+  await mkdir(join(tree, "runtime"), { recursive: true });
+  await rm(join(tree, "runtime", "bun"), { force: true });
+  await symlink(to, join(tree, "runtime", "bun"));
+}
 
 type World = {
   home: string;
@@ -86,8 +110,7 @@ async function payload(w: World, o: { version?: string; commit?: string; install
   await rm(join(w.home, "stage"), { recursive: true, force: true });
   await mkdir(join(stage, "runtime"), { recursive: true });
   await Bun.write(join(stage, "RELEASE.json"), JSON.stringify({ product: "ai-space", edition: "server", version, commit: o.commit ?? "c1" }));
-  await Bun.write(join(stage, "runtime", "bun"), STUB_BUN);
-  await chmod(join(stage, "runtime", "bun"), 0o755);
+  await linkBun(stage, stubBun);
   const install =
     o.install ??
     `#!/bin/bash
@@ -109,8 +132,7 @@ async function installed(w: World, version = "1.0.0", commit = "c0"): Promise<vo
   const rel = join(w.prefix, "releases", version);
   await mkdir(join(rel, "runtime"), { recursive: true });
   await Bun.write(join(rel, "RELEASE.json"), JSON.stringify({ product: "ai-space", version, commit }));
-  await Bun.write(join(rel, "runtime", "bun"), STUB_BUN);
-  await chmod(join(rel, "runtime", "bun"), 0o755);
+  await linkBun(rel, stubBun);
   await rm(join(w.prefix, "current"), { force: true });
   await Bun.$`ln -s releases/${version} ${join(w.prefix, "current")}`.quiet();
 }
@@ -167,7 +189,7 @@ posix("who has this computer's Space", () => {
     expect((await asked.inspect()).kind).toBe("managed");
     // Asked through <prefix>/current, the way the unit runs it.
     expect(await w.marks()).toEqual(["current service info --json"]);
-    await Bun.write(join(w.prefix, "releases", "1.0.0", "runtime", "bun"), `#!/bin/sh\necho "old $*" >> "$STUB_LOG"\necho "error: unknown verb info" >&2\nexit 2\n`);
+    await linkBun(join(w.prefix, "releases", "1.0.0"), oldBun);
     expect((await asked.inspect()).kind).toBe("managed");
     expect((await w.marks()).slice(1)).toEqual(["old " + join(w.prefix, "current", "src", "index.ts") + " service info --json", "ai-space-1.1.0-macos-arm64 service info --json"]);
   });

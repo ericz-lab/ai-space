@@ -22,6 +22,7 @@
         "src/space/terminal/conpty_helper.ts",
         "src/space/desktop/fake_helper.ts",
         "src/space/runtimes/testing-codex-stream.ts",
+        "scripts/fixtures/home-probe.ts",
         "release/*.ts",
         "scripts/*.ts",
         "deploy/**/*.ts",

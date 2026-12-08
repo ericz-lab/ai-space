@@ -111,10 +111,10 @@ bun run typecheck
 bun run lint        # Biome, lint only (biome.jsonc; the formatter is off)
 bun run boundaries  # import rules between the parts (scripts/boundaries.ts)
 bun run deadcode    # unused files, exports and dependencies (knip.jsonc)
-bun test
+bun run test        # the test files in parallel (docs/testing.md); test:serial in one process
 ```
 
-Or run all of it with `bun run check`. A lint rule that only flags deliberate code is turned off in `biome.jsonc` with its reason; a known boundary exception goes in `ALLOWED` in `scripts/boundaries.ts` with its reason; an export kept with no caller in this repository (a shape apps or docs name) is marked `/** @public ... */`. A push to `main` is a deploy (`deploy/post-receive`) and nothing else runs the checks, so enable the pre-push hook once per clone with `bun run hooks`. While iterating, narrow the scope with `bun test ./src/path/to/file.test.ts`, but run the full check before pushing. Do not bypass failing checks. If a failure is pre-existing, verify it against the current base and document the evidence in the PR.
+Or run all of it with `bun run check`. A lint rule that only flags deliberate code is turned off in `biome.jsonc` with its reason; a known boundary exception goes in `ALLOWED` in `scripts/boundaries.ts` with its reason; an export kept with no caller in this repository (a shape apps or docs name) is marked `/** @public ... */`. A push to `main` is a deploy (`deploy/post-receive`) and nothing else runs the checks, so enable the pre-push hook once per clone with `bun run hooks`. While iterating, run `bun test ./src/path/to/file.test.ts` (every `bun test` gets a temporary home of its own), but run the full check before pushing. Do not bypass failing checks. If a failure is pre-existing, verify it against the current base and document the evidence in the PR.
 
 A change the web panel shows (`src/web/`, or a route it draws) is proved in the panel itself with the `verify-space` skill (`.claude/skills/verify-space/SKILL.md`): `bun run control-space up` starts an isolated Server and headless Chrome (temporary HOME and workspace, never this machine's own), then drive, screenshot at 1440 and 375 in both languages and themes, and `bun run control-space down`.
 
@@ -122,7 +122,7 @@ Some directories have checks of their own, outside `bun run check`; their caveat
 
 | if you changed | also run |
 | --- | --- |
-| `desktop/electron/` | `bun run electron:install` (once), `HOME=$(mktemp -d) bun run electron:check` |
+| `desktop/electron/` | `bun run electron:install` (once), `bun run electron:check` |
 | the Server archive (`release/server.ts`, `release/install.sh`, `release/install.ps1`, `deploy/install.sh`, its contents) | `bun release/server.ts --out <dir> --os <linux\|macos\|windows> --arch <x64\|arm64>`, then `bun release/smoke.ts <dir>/ai-space-*.tar.gz`; never run its installer under a temporary `HOME` without `AI_SPACE_SKIP_SERVICE=1` |
 | `mobile/ios/` | on a Mac: `bun run ios:test`, `bun run ios:build`; `bun run ios:test:sim` for UIKit code |
 | `mobile/android/` | `bun run android:test` |

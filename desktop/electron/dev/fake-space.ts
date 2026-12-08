@@ -29,7 +29,9 @@
  * `--files` (`{ files: true }`): the app Files on an origin of its own, with each way a page can
  * start a download, a file on the Space's origin (`/files/<name>`), and a server as another site's
  * storage (dev/fake-files.ts).
- * `{ latency: <ms> }`: every answer waits that long, as a Space farther away than loopback. A theme's
+ * `{ latency: <ms> }`: every answer waits that long, as a Space farther away than loopback.
+ * `{ pace: <factor> }`: the scripted chat's pauses (below) times that factor, 1 by default; tests
+ * take a fraction, the same turn written faster. A theme's
  * wallpaper (`/backdrops/<name>.html`) is served from src/web/public, as the Space serves it.
  * `/api/pets/mood` answers the mood set with `--mood=` / `mood` (`space.mood = …` while it runs):
  * idle, working, waiting, error, done or sleep, each as src/space/panel/mood.ts words it.
@@ -258,10 +260,10 @@ function inbox(unread: number, extra: Thread[] = [], marks: Map<string, { read?:
 }
 
 const sse = (seq: number, ev: unknown) => `id: ${seq}\ndata: ${JSON.stringify(ev)}\n\n`;
-const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The scripted turn: what the fake agent "does" for a message (see the file's head). */
-async function script(run: FakeRun, push: (ev: unknown) => void): Promise<void> {
+async function script(run: FakeRun, push: (ev: unknown) => void, pace: number): Promise<void> {
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms * pace));
   const say = async (text: string, every: number) => {
     for (const word of text.split(/(?<= )/)) {
       if (run.stopped) return;
@@ -361,7 +363,7 @@ const parseCookies = (h: string | null) => Object.fromEntries((h ?? "").split(/;
 
 const FORWARDED = ["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"];
 
-export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean; mood?: FakeMood; appOrigin?: boolean; files?: boolean; latency?: number } = {}): FakeSpace {
+export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean; mood?: FakeMood; appOrigin?: boolean; files?: boolean; latency?: number; pace?: number } = {}): FakeSpace {
   const files: FakeFiles | undefined = o.files ? startFiles(() => spaceUrl) : undefined;
   const filesApp = files && { id: "files", name: "files", title: "Files", description: "Each way to download a file", icon: "🗂️", url: files.url, status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] };
   // The package app Decks' own origin (`appOrigin`): a ticket from the Space's entry becomes its cookie.
@@ -458,7 +460,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
     };
     (run as FakeRun & { push: typeof push; end: typeof end }).push = push;
     (run as FakeRun & { push: typeof push; end: typeof end }).end = end;
-    void script(run, push).finally(() => !run.stopped && end());
+    void script(run, push, o.pace ?? 1).finally(() => !run.stopped && end());
     return run;
   };
   type Live = FakeRun & { push: (ev: unknown) => void; end: () => void };

@@ -246,7 +246,8 @@ describe("topic decision", () => {
 
   test("continue, new, an answer to the waiting topic, and the fallbacks", async () => {
     let answer: string | undefined | Promise<string | undefined> = '{"new": "Weather"}';
-    const h = harness({ decide: () => answer });
+    // The model's answers come back at once; only the hanging one below waits out the timeout.
+    const h = harness({ decide: () => answer, sortTimeoutMs: 200 });
     await h.service.submit({ clientId: uuid(), text: "明天天气怎么样", via: "voice" });
     await h.service.idle();
     expect(h.store.topic(1)).toMatchObject({ title: "Weather", state: "working" });
@@ -266,15 +267,17 @@ describe("topic decision", () => {
     for (const bad of [undefined, "no idea", '{"continue": 42}', new Promise<undefined>(() => {})]) {
       answer = bad;
       await h.service.submit({ clientId: uuid(), text: "Order the printer paper\nthank you" });
+      // Each order is sorted with its own answer before the next one replaces it.
+      await h.service.idle();
     }
     const h2 = harness({ decide: () => new Promise(() => {}), sortTimeoutMs: 30 });
     await h2.service.submit({ clientId: uuid(), text: "slow model" });
     await h2.service.idle();
     expect(h2.store.get(1)).toMatchObject({ routedBy: "fallback" });
     await h.service.idle();
-    const fallbacks = [3, 4, 5].map((id) => h.store.get(id)!);
+    const fallbacks = [3, 4, 5, 6].map((id) => h.store.get(id)!);
     expect(fallbacks.every((o) => o.routedBy === "fallback")).toBe(true);
-    expect(new Set(fallbacks.map((o) => o.topicId)).size).toBe(3);
+    expect(new Set(fallbacks.map((o) => o.topicId)).size).toBe(4);
     expect(h.store.topic(fallbacks[0]!.topicId!)!.title).toBe("Order the printer paper");
   }, 10_000);
 

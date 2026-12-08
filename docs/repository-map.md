@@ -63,6 +63,8 @@ Project documentation and diagrams.
 
 The desktop client: `electron-desktop.md`.
 
+The test runner and the temporary home every test gets: `testing.md`.
+
 Service designs:
 
 - `scheduler.md`, `events.md` (the bus: http and stream deliveries, calls between apps, the catalogue, external consumers)
@@ -129,6 +131,8 @@ Building the release (docs/release.md), which publishes AI Space Desktop (the Se
 `deploy.ts` (`bun run deploy`: main to the deploy remotes one at a time, a canary first, the check run once; docs/install.md#git-push-deploys), `prices.ts` (`bun run prices build|check`: the price catalogue of this checkout and what it changes against the published one) and `sync-model-watch-prices.ts` (`bun run sync-prices`: Model Watch's prices into `src/space/prices/tables/model-watch.json`).
 
 Design in `docs/prices.md`.
+
+`test.ts` (`bun run test`: the test files across worker processes), `test-home.ts` (the test preload: every `bun test` with a temporary home), `test-env.ts` (what a hermetic test environment is), `test-home.test.ts` with `fixtures/home-probe.ts` (the guard proved from outside); docs/testing.md.
 
 The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (`bun run boundaries`: the import rules between the repository's parts, on the TypeScript parser; tested in `boundaries.test.ts`) and `local-iso-slice.grit` (a Biome rule for docs/time.md, loaded by `biome.jsonc`). Biome's config is `biome.jsonc` and knip's `knip.jsonc`, at the root.
 
@@ -198,7 +202,8 @@ Chat with agents:
 - `delegations-remote.ts` (what delegation needs of the peers, a run's event stream read)
 - `delegations-api.ts` (`/api/delegations*`)
 - `delegation-view.ts` (the shapes and labels the web shares)
-- `api.ts` (HTTP routes, the space agent and the built-in agents' identities).
+- `api.ts` (HTTP routes, the space agent and the built-in agents' identities)
+- `testing-chat.ts` (the claude CLI stand-ins the agents tests run).
 
 ### src/space/auth/
 
@@ -789,7 +794,7 @@ How to add a feature: `desktop/electron/README.md`.
 
 Its downloads come from `release/electron.ts` (`bun run release:electron`, docs/release.md#ai-space-desktop).
 
-**Checks.** A change under `desktop/electron/` also runs `bun run electron:install` (once) and `HOME=$(mktemp -d) bun run electron:check`, its typecheck and tests with its own node_modules; CI also builds it and packages it unpacked on Linux, macOS and Windows (`bun release/electron.ts --dir`, which works on any one of them, and also builds the Server payload for this system and CPU and checks the packaged one against `payload.json` and the client's version).
+**Checks.** A change under `desktop/electron/` also runs `bun run electron:install` (once) and `bun run electron:check` (its `bun test` has the root's test preload), its typecheck and tests with its own node_modules; CI also builds it and packages it unpacked on Linux, macOS and Windows (`bun release/electron.ts --dir`, which works on any one of them, and also builds the Server payload for this system and CPU and checks the packaged one against `payload.json` and the client's version).
 
 ### mobile/android/
 

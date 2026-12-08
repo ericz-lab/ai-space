@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTemp } from "../testing.ts";
@@ -11,9 +11,12 @@ import { codecFromAnnexB } from "./protocol.ts";
 // the same encoder, Annex B rewriting, JPEG branch and controls as a real session, with no screen
 // permission needed. The bundle is kept in one directory under the system's temp folder (never the
 // workspace's run/desktop), so a rerun skips the compile. Nothing here asks macOS for a permission.
+// The parallel runner (scripts/test.ts) gives each file a temporary folder of its own and names the
+// system's in AI_SPACE_TEST_SHARED_TMP, so the bundle still outlives the run.
+// The sessions run concurrently: most of their time is real time spent watching frames arrive.
 
 const MAC = process.platform === "darwin" && Boolean(findSwiftc());
-const CACHE = join(tmpdir(), "ai-space-desktop-test-helper");
+const CACHE = join(process.env.AI_SPACE_TEST_SHARED_TMP || tmpdir(), "ai-space-desktop-test-helper");
 const FFPROBE = ["/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe"].find((p) => existsSync(p)) ?? Bun.which("ffprobe");
 const MAX_CHANNEL_MESSAGE = 1024 * 1024;
 
@@ -194,7 +197,7 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     expect(Bun.spawnSync(["/usr/bin/codesign", "-dv", "--verbose=4", b.app]).stderr.toString().match(/CDHash=\w+/)?.[0]).toBe(before);
   }, 300_000);
 
-  test("--probe: the helper's own identity, the permission answers and the display in pixels and points", async () => {
+  test.concurrent("--probe: the helper's own identity, the permission answers and the display in pixels and points", async () => {
     const r = await runProbe(await binary());
     expect(typeof r.screen).toBe("boolean");
     expect(typeof r.input).toBe("boolean");
@@ -212,13 +215,13 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     }
   }, 300_000);
 
-  test("--probe with the marker already set does not re-execute and says the parent's grants count", async () => {
+  test.concurrent("--probe with the marker already set does not re-execute and says the parent's grants count", async () => {
     const r = await runProbe(await binary(), "--probe", { ...process.env, SPACE_HELPER_DISCLAIMED: "1" });
     expect(r.identity).toBe("parent");
     expect(typeof r.screen).toBe("boolean");
   }, 300_000);
 
-  test("probeHost on darwin: ScreenCaptureKit and VideoToolbox, the identity and the program named", async () => {
+  test.concurrent("probeHost on darwin: ScreenCaptureKit and VideoToolbox, the identity and the program named", async () => {
     const r = await runProbe(await binary());
     const p = await probeHost("darwin", process.env, { cacheDir: CACHE, requestPermissions: false });
     // A Mac whose display is asleep lists no display: the probe then stops at "no display" and names no source.
@@ -239,35 +242,46 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     expect(p.missing.join(" ")).not.toContain("for bun");
   }, 300_000);
 
-  test("a changed source rebuilds in place: same path, new version, older builds removed, the update said", async () => {
+  test.concurrent("a changed source rebuilds in place: same path, new version, older builds removed, the update said", async () => {
     const dir = join(scratch, "cache");
     const src = join(scratch, "helper.swift");
     const text = await Bun.file(MACOS_HELPER_SOURCE).text();
+    // The compile itself is the first test's; here a stand-in for swiftc puts the helper built there at
+    // the output path (a real executable, so the bundle signs and verifies) and counts its calls.
+    const calls = join(scratch, "swiftc-calls");
+    const swiftc = join(scratch, "swiftc");
+    writeFileSync(swiftc, `#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done\necho call >> '${calls}'\ncp '${await binary()}' "$out"\n`);
+    chmodSync(swiftc, 0o755);
+    const compiles = () => (existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter(Boolean).length : 0);
     writeFileSync(src, text + "\n// first\n");
     await Bun.write(join(dir, "macos-helper-0000000000000000"), "stale");
-    const [a, b] = await Promise.all([helperBinary(dir, { source: src }), helperBinary(dir, { source: src })]);
+    const [a, b] = await Promise.all([helperBinary(dir, { source: src, swiftc }), helperBinary(dir, { source: src, swiftc })]);
     if ("missing" in a || "missing" in b) throw new Error("no build");
     expect(a.path).toBe(b.path);
     expect(a.updated).toBe(false);
+    // Concurrent callers share one build.
+    expect(compiles()).toBe(1);
     expect(existsSync(join(dir, "macos-helper-0000000000000000"))).toBe(false);
 
     writeFileSync(src, text + "\n// second\n");
-    const c = await helperBinary(dir, { source: src });
+    const c = await helperBinary(dir, { source: src, swiftc });
     if ("missing" in c) throw new Error(c.missing);
     expect(c.path).toBe(a.path);
     expect(c.version).not.toBe(a.version);
     expect(c.updated).toBe(true);
     expect((await Array.fromAsync(new Bun.Glob("*").scan({ cwd: dir, onlyFiles: false, dot: true }))).sort()).toEqual(["AI Space Screen.app", "screen-updated"]);
     expect(Bun.spawnSync(["/usr/bin/codesign", "--verify", "--strict", c.app]).exitCode).toBe(0);
+    expect(compiles()).toBe(2);
     // The note stays until the grants are seen (probeMac clears it).
-    const d = await helperBinary(dir, { source: src });
+    const d = await helperBinary(dir, { source: src, swiftc });
     expect("updated" in d && d.updated).toBe(true);
+    expect(compiles()).toBe(2);
 
     const none = await helperBinary(join(scratch, "none"), { source: src, swiftc: "" });
     expect(none).toEqual({ missing: "the Swift compiler (xcode-select --install)" });
   }, 600_000);
 
-  test("test pattern: keyframes, deltas, hold and go, bitrate, pictures and back, quit", async () => {
+  test.concurrent("test pattern: keyframes, deltas, hold and go, bitrate, pictures and back, quit", async () => {
     const s = session(await binary(), scratch, []);
     const { frames, events, h } = s;
     try {
@@ -358,7 +372,7 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     }
   }, 300_000);
 
-  test("fps caps the frame rate on the running session and the normal rate restores it; unknown commands are ignored", async () => {
+  test.concurrent("fps caps the frame rate on the running session and the normal rate restores it; unknown commands are ignored", async () => {
     const s = session(await binary(), scratch, [], { maxWidth: 640, fps: 20 });
     const { frames, events, h } = s;
     const count = async (ms: number) => {
@@ -391,7 +405,7 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     }
   }, 300_000);
 
-  test("a native 2880-wide picture: not clamped, constrained high without reordering, no frame near the socket's limit", async () => {
+  test.concurrent("a native 2880-wide picture: not clamped, constrained high without reordering, no frame near the socket's limit", async () => {
     const s = session(await binary(), scratch, ["--fake-sources", "--display", "2"], { maxWidth: 2880, fps: 30, bitrateKbps: 8000 });
     const { frames, events, h } = s;
     try {
@@ -427,7 +441,7 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     }
   }, 300_000);
 
-  test("--pictures-max-width: JPEGs at most that wide while video keeps the native width; a channel's keyframe under 1 MiB", async () => {
+  test.concurrent("--pictures-max-width: JPEGs at most that wide while video keeps the native width; a channel's keyframe under 1 MiB", async () => {
     const s = session(await binary(), scratch, ["--fake-sources", "--display", "2"], { maxWidth: 2880, picturesMaxWidth: 1920, fps: 30, bitrateKbps: 3000 });
     const { frames, events, h } = s;
     try {
@@ -447,7 +461,7 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     }
   }, 300_000);
 
-  test("sources: the list, a switch to a window and back, a window that closes, an unknown id", async () => {
+  test.concurrent("sources: the list, a switch to a window and back, a window that closes, an unknown id", async () => {
     const listed = Bun.spawnSync([await binary(), "--test-pattern", "--fake-sources", "--list-sources"]);
     const list = JSON.parse(listed.stdout.toString().trim()) as Record<string, unknown>;
     expect(list).toEqual({

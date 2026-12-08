@@ -21,7 +21,6 @@ cd "$(git rev-parse --show-toplevel)"
 unset $(git rev-parse --local-env-vars)
 bun install --frozen-lockfile >/dev/null
 # The tests start services and sweep units: with the real home they have removed a machine's own
-# space.<app> LaunchAgents before. A temporary home keeps them off this user's services.
-CHECK_HOME="$(mktemp -d)"
-trap 'rm -rf "$CHECK_HOME"' EXIT
-HOME="$CHECK_HOME" bun run check
+# space.<app> LaunchAgents before. The test runner and the test preload give every test file a
+# temporary home of its own (scripts/test.ts, scripts/test-home.ts), so this user's are out of reach.
+bun run check
