@@ -3,6 +3,8 @@ import { Glyph } from "./ChatToolRow.tsx";
 import { dateTime } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { Avatar, StatusGlyph, TeamContext } from "./OrdersBits.tsx";
+import { SearchField, Segmented } from "./Controls.tsx";
+import { EmptyState, Loading, Notice } from "./States.tsx";
 import { DELEGATION_GLYPH, delegateLabel, DIRECTOR_AGENT, EARLIER_FOLD, TOPIC_GLYPH, type OrdersView, type SeenRecord, type Selection, type TopicView, endedSplit, isUnread, leadOf, nameIn, runningDelegations, searchTopics, shortAgo, topicGroups, topicLine } from "./orders-rules.ts";
 
 /**
@@ -20,7 +22,7 @@ const VIEWS: { view: OrdersView; key: Key; glyph: "topics" | "board" | "calendar
   { view: "scheduled", key: "orders.view.scheduled", glyph: "calendar" },
 ];
 
-export default function OrdersList({ topics, err, selection, onSelect, archived, onArchived, sorting, settingsOn, onSettings, view = "topics", onView = () => {}, seen = null, query = "", onQuery = () => {}, searchRef }: {
+export default function OrdersList({ topics, err, selection, onSelect, archived, onArchived, sorting, settingsOn, onSettings, view = "topics", onView = () => {}, seen = null, query = "", onQuery = () => {}, searchRef, onRetry }: {
   topics: TopicView[] | null;
   err: string;
   selection: Selection;
@@ -37,11 +39,13 @@ export default function OrdersList({ topics, err, selection, onSelect, archived,
   query?: string;
   onQuery?: (q: string) => void;
   searchRef?: RefObject<HTMLInputElement | null>;
+  /** Reads the topics again after a failure. */
+  onRetry?: () => void;
 }) {
   const { lang, t } = useLang();
   const members = useContext(TeamContext);
   const [showEarlier, setShowEarlier] = useState(false);
-  const current = (on: boolean) => (on ? ("true" as const) : undefined);
+  const current = (on: boolean) => (on ? ("page" as const) : undefined);
   const topicsOn = view === "topics" && !settingsOn;
   const shown = searchTopics(topics ?? [], query);
   const row = (tp: TopicView) => {
@@ -90,27 +94,24 @@ export default function OrdersList({ topics, err, selection, onSelect, archived,
       <div className="orders-side-head">
         <b>{t("orders.title")}</b>
       </div>
-      <div className="orders-seg" role="tablist" aria-label={t("orders.view.label")}>
-        {VIEWS.map((v) => (
-          <button key={v.view} type="button" role="tab" aria-selected={view === v.view && !settingsOn} className={view === v.view && !settingsOn ? "on" : ""} onClick={() => onView(v.view)}>
-            <Glyph name={v.glyph} size={13} />
-            <span>{t(v.key)}</span>
-          </button>
-        ))}
-      </div>
-      <button type="button" className={`orders-new${topicsOn && selection?.kind === "new" ? " on" : ""}`} aria-current={current(topicsOn && selection?.kind === "new")} onClick={() => onSelect({ kind: "new" })}>
+      <Segmented
+        className="orders-seg"
+        stretch
+        label={t("orders.view.label")}
+        value={settingsOn ? ("" as OrdersView) : view}
+        onChange={onView}
+        items={VIEWS.map((v) => ({ id: v.view, label: t(v.key), icon: <Glyph name={v.glyph} size={13} /> }))}
+      />
+      <button type="button" className={`btn2 primary orders-new${topicsOn && selection?.kind === "new" ? " on" : ""}`} aria-current={current(topicsOn && selection?.kind === "new")} onClick={() => onSelect({ kind: "new" })}>
         <Glyph name="plus" size={14} weight={1.6} />
         <span>{t("orders.newOrder")}</span>
       </button>
-      <label className="orders-search">
-        <Glyph name="search" size={13} />
-        <input ref={searchRef} type="search" value={query} placeholder={t("orders.search")} aria-label={t("orders.search")} onChange={(e) => onQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && query) { e.preventDefault(); e.stopPropagation(); onQuery(""); } }} />
-      </label>
+      <SearchField className="orders-search" inputRef={searchRef} value={query} label={t("orders.search")} onChange={onQuery} onKeyDown={(e) => e.key === "Escape" && query && e.stopPropagation()} />
       <div className="orders-side-list">
-        {err && <p className="task-note">{t("common.unavailable", { error: err })}</p>}
-        {topics === null && !err && <p className="orders-quiet">{t("common.loading")}</p>}
-        {topics !== null && !topics.length && <p className="orders-quiet">{t(archived ? "orders.emptyArchived" : "orders.empty")}</p>}
-        {topics !== null && topics.length > 0 && !shown.length && <p className="orders-quiet">{t("orders.searchNone")}</p>}
+        {err && <Notice tone="danger" action={onRetry && { label: t("common.retry"), onClick: onRetry }}>{t("common.loadFailed", { error: err })}</Notice>}
+        {topics === null && !err && <Loading small />}
+        {topics !== null && !topics.length && <EmptyState small title={t(archived ? "orders.emptyArchived" : "orders.empty")} />}
+        {topics !== null && topics.length > 0 && !shown.length && <EmptyState small title={t("orders.searchNone")} />}
         {groups.map(({ group, topics: inGroup }) => {
           if (group !== "ended")
             return (
@@ -134,7 +135,7 @@ export default function OrdersList({ topics, err, selection, onSelect, archived,
                   <p className="orders-group-head">{t("orders.group.earlier")}<span>{earlier.length}</span></p>
                   {(fold ? earlier.slice(0, EARLIER_FOLD) : earlier).map(row)}
                   {earlier.length > EARLIER_FOLD && !query && (
-                    <button type="button" className="orders-more" aria-expanded={!fold} onClick={() => setShowEarlier((s) => !s)}>
+                    <button type="button" className="linkbtn orders-more" aria-expanded={!fold} onClick={() => setShowEarlier((s) => !s)}>
                       {fold ? t("orders.group.showEarlier", { n: earlier.length - EARLIER_FOLD }) : t("orders.group.hideEarlier")}
                     </button>
                   )}
@@ -146,10 +147,10 @@ export default function OrdersList({ topics, err, selection, onSelect, archived,
       </div>
       <div className="orders-side-foot">
         <div className="orders-side-filters" role="group">
-          <button type="button" className={`inbox-pill${!archived ? " on" : ""}`} aria-pressed={!archived} onClick={() => onArchived(false)}>
+          <button type="button" className={`chip${!archived ? " on" : ""}`} aria-pressed={!archived} onClick={() => onArchived(false)}>
             {t("orders.open")}
           </button>
-          <button type="button" className={`inbox-pill${archived ? " on" : ""}`} aria-pressed={archived} onClick={() => onArchived(true)}>
+          <button type="button" className={`chip${archived ? " on" : ""}`} aria-pressed={archived} onClick={() => onArchived(true)}>
             {t("orders.archived")}
           </button>
           {sorting > 0 && <span className="orders-sorting">{t("orders.sorting", { n: sorting })}</span>}

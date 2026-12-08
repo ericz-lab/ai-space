@@ -5,6 +5,8 @@ import { type Key, useLang } from "./i18n.ts";
 import { matches } from "./screens.ts";
 import { Glyph } from "./ChatToolRow.tsx";
 import { ConfirmDialog, Window, keyboardOnly } from "./Window.tsx";
+import { SearchField, Segmented } from "./Controls.tsx";
+import { EmptyState, Loading, Notice } from "./States.tsx";
 
 // The App Store (docs/app-catalog.md#the-app-store): the panel's built-in tile for the app
 // catalog, a page of its own like the inbox. Discover lists every catalog app, recommended first,
@@ -92,43 +94,37 @@ export default function Store({ open, onClose, onChange, openUrl, selecting: sta
       actions={
         <>
           {canSelect && (
-            <button className={`inbox-pill${ticking ? " on" : ""}`} disabled={cat.busy} aria-pressed={ticking} onClick={() => select(!ticking)}>
+            <button type="button" className={`chip${ticking ? " on" : ""}`} disabled={cat.busy} aria-pressed={ticking} onClick={() => select(!ticking)}>
               {ticking ? t("common.cancel") : t("store.batch")}
             </button>
           )}
-          <button className="inbox-pill" disabled={cat.busy || !v} onClick={() => void cat.load(true)}>
+          <button type="button" className={`btn2 sm${cat.busy && !cat.working ? " busy" : ""}`} disabled={cat.busy || !v} onClick={() => void cat.load(true)}>
             {t("catalog.refresh")}
           </button>
         </>
       }
     >
         {!current && v && v.sources.length > 0 && (
-          <div className="inbox-filters store-bar">
-            {TABS.map((x) => (
-              <button key={x.id} className={`inbox-pill${tab === x.id ? " on" : ""}`} onClick={() => setTab(x.id)}>
-                {t(x.key)}
-                {x.id === "updates" && updates.length > 0 && <span className="store-count">{updates.length}</span>}
-              </button>
-            ))}
-            <label className="lib-search store-search">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="11" cy="11" r="7" />
-                <path d="m20 20-3.5-3.5" />
-              </svg>
-              <input ref={searchRef} type="search" value={query} placeholder={t("store.search")} aria-label={t("store.search")} onChange={(e) => setQuery(e.target.value)} />
-            </label>
+          <div className="store-bar">
+            <Segmented
+              label={t("store.title")}
+              value={tab}
+              onChange={setTab}
+              items={TABS.map((x) => ({ id: x.id, label: t(x.key), badge: x.id === "updates" && updates.length > 0 ? <span className="store-count">{updates.length}</span> : undefined }))}
+            />
+            <SearchField className="store-search" inputRef={searchRef} value={query} label={t("store.search")} onChange={setQuery} />
           </div>
         )}
         <div className="task-body store-body">
-          {!v && <p className="task-note">{cat.err ? t("common.unavailable", { error: cat.err }) : t("catalog.loading")}</p>}
-          {v && !v.sources.length && <p className="task-note">{t("catalog.none")}</p>}
+          {!v && (cat.err ? <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => void cat.load(true) }}>{t("common.loadFailed", { error: cat.err })}</Notice> : <Loading label={t("catalog.loading")} />)}
+          {v && !v.sources.length && <EmptyState title={t("catalog.none")} />}
           {broken.map((s) => (
-            <p key={s.url} className="task-note">
+            <Notice key={s.url} tone="warning">
               {s.stale ? t("catalog.stale") : t("catalog.unreachable")} <span className="cat-mono">{s.error}</span>
-            </p>
+            </Notice>
           ))}
-          {v && v.sources.length > 0 && !v.apps.length && !broken.length && <p className="task-note">{t("catalog.empty")}</p>}
-          {v && cat.err && <p className="form-err">{cat.err}</p>}
+          {v && v.sources.length > 0 && !v.apps.length && !broken.length && <EmptyState title={t("catalog.empty")} />}
+          {v && cat.err && <Notice tone="danger">{cat.err}</Notice>}
           {current ? (
             <Detail a={current} cat={cat} git={v!.git} openUrl={openUrl} onBack={() => setDetail(null)} />
           ) : (
@@ -136,7 +132,7 @@ export default function Store({ open, onClose, onChange, openUrl, selecting: sta
               <>
                 {tab === "updates" && updates.length > 0 && <UpdateAll cat={cat} apps={updates} />}
                 {v.apps.length > 0 && !shown.length && (
-                  <p className="task-note">{query.trim() ? t("store.noMatch") : tab === "installed" ? t("store.noneInstalled") : t("store.noUpdates")}</p>
+                  <EmptyState title={query.trim() ? t("store.noMatch") : tab === "installed" ? t("store.noneInstalled") : t("store.noUpdates")} />
                 )}
                 <ul className="store-grid">
                   {shown.map((a) => (
@@ -153,7 +149,7 @@ export default function Store({ open, onClose, onChange, openUrl, selecting: sta
               </>
             )
           )}
-          {cat.done.length > 0 && <p className="task-note">{t("catalog.done", { names: cat.done.join(", ") })}</p>}
+          {cat.done.length > 0 && <Notice>{t("catalog.done", { names: cat.done.join(", ") })}</Notice>}
         </div>
       <Asks cat={cat} />
     </Window>
@@ -394,7 +390,7 @@ export function Detail({ a, cat, git, openUrl, onBack }: { a: CatalogEntry; cat:
         <dd>{a.license}</dd>
         <dt>{t("store.repo")}</dt>
         <dd>
-          <a className="cat-link" href={a.repo} target="_blank" rel="noopener noreferrer">
+          <a className="linkbtn cat-link" href={a.repo} target="_blank" rel="noopener noreferrer">
             {a.repo}
           </a>
         </dd>
@@ -460,6 +456,7 @@ function Asks({ cat }: { cat: Catalog }) {
         body={t("catalog.sourceAsk", { app: cat.askSource.app })}
         cancelLabel={t("catalog.sourceKeep")}
         confirmLabel={t("catalog.sourceReplace")}
+        danger
         onConfirm={() => cat.askSource!.resolve(true)}
         onCancel={() => cat.askSource!.resolve(false)}
       />

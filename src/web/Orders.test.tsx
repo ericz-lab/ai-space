@@ -40,7 +40,7 @@ const headA = { onBack: noop, rail: { on: true, toggle: noop } };
 test("the left column: views, New order, search, topics grouped needs you, working, ended (today and earlier), delegations nested", () => {
   const html = list(null);
   expect(html).toContain(`role="tablist"`);
-  expect([...html.matchAll(/role="tab" aria-selected="(true|false)"[^>]*>.*?<span>([^<]+)</g)].map((m) => `${m[2]}:${m[1]}`)).toEqual(["Topics:true", "Board:false", "Scheduled:false"]);
+  expect([...html.matchAll(/role="tab" aria-selected="(true|false)"[^>]*>.*?<span class="seg-label">([^<]+)</g)].map((m) => `${m[2]}:${m[1]}`)).toEqual(["Topics:true", "Board:false", "Scheduled:false"]);
   expect(html).toContain(`type="search"`);
   const heads = [...html.matchAll(/orders-group-head">([^<]+)</g)].map((m) => m[1]);
   expect(heads).toEqual(["Needs you", "Working", "Earlier"]);
@@ -90,12 +90,12 @@ test("delegates are named by the current team in the page's language", () => {
 
 test("the selected row is marked current: a topic, a nested delegation, or New order", () => {
   const onTopic = list({ kind: "topic", topic: 1 });
-  expect(onTopic.match(/aria-current="true"/g)).toHaveLength(1);
-  expect(onTopic).toMatch(/orders-topic working on" aria-current="true" title="Header fix"/);
+  expect(onTopic.match(/aria-current="page"/g)).toHaveLength(1);
+  expect(onTopic).toMatch(/orders-topic working on" aria-current="page" title="Header fix"/);
   const onDelegation = list({ kind: "delegation", topic: 2, delegation: 3 });
-  expect(onDelegation).toMatch(/orders-sub waiting on" aria-current="true"/);
+  expect(onDelegation).toMatch(/orders-sub waiting on" aria-current="page"/);
   expect(onDelegation).not.toMatch(/orders-topic[^"]* on"/);
-  expect(list({ kind: "new" })).toMatch(/orders-new on" aria-current="true"/);
+  expect(list({ kind: "new" })).toMatch(/btn2 primary orders-new on" aria-current="page"/);
   // With Settings open nothing in the list is current but Settings itself.
   const settings = list({ kind: "topic", topic: 1 }, "en", { settingsOn: true });
   expect(settings).not.toContain("aria-current");
@@ -121,7 +121,7 @@ test("a running delegation opens with its topic, its state, the way back and the
   expect(html).toContain("orders-stop-pill");
   expect(html).not.toContain("full-mark");
   // While the session is read.
-  expect(centre(view(1), "en", { messages: null })).toContain("Loading");
+  expect(centre(view(1), "en", { messages: null })).toContain('class="loading" role="status"');
 });
 
 test("an ended delegation has no box, only the line that further work goes through the Director", () => {
@@ -220,7 +220,7 @@ test("the rail: folding cards for the agents, the orders and the topic's facts a
   expect(html).toContain("Open in chat");
   expect(html).toContain("Rename");
   expect(html).toContain("Archive");
-  expect(html).toContain("orders-confirm");
+  expect(html).toContain("confirm-btn");
   expect(html).toMatch(/<dt>Lead<\/dt><dd>.*Director/);
   // No delegations, no Agents card.
   expect(rail()).not.toContain(">Agents<");
@@ -375,7 +375,7 @@ test("scheduled: the line in the person's words, the list with switch, cadence a
   expect(html).toMatch(/role="switch"[^>]*checked=""/);
   expect(html).toContain("orders-sched-row off");
   expect(html).toContain("Run now");
-  expect(html).toContain("orders-confirm");
+  expect(html).toContain("confirm-btn");
   expect(html).toContain("machine");
   const form = render(h(OrdersSchedules, { members, options, head: headA, onOpenOrder: noop, initial: { schedules: [], draft: { id: null, title: "", text: "Sum up", to: "director", model: "", preset: { kind: "weekdays", time: "09:00" }, into: "new" } }, zone: "Asia/Seoul" }), "zh");
   expect(form).toContain("orders-sched-card form");

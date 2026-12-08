@@ -182,6 +182,24 @@ Confirmations and small forms over the page (Add app, Uninstall, the App Store's
 Packages confirms, the sign-in card) are `Dialog`s from the same file: a flat card above every
 window, Cancel then the primary action, Escape cancelling.
 
+### Controls
+
+Inside the windows every control comes from one small set
+([design-guidelines.md](design-guidelines.md#102-components), Controls): the button `.btn2`
+(34 px, or 28 px `.sm`; primary ink, ghost, danger), the link button `.linkbtn`, three ways to show
+what is chosen (a list row's neutral fill with `aria-current` or `aria-selected`; a segmented control,
+`Segmented`, a tablist with the arrow keys; a filter chip `.chip` with `aria-pressed`), the field
+`.field` (34 or 28 px), the native select `.setselect`, the search `SearchField` (Escape clears it
+before it closes the window), the composer box `.composer` shared by Chat and Orders, and the
+Settings switch. `src/web/States.tsx` draws a pane's three states the same way everywhere: an empty
+pane (`EmptyState`), still loading (`Loading`, the one spinner), and a notice (`Notice`; a failure to
+load is a red line with what failed and a Retry where the window can read again). Small or
+reversible actions (stop a run, close a terminal session, delete a schedule or a screen, reset the
+widget layout) act on the second click of `ConfirmButton` (`src/web/Controls.tsx`, 3 s, Escape or
+leaving it disarms); what loses data asks with a `ConfirmDialog`. One `Toast` speaks at the bottom
+centre. The focus ring is one rule (2 px `--focus`, 2 px offset) and `src/web/styles.test.ts` fails
+on an outline taken away without a ring in its place.
+
 ### Built-in pages in a host
 
 In the desktop client (`HOST_NAV`) the panel shows a built-in's page inside the document already
@@ -422,6 +440,8 @@ src/web/            index.html, main.tsx (language root), App.tsx, screens.ts (s
                     theme.ts (appearance: presets, resolution, storage), ThemeSettings.tsx (its settings rows),
                     direct.ts (the direct origin's probe and link rewrite, router.md#the-direct-origin),
                     i18n.ts (dictionaries, language choice), styles.css, api.ts, routes.ts (HTML import + public files),
+                    Window.tsx (window and dialog shell), Controls.tsx (ConfirmButton, SearchField, Segmented, Toast),
+                    States.tsx (EmptyState, Loading, Notice, Spinner),
                     public/ (PWA shell, pet sprites), pets/ (the Claude pet's Blender model and sheet builder)
 ```
 

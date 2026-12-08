@@ -4,6 +4,7 @@ import { appHref, useDirectHref } from "./direct.ts";
 import { type Key, localized, useLang } from "./i18n.ts";
 import { useAccentParam } from "./theme.ts";
 import { type BlockCtx, Blocks, type Flash, isOutdated, txt } from "./WidgetBlocks.tsx";
+import { onTabKeys } from "./Controls.tsx";
 import { blockChanges, loadView, postWidget, saveView } from "./widget-interact.ts";
 
 // The panel's building blocks: app and agent tiles with their hover pop-over, and widget cards.
@@ -352,14 +353,7 @@ export function Widget({
           className="widget-views"
           role="tablist"
           aria-label={t("widget.views")}
-          onKeyDown={(e) => {
-            if (!live || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
-            e.preventDefault();
-            const i = views.findIndex((v) => v.id === view.id);
-            const next = views[(i + (e.key === "ArrowRight" ? 1 : views.length - 1)) % views.length]!;
-            choose(next.id);
-            (e.currentTarget.querySelector(`[data-view="${next.id}"]`) as HTMLElement | null)?.focus();
-          }}
+          onKeyDown={(e) => live && onTabKeys(e, (i) => choose(views[i]!.id))}
         >
           {views.map((v) => (
             <button key={v.id} type="button" role="tab" data-view={v.id} aria-selected={v.id === view.id} tabIndex={v.id === view.id ? 0 : -1} disabled={!live} onClick={() => choose(v.id)}>
@@ -380,10 +374,10 @@ export function Widget({
               {it.time && <span className="wi-time">{relTime(it.time, lang)}</span>}
             </a>
           ))}
-          {!w.items.length && <p className="widget-err">{t("widget.empty")}</p>}
+          {!w.items.length && <p className="widget-empty">{t("widget.empty")}</p>}
         </div>
       ) : (
-        <p className="widget-err">{t("common.unavailable", { error: w.error })}</p>
+        <p className="widget-err" role="alert">{t("common.loadFailed", { error: w.error })}</p>
       )}
       {link && !hasBlocks && (
         <a className="widget-more" href={link} target="_blank" rel="noopener noreferrer">
@@ -408,7 +402,7 @@ export function Widget({
               <button type="button" className="wa-btn" onClick={() => answer(false)}>
                 {t("common.cancel")}
               </button>
-              <button type="button" className="wa-btn primary" autoFocus onClick={() => answer(true)}>
+              <button type="button" className="wa-btn danger" autoFocus onClick={() => answer(true)}>
                 {asking.label}
               </button>
             </div>

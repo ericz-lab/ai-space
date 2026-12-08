@@ -146,10 +146,10 @@ One token, `radius`, with two derived steps (implemented):
 | `--radius` | token | 16 px | 18 px | panels, widgets, modals |
 | `--radius-md` | × 8/9 | 14.2 px | 16 px | tile icons, empty state |
 | `--radius-sm` | × 7/9 | 12.4 px | 14 px | pop-over |
-| fixed | 8–10 px | — | — | inputs, list rows, chips |
-| pill | 999 px | — | — | buttons, selects, badges |
+| `--radius-xs` | min(10 px, × 5/9) | 8.9 px | 10 px | fields, list rows, segmented controls, the search |
+| pill | 999 px | — | — | buttons, chips, selects, badges |
 
-**Proposed:** the fixed 8, 9, and 10 px radii in `styles.css` converge on one `--radius-xs` derived as `min(10px, var(--radius) * 5 / 9)`, so the Simple preset (radius 10) gets matching small corners.
+`--radius-xs` (implemented) replaces the fixed 8, 9 and 10 px corners of fields and rows, so the Simple preset (radius 10) gets matching small corners. A segment inside a segmented control is 3 px tighter than its track. Menus keep 12 px.
 
 ## 7. Typography and language
 
@@ -228,11 +228,10 @@ Bold values miss the 4.5:1 text target. Per D7, the Aurora fixes are a separate 
 
 ### 9.4 Keyboard, focus, motion
 
-- **Focus is always visible:** a 3 px ring in `--focus` (tiles, implemented) or `color-mix(in srgb, var(--focus) 35%, transparent)` for compact controls (implemented). The ring must reach 3:1 against the surface it sits on; the 35% mix fails that on glass in light mode, so compact controls move to a 2 px solid `--focus` ring with a 2 px offset (proposed).
-- **Inputs show focus with the focus token,** not `link` (proposed: `.field input:focus` currently uses `--link`).
+- **One focus ring, always visible** (implemented): `outline: 2px solid var(--focus)` with a 2 px offset, on `:focus-visible`, from one base rule at zero specificity (`:where(:focus-visible)` in `styles.css`), so a control only moves the offset. Rows in a list, menu options, segmented tabs and the composer use a −2 px offset (inside their box). A text field shows the ring on `:focus` (a click too). A box that holds its own field (the command box, the search, the composer) draws the ring on itself with `:focus-within`. Tiles and the screen edges keep their 3 px ring. A selected state never draws the ring. `outline: none` without a ring in its place is not allowed: `src/web/styles.test.ts` fails on it, with a short allowlist that names each replacement (or why a surface never takes the focus by Tab).
 - **Every pointer path has a keyboard path:** hover pop-overs have a focus equivalent; edit mode (jiggle, remove, resize) is reachable and operable with the keyboard, and resizing has arrow-key steps.
 - **Never color alone:** state words or symbols accompany every status color.
-- **Reduced motion:** under `prefers-reduced-motion: reduce`, no jiggle, no panel rise, no pulse, no pet (rise, jiggle, and pet are implemented; proposed: also stop `pulse` and `tabPulse`, replacing them with a static dot).
+- **Reduced motion** (implemented): under `prefers-reduced-motion: reduce`, no jiggle, no panel rise, no pet; the busy dots (`pulse`, `tabPulse`), the voice button's `omni-pulse`, the spinners (`spin`) and the toast's and first-use hint's `rise` stand still, a static dot or ring in their place.
 
 ## 10. Interaction and motion
 
@@ -242,23 +241,39 @@ Every interactive element has these states. Values are relative to the element's
 
 | State | Treatment |
 | --- | --- |
-| Hover | Fill one step stronger (`surface` → `surfaceStrong`), or tile lift `translateY(-3px) scale(1.05)` |
-| Focus | Focus ring (9.4); never removed without a replacement |
-| Pressed *(proposed)* | `scale(0.97)` for 100 ms; buttons darken their fill by mixing 8% `text` |
-| Selected / current | Accent fill, or a 2 px ring or underline; text tabs also use weight 600, so the state does not rely on color alone |
-| Disabled | Opacity 0.55, `cursor: default`, no hover (implemented on `.btn2`) |
-| Busy *(proposed)* | Label stays, a spinner or "…" appears beside it, the control is disabled until done |
-| Error | `danger` text below the control with the reason; the user's input stays |
+| Hover | Fill one step stronger: `--fill-hover` (`text` 6%) over the resting fill, or a field's border to `text` 24%; tile lift `translateY(-3px) scale(1.05)` |
+| Focus | The one focus ring (9.4); never removed without a replacement |
+| Pressed | `scale(0.97)` for 100 ms, the fill to `--fill-press` (`text` 10%) |
+| Selected / current | One of three patterns ("Controls" below): a row's `--fill-on` (`text` 10%) with weight 600; a segmented control's raised segment; a chip's ink fill. Never the accent, never the focus ring |
+| Disabled | Opacity `--disabled` (0.5), `cursor: default`, no hover |
+| Busy | The label stays, a 12 px spinner beside it (`.btn2.busy`), the control disabled until done |
+| Error | A danger `Notice` (`--tone-negative`, 12 px) under the control with the reason; the user's input stays |
+
+Every state is a token at `:root` (implemented): `--ctl-s: 28px`, `--ctl-m: 34px`, `--disabled: 0.5`, `--on-danger: #fff`, `--fill-hover`, `--fill-press`, `--fill-on`. A surface that sets its own `--text` (the Orders window) declares the three fills again.
 
 ### 10.2 Components
 
 Implemented unless marked *(proposed)*.
 
+**Controls** (implemented: CSS primitives in `src/web/styles.css`, behaviour in `src/web/Controls.tsx`, states in `src/web/States.tsx`). One small set, used the same way in every window.
+
+- *Button* (`.btn2`). A glass pill, 34 px tall (`0 16px`, 13 px / 500), or 28 px with `.sm` (`0 12px`, 12 px). `.primary` is ink (`text` on `inverse`), the one primary look; `.ghost` is outlined; `.danger` is filled with `--danger` (`--on-danger` text). Hover, pressed, focus, disabled and busy as in 10.1. Dense rows (Settings' button rows and table cells, the gateway, Packages) take the small size from one rule. The accent is kept for the round send buttons (`.chat-send`, `.wa-send`: one flat accent circle), switches, menu checks and links. A widget card's `.wa-btn` and a block's `.wb-btn` keep their own fill and take the same sizes and states.
+- *Link button* (`.linkbtn`). 12 px / 500 in `link`, underlined on hover: "Show earlier", "Open run", a Notice's Retry, a repository link.
+- *Selection, three patterns.* (1) A row or nav item (Settings' sections, chat sessions and history, Orders' topics and nav, the command box's results, menu options): `--radius-xs`, hover `--fill-hover`, selected `--fill-on` and weight 600, marked with `aria-current="page"` (navigation) or `aria-selected` (an option). (2) A segmented control (`.seg`, `Segmented`): a track with the chosen segment raised, `role=tablist`, ← → Home End between the tabs, only the chosen tab in the tab order; for views and windows of time (Orders' views, the App Store's tabs, Add's modes, Usage's and Activity's windows and Activity's kinds, a widget's views, the Terminal's sessions, whose ✕ stays inside each tab). (3) A filter chip (`.chip`): a glass pill, ink when on, `aria-pressed`; for filters and toggles (the Inbox's filters, Orders' Open / Archived, the Library's kinds, the App Store's Select). Other selected marks: a head button that is on (`.chat-hbtn.on`, `.desk-tb.on`) and a lit Orders pill take `--fill-on`; a picked card (a question's option, a shortcut, an Orders card or recipient) has a 1.5 px `text` border and `--fill-on`; the phone's current chat tab a 2 px `text` ring.
+- *Field* (`.field`). 34 px, `--radius-xs`, `0 12px`, 14 px (16 px on phones), glass fill, hairline border, the border stronger on hover, the ring on `:focus`; `.sm` is 28 px, `0 10px`, 13 px. A textarea grows from 72 px. `.field` on a wrapper (a label over its input) draws the control inside it. `.setselect` is the native select's pill and only that; the chat's and the Terminal's pickers are `.setselect` at 12 px. A widget card's `.wa-input` keeps its pill shape with the field's height and states.
+- *Search* (`.search`, `SearchField`). A field with a magnifier at its left and a clear button while it has text; Escape clears it first and only an empty one lets the key go on (to close the window). The ring is on the box (`:focus-within`). Used by the Library, the App Store, Orders' topics and Shortcuts; the Home command box keeps its own shape. On the page (the Library) the box is a card over the field.
+- *Composer* (`.composer`). One solid box for the chat's and Orders' message fields: radius 16, a 14 % `text` border, `shadow`, the field grows with its text (`field-sizing: content`) up to eight lines, the ring on the box. The send button is the accent circle.
+- *Switch.* The Settings switch, 40 × 24 px in the accent, is the only one (`.switch`, or a checkbox in a settings row).
+- *States* (`States.tsx`). `EmptyState`: centred in its pane, an optional 28 px line icon, a title, an optional hint and a small action; `small` for a column narrower than 280 px. Its words are for people, never an API path. `Loading`: one spinner (`Spinner`, 12, 16 or 30 px, one `@keyframes spin`) with an optional word; a list that already had data keeps it while it refreshes. `Notice`: one 12 px line, `muted`, `warning` (`--tone-warning`) or `danger` (`--tone-negative`, `role=alert`, with what failed and a Retry link where the window can read again). A failure to load is always a danger Notice, never a grey note; the older error classes (`.form-err`, `.setnote.err`, `.sc-error`, `.omni-error`, `.orders-err`, `.run-err`, `.wl-error`, `.widget-err`) share its rule.
+- *Confirmations.* Something small or reversible (stop a run, remove a member, close a terminal session, delete a schedule or a screen, reset a layout) acts on the second click of a `ConfirmButton` (`Controls.tsx`): the first click arms it for 3 s and puts the question in its place in the danger tint; Escape or leaving it disarms. Anything that loses data asks with `ConfirmDialog`. Actions are always ordered [Cancel, action]; a destructive action is `.danger`.
+- *Toast* (`Toast`). One ink pill at the bottom centre, `role=status`, or `alert` when it carries an action (Retry, Go to the screen); it stands above the first-use hint. The Remote Desktop's own chip stays.
+- *Menus.* An Orders pill's menu and the Remote Desktop's menu share one card: radius 12, a 4 px inset, options as list rows (pattern 1), the chosen one with an accent check. A list that opens from a button (the chat's background jobs) closes on a click outside it and on Escape, which gives the focus back to the button.
+
 **Launcher tile.** Rest: plate + name. Hover: lift and, on desktop, the pop-over after the pointer rests. Focus: ring on the plate. Edit mode: jiggle (static under reduced motion), a 22 px remove badge (`danger`, top edge), built-in tiles at 0.6 opacity and not draggable. Stale (peer offline): 0.45 opacity, 60% grayscale, explained in the pop-over.
 
-**Widget card.** Neutral glass over a share of the ground color, with reduced backdrop saturation. No visible outer border, inset edge highlight or warning outline. Keep the original 16 × 18 px padding, text hierarchy and chart treatment. Stacked hero and row sections retain their spacing but have no border between them. The omnibox has no visible outer border; its expanded results retain their internal separator. The preset artwork keeps its central ground-color veil. Error: the source's message in `muted`, never a blank card. Edit mode retains its resize grip and focus outline. Controls inside a card (views, copy, checks, buttons, the input, page dots) use neutral fills, pills and round shapes: the chosen view is a `text` 10% fill, never the accent; only the send button and a confirm's primary button take the accent. They keep the 11 px floor, hit 28 px with a mouse and 44 px on touch, show the `--focus` ring, and are inert in edit mode; errors read in `--danger`, the app's message in `--muted`, in one line at the bottom of the card.
+**Widget card.** Neutral glass over a share of the ground color, with reduced backdrop saturation. No visible outer border, inset edge highlight or warning outline. Keep the original 16 × 18 px padding, text hierarchy and chart treatment. Stacked hero and row sections retain their spacing but have no border between them. The omnibox has no visible outer border; its expanded results retain their internal separator. The preset artwork keeps its central ground-color veil. Error: the source's message in `muted`, never a blank card. Edit mode retains its resize grip and focus outline. Controls inside a card (views, copy, checks, buttons, the input, page dots) use neutral fills, pills and round shapes: the chosen view is a `text` 10% fill, never the accent; only the send button takes the accent; a confirm's action is ink, or red when it destroys something. They keep the 11 px floor, hit 28 px with a mouse and 44 px on touch, show the `--focus` ring, and are inert in edit mode; errors read in `--danger`, the app's message in `--muted`, in one line at the bottom of the card.
 
-**Chat panel.** A window of size `l` (below) that draws its own head to the shell's measures (52 px, 15 px / 650 title) with the shell's close button at its right end. A 236 px sidebar on the left: a full-width New conversation button, the agents, and the shown agent's recent sessions; the current agent and session get a neutral `text` 10% fill, never the accent. Header buttons are icon buttons (below); head and composer are divided by `hairline`. On phones the sidebar gives way to a column of 34 px agent tabs, shown with a single conversation too: one per agent with an open conversation whatever the machines it has one on, the shown agent always among them (the current one with a 2 px `--focus` ring, the others at 0.6), and a history button. The agent's icon shows in those tabs only: the head and an empty conversation's greeting give its name without the icon. The head puts the agent's state under its name, and the machine, model and permission menus stand one per row, their names in a column and each menu across the rest of the row at 16 px (which also keeps iOS from zooming into them). A running agent shows a pulsing `success` dot (static under reduced motion *(proposed)*). *(Proposed:)* the message column is at most about 72 characters wide, the input keeps its draft when a turn fails, and the failure appears in the thread with a retry action.
+**Chat panel.** A window of size `l` (below) that draws its own head to the shell's measures (52 px, 15 px / 650 title) with the shell's close button at its right end. A 236 px sidebar on the left: a full-width New conversation button, the agents, and the shown agent's recent sessions; the current agent and session get a neutral `text` 10% fill, never the accent. Header buttons are icon buttons (below); head and composer are divided by `hairline`; the message field is the composer ("Controls"). On phones the sidebar gives way to a column of 34 px agent tabs, shown with a single conversation too: one per agent with an open conversation whatever the machines it has one on, the shown agent always among them (the current one with a 2 px `text` ring, the others at 0.6), and a history button. The agent's icon shows in those tabs only: the head and an empty conversation's greeting give its name without the icon. The head puts the agent's state under its name, and the machine, model and permission menus stand one per row, their names in a column and each menu across the rest of the row at 16 px (which also keeps iOS from zooming into them). A running agent shows a pulsing `success` dot (static under reduced motion). *(Proposed:)* the message column is at most about 72 characters wide, the input keeps its draft when a turn fails, and the failure appears in the thread with a retry action.
 
 **Settings.** A window of size `l` (below), centred like every window; on phones, full screen. A sub-page (scheduled tasks, events, usage…) has a back row at the top of its body, and Escape steps back to the section before it closes the window. Sections are listed on the left (icon and label, the current one with a neutral `text` 10% fill), and on phones in a scrolling row above. A section's rows sit in cards: 1 px `hairline` border, 12 px radius, `hairline` between rows. Rows are 12 × 16 px, at least 48 px tall, with the control on the right. Subgroups inside a card have an 11 px uppercase label (Latin only). Switches are 40 × 24 px. A switch or menu shows its new value at once and stays usable while the change is saved; a failed save shows the error under the control and puts the saved value back (the *Busy* state is for actions, not for settings). Drafts (appearance) show a live preview, with Save as the primary action and Cancel beside it.
 
@@ -278,15 +293,16 @@ Implemented unless marked *(proposed)*.
 
 **Dialogs** (`Dialog`, `ConfirmDialog`, `useConfirm` in `Window.tsx`). A confirm is `role=alertdialog`, a form `role=dialog`. min(440 px, 94vw), a flat opaque card (layered `panel` over `bg`, no backdrop filter) over a plain scrim, above every window. Title 15 px / 650, then the text, then the actions on the right: Cancel, then the primary; a destructive primary is filled with `--danger`. Escape cancels; a click on the scrim cancels unless the dialog is busy or holds typed input. The focus goes to the first field, or to Cancel in a confirm. On a phone it stays a card. Used by Add app and Uninstall (AppForms), the App Store's asks and remove confirm, Packages' confirms (in place of the browser's `confirm()`) and the sign-in card (which cannot be dismissed).
 
-**Forms and modals.** Forms over the page are dialogs (below). Labels above fields (13 px `muted`). Fields: glass fill, 10 px radius, 9 × 12 px padding, 16 px font on phones (prevents iOS zoom; implemented). The primary button is filled with `text` and `inverse`; secondary buttons are glass pills. Errors are in `danger` under the actions, and the form keeps every value.
+**Forms and modals.** Forms over the page are dialogs (below). Labels above fields (13 px `muted`). Fields are the shared `.field` ("Controls"): 34 px, `--radius-xs`, 16 px font on phones (prevents iOS zoom). The primary button is filled with `text` and `inverse`; secondary buttons are glass pills. Errors are a danger Notice under the actions, and the form keeps every value.
 
 ### 10.3 Motion
 
 | Use | Duration / easing (implemented unless marked) |
 | --- | --- |
-| Hover, color, opacity | 150 ms ease |
+| Hover, color, opacity, pressed | `--dur-1` (150 ms) ease; pressed scale 100 ms |
 | Switch thumb | 220 ms `cubic-bezier(0.34, 1.3, 0.64, 1)`, for its slide and its stretch while pressed |
-| Menu list open | 150 ms fade in; the chevron turns in 150 ms; none under reduced motion |
+| Menu list open | A select's list: 150 ms fade in, the chevron turns in 150 ms. A pill's or the Remote Desktop's menu (`menuIn`): `--dur-2` `--ease-out` from 4 px lower; none under reduced motion |
+| Toast, first-use hint | `rise`, `--dur-2` `--ease-out`; still under reduced motion |
 | Window or dialog open (`rise`) | `--dur-2` (200 ms) `--ease-out`, from 10 px lower at 98.5% scale; the scrim fades in over `--dur-1` |
 | Window close | `--dur-exit` (140 ms) ease: scrim fades out, surface to 6 px lower at 98.5% scale and opacity 0; none under reduced motion or in a page |
 | Glow on/off | 300 ms ease |
@@ -348,6 +364,7 @@ A change to the panel's look is ready when every box can be checked. Screens to 
 - [ ] Without `backdrop-filter` support, glass falls back to an opaque fill.
 
 **Documentation**
+- [ ] Controls come from the shared set (10.2 "Controls"): no new button, chip, field, search, spinner, empty state or error look of a window's own.
 - [ ] Rules moved from Proposed to Implemented in this document; [Panel design](panel.md#appearance) updated if tokens or presets changed.
 
 ## 13. Themes and customization

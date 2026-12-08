@@ -34,7 +34,7 @@
 .dk-dl-toast.start .dk-dl-toast-mark, .dk-dl-toast.again .dk-dl-toast-mark { animation: dk-pulse 1s ease-in-out infinite; }
 .dk-dl-toast.done .dk-dl-toast-mark { background: var(--success); }
 .dk-dl-toast.failed .dk-dl-toast-mark { background: var(--danger); }
-.dk-dl-toast .btn2 { flex: none; padding: 3px 12px; font-size: 12px; }
+.dk-dl-toast .btn2 { flex: none; height: var(--ctl-s); padding: 0 12px; font-size: 12px; }
 
 /* The list. */
 .dk-dl-card {
@@ -70,11 +70,11 @@
 .dk-dl-bar i.unknown { width: 30%; animation: dk-dl-slide 1.1s ease-in-out infinite; }
 @keyframes dk-dl-slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
 .dk-dl-actions { flex: none; display: flex; align-items: center; gap: 4px; }
-.dk-dl-actions .btn2 { padding: 3px 10px; font-size: 12px; }
+.dk-dl-actions .btn2 { height: var(--ctl-s); padding: 0 12px; font-size: 12px; }
 .dk-dl-x { width: 26px; height: 26px; border: none; background: none; color: var(--muted); border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; }
 .dk-dl-x:hover { background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); }
 .dk-dl-foot { display: flex; justify-content: flex-end; padding: 8px 14px 4px; border-top: 1px solid var(--hairline); margin-top: 4px; }
-.dk-dl-foot .btn2 { padding: 3px 12px; font-size: 12px; }
+.dk-dl-foot .btn2 { height: var(--ctl-s); padding: 0 12px; font-size: 12px; }
 
 .dk-dl-folder { gap: 12px; align-items: center; }
 .dk-dl-limit { margin: 14px 4px 0; }

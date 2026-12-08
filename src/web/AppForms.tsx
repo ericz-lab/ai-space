@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { sendJson, type AppInfo } from "./api.ts";
 import { localized, useLang } from "./i18n.ts";
+import { Segmented } from "./Controls.tsx";
 import { Dialog } from "./Window.tsx";
 
 // The panel's two dialogs in edit mode: add an app (make a new one inside the Space, or from a link;
@@ -64,16 +65,22 @@ export function AddForm({ onClose, onSaved, onCreated, onOpenStore }: { onClose:
             <span aria-hidden="true">›</span>
           </button>
         )}
-        <div role="tablist" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
-          {onCreated && (
-            <button role="tab" aria-selected={mode === "new"} className={`lib-chip${mode === "new" ? " on" : ""}`} onClick={() => (setMode("new"), setErr(""))} disabled={busy}>
-              {t("create.tab")}
-            </button>
-          )}
-          <button role="tab" aria-selected={mode === "link"} className={`lib-chip${mode === "link" ? " on" : ""}`} onClick={() => (setMode("link"), setErr(""))} disabled={busy}>
-            {t("add.tab")}
-          </button>
-        </div>
+        {onCreated && (
+          <Segmented
+            className="add-modes"
+            label={t("add.modes")}
+            value={mode}
+            onChange={(m) => {
+              if (busy) return;
+              setMode(m);
+              setErr("");
+            }}
+            items={[
+              { id: "new" as const, label: t("create.tab") },
+              { id: "link" as const, label: t("add.tab") },
+            ]}
+          />
+        )}
         {mode === "new" ? (
           <>
             <div className="field">
@@ -108,7 +115,7 @@ export function AddForm({ onClose, onSaved, onCreated, onOpenStore }: { onClose:
             <div className="form-hint">{t("add.hint")}</div>
           </>
         )}
-        {err && <div className="form-err">{err}</div>}
+        {err && <div className="form-err" role="alert">{err}</div>}
         <div className="actions">
           <button className="btn2" onClick={onClose} disabled={busy} data-cancel="">
             {t("common.cancel")}
@@ -154,7 +161,7 @@ export function UninstallForm({ app, onClose, onDone }: { app: AppInfo; onClose:
           {app.manifestOnly ? <li>{t("uninstall.deleteLink")}</li> : <li>{t("uninstall.moveDir")}</li>}
           <li>{t("uninstall.forget")}</li>
         </ul>
-        {err && <div className="form-err">{err}</div>}
+        {err && <div className="form-err" role="alert">{err}</div>}
         <div className="actions">
           <button className="btn2" onClick={onClose} disabled={busy} data-cancel="">
             {t("common.cancel")}

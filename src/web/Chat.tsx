@@ -16,6 +16,7 @@ import { chatPermOfTeam, queuedChatTurn, teamMemberOf, teamPermOfChat, type Queu
 import { localized, useLang } from "./i18n.ts";
 import { chatHref, withDraft } from "./panel-link.ts";
 import { IconButton, Window } from "./Window.tsx";
+import { EmptyState, Notice } from "./States.tsx";
 import { watchWhileVisible } from "./watch-stream.ts";
 
 // Chat window (a floating panel). The server streams the runtime's stream-json events over SSE.
@@ -902,9 +903,9 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
         )}
         <p className="chat-side-head">{t("chat.recent")}</p>
         <div className="chat-side-sessions">
-          {recent?.length === 0 && <p className="hist-empty">{t(recentFailed ? "chat.sessionsFailed" : "chat.noSessions")}</p>}
+          {recent?.length === 0 && (recentFailed ? <Notice tone="danger" className="hist-empty">{t("chat.sessionsFailed")}</Notice> : <EmptyState small className="hist-empty" title={t("chat.noSessions")} />)}
           {recent?.map((s) => (
-            <button key={s.sid} className={`chat-side-item${s.sid === conv.sid ? " on" : ""}`} title={s.title || t("chat.untitled")} onClick={() => pickSession(s)}>
+            <button key={s.sid} type="button" className={`chat-side-item${s.sid === conv.sid ? " on" : ""}`} aria-current={s.sid === conv.sid ? "page" : undefined} title={s.title || t("chat.untitled")} onClick={() => pickSession(s)}>
               <span className="chat-side-title">{s.title || t("chat.untitled")}</span>
               <span className="hist-time">{relTime(s.ts, lang)}</span>
             </button>
@@ -932,14 +933,14 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
           <div className="chat-opts">
             {machines.length > 1 && (
               <label className="chat-permission">{t("chat.machine")}
-              <select className="chat-model chat-machine" value={agent.peer ?? ""} onChange={(e) => pickMachine(e.target.value)} title={t("chat.machineTitle")} aria-label={t("chat.machineTitle")}>
+              <select className="setselect chat-model chat-machine" value={agent.peer ?? ""} onChange={(e) => pickMachine(e.target.value)} title={t("chat.machineTitle")} aria-label={t("chat.machineTitle")}>
                 {machines.map((m) => <option key={m.id} value={m.peer ?? ""} disabled={m.stale && m.id !== agent.id}>{machineLabel(m)}</option>)}
               </select></label>
             )}
             {/* The model menu is named on a phone only, where the menus stand in rows under their names. */}
             <label className="chat-permission"><span className="chat-opt-name">{t("chat.model")}</span>
             {agent.modelOptions ? (
-              <select className="chat-model" value={selectedBaseModel} disabled={conv.busy} onChange={(e) => pickBaseModel(e.target.value)} title={t("chat.runtimeModelTitle")} aria-label={t("chat.runtimeModelTitle")}>
+              <select className="setselect chat-model" value={selectedBaseModel} disabled={conv.busy} onChange={(e) => pickBaseModel(e.target.value)} title={t("chat.runtimeModelTitle")} aria-label={t("chat.runtimeModelTitle")}>
                 <option value="">{t("chat.modelDefault")} · {agent.runtime}</option>
                 {selectedBaseModel && !agent.modelOptions.some((o) => o.value === selectedBaseModel) && <SavedChoice value={selectedBaseModel} t={t} />}
                 {[...new Set(agent.modelOptions.map((o) => o.runtime))].map((runtime) => (
@@ -949,7 +950,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
                 ))}
               </select>
             ) : (
-              <select className="chat-model" value={model} onChange={pickModel} title={t("chat.modelTitle")} aria-label={t("chat.modelTitle")}>
+              <select className="setselect chat-model" value={model} onChange={pickModel} title={t("chat.modelTitle")} aria-label={t("chat.modelTitle")}>
                 <option value="">{t("chat.modelDefault")}</option>
                 <option value="haiku">{t("chat.modelHaiku")}</option>
                 <option value="sonnet">{t("chat.modelSonnet")}</option>
@@ -958,7 +959,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
               </select>
             )}</label>
             <label className="chat-permission">{t("chat.permTitle")}
-            <select className="chat-model" value={member ? chatPermOfTeam(member.permission) : perm} onChange={pickPerm} title={member ? t("chat.permTeam") : t("chat.permTitle")} aria-label={t("chat.permTitle")}>
+            <select className="setselect chat-model" value={member ? chatPermOfTeam(member.permission) : perm} onChange={pickPerm} title={member ? t("chat.permTeam") : t("chat.permTitle")} aria-label={t("chat.permTitle")}>
               <option value="">{t("chat.permRead")}</option>
               <option value="acceptEdits">{t("chat.permEdit")}</option>
               <option value="bypassPermissions">{t("chat.permAll")}</option>
@@ -968,7 +969,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
           {member && permError && <p className="chat-perm-warn">{permError}</p>}
           {hist && (
             <div className="chat-hist">
-              {hist.length === 0 && <p className="hist-empty">{t(histFailed ? "chat.sessionsFailed" : "chat.noSessions")}</p>}
+              {hist.length === 0 && (histFailed ? <Notice tone="danger" className="hist-empty">{t("chat.sessionsFailed")}</Notice> : <EmptyState small className="hist-empty" title={t("chat.noSessions")} />)}
               {hist.map((s) => (
                 <button key={s.sid} className="hist-item" onClick={() => pickSession(s)}>
                   <span className="hist-title">{s.title || t("chat.untitled")}</span>
@@ -1019,7 +1020,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
               {m.role === "ai" && m.denied.length > 0 && !m.steps?.some((step) => step.kind === "approval") && (
                 <span className="msg-denied">
                   {t("chat.denied", { tools: m.denied.join(", ") })}
-                  {!m.live && <button onClick={() => void retryWithPerm(m.denied)}>{t("chat.grantRetry")}</button>}
+                  {!m.live && <button type="button" className="btn2 sm" onClick={() => void retryWithPerm(m.denied)}>{t("chat.grantRetry")}</button>}
                 </span>
               )}
               {m.role === "ai" && m.live && m.status && <span className="msg-status">{m.status}</span>}
@@ -1041,6 +1042,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
         <div className="chat-input" onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }} onDrop={(e) => {
           if (e.dataTransfer.files.length) { e.preventDefault(); void addImages(Array.from(e.dataTransfer.files)); }
         }}>
+          <div className="composer chat-composer">
           <input ref={fileRef} type="file" hidden accept="image/png,image/jpeg,image/gif,image/webp" multiple onChange={(e) => { void addImages(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
           <button className="chat-attach" title={t("chat.addImages")} aria-label={t("chat.addImages")} disabled={readingImages || images.length >= 4} onClick={() => fileRef.current?.click()}><Glyph name="attach" size={18} weight={1.3} /></button>
           <textarea
@@ -1067,6 +1069,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
           <button className="chat-send" title={t("chat.send")} aria-label={t("chat.send")} disabled={readingImages || agent.stale || (!input.trim() && !images.length)} onClick={submit}>
             <Glyph name="send" size={17} weight={1.9} />
           </button>
+          </div>
         </div>
       </div>
     </Window>

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { allCommands, toolSummary, toolVariant, type ChatJob, type ChatStep, type ToolVariant } from "./chat-steps.ts";
 import { useLang } from "./i18n.ts";
 
@@ -92,11 +92,32 @@ export function NoticeStep({ step }: { step: ChatStep }) {
 export function JobsBadge({ jobs }: { jobs: ChatJob[] }) {
   const { t, lang } = useLang();
   const [open, setOpen] = useState(false);
+  const root = useRef<HTMLSpanElement>(null);
+  const badge = useRef<HTMLButtonElement>(null);
+  // An open list closes on a click outside it and on Escape (which then goes no further), and
+  // Escape gives the focus back to the badge.
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      badge.current?.focus();
+    };
+    document.addEventListener("pointerdown", away, true);
+    document.addEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      document.removeEventListener("keydown", key, true);
+    };
+  }, [open]);
   if (!jobs.length) return null;
   const running = jobs.filter((j) => j.status === "running").length;
   const time = (ms: number) => new Date(ms).toLocaleTimeString(lang === "zh" ? "zh-CN" : "en", { hour: "2-digit", minute: "2-digit" });
-  return <span className="chat-jobs">
-    <button type="button" className={`chat-jobs-badge${running ? " running" : ""}`} aria-expanded={open} title={t("chat.jobs")} onClick={() => setOpen(!open)}>
+  return <span className="chat-jobs" ref={root}>
+    <button ref={badge} type="button" className={`chat-jobs-badge${running ? " running" : ""}`} aria-expanded={open} title={t("chat.jobs")} onClick={() => setOpen(!open)}>
       <Glyph name="monitor" size={13} weight={1.3} />{running ? t("chat.jobs.count", { n: running }) : t("chat.jobs")}
     </button>
     {open && <div className="chat-jobs-list" role="list" aria-label={t("chat.jobs")}>
