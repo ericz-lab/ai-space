@@ -517,7 +517,8 @@ test("completion images arrive intact locally and over the SSH archive and are c
     expect(await Bun.file(join(answer.cwd, "img1.png")).exists()).toBe(false);
     const remote = await codexRemoteCommand(fakeCodexBin(), request);
     const result = await spawnCollect(["bash", "-lc", remote.command], { stdin: remote.archive, timeoutMs: 5000 });
-    expect(result.code).toBe(0);
+    // The exit code with what the shell said, so a failure says why.
+    expect({ code: result.code, stderr: result.code === 0 ? "" : result.stderr }).toEqual({ code: 0, stderr: "" });
     expect(JSON.parse(parseCodexOutput(result.stdout).text!).images).toEqual([Array.from(bytes)]);
     expect(await Bun.file(join(remote.dir, "img1.png")).exists()).toBe(false);
     expect(await Bun.file(join(source, "source.png")).exists()).toBe(true);
