@@ -151,6 +151,8 @@ for (const theme of ["light", "dark"] as const) {
   // The bar in an app's colour: a warm theme-color (Ledger), a dark one (Habits).
   await shot(`app-tab-warm-${theme}`, { theme, open: "app:ledger", wait: 2500 });
   await shot(`app-tab-dark-tint-${theme}`, { theme, open: "app:habits", wait: 2500 });
+  // An app that turns itself dark 1.5 s after load, with no navigation (Todo): the bar has followed it.
+  await shot(`app-tab-self-theme-${theme}`, { theme, open: "app:ai-todo", wait: 4500 });
   // Each built-in as its tab: the panel's page in page mode on the client's origin (`--open=builtin:<name>`).
   for (const b of ["settings", "inbox", "shortcuts", "terminal", "store", "orders"]) await shot(`builtin-${b}-${theme}`, { theme, open: `builtin:${b}`, wait: 3000 });
   await shot(`signin-access-${theme}`, { theme, mode: "access" });
