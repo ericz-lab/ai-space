@@ -36,6 +36,7 @@
     "control-space": "bun .claude/skills/verify-space/control-space.ts",
     "typecheck": "tsc --noEmit",
     "lint": "biome lint",
+    "boundaries": "bun scripts/boundaries.ts",
     "check": "bun run typecheck && bun test",
     "hooks": "git config core.hooksPath .githooks",
     "feishu:deploy": "bun deploy/feishu-oidc/deploy.ts deploy",
