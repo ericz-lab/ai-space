@@ -185,6 +185,8 @@ One directory per service.
 
 `guide.ts` generates the workspace `AGENTS.md` (template with a "This machine" section from `SPACE_NAME`, hostname, user and workspace path, plus the operator's `AGENTS.local.md`, written once) and links `CLAUDE.md` to it, on boot, `init` and each workspace sync, for sessions of any agent tool started by hand there.
 
+`decode.ts` is the decoder kit for data that crosses a trust boundary (request bodies, other machines' answers, files people edit, CLI output): composable decoders that take `unknown`, return typed values and throw a `DecodeError` naming the source and the path; `decode(json, decoder, source)` parses and decodes in one step, `bodyFields` reads a JSON body's fields. Pure, so the panel may import it.
+
 `testing.ts` is for tests only: what they need from the host and Windows gives differently (`removeTemp` for a scratch directory, `CAN_SYMLINK`, `WINDOWS`, `rejection` for a promise that settles on socket traffic, where `expect().rejects` would hang); a test of something Windows does not have skips itself there with a one-line reason.
 
 ## src/space/: directories

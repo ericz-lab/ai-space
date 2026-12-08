@@ -1,7 +1,8 @@
 import { randomBytes, createHash } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import { PEER_SCOPES, parseScopes, type PeerScope } from "../peers/scopes.ts";
-import { installationKey, mapping, text } from "./contract.ts";
+import { mapping, text } from "../decode.ts";
+import { installationKey } from "./contract.ts";
 
 /**
  * One connection to another Space, and what THIS Space grants it: `apps` (local apps it may open or call),

@@ -6,7 +6,7 @@ import type { WsAttachment, WsData } from "../terminal/service.ts";
 import { CHANNEL_PROTOCOL, PackageChannel, type RequestOptions } from "./channel.ts";
 import { meshNode, type MeshPath, type MeshStatus } from "../mesh/status.ts";
 import { Connections, grantedScopes, loopbackHost, type Connection } from "./connections.ts";
-import { mapping } from "./contract.ts";
+import { mapping } from "../decode.ts";
 
 /** `icon` is a short text icon (an emoji); `iconFile` says the `icon` operation returns an image. */
 export type SharedApp = { app: string; title: string; version: string; page?: boolean; icon?: string; iconFile?: boolean };
