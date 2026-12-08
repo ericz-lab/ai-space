@@ -67,6 +67,7 @@ import { type Config, SHARED_SKILLS, backupTaskDefaults, openBackups, openStorag
 import { run } from "./cli/main.ts";
 import { bearer, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth.ts";
 import { guardHosts, hostRules, localViewer } from "./space/hosts.ts";
+import { MeshReader } from "./space/mesh/status.ts";
 import { AUTH_PUBLIC, AUTH_SELF, AuthService, AuthStore, composeRoutes, createAuthRoutes, ensureOperatorToken, gateRoutes } from "./space/auth/index.ts";
 import { ShortcutStore, Shortcuts, createShortcutRoutes } from "./space/shortcuts/index.ts";
 import { settleWorkingDirectory } from "./space/host-fs.ts";
@@ -147,8 +148,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const registry = new AppRegistry();
   const isPackage = (app: string) => packageStore.list().some((o) => o.app === app && o.state === "installed");
   let packageGateway: PackageGateway;
+  // The local mesh client (docs/mesh.md): read only, cached; a connection may dial a node it reports over plain HTTP.
+  const mesh = new MeshReader({ env });
   const packageLinks = new PackageLinks(packageConnections, {
     env,
+    mesh,
     name: config.name,
     handle: (_connection, meta, body, signal) => packageGateway.local(meta, body, signal),
     open: (connection, meta) => packageGateway.openFor(connection.id, meta.app as string, meta.path ?? "/", { local: meta.local === true }),

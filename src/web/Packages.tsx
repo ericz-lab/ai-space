@@ -17,6 +17,8 @@ type Connection = {
   scopes?: string[]; fullTrust?: boolean; alias?: string | null; remoteName?: string | null;
   /** Whether the other Space shows here as a peer, from the connections list. */
   peer?: { name: string; state: PeerState };
+  /** Set when the endpoint is a node of the mesh (docs/mesh.md#connections-over-the-mesh); `path` when the client knows it. */
+  mesh?: { node: string; path?: "direct" | "relay" | "idle" };
 };
 type Operation = { id: string; app: string; version: string; state: string };
 
@@ -143,7 +145,7 @@ export default function Packages({ onChange }: { onChange?: () => void }) {
       <p className="sethead sub">{t("packages.connections")}</p>
       <p className="setnote">{t("packages.grantHint")}</p>
       {connections.map((c) => <div className="package-card" key={c.id}>
-        <p className="setnote" title={c.remoteSpaceId}><b>{spaceName(c, c.remoteSpaceId)}</b> · {t(c.connected ? "status.up" : "status.down")}</p>
+        <p className="setnote" title={c.remoteSpaceId}><b>{spaceName(c, c.remoteSpaceId)}</b> · {t(c.connected ? "status.up" : "status.down")}{c.mesh && <span title={t("packages.viaMeshHint", { node: c.mesh.node })}> · {t(c.mesh.path === "direct" ? "packages.viaMeshDirect" : c.mesh.path === "relay" ? "packages.viaMeshRelay" : "packages.viaMesh")}</span>}</p>
         <label><input type="checkbox" checked={c.enabled} disabled={busy} onChange={(e) => void act(() => sendJson("PATCH", `/api/panel/connections/${c.id}`, { enabled: e.target.checked }))} />{t("packages.connected")}</label>
         {(data?.shareable ?? data?.apps.map((a) => ({ app: a.app, title: a.title, page: a.page !== false })))?.map((a) => <label key={a.app}><input type="checkbox" disabled={busy} checked={c.apps.includes(a.app)} onChange={(e) => void act(() => sendJson("PATCH", `/api/panel/connections/${c.id}`, { apps: e.target.checked ? [...c.apps, a.app] : c.apps.filter((v) => v !== a.app) }))} />{a.title}{!a.page && <> · {t("packages.apiOnly")}</>}</label>)}
         {c.peer && <p className="setnote">{t(`packages.peer.${c.peer.state}`, { name: c.peer.name })}</p>}

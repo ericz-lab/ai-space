@@ -4,13 +4,20 @@ import { parseHeaders } from "../peers/config.ts";
 import { peerRouteOf } from "../peers/scopes.ts";
 import type { WsAttachment, WsData } from "../terminal/service.ts";
 import { CHANNEL_PROTOCOL, PackageChannel, type RequestOptions } from "./channel.ts";
-import { Connections, grantedScopes, type Connection } from "./connections.ts";
+import { meshNode, type MeshPath, type MeshStatus } from "../mesh/status.ts";
+import { Connections, grantedScopes, loopbackHost, type Connection } from "./connections.ts";
 import { mapping } from "./contract.ts";
 
 /** `icon` is a short text icon (an emoji); `iconFile` says the `icon` operation returns an image. */
 export type SharedApp = { app: string; title: string; version: string; page?: boolean; icon?: string; iconFile?: boolean };
 export type LinkHandler = (connection: Connection, meta: unknown, body: ReadableStream<Uint8Array>, signal: AbortSignal) => Promise<Response>;
 type Live = { channel?: PackageChannel; close: () => void };
+/** How a connection's channel rides the private network: the node its endpoint names and, when known, the path. */
+export type ConnectionMesh = { node: string; path?: MeshPath };
+/** What a link needs of the mesh: the local client's status, read (cached) or as last read. */
+export type MeshSource = { status(): Promise<MeshStatus>; cached(): MeshStatus | undefined };
+/** Said on a connection whose plain-HTTP endpoint the local mesh client does not report now. */
+export const NOT_ON_MESH = "the endpoint is not on the mesh (the local mesh client does not report it); plain HTTP is dialed only to loopback or a mesh node";
 /** Bun's client WebSocket: control-frame pings and a close without the closing handshake. */
 type DialSocket = WebSocket & { ping(data?: string): void; terminate(): void };
 /** The header a dialing Space names its channel protocol in (channel.ts `CHANNEL_PROTOCOL`). */
@@ -48,6 +55,8 @@ export function streamKind(meta: unknown): string | undefined {
 export class PackageLinks {
   private readonly live = new Map<string, Live>();
   private readonly errors = new Map<string, string>();
+  /** Connections waiting for the mesh status before their dial. */
+  private readonly pending = new Set<string>();
   private readonly timer: ReturnType<typeof setInterval>;
   private readonly unsubscribe: () => void;
   private closed = false;
@@ -73,6 +82,8 @@ export class PackageLinks {
     open?: (connection: Connection, meta: Record<string, unknown>) => Promise<Response>;
     /** Tests shorten these. */
     timing?: Partial<typeof DIAL_TIMING>;
+    /** The local mesh client (mesh/status.ts `MeshReader`); unset, no endpoint is on the mesh. */
+    mesh?: MeshSource;
   }) {
     this.unsubscribe = connections.onChange((id, change) => {
       // A changed app list or scope set keeps the channel: only the streams that needed what was taken away
@@ -96,8 +107,22 @@ export class PackageLinks {
   status() {
     return this.connections.list().map((c) => {
       const peer = this.peerState?.(c.id);
-      return { ...c, connected: !!this.live.get(c.id)?.channel, error: this.errors.get(c.id), ...(peer ? { peer } : {}) };
+      const mesh = this.meshOf(c);
+      return { ...c, connected: !!this.live.get(c.id)?.channel, error: this.errors.get(c.id), ...(peer ? { peer } : {}), ...(mesh ? { mesh } : {}) };
     });
+  }
+
+  /** The local mesh client's status (read again when its cache is old); undefined without a mesh source. */
+  async meshStatus(): Promise<MeshStatus | undefined> { return this.options.mesh?.status(); }
+
+  /**
+   * An outgoing connection whose endpoint names a node of the mesh, by the status last read: its channel rides
+   * the mesh. An incoming one is not known here (the far end's address is not recorded), so it has none.
+   */
+  meshOf(c: Pick<Connection, "direction" | "url">): ConnectionMesh | undefined {
+    if (c.direction !== "outgoing" || !c.url) return undefined;
+    const node = meshNode(this.options.mesh?.cached(), new URL(c.url).hostname);
+    return node ? { node: node.name, ...(node.path ? { path: node.path } : {}) } : undefined;
   }
 
   async request(id: string, meta: unknown, body: ReadableStream<Uint8Array> | null = null, signal?: AbortSignal, opts?: RequestOptions): Promise<Response> {
@@ -109,7 +134,7 @@ export class PackageLinks {
 
   refresh(): void {
     if (this.closed) return;
-    for (const c of this.connections.list()) if (c.direction === "outgoing" && c.enabled && !this.live.has(c.id)) this.connect(c);
+    for (const c of this.connections.list()) if (c.direction === "outgoing" && c.enabled && !this.live.has(c.id) && !this.pending.has(c.id)) this.connect(c);
   }
 
   /** A dialing Space whose channel protocol is not this one's: refused before the upgrade, and said on the connection. */
@@ -142,7 +167,26 @@ export class PackageLinks {
     for (const id of [...this.live.keys()]) this.disconnect(id);
   }
 
+  /**
+   * A plain-HTTP endpoint beyond loopback is dialed only while the local mesh client reports its host as a node,
+   * checked now and not only at creation: the client may have stopped, or the node left the network, and plain
+   * HTTP must then not go out over whatever else routes that address. Otherwise the connection says why and
+   * `refresh` tries again on its schedule. HTTPS and loopback are dialed as before.
+   */
   private connect(c: Connection): void {
+    const host = new URL(c.url!).hostname;
+    if (!c.url!.startsWith("http:") || loopbackHost(host)) { this.dial(c); return; }
+    this.pending.add(c.id);
+    void (this.options.mesh?.status() ?? Promise.resolve(undefined)).then((status) => {
+      this.pending.delete(c.id);
+      const now = this.connections.get(c.id);
+      if (this.closed || this.live.has(c.id) || !now?.enabled || now.url !== c.url) return;
+      if (!meshNode(status, host)) { this.errors.set(c.id, NOT_ON_MESH); return; }
+      this.dial(now);
+    });
+  }
+
+  private dial(c: Connection): void {
     const token = c.tokenEnv ? this.options.env[c.tokenEnv] : undefined;
     if (!token) { this.errors.set(c.id, "connection credential is not configured"); return; }
     // An access layer's credentials in front of the other Space (Cloudflare Access's service token), never ours to override.
@@ -234,8 +278,13 @@ export function createConnectionRoutes(opts: { links: PackageLinks; token: strin
   };
   return {
     "/api/connections": {
-      GET: guard(() => ({ spaceId: opts.links.connections.spaceId, connections: opts.links.status() })),
-      POST: guard(async (req) => opts.links.connections.create(await req.json())),
+      // The mesh status is read first (cached, at most 3 s), so each row says whether its channel rides the mesh.
+      GET: guard(async () => { await opts.links.meshStatus(); return { spaceId: opts.links.connections.spaceId, connections: opts.links.status() }; }),
+      POST: guard(async (req) => {
+        const body = await req.json();
+        const mesh = await opts.links.meshStatus();
+        return opts.links.connections.create(body, { meshHost: (host) => meshNode(mesh, host) !== undefined });
+      }),
     },
     "/api/connections/:id": {
       PATCH: guard(async (req) => ({ connection: opts.links.connections.update(req.params.id!, await req.json()) })),

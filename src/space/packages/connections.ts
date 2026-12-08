@@ -55,7 +55,11 @@ export class Connections {
   }
   onChange(fn: Listener): () => void { this.listeners.add(fn); return () => this.listeners.delete(fn); }
 
-  create(raw: unknown): { connection: Connection; token?: string } {
+  /**
+   * `meshHost`: whether a hostname is another node of the private network the local mesh client reports now
+   * (mesh/status.ts `isMeshHost`); an outgoing endpoint there may be plain HTTP (`connectionUrl`).
+   */
+  create(raw: unknown, opts: { meshHost?: (hostname: string) => boolean } = {}): { connection: Connection; token?: string } {
     const d = mapping(raw, "connection", ["remoteSpaceId", "direction", "url", "tokenEnv", "headersEnv", "apps", "scopes", "fullTrust", "alias"]);
     const remoteSpaceId = text(d.remoteSpaceId, "remoteSpaceId", 36);
     installationKey(remoteSpaceId, "validation");
@@ -67,7 +71,7 @@ export class Connections {
     const alias = aliasOf(d.alias ?? null);
     let url: string | null = null, tokenEnv: string | null = null, headersEnv: string | null = null;
     if (d.direction === "outgoing") {
-      url = connectionUrl(text(d.url, "url", 2048));
+      url = connectionUrl(text(d.url, "url", 2048), opts.meshHost);
       tokenEnv = envName(d.tokenEnv, "tokenEnv");
       if (d.headersEnv !== undefined && d.headersEnv !== null) headersEnv = envName(d.headersEnv, "headersEnv");
     } else if (d.url !== undefined || d.tokenEnv !== undefined || d.headersEnv !== undefined) throw new Error("incoming connections do not take url, tokenEnv or headersEnv");
@@ -191,12 +195,21 @@ function envName(raw: unknown, name: string): string {
   return v;
 }
 
-/** An outgoing connection's endpoint: an origin without credentials, HTTPS except on loopback. */
-export function connectionUrl(raw: string): string {
+/** Whether a URL's hostname is this machine's loopback, where plain HTTP never leaves it. */
+export function loopbackHost(hostname: string): boolean { return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]"; }
+
+/**
+ * An outgoing connection's endpoint: an origin without credentials, HTTPS except on loopback and to a node of
+ * the private network (docs/mesh.md#connections-over-the-mesh). Plain HTTP to a mesh node is safe because
+ * WireGuard already encrypts the path and authenticates both machines; only a host the local client reports
+ * (`meshHost`) qualifies, never an address range, and the link checks it again at every dial (links.ts).
+ * The connection's own token and Space ID handshake are the same over either.
+ */
+export function connectionUrl(raw: string, meshHost?: (hostname: string) => boolean): string {
   const u = new URL(raw);
   if (u.username || u.password || u.search || u.hash || u.pathname !== "/") throw new Error("connection URL must be an origin without credentials");
-  const loopback = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
-  if (u.protocol !== "https:" && !(loopback && u.protocol === "http:")) throw new Error("connections require HTTPS except on loopback");
+  const plainOk = u.protocol === "http:" && (loopbackHost(u.hostname) || meshHost?.(u.hostname) === true);
+  if (u.protocol !== "https:" && !plainOk) throw new Error("connections require HTTPS; plain HTTP is accepted only on loopback or to a node of the mesh the local client reports (docs/mesh.md#connections-over-the-mesh)");
   return u.origin;
 }
 function digest(token: string): string { return createHash("sha256").update(token).digest("hex"); }
