@@ -27,7 +27,7 @@ describe("agent CLIs", () => {
     await chmod(exe, 0o755);
     const plain = join(root, "codex.txt");
     await Bun.write(plain, "");
-    expect(await findRuntimes({ PATH: "/nowhere" }, root, { claude: exe, codex: null, dsh: null, agy: null }, { timeoutMs: 300 })).toEqual({ claude: exe, codex: null, dsh: null, agy: null });
+    expect(await findRuntimes({ PATH: "/nowhere" }, root, { claude: exe, codex: null, dsh: null, agy: null })).toEqual({ claude: exe, codex: null, dsh: null, agy: null });
     expect(await findRuntimes({ PATH: "/nowhere" }, root, { claude: "claude", codex: plain, dsh: null, agy: null })).toEqual({ claude: null, codex: null, dsh: null, agy: null });
     expect(await findRuntimes({ PATH: "/nowhere" }, root, { claude: null, codex: exe, dsh: null, agy: null })).toEqual({ claude: null, codex: null, dsh: null, agy: null });
     await Bun.write(exe, "#!/bin/sh\necho 'codex-cli 0.100.0'\n");
