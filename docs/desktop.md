@@ -91,14 +91,17 @@ Drawn into the picture by the capture (the portal's embedded cursor mode, `ximag
 
 ## The viewer
 
-The panel's Desktop page (and the desktop client, which shows the same page):
+The panel's Remote Desktop window (and the desktop client, which shows the same page), laid out as RustDesk lays out its own: a home of machines, then a session in which the picture owns the window. `src/web/Desktop.tsx` holds the data, the requests and the player; `DesktopViews.tsx` draws (props only: `DesktopHome`, `DesktopSession`, `DesktopToolbar`); `desktop-rules.ts` holds what needs no DOM (a machine's state, end reasons in words, the merged recent list, the ⌘ mapping, the picture's size, the remembered choices) with its tests; `desktop-player.ts` decodes, draws and sends input without React.
 
+- **Home.** A card per machine, this one first: the system's glyph (from the status's `platform`), the name, where it is (this machine; on the mesh directly or relayed; through the hub, from the machine's `link`), and its state with a coloured dot: ready; locked and unlocked on connect (`locked` and `unlock`); locked with the line to set (`SPACE_DESKTOP_UNLOCK=1`), still connectable since the host answers `screen locked`; off, with a disclosure showing `SPACE_DESKTOP_ENABLED=1` to copy and the `missing` list; a system with no desktop host yet, said plainly; offline. Connect is one button (the whole card also connects); a card's options hold the quality (when the host lists `qualities`) and view only. Each peer that is on and up is asked for its own status (`GET /api/peers/<peer>/desktop`) for its system, lock state, passphrase and recent rows; a peer that does not answer just says less. Below, the six most recent sessions of every machine, with when, how long and why they ended in words; a row connects again. An empty state says in two lines how to turn a machine on.
+- **Session.** A dark stage with the canvas centred. Scale: fit the window and never enlarge past 1:1 (the default), fill the window, or original size (1:1 in CSS pixels, the stage scrolls). The canvas's CSS box is always the drawn picture (no `object-fit`), so pointer fractions read from its bounding rect are right in every scale. A floating pill at the top: the machine with a status dot and the delay; Display (scale, quality, video or pictures, connection info); Keyboard (Ctrl+Alt+Del, Super, Alt+Tab, Esc, Print Screen, Ctrl+Shift+Esc; "⌘ as Ctrl", offered to a Mac viewer of a host that is not a Mac and on by default, which sends the Command keys as the Control keys and lets every key go when ⌘ is released, since a Mac browser sends no keyup for a key released while ⌘ is down; paste clipboard text, which the host types, at most 2000 characters); view only (the viewer stops sending input); lock and disconnect (`{ type: "lock" }`); fullscreen; collapse to a handle; Disconnect. In fullscreen the pill steps aside after 2 s without the pointer near the top. Changing the quality opens a new session with it and keeps the last picture with a "Reconnecting…" badge until the new one draws. Connecting, closed (the reason in words, Reconnect and Back) and the passphrase are centred cards, one at a time. While input is on the local cursor is a small ring (the host draws its pointer into the picture), and a hint asks for a click when the canvas lacks the keyboard. The automatic switch to pictures on a slow path shows as a passing chip.
+- **Remembered** per machine in `localStorage` (`desktop-prefs`): quality, view only, scale, ⌘ as Ctrl, connection info.
 - **Decoding**: video with `VideoDecoder`, `optimizeForLatency: true`, Annex B (no `description`), the codec string read from the stream's SPS; pictures with `createImageBitmap`. Frames are drawn to a canvas as they come, never queued: a decoder that falls behind drops to the next keyframe and asks for one. WebCodecs needs a secure context, which every way the panel is served is (HTTPS, or localhost); a browser without it (Firefox on Android, Safari before 16.4) gets pictures.
-- **Input**: pointer events on the canvas, positions as fractions of the picture (0 to 1); the wheel; keys while the canvas has focus, as DOM `code` and `key`. In fullscreen, `navigator.keyboard.lock()` (Chromium) also takes Escape, Ctrl+W, Alt+Tab; elsewhere those stay the browser's and special keys are buttons.
-- **Header**: the machine picker (this machine first, then peers; off, down, needing permission, or without the scope listed but disabled), video or pictures, the path with its live frame rate, bitrate and delay, view-only, fullscreen, special keys, ✕.
-- The page keeps the panel's language and theme; its footer says where the screen is, which path it takes, and that nothing is recorded.
+- **Input**: pointer events on the canvas, positions as fractions of the picture (0 to 1); the wheel; keys while the canvas has focus, as DOM `code` and `key`; keys held are let go when the canvas loses focus. In fullscreen, `navigator.keyboard.lock()` (Chromium) also takes Escape, Ctrl+W, Alt+Tab; elsewhere those stay the browser's and the Keyboard menu sends them. While the canvas has focus every key goes to the machine; Escape closes a menu only when the menu has the focus.
+- The page keeps the panel's language and theme; its footer says that nothing is recorded.
+- **Review.** `bun run preview:desktop` serves the same components over fixtures (`desktop-preview.tsx`, `desktop-preview-fixtures.ts`): every home and session state by `?state=`, `theme=`, `lang=`.
 
-Later: the phone layout (touch as a trackpad, the terminal's key row), clipboard, native decoding in the phone apps.
+Later: touch as a trackpad on a phone, the terminal's key row, clipboard both ways, native decoding in the phone apps.
 
 ## The socket
 
@@ -182,7 +185,9 @@ src/space/desktop/   config.ts (SPACE_DESKTOP_*), probe.ts (the helper's require
                      service.ts (tickets, sessions, cap, idle, passphrase, pacing), store.ts (audit rows),
                      api.ts (routes, the hub bridge), desktop.test.ts (with a fake helper)
 src/space/peers/scopes.ts   the desktop routes under the new `desktop` scope
-src/web/Desktop.tsx, desktop-player.ts   the viewer (decoders, canvas, input, acknowledgements)
+src/web/Desktop.tsx, DesktopViews.tsx, desktop-icons.tsx, desktop-rules.ts, desktop-player.ts
+                            the viewer (home, session, toolbar; rules; decoders, canvas, input, acknowledgements)
+src/web/desktop-preview*.ts(x)   the viewer's local review page over fixtures (`bun run preview:desktop`)
 ```
 
 ## Failure modes considered
