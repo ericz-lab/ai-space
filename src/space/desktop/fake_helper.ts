@@ -1,9 +1,10 @@
 /**
  * A stand-in for linux_helper.py in tests (desktop.test.ts): the same record stream and stdin lines,
  * no screen. It announces itself, then sends a frame every 20 ms of the current mode (an H.264-looking
- * keyframe first, then deltas; or a "JPEG"), honours hold/go/mode/keyframe, takes `bitrate` and `text`
- * as the real one does (nothing to encode or type here), and writes every stdin line to FAKE_HELPER_LOG
- * so a test can see what reached it. FAKE_HELPER_FAIL makes it exit with an error.
+ * keyframe first, then deltas; or a "JPEG"), honours hold/go/mode/keyframe and the `fps` cap, takes
+ * `bitrate` and `text` as the real one does (nothing to encode or type here), and writes every stdin line
+ * to FAKE_HELPER_LOG so a test can see what reached it. FAKE_HELPER_FAIL makes it exit with an error;
+ * FAKE_HELPER_SOURCE ("2880x1800") is the screen's own size it reports, 1280x720 by default.
  */
 import { appendFileSync } from "node:fs";
 
@@ -16,6 +17,7 @@ const arg = (name: string) => {
 let mode = arg("--mode") === "pictures" ? "pictures" : "video";
 const encoder = arg("--encoder");
 const size = Number(process.env.FAKE_HELPER_FRAME ?? 2000);
+const [sourceWidth, sourceHeight] = (process.env.FAKE_HELPER_SOURCE ?? "1280x720").split("x").map(Number);
 
 const out = (kind: number, payload: Uint8Array) => {
   const head = new Uint8Array(5);
@@ -32,12 +34,18 @@ if (process.env.FAKE_HELPER_FAIL) {
 }
 
 if (log) appendFileSync(log, JSON.stringify({ type: "args", args }) + "\n");
-event({ type: "ready", mode, width: 1280, height: 720, encoder: encoder ?? null, modes: encoder ? ["video", "pictures"] : ["pictures"], input: !args.includes("--view-only"), source: "fake", args });
+event({ type: "ready", mode, width: 1280, height: 720, encoder: encoder ?? null, modes: encoder ? ["video", "pictures"] : ["pictures"], input: !args.includes("--view-only"), source: "fake", sourceWidth, sourceHeight, args });
 
 let held = false;
 let key = true;
+/** The `fps` cap: at most one frame per 1000/fps ms (0 = the fake's own pace). */
+let gapMs = 0;
+let last = 0;
 setInterval(() => {
   if (held) return;
+  const now = Date.now();
+  if (gapMs && now - last < gapMs * 0.9) return;
+  last = now;
   const branch = mode === "video" ? 1 : 2;
   const isKey = branch === 2 || key;
   key = false;
@@ -59,11 +67,12 @@ process.stdin.on("data", (d) => {
     const line = pending.slice(0, i);
     pending = pending.slice(i + 1);
     if (log) appendFileSync(log, line + "\n");
-    const m = JSON.parse(line) as { type: string; mode?: string };
+    const m = JSON.parse(line) as { type: string; mode?: string; fps?: number };
     // `bitrate` and `text` need nothing here: the log above is what a test asserts on.
     if (m.type === "hold") held = true;
     else if (m.type === "go") held = false;
     else if (m.type === "keyframe") key = true;
+    else if (m.type === "fps" && typeof m.fps === "number" && m.fps > 0) gapMs = 1000 / m.fps;
     else if (m.type === "mode" && m.mode) {
       mode = m.mode;
       key = true;

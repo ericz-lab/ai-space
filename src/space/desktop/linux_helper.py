@@ -20,7 +20,8 @@ stdout: records of 1 byte kind, 4 bytes big-endian length, payload.
 stdin: JSON lines: {"type":"pointer","x":0..1,"y":0..1,"buttons":n}, {"type":"wheel","dx","dy"},
   {"type":"key","code","key","down"}, {"type":"text","text"} (typed key by key), {"type":"mode","mode":"video"|"pictures"},
   {"type":"hold"}, {"type":"go"}, {"type":"keyframe"}, {"type":"bitrate","kbps":n} (the running encoder's
-  target), {"type":"quit"}
+  target), {"type":"fps","fps":n} (the most frames per second from now on: the viewer's page hidden, or
+  back to the session's own), {"type":"quit"}; any other type is ignored
 
 Run by the system Python (PyGObject and GStreamer come from the distribution, never from a virtualenv).
 """
@@ -252,7 +253,7 @@ def scaled(size, max_width):
     return max_width - max_width % 2, nh - nh % 2
 
 
-def pipeline_text(source, width, height, encoder, fps, bitrate_kbps):
+def pipeline_text(source, width, height, encoder, fps, bitrate_kbps, pictures=None):
     # Named `venc` so the bitrate can be changed while it runs (set_bitrate).
     video = {
         "x264enc": f"x264enc name=venc tune=zerolatency speed-preset=ultrafast bitrate={bitrate_kbps} vbv-buf-capacity=500 key-int-max=100000 bframes=0 byte-stream=true",
@@ -270,30 +271,40 @@ def pipeline_text(source, width, height, encoder, fps, bitrate_kbps):
             f" ! {video} ! video/x-h264,profile=constrained-baseline,stream-format=byte-stream,alignment=au"
             " ! appsink name=vsink emit-signals=true sync=false async=false max-buffers=8"
         )
+    # Pictures may be narrower than video (`--pictures-max-width`): a JPEG of a large screen can pass
+    # what one message carries across a channel.
+    shrink = f" ! videoscale ! video/x-raw,width={pictures[0]},height={pictures[1]},pixel-aspect-ratio=1/1" if pictures and pictures != (width, height) else ""
     parts.append(
         "t. ! queue max-size-buffers=1 leaky=downstream ! valve name=pvalve drop=true ! identity name=prate"
-        " ! jpegenc quality=70 ! appsink name=psink emit-signals=true sync=false async=false max-buffers=2"
+        f"{shrink} ! jpegenc quality=70 ! appsink name=psink emit-signals=true sync=false async=false max-buffers=2"
     )
     return " ".join(parts)
 
 
 def limit_rate(element, fps):
     """Drop buffers that come sooner than 1/fps after the last one let through, before the encoder.
+    Returns a function that changes the rate while the pipeline runs (the `fps` command).
 
     Not `videorate`: PipeWire's buffers carry no duration (the stream's rate is variable, damage-driven),
-    which `videorate` asserts on.
+    which `videorate` asserts on. A probe that drops buffers changes no caps, so a new rate needs no
+    renegotiation and the encoder never notices: a dropped buffer was never encoded.
     """
-    gap = 1.0 / max(fps, 1)
+    gap = [1.0 / max(fps, 1)]
     last = [0.0]
 
     def probe(_pad, _info):
         now = time.monotonic()
-        if now - last[0] < gap * 0.9:
+        if now - last[0] < gap[0] * 0.9:
             return Gst.PadProbeReturn.DROP
         last[0] = now
         return Gst.PadProbeReturn.OK
 
     element.get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, probe)
+
+    def set_fps(n):
+        gap[0] = 1.0 / max(n, 1)
+
+    return set_fps
 
 
 def force_keyframe(pipe):
@@ -340,6 +351,7 @@ def main():
     ap.add_argument("--mode", choices=("video", "pictures"), default="video")
     ap.add_argument("--encoder", default="")
     ap.add_argument("--max-width", type=int, default=1920)
+    ap.add_argument("--pictures-max-width", type=int, default=0)
     ap.add_argument("--fps", type=int, default=30)
     ap.add_argument("--bitrate", type=int, default=8000, help="kbit/s")
     ap.add_argument("--view-only", action="store_true")
@@ -364,8 +376,9 @@ def main():
 
     encoder = a.encoder if a.encoder and Gst.ElementFactory.find(a.encoder) else ""
     width, height = scaled(size, a.max_width)
+    pictures = scaled((width, height), a.pictures_max_width) if 0 < a.pictures_max_width < width else None
     try:
-        pipe = Gst.parse_launch(pipeline_text(source, width, height, encoder, a.fps, a.bitrate))
+        pipe = Gst.parse_launch(pipeline_text(source, width, height, encoder, a.fps, a.bitrate, pictures))
     except GLib.Error as e:
         fail(f"cannot build the pipeline: {e.message}")
 
@@ -386,9 +399,14 @@ def main():
         return Gst.FlowReturn.OK
 
     vsink, psink = pipe.get_by_name("vsink"), pipe.get_by_name("psink")
-    if vsink:
-        limit_rate(pipe.get_by_name("vrate"), a.fps)
-    limit_rate(pipe.get_by_name("prate"), 5)
+    video_fps = limit_rate(pipe.get_by_name("vrate"), a.fps) if vsink else None
+    pictures_fps = limit_rate(pipe.get_by_name("prate"), min(5, a.fps))
+
+    def set_fps(n):
+        n = max(1, min(int(n), 120))
+        if video_fps:
+            video_fps(n)
+        pictures_fps(min(5, n))
     if vsink:
         vsink.connect("new-sample", on_sample, 1)
     psink.connect("new-sample", on_sample, 2)
@@ -419,7 +437,7 @@ def main():
         fail("cannot start the capture pipeline")
 
     inp = Input(portal, a.view_only) if portal else None
-    event({"type": "ready", "mode": mode, "width": width, "height": height, "encoder": encoder or None, "modes": (["video"] if vsink else []) + ["pictures"], "input": bool(inp and not inp.view_only), "source": "portal" if portal else "x11"})
+    event({"type": "ready", "mode": mode, "width": width, "height": height, "encoder": encoder or None, "modes": (["video"] if vsink else []) + ["pictures"], "input": bool(inp and not inp.view_only), "source": "portal" if portal else "x11", "sourceWidth": int(size[0]), "sourceHeight": int(size[1])})
 
     hold = pipe.get_by_name("hold")
     pending = b""
@@ -447,6 +465,11 @@ def main():
                 hold.set_property("drop", False)
             elif t == "keyframe":
                 force_keyframe(pipe)
+            elif t == "fps":
+                try:
+                    set_fps(m.get("fps", 0))
+                except (TypeError, ValueError):
+                    pass
             elif t == "bitrate":
                 try:
                     set_bitrate(pipe, encoder, m.get("kbps", 0))

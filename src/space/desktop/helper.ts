@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { resolveHome } from "../workspace.ts";
-import { macHelperPath, probeMac } from "./macos.ts";
+import { macHelperPath, probeMac, runProbe } from "./macos.ts";
 
 /**
  * The host helper (docs/desktop.md#shape): one process per session that owns the capture, the
@@ -27,6 +27,9 @@ export type HostProbe = {
   source?: "portal" | "x11" | "screencapturekit";
   /** What to install or change, in words for the status. */
   missing: string[];
+  /** The screen's own size in pixels, when the probe can read it without a session (macOS); Linux learns it from the first session. */
+  screenWidth?: number;
+  screenHeight?: number;
 };
 
 export const ENCODERS = ["vah264enc", "x264enc", "openh264enc"] as const;
@@ -66,7 +69,7 @@ export async function probeHost(
   /** macOS: where the compiled helper is kept (default `<workspace>/run/desktop`), and whether a missing permission is asked for. */
   mac: { cacheDir?: string; requestPermissions?: boolean } = {},
 ): Promise<HostProbe> {
-  if (platform === "darwin") return probeMac(mac.cacheDir ?? join(resolveHome(env), "run", "desktop"), mac);
+  if (platform === "darwin") return withScreenSize(await probeMac(mac.cacheDir ?? join(resolveHome(env), "run", "desktop"), mac));
   if (!hostSupported(platform)) return { capture: false, missing: [`no desktop host for ${platform} yet (Linux and macOS, docs/desktop.md#rollout)`] };
   if (!existsSync(SYSTEM_PYTHON)) return { capture: false, missing: ["/usr/bin/python3"] };
   let r: { gi: boolean; elements: Record<string, boolean>; portal: boolean; display: boolean; error?: string };
@@ -93,6 +96,21 @@ export async function probeHost(
   return { capture: true, source, ...(encoder ? { encoder } : {}), missing: encoder ? [] : ["an H.264 encoder for video (gstreamer1.0-plugins-ugly for x264enc); pictures only until then"] };
 }
 
+/**
+ * The Mac's main display in pixels, from the helper's `--probe` (no prompt), so the status can offer
+ * the `full` preset before any session; a probe that already says is kept.
+ */
+async function withScreenSize(p: HostProbe): Promise<HostProbe> {
+  const bin = macHelperPath();
+  if (!p.capture || p.screenWidth || !bin) return p;
+  try {
+    const r = await runProbe(bin);
+    return r.width && r.height ? { ...p, screenWidth: r.width, screenHeight: r.height } : p;
+  } catch {
+    return p;
+  }
+}
+
 export type HelperOptions = {
   /** The program before its arguments; default: the system Python running linux_helper.py, on macOS the helper the probe built. Tests start a fake. */
   argv?: string[];
@@ -100,6 +118,8 @@ export type HelperOptions = {
   mode: "video" | "pictures";
   encoder?: string;
   maxWidth: number;
+  /** A narrower width for the pictures branch (rate.ts PICTURES_MAX_WIDTH); passed only when under `maxWidth`. */
+  picturesMaxWidth?: number;
   fps: number;
   bitrateKbps: number;
   viewOnly: boolean;
@@ -126,6 +146,7 @@ export function startHelper(o: HelperOptions): HelperHandle {
     ...(o.encoder ? ["--encoder", o.encoder] : []),
     "--max-width",
     String(o.maxWidth),
+    ...(o.picturesMaxWidth && o.picturesMaxWidth < o.maxWidth ? ["--pictures-max-width", String(o.picturesMaxWidth)] : []),
     "--fps",
     String(o.fps),
     "--bitrate",
