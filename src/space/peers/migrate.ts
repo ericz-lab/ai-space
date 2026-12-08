@@ -1,4 +1,5 @@
 import { isOperator } from "../auth.ts";
+import { bodyFields, boolean, lenient, object, string, unknown } from "../decode.ts";
 import { type Connection, type Connections, connectionUrl } from "../packages/connections.ts";
 import { mask } from "../setup.ts";
 import { adoptHeadersEnv, adoptTokenEnv } from "./adopt.ts";
@@ -6,6 +7,12 @@ import { ENV_PREFIX, nameToEnv, parseHeaders } from "./config.ts";
 import type { ConnectionPeerState } from "./connection-peers.ts";
 import type { PeerHub } from "./hub.ts";
 import { commentEnvText, editEnvFile, peerEnvKeys } from "./rename.ts";
+
+/** The peer's answer to the adopt request, read leniently: a field of the wrong type is left out; not an object, nothing. */
+const adoptAnswer = lenient(object({ error: lenient(string), created: lenient(boolean), raised: lenient(boolean), connection: lenient(object({ id: lenient(string) })) }));
+
+/** A snapshot over the new connection, as far as the check reads it. */
+const snapshotAnswer = lenient(object({ ok: unknown, error: lenient(string), id: lenient(string) }));
 
 /**
  * `space peer migrate` on the hub (docs/peers.md#moving-a-legacy-peer): one `SPACE_PEER_<NAME>` peer moved onto a
@@ -219,7 +226,7 @@ export async function migratePeer(d: MigrateDeps, name: string, req: MigrateRequ
       step("peer", "failed", `the peer did not answer: ${(e as Error).message}`);
       return result("refused", { error: `peer ${name} unreachable over the legacy channel: ${(e as Error).message}; run this again when it answers, or use --manual`, connection: conn!.id, peerSpaceId, hubUrl });
     }
-    const body = (await res.json().catch(() => ({}))) as { error?: string; created?: boolean; raised?: boolean; connection?: { id?: string } };
+    const body = adoptAnswer(await res.json().catch(() => null), "$") ?? {};
     if (res.status === 404) {
       step("peer", "failed", "the peer has no /api/peer/connections/adopt (an older ai-space)");
       return result("needs-manual", { error: `peer ${name} runs an ai-space without the adopt route: upgrade it, or run \`space peer migrate ${name} --manual\` and follow what it prints`, connection: conn!.id, peerSpaceId, hubUrl });
@@ -311,7 +318,7 @@ async function verify(d: MigrateDeps, conn: Connection, peerSpaceId: string, wai
   } catch (e) {
     return `no snapshot over the connection: ${(e as Error).message}`;
   }
-  const snap = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; id?: string };
+  const snap = snapshotAnswer(await res.json().catch(() => null), "$") ?? {};
   if (!res.ok || snap.ok !== true) return `no snapshot over the connection: ${snap.error ?? `HTTP ${res.status}`}`;
   if (snap.id && snap.id !== peerSpaceId) return `the snapshot over the connection is of Space ${snap.id}, not ${peerSpaceId}`;
   return undefined;
@@ -384,7 +391,7 @@ export function createMigrateRoutes(o: { deps: MigrateDeps; token: string }): Re
     "/api/peers/:peer/migrate": {
       POST: async (req) => {
         if (!isOperator(req, o.token)) return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
-        const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+        const body = (await bodyFields(req)) ?? {};
         const bad = Object.keys(body).find((k) => !["mode", "dryRun", "keepLegacy", "hubUrl", "peerId", "hubHeaders", "waitMs"].includes(k));
         if (bad) return Response.json({ ok: false, error: `unknown field ${bad}` }, { status: 400 });
         if (body.mode !== undefined && !["auto", "manual", "finish"].includes(body.mode as string)) return Response.json({ ok: false, error: "mode must be auto, manual or finish" }, { status: 400 });

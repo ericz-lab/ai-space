@@ -1,4 +1,5 @@
 import { type Bus, CallError } from "../bus/bus.ts";
+import { fieldsOrNull } from "../decode.ts";
 import { MAX_CALL_BODY_BYTES } from "../bus/types.ts";
 import { eventPayload } from "../scheduler/events.ts";
 import type { Store } from "../scheduler/store.ts";
@@ -351,7 +352,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
         const text = await req.text();
         let agent: unknown;
         try {
-          agent = (JSON.parse(text) as { agent?: unknown }).agent;
+          agent = fieldsOrNull(JSON.parse(text))?.agent;
         } catch {
           /* the route answers a bad body */
         }
