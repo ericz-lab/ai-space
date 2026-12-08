@@ -3,7 +3,7 @@ import SwiftUI
 /// A page of the Space drawn by the app from the Space's own routes, over the tabs: what the
 /// web panel keeps under Settings, the inbox and the chat.
 enum HubPage: Identifiable, Hashable {
-    case inbox, tasks, modelUsage, appUsage, appModels, events, packages, terminal
+    case inbox, tasks, modelUsage, appUsage, appModels, events, packages, terminal, desktop
     /// The agents to talk to, or one agent's conversation by its catalogue key.
     case chat(agent: String?)
 
@@ -17,6 +17,7 @@ enum HubPage: Identifiable, Hashable {
         case .events: return "events"
         case .packages: return "packages"
         case .terminal: return "terminal"
+        case .desktop: return "desktop"
         case .chat(let agent): return "chat:\(agent ?? "")"
         }
     }
@@ -65,6 +66,9 @@ struct HubPageContent: View {
         case .events: EventsPage(api: api)
         case .packages: PackagesPage(model: model, connection: connection, api: api)
         case .terminal: TerminalPage(store: model.terminal(for: connection))
+        case .desktop:
+            let store = model.desktop(for: connection)
+            DesktopPage(store: store, decoder: store.decoder)
         case .chat(let key):
             if let key, loader.catalogue?.agent(key) != nil {
                 AgentChat(model: model, connection: connection, loader: loader, icons: icons, key: key)

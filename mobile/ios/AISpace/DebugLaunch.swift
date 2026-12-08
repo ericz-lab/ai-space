@@ -26,6 +26,9 @@ import WebKit
 ///   AISPACE_TERMINAL_RUN with AISPACE_HUB=terminal: a shell opens on the Space's own machine three seconds
 ///                      after launch (on the peer AISPACE_TERMINAL_PEER names, when set) and this line
 ///                      is typed into it two seconds later
+///   AISPACE_DESKTOP_CONNECT with AISPACE_HUB=desktop: a session opens on this machine (by name) three
+///                      seconds after launch; AISPACE_DESKTOP_POINTER touch | trackpad, AISPACE_DESKTOP_STATS 1
+///                      set that machine's remembered choices first, AISPACE_DESKTOP_KEYBOARD 1 raises the keyboard
 ///   AISPACE_OPEN_URL   an aispace:// link, handled as if another app had opened it
 ///   AISPACE_SETTINGS_SECTION a section of Settings (general … account) pushed on its page,
 ///                      AISPACE_SETTINGS_PAGE a page of the Space (tasks, appModels, …) pushed after it
@@ -93,9 +96,32 @@ enum DebugLaunch {
             }
             open(tries: 0)
         }
+        if let name = env["AISPACE_DESKTOP_CONNECT"], env["AISPACE_HUB"] == "desktop" {
+            func open(tries: Int) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + (tries == 0 ? 3 : 1)) {
+                    guard let c = model.selected else { return }
+                    let desktop = model.desktop(for: c)
+                    guard desktop.view(name) != nil else {
+                        return tries < 10 ? open(tries: tries + 1) : NSLog("ai-space: no such desktop machine")
+                    }
+                    desktop.editPrefs(name) { p in
+                        if let m = env["AISPACE_DESKTOP_POINTER"].flatMap(DesktopPointerMode.init(rawValue:)) { p.pointer = m }
+                        if env["AISPACE_DESKTOP_STATS"] == "1" { p.stats = true }
+                    }
+                    Task {
+                        await desktop.connect(name)
+                        if env["AISPACE_DESKTOP_KEYBOARD"] == "1" {
+                            try? await Task.sleep(nanoseconds: 2_000_000_000)
+                            desktop.keyboardUp = true
+                        }
+                    }
+                }
+            }
+            open(tries: 0)
+        }
         if let hub = env["AISPACE_HUB"] {
             let pages: [String: HubPage] = ["inbox": .inbox, "tasks": .tasks, "modelUsage": .modelUsage, "appUsage": .appUsage,
-                                            "appModels": .appModels, "events": .events, "packages": .packages, "terminal": .terminal, "chat": .chat(agent: nil)]
+                                            "appModels": .appModels, "events": .events, "packages": .packages, "terminal": .terminal, "desktop": .desktop, "chat": .chat(agent: nil)]
             model.hubPage = hub.hasPrefix("chat:") ? .chat(agent: String(hub.dropFirst(5))) : pages[hub]
         }
         switch env["AISPACE_TAB"] {
@@ -158,7 +184,7 @@ enum DebugLaunch {
         guard path.isEmpty, let section = env["AISPACE_SETTINGS_SECTION"].flatMap(SettingsSection.init(rawValue:)) else { return }
         path.append(section)
         let pages: [String: HubPage] = ["inbox": .inbox, "tasks": .tasks, "modelUsage": .modelUsage, "appUsage": .appUsage,
-                                        "appModels": .appModels, "events": .events, "packages": .packages, "terminal": .terminal, "chat": .chat(agent: nil)]
+                                        "appModels": .appModels, "events": .events, "packages": .packages, "terminal": .terminal, "desktop": .desktop, "chat": .chat(agent: nil)]
         if let page = env["AISPACE_SETTINGS_PAGE"].flatMap({ pages[$0] }) { path.append(page) }
     }
 

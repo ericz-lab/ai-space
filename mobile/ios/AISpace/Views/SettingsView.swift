@@ -210,6 +210,8 @@ struct SettingsSectionPage: View {
                 pageRow("Chat", "bubble.left.and.text.bubble.right", .chat(agent: nil))
                 CardDivider()
                 pageRow("Terminal", "terminal", .terminal)
+                CardDivider()
+                pageRow("Remote Desktop", "display", .desktop)
             }
             SettingsNote("These belong to this iPhone, as the same choices on the panel belong to each browser. The language follows the app's language in iOS Settings. Voice input is transcribed in that language too, unless Voice Language names another.")
         }

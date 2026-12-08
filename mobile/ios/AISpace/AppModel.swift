@@ -134,6 +134,7 @@ final class AppModel: ObservableObject {
     private var omniboxes: [UUID: OmniboxStore] = [:]
     private var chats: [String: ChatStore] = [:]
     private var terminals: [UUID: TerminalStore] = [:]
+    private var desktops: [UUID: DesktopStore] = [:]
     private var backdrops: [UUID: BackdropStore] = [:]
     private var panels: [UUID: WebSession] = [:]
     private var cookieSessions: [UUID: WebCookieSession] = [:]
@@ -307,6 +308,25 @@ final class AppModel: ObservableObject {
         return s
     }
 
+    /// A built-in tile, as the panel opens it: Settings over the pages, the others as the Space's pages.
+    func openBuiltin(_ id: String) {
+        switch id {
+        case "settings": showingSettings = true
+        case "inbox": hubPage = .inbox
+        case "terminal": hubPage = .terminal
+        case "desktop": hubPage = .desktop
+        default: break
+        }
+    }
+
+    /// The Space's Remote Desktop, one session at a time, with its decoder (kept while the app runs).
+    func desktop(for connection: Connection) -> DesktopStore {
+        if let s = desktops[connection.id] { return s }
+        let s = DesktopStore(api: loader(for: connection).api, space: connection.id.uuidString, sink: DesktopDecoder())
+        desktops[connection.id] = s
+        return s
+    }
+
     /// The artwork of the themes that have one, as this Space serves it.
     func backdrops(for connection: Connection) -> BackdropStore {
         if let s = backdrops[connection.id] { return s }
@@ -426,6 +446,7 @@ final class AppModel: ObservableObject {
         try? FileManager.default.removeItem(at: AppPaths.icons(connection.id))
         discardTabs(for: connection.id)
         terminals[connection.id]?.closeAll()
+        desktops[connection.id]?.closeAll()
         panels[connection.id]?.stop()
         panels[connection.id] = nil
         let loader = loaders[connection.id]
@@ -490,6 +511,9 @@ final class AppModel: ObservableObject {
         chats = chats.filter { !$0.key.hasPrefix("\(id)|") }
         terminals[id]?.closeAll()
         terminals[id] = nil
+        desktops[id]?.closeAll()
+        desktops[id]?.forgetPrefs()
+        desktops[id] = nil
         icons[id]?.clear()
         // A Space can be removed before its icon store has been opened in this launch.
         try? FileManager.default.removeItem(at: AppPaths.icons(id))
