@@ -1468,7 +1468,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
           onClose={() => setUninstalling(null)}
           onDone={() => {
             setUninstalling(null);
-            reload();
+            void reload();
           }}
         />
       )}
@@ -1482,12 +1482,12 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
           onSaved={(app) => {
             if (app && adding.pinTo) pinEntry(entryKey("app", app.id), adding.pinTo);
             setAdding(null);
-            reload();
+            void reload();
           }}
           onCreated={(made) => {
             if (adding.pinTo) pinEntry(entryKey("app", made.app), adding.pinTo);
             setAdding(null);
-            reload();
+            void reload();
             // The template is installed; the assistant now builds what was asked for (docs/app-studio.md).
             askAssistant(t("create.ask", { name: made.app, what: made.description }));
           }}
