@@ -76,6 +76,14 @@ describe("rules", () => {
     }, ["croner"])).toEqual(["electron-tests desktop/electron/src/a.ts -> marked"]);
   });
 
+  test("paths spelled with backslashes, as on Windows, are checked the same", () => {
+    expect(run({
+      "src\\space\\a.ts": 'import { t } from "./testing.ts";\nimport { w } from "../web/w.ts";',
+      "src\\space\\testing.ts": "export const t = 1;",
+      "src\\web\\w.ts": "export const w = 1;",
+    })).toEqual(["test-code src/space/a.ts -> src/space/testing.ts", "layer src/space/a.ts -> src/web/w.ts"]);
+  });
+
   test("an exception that matches nothing is reported", () => {
     const v = { rule: "layer", from: "a", line: 1, to: "b", message: "" };
     expect(applyAllowed([v], [{ from: "a", to: "b", why: "x" }, { from: "c", to: "d", why: "y" }])).toEqual({ left: [], stale: [{ from: "c", to: "d", why: "y" }] });

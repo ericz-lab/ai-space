@@ -20,7 +20,7 @@
  * the list only shrinks.
  */
 import { builtinModules } from "node:module";
-import { dirname, join, resolve } from "node:path";
+import { join, posix, resolve } from "node:path";
 import ts from "typescript";
 
 export type Layer = "entry" | "space" | "cli" | "web" | "release" | "scripts" | "deploy" | "skills" | "dev-skills" | "electron";
@@ -127,15 +127,19 @@ export type Violation = { rule: string; from: string; line: number; to: string; 
 
 export type Graph = Map<string, { imports: (Import & { target: string | null })[] }>;
 
+/** A repository path as every rule here spells it: `/` between parts, on Windows too. */
+export const repoPath = (p: string) => posix.normalize(p.replaceAll("\\", "/"));
+
 /** Resolves a relative import to a repository path, the way Bun does for this repository's files. */
 function resolveImport(from: string, spec: string, exists: (p: string) => boolean): string | null {
   if (!spec.startsWith(".")) return null;
-  const base = join(dirname(from), spec);
-  for (const p of [base, `${base}.ts`, `${base}.tsx`, join(base, "index.ts"), join(base, "index.tsx")]) if (exists(p)) return p;
+  const base = posix.join(posix.dirname(from), repoPath(spec));
+  for (const p of [base, `${base}.ts`, `${base}.tsx`, posix.join(base, "index.ts"), posix.join(base, "index.tsx")]) if (exists(p)) return p;
   return base;
 }
 
-export function buildGraph(files: Map<string, string>): Graph {
+export function buildGraph(input: Map<string, string>): Graph {
+  const files = new Map([...input].map(([path, text]) => [repoPath(path), text] as const));
   const graph: Graph = new Map();
   const exists = (p: string) => files.has(p);
   for (const [path, text] of files) {
