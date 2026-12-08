@@ -31,7 +31,7 @@ export type DesktopStatus = {
   enabled: boolean;
   /** Still looking at what this host has. */
   probing: boolean;
-  source?: "portal" | "x11";
+  source?: HostProbe["source"];
   encoder?: string;
   modes: DesktopMode[];
   missing: string[];
