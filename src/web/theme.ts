@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
  * The panel's appearance (docs/panel.md#appearance): a preset (a ThemeDefinition with light and dark
  * tokens), a mode (system, light or dark) and the operator's per-mode adjustments.
  *
- * Resolution for the scheme in effect: DEFAULT_THEME's tokens, then the preset's, then the
+ * Resolution for the scheme in effect: DEFAULT_THEME's (Aurora's) tokens, then the preset's, then the
  * operator's overrides; a token missing at one layer falls back to the layer below. `data-theme` on
  * <html> stays the resolved "light" | "dark", so styles and embedded widgets keep reading it.
  *
@@ -74,7 +74,11 @@ export const EXPORT_FORMAT = "ai-space-panel-theme";
 /** Import files larger than this are refused before parsing. */
 export const MAX_IMPORT_BYTES = 16 * 1024;
 
-/** The look the panel always had ("Aurora"); every other preset and override falls back to it. Mirrors styles.css. */
+/**
+ * Aurora, the look the panel always had: the base every preset lists its differences from and
+ * every missing token falls back to. Mirrors styles.css. Not the default preset any more: a
+ * browser that stored nothing gets DEFAULT_PRESET_ID (Window Light) over this base.
+ */
 export const DEFAULT_THEME: ThemeDefinition & { light: ResolvedTokens; dark: ResolvedTokens } = {
   version: 1,
   id: "aurora",
@@ -291,11 +295,143 @@ export const PRESETS: ThemeDefinition[] = [
       selection: "rgba(163, 148, 255, 0.35)",
     },
   },
+  // Three more with a backdrop; the artwork paints the ground as a gradient from `background` down.
+  // Window Light is the default preset for a browser that never chose one (DEFAULT_PRESET_ID).
+  {
+    version: 1,
+    id: "window",
+    name: "Window Light",
+    backdrop: "window",
+    light: {
+      background: "#ece6d9",
+      text: "#1c1a17",
+      muted: "rgba(28, 26, 23, 0.66)",
+      surface: "rgba(255, 253, 247, 0.62)",
+      surfaceStrong: "rgba(255, 253, 247, 0.86)",
+      panel: "rgba(255, 253, 247, 0.96)",
+      solid: "#fffdf7",
+      border: "rgba(255, 255, 255, 0.7)",
+      hairline: "rgba(28, 26, 23, 0.09)",
+      shadow: "rgba(84, 60, 20, 0.12)",
+      // The mock's #2f5bd7 moved 3% toward white: the mono widget style's coal card needs 3:1 (mono-accent.test.ts).
+      accent: "#3560d8",
+      link: "#2a52c4",
+      focus: "#3560d8",
+      selection: "rgba(53, 96, 216, 0.22)",
+    },
+    dark: {
+      background: "#141822",
+      text: "#eef1f6",
+      muted: "rgba(232, 236, 245, 0.68)",
+      surface: "rgba(255, 255, 255, 0.08)",
+      surfaceStrong: "rgba(30, 35, 48, 0.88)",
+      panel: "rgba(30, 35, 48, 0.97)",
+      solid: "#232937",
+      border: "rgba(255, 255, 255, 0.14)",
+      hairline: "rgba(255, 255, 255, 0.11)",
+      shadow: "rgba(0, 0, 0, 0.38)",
+      accent: "#8fb0ff",
+      link: "#a3bdff",
+      focus: "#8fb0ff",
+      selection: "rgba(143, 176, 255, 0.32)",
+    },
+  },
+  {
+    version: 1,
+    id: "contour",
+    name: "Contour",
+    backdrop: "contour",
+    light: {
+      background: "#e9ece3",
+      text: "#18201b",
+      muted: "rgba(24, 32, 27, 0.68)",
+      surface: "rgba(252, 254, 249, 0.6)",
+      surfaceStrong: "rgba(252, 254, 249, 0.86)",
+      panel: "rgba(252, 254, 249, 0.96)",
+      solid: "#fcfef9",
+      border: "rgba(255, 255, 255, 0.7)",
+      hairline: "rgba(24, 32, 27, 0.09)",
+      shadow: "rgba(30, 60, 40, 0.13)",
+      accent: "#1f7a5a",
+      link: "#1b6c50",
+      focus: "#1f7a5a",
+      selection: "rgba(31, 122, 90, 0.22)",
+    },
+    dark: {
+      background: "#111815",
+      text: "#ecf2ee",
+      muted: "rgba(230, 240, 234, 0.68)",
+      surface: "rgba(255, 255, 255, 0.075)",
+      surfaceStrong: "rgba(26, 36, 31, 0.88)",
+      panel: "rgba(26, 36, 31, 0.97)",
+      solid: "#1e2a24",
+      border: "rgba(255, 255, 255, 0.14)",
+      hairline: "rgba(255, 255, 255, 0.11)",
+      shadow: "rgba(0, 0, 0, 0.4)",
+      accent: "#6fd3a8",
+      link: "#86dcb6",
+      focus: "#6fd3a8",
+      selection: "rgba(111, 211, 168, 0.3)",
+    },
+  },
+  {
+    version: 1,
+    id: "ribbons",
+    name: "Ribbons",
+    backdrop: "ribbons",
+    light: {
+      background: "#f6efe9",
+      text: "#231a1d",
+      muted: "rgba(35, 26, 29, 0.68)",
+      surface: "rgba(255, 252, 250, 0.6)",
+      surfaceStrong: "rgba(255, 252, 250, 0.86)",
+      panel: "rgba(255, 252, 250, 0.96)",
+      solid: "#fffcfa",
+      border: "rgba(255, 255, 255, 0.7)",
+      hairline: "rgba(35, 26, 29, 0.09)",
+      shadow: "rgba(90, 40, 50, 0.12)",
+      // The mock's #b4235a moved 8% toward white: the mono widget style's coal card needs 3:1 (mono-accent.test.ts).
+      accent: "#ba3567",
+      link: "#a11f50",
+      focus: "#ba3567",
+      selection: "rgba(186, 53, 103, 0.22)",
+    },
+    dark: {
+      background: "#1a1320",
+      text: "#f4eef2",
+      muted: "rgba(240, 230, 236, 0.7)",
+      surface: "rgba(255, 255, 255, 0.075)",
+      surfaceStrong: "rgba(40, 30, 46, 0.88)",
+      panel: "rgba(40, 30, 46, 0.97)",
+      solid: "#2a2030",
+      border: "rgba(255, 255, 255, 0.14)",
+      hairline: "rgba(255, 255, 255, 0.11)",
+      shadow: "rgba(0, 0, 0, 0.4)",
+      accent: "#ff8fb1",
+      link: "#ffa3bf",
+      focus: "#ff8fb1",
+      selection: "rgba(255, 143, 177, 0.32)",
+    },
+  },
 ];
 
 export const presetById = (id: string) => PRESETS.find((p) => p.id === id);
 
-export const defaultPreferences = (mode: Mode = "system"): ThemePreferences => ({ version: 1, mode, presetId: DEFAULT_THEME.id, overrides: { light: {}, dark: {} } });
+/**
+ * The preset of a browser that stored nothing (docs/panel.md#appearance): Window Light since
+ * 2026-12-08, by the owner's decision. Its tokens still resolve over DEFAULT_THEME (Aurora), the
+ * base every preset lists its differences from.
+ */
+export const DEFAULT_PRESET_ID = "window";
+/**
+ * The preset of stored data that names none, or that cannot be read: Aurora, which is what such
+ * data showed before Window Light became the default, so nothing saved changes its look.
+ */
+export const STORED_FALLBACK_PRESET_ID = DEFAULT_THEME.id;
+
+export const defaultPreferences = (mode: Mode = "system"): ThemePreferences => ({ version: 1, mode, presetId: DEFAULT_PRESET_ID, overrides: { light: {}, dark: {} } });
+/** What stored or imported data that names no usable preset resolves to (see STORED_FALLBACK_PRESET_ID). */
+const storedFallback = (mode: Mode = "system"): ThemePreferences => ({ ...defaultPreferences(mode), presetId: STORED_FALLBACK_PRESET_ID });
 
 // ---- colors ---------------------------------------------------------------------------------
 
@@ -396,10 +532,10 @@ export function validateTokens(raw: unknown, where: string, allowAlpha: boolean)
  * the default and are listed in `issues`. A wrong version replaces everything with the default.
  */
 export function validatePreferences(raw: unknown, extraKeys: string[] = []): { prefs: ThemePreferences; issues: Issue[] } {
-  if (!isObj(raw)) return { prefs: defaultPreferences(), issues: [{ code: "notObject" }] };
-  if (raw.version !== PREFS_VERSION) return { prefs: defaultPreferences(), issues: [{ code: "version", path: "version" }] };
+  if (!isObj(raw)) return { prefs: storedFallback(), issues: [{ code: "notObject" }] };
+  if (raw.version !== PREFS_VERSION) return { prefs: storedFallback(), issues: [{ code: "version", path: "version" }] };
   const issues: Issue[] = [];
-  const prefs = defaultPreferences();
+  const prefs = storedFallback();
   for (const k of Object.keys(raw)) if (!["version", "mode", "presetId", "overrides", ...extraKeys].includes(k)) issues.push({ code: "unknownField", path: k });
   if (raw.mode === "system" || raw.mode === "light" || raw.mode === "dark") prefs.mode = raw.mode;
   else if (raw.mode !== undefined) issues.push({ code: "notMode", path: "mode" });
@@ -505,7 +641,8 @@ export function loadPreferences(kv: KV | null): { prefs: ThemePreferences; probl
       /* unavailable */
     }
     if (legacy !== "light" && legacy !== "dark") return { prefs: defaultPreferences(), problem: null };
-    const prefs = defaultPreferences(legacy);
+    // The legacy switch was used with Aurora, the only look then.
+    const prefs = storedFallback(legacy);
     if (savePreferences(kv, prefs)) {
       try {
         kv.removeItem(LEGACY_KEY);
@@ -519,7 +656,7 @@ export function loadPreferences(kv: KV | null): { prefs: ThemePreferences; probl
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return { prefs: defaultPreferences(), problem: { issues: [{ code: "notJson" }] } };
+    return { prefs: storedFallback(), problem: { issues: [{ code: "notJson" }] } };
   }
   const { prefs, issues } = validatePreferences(parsed);
   return { prefs, problem: issues.length ? { issues } : null };
@@ -536,11 +673,16 @@ export function savePreferences(kv: KV | null, prefs: ThemePreferences): boolean
   }
 }
 
-/** What index.html's inline script reads to paint the right colors before the bundle runs. */
+/**
+ * What index.html's inline script reads to paint the right colors before the bundle runs, and
+ * `data-backdrop` so the field's halos and veil are right in the first frame. The same script holds
+ * this record for defaultPreferences() inline, for a browser that stored nothing (a test keeps them equal).
+ */
 export const bootRecord = (prefs: ThemePreferences) => {
   const light = resolveTokens(prefs, "light");
   const dark = resolveTokens(prefs, "dark");
-  return { mode: prefs.mode, light: toCssVars(light), dark: toCssVars(dark), themeColor: { light: toHex(light.background), dark: toHex(dark.background) } };
+  const backdrop = { light: backdropOf(prefs, light) ?? null, dark: backdropOf(prefs, dark) ?? null };
+  return { mode: prefs.mode, light: toCssVars(light), dark: toCssVars(dark), themeColor: { light: toHex(light.background), dark: toHex(dark.background) }, backdrop };
 };
 
 // ---- import and export ----------------------------------------------------------------------
