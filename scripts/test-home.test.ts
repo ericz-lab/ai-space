@@ -38,7 +38,7 @@ describe("the test preload", () => {
       const seen = JSON.parse(/PROBE (.*)/.exec(out)![1]!) as Record<string, string>;
       // The home inside a temporary folder of its own, under the system's (or /private/tmp on macOS).
       expect(seen.homedir).toBe(join(seen.tmp!, "home"));
-      expect(seen.tmp).toStartWith(join(process.platform === "darwin" ? "/private/tmp" : scratch, "ai-space-test-"));
+      expect(seen.tmp).toStartWith(join(process.platform === "darwin" ? "/private/tmp" : scratch, "space-test-"));
       expect(seen.env).toBe(seen.homedir!);
       expect(seen.childHome).toBe(seen.homedir!);
       expect([seen.xdg, seen.space, seen.childXdg, seen.childSpace]).toEqual(["", "", "", ""]);

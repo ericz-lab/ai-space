@@ -9,14 +9,14 @@
  * home, a workspace or a scratch path, and none reaches this user's own (scripts/test-home.ts).
  * The files on SERIAL then run one at a time with nothing else running.
  *
- *   bun scripts/test.ts [path filters...] [bun test flags...] [--jobs N]
+ *   bun scripts/test.ts [path filters...] [bun test flags...] [--jobs N] [--file-timeout seconds]
  *
  * A path filter keeps the files whose path contains it, as `bun test <filter>` does. Flags go to
  * every `bun test` (`--timeout 20000`, `-t <pattern>`, ...). The output of a failing file is
  * printed whole; at the end comes a summary with the slowest files. Exit code 1 on any failure.
  * For one file while iterating, plain `bun test <file>` is still the quicker way.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { hermeticEnv, MARK, runTmpBase } from "./test-env.ts";
@@ -48,23 +48,26 @@ export async function discover(root = ROOT): Promise<string[]> {
   return out.sort();
 }
 
-export type Args = { filters: string[]; flags: string[]; jobs: number };
+export type Args = { filters: string[]; flags: string[]; jobs: number; fileTimeoutMs: number };
 
 export function parseArgs(argv: string[], env: Record<string, string | undefined> = process.env, cores = availableParallelism()): Args {
   const filters: string[] = [];
   const flags: string[] = [];
   let jobs = Number(env.AI_SPACE_TEST_JOBS) || Math.max(1, Math.min(cores, 16));
+  // A file still running after this is stopped and failed, so a hung one cannot hold the run (CI) forever.
+  let fileTimeoutMs = Number(env.AI_SPACE_TEST_FILE_TIMEOUT_MS) || 5 * 60_000;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "--jobs" || a === "-j") jobs = Number(argv[++i]);
     else if (a.startsWith("--jobs=")) jobs = Number(a.slice(7));
+    else if (a === "--file-timeout") fileTimeoutMs = Number(argv[++i]) * 1000;
     else if (a.startsWith("-")) {
       flags.push(a);
       if (VALUE_FLAGS.has(a) && i + 1 < argv.length) flags.push(argv[++i]!);
     } else filters.push(a.replace(/^\.\//, "").replace(/\\/g, "/"));
   }
   if (!Number.isInteger(jobs) || jobs < 1) throw new Error("--jobs takes a whole number of at least 1");
-  return { filters, flags, jobs };
+  return { filters, flags, jobs, fileTimeoutMs };
 }
 
 /** Counts from the end of a `bun test` run's output. */
@@ -98,28 +101,41 @@ function removeDir(dir: string): void {
 }
 
 /** One file in a `bun test` process of its own, with a home and a temporary folder of its own. */
-async function runFile(file: string, flags: string[], base: string): Promise<Result> {
+async function runFile(file: string, flags: string[], base: string, timeoutMs: number): Promise<Result> {
   const dir = mkdtempSync(join(base, "w-"));
-  const tmp = join(dir, "tmp");
+  // No name here starts with a letter of a backslash escape (\a, \t, \n, ...): on Windows a shell or
+  // tool in the code under test has read "Temp\ai-space…\tmp" as a bell and a tab.
+  const tmp = join(dir, "scratch");
   // HOME inside the process's temporary folder: the preload takes it as already hermetic.
   const home = join(tmp, "home");
   mkdirSync(home, { recursive: true });
   // AI_SPACE_TEST_SHARED_TMP: the system's temporary folder, for a cache meant to outlive the run (macos.test.ts).
   const env: Record<string, string | undefined> = { ...process.env, TMPDIR: tmp, HOME: home, [MARK]: home, AI_SPACE_TEST_SHARED_TMP: SYSTEM_TMP };
   if (process.platform === "win32") Object.assign(env, { TEMP: tmp, TMP: tmp, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local") });
+  // Output into a file, not a pipe: a process the test left behind can hold a pipe open after
+  // `bun test` exits (seen on Windows), and reading it would then never end.
+  const log = join(dir, "output.txt");
+  const fd = openSync(log, "w");
   const started = performance.now();
-  const p = Bun.spawn([process.execPath, "test", ...flags, `./${file}`], { cwd: ROOT, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const p = Bun.spawn([process.execPath, "test", ...flags, `./${file}`], { cwd: ROOT, env, stdio: ["ignore", fd, fd] });
+  closeSync(fd);
   running.add(p);
-  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    p.kill("SIGKILL");
+  }, timeoutMs);
+  await p.exited;
+  clearTimeout(timer);
   running.delete(p);
   const ms = performance.now() - started;
+  let output = readFileSync(log, "utf8").trimEnd();
   removeDir(dir);
-  // bun test writes its results to stderr; keep both, in that order.
-  const output = (out + err).trimEnd();
+  if (timedOut) output += `\n\nstopped by scripts/test.ts after ${timeoutMs / 1000} s (--file-timeout)`;
   const c = counts(output);
   // With -t, a file none of whose tests match is not a failure of that file (the run as a whole is, below).
   const unmatched = p.exitCode === 1 && c.pass + c.fail === 0 && /matched 0 tests/.test(output);
-  return { file, code: unmatched ? 0 : (p.exitCode ?? 1), ms, output, ...c };
+  return { file, code: unmatched ? 0 : timedOut ? 1 : (p.exitCode ?? 1), ms, output, ...c };
 }
 
 async function main(): Promise<number> {
@@ -137,7 +153,7 @@ async function main(): Promise<number> {
   const times = readTimes();
   const serial = files.filter((f) => f in SERIAL);
   const parallel = files.filter((f) => !(f in SERIAL)).sort((a, b) => (times[b] ?? 0) - (times[a] ?? 0) || a.localeCompare(b));
-  const base = mkdtempSync(join(runTmpBase(), "ai-space-test-run-"));
+  const base = mkdtempSync(join(runTmpBase(), "space-test-run-"));
   const tty = process.stderr.isTTY;
   const results: Result[] = [];
   const started = performance.now();
@@ -162,10 +178,10 @@ async function main(): Promise<number> {
 
   const queue = [...parallel];
   const worker = async () => {
-    for (let f = queue.shift(); f; f = queue.shift()) report(await runFile(f, args.flags, base));
+    for (let f = queue.shift(); f; f = queue.shift()) report(await runFile(f, args.flags, base, args.fileTimeoutMs));
   };
   await Promise.all(Array.from({ length: Math.min(args.jobs, queue.length) }, worker));
-  for (const f of serial) report(await runFile(f, args.flags, base));
+  for (const f of serial) report(await runFile(f, args.flags, base, args.fileTimeoutMs));
   removeDir(base);
   if (tty) process.stderr.write("\r\x1b[K");
 

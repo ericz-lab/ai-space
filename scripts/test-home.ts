@@ -77,7 +77,7 @@ async function guard(): Promise<void> {
   const argv = ownArgv();
   if (argv?.length) {
     // A temporary folder of its own (runTmpBase: not under macOS's crowded $TMPDIR) with the home in it.
-    const root = mkdtempSync(join(runTmpBase(), "ai-space-test-"));
+    const root = mkdtempSync(join(runTmpBase(), "space-test-"));
     const home = join(root, "home");
     mkdirSync(home);
     const env = hermeticEnv(process.env, home, process.platform, root);
@@ -89,7 +89,7 @@ async function guard(): Promise<void> {
     rmSync(root, { recursive: true, force: true });
     process.exit(child.signalCode ? 1 : code);
   }
-  const home = mkdtempSync(join(tmpdir(), "ai-space-test-home-"));
+  const home = mkdtempSync(join(tmpdir(), "space-test-home-"));
   const env = hermeticEnv(process.env, home);
   // No command line to run again (Windows): this process only.
   for (const k of Object.keys(process.env)) if (!(k in env)) delete process.env[k];
