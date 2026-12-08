@@ -3,6 +3,7 @@ import type { ServerWebSocket } from "bun";
 import { type TerminalConfig, sessionEnv } from "./config.ts";
 import { type PtyBackend, type PtyHandle, clamp, detectPtyBackend, spawnPty } from "./pty.ts";
 import type { SessionRecord, TerminalStore } from "./store.ts";
+import { type Fields, fieldsOrNull } from "../decode.ts";
 
 /**
  * Terminal sessions on this machine.
@@ -289,12 +290,13 @@ export class TerminalService {
     if (s.ended || !s.pty) return;
     if (typeof m === "string") {
       // Control messages are JSON text frames; keystrokes are binary frames.
-      let c: { type?: unknown; cols?: unknown; rows?: unknown };
+      let c: Fields | null;
       try {
-        c = JSON.parse(m) as typeof c;
+        c = fieldsOrNull(JSON.parse(m));
       } catch {
         return;
       }
+      if (!c) return;
       if (c.type === "resize" && typeof c.cols === "number" && typeof c.rows === "number") {
         s.cols = clamp(c.cols);
         s.rows = clamp(c.rows);

@@ -614,7 +614,8 @@ describe("a locked screen, paste and the bitrate", () => {
       const { v } = await h.open({}, { ack: false });
       const stats = await v.until(() => v.controls.find((c) => c.type === "stats" && c.targetKbps === 1400), "a lower target", 4000);
       expect(stats.held).toBeGreaterThan(0.25);
-      expect(logLines(logFile)).toContainEqual({ type: "bitrate", kbps: 1400 });
+      // The helper is another process: its log line can land after the viewer hears of the new target.
+      await v.until(() => logLines(logFile).some((l) => l.type === "bitrate" && l.kbps === 1400) || undefined, "the helper told 1400");
       v.ws.close();
       await v.closed;
     } finally {

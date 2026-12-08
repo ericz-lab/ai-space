@@ -1,5 +1,6 @@
 import { bearer } from "../auth.ts";
 import { DelegationError, type DelegationService, type RunCaller, type RunTokens } from "./delegations.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * The delegation routes (docs/orders.md#routes-and-commands). A delegating agent's run reaches them
@@ -56,7 +57,7 @@ export function createDelegationRoutes(opts: DelegationApiOptions): Record<strin
     "/api/delegations": {
       GET: route(false, (req, caller) => json({ ok: true, delegations: opts.service.list(caller, new URL(req.url).searchParams.get("session")) })),
       POST: route(true, async (req, caller) => {
-        const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+        const body = await bodyFields(req);
         if (!body || typeof body !== "object" || Array.isArray(body)) return error(400, "the body must be JSON { to, brief, continue?, images? }");
         const cont = body.continue === undefined || body.continue === null ? undefined : Number(body.continue);
         if (cont !== undefined && !Number.isInteger(cont)) return error(400, "continue must be a delegation's number");
@@ -77,7 +78,7 @@ export function createDelegationRoutes(opts: DelegationApiOptions): Record<strin
     },
     "/api/delegations/:id/steer": {
       POST: route(true, async (req, caller) => {
-        const body = (await req.json().catch(() => null)) as { message?: unknown } | null;
+        const body = await bodyFields(req);
         const r = await opts.service.say(caller!, idOf(req), typeof body?.message === "string" ? body.message : "");
         return json(r);
       }),

@@ -3,6 +3,7 @@ import type { FailureKind } from "../model/failure.ts";
 import type { WsAttachment, WsData } from "../terminal/service.ts";
 import type { LiveSession, SpeechService } from "./service.ts";
 import { languageHint, MAX_CONTEXT_CHARS, ProviderError, SpeechError, speechContext, TAG_PATTERN, PROVIDER_NAME_PATTERN, type LiveTarget, type SpeechAdapter, type SpeechCaller } from "./types.ts";
+import { type Fields, fieldsOrNull } from "../decode.ts";
 
 /**
  * One live dictation session (docs/speech.md#live-protocol) between the client's socket and a
@@ -124,12 +125,14 @@ export function liveAttachment(opts: { service: SpeechService; caller: SpeechCal
     };
     socket.onmessage = (e) => {
       if (up !== socket || typeof e.data !== "string") return;
-      let event: Record<string, unknown>;
+      let parsed: Fields | null;
       try {
-        event = JSON.parse(e.data) as Record<string, unknown>;
+        parsed = fieldsOrNull(JSON.parse(e.data));
       } catch {
         return;
       }
+      if (!parsed) return;
+      let event = parsed;
       if (typeof event.language === "string" && event.language) language = event.language;
       if (event.type === "ready") event = { ...event, provider: candidate.name };
       else if (event.type === "final" && Number.isInteger(event.segment_id) && typeof event.text === "string") finals.set(event.segment_id as number, [...event.text].length);
@@ -179,12 +182,13 @@ export function liveAttachment(opts: { service: SpeechService; caller: SpeechCal
       client = ws;
       if (!session) {
         if (typeof m !== "string") return refuse("invalid_request", "send start before audio");
-        let msg: Record<string, unknown>;
+        let msg: Fields | null;
         try {
-          msg = JSON.parse(m) as Record<string, unknown>;
+          msg = fieldsOrNull(JSON.parse(m));
         } catch {
           return refuse("invalid_request", "start must be JSON");
         }
+        if (!msg) return refuse("invalid_request", "start must be a JSON object");
         if (msg.type !== "start") return refuse("invalid_request", "the first message must be start");
         for (const [k, v] of Object.entries(FORMAT)) if (msg[k] !== undefined && msg[k] !== v) return refuse("invalid_request", `${k} must be ${v}`);
         const lang = msg.language ?? "";
@@ -212,7 +216,7 @@ export function liveAttachment(opts: { service: SpeechService; caller: SpeechCal
       if (typeof m === "string") {
         let type: unknown;
         try {
-          type = (JSON.parse(m) as { type?: unknown }).type;
+          type = fieldsOrNull(JSON.parse(m))?.type;
         } catch {
           return;
         }

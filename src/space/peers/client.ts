@@ -5,6 +5,7 @@ import type { AgentView, AppView, ServiceView } from "../panel/view.ts";
 import type { EventInput } from "../scheduler/types.ts";
 import type { WidgetView } from "../panel/widgets.ts";
 import { FramedSocket } from "../packages/socket.ts";
+import { fieldsOrNull, lenient, number, object, string, unknown } from "../decode.ts";
 import type { PeerConfig } from "./config.ts";
 import type { PeerStore } from "./store.ts";
 
@@ -48,7 +49,11 @@ export type PeerModelInfo = {
 };
 
 /** What a peer answers on `/api/peer/events`. */
-export type PeerEvent = { id: number; name: string; app: string; at: string; data: Record<string, unknown> };
+/**
+ * One event of a peer's page, read leniently: an event without a numeric id or a string app and name
+ * is skipped, as it always was; a missing or odd `at` falls back to the time it arrived.
+ */
+const peerEvent = lenient(object({ id: number, app: string, name: string, at: lenient(string), data: unknown }));
 
 /**
  * One request over a package connection's channel (packages/links.ts `request`): what a peer whose config
@@ -237,15 +242,15 @@ export class PeerClient {
       await r.body?.cancel().catch(() => {});
       throw new Error(`events: HTTP ${r.status}`);
     }
-    const body = (await r.json()) as { ok?: boolean; events?: PeerEvent[]; latestId?: number; next?: number };
-    if (body.ok !== true || !Array.isArray(body.events)) throw new Error("events: not an event list");
+    const body = fieldsOrNull(await r.json());
+    if (body?.ok !== true || !Array.isArray(body.events)) throw new Error("events: not an event list");
     const latest = typeof body.latestId === "number" ? body.latestId : undefined;
     // The last id the peer's page covered, hidden apps included (absent on older peers).
     const next = typeof body.next === "number" && Number.isFinite(body.next) ? body.next : undefined;
-    const events = body.events.filter((e) => typeof e.id === "number" && typeof e.app === "string" && typeof e.name === "string");
+    const events = body.events.flatMap((e: unknown, i) => peerEvent(e, `events[${i}]`) ?? []);
     const before = this.cursor;
     if (events.length) {
-      const inputs: EventInput[] = events.map((e) => ({ app: e.app, name: e.name.slice(e.app.length + 1), data: e.data && typeof e.data === "object" ? e.data : {}, peer: this.name, at: Date.parse(e.at) || this.now() }));
+      const inputs: EventInput[] = events.map((e) => ({ app: e.app, name: e.name.slice(e.app.length + 1), data: fieldsOrNull(e.data) ?? {}, peer: this.name, at: (e.at !== undefined && Date.parse(e.at)) || this.now() }));
       this.opts.onEvents?.(this.name, inputs);
       this.cursor = events[events.length - 1]!.id;
     }
@@ -335,7 +340,7 @@ export class PeerClient {
 
 /** The `error` of a JSON refusal, else the status. */
 async function errorOf(r: Response): Promise<string> {
-  const j = (await r.json().catch(() => null)) as { error?: unknown } | null;
+  const j = fieldsOrNull(await r.json().catch(() => null));
   return typeof j?.error === "string" ? j.error.slice(0, 200) : `HTTP ${r.status}`;
 }
 
@@ -370,7 +375,7 @@ export async function httpError(r: Response): Promise<string> {
 function cloudflareCode(contentType: string, body: string): string | undefined {
   if (/\bjson\b/i.test(contentType)) {
     try {
-      const c = (JSON.parse(body) as { error_code?: unknown } | null)?.error_code;
+      const c = fieldsOrNull(JSON.parse(body))?.error_code;
       if ((typeof c === "number" || typeof c === "string") && /^1\d{3}$/.test(String(c))) return String(c);
     } catch {
       // Not JSON after all: look for the text forms below.

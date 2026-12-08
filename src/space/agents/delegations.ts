@@ -1,10 +1,27 @@
 import type { Database } from "bun:sqlite";
+import { array, decode, decodeValue, fields, fieldsOrNull, lenient, nullable, object, string, unknown } from "../decode.ts";
 import { finalText } from "../feedback/prompt.ts";
 import { PERMISSION_MODE, type TeamPermission, type TeamStore } from "../team/store.ts";
 import { DELEGATION_STATES, type DelegationNoteView, type DelegationState, type DelegationView, ENDED_STATES, type NoteKind, delegationLabel, resultHeader } from "./delegation-view.ts";
 import type { ChatImage } from "./images.ts";
 import { type RemoteMachines, peerAgentPath, readRunEvents, splitDelegate } from "./delegations-remote.ts";
 import { RunStateError, type RunRegistry } from "./runs.ts";
+
+/*
+ * What a delegate's run sends back, decoded where it arrives: another machine's answers and the run's
+ * event lines (from this machine's runtime or another's). Read leniently: a field of another shape
+ * reads as absent, as these come from other versions and other runtimes.
+ */
+/** An error answer's message. */
+const errorAnswer = object({ error: lenient(string) });
+/** A run's record as `/runs/:id` answers it, on this machine or another. */
+const runAnswer = object({ run: lenient(object({ status: lenient(string), error: lenient(nullable(string)), sid: lenient(nullable(string)), sessionId: lenient(nullable(string)) })) });
+/** The fields an event line that changes the record carries (`onLine`). */
+const recordLine = object({ id: unknown, title: unknown, tool: unknown, text: unknown, subtype: unknown, session_id: unknown, questions: lenient(array(lenient(object({ question: unknown })))) });
+/** The last line of a run's event stream. */
+const endLine = object({ type: lenient(string), status: lenient(string), error: lenient(string) });
+/** The fields `tailOf` reads of a step: an approval's title, an assistant message's blocks. */
+const stepLine = object({ type: lenient(string), title: unknown, tool: unknown, message: lenient(object({ content: lenient(array(lenient(object({ type: lenient(string), name: lenient(string), text: lenient(string), input: lenient(fields) })))) })) });
 
 /**
  * Delegation (docs/orders.md#delegation): an agent's run hands a piece of work to a member of the
@@ -608,7 +625,7 @@ export class DelegationService {
     if (!res.ok || !runId) {
       let reason = await res.text().catch(() => "");
       try {
-        reason = (JSON.parse(reason) as { error?: string }).error ?? reason;
+        reason = decode(reason, errorAnswer, "the turn's refusal").error ?? reason;
       } catch { /* text */ }
       reason = clip(reason || `HTTP ${res.status}`, 600);
       this.store.note(d.id, "result", `The delegate's turn did not start: ${reason}`);
@@ -694,7 +711,7 @@ export class DelegationService {
     let status: string | undefined;
     try {
       const r = await m.request(d.toMachine, path, { signal: AbortSignal.timeout(8_000) });
-      status = ((await r.json()) as { run?: { status?: string } }).run?.status;
+      status = decodeValue(await r.json(), runAnswer, `run on ${d.toMachine}`).run?.status;
     } catch { /* unknown: read as ended below only when it says so */ }
     return status === "running"
       ? { ok: false, reason: "unsupported", error: `the delegate's runtime did not take the message now (${why})` }
@@ -732,7 +749,7 @@ export class DelegationService {
       this.stopping.delete(d.id);
       throw new DelegationError(502, `${d.toMachine} refused the stop: ${await errorText(res)}`, "unreachable");
     }
-    return ((await res.json().catch(() => ({}))) as { stopped?: boolean }).stopped === true;
+    return fieldsOrNull(await res.json().catch(() => null))?.stopped === true;
   }
 
   // ---------------------------------------------------------------- the delegate's run
@@ -773,9 +790,9 @@ export class DelegationService {
     entry.lines.push(line);
     const kind = /^\s*\{\s*"type"\s*:\s*"(approval_request|approval_resolved|steer|system)"/.exec(line)?.[1];
     if (!kind) return;
-    let p: { id?: unknown; title?: unknown; tool?: unknown; text?: unknown; subtype?: unknown; session_id?: unknown; questions?: { question?: unknown }[] };
+    let p: ReturnType<typeof recordLine>;
     try {
-      p = JSON.parse(line) as typeof p;
+      p = decode(line, recordLine, "run event");
     } catch {
       return;
     }
@@ -878,7 +895,7 @@ export class DelegationService {
           },
           onEnd: (line) => {
             try {
-              const ev = JSON.parse(line) as { type?: string; status?: string; error?: string };
+              const ev = decode(line, endLine, "run end");
               if (ev.type === "error") ended = { status: ev.status, error: ev.error };
             } catch { /* not JSON */ }
           },
@@ -888,7 +905,7 @@ export class DelegationService {
           let run: { status?: string; error?: string | null; sid?: string | null; sessionId?: string | null } | undefined;
           try {
             const r = await machines.request(d.toMachine, path, { signal: AbortSignal.timeout(8_000) });
-            if (r.ok) run = ((await r.json()) as { run?: typeof run }).run;
+            if (r.ok) run = decodeValue(await r.json(), runAnswer, `run on ${d.toMachine}`).run;
           } catch { /* the stream said enough */ }
           const status = run?.status ?? (ended as { status?: string } | null)?.status ?? "done";
           const sid = run?.sid ?? run?.sessionId;
@@ -1084,8 +1101,8 @@ type Followed = { lines: string[]; asking: Map<string, string>; unread: string[]
 async function errorText(res: Response): Promise<string> {
   const text = await res.text().catch(() => "");
   try {
-    const e = (JSON.parse(text) as { error?: unknown }).error;
-    if (typeof e === "string") return clip(e, 300);
+    const e = decode(text, errorAnswer, "refusal").error;
+    if (e !== undefined) return clip(e, 300);
   } catch { /* text */ }
   return clip(text || `HTTP ${res.status}`, 300);
 }
@@ -1105,15 +1122,16 @@ function noteView(n: DelegationNote): DelegationNoteView {
 export function tailOf(lines: string[], max = 12): string[] {
   const out: string[] = [];
   for (const line of lines) {
-    let ev: { type?: string; message?: { content?: unknown } };
+    let ev: ReturnType<typeof stepLine>;
     try {
-      ev = JSON.parse(line) as typeof ev;
+      ev = decode(line, stepLine, "run step");
     } catch {
       continue;
     }
-    if (ev.type === "approval_request") out.push(`waiting for the person: ${clip(String((ev as { title?: unknown }).title ?? (ev as { tool?: unknown }).tool ?? "an approval"), 160)}`);
-    if (ev.type !== "assistant" || !Array.isArray(ev.message?.content)) continue;
-    for (const b of ev.message.content as { type?: string; name?: string; text?: string; input?: Record<string, unknown> }[]) {
+    if (ev.type === "approval_request") out.push(`waiting for the person: ${clip(String(ev.title ?? ev.tool ?? "an approval"), 160)}`);
+    if (ev.type !== "assistant" || !ev.message?.content) continue;
+    for (const b of ev.message.content) {
+      if (!b) continue;
       if (b.type === "tool_use") {
         const i = b.input ?? {};
         const hint = String(i.command ?? i.file_path ?? i.path ?? i.pattern ?? i.url ?? i.query ?? "").replace(/\s+/g, " ");

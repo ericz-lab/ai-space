@@ -3,14 +3,18 @@ import { randomBytes } from "node:crypto";
 import { isOperator } from "../auth.ts";
 import { terminalWebSocket } from "../terminal/api.ts";
 import type { WsData } from "../terminal/service.ts";
-import { installationKey, mapping, text } from "./contract.ts";
+import { array, boolean, decodeValue, type Fields, fieldsOrNull, lenient, mapping, object, string, text } from "../decode.ts";
+import { installationKey, type SpaceId, spaceId } from "./contract.ts";
 import type { PackageLinks } from "./links.ts";
 import { sha256 } from "./pack.ts";
 import type { PackageRuntime } from "./runtime.ts";
 import { processSocket, safeCloseCode, socketFrames, socketMessage, socketQueue } from "./socket.ts";
 import { USAGE_PATH, USAGE_SCRIPT } from "../usage/script.ts";
 
-type Target = { app: string; spaceId: string; connectionId?: string };
+/** What `open` reads of another Space's catalogue: whether the app is shared there, and with a page. Read leniently: an entry of another shape matches nothing. */
+const sharedApps = object({ spaceId: lenient(string), apps: lenient(array(object({ app: lenient(string), page: lenient(boolean) }))) });
+
+type Target = { app: string; spaceId: SpaceId; connectionId?: string };
 type Entry = Target & { label: string; origin: string };
 /**
  * `via` binds a ticket, and the session it becomes, to the connection a direct open came over (`openFor`):
@@ -57,7 +61,7 @@ export class PackageGateway {
    * on an isolated origin (docs/app-packages.md#source-apps-over-a-connection).
    */
   servicePort?: (app: string) => number | undefined;
-  constructor(readonly runtime: PackageRuntime, readonly links: PackageLinks, readonly spaceId: string) {
+  constructor(readonly runtime: PackageRuntime, readonly links: PackageLinks, readonly spaceId: SpaceId) {
     // A session opened directly over a connection ends with it, as the channel's streams do (links.ts). A new
     // fallback endpoint keeps the connection and its grants; a channel it moves ends its streams by itself.
     this.unsubscribe = links.connections.onChange((id, change) => {
@@ -98,9 +102,10 @@ export class PackageGateway {
    * `?local=1`, docs/router.md#the-direct-origin): a local app opens on the direct origin when there is one, and a
    * connection's owner is asked for a ticket on its own. Every origin of one app works, each with its own sessions.
    */
-  async open(target: Target, path = "/", opts: { local?: boolean; atOwner?: boolean } = {}): Promise<{ url: string; spaceId: string; app: string; direct?: true }> {
+  async open(asked: Omit<Target, "spaceId"> & { spaceId: string }, path = "/", opts: { local?: boolean; atOwner?: boolean } = {}): Promise<{ url: string; spaceId: string; app: string; direct?: true }> {
     requestPath(path);
     if (!this.loopback) throw new Error("application gateway is disabled; configure SPACE_PACKAGE_PORT");
+    const target: Target = { ...asked, spaceId: spaceId(asked.spaceId, "spaceId") };
     installationKey(target.spaceId, target.app);
     if (target.spaceId === this.spaceId) {
       if (target.connectionId || !this.runtime.get(target.app)?.manifest.launch) throw new Error("local application has no page");
@@ -113,8 +118,8 @@ export class PackageGateway {
       const direct = (opts.atOwner ? await this.direct(c.id, target, path, true) : undefined) ?? await this.direct(c.id, target, path);
       if (direct) return { url: direct, spaceId: target.spaceId, app: target.app, direct: true };
       const response = await this.links.request(c.id, { operation: "catalogue" });
-      const catalogue = await response.json() as { spaceId: string; apps: { app: string; page?: boolean }[] };
-      const shared = catalogue.spaceId === target.spaceId ? catalogue.apps.find((a) => a.app === target.app) : undefined;
+      const catalogue = decodeValue(await response.json(), sharedApps, "catalogue");
+      const shared = catalogue.spaceId === target.spaceId ? catalogue.apps?.find((a) => a.app === target.app) : undefined;
       if (!shared) throw new Error("remote application is not shared");
       if (shared.page === false) throw new Error("remote application has no page");
     }
@@ -161,8 +166,8 @@ export class PackageGateway {
     let response: Response;
     try { response = await this.links.request(id, { operation: "open", app: target.app, path, ...(local ? { local: true } : {}) }, null, AbortSignal.timeout(5000)); }
     catch (e) { if ((e as Error).message === "remote Space is offline") throw e; return undefined; }
-    let answer: { url?: unknown; error?: unknown } | undefined;
-    try { answer = await response.json() as typeof answer; } catch { await response.body?.cancel().catch(() => {}); }
+    let answer: Fields | null | undefined;
+    try { answer = fieldsOrNull(await response.json()); } catch { await response.body?.cancel().catch(() => {}); }
     // Not this owner at all, for any app: skip it for a while. A refusal of one app is not cached.
     if (response.status === 403 && answer?.error === "operation not allowed" || response.status === 404 && answer?.error === "direct open not available") {
       this.noDirect.set(skip, Date.now() + NO_DIRECT_MS); return undefined;
@@ -349,8 +354,8 @@ export class PackageGateway {
  * (and two names that read alike) on separate origins. One DNS label: an app id's `.` and `_`
  * become `-`, runs of `-` collapse (no `xn--`), and the name part is cut to 40 characters.
  */
-export function originLabel(spaceId: string, app: string): string {
-  const hash = sha256(new TextEncoder().encode(installationKey(spaceId, app))).slice(0, 16);
+export function originLabel(space: SpaceId, app: string): string {
+  const hash = sha256(new TextEncoder().encode(installationKey(space, app))).slice(0, 16);
   const name = app.replace(/[._-]+/g, "-").slice(0, 40).replace(/^-+|-+$/g, "");
   return `${name}-${hash}`;
 }

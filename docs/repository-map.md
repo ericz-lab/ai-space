@@ -134,7 +134,7 @@ Design in `docs/prices.md`.
 
 `test.ts` (`bun run test`: the test files across worker processes), `test-home.ts` (the test preload: every `bun test` with a temporary home), `test-env.ts` (what a hermetic test environment is), `test-home.test.ts` with `fixtures/home-probe.ts` (the guard proved from outside); docs/testing.md.
 
-The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (`bun run boundaries`: the import rules between the repository's parts, on the TypeScript parser; tested in `boundaries.test.ts`) and `local-iso-slice.grit` (a Biome rule for docs/time.md, loaded by `biome.jsonc`). Biome's config is `biome.jsonc` and knip's `knip.jsonc`, at the root.
+The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (`bun run boundaries`: the import rules between the repository's parts, on the TypeScript parser; tested in `boundaries.test.ts`), `boundary-casts.ts` (`bun run boundary-casts`: no file gains an unchecked cast of parsed data, `JSON.parse(s) as T` and the like, over its count in `boundary-casts.json`, a baseline that only goes down; `--update` lowers it, `--list` prints every cast; tested in `boundary-casts.test.ts`) and `local-iso-slice.grit` (a Biome rule for docs/time.md, loaded by `biome.jsonc`). Biome's config is `biome.jsonc` and knip's `knip.jsonc`, at the root.
 
 `mutate.ts` (`bun run mutate`: mutation testing, docs/dev/mutation-testing.md) with `mutate/`: `mutators.ts` (the mutation sites of a file on its syntax tree), `typecheck.ts` (whether a mutant still compiles), `graph.ts` (the import graph and the tests that reach a file), `planner.ts` (each file's sample, in a worker thread), `runner.ts` (scratch copies and one `bun test` per mutant), `report.ts` (scores and per-case kill counts), `focus.ts` (the second look at a case that killed nothing), and their tests.
 
@@ -187,6 +187,8 @@ One directory per service.
 `skills.ts` links the shared skills and every app's skills into `<workspace>/.claude/skills/` on boot, `init` and each workspace sync.
 
 `guide.ts` generates the workspace `AGENTS.md` (template with a "This machine" section from `SPACE_NAME`, hostname, user and workspace path, plus the operator's `AGENTS.local.md`, written once) and links `CLAUDE.md` to it, on boot, `init` and each workspace sync, for sessions of any agent tool started by hand there.
+
+`decode.ts` is the decoder kit for data that crosses a trust boundary (request bodies, other machines' answers, files people edit, CLI output): composable decoders that take `unknown`, return typed values and throw a `DecodeError` naming the source and the path; `decode(json, decoder, source)` parses and decodes in one step, `bodyFields` reads a JSON body's fields. Pure, so the panel may import it.
 
 `testing-gen.ts` is for tests only: a seeded PRNG and `checkSequences`, which runs generated operation sequences against a model and the real code and shrinks a failing one; CI runs fixed seeds, `SPACE_TEST_SEEDS=N` runs seeds 1..N.
 

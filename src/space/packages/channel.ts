@@ -7,6 +7,8 @@
  * refusal as a broken channel). Version 3 made credit a window (`credit` carries a count `n`) and moved body
  * chunks into binary frames (`DATA`); a version-2 end would read either as a broken channel.
  */
+import { array, type Decoder, DecodeError, fail, fields, int, object, refine, string } from "../decode.ts";
+
 export const CHANNEL_PROTOCOL = 3;
 const CHUNK = 32 * 1024;
 const MAX_MESSAGE = 64 * 1024;
@@ -43,6 +45,21 @@ export type StreamLimits = typeof STREAM_LIMITS;
 export const REFUSED_HEADER = "x-space-channel-refused";
 
 type Wire = { kind: string; id: string; [key: string]: unknown };
+
+/** Every JSON frame names its kind and its stream; what else it carries is read per kind. */
+const envelope = object({ kind: string, id: refine(string, (id) => STREAM_ID.test(id), "must be a stream id") });
+const headerPair: Decoder<[string, string]> = (raw, path) => (Array.isArray(raw) && raw.length === 2 && typeof raw[0] === "string" && typeof raw[1] === "string" ? [raw[0], raw[1]] : fail(path, "must be a [name, value] pair"));
+const responseFrame = object({ status: int(200, 599), headers: array(headerPair) });
+const creditFrame = object({ n: int(1) });
+
+/** A frame read with `decoder`; a bad one is the protocol error `refusal`, which closes the channel. */
+function read<T>(decoder: Decoder<T>, raw: unknown, refusal: string): T {
+  try {
+    return decoder(raw, "frame");
+  } catch (e) {
+    throw e instanceof DecodeError ? new Error(refusal) : e;
+  }
+}
 type Body = { stream: ReadableStream<Uint8Array>; data: (bytes: Uint8Array) => void; end: () => void; fail: (error: Error) => void };
 type State = {
   abort: AbortController;
@@ -116,39 +133,38 @@ export class PackageChannel {
       if (this.closed) throw new Error("channel closed");
       if (typeof frame !== "string") { this.receiveData(frame); return; }
       if (frame.length > MAX_MESSAGE) throw new Error("oversized channel frame");
-      const m = JSON.parse(frame) as Wire;
-      if (!m || typeof m.kind !== "string" || typeof m.id !== "string" || !STREAM_ID.test(m.id)) throw new Error("invalid channel frame");
+      const doc = read(fields, JSON.parse(frame), "invalid channel frame");
+      const m = read(envelope, doc, "invalid channel frame");
       if (m.kind === "open") {
         if (m.id.startsWith(this.prefix) || this.states.has(m.id)) throw new Error("invalid stream open");
-        const kind = this.options.classify?.(m.meta);
+        const kind = this.options.classify?.(doc.meta);
         const full = this.full(true, kind);
         // A full budget refuses this one request and keeps no state for it: later frames for the id are dropped.
         if (full) { this.send({ kind: "response", id: m.id, status: 503, headers: [["content-type", "application/json"], [REFUSED_HEADER, full]] }); this.send({ kind: "end", id: m.id }); return; }
         const s: State = { abort: new AbortController(), credits: 0, accepted: true, ...(kind ? { kind } : {}) };
         this.states.set(m.id, s); s.body = this.body(m.id);
-        void this.respond(m.id, s, m.meta);
+        void this.respond(m.id, s, doc.meta);
         return;
       }
       const s = this.states.get(m.id);
       if (!s) return; // Late credit/cancel after a stream completed, or frames of a refused one.
       switch (m.kind) {
         case "response": {
-          if (!s.resolve || typeof m.status !== "number" || !Number.isInteger(m.status) || m.status < 200 || m.status > 599 || !Array.isArray(m.headers)) throw new Error("invalid response frame");
+          if (!s.resolve) throw new Error("invalid response frame");
+          const { status, headers } = read(responseFrame, doc, "invalid response frame");
           clearTimeout(s.timer);
-          const headers = m.headers as [string, string][];
-          const why = m.status === 503 ? headers.find(([name]) => name === REFUSED_HEADER)?.[1] : undefined;
+          const why = status === 503 ? headers.find(([name]) => name === REFUSED_HEADER)?.[1] : undefined;
           // The other side's refusal: its `end` follows and finishes the stream.
           if (why !== undefined) { s.resolve(refused(String(why).slice(0, 200))); s.resolve = undefined; s.reject = undefined; break; }
-          const noBody = [204, 205, 304].includes(m.status);
-          s.resolve(new Response(noBody ? null : s.body!.stream, { status: m.status, headers }));
+          const noBody = [204, 205, 304].includes(status);
+          s.resolve(new Response(noBody ? null : s.body!.stream, { status, headers }));
           s.resolve = undefined; s.reject = undefined;
           if (noBody) void s.body!.stream.cancel();
           break;
         }
         case "end": s.body!.end(); if (!m.id.startsWith(this.prefix)) break; this.finish(m.id); break;
         case "credit": {
-          const n = m.n;
-          if (typeof n !== "number" || !Number.isInteger(n) || n < 1) throw new Error("invalid stream credit");
+          const { n } = read(creditFrame, doc, "invalid stream credit");
           if (s.credits + n > this.limits.window) throw new Error("stream credit beyond the window");
           s.credits += n; s.credit?.(); s.credit = undefined; break;
         }

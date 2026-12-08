@@ -5,7 +5,9 @@ import { Scheduler, type SyncSummary } from "./scheduler.ts";
 import type { Store } from "./store.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
 import { OPERATOR, Unauthorized, identify, isOperator, sameOrigin } from "../auth.ts";
-import { type Schedule, type SpaceEvent, type Task, type TaskCreate, type TaskPatch, assertTaskModel, baseTaskModel, effectiveTaskModel, taskSupportsModel, effectiveEnabled, effectiveSchedule } from "./types.ts";
+import { type Schedule, type SpaceEvent, type Target, type Task, type TaskCreate, type TaskPatch, assertTaskModel, baseTaskModel, effectiveTaskModel, taskSupportsModel, effectiveEnabled, effectiveSchedule } from "./types.ts";
+import { bodyFields, type Decoder, type Fields, fail, fields, object, optional, record, string, tagged, unknown } from "../decode.ts";
+import type { PermissionMode } from "../runtimes/types.ts";
 
 /**
  * HTTP surface for the scheduler, shaped as a Bun.serve `routes` table.
@@ -107,8 +109,7 @@ export function createRoutes(opts: ApiOptions): Routes {
     "/api/tasks": {
       GET: () => json({ ok: true, tasks: store.listTasks().map(view) }),
       POST: guard(async (req) => {
-        const body = (await req.json()) as Partial<TaskCreate>;
-        const input = parseCreate(body);
+        const input = parseCreate(fields(await req.json(), "the body"));
         return json({ ok: true, task: view(scheduler.addTask(input)) }, 201);
       }),
     },
@@ -117,7 +118,7 @@ export function createRoutes(opts: ApiOptions): Routes {
       GET: (req) => safe(() => json({ ok: true, task: view(withTask(req)) })),
       PATCH: guard(async (req) => {
         const task = withTask(req);
-        const body = (await req.json()) as Record<string, unknown>;
+        const body = fields(await req.json(), "the body");
         validateModel(task, body.model);
         return json({ ok: true, task: view(scheduler.patchTask(task.id, parsePatch(body))) });
       }),
@@ -191,7 +192,7 @@ export function createRoutes(opts: ApiOptions): Routes {
       },
       POST: async (req) => {
         try {
-          const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          const body = await bodyFields(req);
           if (!body || typeof body !== "object") return error(400, "body must be a JSON object");
           const app = await publisher(req, body);
           const { event, matched } = scheduler.publish(parseEventInput(app, body));
@@ -347,17 +348,38 @@ function parseSchedule(raw: unknown): Schedule {
   }
 }
 
-function parseCreate(body: Partial<TaskCreate>): TaskCreate {
+const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
+const nonEmpty: Decoder<string> = (raw, path) => (typeof raw === "string" && raw.trim() ? raw : fail(path, "must be a nonempty command"));
+const toolList: Decoder<string[]> = (raw, path) => (Array.isArray(raw) && raw.every((t) => typeof t === "string" && t.trim()) ? (raw as string[]) : fail(path, "must be a list of strings"));
+const permissionMode: Decoder<PermissionMode | undefined> = (raw, path) => parsePermissionMode(raw, path);
+/** The method of an http target: upper-cased as a manifest's is; absent is GET, what fetch does without one. */
+const method: Decoder<(typeof METHODS)[number]> = (raw, path) => {
+  if (raw === undefined) return "GET";
+  const m = typeof raw === "string" ? raw.toUpperCase() : "";
+  return (METHODS as readonly string[]).includes(m) ? (m as (typeof METHODS)[number]) : fail(path, `must be one of ${METHODS.join(", ")}`);
+};
+
+/** An API task's target, by its kind: the fields each kind's runner reads, checked here rather than at its first run. */
+const apiTarget: Decoder<Target> = tagged("kind", {
+  http: object({ kind: (): "http" => "http", method, url: string, headers: optional(record(string)), body: unknown, model: optional(string) }),
+  command: object({ kind: (): "command" => "command", command: string, cwd: optional(string), env: optional(record(string)), model: optional(string) }),
+  agent: object({
+    kind: (): "agent" => "agent",
+    runtime: string,
+    prompt: string,
+    cwd: optional(string),
+    model: optional(string),
+    permissionMode,
+    tools: optional(toolList),
+    verify: optional(nonEmpty),
+  }),
+});
+
+function parseCreate(body: Fields): TaskCreate {
   if (typeof body.app !== "string" || !/^[a-z0-9][a-z0-9._-]*$/i.test(body.app)) throw new Error("app is required");
   if (typeof body.name !== "string" || !/^[a-z0-9][a-z0-9._-]*$/i.test(body.name)) throw new Error("name is required");
   if (typeof body.target !== "object" || body.target === null || !("kind" in body.target)) throw new Error("target is required");
-  const target = body.target;
-  if (target.kind !== "http" && target.kind !== "command" && target.kind !== "agent") throw new Error("target.kind must be http, command or agent");
-  if (target.kind === "agent") {
-    if (target.verify !== undefined && (typeof target.verify !== "string" || !target.verify.trim())) throw new Error("target.verify must be a nonempty command");
-    parsePermissionMode(target.permissionMode, "target.permissionMode");
-    if (target.tools !== undefined && (!Array.isArray(target.tools) || !target.tools.every((t) => typeof t === "string" && t.trim()))) throw new Error("target.tools must be a list of strings");
-  }
+  const target = apiTarget(body.target, "target");
   // Triggers use the manifest shape ({ event, filter, debounce, maxWait }); a task with triggers may omit the schedule.
   const triggers = body.triggers === undefined ? undefined : parseTriggers(body.triggers, `task ${body.name}`);
   return {

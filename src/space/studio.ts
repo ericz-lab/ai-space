@@ -9,6 +9,7 @@ import { parsePackageManifest } from "./packages/manifest.ts";
 import { buildRelease, readSourceManifest, ReleaseError, SOURCE_EXCLUDE } from "./packages/release.ts";
 import type { PackageStore } from "./packages/store.ts";
 import type { Workspace } from "./workspace.ts";
+import { bodyFields } from "./decode.ts";
 
 /**
  * Apps made and changed inside ai-space (docs/app-studio.md): no GitHub, no coding tool outside
@@ -247,9 +248,12 @@ export function createStudioRoutes(d: StudioDeps & { token: string }) {
       POST: (req: Request) =>
         guard(req, () =>
           serial(async () => {
-            const b = (await req.json().catch(() => ({}))) as { name?: string; title?: string; description?: string };
+            const b = (await bodyFields(req)) ?? {};
             if (typeof b.name !== "string") throw new StudioError("name is required");
-            const dir = await createSource(d, { name: b.name, ...(b.title ? { title: b.title } : {}), ...(b.description ? { description: b.description } : {}) });
+            for (const k of ["title", "description"]) if (b[k] !== undefined && b[k] !== null && typeof b[k] !== "string") throw new StudioError(`${k} must be a string`);
+            const title = typeof b.title === "string" ? b.title : "";
+            const description = typeof b.description === "string" ? b.description : "";
+            const dir = await createSource(d, { name: b.name, ...(title ? { title } : {}), ...(description ? { description } : {}) });
             return { dir, build: await buildSource(d, b.name.trim()) };
           }),
         ),

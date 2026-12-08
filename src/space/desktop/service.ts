@@ -9,6 +9,7 @@ import { HIDDEN_FPS, PICTURES_MAX_WIDTH, RATE_FLOOR_KBPS, type RatePlan, type Ra
 import { HELPER_APP_NAME } from "./macos.ts";
 import { type ScreenLock, screenLockFor } from "./screen-lock.ts";
 import type { DesktopRecord, DesktopStore } from "./store.ts";
+import { type Fields, fieldsOrNull } from "../decode.ts";
 
 /**
  * Desktop sessions on this machine (docs/desktop.md).
@@ -601,14 +602,19 @@ export class DesktopService {
 
   private message(s: Session, m: string | Buffer): void {
     if (s.ended || typeof m !== "string") return;
-    let msg: ViewerMessage;
+    let raw: Fields | null;
     try {
-      msg = JSON.parse(m) as ViewerMessage;
+      raw = fieldsOrNull(JSON.parse(m));
     } catch {
       return;
     }
+    if (!raw || typeof raw.type !== "string") return;
+    // Every field a case reads is checked or sanitised where it is read (sanitizeInput, sourceOf, cleanText).
+    const msg = raw as ViewerMessage;
     switch (msg.type) {
       case "ack": {
+        // A number that is not one would read as an ack of every frame in flight.
+        if (typeof msg.num !== "number" || !Number.isFinite(msg.num)) return;
         const now = this.now();
         // Cumulative: every frame up to this one has arrived (the socket keeps order).
         for (const [n, [bytes, sentAt]] of s.inflight) {

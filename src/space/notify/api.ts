@@ -4,6 +4,7 @@ import { parseChannelName, parseNotificationInput } from "./spec.ts";
 import type { NotifyStore } from "./store.ts";
 import { APP_PATTERN, type Delivery, type Notification } from "./types.ts";
 import { OPERATOR, Unauthorized, identify, isOperator } from "../auth.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * HTTP surface for notify, shaped as a Bun.serve `routes` table and merged
@@ -72,7 +73,7 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
     "/api/notify": {
       POST: async (req) => {
         try {
-          const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          const body = await bodyFields(req);
           if (!body || typeof body !== "object") return error(400, "body must be a JSON object");
           const app = await resolveApp(req, body);
           const input = parseNotificationInput(body);
@@ -128,7 +129,7 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
 
     "/api/inbox/mark": {
       POST: async (req) => {
-        const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+        const body = await bodyFields(req);
         if (!body || typeof body !== "object") return error(400, "body must be a JSON object");
         const { threads, read, done } = body;
         if (!Array.isArray(threads) || !threads.length || threads.length > 500 || !threads.every((t) => typeof t === "string" && t.length <= 1000))
@@ -143,7 +144,7 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
 
     "/api/inbox/read-all": {
       POST: async (req) => {
-        const body = ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+        const body = (await bodyFields(req)) ?? {};
         const app = body.app;
         if (app !== undefined && (typeof app !== "string" || !APP_PATTERN.test(app))) return error(400, "invalid app");
         const changed = inbox.readAll(now(), app as string | undefined);
