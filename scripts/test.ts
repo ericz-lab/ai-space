@@ -25,10 +25,21 @@ const ROOT = resolve(import.meta.dir, "..");
 const SYSTEM_TMP = process.env.AI_SPACE_TEST_SHARED_TMP || tmpdir();
 
 /**
- * Files that must not run beside others, each with the reason. They run after the parallel part,
- * one at a time.
+ * Files that must not run beside others, each with the reason and, when only one system needs it,
+ * that system. They run after the parallel part, one at a time.
  */
-export const SERIAL: Record<string, string> = {};
+export const SERIAL: Record<string, { reason: string; only?: NodeJS.Platform }> = {
+  // Its SSH-path cases run the remote command through Git Bash (`bash -lc`). On the 4-core Windows runner,
+  // beside other test processes, that shell exited 1 in two of five runs, a different case each time
+  // (the image archive, the web tool list); never alone, never on Linux or macOS.
+  "src/space/runtimes/codex-cli.test.ts": { reason: "Git Bash's remote command fails now and then under load", only: "win32" },
+};
+
+/** Whether `file` runs alone here. */
+function serialHere(file: string): boolean {
+  const s = SERIAL[file];
+  return !!s && (!s.only || s.only === process.platform);
+}
 
 /** `bun test` flags that take a value as the next argument. */
 const VALUE_FLAGS = new Set(["--timeout", "-t", "--test-name-pattern", "--preload", "--rerun-each", "--reporter", "--reporter-outfile", "--coverage-reporter", "--coverage-dir", "--seed", "--max-concurrency"]);
@@ -151,8 +162,8 @@ async function main(): Promise<number> {
   for (const k of Object.keys(process.env)) if (!(k in scrubbed)) delete process.env[k];
 
   const times = readTimes();
-  const serial = files.filter((f) => f in SERIAL);
-  const parallel = files.filter((f) => !(f in SERIAL)).sort((a, b) => (times[b] ?? 0) - (times[a] ?? 0) || a.localeCompare(b));
+  const serial = files.filter(serialHere);
+  const parallel = files.filter((f) => !serialHere(f)).sort((a, b) => (times[b] ?? 0) - (times[a] ?? 0) || a.localeCompare(b));
   const base = mkdtempSync(join(runTmpBase(), "space-test-run-"));
   const tty = process.stderr.isTTY;
   const results: Result[] = [];

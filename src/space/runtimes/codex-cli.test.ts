@@ -29,7 +29,7 @@ describe("Codex completions", () => {
       expect(answer.args).toContain('web_search="live"');
       const remote = await codexRemoteCommand(fakeCodexBin(), request);
       const result = await spawnCollect(["bash", "-lc", remote.command], { stdin: remote.archive, timeoutMs: 5000 });
-      expect(result.code).toBe(0);
+      expect({ code: result.code, stderr: result.code === 0 ? "" : result.stderr }).toEqual({ code: 0, stderr: "" });
       expect(JSON.parse(parseCodexOutput(result.stdout).text!).args).toContain('web_search="live"');
       expect(JSON.parse(parseCodexOutput(result.stdout).text!).system).toBe(system || null);
       expect(await Bun.file(join(hostPath(remote.dir), "system.txt")).exists()).toBe(false);
@@ -83,7 +83,7 @@ describe("Codex completions", () => {
     const request = input({ prompt: "中文 ' $(touch /tmp/should-not-exist) `id`\n", system: "a'\"\\\n$HOME\n" });
     const remote = await codexRemoteCommand(fakeCodexBin(), request);
     const result = await spawnCollect(["bash", "-lc", remote.command], { stdin: remote.archive, timeoutMs: 5000 });
-    expect(result.code).toBe(0);
+    expect({ code: result.code, stderr: result.code === 0 ? "" : result.stderr }).toEqual({ code: 0, stderr: "" });
     const output = parseCodexOutput(result.stdout);
     // The CLI reports its real working directory; /tmp is a symlink on macOS. realpathSync.native also expands a Windows short name (RUNNER~1).
     expect(JSON.parse(output.text!)).toMatchObject({ prompt: request.prompt, system: request.system, cwd: join(realpathSync.native(dirname(hostPath(remote.dir))), basename(remote.dir)) });
@@ -389,7 +389,7 @@ test("web tool lists enable native web access locally and over SSH without enabl
     }
     const remote = await codexRemoteCommand(fakeCodexBin(), request);
     const output = await spawnCollect(["bash", "-lc", remote.command], { stdin: remote.archive, timeoutMs: 5000 });
-    expect(output.code).toBe(0);
+    expect({ code: output.code, stderr: output.code === 0 ? "" : output.stderr }).toEqual({ code: 0, stderr: "" });
     expect(JSON.parse(parseCodexOutput(output.stdout).text!).args).toContain('web_search="live"');
   }
   const sandboxOf = (over: Partial<CompleteInput>) => { const a = codexArgs(["codex"], input({ mode: "full", ...over }), "/tmp/x"); return a[a.indexOf("--sandbox") + 1]; };
