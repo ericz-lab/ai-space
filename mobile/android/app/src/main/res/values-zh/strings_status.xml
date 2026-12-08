@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设置 › 状态：用网页面板自己的说法（src/web/messages.ts）。 -->
+<resources>
+    <string name="status_uptime">本次已运行 %1$s · 自 %3$s 起累计 %2$s</string>
+    <string name="status_all_ok">全部正常</string>
+    <string name="status_issues">%1$d 项异常</string>
+    <string name="status_count_services">%1$d 个服务</string>
+    <string name="status_count_backups">%1$d 个备份</string>
+    <string name="status_count_peers">%1$d 个对等节点</string>
+    <string name="status_count_mesh">%1$d 个内网节点</string>
+    <string name="status_count_runtimes">%1$d 个运行时</string>
+    <string name="status_count_speech">%1$d 个语音供应者</string>
+    <string name="status_up">正常</string>
+
+    <string name="status_peer_legacy">旧通道</string>
+    <string name="status_via_mesh">经内网</string>
+    <string name="status_via_mesh_direct">经内网 · 直连</string>
+    <string name="status_via_mesh_relay">经内网 · 中继</string>
+    <string name="status_via_fallback">走备用地址 %1$s</string>
+
+    <string name="status_mesh">内网</string>
+    <string name="status_mesh_self">本机</string>
+    <string name="status_mesh_direct">直连</string>
+    <string name="status_mesh_relay">中继</string>
+    <string name="status_mesh_idle">空闲</string>
+    <string name="status_mesh_offline">离线</string>
+
+    <string name="status_runtimes">各机器的运行时</string>
+    <string name="status_this_machine">本机</string>
+    <string name="status_ready">可用</string>
+    <string name="status_unreachable">连不上</string>
+    <string name="status_not_installed">未安装</string>
+    <string name="status_not_signed_in">未登录</string>
+    <string name="status_limited">额度受限</string>
+    <string name="status_probe_timed_out">状态检查超时</string>
+    <string name="status_unchecked">未检查</string>
+    <string name="status_unused">未使用</string>
+    <string name="status_last_ok">上次成功 %1$s</string>
+    <string name="status_last_error_kind">上次错误：%1$s</string>
+    <string name="status_fallback">回退：%1$s</string>
+    <string name="status_serves">提供给其他空间：%1$s</string>
+    <string name="status_failure_credit">余额不足</string>
+    <string name="status_failure_quota">额度用完</string>
+    <string name="status_failure_rate">被限速</string>
+    <string name="status_failure_auth">认证被拒</string>
+    <string name="status_failure_transport">连接失败</string>
+    <string name="status_failure_other">其他错误</string>
+
+    <string name="status_speech">语音</string>
+    <string name="status_speech_off">已关闭</string>
+    <string name="status_speech_not_found">找不到</string>
+    <string name="status_speech_self_hosted">自建</string>
+    <string name="status_speech_api">API</string>
+    <string name="status_speech_roles">用于：%1$s</string>
+    <string name="status_speech_defaults">默认：%1$s</string>
+    <string name="status_speech_usage">近 24 小时：%1$s 次调用 · %2$s 分钟音频 · %3$s 字 · %4$s</string>
+    <string name="status_unpriced">未计价</string>
+    <string name="status_plus_unpriced">另有 %1$d 次未计价</string>
+    <string name="status_speech_config_error">语音配置有误，语音调用会返回 503：%1$s</string>
+
+    <string name="status_service_unit_problem">unit 异常</string>
+    <string name="status_service_start">启动</string>
+    <string name="status_service_stop">停止（下次同步会再启动）</string>
+    <string name="status_service_stop_short">停止</string>
+    <string name="status_service_restart">重启</string>
+    <string name="status_service_by_space">由 ai-space 托管</string>
+    <string name="status_service_by_operator">由运维自装的 unit 运行</string>
+</resources>

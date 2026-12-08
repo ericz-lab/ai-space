@@ -47,7 +47,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.CropSquare
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Feedback
@@ -122,7 +121,7 @@ import dev.aispace.android.live.CatalogueLoader
 import dev.aispace.android.live.IconStore
 import dev.aispace.android.live.LoaderStatus
 import dev.aispace.android.live.SettingsLoader
-import dev.aispace.android.ui.common.EntryIcon
+import dev.aispace.android.live.StatusStore
 import dev.aispace.android.ui.home.HomeType
 import dev.aispace.android.ui.hub.choiceLabel
 import dev.aispace.android.ui.theme.AiTheme
@@ -131,6 +130,7 @@ import dev.aispace.android.ui.theme.ThemePreset
 import dev.aispace.android.ui.theme.ThemeTokens
 import dev.aispace.android.ui.theme.cardPiece
 import dev.aispace.android.ui.theme.rgb
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -166,6 +166,8 @@ fun SettingsPage(
 
     // Read again whenever the catalogue's state moves: a sign-in, a sign-out, the Space coming back.
     LaunchedEffect(status) { settings.refresh() }
+    val statusStore = remember(loader) { StatusStore(loader.api, scope) }
+    LaunchedEffect(status, statusStore) { statusStore.refresh() }
 
     val peers = catalogue?.peers ?: emptyList()
     val strings = SettingsStrings.current()
@@ -178,8 +180,11 @@ fun SettingsPage(
             scope.launch {
                 try {
                     loader.refresh()
-                    settings.refresh()
-                    accountSection.store.refresh()
+                    coroutineScope {
+                        launch { statusStore.refresh() }
+                        launch { accountSection.store.refresh() }
+                        settings.refresh()
+                    }
                 } finally {
                     refreshing = false
                 }
@@ -205,10 +210,14 @@ fun SettingsPage(
             automation(model)
             feedback(model)
             usage(model)
-            spaceStatus(connection, status, space, loading, peers)
-            if (peers.isNotEmpty()) peerRows(peers)
+            val report = statusStore.report
+            spaceStatus(connection, status, space, loading, peers, statusHeadRows(report, space, peers))
+            if (peers.isNotEmpty()) peerRows(peers, space, report)
+            report?.mesh?.let { meshRows(it) }
+            report?.runtimes?.let { runtimeRows(it) }
+            report?.speech?.let { speechRows(it) }
             space?.let { s ->
-                if (s.services.isNotEmpty()) serviceRows(s.services, icons)
+                if (s.services.isNotEmpty()) serviceRows(s.services, icons, statusStore)
                 if (s.backups.isNotEmpty()) backupRows(s)
             }
             packages(model)
@@ -235,6 +244,7 @@ fun SettingsPage(
             },
         )
     }
+    ServiceConfirmation(statusStore, scope) { settings.refresh() }
 }
 
 /** Texts the list needs outside composition (section headers are made in LazyListScope). */
@@ -569,9 +579,11 @@ private fun LazyListScope.spaceStatus(
     space: SpaceSettings?,
     loading: Boolean,
     peers: List<PeerStatus>,
+    head: List<SettingsRow>,
 ) {
     val rows = ArrayList<SettingsRow>()
     rows += SettingsRow("status", content = { Labeled(connection.name, statusText(status)) })
+    rows += head
     if (space != null) {
         rows += SettingsRow("services", content = {
             Labeled(
@@ -810,44 +822,6 @@ private fun LazyListScope.pages(model: AppModel) {
     )
 }
 
-private fun LazyListScope.peerRows(peers: List<PeerStatus>) {
-    card(
-        "peers",
-        spaced = true,
-        subhead = { stringResource(R.string.settings_peers) },
-        rows = peers.map { peer ->
-            SettingsRow("peer-${peer.name}", content = {
-                StateRow(
-                    dot = if (peer.isOffline) AiTheme.tokens.secondaryText else ThemeTokens.success,
-                    title = peer.name,
-                    detail = peerDetail(peer),
-                    value = stringResource(if (peer.isOffline) R.string.settings_offline else R.string.settings_online),
-                )
-            })
-        },
-    )
-}
-
-private fun LazyListScope.serviceRows(services: List<SpaceService>, icons: IconStore) {
-    card(
-        "services",
-        spaced = true,
-        subhead = { stringResource(R.string.settings_services) },
-        rows = services.distinctBy { it.id }.map { service ->
-            SettingsRow("service-${service.id}", content = {
-                val t = AiTheme.tokens
-                EntryIcon(service.icon, Icons.Outlined.CropSquare, icons, size = 30.dp)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(service.displayTitle(), style = HomeType.body, color = t.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val where = listOfNotNull(service.peer, service.port?.let { ":$it" }).joinToString(" ")
-                    if (where.isNotEmpty()) Text(where, style = HomeType.caption, color = t.secondaryText, maxLines = 1)
-                }
-                ServiceState(service.state)
-            })
-        },
-    )
-}
-
 private fun LazyListScope.backupRows(s: SpaceSettings) {
     val target = s.backupTarget
     val footer: (@Composable () -> Unit)? = target?.let { t -> @Composable { Footer(t) } }
@@ -889,17 +863,6 @@ internal fun ServiceState(state: SpaceService.State) {
         Box(Modifier.size(9.dp).background(color, CircleShape))
         Text(stringResource(text), style = HomeType.subheadline, color = t.secondaryText, maxLines = 1)
     }
-}
-
-@Composable
-private fun peerDetail(peer: PeerStatus): String {
-    val res = LocalContext.current.resources
-    val parts = ArrayList<String>()
-    peer.apps?.let { parts += res.getQuantityString(R.plurals.settings_count_apps, it, it) }
-    peer.agents?.let { parts += res.getQuantityString(R.plurals.settings_count_agents, it, it) }
-    peer.widgets?.let { parts += res.getQuantityString(R.plurals.settings_count_widgets, it, it) }
-    if (peer.isOffline) peer.asOf?.let { Times.parse(it) }?.let { parts += Times.ago(it) }
-    return parts.joinToString(" · ")
 }
 
 @Composable
