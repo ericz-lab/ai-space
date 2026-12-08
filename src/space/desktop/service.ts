@@ -4,8 +4,8 @@ import type { ServerWebSocket } from "bun";
 import type { PassphraseCheck, WsAttachment, WsData } from "../terminal/service.ts";
 import type { DesktopConfig, DesktopMode } from "./config.ts";
 import { type HelperHandle, type HelperOptions, type HostProbe, hostSupported, probeHost, startHelper } from "./helper.ts";
-import { type DesktopPath, type HostMessage, KIND_PICTURE, KIND_VIDEO, type Quality, type ViewerMessage, encodeFrame } from "./protocol.ts";
-import { QUALITIES, type RatePlan, type RateState, budgetOf, plan, qualityOf, rateStart, rateStep } from "./rate.ts";
+import { type DesktopPath, HEADER_BYTES, type HostMessage, KIND_PICTURE, KIND_VIDEO, type Quality, type ViewerMessage, encodeFrame } from "./protocol.ts";
+import { HIDDEN_FPS, PICTURES_MAX_WIDTH, type RatePlan, type RateState, budgetOf, plan, qualitiesFor, qualityOf, rateStart, rateStep } from "./rate.ts";
 import { type ScreenLock, screenLockFor } from "./screen-lock.ts";
 import type { DesktopRecord, DesktopStore } from "./store.ts";
 
@@ -22,7 +22,12 @@ import type { DesktopRecord, DesktopStore } from "./store.ts";
  *
  * A session ends when the viewer leaves, when no input came for the idle limit, when the helper exits
  * (the screen locked, the portal session closed, the dialog was declined), when the viewer locks the
- * screen, or when the operator ends it. Every session leaves one audit row.
+ * screen, or when the operator ends it. Every session leaves one audit row. A viewer that leaves says
+ * `bye` first; a socket that closes without one dropped, and a screen it unlocked stays unlocked for
+ * the grace (`relockGraceMs`) so the viewer can come back (docs/desktop.md#a-locked-screen).
+ *
+ * While the viewer's page is hidden the helper is capped at HIDDEN_FPS (`fps` on its stdin) and the
+ * bitrate does not adapt; shown again, the session's own rate comes back with a keyframe.
  */
 
 export type { DesktopPath } from "./protocol.ts";
@@ -65,6 +70,14 @@ type Session = {
   rate: RateState;
   /** This session unlocked the screen. */
   unlocked: boolean;
+  /** The viewer said `bye`: its socket's close is a deliberate leave, not a drop. */
+  bye: boolean;
+  /** The viewer's page is hidden: the helper runs at HIDDEN_FPS. */
+  hidden: boolean;
+  /** The page was hidden at some point of the current stats tick: the tick does not move the bitrate. */
+  hiddenInTick: boolean;
+  /** A video frame was too big to send: the deltas after it are dropped until a keyframe. */
+  awaitKey: boolean;
   agent: string;
   ticket?: string;
   ticketExpiresAt: number;
@@ -116,12 +129,19 @@ const PASSPHRASE_LOCK_MS = 60_000;
 /** A frame unacknowledged this long is forgotten (a viewer that stopped acknowledging must not stall forever). */
 const ACK_EXPIRY_MS = 10_000;
 const STATS_MS = 1000;
+/**
+ * The largest frame sent on each path, header included: a channel's socket carries at most 1 MiB per
+ * message (packages/socket.ts), the panel's own socket 4 MB. A bigger frame is never sent.
+ */
+export const MAX_FRAME_BYTES: Record<DesktopPath, number> = { local: 4 * 1024 * 1024, channel: 1024 * 1024 };
 /** How long a reading of the screen lock is reused, so the status poll does not run loginctl every time. */
 const LOCK_CACHE_MS = 5000;
 /** Reasons the viewer maps to its own words (docs/desktop.md#the-socket). */
 export const REASON_LOCKED = "screen locked";
 export const REASON_UNLOCK_FAILED = "screen locked: unlock failed";
 export const REASON_LOCKED_BY_VIEWER = "locked by the viewer";
+/** The viewer's socket closed without `bye`: a dropped connection, not a leave. */
+export const REASON_DROPPED = "dropped";
 /** A pasted text is typed key by key; more than this is not a paste for a remote screen. */
 export const MAX_TEXT_CHARS = 2000;
 
@@ -138,14 +158,18 @@ export class DesktopService {
   private lockReading: { at: number; locked: boolean | null } | undefined;
   /** A session of ours unlocked the screen and it has not been locked since: the last session out locks it. */
   private weUnlocked = false;
+  /** The lock waiting out the grace after the last session dropped. */
+  private relockTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The screen's own size: from the probe (macOS) or the last session's helper. */
+  private screenSize: { width: number; height: number } | undefined;
 
   constructor(private readonly opts: DesktopServiceOptions) {
     this.screen = opts.screen ?? screenLockFor(opts.platform ?? process.platform);
     if (!opts.config.enabled) return;
-    if (opts.probe) this.probed = opts.probe;
+    if (opts.probe) this.setProbe(opts.probe);
     else {
       this.probing = probeHost(process.platform, opts.env ?? process.env).then((p) => {
-        this.probed = p;
+        this.setProbe(p);
         if (!p.capture) this.log(`enabled, but no session can open: ${p.missing.join("; ")}`);
         else this.log(`host ready: ${p.source}, ${p.encoder ?? "pictures only"}${p.missing.length ? ` (${p.missing.join("; ")})` : ""}`);
         return p;
@@ -191,7 +215,7 @@ export class DesktopService {
       locked: this.lockReading?.locked ?? null,
       unlock: c.unlock,
       lockable: this.screen.canLock,
-      qualities: QUALITIES,
+      qualities: qualitiesFor(this.screenSize?.width, c),
     };
   }
 
@@ -229,6 +253,8 @@ export class DesktopService {
     const path = input.path === "channel" ? "channel" : "local";
     const quality = qualityOf(input.quality);
     const p = plan(quality, path, this.opts.config);
+    // A session about to open: the screen a dropped one left unlocked stays so (relockIfLast looks again when this one ends).
+    this.cancelRelock();
     const s: Session = {
       id,
       createdAt: now,
@@ -237,6 +263,10 @@ export class DesktopService {
       plan: p,
       rate: rateStart(p),
       unlocked: false,
+      bye: false,
+      hidden: false,
+      hiddenInTick: false,
+      awaitKey: false,
       agent: (input.agent ?? "").slice(0, 200),
       ticket,
       ticketExpiresAt: now + ttl,
@@ -278,7 +308,8 @@ export class DesktopService {
     return {
       open: (ws) => this.open(s, ws),
       message: (_ws, m) => this.message(s, m),
-      close: () => this.end(s, "closed"),
+      // Without `bye` the viewer did not choose to leave: its network dropped, or a bridge on the way failed.
+      close: () => this.end(s, s.bye ? "closed" : REASON_DROPPED),
     };
   }
 
@@ -308,12 +339,12 @@ export class DesktopService {
     return this.opts.store?.recent(limit) ?? [];
   }
 
-  /** Ends every session; a screen a session unlocked is locked again by the last one's end. */
+  /** Ends every session; a screen a session unlocked is locked again at once, a grace that was running included. */
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
     for (const s of [...this.sessions.values()]) this.kill(s.id, "shutdown");
-    this.relockIfLast();
+    this.relockIfLast(true);
   }
 
   /** Whether the screen is locked, read at most every few seconds; null = unknown. Only read while the desktop is configured. */
@@ -327,6 +358,11 @@ export class DesktopService {
   }
 
   // ---------------------------------------------------------------- internals
+
+  private setProbe(p: HostProbe): void {
+    this.probed = p;
+    if (p.screenWidth && p.screenHeight) this.screenSize = { width: p.screenWidth, height: p.screenHeight };
+  }
 
   private offered(): DesktopMode[] {
     const c = this.opts.config;
@@ -374,9 +410,9 @@ export class DesktopService {
       s.unlocked = true;
       this.weUnlocked = true;
       this.log(`session ${s.id} unlocked the screen`);
-      // The viewer left while the screen was unlocking: nobody is watching it now.
+      // The viewer left while the screen was unlocking: nobody is watching it now (a drop waits out the grace).
       if (s.ended) {
-        this.relockIfLast();
+        this.relockIfLast(s.bye);
         return;
       }
     }
@@ -386,7 +422,8 @@ export class DesktopService {
       mode: s.mode,
       ...(s.modes.includes("video") && this.probed?.encoder ? { encoder: this.probed.encoder } : {}),
       maxWidth: s.plan.maxWidth,
-      fps: s.plan.fps,
+      picturesMaxWidth: Math.min(s.plan.maxWidth, PICTURES_MAX_WIDTH),
+      fps: s.hidden ? Math.min(s.plan.fps, HIDDEN_FPS) : s.plan.fps,
       bitrateKbps: s.rate.targetKbps,
       viewOnly: c.viewOnly,
       env: this.opts.env ?? process.env,
@@ -416,6 +453,10 @@ export class DesktopService {
       }
       if (e.mode === "video" || e.mode === "pictures") s.mode = e.mode;
       if (!s.modes.includes(s.mode)) this.setMode(s, s.modes[0]!);
+      // The screen's own size (a helper that predates the fields says nothing): it decides whether `full` is offered.
+      const sw = Number(e.sourceWidth) || 0;
+      const sh = Number(e.sourceHeight) || 0;
+      if (sw > 0 && sh > 0) this.screenSize = { width: sw, height: sh };
       send(s.ws, {
         type: "ready",
         id: s.id,
@@ -429,6 +470,7 @@ export class DesktopService {
         quality: s.quality,
         path: s.path,
         unlocked: s.unlocked,
+        ...(sw > 0 && sh > 0 ? { sourceWidth: sw, sourceHeight: sh } : {}),
       });
       this.log(`session ${s.id} ready (${e.source}, ${e.width}x${e.height}, ${s.mode})`);
     } else if (e.type === "mode" && (e.mode === "video" || e.mode === "pictures")) {
@@ -448,6 +490,14 @@ export class DesktopService {
     if ((kind === KIND_VIDEO) !== (s.mode === "video")) return;
     // Pictures stand alone, so one can be skipped while the path is full; video frames already encoded must all go.
     if (kind === KIND_PICTURE && s.held && s.inflight.size) return;
+    if (kind === KIND_VIDEO && s.awaitKey) {
+      if (!key) return;
+      s.awaitKey = false;
+    }
+    if (HEADER_BYTES + data.byteLength > MAX_FRAME_BYTES[s.path]) {
+      this.oversized(s, kind, data.byteLength);
+      return;
+    }
     const num = ++s.num;
     const now = this.now();
     s.inflight.set(num, [data.byteLength, now]);
@@ -507,6 +557,12 @@ export class DesktopService {
         if (clean.type !== "noop") s.helper?.send(clean);
         return;
       }
+      case "visible":
+        this.setVisible(s, msg.visible !== false);
+        return;
+      case "bye":
+        s.bye = true;
+        return;
       case "lock":
         // Where nothing can lock the screen, ending the session as "locked by the viewer" would be a lie.
         if (this.opts.config.viewOnly || !this.screen.canLock) return;
@@ -527,6 +583,36 @@ export class DesktopService {
     s.inflightBytes = 0;
     this.pace(s);
     s.helper?.send({ type: "mode", mode });
+  }
+
+  /**
+   * Hidden: the helper is capped at HIDDEN_FPS (a helper that does not know `fps` ignores it and keeps
+   * its rate). Shown again: the session's own rate, and a keyframe so the picture is current at once.
+   */
+  private setVisible(s: Session, visible: boolean): void {
+    if (visible === !s.hidden) return;
+    s.hidden = !visible;
+    if (s.hidden) s.hiddenInTick = true;
+    s.helper?.send({ type: "fps", fps: s.hidden ? Math.min(s.plan.fps, HIDDEN_FPS) : s.plan.fps });
+    if (!s.hidden && s.mode === "video") s.helper?.send({ type: "keyframe" });
+  }
+
+  /**
+   * A frame over the path's limit is never sent (the channel would end the socket). A picture is just
+   * skipped; a video frame breaks the chain, so the deltas after it are dropped too, the bitrate steps
+   * down and a keyframe is asked for.
+   */
+  private oversized(s: Session, kind: number, bytes: number): void {
+    this.log(`session ${s.id}: a ${kind === KIND_VIDEO ? "video frame" : "picture"} of ${bytes} bytes is over the ${s.path} limit; not sent`);
+    if (kind !== KIND_VIDEO) return;
+    s.awaitKey = true;
+    const lower = Math.max(300, Math.round(s.rate.targetKbps * 0.5));
+    if (lower < s.rate.targetKbps) {
+      s.rate = { ...s.rate, targetKbps: lower, lastStepAt: this.now(), calm: 0 };
+      s.budget = budgetOf(lower);
+      s.helper?.send({ type: "bitrate", kbps: lower });
+    }
+    s.helper?.send({ type: "keyframe" });
   }
 
   private pace(s: Session): void {
@@ -552,8 +638,11 @@ export class DesktopService {
     this.pace(s);
     const now = this.now();
     const held = Math.min(1, (s.heldMs + (s.held ? now - (s.heldSince ?? now) : 0)) / STATS_MS);
-    // Video only: pictures are skipped while the path is full and have no encoder bitrate to move.
-    if (s.mode === "video") {
+    // Video only: pictures are skipped while the path is full and have no encoder bitrate to move. A tick
+    // with the page hidden says nothing about the path (two frames a second fill nothing).
+    const hiddenTick = s.hidden || s.hiddenInTick;
+    s.hiddenInTick = false;
+    if (s.mode === "video" && !hiddenTick) {
       const before = s.rate.targetKbps;
       s.rate = rateStep(s.rate, { held, delayMs: s.delayMs, now });
       if (s.rate.targetKbps !== before) {
@@ -589,7 +678,7 @@ export class DesktopService {
       this.opts.store?.close({ id: s.id, endedAt: this.now(), reason, mode: s.mode, frames: s.frames, bytes: s.bytes });
       this.log(`session ${s.id} ended: ${reason}`);
     }
-    this.relockIfLast();
+    this.relockIfLast(reason !== REASON_DROPPED);
   }
 
   /**
@@ -598,14 +687,34 @@ export class DesktopService {
    * closes the old one, and the screen should not lock and unlock in between; an unredeemed ticket
    * expires within `DESKTOP_TICKET_TTL_MS`, and its drop locks then. A screen that was unlocked when the session
    * came (someone at the machine) is never locked by us.
+   *
+   * `now` false (the last session dropped): the lock waits `relockGraceMs`, and a session asked for in
+   * the meantime (`create`) cancels it; when that one ends, this runs again.
    */
-  private relockIfLast(): void {
+  private relockIfLast(now = true): void {
     if (!this.weUnlocked) return;
     for (const o of this.sessions.values()) if (!o.ended) return;
+    const grace = this.opts.config.relockGraceMs ?? 0;
+    if (!now && grace > 0) {
+      if (this.relockTimer) return;
+      this.log(`the last session dropped; the screen locks again in ${Math.round(grace / 1000)} s unless the viewer comes back`);
+      this.relockTimer = setTimeout(() => {
+        this.relockTimer = undefined;
+        this.relockIfLast(true);
+      }, grace);
+      this.relockTimer.unref?.();
+      return;
+    }
+    this.cancelRelock();
     this.weUnlocked = false;
     this.lockReading = undefined;
     this.log("locking the screen again: the last session that needed it unlocked has ended");
     void this.screen.lock().catch(() => {});
+  }
+
+  private cancelRelock(): void {
+    if (this.relockTimer) clearTimeout(this.relockTimer);
+    this.relockTimer = undefined;
   }
 
   private drop(s: Session): void {

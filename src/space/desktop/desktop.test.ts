@@ -16,7 +16,8 @@ import { DesktopStore } from "./store.ts";
 // The routes a browser uses, with a fake host helper (fake_helper.ts) in place of the screen, then through a hub.
 
 const FAKE = [process.execPath, join(import.meta.dir, "fake_helper.ts")];
-const CONFIG: DesktopConfig = { enabled: true, modes: ["video", "pictures"], maxWidth: 1920, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 0, maxSessions: 2, unlock: false };
+// No relock grace here: a socket closed without `bye` locks at once, as every close did before the grace; the grace has its own tests.
+const CONFIG: DesktopConfig = { enabled: true, modes: ["video", "pictures"], maxWidth: 1920, widthCap: null, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 0, maxSessions: 2, unlock: false, relockGraceMs: 0 };
 const PROBE = { capture: true, source: "portal" as const, encoder: "x264enc", missing: [] };
 const quiet = () => {};
 
@@ -52,8 +53,8 @@ function host(log: string, dir: string, o: Partial<Omit<DesktopServiceOptions, "
   return {
     service,
     base,
-    open: async (body: Record<string, unknown> = {}, opts: { ack?: boolean } = {}) => {
-      const t = await j(await post(base, "/api/desktop/sessions", { origin: base }, body));
+    open: async (body: Record<string, unknown> = {}, opts: { ack?: boolean; channel?: boolean } = {}) => {
+      const t = await j(await post(base, "/api/desktop/sessions", { origin: base, ...(opts.channel ? { "x-desktop-path": "channel" } : {}) }, body));
       if (!t.ok) throw new Error(String(t.error));
       return { t, v: view(wsUrl(base, "/api/desktop/ws", t.ticket!), opts) };
     },
@@ -111,7 +112,7 @@ const wsUrl = (base: string, path: string, ticket: string) => `${base.replace(/^
 describe("config and protocol", () => {
   test("off by default, with safe defaults", () => {
     const { config, warnings } = loadDesktopConfig({});
-    expect(config).toEqual({ enabled: false, modes: ["video", "pictures"], maxWidth: 1920, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 30 * 60_000, maxSessions: 2, unlock: false });
+    expect(config).toEqual({ enabled: false, modes: ["video", "pictures"], maxWidth: 1920, widthCap: null, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 30 * 60_000, maxSessions: 2, unlock: false, relockGraceMs: 30_000 });
     expect(loadDesktopConfig({ SPACE_DESKTOP_UNLOCK: "1" }).config.unlock).toBe(true);
     expect(warnings).toEqual([]);
   });
@@ -122,6 +123,18 @@ describe("config and protocol", () => {
     expect(warnings.join("\n")).toContain("SPACE_DESKTOP_FPS");
     expect(warnings.join("\n")).toContain("SPACE_DESKTOP_IDLE");
     expect(loadDesktopConfig({ SPACE_DESKTOP_MODES: "video,audio" }).warnings.join()).toContain("SPACE_DESKTOP_MODES");
+  });
+
+  test("an explicit width caps the full preset; the relock grace", () => {
+    expect(loadDesktopConfig({ SPACE_DESKTOP_MAX_WIDTH: "2560" }).config).toMatchObject({ maxWidth: 2560, widthCap: 2560 });
+    // A bad width is the default and caps nothing more than an unset one.
+    expect(loadDesktopConfig({ SPACE_DESKTOP_MAX_WIDTH: "wide" }).config).toMatchObject({ maxWidth: 1920, widthCap: null });
+    expect(loadDesktopConfig({ SPACE_DESKTOP_RELOCK_GRACE: "0" }).config.relockGraceMs).toBe(0);
+    expect(loadDesktopConfig({ SPACE_DESKTOP_RELOCK_GRACE: "2m" }).config.relockGraceMs).toBe(120_000);
+    const bad = loadDesktopConfig({ SPACE_DESKTOP_RELOCK_GRACE: "later" });
+    expect(bad.config.relockGraceMs).toBe(30_000);
+    expect(bad.warnings.join()).toContain("SPACE_DESKTOP_RELOCK_GRACE");
+    expect(loadDesktopConfig({ SPACE_DESKTOP_RELOCK_GRACE: "1h" }).warnings.join()).toContain("longer than 10m");
   });
 
   test("bitrates", () => {
@@ -532,6 +545,201 @@ describe("a locked screen, paste and the bitrate", () => {
       await v.closed;
     } finally {
       h.stop();
+    }
+  });
+});
+
+describe("a dropped viewer, a hidden page, native pixels", () => {
+  let dir = "";
+  let logFile = "";
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "desktop-grace-test-"));
+    logFile = join(dir, "helper.log");
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const ready = (v: Viewer) => v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+  const locks = (calls: string[]) => calls.filter((c) => c === "lock").length;
+
+  test("a viewer that says bye locks the screen at once, whatever the grace", async () => {
+    const fake = fakeScreen({ locked: true });
+    const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true, relockGraceMs: 60_000 } });
+    try {
+      const { v } = await h.open();
+      await ready(v);
+      v.send({ type: "bye" });
+      v.ws.close();
+      await v.closed;
+      await v.until(() => locks(fake.calls) === 1 || undefined, "lock at once", 1000);
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a dropped viewer leaves the screen unlocked for the grace, then it locks", async () => {
+    const fake = fakeScreen({ locked: true });
+    const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true, relockGraceMs: 400 } });
+    try {
+      const { v } = await h.open();
+      await ready(v);
+      v.ws.close();
+      await v.closed;
+      await Bun.sleep(150);
+      expect(locks(fake.calls)).toBe(0);
+      expect(fake.isLocked()).toBe(false);
+      await v.until(() => locks(fake.calls) === 1 || undefined, "lock after the grace", 2000);
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a viewer back within the grace keeps the screen unlocked; its own end locks it", async () => {
+    const fake = fakeScreen({ locked: true });
+    const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true, relockGraceMs: 400 } });
+    try {
+      const a = await h.open();
+      await ready(a.v);
+      a.v.ws.close();
+      await a.v.closed;
+      await Bun.sleep(100);
+      // The reconnection: a new ticket within the grace cancels the pending lock.
+      const b = await h.open();
+      expect(await ready(b.v)).toMatchObject({ unlocked: false });
+      await Bun.sleep(600);
+      expect(locks(fake.calls)).toBe(0);
+      expect(fake.calls.filter((c) => c === "unlock")).toEqual(["unlock"]);
+      // The screen stays ours to lock: the second session's deliberate leave locks it.
+      b.v.send({ type: "bye" });
+      b.v.ws.close();
+      await b.v.closed;
+      await b.v.until(() => locks(fake.calls) === 1 || undefined, "lock after bye", 1000);
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("ai-space stopping during the grace locks at once", async () => {
+    const fake = fakeScreen({ locked: true });
+    const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true, relockGraceMs: 60_000 } });
+    const { v } = await h.open();
+    await ready(v);
+    v.ws.close();
+    await v.closed;
+    await Bun.sleep(50);
+    expect(locks(fake.calls)).toBe(0);
+    h.stop();
+    expect(locks(fake.calls)).toBe(1);
+  });
+
+  test("an unknown message is ignored, as an older host ignores visible and bye", async () => {
+    const h = host(logFile, dir);
+    try {
+      const { v } = await h.open();
+      await ready(v);
+      v.send({ type: "something-new", x: 1 });
+      await Bun.sleep(100);
+      expect(h.service.list()).toHaveLength(1);
+      v.ws.close();
+      await v.closed;
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a hidden page drops the helper to 2 fps and keeps the bitrate; shown again, the full rate and a keyframe", async () => {
+    writeFileSync(logFile, "");
+    // 2 Mbit/s and 200 KB frames never acknowledged: shown, the path would step the bitrate down within two ticks.
+    const h = host(logFile, dir, { config: { bitrateKbps: 2000 }, env: { FAKE_HELPER_FRAME: "200000" } });
+    try {
+      const { v } = await h.open({}, { ack: false });
+      await ready(v);
+      v.send({ type: "visible", visible: false });
+      await v.until(() => logLines(logFile).some((l) => l.type === "fps" && l.fps === 2) || undefined, "fps 2");
+      await Bun.sleep(3200);
+      expect(logLines(logFile).some((l) => l.type === "bitrate")).toBe(false);
+      expect(v.controls.filter((c) => c.type === "stats").every((c) => c.targetKbps === 2000)).toBe(true);
+      v.send({ type: "visible", visible: true });
+      await v.until(() => logLines(logFile).some((l) => l.type === "fps" && l.fps === 30) || undefined, "fps 30");
+      const after = logLines(logFile);
+      expect(after.findIndex((l) => l.type === "keyframe")).toBeGreaterThan(after.findIndex((l) => l.type === "fps" && l.fps === 30));
+      v.ws.close();
+      await v.closed;
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("full is offered once the host knows its screen is wider than sharp, and sends its own pixels", async () => {
+    writeFileSync(logFile, "");
+    const h = host(logFile, dir, { env: { FAKE_HELPER_SOURCE: "2880x1800" } });
+    try {
+      expect(h.service.status().qualities).toEqual(["auto", "sharp", "balanced", "smooth"]);
+      const a = await h.open();
+      expect(await ready(a.v)).toMatchObject({ sourceWidth: 2880, sourceHeight: 1800 });
+      expect(h.service.status().qualities).toEqual(["auto", "full", "sharp", "balanced", "smooth"]);
+      a.v.ws.close();
+      await a.v.closed;
+      writeFileSync(logFile, "");
+      const b = await h.open({ quality: "full" });
+      expect(await ready(b.v)).toMatchObject({ quality: "full" });
+      const args = (logLines(logFile).find((l) => l.type === "args")!.args as string[]).join(" ");
+      expect(args).toContain("--max-width 3840");
+      expect(args).toContain("--pictures-max-width 1920");
+      expect(args).toContain("--bitrate 8000");
+      b.v.ws.close();
+      await b.v.closed;
+    } finally {
+      h.stop();
+    }
+    // A Mac's probe knows the screen before any session; an operator's explicit width keeps full away when it is sharp's.
+    const mac = host(logFile, dir, { probe: { ...PROBE, screenWidth: 2880, screenHeight: 1800 } });
+    const capped = host(logFile, dir, { probe: { ...PROBE, screenWidth: 2880, screenHeight: 1800 }, config: { widthCap: 1920 } });
+    const narrow = host(logFile, dir, { probe: { ...PROBE, screenWidth: 1920, screenHeight: 1080 } });
+    try {
+      expect(mac.service.status().qualities).toContain("full");
+      expect(capped.service.status().qualities).not.toContain("full");
+      expect(narrow.service.status().qualities).not.toContain("full");
+    } finally {
+      mac.stop();
+      capped.stop();
+      narrow.stop();
+    }
+  });
+
+  test("a frame over the path's limit is never sent: a keyframe is asked for at a lower bitrate", async () => {
+    writeFileSync(logFile, "");
+    // 1.1 MB frames: over a channel's 1 MiB per message, under the local socket's 4 MB.
+    const h = host(logFile, dir, { env: { FAKE_HELPER_FRAME: String(1_100_000) } });
+    try {
+      const ch = await h.open({ quality: "sharp" }, { channel: true });
+      await ready(ch.v);
+      await ch.v.until(() => logLines(logFile).some((l) => l.type === "bitrate" && l.kbps === 1500) || undefined, "a lower bitrate");
+      expect(logLines(logFile).some((l) => l.type === "keyframe")).toBe(true);
+      await Bun.sleep(200);
+      expect(ch.v.frames).toHaveLength(0);
+      expect(h.service.list()).toHaveLength(1);
+      ch.v.ws.close();
+      await ch.v.closed;
+      const local = await h.open();
+      await local.v.until(() => local.v.frames.length >= 1, "a large frame on the local path");
+      local.v.ws.close();
+      await local.v.closed;
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("the status says when the panel asking is on this very machine", async () => {
+    const service = new DesktopService({ config: CONFIG, dataDir: dir, probe: PROBE, helperArgv: FAKE, log: quiet, screen: UNLOCKED });
+    const get = async (localViewer?: (req: Request, server: unknown) => boolean) => {
+      const routes = createDesktopRoutes({ service, name: "workstation", ...(localViewer ? { localViewer } : {}) });
+      return j(await (routes["/api/desktop"] as { GET: (req: Request, server: unknown) => Promise<Response> }).GET(new Request("http://host.test/api/desktop"), undefined));
+    };
+    try {
+      expect((await get()).here).toBe(false);
+      expect((await get(() => true)).here).toBe(true);
+      expect((await get(() => false)).here).toBe(false);
+    } finally {
+      service.stop();
     }
   });
 });

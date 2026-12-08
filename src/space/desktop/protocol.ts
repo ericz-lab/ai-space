@@ -32,7 +32,7 @@ export function decodeFrame(buf: ArrayBuffer | Uint8Array): Frame | undefined {
 }
 
 /** The viewer's choice of picture size and bitrate, capped by the host (docs/desktop.md#bitrate). */
-export type Quality = "auto" | "sharp" | "balanced" | "smooth";
+export type Quality = "auto" | "full" | "sharp" | "balanced" | "smooth";
 
 /** How the viewer reaches the host: the host's own panel, or through a hub over the connection channel. */
 export type DesktopPath = "local" | "channel";
@@ -49,6 +49,10 @@ export type ViewerMessage =
   | { type: "text"; text: string }
   /** Lock the host's screen now and end the session. */
   | { type: "lock" }
+  /** The viewer's page is shown or hidden: hidden, the host drops to a background frame rate. */
+  | { type: "visible"; visible: boolean }
+  /** The viewer is leaving on purpose (Disconnect, the page closed): a screen it unlocked locks at once. */
+  | { type: "bye" }
   | { type: "ping" };
 
 /** Host → viewer. */
@@ -67,6 +71,9 @@ export type HostMessage =
       path: DesktopPath;
       /** This session unlocked the host's screen; it locks again when the last such session ends. */
       unlocked: boolean;
+      /** The screen's own size before scaling, when the helper says it. */
+      sourceWidth?: number;
+      sourceHeight?: number;
     }
   | { type: "mode"; mode: "video" | "pictures" }
   | { type: "stats"; fps: number; kbps: number; delayMs: number | null; held: number; targetKbps: number }

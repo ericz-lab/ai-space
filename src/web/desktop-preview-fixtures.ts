@@ -5,6 +5,7 @@ import type { MachineView } from "./DesktopViews.tsx";
 /**
  * The Desktop preview's fixed data (desktop-preview.tsx): six machines in every state a card can
  * show, their recent sessions, a session's player info, and a plausible desktop drawn on the canvas.
+ * `HERE` is the same list seen from a panel on the Mac itself, with its desktop on.
  */
 
 const MIN = 60_000;
@@ -44,7 +45,8 @@ export const STATUSES: Record<string, DeskStatus | undefined> = {
     source: "portal",
     locked: false,
     unlock: false,
-    qualities: ["auto", "sharp", "balanced", "smooth"],
+    // A HiDPI screen: wider than sharp sends, so the host offers full.
+    qualities: ["auto", "full", "sharp", "balanced", "smooth"],
     recent: [rec("u1", 2 * H, 47 * MIN, "closed"), rec("u2", 3 * D, 31 * MIN, "idle"), rec("u3", 4 * D, 40_000, "helper exited with 1: pipewiresrc: no stream")],
   },
   david: {
@@ -54,7 +56,7 @@ export const STATUSES: Record<string, DeskStatus | undefined> = {
     locked: true,
     unlock: true,
     qualities: ["auto", "sharp", "balanced", "smooth"],
-    recent: [rec("d1", 26 * H, 12 * MIN, "screen locked"), rec("d2", 2 * D, 5 * MIN, "the sharing dialog was declined"), rec("d3", 6 * D, 2 * H, "locked by the viewer")],
+    recent: [rec("d1", 26 * H, 12 * MIN, "screen locked"), rec("d2", 2 * D, 5 * MIN, "the sharing dialog was declined"), rec("d3", 6 * D, 2 * H, "locked by the viewer"), rec("d4", 3 * H, 22 * MIN, "dropped")],
   },
   thinkbook: undefined,
   // A Windows peer that turned the desktop on: its system has no desktop host yet.
@@ -62,7 +64,14 @@ export const STATUSES: Record<string, DeskStatus | undefined> = {
   seoul: undefined,
 };
 
-export const views = (machines = MACHINES): MachineView[] => machines.map((m) => ({ machine: m, status: STATUSES[m.name], state: machineState(m, STATUSES[m.name]) }));
+export const views = (machines = MACHINES, statuses = STATUSES): MachineView[] => machines.map((m) => ({ machine: m, status: statuses[m.name], state: machineState(m, statuses[m.name]) }));
+
+/** The panel on the Mac itself, its desktop on: its own card is the screen being looked at (`here`). */
+export const HERE_MACHINES: Machine[] = MACHINES.map((m) => (m.name === "MacBook-Pro" ? { ...m, enabled: true } : m));
+export const HERE_STATUSES: Record<string, DeskStatus | undefined> = {
+  ...STATUSES,
+  "MacBook-Pro": { ...base, platform: "darwin", supported: true, encoder: "videotoolbox", source: "screencapturekit", locked: false, unlock: false, lockable: false, here: true, qualities: ["auto", "full", "sharp", "balanced", "smooth"], machines: HERE_MACHINES, recent: [] },
+};
 export const recentRows = () => mergeRecent(MACHINES.map((m) => ({ machine: m.name, recent: STATUSES[m.name]?.recent })));
 
 /** No machine offers its screen: every one off or down. */
@@ -87,6 +96,10 @@ export const SESSION_INFO: PlayerInfo = {
   drawn: true,
   frameWidth: 1920,
   frameHeight: 1200,
+  // A 2880x1800 screen scaled to 1920 wide; 22 pictures drawn per second here.
+  sourceWidth: 2880,
+  sourceHeight: 1800,
+  drawnFps: 22,
 };
 
 /** A plausible Linux desktop at 1920×1200: wallpaper, top bar, a dock, an editor and a terminal. */

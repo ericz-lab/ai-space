@@ -9,7 +9,7 @@ import { type DesktopService, TooManyDesktops } from "./service.ts";
  * socket uses the terminal's `websocket` handler: every socket delegates to the attachment it was
  * upgraded with.
  *
- *   GET    /api/desktop                    status, the machines a desktop can open on, open and recent sessions
+ *   GET    /api/desktop                    status, `here` (the panel asking is on this machine), the machines, open and recent sessions
  *   POST   /api/desktop/sessions           { quality? } → { id, ticket, expiresIn, modes, quality }; header x-desktop-passphrase when one is set
  *   DELETE /api/desktop/sessions/:id       end a session
  *   GET    /api/desktop/ws?ticket=         the session's socket
@@ -43,6 +43,11 @@ export type DesktopApiOptions = {
   hub?: PeerHub;
   /** How a peer is reached (mesh/link.ts `createLinkOf`), undefined when not known; absent without a mesh. */
   link?: (peerName: string) => DesktopLink | undefined;
+  /**
+   * The request comes from a person's panel on this very machine (hosts.ts `localViewer`, the rule that
+   * opens apps on loopback): the screen it would view is the one it is shown on. Absent: never.
+   */
+  localViewer?: (req: Request, server: unknown) => boolean;
 };
 
 export function createDesktopRoutes(opts: DesktopApiOptions): Routes {
@@ -70,9 +75,11 @@ export function createDesktopRoutes(opts: DesktopApiOptions): Routes {
 
   const routes: Routes = {
     "/api/desktop": {
-      GET: async () => {
+      GET: async (req, server) => {
         await service.ready();
-        return json({ ok: true, ...service.status(), machines: machines(), sessions: service.list(), recent: service.recent() });
+        // `here`: this machine's card is the screen the panel is on, so connecting would show it inside itself.
+        const here = opts.localViewer?.(req, server) === true;
+        return json({ ok: true, ...service.status(), here, machines: machines(), sessions: service.list(), recent: service.recent() });
       },
     },
     "/api/desktop/sessions": {

@@ -33,11 +33,13 @@ export type DeskStatus = {
   /** The host can lock its screen for the viewer (Linux); absent from an older host, which offered it on Linux only in effect. */
   lockable?: boolean;
   qualities?: Quality[];
+  /** The panel asking is on this very machine: its card is the screen being looked at. Absent from an older host. */
+  here?: boolean;
   machines: Machine[];
   recent?: DeskRecord[];
 };
 
-export const QUALITIES: Quality[] = ["auto", "sharp", "balanced", "smooth"];
+export const QUALITIES: Quality[] = ["auto", "full", "sharp", "balanced", "smooth"];
 export type Scale = "fit" | "fill" | "native";
 export const SCALES: Scale[] = ["fit", "fill", "native"];
 
@@ -106,6 +108,7 @@ export function reasonKey(reason?: string): { key: Key; detail?: string } {
     shutdown: "desk.why.shutdown",
     closed: "desk.why.closed",
     lost: "desk.why.lost",
+    dropped: "desk.why.dropped",
     "screen locked": "desk.why.locked",
     "screen locked: unlock failed": "desk.why.unlockFailed",
     "locked by the viewer": "desk.why.lockedByViewer",
@@ -119,6 +122,27 @@ export function reasonKey(reason?: string): { key: Key; detail?: string } {
   if (r.startsWith("helper exited") || r.startsWith("helper:")) return { key: "desk.why.helper", detail: r };
   if (r.startsWith("desktop is not enabled")) return { key: "desk.why.off" };
   return { key: "desk.why.unknown", detail: r };
+}
+
+// ---------------------------------------------------------------- a dropped connection
+
+/** The waits before each attempt to reconnect after a drop, well inside the host's 30 s relock grace. */
+export const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000];
+
+/** Reasons that are the host's answer, not a broken path: connecting again would get the same answer. */
+const ANSWERS = new Set(["screen locked", "screen locked: unlock failed", "locked by the viewer", "idle", "killed", "shutdown", "closed"]);
+
+/**
+ * Whether a session that closed by itself (the viewer did not leave) is tried again: not when the
+ * host said why (a `closed` or `error` message), nor for a reason that is an answer (above, a
+ * passphrase, the helper's own words); a socket that just dropped, or a bridge that failed on the way, is.
+ */
+export function reconnects(reason: string | undefined, hostSaid: boolean): boolean {
+  if (hostSaid) return false;
+  const r = (reason ?? "").trim();
+  if (ANSWERS.has(r) || r.startsWith("passphrase") || r.startsWith("helper") || r.startsWith("desktop is not enabled")) return false;
+  const k = reasonKey(r).key;
+  return k === "desk.why.unknown" || k === "desk.why.dropped";
 }
 
 // ---------------------------------------------------------------- recent sessions

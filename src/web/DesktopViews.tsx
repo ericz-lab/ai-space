@@ -37,6 +37,7 @@ const ENABLE_LINE = "SPACE_DESKTOP_ENABLED=1";
 const UNLOCK_LINE = "SPACE_DESKTOP_UNLOCK=1";
 const QUALITY_KEY: Record<Quality, [Key, Key]> = {
   auto: ["desk.q.auto", "desk.qh.auto"],
+  full: ["desk.q.full", "desk.qh.full"],
   sharp: ["desk.q.sharp", "desk.qh.sharp"],
   balanced: ["desk.q.balanced", "desk.qh.balanced"],
   smooth: ["desk.q.smooth", "desk.qh.smooth"],
@@ -230,6 +231,9 @@ function MachineCard({ view, prefs, onPrefs, onConnect, initialOptions, initialH
   const [copied, setCopied] = useState<string | null>(null);
   const optsBtn = useRef<HTMLButtonElement>(null);
   const can = connectable(state);
+  // This machine, seen from a panel on it: connecting would show the screen inside itself. Still possible
+  // (a second monitor, a test), just not the obvious action.
+  const here = !m.peer && st?.here === true;
   const where = whereKey(m);
   const qualities = st?.qualities?.length ? QUALITIES.filter((q) => st.qualities!.includes(q)) : [];
   const hostViewOnly = st?.viewOnly === true;
@@ -244,11 +248,11 @@ function MachineCard({ view, prefs, onPrefs, onConnect, initialOptions, initialH
   };
   return (
     <li
-      className={`desk-card${can ? " can" : ""}`}
+      className={`desk-card${can && !here ? " can" : ""}${here ? " here" : ""}`}
       data-state={state}
       onClick={(e) => {
-        // The card is one big target for Connect; its own controls keep their clicks.
-        if (can && !(e.target as HTMLElement).closest("button, summary, details, a, input, .desk-menu")) onConnect();
+        // The card is one big target for Connect; its own controls keep their clicks. Not for the screen being looked at.
+        if (can && !here && !(e.target as HTMLElement).closest("button, summary, details, a, input, .desk-menu")) onConnect();
       }}
     >
       <div className="desk-card-top">
@@ -284,6 +288,11 @@ function MachineCard({ view, prefs, onPrefs, onConnect, initialOptions, initialH
         {t(stateKey[state])}
         {can && (prefs.viewOnly || hostViewOnly) && <span className="desk-tag">{t("desk.viewOnly")}</span>}
       </p>
+      {here && can && (
+        <p className="desk-card-note desk-here">
+          <b>{t("desk.here")}</b> {t("desk.hereHint")}
+        </p>
+      )}
       {state === "lockedManual" && <p className="desk-card-note">{t("desk.lockedHint")}</p>}
       {state === "unsupported" && <p className="desk-card-note">{t("desk.unsupportedText")}</p>}
       {state === "off" && (
@@ -321,8 +330,8 @@ function MachineCard({ view, prefs, onPrefs, onConnect, initialOptions, initialH
       )}
       {can && (
         <div className="desk-card-foot">
-          <button type="button" className="btn2 primary desk-connect" onClick={onConnect} aria-label={t("desk.connectTo", { name: m.name })}>
-            {t("desk.connect")}
+          <button type="button" className={`btn2${here ? "" : " primary"} desk-connect`} onClick={onConnect} aria-label={t("desk.connectTo", { name: m.name })}>
+            {here ? t("desk.connectAnyway") : t("desk.connect")}
           </button>
         </div>
       )}
@@ -428,12 +437,19 @@ export function DesktopSession(p: SessionProps) {
   const showPicture = !!pic && (!!info?.drawn || p.reconnecting || p.overlay?.kind === "closed");
   const name = p.machine.machine.name;
   const where = whereKey(p.machine.machine) ?? (info?.path === "channel" || p.machine.machine.peer ? "desk.where.hub" : undefined);
+  const frameW = info?.frameWidth ?? info?.width;
+  const frameH = info?.frameHeight ?? info?.height;
+  // The screen's own size, then what arrives when the host scaled it: "2880×1800 → 1920×1200".
+  const scaledFrom = info?.sourceWidth && info.sourceHeight && (info.sourceWidth !== frameW || info.sourceHeight !== frameH) ? `${info.sourceWidth}×${info.sourceHeight} → ` : "";
+  // What the viewer draws per second, measured here; the host's count of frames sent until the first measure.
+  const fps = info?.drawnFps ?? info?.fps;
   const chip =
     p.prefs.stats && open && info.mode
       ? [
-          (info.frameWidth ?? info.width) ? `${info.frameWidth ?? info.width}×${info.frameHeight ?? info.height}` : "",
+          frameW ? `${scaledFrom}${frameW}×${frameH}` : "",
+          info.quality ? t(QUALITY_KEY[info.quality][0]) : "",
           [info.mode === "video" ? t("desk.video") : t("desk.pictures"), info.mode === "video" ? encoderName(info.encoder) : "JPEG"].filter(Boolean).join(" "),
-          info.fps !== undefined ? `${info.fps} fps` : "",
+          fps !== undefined ? `${fps} fps` : "",
           info.kbps !== undefined ? fmtRate(info.kbps) : "",
           typeof info.delayMs === "number" ? t("desk.delay", { ms: info.delayMs }) : "",
           where ? t(where) : "",

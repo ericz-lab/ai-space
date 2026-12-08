@@ -28,6 +28,11 @@ export type PlayerInfo = {
   delayMs?: number | null;
   /** The bitrate the host aims at, when it says. */
   targetKbps?: number;
+  /** Pictures drawn per second here, measured between the host's stats: what the viewer actually gets. */
+  drawnFps?: number;
+  /** The screen's own size before the host scaled it, when it says. */
+  sourceWidth?: number;
+  sourceHeight?: number;
   quality?: Quality;
   /** The path the host sees the session on: its own panel, or a channel through the hub. */
   path?: "local" | "channel";
@@ -40,9 +45,15 @@ export type PlayerInfo = {
   frameHeight?: number;
   /** Why it closed, or an error the host sent. */
   note?: string;
+  /** The host said why it ended the session (a `closed` or `error` message): an answer, not a dropped path. */
+  answered?: boolean;
+  /** The viewer closed it (`close()`): not a drop. */
+  left?: boolean;
 };
 
 const MAX_DECODE_QUEUE = 4;
+
+const hidden = (): boolean => typeof document !== "undefined" && document.visibilityState === "hidden";
 
 export const canDecodeVideo = (): boolean => typeof (globalThis as { VideoDecoder?: unknown }).VideoDecoder === "function";
 
@@ -59,6 +70,8 @@ export class DesktopPlayer {
   private detach: (() => void)[] = [];
   private viewOnly = false;
   private metaAsCtrl = false;
+  private drawn = 0;
+  private drawnSince = 0;
 
   constructor(
     private readonly ws: WebSocket,
@@ -70,7 +83,11 @@ export class DesktopPlayer {
     this.metaAsCtrl = opts.metaAsCtrl === true;
     this.ctx = canvas.getContext("2d", { alpha: false });
     ws.binaryType = "arraybuffer";
-    ws.onopen = () => this.update({ state: "open" });
+    ws.onopen = () => {
+      this.update({ state: "open" });
+      // A page opened in the background says so at once: the host starts at its background rate.
+      if (hidden()) this.send({ type: "visible", visible: false });
+    };
     ws.onmessage = (e) => (typeof e.data === "string" ? this.control(e.data) : this.frame(e.data as ArrayBuffer));
     ws.onclose = (e) => {
       this.update({ state: "closed", ...(e.reason && !this.info.note ? { note: e.reason } : {}) });
@@ -126,7 +143,10 @@ export class DesktopPlayer {
     return this.info.input && !this.viewOnly && this.ws.readyState === 1;
   }
 
+  /** Leave on purpose: `bye` first, so the host locks a screen it unlocked at once instead of waiting for a reconnection. */
   close(): void {
+    this.info = { ...this.info, left: true };
+    this.send({ type: "bye" });
     try {
       this.ws.close(1000, "closed");
     } catch {
@@ -160,15 +180,31 @@ export class DesktopPlayer {
       return;
     }
     if (m.type === "ready") {
-      this.update({ mode: m.mode, modes: m.modes, width: m.width, height: m.height, encoder: m.encoder, input: m.input, ...(m.quality ? { quality: m.quality } : {}), ...(m.path ? { path: m.path } : {}), ...(m.unlocked !== undefined ? { unlocked: m.unlocked } : {}) });
+      this.update({
+        mode: m.mode,
+        modes: m.modes,
+        width: m.width,
+        height: m.height,
+        encoder: m.encoder,
+        input: m.input,
+        ...(m.quality ? { quality: m.quality } : {}),
+        ...(m.path ? { path: m.path } : {}),
+        ...(m.unlocked !== undefined ? { unlocked: m.unlocked } : {}),
+        ...(m.sourceWidth && m.sourceHeight ? { sourceWidth: m.sourceWidth, sourceHeight: m.sourceHeight } : {}),
+      });
       // A browser that cannot decode video watches pictures.
       if (m.mode === "video" && !canDecodeVideo() && m.modes.includes("pictures")) this.setMode("pictures");
     } else if (m.type === "mode") {
       this.needKey = true;
       this.update({ mode: m.mode });
-    } else if (m.type === "stats") this.update({ fps: m.fps, kbps: m.kbps, delayMs: m.delayMs, ...(typeof m.targetKbps === "number" ? { targetKbps: m.targetKbps } : {}) });
-    else if (m.type === "closed") this.update({ note: m.reason });
-    else if (m.type === "error") this.update({ note: m.error });
+    } else if (m.type === "stats") {
+      const now = performance.now();
+      const drawnFps = this.drawnSince ? Math.round((this.drawn * 1000) / Math.max(1, now - this.drawnSince)) : undefined;
+      this.drawn = 0;
+      this.drawnSince = now;
+      this.update({ fps: m.fps, kbps: m.kbps, delayMs: m.delayMs, ...(typeof m.targetKbps === "number" ? { targetKbps: m.targetKbps } : {}), ...(drawnFps !== undefined ? { drawnFps } : {}) });
+    } else if (m.type === "closed") this.update({ note: m.reason, answered: true });
+    else if (m.type === "error") this.update({ note: m.error, answered: true });
   }
 
   private ack(num: number, bytes: number): void {
@@ -262,6 +298,7 @@ export class DesktopPlayer {
       this.canvas.height = h;
     }
     this.ctx.drawImage(src, 0, 0, w, h);
+    this.drawn++;
     if (resized || !this.info.drawn) this.update({ drawn: true, frameWidth: w, frameHeight: h });
   }
 
@@ -328,6 +365,18 @@ export class DesktopPlayer {
     on("keyup", key);
     // Leaving the canvas with a key held would leave it pressed on the machine.
     on("blur", () => this.releaseKeys());
+    // A hidden page (a background tab, a minimised window) needs no full-rate video; the host slows down
+    // and comes back with a fresh picture when it shows again.
+    const onVisibility = () => this.send({ type: "visible", visible: !hidden() });
+    // The page going away is a deliberate leave too (best effort: the socket may already be gone).
+    const onPageHide = () => this.close();
+    if (typeof document === "undefined" || typeof window === "undefined") return;
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", onPageHide);
+    this.detach.push(() => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", onPageHide);
+    });
   }
 
   private releaseKeys(): void {

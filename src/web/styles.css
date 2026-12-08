@@ -823,6 +823,7 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 .desk-state.tone-idle, .desk-state.tone-bad { color: var(--muted); }
 .desk-tag { margin-left: auto; font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--muted); white-space: nowrap; }
 .desk-card-note { font-size: 12px; color: var(--muted); line-height: 1.5; font-weight: 400; }
+.desk-here b { display: block; color: var(--text); font-weight: 600; font-size: 13px; margin-bottom: 2px; }
 .desk-howto { font-size: 12px; font-weight: 400; }
 .desk-howto summary { display: inline-flex; align-items: center; gap: 4px; color: var(--link); cursor: pointer; font-weight: 500; list-style: none; border-radius: 6px; }
 .desk-howto summary::-webkit-details-marker { display: none; }

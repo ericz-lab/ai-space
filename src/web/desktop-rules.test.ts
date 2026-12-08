@@ -16,6 +16,7 @@ import {
   offersMetaAsCtrl,
   pictureSize,
   reasonKey,
+  reconnects,
   savePrefs,
   whereKey,
 } from "./desktop-rules.ts";
@@ -79,6 +80,19 @@ describe("end reasons in words", () => {
   });
 });
 
+test("a dropped session is tried again; the host's answers are not", () => {
+  // A socket that just closed, a bridge that failed on the way, an audit row's "dropped".
+  expect(reconnects(undefined, false)).toBe(true);
+  expect(reconnects("", false)).toBe(true);
+  expect(reconnects("peer david unreachable: connection reset", false)).toBe(true);
+  expect(reconnects("dropped", false)).toBe(true);
+  expect(reasonKey("dropped")).toEqual({ key: "desk.why.dropped" });
+  // The host said why, or the reason is an answer: the same request would get the same answer.
+  expect(reconnects(undefined, true)).toBe(false);
+  for (const r of ["screen locked", "screen locked: unlock failed", "locked by the viewer", "idle", "killed", "shutdown", "closed", "passphrase wrong", "helper: no pipewire", "the sharing dialog was declined", "desktop is not enabled (SPACE_DESKTOP_ENABLED)"])
+    expect(reconnects(r, false)).toBe(false);
+});
+
 test("recent rows of every machine, newest first, six at most, a repeat once", () => {
   const row = (id: string, startedAt: number) => ({ id, startedAt, path: "local", mode: "video", agent: "", frames: 0, bytes: 0 });
   const rows = mergeRecent([
@@ -138,6 +152,13 @@ test("numbers and names", () => {
 });
 
 describe("remembered choices", () => {
+  test("the full preset is remembered like the others", () => {
+    const mem = new Map<string, string>();
+    const store = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) };
+    savePrefs(store, "mac", { ...DEFAULT_PREFS, quality: "full" });
+    expect(loadPrefs(store, "mac").quality).toBe("full");
+  });
+
   const mem = () => {
     const m = new Map<string, string>();
     return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), m };

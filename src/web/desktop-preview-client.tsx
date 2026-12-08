@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { DEFAULT_PREFS, type Prefs } from "./desktop-rules.ts";
 import { DesktopHome, DesktopSession, type MenuName, type Overlay } from "./DesktopViews.tsx";
-import { EMPTY_MACHINES, SESSION_INFO, drawFakeDesktop, recentRows, views } from "./desktop-preview-fixtures.ts";
+import { EMPTY_MACHINES, HERE_MACHINES, HERE_STATUSES, SESSION_INFO, drawFakeDesktop, recentRows, views } from "./desktop-preview-fixtures.ts";
 import { LangContext, type Lang, translate } from "./i18n.ts";
 import type { PreviewState } from "./desktop-preview.tsx";
 
@@ -21,17 +21,18 @@ function Preview({ lang, state: initial }: Data) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [toast, setToast] = useState<string | null>(initial === "session-toast" ? translate(lang, "desk.autoPictures") : null);
   const session = !state.startsWith("home");
-  const machine = views().find((v) => v.machine.name === (state === "closed" ? "david" : "ubuntu-studio"))!;
+  const machine = views().find((v) => v.machine.name === (state.startsWith("closed") ? "david" : "ubuntu-studio"))!;
 
   useEffect(() => {
     if (session && canvasRef.current && canvasRef.current.width !== 1920) drawFakeDesktop(canvasRef.current);
   }, [session]);
 
   const overlay: Overlay =
-    state === "connecting" ? { kind: "connecting", waiting: false, slow: false } : state === "connecting-slow" ? { kind: "connecting", waiting: false, slow: true } : state === "closed" ? { kind: "closed", reason: "screen locked" } : state === "passphrase" ? { kind: "pass" } : null;
-  const live = state.startsWith("session") || state === "closed";
+    state === "connecting" ? { kind: "connecting", waiting: false, slow: false } : state === "connecting-slow" ? { kind: "connecting", waiting: false, slow: true } : state === "closed" ? { kind: "closed", reason: "screen locked" } : state === "closed-dropped" ? { kind: "closed", reason: "dropped" } : state === "passphrase" ? { kind: "pass" } : null;
+  // session-dropped: the socket dropped and the window is reopening it, the last picture kept.
+  const live = state.startsWith("session") || state.startsWith("closed");
   const menu: MenuName | undefined = state === "session-display" ? "display" : state === "session-keyboard" ? "keyboard" : undefined;
-  const ms = state === "home-empty" ? views(EMPTY_MACHINES) : state === "home-loading" ? null : views();
+  const ms = state === "home-empty" ? views(EMPTY_MACHINES) : state === "home-loading" ? null : state === "home-here" ? views(HERE_MACHINES, HERE_STATUSES) : views();
 
   return (
     <LangContext.Provider value={lang}>
@@ -41,13 +42,13 @@ function Preview({ lang, state: initial }: Data) {
             <DesktopSession
               key={state}
               machine={machine}
-              info={live || state === "session-reconnecting" ? SESSION_INFO : { state: "connecting", modes: [], input: false }}
+              info={state === "session-dropped" ? { ...SESSION_INFO, state: "connecting" } : live ? SESSION_INFO : { state: "connecting", modes: [], input: false }}
               picture={live ? { w: 1920, h: 1200 } : null}
               canvasRef={canvasRef}
               prefs={prefsOf(machine.machine.name)}
               onPrefs={(p) => setPrefs(machine.machine.name, p)}
               overlay={overlay}
-              reconnecting={state === "session-reconnecting"}
+              reconnecting={state === "session-reconnecting" || state === "session-dropped"}
               toast={toast}
               fullscreen={false}
               offerMeta
