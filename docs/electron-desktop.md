@@ -236,6 +236,32 @@ The panel's appearance (its mode and theme, saved in the panel's own storage) is
   system scheme, which is the client's. A panel that loads later takes it before it paints
   (`?desktop-mode=`).
 
+### The bar follows the app
+
+With an app's tab in front, the bar takes that app's colour, as Safari's tab bar and Android Chrome
+follow a page's `theme-color` (`src/shared/tint.ts`, read per tab in `src/main/views.ts`, drawn by
+`TopBar.tsx`). No setting, and nothing an app must do.
+
+- **Where the colour comes from**, in order: the page's `<meta name="theme-color">` (the one whose
+  `media` matches, as Electron's `did-change-theme-color` reports it and a look at the page finds
+  it), else the page's own background (the computed `background-color` of `body`, else of the root
+  element). Only an opaque colour counts; a transparent background, or none, leaves the bar as it is.
+- **When it is read again**: once the page's document is ready and after each load, when the tab
+  comes to the front, after an in-page navigation (a moment later, once the page has restyled), and
+  when the system or the client's theme changes (an app that follows `prefers-color-scheme` changes
+  colour then). Each look is one short script with a time limit; a look for a document already
+  gone is dropped, and the window is told only when the colour changes. A navigation to another
+  document starts without a colour until the new page reports one.
+- **The bar** takes the colour as its background (a 150 ms fade, none with reduced motion) and
+  `data-tint="light"` or `"dark"` by the colour's luminance, which sets the tokens its content reads
+  (text, muted, hairline, the tab chip in front, hover tints) for that ground, so the Space switcher,
+  the tabs, the tools and the window's own buttons stay clear on any colour (Windows' Close still
+  turns red under the pointer). The downloads notice in the bar keeps the panel's own colours.
+- **Where it does not apply**: the Panel and the library, a built-in's page tab, the sign-in view,
+  a tab showing a load problem's card, and the first launch keep the panel's own bar.
+
+Apps are told how to choose the colour in [app-spec.md](app-spec.md#app-pages).
+
 ### No flashes between pages
 
 Between two pages of the window (the Panel, the Library, a built-in's or an app's tab) every frame

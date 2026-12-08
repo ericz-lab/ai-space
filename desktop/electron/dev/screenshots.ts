@@ -3,7 +3,7 @@
  * save a PNG of each page and state against the fake Space (dev/fake-space.ts): the first launch,
  * the panel's home screen, its second screen and the library (left of home), the bar in
  * full screen (`--full-screen-layout`: a hidden run cannot go full screen, so the bar is drawn as in
- * it, without the traffic lights) and at a zoom of 125 %, an app's tab, each built-in's tab, the access layer's sign-in, the Space's own
+ * it, without the traffic lights) and at a zoom of 125 %, an app's tab (and the bar in an app's colour), each built-in's tab, the access layer's sign-in, the Space's own
  * sign-in, an unreachable Space, the client's settings (each section in the Settings tab, in English
  * and Chinese, and as the window's own page with no Space); in light and dark, and with the Windows and Linux bars.
  * Quick Chat's window is drawn on its own (`--quick-chat-shot`): empty, with a draft, a streaming
@@ -148,6 +148,9 @@ for (const theme of ["light", "dark"] as const) {
   await shot(`screen-2-${theme}`, { theme, page: "2", wait: 2500 });
   await shot(`home-full-screen-${theme}`, { theme, extra: ["--full-screen-layout"] });
   await shot(`app-tab-${theme}`, { theme, open: "app:notes", wait: 2500 });
+  // The bar in an app's colour: a warm theme-color (Ledger), a dark one (Habits).
+  await shot(`app-tab-warm-${theme}`, { theme, open: "app:ledger", wait: 2500 });
+  await shot(`app-tab-dark-tint-${theme}`, { theme, open: "app:habits", wait: 2500 });
   // Each built-in as its tab: the panel's page in page mode on the client's origin (`--open=builtin:<name>`).
   for (const b of ["settings", "inbox", "shortcuts", "terminal", "store", "orders"]) await shot(`builtin-${b}-${theme}`, { theme, open: `builtin:${b}`, wait: 3000 });
   await shot(`signin-access-${theme}`, { theme, mode: "access" });
@@ -164,6 +167,7 @@ for (const theme of ["light", "dark"] as const) {
 }
 await shot("home-zoom-125", { extra: ["--zoom=1.25"] });
 await shot("home-full-screen-zoom-125", { extra: ["--zoom=1.25", "--full-screen-layout"] });
+await shot("app-tab-warm-full-screen", { open: "app:ledger", wait: 2500, extra: ["--full-screen-layout"] });
 await shot("unreachable", { mode: "down" });
 await shot("signin-page", { mode: "access", route: "/signin", wait: 2500 });
 for (const platform of ["win32", "linux"] as const) {
@@ -172,6 +176,8 @@ for (const platform of ["win32", "linux"] as const) {
   await shot(`library-${platform}`, { platform, page: "library", wait: 2500 });
   await shot(`home-${platform}-maximized`, { platform, drive: "maximize" });
   await shot(`app-tab-${platform}`, { platform, open: "app:notes", wait: 2500 });
+  await shot(`app-tab-warm-${platform}`, { platform, open: "app:ledger", wait: 2500 });
+  await shot(`app-tab-dark-tint-${platform}`, { platform, open: "app:habits", wait: 2500 });
   await shot(`first-launch-${platform}`, { platform, mode: "none" });
   await shot(`settings-voice-${platform}`, { platform, route: "/settings/voice", wait: 2500, settings: { features: { voice: { dictation: true, notes: true } } } });
 }

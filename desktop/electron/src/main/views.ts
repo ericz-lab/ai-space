@@ -23,11 +23,15 @@ import { type BrowserWindow, type HandlerDetails, nativeImage, type NativeImage,
 import { crashReload } from "../core/navigation.ts";
 import { origin, sameOrigin } from "../core/url.ts";
 import { carrierAction } from "../shared/downloads.ts";
+import { parseTint, readTintProbe, TINT_PROBE_SCRIPT } from "../shared/tint.ts";
 import { blankProblem, browserUrl, decidePopup, failProblem, GESTURE_MS, type LoadProblem, type PageProbe, popupLogLine, popupSize, PROBE_SCRIPT, type Rect, redirectOrigin, responseProblem, tabNavigation, tabOrigins, viewKey, viewRect } from "../shared/app-view.ts";
 
 /** How long after a load, and between, the tab looks at a page that may show nothing; how long a look waits for the page. */
 const BLANK_LOOK_MS = 4000;
 const BLANK_ANSWER_MS = 3000;
+/** How long a look at a page's colour waits for its answer; how long after an in-page navigation or a change of theme it looks (the page restyles first). */
+const TINT_ANSWER_MS = 1500;
+const TINT_SETTLE_MS = 300;
 import type { TabCommand } from "../shared/ipc.ts";
 import type { Platform } from "../shared/platform.ts";
 import type { TabView } from "../shared/state.ts";
@@ -58,6 +62,16 @@ type Tab = {
   committed?: boolean;
   /** The page is in HTML fullscreen: its view covers the whole window, bar included. */
   fullscreen?: boolean;
+  /**
+   * Its page's colours for the bar (src/shared/tint.ts): the `theme-color` meta (Electron's event, or
+   * the look), the page's own background (the look), and the one the bar takes (`meta`, else `page`).
+   * `docs` counts the documents shown, so a look answered for one gone is dropped; `looks` orders them.
+   */
+  meta?: string | null;
+  page?: string | null;
+  tint?: string;
+  docs?: number;
+  looks?: number;
 };
 
 /** A built-in's page as a tab: drawn by the panel's own document, so no view; `url` is its address on the Space (Open in Browser). */
@@ -150,7 +164,7 @@ export class Views {
   private viewOf(t: Tab): TabView {
     const h = this.alive(t) ? t.view.webContents.navigationHistory : undefined;
     const at = this.alive(t) ? t.view.webContents.getURL() || t.home : t.home;
-    return { id: t.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), url: at, loading: t.loading, canGoBack: !!h?.canGoBack(), canGoForward: !!h?.canGoForward(), problem: t.problem };
+    return { id: t.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), url: at, loading: t.loading, canGoBack: !!h?.canGoBack(), canGoForward: !!h?.canGoForward(), problem: t.problem, ...(t.tint ? { tint: t.tint } : {}) };
   }
 
   /** A Space's page tab by id. */
@@ -297,6 +311,7 @@ export class Views {
     this.activePage = null;
     this.layout();
     this.o.onChange();
+    if (tab) void this.lookTint(tab);
   }
 
   setBounds(rect: Rect | null): void {
@@ -372,7 +387,41 @@ export class Views {
   }
 
   retheme(): void {
-    for (const list of this.tabs.values()) for (const t of list) if (this.alive(t)) t.view.setBackgroundColor(this.o.background());
+    for (const list of this.tabs.values())
+      for (const t of list) {
+        if (!this.alive(t)) continue;
+        t.view.setBackgroundColor(this.o.background());
+        // A page that follows prefers-color-scheme changes colour now: looked at once it has restyled, and again in case it fades.
+        setTimeout(() => void this.lookTint(t), TINT_SETTLE_MS);
+        setTimeout(() => void this.lookTint(t), TINT_SETTLE_MS * 4);
+      }
+  }
+
+  /**
+   * The colour the bar takes for a tab (src/shared/tint.ts, docs/electron-desktop.md#the-bar-follows-the-app):
+   * its page's `theme-color`, else its background; the window is told only when it changes.
+   */
+  private setTint(tab: Tab, part: { meta?: string | null; page?: string | null }): void {
+    Object.assign(tab, part);
+    const next = tab.meta ?? tab.page ?? undefined;
+    if (next === tab.tint) return;
+    tab.tint = next;
+    this.o.onChange();
+  }
+
+  /** A look at a tab's page for its colours (`TINT_PROBE_SCRIPT`): cheap, never throws, an answer for a document gone or an older look dropped. */
+  private async lookTint(tab: Tab): Promise<void> {
+    if (tab.id === SIGNIN_TAB || !this.alive(tab)) return;
+    const doc = tab.docs ?? 0;
+    const seq = (tab.looks = (tab.looks ?? 0) + 1);
+    let answer: unknown = null;
+    try {
+      answer = await Promise.race([tab.view.webContents.executeJavaScript(TINT_PROBE_SCRIPT).catch(() => null), new Promise((r) => setTimeout(() => r(null), TINT_ANSWER_MS))]);
+    } catch {
+      return;
+    }
+    if (!Array.isArray(answer) || !this.alive(tab) || (tab.docs ?? 0) !== doc || tab.looks !== seq) return;
+    this.setTint(tab, readTintProbe(answer));
   }
 
   /**
@@ -538,6 +587,7 @@ export class Views {
     const wc = view.webContents;
     const leave = (url: string) => (/^https?:/i.test(url) ? this.o.openLink(space.conn.id, url) : this.o.openExternal(url));
     this.appRules(space, tab, wc, t, leave);
+    this.tintOf(tab, wc);
     this.common(space, tab, wc, t);
     void wc.loadURL(t.url).catch(() => {});
     return tab;
@@ -573,6 +623,25 @@ export class Views {
     // A new window the page asks for: a window of the client on the app's own origins, the browser
     // for anything else, nothing without the person's gesture (app-view.ts `decidePopup`).
     this.windowsOf(space, tab, wc);
+  }
+
+  /**
+   * The bar's colour for an app's tab: the page's `theme-color` as Electron reports it, and a look at
+   * the page (its meta and background) once its document is ready, after each load and in-page
+   * navigation; a new document starts with none until its page reports.
+   */
+  private tintOf(tab: Tab, wc: WebContents): void {
+    if (tab.id === SIGNIN_TAB) return;
+    wc.on("did-change-theme-color", (_e, color) => this.setTint(tab, { meta: parseTint(color) }));
+    wc.on("did-navigate", () => {
+      tab.docs = (tab.docs ?? 0) + 1;
+      this.setTint(tab, { meta: null, page: null });
+    });
+    wc.on("dom-ready", () => void this.lookTint(tab));
+    wc.on("did-stop-loading", () => void this.lookTint(tab));
+    wc.on("did-navigate-in-page", (_e, _url, isMainFrame) => {
+      if (isMainFrame) setTimeout(() => void this.lookTint(tab), TINT_SETTLE_MS);
+    });
   }
 
   private common(space: Space, tab: Tab, wc: WebContents, t: { id: string }): void {
