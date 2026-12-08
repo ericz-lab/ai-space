@@ -32,6 +32,7 @@ space event   ls | emit
 space consumer ls | show | add | rotate | rm
 space peer    ls | rename | migrate
 space connection ls | create | grant | enable | disable | rm
+space mesh    status
 space router  show | sync
 space api     <METHOD> <path> [body]  the escape hatch: one raw call with the token added
 space service status | info | install | start | stop | restart | remove | workspace
@@ -118,6 +119,7 @@ Rules:
 | `space peer migrate NAME \| --all [--manual \| --finish] [--dry-run] [--keep-legacy] [--hub-url URL] [--hub-headers H] [--peer-id ID] [--wait S]` | move a `SPACE_PEER_*` peer onto a package connection under the same name, keeping what the hub stores for it: the connection, the peer asked to dial back with full trust (or the commands to run there, `--manual`, then `--finish`), a bounded check, the `.env` lines commented out; no restart; exit 1 when a peer is not moved ([peers.md](peers.md#moving-a-legacy-peer)) | `GET /api/peers`, `POST /api/peers/:peer/migrate` |
 | `space delegate start ROLE --brief-file PATH\|- [--brief TEXT] [--continue ID] [--image ORDER]...` / `say ID MESSAGE` / `stop ID` / `show ID` / `ls [--session SID]` | from a Director turn: hand work to a team member, add a message to its running turn (exit 1 when not taken, with `ended`, `unsupported`, or `unreachable` for a delegate on another machine that does not answer), stop it (prints what it had said), its record and last steps, this conversation's delegations; `start` and `say` need the turn's `SPACE_RUN_TOKEN` and use its `SPACE_API_URL`, the others also work with the operator's token ([orders.md](orders.md#routes-and-commands)) | `/api/delegations*` |
 | `space orders import decree [--from PATH\|URL] [--machine NAME]` / `import hive --from PATH [--hive-machine NAME]`, both `[--images DIR] [--dry-run]` | add the old path's history to the orders store: decree's orders (default: this workspace's `data/decree/main.db`), or hive's topic rooms with their orders and transcripts from a copy of hive's db; reads only, deletes and uninstalls nothing, a second run adds nothing; prints a count per kind and each skipped item with the reason. The path is read by the Space, on its machine ([orders.md](orders.md#importing-the-old-path)) | `POST /api/orders/import` |
+| `space mesh status` | the private network as this machine's mesh client sees it: each node's address, online, path (`direct`, `relay`, `idle`), home relay, OS and tags, then the connections whose endpoint is a mesh node; one line and exit 1 when there is no running client ([mesh.md](mesh.md#knowing-the-network-srcspacemesh)) | `GET /api/mesh` |
 | `space router show` / `sync` | routes with status; write and reload | `GET /api/router`, `POST /api/router/sync` |
 | `space api METHOD PATH [BODY\|-] [--app]` | one call with the operator token (`--app`: the app's own); JSON pretty-printed, SSE one line per event | any |
 | `space init` / `setup` / `start` / `install-defaults` | the lifecycle commands, unchanged; `setup` is the basic configuration, `setup github` / `ingress` / `backup` / `notifications` / `peers` one optional extension each ([install.md](install.md)) | disk |
@@ -195,6 +197,7 @@ space app remove-package notes --yes
 space connection ls
 space connection create incoming PEER_UUID --apps notes
 space connection create outgoing HUB_UUID --endpoint https://hub.example.com --token-env MY_HUB_TOKEN
+space connection create outgoing HUB_UUID --endpoint http://100.64.0.1:8700 --token-env MY_HUB_TOKEN   # a mesh node: plain HTTP
 space connection grant CONNECTION_UUID --apps notes
 space connection grant CONNECTION_UUID --apps ''
 space connection scopes CONNECTION_UUID --scopes panel,agents,events

@@ -67,6 +67,7 @@ import { type Config, SHARED_SKILLS, backupTaskDefaults, openBackups, openStorag
 import { run } from "./cli/main.ts";
 import { bearer, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth.ts";
 import { guardHosts, hostRules, localViewer } from "./space/hosts.ts";
+import { createMeshRoutes } from "./space/mesh/api.ts";
 import { MeshReader } from "./space/mesh/status.ts";
 import { AUTH_PUBLIC, AUTH_SELF, AuthService, AuthStore, composeRoutes, createAuthRoutes, ensureOperatorToken, gateRoutes } from "./space/auth/index.ts";
 import { ShortcutStore, Shortcuts, createShortcutRoutes } from "./space/shortcuts/index.ts";
@@ -888,6 +889,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createAppCatalogRoutes(appCatalog, config.apiToken)],
       ["owner", createPackagePanelRoutes({ installer: packageInstaller, token: config.apiToken, trustedKeys: packageTrustKeys, runtime: packageRuntime, lifecycle: packageLifecycle, activate: activatePackage, gateway: packageGateway, links: packageLinks, localViewer: isLocalViewer })],
       ["owner", createConnectionRoutes({ links: packageLinks, token: config.apiToken })],
+      // The private network as the local client sees it, for Settings › Status and `space mesh status` (docs/mesh.md).
+      ["owner", createMeshRoutes({ mesh, connections: () => packageConnections.list(), token: config.apiToken })],
       ["owner", createPackageOpenRoutes(packageGateway, config.apiToken, isLocalViewer)],
       ["owner", createRouterRoutes({ router })],
       ["owner", createUsageRoutes({ service: usage, knownApp: (app) => Boolean(registry.get(app)), routerKey })],
