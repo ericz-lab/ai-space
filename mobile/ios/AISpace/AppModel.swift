@@ -546,8 +546,18 @@ final class AppModel: ObservableObject {
     }
 
     /// Ends the Space's session on this phone: cookies and every other piece of website data of
-    /// its store, the saved catalogue and the open pages. The address and the screens stay.
+    /// its store, the saved catalogue and the open pages. The address and the screens stay. A Space
+    /// with built-in sign-in ends the session on its side first (`POST /api/auth/logout`, which
+    /// another mode refuses and nothing waits on for long), while the cookie is still there to name it.
     func signOut(_ connection: Connection) {
+        guard let api = loaders[connection.id]?.api else { return clearSession(connection) }
+        Task { @MainActor in
+            _ = try? await api.answer("POST", "/api/auth/logout", json: [:], timeout: 4)
+            clearSession(connection)
+        }
+    }
+
+    private func clearSession(_ connection: Connection) {
         shareSignedOut.insert(connection.id)
         cookieSessions[connection.id]?.invalidateSharedCookies()
         try? ShareAccess.clear(connection)

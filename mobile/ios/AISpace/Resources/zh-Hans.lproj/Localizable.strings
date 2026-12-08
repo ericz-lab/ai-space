@@ -1386,3 +1386,15 @@
 "over the mesh, relayed" = "经内网 · 中继";
 "over the mesh" = "经内网";
 "Service controls" = "服务控制";
+
+/* Settings › Account under built-in sign-in (the panel's auth.*) */
+"Signed-in sessions: %lld" = "已登录会话：%lld";
+"Change password" = "修改密码";
+"Sign out this device" = "让此设备退出";
+"Current password" = "当前密码";
+"New password (at least 8 characters)" = "新密码（至少 8 个字符）";
+"Every other signed-in device is signed out; this one stays signed in." = "其他已登录设备会全部退出；当前设备保持登录。";
+"Unknown client" = "未知客户端";
+"this session" = "当前会话";
+"last seen %@" = "最近活动 %@";
+"Password changed." = "密码已修改。";

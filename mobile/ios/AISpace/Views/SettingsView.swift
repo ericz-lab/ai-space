@@ -369,6 +369,7 @@ struct SettingsSectionPage: View {
                     .buttonStyle(SettingsRowStyle())
             }
             SettingsNote("Swipe a Space to the left to remove it. Removing a Space here forgets its address, sign-in and screens on this iPhone. Nothing changes on the server.")
+            AccountCards(api: loader.api)
             SettingsCard {
                 Button(role: .destructive) { model.confirmingSignOut = true } label: { Text("Sign Out").foregroundStyle(Theme.danger) }
                     .buttonStyle(SettingsRowStyle())
