@@ -10,7 +10,7 @@ import { type DesktopService, TooManyDesktops } from "./service.ts";
  * upgraded with.
  *
  *   GET    /api/desktop                    status, the machines a desktop can open on, open and recent sessions
- *   POST   /api/desktop/sessions           {} → { id, ticket, expiresIn, modes }; header x-desktop-passphrase when one is set
+ *   POST   /api/desktop/sessions           { quality? } → { id, ticket, expiresIn, modes, quality }; header x-desktop-passphrase when one is set
  *   DELETE /api/desktop/sessions/:id       end a session
  *   GET    /api/desktop/ws?ticket=         the session's socket
  *
@@ -74,7 +74,8 @@ export function createDesktopRoutes(opts: DesktopApiOptions): Routes {
         if (pass === "required") return error(401, "passphrase required");
         if (pass === "wrong") return error(401, "passphrase wrong");
         if (pass === "locked") return error(429, "too many wrong passphrases; try again in a minute");
-        const t = service.create({ path: req.headers.get(DESKTOP_PATH_HEADER) === "channel" ? "channel" : "local", agent: req.headers.get("user-agent") ?? "" });
+        const body = await jsonBody(req);
+        const t = service.create({ path: req.headers.get(DESKTOP_PATH_HEADER) === "channel" ? "channel" : "local", agent: req.headers.get("user-agent") ?? "", quality: body.quality });
         return json({ ok: true, ...t });
       }),
     },
@@ -127,6 +128,17 @@ export function createDesktopRoutes(opts: DesktopApiOptions): Routes {
     }),
   };
   return routes;
+}
+
+/** The request's JSON object, or an empty one: the body is optional and an older viewer sends `{}` or nothing. */
+async function jsonBody(req: Request): Promise<Record<string, unknown>> {
+  try {
+    const text = (await req.text()).slice(0, 4096);
+    const v = text.trim() ? (JSON.parse(text) as unknown) : {};
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }
 
 function json(body: unknown, status = 200): Response {

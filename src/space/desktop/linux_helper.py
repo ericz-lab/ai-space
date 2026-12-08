@@ -18,8 +18,9 @@ stdout: records of 1 byte kind, 4 bytes big-endian length, payload.
           time in milliseconds (float64, big-endian), the encoded data
   kind 2, event: JSON ({"type":"ready",...}, {"type":"error","error":...}, {"type":"closed","reason":...})
 stdin: JSON lines: {"type":"pointer","x":0..1,"y":0..1,"buttons":n}, {"type":"wheel","dx","dy"},
-  {"type":"key","code","key","down"}, {"type":"mode","mode":"video"|"pictures"}, {"type":"hold"},
-  {"type":"go"}, {"type":"keyframe"}, {"type":"quit"}
+  {"type":"key","code","key","down"}, {"type":"text","text"} (typed key by key), {"type":"mode","mode":"video"|"pictures"},
+  {"type":"hold"}, {"type":"go"}, {"type":"keyframe"}, {"type":"bitrate","kbps":n} (the running encoder's
+  target), {"type":"quit"}
 
 Run by the system Python (PyGObject and GStreamer come from the distribution, never from a virtualenv).
 """
@@ -178,6 +179,7 @@ EVDEV = {
     "PageUp": 104, "ArrowLeft": 105, "ArrowRight": 106, "End": 107, "ArrowDown": 108, "PageDown": 109, "Insert": 110, "Delete": 111,
     "Pause": 119, "MetaLeft": 125, "MetaRight": 126, "ContextMenu": 127,
 }
+KEY_ENTER, KEY_TAB = 28, 15
 # DOM MouseEvent.buttons bits -> BTN_LEFT, BTN_RIGHT, BTN_MIDDLE.
 BUTTONS = ((1, 0x110), (2, 0x111), (4, 0x112))
 
@@ -218,9 +220,25 @@ class Input:
                 return
             key = str(m.get("key", ""))
             if len(key) == 1:
-                cp = ord(key)
-                keysym = cp if 0x20 <= cp <= 0x7E or 0xA0 <= cp <= 0xFF else 0x01000000 + cp
-                p.notify("NotifyKeyboardKeysym", "(oa{sv}iu)", keysym, down)
+                p.notify("NotifyKeyboardKeysym", "(oa{sv}iu)", keysym_of(key), down)
+        elif t == "text":
+            # A paste, typed: line ends and tabs as their keys, everything else by keysym, which the
+            # compositor maps to a key and the modifiers it needs on the session's own layout.
+            for ch in str(m.get("text", ""))[:2000]:
+                if ch == "\n" or ch == "\t":
+                    code = KEY_ENTER if ch == "\n" else KEY_TAB
+                    p.notify("NotifyKeyboardKeycode", "(oa{sv}iu)", code, 1)
+                    p.notify("NotifyKeyboardKeycode", "(oa{sv}iu)", code, 0)
+                elif ord(ch) >= 0x20:
+                    keysym = keysym_of(ch)
+                    p.notify("NotifyKeyboardKeysym", "(oa{sv}iu)", keysym, 1)
+                    p.notify("NotifyKeyboardKeysym", "(oa{sv}iu)", keysym, 0)
+
+
+def keysym_of(ch):
+    """Latin-1 characters are their own keysyms; every other code point is 0x01000000 + it (X11's Unicode keysyms)."""
+    cp = ord(ch)
+    return cp if 0x20 <= cp <= 0x7E or 0xA0 <= cp <= 0xFF else 0x01000000 + cp
 
 
 # ------------------------------------------------------------------ pipeline
@@ -235,10 +253,11 @@ def scaled(size, max_width):
 
 
 def pipeline_text(source, width, height, encoder, fps, bitrate_kbps):
+    # Named `venc` so the bitrate can be changed while it runs (set_bitrate).
     video = {
-        "x264enc": f"x264enc tune=zerolatency speed-preset=ultrafast bitrate={bitrate_kbps} vbv-buf-capacity=500 key-int-max=100000 bframes=0 byte-stream=true",
-        "openh264enc": f"openh264enc bitrate={bitrate_kbps * 1000} gop-size=100000 complexity=low rate-control=bitrate",
-        "vah264enc": f"vah264enc bitrate={bitrate_kbps} key-int-max=100000 b-frames=0 rate-control=cbr",
+        "x264enc": f"x264enc name=venc tune=zerolatency speed-preset=ultrafast bitrate={bitrate_kbps} vbv-buf-capacity=500 key-int-max=100000 bframes=0 byte-stream=true",
+        "openh264enc": f"openh264enc name=venc bitrate={bitrate_kbps * 1000} gop-size=100000 complexity=low rate-control=bitrate",
+        "vah264enc": f"vah264enc name=venc bitrate={bitrate_kbps} key-int-max=100000 b-frames=0 rate-control=cbr",
     }.get(encoder)
     parts = [
         f"{source} ! valve name=hold drop=false",
@@ -286,6 +305,16 @@ def force_keyframe(pipe):
     s.set_value("all-headers", True)
     s.set_value("count", 0)
     sink.get_static_pad("sink").send_event(Gst.Event.new_custom(Gst.EventType.CUSTOM_UPSTREAM, s))
+
+
+def set_bitrate(pipe, encoder, kbps):
+    """The running encoder's target. x264enc and vah264enc take kbit/s, openh264enc bit/s; all three
+    accept it in the PLAYING state (x264enc reconfigures its rate control without a new keyframe)."""
+    enc = pipe.get_by_name("venc")
+    if enc is None:
+        return
+    kbps = max(100, min(int(kbps), 100000))
+    enc.set_property("bitrate", kbps * 1000 if encoder == "openh264enc" else kbps)
 
 
 def closed(reason):
@@ -418,6 +447,11 @@ def main():
                 hold.set_property("drop", False)
             elif t == "keyframe":
                 force_keyframe(pipe)
+            elif t == "bitrate":
+                try:
+                    set_bitrate(pipe, encoder, m.get("kbps", 0))
+                except (TypeError, ValueError):
+                    pass
             elif t == "mode":
                 mode = set_mode(m.get("mode"))
                 event({"type": "mode", "mode": mode})

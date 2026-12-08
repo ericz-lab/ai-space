@@ -2,26 +2,30 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import type { ServerWebSocket } from "bun";
 import type { PassphraseCheck, WsAttachment, WsData } from "../terminal/service.ts";
-import { CHANNEL_BITRATE_KBPS, CHANNEL_MAX_WIDTH, type DesktopConfig, type DesktopMode } from "./config.ts";
+import type { DesktopConfig, DesktopMode } from "./config.ts";
 import { type HelperHandle, type HelperOptions, type HostProbe, probeHost, startHelper } from "./helper.ts";
-import { type HostMessage, KIND_PICTURE, KIND_VIDEO, type ViewerMessage, encodeFrame } from "./protocol.ts";
+import { type DesktopPath, type HostMessage, KIND_PICTURE, KIND_VIDEO, type Quality, type ViewerMessage, encodeFrame } from "./protocol.ts";
+import { QUALITIES, type RatePlan, type RateState, budgetOf, plan, qualityOf, rateStart, rateStep } from "./rate.ts";
+import { type ScreenLock, screenLockFor } from "./screen-lock.ts";
 import type { DesktopRecord, DesktopStore } from "./store.ts";
 
 /**
  * Desktop sessions on this machine (docs/desktop.md).
  *
  * Opening one is the terminal's two steps: `create()` runs the checks and hands out a one-time ticket
- * that lives 30 s; the socket `redeem()`s it and its open starts the host helper. Frames from the helper
- * are numbered and sent to the viewer; the viewer acknowledges each, and the bytes sent and not yet
- * acknowledged stay under one second of the path's bitrate: past it the helper is told `hold` (its valve
- * drops capture frames before the encoder), below half of it `go` (docs/desktop.md#pacing).
+ * that lives 30 s; the socket `redeem()`s it and its open starts the host helper, after unlocking a
+ * locked screen when the host allows it (docs/desktop.md#a-locked-screen). Frames from the helper are
+ * numbered and sent to the viewer; the viewer acknowledges each, and the bytes sent and not yet
+ * acknowledged stay under one second of the session's target bitrate: past it the helper is told `hold`
+ * (its valve drops capture frames before the encoder), below half of it `go` (docs/desktop.md#pacing).
+ * The target itself moves with what the acknowledgements show of the path (rate.ts).
  *
  * A session ends when the viewer leaves, when no input came for the idle limit, when the helper exits
- * (the screen locked, the portal session closed, the dialog was declined), or when the operator ends
- * it. Every session leaves one audit row.
+ * (the screen locked, the portal session closed, the dialog was declined), when the viewer locks the
+ * screen, or when the operator ends it. Every session leaves one audit row.
  */
 
-export type DesktopPath = "local" | "channel";
+export type { DesktopPath } from "./protocol.ts";
 
 export type DesktopStatus = {
   enabled: boolean;
@@ -36,15 +40,27 @@ export type DesktopStatus = {
   idleMs: number;
   maxSessions: number;
   active: number;
+  /** The host's system, as `process.platform` names it. */
+  platform: string;
+  /** Whether the host's screen is locked; null = unknown (no graphical session found, or a system without a reading). */
+  locked: boolean | null;
+  /** A session unlocks a locked screen (SPACE_DESKTOP_UNLOCK). */
+  unlock: boolean;
+  qualities: Quality[];
 };
 
-export type DesktopSessionView = { id: string; startedAt?: number; path: DesktopPath; mode: DesktopMode; agent: string; frames: number; bytes: number; state: "pending" | "open" };
+export type DesktopSessionView = { id: string; startedAt?: number; path: DesktopPath; quality: Quality; mode: DesktopMode; agent: string; frames: number; bytes: number; state: "pending" | "open" };
 
 type Session = {
   id: string;
   createdAt: number;
   startedAt?: number;
   path: DesktopPath;
+  quality: Quality;
+  plan: RatePlan;
+  rate: RateState;
+  /** This session unlocked the screen. */
+  unlocked: boolean;
   agent: string;
   ticket?: string;
   ticketExpiresAt: number;
@@ -80,6 +96,10 @@ export type DesktopServiceOptions = {
   probe?: HostProbe;
   /** The helper command (tests start a fake). */
   helperArgv?: string[];
+  /** The screen lock (tests inject a fake); default: loginctl on Linux, nothing elsewhere. */
+  screen?: ScreenLock;
+  /** The host's system for the status (tests); default `process.platform`. */
+  platform?: string;
   ticketTtlMs?: number;
   sweepMs?: number;
   log?: (m: string) => void;
@@ -92,6 +112,14 @@ const PASSPHRASE_LOCK_MS = 60_000;
 /** A frame unacknowledged this long is forgotten (a viewer that stopped acknowledging must not stall forever). */
 const ACK_EXPIRY_MS = 10_000;
 const STATS_MS = 1000;
+/** How long a reading of the screen lock is reused, so the status poll does not run loginctl every time. */
+const LOCK_CACHE_MS = 5000;
+/** Reasons the viewer maps to its own words (docs/desktop.md#the-socket). */
+export const REASON_LOCKED = "screen locked";
+export const REASON_UNLOCK_FAILED = "screen locked: unlock failed";
+export const REASON_LOCKED_BY_VIEWER = "locked by the viewer";
+/** A pasted text is typed key by key; more than this is not a paste for a remote screen. */
+export const MAX_TEXT_CHARS = 2000;
 
 export class DesktopService {
   private probed: HostProbe | undefined;
@@ -101,8 +129,14 @@ export class DesktopService {
   private timer: ReturnType<typeof setInterval> | undefined;
   private failures: number[] = [];
   private lockedUntil = 0;
+  private readonly screen: ScreenLock;
+  /** The last reading of the screen lock and when it was taken. */
+  private lockReading: { at: number; locked: boolean | null } | undefined;
+  /** A session of ours unlocked the screen and it has not been locked since: the last session out locks it. */
+  private weUnlocked = false;
 
   constructor(private readonly opts: DesktopServiceOptions) {
+    this.screen = opts.screen ?? screenLockFor(opts.platform ?? process.platform);
     if (!opts.config.enabled) return;
     if (opts.probe) this.probed = opts.probe;
     else {
@@ -127,9 +161,10 @@ export class DesktopService {
     return this.opts.config.enabled && this.probed?.capture === true && this.offered().length > 0;
   }
 
-  /** Wait for the probe (the first status after boot). */
+  /** Wait for the probe (the first status after boot) and a fresh enough reading of the screen lock. */
   async ready(): Promise<void> {
     await this.probing;
+    await this.screenLocked();
   }
 
   status(): DesktopStatus {
@@ -147,6 +182,10 @@ export class DesktopService {
       idleMs: c.idleMs,
       maxSessions: c.maxSessions,
       active: this.sessions.size,
+      platform: this.opts.platform ?? process.platform,
+      locked: this.lockReading?.locked ?? null,
+      unlock: c.unlock,
+      qualities: QUALITIES,
     };
   }
 
@@ -172,7 +211,7 @@ export class DesktopService {
     return "wrong";
   }
 
-  create(input: { path?: DesktopPath; agent?: string }): { id: string; ticket: string; expiresIn: number; modes: DesktopMode[] } {
+  create(input: { path?: DesktopPath; agent?: string; quality?: unknown }): { id: string; ticket: string; expiresIn: number; modes: DesktopMode[]; quality: Quality } {
     if (!this.enabled) throw new Error("desktop is not available on this machine");
     this.sweep();
     if (this.sessions.size >= this.opts.config.maxSessions) throw new TooManyDesktops(this.opts.config.maxSessions);
@@ -182,10 +221,16 @@ export class DesktopService {
     const ttl = this.opts.ticketTtlMs ?? DESKTOP_TICKET_TTL_MS;
     const modes = this.offered();
     const path = input.path === "channel" ? "channel" : "local";
+    const quality = qualityOf(input.quality);
+    const p = plan(quality, path, this.opts.config);
     const s: Session = {
       id,
       createdAt: now,
       path,
+      quality,
+      plan: p,
+      rate: rateStart(p),
+      unlocked: false,
       agent: (input.agent ?? "").slice(0, 200),
       ticket,
       ticketExpiresAt: now + ttl,
@@ -194,7 +239,7 @@ export class DesktopService {
       num: 0,
       inflight: new Map(),
       inflightBytes: 0,
-      budget: Math.round((this.bitrate(path) * 1000) / 8),
+      budget: budgetOf(p.startKbps),
       held: false,
       heldMs: 0,
       delayMs: null,
@@ -206,7 +251,7 @@ export class DesktopService {
     };
     this.sessions.set(id, s);
     this.byTicket.set(ticket, s);
-    return { id, ticket, expiresIn: ttl, modes };
+    return { id, ticket, expiresIn: ttl, modes, quality };
   }
 
   redeem(ticket: string): { id: string } | undefined {
@@ -244,6 +289,7 @@ export class DesktopService {
       id: s.id,
       ...(s.startedAt ? { startedAt: s.startedAt } : {}),
       path: s.path,
+      quality: s.quality,
       mode: s.mode,
       agent: s.agent,
       frames: s.frames,
@@ -256,10 +302,22 @@ export class DesktopService {
     return this.opts.store?.recent(limit) ?? [];
   }
 
+  /** Ends every session; a screen a session unlocked is locked again by the last one's end. */
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
     for (const s of [...this.sessions.values()]) this.kill(s.id, "shutdown");
+    this.relockIfLast();
+  }
+
+  /** Whether the screen is locked, read at most every few seconds; null = unknown. Only read while the desktop is configured. */
+  async screenLocked(): Promise<boolean | null> {
+    if (!this.opts.config.enabled) return null;
+    const now = this.now();
+    if (this.lockReading && now - this.lockReading.at < LOCK_CACHE_MS) return this.lockReading.locked;
+    const st = await this.screen.state().catch(() => null);
+    this.lockReading = { at: this.now(), locked: st ? st.locked : null };
+    return this.lockReading.locked;
   }
 
   // ---------------------------------------------------------------- internals
@@ -271,10 +329,6 @@ export class DesktopService {
     return c.modes.filter((m) => m === "pictures" || Boolean(p.encoder));
   }
 
-  private bitrate(path: DesktopPath): number {
-    return path === "channel" ? Math.min(CHANNEL_BITRATE_KBPS, this.opts.config.bitrateKbps) : this.opts.config.bitrateKbps;
-  }
-
   private open(s: Session, ws: ServerWebSocket<WsData>): void {
     if (s.ended) {
       ws.close(4004, "session ended");
@@ -284,15 +338,50 @@ export class DesktopService {
     s.ws = ws;
     s.startedAt = now;
     s.lastInputAt = now;
+    this.opts.store?.open({ id: s.id, startedAt: now, path: s.path, mode: s.mode, agent: s.agent });
+    // The lock is read (and maybe lifted) before the helper starts; the viewer may leave meanwhile, which
+    // ends the session through the socket's close as usual, and every step below checks for that.
+    void this.begin(s, ws);
+  }
+
+  private async begin(s: Session, ws: ServerWebSocket<WsData>): Promise<void> {
     const c = this.opts.config;
+    // A fresh reading: the cached one may be seconds old, and a session refused for nothing is worse than one loginctl call.
+    this.lockReading = undefined;
+    const locked = await this.screenLocked();
+    if (s.ended) return;
+    if (locked === true) {
+      if (!c.unlock) {
+        send(ws, { type: "error", error: "the screen on this machine is locked; unlock it there, or turn on SPACE_DESKTOP_UNLOCK" });
+        this.end(s, REASON_LOCKED);
+        return;
+      }
+      const ok = await this.screen.unlock().catch(() => false);
+      this.lockReading = undefined;
+      if (!ok) {
+        if (!s.ended) {
+          send(ws, { type: "error", error: "the screen on this machine is locked and unlocking it failed" });
+          this.end(s, REASON_UNLOCK_FAILED);
+        }
+        return;
+      }
+      s.unlocked = true;
+      this.weUnlocked = true;
+      this.log(`session ${s.id} unlocked the screen`);
+      // The viewer left while the screen was unlocking: nobody is watching it now.
+      if (s.ended) {
+        this.relockIfLast();
+        return;
+      }
+    }
     const helperOpts: HelperOptions = {
       ...(this.opts.helperArgv ? { argv: this.opts.helperArgv } : {}),
       tokenFile: join(this.opts.dataDir, "desktop", "portal-token"),
       mode: s.mode,
       ...(s.modes.includes("video") && this.probed?.encoder ? { encoder: this.probed.encoder } : {}),
-      maxWidth: s.path === "channel" ? Math.min(CHANNEL_MAX_WIDTH, c.maxWidth) : c.maxWidth,
-      fps: c.fps,
-      bitrateKbps: this.bitrate(s.path),
+      maxWidth: s.plan.maxWidth,
+      fps: s.plan.fps,
+      bitrateKbps: s.rate.targetKbps,
       viewOnly: c.viewOnly,
       env: this.opts.env ?? process.env,
       onFrame: (branch, key, time, data) => this.frame(s, branch, key, time, data),
@@ -306,8 +395,7 @@ export class DesktopService {
       this.end(s, "failed");
       return;
     }
-    this.opts.store?.open({ id: s.id, startedAt: now, path: s.path, mode: s.mode, agent: s.agent });
-    this.log(`session ${s.id} opening (${s.path}, ${s.mode}, helper pid ${s.helper.pid})`);
+    this.log(`session ${s.id} opening (${s.path}, ${s.quality}, ${s.mode}, helper pid ${s.helper.pid})`);
     s.stats = setInterval(() => this.stats(s), STATS_MS);
   }
 
@@ -332,6 +420,9 @@ export class DesktopService {
         encoder: typeof e.encoder === "string" ? e.encoder : null,
         input: e.input === true && !this.opts.config.viewOnly,
         idleMs: this.opts.config.idleMs,
+        quality: s.quality,
+        path: s.path,
+        unlocked: s.unlocked,
       });
       this.log(`session ${s.id} ready (${e.source}, ${e.width}x${e.height}, ${s.mode})`);
     } else if (e.type === "mode" && (e.mode === "video" || e.mode === "pictures")) {
@@ -403,9 +494,21 @@ export class DesktopService {
       case "pointer":
       case "wheel":
       case "key":
+      case "text": {
         s.lastInputAt = this.now();
         if (this.opts.config.viewOnly) return;
-        s.helper?.send(sanitizeInput(msg));
+        const clean = sanitizeInput(msg);
+        if (clean.type !== "noop") s.helper?.send(clean);
+        return;
+      }
+      case "lock":
+        if (this.opts.config.viewOnly) return;
+        // Locked on purpose: nothing for the last session's end to lock again.
+        this.weUnlocked = false;
+        this.lockReading = undefined;
+        void this.screen.lock();
+        this.log(`session ${s.id}: the viewer locked the screen`);
+        this.end(s, REASON_LOCKED_BY_VIEWER);
         return;
     }
   }
@@ -441,8 +544,18 @@ export class DesktopService {
     if (s.ended || !s.ws) return;
     this.pace(s);
     const now = this.now();
-    const held = s.heldMs + (s.held ? now - (s.heldSince ?? now) : 0);
-    send(s.ws, { type: "stats", fps: s.window.frames, kbps: Math.round((s.window.bytes * 8) / 1000), delayMs: s.delayMs, held: Math.min(1, held / STATS_MS) });
+    const held = Math.min(1, (s.heldMs + (s.held ? now - (s.heldSince ?? now) : 0)) / STATS_MS);
+    // Video only: pictures are skipped while the path is full and have no encoder bitrate to move.
+    if (s.mode === "video") {
+      const before = s.rate.targetKbps;
+      s.rate = rateStep(s.rate, { held, delayMs: s.delayMs, now });
+      if (s.rate.targetKbps !== before) {
+        s.budget = budgetOf(s.rate.targetKbps);
+        s.helper?.send({ type: "bitrate", kbps: s.rate.targetKbps });
+        this.pace(s);
+      }
+    }
+    send(s.ws, { type: "stats", fps: s.window.frames, kbps: Math.round((s.window.bytes * 8) / 1000), delayMs: s.delayMs, held, targetKbps: s.rate.targetKbps });
     s.window = { frames: 0, bytes: 0 };
     s.heldMs = 0;
     if (s.held) s.heldSince = now;
@@ -459,7 +572,7 @@ export class DesktopService {
     s.ws = undefined;
     if (ws) {
       try {
-        if (reason === "idle" || reason === "killed" || reason === "shutdown") send(ws, { type: "closed", reason });
+        if (reason === "idle" || reason === "killed" || reason === "shutdown" || reason === REASON_LOCKED_BY_VIEWER) send(ws, { type: "closed", reason });
         ws.close(4000, reason.slice(0, 120));
       } catch {
         /* already closed */
@@ -469,6 +582,20 @@ export class DesktopService {
       this.opts.store?.close({ id: s.id, endedAt: this.now(), reason, mode: s.mode, frames: s.frames, bytes: s.bytes });
       this.log(`session ${s.id} ended: ${reason}`);
     }
+    this.relockIfLast();
+  }
+
+  /**
+   * Lock the screen again once no session is open, when one of ours unlocked it. A screen that was
+   * unlocked when the session came (someone at the machine) is never locked by us.
+   */
+  private relockIfLast(): void {
+    if (!this.weUnlocked) return;
+    for (const o of this.sessions.values()) if (o.ws && !o.ended) return;
+    this.weUnlocked = false;
+    this.lockReading = undefined;
+    this.log("locking the screen again: the last session that needed it unlocked has ended");
+    void this.screen.lock().catch(() => {});
   }
 
   private drop(s: Session): void {
@@ -508,7 +635,21 @@ function sanitizeInput(m: ViewerMessage): Record<string, unknown> {
   if (m.type === "pointer") return { type: "pointer", x: Math.min(1, Math.max(0, num(m.x))), y: Math.min(1, Math.max(0, num(m.y))), buttons: num(m.buttons) & 7 };
   if (m.type === "wheel") return { type: "wheel", dx: Math.max(-5000, Math.min(5000, num(m.dx))), dy: Math.max(-5000, Math.min(5000, num(m.dy))) };
   if (m.type === "key") return { type: "key", code: String(m.code ?? "").slice(0, 32), key: String(m.key ?? "").slice(0, 8), down: m.down === true };
+  if (m.type === "text") {
+    const text = cleanText(m.text);
+    return text ? { type: "text", text } : { type: "noop" };
+  }
   return { type: "noop" };
+}
+
+/**
+ * A paste as the helper types it: line ends as newlines, tabs kept, every other control character
+ * (C0, DEL, C1) dropped, at most MAX_TEXT_CHARS characters counted by code point.
+ */
+export function cleanText(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const text = raw.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g, "");
+  return [...text].slice(0, MAX_TEXT_CHARS).join("");
 }
 
 function send(ws: ServerWebSocket<WsData>, msg: HostMessage): void {
