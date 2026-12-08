@@ -531,7 +531,8 @@ Design notes in `docs/scheduler.md`.
 - `launchd.ts` (`launchctl` with an injectable runner, waits for a job's process group on stop, log files and their rotation)
 - `schtasks.ts` (Windows: ai-space's own service as a Task Scheduler task started at logon, its launcher and `schtasks.exe` with an injectable runner; it supervises no app yet)
 - `supervisor.ts` (reconciles each app's unit with its manifest on every sync, removal, conflicts with the operator's units, hand-over)
-- `api.ts` (`GET`/`POST /api/apps/:app/service`).
+- `api.ts` (`GET`/`POST /api/apps/:app/service`)
+- `testing-systemd.ts` (the in-memory systemd behind `Systemctl` the supervisor tests drive); `supervisor.test.ts` checks the supervisor as a state machine, every world reachable from four starts to a depth of 8, with the contract checked on each step and a way back to running from each.
 
 ### src/space/shortcuts/
 
