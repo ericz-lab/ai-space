@@ -11,7 +11,7 @@
  * depended on the machine's speed.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FakeSpace, startFakeSpace } from "../../dev/fake-space.ts";
@@ -23,8 +23,18 @@ import { LocalSpace } from "./local-space.ts";
 const posix = describe.skipIf(process.platform === "win32");
 
 let dir: string;
+/**
+ * The stub `runtime/bun`, written once and linked into every payload: it answers with the info.json
+ * of the HOME it runs under (each fixture's own). macOS checks a new executable file the first time
+ * it runs (some 200 ms), and every unpacked payload would otherwise be a new file; run through the
+ * link it still runs as `<tree>/runtime/bun`.
+ */
+let stubBun: string;
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "electron-install-test-"));
+  stubBun = join(dir, "stub-bun");
+  await Bun.write(stubBun, `#!/bin/sh\ncat "$HOME/info.json"\n`);
+  await chmod(stubBun, 0o755);
 });
 afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
@@ -49,8 +59,7 @@ async function fixture(o: { exit?: number; info?: object } = {}): Promise<{ home
   await mkdir(join(tree, "runtime"), { recursive: true });
   await Bun.write(join(tree, "RELEASE.json"), JSON.stringify({ product: "ai-space", version: "0.3.9", commit: "abc1234" }));
   await Bun.write(join(home, "info.json"), JSON.stringify({ ok: true, installed: false, running: false, workspace: join(home, "ws"), port, logs: "", ...o.info }));
-  await Bun.write(join(tree, "runtime", "bun"), `#!/bin/sh\ncat "${join(home, "info.json")}"\n`);
-  await chmod(join(tree, "runtime", "bun"), 0o755);
+  await symlink(stubBun, join(tree, "runtime", "bun"));
   await Bun.write(
     join(tree, "install.sh"),
     `#!/bin/bash
