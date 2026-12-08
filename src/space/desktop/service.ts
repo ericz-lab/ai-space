@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { ServerWebSocket } from "bun";
 import type { PassphraseCheck, WsAttachment, WsData } from "../terminal/service.ts";
 import type { DesktopConfig, DesktopMode } from "./config.ts";
-import { type HelperHandle, type HelperOptions, type HostProbe, probeHost, startHelper } from "./helper.ts";
+import { type HelperHandle, type HelperOptions, type HostProbe, hostSupported, probeHost, startHelper } from "./helper.ts";
 import { type DesktopPath, type HostMessage, KIND_PICTURE, KIND_VIDEO, type Quality, type ViewerMessage, encodeFrame } from "./protocol.ts";
 import { QUALITIES, type RatePlan, type RateState, budgetOf, plan, qualityOf, rateStart, rateStep } from "./rate.ts";
 import { type ScreenLock, screenLockFor } from "./screen-lock.ts";
@@ -42,6 +42,8 @@ export type DesktopStatus = {
   active: number;
   /** The host's system, as `process.platform` names it. */
   platform: string;
+  /** This system has a desktop host (Linux, macOS), whether or not it is enabled here. */
+  supported: boolean;
   /** Whether the host's screen is locked; null = unknown (no graphical session found, or a system without a reading). */
   locked: boolean | null;
   /** A session unlocks a locked screen (SPACE_DESKTOP_UNLOCK). */
@@ -183,6 +185,7 @@ export class DesktopService {
       maxSessions: c.maxSessions,
       active: this.sessions.size,
       platform: this.opts.platform ?? process.platform,
+      supported: hostSupported(this.opts.platform ?? process.platform),
       locked: this.lockReading?.locked ?? null,
       unlock: c.unlock,
       qualities: QUALITIES,

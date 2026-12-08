@@ -26,6 +26,8 @@ export type DeskStatus = {
   maxSessions?: number;
   active?: number;
   platform?: string;
+  /** The host's system has a desktop host, whether or not it is enabled; absent from an older host. */
+  supported?: boolean;
   locked?: boolean | null;
   unlock?: boolean;
   qualities?: Quality[];
@@ -41,8 +43,11 @@ export const SCALES: Scale[] = ["fit", "fill", "native"];
 
 export type MachineState = "ready" | "lockedAuto" | "lockedManual" | "checking" | "off" | "unsupported" | "down";
 
-/** The probe's line for a system with no desktop host yet (src/space/desktop/helper.ts). */
+/** The probe's line for a system with no desktop host yet (src/space/desktop/helper.ts), read from an older host without `supported`. */
 const NO_HOST = /^no desktop host for /;
+
+/** Whether the host's system has no desktop host: its `supported`, else (an older host) the probe's line. */
+export const unsupportedHost = (st?: DeskStatus): boolean => (st?.supported !== undefined ? st.supported === false : Boolean(st?.missing.some((x) => NO_HOST.test(x))));
 
 /**
  * What a machine's card says. `st` is that machine's own status (this machine's, or the peer's
@@ -50,7 +55,7 @@ const NO_HOST = /^no desktop host for /;
  */
 export function machineState(m: Machine, st?: DeskStatus): MachineState {
   if (m.health !== "ok") return "down";
-  if (st?.missing.some((x) => NO_HOST.test(x))) return "unsupported";
+  if (unsupportedHost(st)) return "unsupported";
   if (!m.enabled) return st?.probing ? "checking" : "off";
   if (st?.locked === true) return st.unlock ? "lockedAuto" : "lockedManual";
   return "ready";

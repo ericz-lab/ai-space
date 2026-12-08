@@ -166,7 +166,7 @@ describe("on this machine", () => {
 
   test("the status says what this host offers", async () => {
     const s = await j(await fetch(`${base}/api/desktop`));
-    expect(s).toMatchObject({ ok: true, enabled: true, source: "portal", encoder: "x264enc", modes: ["video", "pictures"], passphrase: true, platform: "linux", locked: false, unlock: false, qualities: ["auto", "sharp", "balanced", "smooth"], machines: [{ name: "workstation", enabled: true, health: "ok" }] });
+    expect(s).toMatchObject({ ok: true, enabled: true, source: "portal", encoder: "x264enc", modes: ["video", "pictures"], passphrase: true, platform: "linux", supported: true, locked: false, unlock: false, qualities: ["auto", "sharp", "balanced", "smooth"], machines: [{ name: "workstation", enabled: true, health: "ok" }] });
   });
 
   test("a session needs the same origin and the passphrase, and its ticket works once", async () => {
@@ -263,6 +263,17 @@ describe("on this machine", () => {
       failing.stop();
       s3.stop(true);
     }
+  });
+
+  test("the status names the system and whether it has a desktop host, also with the desktop off", async () => {
+    const off = (platform: string) => new DesktopService({ config: { ...CONFIG, enabled: false }, dataDir: dir, log: quiet, screen: UNLOCKED, platform });
+    const get = async (service: DesktopService) => {
+      const routes = createDesktopRoutes({ service, name: "workstation" });
+      return j(await (routes["/api/desktop"] as { GET: (req: Request) => Promise<Response> }).GET(new Request("http://host.test/api/desktop")));
+    };
+    expect(await get(off("darwin"))).toMatchObject({ enabled: false, platform: "darwin", supported: true, missing: [] });
+    expect(await get(off("linux"))).toMatchObject({ enabled: false, platform: "linux", supported: true });
+    expect(await get(off("win32"))).toMatchObject({ enabled: false, platform: "win32", supported: false });
   });
 
   test("a host with nothing to capture has the routes and says why", async () => {

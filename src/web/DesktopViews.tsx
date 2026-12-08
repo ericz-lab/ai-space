@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, Fragment, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { fmtDuration, relTime } from "./api.ts";
 import { Icon, type IconName, OsGlyph } from "./desktop-icons.tsx";
 import type { PlayerInfo } from "./desktop-player.ts";
@@ -33,6 +33,7 @@ import { type Key, useLang } from "./i18n.ts";
 export type MachineView = { machine: Machine; status?: DeskStatus; state: MachineState };
 
 const ENABLE_LINE = "SPACE_DESKTOP_ENABLED=1";
+const UNLOCK_LINE = "SPACE_DESKTOP_UNLOCK=1";
 const QUALITY_KEY: Record<Quality, [Key, Key]> = {
   auto: ["desk.q.auto", "desk.qh.auto"],
   sharp: ["desk.q.sharp", "desk.qh.sharp"],
@@ -225,18 +226,18 @@ function MachineCard({ view, prefs, onPrefs, onConnect, initialOptions, initialH
   const { t } = useLang();
   const { machine: m, status: st, state } = view;
   const [opts, setOpts] = useState(!!initialOptions);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
   const optsBtn = useRef<HTMLButtonElement>(null);
   const can = connectable(state);
   const where = whereKey(m);
   const qualities = st?.qualities?.length ? QUALITIES.filter((q) => st.qualities!.includes(q)) : [];
   const hostViewOnly = st?.viewOnly === true;
-  const copy = () => {
+  const copy = (line: string) => {
     void navigator.clipboard
-      ?.writeText(ENABLE_LINE)
+      ?.writeText(line)
       .then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
+        setCopied(line);
+        setTimeout(() => setCopied(null), 1500);
       })
       .catch(() => {});
   };
@@ -288,12 +289,23 @@ function MachineCard({ view, prefs, onPrefs, onConnect, initialOptions, initialH
         <details className="desk-howto" open={initialHowTo || undefined}>
           <summary>{t("desk.howTo")}</summary>
           <p>{t("desk.howToText", { name: m.name })}</p>
-          <div className="desk-code">
-            <code>{ENABLE_LINE}</code>
-            <button type="button" className="chat-hbtn desk-copy" aria-label={copied ? t("desk.copied") : t("desk.copy")} title={copied ? t("desk.copied") : t("desk.copy")} onClick={copy}>
-              <Icon name={copied ? "check" : "copy"} size={14} />
-            </button>
-          </div>
+          {[ENABLE_LINE, ...(st?.platform === "linux" ? [UNLOCK_LINE] : [])].map((line) => (
+            <Fragment key={line}>
+              {line === UNLOCK_LINE && <p>{t("desk.howToUnlock")}</p>}
+              <div className="desk-code">
+                <code>{line}</code>
+                <button type="button" className="chat-hbtn desk-copy" aria-label={copied === line ? t("desk.copied") : t("desk.copy")} title={copied === line ? t("desk.copied") : t("desk.copy")} onClick={() => copy(line)}>
+                  <Icon name={copied === line ? "check" : "copy"} size={14} />
+                </button>
+              </div>
+            </Fragment>
+          ))}
+          {st?.platform === "darwin" && (
+            <>
+              <p>{t("desk.howToMacGrant")}</p>
+              <p>{t("desk.howToMacSwift")}</p>
+            </>
+          )}
           {!!st?.missing.length && (
             <>
               <p>{t("desk.missingTitle")}</p>

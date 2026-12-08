@@ -26,6 +26,11 @@ const m = (patch: Partial<Machine> = {}): Machine => ({ name: "box", enabled: tr
 describe("a machine's state", () => {
   test("down beats everything, then a system without a host, then off", () => {
     expect(machineState(m({ health: "down", enabled: true }), st())).toBe("down");
+    expect(machineState(m(), st({ platform: "win32", supported: false, missing: ["no desktop host for win32 yet (Linux and macOS, docs/desktop.md#rollout)"] }))).toBe("unsupported");
+    // A supported system with the desktop off is off, not unsupported, whatever its missing list says.
+    expect(machineState(m({ enabled: false }), st({ enabled: false, platform: "darwin", supported: true, modes: [] }))).toBe("off");
+    expect(machineState(m({ enabled: false }), st({ enabled: false, supported: true, missing: ["no desktop host for darwin yet"] }))).toBe("off");
+    // An older host without `supported`: the probe's line decides.
     expect(machineState(m({ enabled: false }), st({ enabled: false, missing: ["no desktop host for darwin yet (Linux first, docs/desktop.md#rollout)"] }))).toBe("unsupported");
     expect(machineState(m({ enabled: false }))).toBe("off");
     expect(machineState(m({ enabled: false }), st({ enabled: false, probing: true }))).toBe("checking");

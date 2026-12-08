@@ -55,6 +55,11 @@ out["display"] = bool(os.environ.get("DISPLAY"))
 print(json.dumps(out))
 `;
 
+/** The systems with a desktop host (a helper): Linux and macOS. Windows has none yet. */
+export function hostSupported(platform: string): boolean {
+  return platform === "linux" || platform === "darwin";
+}
+
 export async function probeHost(
   platform: string = process.platform,
   env: Record<string, string | undefined> = process.env,
@@ -62,7 +67,7 @@ export async function probeHost(
   mac: { cacheDir?: string; requestPermissions?: boolean } = {},
 ): Promise<HostProbe> {
   if (platform === "darwin") return probeMac(mac.cacheDir ?? join(resolveHome(env), "run", "desktop"), mac);
-  if (platform !== "linux") return { capture: false, missing: [`no desktop host for ${platform} yet (Linux first, docs/desktop.md#rollout)`] };
+  if (!hostSupported(platform)) return { capture: false, missing: [`no desktop host for ${platform} yet (Linux and macOS, docs/desktop.md#rollout)`] };
   if (!existsSync(SYSTEM_PYTHON)) return { capture: false, missing: ["/usr/bin/python3"] };
   let r: { gi: boolean; elements: Record<string, boolean>; portal: boolean; display: boolean; error?: string };
   try {

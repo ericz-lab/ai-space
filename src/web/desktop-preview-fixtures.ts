@@ -3,7 +3,7 @@ import { type DeskRecord, type DeskStatus, type Machine, machineState, mergeRece
 import type { MachineView } from "./DesktopViews.tsx";
 
 /**
- * The Desktop preview's fixed data (desktop-preview.tsx): five machines in every state a card can
+ * The Desktop preview's fixed data (desktop-preview.tsx): six machines in every state a card can
  * show, their recent sessions, a session's player info, and a plausible desktop drawn on the canvas.
  */
 
@@ -16,6 +16,7 @@ export const MACHINES: Machine[] = [
   { name: "ubuntu-studio", peer: "ubuntu-studio", enabled: true, health: "ok", link: "mesh-direct" },
   { name: "david", peer: "david", enabled: true, health: "ok", link: "mesh-relay" },
   { name: "thinkbook", peer: "thinkbook", enabled: false, health: "ok", link: "hub" },
+  { name: "office-pc", peer: "office-pc", enabled: true, health: "ok", link: "hub" },
   { name: "seoul", peer: "seoul", enabled: true, health: "down", link: "hub" },
 ];
 
@@ -34,7 +35,8 @@ const rec = (id: string, ago: number, long: number | undefined, reason?: string)
 const base: DeskStatus = { enabled: true, modes: ["video", "pictures"], missing: [], viewOnly: false, passphrase: false, idleMs: 30 * MIN, maxSessions: 2, active: 0, machines: [] };
 
 export const STATUSES: Record<string, DeskStatus | undefined> = {
-  "MacBook-Pro": { ...base, enabled: false, modes: [], platform: "darwin", missing: ["no desktop host for darwin yet (Linux first, docs/desktop.md#rollout)"], machines: MACHINES, recent: [] },
+  // This Mac: a supported system with the desktop not turned on, so its card says how (with the macOS grants).
+  "MacBook-Pro": { ...base, enabled: false, modes: [], platform: "darwin", supported: true, machines: MACHINES, recent: [] },
   "ubuntu-studio": {
     ...base,
     platform: "linux",
@@ -55,6 +57,8 @@ export const STATUSES: Record<string, DeskStatus | undefined> = {
     recent: [rec("d1", 26 * H, 12 * MIN, "screen locked"), rec("d2", 2 * D, 5 * MIN, "the sharing dialog was declined"), rec("d3", 6 * D, 2 * H, "locked by the viewer")],
   },
   thinkbook: undefined,
+  // A Windows peer that turned the desktop on: its system has no desktop host yet.
+  "office-pc": { ...base, modes: [], platform: "win32", supported: false, missing: ["no desktop host for win32 yet (Linux and macOS, docs/desktop.md#rollout)"], recent: [] },
   seoul: undefined,
 };
 
