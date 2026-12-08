@@ -1,16 +1,164 @@
 #!/bin/bash
 # Bare-repo hook for git-push deploys: <workspace>/repos/ai-space.git/hooks/post-receive (chmod +x).
-# Checks out main into the checkout the installed unit runs from (else the
-# workspace core/) and runs the installer, which installs deps, refreshes the
-# unit and restarts the service. The installer takes SPACE_HOME from the unit too.
-set -e
-unset GIT_DIR
-BARE=${SPACE_HOME:-$HOME/.ai-space}/repos/ai-space.git
-UNIT=$HOME/.config/systemd/user/ai-space.service
-WORK=$([ -f "$UNIT" ] && sed -n 's|^WorkingDirectory=||p' "$UNIT" | head -n1 || true)
-WORK=${WORK/#%h/$HOME}
-WORK=${WORK:-${SPACE_HOME:-$HOME/.ai-space}/core}
-mkdir -p "$WORK"
-git --git-dir="$BARE" --work-tree="$WORK" checkout -f main
-echo "  -> checked out main to $WORK"
-bash "$WORK/deploy/install.sh"
+# (That first line marks the hook as ai-space's own: deploy/update-hook.sh keeps such a copy current.)
+#
+# A push that moves main: check main out into the checkout the installed service runs from (the
+# systemd unit's or the LaunchAgent's WorkingDirectory, else the workspace's core/), run
+# deploy/install.sh (dependencies, the service unit, the restart), then wait until the Server here
+# answers /healthz with the id of this deploy, so the old process still answering is not taken for
+# the new one. When it does not: main goes back to the commit that ran before, that is checked out
+# and installed again, and the hook exits non-zero. The last line the pusher sees is
+#   ai-space deploy result: <ok|rolled-back|failed> commit=<pushed> running=<commit|none|unknown>
+# which `bun run deploy` (scripts/deploy.ts) reads: git push itself ignores a post-receive's status.
+# Everything is also appended to <workspace>/logs/deploy.log.
+#
+# Environment (the defaults suit a real machine): SPACE_HOME, SPACE_PORT, AI_SPACE_DEPLOY_TIMEOUT
+# (seconds to wait for the new Server after the installer returns, 90), AI_SPACE_DEPLOY_INTERVAL
+# (seconds between two probes, 1). Plain bash 3.2 (a Mac's /bin/bash), git, curl, sed.
+set -u
+# A pusher that hangs up must not stop a rollback halfway.
+trap '' HUP PIPE
+
+BARE="$(pwd -P)"
+unset $(git rev-parse --local-env-vars)
+git() { command git --git-dir="$BARE" "$@"; }
+
+ZERO=0000000000000000000000000000000000000000
+OLD="" NEW="" LINES=0
+if [ ! -t 0 ]; then
+  while read -r old new ref; do
+    LINES=$((LINES + 1))
+    [ "$ref" = refs/heads/main ] && { OLD=$old; NEW=$new; }
+  done
+fi
+if [ "$LINES" -eq 0 ]; then
+  # Run by hand, with nothing on stdin: deploy main as it is.
+  NEW="$(git rev-parse --verify -q refs/heads/main || true)"
+elif [ -z "$NEW" ]; then
+  echo "ai-space deploy: main did not move; nothing deployed"
+  exit 0
+fi
+if [ -z "$NEW" ] || [ "$NEW" = "$ZERO" ]; then
+  echo "ai-space deploy: there is no main to deploy; nothing changed" >&2
+  exit 1
+fi
+
+# Where the service runs from, and its workspace.
+UNIT="$HOME/.config/systemd/user/ai-space.service"
+PLIST="$HOME/Library/LaunchAgents/ai.space.server.plist"
+WORK="" UNIT_HOME=""
+plist_value() {
+  sed -n "s|.*<key>$1</key><string>\\([^<]*\\)</string>.*|\\1|p" "$PLIST" | head -n 1 | sed 's/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g'
+}
+if [ -f "$UNIT" ]; then
+  WORK="$(sed -n 's|^WorkingDirectory=||p' "$UNIT" | head -n 1)"
+  WORK="${WORK/#%h/$HOME}"
+  UNIT_HOME="$(sed -n 's|^Environment=SPACE_HOME=||p' "$UNIT" | head -n 1)"
+  UNIT_HOME="${UNIT_HOME/#%h/$HOME}"
+elif [ -f "$PLIST" ]; then
+  WORK="$(plist_value WorkingDirectory)"
+  UNIT_HOME="$(plist_value SPACE_HOME)"
+fi
+WS="${SPACE_HOME:-${UNIT_HOME:-$HOME/.ai-space}}"
+export SPACE_HOME="$WS"
+WORK="${WORK:-$WS/core}"
+PORT="${SPACE_PORT:-}"
+[ -z "$PORT" ] && [ -f "$WS/.env" ] && PORT="$(sed -n 's/^SPACE_PORT=//p' "$WS/.env" | head -n 1 | tr -d "\"' \r")"
+PORT="${PORT:-8700}"
+TIMEOUT="${AI_SPACE_DEPLOY_TIMEOUT:-90}"
+INTERVAL="${AI_SPACE_DEPLOY_INTERVAL:-1}"
+LOG="$WS/logs/deploy.log"
+mkdir -p "$WORK" "$WS/logs"
+
+# Everything to the pusher and to the log. GNU tee stops at a closed pipe unless told (-p).
+TEE_P=""
+echo | tee -p /dev/null >/dev/null 2>&1 && TEE_P="-p"
+exec > >(tee $TEE_P -a "$LOG") 2>&1
+echo "== $(date '+%Y-%m-%d %H:%M:%S %z') deploy ${NEW:0:12} into $WORK"
+
+short() { [ -n "$1" ] && echo "${1:0:12}" || echo "-"; }
+
+# What answers on the port now: its commit, "unknown" when it names none, "none" when nothing answers.
+running() {
+  local body
+  body="$(curl -fsS --max-time 3 "http://127.0.0.1:$PORT/healthz" 2>/dev/null)" || { echo none; return; }
+  local c
+  c="$(printf '%s' "$body" | sed -n 's/.*"commit":"\([^"]*\)".*/\1/p')"
+  echo "${c:-unknown}"
+}
+
+# Healthy: /healthz answers with this deploy's id. An answer naming another id is the process
+# before, still up; an answer naming none is code from before /healthz named its deploy, which
+# answering is all it can say.
+wait_healthy() {
+  local id="$1" deadline body
+  deadline=$(( $(date +%s) + TIMEOUT ))
+  while :; do
+    if body="$(curl -fsS --max-time 3 "http://127.0.0.1:$PORT/healthz" 2>/dev/null)"; then
+      case "$body" in
+        *"\"deploy\":\"$id\""*) return 0 ;;
+        *'"deploy":'*) ;;
+        *) return 0 ;;
+      esac
+    fi
+    [ "$(date +%s)" -ge "$deadline" ] && return 1
+    sleep "$INTERVAL"
+  done
+}
+
+# Check out main, mark the checkout with the commit and a fresh deploy id (the Server reports both
+# on /healthz, src/space/version.ts), install, wait. Returns 0 when the Server came up healthy.
+install_main() {
+  local commit="$1" id
+  id="$(date +%s)-$$-$RANDOM"
+  git --work-tree="$WORK" checkout -f -q main || { echo "  !! checkout of $(short "$commit") failed"; return 1; }
+  printf 'commit=%s\ndeploy=%s\n' "$commit" "$id" > "$WORK/.deploy"
+  echo "  -> checked out $(short "$commit") to $WORK"
+  if ! bash "$WORK/deploy/install.sh"; then
+    echo "  !! deploy/install.sh failed for $(short "$commit")"
+    return 1
+  fi
+  echo "  -> waiting up to ${TIMEOUT}s for 127.0.0.1:$PORT/healthz to answer as $(short "$commit")"
+  if ! wait_healthy "$id"; then
+    echo "  !! no healthy answer from $(short "$commit") within ${TIMEOUT}s (answering now: $(short "$(running)"))"
+    return 1
+  fi
+  return 0
+}
+
+# The commit that ran before: the one the last deploy wrote down, else what main was before this
+# push (a deploy by the older hook wrote nothing down).
+PREV="$(sed -n 's/^commit=//p' "$WORK/.deploy" 2>/dev/null | head -n 1)"
+[ -z "$PREV" ] && [ -n "$OLD" ] && [ "$OLD" != "$ZERO" ] && PREV="$OLD"
+[ "$PREV" = "$NEW" ] && PREV=""
+if [ -n "$PREV" ] && ! git cat-file -e "$PREV^{commit}" 2>/dev/null; then
+  echo "  !! the commit that ran before ($(short "$PREV")) is not in $BARE; no rollback is possible"
+  PREV=""
+fi
+
+if install_main "$NEW"; then
+  echo "ai-space deploy: $(short "$NEW") is running and healthy on 127.0.0.1:$PORT (log: $LOG)"
+  echo "ai-space deploy result: ok commit=$NEW running=$NEW"
+  exit 0
+fi
+
+if [ -z "$PREV" ]; then
+  echo "ai-space deploy: FAILED. $(short "$NEW") did not come up healthy and there is no earlier commit to go back to (a first install)."
+  echo "ai-space deploy: answering on 127.0.0.1:$PORT now: $(running). Log: $LOG"
+  echo "ai-space deploy result: failed commit=$NEW running=$(running)"
+  exit 2
+fi
+
+echo "ai-space deploy: $(short "$NEW") failed; rolling back to $(short "$PREV")"
+# main names what runs: the next push starts from it, and `git ls-remote` tells the pusher.
+git update-ref -m "ai-space deploy: roll back $(short "$NEW")" refs/heads/main "$PREV"
+if install_main "$PREV"; then
+  echo "ai-space deploy: FAILED. $(short "$NEW") did not come up healthy; rolled back, $(short "$PREV") is running and healthy again and main on this machine points at it."
+  echo "ai-space deploy: log: $LOG"
+  echo "ai-space deploy result: rolled-back commit=$NEW running=$PREV"
+  exit 1
+fi
+echo "ai-space deploy: FAILED. $(short "$NEW") did not come up healthy, and the rollback to $(short "$PREV") did not either."
+echo "ai-space deploy: answering on 127.0.0.1:$PORT now: $(running); checked out in $WORK: $(short "$PREV"). Log: $LOG"
+echo "ai-space deploy result: failed commit=$NEW running=$(running)"
+exit 2
