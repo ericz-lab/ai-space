@@ -151,10 +151,11 @@ export default function SettingsStatus() {
                 <span className="svc-ico">🕸</span>
                 <span className="svc-name">{n.name}</span>
                 <span className="svc-peer">{self ? t("settings.meshSelf") : n.addresses.find((a) => !a.includes(":")) ?? n.addresses[0] ?? ""}</span>
-                {/* Online is the dot; for another node the word is how traffic goes now: direct, relayed or idle. */}
-                <span className={`status ${!n.online ? "down" : n.path === "relay" ? "paused" : n.path === "idle" ? "archived" : "ok"}`}>
+                {/* Online is the word for this machine; for another node it is how traffic goes now: direct, relayed or idle.
+                    An offline node is grey, not red: a laptop or phone that sleeps is not a fault. Relayed is amber, worth a look. */}
+                <span className={`status ${!n.online || n.path === "idle" ? "archived" : n.path === "relay" ? "paused" : "ok"}`}>
                   <i />
-                  {!n.online ? t("status.down") : self || !n.path ? t("status.up") : t(`mesh.${n.path}`)}
+                  {!n.online ? t("mesh.offline") : self || !n.path ? t("status.up") : t(`mesh.${n.path}`)}
                 </span>
               </div>
             );
