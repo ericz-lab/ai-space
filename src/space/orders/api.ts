@@ -1,7 +1,9 @@
 import type { DelegationView } from "../agents/delegation-view.ts";
+import type { ChatFeatures } from "../runtimes/types.ts";
 import type { TeamStore } from "../team/store.ts";
 import { ImportError, importOrders } from "./import.ts";
-import type { OrdersService } from "./service.ts";
+import { scheduleView } from "./schedules.ts";
+import type { LeadView, OrdersService } from "./service.ts";
 import type { OrdersStore } from "./store.ts";
 import { MAX_IMAGE_BYTES, type Order, OrdersError, type Topic, orderLabel, orderUrl } from "./types.ts";
 
@@ -9,18 +11,25 @@ import { MAX_IMAGE_BYTES, type Order, OrdersError, type Topic, orderLabel, order
  * HTTP surface of the orders (docs/orders.md), the owner's only: an app's token or any other
  * credential is refused (403), and so is a write from another site's page (`guardBrowserWrites`).
  *
- *   GET    /api/orders?archived=1          { topics, sorting, settings, channels, full, director }: topics most recently active first
- *   POST   /api/orders                     { text, id?, via?, topic?, model?, image?: { mediaType, data } } a typed order (the page)
+ *   GET    /api/orders?archived=1          { topics, sorting, settings, channels, full, director, capabilities }: topics most recently active first
+ *   POST   /api/orders                     { text, id?, via?, topic?, model?, to?, mode?, effort?, when?, image?: { mediaType, data } } a typed order (the page)
  *   GET    /api/orders/settings            { topicDays, notify } and the notify channels
  *   PUT    /api/orders/settings            { topicDays?, notify? }
  *   GET    /api/orders/topics/:id          one topic with its orders (and an imported room's transcript)
- *   PATCH  /api/orders/topics/:id          { title?, archived?, model? } (model: null = the Director's setting)
+ *   PATCH  /api/orders/topics/:id          { title?, archived?, model?, mode?, effort? } (null: back to the lead's setting)
  *   GET    /api/orders/:id                 one order and its topic (a deep link's target)
  *   DELETE /api/orders/:id                 the order and its screenshot's file
  *   POST   /api/orders/:id/move            { topic } or { title } (a new topic); nothing is started
- *   POST   /api/orders/:id/resend          hand the order to its topic's Director again
+ *   POST   /api/orders/:id/resend          hand the order to its topic's lead again
+ *   POST   /api/orders/:id/now             a waiting (queued) order into the running turn now, or a turn started; 409 when not waiting
  *   GET    /api/orders/:id/image           the screenshot, to the owner only, never cached
  *   POST   /api/orders/import              { kind: decree | hive, from?, images?, machine?, hiveMachine?, dryRun? } → { report } (import.ts)
+ *   GET    /api/orders/schedules           { schedules } (schedules.ts)
+ *   POST   /api/orders/schedules           { title, text, to?, model?, schedule, into?, enabled? } → { schedule }
+ *   POST   /api/orders/schedules/propose   { text, timezone } → { proposal: { title, text, schedule, nextAt } }, 422 when no time was understood
+ *   PATCH  /api/orders/schedules/:id       any of the fields above → { schedule }
+ *   DELETE /api/orders/schedules/:id
+ *   POST   /api/orders/schedules/:id/run   its order now, whatever its time → { order }
  *
  * The capture target `space/order` is not a route here: it is the bus's built-in capability
  * (`captureHandler`), reached through `POST /api/capture/text|image?to=space/order` like any target.
@@ -44,12 +53,14 @@ export type OrdersApiOptions = {
   imports?: { dataDir: string; spaceName: string; fetch?: typeof fetch };
   /** The runtime a new Director conversation starts on without a model, for the page's Default (docs/orders.md#the-model-of-a-topic). */
   directorRuntime?: () => string;
+  /** What each runtime's chat does with plan mode, effort and an added message, by runtime name (`chatFeatures`). */
+  capabilities?: () => Record<string, ChatFeatures>;
 };
 
 /** The page's typed order: words, and a pasted picture as base64 (about 4/3 of the picture's cap). */
 const MAX_TYPED_BODY = Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 64 * 1024;
 
-export function topicView(t: Topic, extra: { orders?: number; asking?: string[]; delegations?: DelegationView[]; full?: boolean; runtime?: string } = {}) {
+export function topicView(t: Topic, extra: { lead: LeadView; queued?: number; orders?: number; asking?: string[]; delegations?: DelegationView[]; full?: boolean; runtime?: string }) {
   return {
     id: t.id,
     title: t.title,
@@ -61,6 +72,12 @@ export function topicView(t: Topic, extra: { orders?: number; asking?: string[];
     lastActiveAt: new Date(t.lastActiveAt).toISOString(),
     archived: t.archived,
     model: t.model,
+    // Who leads the topic (the Director, or the member it was given to), its mode and effort for the next turns.
+    lead: extra.lead,
+    mode: t.mode,
+    effort: t.effort,
+    // Waiting orders that were queued for the next turn.
+    queued: extra.queued ?? 0,
     // The runtime its conversation runs on: a model for the topic must be one of this runtime's.
     ...(extra.runtime ? { runtime: extra.runtime } : {}),
     ...(extra.orders !== undefined ? { orders: extra.orders } : {}),
@@ -85,6 +102,8 @@ export function orderView(o: Order) {
     url: orderUrl(o.id),
     /** Sorted, and no turn has taken it yet. */
     waiting: o.topicId !== null && o.runId === null,
+    /** Waiting for the running turn's end rather than steered into it (`when: "queue"`). */
+    queued: o.queued && o.runId === null,
   };
 }
 
@@ -108,7 +127,14 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
   };
   const settingsView = () => ({ ok: true, settings: service.settings(), channels: opts.channels?.() ?? [] });
   /** A topic as the page lists it: its orders' count, what it waits on, its delegations, whether full permission is in force. */
-  const listed = (t: Topic, orders: number) => topicView(t, { orders, asking: service.asking(t), full: service.full(t), runtime: service.sessionRuntime(t), ...(t.sessionId && opts.delegations ? { delegations: opts.delegations(t.sessionId) } : {}) });
+  const listed = (t: Topic, orders: number) => topicView(t, { lead: service.leadView(t), queued: store.queuedCount(t.id), orders, asking: service.asking(t), full: service.full(t), runtime: service.sessionRuntime(t), ...(t.sessionId && opts.delegations ? { delegations: opts.delegations(t.sessionId) } : {}) });
+  /** A topic named beside something else (an order, a patch): its lead and what it is, without its activity. */
+  const plain = (t: Topic) => topicView(t, { lead: service.leadView(t), queued: store.queuedCount(t.id), runtime: service.sessionRuntime(t) });
+  const body = async (req: Request) => {
+    const b = (await req.json().catch(() => null)) as unknown;
+    if (!b || typeof b !== "object" || Array.isArray(b)) throw new OrdersError(400, "the body must be a JSON object");
+    return b as Record<string, unknown>;
+  };
   /** The Director's setting, which a topic without a model of its own follows: its team model, or the runtime it starts on. */
   const director = () => {
     const model = opts.team.director().model;
@@ -120,7 +146,7 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
       GET: owner((req) => {
         const archived = new URL(req.url).searchParams.get("archived") === "1";
         const topics = store.topics({ archived }).map((t) => listed(t, store.ofTopic(t.id).length));
-        return json({ ...settingsView(), topics, sorting: service.sortingCount(), full: opts.team.director().permission === "full", director: director() });
+        return json({ ...settingsView(), topics, sorting: service.sortingCount(), full: opts.team.director().permission === "full", director: director(), capabilities: opts.capabilities?.() ?? {} });
       }),
       POST: owner(async (req) => {
         if (Number(req.headers.get("content-length") ?? 0) > MAX_TYPED_BODY) return error(413, "the order is too large");
@@ -142,7 +168,12 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
         const topic = body.topic === undefined || body.topic === null ? undefined : Number(body.topic);
         if (topic !== undefined && !Number.isInteger(topic)) return error(400, "topic must be a topic id");
         if (body.model !== undefined && body.model !== null && typeof body.model !== "string") return error(400, "model must be one of this Space's chat models");
+        if (body.to !== undefined && body.to !== null && typeof body.to !== "string") return error(400, "to must be the role of a team member");
         const { order, created } = await service.submit({
+          ...(typeof body.to === "string" ? { to: body.to } : {}),
+          ...(body.mode !== undefined ? { mode: body.mode as "plan" | null } : {}),
+          ...(body.effort !== undefined ? { effort: body.effort as string | null } : {}),
+          ...(body.when !== undefined ? { when: body.when as "now" } : {}),
           text: typeof body.text === "string" ? body.text : "",
           ...(typeof body.id === "string" ? { clientId: body.id } : {}),
           via: typeof body.via === "string" ? body.via : "type",
@@ -202,7 +233,7 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
         const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
         if (!body || typeof body !== "object") return error(400, "the body must be JSON { title?, archived?, model? }");
         const t = service.renameTopic(idOf(req), body);
-        return json({ ok: true, topic: topicView(t, { runtime: service.sessionRuntime(t) }) });
+        return json({ ok: true, topic: plain(t) });
       }),
     },
 
@@ -211,7 +242,7 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
         const o = store.get(idOf(req));
         if (!o) return error(404, `unknown order ${req.params.id}`);
         const t = o.topicId === null ? undefined : store.topic(o.topicId);
-        return json({ ok: true, order: orderView(o), topic: t ? topicView(t) : null });
+        return json({ ok: true, order: orderView(o), topic: t ? plain(t) : null });
       }),
       DELETE: owner(async (req) => {
         if (!(await store.remove(idOf(req)))) return error(404, `unknown order ${req.params.id}`);
@@ -234,6 +265,36 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
         service.resend(idOf(req));
         return json({ ok: true });
       }),
+    },
+
+    "/api/orders/:id/now": {
+      POST: owner((req) => {
+        service.releaseNow(idOf(req));
+        return json({ ok: true });
+      }),
+    },
+
+    // Scheduled orders (docs/orders.md#scheduled-orders). Literal paths, so they never read as an order's id.
+    "/api/orders/schedules": {
+      GET: owner(() => json({ ok: true, schedules: service.schedules().map(scheduleView) })),
+      POST: owner(async (req) => json({ ok: true, schedule: scheduleView(await service.createSchedule(await body(req))) }, 201)),
+    },
+    "/api/orders/schedules/propose": {
+      POST: owner(async (req) => {
+        const b = await body(req);
+        const p = await service.propose(b.text, b.timezone);
+        return json({ ok: true, proposal: { title: p.title, text: p.text, schedule: p.schedule, nextAt: new Date(p.nextAt).toISOString() } });
+      }),
+    },
+    "/api/orders/schedules/:id": {
+      PATCH: owner(async (req) => json({ ok: true, schedule: scheduleView(await service.patchSchedule(idOf(req), await body(req))) })),
+      DELETE: owner((req) => {
+        service.removeSchedule(idOf(req));
+        return json({ ok: true });
+      }),
+    },
+    "/api/orders/schedules/:id/run": {
+      POST: owner(async (req) => json({ ok: true, order: orderView(await service.runSchedule(idOf(req))) })),
     },
 
     "/api/orders/:id/image": {

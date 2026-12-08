@@ -43,6 +43,16 @@ export function lastWords(text: string, max = 200): string {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
+/**
+ * Whether the reply's last non-empty line (status line taken out) ends with a question mark, `?` or
+ * `？`, after any closing emphasis, quote or bracket: read as the agent waiting for the person when it
+ * wrote no status line (docs/orders.md#the-command-desk-as-built).
+ */
+export function endsWithQuestion(text: string): boolean {
+  const last = lastLine(stripStatus(text));
+  return last !== undefined && /[?？][\s*_"'”’」』）)\]]*$/.test(last);
+}
+
 function lastLine(text: string): string | undefined {
   const lines = text.split("\n").filter((l) => l.trim());
   return lines[lines.length - 1];

@@ -7,19 +7,36 @@
 export const TOPIC_STATES = ["working", "needs-you", "done", "failed"] as const;
 export type TopicState = (typeof TOPIC_STATES)[number];
 
-/** How an order reached its topic: the model's decision, the fallback when the model gave none, the person, or an import of the old path (orders/import.ts). */
-export type RoutedBy = "model" | "fallback" | "person" | "import";
+/**
+ * How an order reached its topic: the model's decision, the fallback when the model gave none, the
+ * person (a topic named, or a member chosen as the lead of a new one), a scheduled order's own topic,
+ * or an import of the old path (orders/import.ts).
+ */
+export type RoutedBy = "model" | "fallback" | "person" | "schedule" | "import";
 
-export const ORDER_VIA = ["voice", "type", "screenshot", "share", "pick", "paste"] as const;
+export const ORDER_VIA = ["voice", "type", "screenshot", "share", "pick", "paste", "schedule"] as const;
 export type OrderVia = (typeof ORDER_VIA)[number];
+
+/** A topic's mode for its next turns: `plan` sends the `plan` permission mode instead of the lead's (docs/orders.md#the-command-desk-as-built). */
+export const TOPIC_MODES = ["plan"] as const;
+export type TopicMode = (typeof TOPIC_MODES)[number];
 
 export type Topic = {
   id: number;
   title: string;
-  /** The Director's session for this topic; null until its first turn reported one. */
+  /** The lead's session for this topic; null until its first turn reported one. */
   sessionId: string | null;
-  /** The newest Director run on this topic (started by the service or by the person in the chat). */
+  /** The newest run of the lead on this topic (started by the service or by the person in the chat). */
   runId: string | null;
+  /**
+   * The topic's lead: the agent whose conversation the topic is, `<app>/<agent>` of this Space, a team
+   * member's; null for the Director (`space/director`). Only the Director's topics are sorting candidates.
+   */
+  agent: string | null;
+  /** `plan`: the next turns run in plan mode; null: the lead's permission. */
+  mode: TopicMode | null;
+  /** The effort the next turns run with (one of `CHAT_EFFORTS`); null: the runtime's default. */
+  effort: string | null;
   createdAt: number;
   lastActiveAt: number;
   state: TopicState;
@@ -50,6 +67,10 @@ export type Order = {
   routedBy: RoutedBy | null;
   /** The model the person chose in New order; it becomes its topic's model when the order is sorted. */
   model: string | null;
+  /** Given with `when: "queue"`: not steered into a running turn; it starts the next one (cleared when taken). */
+  queued: boolean;
+  /** The mode and effort the person chose with the order, for the topic it lands in (a key present: set; null: cleared). */
+  topicSettings: { mode?: TopicMode | null; effort?: string | null } | null;
 };
 
 export type OrdersSettings = {
@@ -65,8 +86,10 @@ export const MAX_TOPIC_DAYS = 30;
 
 /** The model tag of the sorting call; the basic tier unless Settings → Models overrides it for `space`. */
 export const ORDERS_TOPIC_TAG = "orders.topic";
+/** The model tag of a scheduled order's proposal (the words read for their timing); the basic tier unless overridden. */
+export const ORDERS_SCHEDULE_TAG = "orders.schedule";
 /** ai-space's own model layers, as an app's manifest `model:` section would give them (docs/model.md#app-models). */
-export const SPACE_MODEL_SPEC = { tags: { [ORDERS_TOPIC_TAG]: "basic" } };
+export const SPACE_MODEL_SPEC = { tags: { [ORDERS_TOPIC_TAG]: "basic", [ORDERS_SCHEDULE_TAG]: "basic" } };
 
 /** At most this many candidate topics go to the sorting call. */
 export const MAX_CANDIDATES = 20;

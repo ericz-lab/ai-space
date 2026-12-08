@@ -19,8 +19,9 @@ import { ChatService, ChatStore, createChatRoutes } from "./space/chat/index.ts"
 import { buildWidget } from "./web/chat-widget/build.ts";
 import { RuntimeRegistry, loadRuntimes } from "./space/runtimes/index.ts";
 import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
+import { chatFeatures } from "./space/runtimes/types.ts";
 import { Bus, BusStore, Consumers, SPACE_BUS_SPEC, capabilityCaller, createBusRoutes, isConsumerKey } from "./space/bus/index.ts";
-import { DIRECTOR_ID, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createOrdersRoutes } from "./space/orders/index.ts";
+import { DIRECTOR_ID, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createOrdersRoutes } from "./space/orders/index.ts";
 import { TeamStore } from "./space/team/store.ts";
 import { createTeamRoutes } from "./space/team/api.ts";
 import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
@@ -226,7 +227,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const model = new ModelService({ store: modelStore, runtimes, maxConcurrency: config.model.maxConcurrency, health: runtimeHealth, gateway: { link: modelGateway.link } });
   // Per app and tag, when a call names no model (docs/model.md#app-models): panel overrides, the manifest, then the default above.
   const appModels = new AppModels(store.db, {
-    // ai-space's own calls by tag (docs/orders.md#topics): the orders' topic call runs on the basic tier unless overridden.
+    // ai-space's own calls by tag (docs/orders.md#topics): the orders' topic call and a scheduled order's proposal run on the basic tier unless overridden.
     manifest: (app) => (app === SPACE_APP ? SPACE_MODEL_SPEC : registry.get(app)?.manifest.model),
     fallback: appDefaultModel,
     runnable: (m) => {
@@ -689,9 +690,16 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Orders (docs/orders.md): the built-in capture target `space/order`, topics sorted by one model call, and turns
   // of the Director (`space/director`) started in process through the chat route, as the Fix Engineer's are.
   const ordersStore = new OrdersStore(store.db, { dataDir: ws.data });
-  // A session an order topic points at outlives the chat sessions' retention.
-  sessions.exempt((agent) => (agent === DIRECTOR_ID ? ordersStore.pinnedSessions() : []));
+  // A session an order topic points at outlives the chat sessions' retention, for the agent that leads the topic.
+  sessions.exempt((agent) => ordersStore.pinnedSessions(agent));
   const sessionRoute = (agentRoutes["/api/agents/:app/:agent/sessions/:sid"] as { GET: Parameters<typeof localFixer>[0] }).GET;
+  /** An agent of this Space: a built-in one, or an app's (a delegate, a topic's lead). */
+  const agentExists = (id: string) => {
+    const [app, name] = id.split("/");
+    if (app === SPACE_APP) return builtinAgentViews().some((v) => v.id === id);
+    return Boolean(registry.get(app ?? "")?.manifest.agents.some((a) => a.name === name));
+  };
+  const agentsRoute = (agentRoutes["/api/agents"] as { GET: (r: Request) => Promise<Response> }).GET;
   // Delegation (docs/orders.md#delegation): a Director turn hands work to a team member through the same chat route.
   // A member on another machine runs through the peer client, in process (docs/orders.md#on-another-machine).
   const delegateMachines = peerMachines(peers, () => connectionPeers.status());
@@ -701,11 +709,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     runs: agentRuns,
     chat: chatRoute,
     machines: delegateMachines,
-    agentExists: (id) => {
-      const [app, name] = id.split("/");
-      if (app === SPACE_APP) return builtinAgentViews().some((v) => v.id === id);
-      return Boolean(registry.get(app ?? "")?.manifest.agents.some((a) => a.name === name));
-    },
+    agentExists,
     orders: {
       of: (session) => {
         const topic = ordersStore.topicOfSession(session);
@@ -727,7 +731,22 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     delegations,
     modelOptions: chatModelOptions,
     // A topic's conversation keeps its runtime: the chat route refuses another one on a session.
-    sessionRuntime: (sid) => sessions.get(DIRECTOR_ID, sid)?.runtime ?? undefined,
+    sessionRuntime: (sid, agent) => sessions.get(agent, sid)?.runtime ?? undefined,
+    // A topic led by a member (docs/orders.md#the-command-desk-as-built): its agent must be here; the runtime its
+    // new conversation starts on is what the agent list says, and each runtime's chat features grey plan and effort.
+    agentExists,
+    agentRuntime: async (agent) => {
+      const res = await agentsRoute(new Request("http://space.local/api/agents?icons=manifest"));
+      return res.ok ? ((await res.json()) as { agents: { id: string; runtime?: string }[] }).agents.find((a) => a.id === agent)?.runtime : undefined;
+    },
+    chatFeatures: (runtime) => {
+      const r = runtimes.get(runtime);
+      return r ? chatFeatures(r) : undefined;
+    },
+    propose: async (prompt, system, signal) => {
+      const r = await model.run(SPACE_APP, { prompt, system, model: appModels.resolve(SPACE_APP, ORDERS_SCHEDULE_TAG).model, mode: "slim", tag: ORDERS_SCHEDULE_TAG, tools: [], timeoutMs: PROPOSE_TIMEOUT_MS, maxTokens: 400, thinking: 0 }, signal).catch(() => undefined);
+      return r?.outcome.ok ? r.outcome.text : undefined;
+    },
     store: ordersStore,
     team,
     runs: agentRuns,
@@ -736,8 +755,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       const r = await model.run(SPACE_APP, { prompt, system, model: appModels.resolve(SPACE_APP, ORDERS_TOPIC_TAG).model, mode: "slim", tag: ORDERS_TOPIC_TAG, tools: [], timeoutMs: SORT_TIMEOUT_MS, maxTokens: 300, thinking: 0 }, signal).catch(() => undefined);
       return r?.outcome.ok ? r.outcome.text : undefined;
     },
-    messages: async (sid) => {
-      const res = await sessionRoute(Object.assign(new Request(`http://space.local/api/agents/${DIRECTOR_ID}/sessions/${encodeURIComponent(sid)}`), { params: { app: SPACE_APP, agent: "director", sid } }));
+    messages: async (sid, agent) => {
+      const [app, name] = [agent.slice(0, agent.indexOf("/")), agent.slice(agent.indexOf("/") + 1)];
+      const res = await sessionRoute(Object.assign(new Request(`http://space.local/api/agents/${agent}/sessions/${encodeURIComponent(sid)}`), { params: { app, agent: name, sid } }));
       return res.ok ? ((await res.json()) as { messages: { role: string; text: string }[] }).messages : [];
     },
     publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
@@ -890,7 +910,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // The direct origin's probe (docs/router.md#the-direct-origin): through the router only, CORS for the panels allowed to ask.
       ["public", createDirectProbeRoutes({ spaceId: packageStore.spaceId, routerKey, allowed: directOriginRule({ connections: () => packageConnections.list(), panelHost: config.router.panelHost, extra: config.router.direct?.origins }) })],
       ["owner", feedbackRoutes],
-      ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_ID)?.runtime ?? "" })],
+      ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_ID)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])) })],
       ["owner", createTeamRoutes({
         team,
         callerApp,

@@ -13,6 +13,7 @@ import { BusStore } from "../bus/store.ts";
 import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import { claudeOnly } from "../runtimes/registry.ts";
+import { chatFeatures } from "../runtimes/types.ts";
 import { fakeLiveBin } from "../runtimes/testing-live.ts";
 import { Store } from "../scheduler/store.ts";
 import { TeamStore } from "../team/store.ts";
@@ -49,11 +50,16 @@ beforeAll(async () => {
   sessions = new SessionStore(db, 2);
   team = new TeamStore(db);
   store = new OrdersStore(db, { dataDir: join(home, "data") });
-  sessions.exempt((agent) => (agent === DIRECTOR_ID ? store.pinnedSessions() : []));
+  sessions.exempt((agent) => store.pinnedSessions(agent));
   const routes = createAgentRoutes({ ws: workspacePaths(home), registry: new AppRegistry(), layout: new LayoutStore(db), sessions, runtimes, runs, teamModel: (agent) => team.byAgent(agent)?.model });
   const chat = (routes["/api/agents/:app/:agent/chat"] as { POST: (r: Request & { params: Record<string, string> }) => Promise<Response> }).POST;
   let n = 0;
   service = new OrdersService({
+    chatFeatures: (rt) => {
+      const r = runtimes.get(rt);
+      return r ? chatFeatures(r) : undefined;
+    },
+    sessionRuntime: (sid, agent) => sessions.get(agent, sid)?.runtime ?? undefined,
     store,
     team,
     runs,
@@ -141,6 +147,49 @@ describe("the Director on the chat route", () => {
     await service.idle();
     expect(store.ofTopic(3).map((o) => o.runId)).toEqual([runId, runId]);
   });
+});
+
+describe("a topic led by the Engineer on the chat route", () => {
+  const ENGINEER = "space/engineer";
+  test("its turns run as the Engineer, plain, in plan mode with an effort; a follow-up is steered in; an approval waits for the person", async () => {
+    // The stand-in names a new conversation by FAKE_LIVE_SESSION: the Engineer's is its own.
+    process.env.FAKE_LIVE_SESSION = "engineer-session";
+    try {
+      const { order } = await service.submit({ clientId: crypto.randomUUID(), text: "hello engineer", to: "engineer", mode: "plan", effort: "high" });
+      const topicId = store.get(order.id)!.topicId!;
+      expect(store.topic(topicId)).toMatchObject({ agent: ENGINEER, mode: "plan", effort: "high" });
+      await until(() => !!store.get(order.id)?.runId);
+      const first = store.get(order.id)!.runId!;
+      await until(() => runs.get(first)?.status !== "running");
+      expect(runs.get(first)!.agent).toBe(ENGINEER);
+      expect(init(first)?.permissionMode).toBe("plan");
+      // Plain words (no order label), with the mode and effort the stand-in was started with.
+      expect(said(first)[0]).toMatch(/^echo: hello engineer \[pid \d+\] \[model \w+\] \[mode plan\] \[effort high\]$/);
+      await service.idle();
+      expect(store.topic(topicId)).toMatchObject({ sessionId: "engineer-session", state: "done" });
+      expect(sessions.list(ENGINEER).map((s) => s.sid)).toContain("engineer-session");
+      // Out of plan mode: the Engineer's own permission (Edit); a step that needs approval waits for the person.
+      service.renameTopic(topicId, { mode: null, effort: null });
+      await service.submit({ clientId: crypto.randomUUID(), text: "approve:rm old.log", topicId });
+      await until(() => store.topic(topicId)?.state === "needs-you");
+      const second = store.topic(topicId)!.runId!;
+      expect(init(second)?.permissionMode).toBe("acceptEdits");
+      const rid = linesOf(second).find((l) => l.type === "approval_request")!.id as string;
+      expect((await fetch(`${base}/api/agents/space/engineer/runs/${second}/approvals/${encodeURIComponent(rid)}`, { method: "POST", body: JSON.stringify({ decision: "allow" }) })).status).toBe(200);
+      await until(() => store.topic(topicId)?.state === "done");
+      // A follow-up while it works is steered into the running turn, plain.
+      await service.submit({ clientId: crypto.randomUUID(), text: "wait", topicId });
+      await until(() => store.topic(topicId)!.runId !== second && linesOf(store.topic(topicId)!.runId!).some((l) => l.type === "assistant"));
+      const third = store.topic(topicId)!.runId!;
+      await service.submit({ clientId: crypto.randomUUID(), text: "and the footer", topicId });
+      await until(() => runs.get(third)?.status !== "running");
+      expect(said(third)).toContain("heard: and the footer");
+      await service.idle();
+      expect(store.ofTopic(topicId).slice(-2).map((o) => o.runId)).toEqual([third, third]);
+    } finally {
+      delete process.env.FAKE_LIVE_SESSION;
+    }
+  }, 20_000);
 });
 
 describe("the capture target space/order", () => {

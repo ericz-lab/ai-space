@@ -1,7 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { DEFAULT_SETTINGS, EXT, MAX_TOPIC_DAYS, MIN_TOPIC_DAYS, type Order, type OrderVia, type OrdersSettings, type RoutedBy, type Topic, type TopicState } from "./types.ts";
+import { ScheduleStore } from "./schedules.ts";
+import { DEFAULT_SETTINGS, EXT, MAX_TOPIC_DAYS, MIN_TOPIC_DAYS, type Order, type OrderVia, type OrdersSettings, type RoutedBy, type Topic, type TopicMode, type TopicState } from "./types.ts";
 
 /**
  * The orders and their topics, in `space.db` (docs/orders.md#data): the shared handle,
@@ -65,15 +66,25 @@ const ADDED: [table: string, column: string, decl: string][] = [
   ["orders", "import_key", "TEXT"],
   ["order_topics", "model", "TEXT"],
   ["orders", "model", "TEXT"],
+  ["order_topics", "agent", "TEXT"],
+  ["order_topics", "mode", "TEXT"],
+  ["order_topics", "effort", "TEXT"],
+  ["orders", "queued", "INTEGER NOT NULL DEFAULT 0"],
+  ["orders", "topic_settings", "TEXT"],
 ];
 
-type TopicRow = { id: number; title: string; session_id: string | null; run_id: string | null; created_at: number; last_active_at: number; state: string; summary: string; archived: number; model: string | null };
-type OrderRow = { id: number; client_id: string; topic_id: number | null; text: string; via: string | null; image_path: string | null; image_mime: string | null; image_bytes: number | null; created_at: number; run_id: string | null; routed_by: string | null; model: string | null };
+/** The lead a topic without `agent` has. */
+const DIRECTOR = "space/director";
 
-export type NewOrder = { clientId: string; text: string; via?: OrderVia; image?: { bytes: Uint8Array; mime: string }; model?: string };
+type TopicRow = { id: number; title: string; session_id: string | null; run_id: string | null; created_at: number; last_active_at: number; state: string; summary: string; archived: number; model: string | null; agent: string | null; mode: string | null; effort: string | null };
+type OrderRow = { id: number; client_id: string; topic_id: number | null; text: string; via: string | null; image_path: string | null; image_mime: string | null; image_bytes: number | null; created_at: number; run_id: string | null; routed_by: string | null; model: string | null; queued: number | null; topic_settings: string | null };
+
+export type NewOrder = { clientId: string; text: string; via?: OrderVia; image?: { bytes: Uint8Array; mime: string }; model?: string; queued?: boolean; topicSettings?: Order["topicSettings"] };
 
 export class OrdersStore {
   readonly imageDir: string;
+  /** Scheduled orders (`order_schedules`, orders/schedules.ts). */
+  readonly schedules: ScheduleStore;
   private readonly now: () => number;
 
   constructor(
@@ -88,6 +99,7 @@ export class OrdersStore {
       if (!columns.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${decl}`);
     }
     db.exec(IMPORT_INDEXES);
+    this.schedules = new ScheduleStore(db, { now: this.now });
   }
 
   // ---------------------------------------------------------------- orders
@@ -109,10 +121,10 @@ export class OrdersStore {
     let row: OrderRow;
     try {
       row = this.db
-        .query<OrderRow, [string, string, string | null, string | null, string | null, number | null, number, string | null]>(
-          "INSERT INTO orders (client_id, text, via, image_path, image_mime, image_bytes, created_at, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
+        .query<OrderRow, [string, string, string | null, string | null, string | null, number | null, number, string | null, number, string | null]>(
+          "INSERT INTO orders (client_id, text, via, image_path, image_mime, image_bytes, created_at, model, queued, topic_settings) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
         )
-        .get(input.clientId, input.text, input.via ?? null, path, input.image?.mime ?? null, input.image?.bytes.byteLength ?? null, this.now(), input.model ?? null)!;
+        .get(input.clientId, input.text, input.via ?? null, path, input.image?.mime ?? null, input.image?.bytes.byteLength ?? null, this.now(), input.model ?? null, input.queued ? 1 : 0, input.topicSettings ? JSON.stringify(input.topicSettings) : null)!;
     } catch (e) {
       if (path) await rm(path, { force: true });
       // The same id arrived twice at once: the first one is the order.
@@ -159,10 +171,20 @@ export class OrdersStore {
     this.db.query("UPDATE orders SET topic_id = ?, routed_by = ? WHERE id = ?").run(topicId, by, id);
   }
 
-  /** The turn that took these orders. */
+  /** The turn that took these orders; a queued order taken is queued no more. */
   taken(ids: number[], runId: string | null): void {
-    const q = this.db.query("UPDATE orders SET run_id = ? WHERE id = ?");
+    const q = this.db.query("UPDATE orders SET run_id = ?, queued = 0 WHERE id = ?");
     this.db.transaction(() => ids.forEach((id) => q.run(runId, id)))();
+  }
+
+  /** A waiting order released from the queue (`POST /api/orders/:id/now`). */
+  unqueue(id: number): void {
+    this.db.query("UPDATE orders SET queued = 0 WHERE id = ?").run(id);
+  }
+
+  /** The number of a topic's waiting orders that were queued. */
+  queuedCount(topicId: number): number {
+    return this.db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM orders WHERE topic_id = ? AND run_id IS NULL AND queued = 1").get(topicId)?.n ?? 0;
   }
 
   /** Delete an order and its screenshot's file. */
@@ -176,9 +198,11 @@ export class OrdersStore {
 
   // ---------------------------------------------------------------- topics
 
-  addTopic(title: string): Topic {
+  /** A new topic; `agent` names its lead when that is not the Director. */
+  addTopic(title: string, agent: string | null = null): Topic {
     const now = this.now();
-    return topicOf(this.db.query<TopicRow, [string, number, number]>("INSERT INTO order_topics (title, created_at, last_active_at, state) VALUES (?, ?, ?, 'working') RETURNING *").get(title, now, now)!);
+    const lead = agent === DIRECTOR ? null : agent;
+    return topicOf(this.db.query<TopicRow, [string, number, number, string | null]>("INSERT INTO order_topics (title, created_at, last_active_at, state, agent) VALUES (?, ?, ?, 'working', ?) RETURNING *").get(title, now, now, lead)!);
   }
 
   topic(id: number): Topic | undefined {
@@ -186,15 +210,15 @@ export class OrdersStore {
     return row ? topicOf(row) : undefined;
   }
 
-  /** Topics, most recently active first; archived ones only when asked. */
-  topics(opts: { archived?: boolean; since?: number; limit?: number } = {}): Topic[] {
+  /** Topics, most recently active first; archived ones only when asked; with `director`, only the Director's. */
+  topics(opts: { archived?: boolean; since?: number; limit?: number; director?: boolean } = {}): Topic[] {
     const rows = this.db
-      .query<TopicRow, [number, number, number]>("SELECT * FROM order_topics WHERE archived = ? AND last_active_at >= ? ORDER BY last_active_at DESC, id DESC LIMIT ?")
+      .query<TopicRow, [number, number, number]>(`SELECT * FROM order_topics WHERE archived = ? AND last_active_at >= ?${opts.director ? " AND agent IS NULL" : ""} ORDER BY last_active_at DESC, id DESC LIMIT ?`)
       .all(opts.archived ? 1 : 0, opts.since ?? 0, opts.limit ?? 500);
     return rows.map(topicOf);
   }
 
-  /** The topic a Director session belongs to. */
+  /** The topic a session of its lead belongs to. */
   topicOfSession(sid: string): Topic | undefined {
     const row = this.db.query<TopicRow, [string]>("SELECT * FROM order_topics WHERE session_id = ?").get(sid);
     return row ? topicOf(row) : undefined;
@@ -205,13 +229,19 @@ export class OrdersStore {
     return row ? topicOf(row) : undefined;
   }
 
-  /** Sessions an unarchived topic points at: exempt from the chat sessions' retention. */
-  pinnedSessions(): string[] {
-    return this.db.query<{ session_id: string }, []>("SELECT session_id FROM order_topics WHERE archived = 0 AND session_id IS NOT NULL").all().map((r) => r.session_id);
+  /**
+   * Sessions an unarchived topic points at: exempt from the chat sessions' retention, for the agent
+   * that leads the topic (`agent` given), or for any lead.
+   */
+  pinnedSessions(agent?: string): string[] {
+    const rows = agent === undefined
+      ? this.db.query<{ session_id: string }, []>("SELECT session_id FROM order_topics WHERE archived = 0 AND session_id IS NOT NULL").all()
+      : this.db.query<{ session_id: string }, [string]>("SELECT session_id FROM order_topics WHERE archived = 0 AND session_id IS NOT NULL AND COALESCE(agent, 'space/director') = ?").all(agent);
+    return rows.map((r) => r.session_id);
   }
 
-  patchTopic(id: number, patch: Partial<Pick<Topic, "title" | "sessionId" | "runId" | "state" | "summary" | "archived" | "lastActiveAt" | "model">>): Topic | undefined {
-    const cols: Record<string, string> = { title: "title", sessionId: "session_id", runId: "run_id", state: "state", summary: "summary", archived: "archived", lastActiveAt: "last_active_at", model: "model" };
+  patchTopic(id: number, patch: Partial<Pick<Topic, "title" | "sessionId" | "runId" | "state" | "summary" | "archived" | "lastActiveAt" | "model" | "mode" | "effort">>): Topic | undefined {
+    const cols: Record<string, string> = { title: "title", sessionId: "session_id", runId: "run_id", state: "state", summary: "summary", archived: "archived", lastActiveAt: "last_active_at", model: "model", mode: "mode", effort: "effort" };
     const sets: string[] = [];
     const values: (string | number | null)[] = [];
     // `model: null` is a value (back to the Director's setting); only undefined leaves a column alone.
@@ -318,7 +348,31 @@ export class OrdersStore {
 }
 
 function topicOf(r: TopicRow): Topic {
-  return { id: r.id, title: r.title, sessionId: r.session_id, runId: r.run_id, createdAt: r.created_at, lastActiveAt: r.last_active_at, state: r.state as TopicState, summary: r.summary ?? "", archived: r.archived === 1, model: r.model ?? null };
+  return {
+    id: r.id,
+    title: r.title,
+    sessionId: r.session_id,
+    runId: r.run_id,
+    agent: r.agent ?? null,
+    mode: r.mode === "plan" ? (r.mode as TopicMode) : null,
+    effort: r.effort ?? null,
+    createdAt: r.created_at,
+    lastActiveAt: r.last_active_at,
+    state: r.state as TopicState,
+    summary: r.summary ?? "",
+    archived: r.archived === 1,
+    model: r.model ?? null,
+  };
+}
+
+function settingsOf(raw: string | null): Order["topicSettings"] {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Order["topicSettings"];
+    return v && typeof v === "object" ? v : null;
+  } catch {
+    return null;
+  }
 }
 
 function orderOf(r: OrderRow): Order {
@@ -335,5 +389,7 @@ function orderOf(r: OrderRow): Order {
     runId: r.run_id,
     routedBy: r.routed_by as RoutedBy | null,
     model: r.model ?? null,
+    queued: r.queued === 1,
+    topicSettings: settingsOf(r.topic_settings ?? null),
   };
 }
