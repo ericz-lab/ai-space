@@ -1,86 +1,96 @@
 # Orders
 
-The Orders window (口谕): orders given by voice from a client or typed here are sorted into topics, each topic one conversation of the built-in Director (`space/director`), who may delegate to team members.
+The Orders window (口谕): an agent command desk. Orders given by voice from a client or typed here are sorted into topics; each topic is one conversation of its lead (the built-in Director `space/director`, or a team member), who may delegate. Views: Topics (话题), Board (调度台), Scheduled (定时). Design: docs/orders.md#the-command-desk-page-as-built.
 
 ## Sub-features
 
-- orders-window: the dialog, list polled every 5 s while open, `src/web/Orders.tsx` (`Orders`)
-- order-box: typed order with an optional pasted or attached picture; inside a topic it adds to that topic, `src/web/Orders.tsx` (`OrderBox`); `POST /api/orders` in `src/space/orders/api.ts`
-- topics: list with state dot and mark (Working, Needs you, done, failed), Open / Archived filter, `src/web/Orders.tsx`; sorting in `src/space/orders/sort.ts`, state in `src/space/orders/service.ts`
-- topic-detail: its orders (time, via, screenshot), the Director's conversation, the live turn with approvals and Stop, delegations, `src/web/Orders.tsx` (`TopicDetail`), `src/web/ChatWork.tsx` (`RunSteps`, `DelegationStep`)
-- order-actions: Send again, Move to a new topic, Delete; topic Rename, Archive / Unarchive, Open in chat, `src/web/Orders.tsx`; routes `/api/orders/:id/resend|move`, `PATCH /api/orders/topics/:id`
-- orders-settings: look-back days and where "needs you" is notified, `src/web/Orders.tsx` (`OrdersSettings`); `/api/orders/settings`
-- team: members with title, summary, model, permission, switch; add a member, `src/web/Orders.tsx` (`TeamSection`); `src/space/team/api.ts` (`GET/PUT /api/team`)
-- order-link: `#order=<id>` opens the window on that order's topic and scrolls to what waits, `src/web/panel-link.ts` (`parsePanelLink`)
-- capture: the `space/order` capture target a client's spoken note posts to, `src/space/orders/api.ts` (capture handler), `src/space/bus/builtin.ts`
+- orders-window: the dialog, the three views, keys and the shortcut sheet, `src/web/Orders.tsx` (`Orders`, `ShortcutSheet`); list polled every 5 s while open
+- list: views, New order, search, topics grouped needs you / working / ended (today, earlier), unread, nested delegations, Open / Archived, `src/web/OrdersList.tsx`; rules in `src/web/orders-rules.ts`; sorting in `src/space/orders/sort.ts`
+- composer: attach, To / Mode / Model / Effort / Permission pills, `/` and `@` menus, steer and queue, queued chips, drafts, `src/web/OrdersComposer.tsx`; `POST /api/orders`, `PATCH /api/orders/topics/:id`, `POST /api/orders/:id/now`, `PUT /api/team`
+- topic: title bar (glyph, state, lead, plan, elapsed), conversation (never blank), live turn and Stop, Jump to latest, `src/web/OrdersConversation.tsx` (`TopicCentre`); the New order hero (`NewCentre`)
+- rail: folding cards Agents / Orders / Topic, order and topic actions, `src/web/OrdersRail.tsx`; routes `/api/orders/:id/resend|move`, `DELETE /api/orders/:id`, `PATCH /api/orders/topics/:id`
+- board: team strip, Needs you / Working / Done (24 h) cards, Stop, `src/web/OrdersBoard.tsx`
+- scheduled: propose, form, list, `src/web/OrdersSchedules.tsx`, `src/web/orders-schedule.ts`; `/api/orders/schedules*` in `src/space/orders/api.ts`
+- orders-settings and team: `src/web/Orders.tsx` (`OrdersSettings`, `TeamSection`); `/api/orders/settings`, `GET/PUT /api/team`
+- order-link: `#order=<id>` opens the window on that order's topic, `src/web/panel-link.ts`
+- capture: the `space/order` capture target, `src/space/orders/api.ts`, `src/space/bus/builtin.ts`
 
 ## How to get to it (user POV)
 
 - Home or library: the Orders built-in tile (`builtin:orders`). In a browser it opens a new tab at `/?page=orders`.
-- Links: `#orders` opens the window over the launcher; `#order=<id>` opens it on that order. A notification for a topic that needs you carries the order link.
+- Links: `#orders` opens the window over the launcher; `#order=<id>` opens it on that order.
 - Command box: type "Orders" / "口谕" and Enter.
-- Inside: Settings toggles the settings and Team panel; a topic row expands on click; Escape closes the window (not on its own page).
+- With no topics the window opens on New order (the hero).
+
+## Seeding data (no runtime needed)
+
+A fresh `up` has no topics and no signed-in runtime. To see the list, board and rail, add a member through the real route and insert rows with `bun:sqlite` into `<run folder>/space/data/space.db` (the run folder is printed by `up`). Tables: `order_topics` (`title, session_id, created_at, last_active_at` in ms, `state` working|needs-you|done|failed, `summary`, `agent` for a member lead, `mode`, `effort`), `orders` (`client_id` unique, `topic_id, text, via, created_at, run_id, routed_by, queued`), `delegations` (`from_agent, from_session` = the topic's `session_id`, `to_agent, to_role, to_title, run_id, state` running|waiting|done…, `permission, created_at, ended_at`), `delegation_notes` (`delegation_id, seq, at, kind` brief|result, `text`), `order_schedules` (`title, text, to_role, schedule` JSON, `"into"`, `enabled, next_at, last_at, last_order_id`). The page reads them on its next poll. Seeded sessions and runs do not exist on disk, so the console shows 404s for `/api/agents/.../sessions/<id>` and `/runs/<id>`; the centre then shows the orders and the summary with "The full conversation is not available on this machine".
+
+```bash
+curl -s -X PUT <url>/api/team -H 'content-type: application/json' \
+  -d '{"members":[{"role":"researcher","agent":"space/assistant","title":"Researcher","i18n":{"zh":{"title":"研究员"}},"summary":"Researches"},{"role":"engineer","permission":"full"}]}'
+```
 
 ## Driving it with control-space
 
-Run live against a fresh `up` (2026-12-07); every line works there:
+Run live against a fresh `up` (2026-12-08), one command at a time; every line works there:
 
 ```bash
-bun .claude/skills/verify-space/control-space.ts doctor
-bun .claude/skills/verify-space/control-space.ts lang en
+bun .claude/skills/verify-space/control-space.ts viewport 1440 900
+bun .claude/skills/verify-space/control-space.ts lang en              # lang reloads the panel: open the window again after it
 bun .claude/skills/verify-space/control-space.ts goto '#orders'
-bun .claude/skills/verify-space/control-space.ts wait-settle
-bun .claude/skills/verify-space/control-space.ts snapshot --within 'role=dialog[name="Orders"]'
-bun .claude/skills/verify-space/control-space.ts type 'role=textbox[name^="Give an order"]' 'Verification order: reply "noted" and do nothing else'   # typed, not sent
-bun .claude/skills/verify-space/control-space.ts click 'role=button[name="Archived"]'      # "No archived topics."
-bun .claude/skills/verify-space/control-space.ts click 'role=button[name="Open"]'
-bun .claude/skills/verify-space/control-space.ts click 'role=button[name="Settings"]'     # settings and the Team
-bun .claude/skills/verify-space/control-space.ts wait-settle                              # the Team loads after the click
-# Team: add a member, then remove it through the native confirm() (no model involved)
+bun .claude/skills/verify-space/control-space.ts wait-settle            # no topics: the hero, "What should get done?"
+bun .claude/skills/verify-space/control-space.ts type 'role=textbox[name="New order"]' '/'      # the command menu (.orders-slash)
+bun .claude/skills/verify-space/control-space.ts press Backspace
+bun .claude/skills/verify-space/control-space.ts type 'role=textbox[name="New order"]' '@'      # the members
+bun .claude/skills/verify-space/control-space.ts press Backspace
+bun .claude/skills/verify-space/control-space.ts click '.orders-pill-mode .orders-pill'          # also -to, -model, -effort, -perm
+bun .claude/skills/verify-space/control-space.ts press Escape                                    # closes the menu, focus back on the pill
+bun .claude/skills/verify-space/control-space.ts click 'role=tab[name="Board"]'
+bun .claude/skills/verify-space/control-space.ts click 'role=tab[name="Scheduled"]'
+bun .claude/skills/verify-space/control-space.ts click 'text=Set it up by hand'                  # the form
+bun .claude/skills/verify-space/control-space.ts click 'role=tab[name="Topics"]'
+bun .claude/skills/verify-space/control-space.ts press '?'                                       # the keys sheet, role=dialog "Keyboard shortcuts"
+bun .claude/skills/verify-space/control-space.ts press Escape
+bun .claude/skills/verify-space/control-space.ts click 'role=button[name="Settings"]'
+bun .claude/skills/verify-space/control-space.ts wait-settle                                     # the Team loads after the click
 bun .claude/skills/verify-space/control-space.ts click 'role=combobox[name="Add a member"]'
-bun .claude/skills/verify-space/control-space.ts press ArrowDown                          # Space Assistant · space/assistant
+bun .claude/skills/verify-space/control-space.ts press ArrowDown
 bun .claude/skills/verify-space/control-space.ts press Enter
 bun .claude/skills/verify-space/control-space.ts click 'role=button[name="Add to the team"]'
-curl -s <url>/api/team                                                                    # members: director, engineer, assistant
-bun .claude/skills/verify-space/control-space.ts click 'role=button[name="Remove"]'       # opens confirm("Remove Space Assistant from the team?")
-bun .claude/skills/verify-space/control-space.ts dialog dismiss                           # the member stays
-bun .claude/skills/verify-space/control-space.ts click 'role=button[name="Remove"]'
-bun .claude/skills/verify-space/control-space.ts dialog accept                            # the member is gone from /api/team
-bun .claude/skills/verify-space/control-space.ts screenshot --name orders-settings
-bun .claude/skills/verify-space/control-space.ts goto '/?page=orders'
-bun .claude/skills/verify-space/control-space.ts goto '#order=1'                          # fresh: "Unavailable: unknown order 1", a 404 in console
+bun .claude/skills/verify-space/control-space.ts click 'role=button[name="Remove"]'              # arms: the label becomes "Remove?" for 3 s
+bun .claude/skills/verify-space/control-space.ts click 'role=button[name="Remove?"]'             # removes; check /api/team
 ```
 
-Needs a signed-in model runtime, which a fresh `up` never has; a sent order is a real sorting call and a Director turn, so send one only when the change needs it. This block was not run live (no runtime in the instance):
+With seeded topics (above): `click 'text=<title words>'` opens a topic row (its accessible name starts with the state, e.g. "Needs you Q4 budget…", so prefer `text=`); on a 375 px viewport the list, centre and rail are separate panes: `role=button[name="Back"]` returns, `.orders-rail-btn` opens the rail. Delete in the rail or a schedule row, and Stop on a board card, act on a second click ("Delete?" / "确认删除？", "Stop?" / "确认停止？").
+
+A sent order needs a signed-in runtime (never in a fresh `up`) and is a real sorting call and lead turn; this was not run live:
 
 ```bash
-bun .claude/skills/verify-space/control-space.ts type 'role=textbox[name^="Give an order"]' 'Verification order: reply "noted" and do nothing else'
-bun .claude/skills/verify-space/control-space.ts press Enter                              # sends
-bun .claude/skills/verify-space/control-space.ts wait-settle --timeout 60                 # sorting can take up to 60 s
-bun .claude/skills/verify-space/control-space.ts click 'role=button[name^="<topic title>"]'   # the row is a button[aria-expanded]; its name starts with the title
-bun .claude/skills/verify-space/control-space.ts click 'role=button[name="Delete"]'       # confirm(); then dialog accept, and check the row is gone
-bun .claude/skills/verify-space/control-space.ts dialog accept
+bun .claude/skills/verify-space/control-space.ts type 'role=textbox[name="New order"]' 'Verification order: reply "noted" and do nothing else'
+bun .claude/skills/verify-space/control-space.ts press Enter
+bun .claude/skills/verify-space/control-space.ts wait-settle --timeout 60
 ```
 
-- Window: `role=dialog[name="Orders"]` / "口谕". Always in the DOM; open means its `.overlay` lacks `.off`.
-- Order box: the textarea has no label, but the placeholder names it in the accessibility tree: `role=textbox[name^="Give an order"]` ("Give an order… (paste a screenshot to send it along)" / "下一道口谕…（可粘贴截图一起发）"; inside a topic "Add to this topic…" / "补充到这个话题…"). CSS fallback `.orders-box:not(.inside) textarea`. Send: "Send" / "发送"; attach is `button "📎"` (`title` "Attach a screenshot" / "附上截图").
-- Filters and marks: "Open" / "进行中", "Archived" / "已归档" (the shown one has class `on`, no `aria-pressed`), "Working" / "处理中", "Needs you" / "等你回复". A topic row is a `button[aria-expanded]` holding the title.
-- Team: "Add a member" / "添加成员" is a `select` (click, ArrowDown, Enter), then "Add to the team" / "加入团队"; an added member's "Remove" / "移除" asks through `confirm()`. The built-in Director and Engineer have no Remove.
-- Topic actions: "Open in chat" / "在对话中打开" (a link to `/?page=chat&agent=space/director&session=…`, new tab), "Rename" / "重命名", "Archive" / "归档", "Send again" / "重新发送", "Move to a new topic" / "移到新话题", "Delete" / "删除".
-- Team: `section[aria-label="Team"]` / "团队"; "Add a member" / "添加成员".
-- Network: `GET /api/orders` every 5 s (`?archived=1` for the archive), `POST /api/orders`, `GET /api/orders/<id>` for a link, `GET /api/team`.
+## Handles
+
+- Window: `role=dialog[name="Orders"]` / "口谕". Views: `role=tab` "Topics" / "话题", "Board" / "调度台", "Scheduled" / "定时". New order: `role=button[name="New order"]` / "新口谕" (`.orders-new`). Search: `role=searchbox[name="Search topics"]` / "搜索话题".
+- Composer: `role=textbox[name="New order"]` / "新口谕"; inside a topic the label is the follow-up label. Pills: `.orders-pill-to|mode|model|effort|perm .orders-pill`, each a button named "<Pill>: <value>" (e.g. "Model: Default model" / "模型: 默认模型") with `aria-haspopup="listbox"`; the open menu is `.orders-menu[role=listbox]`, options `role=option`, digits 1–9 pick. Send: "Send" / "发送"; attach "Attach a screenshot" / "附上截图". While a turn runs: `.orders-queue-btn` "Queue", `.orders-stop` on an empty box, queued chips `.orders-queued` with "Send now" / "立即发送".
+- Rows: `.orders-topic` (classes: state, `on`, `unread`), groups `.orders-group-head` ("Needs you", "Working", "Today", "Earlier"). Glyphs: `.orders-glyph.working|needs|done|failed|idle` (role img, named by state).
+- Rail cards: `.orders-rail-card` headed "Agents" / "执行者", "Orders" / "口谕记录", "Topic" / "话题"; folding is remembered in `localStorage` `orders-rail-folded`.
+- Board: `.orders-member-chip`, `.orders-column.needs|working|done`, cards `.orders-work`, Stop `.orders-work-stop`.
+- Scheduled: `.orders-sched-say` input, "Set it up by hand" / "手动设置", rows `.orders-sched-row` (`.off` when disabled), the switch `role=switch[name="<title> runs"]` / "启用「<title>」".
+- Unread: `localStorage` `orders-seen`.
+- Network: `GET /api/orders` every 5 s (`?archived=1`), `GET /api/team`, `GET /api/agents`, `GET /api/orders/schedules`, `POST /api/orders`, `PATCH /api/orders/topics/:id`, `PUT /api/team`.
 
 ## Gotchas
 
-- A fresh `up` has no orders, topics or signed-in runtime: topic rows, topic actions, Delete, approvals and Needs you need the second block above. Team add and remove need none of that.
-- A typed order is real: it is stored in `space.db`, sorted by a model call (tag `orders.topic`), and starts a Director turn on the Space's chat runtime. Archive or delete the topics a test made.
-- Sorting can take up to 60 s; a failed or slow sort falls back to a new topic titled from the order's first words. Do not assert a topic title right after Send.
-- Delete (an order) and Remove (a team member) ask through the browser's native `confirm()`: the click returns with the dialog's text, and nothing else reaches the page until `dialog accept` or `dialog dismiss`. Verify the row is gone (or still there) afterwards.
-- The Director is read-only by default: anything else becomes an approval in the topic (Allow / Deny), and the topic shows Needs you. Under Full a warning shows at the top ("Full permission: …" / "完全权限：…").
-- A topic going to Needs you sends one notification through the notify service (setting in Orders' Settings); a test can reach a real chat app.
-- "Settings" is not ambiguous in practice: one floating window is open at a time (opening `#settings` closes Orders), and the home tile named Settings is a link, not a button.
-- `#orders=<n>` is not a panel link (the parser refuses a value for `#orders`); use `#order=<id>`. The Electron client rewrites its own `#orders=<topic>` to `#orders` (`desktop/electron/src/shared/open.ts`).
-- On `/?page=orders` Escape does nothing and ✕ goes to `/`.
-- Changing a member's permission here or in the chat window's permission menu writes the same team row. A peer member runs on that peer with the permission set here (`docs/orders.md#trust`).
-- Owner-only routes: with built-in sign-in a signed-out page cannot read them.
-- Strings live under `orders.*` and `orders.team.*` in `src/web/messages.ts`, both `en` and `zh`. The Chinese name is 口谕, the Director 总管.
+- `lang` and `theme` reload the panel and close the window: `goto '#orders'` again after them.
+- The schedule switch's input is transparent over its track: `click` on `role=switch[...]` can report it not visible; use `eval` to click it, or click the row's track `.orders-switch span`.
+- A typed order is real: stored, sorted by a model call (tag `orders.topic`), and a lead turn on the Space's runtime. Archive or delete what a test made.
+- No native `confirm()` is left: Delete, Remove and Stop arm on the first click and act on a second within 3 s.
+- Escape closes, in turn: an open pill menu, the keys sheet, the rail over the centre, the phone's pane back to the list, then the window. On `/?page=orders` it never closes the window.
+- A topic row's accessible name starts with its state ("Needs you", "等你回复"), so `role=button[name^="<title>"]` misses: use `text=`.
+- `#orders=<n>` is not a panel link; use `#order=<id>`.
+- Changing Permission in the composer writes the member's team row (the same as Settings → Team and the chat's permission menu).
+- Strings live under `orders.*` in `src/web/messages.ts`, both `en` and `zh`. 口谕, 总管, 调度台, 定时, 插话, 排队, 计划模式, 等你.
