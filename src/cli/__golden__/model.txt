@@ -1,0 +1,267 @@
+## usage: the totals line and the table by app
+$ space model usage
+> GET /api/model/usage
+stdout:
+  last 24h: 5 calls, 1 errors, 1.23M tokens, <$0.01 · all time since 2025-11-02: 120 calls, $2.40
+
+  APP    CALLS  ERRORS  INPUT  CACHE R/W  OUTPUT    COST       TIME
+  notes      3       1   3.0k     1.5k/0     600   $0.06  1.5s/call
+  board      2           2.0k     1.0k/0     400  <$0.01   0ms/call
+exit 0
+
+## usage --by tag --app --window
+$ space model usage --by tag --app notes -w 7d
+> GET /api/model/usage?window=7d&app=notes
+stdout:
+  last 7d · notes: 5 calls, 1 errors, 1.23M tokens, <$0.01
+
+  APP    TAG      MODEL  CALLS  ERRORS  INPUT  CACHE R/W  OUTPUT   COST       TIME
+  notes  summary  haiku      3           3.0k     1.5k/0     600  $0.06  1.5s/call
+exit 0
+
+## usage --by model
+$ space model usage --by model
+> GET /api/model/usage
+stdout:
+  last 24h: 5 calls, 1 errors, 1.23M tokens, <$0.01 · all time since 2025-11-02: 120 calls, $2.40
+
+  MODEL  CALLS  ERRORS  INPUT  CACHE R/W  OUTPUT   COST       TIME
+  haiku      5           5.0k     2.5k/0    1.0k  $0.10  1.5s/call
+exit 0
+
+## usage --by runtime
+$ space model usage --by runtime
+> GET /api/model/usage
+stdout:
+  last 24h: 5 calls, 1 errors, 1.23M tokens, <$0.01 · all time since 2025-11-02: 120 calls, $2.40
+
+  RUNTIME  MODEL  CALLS  ERRORS  INPUT  CACHE R/W  OUTPUT   COST       TIME
+  claude   haiku      5           5.0k     2.5k/0    1.0k  $0.10  1.5s/call
+exit 0
+
+## usage: nothing in the window
+$ space model usage --by model
+> GET /api/model/usage
+stdout:
+  last 24h: 0 calls, 0 errors, 0 tokens, $0.00
+
+stderr:
+  no calls in the window
+exit 0
+
+## usage --by something else
+$ space model usage --by day
+> GET /api/model/usage
+stdout:
+  last 24h: 5 calls, 1 errors, 1.23M tokens, <$0.01 · all time since 2025-11-02: 120 calls, $2.40
+
+stderr:
+  space: --by must be app, tag, model or runtime
+  usage: space model usage [--window 5h|24h|7d|30d] [--app APP] [--by app|tag|model|runtime]
+exit 2
+
+## usage --json
+$ space model usage --json
+> GET /api/model/usage
+stdout:
+  {
+    "window": "24h",
+    "totals": {
+      "calls": 0,
+      "errors": 0,
+      "inputTokens": 0,
+      "cacheWriteTokens": 0,
+      "cacheReadTokens": 0,
+      "outputTokens": 0,
+      "tokens": 0,
+      "costUsd": 0,
+      "durationMs": 0
+    }
+  }
+exit 0
+
+## usage takes no argument
+$ space model usage notes
+stderr:
+  space: unexpected argument: notes
+  usage: space model usage [--window 5h|24h|7d|30d] [--app APP] [--by app|tag|model|runtime]
+exit 2
+
+## calls: newest first
+$ space model calls
+> GET /api/model/calls?limit=30
+stdout:
+  WHEN    APP    TAG      MODEL  RUNTIME  STATUS   IN/OUT    COST  TIME  ERROR
+  4m ago  notes  summary  haiku  claude   ok      1.2k/80  <$0.01  2.3s
+  3h ago  notes  summary  haiku  claude   error       0/0            1m  runtime exited 1: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+exit 0
+
+## calls --app --tag -n
+$ space model calls --app notes --tag summary -n 5
+> GET /api/model/calls?limit=5&app=notes&tag=summary
+stderr:
+  nothing to show
+exit 0
+
+## calls --json
+$ space model calls --json
+> GET /api/model/calls?limit=30
+stdout:
+  {
+    "calls": []
+  }
+exit 0
+
+## calls -n must be a count
+$ space model calls -n many
+stderr:
+  space: --limit must be a positive whole number
+  usage: space model calls [--app APP] [--tag TAG] [-n 30]
+exit 2
+
+## status: runtimes and the queue
+$ space model status
+> GET /api/model/status
+stdout:
+  1 running, 2 waiting, cap 4
+
+  RUNTIME   KIND       BACKEND  CAN
+  claude *  agent-cli  local    tools, images
+  deepseek  api        magpie
+exit 0
+
+## status --json
+$ space model status --json
+> GET /api/model/status
+stdout:
+  {
+    "running": 0
+  }
+exit 0
+
+## status takes no argument
+$ space model status now
+stderr:
+  space: unexpected argument: now
+  usage: space model status
+exit 2
+
+## run: the answer streamed
+$ space model run --app notes --tag ask -m haiku say hi
+> POST /api/model/run {"prompt":"say hi","app":"notes","model":"haiku","tag":"ask","stream":true}
+stdout:
+  Hello.
+exit 0
+
+## run: an error in the stream exits 1
+$ space model run --app notes hi
+> POST /api/model/run {"prompt":"hi","app":"notes","stream":true}
+stderr:
+  space: model run: model overloaded
+exit 1
+
+## run - reads the prompt from stdin
+$ space model run --app notes --system "Be brief" --mode slim --timeout 90s -
+> POST /api/model/run {"prompt":"from stdin","mode":"slim","app":"notes","system":"Be brief","timeoutMs":90000,"stream":true}
+stdout:
+
+exit 0
+
+## run inside a task presents the app token
+$ space model run hello
+> POST /api/model/run [Bearer app-token] {"prompt":"hello","stream":true}
+stdout:
+
+exit 0
+
+## run outside a task names the app from SPACE_APP
+$ space model run hello
+> POST /api/model/run {"prompt":"hello","app":"notes","stream":true}
+stdout:
+
+exit 0
+
+## run --json: ok
+$ space model run --app notes --json --mode full hi
+> POST /api/model/run {"prompt":"hi","mode":"full","app":"notes"}
+stdout:
+  {
+    "ok": true,
+    "text": "hello"
+  }
+exit 0
+
+## run --json: a failed call exits 1
+$ space model run --app notes --json hi
+> POST /api/model/run {"prompt":"hi","app":"notes"}
+stdout:
+  {
+    "ok": false,
+    "error": "runtime exited 1"
+  }
+exit 1
+
+## run: a prompt is required
+$ space model run --app notes "  "
+stderr:
+  space: PROMPT is required (- reads it from stdin)
+  usage: space model run [--app APP] [--model M] [--tag T] [--mode slim|full] [--system S] [--timeout 10m] PROMPT…|-
+exit 2
+
+## run: an app is required outside a task
+$ space model run hello
+stderr:
+  space: --app is required (or run inside a task, where SPACE_APP is set)
+  usage: space model run [--app APP] [--model M] [--tag T] [--mode slim|full] [--system S] [--timeout 10m] PROMPT…|-
+exit 2
+
+## run --mode must be slim or full
+$ space model run --app notes --mode fast hi
+stderr:
+  space: --mode must be slim or full
+  usage: space model run [--app APP] [--model M] [--tag T] [--mode slim|full] [--system S] [--timeout 10m] PROMPT…|-
+exit 2
+
+## run --timeout must be a duration
+$ space model run --app notes --timeout soon hi
+stderr:
+  space: --timeout must look like 30m, 2h, 90s or 1d
+  usage: space model run [--app APP] [--model M] [--tag T] [--mode slim|full] [--system S] [--timeout 10m] PROMPT…|-
+exit 2
+
+## import: a file of calls
+$ space model import notes <home>/calls.jsonl
+stdout:
+  notes: read 2, imported 2, skipped 0 already present
+exit 0
+
+## import: again, nothing new
+$ space model import notes <home>/calls.jsonl --json
+stdout:
+  {
+    "ok": true,
+    "app": "notes",
+    "read": 2,
+    "imported": 0,
+    "skipped": 2
+  }
+exit 0
+
+## import: a malformed line imports nothing
+$ space model import notes <home>/bad.jsonl
+stderr:
+  space: model import: line 2: model is required
+exit 1
+
+## import: APP and FILE are required
+$ space model import notes
+stderr:
+  space: FILE is required
+  usage: space model import APP FILE.jsonl
+exit 2
+
+## import: an invalid app name
+$ space model import "No Such" <home>/calls.jsonl
+stderr:
+  space: model import: invalid app name: No Such
+exit 1

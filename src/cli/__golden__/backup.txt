@@ -1,0 +1,158 @@
+## ls: every app's last snapshot
+$ space backup ls
+> GET /api/backups
+stdout:
+  target s3://bucket/backups/home/ · stale after 48h
+
+  APP    SNAPSHOTS  LAST OK           STATE            VERIFIED          NEXT      ERROR
+  notes          7  1h ago 2.3 MB     fresh            ok 26h ago        in 15h
+  board          2  3d 8h ago 900 B   STALE            FAILED 3d 8h ago  in 15h    pg_dump: connection refused xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  lab            0  never             STALE                              disabled
+  old            3  16d 16h ago 10 B  retired
+  fresh          1  1m ago 0 B        last run failed
+exit 0
+
+## ls: no target configured
+$ space backup ls
+> GET /api/backups
+stdout:
+  target none (SPACE_BACKUP_URL) · stale after 24h
+
+stderr:
+  nothing to show
+exit 0
+
+## ls --json
+$ space backup ls --json
+> GET /api/backups
+stdout:
+  {
+    "target": null,
+    "maxAgeHours": 24,
+    "backups": []
+  }
+exit 0
+
+## ls APP: one app's snapshots
+$ space backup ls notes
+> GET /api/apps/notes/backups
+stdout:
+  WHEN       STATUS    SIZE  ENTRIES  VERIFIED                  KEY                               ERROR
+  1h ago     ok      2.3 MB       12  ok                        notes/2026-03-01T110000Z.tar.zst
+  25h ago    ok      2.2 MB       11  FAILED checksum mismatch  notes/2026-02-28T110000Z.tar.zst
+  2d 1h ago  error      0 B        0                            notes/2026-02-27T110000Z.tar.zst  disk full
+exit 0
+
+## ls APP: none yet
+$ space backup ls lab
+> GET /api/apps/lab/backups
+stderr:
+  no snapshots of lab
+exit 0
+
+## ls APP --json
+$ space backup ls lab --json
+> GET /api/apps/lab/backups
+stdout:
+  {
+    "snapshots": []
+  }
+exit 0
+
+## ls: one APP at most
+$ space backup ls notes board
+stderr:
+  space: unexpected argument: board
+  usage: space backup ls [APP] [--target]
+exit 2
+
+## run: SPACE_BACKUP_URL not set
+$ space backup run notes
+stderr:
+  [backup] SPACE_BACKUP_URL is not set (and no SPACE_S3_BUCKET to derive it from); see docs/backup.md
+exit 2
+
+## run: APP is required
+$ space backup run
+stderr:
+  [backup] usage: bun src/index.ts backup <app>
+exit 2
+
+## run: an app without data
+$ space backup run nothing
+stderr:
+  [backup] nothing has no data directory (<home>/space/data/nothing)
+exit 1
+
+## restore: APP is required
+$ space backup restore --to x
+stderr:
+  [backup] usage: bun src/index.ts restore <app> [--at <time>] (--to <dir> | --in-place [--stopped])
+exit 2
+
+## restore: an unknown flag
+$ space backup restore notes --into x
+stderr:
+  [backup] usage: bun src/index.ts restore <app> [--at <time>] (--to <dir> | --in-place [--stopped])
+exit 2
+
+## restore: --at needs a value
+$ space backup restore notes --at
+stderr:
+  [backup] --at needs a value
+exit 1
+
+## ls --target: nothing in the target
+$ space backup ls --target
+stdout:
+  no snapshots in file://<home>/bucket/
+exit 0
+
+## verify: nothing to verify
+$ space backup verify notes
+stdout:
+  FAIL notes
+  0/1 apps verified
+stderr:
+       notes: no snapshot in the target
+exit 1
+
+## run: one app
+$ space backup run notes
+stdout:
+  notes: 2 entries, <size> → file://<home>/bucket/notes/2026-03-01T12-00-00Z.tar.zst in <time>
+stderr:
+  [backup] notes: staged 2 entries
+  [backup] notes: archive <size>, uploading to file://<home>/bucket/notes/2026-03-01T12-00-00Z.tar.zst
+exit 0
+
+## ls --target APP: the snapshot in the target
+$ space backup ls notes --target
+stdout:
+  notes  2026-03-01T12-00-00Z  <size>
+exit 0
+
+## verify: the newest snapshot
+$ space backup verify notes
+stdout:
+  ok   notes 2026-03-01T12-00-00Z  age 0 h, sha256 ok (<n> bytes), 2 entries listed
+  1/1 apps verified
+exit 0
+
+## ls --target: verified
+$ space backup ls --target
+stdout:
+  notes  2026-03-01T12-00-00Z  <size>  verified
+exit 0
+
+## restore --to: unpacked beside
+$ space backup restore notes --to <home>/restored
+stdout:
+  notes: restored notes/2026-03-01T12-00-00Z.tar.zst (3 files) into <home>/restored
+exit 0
+
+## restore --at: no snapshot at that time
+$ space backup restore notes --at 2020-01-01 --to <home>/restored-2
+stderr:
+  [backup] no snapshot of notes at 2020-01-01T00-00-00Z; have 2026-03-01T12-00-00Z
+exit 1

@@ -1,0 +1,516 @@
+## ls: every task but the orphaned
+$ space task ls
+> GET /api/tasks
+stdout:
+  TASK          SCHEDULE                      ON   LAST RUN  STATUS    NEXT
+  notes/digest  cron 0 7 * * * Asia/Shanghai  yes  5h ago    ok        in 19h
+  notes/sync    every 15m +2 triggers         yes  5h ago    error ×3  overdue 2m
+  board/digest  manual +1 trigger             no   running
+exit 0
+
+## ls --all --app
+$ space task ls --all --app gone
+> GET /api/tasks
+stdout:
+  TASK      SCHEDULE                     ON        LAST RUN  STATUS  NEXT
+  gone/old  at 2026-04-01T00:00:00.000Z  orphaned  5h ago    error   in 19h
+exit 0
+
+## ls --failing
+$ space task ls --failing --all
+> GET /api/tasks
+stdout:
+  TASK        SCHEDULE                     ON        LAST RUN  STATUS    NEXT
+  notes/sync  every 15m +2 triggers        yes       5h ago    error ×3  overdue 2m
+  gone/old    at 2026-04-01T00:00:00.000Z  orphaned  5h ago    error     in 19h
+exit 0
+
+## ls --json
+$ space task ls --app board --json
+> GET /api/tasks
+stdout:
+  {
+    "ok": true,
+    "tasks": [
+      {
+        "id": "33333333-2222-3333-4444-555555555555",
+        "app": "board",
+        "name": "digest",
+        "description": "the morning digest",
+        "source": "api",
+        "orphaned": false,
+        "enabled": false,
+        "schedule": {
+          "kind": "manual"
+        },
+        "target": {
+          "kind": "agent",
+          "runtime": "claude"
+        },
+        "timeoutMs": 600000,
+        "triggers": [
+          {
+            "event": "board/posted"
+          }
+        ],
+        "state": {
+          "consecutiveErrors": 0,
+          "lastDurationMs": 4200,
+          "runningAt": "2026-03-01T11:59:30.000Z"
+        }
+      }
+    ]
+  }
+exit 0
+
+## ls takes no argument
+$ space task ls notes
+stderr:
+  space: unexpected argument: notes
+  usage: space task ls [--app APP] [--failing] [--all]
+exit 2
+
+## show: by app/name, with its runs
+$ space task show notes/digest
+> GET /api/tasks
+> GET /api/tasks/11111111-2222-3333-4444-555555555555/runs?limit=5
+stdout:
+  task         notes/digest
+  id           11111111-2222-3333-4444-555555555555
+  description  the morning digest
+  source       manifest
+  enabled      yes
+  schedule     cron 0 7 * * * Asia/Shanghai
+  target       http POST /digest
+  timeout      10m
+  next run     2026-03-02 07:00:00Z (in 19h)
+  last run     2026-03-01 07:00:00Z (5h ago) ok 4.2s
+
+  STARTED                         TOOK  STATUS  TRIGGER   ERROR
+  2026-03-01 11:59:00Z (1m ago)   4.2s  ok      schedule
+  2026-02-28 10:00:00Z (26h ago)  2m    error   manual    HTTP 502
+exit 0
+
+## show: by id, running, failing, no runs
+$ space task show 22222222-2222-3333-4444-555555555555
+> GET /api/tasks/22222222-2222-3333-4444-555555555555
+> GET /api/tasks/22222222-2222-3333-4444-555555555555/runs?limit=5
+stdout:
+  task           notes/sync
+  id             22222222-2222-3333-4444-555555555555
+  source         manifest
+  enabled        yes
+  schedule       every 15m
+  triggers       notes/saved, notes/deleted
+  target         command bun sync.ts
+  next run       2026-03-01 11:58:00Z (overdue 2m)
+  running since  10s ago
+  last run       2026-03-01 07:00:00Z (5h ago) error 4.2s
+  last error     exit code 1
+  failures       3 in a row
+exit 0
+
+## show: an orphaned task
+$ space task show gone/old
+> GET /api/tasks
+> GET /api/tasks/44444444-2222-3333-4444-555555555555/runs?limit=5
+stdout:
+  task         gone/old
+  id           44444444-2222-3333-4444-555555555555
+  description  the morning digest
+  source       manifest (orphaned: no longer in the manifest)
+  enabled      yes
+  schedule     at 2026-04-01T00:00:00.000Z
+  target       http POST /digest
+  timeout      10m
+  next run     2026-03-02 07:00:00Z (in 19h)
+  last run     2026-03-01 07:00:00Z (5h ago) error 4.2s
+  failures     1 in a row
+exit 0
+
+## show --json
+$ space task show sync --json
+> GET /api/tasks
+> GET /api/tasks/22222222-2222-3333-4444-555555555555/runs?limit=5
+stdout:
+  {
+    "ok": true,
+    "task": {
+      "id": "22222222-2222-3333-4444-555555555555",
+      "app": "notes",
+      "name": "sync",
+      "description": "the morning digest",
+      "source": "manifest",
+      "orphaned": false,
+      "enabled": true,
+      "schedule": {
+        "kind": "every",
+        "everyMs": 900000
+      },
+      "target": {
+        "kind": "command",
+        "command": "bun sync.ts"
+      },
+      "timeoutMs": 600000,
+      "triggers": [
+        {
+          "event": "notes/saved"
+        },
+        {
+          "event": "notes/deleted"
+        }
+      ],
+      "state": {
+        "consecutiveErrors": 3,
+        "lastRunAt": "2026-03-01T07:00:00.000Z",
+        "lastStatus": "error",
+        "lastDurationMs": 4200,
+        "nextRunAt": "2026-03-01T11:58:00.000Z",
+        "lastError": "exit code 1"
+      }
+    },
+    "runs": []
+  }
+exit 0
+
+## show: a bare name two apps have
+$ space task show digest
+> GET /api/tasks
+stderr:
+  space: digest names 2 tasks: notes/digest, board/digest
+  usage: space task show TASK
+exit 2
+
+## show: an unknown task
+$ space task show notes/nope
+> GET /api/tasks
+stderr:
+  space: unknown task: notes/nope (space task ls)
+  usage: space task show TASK
+exit 2
+
+## show: TASK is required
+$ space task show
+stderr:
+  space: TASK is required
+  usage: space task show TASK
+exit 2
+
+## runs: the history
+$ space task runs notes/digest -n 2
+> GET /api/tasks
+> GET /api/tasks/11111111-2222-3333-4444-555555555555/runs?limit=2
+stdout:
+  STARTED                        TOOK  STATUS  TRIGGER   ERROR
+  2026-03-01 11:59:00Z (1m ago)  4.2s  ok      schedule
+  2026-03-01 11:59:00Z (1m ago)  4.2s  error   schedule  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+exit 0
+
+## runs --output: each run's output
+$ space task runs notes/digest --output
+> GET /api/tasks
+> GET /api/tasks/11111111-2222-3333-4444-555555555555/runs?limit=20
+stdout:
+  ── 2026-03-01 11:59:00Z ok schedule
+  sent 3 mails
+  ── 2026-03-01 11:59:00Z error schedule · HTTP 502
+exit 0
+
+## runs: none yet
+$ space task runs board/digest
+> GET /api/tasks
+> GET /api/tasks/33333333-2222-3333-4444-555555555555/runs?limit=20
+stderr:
+  no runs of board/digest yet
+exit 0
+
+## runs --json
+$ space task runs board/digest --json
+> GET /api/tasks
+> GET /api/tasks/33333333-2222-3333-4444-555555555555/runs?limit=20
+stdout:
+  {
+    "ok": true,
+    "runs": []
+  }
+exit 0
+
+## runs -n must be a count
+$ space task runs board/digest -n 0
+> GET /api/tasks
+stderr:
+  space: --limit must be a positive whole number
+  usage: space task runs TASK [-n 20] [--output]
+exit 2
+
+## run: started
+$ space task run notes/digest
+> GET /api/tasks
+> POST /api/tasks/11111111-2222-3333-4444-555555555555/run {}
+stdout:
+  notes/digest: started
+exit 0
+
+## run --json: started
+$ space task run notes/digest --json
+> GET /api/tasks
+> POST /api/tasks/11111111-2222-3333-4444-555555555555/run {}
+stdout:
+  {
+    "started": true
+  }
+exit 0
+
+## run: not started
+$ space task run notes/digest
+> GET /api/tasks
+> POST /api/tasks/11111111-2222-3333-4444-555555555555/run {}
+stderr:
+  notes/digest: not started (already running, or disabled)
+exit 1
+
+## run --json: not started
+$ space task run notes/digest --json
+> GET /api/tasks
+> POST /api/tasks/11111111-2222-3333-4444-555555555555/run {}
+stdout:
+  {
+    "started": false
+  }
+exit 1
+
+## run --wait: follows the run to ok
+$ space task run notes/digest --wait
+> GET /api/tasks
+> POST /api/tasks/11111111-2222-3333-4444-555555555555/run {}
+> GET /api/tasks/11111111-2222-3333-4444-555555555555/runs?limit=3
+stdout:
+  notes/digest: ok in 4.2s
+  sent 3 mails
+exit 0
+
+## run --wait: a failed run exits 1
+$ space task run notes/digest -w --timeout 5m
+> GET /api/tasks
+> POST /api/tasks/11111111-2222-3333-4444-555555555555/run {}
+> GET /api/tasks/11111111-2222-3333-4444-555555555555/runs?limit=3
+stdout:
+  notes/digest: error in 1.5s · HTTP 502
+exit 1
+
+## run --wait --json
+$ space task run notes/digest -w --json
+> GET /api/tasks
+> POST /api/tasks/11111111-2222-3333-4444-555555555555/run {}
+> GET /api/tasks/11111111-2222-3333-4444-555555555555/runs?limit=3
+stdout:
+  {
+    "ok": true,
+    "run": {
+      "id": 7,
+      "taskId": "11111111-2222-3333-4444-555555555555",
+      "startedAt": "2026-03-01T12:00:00.000Z",
+      "endedAt": "2026-03-01T12:00:00.000Z",
+      "status": "ok",
+      "trigger": "schedule"
+    }
+  }
+exit 0
+
+## run --wait --json: a failed run exits 1
+$ space task run notes/digest -w --json
+> GET /api/tasks
+> POST /api/tasks/11111111-2222-3333-4444-555555555555/run {}
+> GET /api/tasks/11111111-2222-3333-4444-555555555555/runs?limit=3
+stdout:
+  {
+    "ok": false,
+    "run": {
+      "id": 7,
+      "taskId": "11111111-2222-3333-4444-555555555555",
+      "startedAt": "2026-03-01T12:00:00.000Z",
+      "endedAt": "2026-03-01T12:00:00.000Z",
+      "status": "error",
+      "trigger": "schedule"
+    }
+  }
+exit 1
+
+## enable
+$ space task enable board/digest
+> GET /api/tasks
+> PATCH /api/tasks/33333333-2222-3333-4444-555555555555 {"enabled":true}
+stdout:
+  board/digest: enabled
+exit 0
+
+## disable
+$ space task disable notes/digest
+> GET /api/tasks
+> PATCH /api/tasks/11111111-2222-3333-4444-555555555555 {"enabled":false}
+stdout:
+  notes/digest: disabled
+exit 0
+
+## enable --reset clears the override
+$ space task enable notes/digest --reset
+> GET /api/tasks
+> PATCH /api/tasks/11111111-2222-3333-4444-555555555555 {"enabled":null}
+stdout:
+  notes/digest: override cleared, enabled
+exit 0
+
+## disable --json
+$ space task disable notes/digest --json
+> GET /api/tasks
+> PATCH /api/tasks/11111111-2222-3333-4444-555555555555 {"enabled":false}
+stdout:
+  {
+    "task": {
+      "id": "11111111-2222-3333-4444-555555555555"
+    }
+  }
+exit 0
+
+## create: a cron command task
+$ space task create --app notes --name nightly --cron "0 3 * * *" --tz UTC --command "bun nightly.ts" --cwd scripts --timeout 20m --description "the nightly job"
+> POST /api/tasks {"app":"notes","name":"nightly","schedule":{"kind":"cron","expr":"0 3 * * *","tz":"UTC"},"target":{"kind":"command","command":"bun nightly.ts","cwd":"scripts"},"timeoutMs":1200000,"description":"the nightly job"}
+stdout:
+  notes/nightly: created (11111111-2222-3333-4444-555555555555), cron 0 7 * * * Asia/Shanghai, next in 19h
+exit 0
+
+## create: an every http task
+$ space task create --app notes --name ping --every 15m --http /ping
+> POST /api/tasks {"app":"notes","name":"ping","schedule":{"kind":"every","everyMs":900000},"target":{"kind":"http","method":"POST","url":"/ping"}}
+stdout:
+  notes/ping: created (11111111-2222-3333-4444-555555555555), every 15m, next in 19h
+exit 0
+
+## create: at a time, GET
+$ space task create --app notes --name once --at 2026-04-01T08:00:00Z --http /once --method GET
+> POST /api/tasks {"app":"notes","name":"once","schedule":{"kind":"at","at":"2026-04-01T08:00:00Z"},"target":{"kind":"http","method":"GET","url":"/once"}}
+stdout:
+  notes/once: created (11111111-2222-3333-4444-555555555555), at 2026-04-01T08:00:00Z, next never
+exit 0
+
+## create: manual, from a JSON body on stdin
+$ space task create - --json
+> POST /api/tasks {"app":"notes","name":"by-hand","schedule":{"kind":"manual"},"target":{"kind":"command","command":"true"}}
+stdout:
+  {
+    "task": {
+      "id": "11111111-2222-3333-4444-555555555555",
+      "app": "notes",
+      "name": "by-hand",
+      "description": "the morning digest",
+      "source": "api",
+      "orphaned": false,
+      "enabled": true,
+      "schedule": {
+        "kind": "manual"
+      },
+      "target": {
+        "kind": "http",
+        "method": "POST",
+        "url": "/digest"
+      },
+      "timeoutMs": 600000,
+      "triggers": [],
+      "state": {
+        "consecutiveErrors": 0,
+        "lastRunAt": "2026-03-01T07:00:00.000Z",
+        "lastStatus": "ok",
+        "lastDurationMs": 4200,
+        "nextRunAt": "2026-03-02T07:00:00.000Z"
+      }
+    }
+  }
+exit 0
+
+## create: manual by flags
+$ space task create --app notes --name by-hand --command true
+> POST /api/tasks {"app":"notes","name":"by-hand","schedule":{"kind":"manual"},"target":{"kind":"command","command":"true"}}
+stdout:
+  notes/by-hand: created (11111111-2222-3333-4444-555555555555), manual, next never
+exit 0
+
+## create: --app and --name are required
+$ space task create --app notes --command true
+stderr:
+  space: --app and --name are required (or a JSON body)
+  usage: space task create --app A --name N [--cron E|--every D|--at T] --http URL|--command C
+exit 2
+
+## create: a target is required
+$ space task create --app notes --name x --every 1h
+stderr:
+  space: --http URL or --command CMD is required
+  usage: space task create --app A --name N [--cron E|--every D|--at T] --http URL|--command C
+exit 2
+
+## create: --every must be a duration
+$ space task create --app notes --name x --every often --command true
+stderr:
+  space: --every must look like 30m, 2h, 90s or 1d
+  usage: space task create --app A --name N [--cron E|--every D|--at T] --http URL|--command C
+exit 2
+
+## create: the body must be JSON
+$ space task create "{not json"
+stderr:
+  space: the body must be JSON
+  usage: space task create --app A --name N [--cron E|--every D|--at T] --http URL|--command C
+exit 2
+
+## rm: an API task, confirmed on the terminal
+$ space task rm board/digest
+> GET /api/tasks
+> DELETE /api/tasks/33333333-2222-3333-4444-555555555555
+stdout:
+  board/digest: deleted
+stderr:
+  Delete task board/digest and its run history? [y/N] y
+exit 0
+
+## rm: refused on the terminal
+$ space task rm board/digest
+> GET /api/tasks
+stderr:
+  Delete task board/digest and its run history? [y/N] no
+  nothing done
+exit 1
+
+## rm --yes: an orphaned manifest task
+$ space task rm gone/old --yes
+> GET /api/tasks
+> DELETE /api/tasks/44444444-2222-3333-4444-555555555555
+stdout:
+  gone/old: deleted
+exit 0
+
+## rm --json
+$ space task rm gone/old -y --json
+> GET /api/tasks
+> DELETE /api/tasks/44444444-2222-3333-4444-555555555555
+stdout:
+  {
+    "ok": true,
+    "id": "44444444-2222-3333-4444-555555555555"
+  }
+exit 0
+
+## rm: without a terminal, --yes is needed
+$ space task rm board/digest
+> GET /api/tasks
+stderr:
+  space: Delete task board/digest and its run history? --yes to proceed without a terminal
+  usage: space task rm TASK [--yes]
+exit 2
+
+## rm: a manifest task stays
+$ space task rm notes/digest --yes
+> GET /api/tasks
+stderr:
+  space: notes/digest is in space.yaml: remove it there and sync
+  usage: space task rm TASK [--yes]
+exit 2

@@ -52,6 +52,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `skills/` - shared skills apps reference as `space:<name>`
 - `src/` - source; entry `src/index.ts`; tests sit beside code as `*.test.ts`
 - `src/cli/` - the `space` command; docs/cli.md
+- `src/cli/__golden__/` - golden transcripts of the verbs; docs/testing.md
 - `src/space/` - Space services, one directory or file each
 - `src/space/agents/` - chat with agents, runs, delegations; docs/chat-cards.md
 - `src/space/auth/` - built-in sign-in under `SPACE_AUTH=builtin`; docs/auth.md
