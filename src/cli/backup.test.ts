@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { WINDOWS } from "../space/testing.ts";
+import { WINDOWS, removeTemp } from "../space/testing.ts";
 import { ensureWorkspace } from "../space/workspace.ts";
 import { before, goldenFile } from "./testing-golden.ts";
 
@@ -58,7 +58,7 @@ beforeAll(async () => {
   await Bun.write(join(ws.data, "notes", "state.json"), '{"n":1}');
 });
 afterAll(async () => {
-  await rm(home, { recursive: true, force: true });
+  await removeTemp(home);
 });
 
 test.skipIf(WINDOWS)("run, verify and restore without a target configured", async () => {

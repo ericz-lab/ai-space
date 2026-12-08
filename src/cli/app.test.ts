@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTemp } from "../space/testing.ts";
 import { ensureWorkspace } from "../space/workspace.ts";
 import { answers, before, goldenFile } from "./testing-golden.ts";
 
@@ -139,7 +140,7 @@ beforeAll(async () => {
   await ensureWorkspace(join(home, "space"), {});
 });
 afterAll(async () => {
-  await rm(home, { recursive: true, force: true });
+  await removeTemp(home);
 });
 test("env", async () => {
   const env = { env: { SPACE_HOME: join(home, "space"), SPACE_API_TOKEN: "op-token" } };

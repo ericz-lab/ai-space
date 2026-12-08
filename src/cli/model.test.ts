@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTemp } from "../space/testing.ts";
 import { ensureWorkspace } from "../space/workspace.ts";
 import { before, goldenFile } from "./testing-golden.ts";
 
@@ -89,7 +90,7 @@ beforeAll(async () => {
   await Bun.write(join(home, "bad.jsonl"), `${line({})}\n{"ts": 1}\n`);
 });
 afterAll(async () => {
-  await rm(home, { recursive: true, force: true });
+  await removeTemp(home);
 });
 const env = () => ({ env: { SPACE_HOME: join(home, "space"), SPACE_API_TOKEN: "op-token" } });
 

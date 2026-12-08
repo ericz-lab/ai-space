@@ -76,10 +76,14 @@ export function goldenFile(testFile: string): {
       },
       { cwd: "/nonexistent/space-cli-cwd", ...overrides },
     );
-    // Windows paths read with forward slashes, so one file serves every system.
-    const slash = (v: string) => (WINDOWS ? v.replace(/\\\\/g, "/").replace(/\\/g, "/") : v);
-    let text = slash(transcript(argv, r));
-    for (const [what, as] of masks) text = typeof what === "string" ? text.split(slash(what)).join(as) : text.replace(what, as);
+    // Windows paths read with forward slashes and no drive, so one file serves every system.
+    const slash = (v: string) => (WINDOWS ? v.replace(/\\\\/g, "/").replace(/\\/g, "/").replace(/\b[A-Z]:\//g, "/") : v);
+    const clean = (v: string) => {
+      let text = slash(v);
+      for (const [what, as] of masks) text = typeof what === "string" ? text.split(slash(what)).join(as) : text.replace(what, as);
+      return text;
+    };
+    const text = clean(transcript(argv.map(clean), r));
     actual.set(title, text);
     if (!UPDATE) {
       if (!expected.has(title)) throw new Error(`no golden section "## ${title}" in ${file}; write it with SPACE_TEST_UPDATE_GOLDEN=1`);
@@ -108,7 +112,7 @@ function parse(text: string): Map<string, string> {
 
 /** What the command was, what it asked the Server, what it printed and how it ended. */
 export function transcript(argv: string[], r: TestRun): string {
-  const lines = [`$ space ${argv.map((a) => (/^[\w./:=@,+-]+$/.test(a) ? a : JSON.stringify(a))).join(" ")}`];
+  const lines = [`$ space ${argv.map((a) => (/^[\w./:=@,+<>-]+$/.test(a) ? a : JSON.stringify(a))).join(" ")}`];
   for (const c of r.calls) lines.push(request(c));
   const indent = (out: string[]) => out.flatMap((l) => l.split("\n")).map((l) => `  ${l}`.trimEnd());
   if (r.out.length) lines.push("stdout:", ...indent(r.out));
