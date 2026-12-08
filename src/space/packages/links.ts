@@ -6,7 +6,7 @@ import type { WsAttachment, WsData } from "../terminal/service.ts";
 import { CHANNEL_PROTOCOL, PackageChannel, type RequestOptions } from "./channel.ts";
 import { meshNode, type MeshPath, type MeshStatus } from "../mesh/status.ts";
 import { Connections, grantedScopes, loopbackHost, type Connection } from "./connections.ts";
-import { mapping } from "../decode.ts";
+import { decode, mapping, object, unknown } from "../decode.ts";
 
 /** `icon` is a short text icon (an emoji); `iconFile` says the `icon` operation returns an image. */
 export type SharedApp = { app: string; title: string; version: string; page?: boolean; icon?: string; iconFile?: boolean };
@@ -28,6 +28,8 @@ export const NOT_ON_MESH = "the endpoint is not on the mesh (the local mesh clie
 type DialSocket = WebSocket & { ping(data?: string): void; terminate(): void };
 /** The header a dialing Space names its channel protocol in (channel.ts `CHANNEL_PROTOCOL`). */
 export const PROTOCOL_HEADER = "x-space-channel-protocol";
+/** The acceptor's first text frame. Its fields stay unchecked here: the dialer compares them and names a mismatch. */
+const helloFrame = object({ kind: unknown, spaceId: unknown, protocol: unknown });
 /** What a dialing Space says itself; a connection's extra headers cannot replace these. */
 const OWN_HEADERS = new Set(["authorization", "x-space-id", PROTOCOL_HEADER, "host", "upgrade", "connection"]);
 /**
@@ -326,7 +328,7 @@ export class PackageLinks {
       if (typeof e.data !== "string" && (!channel || !(e.data instanceof ArrayBuffer))) { drop(4002, "invalid channel data"); return; }
       if (!channel) {
         try {
-          const hello = JSON.parse(e.data as string) as { kind: string; spaceId: string; protocol: number };
+          const hello = decode(e.data as string, helloFrame, "remote Space hello");
           if (hello.kind !== "hello" || hello.spaceId !== c.remoteSpaceId) throw new Error("remote Space identity mismatch");
           if (hello.protocol !== CHANNEL_PROTOCOL) throw new Error(`remote Space speaks channel protocol ${String(hello.protocol).slice(0, 8)}, this one ${CHANNEL_PROTOCOL}: upgrade both Spaces to the same ai-space version`);
           clearTimeout(timeout);
