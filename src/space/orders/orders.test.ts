@@ -136,9 +136,19 @@ describe("director prompt", () => {
     expect(directorSystemPrompt("/ws")).toContain("no one to delegate to");
   });
 
-  test("the Engineer works in app-src, follows each app's AGENTS.md and deploys only when briefed to", () => {
+  test("the Engineer works in a new worktree, verifies, opens a pull request and deploys only when briefed to", () => {
     const p = engineerSystemPrompt("/ws", "/skills/app-fix/scope.ts");
-    for (const words of ["app-src/<app>/", "apps/<app>/ is the deployed copy", "its own AGENTS.md", "deploy channel it names", "Deploy only when the brief says to deploy", "bun /skills/app-fix/scope.ts app-src/<app>", "A message from the Director can arrive while you work"]) expect(p).toContain(words);
+    for (const words of ["app-src/<app>/", "apps/<app>/ is the deployed copy", "its own AGENTS.md", "deploy channel it names", "A message from the Director can arrive while you work"]) expect(p).toContain(words);
+    // A worktree per piece of work, next to the checkout, which stays as it was.
+    for (const words of ["A new worktree for every piece of work", "never work in a main checkout's tree", "`git worktree add -b <branch> <path> origin/<default branch>`", "app-src/<app>-<name>/", "leave the main checkout's branch, tree and any uncommitted changes in it as they were", "Remove the worktree"]) expect(p).toContain(words);
+    // The scope check runs on the worktree; the checks and the running thing come before the pull request.
+    for (const words of ["bun /skills/app-fix/scope.ts app-src/<app>-<name>", "see the change working in the running thing", "fails the same way on the untouched base"]) expect(p).toContain(words);
+    // A pull request without asking, none without a GitHub remote, and never a deploy unless briefed.
+    for (const words of ["open the pull request, without asking", "`gh pr create`", "no GitHub remote", "A pull request is not a deploy", "unless the brief says to deploy", '"not deployed"', "the pull request's URL or why there is none"]) expect(p).toContain(words);
+    // The shared skill's own steps do not override this.
+    expect(p).toContain("where its Source, Scope, Commit and Ship steps differ from the rules above, the rules above win");
+    expect(p).not.toContain("push origin when the checkout has one");
+    expect(engineerSystemPrompt("/ws")).toContain("scope.ts next to its SKILL.md) on app-src/<app>-<name>");
   });
 
   test("a turn's message names each order, how it came and its screenshot", () => {
