@@ -148,7 +148,8 @@ describe("Claude Code background work", () => {
     live.turn({ ...base, message: "bg:2" }, { ...first.cb(), onWake: () => null, onJobs: (l) => jobs.push(l) });
     await first.seen.done;
     const deadline = Date.now() + 3000;
-    while (jobs.at(-1)?.[0]?.status !== "completed" && Date.now() < deadline) await Bun.sleep(20);
+    // The end of the job comes in two lines, the status and then the summary, and the answer's result after them.
+    while ((jobs.at(-1)?.[0]?.summary === undefined || live.busy) && Date.now() < deadline) await Bun.sleep(20);
     expect(jobs.at(-1)).toMatchObject([{ id: "job-1", kind: "bash", status: "completed", toolUseId: "bg-tool", summary: expect.stringContaining("completed") }]);
     expect(live.busy).toBe(false);
   });
