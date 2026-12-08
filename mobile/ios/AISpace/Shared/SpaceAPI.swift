@@ -103,6 +103,21 @@ final class SpaceAPI {
         return (http.statusCode, data)
     }
 
+    /// A body of raw bytes (a package file, `POST /api/panel/packages`) from the Space's own origin, and
+    /// the bare answer: an install answers when it is done, after minutes perhaps.
+    func sendBytes(_ method: String, _ path: String, body: Data, headers: [String: String], timeout: TimeInterval = 600) async throws -> (status: Int, data: Data) {
+        var r = await request(method, path)
+        r.timeoutInterval = timeout
+        if let origin = ConnectionRules.origin(of: url(path))?.absoluteString {
+            r.setValue(origin.hasSuffix("/") ? String(origin.dropLast()) : origin, forHTTPHeaderField: "Origin")
+        }
+        for (name, value) in headers { r.setValue(value, forHTTPHeaderField: name) }
+        let (data, response) = try await session.upload(for: r, from: body)
+        guard let http = response as? HTTPURLResponse else { throw SpaceAPIError.invalidResponse }
+        if let final = http.url, !ConnectionRules.sameOrigin(final, base) { throw SpaceAPIError.authenticationRequired }
+        return (http.statusCode, data)
+    }
+
     /// A socket to the Space, with the session's cookies and the Space's origin as the panel's
     /// page would send them. The caller resumes it.
     func socket(_ url: URL) async -> URLSessionWebSocketTask {

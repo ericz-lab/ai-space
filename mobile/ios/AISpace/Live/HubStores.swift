@@ -93,46 +93,103 @@ class HubStore: ObservableObject {
 final class TasksStore: HubStore {
     @Published private(set) var tasks: [SpaceTask] = []
     @Published private(set) var options: [ModelChoice] = []
+    /// On a hub, each peer's tasks after the local ones, each peer read on its own.
+    @Published private(set) var peers: [PeerTasks] = []
+    /// A peer's own model choices, read when one of its tasks opens.
+    @Published private(set) var peerOptions: [String: [ModelChoice]] = [:]
+    /// Runs and their errors by task key (TaskPaths.key).
     @Published private(set) var runs: [String: [TaskRun]] = [:]
     @Published private(set) var runErrors: [String: String] = [:]
+
+    private let fetch: (String) async throws -> Data
+    private let patch: (String, [String: Any]) async throws -> Data
+
+    init(api: SpaceAPI, fetch: ((String) async throws -> Data)? = nil, patch: ((String, [String: Any]) async throws -> Data)? = nil) {
+        self.fetch = fetch ?? { try await api.data($0) }
+        self.patch = patch ?? { try await api.send("PATCH", $0, json: $1) }
+        super.init(api: api)
+    }
 
     override func load() async throws {
         if options.isEmpty {
             Task {
-                guard let data = try? await api.data("/api/tasks/models") else { return }
+                guard let data = try? await fetch(TaskPaths.models(nil)) else { return }
                 options = (try? Hub.rows(ModelChoice.self, "models", from: data)) ?? []
             }
         }
         async let names: Void = fetchLabels()
-        let fresh = try Hub.rows(SpaceTask.self, "tasks", from: try await api.data("/api/tasks"))
+        async let peerList = try? fetch("/api/peers")
+        let fresh = try Hub.rows(SpaceTask.self, "tasks", from: try await fetch(TaskPaths.base(nil)))
         await names
         tasks = fresh
+        let peerNames = ((await peerList).flatMap { try? Hub.rows(PeerStatus.self, "peers", from: $0) } ?? []).map(\.name).sorted()
+        // A refresh keeps what a peer showed until its answer is in.
+        peers = peerNames.map { name in peers.first { $0.peer == name } ?? PeerTasks(peer: name) }
+        await withTaskGroup(of: PeerTasks.self) { group in
+            for name in peerNames { group.addTask { await self.loadPeer(name) } }
+            for await p in group {
+                if let i = peers.firstIndex(where: { $0.peer == p.peer }) { peers[i] = p }
+            }
+        }
+    }
+
+    private func loadPeer(_ peer: String) async -> PeerTasks {
+        do {
+            return PeerTasks.read(peer: peer, data: try await fetch(TaskPaths.base(peer)))
+        } catch SpaceAPIError.http(let status, let text) where PeerAppModels.isOlderCore(status: status, error: text) {
+            return PeerTasks(peer: peer, old: true)
+        } catch {
+            return PeerTasks(peer: peer, error: Self.message(error))
+        }
     }
 
     /// The tasks by app, apps by title, tasks by name.
-    var groups: [(app: String, tasks: [SpaceTask])] {
-        Dictionary(grouping: tasks, by: \.app)
+    var groups: [(app: String, tasks: [SpaceTask])] { groups(tasks) }
+
+    func groups(_ list: [SpaceTask], peer: String? = nil) -> [(app: String, tasks: [SpaceTask])] {
+        let key = { (app: String) in peer.map { "\($0)/\(app)" } ?? app }
+        return Dictionary(grouping: list, by: \.app)
             .map { (app: $0.key, tasks: $0.value.sorted { $0.name < $1.name }) }
-            .sorted { title($0.app).localizedCaseInsensitiveCompare(title($1.app)) == .orderedAscending }
+            .sorted { title(key($0.app)).localizedCaseInsensitiveCompare(title(key($1.app))) == .orderedAscending }
     }
 
-    func task(_ id: String) -> SpaceTask? { tasks.first { $0.id == id } }
+    /// Every task on the page, here and on the peers, for the counts.
+    var allTasks: [SpaceTask] { tasks + peers.flatMap { $0.tasks ?? [] } }
 
-    func loadRuns(_ id: String) async {
+    func task(_ id: String, peer: String? = nil) -> SpaceTask? {
+        guard let peer else { return tasks.first { $0.id == id } }
+        return peers.first { $0.peer == peer }?.tasks?.first { $0.id == id }
+    }
+
+    func options(peer: String?) -> [ModelChoice] { peer.map { peerOptions[$0] ?? [] } ?? options }
+
+    /// A peer's model choices, the first time one of its tasks opens.
+    func loadOptions(peer: String) async {
+        guard peerOptions[peer] == nil, let data = try? await fetch(TaskPaths.models(peer)) else { return }
+        peerOptions[peer] = (try? Hub.rows(ModelChoice.self, "models", from: data)) ?? []
+    }
+
+    func loadRuns(_ id: String, peer: String? = nil) async {
+        let key = TaskPaths.key(id, peer: peer)
         do {
-            runs[id] = try Hub.rows(TaskRun.self, "runs", from: try await api.data("/api/tasks/\(SpacePath.escape(id))/runs?limit=20"))
-            runErrors[id] = nil
+            runs[key] = try Hub.rows(TaskRun.self, "runs", from: try await fetch(TaskPaths.runs(id, peer: peer)))
+            runErrors[key] = nil
         } catch {
-            runErrors[id] = Self.message(error)
+            runErrors[key] = Self.message(error)
         }
     }
 
     /// Sets the model the task runs on from its next run, or returns it to its default with nil.
-    func setModel(_ id: String, _ value: String?) async {
+    func setModel(_ id: String, _ value: String?, peer: String? = nil) async {
         await save {
-            let answer = try await api.send("PATCH", "/api/panel/tasks/\(SpacePath.escape(id))/model", json: ["model": value ?? NSNull()])
+            let answer = try await patch(TaskPaths.model(id, peer: peer), ["model": value ?? NSNull()])
             struct Body: Decodable { var task: SpaceTask }
-            if let fresh = try? Hub.decode(Body.self, from: answer).task, let i = tasks.firstIndex(where: { $0.id == id }) { tasks[i] = fresh }
+            guard let fresh = try? Hub.decode(Body.self, from: answer).task else { return }
+            if let peer {
+                if let p = peers.firstIndex(where: { $0.peer == peer }), let i = peers[p].tasks?.firstIndex(where: { $0.id == id }) { peers[p].tasks?[i] = fresh }
+            } else if let i = tasks.firstIndex(where: { $0.id == id }) {
+                tasks[i] = fresh
+            }
         }
     }
 }
@@ -407,28 +464,179 @@ final class EventsStore: HubStore {
     }
 }
 
+/// Settings › Packages (src/web/Packages.tsx): the packages here and on connected Spaces, each app's
+/// process and run mode, install / roll back / remove, and the connections with what they share and
+/// may do. An upload not seen to finish is kept (by connection) and checked until the Space says.
 final class PackagesStore: HubStore {
     @Published private(set) var catalogue: PackageCatalogue?
     @Published private(set) var links: [SpaceLink] = []
+    @Published private(set) var operations: [PackageOperation] = []
+    @Published private(set) var pending: PendingPackage?
+    /// What the pending upload is doing now, in words.
+    @Published private(set) var progress: String?
+    /// A new connection's token, shown once.
+    @Published var invite: String?
+    @Published private(set) var busy = false
+
+    private let fetch: (String) async throws -> Data
+    private let send: (String, String, [String: Any]) async throws -> (status: Int, data: Data)
+    private let upload: (Data, [String: String]) async throws -> (status: Int, data: Data)
+    private let defaults: UserDefaults
+    private let pendingKey: String
+
+    init(api: SpaceAPI, pendingKey: String = "package-operation", defaults: UserDefaults = .standard,
+         fetch: ((String) async throws -> Data)? = nil,
+         send: ((String, String, [String: Any]) async throws -> (status: Int, data: Data))? = nil,
+         upload: ((Data, [String: String]) async throws -> (status: Int, data: Data))? = nil) {
+        self.fetch = fetch ?? { try await api.data($0) }
+        self.send = send ?? { try await api.answer($0, $1, json: $2) }
+        self.upload = upload ?? { try await api.sendBytes("POST", "/api/panel/packages", body: $0, headers: $1) }
+        self.defaults = defaults
+        self.pendingKey = pendingKey
+        pending = defaults.data(forKey: pendingKey).flatMap { try? JSONDecoder().decode(PendingPackage.self, from: $0) }
+        super.init(api: api)
+    }
 
     override func load() async throws {
-        catalogue = try Hub.decode(PackageCatalogue.self, from: try await api.data("/api/panel/package-catalogue"))
-        if let data = try? await api.data("/api/panel/connections") {
+        catalogue = try Hub.decode(PackageCatalogue.self, from: try await fetch("/api/panel/package-catalogue"))
+        if let data = try? await fetch("/api/panel/connections") {
             links = (try? Hub.rows(SpaceLink.self, "connections", from: data)) ?? []
         }
+        if let data = try? await fetch("/api/panel/packages") {
+            operations = (try? Hub.rows(PackageOperation.self, "operations", from: data)) ?? []
+        }
+    }
+
+    private func remember(_ p: PendingPackage?) {
+        pending = p
+        if let p, let data = try? JSONEncoder().encode(p) { defaults.set(data, forKey: pendingKey) } else { defaults.removeObject(forKey: pendingKey) }
+    }
+
+    /// One change, then everything read again; its refusal is the save error.
+    @discardableResult
+    func act(_ work: () async throws -> Void) async -> Bool {
+        guard !busy else { return false }
+        busy = true
+        saveError = nil
+        defer { busy = false }
+        do {
+            try await work()
+            await refresh()
+            return true
+        } catch {
+            saveError = Self.message(error)
+            await refresh()
+            return false
+        }
+    }
+
+    private func call(_ method: String, _ path: String, _ body: [String: Any] = [:]) async throws -> Data {
+        let (status, data) = try await send(method, path, body)
+        return try SpaceWrite.checked(status, data)
+    }
+
+    private func appPath(_ app: String, _ rest: String = "") -> String { "/api/panel/packages/apps/\(SpacePath.escape(app))\(rest)" }
+    private func linkPath(_ link: SpaceLink) -> String { "/api/panel/connections/\(SpacePath.escape(link.id))" }
+
+    func control(_ app: PackageApp, _ c: PackageRules.Control) async {
+        let action: String = { switch c { case .start: return "start"; case .stop: return "stop"; case .restart: return "restart" } }()
+        await act { try await call("POST", appPath(app.app, "/runtime"), ["action": action]) }
+    }
+
+    func setMode(_ app: PackageApp, _ mode: String) async {
+        await act { try await call("POST", appPath(app.app, "/runtime"), PackageRules.modeBody(mode, declared: app.runtime?.declaredMode)) }
+    }
+
+    func rollback(_ app: PackageApp, to operation: PackageOperation) async {
+        await act { try await call("POST", appPath(app.app, "/rollback"), ["operationId": operation.id]) }
+    }
+
+    func remove(_ app: PackageApp) async {
+        await act { try await call("DELETE", appPath(app.app)) }
+    }
+
+    /// Installs (or upgrades) a package file. The id goes first into the pending record, so an answer
+    /// that never comes can still be checked.
+    func install(_ file: Data, unsigned: Bool, upgrade: Bool, id: String = UUID().uuidString.lowercased()) async {
+        guard pending == nil else { return }
+        let p = PendingPackage(id: id, upgrade: upgrade)
+        remember(p)
+        progress = String(localized: "Uploading and installing…")
+        await act {
+            let (status, data) = try await upload(file, PackageRules.uploadHeaders(id: id, unsigned: unsigned, upgrade: upgrade))
+            struct Step: Decodable { var error: String?; var state: String? }
+            struct Body: Decodable { var ok: Bool?; var error: String?; var change: Step?; var operation: Step? }
+            let body = try? JSONDecoder().decode(Body.self, from: data)
+            let state = body?.change?.state ?? body?.operation?.state
+            if let state, !["pending", "installing"].contains(state) { remember(nil) }
+            progress = nil
+            if !(200..<300).contains(status) || body?.ok == false {
+                throw SpaceAPIError.http(status, body?.error ?? body?.change?.error ?? body?.operation?.error ?? String(localized: "Installation failed"))
+            }
+        }
+    }
+
+    /// Looks the pending upload up; done once it is no longer pending or installing.
+    func check() async {
+        guard let p = pending else { return }
+        do {
+            let rows = try Hub.rows(PackageOperation.self, p.listKey, from: try await fetch(p.listPath))
+            guard let op = rows.first(where: { $0.id == p.id }) else {
+                progress = String(localized: "Not recorded yet. The upload may still be arriving; check again before retrying.")
+                return
+            }
+            progress = PackageOperation.stateText(op.state)
+            if !op.running {
+                remember(nil)
+                await refresh()
+            }
+        } catch {
+            saveError = Self.message(error)
+        }
+    }
+
+    /// Forgets the pending upload; the Space's work goes on.
+    func dismissPending() {
+        remember(nil)
+        progress = nil
     }
 
     /// Turns a connection on or off. The connection itself stays.
     func setEnabled(_ link: SpaceLink, _ on: Bool) async {
-        await save { _ = try await api.send("PATCH", "/api/panel/connections/\(SpacePath.escape(link.id))", json: ["enabled": on]) }
-        await refresh()
+        await act { try await call("PATCH", linkPath(link), ["enabled": on]) }
     }
 
-    /// Shares one of this Space's packages over a connection, or stops sharing it.
+    /// Shares one of this Space's apps over a connection, or stops sharing it.
     func setShared(_ link: SpaceLink, app: String, _ on: Bool) async {
-        let apps = (link.apps ?? []).filter { $0 != app } + (on ? [app] : [])
-        await save { _ = try await api.send("PATCH", "/api/panel/connections/\(SpacePath.escape(link.id))", json: ["apps": apps]) }
-        await refresh()
+        await act { try await call("PATCH", linkPath(link), ["apps": PackageRules.apps(link.apps ?? [], toggling: app, on: on)]) }
+    }
+
+    /// The name the other Space has here; empty uses the name it gives itself.
+    func setAlias(_ link: SpaceLink, _ alias: String) async {
+        let a = alias.trimmingCharacters(in: .whitespaces)
+        await act { try await call("PATCH", linkPath(link), ["alias": a.isEmpty ? NSNull() : a]) }
+    }
+
+    func setFullTrust(_ link: SpaceLink, _ on: Bool) async {
+        await act { try await call("PATCH", linkPath(link), ["fullTrust": on]) }
+    }
+
+    func setScope(_ link: SpaceLink, _ scope: String, _ on: Bool) async {
+        await act { try await call("PATCH", linkPath(link), ["scopes": PackageRules.scopes(link.scopes ?? [], toggling: scope, on: on)]) }
+    }
+
+    func removeLink(_ link: SpaceLink) async {
+        await act { try await call("DELETE", linkPath(link)) }
+    }
+
+    /// Makes a connection; one a peer makes to this Space answers with its token, shown once.
+    @discardableResult
+    func addLink(remote: String, outgoing: Bool, endpoint: String, credential: String) async -> Bool {
+        await act {
+            struct Body: Decodable { var token: String? }
+            let data = try await call("POST", "/api/panel/connections", PackageRules.connectionBody(remote: remote, outgoing: outgoing, endpoint: endpoint, credential: credential))
+            invite = (try? JSONDecoder().decode(Body.self, from: data))?.token
+        }
     }
 }
 

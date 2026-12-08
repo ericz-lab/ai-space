@@ -488,6 +488,47 @@ struct PeerAppModels: Hashable, Identifiable {
     static func isOlderCore(status: Int, error: String) -> Bool { status == 404 && !error.hasPrefix("unknown peer") }
 }
 
+/// The task routes of this machine, or of a peer through the hub (src/web/Tasks.tsx): a peer's task
+/// runs there, so its runs, its model choices and a model change go through `/api/peers/:peer/tasks`.
+enum TaskPaths {
+    static func base(_ peer: String?) -> String { peer.map { "/api/peers/\(SpacePath.escape($0))/tasks" } ?? "/api/tasks" }
+    static func runs(_ id: String, peer: String?) -> String { "\(base(peer))/\(SpacePath.escape(id))/runs?limit=20" }
+    static func models(_ peer: String?) -> String { "\(base(peer))/models" }
+    static func model(_ id: String, peer: String?) -> String {
+        peer == nil ? "/api/panel/tasks/\(SpacePath.escape(id))/model" : "\(base(peer))/\(SpacePath.escape(id))/model"
+    }
+    /// A task's key on the page: its id here, `<peer>/<id>` on a peer.
+    static func key(_ id: String, peer: String?) -> String { peer.map { "\($0)/\(id)" } ?? id }
+}
+
+/// One peer's part of Scheduled tasks: its tasks, or why there are none.
+struct PeerTasks: Hashable, Identifiable {
+    var peer: String
+    var tasks: [SpaceTask]?
+    var error: String?
+    /// Its core does not have the route yet.
+    var old = false
+
+    var id: String { peer }
+    var isLoading: Bool { tasks == nil && error == nil && !old }
+
+    /// The peer's answer; one that is not the route's JSON is an older core's page.
+    static func read(peer: String, data: Data) -> PeerTasks {
+        struct Body: Decodable { var ok: Bool?; var error: String?; var tasks: Lossy<SpaceTask>? }
+        guard let body = try? JSONDecoder().decode(Body.self, from: data) else { return PeerTasks(peer: peer, old: true) }
+        if body.ok == false { return PeerTasks(peer: peer, error: body.error ?? "") }
+        return PeerTasks(peer: peer, tasks: body.tasks?.elements ?? [])
+    }
+
+    /// What the section says instead of rows: loading, an older core, the peer down, or no tasks.
+    var note: String? {
+        if isLoading { return String(localized: "Loading…") }
+        if old { return String(localized: "\(peer) runs an older core; update it to list its tasks here.") }
+        if let error { return String(localized: "\(peer) is not answering: \(error)") }
+        return tasks?.isEmpty == true ? String(localized: "No scheduled tasks.") : nil
+    }
+}
+
 // MARK: Agent CLIs by machine (docs/model-machines.md#inventory)
 
 /// One agent CLI on one machine (`GET /api/model/inventory`): whether it is there, its version,
@@ -850,12 +891,31 @@ struct CapabilityApp: Decodable, Hashable, Identifiable {
 // MARK: Packages and connections (docs/app-packages.md)
 
 struct PackageApp: Decodable, Hashable, Identifiable {
+    /// The app's process as the package runtime keeps it (docs/app-packages.md#runtime).
+    struct Runtime: Decodable, Hashable {
+        var state: String?
+        var kind: String?
+        var mode: String?
+        var declaredMode: String?
+        var unit: String?
+        var pid: Int?
+        var startedAt: String?
+        var error: String?
+    }
+    struct Offline: Decodable, Hashable {
+        var features: [String] = []
+        var online: [String] = []
+    }
+
     var app: String
     var title: String?
     var version: String?
     var url: String?
     var page: Bool?
     var state: String?
+    var runtime: Runtime?
+    var offline: Offline?
+    var sourceIncluded: Bool?
 
     var id: String { app }
 }
@@ -870,9 +930,24 @@ struct PackageCatalogue: Decodable, Hashable {
         var id: String { connectionId }
     }
 
+    /// What a grant can name here: installed packages and apps with a service (`page: false`, API only).
+    struct Shareable: Decodable, Hashable, Identifiable {
+        var app: String
+        var title: String?
+        var page: Bool?
+
+        var id: String { app }
+    }
+
     var spaceId: String?
     var apps: Lossy<PackageApp>?
     var remotes: Lossy<Remote>?
+    var shareable: Lossy<Shareable>?
+
+    /// The apps a connection can be granted: `shareable`, else the installed packages.
+    var grantable: [Shareable] {
+        shareable?.elements ?? (apps?.elements ?? []).map { Shareable(app: $0.app, title: $0.title, page: $0.page != false) }
+    }
 }
 
 /// A connection to another Space, and the apps this Space shares over it.
@@ -894,6 +969,9 @@ struct SpaceLink: Decodable, Hashable, Identifiable {
     var alias: String?
     var remoteName: String?
     var peer: Peer?
+    /// What the other Space may do here (docs/app-packages.md#peer-scopes), and every scope at once.
+    var scopes: [String]?
+    var fullTrust: Bool?
     /// `fallback` while the connection runs over its fallback address, which `fallback` names.
     var via: String?
     var fallback: String?

@@ -276,32 +276,48 @@ struct TasksPage: View {
                 Section {
                     HubNotice(store: store)
                     if store.loaded {
-                        let active = store.tasks.filter(\.isActive).count
-                        let failing = store.tasks.filter(\.isFailing).count
+                        let all = store.allTasks
                         StatCards(stats: [
-                            ("\(active)", String(localized: "active")),
-                            ("\(store.tasks.count)", String(localized: "tasks")),
-                            ("\(failing)", String(localized: "failing")),
+                            ("\(all.filter(\.isActive).count)", String(localized: "active")),
+                            ("\(all.count)", String(localized: "tasks")),
+                            ("\(all.filter(\.isFailing).count)", String(localized: "failing")),
                         ])
-                        if store.tasks.isEmpty { Text("No tasks yet.").foregroundStyle(.secondary) }
+                        if all.isEmpty && store.peers.isEmpty { Text("No tasks yet.").foregroundStyle(.secondary) }
                     }
                 }
-                ForEach(store.groups, id: \.app) { group in
+                // On a hub: this machine's apps, then each peer's under its name (docs/peers.md).
+                if !store.peers.isEmpty, store.loaded {
                     Section {
-                        ForEach(group.tasks) { task in
-                            NavigationLink { TaskDetail(store: store, id: task.id) } label: { TaskRow(task: task) }
-                        }
-                    } header: {
-                        HStack(spacing: 8) {
-                            EntryIcon(icon: store.labels[group.app]?.icon, fallback: "shippingbox", icons: icons, size: 20)
-                            Text(verbatim: store.title(group.app))
-                        }
-                    }
+                        if store.tasks.isEmpty { Text("No scheduled tasks.").foregroundStyle(.secondary) }
+                    } header: { Text("This machine") }
+                }
+                groupSections(store.groups, peer: nil)
+                ForEach(store.peers) { p in
+                    Section {
+                        if let note = p.note { Text(verbatim: note).font(.footnote).foregroundStyle(.secondary) }
+                    } header: { Text("On \(p.peer)") }
+                    groupSections(store.groups(p.tasks ?? [], peer: p.peer), peer: p.peer)
                 }
             }
             .hubRows()
         }
         .hubPage("Scheduled tasks", store)
+    }
+
+    private func groupSections(_ groups: [(app: String, tasks: [SpaceTask])], peer: String?) -> some View {
+        ForEach(groups, id: \.app) { group in
+            let key = peer.map { "\($0)/\(group.app)" } ?? group.app
+            Section {
+                ForEach(group.tasks) { task in
+                    NavigationLink { TaskDetail(store: store, id: task.id, peer: peer) } label: { TaskRow(task: task) }
+                }
+            } header: {
+                HStack(spacing: 8) {
+                    EntryIcon(icon: store.labels[key]?.icon, fallback: "shippingbox", icons: icons, size: 20)
+                    Text(verbatim: store.title(key))
+                }
+            }
+        }
     }
 }
 
@@ -343,11 +359,13 @@ struct TaskRow: View {
 struct TaskDetail: View {
     @ObservedObject var store: TasksStore
     let id: String
+    /// The peer the task runs on, through the hub; nil for this machine.
+    var peer: String? = nil
 
     var body: some View {
         List {
             Group {
-                if let task = store.task(id) {
+                if let task = store.task(id, peer: peer) {
                     Section {
                         if let d = task.description, !d.isEmpty { Text(verbatim: d).font(.subheadline).foregroundStyle(.secondary) }
                         LabeledContent("Status") {
@@ -374,10 +392,10 @@ struct TaskDetail: View {
                     }
                     Section {
                         if task.modelSelectable == true {
-                            ModelMenu(options: task.eligible(store.options), current: task.overrides?.model,
+                            ModelMenu(options: task.eligible(store.options(peer: peer)), current: task.overrides?.model,
                                       none: String(localized: "Default (\(task.base?.model ?? String(localized: "the Space's")))"),
                                       disabled: store.isSaving || task.orphaned == true,
-                                      pick: { value in Task { await store.setModel(id, value) } }) { Text("Model") }
+                                      pick: { value in Task { await store.setModel(id, value, peer: peer) } }) { Text("Model") }
                             if let reason = store.saveError {
                                 Text("The change was not saved: \(reason)").font(.footnote).foregroundStyle(Theme.danger)
                             }
@@ -390,10 +408,10 @@ struct TaskDetail: View {
                         if task.modelSelectable == true { Text("Used from the task's next run. Changing it here changes the Space, for every device.") }
                     }
                     Section {
-                        if let runs = store.runs[id] {
+                        if let runs = store.runs[TaskPaths.key(id, peer: peer)] {
                             if runs.isEmpty { Text("No runs yet.").foregroundStyle(.secondary) }
                             ForEach(runs) { RunRow(run: $0) }
-                        } else if let error = store.runErrors[id] {
+                        } else if let error = store.runErrors[TaskPaths.key(id, peer: peer)] {
                             Text("Unavailable: \(error)").font(.footnote).foregroundStyle(.secondary)
                         } else {
                             ProgressView()
@@ -405,12 +423,15 @@ struct TaskDetail: View {
             }
             .hubRows()
         }
-        .navigationTitle(Text(verbatim: store.task(id)?.name ?? ""))
+        .navigationTitle(Text(verbatim: store.task(id, peer: peer)?.name ?? ""))
         .refreshable {
             await store.refresh()
-            await store.loadRuns(id)
+            await store.loadRuns(id, peer: peer)
         }
-        .task { await store.loadRuns(id) }
+        .task {
+            if let peer { await store.loadOptions(peer: peer) }
+            await store.loadRuns(id, peer: peer)
+        }
     }
 }
 
