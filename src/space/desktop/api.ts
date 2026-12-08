@@ -10,7 +10,7 @@ import { type DesktopService, TooManyDesktops } from "./service.ts";
  * upgraded with.
  *
  *   GET    /api/desktop                    status, the machines a desktop can open on, open and recent sessions
- *   POST   /api/desktop/sessions           {} → { id, ticket, expiresIn, modes }; header x-desktop-passphrase when one is set
+ *   POST   /api/desktop/sessions           { quality? } → { id, ticket, expiresIn, modes, quality }; header x-desktop-passphrase when one is set
  *   DELETE /api/desktop/sessions/:id       end a session
  *   GET    /api/desktop/ws?ticket=         the session's socket
  *
@@ -32,9 +32,18 @@ type Req = Request & { params: Record<string, string> };
 type Handler = (req: Req, server: Server<WsData>) => Response | undefined | Promise<Response | undefined>;
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST" | "DELETE", Handler>>>;
 
-export type DesktopMachine = { name: string; peer?: string; enabled: boolean; health: "ok" | "down" };
+/** How a peer's screen travels from here: over the mesh, direct or relayed, or through a public origin. */
+export type DesktopLink = "mesh-direct" | "mesh-relay" | "hub";
 
-export type DesktopApiOptions = { service: DesktopService; name: string; hub?: PeerHub };
+export type DesktopMachine = { name: string; peer?: string; enabled: boolean; health: "ok" | "down"; link?: DesktopLink };
+
+export type DesktopApiOptions = {
+  service: DesktopService;
+  name: string;
+  hub?: PeerHub;
+  /** How a peer is reached (mesh/link.ts `createLinkOf`), undefined when not known; absent without a mesh. */
+  link?: (peerName: string) => DesktopLink | undefined;
+};
 
 export function createDesktopRoutes(opts: DesktopApiOptions): Routes {
   const { service, hub } = opts;
@@ -53,7 +62,10 @@ export function createDesktopRoutes(opts: DesktopApiOptions): Routes {
 
   const machines = (): DesktopMachine[] => [
     { name: opts.name, enabled: service.enabled, health: "ok" },
-    ...(hub?.status().map((s) => ({ name: s.name, peer: s.name, enabled: hub.get(s.name)?.snapshot?.desktop === true, health: s.health })) ?? []),
+    ...(hub?.status().map((s): DesktopMachine => {
+      const link = opts.link?.(s.name);
+      return { name: s.name, peer: s.name, enabled: hub.get(s.name)?.snapshot?.desktop === true, health: s.health, ...(link ? { link } : {}) };
+    }) ?? []),
   ];
 
   const routes: Routes = {
@@ -74,7 +86,8 @@ export function createDesktopRoutes(opts: DesktopApiOptions): Routes {
         if (pass === "required") return error(401, "passphrase required");
         if (pass === "wrong") return error(401, "passphrase wrong");
         if (pass === "locked") return error(429, "too many wrong passphrases; try again in a minute");
-        const t = service.create({ path: req.headers.get(DESKTOP_PATH_HEADER) === "channel" ? "channel" : "local", agent: req.headers.get("user-agent") ?? "" });
+        const body = await jsonBody(req);
+        const t = service.create({ path: req.headers.get(DESKTOP_PATH_HEADER) === "channel" ? "channel" : "local", agent: req.headers.get("user-agent") ?? "", quality: body.quality });
         return json({ ok: true, ...t });
       }),
     },
@@ -127,6 +140,17 @@ export function createDesktopRoutes(opts: DesktopApiOptions): Routes {
     }),
   };
   return routes;
+}
+
+/** The request's JSON object, or an empty one: the body is optional and an older viewer sends `{}` or nothing. */
+async function jsonBody(req: Request): Promise<Record<string, unknown>> {
+  try {
+    const text = (await req.text()).slice(0, 4096);
+    const v = text.trim() ? (JSON.parse(text) as unknown) : {};
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }
 
 function json(body: unknown, status = 200): Response {

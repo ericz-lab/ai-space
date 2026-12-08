@@ -31,6 +31,12 @@ export function decodeFrame(buf: ArrayBuffer | Uint8Array): Frame | undefined {
   return { kind: v.getUint8(0), key: (v.getUint8(1) & 1) === 1, num: v.getUint32(2), time: v.getFloat64(6), data: bytes.subarray(HEADER_BYTES) };
 }
 
+/** The viewer's choice of picture size and bitrate, capped by the host (docs/desktop.md#bitrate). */
+export type Quality = "auto" | "sharp" | "balanced" | "smooth";
+
+/** How the viewer reaches the host: the host's own panel, or through a hub over the connection channel. */
+export type DesktopPath = "local" | "channel";
+
 /** Viewer → host. */
 export type ViewerMessage =
   | { type: "ack"; num: number; bytes: number }
@@ -39,13 +45,31 @@ export type ViewerMessage =
   | { type: "pointer"; x: number; y: number; buttons: number }
   | { type: "wheel"; dx: number; dy: number }
   | { type: "key"; code: string; key: string; down: boolean }
+  /** Typed on the host as keystrokes (a paste); at most 2000 characters, control characters other than newline and tab dropped. */
+  | { type: "text"; text: string }
+  /** Lock the host's screen now and end the session. */
+  | { type: "lock" }
   | { type: "ping" };
 
 /** Host → viewer. */
 export type HostMessage =
-  | { type: "ready"; id: string; mode: "video" | "pictures"; modes: ("video" | "pictures")[]; width: number; height: number; encoder: string | null; input: boolean; idleMs: number }
+  | {
+      type: "ready";
+      id: string;
+      mode: "video" | "pictures";
+      modes: ("video" | "pictures")[];
+      width: number;
+      height: number;
+      encoder: string | null;
+      input: boolean;
+      idleMs: number;
+      quality: Quality;
+      path: DesktopPath;
+      /** This session unlocked the host's screen; it locks again when the last such session ends. */
+      unlocked: boolean;
+    }
   | { type: "mode"; mode: "video" | "pictures" }
-  | { type: "stats"; fps: number; kbps: number; delayMs: number | null; held: number }
+  | { type: "stats"; fps: number; kbps: number; delayMs: number | null; held: number; targetKbps: number }
   | { type: "closed"; reason: string }
   | { type: "error"; error: string }
   | { type: "pong" };

@@ -389,7 +389,8 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
       ? {
           "/api/peer/desktop": { GET: guard(mirror(opts.desktop, "/api/desktop", "GET")) },
           "/api/peer/desktop/sessions": {
-            // Whatever reaches this route came through a hub: the session gets the channel's bitrate and size.
+            // Whatever reaches this route came through a hub: the session starts at the channel's bitrate
+            // (docs/desktop.md#bitrate). The body, with the viewer's quality, goes along unchanged.
             POST: guard((req, server) => {
               const headers = new Headers(req.headers);
               headers.set(DESKTOP_PATH_HEADER, "channel");

@@ -50,9 +50,11 @@ function emit(ctx: Ctx, human: string, data: Record<string, unknown>) {
 // ---------------------------------------------------------------------------------------------
 // Arguments
 
-export type Flags = Record<string, string | true>;
+export type Flags = Record<string, string | true | string[]>;
 /** Flags that take a value, across all commands; any other `--x` is a boolean. */
-export const VALUE_FLAGS = new Set(["session", "evidence", "timeout", "quiet", "within", "name", "ms", "text"]);
+export const VALUE_FLAGS = new Set(["session", "evidence", "timeout", "quiet", "within", "name", "ms", "text", "env", "at", "to", "dx", "dy"]);
+/** Value flags that may repeat: each occurrence is kept, in order, as a list. */
+export const REPEAT_FLAGS = new Set(["env"]);
 
 export function parseArgs(argv: string[]): { command: string | undefined; args: string[]; flags: Flags } {
   const flags: Flags = {};
@@ -69,12 +71,17 @@ export function parseArgs(argv: string[]): { command: string | undefined; args: 
     if (a.startsWith("--") && a.length > 2) {
       const eq = a.indexOf("=");
       const name = eq === -1 ? a.slice(2) : a.slice(2, eq);
-      if (eq !== -1) flags[name] = a.slice(eq + 1);
+      let value: string | true;
+      if (eq !== -1) value = a.slice(eq + 1);
       else if (VALUE_FLAGS.has(name)) {
         const v = argv[++i];
         if (v === undefined) throw new CliError(`--${name} needs a value`, `${CLI} ${command ?? ""} --help`.replace(/\s+/g, " "), 2);
-        flags[name] = v;
-      } else flags[name] = true;
+        value = v;
+      } else value = true;
+      if (REPEAT_FLAGS.has(name) && typeof value === "string") {
+        const prior = flags[name];
+        flags[name] = [...(Array.isArray(prior) ? prior : []), value];
+      } else flags[name] = value;
       continue;
     }
     if (a === "-h") {
@@ -208,6 +215,8 @@ export type State = {
   shots: number;
   viewport: Viewport;
   createdAt: string;
+  /** The Server's `--env` variables, kept for `restart`. */
+  extraEnv?: Record<string, string>;
 };
 
 export const baseDir = () => process.env.CONTROL_SPACE_DIR?.trim() || join(tmpdir(), "control-space");
@@ -271,6 +280,24 @@ export function assertIsolated(env: Record<string, string>, runDir: string, real
       if (inside(canon(p), canon(r)) || inside(canon(r), canon(p))) throw new CliError(`refusing to start: ${name}=${p} overlaps the real ${r}`);
     }
   }
+}
+
+/** What `up --env KEY=VALUE` may not set: the isolation and the instance's own address stay control-space's. */
+export const RESERVED_ENV = new Set(["PATH", "HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "SPACE_HOME", "SPACE_HOST", "SPACE_PORT", "SPACE_PACKAGE_PORT", "SPACE_SUPERVISOR"]);
+
+/** `up --env` values as variables for the Server, each `KEY=VALUE`; a reserved or malformed one is refused. */
+export function extraEnv(values: string | true | string[] | undefined): Record<string, string> {
+  const list = values === undefined ? [] : Array.isArray(values) ? values : [values];
+  const out: Record<string, string> = {};
+  for (const v of list) {
+    if (typeof v !== "string") throw new CliError("--env needs KEY=VALUE", `${CLI} up --env SPACE_DESKTOP_ENABLED=1`, 2);
+    const eq = v.indexOf("=");
+    const key = eq === -1 ? "" : v.slice(0, eq);
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new CliError(`--env "${v}" is not KEY=VALUE`, `${CLI} up --env SPACE_DESKTOP_ENABLED=1`, 2);
+    if (RESERVED_ENV.has(key)) throw new CliError(`--env cannot set ${key}: control-space sets it to keep the instance isolated`, `${CLI} up --help`, 2);
+    out[key] = v.slice(eq + 1);
+  }
+  return out;
 }
 
 /** The Server's whole environment: built from nothing, never inherited, so no caller's SPACE_* leaks in. */
@@ -630,12 +657,13 @@ async function resolveOne(cdp: Cdp, raw: string): Promise<Described> {
 }
 
 /** The element's centre after scrolling it into view; refuses when something else covers that point. */
-async function pointAt(cdp: Cdp, d: Described, force: boolean): Promise<{ x: number; y: number }> {
+async function pointAt(cdp: Cdp, d: Described, force: boolean, at: [number, number] = [0.5, 0.5]): Promise<{ x: number; y: number }> {
   await cdp.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: d.backendNodeId }).catch(() => {});
   const r = await cdp.send("Runtime.callFunctionOn", {
     objectId: d.objectId,
     returnByValue: true,
-    functionDeclaration: `function () { const r = this.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; const h = document.elementFromPoint(x, y); const ok = !!h && (h === this || this.contains(h) || (h.getRootNode && h.getRootNode().host === this)); return { x, y, ok, hit: h ? (h.tagName.toLowerCase() + (h.className && typeof h.className === 'string' ? '.' + h.className.split(' ').join('.') : '')) : 'nothing' }; }`,
+    arguments: [{ value: at[0] }, { value: at[1] }],
+    functionDeclaration: `function (fx, fy) { const r = this.getBoundingClientRect(); const x = r.left + r.width * fx, y = r.top + r.height * fy; const h = document.elementFromPoint(x, y); const ok = !!h && (h === this || this.contains(h) || (h.getRootNode && h.getRootNode().host === this)); return { x, y, ok, hit: h ? (h.tagName.toLowerCase() + (h.className && typeof h.className === 'string' ? '.' + h.className.split(' ').join('.') : '')) : 'nothing' }; }`,
   });
   const { x, y, ok, hit } = r.result.value as { x: number; y: number; ok: boolean; hit: string };
   if (!ok && !force) throw new CliError(`${d.desc} is covered at (${Math.round(x)}, ${Math.round(y)}) by ${hit}; a user's click would land there`, `close what covers it (press Escape), or add --force to press the point anyway`);
@@ -664,11 +692,22 @@ async function pressAt(cdp: Cdp, d: Described, force: boolean, holdMs = 0, touch
 
 const clickAt = (cdp: Cdp, d: Described, force: boolean, touch = false) => pressAt(cdp, d, force, 0, touch);
 
+/** `--at 0.25,0.8`: a point inside the element as fractions of its box, from its top left. */
+export function parseAt(v: Flags[string] | undefined, flag = "at"): [number, number] {
+  if (v === undefined) return [0.5, 0.5];
+  const m = typeof v === "string" ? /^\s*([0-9.]+)\s*,\s*([0-9.]+)\s*$/.exec(v) : null;
+  const xy = m ? [Number(m[1]), Number(m[2])] : [];
+  if (xy.length !== 2 || xy.some((n) => !Number.isFinite(n) || n < 0 || n > 1)) throw new CliError(`--${flag} takes two fractions of the element's box from 0 to 1, as 0.25,0.8`, `${CLI} mouse --help`, 2);
+  return xy as [number, number];
+}
+
+export const MOUSE_ACTIONS = ["move", "click", "dblclick", "right", "wheel", "drag"] as const;
+
 /** `hold --ms`: how long the button stays down, default 700 (the panel's long press is 550 ms). */
-export function parseHoldMs(v: string | true | undefined): number {
+export function parseHoldMs(v: Flags[string] | undefined): number {
   if (v === undefined) return 700;
   const n = Number(v);
-  if (v === true || !Number.isInteger(n) || n < 50 || n > 10_000) throw new CliError(`--ms takes whole milliseconds from 50 to 10000, not ${v === true ? "nothing" : v}`, `${CLI} hold --help`, 2);
+  if (typeof v !== "string" || !Number.isInteger(n) || n < 50 || n > 10_000) throw new CliError(`--ms takes whole milliseconds from 50 to 10000, not ${v === true ? "nothing" : v}`, `${CLI} hold --help`, 2);
   return n;
 }
 
@@ -826,6 +865,41 @@ async function teardown(s: State): Promise<string[]> {
   return lines;
 }
 
+/** Starts the Server of `s` on its workspace and port with its recorded `--env`, and waits until it answers. */
+async function startServer(s: State, bootMs: number) {
+  const env = { ...serverEnv({ path: process.env.PATH ?? "/usr/bin:/bin", home: s.home, spaceHome: s.spaceHome, tmp: join(s.runDir, "tmp"), port: s.port, packagePort: s.packagePort, session: s.session }), ...(s.extraEnv ?? {}) };
+  assertIsolated(env, s.runDir);
+  const serverLog = join(s.evidence, "server.log");
+  const from = existsSync(serverLog) ? readFileSync(serverLog, "utf8").length : 0;
+  s.pids.server = spawnDetached(process.execPath, [ENTRY, "start"], { env, cwd: ROOT, log: serverLog });
+  writeState(s);
+  await waitFor(`the Server to listen (log: ${serverLog})`, bootMs, async () => {
+    if (!alive(s.pids.server!.pid)) throw new CliError(`the Server exited during boot:\n${tail(serverLog)}`, `${CLI} down${sess(s)}`);
+    if (!readFileSync(serverLog, "utf8").slice(from).includes(`listening on ${s.url}`)) return false;
+    return (await fetch(`${s.url}/healthz`).catch(() => null))?.ok;
+  }, 250);
+}
+
+/** Stops the Server only and starts it again on the same workspace (identity, data, `.env` kept); the page reloads. */
+async function cmdRestart(ctx: Ctx) {
+  const s = readState(ctx.session);
+  if (!s) throw new CliError(`no instance for session "${ctx.session}"`, `${CLI} up${ctx.session === "default" ? "" : ` --session ${ctx.session}`}`);
+  s.extraEnv = { ...(s.extraEnv ?? {}), ...extraEnv(ctx.flags.env) };
+  const stopped = await stopOwned(s.pids.server, "server");
+  await startServer(s, Number(ctx.flags.timeout ?? 120) * 1000);
+  const cdp = await attach(s);
+  try {
+    await cdp.send("Page.enable");
+    const loaded = cdp.once("Page.loadEventFired", 60_000);
+    await cdp.send("Page.reload", {});
+    await loaded;
+    await waitUsable(cdp, 60_000);
+  } finally {
+    cdp.close();
+  }
+  emit(ctx, `${stopped}\nserver restarted: pid ${s.pids.server!.pid} on ${s.url}; page reloaded`, { stopped, pid: s.pids.server!.pid, url: s.url, env: Object.keys(s.extraEnv) });
+}
+
 async function cmdUp(ctx: Ctx) {
   const session = ctx.session;
   const prior = readState(session);
@@ -833,6 +907,7 @@ async function cmdUp(ctx: Ctx) {
     if (owned(prior.pids.server) || owned(prior.pids.chrome) || owned(prior.pids.keeper)) throw new CliError(`session "${session}" is already up at ${prior.url}`, `${CLI} down${sess(prior)}   (or pick another: --session <name>)`);
     await teardown(prior); // stale: nothing of it runs any more
   }
+  const extra = extraEnv(ctx.flags.env);
   const chrome = await findChrome();
   if (!chrome) throw new CliError("no Chrome found (looked at $CHROME, /Applications/Google Chrome.app, google-chrome, chromium on PATH)", "CHROME=/path/to/chrome bun run control-space up");
   if (!existsSync(join(ROOT, "node_modules"))) throw new CliError(`${ROOT} has no node_modules`, `cd ${ROOT} && bun install`);
@@ -849,22 +924,13 @@ async function cmdUp(ctx: Ctx) {
   let packagePort = freePort();
   while (packagePort === port) packagePort = freePort();
   const viewport = parseViewport("1440");
-  const s: State = { version: 1, session, root: ROOT, runDir, home, spaceHome, profile, evidence, url: `http://127.0.0.1:${port}`, port, packagePort, pids: {}, consoleCursor: 0, networkCursor: 0, shots: 0, viewport, createdAt: new Date().toISOString() };
+  const s: State = { version: 1, session, root: ROOT, runDir, home, spaceHome, profile, evidence, url: `http://127.0.0.1:${port}`, port, packagePort, pids: {}, consoleCursor: 0, networkCursor: 0, shots: 0, viewport, createdAt: new Date().toISOString(), extraEnv: extra };
   writeState(s);
   const bootMs = Number(ctx.flags.timeout ?? 120) * 1000;
   const progress = (l: string) => !ctx.json && console.error(`[up] ${l}`);
   try {
-    const env = serverEnv({ path: process.env.PATH ?? "/usr/bin:/bin", home, spaceHome, tmp, port, packagePort, session });
-    assertIsolated(env, runDir);
-    const serverLog = join(evidence, "server.log");
     progress(`server: HOME=${home} SPACE_HOME=${spaceHome} port ${port}`);
-    s.pids.server = spawnDetached(process.execPath, [ENTRY, "start"], { env, cwd: ROOT, log: serverLog });
-    writeState(s);
-    await waitFor(`the Server to listen (log: ${serverLog})`, bootMs, async () => {
-      if (!alive(s.pids.server!.pid)) throw new CliError(`the Server exited during boot:\n${tail(serverLog)}`, `${CLI} down${sess(s)}`);
-      if (!readFileSync(serverLog, "utf8").includes(`listening on ${s.url}`)) return false;
-      return (await fetch(`${s.url}/healthz`).catch(() => null))?.ok;
-    }, 250);
+    await startServer(s, bootMs);
 
     progress(`chrome: ${chrome}`);
     const chromeEnv: Record<string, string> = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home, TMPDIR: tmp };
@@ -1128,14 +1194,71 @@ async function cmdType(ctx: Ctx) {
   });
 }
 
+/**
+ * The mouse at a point of an element, for a surface that reads positions (a canvas, a map, a remote
+ * screen): move, click, dblclick, right (click), wheel (--dy/--dx pixels; positive scrolls down/right),
+ * drag (from --at to --to in ten steps, the left button down).
+ */
+async function cmdMouse(ctx: Ctx) {
+  const [action, ...rest] = ctx.args;
+  const raw = rest.join(" ");
+  if (!action || !(MOUSE_ACTIONS as readonly string[]).includes(action) || !raw) throw new CliError(`mouse needs one of ${MOUSE_ACTIONS.join(", ")} and a target`, `${CLI} mouse --help`, 2);
+  const at = parseAt(ctx.flags.at);
+  await withPage(ctx, async (cdp) => {
+    const d = await resolveOne(cdp, raw);
+    const { x, y } = await pointAt(cdp, d, ctx.flags.force === true, at);
+    const mouse = (o: Record<string, unknown>) => cdp.send("Input.dispatchMouseEvent", { x, y, ...o });
+    await mouse({ type: "mouseMoved" });
+    if (action === "click" || action === "dblclick" || action === "right") {
+      const button = action === "right" ? "right" : "left", buttons = action === "right" ? 2 : 1;
+      for (const n of action === "dblclick" ? [1, 2] : [1]) {
+        await mouse({ type: "mousePressed", button, buttons, clickCount: n });
+        await mouse({ type: "mouseReleased", button, buttons: 0, clickCount: n });
+      }
+    } else if (action === "wheel") {
+      const num = (f: string) => (typeof ctx.flags[f] === "string" ? Number(ctx.flags[f]) : 0);
+      await mouse({ type: "mouseWheel", deltaX: num("dx"), deltaY: num("dy") });
+    } else if (action === "drag") {
+      const to = await pointAt(cdp, d, true, parseAt(ctx.flags.to ?? `${at[0]},${at[1]}`, "to"));
+      await mouse({ type: "mousePressed", button: "left", buttons: 1, clickCount: 1 });
+      for (let i = 1; i <= 10; i++) {
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x + ((to.x - x) * i) / 10, y: y + ((to.y - y) * i) / 10, button: "left", buttons: 1 });
+        await Bun.sleep(30);
+      }
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: to.x, y: to.y, button: "left", buttons: 0, clickCount: 1 });
+    }
+    emit(ctx, `${action} on ${d.desc} at (${Math.round(x)}, ${Math.round(y)})`, { action, target: d.desc, x, y });
+  });
+}
+
+/** The modifier keys as their own key events, in the order they go down (DevTools' modifier bits). */
+const MODIFIER_KEYS = [
+  { bit: 2, key: "Control", code: "ControlLeft", vk: 17 },
+  { bit: 4, key: "Meta", code: "MetaLeft", vk: 91 },
+  { bit: 1, key: "Alt", code: "AltLeft", vk: 18 },
+  { bit: 8, key: "Shift", code: "ShiftLeft", vk: 16 },
+];
+
 async function cmdPress(ctx: Ctx) {
   const spec = ctx.args[0];
   if (!spec) throw new CliError("press needs a key", `${CLI} press Escape`, 2);
   const k = parseKey(spec);
   await withPage(ctx, async (cdp) => {
     const base = { key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode, nativeVirtualKeyCode: k.windowsVirtualKeyCode, modifiers: k.modifiers };
+    // The modifiers go down first and up last, each its own key event, as a keyboard sends them: a page
+    // that follows keys one by one (a remote screen) sees Meta held, not only a flag on the letter.
+    const mods = MODIFIER_KEYS.filter((m) => k.modifiers & m.bit);
+    let held = 0;
+    for (const m of mods) {
+      held |= m.bit;
+      await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: m.key, code: m.code, windowsVirtualKeyCode: m.vk, nativeVirtualKeyCode: m.vk, modifiers: held });
+    }
     await cdp.send("Input.dispatchKeyEvent", { type: k.text !== undefined ? "keyDown" : "rawKeyDown", ...base, ...(k.text !== undefined ? { text: k.text, unmodifiedText: k.text } : {}) });
     await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+    for (const m of [...mods].reverse()) {
+      held &= ~m.bit;
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: m.key, code: m.code, windowsVirtualKeyCode: m.vk, nativeVirtualKeyCode: m.vk, modifiers: held });
+    }
     const focus = await evaluate<string>(cdp, `(() => { const e = document.activeElement; return e ? e.tagName.toLowerCase() + (e.getAttribute('aria-label') ? '[aria-label="' + e.getAttribute('aria-label') + '"]' : '') : 'none'; })()`);
     emit(ctx, `pressed ${spec}; focus on ${focus}`, { key: spec, focus });
   });
@@ -1251,13 +1374,15 @@ type Command = { usage: string; summary: string; flags?: Record<string, string>;
 
 export const COMMANDS: Record<string, Command> = {
   up: {
-    usage: "up [--evidence <dir>] [--timeout <s>]",
+    usage: "up [--evidence <dir>] [--timeout <s>] [--env KEY=VALUE]...",
     summary: "start an isolated Server (temp HOME and SPACE_HOME, free port, SPACE_SUPERVISOR=operator) and headless Chrome on its panel ($CHROME or the installed one; temporary profile, no updater); waits until the panel renders",
-    flags: { evidence: "where screenshots and logs go (kept by down); default <tmp>/control-space-evidence/<session>-<time>", timeout: "seconds to wait for the Server's boot (default 120)" },
-    examples: ["up", "up --session b"],
+    flags: { evidence: "where screenshots and logs go (kept by down); default <tmp>/control-space-evidence/<session>-<time>", timeout: "seconds to wait for the Server's boot (default 120)", env: "an extra variable for the Server, repeatable; not the isolation's own (HOME, SPACE_HOME, SPACE_PORT, SPACE_SUPERVISOR, ...)" },
+    examples: ["up", "up --session b", "up --env SPACE_DESKTOP_ENABLED=1 --env SPACE_NAME=desk"],
     run: cmdUp,
   },
   doctor: { usage: "doctor", summary: "read-only health: our Server and port, the panel, Chrome, the keeper, the page has no uncaught error since load", run: cmdDoctor },
+  mouse: { usage: "mouse <move|click|dblclick|right|wheel|drag> <target> [--at fx,fy] [--to fx,fy] [--dx n] [--dy n] [--force]", summary: "the mouse at a point of one element, as fractions of its box (default its centre): for a canvas or remote screen that reads where the pointer is. wheel scrolls --dy/--dx pixels (positive: down/right); drag holds the left button from --at to --to", flags: { at: "the point, x,y fractions of the element's box (default 0.5,0.5)", to: "drag's end point, as --at", dx: "wheel: horizontal pixels", dy: "wheel: vertical pixels (positive scrolls down)", force: "act even when another element covers the point" }, examples: ["mouse move canvas --at 0.9,0.5", "mouse wheel canvas --dy 300", "mouse drag canvas --at 0.3,0.1 --to 0.5,0.3"], run: cmdMouse },
+  restart: { usage: "restart [--env KEY=VALUE]... [--timeout <s>]", summary: "stop the Server only and start it again on the same workspace (Space ID, data and its .env kept), with up's --env plus these; the page reloads. For a variable a running Server reads only at boot", flags: { env: "another variable for the Server, repeatable, added to up's", timeout: "seconds to wait for the boot (default 120)" }, examples: ["restart --env HUB_TOKEN=..."], run: cmdRestart },
   down: { usage: "down", summary: "stop what up started (by pid and start time), remove the run folder, keep the evidence folder", run: cmdDown },
   goto: { usage: "goto <path|#fragment|url>", summary: "navigate: '#inbox', '#chat=space/assistant&text=hi', '#settings', '/?page=chat&agent=space/assistant'", examples: ["goto '#chat=space/assistant'", "goto /?page=inbox"], run: cmdGoto },
   snapshot: { usage: "snapshot [--within <target>]", summary: "the accessibility tree as indented `role \"name\" [state]` lines", flags: { within: "only the subtree of this target" }, examples: ["snapshot", 'snapshot --within \'role=dialog[name="Space Assistant"]\''], run: cmdSnapshot },
