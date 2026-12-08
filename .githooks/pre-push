@@ -3,6 +3,19 @@
 # (deploy/post-receive): nothing else checks the code between here and the server.
 # Enable once per clone with `bun run hooks`; skip one push with `git push --no-verify`.
 set -e
+# `bun run deploy` (scripts/deploy.ts) runs the check once for the commit it then pushes to every
+# deploy remote, and names that commit in AI_SPACE_CHECKED_COMMIT: a push of exactly that commit
+# and nothing else is not checked again. Any other push is.
+if [ -n "${AI_SPACE_CHECKED_COMMIT:-}" ]; then
+  checked=1
+  while read -r _ local_sha _ _; do
+    [ "$local_sha" = "$AI_SPACE_CHECKED_COMMIT" ] || checked=0
+  done
+  if [ "$checked" = 1 ]; then
+    echo "pre-push: $AI_SPACE_CHECKED_COMMIT was checked once by bun run deploy"
+    exit 0
+  fi
+fi
 cd "$(git rev-parse --show-toplevel)"
 # Tests create temporary repositories; do not let them inherit this checkout.
 unset $(git rev-parse --local-env-vars)

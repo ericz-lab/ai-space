@@ -4,7 +4,7 @@ import { PERMISSION_MODE, type TeamPermission, type TeamStore } from "../team/st
 import { DELEGATION_STATES, type DelegationNoteView, type DelegationState, type DelegationView, ENDED_STATES, type NoteKind, delegationLabel, resultHeader } from "./delegation-view.ts";
 import type { ChatImage } from "./images.ts";
 import { type RemoteMachines, peerAgentPath, readRunEvents, splitDelegate } from "./delegations-remote.ts";
-import { RunStateError, type RunInfo, type RunRegistry } from "./runs.ts";
+import { RunStateError, type RunRegistry } from "./runs.ts";
 
 /**
  * Delegation (docs/orders.md#delegation): an agent's run hands a piece of work to a member of the
@@ -373,7 +373,7 @@ export class DelegationService {
    * steer is read (Codex answers in the same breath, a peer's route answers late) would otherwise
    * have its result recorded before the message it heard.
    */
-  private readonly saying = new Map<number, { n: number; then: (() => void)[] }>();
+  private readonly saying = new Map<number, { n: number; after: (() => void)[] }>();
   private readonly listeners = new Set<(d: DelegationView) => void>();
   private readonly heldListeners = new Set<(d: DelegationView) => void>();
   private unwatch: (() => void) | null = null;
@@ -635,7 +635,7 @@ export class DelegationService {
     const running = (d.state === "running" || d.state === "waiting") && !!d.runId && (d.toMachine ? true : this.runs.get(d.runId)?.status === "running");
     // Taken before the message goes: the run may end, and stop being followed, while it is on its way.
     const followed = this.followed.get(id);
-    const held = this.saying.get(id) ?? { n: 0, then: [] };
+    const held = this.saying.get(id) ?? { n: 0, after: [] };
     held.n++;
     this.saying.set(id, held);
     try {
@@ -667,7 +667,7 @@ export class DelegationService {
       // The last message on its way recorded: a run that ended meanwhile is finished now, after it.
       if (--held.n === 0) {
         this.saying.delete(id);
-        for (const fn of held.then) fn();
+        for (const fn of held.after) fn();
       }
     }
     return outcome;
@@ -938,7 +938,7 @@ export class DelegationService {
     if (!d || ENDED_STATES.includes(d.state)) return;
     // A message on its way is recorded first: it went before the run ended.
     const held = this.saying.get(id);
-    if (held) return void held.then.push(() => this.finish(id, state, error, reply));
+    if (held) return void held.after.push(() => this.finish(id, state, error, reply));
     const by = this.stopping.get(id);
     this.stopping.delete(id);
     const f = this.followed.get(id);
@@ -1124,4 +1124,3 @@ export function tailOf(lines: string[], max = 12): string[] {
   return out.slice(-max);
 }
 
-export type { RunInfo };

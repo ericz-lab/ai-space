@@ -13,7 +13,7 @@ import { createAgentRoutes, supportsChatImages } from "./api.ts";
 import { runResponse } from "./runtime.ts";
 import { RunRegistry } from "./runs.ts";
 import { SessionStore } from "./sessions.ts";
-import { parseTranscript, transcriptPath } from "./transcript.ts";
+import { claudeTranscriptPath, parseClaudeTranscript } from "../runtimes/transcripts.ts";
 import { claudeProjectDir } from "../runtimes/transcripts.ts";
 import { CAN_SYMLINK } from "../testing.ts";
 import { fakeChatBin } from "./testing-chat.ts";
@@ -173,7 +173,7 @@ describe("agents api", () => {
     expect((await fetch(`${base}/api/agents/notes/librarian/sessions/not-a-sid!`)).status).toBe(400);
     expect((await fetch(`${base}/api/agents/notes/librarian/sessions/cafe0009-0000-4000-8000-000000000000`)).status).toBe(404);
     const sid = "cafe0002-0000-4000-8000-000000000000";
-    const file = transcriptPath(appDir, sid, home);
+    const file = claudeTranscriptPath(appDir, sid, home);
     await mkdir(join(file, ".."), { recursive: true });
     await writeFile(file, [JSON.stringify({ type: "user", message: { content: "hello" } }), JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "hi" }] } })].join("\n"));
     const t = (await (await fetch(`${base}/api/agents/notes/librarian/sessions/${sid}`)).json()) as { messages: unknown[] };
@@ -185,7 +185,7 @@ describe("agents api", () => {
 
   test("a transcript is looked for where Claude Code files it: every other character a dash, long names hashed", async () => {
     const sid = "cafe0002-0000-4000-8000-000000000000";
-    expect(transcriptPath("/nowhere/my_app dir/v1.2", sid, "/h")).toBe(join("/h", ".claude", "projects", "-nowhere-my-app-dir-v1-2", `${sid}.jsonl`));
+    expect(claudeTranscriptPath("/nowhere/my_app dir/v1.2", sid, "/h")).toBe(join("/h", ".claude", "projects", "-nowhere-my-app-dir-v1-2", `${sid}.jsonl`));
     expect(claudeProjectDir("/srv/Café+x")).toBe("-srv-Caf--x");
     // Pinned from the CLI's own function: cut at 200 characters, then the path's hash.
     const long = "/home/me/apps/" + "long_app name/".repeat(15) + "x";
@@ -198,13 +198,13 @@ describe("agents api", () => {
       const real = await realpath(home);
       const link = join(home, "link_to home");
       await symlink(real, link);
-      expect(transcriptPath(link, sid, "/h")).toBe(transcriptPath(real, sid, "/h"));
+      expect(claudeTranscriptPath(link, sid, "/h")).toBe(claudeTranscriptPath(real, sid, "/h"));
     }
   });
 });
 
 describe("transcript", () => {
-  test("parseTranscript merges assistant blocks and skips framework messages", () => {
+  test("parseClaudeTranscript merges assistant blocks and skips framework messages", () => {
     const lines = [
       JSON.stringify({ type: "user", message: { content: "<command-name>x</command-name>" } }),
       JSON.stringify({ type: "user", message: { content: [{ type: "text", text: "read it" }] } }),
@@ -215,7 +215,7 @@ describe("transcript", () => {
       JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "done" }] } }),
       "not json",
     ];
-    expect(parseTranscript(lines.join("\n"))).toEqual([
+    expect(parseClaudeTranscript(lines.join("\n"))).toEqual([
       { role: "user", text: "read it" },
       {
         role: "ai",

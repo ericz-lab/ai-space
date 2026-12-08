@@ -60,6 +60,7 @@ export function localToInstant(local: string, zone: string): string {
 export function instantToLocal(iso: string, zone: string): string {
   const ms = Date.parse(iso);
   const local = new Date(ms + zoneOffset(ms, zone));
+  // biome-ignore lint/plugin: the instant is shifted by the zone's offset first, so its UTC fields are the local time.
   return local.toISOString().slice(0, 16);
 }
 

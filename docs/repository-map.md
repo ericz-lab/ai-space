@@ -44,7 +44,8 @@ Runtime data (SQLite), ignored by git.
 
 - `ai-space.service` (user-level systemd unit)
 - `install.sh` (installs the unit on a machine: the source install of a headless machine, and the last step of a release archive's installer; `AI_SPACE_SKIP_SERVICE=1`, for tests and CI only, stops before the service)
-- `post-receive` (bare-repo hook for git-push deploys).
+- `post-receive` (bare-repo hook for git-push deploys: install, health check by commit and deploy id, rollback, one deploy at a time; docs/install.md#git-push-deploys)
+- `update-hook.sh` (`install.sh` keeps a machine's copy of that hook current).
 
 **Checks.** A change to `deploy/install.sh` is a change to the Server archive: run the checks in the `release/` section.
 
@@ -127,11 +128,13 @@ Building the release (docs/release.md), which publishes AI Space Desktop (the Se
 
 ### scripts/
 
-`prices.ts` (`bun run prices build|check`: the price catalogue of this checkout and what it changes against the published one) and `sync-model-watch-prices.ts` (`bun run sync-prices`: Model Watch's prices into `src/space/prices/tables/model-watch.json`).
+`deploy.ts` (`bun run deploy`: main to the deploy remotes one at a time, a canary first, the check run once; docs/install.md#git-push-deploys), `prices.ts` (`bun run prices build|check`: the price catalogue of this checkout and what it changes against the published one) and `sync-model-watch-prices.ts` (`bun run sync-prices`: Model Watch's prices into `src/space/prices/tables/model-watch.json`).
 
 Design in `docs/prices.md`.
 
 `test.ts` (`bun run test`: the test files across worker processes), `test-home.ts` (the test preload: every `bun test` with a temporary home), `test-env.ts` (what a hermetic test environment is), `test-home.test.ts` with `fixtures/home-probe.ts` (the guard proved from outside); docs/testing.md.
+
+The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (`bun run boundaries`: the import rules between the repository's parts, on the TypeScript parser; tested in `boundaries.test.ts`) and `local-iso-slice.grit` (a Biome rule for docs/time.md, loaded by `biome.jsonc`). Biome's config is `biome.jsonc` and knip's `knip.jsonc`, at the root.
 
 `agents-map.test.ts` keeps AGENTS.md's Repository Map and this file in step with the tree, and AGENTS.md under its size limit. `verify-space.test.ts` imports the verify-space skill's tests so the root `bun test` runs them.
 
@@ -194,7 +197,6 @@ Chat with agents:
 - `runs.ts` (chat turns as background runs: event buffer with sequence numbers, `agent_runs` in space.db, stop, timeout, shutdown)
 - `sessions.ts` (recent sessions, retained skill-intent context, sessions exempt from the retention)
 - `skill-context.ts` (bounded app-owned skill loading)
-- `transcript.ts` (re-export of the runtimes' transcript readers)
 - `cards.ts` (chat cards: card lines out of tool results, checked, the tokens of their actions; docs/chat-cards.md)
 - `delegations.ts` (delegation, docs/orders.md#delegation: `delegations` and `delegation_notes`, the run tokens, start, say, stop, following the delegate here or on another machine, result delivery, restart)
 - `delegations-remote.ts` (what delegation needs of the peers, a run's event stream read)
