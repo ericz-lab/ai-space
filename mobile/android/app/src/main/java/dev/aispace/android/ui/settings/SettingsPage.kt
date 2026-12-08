@@ -245,13 +245,13 @@ private class SettingsStrings(val selected: String) {
 // Sections
 
 /** One row of a card. */
-private class SettingsRow(val key: String, val content: @Composable RowScope.() -> Unit, val onClick: (() -> Unit)? = null)
+internal class SettingsRow(val key: String, val content: @Composable RowScope.() -> Unit, val onClick: (() -> Unit)? = null)
 
 /**
  * A section as the panel's settings draws one (src/web/styles.css `.setpage-title`, `.setcard`): a
  * title over its cards. [title] is null for a card that continues the section above it.
  */
-private fun LazyListScope.section(
+internal fun LazyListScope.section(
     key: String,
     header: (@Composable () -> String)?,
     footer: (@Composable () -> Unit)? = null,
@@ -261,7 +261,7 @@ private fun LazyListScope.section(
     card(key, rows = rows, footer = footer)
 }
 
-private fun LazyListScope.sectionTitle(key: String, title: @Composable () -> String) {
+internal fun LazyListScope.sectionTitle(key: String, title: @Composable () -> String) {
     item(key = "$key-title") {
         Text(
             title(), style = HomeType.footnote, fontWeight = FontWeight.Medium, color = AiTheme.tokens.secondaryText,
@@ -275,7 +275,7 @@ private fun LazyListScope.sectionTitle(key: String, title: @Composable () -> Str
  * (`.sethead`) and a footer under it. Each row is an item of the page's LazyColumn, so a long list
  * of services is lazy too.
  */
-private fun LazyListScope.card(
+internal fun LazyListScope.card(
     key: String,
     subhead: (@Composable () -> String)? = null,
     footer: (@Composable () -> Unit)? = null,
@@ -318,13 +318,13 @@ private fun CardRow(first: Boolean, last: Boolean, compact: Boolean, onClick: ((
 }
 
 @Composable
-private fun Footer(text: String) {
+internal fun Footer(text: String) {
     Text(text, style = HomeType.footnote, color = AiTheme.tokens.secondaryText)
 }
 
 /** A label and its value, as `LabeledContent`. */
 @Composable
-private fun RowScope.Labeled(label: String, value: String) {
+internal fun RowScope.Labeled(label: String, value: String) {
     val t = AiTheme.tokens
     Text(label, style = HomeType.body, color = t.text, modifier = Modifier.weight(1f))
     Text(value, style = HomeType.body, color = t.secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
@@ -532,7 +532,7 @@ private fun Swatch(preset: ThemePreset, dark: Boolean) {
 
 /** A small segmented control: the options side by side, the chosen one raised. */
 @Composable
-private fun <T> Segments(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+internal fun <T> Segments(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     val t = AiTheme.tokens
     Row(
         Modifier.background(t.hairline, RoundedCornerShape(9.dp)).padding(2.dp),
@@ -744,7 +744,7 @@ private fun ModelChoice(label: String, on: Boolean, enabled: Boolean = true, onC
 }
 
 /** A row that opens one of the Space's pages, drawn by the app from the Space's routes. */
-private fun pageRow(key: String, title: Int, icon: ImageVector, page: HubPage, model: AppModel) = SettingsRow(key, onClick = { model.hubPage = page }, content = {
+internal fun pageRow(key: String, title: Int, icon: ImageVector, page: HubPage, model: AppModel) = SettingsRow(key, onClick = { model.hubPage = page }, content = {
     val t = AiTheme.tokens
     Icon(icon, contentDescription = null, tint = t.accent, modifier = Modifier.size(22.dp))
     Text(stringResource(title), style = HomeType.body, color = t.text, modifier = Modifier.weight(1f))
@@ -863,7 +863,7 @@ private fun LazyListScope.backupRows(s: SpaceSettings) {
 
 /** A dot for the state, a title with its detail, and the state in words. */
 @Composable
-private fun RowScope.StateRow(dot: Color, title: String, detail: String?, value: String) {
+internal fun RowScope.StateRow(dot: Color, title: String, detail: String?, value: String) {
     val t = AiTheme.tokens
     Box(Modifier.size(9.dp).background(dot, CircleShape))
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -874,7 +874,7 @@ private fun RowScope.StateRow(dot: Color, title: String, detail: String?, value:
 }
 
 @Composable
-private fun ServiceState(state: SpaceService.State) {
+internal fun ServiceState(state: SpaceService.State) {
     val t = AiTheme.tokens
     val (color, text) = when (state) {
         SpaceService.State.running -> ThemeTokens.success to R.string.settings_running
