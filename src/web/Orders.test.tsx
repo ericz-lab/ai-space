@@ -231,7 +231,7 @@ test("while the lead's turn runs: Queue beside Send, a hint for the keys, and St
   const running = box({ topic: 7, to: undefined, lead, running: { canSteer: true, onStop: noop, stopping: false }, queued, initialText: "and the header" });
   expect(running).toContain("orders-queue-btn");
   expect(running).toContain("orders-hint");
-  expect(running).toContain("⌥+Enter");
+  expect(running).toMatch(/(?:⌥|Alt)\+Enter/); // the key is named as the system names it
   expect(running).toContain("orders-queued");
   expect(running).toContain("Also the footer");
   expect(running).toContain("orders-queued-now");
