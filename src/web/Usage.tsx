@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { type AppInfo, dateTime, fmtDuration, getJson, relTime } from "./api.ts";
 import { type CallTrace, fallbackNote, traceLines } from "./call-trace.ts";
 import { type Key, type Lang, localized, useLang } from "./i18n.ts";
+import { Segmented } from "./Controls.tsx";
+import { EmptyState, Loading, Notice } from "./States.tsx";
 import { pollWhileVisible } from "./poll.ts";
 
 // Model usage page under Settings: what the model service recorded, read-only.
@@ -130,13 +132,7 @@ function History({ h, metric, setMetric }: { h: UsageInfo["history"]; metric: Me
     <section className="task-group">
       <div className="task-app">
         <span className="svc-name">{t("usage.history")}</span>
-        <span className="usage-windows">
-          {METRICS.map((m) => (
-            <button key={m} className={`usage-win${m === metric ? " on" : ""}`} onClick={() => setMetric(m)}>
-              {t(`usage.metric.${m}`)}
-            </button>
-          ))}
-        </span>
+        <Segmented className="usage-windows" label={t("usage.history")} value={metric} onChange={setMetric} items={METRICS.map((m) => ({ id: m, label: t(`usage.metric.${m}`) }))} />
       </div>
       <div className="usage-cards">
         <div className="usage-card">
@@ -209,6 +205,7 @@ export default function Usage() {
   const [calls, setCalls] = useState<CallInfo[]>([]);
   const [apps, setApps] = useState<Record<string, { title: string; i18n?: AppInfo["i18n"] }>>({});
   const [err, setErr] = useState("");
+  const [tries, setTries] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -231,7 +228,7 @@ export default function Usage() {
       live = false;
       stop();
     };
-  }, [window]);
+  }, [window, tries]);
 
   const label = (app: string) => {
     const a = apps[app];
@@ -247,25 +244,19 @@ export default function Usage() {
           <span className="chat-sub" title={t("usage.spaceHint")}>
             {usage ? `${usage.space ? `${t("usage.space", { space: usage.space })} · ` : ""}${t("usage.backend", { backend: usage.backend })}` : ""}
           </span>
-          <span className="usage-windows">
-            {WINDOWS.map((w) => (
-              <button key={w} className={`usage-win${w === window ? " on" : ""}`} onClick={() => setWindow(w)}>
-                {w}
-              </button>
-            ))}
-          </span>
+          <Segmented className="usage-windows" label={t("usage.window")} value={window} onChange={setWindow} items={WINDOWS.map((w) => ({ id: w, label: w }))} />
         </div>
         <div className="task-body">
           <p className="task-note">{t("usage.costNote")}</p>
-          {err && <p className="task-note">{t("common.unavailable", { error: err })}</p>}
+          {err && <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => setTries((n) => n + 1) }}>{t("common.loadFailed", { error: err })}</Notice>}
           {usage?.peers
             ?.filter((p) => !p.ok)
             .map((p) => (
-              <p key={p.name} className="task-note">
+              <Notice key={p.name} tone="warning">
                 {p.asOf ? t("usage.peerStale", { peer: p.name, error: p.error ?? "", time: dateTime(p.asOf, lang) }) : t("usage.peerMissing", { peer: p.name, error: p.error ?? "" })}
-              </p>
+              </Notice>
             ))}
-          {usage === null && !err && <p className="task-note">{t("common.loading")}</p>}
+          {usage === null && !err && <Loading />}
           {tot && (
             <div className="usage-cards">
               <div className="usage-card">
@@ -286,7 +277,7 @@ export default function Usage() {
               </div>
             </div>
           )}
-          {usage && !usage.totals.calls && <p className="task-note">{t("usage.empty")}</p>}
+          {usage && !usage.totals.calls && <EmptyState title={t("usage.empty")} />}
           {usage && usage.byTag.length > 0 && (
             <section className="task-group">
               <div className="task-app">

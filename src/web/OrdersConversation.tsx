@@ -4,6 +4,8 @@ import { stripStatus } from "../space/orders/status.ts";
 import { mdHtml } from "./chat-markdown.ts";
 import { historySteps, stepGroups } from "./chat-steps.ts";
 import { Glyph, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
+import { IconButton } from "./Window.tsx";
+import { Loading } from "./States.tsx";
 import { DelegationResult, DelegationStep, RunSteps, SayFate, isEnded, useScrollToWaiting } from "./ChatWork.tsx";
 import { type ModelChoice, dateTime, relTime, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
@@ -34,19 +36,13 @@ export type ModelsView = { options: ModelChoice[]; director: { model: string | n
 export type HeadActions = { onBack: () => void; rail?: { on: boolean; toggle: () => void } };
 
 /** The centre's title bar. */
-export function OrdersHead({ onBack, rail, children }: HeadActions & { children: ReactNode }) {
+export function OrdersHead({ onBack, rail, backAlways, children }: HeadActions & { /** Back shows at every width (the settings page), not only where the centre replaced the list. */ backAlways?: boolean; children: ReactNode }) {
   const { t } = useLang();
   return (
     <div className="orders-main-head">
-      <button type="button" className="chat-hbtn back orders-back" title={t("common.back")} aria-label={t("common.back")} onClick={onBack}>
-        <Glyph name="back" size={16} weight={1.6} />
-      </button>
+      <IconButton icon="back" label={t("common.back")} className={`orders-back${backAlways ? " always" : ""}`} onClick={onBack} />
       <div className="orders-main-title">{children}</div>
-      {rail && (
-        <button type="button" className={`orders-iconbtn orders-rail-btn${rail.on ? " on" : ""}`} aria-pressed={rail.on} title={t("orders.info")} aria-label={t("orders.info")} onClick={rail.toggle}>
-          <Glyph name="rail" size={16} />
-        </button>
-      )}
+      {rail && <IconButton icon="rail" label={t("orders.info")} className="orders-rail-btn" pressed={rail.on} onClick={rail.toggle} />}
     </div>
   );
 }
@@ -223,7 +219,7 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
         <TopicFacts topic={topic} run={run} />
       </OrdersHead>
       <OrdersScroll resetKey={`topic:${topic.id}`} colRef={root}>
-        {err && <p className="orders-err">{err}</p>}
+        {err && <p className="orders-err" role="alert">{err}</p>}
         {/* While the running turn shows its own approval or question card, that card is the question. */}
         {topic.asking?.length && !(run.live && waits) ? (
           <div className="orders-asking" role="status">
@@ -231,7 +227,7 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
             <div>{topic.asking.map((a, i) => <p key={i}>{a}</p>)}</div>
           </div>
         ) : null}
-        {loading && <p className="orders-quiet">{t("common.loading")}</p>}
+        {loading && <Loading />}
         {imported && <ImportedView transcript={imported} />}
         {history.map((m, i) => (
           <Fragment key={i}>
@@ -258,7 +254,7 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
                   <span>{t(waits ? "orders.leadWaits" : "orders.leadWorking", { name: leadName })}</span>
                   {step && !waits && <span className="orders-live-step">{step}</span>}
                 </span>
-                <button type="button" className="inbox-pill orders-stop-pill" disabled={stopping} onClick={onStop}>
+                <button type="button" className="btn2 sm orders-stop-pill" disabled={stopping} onClick={onStop}>
                   <Glyph name="stop" size={11} /> {t(stopping ? "chat.stopping" : "orders.stop")}
                 </button>
               </div>
@@ -338,7 +334,7 @@ export function DelegationCentre({ topic, d, messages, unread, run, focusAt, onT
       .catch((e) => { setStopping(false); setErr(t("dlg.stopFailed", { error: (e as Error).message })); });
   };
   const stopPill = (
-    <button type="button" className="inbox-pill orders-stop-pill" disabled={stopping} onClick={stopIt}>
+    <button type="button" className="btn2 sm orders-stop-pill" disabled={stopping} onClick={stopIt}>
       <Glyph name="stop" size={11} /> {t(stopping ? "chat.stopping" : "orders.stop")}
     </button>
   );
@@ -356,12 +352,12 @@ export function DelegationCentre({ topic, d, messages, unread, run, focusAt, onT
         <Avatar name={name} size="sm" />
         <span className="orders-title">{name}</span>
         <span className={`orders-state ${DLG_STATE_CLASS[d.state]}`}>{t(`dlg.state.${d.state}`)}</span>
-        <button type="button" className="inbox-pill orders-to-topic" onClick={onTopic}>
+        <button type="button" className="btn2 sm orders-to-topic" onClick={onTopic}>
           {t("orders.backToTopic")}
         </button>
       </OrdersHead>
       <OrdersScroll resetKey={`delegation:${d.id}`} colRef={root}>
-        {(err || run.error) && <p className="orders-err">{err || t("common.unavailable", { error: run.error })}</p>}
+        {(err || run.error) && <p className="orders-err" role="alert">{err || t("common.unavailable", { error: run.error })}</p>}
         {d.asking.length > 0 && !(run.live && waits) ? (
           <div className="orders-asking" role="status">
             <StatusGlyph kind="needs" />
@@ -369,7 +365,7 @@ export function DelegationCentre({ topic, d, messages, unread, run, focusAt, onT
           </div>
         ) : null}
         {!ended && d.unreachableSince && <p className="orders-quiet" role="status" title={dateTime(d.unreachableSince, lang)}>{t("dlg.unreachable", { machine: d.to.machine, time: relTime(d.unreachableSince, lang) })}</p>}
-        {messages === null && <p className="orders-quiet">{t("common.loading")}</p>}
+        {messages === null && <Loading />}
         {history.map((m, i) => (
           <Fragment key={i}>
             {i === sayAt && added}
@@ -417,7 +413,7 @@ export function DelegationCentre({ topic, d, messages, unread, run, focusAt, onT
       {ended ? (
         <div className="orders-compose orders-ended">
           <p>{t("orders.delegationEnded")}</p>
-          <button type="button" className="inbox-pill" onClick={onTopic}>
+          <button type="button" className="btn2 sm" onClick={onTopic}>
             {t("orders.backToTopic")}
           </button>
         </div>

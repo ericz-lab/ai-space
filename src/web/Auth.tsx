@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getJson, sendJson } from "./api.ts";
 import { useLang } from "./i18n.ts";
+import { Dialog } from "./Window.tsx";
 
 /**
  * The built-in sign-in (docs/auth.md#the-panel): the sign-in card, the watch for a
@@ -72,9 +73,8 @@ export function SignIn({ state, onSignedIn }: { state: AuthState; onSignedIn: ()
     }
   };
   return (
-    <div className="overlay auth-overlay">
-      <form className="modal" onSubmit={(e) => (e.preventDefault(), void submit())}>
-        <h3>{t("auth.title")}</h3>
+    // No way to dismiss it: the panel behind needs the sign-in.
+    <Dialog as="form" className="auth-card" title={t("auth.title")} onSubmit={(e) => (e.preventDefault(), void submit())}>
         {state.initialized === false ? (
           <div className="form-hint">{t("auth.uninitialized")}</div>
         ) : (
@@ -91,8 +91,7 @@ export function SignIn({ state, onSignedIn }: { state: AuthState; onSignedIn: ()
             </div>
           </>
         )}
-      </form>
-    </div>
+    </Dialog>
   );
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { type CapabilityApp, type DeliveryInfo, type EventInfo, dateTime, getJson, relTime } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
+import { EmptyState, Loading, Notice } from "./States.tsx";
 import { pollWhileVisible } from "./poll.ts";
 
 // Events page under Settings: a read-only view of the bus (docs/events.md).
@@ -21,15 +22,17 @@ function Deliveries({ id }: { id: number }) {
   const { lang, t } = useLang();
   const [rows, setRows] = useState<DeliveryInfo[] | null>(null);
   const [err, setErr] = useState("");
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     setRows(null);
+    setErr("");
     getJson<{ deliveries: DeliveryInfo[] }>(`/api/events/${id}`)
       .then((d) => setRows(d.deliveries || []))
       .catch((e) => setErr(String((e as Error).message || e)));
-  }, [id]);
-  if (err) return <p className="task-note">{t("common.unavailable", { error: err })}</p>;
-  if (rows === null) return <p className="task-note">{t("common.loading")}</p>;
-  if (!rows.length) return <p className="task-note">{t("events.noDeliveries")}</p>;
+  }, [id, tries]);
+  if (err) return <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => setTries((n) => n + 1) }}>{t("common.loadFailed", { error: err })}</Notice>;
+  if (rows === null) return <Loading small />;
+  if (!rows.length) return <EmptyState small title={t("events.noDeliveries")} />;
   return (
     <div className="runs">
       {rows.map((d) => {
@@ -60,7 +63,7 @@ function Deliveries({ id }: { id: number }) {
 function Catalogue({ apps }: { apps: CapabilityApp[] }) {
   const { t } = useLang();
   const listed = apps.filter((a) => a.provides.length || a.publishes.length || a.consumes.length);
-  if (!listed.length) return <p className="task-note">{t("events.noCatalogue")}</p>;
+  if (!listed.length) return <EmptyState small title={t("events.noCatalogue")} />;
   return (
     <div className="ev-cat">
       {listed.map((a) => (
@@ -108,6 +111,7 @@ export default function Events() {
   const [err, setErr] = useState("");
   const [openId, setOpenId] = useState<number | null>(null);
   const [showCat, setShowCat] = useState(false);
+  const [tries, setTries] = useState(0);
 
   useEffect(() => {
     const load = () =>
@@ -122,7 +126,7 @@ export default function Events() {
       .then((d) => setApps(d.apps || []))
       .catch(() => {});
     return pollWhileVisible(load, 30_000);
-  }, []);
+  }, [tries]);
 
   const providers = apps.filter((a) => a.provides.length).length;
   const publishers = apps.filter((a) => a.publishes.length).length;
@@ -146,9 +150,9 @@ export default function Events() {
             <div className="task-app">
               <span className="svc-name">{t("events.recent")}</span>
             </div>
-            {err && <p className="task-note">{t("common.unavailable", { error: err })}</p>}
-            {events === null && !err && <p className="task-note">{t("common.loading")}</p>}
-            {events !== null && !events.length && <p className="task-note">{t("events.empty")}</p>}
+            {err && <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => setTries((n) => n + 1) }}>{t("common.loadFailed", { error: err })}</Notice>}
+            {events === null && !err && <Loading />}
+            {events !== null && !events.length && <EmptyState title={t("events.empty")} />}
             {(events || []).map((e) => (
               <div key={e.id} className={`taskrow ${openId === e.id ? "open" : ""}`}>
                 <button className="task-main" onClick={() => setOpenId(openId === e.id ? null : e.id)} title={JSON.stringify(e.data)}>

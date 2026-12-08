@@ -112,13 +112,13 @@ input, textarea, select, .dk-tail { user-select: text; -webkit-user-select: text
   background: var(--glass-strong); border: 1px solid var(--glass-border); border-radius: 999px; box-shadow: var(--shadow);
   font-size: 13px; color: var(--text);
 }
-.dk-banner .btn2 { padding: 4px 14px; font-size: 13px; }
+.dk-banner .btn2 { height: var(--ctl-s); padding: 0 12px; font-size: 12px; }
 
 /* Clear: what was shown before stays visible until the tab's view has drawn and comes over it. */
 .dk-view.problem, .dk-signin .dk-view { background: var(--bg); }
 .dk-signin { display: flex; flex-direction: column; }
 .dk-signin-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px 8px 16px; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--hairline); }
-.dk-signin-head .btn2 { padding: 4px 14px; font-size: 13px; }
+.dk-signin-head .btn2 { height: var(--ctl-s); padding: 0 12px; font-size: 12px; }
 .dk-signin .dk-view { position: relative; inset: auto; flex: 1; }
 
 /* ---------------------------------------------------------------- the first launch */

@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import { Glyph } from "./ChatToolRow.tsx";
 import { FullMark, isEnded } from "./ChatWork.tsx";
 import { type ModelChoice, getJson, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
-import { ConfirmButton, TeamContext } from "./OrdersBits.tsx";
+import { TeamContext } from "./OrdersBits.tsx";
+import { ConfirmButton } from "./Controls.tsx";
+import { Loading } from "./States.tsx";
 import OrdersBoard from "./OrdersBoard.tsx";
 import { Composer, type ComposerProps, type ModelPick, type ToOption, optionLabel } from "./OrdersComposer.tsx";
 import { DelegationCentre, NewCentre, OrdersHead, TopicCentre, type HeadActions, type ModelsView } from "./OrdersConversation.tsx";
@@ -12,8 +14,8 @@ import OrdersList from "./OrdersList.tsx";
 import OrdersRail from "./OrdersRail.tsx";
 import OrdersSchedules from "./OrdersSchedules.tsx";
 import { type ChatFeatures, DIRECTOR_AGENT, type ImportedTranscript, type Member, type Message, type OrderView, type OrdersView, type Permission, SEEN_KEY, type SeenRecord, type Selection, type SlashCommand, type TopicView, defaultTopic, featuresOf, leadOf, leadRuntime, machineOf, markSeen, nameIn, neighbourTopic, nextNeedsYou, parseSeen, resolveSelection } from "./orders-rules.ts";
-import { usePage } from "./page-context.ts";
 import { pollWhileVisible } from "./poll.ts";
+import { IconButton, Window } from "./Window.tsx";
 import { type LiveRun, agentPath, stopRunAt, useLiveRun } from "./run-follow.ts";
 
 // Orders window (docs/orders.md#the-page and #the-command-desk-page-as-built): every order the person
@@ -55,16 +57,14 @@ export type Pane = "list" | "main" | "rail";
  * show at a width is the stylesheet's (container queries on the window); `pane` is the one a
  * phone-width window shows, `railHidden` and `railOver` the rail's switch as a column and as an overlay.
  */
-export function OrdersLayout({ winRef, pane, railHidden, railOver, side, main, rail, overlay }: { winRef?: RefObject<HTMLDivElement | null>; pane: Pane; railHidden: boolean; railOver: boolean; side: ReactNode; main: ReactNode; rail: ReactNode; overlay?: ReactNode }) {
+export function OrdersLayout({ pane, railHidden, railOver, side, main, rail, overlay }: { pane: Pane; railHidden: boolean; railOver: boolean; side: ReactNode; main: ReactNode; rail: ReactNode; overlay?: ReactNode }) {
   const { t } = useLang();
   return (
-    <div ref={winRef} className="tasks orders" role="dialog" aria-label={t("orders.title")}>
-      <div className={`orders-body pane-${pane}${rail ? " has-rail" : ""}${railHidden ? " rail-hidden" : ""}${railOver ? " rail-over" : ""}`}>
-        <nav className="orders-side" aria-label={t("orders.title")}>{side}</nav>
-        <section className="orders-main">{main}</section>
-        {rail && <aside className="orders-rail" aria-label={t("orders.info")}>{rail}</aside>}
-        {overlay}
-      </div>
+    <div className={`orders-body pane-${pane}${rail ? " has-rail" : ""}${railHidden ? " rail-hidden" : ""}${railOver ? " rail-over" : ""}`}>
+      <nav className="orders-side" aria-label={t("orders.title")}>{side}</nav>
+      <section className="orders-main">{main}</section>
+      {rail && <aside className="orders-rail" aria-label={t("orders.info")}>{rail}</aside>}
+      {overlay}
     </div>
   );
 }
@@ -164,8 +164,6 @@ function saveNewModel(v: string | null): void {
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 
 export default function Orders({ open, onClose, focus }: { open: boolean; onClose: () => void; focus?: { order: number; at: number } | null }) {
-  // Shown as a page (a browser's tab of its own, or a host's page): no Escape, it is not a window over the launcher.
-  const shownAs = usePage();
   const { lang, t } = useLang();
   const [archived, setArchived] = useState(false);
   const [list, setList] = useState<ListView | null>(null);
@@ -335,23 +333,17 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   };
 
   // Escape closes the shortcut sheet, then the rail where it lies over the centre, then goes back
-  // to the list where the centre replaced it, then closes the window.
-  const onEscape = useRef(() => {});
-  onEscape.current = () => {
+  // to the list where the centre replaced it; then the shell closes the window. A menu that closed
+  // on this Escape (a pill's, the box's command list) took it already.
+  const onEscape = () => {
     if (help) setHelp(false);
     else if (hasRail && railOver && size !== "wide") setRailOver(false);
     else if (size === "phone" && showSettings) setShowSettings(false);
     else if (size === "phone" && view !== "topics") setView("topics");
     else if (size === "phone" && sel) setSel(null);
-    else onClose();
+    else return false;
+    return true;
   };
-  useEffect(() => {
-    if (!open || shownAs.page) return;
-    // A menu that closed on this Escape (a pill's, the box's command list) took it already.
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && onEscape.current();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open]);
 
   // The window's keys. None fires while an IME composes, or (the bare ones) while typing in a field.
   const keys = useRef((_e: KeyboardEvent) => {});
@@ -361,7 +353,6 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
       e.preventDefault();
       e.stopPropagation();
     };
-    if (help && e.key === "Escape" && shownAs.page) return (stopIt(), setHelp(false));
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
       stopIt();
       setShowSettings(false);
@@ -495,14 +486,11 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   const quick = members.filter((m) => m.enabled && !machineOf(m.agent)).map((m) => ({ role: m.role, name: nameIn(lang, m), on: m.role === newTo }));
   const main = showSettings ? (
     <>
-      <OrdersHead onBack={() => setShowSettings(false)}>
+      <OrdersHead onBack={() => setShowSettings(false)} backAlways>
         <span className="orders-title">{t("orders.settings")}</span>
-        <button type="button" className="orders-iconbtn" title={t("common.close")} aria-label={t("common.close")} onClick={() => setShowSettings(false)}>
-          <Glyph name="close" size={14} weight={1.4} />
-        </button>
       </OrdersHead>
       <div className="orders-scroll">
-        <div className="orders-col">{list ? <OrdersSettings settings={list.settings} channels={list.channels} onSaved={() => { void load(); void loadTeam(); }} /> : <p className="orders-quiet">{t("common.loading")}</p>}</div>
+        <div className="orders-col">{list ? <OrdersSettings settings={list.settings} channels={list.channels} onSaved={() => { void load(); void loadTeam(); }} /> : <Loading />}</div>
       </div>
     </>
   ) : view === "board" ? (
@@ -519,18 +507,17 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
 
   return (
     <TeamContext.Provider value={members}>
-    <div className={`overlay${open ? "" : " off"}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <Window open={open} onClose={onClose} keepMounted size="xl" head="none" className="tasks orders" title={t("orders.title")} surfaceRef={win} onEscape={onEscape}>
       <OrdersLayout
-        winRef={win}
         pane={pane}
         railHidden={railHidden}
         railOver={railOver}
-        side={<OrdersList topics={list?.topics ?? null} err={err} selection={sel} onSelect={select} archived={archived} onArchived={setArchived} sorting={list?.sorting ?? 0} settingsOn={showSettings} onSettings={() => setShowSettings((s) => !s)} onClose={onClose} view={view} onView={setView} seen={seen} query={query} onQuery={setQuery} searchRef={search} />}
+        side={<OrdersList topics={list?.topics ?? null} err={err} selection={sel} onSelect={select} archived={archived} onArchived={setArchived} sorting={list?.sorting ?? 0} settingsOn={showSettings} onSettings={() => setShowSettings((s) => !s)} view={view} onView={setView} seen={seen} query={query} onQuery={setQuery} searchRef={search} onRetry={() => void load()} />}
         main={main}
         rail={hasRail && topic ? <OrdersRail topic={topic} delegations={shownDelegations} orders={data.orders} picked={delegation?.id ?? null} onPick={(id) => select({ kind: "delegation", topic: topic.id, delegation: id })} act={data.act} onChanged={load} err={data.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} modelName={team?.options.find((o) => o.value === topic.model)?.model} /> : null}
         overlay={help ? <ShortcutSheet onClose={() => setHelp(false)} /> : null}
       />
-    </div>
+    </Window>
     </TeamContext.Provider>
   );
 }
@@ -560,9 +547,7 @@ export function ShortcutSheet({ onClose }: { onClose: () => void }) {
         <div className="orders-sheet-head">
           <Glyph name="keyboard" size={16} />
           <b>{t("orders.keys.title")}</b>
-          <button type="button" className="orders-iconbtn" title={t("common.close")} aria-label={t("common.close")} onClick={onClose}>
-            <Glyph name="close" size={14} weight={1.4} />
-          </button>
+          <IconButton icon="close" label={t("common.close")} onClick={onClose} />
         </div>
         <dl className="orders-keys">
           {SHORTCUTS.map(([k, key]) => (
@@ -607,7 +592,7 @@ function OrdersSettings({ settings, channels, onSaved }: { settings: Settings; c
           <option value="off">{t("orders.notifyOff")}</option>
         </select>
       </label>
-      {err && <p className="orders-err">{err}</p>}
+      {err && <p className="orders-err" role="alert">{err}</p>}
       <TeamSection onSaved={onSaved} />
     </div>
   );
@@ -635,7 +620,7 @@ function TeamSection({ onSaved }: { onSaved: () => void }) {
     <section className="orders-team" aria-label={t("orders.team")}>
       <p className="orders-head">{t("orders.team")}</p>
       <p className="task-desc">{t("orders.team.blurb")}</p>
-      {team === null && !err && <p className="task-desc">{t("common.loading")}</p>}
+      {team === null && !err && <Loading small />}
       {team?.members.map((m) => <MemberRow key={`${m.role}:${m.updatedAt}`} member={m} team={team} put={put} />)}
       {team && <AddMember team={team} put={put} />}
       <p className="task-desc">{t("orders.team.rulesNote")}</p>
@@ -669,11 +654,11 @@ function MemberRow({ member: m, team, put }: { member: Member; team: TeamView; p
   return (
     <div className={`orders-member${m.enabled ? "" : " off"}${m.permission === "full" ? " full" : ""}`}>
       <div className="orders-member-head">
-        <input className="setselect orders-member-title" value={title} aria-label={t("orders.team.title")} onChange={(e) => setTitle(e.target.value)} onBlur={saveTitle} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
+        <input className="field sm orders-member-title" value={title} aria-label={t("orders.team.title")} onChange={(e) => setTitle(e.target.value)} onBlur={saveTitle} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
         <span className="task-badge" title={m.agent}>{m.role}</span>
         {m.builtin && <span className="task-badge">{t("orders.team.builtin")}</span>}
         {m.permission === "full" && <FullMark />}
-        {!m.builtin && <ConfirmButton className="inbox-pill orders-member-remove" label={t("orders.team.remove")} ask={t("orders.team.removeAsk")} onConfirm={() => void put({ remove: [m.role] })} />}
+        {!m.builtin && <ConfirmButton className="btn2 sm ghost orders-member-remove" label={t("orders.team.remove")} ask={t("orders.team.removeAsk")} onConfirm={() => void put({ remove: [m.role] })} />}
       </div>
       <small className="orders-member-agent">
         {agentTitle ? `${agentTitle} · ${m.agent}` : m.agent}
@@ -682,7 +667,7 @@ function MemberRow({ member: m, team, put }: { member: Member; team: TeamView; p
         {machine && !info && ` · ${t("orders.team.gone", { machine })}`}
       </small>
       {machine && info?.unavailable && <p className="orders-warn">{info.unavailable}</p>}
-      <textarea className="orders-member-summary" rows={2} value={summary} placeholder={t("orders.team.summaryHint")} aria-label={t("orders.team.summary")} onChange={(e) => setSummary(e.target.value)} onBlur={saveSummary} />
+      <textarea className="field sm orders-member-summary" rows={2} value={summary} placeholder={t("orders.team.summaryHint")} aria-label={t("orders.team.summary")} onChange={(e) => setSummary(e.target.value)} onBlur={saveSummary} />
       <div className="orders-member-opts">
         <label>
           <span>{t("orders.team.model")}</span>
@@ -773,20 +758,20 @@ function AddMember({ team, put }: { team: TeamView; put: (body: { members?: Memb
           <div className="orders-member-opts">
             <label>
               <span>{t("orders.team.role")}</span>
-              <input className="setselect orders-add-role" value={role} placeholder="designer" aria-describedby="orders-role-hint" onChange={(e) => setRole(e.target.value.toLowerCase())} />
+              <input className="field sm orders-add-role" value={role} placeholder="designer" aria-describedby="orders-role-hint" onChange={(e) => setRole(e.target.value.toLowerCase())} />
             </label>
             <label>
               <span>{t("orders.team.title")}</span>
-              <input className="setselect" value={title} onChange={(e) => setTitle(e.target.value)} />
+              <input className="field sm" value={title} onChange={(e) => setTitle(e.target.value)} />
             </label>
           </div>
           <small id="orders-role-hint" className="orders-member-agent">{t("orders.team.roleHint")}</small>
-          <textarea className="orders-member-summary" rows={2} value={summary} placeholder={t("orders.team.summaryHint")} aria-label={t("orders.team.summary")} onChange={(e) => setSummary(e.target.value)} />
+          <textarea className="field sm orders-member-summary" rows={2} value={summary} placeholder={t("orders.team.summaryHint")} aria-label={t("orders.team.summary")} onChange={(e) => setSummary(e.target.value)} />
           <div className="orders-order-actions">
-            <button className="inbox-pill on" disabled={busy || !role.trim() || !title.trim()} onClick={() => void add()}>
+            <button type="button" className="btn2 sm primary" disabled={busy || !role.trim() || !title.trim()} onClick={() => void add()}>
               {t("orders.team.addButton")}
             </button>
-            <button className="inbox-pill" onClick={() => pick("")}>
+            <button type="button" className="btn2 sm" onClick={() => pick("")}>
               {t("common.cancel")}
             </button>
           </div>

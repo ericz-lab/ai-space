@@ -4,6 +4,8 @@ import { useDirectHref } from "./direct.ts";
 import { useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
 import { requestId } from "./shortcuts.ts";
+import { Loading } from "./States.tsx";
+import { useConfirm } from "./Window.tsx";
 
 type Runtime = { state: string; kind: string; mode?: string; declaredMode?: string; unit?: string; pid?: number; startedAt?: string; error?: string };
 type App = { app: string; title: string; version: string; url: string; page?: boolean; state?: string; runtime?: Runtime; offline?: { features: string[]; online: string[] }; sourceIncluded?: boolean };
@@ -30,6 +32,10 @@ const spaceName = (c: Connection | undefined, id: string) => c?.alias || c?.remo
 export default function Packages({ onChange }: { onChange?: () => void }) {
   const { t } = useLang();
   const direct = useDirectHref();
+  // Every "are you sure" is the panel's own dialog, never the browser's confirm().
+  const { ask, dialog } = useConfirm();
+  /** Runs `work` once the person said yes. */
+  const sure = (q: Parameters<typeof ask>[0], work: () => unknown) => void ask(q).then((ok) => { if (ok) void work(); });
   // The section has a page of its own, so its rows start shown (as the Status section's do).
   const [open, setOpen] = useState(true), [data, setData] = useState<Catalogue | null>(null);
   const [connections, setConnections] = useState<Connection[]>([]), [operations, setOperations] = useState<Operation[]>([]);
@@ -99,10 +105,10 @@ export default function Packages({ onChange }: { onChange?: () => void }) {
           {a.runtime?.error && a.state !== "running" ? <><br />{a.runtime.error}</> : null}</p>
         {a.runtime?.kind === "process" && <div className="package-line">
           {a.state === "running" || a.state === "starting"
-            ? <button disabled={busy} onClick={() => { if (window.confirm(t("packages.stopConfirm"))) void act(() => sendJson("POST", `/api/panel/packages/apps/${a.app}/runtime`, { action: "stop" })); }}>{t("packages.stop")}</button>
-            : <button disabled={busy || a.state === "paused" || a.state === "archived"} onClick={() => void act(() => sendJson("POST", `/api/panel/packages/apps/${a.app}/runtime`, { action: "start" }))}>{t("packages.start")}</button>}
-          <button disabled={busy || a.state === "paused" || a.state === "archived"} onClick={() => void act(() => sendJson("POST", `/api/panel/packages/apps/${a.app}/runtime`, { action: "restart" }))}>{t("packages.restart")}</button>
-          <select aria-label={t("packages.mode")} disabled={busy} value={a.runtime.mode} onChange={(e) => {
+            ? <button className="btn2 sm" disabled={busy} onClick={() => sure({ title: t("packages.stopTitle"), body: t("packages.stopConfirm"), confirmLabel: t("packages.stop"), danger: true }, () => act(() => sendJson("POST", `/api/panel/packages/apps/${a.app}/runtime`, { action: "stop" })))}>{t("packages.stop")}</button>
+            : <button className="btn2 sm" disabled={busy || a.state === "paused" || a.state === "archived"} onClick={() => void act(() => sendJson("POST", `/api/panel/packages/apps/${a.app}/runtime`, { action: "start" }))}>{t("packages.start")}</button>}
+          <button className="btn2 sm" disabled={busy || a.state === "paused" || a.state === "archived"} onClick={() => void act(() => sendJson("POST", `/api/panel/packages/apps/${a.app}/runtime`, { action: "restart" }))}>{t("packages.restart")}</button>
+          <select className="setselect" aria-label={t("packages.mode")} disabled={busy} value={a.runtime.mode} onChange={(e) => {
             const mode = e.target.value === a.runtime!.declaredMode ? "default" : e.target.value;
             void act(() => sendJson("POST", `/api/panel/packages/apps/${a.app}/runtime`, { mode }));
           }}>
@@ -111,14 +117,14 @@ export default function Packages({ onChange }: { onChange?: () => void }) {
         </div>}
         <p className="setnote">{t(a.sourceIncluded ? "packages.sourceYes" : "packages.sourceNo")}</p>
         <div className="package-line">
-          <select aria-label={t("packages.rollback")} disabled={busy} defaultValue="" onChange={(e) => {
+          <select className="setselect" aria-label={t("packages.rollback")} disabled={busy} defaultValue="" onChange={(e) => {
             const operationId = e.target.value; e.target.value = "";
-            if (operationId && window.confirm(t("packages.rollbackConfirm"))) void act(() => sendJson("POST", `/api/panel/packages/apps/${a.app}/rollback`, { operationId }));
+            if (operationId) sure({ title: t("packages.rollbackTitle"), body: t("packages.rollbackConfirm"), confirmLabel: t("packages.rollback") }, () => act(() => sendJson("POST", `/api/panel/packages/apps/${a.app}/rollback`, { operationId })));
           }}>
             <option value="">{t("packages.rollback")}</option>
             {operations.filter((o) => o.app === a.app && o.state === "retired").map((o) => <option key={o.id} value={o.id}>{o.version} · {o.id.slice(0, 8)}</option>)}
           </select>
-          <button disabled={busy} onClick={() => { if (window.confirm(t("packages.removeConfirm"))) void act(() => sendJson("DELETE", `/api/panel/packages/apps/${a.app}`)); }}>{t("packages.remove")}</button>
+          <button className="btn2 sm" disabled={busy} onClick={() => sure({ title: t("packages.removeTitle"), body: t("packages.removeConfirm"), confirmLabel: t("packages.remove"), danger: true }, () => act(() => sendJson("DELETE", `/api/panel/packages/apps/${a.app}`)))}>{t("packages.remove")}</button>
         </div>
       </>}
     </div>
@@ -126,22 +132,22 @@ export default function Packages({ onChange }: { onChange?: () => void }) {
   return <>
     <button className="setrow setlink" aria-expanded={open} onClick={() => setOpen(!open)}><span>{t("packages.manage")}</span><span className={`setchev${open ? " open" : ""}`}>›</span></button>
     {open && <div className="package-settings">
-      {error && <p role="alert" className="setnote">{error}</p>}
-      {pending && <div className="package-card"><p className="setnote" title={pending.id}>{progress || t("packages.uncertain")}</p><button disabled={busy} onClick={() => void act(async () => {
+      {error && <p role="alert" className="setnote err">{error}</p>}
+      {pending && <div className="package-card"><p className="setnote" title={pending.id}>{progress || t("packages.uncertain")}</p><button className="btn2 sm" disabled={busy} onClick={() => void act(async () => {
         const list = pending.upgrade ? (await getJson<{ changes: { id: string; state: string }[] }>("/api/panel/packages/changes")).changes : (await getJson<{ operations: Operation[] }>("/api/panel/packages")).operations;
         const operation = list.find((o) => o.id === pending.id);
         if (!operation) { setProgress(t("packages.notRecorded")); return; }
         setProgress(t(`packages.state.${operation.state}` as Parameters<typeof t>[0]));
         if (!["installing", "pending"].includes(operation.state)) remember(null);
-      })}>{t("packages.checkOperation")}</button><button disabled={busy} onClick={() => { if (window.confirm(t("packages.dismissConfirm"))) remember(null); }}>{t("packages.dismiss")}</button></div>}
+      })}>{t("packages.checkOperation")}</button><button className="btn2 sm" disabled={busy} onClick={() => sure({ title: t("packages.dismissTitle"), body: t("packages.dismissConfirm"), confirmLabel: t("packages.dismiss") }, () => remember(null))}>{t("packages.dismiss")}</button></div>}
       <form onSubmit={(e) => { e.preventDefault(); void act(upload); }}>
         <label>{t("packages.file")}<input type="file" accept=".spaceapp" disabled={busy} onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
         <label><input type="checkbox" checked={upgrade} onChange={(e) => setUpgrade(e.target.checked)} />{t("packages.upgrade")}</label>
         <label><input type="checkbox" checked={unsigned} onChange={(e) => setUnsigned(e.target.checked)} />{t("packages.unsigned")}</label>
-        <button type="submit" disabled={busy || !file || !!pending}>{t(busy ? "common.loading" : "packages.install")}</button>
+        <button className="btn2 sm" type="submit" disabled={busy || !file || !!pending}>{t(busy ? "common.loading" : "packages.install")}</button>
       </form>
       <p className="sethead sub">{t("packages.local")}</p>
-      {data ? <><p className="setnote">{t("packages.identity")}: {data.spaceId}</p>{cards(data.apps, true)}</> : <p>{t("common.loading")}</p>}
+      {data ? <><p className="setnote">{t("packages.identity")}: {data.spaceId}</p>{cards(data.apps, true)}</> : <Loading small />}
       <p className="sethead sub">{t("packages.remote")}</p>
       {data?.remotes.map((r) => <div key={r.connectionId}><p className="setnote" title={r.spaceId}>{spaceName(connections.find((c) => c.id === r.connectionId), r.spaceId)} · {t(r.available ? "status.up" : "status.down")}</p>{cards(r.apps, false)}</div>)}
       <p className="sethead sub">{t("packages.connections")}</p>
@@ -156,15 +162,16 @@ export default function Packages({ onChange }: { onChange?: () => void }) {
           const value = String(new FormData(e.currentTarget).get("alias") ?? "").trim();
           void act(() => sendJson("PATCH", `/api/panel/connections/${c.id}`, { alias: value || null }));
         }}>
-          <label>{t("packages.alias")}<input name="alias" key={c.alias ?? ""} defaultValue={c.alias ?? ""} placeholder={c.remoteName ?? c.remoteSpaceId.slice(0, 8)} disabled={busy} /></label>
-          <button type="submit" disabled={busy}>{t("common.save")}</button>
+          <label>{t("packages.alias")}<input className="field sm" name="alias" key={c.alias ?? ""} defaultValue={c.alias ?? ""} placeholder={c.remoteName ?? c.remoteSpaceId.slice(0, 8)} disabled={busy} /></label>
+          <button className="btn2 sm" type="submit" disabled={busy}>{t("common.save")}</button>
         </form>
         <p className="setnote">{t("packages.aliasHint")}</p>
         <p className="setnote"><b>{t("packages.peerAccess")}</b><br />{t("packages.peerAccessHint")}</p>
         <label><input type="checkbox" disabled={busy} checked={!!c.fullTrust} onChange={(e) => {
           const on = e.target.checked;
-          if (on && !window.confirm(t("packages.fullTrustConfirm"))) return;
-          void act(() => sendJson("PATCH", `/api/panel/connections/${c.id}`, { fullTrust: on }));
+          const set = () => act(() => sendJson("PATCH", `/api/panel/connections/${c.id}`, { fullTrust: on }));
+          if (!on) return void set();
+          sure({ title: t("packages.fullTrustTitle"), body: t("packages.fullTrustConfirm"), confirmLabel: t("packages.fullTrustGrant"), danger: true }, () => set());
         }} />{t("packages.fullTrust")}</label>
         <p className="setnote" role="note">{t("packages.fullTrustWarning")}</p>
         {/* Under full trust every scope is granted; the ticks below are kept for when it is turned off. */}
@@ -173,18 +180,19 @@ export default function Packages({ onChange }: { onChange?: () => void }) {
           const next = e.target.checked ? SCOPES.filter((x) => x === s || now.includes(x)) : now.filter((x) => x !== s);
           void act(() => sendJson("PATCH", `/api/panel/connections/${c.id}`, { scopes: next }));
         }} />{t(`packages.scope.${s}`)}</label>)}
-        <button disabled={busy} onClick={() => { if (window.confirm(t("packages.removeConnectionConfirm"))) void act(() => sendJson("DELETE", `/api/panel/connections/${c.id}`)); }}>{t("packages.removeConnection")}</button>
+        <button className="btn2 sm" disabled={busy} onClick={() => sure({ title: t("packages.removeConnectionTitle"), body: t("packages.removeConnectionConfirm"), confirmLabel: t("packages.removeConnection"), danger: true }, () => act(() => sendJson("DELETE", `/api/panel/connections/${c.id}`)))}>{t("packages.removeConnection")}</button>
       </div>)}
       <form onSubmit={(e) => { e.preventDefault(); void act(async () => {
         const result = await sendJson<{ token?: string }>("POST", "/api/panel/connections", { remoteSpaceId: remote.trim(), direction, apps: [], ...(direction === "outgoing" ? { url: endpoint.trim(), tokenEnv: credential.trim() } : {}) });
         setInvite(result.token ?? "");
       }); }}>
-        <label>{t("packages.direction")}<select value={direction} onChange={(e) => setDirection(e.target.value)}><option value="outgoing">{t("packages.connectHub")}</option><option value="incoming">{t("packages.acceptPeer")}</option></select></label>
-        <label>{t("packages.remoteId")}<input required value={remote} onChange={(e) => setRemote(e.target.value)} /></label>
-        {direction === "outgoing" && <><label>{t("packages.endpoint")}<input required type="url" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} /></label><label>{t("packages.credential")}<input required value={credential} onChange={(e) => setCredential(e.target.value)} /></label></>}
-        <button disabled={busy}>{t("packages.addConnection")}</button>
+        <label>{t("packages.direction")}<select className="setselect" value={direction} onChange={(e) => setDirection(e.target.value)}><option value="outgoing">{t("packages.connectHub")}</option><option value="incoming">{t("packages.acceptPeer")}</option></select></label>
+        <label>{t("packages.remoteId")}<input className="field sm" required value={remote} onChange={(e) => setRemote(e.target.value)} /></label>
+        {direction === "outgoing" && <><label>{t("packages.endpoint")}<input className="field sm" required type="url" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} /></label><label>{t("packages.credential")}<input className="field sm" required value={credential} onChange={(e) => setCredential(e.target.value)} /></label></>}
+        <button className="btn2 sm" disabled={busy}>{t("packages.addConnection")}</button>
       </form>
-      {invite && <label>{t("packages.invite")}<textarea readOnly value={invite} /><button onClick={() => setInvite("")}>{t("common.close")}</button></label>}
+      {invite && <label>{t("packages.invite")}<textarea className="field sm" readOnly value={invite} /><button className="btn2 sm" onClick={() => setInvite("")}>{t("common.close")}</button></label>}
     </div>}
+    {dialog}
   </>;
 }

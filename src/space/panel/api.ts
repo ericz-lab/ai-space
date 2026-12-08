@@ -391,7 +391,7 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
     },
 
     "/api/pets/mood": {
-      GET: wrap(async () => json(opts.mood?.read() ?? { ok: true, state: "idle", move: "roam", counts: { running: 0, waiting: 0, failed: 0, unread: 0, feedback: 0 }, asOf: new Date().toISOString() })),
+      GET: wrap(async () => json(opts.mood?.read() ?? { ok: true, state: "idle", move: "roam", counts: { running: 0, waiting: 0, failed: 0, unread: 0, feedback: 0 }, agents: {}, asOf: new Date().toISOString() })),
     },
 
     "/api/pets/:app/:name/sheet": {

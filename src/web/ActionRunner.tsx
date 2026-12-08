@@ -136,13 +136,13 @@ export default function ActionRunner({ action, args, autoRun, submitSignal, onOp
           {[action.effect === "write" ? t("sc.destination", { app: action.peer ? `${action.app} · ${action.peer}` : action.app }) : "", zoned ? t("sc.timezone", { tz }) : ""].filter(Boolean).join(" · ")}
         </span>
         {run && run.status !== "running" && (
-          <button className="sc-btn ghost" onClick={reset}>
+          <button className="btn2 ghost" onClick={reset}>
             {t("sc.again")}
           </button>
         )}
         {/* A write or a task that went through is not offered again from the same form: "New" starts over. */}
         {!(run && run.status !== "error" && action.effect !== "read") && (
-          <button className="sc-btn" disabled={!action.available || missing.length > 0 || busy || run?.status === "running"} onClick={go}>
+          <button className="btn2 primary" disabled={!action.available || missing.length > 0 || busy || run?.status === "running"} onClick={go}>
             {busy || run?.status === "running" ? t("sc.running") : button}
           </button>
         )}
@@ -158,13 +158,13 @@ function Field({ input, value, onChange, action, lang }: { input: ActionInput; v
   const text = actionText(action, lang);
   switch (input.type) {
     case "number":
-      return <input className="sc-input" inputMode="decimal" value={value} onChange={(e) => onChange(e.target.value)} />;
+      return <input className="field" inputMode="decimal" value={value} onChange={(e) => onChange(e.target.value)} />;
     case "time":
-      return <input className="sc-input" type="time" value={value} onChange={(e) => onChange(e.target.value)} />;
+      return <input className="field" type="time" value={value} onChange={(e) => onChange(e.target.value)} />;
     case "date":
       return (
         <>
-          <input className="sc-input" list="sc-dates" placeholder={t("sc.dateHint")} value={value} onChange={(e) => onChange(e.target.value.trim())} />
+          <input className="field" list="sc-dates" placeholder={t("sc.dateHint")} value={value} onChange={(e) => onChange(e.target.value.trim())} />
           <datalist id="sc-dates">
             <option value="today" />
             <option value="tomorrow" />
@@ -173,7 +173,7 @@ function Field({ input, value, onChange, action, lang }: { input: ActionInput; v
       );
     case "period":
       return (
-        <select className="setselect sc-input" value={value} onChange={(e) => onChange(e.target.value)}>
+        <select className="field" value={value} onChange={(e) => onChange(e.target.value)}>
           {!input.required && <option value="">—</option>}
           {PERIODS.map((p) => (
             <option key={p} value={p}>
@@ -185,7 +185,7 @@ function Field({ input, value, onChange, action, lang }: { input: ActionInput; v
     case "choice":
     case "task":
       return (
-        <select className="setselect sc-input" value={value} onChange={(e) => onChange(e.target.value)}>
+        <select className="field" value={value} onChange={(e) => onChange(e.target.value)}>
           {!input.required && <option value="">—</option>}
           {(input.options ?? []).map((o) => (
             <option key={o.value} value={o.value}>
@@ -195,7 +195,7 @@ function Field({ input, value, onChange, action, lang }: { input: ActionInput; v
         </select>
       );
     default:
-      return <input className="sc-input" value={value} onChange={(e) => onChange(e.target.value)} />;
+      return <input className="field" value={value} onChange={(e) => onChange(e.target.value)} />;
   }
 }
 
@@ -224,16 +224,16 @@ export function RunCard({ run, action, onRetry, busy, onOpenTasks }: { run: RunV
     <div className={`sc-result ${run.status}`}>
       {run.status === "running" && !run.result && <p className="sc-note">{t("sc.status.running")}</p>}
       {run.result && <Result result={run.result} tz={run.timezone} onOpenTasks={onOpenTasks} />}
-      {run.status === "error" && !(run.result?.kind === "task" && run.result.error) && <p className="sc-error">{run.error}</p>}
+      {run.status === "error" && !(run.result?.kind === "task" && run.result.error) && <p className="sc-error" role="alert">{run.error}</p>}
       {run.status === "unknown" && (
-        <p className="sc-error">
+        <p className="sc-error" role="alert">
           {t("sc.unknown", { app: action?.app ?? run.action.split("/")[0]! })} {action?.idempotent ? t("sc.unknownSafe") : ""}
           <br />
           <small>{run.error}</small>
         </p>
       )}
       {retryable && onRetry && (
-        <button className="sc-btn ghost" disabled={busy} onClick={onRetry}>
+        <button className="btn2 ghost" disabled={busy} onClick={onRetry}>
           {t("sc.retry")}
         </button>
       )}
@@ -299,11 +299,11 @@ function Result({ result, tz, onOpenTasks }: { result: RunResult; tz?: string; o
           <span className="sc-sub">{when(result.startedAt)}</span>
           {result.runId !== undefined && <span className="sc-sub">{t("sc.taskRun", { id: result.runId })}</span>}
           {onOpenTasks && (
-            <button className="sc-link" onClick={onOpenTasks}>
+            <button className="linkbtn" onClick={onOpenTasks}>
               {t("sc.openTasks")}
             </button>
           )}
-          {result.error && <p className="sc-error">{result.error}</p>}
+          {result.error && <p className="sc-error" role="alert">{result.error}</p>}
           {result.output && <pre className="run-out">{result.output}</pre>}
         </div>
       );
@@ -322,7 +322,7 @@ export function ValueCard({ result, when }: { result: Extract<RunResult, { kind:
   return (
     <div className="sc-value">
       <span className="sc-big">{result.text}</span>
-      <button className="sc-link" onClick={copy}>
+      <button className="linkbtn" onClick={copy}>
         {copied ? t("sc.copied") : t("sc.copy")}
       </button>
       {result.detail && <span className="sc-sub">{result.detail}</span>}

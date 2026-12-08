@@ -5,6 +5,9 @@ import { type Key, useLang } from "./i18n.ts";
 import { type Action, type Intent, type RunView, actionKey, actionText, browserZone, intentToRun, runParam } from "./shortcuts.ts";
 import { usePage } from "./page-context.ts";
 import { pollWhileVisible } from "./poll.ts";
+import { SearchField } from "./Controls.tsx";
+import { EmptyState, Loading, Notice } from "./States.tsx";
+import { Window, keyboardOnly } from "./Window.tsx";
 
 // Shortcuts window (docs/shortcuts.md#user-experience): the action catalogue with a search, one
 // action's form and result, and the recent runs. A run started here or in the command box keeps
@@ -17,17 +20,19 @@ import { pollWhileVisible } from "./poll.ts";
 // waits for Create. The parameter is then dropped from the address, so a reload does not run it again.
 
 export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolean; onClose: () => void; onOpenTasks: () => void }) {
-  // Shown as a page (a browser's tab of its own, or a host's page): no Escape, it is not a window over the launcher.
+  // Shown as a page (a browser's tab of its own, or a host's page): it reads a run= link.
   const shownAs = usePage();
   const { lang, t } = useLang();
   const [actions, setActions] = useState<Action[] | null>(null);
   const [runs, setRuns] = useState<RunView[]>([]);
   const [err, setErr] = useState("");
   const [q, setQ] = useState("");
+  const [tries, setTries] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [openRun, setOpenRun] = useState<number | null>(null);
   const [prefill, setPrefill] = useState<{ key: string; args: Record<string, unknown>; serial: number } | null>(null);
   const runTaken = useRef(false);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const loadRuns = () =>
     getJson<{ runs: RunView[] }>("/api/shortcuts/runs?limit=30")
@@ -35,6 +40,7 @@ export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolea
       .catch(() => {});
   useEffect(() => {
     if (!open) return;
+    setErr("");
     getJson<{ actions: Action[] }>("/api/shortcuts/actions")
       .then((d) => {
         setActions(d.actions);
@@ -42,20 +48,13 @@ export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolea
       })
       .catch((e) => setErr(String((e as Error).message || e)));
     void loadRuns();
-  }, [open]);
+  }, [open, tries]);
   // Running runs are followed while the window is open.
   const running = runs.some((r) => r.status === "running");
   useEffect(() => {
     if (!open) return;
     return pollWhileVisible(loadRuns, running ? 2_000 : 15_000);
   }, [open, running]);
-
-  useEffect(() => {
-    if (!open || shownAs.page) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
 
   // A run= link, once the catalogue is here: the action the sentence names, opened with what it filled.
   useEffect(() => {
@@ -93,27 +92,21 @@ export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolea
   const byKey = (r: RunView) => (actions ?? []).find((a) => a.id === r.action && (a.peer ?? "") === (r.peer ?? ""));
 
   return (
-    <div className={`overlay${open ? "" : " off"}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="tasks sc-window" role="dialog" aria-label={t("sc.title")}>
-        <div className="task-head">
-          <b>{t("sc.title")}</b>
-          <span className="chat-sub">{t("sc.blurb")}</span>
-          <button className="chat-hbtn" title={t("common.close")} onClick={onClose}>
-            ✕
-          </button>
-        </div>
+    <Window open={open} onClose={onClose} keepMounted size="m" className="tasks sc-window" title={t("sc.title")} initialFocus={keyboardOnly(searchRef)}>
         <div className="task-body sc-body">
-          {err && <p className="task-note">{t("common.unavailable", { error: err })}</p>}
-          {actions === null && !err && <p className="task-note">{t("common.loading")}</p>}
+          <p className="sc-blurb">{t("sc.blurb")}</p>
+          {err && <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => setTries((n) => n + 1) }}>{t("common.loadFailed", { error: err })}</Notice>}
+          {actions === null && !err && <Loading />}
           {actions && (
             <>
-              <input className="sc-input sc-search" placeholder={t("sc.search")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t("sc.search")} />
+              <SearchField className="sc-search" inputRef={searchRef} value={q} label={t("sc.search")} onChange={setQ} />
+              {!shown.length && <EmptyState title={q.trim() ? t("sc.noMatch") : t("sc.none")} />}
               <div className="sc-catalogue">
                 {shown.map((a) => {
                   const tx = actionText(a, lang);
                   const key = actionKey(a);
                   return (
-                    <button key={key} className={`sc-card${selected === key ? " on" : ""}${a.available ? "" : " off"}`} onClick={() => setSelected(selected === key ? null : key)} title={a.available ? tx.description : a.reason}>
+                    <button key={key} type="button" aria-pressed={selected === key} className={`sc-card${selected === key ? " on" : ""}${a.available ? "" : " off"}`} onClick={() => setSelected(selected === key ? null : key)} title={a.available ? tx.description : a.reason}>
                       <b>{tx.title}</b>
                       <span className="sc-sub">
                         {a.builtin ? t("sc.builtin") : a.app}
@@ -138,7 +131,7 @@ export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolea
                 </div>
               )}
               <h4 className="sc-h">{t("sc.recent")}</h4>
-              {!runs.length && <p className="task-note">{t("sc.noRuns")}</p>}
+              {!runs.length && <EmptyState small title={t("sc.noRuns")} />}
               {runs.map((r) => (
                 <div key={r.id} className={`taskrow sc-runrow${openRun === r.id ? " open" : ""}`}>
                   <button className="sc-runline" onClick={() => setOpenRun(openRun === r.id ? null : r.id)}>
@@ -153,8 +146,7 @@ export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolea
             </>
           )}
         </div>
-      </div>
-    </div>
+    </Window>
   );
 }
 

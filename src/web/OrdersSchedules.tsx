@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { Glyph } from "./ChatToolRow.tsx";
 import { type ModelChoice, dateTime, getJson, relTime, sendJson, untilTime } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
-import { Avatar, ConfirmButton } from "./OrdersBits.tsx";
+import { Avatar } from "./OrdersBits.tsx";
+import { ConfirmButton } from "./Controls.tsx";
+import { EmptyState, Loading } from "./States.tsx";
 import { type HeadActions, OrdersHead } from "./OrdersConversation.tsx";
 import { type Member, machineOf, nameIn } from "./orders-rules.ts";
 import { DEFAULT_PRESET, PRESET_KINDS, type Preset, type Schedule, browserZone, dayName, presetToSchedule, scheduleToPreset, scheduleWords, tomorrowAtNine, zonedDateTime } from "./orders-schedule.ts";
@@ -120,7 +122,7 @@ export default function OrdersSchedules({ members, options, head, onOpenOrder, p
       <div className="orders-scroll">
         <div className="orders-col orders-sched">
           <div className="orders-sched-say">
-            <div className="orders-composer orders-composer-line">
+            <div className="composer orders-composer orders-composer-line">
               <Glyph name="calendar" size={15} />
               <input value={words} placeholder={t("orders.sched.say")} aria-label={t("orders.sched.sayLabel")} onChange={(e) => setWords(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void propose(); } }} />
               <button type="button" className="chat-send" title={t("orders.sched.read")} aria-label={t("orders.sched.read")} disabled={!words.trim() || busy} onClick={() => void propose()}>
@@ -129,7 +131,7 @@ export default function OrdersSchedules({ members, options, head, onOpenOrder, p
             </div>
             <div className="orders-sched-say-foot">
               <span className="orders-quiet">{busy ? t("orders.sched.reading") : t("orders.sched.sayHint", { zone })}</span>
-              <button type="button" className="orders-linkbtn" onClick={() => { setDraft(blankDraft(words)); setProposal(null); }}>
+              <button type="button" className="linkbtn" onClick={() => { setDraft(blankDraft(words)); setProposal(null); }}>
                 {t("orders.sched.manual")}
               </button>
             </div>
@@ -161,17 +163,17 @@ export default function OrdersSchedules({ members, options, head, onOpenOrder, p
                 </dd>
               </dl>
               <div className="orders-sched-actions">
-                <button type="button" className="orders-primary" onClick={() => void save({ title: proposal.title, text: proposal.text, schedule: proposal.schedule, into: proposalInto, ...(proposalTo !== "director" ? { to: proposalTo } : {}) }, null)}>
-                  {t("orders.sched.create")}
+                <button type="button" className="btn2 sm" onClick={() => setProposal(null)}>
+                  {t("common.cancel")}
                 </button>
-                <button type="button" className="inbox-pill" onClick={() => {
+                <button type="button" className="btn2 sm" onClick={() => {
                   const preset = scheduleToPreset(proposal.schedule, zone);
                   setDraft({ id: null, title: proposal.title, text: proposal.text, to: proposalTo, model: "", preset: preset ?? DEFAULT_PRESET, into: proposalInto, ...(preset ? {} : { custom: proposal.schedule }) });
                 }}>
                   {t("orders.sched.edit")}
                 </button>
-                <button type="button" className="inbox-pill" onClick={() => setProposal(null)}>
-                  {t("common.cancel")}
+                <button type="button" className="btn2 sm primary" onClick={() => void save({ title: proposal.title, text: proposal.text, schedule: proposal.schedule, into: proposalInto, ...(proposalTo !== "director" ? { to: proposalTo } : {}) }, null)}>
+                  {t("orders.sched.create")}
                 </button>
               </div>
             </section>
@@ -183,19 +185,13 @@ export default function OrdersSchedules({ members, options, head, onOpenOrder, p
 
           <section className="orders-sched-list" aria-label={t("orders.sched.list")}>
             <p className="orders-head">{t("orders.sched.list")}</p>
-            {list === null && !err && <p className="orders-quiet">{t("common.loading")}</p>}
+            {list === null && !err && <Loading small />}
             {list?.length === 0 && (
-              <div className="orders-board-empty small">
-                <Glyph name="calendar" size={24} weight={1} />
-                <p>{t("orders.sched.none")}</p>
-              </div>
+              <EmptyState className="orders-board-empty" icon={<Glyph name="calendar" size={28} weight={1} />} title={t("orders.sched.none")} />
             )}
             {list?.map((s) => (
               <article key={s.id} className={`orders-sched-row${s.enabled ? "" : " off"}`}>
-                <label className="orders-switch" title={t(s.enabled ? "orders.sched.on" : "orders.sched.off")}>
-                  <input type="checkbox" role="switch" checked={s.enabled} aria-label={t("orders.sched.enabled", { title: s.title })} onChange={(e) => act(sendJson("PATCH", `/api/orders/schedules/${s.id}`, { enabled: e.target.checked }))} />
-                  <span aria-hidden="true" />
-                </label>
+                <input type="checkbox" role="switch" className="switch orders-sched-switch" title={t(s.enabled ? "orders.sched.on" : "orders.sched.off")} checked={s.enabled} aria-label={t("orders.sched.enabled", { title: s.title })} onChange={(e) => act(sendJson("PATCH", `/api/orders/schedules/${s.id}`, { enabled: e.target.checked }))} />
                 <div className="orders-sched-main">
                   <div className="orders-sched-title">
                     <b>{s.title}</b>
@@ -208,7 +204,7 @@ export default function OrdersSchedules({ members, options, head, onOpenOrder, p
                       <span title={dateTime(s.lastAt, lang)}>
                         {t("orders.sched.lastRun", { when: relTime(s.lastAt, lang) })}
                         {s.lastOrderId && (
-                          <button type="button" className="orders-linkbtn" onClick={() => onOpenOrder(s.lastOrderId!)}>
+                          <button type="button" className="linkbtn" onClick={() => onOpenOrder(s.lastOrderId!)}>
                             {t("orders.sched.openRun")}
                           </button>
                         )}
@@ -217,10 +213,10 @@ export default function OrdersSchedules({ members, options, head, onOpenOrder, p
                   </p>
                 </div>
                 <div className="orders-sched-actions">
-                  <button type="button" className="inbox-pill" onClick={() => act(sendJson("POST", `/api/orders/schedules/${s.id}/run`))}>
+                  <button type="button" className="btn2 sm" onClick={() => act(sendJson("POST", `/api/orders/schedules/${s.id}/run`))}>
                     {t("orders.sched.runNow")}
                   </button>
-                  <button type="button" className="inbox-pill" onClick={() => edit(s)}>
+                  <button type="button" className="btn2 sm" onClick={() => edit(s)}>
                     {t("orders.sched.edit")}
                   </button>
                   <ConfirmButton label={t("orders.delete")} ask={t("orders.sched.deleteAsk")} onConfirm={() => act(sendJson("DELETE", `/api/orders/schedules/${s.id}`))} />
@@ -268,22 +264,22 @@ function ScheduleForm({ draft, members, options, zone, onCancel, onSave }: { dra
       <div className="orders-form">
         <label>
           <span>{t("orders.sched.title")}</span>
-          <input className="setselect" value={d.title} placeholder={t("orders.sched.titleHint")} onChange={(e) => set({ title: e.target.value })} />
+          <input className="field sm" value={d.title} placeholder={t("orders.sched.titleHint")} onChange={(e) => set({ title: e.target.value })} />
         </label>
         <label>
           <span>{t("orders.sched.text")}</span>
-          <textarea className="orders-form-text" rows={3} value={d.text} placeholder={t("orders.sched.textHint")} onChange={(e) => set({ text: e.target.value })} />
+          <textarea className="field sm orders-form-text" rows={3} value={d.text} placeholder={t("orders.sched.textHint")} onChange={(e) => set({ text: e.target.value })} />
         </label>
         <div className="orders-form-row">
           <label>
             <span>{t("orders.to")}</span>
-            <select className="setselect" value={d.to} onChange={(e) => set({ to: e.target.value })}>
+            <select className="field sm" value={d.to} onChange={(e) => set({ to: e.target.value })}>
               {members.map((m) => <option key={m.role} value={m.role}>{nameIn(lang, m)}</option>)}
             </select>
           </label>
           <label>
             <span>{t("orders.team.model")}</span>
-            <select className="setselect" value={d.model} onChange={(e) => set({ model: e.target.value })}>
+            <select className="field sm" value={d.model} onChange={(e) => set({ model: e.target.value })}>
               <option value="">{t("orders.model.default")}</option>
               {options.map((o) => <option key={o.value} value={o.value} disabled={!!o.unavailable && o.value !== d.model}>{o.runtime} · {o.model}</option>)}
             </select>
@@ -292,7 +288,7 @@ function ScheduleForm({ draft, members, options, zone, onCancel, onSave }: { dra
         <div className="orders-form-row">
           <label>
             <span>{t("orders.sched.cadence")}</span>
-            <select className="setselect" value={d.custom ? "custom" : p.kind} onChange={(e) => setKind(e.target.value as Preset["kind"])}>
+            <select className="field sm" value={d.custom ? "custom" : p.kind} onChange={(e) => setKind(e.target.value as Preset["kind"])}>
               {d.custom && <option value="custom">{scheduleWords(d.custom, lang, zone)}</option>}
               {PRESET_KINDS.map((k) => <option key={k} value={k}>{t(KIND_KEY[k])}</option>)}
             </select>
@@ -300,7 +296,7 @@ function ScheduleForm({ draft, members, options, zone, onCancel, onSave }: { dra
           {!d.custom && p.kind === "weekly" && (
             <label>
               <span>{t("orders.sched.day")}</span>
-              <select className="setselect" value={p.day} onChange={(e) => set({ preset: { ...p, day: Number(e.target.value) } })}>
+              <select className="field sm" value={p.day} onChange={(e) => set({ preset: { ...p, day: Number(e.target.value) } })}>
                 {[1, 2, 3, 4, 5, 6, 0].map((n) => <option key={n} value={n}>{dayName(n, lang)}</option>)}
               </select>
             </label>
@@ -308,26 +304,26 @@ function ScheduleForm({ draft, members, options, zone, onCancel, onSave }: { dra
           {!d.custom && (p.kind === "daily" || p.kind === "weekdays" || p.kind === "weekly") && (
             <label>
               <span>{t("orders.sched.at")}</span>
-              <input className="setselect" type="time" value={p.time} onChange={(e) => set({ preset: { ...p, time: e.target.value } })} />
+              <input className="field sm" type="time" value={p.time} onChange={(e) => set({ preset: { ...p, time: e.target.value } })} />
             </label>
           )}
           {!d.custom && p.kind === "hours" && (
             <label>
               <span>{t("orders.sched.hours")}</span>
-              <input className="setselect" type="number" min={1} max={168} value={p.n} onChange={(e) => set({ preset: { kind: "hours", n: Number(e.target.value) } })} />
+              <input className="field sm" type="number" min={1} max={168} value={p.n} onChange={(e) => set({ preset: { kind: "hours", n: Number(e.target.value) } })} />
             </label>
           )}
           {!d.custom && p.kind === "once" && (
             <label>
               <span>{t("orders.sched.at")}</span>
-              <input className="setselect" type="datetime-local" value={p.local} onChange={(e) => set({ preset: { kind: "once", local: e.target.value } })} />
+              <input className="field sm" type="datetime-local" value={p.local} onChange={(e) => set({ preset: { kind: "once", local: e.target.value } })} />
             </label>
           )}
         </div>
         <p className="orders-quiet">{schedule ? scheduleWords(schedule, lang, zone) : bad}</p>
         <label>
           <span>{t("orders.sched.into")}</span>
-          <select className="setselect" value={d.into} onChange={(e) => set({ into: e.target.value as "new" | "same" })}>
+          <select className="field sm" value={d.into} onChange={(e) => set({ into: e.target.value as "new" | "same" })}>
             <option value="new">{t("orders.sched.intoNew")}</option>
             <option value="same">{t("orders.sched.intoSame")}</option>
           </select>
@@ -335,11 +331,11 @@ function ScheduleForm({ draft, members, options, zone, onCancel, onSave }: { dra
       </div>
       {err && <p className="orders-err" role="alert">{err}</p>}
       <div className="orders-sched-actions">
-        <button type="button" className="orders-primary" disabled={busy || !d.title.trim() || !d.text.trim() || !schedule} onClick={() => void submit()}>
-          {t(d.id ? "orders.sched.save" : "orders.sched.create")}
-        </button>
-        <button type="button" className="inbox-pill" onClick={onCancel}>
+        <button type="button" className="btn2 sm" onClick={onCancel}>
           {t("common.cancel")}
+        </button>
+        <button type="button" className="btn2 sm primary" disabled={busy || !d.title.trim() || !d.text.trim() || !schedule} onClick={() => void submit()}>
+          {t(d.id ? "orders.sched.save" : "orders.sched.create")}
         </button>
       </div>
     </section>

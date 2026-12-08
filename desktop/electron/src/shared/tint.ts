@@ -112,6 +112,54 @@ export const TINT_PROBE_SCRIPT = `(() => { try {
   return [meta, bg(document.body) || bg(document.documentElement)];
 } catch { return [null, null]; } })()`;
 
+/**
+ * The script that waits for a page to change its colours by itself, with no navigation (an app's own
+ * light/dark switch setting `data-theme` or a class on `<html>`): an expression answering a Promise
+ * that resolves `true` the next time the page's colours may have changed, which is any attribute of
+ * the root element or of `body` (class, data-theme, style…), the root gaining or losing a child
+ * (`body` arriving), in `head` a `theme-color` meta or a `style` / `link` element added, removed or
+ * changed, or the system's `prefers-color-scheme` turning. One watch per document, kept on a private
+ * global: arming again resolves the earlier one `false` and replaces it, so observers never stack;
+ * each watch disconnects once it resolves, so a page that keeps mutating costs nothing between
+ * watches. Never throws (a failure answers `false`); with no `body` yet only the root is watched.
+ */
+export const TINT_WATCH_SCRIPT = `(() => { try {
+  const K = Symbol.for("ai-space.tint-watch");
+  const before = window[K];
+  if (before && typeof before.stop === "function") before.stop(false);
+  return new Promise((resolve) => { try {
+    let done = false;
+    const root = document.documentElement;
+    const body = document.body;
+    const head = document.head;
+    const mq = typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null;
+    const look = (n) => !!n && n.nodeType === 1 && (n.localName === "style" || n.localName === "link" || (n.localName === "meta" && /^theme-color$/i.test(n.getAttribute("name") || "")));
+    const counts = (r) => {
+      if (r.target === root || r.target === body) return true;
+      if (look(r.target) || (r.target && look(r.target.parentNode))) return true;
+      for (const n of r.addedNodes || []) if (look(n)) return true;
+      for (const n of r.removedNodes || []) if (look(n)) return true;
+      return false;
+    };
+    const mo = new MutationObserver((records) => { for (const r of records) if (counts(r)) return stop(true); });
+    const onScheme = () => stop(true);
+    const me = { stop: (v) => stop(v) };
+    function stop(v) {
+      if (done) return;
+      done = true;
+      try { mo.disconnect(); } catch {}
+      try { if (mq) mq.removeEventListener("change", onScheme); } catch {}
+      if (window[K] === me) delete window[K];
+      resolve(v);
+    }
+    window[K] = me;
+    if (root) mo.observe(root, { attributes: true, childList: true });
+    if (body) mo.observe(body, { attributes: true });
+    if (head) mo.observe(head, { childList: true, subtree: true, attributes: true, characterData: true });
+    if (mq) mq.addEventListener("change", onScheme);
+  } catch { resolve(false); } });
+} catch { return false; } })()`;
+
 /** What the look answered, as `{ meta, page }` colours (`#rrggbb` or null each). */
 export function readTintProbe(answer: unknown): { meta: string | null; page: string | null } {
   if (!Array.isArray(answer)) return { meta: null, page: null };

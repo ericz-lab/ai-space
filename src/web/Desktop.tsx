@@ -5,6 +5,7 @@ import { type DeskStatus, type Machine, type Prefs, type Quality, RECONNECT_DELA
 import { DesktopHome, DesktopSession, type MachineView, type Overlay } from "./DesktopViews.tsx";
 import { useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
+import { Window } from "./Window.tsx";
 
 // Desktop window (a floating panel): another machine's screen, or this one's (docs/desktop.md#the-viewer).
 // - Home: a card per machine (this one first) saying whether it can be used and why not, and the
@@ -341,8 +342,17 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
         : null;
 
   return (
-    <div className={`overlay${open ? "" : " off"}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`term desk${session ? " in-session" : ""}`} role="dialog" aria-label={session ? t("desk.screenOf", { name: session }) : t("desk.title")}>
+    <Window
+      open={open}
+      onClose={onClose}
+      keepMounted
+      size="xl"
+      className={`term desk${session ? " in-session" : ""}`}
+      title={session ? t("desk.screenOf", { name: session }) : t("desk.title")}
+      // In a session the picture owns the window: its own toolbar heads it, keys (Escape too) go to
+      // the remote machine, and a stray click beside it does not end the session.
+      {...(session ? { head: "none" as const, onEscape: () => true, guard: () => true } : {})}
+    >
         {session && v && prefs ? (
           <DesktopSession
             machine={v}
@@ -390,9 +400,8 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
             onFullscreen={() => void fullscreenToggle()}
           />
         ) : (
-          <DesktopHome machines={status ? views : null} error={err || undefined} recent={recent} prefsOf={prefsOf} onPrefs={setPrefs} onConnect={(name) => void connect(name)} onRetry={() => void load()} onClose={onClose} />
+          <DesktopHome machines={status ? views : null} error={err || undefined} recent={recent} prefsOf={prefsOf} onPrefs={setPrefs} onConnect={(name) => void connect(name)} onRetry={() => void load()} />
         )}
-      </div>
-    </div>
+    </Window>
   );
 }

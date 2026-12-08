@@ -4,6 +4,7 @@ import { failureText } from "./call-trace.ts";
 import { localized, useLang } from "./i18n.ts";
 import { LOCALE, type Key } from "./messages.ts";
 import { HEALTH, Icon, STATUS } from "./Tiles.tsx";
+import { Loading } from "./States.tsx";
 import { fmtCostOf } from "./Usage.tsx";
 
 /** A node of the private network as `GET /api/mesh` gives it (src/space/mesh/status.ts). */
@@ -268,7 +269,7 @@ export default function SettingsStatus() {
       )}
       <p className="sethead sub">{t("settings.services")}</p>
       {services === null ? (
-        <p className="setnote">{t("common.loading")}</p>
+        <Loading small />
       ) : services.services.length ? (
         services.services.map((s) => {
           const unitProblem = s.supervision?.action === "conflict" || s.supervision?.action === "failed";
@@ -302,10 +303,10 @@ export default function SettingsStatus() {
       ) : (
         <p className="setnote">{t("settings.noServices")}</p>
       )}
-      {svcError && <p className="setnote">{svcError}</p>}
+      {svcError && <p className="setnote err" role="alert">{svcError}</p>}
       <p className="sethead sub">{t("settings.backups")}</p>
       {backups === null ? (
-        <p className="setnote">{t("common.loading")}</p>
+        <Loading small />
       ) : backups.length ? (
         backups.map((b) => (
           <div

@@ -27,6 +27,7 @@ import { LangContext, loadLang, LOCALE, localized, translate } from "../../../..
 import { markRelColorMath } from "../../../../../src/web/mono-accent.ts";
 import { linkedAgent } from "../../../../../src/web/panel-link.ts";
 import { initAppearance } from "../../../../../src/web/theme.ts";
+import { IconButton } from "../../../../../src/web/Window.tsx";
 import { type Key, t as clientT } from "../../shared/i18n.ts";
 import { pickAgent, QUICK_CHAT, type QuickChatBridge, type QuickChatCommand, type QuickChatInfo, type QuickImage } from "../../shared/quick-chat.ts";
 
@@ -182,7 +183,7 @@ function QuickChat() {
       const k = e.key.toLowerCase();
       if (k === "j") setPicking((p) => !p);
       else if (k === "n") document.querySelector<HTMLButtonElement>(".chat-head .chat-narrow:not([aria-pressed])")?.click();
-      else if (k === "o") document.querySelector<HTMLAnchorElement>(".chat-head a.chat-hbtn")?.click();
+      else if (k === "o") document.querySelector<HTMLAnchorElement>(".chat-head a.icon-btn")?.click();
       else return;
       e.preventDefault();
     };
@@ -241,9 +242,7 @@ function QuickChat() {
                     <span className="chat-name">
                       <b>{t("quickChat")}</b>
                     </span>
-                    <button className="chat-hbtn" title={translate(lang, "common.close")} onClick={() => bridge.hide()}>
-                      ✕
-                    </button>
+                    <IconButton icon="close" label={translate(lang, "common.close")} onClick={() => bridge.hide()} />
                   </div>
                 </div>
                 <div className="qc-notice-body">

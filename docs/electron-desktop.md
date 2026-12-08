@@ -252,6 +252,14 @@ follow a page's `theme-color` (`src/shared/tint.ts`, read per tab in `src/main/v
   colour then). Each look is one short script with a time limit; a look for a document already
   gone is dropped, and the window is told only when the colour changes. A navigation to another
   document starts without a colour until the new page reports one.
+- **When the app changes its own colours**, with no navigation (its own light/dark switch setting
+  `data-theme` or a class on `<html>`): once a document is ready, each app tab, in front or not,
+  waits on the page for a change that may recolour it (`TINT_WATCH_SCRIPT`: any attribute of the
+  root element or of `body`, a `theme-color` meta or a `style` / `link` element added, removed or
+  changed in `head`, the system's `prefers-color-scheme`). On one, it looks a moment later and
+  again in case the page fades, then waits again. No preload script and no polling: the watch is
+  a script run in the page that ends at the first change, one per document; so a page that changes
+  its root without pause costs one look every 1.2 s at most.
 - **The bar** takes the colour as its background (a 150 ms fade, none with reduced motion) and
   `data-tint="light"` or `"dark"` by the colour's luminance, which sets the tokens its content reads
   (text, muted, hairline, the tab chip in front, hover tints) for that ground, so the Space switcher,
