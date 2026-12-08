@@ -16,7 +16,7 @@ import { readSourceRecord, sourceCondition } from "./source-copy.ts";
 import { buildSource } from "../studio.ts";
 import { PackageRuntime } from "./runtime.ts";
 import { PackageStore } from "./store.ts";
-import { WINDOWS, removeTemp } from "../testing.ts";
+import { WINDOWS, removeTemp, spawnSyncSteady } from "../testing.ts";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const f of cleanup.splice(0).reverse()) await f(); });
@@ -28,7 +28,7 @@ function keypair() {
 }
 
 const git = (cwd: string, ...args: string[]) => {
-  const r = Bun.spawnSync(["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+  const r = spawnSyncSteady(["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "init.defaultBranch=main", ...args], { cwd });
   if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
   return r.stdout.toString().trim();
 };
