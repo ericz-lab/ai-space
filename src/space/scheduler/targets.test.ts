@@ -334,9 +334,9 @@ describe("extra env from the scheduler", () => {
 });
 
 test("model selection reaches HTTP and command tasks without leaking between runs", async () => {
-  const receiver = Bun.serve({ port: 0, fetch: (req) => Response.json({ model: req.headers.get("x-space-model") }) });
+  const receiver = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => Response.json({ model: req.headers.get("x-space-model") }) });
   try {
-    const request = { kind: "http" as const, method: "POST" as const, url: `http://localhost:${receiver.port}`, model: "codex/junior", headers: { "X-Space-Model": "claude/basic" } };
+    const request = { kind: "http" as const, method: "POST" as const, url: `http://127.0.0.1:${receiver.port}`, model: "codex/junior", headers: { "X-Space-Model": "claude/basic" } };
     const result = await runTarget(request, ctx());
     expect(JSON.parse(result.output!).model).toBe("codex/junior");
     const plain = await runTarget({ ...request, model: undefined, headers: {} }, ctx());

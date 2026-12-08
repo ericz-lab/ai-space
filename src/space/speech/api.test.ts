@@ -339,7 +339,7 @@ describe("live dictation", () => {
   });
 
   test("a provider whose socket cannot be opened is a link failure: the next one answers", async () => {
-    const closed = Bun.serve({ port: 0, fetch: () => new Response() });
+    const closed = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
     const deadPort = closed.port;
     closed.stop(true);
     const { config } = parseProvidersYaml(`
