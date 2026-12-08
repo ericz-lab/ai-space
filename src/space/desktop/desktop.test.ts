@@ -394,6 +394,48 @@ describe("a locked screen, paste and the bitrate", () => {
     }
   });
 
+  test("a reconnection that asks for its new session first keeps the screen unlocked in between", async () => {
+    const fake = fakeScreen({ locked: true });
+    const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true } });
+    try {
+      const a = await h.open();
+      await a.v.until(() => a.v.controls.find((c) => c.type === "ready"), "ready");
+      // The viewer's order on a quality change: the new ticket, then the old socket closed, then the new one.
+      const t = await j(await post(h.base, "/api/desktop/sessions", { origin: h.base }, { quality: "smooth" }));
+      a.v.ws.close();
+      await a.v.closed;
+      await Bun.sleep(50);
+      expect(fake.calls.filter((c) => c === "lock")).toEqual([]);
+      const b = view(wsUrl(h.base, "/api/desktop/ws", t.ticket!));
+      await b.until(() => b.controls.find((c) => c.type === "ready"), "ready");
+      expect(fake.calls.filter((c) => c === "unlock")).toEqual(["unlock"]);
+      b.ws.close();
+      await b.closed;
+      await Bun.sleep(50);
+      expect(fake.calls.filter((c) => c === "lock")).toEqual(["lock"]);
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a ticket never redeemed does not keep an unlocked screen open: its drop locks it", async () => {
+    const fake = fakeScreen({ locked: true });
+    const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true } });
+    try {
+      const a = await h.open();
+      await a.v.until(() => a.v.controls.find((c) => c.type === "ready"), "ready");
+      const t = await j(await post(h.base, "/api/desktop/sessions", { origin: h.base }, {}));
+      a.v.ws.close();
+      await a.v.closed;
+      await Bun.sleep(50);
+      expect(fake.calls).not.toContain("lock");
+      expect(h.service.kill(String(t.id))).toBe(true);
+      expect(fake.calls.filter((c) => c === "lock")).toEqual(["lock"]);
+    } finally {
+      h.stop();
+    }
+  });
+
   test("stopping the service locks a screen a session unlocked", async () => {
     const fake = fakeScreen({ locked: true });
     const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true } });

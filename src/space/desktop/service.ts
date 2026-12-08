@@ -593,12 +593,15 @@ export class DesktopService {
   }
 
   /**
-   * Lock the screen again once no session is open, when one of ours unlocked it. A screen that was
-   * unlocked when the session came (someone at the machine) is never locked by us.
+   * Lock the screen again once no session is open or about to open, when one of ours unlocked it. A
+   * ticket not yet redeemed counts: a viewer changing the quality asks for the new session before it
+   * closes the old one, and the screen should not lock and unlock in between; an unredeemed ticket
+   * expires within `DESKTOP_TICKET_TTL_MS`, and its drop locks then. A screen that was unlocked when the session
+   * came (someone at the machine) is never locked by us.
    */
   private relockIfLast(): void {
     if (!this.weUnlocked) return;
-    for (const o of this.sessions.values()) if (o.ws && !o.ended) return;
+    for (const o of this.sessions.values()) if (!o.ended) return;
     this.weUnlocked = false;
     this.lockReading = undefined;
     this.log("locking the screen again: the last session that needed it unlocked has ended");
@@ -609,6 +612,7 @@ export class DesktopService {
     s.ended = true;
     this.sessions.delete(s.id);
     if (s.ticket) this.byTicket.delete(s.ticket);
+    this.relockIfLast();
   }
 
   private sweep(): void {

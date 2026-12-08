@@ -56,6 +56,8 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const player = useRef<DesktopPlayer | null>(null);
+  // A reconnection's old player, still drawing until the new session's ticket is in hand (`connect`'s `keep`).
+  const leaving = useRef<DesktopPlayer | null>(null);
   const gen = useRef(0);
   const abort = useRef<AbortController | null>(null);
   const slowTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -95,6 +97,7 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
       gen.current++;
       abort.current?.abort();
       player.current?.close();
+      leaving.current?.close();
       clearTimeout(slowTimer.current);
       clearTimeout(toastTimer.current);
     },
@@ -120,13 +123,20 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
   const macViewer = isMacViewer(typeof navigator === "undefined" ? undefined : (navigator as Navigator & { userAgentData?: { platform?: string } }));
   const offerMetaFor = (name: string) => offersMetaAsCtrl(macViewer, viewOf(name)?.status?.platform);
 
-  const endPlayer = () => {
+  const endPlayer = (o: { keepOld?: boolean } = {}) => {
     gen.current++;
     abort.current?.abort();
     abort.current = null;
-    player.current?.close();
+    leaving.current?.close();
+    leaving.current = null;
+    if (o.keepOld) leaving.current = player.current;
+    else player.current?.close();
     player.current = null;
     clearTimeout(slowTimer.current);
+  };
+  const dropOld = () => {
+    leaving.current?.close();
+    leaving.current = null;
   };
 
   const onInfoFor = (g: number, m: Machine) => (i: PlayerInfo) => {
@@ -154,7 +164,9 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
   const connect = async (name: string, opts: { keep?: boolean; quality?: Quality } = {}) => {
     const v = viewOf(name);
     if (!v) return;
-    endPlayer();
+    // A reconnection asks for the new session before it lets the old one go: the host then never sees
+    // "the last session ended" in between, which on a screen it unlocked would lock it and unlock it again.
+    endPlayer({ keepOld: opts.keep });
     const g = gen.current;
     setSession(name);
     setNeedPass(null);
@@ -169,6 +181,7 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
     const pass = passes.current.get(name) ?? "";
     if (v.status?.passphrase && !pass) {
       setInfo(null);
+      dropOld();
       setReconnecting(false);
       setNeedPass({});
       return;
@@ -192,6 +205,7 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
       if (!r.ok || !j.ok || !j.ticket) {
         if (r.status === 401) {
           passes.current.delete(name);
+          dropOld();
           clearTimeout(slowTimer.current);
           setInfo(null);
           setReconnecting(false);
@@ -200,6 +214,7 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
         }
         throw new Error(j.error || `HTTP ${r.status}`);
       }
+      dropOld();
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${base}/ws?ticket=${encodeURIComponent(j.ticket)}`);
@@ -207,6 +222,7 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
       canvas.focus({ preventScroll: true });
     } catch (e) {
       if (g !== gen.current || ctl.signal.aborted) return;
+      dropOld();
       clearTimeout(slowTimer.current);
       setReconnecting(false);
       setInfo({ state: "closed", modes: [], input: false, note: (e as Error).message });
