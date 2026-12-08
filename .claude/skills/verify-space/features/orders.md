@@ -86,7 +86,7 @@ bun .claude/skills/verify-space/control-space.ts wait-settle --timeout 60
 ## Gotchas
 
 - `lang` and `theme` reload the panel and close the window: `goto '#orders'` again after them.
-- The schedule switch's input is transparent over its track: `click` on `role=switch[...]` can report it not visible; use `eval` to click it, or click the row's track `.orders-switch span`.
+- The schedule switch is the panel's one switch (`input.switch.orders-sched-switch`, `role=switch`): `click` on `role=switch[name="… runs"]` works.
 - A typed order is real: stored, sorted by a model call (tag `orders.topic`), and a lead turn on the Space's runtime. Archive or delete what a test made.
 - No native `confirm()` is left: Delete, Remove and Stop arm on the first click and act on a second within 3 s.
 - Escape closes, in turn: an open pill menu, the keys sheet, the rail over the centre, the phone's pane back to the list, then the window. On `/?page=orders` it never closes the window.

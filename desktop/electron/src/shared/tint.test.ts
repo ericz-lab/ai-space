@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { TabView } from "./state.ts";
-import { barTint, luminance, parseTint, readTintProbe, TINT_PROBE_SCRIPT, tintTone } from "./tint.ts";
+import { barTint, luminance, parseTint, readTintProbe, TINT_PROBE_SCRIPT, TINT_WATCH_SCRIPT, tintTone } from "./tint.ts";
 
 describe("the bar's colour from a page", () => {
   test("hex of 3, 6 or 8 digits, opaque only", () => {
@@ -61,5 +61,101 @@ describe("the bar's colour for what the window shows", () => {
 
   test("the panel, a built-in's page, the sign-in view, a problem, no colour: the panel's own bar", () => {
     for (const r of ["/", "/signin", "/welcome", "/settings/connections", "/app/app:notes", "/app/builtin:settings", "/app/app:broken", "/app/app:gone"]) expect(barTint(r, tabs)).toBeNull();
+  });
+});
+
+describe("the watch for a page changing its own colours", () => {
+  type Rec = { target: unknown; addedNodes?: unknown[]; removedNodes?: unknown[] };
+  /** A page as the script sees it: elements, observers that record what they watch, a media query. */
+  const page = (opts: { body?: boolean } = {}) => {
+    const el = (localName: string, attrs: Record<string, string> = {}, parentNode: unknown = null) => ({ nodeType: 1, localName, parentNode, getAttribute: (n: string) => attrs[n] ?? null });
+    const root = el("html");
+    const head = el("head", {}, root);
+    const body = opts.body === false ? null : el("body", {}, root);
+    const observers: { cb: (r: Rec[]) => void; targets: unknown[]; live: boolean }[] = [];
+    class MutationObserver {
+      o: (typeof observers)[number];
+      constructor(cb: (r: Rec[]) => void) {
+        this.o = { cb, targets: [], live: true };
+        observers.push(this.o);
+      }
+      observe(t: unknown) {
+        this.o.targets.push(t);
+      }
+      disconnect() {
+        this.o.live = false;
+      }
+    }
+    const listeners = new Set<() => void>();
+    const mq = { addEventListener: (_: string, f: () => void) => listeners.add(f), removeEventListener: (_: string, f: () => void) => listeners.delete(f) };
+    const win: Record<symbol, unknown> = {};
+    const arm = () => new Function("window", "document", "MutationObserver", "matchMedia", `return ${TINT_WATCH_SCRIPT}`)(win, { documentElement: root, head, body }, MutationObserver, () => mq) as Promise<boolean>;
+    const mutate = (r: Rec) => {
+      for (const o of observers) if (o.live) o.cb([r]);
+    };
+    const live = () => observers.filter((o) => o.live);
+    return { root, head, body, el, arm, mutate, live, listeners, scheme: () => [...listeners].forEach((f) => f()) };
+  };
+  const state = async (p: Promise<boolean>) => Promise.race([p, new Promise((r) => setTimeout(() => r("pending"), 5))]);
+
+  test("an attribute of the root element or of body: changed", async () => {
+    const p = page();
+    const a = p.arm();
+    expect(p.live()[0]!.targets).toEqual([p.root, p.body, p.head]);
+    expect(await state(a)).toBe("pending");
+    p.mutate({ target: p.root });
+    expect(await a).toBe(true);
+    // Resolved: the observer and the scheme listener are gone.
+    expect(p.live()).toHaveLength(0);
+    expect(p.listeners.size).toBe(0);
+    const b = p.arm();
+    p.mutate({ target: p.body });
+    expect(await b).toBe(true);
+  });
+
+  test("in head, only a theme-color meta, a style or a link counts", async () => {
+    const p = page();
+    const a = p.arm();
+    p.mutate({ target: p.head, addedNodes: [p.el("script", {}, p.head)] });
+    p.mutate({ target: p.el("meta", { name: "viewport" }, p.head) });
+    p.mutate({ target: p.el("title", {}, p.head) });
+    expect(await state(a)).toBe("pending");
+    p.mutate({ target: p.el("meta", { name: "Theme-Color" }, p.head) });
+    expect(await a).toBe(true);
+    for (const r of [{ target: p.head, addedNodes: [p.el("style", {}, p.head)] }, { target: p.head, removedNodes: [p.el("link", {}, p.head)] }, { target: { nodeType: 3, parentNode: p.el("style", {}, p.head) } }]) {
+      const w = p.arm();
+      p.mutate(r);
+      expect(await w).toBe(true);
+    }
+  });
+
+  test("the system's scheme turning: changed", async () => {
+    const p = page();
+    const a = p.arm();
+    expect(p.listeners.size).toBe(1);
+    p.scheme();
+    expect(await a).toBe(true);
+  });
+
+  test("arming again replaces the earlier watch: it answers false, observers never stack", async () => {
+    const p = page();
+    const a = p.arm();
+    const b = p.arm();
+    expect(await a).toBe(false);
+    expect(p.live()).toHaveLength(1);
+    expect(p.listeners.size).toBe(1);
+    p.mutate({ target: p.root });
+    expect(await b).toBe(true);
+  });
+
+  test("no body yet: the root and head only; a failure answers false, never throws", async () => {
+    const p = page({ body: false });
+    const a = p.arm();
+    expect(p.live()[0]!.targets).toEqual([p.root, p.head]);
+    p.mutate({ target: p.root, addedNodes: [p.el("body", {}, p.root)] });
+    expect(await a).toBe(true);
+    const broken = new Function("window", "document", "MutationObserver", "matchMedia", `return ${TINT_WATCH_SCRIPT}`)({}, {}, undefined, undefined);
+    expect(await broken).toBe(false);
+    expect(new Function(`return ${TINT_WATCH_SCRIPT}`)()).toBe(false);
   });
 });

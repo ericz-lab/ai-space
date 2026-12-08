@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { relTime } from "./api.ts";
 import { type Catalog, type CatalogChange, type CatalogEntry, type CatalogView, loc, useCatalog } from "./AppCatalog.tsx";
 import { type Key, type Lang, LOCALE, useLang } from "./i18n.ts";
-import { usePage } from "./page-context.ts";
 import { matches } from "./screens.ts";
+import { Glyph } from "./ChatToolRow.tsx";
+import { ConfirmDialog, Window, keyboardOnly } from "./Window.tsx";
+import { SearchField, Segmented } from "./Controls.tsx";
+import { EmptyState, Loading, Notice } from "./States.tsx";
 
 // The App Store (docs/app-catalog.md#the-app-store): the panel's built-in tile for the app
 // catalog, a page of its own like the inbox. Discover lists every catalog app, recommended first,
@@ -48,8 +51,6 @@ export default function Store({ open, onClose, onChange, openUrl, selecting: sta
   /** A catalog already read (tests). */
   initial?: CatalogView;
 }) {
-  // Shown as a page (a browser's tab of its own, or a host's page): no Escape, it is not a window over the launcher.
-  const shownAs = usePage();
   const { lang, t } = useLang();
   const cat = useCatalog({ initial, onChange });
   const [tab, setTab] = useState<Tab>("discover");
@@ -63,12 +64,7 @@ export default function Store({ open, onClose, onChange, openUrl, selecting: sta
     setPicked(new Set());
   };
 
-  useEffect(() => {
-    if (!open || shownAs.page) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && (detail ? setDetail(null) : onClose());
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose, detail]);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const v = cat.view;
   const updates = v?.apps.filter((a) => a.state === "update") ?? [];
@@ -90,50 +86,53 @@ export default function Store({ open, onClose, onChange, openUrl, selecting: sta
   const readAt = v?.sources.map((s) => s.fetchedAt).filter((x): x is string => !!x).sort()[0];
 
   return (
-    <div className={`overlay${open ? "" : " off"}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="tasks store" role="dialog" aria-label={t("store.title")}>
-        <div className="task-head">
-          <b>{t("store.title")}</b>
-          <span className="chat-sub">{readAt ? t("store.asOf", { time: relTime(readAt, lang) }) : ""}</span>
+    <Window
+      open={open}
+      onClose={onClose}
+      keepMounted
+      size="l"
+      className="tasks store"
+      title={t("store.title")}
+      subtitle={readAt ? t("store.asOf", { time: relTime(readAt, lang) }) : ""}
+      initialFocus={keyboardOnly(searchRef)}
+      // An app's details go back to the list first.
+      onEscape={() => (detail ? (setDetail(null), true) : false)}
+      // An install or update under way is not dropped by a stray click.
+      guard={() => cat.busy}
+      actions={
+        <>
           {canSelect && (
-            <button className={`inbox-pill${ticking ? " on" : ""}`} disabled={cat.busy} aria-pressed={ticking} onClick={() => select(!ticking)}>
+            <button type="button" className={`chip${ticking ? " on" : ""}`} disabled={cat.busy} aria-pressed={ticking} onClick={() => select(!ticking)}>
               {ticking ? t("common.cancel") : t("store.batch")}
             </button>
           )}
-          <button className="inbox-pill" disabled={cat.busy || !v} onClick={() => void cat.load(true)}>
+          <button type="button" className={`btn2 sm${cat.busy && !cat.working ? " busy" : ""}`} disabled={cat.busy || !v} onClick={() => void cat.load(true)}>
             {t("catalog.refresh")}
           </button>
-          <button className="chat-hbtn" title={t("common.close")} onClick={onClose}>
-            ✕
-          </button>
-        </div>
+        </>
+      }
+    >
         {!current && v && v.sources.length > 0 && (
-          <div className="inbox-filters store-bar">
-            {TABS.map((x) => (
-              <button key={x.id} className={`inbox-pill${tab === x.id ? " on" : ""}`} onClick={() => setTab(x.id)}>
-                {t(x.key)}
-                {x.id === "updates" && updates.length > 0 && <span className="store-count">{updates.length}</span>}
-              </button>
-            ))}
-            <label className="lib-search store-search">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="11" cy="11" r="7" />
-                <path d="m20 20-3.5-3.5" />
-              </svg>
-              <input type="search" value={query} placeholder={t("store.search")} aria-label={t("store.search")} onChange={(e) => setQuery(e.target.value)} />
-            </label>
+          <div className="store-bar">
+            <Segmented
+              label={t("store.title")}
+              value={tab}
+              onChange={setTab}
+              items={TABS.map((x) => ({ id: x.id, label: t(x.key), badge: x.id === "updates" && updates.length > 0 ? <span className="store-count">{updates.length}</span> : undefined }))}
+            />
+            <SearchField className="store-search" inputRef={searchRef} value={query} label={t("store.search")} onChange={setQuery} />
           </div>
         )}
         <div className="task-body store-body">
-          {!v && <p className="task-note">{cat.err ? t("common.unavailable", { error: cat.err }) : t("catalog.loading")}</p>}
-          {v && !v.sources.length && <p className="task-note">{t("catalog.none")}</p>}
+          {!v && (cat.err ? <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => void cat.load(true) }}>{t("common.loadFailed", { error: cat.err })}</Notice> : <Loading label={t("catalog.loading")} />)}
+          {v && !v.sources.length && <EmptyState title={t("catalog.none")} />}
           {broken.map((s) => (
-            <p key={s.url} className="task-note">
+            <Notice key={s.url} tone="warning">
               {s.stale ? t("catalog.stale") : t("catalog.unreachable")} <span className="cat-mono">{s.error}</span>
-            </p>
+            </Notice>
           ))}
-          {v && v.sources.length > 0 && !v.apps.length && !broken.length && <p className="task-note">{t("catalog.empty")}</p>}
-          {v && cat.err && <p className="form-err">{cat.err}</p>}
+          {v && v.sources.length > 0 && !v.apps.length && !broken.length && <EmptyState title={t("catalog.empty")} />}
+          {v && cat.err && <Notice tone="danger">{cat.err}</Notice>}
           {current ? (
             <Detail a={current} cat={cat} git={v!.git} openUrl={openUrl} onBack={() => setDetail(null)} />
           ) : (
@@ -141,7 +140,7 @@ export default function Store({ open, onClose, onChange, openUrl, selecting: sta
               <>
                 {tab === "updates" && updates.length > 0 && <UpdateAll cat={cat} apps={updates} />}
                 {v.apps.length > 0 && !shown.length && (
-                  <p className="task-note">{query.trim() ? t("store.noMatch") : tab === "installed" ? t("store.noneInstalled") : t("store.noUpdates")}</p>
+                  <EmptyState title={query.trim() ? t("store.noMatch") : tab === "installed" ? t("store.noneInstalled") : t("store.noUpdates")} />
                 )}
                 <ul className="store-grid">
                   {shown.map((a) => (
@@ -158,11 +157,10 @@ export default function Store({ open, onClose, onChange, openUrl, selecting: sta
               </>
             )
           )}
-          {cat.done.length > 0 && <p className="task-note">{t("catalog.done", { names: cat.done.join(", ") })}</p>}
+          {cat.done.length > 0 && <Notice>{t("catalog.done", { names: cat.done.join(", ") })}</Notice>}
         </div>
-      </div>
       <Asks cat={cat} />
-    </div>
+    </Window>
   );
 }
 
@@ -284,9 +282,7 @@ export function Detail({ a, cat, git, openUrl, onBack }: { a: CatalogEntry; cat:
 
   return (
     <div className="store-detail">
-      <button className="setpage-back" onClick={onBack}>
-        <span aria-hidden="true">‹</span> {t("store.title")}
-      </button>
+      <BackRow label={t("store.title")} onBack={onBack} />
       <div className="store-detail-head">
         <Icon a={a} large />
         <div>
@@ -344,17 +340,15 @@ export function Detail({ a, cat, git, openUrl, onBack }: { a: CatalogEntry; cat:
       </div>
       <ProgressLine a={a} cat={cat} />
       {confirmRemove && i && (
-        <div className="cat-trust" role="alertdialog">
-          <div>{t("store.removeAsk", { name: title, app: a.name })}</div>
-          <div className="cat-actions">
-            <button className="btn2 danger" disabled={cat.busy} onClick={() => void cat.remove(a.name).then(() => setConfirmRemove(false))}>
-              {doing === "remove" ? t("store.removing") : t("store.remove")}
-            </button>
-            <button className="btn2" disabled={cat.busy} onClick={() => setConfirmRemove(false)}>
-              {t("common.cancel")}
-            </button>
-          </div>
-        </div>
+        <ConfirmDialog
+          title={t("store.removeTitle", { name: title })}
+          body={t("store.removeAsk", { name: title, app: a.name })}
+          danger
+          busy={cat.busy}
+          confirmLabel={doing === "remove" ? t("store.removing") : t("store.remove")}
+          onConfirm={() => void cat.remove(a.name).then(() => setConfirmRemove(false))}
+          onCancel={() => setConfirmRemove(false)}
+        />
       )}
 
       <dl className="store-facts">
@@ -413,7 +407,7 @@ export function Detail({ a, cat, git, openUrl, onBack }: { a: CatalogEntry; cat:
         <dd>{a.license}</dd>
         <dt>{t("store.repo")}</dt>
         <dd>
-          <a className="cat-link" href={a.repo} target="_blank" rel="noopener noreferrer">
+          <a className="linkbtn cat-link" href={a.repo} target="_blank" rel="noopener noreferrer">
             {a.repo}
           </a>
         </dd>
@@ -464,27 +458,37 @@ function Asks({ cat }: { cat: Catalog }) {
   const { t } = useLang();
   if (cat.ask)
     return (
-      <div className="overlay store-ask">
-        <div className="modal" role="alertdialog">
-          <p>{t("catalog.trustAsk", { name: cat.ask.publisher.name, key: cat.ask.publisher.keyId.slice(0, 16) })}</p>
-          <div className="actions">
-            <button className="btn2" onClick={() => cat.ask!.resolve(false)}>{t("common.cancel")}</button>
-            <button className="btn2 primary" onClick={() => cat.ask!.resolve(true)}>{t("catalog.trust")}</button>
-          </div>
-        </div>
-      </div>
+      <ConfirmDialog
+        title={t("catalog.trustTitle")}
+        body={t("catalog.trustAsk", { name: cat.ask.publisher.name, key: cat.ask.publisher.keyId.slice(0, 16) })}
+        confirmLabel={t("catalog.trust")}
+        onConfirm={() => cat.ask!.resolve(true)}
+        onCancel={() => cat.ask!.resolve(false)}
+      />
     );
   if (cat.askSource)
     return (
-      <div className="overlay store-ask">
-        <div className="modal" role="alertdialog">
-          <p>{t("catalog.sourceAsk", { app: cat.askSource.app })}</p>
-          <div className="actions">
-            <button className="btn2" onClick={() => cat.askSource!.resolve(false)}>{t("catalog.sourceKeep")}</button>
-            <button className="btn2 primary" onClick={() => cat.askSource!.resolve(true)}>{t("catalog.sourceReplace")}</button>
-          </div>
-        </div>
-      </div>
+      <ConfirmDialog
+        title={t("catalog.sourceTitle", { app: cat.askSource.app })}
+        body={t("catalog.sourceAsk", { app: cat.askSource.app })}
+        cancelLabel={t("catalog.sourceKeep")}
+        confirmLabel={t("catalog.sourceReplace")}
+        danger
+        onConfirm={() => cat.askSource!.resolve(true)}
+        onCancel={() => cat.askSource!.resolve(false)}
+      />
     );
   return null;
+}
+
+/** Back to a list from a page in a window's body (an app's details, a Settings page): the head's back button, with the list's name. */
+export function BackRow({ label, onBack }: { label: string; onBack: () => void }) {
+  return (
+    <button type="button" className="setpage-back" onClick={onBack}>
+      <span className="icon-btn" aria-hidden="true">
+        <Glyph name="back" size={16} weight={1.75} />
+      </span>
+      {label}
+    </button>
+  );
 }

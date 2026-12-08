@@ -3,6 +3,7 @@ import { getJson, sendJson, untilTime, type GatewayInfo, type GatewayKind, type 
 import { ImageCard, SpeechCard } from "./GatewayMedia.tsx";
 import { useLang } from "./i18n.ts";
 import { MagpieRow, TierPickers, type T } from "./MachineClis.tsx";
+import { Loading } from "./States.tsx";
 import type { Lang } from "./messages.ts";
 
 /**
@@ -57,7 +58,7 @@ export default function GatewaySettings() {
       setBusy(false);
     }
   };
-  if (!g) return <div className="setcard"><p className="setnote">{error || t("common.loading")}</p></div>;
+  if (!g) return <div className="setcard">{error ? <p className="setnote err" role="alert">{t("common.loadFailed", { error })}</p> : <Loading small />}</div>;
   const editable = !g.readOnly && !g.unavailable;
   const messages = (card: Card) => where === card && (
     <>
@@ -321,7 +322,7 @@ function KeyForm({ busy, onSave, t }: { busy: boolean; onSave: (key: string) => 
     <div className="gw-form">
       <label className="gw-field">
         <span>{t("gateway.newKey")}</span>
-        <input className="setselect" type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} disabled={busy} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy && key.trim()) { e.preventDefault(); onSave(key.trim()); } }} />
+        <input className="field sm" type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} disabled={busy} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy && key.trim()) { e.preventDefault(); onSave(key.trim()); } }} />
       </label>
       <div className="setbtns"><span className="setbtns-gap" /><button className="btn2" disabled={busy || !key.trim()} onClick={() => onSave(key.trim())}>{t("magpie.save")}</button></div>
     </div>
@@ -400,7 +401,7 @@ export function ModelChooser({ selected, onChange, fetchList, kinds, onKinds, bu
         </div>
       )}
       <div className="gw-typed">
-        <input className="setselect" placeholder={t("gateway.typeModels")} aria-label={t("gateway.typeModels")} value={typed} spellCheck={false} autoCapitalize="off" onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addTyped()} disabled={busy} />
+        <input className="field sm" placeholder={t("gateway.typeModels")} aria-label={t("gateway.typeModels")} value={typed} spellCheck={false} autoCapitalize="off" onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addTyped()} disabled={busy} />
         <button className="btn2" disabled={busy || !typed.trim()} onClick={addTyped}>{t("gateway.addModel")}</button>
       </div>
     </div>
@@ -486,11 +487,11 @@ export function AddProvider({ presets, taken, busy, run, onDone, t }: { presets:
       </label>
       <label className="gw-field">
         <span>{t("gateway.name")}</span>
-        <input className="setselect" value={name} spellCheck={false} autoCapitalize="off" onChange={(e) => setName(e.target.value.toLowerCase())} disabled={busy} />
+        <input className="field sm" value={name} spellCheck={false} autoCapitalize="off" onChange={(e) => setName(e.target.value.toLowerCase())} disabled={busy} />
       </label>
       <label className="gw-field">
         <span>{t("gateway.key")}</span>
-        <input className="setselect" type="password" autoComplete="off" spellCheck={false} placeholder={custom ? t("gateway.keyOptional") : ""} value={key} onChange={(e) => setKey(e.target.value)} disabled={busy} />
+        <input className="field sm" type="password" autoComplete="off" spellCheck={false} placeholder={custom ? t("gateway.keyOptional") : ""} value={key} onChange={(e) => setKey(e.target.value)} disabled={busy} />
       </label>
       {p?.sites && (
         <SiteSwitch
@@ -506,11 +507,11 @@ export function AddProvider({ presets, taken, busy, run, onDone, t }: { presets:
         <>
           <label className="gw-field">
             <span>{t("gateway.messagesBase")}</span>
-            <input className="setselect" value={messages} spellCheck={false} placeholder={p?.messages ?? "https://…/anthropic"} onChange={(e) => setMessages(e.target.value)} disabled={busy} />
+            <input className="field sm" value={messages} spellCheck={false} placeholder={p?.messages ?? "https://…/anthropic"} onChange={(e) => setMessages(e.target.value)} disabled={busy} />
           </label>
           <label className="gw-field">
             <span>{t("gateway.openaiBase")}</span>
-            <input className="setselect" value={openai} spellCheck={false} placeholder={p?.openai ?? "https://…/v1"} onChange={(e) => setOpenai(e.target.value)} disabled={busy} />
+            <input className="field sm" value={openai} spellCheck={false} placeholder={p?.openai ?? "https://…/v1"} onChange={(e) => setOpenai(e.target.value)} disabled={busy} />
           </label>
           {custom && (
             <label className="gw-field">
@@ -559,11 +560,11 @@ function ProviderEditor({ p, preset, busy, run, onDone, t }: { p: GatewayProvide
       {sites && <SiteSwitch sites={sites} current={siteOf(sites, messages.trim())} onPick={(k) => setMessages(sites[k].messages ?? "")} busy={busy} t={t} />}
       <label className="gw-field">
         <span>{t("gateway.messagesBase")}</span>
-        <input className="setselect" value={messages} spellCheck={false} onChange={(e) => setMessages(e.target.value)} disabled={busy} />
+        <input className="field sm" value={messages} spellCheck={false} onChange={(e) => setMessages(e.target.value)} disabled={busy} />
       </label>
       <label className="gw-field">
         <span>{t("gateway.openaiBase")}</span>
-        <input className="setselect" value={openai} spellCheck={false} onChange={(e) => setOpenai(e.target.value)} disabled={busy} />
+        <input className="field sm" value={openai} spellCheck={false} onChange={(e) => setOpenai(e.target.value)} disabled={busy} />
       </label>
       {preset?.openaiOffer && !preset.openai && !p.openai && <OpenaiOffer name={preset.name} offer={preset.openaiOffer} site={siteOf(sites, messages.trim() || preset.messages)} current={openai} onUse={setOpenai} busy={busy} t={t} />}
       {p.preset && <small className="cli-dim">{t("gateway.baseClear")}</small>}
@@ -645,7 +646,7 @@ export function GroupsEditor({ groups, models, tiers, editable, busy, onSave, t 
       ))}
       {editable && (
         <div className="gw-typed">
-          <input className="setselect" placeholder={t("gateway.newGroup")} aria-label={t("gateway.newGroup")} value={newName} spellCheck={false} autoCapitalize="off" onChange={(e) => setNewName(e.target.value.toLowerCase())} disabled={busy} />
+          <input className="field sm" placeholder={t("gateway.newGroup")} aria-label={t("gateway.newGroup")} value={newName} spellCheck={false} autoCapitalize="off" onChange={(e) => setNewName(e.target.value.toLowerCase())} disabled={busy} />
           <button className="btn2" disabled={busy || !/^[a-z][a-z0-9-]{0,31}$/.test(newName) || newName in draft} onClick={() => { set(newName, []); setNewName(""); }}>{t("gateway.addGroup")}</button>
           <span className="setbtns-gap" />
           <button className="btn2 primary" disabled={busy || !changed || empty} onClick={() => onSave(draft)}>{t("magpie.save")}</button>

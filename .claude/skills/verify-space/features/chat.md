@@ -56,7 +56,7 @@ bun .claude/skills/verify-space/control-space.ts eval '[...document.querySelecto
 
 - Window: `aside.chat` with `role=dialog`, named after the agent's title. It is in the DOM even when closed; open means its parent `.overlay` lacks `.off`.
 - Field: `aria-label` `chat.inputLabel` = "Message" / "消息". Send: `role=button[name="Send"]` / "发送" (disabled while the field is empty). Attach: "Add images" / "添加图片".
-- Header buttons: "Stop" / "停止" (only while busy, `aria-busy` while stopping), "History" / "历史" (`aria-pressed`), "New conversation" / "新对话", "Open in a new tab" / "在新标签页打开" (a link). The ✕ close button has only `title="Close"`, so its accessible name is `✕`: `role=button[name="✕"]`, or press Escape.
+- Header buttons: "Stop" / "停止" (only while busy, `aria-busy` while stopping), "History" / "历史" (`aria-pressed`), "New conversation" / "新对话", "Open in a new tab" / "在新标签页打开" (a link). The close button is the window shell's (`button.win-close.win-x`, top right): `role=button[name="Close"]` (`关闭`), or press Escape. The header buttons are `.icon-btn` with SVG glyphs.
 - Menus: `select[aria-label]` with "Runtime and model tier (full context)" / "运行时与模型级别（完整上下文）", or "Model (next message)" / "模型（下一条消息生效）"; "Permission" / "权限"; "The machine the agent runs on" / "智能体所在的机器".
 - Messages: `.msg.user`, `.msg.ai` (class names: `<div className={`msg ${m.role}`}>` in Chat.tsx; messages have no role or label); a streaming reply's text block has `.md.live`; approvals show buttons "Allow" / "允许" and "Deny" / "拒绝". In a fresh instance there are none: "No past sessions".
 - Network: `POST /api/agents/<app>/<agent>/chat` answers `x-run-id`; events stream from `…/runs/<id>/events`; one `GET /api/agents/watch` stays open.
@@ -71,7 +71,7 @@ bun .claude/skills/verify-space/control-space.ts eval '[...document.querySelecto
 - Switching runtime starts a new conversation; the model menu is disabled while a turn runs.
 - Persisted in localStorage: `chat-model`, `chat-perm`, `chat-base-model:<agent id>`, the per-agent machine (`agent-groups.ts`). Clear them or set them back after a test. Sessions (last 10 per agent) and runs (last 200) live in `space.db`.
 - For a team member (Director, Engineer, added members) the permission menu writes `PUT /api/team`: changing it in a test changes the team. Full shows a warning under the menu.
-- On a `/?page=chat` tab Escape does nothing and "Open in a new tab" is not shown; ✕ goes to `/`. "Open in a new tab" itself opens a new browser tab the driver does not follow: `goto` the `/?page=chat…` address instead.
+- On a `/?page=chat` tab Escape does nothing and "Open in a new tab" is not shown; Close goes to `/`. "Open in a new tab" itself opens a new browser tab the driver does not follow: `goto` the `/?page=chat…` address instead.
 - A stale agent (its machine offline) disables the field and shows a note; a peer agent's model and runtime come from that machine.
 - Electron: the same `Chat.tsx` runs in the panel (`aispace-ui://space-<id>/`) and in Quick Chat (`/_desktop/quick-chat.html`, phone tabs hidden). The client's Space menu takes Mod+K for Quick Chat. A `/?page=chat` link becomes a chat tab of the client, not a browser tab.
 - Every visible string goes through `t()`; a new key goes into both `en` and `zh` in `src/web/messages.ts` (`zh` is typed `Record<Key, string>`, so a missing one fails typecheck). The iPhone and Android clients draw their own chat; a behaviour change here may need them too (`docs/dev/web-chat-parity.md`).

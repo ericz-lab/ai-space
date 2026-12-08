@@ -1,7 +1,9 @@
 import { Glyph } from "./ChatToolRow.tsx";
 import { dateTime, sendJson } from "./api.ts";
 import { useLang } from "./i18n.ts";
-import { Avatar, ConfirmButton, StatusGlyph, useDelegateName } from "./OrdersBits.tsx";
+import { Avatar, StatusGlyph, useDelegateName } from "./OrdersBits.tsx";
+import { ConfirmButton } from "./Controls.tsx";
+import { EmptyState, Loading } from "./States.tsx";
 import { type HeadActions, OrdersHead } from "./OrdersConversation.tsx";
 import { type BoardCard, type BoardColumn, DELEGATION_GLYPH, KEY, type Member, TOPIC_GLYPH, type TopicView, boardCards, boardCounts, elapsed, firstWords, leadOf, liveKeys, machineOf, plainWords, memberState, nameIn, resultLine, shortAgo, stepLine } from "./orders-rules.ts";
 import { agentPath, stopRunAt, useLiveRun } from "./run-follow.ts";
@@ -61,16 +63,9 @@ export default function OrdersBoard({ topics, members, head, onOpenTopic, onOpen
             );
           })}
         </div>
-        {topics === null && <p className="orders-quiet">{t("common.loading")}</p>}
+        {topics === null && <Loading />}
         {empty ? (
-          <div className="orders-board-empty">
-            <Glyph name="board" size={28} weight={1} />
-            <p>{t("orders.board.empty")}</p>
-            <button type="button" className="orders-new inline" onClick={() => onNewTo("director")}>
-              <Glyph name="plus" size={14} weight={1.6} />
-              <span>{t("orders.newOrder")}</span>
-            </button>
-          </div>
+          <EmptyState className="orders-board-empty" icon={<Glyph name="board" size={28} weight={1} />} title={t("orders.board.empty")} action={{ label: t("orders.newOrder"), onClick: () => onNewTo("director") }} />
         ) : (
           topics !== null && (
             <div className="orders-columns">
@@ -81,7 +76,7 @@ export default function OrdersBoard({ topics, members, head, onOpenTopic, onOpen
                     <span>{t(KEY[c])}</span>
                     <span className="orders-rail-count">{cards[c].length}</span>
                   </p>
-                  {cards[c].length === 0 && <p className="orders-column-none">{t(c === "needs" ? "orders.board.noneNeeds" : c === "working" ? "orders.board.noneWorking" : "orders.board.noneDone")}</p>}
+                  {cards[c].length === 0 && <EmptyState small className="orders-column-none" title={t(c === "needs" ? "orders.board.noneNeeds" : c === "working" ? "orders.board.noneWorking" : "orders.board.noneDone")} />}
                   {cards[c].map((card) => (
                     <WorkCard key={card.key} card={card} live={live.has(card.key)} now={now} onOpen={() => (card.kind === "lead" ? onOpenTopic(card.topic.id) : onOpenDelegation(card.topic.id, card.delegation.id))} onChanged={onChanged} lang={lang} />
                   ))}
@@ -136,7 +131,7 @@ function WorkCard({ card, live, now, onOpen, onChanged, lang }: { card: BoardCar
         </span>
         {line && <span className={`orders-work-line ${card.column}`}>{line}</span>}
       </button>
-      {running && (d || runId) && <ConfirmButton className="orders-work-stop" label={t("orders.stop")} ask={t("orders.board.stopAsk")} onConfirm={stop} icon={<Glyph name="stop" size={10} />} />}
+      {running && (d || runId) && <ConfirmButton className="btn2 sm ghost orders-work-stop" label={t("orders.stop")} ask={t("orders.board.stopAsk")} onConfirm={stop} icon={<Glyph name="stop" size={10} />} />}
     </article>
   );
 }

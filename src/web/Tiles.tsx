@@ -4,6 +4,7 @@ import { appHref, useDirectHref } from "./direct.ts";
 import { type Key, localized, useLang } from "./i18n.ts";
 import { useAccentParam } from "./theme.ts";
 import { type BlockCtx, Blocks, type Flash, isOutdated, txt } from "./WidgetBlocks.tsx";
+import { onTabKeys } from "./Controls.tsx";
 import { blockChanges, loadView, postWidget, saveView } from "./widget-interact.ts";
 
 // The panel's building blocks: app and agent tiles with their hover pop-over, and widget cards.
@@ -34,6 +35,7 @@ export function Tile({
   stale,
   corner,
   badge,
+  ring,
   className,
   entry,
   children,
@@ -56,6 +58,8 @@ export function Tile({
   corner?: string;
   /** A count over the icon's top-right corner (the inbox's unread threads); hidden when empty. */
   badge?: { n: number; title: string };
+  /** An agent's state drawn as a ring around its avatar (docs/panel.md#agent-state), and said in its accessible name. */
+  ring?: { state: "working" | "waiting"; label: string };
   className?: string;
   /** The entry's key (`builtin:settings`, `app:notes`), on the tile as `data-entry` for whatever finds tiles without reading their words. */
   entry?: string;
@@ -103,7 +107,7 @@ export function Tile({
     if (!editing && onOpen) onOpen();
   };
   const common = {
-    className: `tile${stale ? " stale" : ""}${className ? ` ${className}` : ""}`,
+    className: `tile${stale ? " stale" : ""}${className ? ` ${className}` : ""}${ring ? ` ${ring.state}` : ""}`,
     ...(entry ? { "data-entry": entry } : {}),
     ...(dragProps as object),
     onMouseLeave: () => setPopHidden(false),
@@ -125,7 +129,7 @@ export function Tile({
       {...(asButton && {
         role: "button",
         tabIndex: 0,
-        "aria-label": badge && badge.n > 0 ? `${name}, ${badge.title}` : name,
+        "aria-label": [ring ? ring.label : name, ...(badge && badge.n > 0 ? [badge.title] : [])].join(", "),
         onKeyDown: (e: React.KeyboardEvent) => {
           if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
           e.preventDefault();
@@ -352,14 +356,7 @@ export function Widget({
           className="widget-views"
           role="tablist"
           aria-label={t("widget.views")}
-          onKeyDown={(e) => {
-            if (!live || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
-            e.preventDefault();
-            const i = views.findIndex((v) => v.id === view.id);
-            const next = views[(i + (e.key === "ArrowRight" ? 1 : views.length - 1)) % views.length]!;
-            choose(next.id);
-            (e.currentTarget.querySelector(`[data-view="${next.id}"]`) as HTMLElement | null)?.focus();
-          }}
+          onKeyDown={(e) => live && onTabKeys(e, (i) => choose(views[i]!.id))}
         >
           {views.map((v) => (
             <button key={v.id} type="button" role="tab" data-view={v.id} aria-selected={v.id === view.id} tabIndex={v.id === view.id ? 0 : -1} disabled={!live} onClick={() => choose(v.id)}>
@@ -380,10 +377,10 @@ export function Widget({
               {it.time && <span className="wi-time">{relTime(it.time, lang)}</span>}
             </a>
           ))}
-          {!w.items.length && <p className="widget-err">{t("widget.empty")}</p>}
+          {!w.items.length && <p className="widget-empty">{t("widget.empty")}</p>}
         </div>
       ) : (
-        <p className="widget-err">{t("common.unavailable", { error: w.error })}</p>
+        <p className="widget-err" role="alert">{t("common.loadFailed", { error: w.error })}</p>
       )}
       {link && !hasBlocks && (
         <a className="widget-more" href={link} target="_blank" rel="noopener noreferrer">
@@ -408,7 +405,7 @@ export function Widget({
               <button type="button" className="wa-btn" onClick={() => answer(false)}>
                 {t("common.cancel")}
               </button>
-              <button type="button" className="wa-btn primary" autoFocus onClick={() => answer(true)}>
+              <button type="button" className="wa-btn danger" autoFocus onClick={() => answer(true)}>
                 {asking.label}
               </button>
             </div>

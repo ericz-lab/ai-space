@@ -1,10 +1,13 @@
 import { useState, type ReactNode } from "react";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import { Glyph } from "./ChatToolRow.tsx";
+import { IconButton } from "./Window.tsx";
 import { isEnded } from "./ChatWork.tsx";
 import { dateTime, relTime, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
-import { Avatar, ConfirmButton, LeadChip, StatusGlyph, useDelegateName } from "./OrdersBits.tsx";
+import { Avatar, LeadChip, StatusGlyph, useDelegateName } from "./OrdersBits.tsx";
+import { ConfirmButton } from "./Controls.tsx";
+import { Loading } from "./States.tsx";
 import { DELEGATION_GLYPH, type OrderView, type TopicView, leadOf, orderDelegations, resultLine, stepLine } from "./orders-rules.ts";
 import { chatHref } from "./panel-link.ts";
 import { agentPath, useLiveRun } from "./run-follow.ts";
@@ -88,9 +91,7 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
   return (
     <>
       <div className="orders-rail-head">
-        <button type="button" className="chat-hbtn back orders-rail-back" title={t("common.back")} aria-label={t("common.back")} onClick={onHide}>
-          <Glyph name="back" size={16} weight={1.6} />
-        </button>
+        <IconButton icon="back" label={t("common.back")} className="orders-rail-back" onClick={onHide} />
         <b>{t("orders.info")}</b>
       </div>
       <div className="orders-rail-body">
@@ -101,7 +102,7 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
           </RailCard>
         )}
         <RailCard id="orders" title={t("orders.records")} count={orders?.length} folded={folded.includes("orders")} onFold={() => fold("orders")}>
-          {orders === null && <p className="orders-quiet">{t("common.loading")}</p>}
+          {orders === null && <Loading small />}
           {(orders ?? []).map((o) => (
             <div key={o.id} className={`orders-order${o.waiting ? " waiting" : ""}`}>
               <div className="orders-order-meta">
@@ -119,11 +120,11 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
               )}
               <div className="orders-order-actions">
                 {o.waiting && topic.state === "failed" && (
-                  <button type="button" className="inbox-pill" onClick={() => act(sendJson("POST", `/api/orders/${o.id}/resend`))}>
+                  <button type="button" className="btn2 sm" onClick={() => act(sendJson("POST", `/api/orders/${o.id}/resend`))}>
                     {t("orders.resend")}
                   </button>
                 )}
-                <button type="button" className="inbox-pill" onClick={() => act(sendJson("POST", `/api/orders/${o.id}/move`, { title: firstLine(o.text).slice(0, 40) || t("orders.title") }))}>
+                <button type="button" className="btn2 sm" onClick={() => act(sendJson("POST", `/api/orders/${o.id}/move`, { title: firstLine(o.text).slice(0, 40) || t("orders.title") }))}>
                   {t("orders.moveNew")}
                 </button>
                 <ConfirmButton label={t("orders.delete")} ask={t("orders.deleteAsk")} onConfirm={() => act(sendJson("DELETE", `/api/orders/${o.id}`))} />
@@ -146,18 +147,18 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
           </dl>
           <div className="orders-order-actions">
             {topic.sessionId && (
-              <a className="inbox-pill" href={chatHref(lead.agent, topic.sessionId)} target="_blank" rel="noopener noreferrer">
+              <a className="btn2 sm" href={chatHref(lead.agent, topic.sessionId)} target="_blank" rel="noopener noreferrer">
                 {t("orders.openChat")} <Glyph name="popout" size={11} />
               </a>
             )}
             {renaming === null ? (
-              <button type="button" className="inbox-pill" onClick={() => setRenaming(topic.title)}>
+              <button type="button" className="btn2 sm" onClick={() => setRenaming(topic.title)}>
                 {t("orders.rename")}
               </button>
             ) : (
-              <input className="setselect orders-rename" autoFocus value={renaming} aria-label={t("orders.rename")} onChange={(e) => setRenaming(e.target.value)} onBlur={rename} onKeyDown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setRenaming(null); } }} />
+              <input className="field sm orders-rename" autoFocus value={renaming} aria-label={t("orders.rename")} onChange={(e) => setRenaming(e.target.value)} onBlur={rename} onKeyDown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setRenaming(null); } }} />
             )}
-            <button type="button" className="inbox-pill" onClick={() => act(sendJson("PATCH", `/api/orders/topics/${topic.id}`, { archived: !topic.archived }))}>
+            <button type="button" className="btn2 sm" onClick={() => act(sendJson("PATCH", `/api/orders/topics/${topic.id}`, { archived: !topic.archived }))}>
               {t(topic.archived ? "orders.unarchive" : "orders.archive")}
             </button>
           </div>

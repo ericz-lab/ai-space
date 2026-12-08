@@ -3,8 +3,9 @@ import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type AppInfo, type RunInfo, type TaskInfo, dateTime, fmtDuration, getJson, isImgIcon, relTime, scheduleText, sendJson, untilTime } from "./api.ts";
 import { type Key, type Lang, localized, useLang } from "./i18n.ts";
-import { PAGE } from "./panel-link.ts";
 import { pollWhileVisible } from "./poll.ts";
+import { EmptyState, Loading, Notice } from "./States.tsx";
+import { Window } from "./Window.tsx";
 
 // Tasks window: scheduler state and per-task model selection, by machine and app.
 // - Reads `GET /api/tasks` when opened and every 30 s while open; the list is small (tens of tasks).
@@ -82,15 +83,17 @@ function Runs({ taskId, peer }: { taskId: string; peer?: string }) {
   const { lang, t } = useLang();
   const [runs, setRuns] = useState<RunInfo[] | null>(null);
   const [err, setErr] = useState("");
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     setRuns(null);
+    setErr("");
     getJson<{ runs: RunInfo[] }>(runsPath(taskId, peer))
       .then((d) => setRuns(d.runs || []))
       .catch((e) => setErr(String((e as Error).message || e)));
-  }, [taskId, peer]);
-  if (err) return <p className="task-note">{t("common.unavailable", { error: err })}</p>;
-  if (runs === null) return <p className="task-note">{t("common.loading")}</p>;
-  if (!runs.length) return <p className="task-note">{t("tasks.noRuns")}</p>;
+  }, [taskId, peer, tries]);
+  if (err) return <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => setTries((n) => n + 1) }}>{t("common.loadFailed", { error: err })}</Notice>;
+  if (runs === null) return <Loading small />;
+  if (!runs.length) return <EmptyState small title={t("tasks.noRuns")} />;
   return (
     <div className="runs">
       {runs.map((r) => (
@@ -150,7 +153,7 @@ function ModelPicker({ task, peer, onSaved }: { task: TaskInfo; peer?: string; o
   return <div className="task-model">
     <label htmlFor={selectId}>{t("tasks.model")}</label>
     <div className="task-model-controls">
-      <select id={selectId} value={value} disabled={busy || !loaded || task.orphaned} onChange={(e) => void save(e.target.value)}>
+      <select className="setselect" id={selectId} value={value} disabled={busy || !loaded || task.orphaned} onChange={(e) => void save(e.target.value)}>
         <option value="">{t("tasks.modelDefault", { model: task.base?.model ?? t("chat.modelDefault") })}</option>
         {value && !eligible.some((o) => o.value === value) && <SavedChoice value={value} t={t} />}
         {[...new Set(eligible.map((o) => o.runtime))].map((runtime) => <optgroup key={runtime} label={runtime}>
@@ -266,6 +269,7 @@ export default function Tasks({ open, onClose, onBack, embedded = false, selecte
   const [peers, setPeers] = useState<PeerTasks[]>([]);
   const [labels, setLabels] = useState<Record<string, AppLabel>>({});
   const [err, setErr] = useState("");
+  const [tries, setTries] = useState(0);
   const [openId, setOpenId] = useState<string | null>(null);
   const [selectedHere, setSelectedHere] = useState<string | null>(null);
   const selected = selectedProp === undefined ? selectedHere : selectedProp;
@@ -305,18 +309,11 @@ export default function Tasks({ open, onClose, onBack, embedded = false, selecte
       live = false;
       stop();
     };
-  }, [open]);
+  }, [open, tries]);
 
   useEffect(() => {
     if (!open) setSelectedHere(null);
   }, [open]);
-
-  useEffect(() => {
-    if (!open || embedded || PAGE) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose, embedded]);
 
   // An app's page starts at the top with every task closed; back on the list, the app just left keeps the focus and stays in view.
   useEffect(() => {
@@ -359,31 +356,19 @@ export default function Tasks({ open, onClose, onBack, embedded = false, selecte
   const shown = counts(group ? group.list : [...(tasks ?? []), ...peers.flatMap((p) => p.tasks ?? [])]);
   const summary = tasks === null || (selected && !group) ? "" : `${t("tasks.summary", shown)}${shown.failing ? t("tasks.failing", { n: shown.failing }) : ""}`;
 
-  return (
-    <div ref={root} className={embedded ? "settings-detail" : `overlay${open ? "" : " off"}`} onClick={(e) => !embedded && e.target === e.currentTarget && onClose()}>
-      <div className="tasks" role={embedded ? "region" : "dialog"} aria-label={selected ? (group?.title ?? selected) : t("tasks.title")}>
-      <div className="task-head">
-        {!embedded && (selected || onBack) && (
-          <button className="chat-hbtn back" title={t("common.back")} onClick={() => (selected ? select(null) : onBack?.())}>
-            ‹
-          </button>
-        )}
-        {selected && group && (
-          <span className="svc-ico">
-            <Ico icon={group.icon} />
-          </span>
-        )}
-        <b>{selected ? (group?.title ?? selected) : t("tasks.title")}</b>
-        <span className="chat-sub">{[group?.peer ? t("appModels.onPeer", { peer: group.peer }) : "", summary].filter(Boolean).join(" · ")}</span>
-        {!embedded && (<button className="chat-hbtn" title={t("common.close")} onClick={onClose}>
-          ✕
-        </button>)}
-      </div>
+  const title = selected ? (group?.title ?? selected) : t("tasks.title");
+  const icon = selected && group && (
+    <span className="svc-ico">
+      <Ico icon={group.icon} />
+    </span>
+  );
+  const sub = [group?.peer ? t("appModels.onPeer", { peer: group.peer }) : "", summary].filter(Boolean).join(" · ");
+  const body = (
       <div className="task-body">
-        {err && <p className="task-note">{t("common.unavailable", { error: err })}</p>}
-        {tasks === null && !err && <p className="task-note">{t("common.loading")}</p>}
-        {tasks !== null && !selected && all.length === 0 && peers.length === 0 && <p className="task-note">{t("tasks.empty")}</p>}
-        {tasks !== null && selected && !group && !peerGroups.some(loading) && <p className="task-note">{t("tasks.appGone")}</p>}
+        {err && <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => setTries((n) => n + 1) }}>{t("common.loadFailed", { error: err })}</Notice>}
+        {tasks === null && !err && <Loading />}
+        {tasks !== null && !selected && all.length === 0 && peers.length === 0 && <EmptyState title={t("tasks.empty")} hint={t("tasks.emptyHint")} />}
+        {tasks !== null && selected && !group && !peerGroups.some(loading) && <EmptyState title={t("tasks.appGone")} />}
         {!selected && tasks !== null && (
           <TaskAppList groups={groups} onOpen={select} t={t} {...(peers.length ? { heading: t("appModels.here"), ...(groups.length === 0 ? { note: t("tasks.noneHere") } : {}) } : {})} />
         )}
@@ -406,7 +391,37 @@ export default function Tasks({ open, onClose, onBack, embedded = false, selecte
           </section>
         )}
       </div>
+  );
+  // Inside Settings the page is a region of its body, with no shell of its own.
+  if (embedded)
+    return (
+      <div ref={root} className="settings-detail">
+        <div className="tasks" role="region" aria-label={title}>
+          <div className="task-head">
+            {icon}
+            <b>{title}</b>
+            <span className="chat-sub">{sub}</span>
+          </div>
+          {body}
+        </div>
       </div>
-    </div>
+    );
+  return (
+    <Window
+      open={open}
+      onClose={onClose}
+      keepMounted
+      size="s"
+      className="tasks"
+      surfaceRef={root}
+      title={title}
+      icon={icon}
+      subtitle={sub}
+      // Back from an app's page to the list, and from the list to Settings when it was opened there.
+      onBack={selected ? () => select(null) : onBack}
+      onEscape={() => (selected ? (select(null), true) : false)}
+    >
+      {body}
+    </Window>
   );
 }
