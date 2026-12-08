@@ -114,6 +114,7 @@ import dev.aispace.android.core.SpaceService
 import dev.aispace.android.core.SpaceSettings
 import dev.aispace.android.core.Times
 import dev.aispace.android.live.CatalogueLoader
+import dev.aispace.android.live.HiddenWidgetsStore
 import dev.aispace.android.live.IconStore
 import dev.aispace.android.live.LoaderStatus
 import dev.aispace.android.live.SettingsLoader
@@ -162,6 +163,9 @@ fun SettingsPage(
     LaunchedEffect(status) { settings.refresh() }
     val statusStore = remember(loader) { StatusStore(loader.api, scope) }
     LaunchedEffect(status, statusStore) { statusStore.refresh() }
+    val hidden = remember(loader) { HiddenWidgetsStore(loader.api) }
+    val hiddenWidgets by hidden.ids.collectAsState()
+    LaunchedEffect(status, hidden) { hidden.refresh() }
 
     val peers = catalogue?.peers ?: emptyList()
     val strings = SettingsStrings.current()
@@ -177,6 +181,7 @@ fun SettingsPage(
                     coroutineScope {
                         launch { statusStore.refresh() }
                         launch { accountSection.store.refresh() }
+                        launch { hidden.refresh() }
                         settings.refresh()
                     }
                 } finally {
@@ -198,7 +203,9 @@ fun SettingsPage(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = top, bottom = bottom),
         ) {
             spaces(model, connection, connections, strings)
-            general(model)
+            general(model, hiddenWidgets) {
+                scope.launch { if (hidden.showAgain()) loader.refresh() }
+            }
             appearance(model)
             models(model, space?.models, modelsError, status, saving, saveError) { value -> scope.launch { settings.setDefaultModel(value) } }
             automation(model)
@@ -397,16 +404,18 @@ private fun RowScope.SpaceRow(model: AppModel, c: Connection, selected: Boolean,
 // This phone's display
 
 /** General: what the panel's General section has that a phone has too (widgets, the language, the voice's). */
-private fun LazyListScope.general(model: AppModel) {
+private fun LazyListScope.general(model: AppModel, hiddenWidgets: List<String>, onShowAgain: () -> Unit) {
     section(
         "general",
         header = { stringResource(R.string.settings_section_general) },
-        rows = listOf(
+        rows = listOfNotNull(
             SettingsRow("widgets", onClick = { model.updateShowsWidgets(!model.showsWidgets) }, content = {
                 val t = AiTheme.tokens
                 Text(stringResource(R.string.settings_widgets), style = HomeType.body, color = t.text, modifier = Modifier.weight(1f))
                 Switch(checked = model.showsWidgets, onCheckedChange = { model.updateShowsWidgets(it) })
             }),
+            // Widgets removed from the panel are left out of every client's widgets, these screens' too.
+            if (hiddenWidgets.isEmpty()) null else SettingsRow("hidden-widgets", onClick = onShowAgain, content = { HiddenWidgetsRow(hiddenWidgets.size) }),
             SettingsRow("language", content = {
                 val context = LocalContext.current
                 val name = remember(Lang.current) {

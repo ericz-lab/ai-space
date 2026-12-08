@@ -43,4 +43,7 @@
     <string name="theme_issue_not_boolean">%1$s：不是 true 或 false</string>
     <string name="theme_issue_not_mode">%1$s：不是 system、light 或 dark</string>
     <string name="theme_issue_unknown_preset">%1$s：未知主题</string>
+
+    <string name="settings_hidden_widgets">已移除的小组件：%1$d</string>
+    <string name="settings_show_again">恢复显示</string>
 </resources>
