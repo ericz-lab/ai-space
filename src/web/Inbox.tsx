@@ -4,6 +4,7 @@ import { useDirectHref } from "./direct.ts";
 import { type Key, localized, useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
 import { Window } from "./Window.tsx";
+import { EmptyState, Loading, Notice } from "./States.tsx";
 
 // Inbox window (a floating panel): every app's notifications in one list (docs/notify.md#inbox).
 // - A thread is one app's notifications with the same key: a task that failed 300 times is one row with a count.
@@ -113,14 +114,14 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
       title={t("inbox.title")}
       subtitle={summary ? t("inbox.summary", { unread: summary.unread, open: summary.open }) : ""}
       actions={
-        <button className="inbox-pill" disabled={!summary?.unread} onClick={readAll}>
+        <button type="button" className="btn2 sm inbox-pill" disabled={!summary?.unread} onClick={readAll}>
           {t("inbox.readAll")}
         </button>
       }
     >
-        <div className="inbox-filters">
+        <div className="inbox-filters" role="group" aria-label={t("inbox.filter")}>
           {FILTERS.map((f) => (
-            <button key={f.id} className={`inbox-pill${filter === f.id ? " on" : ""}`} onClick={() => setFilter(f.id)}>
+            <button key={f.id} type="button" className={`chip${filter === f.id ? " on" : ""}`} aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>
               {t(f.key)}
             </button>
           ))}
@@ -134,9 +135,9 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
           </select>
         </div>
         <div className="task-body">
-          {err && <p className="task-note">{t("common.unavailable", { error: err })}</p>}
-          {items === null && !err && <p className="task-note">{t("common.loading")}</p>}
-          {items !== null && !items.length && <p className="task-note">{t(filter === "all" && !app ? "inbox.empty" : "inbox.emptyFiltered")}</p>}
+          {err && <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => void load() }}>{t("common.loadFailed", { error: err })}</Notice>}
+          {items === null && !err && <Loading />}
+          {items !== null && !items.length && (filter === "all" && !app ? <EmptyState title={t("inbox.empty")} hint={t("inbox.emptyHint")} /> : <EmptyState title={t("inbox.emptyFiltered")} />)}
           {(items || []).map((i) => (
             <div key={i.thread} className={`taskrow inbox-row${i.unread ? " unread" : ""}${i.done ? " off" : ""}${openThread === i.thread ? " open" : ""}`}>
               <button className="task-main" onClick={() => toggle(i)}>
@@ -165,15 +166,15 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
                   {i.count > 1 && <p className="task-desc">{t("inbox.since", { n: i.count, at: dateTime(i.firstAt, lang) })}</p>}
                   <div className="inbox-actions">
                     {i.url && (
-                      <a className="inbox-pill" href={direct(i.url)} target="_blank" rel="noopener noreferrer">
+                      <a className="btn2 sm inbox-pill" href={direct(i.url)} target="_blank" rel="noopener noreferrer">
                         {t("inbox.openLink")} ↗
                       </a>
                     )}
-                    <button className="inbox-pill" onClick={() => void mark(i.thread, { done: !i.done })}>
+                    <button type="button" className="btn2 sm inbox-pill" onClick={() => void mark(i.thread, { done: !i.done })}>
                       {t(i.done ? "inbox.reopen" : "inbox.markDone")}
                     </button>
                     {!i.done && (
-                      <button className="inbox-pill" onClick={() => void mark(i.thread, { read: false })}>
+                      <button type="button" className="btn2 sm inbox-pill" onClick={() => void mark(i.thread, { read: false })}>
                         {t("inbox.markUnread")}
                       </button>
                     )}

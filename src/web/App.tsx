@@ -43,6 +43,7 @@ import { DirectContext, appHref, directLinks, loadDirectOpen, saveDirectOpen, us
 import ThemeSettings from "./ThemeSettings.tsx";
 import { type DragProps, HEALTH, STATUS, Tile } from "./Tiles.tsx";
 import { WidgetArea } from "./WidgetArea.tsx";
+import { ConfirmButton, Toast } from "./Controls.tsx";
 import { type Align, type LayoutWrite, applyWrite } from "./widget-layout.ts";
 
 // Launcher-style panel: App and Agent tiles with hover details, widget cards, a chat window.
@@ -778,8 +779,6 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     const root = document.documentElement;
     root.dataset.panelPage = pos === -1 ? "library" : String(pos);
   }, [pos, screens?.length]);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  useEffect(() => setConfirmDelete(false), [pos, editing]);
   const deleteScreen = (id: string) => {
     updateScreens((cur) => removeScreen(cur, id));
     setDir("from-left");
@@ -830,7 +829,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
         return;
       }
       // Escape in the library's empty search field leaves the library too.
-      const emptySearch = e.target instanceof HTMLInputElement && e.target.classList.contains("lib-search") && !e.target.value;
+      const emptySearch = e.target instanceof HTMLInputElement && !!e.target.closest(".lib-search") && !e.target.value;
       // Escape leaves edit mode, as the Done button does.
       if (e.key === "Escape" && k.editing && !k.floating) return setEditing(false);
       if (e.key === "Escape" && k.pos === -1 && !k.floating && (emptySearch || !typing(e.target))) return k.go(HOST_NAV ? Math.min(lastScreen.current, (screensRef.current?.length ?? 1) - 1) : 0);
@@ -1398,9 +1397,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
           <button className="btn2 primary" onClick={() => setEditing(false)}>
             {t("screens.done")}
           </button>
-          {s.id !== HOME && <button className={`btn2${confirmDelete ? " danger" : ""}`} onClick={() => (confirmDelete ? deleteScreen(s.id) : setConfirmDelete(true))}>
-            {confirmDelete ? t("screens.deleteConfirm") : t("screens.delete")}
-          </button>}
+          {s.id !== HOME && <ConfirmButton key={`${s.id}:${pos}`} className="btn2" label={t("screens.delete")} ask={t("screens.deleteConfirm")} onConfirm={() => deleteScreen(s.id)} />}
         </div>
       )}
       {s.id === HOME && !editing && <Omnibox entries={entries} onOpen={openEntry} onAsk={askAssistant} focusSignal={omniFocus} onOpenShortcuts={openShortcuts} onOpenTasks={openTasks} onAgentIntent={askSkillAgent} />}
@@ -1450,10 +1447,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       )}
       {screens && !IN_PHONE_APP && !pageShown && !HOST_NAV && <ScreenNav pos={pos} names={rows.map(screenName)} onGo={go} onNew={newScreen} onSearch={searchLibrary} />}
       {layoutUnsaved && (
-        <div className="lib-toast" role="alert">
-          <span>{t("screens.notSaved")}</span>
-          <button onClick={retryLayout}>{t("screens.retrySave")}</button>
-        </div>
+        <Toast action={{ label: t("screens.retrySave"), onClick: retryLayout }}>{t("screens.notSaved")}</Toast>
       )}
       {!prefs.noPet && !pageShown && <Pet name={pet} />}
       {uninstalling && (

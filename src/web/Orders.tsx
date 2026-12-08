@@ -4,7 +4,9 @@ import { Glyph } from "./ChatToolRow.tsx";
 import { FullMark, isEnded } from "./ChatWork.tsx";
 import { type ModelChoice, getJson, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
-import { ConfirmButton, TeamContext } from "./OrdersBits.tsx";
+import { TeamContext } from "./OrdersBits.tsx";
+import { ConfirmButton } from "./Controls.tsx";
+import { Loading } from "./States.tsx";
 import OrdersBoard from "./OrdersBoard.tsx";
 import { Composer, type ComposerProps, type ModelPick, type ToOption, optionLabel } from "./OrdersComposer.tsx";
 import { DelegationCentre, NewCentre, OrdersHead, TopicCentre, type HeadActions, type ModelsView } from "./OrdersConversation.tsx";
@@ -488,7 +490,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
         <span className="orders-title">{t("orders.settings")}</span>
       </OrdersHead>
       <div className="orders-scroll">
-        <div className="orders-col">{list ? <OrdersSettings settings={list.settings} channels={list.channels} onSaved={() => { void load(); void loadTeam(); }} /> : <p className="orders-quiet">{t("common.loading")}</p>}</div>
+        <div className="orders-col">{list ? <OrdersSettings settings={list.settings} channels={list.channels} onSaved={() => { void load(); void loadTeam(); }} /> : <Loading />}</div>
       </div>
     </>
   ) : view === "board" ? (
@@ -510,7 +512,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
         pane={pane}
         railHidden={railHidden}
         railOver={railOver}
-        side={<OrdersList topics={list?.topics ?? null} err={err} selection={sel} onSelect={select} archived={archived} onArchived={setArchived} sorting={list?.sorting ?? 0} settingsOn={showSettings} onSettings={() => setShowSettings((s) => !s)} view={view} onView={setView} seen={seen} query={query} onQuery={setQuery} searchRef={search} />}
+        side={<OrdersList topics={list?.topics ?? null} err={err} selection={sel} onSelect={select} archived={archived} onArchived={setArchived} sorting={list?.sorting ?? 0} settingsOn={showSettings} onSettings={() => setShowSettings((s) => !s)} view={view} onView={setView} seen={seen} query={query} onQuery={setQuery} searchRef={search} onRetry={() => void load()} />}
         main={main}
         rail={hasRail && topic ? <OrdersRail topic={topic} delegations={shownDelegations} orders={data.orders} picked={delegation?.id ?? null} onPick={(id) => select({ kind: "delegation", topic: topic.id, delegation: id })} act={data.act} onChanged={load} err={data.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} modelName={team?.options.find((o) => o.value === topic.model)?.model} /> : null}
         overlay={help ? <ShortcutSheet onClose={() => setHelp(false)} /> : null}
@@ -590,7 +592,7 @@ function OrdersSettings({ settings, channels, onSaved }: { settings: Settings; c
           <option value="off">{t("orders.notifyOff")}</option>
         </select>
       </label>
-      {err && <p className="orders-err">{err}</p>}
+      {err && <p className="orders-err" role="alert">{err}</p>}
       <TeamSection onSaved={onSaved} />
     </div>
   );
@@ -618,7 +620,7 @@ function TeamSection({ onSaved }: { onSaved: () => void }) {
     <section className="orders-team" aria-label={t("orders.team")}>
       <p className="orders-head">{t("orders.team")}</p>
       <p className="task-desc">{t("orders.team.blurb")}</p>
-      {team === null && !err && <p className="task-desc">{t("common.loading")}</p>}
+      {team === null && !err && <Loading small />}
       {team?.members.map((m) => <MemberRow key={`${m.role}:${m.updatedAt}`} member={m} team={team} put={put} />)}
       {team && <AddMember team={team} put={put} />}
       <p className="task-desc">{t("orders.team.rulesNote")}</p>
@@ -652,11 +654,11 @@ function MemberRow({ member: m, team, put }: { member: Member; team: TeamView; p
   return (
     <div className={`orders-member${m.enabled ? "" : " off"}${m.permission === "full" ? " full" : ""}`}>
       <div className="orders-member-head">
-        <input className="setselect orders-member-title" value={title} aria-label={t("orders.team.title")} onChange={(e) => setTitle(e.target.value)} onBlur={saveTitle} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
+        <input className="field sm orders-member-title" value={title} aria-label={t("orders.team.title")} onChange={(e) => setTitle(e.target.value)} onBlur={saveTitle} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
         <span className="task-badge" title={m.agent}>{m.role}</span>
         {m.builtin && <span className="task-badge">{t("orders.team.builtin")}</span>}
         {m.permission === "full" && <FullMark />}
-        {!m.builtin && <ConfirmButton className="inbox-pill orders-member-remove" label={t("orders.team.remove")} ask={t("orders.team.removeAsk")} onConfirm={() => void put({ remove: [m.role] })} />}
+        {!m.builtin && <ConfirmButton className="btn2 sm ghost orders-member-remove" label={t("orders.team.remove")} ask={t("orders.team.removeAsk")} onConfirm={() => void put({ remove: [m.role] })} />}
       </div>
       <small className="orders-member-agent">
         {agentTitle ? `${agentTitle} · ${m.agent}` : m.agent}
@@ -665,7 +667,7 @@ function MemberRow({ member: m, team, put }: { member: Member; team: TeamView; p
         {machine && !info && ` · ${t("orders.team.gone", { machine })}`}
       </small>
       {machine && info?.unavailable && <p className="orders-warn">{info.unavailable}</p>}
-      <textarea className="orders-member-summary" rows={2} value={summary} placeholder={t("orders.team.summaryHint")} aria-label={t("orders.team.summary")} onChange={(e) => setSummary(e.target.value)} onBlur={saveSummary} />
+      <textarea className="field sm orders-member-summary" rows={2} value={summary} placeholder={t("orders.team.summaryHint")} aria-label={t("orders.team.summary")} onChange={(e) => setSummary(e.target.value)} onBlur={saveSummary} />
       <div className="orders-member-opts">
         <label>
           <span>{t("orders.team.model")}</span>
@@ -756,20 +758,20 @@ function AddMember({ team, put }: { team: TeamView; put: (body: { members?: Memb
           <div className="orders-member-opts">
             <label>
               <span>{t("orders.team.role")}</span>
-              <input className="setselect orders-add-role" value={role} placeholder="designer" aria-describedby="orders-role-hint" onChange={(e) => setRole(e.target.value.toLowerCase())} />
+              <input className="field sm orders-add-role" value={role} placeholder="designer" aria-describedby="orders-role-hint" onChange={(e) => setRole(e.target.value.toLowerCase())} />
             </label>
             <label>
               <span>{t("orders.team.title")}</span>
-              <input className="setselect" value={title} onChange={(e) => setTitle(e.target.value)} />
+              <input className="field sm" value={title} onChange={(e) => setTitle(e.target.value)} />
             </label>
           </div>
           <small id="orders-role-hint" className="orders-member-agent">{t("orders.team.roleHint")}</small>
-          <textarea className="orders-member-summary" rows={2} value={summary} placeholder={t("orders.team.summaryHint")} aria-label={t("orders.team.summary")} onChange={(e) => setSummary(e.target.value)} />
+          <textarea className="field sm orders-member-summary" rows={2} value={summary} placeholder={t("orders.team.summaryHint")} aria-label={t("orders.team.summary")} onChange={(e) => setSummary(e.target.value)} />
           <div className="orders-order-actions">
-            <button className="inbox-pill on" disabled={busy || !role.trim() || !title.trim()} onClick={() => void add()}>
+            <button type="button" className="btn2 sm primary" disabled={busy || !role.trim() || !title.trim()} onClick={() => void add()}>
               {t("orders.team.addButton")}
             </button>
-            <button className="inbox-pill" onClick={() => pick("")}>
+            <button type="button" className="btn2 sm" onClick={() => pick("")}>
               {t("common.cancel")}
             </button>
           </div>

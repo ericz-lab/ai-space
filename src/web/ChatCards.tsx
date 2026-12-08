@@ -302,7 +302,7 @@ function ChatCard({ shown, apiBase, agent, actionable, app }: { shown: ShownCard
         {name && <b className="chat-card-app">{name}</b>}
         {card.title && <span className="chat-card-title" title={card.title}>{card.title}</span>}
         {open.length > 0 && (
-          <button type="button" className="chat-card-undo" disabled={busy} onClick={() => void undo(open)}>
+          <button type="button" className="btn2 sm ghost chat-card-undo" disabled={busy} onClick={() => void undo(open)}>
             <UndoIcon size={14} />
             {undoLabel(t, card.items.length, open.length)}
           </button>

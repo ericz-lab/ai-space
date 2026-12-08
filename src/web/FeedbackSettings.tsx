@@ -3,6 +3,7 @@ import { getJson, relTime, sendJson } from "./api.ts";
 import { useLang } from "./i18n.ts";
 import type { Key } from "./i18n.ts";
 import { SavedChoice } from "./model-choices.tsx";
+import { Loading } from "./States.tsx";
 import { pollWhileVisible } from "./poll.ts";
 
 /**
@@ -104,7 +105,7 @@ export default function FeedbackSettings() {
     }
   };
 
-  if (!view) return <div className="setcard"><p className="setnote">{error || t("common.loading")}</p></div>;
+  if (!view) return <div className="setcard">{error ? <p className="setnote err" role="alert">{t("common.loadFailed", { error })}</p> : <Loading small />}</div>;
   const s = view.settings;
   const models = modelsFor(view);
   const appName =(a: { title: string; zh?: string }) => (lang === "zh" && a.zh ? a.zh : a.title);

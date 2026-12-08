@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { getJson, relTime, sendJson, type CliInfo, type GatewayTiers, type MachineInventory, type MagpieInfo, type MagpiePins, type MagpieTiers } from "./api.ts";
 import { useLang } from "./i18n.ts";
+import { Loading } from "./States.tsx";
 import type { Key } from "./messages.ts";
 
 /**
@@ -66,7 +67,7 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
       <p className="sethead">{t("clis.title")}</p>
       <p className="setnote">{t("clis.help")}</p>
       {rows === null ? (
-        <p className="setnote">{t("common.loading")}</p>
+        <Loading small />
       ) : (
         <div className="cli-table-wrap">
           <table className="cli-table">
@@ -199,7 +200,7 @@ export function TierPickers({ list, start, heading, empty, stale, save, typed, i
           <label key={tier} className="magpie-tier">
             <span>{tier === "image" ? t("gateway.imageTier") : t(`modelTier.${tier}`)}</span>
             {typing[tier] ? (
-              <input className="setselect" value={value} placeholder="provider/model" aria-label={t("gateway.typeId")} disabled={busy} spellCheck={false} autoCapitalize="off" onChange={(e) => set(e.target.value)} />
+              <input className="field sm" value={value} placeholder="provider/model" aria-label={t("gateway.typeId")} disabled={busy} spellCheck={false} autoCapitalize="off" onChange={(e) => set(e.target.value)} />
             ) : (
               <select className="setselect" value={value} disabled={busy || down} onChange={(e) => (e.target.value === TYPE_ID ? setTyping((x) => ({ ...x, [tier]: true })) : set(e.target.value))}>
                 <option value="">{empty}</option>

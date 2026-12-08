@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { type AppInfo, type RunInfo, type TaskInfo, dateTime, fmtDuration, getJson, isImgIcon, relTime, scheduleText, sendJson, untilTime } from "./api.ts";
 import { type Key, type Lang, localized, useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
+import { EmptyState, Loading, Notice } from "./States.tsx";
 import { Window } from "./Window.tsx";
 
 // Tasks window: scheduler state and per-task model selection, by machine and app.
@@ -82,15 +83,17 @@ function Runs({ taskId, peer }: { taskId: string; peer?: string }) {
   const { lang, t } = useLang();
   const [runs, setRuns] = useState<RunInfo[] | null>(null);
   const [err, setErr] = useState("");
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     setRuns(null);
+    setErr("");
     getJson<{ runs: RunInfo[] }>(runsPath(taskId, peer))
       .then((d) => setRuns(d.runs || []))
       .catch((e) => setErr(String((e as Error).message || e)));
-  }, [taskId, peer]);
-  if (err) return <p className="task-note">{t("common.unavailable", { error: err })}</p>;
-  if (runs === null) return <p className="task-note">{t("common.loading")}</p>;
-  if (!runs.length) return <p className="task-note">{t("tasks.noRuns")}</p>;
+  }, [taskId, peer, tries]);
+  if (err) return <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => setTries((n) => n + 1) }}>{t("common.loadFailed", { error: err })}</Notice>;
+  if (runs === null) return <Loading small />;
+  if (!runs.length) return <EmptyState small title={t("tasks.noRuns")} />;
   return (
     <div className="runs">
       {runs.map((r) => (
@@ -150,7 +153,7 @@ function ModelPicker({ task, peer, onSaved }: { task: TaskInfo; peer?: string; o
   return <div className="task-model">
     <label htmlFor={selectId}>{t("tasks.model")}</label>
     <div className="task-model-controls">
-      <select id={selectId} value={value} disabled={busy || !loaded || task.orphaned} onChange={(e) => void save(e.target.value)}>
+      <select className="setselect" id={selectId} value={value} disabled={busy || !loaded || task.orphaned} onChange={(e) => void save(e.target.value)}>
         <option value="">{t("tasks.modelDefault", { model: task.base?.model ?? t("chat.modelDefault") })}</option>
         {value && !eligible.some((o) => o.value === value) && <SavedChoice value={value} t={t} />}
         {[...new Set(eligible.map((o) => o.runtime))].map((runtime) => <optgroup key={runtime} label={runtime}>
@@ -266,6 +269,7 @@ export default function Tasks({ open, onClose, onBack, embedded = false, selecte
   const [peers, setPeers] = useState<PeerTasks[]>([]);
   const [labels, setLabels] = useState<Record<string, AppLabel>>({});
   const [err, setErr] = useState("");
+  const [tries, setTries] = useState(0);
   const [openId, setOpenId] = useState<string | null>(null);
   const [selectedHere, setSelectedHere] = useState<string | null>(null);
   const selected = selectedProp === undefined ? selectedHere : selectedProp;
@@ -305,7 +309,7 @@ export default function Tasks({ open, onClose, onBack, embedded = false, selecte
       live = false;
       stop();
     };
-  }, [open]);
+  }, [open, tries]);
 
   useEffect(() => {
     if (!open) setSelectedHere(null);
@@ -361,10 +365,10 @@ export default function Tasks({ open, onClose, onBack, embedded = false, selecte
   const sub = [group?.peer ? t("appModels.onPeer", { peer: group.peer }) : "", summary].filter(Boolean).join(" · ");
   const body = (
       <div className="task-body">
-        {err && <p className="task-note">{t("common.unavailable", { error: err })}</p>}
-        {tasks === null && !err && <p className="task-note">{t("common.loading")}</p>}
-        {tasks !== null && !selected && all.length === 0 && peers.length === 0 && <p className="task-note">{t("tasks.empty")}</p>}
-        {tasks !== null && selected && !group && !peerGroups.some(loading) && <p className="task-note">{t("tasks.appGone")}</p>}
+        {err && <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => setTries((n) => n + 1) }}>{t("common.loadFailed", { error: err })}</Notice>}
+        {tasks === null && !err && <Loading />}
+        {tasks !== null && !selected && all.length === 0 && peers.length === 0 && <EmptyState title={t("tasks.empty")} hint={t("tasks.emptyHint")} />}
+        {tasks !== null && selected && !group && !peerGroups.some(loading) && <EmptyState title={t("tasks.appGone")} />}
         {!selected && tasks !== null && (
           <TaskAppList groups={groups} onOpen={select} t={t} {...(peers.length ? { heading: t("appModels.here"), ...(groups.length === 0 ? { note: t("tasks.noneHere") } : {}) } : {})} />
         )}

@@ -5,6 +5,8 @@ import { type Key, useLang } from "./i18n.ts";
 import { type Action, type Intent, type RunView, actionKey, actionText, browserZone, intentToRun, runParam } from "./shortcuts.ts";
 import { usePage } from "./page-context.ts";
 import { pollWhileVisible } from "./poll.ts";
+import { SearchField } from "./Controls.tsx";
+import { EmptyState, Loading, Notice } from "./States.tsx";
 import { Window, keyboardOnly } from "./Window.tsx";
 
 // Shortcuts window (docs/shortcuts.md#user-experience): the action catalogue with a search, one
@@ -25,6 +27,7 @@ export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolea
   const [runs, setRuns] = useState<RunView[]>([]);
   const [err, setErr] = useState("");
   const [q, setQ] = useState("");
+  const [tries, setTries] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [openRun, setOpenRun] = useState<number | null>(null);
   const [prefill, setPrefill] = useState<{ key: string; args: Record<string, unknown>; serial: number } | null>(null);
@@ -37,6 +40,7 @@ export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolea
       .catch(() => {});
   useEffect(() => {
     if (!open) return;
+    setErr("");
     getJson<{ actions: Action[] }>("/api/shortcuts/actions")
       .then((d) => {
         setActions(d.actions);
@@ -44,7 +48,7 @@ export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolea
       })
       .catch((e) => setErr(String((e as Error).message || e)));
     void loadRuns();
-  }, [open]);
+  }, [open, tries]);
   // Running runs are followed while the window is open.
   const running = runs.some((r) => r.status === "running");
   useEffect(() => {
@@ -91,17 +95,18 @@ export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolea
     <Window open={open} onClose={onClose} keepMounted size="m" className="tasks sc-window" title={t("sc.title")} initialFocus={keyboardOnly(searchRef)}>
         <div className="task-body sc-body">
           <p className="sc-blurb">{t("sc.blurb")}</p>
-          {err && <p className="task-note">{t("common.unavailable", { error: err })}</p>}
-          {actions === null && !err && <p className="task-note">{t("common.loading")}</p>}
+          {err && <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => setTries((n) => n + 1) }}>{t("common.loadFailed", { error: err })}</Notice>}
+          {actions === null && !err && <Loading />}
           {actions && (
             <>
-              <input ref={searchRef} className="sc-input sc-search" placeholder={t("sc.search")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t("sc.search")} />
+              <SearchField className="sc-search" inputRef={searchRef} value={q} label={t("sc.search")} onChange={setQ} />
+              {!shown.length && <EmptyState title={q.trim() ? t("sc.noMatch") : t("sc.none")} />}
               <div className="sc-catalogue">
                 {shown.map((a) => {
                   const tx = actionText(a, lang);
                   const key = actionKey(a);
                   return (
-                    <button key={key} className={`sc-card${selected === key ? " on" : ""}${a.available ? "" : " off"}`} onClick={() => setSelected(selected === key ? null : key)} title={a.available ? tx.description : a.reason}>
+                    <button key={key} type="button" aria-pressed={selected === key} className={`sc-card${selected === key ? " on" : ""}${a.available ? "" : " off"}`} onClick={() => setSelected(selected === key ? null : key)} title={a.available ? tx.description : a.reason}>
                       <b>{tx.title}</b>
                       <span className="sc-sub">
                         {a.builtin ? t("sc.builtin") : a.app}
@@ -126,7 +131,7 @@ export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolea
                 </div>
               )}
               <h4 className="sc-h">{t("sc.recent")}</h4>
-              {!runs.length && <p className="task-note">{t("sc.noRuns")}</p>}
+              {!runs.length && <EmptyState small title={t("sc.noRuns")} />}
               {runs.map((r) => (
                 <div key={r.id} className={`taskrow sc-runrow${openRun === r.id ? " open" : ""}`}>
                   <button className="sc-runline" onClick={() => setOpenRun(openRun === r.id ? null : r.id)}>

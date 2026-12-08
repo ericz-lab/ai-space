@@ -3,6 +3,8 @@ import { Fragment, useEffect, useState } from "react";
 import { activityBars, activityRange, type UsageWindow } from "./activity-range.ts";
 import { dateTime, fmtDuration, getJson, relTime, type UsageKind, type UsageRow } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
+import { Segmented } from "./Controls.tsx";
+import { EmptyState, Loading, Notice } from "./States.tsx";
 import { pollWhileVisible } from "./poll.ts";
 
 // App usage page under Settings (docs/usage.md): how often each app, agent and panel window
@@ -40,6 +42,7 @@ export default function Activity({ nameOf }: { nameOf: (kind: UsageKind, key: st
   const [devices, setDevices] = useState<DeviceUsageRow[] | null | undefined>(undefined);
   const [loadedAt, setLoadedAt] = useState(Date.now);
   const [err, setErr] = useState("");
+  const [tries, setTries] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -70,7 +73,7 @@ export default function Activity({ nameOf }: { nameOf: (kind: UsageKind, key: st
     void load();
     const stop = pollWhileVisible(load, 60_000);
     return () => { active = false; stop(); };
-  }, [window, kind]);
+  }, [window, kind, tries]);
 
   const opens = rows?.reduce((n, r) => n + r.opens, 0) ?? 0;
   const timeMs = rows?.reduce((n, r) => n + (r.activeMs ?? 0), 0) ?? 0;
@@ -85,23 +88,17 @@ export default function Activity({ nameOf }: { nameOf: (kind: UsageKind, key: st
       <div className="tasks usage" role="region" aria-label={t("activity.title")}>
         <div className="task-head">
           <b>{t("activity.title")}</b>
-          <span className="usage-windows">
-            {WINDOWS.map((w) => (
-              <button key={w} className={`usage-win${w === window ? " on" : ""}`} aria-pressed={w === window} onClick={() => { if (w !== window) { setRows(null); setWindow(w); } }}>
-                {w === "all" ? t("activity.all") : w}
-              </button>
-            ))}
-          </span>
+          <Segmented className="usage-windows" label={t("usage.window")} value={window} onChange={(w) => { if (w !== window) { setRows(null); setWindow(w); } }} items={WINDOWS.map((w) => ({ id: w, label: w === "all" ? t("activity.all") : w }))} />
         </div>
         <div className="task-body">
           <section className="task-group">
             <h3 className="task-app"><span className="svc-name">{t("activity.devices")}</span></h3>
             <p className="task-note">{t("activity.devicesNote")}</p>
-            {devices === undefined ? <p className="task-note">{t("common.loading")}</p> : devices === null ? <p className="task-note">{t("activity.devicesUnavailable")}</p> : devices.length === 0 ? <p className="task-note">{t("activity.devicesEmpty")}</p> : (
+            {devices === undefined ? <Loading small /> : devices === null ? <Notice tone="warning">{t("activity.devicesUnavailable")}</Notice> : devices.length === 0 ? <EmptyState small title={t("activity.devicesEmpty")} /> : (
               <div className="usage-scroll"><table className="usage-table device-usage-table">
                 <thead><tr><th>{t("activity.device")}</th><th>{t("activity.sessions")}</th><th>{t("activity.foreground")}</th><th>{t("activity.last")}</th></tr></thead>
                 <tbody>{devices.map(d => <Fragment key={`${d.client}:${d.deviceId}`}><tr>
-                  <td title={d.deviceId}><button className="lib-chip" aria-expanded={expandedDevice === `${d.client}:${d.deviceId}`} onClick={() => setExpandedDevice(expandedDevice === `${d.client}:${d.deviceId}` ? null : `${d.client}:${d.deviceId}`)}>{({ web: "Web", ios: "iOS", macos: "macOS", android: "Android" })[d.client]} · {d.deviceId.slice(-8)} ▾</button></td>
+                  <td title={d.deviceId}><button type="button" className="chip" aria-expanded={expandedDevice === `${d.client}:${d.deviceId}`} onClick={() => setExpandedDevice(expandedDevice === `${d.client}:${d.deviceId}` ? null : `${d.client}:${d.deviceId}`)}>{({ web: "Web", ios: "iOS", macos: "macOS", android: "Android" })[d.client]} · {d.deviceId.slice(-8)} ▾</button></td>
                   <td>{d.sessions}</td><td>{fmtDuration(d.activeMs, lang)}</td>
                   <td title={dateTime(d.lastAt, lang)}>{relTime(d.lastAt, lang)}</td>
                 </tr>{expandedDevice === `${d.client}:${d.deviceId}` && <tr><td colSpan={4}>
@@ -118,15 +115,9 @@ export default function Activity({ nameOf }: { nameOf: (kind: UsageKind, key: st
             )}
           </section>
           <p className="task-note">{t("activity.note")}</p>
-          <div className="lib-filters act-kinds" role="tablist">
-            {KINDS.map((k) => (
-              <button key={k.value} role="tab" aria-selected={kind === k.value} className={`lib-chip${kind === k.value ? " on" : ""}`} onClick={() => setKind(k.value)}>
-                {t(k.label)}
-              </button>
-            ))}
-          </div>
-          {err && <p className="task-note">{t("common.unavailable", { error: err })}</p>}
-          {rows === null && !err && <p className="task-note">{t("common.loading")}</p>}
+          <Segmented className="act-kinds" label={t("activity.kinds")} value={kind} onChange={setKind} items={KINDS.map((k) => ({ id: k.value, label: t(k.label) }))} />
+          {err && <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => setTries((n) => n + 1) }}>{t("common.loadFailed", { error: err })}</Notice>}
+          {rows === null && !err && <Loading />}
           {rows && <p className="task-note" role="status">
             {t("activity.range", { window: windowLabel, start: utcDate(range.start), end: utcDate(range.end) })}
             {range.first && <> {t("activity.first", { date: utcDate(Date.parse(range.first + "T00:00:00Z")) })}</>}
@@ -149,7 +140,7 @@ export default function Activity({ nameOf }: { nameOf: (kind: UsageKind, key: st
               </div>
             </div>
           )}
-          {rows && !rows.length && <p className="task-note">{t("activity.empty")}</p>}
+          {rows && !rows.length && <EmptyState title={t("activity.empty")} />}
           {rows && rows.length > 0 && (
             <section className="task-group">
               <div className="usage-scroll">
