@@ -417,7 +417,7 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
       const model = opts.teamModel?.(`${SPACE_APP}/${ENGINEER_AGENT}`) ?? undefined;
       const skillDir = opts.sharedSkills ? join(opts.sharedSkills, "app-fix") : undefined;
       const skill = skillDir ? await Bun.file(join(skillDir, "SKILL.md")).text().catch(() => "") : "";
-      const prompt = [engineerSystemPrompt(opts.ws.home, skillDir ? join(skillDir, "scope.ts") : undefined), skill ? `--- The app-fix skill (the procedure for changing an app; a brief from the Director replaces the Fix this request, and the RESULT line is optional) ---\n${skill.slice(0, MAX_CONTEXT)}` : ""].filter(Boolean).join("\n\n");
+      const prompt = [engineerSystemPrompt(opts.ws.home, skillDir ? join(skillDir, "scope.ts") : undefined), skill ? `--- The app-fix skill (how the Fix Engineer changes an app; a brief from the Director replaces the Fix this request, your rules above replace its Source, Scope, Commit and Ship steps where they differ, and the RESULT line is optional) ---\n${skill.slice(0, MAX_CONTEXT)}` : ""].filter(Boolean).join("\n\n");
       return { id: `${SPACE_APP}/${ENGINEER_AGENT}`, runtime: model?.includes("/") ? model.slice(0, model.indexOf("/")) : baseRuntime(opts.runtimes, baseDefault()), ...(model ? { model } : {}), cwd: opts.ws.home, systemPrompt: withCatalogue(prompt, SPACE_APP), tools: [], app: SPACE_APP };
     }
     const entry = registry.get(app);
