@@ -1,6 +1,6 @@
 # Desktop: another machine's screen in the panel
 
-Status: rollout steps 1 to 3 are implemented for a Linux host (`src/space/desktop/`, `src/web/Desktop.tsx`), not yet tried against a live screen; macOS, X11 input, Windows and the mesh path are proposed. Off by default. It builds on the [terminal](terminal.md) (same shape, same trust rules) and, for speed across machines, later on the [mesh](mesh.md).
+Status: rollout steps 1 to 3 are implemented for a Linux host (`src/space/desktop/`, `src/web/Desktop.tsx`), not yet tried against a live screen; step 4, the macOS host, is implemented (`macos_helper.swift`, `macos.ts`): its helper is tested with a synthetic picture and was tried once against a live screen from a terminal (capture, pictures, video, a pointer move), not yet as the Server's child behind a viewer. X11 input, Windows and the mesh path are proposed. Off by default. It builds on the [terminal](terminal.md) (same shape, same trust rules) and, for speed across machines, later on the [mesh](mesh.md).
 
 ## Problem
 
@@ -44,8 +44,10 @@ The **host helper** is one process per session that owns everything touching the
 | --- | --- | --- | --- | --- |
 | Linux, Wayland (first) | `linux_helper.py` (the system Python with PyGObject and GStreamer) | `xdg-desktop-portal` RemoteDesktop + ScreenCast, `pipewiresrc` | `vah264enc`, `x264enc`, `openh264enc`; `jpegenc` | the same portal session (`NotifyPointerMotionAbsolute`, `NotifyKeyboardKeycode`) |
 | Linux, X11 | the same helper | `ximagesrc` | the same | XTest (through the helper) |
-| macOS (second) | a small signed ScreenCaptureKit helper; until then `ffmpeg -f avfoundation` | ScreenCaptureKit | VideoToolbox | `CGEventPost` |
+| macOS (second) | `macos_helper.swift`, one Swift file compiled by the Xcode Command Line Tools' `swiftc` on first use (below) | ScreenCaptureKit (`SCStream` of the main display, cursor drawn in) | VideoToolbox (H.264 constrained baseline, low-latency rate control, bitrate changed on the running session); JPEG through ImageIO | `CGEvent` at the HID tap; typed text as Unicode key events |
 | Windows (later) | a helper started in the user's session | `ddagrab` | Media Foundation, NVENC, QSV, x264 | `SendInput` |
+
+**The macOS helper is built, not shipped.** The Server archive carries source only, so the first probe compiles `macos_helper.swift` with `swiftc -O -swift-version 5` into `<workspace>/run/desktop/macos-helper-<first 16 hex of the source's SHA-256>` (an atomic rename; concurrent callers share one build; a binary of an older source is removed). A Mac without the Command Line Tools reads "the Swift compiler (xcode-select --install)" in the status. The helper's `--probe` answers the permission preflights and the main display without a prompt; `--test-pattern` replaces the screen with synthetic frames through the same encoders and controls, which is what `macos.test.ts` drives. ScreenCaptureKit sends a frame only when the screen changes; while held the newest one is kept, not encoded, and sent on `go`, and a keyframe request or a mode change re-encodes the screen as it is, so a still screen answers them at once.
 
 Between viewer and host the socket takes the paths everything else across machines takes: local (the viewer's panel is the host's own), or through the hub over the connection channel ([Across machines](#across-machines)). Directly over the mesh comes later.
 
@@ -121,7 +123,7 @@ The helper's stdout carries records of 1 byte kind, 4 bytes length, payload: a f
 ## Permissions
 
 - **Wayland.** The first session shows the portal's dialog on the machine ("allow remote interaction and screen sharing"); someone at the machine must answer it. The helper asks with `persist_mode` 2 and keeps the `restore_token` the portal returns in `<workspace>/data/desktop/portal-token`; the token is good once, so each session stores the new one. Later sessions open without a dialog until the operator revokes it in GNOME's settings. A locked screen refuses the screencast: the session says so.
-- **macOS.** Screen Recording and Accessibility are granted to the *responsible* process, the one launchd started: the signed ai-space binary in an AI Space Desktop install, not a terminal it was set up from. An unsigned or ad-hoc build loses the grant when it changes. `setup` opens the two settings panes; the status reads them back. macOS 15 and later remind the person every few weeks that the program can record the screen.
+- **macOS.** Screen Recording and Accessibility are granted to the *responsible* process, the one launchd started: for the Server's LaunchAgent that is `bun` (`~/.bun/bin/bun`, or the `runtime/bun` of a release), not the compiled helper and not a terminal it was set up from; a session started from a terminal uses the terminal's grants. Only the owner grants them, at the machine, in System Settings → Privacy & Security → Screen & System Audio Recording and → Accessibility, and ai-space must be restarted afterwards. A program appears in those lists only after it asked, so the boot probe, when Screen Recording or Accessibility is missing, runs the helper's `--request-permissions` once (macOS shows its prompt the first time and lists `bun`); the status then says what to switch on. Without Screen Recording no session opens. Without Accessibility a session opens view only (`input: false`, `inputNeeds: "accessibility"` in the helper's `ready`). A `bun` that is replaced (an upgrade of Bun or of the release) may lose the grant. macOS 15 and later remind the person every few weeks that the program can record the screen. A locked Mac: whether ScreenCaptureKit delivers the lock screen, so that the viewer could type the password there, is not verified.
 - **Windows.** No grant, but no reach into an elevated window, the lock screen or UAC.
 
 ## Across machines
@@ -146,7 +148,7 @@ SPACE_DESKTOP_ENABLED=1            # off by default
 # SPACE_DESKTOP_MAX_SESSIONS=2     # open sessions plus unredeemed tickets
 ```
 
-A bad value is reported at boot and replaced by the default. Five wrong passphrases in a minute lock the check for a minute. At boot the host looks for its helper's requirements (on Linux: `/usr/bin/python3` with PyGObject, GStreamer, `pipewiresrc` or `ximagesrc`, and the first of `vah264enc`, `x264enc`, `openh264enc`) and reports what is missing in the status; with no H.264 encoder it offers pictures only.
+A bad value is reported at boot and replaced by the default. Five wrong passphrases in a minute lock the check for a minute. At boot the host looks for its helper's requirements (on Linux: `/usr/bin/python3` with PyGObject, GStreamer, `pipewiresrc` or `ximagesrc`, and the first of `vah264enc`, `x264enc`, `openh264enc`) and reports what is missing in the status; with no H.264 encoder it offers pictures only. On macOS it builds the helper (the Swift compiler), then reads the Screen Recording and Accessibility answers.
 
 ## Trust boundary
 
@@ -178,7 +180,8 @@ What the desktop does not do: record, screenshot, transfer files, carry sound, w
 ```
 src/space/desktop/   config.ts (SPACE_DESKTOP_*), probe.ts (the helper's requirements on this host),
                      helper.ts (start one helper, its record stream, its stdin), linux_helper.py (portal or X11,
-                     GStreamer pipeline with a valve, input), protocol.ts (frame header, shared with the viewer),
+                     GStreamer pipeline with a valve, input), macos_helper.swift (ScreenCaptureKit, VideoToolbox,
+                     JPEG, CGEvent), macos.ts (compile it on first use, its probe), protocol.ts (frame header, shared with the viewer),
                      service.ts (tickets, sessions, cap, idle, passphrase, pacing), store.ts (audit rows),
                      api.ts (routes, the hub bridge), desktop.test.ts (with a fake helper)
 src/space/peers/scopes.ts   the desktop routes under the new `desktop` scope
@@ -206,5 +209,5 @@ src/web/Desktop.tsx, desktop-player.ts   the viewer (decoders, canvas, input, ac
 1. **Wayland host, local viewer, pictures**: the portal, the restore token, input, the socket, pacing. Needs no installs.
 2. **Video** on the same host: `x264enc`, the SPS check, keyframes on request. Measure the delay locally and behind a 130 ms `tc netem`.
 3. **Peers over the channel**: the `desktop` scope, the four peer routes.
-4. **macOS host**: the ScreenCaptureKit helper, signing, the permission panes.
+4. **macOS host** (implemented): the ScreenCaptureKit and VideoToolbox helper compiled on first use, the permission requests and status. Still open: a session through a viewer with the Server's own `bun` granted, the lock screen, a step in `setup` that explains the grants.
 5. **X11 and Windows hosts**, **the mesh path**, the phone layout.
