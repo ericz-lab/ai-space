@@ -93,6 +93,12 @@ class MainActivity : ComponentActivity(), WebHost.Host {
         super.onPause()
     }
 
+    override fun onStop() {
+        // Not when the activity only restarts for a configuration change: the session goes on through a rotation.
+        if (!isChangingConfigurations) model.wentToBackground()
+        super.onStop()
+    }
+
     override fun onDestroy() {
         WebHost.detach(this)
         filesDone?.invoke(null)

@@ -268,6 +268,7 @@ private val builtinPages: List<Triple<String, Pair<String, String>, HubPage>> = 
     Triple("events", "Events" to "事件", HubPage.Events),
     Triple("packages", "Packages" to "应用包", HubPage.Packages),
     Triple("terminal", "Terminal" to "终端", HubPage.Terminal),
+    Triple("desktop", "Remote Desktop" to "远程桌面", HubPage.Desktop),
 )
 
 private val builtinEntries: List<CatalogueEntry> = builtinPages.map { (id, titles, _) ->

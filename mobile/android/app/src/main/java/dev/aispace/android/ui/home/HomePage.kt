@@ -290,7 +290,8 @@ private fun LibraryPage(env: HomeEnv, modifier: Modifier) {
 
 /** Everything the Space has, pinned or not. */
 private fun PageRows.library(catalogue: Catalogue, query: String, columns: Int) {
-    val apps = CatalogueSearch.filter(catalogue.apps, query)
+    // The panel's own tiles follow the apps, as the panel's library has them.
+    val apps = CatalogueSearch.filter(catalogue.apps + catalogue.builtins, query)
     val agents = CatalogueSearch.filter(catalogue.shownAgents, query)
     val widgets = catalogue.widgets.filter { CatalogueSearch.matches(Catalogue.entry(it), query) }
     if (apps.isNotEmpty()) {

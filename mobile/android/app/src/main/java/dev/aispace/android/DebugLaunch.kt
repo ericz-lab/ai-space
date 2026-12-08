@@ -21,7 +21,8 @@ import dev.aispace.android.ui.theme.Appearance
  *   aispace.screen_menu  1 opens the actions a long press on a screen brings up
  *   aispace.search       the search text on Home
  *   aispace.hub          a page of the Space: inbox | tasks | modelUsage | appUsage | appModels | events |
- *                        packages | terminal | chat, or chat:<agent key>
+ *                        packages | terminal | desktop | chat, or chat:<agent key>
+ *   aispace.desktop      with aispace.hub=desktop: connect to this machine (by name) two seconds later
  *   aispace.chat_send    with aispace.hub=chat:<agent key>: this message is sent three seconds later
  *   aispace.open_url     an aispace:// link, handled as if another app had opened it
  *   aispace.sign_out     1 signs the selected Space out two seconds later
@@ -88,9 +89,16 @@ object DebugLaunch {
                 "feedback" -> HubPage.Feedback
                 "clis" -> HubPage.MachineClis
                 "terminal" -> HubPage.Terminal
+                "desktop" -> HubPage.Desktop
                 "chat" -> HubPage.Chat(null)
                 else -> if (it.startsWith("chat:")) HubPage.Chat(it.removePrefix("chat:")) else null
             }
+        }
+        s("desktop")?.let { name ->
+            later.postDelayed({
+                val c = model.selected ?: return@postDelayed
+                model.desktop(c).connect(name)
+            }, 2000)
         }
         when (s("tab")) {
             "home" -> model.tab = MainTab.Home

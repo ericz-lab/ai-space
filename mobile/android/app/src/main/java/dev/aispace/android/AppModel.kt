@@ -36,6 +36,8 @@ import dev.aispace.android.live.OmniboxStore
 import dev.aispace.android.live.IconStore
 import dev.aispace.android.live.LoaderStatus
 import dev.aispace.android.live.SettingsLoader
+import dev.aispace.android.live.DeskPrefsText
+import dev.aispace.android.live.DesktopStore
 import dev.aispace.android.live.TerminalStore
 import dev.aispace.android.ui.theme.Appearance
 import dev.aispace.android.ui.theme.ThemePreset
@@ -92,6 +94,7 @@ sealed class HubPage {
     data object Feedback : HubPage()
     data object MachineClis : HubPage()
     data object Terminal : HubPage()
+    data object Desktop : HubPage()
     /** The agents to talk to, or one agent's conversation by its catalogue key. */
     data class Chat(val agent: String?) : HubPage()
 }
@@ -246,6 +249,7 @@ class AppModel(private val context: Context) {
     private val chats = HashMap<String, ChatStore>()
     private val omniboxes = HashMap<UUID, OmniboxStore>()
     private val terminals = HashMap<UUID, TerminalStore>()
+    private val desktops = HashMap<UUID, DesktopStore>()
     private val backdrops = HashMap<UUID, BackdropStore>()
     private val panels = HashMap<UUID, WebSession>()
     private val profiles = HashMap<UUID, SpaceProfile>()
@@ -451,6 +455,26 @@ class AppModel(private val context: Context) {
             TerminalStore(loader(connection).api, scope).also { it.openLink = { url -> openInBrowser(url) } }
         }
 
+    /**
+     * The Space's Remote Desktop on this phone. Its choices per machine are kept in the app's
+     * preferences per Space; a session lasts only while its page is on show and the app in front.
+     */
+    fun desktop(connection: Connection): DesktopStore {
+        val api = loader(connection).api
+        desktops[connection.id]?.let { if (it.api === api) return it else it.closeAll() }
+        val key = "desktopPrefs.${connection.id}"
+        val text = object : DeskPrefsText {
+            override fun read(): String? = prefs.getString(key, null)
+            override fun write(text: String) = prefs.edit().putString(key, text).apply()
+        }
+        return DesktopStore(api, scope, text).also { desktops[connection.id] = it }
+    }
+
+    /** The app went to the background: a remote screen is not watched from there, so its session ends. */
+    fun wentToBackground() {
+        for (d in desktops.values) d.leave()
+    }
+
     /** The artwork of the themes that have one, as this Space serves it. */
     fun backdrops(connection: Connection): BackdropStore =
         backdrops.getOrPut(connection.id) {
@@ -561,6 +585,7 @@ class AppModel(private val context: Context) {
         AppPaths.icons(connection.id).deleteRecursively()
         discardTabs(connection.id)
         terminals[connection.id]?.closeAll()
+        desktops[connection.id]?.closeAll()
         panels.remove(connection.id)?.stop()
         val loader = loaders[connection.id]
         loader?.forget()
@@ -616,6 +641,8 @@ class AppModel(private val context: Context) {
         AppPaths.backdrops(id).deleteRecursively()
         forgetChats(id)
         terminals.remove(id)?.closeAll()
+        desktops.remove(id)?.closeAll()
+        prefs.edit().remove("desktopPrefs.$id").apply()
         icons[id]?.clear()
         // A Space can be removed before its icon store has been opened in this launch.
         AppPaths.icons(id).deleteRecursively()
@@ -635,6 +662,7 @@ class AppModel(private val context: Context) {
 
     fun open(entry: CatalogueEntry) {
         val connection = selected ?: return
+        if (entry.kind == EntryKind.builtin) return openBuiltin(entry.ref)
         val url = entry.pageURL(connection.url)
         if (url == null) {
             // An agent has no page: it is talked to, on the machine chosen for it last time.
@@ -642,6 +670,19 @@ class AppModel(private val context: Context) {
             return
         }
         open(url, entry.displayTitle(), entry.key, connection)
+    }
+
+    /**
+     * One of the panel's own tiles ([dev.aispace.android.core.Builtins]): the page this client draws for
+     * it. A tile is drawn only for the ids mapped here.
+     */
+    fun openBuiltin(id: String) {
+        hubPage = when (id) {
+            "inbox" -> HubPage.Inbox
+            "terminal" -> HubPage.Terminal
+            "desktop" -> HubPage.Desktop
+            else -> return
+        }
     }
 
     /** A page of the Space opens in the app with the Space's session; any other address is the browser's. */

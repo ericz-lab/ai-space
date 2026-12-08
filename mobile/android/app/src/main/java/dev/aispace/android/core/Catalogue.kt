@@ -142,7 +142,10 @@ data class PeerStatus(
 
 /** What kind of thing a catalogue entry is; the name is the prefix of the panel's entry key. */
 enum class EntryKind {
-    app, agent, widget
+    app, agent, widget,
+
+    /** One of the panel's own tiles (`builtin:<id>`, [Builtins]): a page of the Space this client draws. */
+    builtin,
 }
 
 /** Whether an entry can be expected to answer. */
@@ -255,9 +258,11 @@ data class Catalogue(
     /** `SPACE_DOMAIN` when the Space routes app hostnames itself (docs/router.md). */
     val domain: String? = null,
     val fetchedAt: Instant = Times.distantPast,
+    /** The panel's own tiles this client draws ([Builtins]), with the Space's icons for them. */
+    val builtins: List<CatalogueEntry> = Builtins.entries(emptyMap()),
 ) {
     /** Every entry, each machine's variant of an agent included, for looking one up by its key. */
-    val entries: List<CatalogueEntry> get() = apps + agents + widgets.map { entry(it) }
+    val entries: List<CatalogueEntry> get() = apps + builtins + agents + widgets.map { entry(it) }
 
     /** The same agent on several machines, once ([AgentGroups]). */
     val agentGroups: List<AgentGroup> by lazy { AgentGroups.group(agents) }
@@ -317,6 +322,7 @@ data class Catalogue(
                 screens = screens,
                 domain = domain,
                 fetchedAt = payload.fetchedAt,
+                builtins = Builtins.entries(Builtins.icons(payload.apps)),
             )
         }
 

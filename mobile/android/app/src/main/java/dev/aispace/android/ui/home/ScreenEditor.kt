@@ -211,7 +211,7 @@ private fun EditorGroup(
                             IconButton(onClick = { delete(entry.key) }) {
                                 Icon(Icons.Filled.RemoveCircle, contentDescription = remove, tint = ThemeTokens.danger)
                             }
-                            EntryIcon(entry.icon, fallbackIcon(entry.kind), icons, size = 32.dp, isRound = entry.kind == EntryKind.agent)
+                            EntryIcon(entry.icon, fallbackIcon(entry), icons, size = 32.dp, isRound = entry.kind == EntryKind.agent)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Text(entry.displayTitle(), style = HomeType.body, color = t.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 entry.peer?.let { Text(it, style = HomeType.caption, color = t.secondaryText, maxLines = 1) }

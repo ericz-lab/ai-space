@@ -21,6 +21,10 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material.icons.outlined.CropSquare
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -61,11 +65,23 @@ import dev.aispace.android.ui.theme.AiTheme
 import dev.aispace.android.ui.theme.ThemeTokens
 import dev.aispace.android.ui.theme.borderlessGlass
 
-/** The symbol an entry shows while its icon loads: a person for an agent, a tile for anything else. */
+/** The symbol an entry shows while its icon loads: a person for an agent, the page's own for a built-in, a tile for anything else. */
+internal fun fallbackIcon(entry: CatalogueEntry): ImageVector = if (entry.kind == EntryKind.builtin) {
+    when (entry.ref) {
+        "inbox" -> Icons.Outlined.Inbox
+        "terminal" -> Icons.Outlined.Terminal
+        "desktop" -> Icons.Outlined.DesktopWindows
+        else -> Icons.Outlined.GridView
+    }
+} else {
+    fallbackIcon(entry.kind)
+}
+
 internal fun fallbackIcon(kind: EntryKind): ImageVector = when (kind) {
     EntryKind.agent -> Icons.Filled.Person
     EntryKind.widget -> Icons.Outlined.Widgets
     EntryKind.app -> Icons.Outlined.CropSquare
+    EntryKind.builtin -> Icons.Outlined.GridView
 }
 
 /**
@@ -109,7 +125,7 @@ internal fun EntryTile(
     ) {
         Box {
             EntryIcon(
-                entry.icon, fallbackIcon(entry.kind), icons,
+                entry.icon, fallbackIcon(entry), icons,
                 modifier = Modifier.alpha(if (dimmed) 0.5f else 1f),
                 isRound = entry.kind == EntryKind.agent,
             )
