@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -19,7 +20,9 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CropSquare
+import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.GridView
@@ -71,6 +74,8 @@ internal fun fallbackIcon(entry: CatalogueEntry): ImageVector = if (entry.kind =
         "inbox" -> Icons.Outlined.Inbox
         "terminal" -> Icons.Outlined.Terminal
         "desktop" -> Icons.Outlined.DesktopWindows
+        "store" -> Icons.Outlined.Storefront
+        "shortcuts" -> Icons.Outlined.Bolt
         else -> Icons.Outlined.GridView
     }
 } else {
@@ -97,11 +102,13 @@ internal fun EntryTile(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
+    /** A count over the icon (the App Store's updates), with what it counts for TalkBack. */
+    badge: Pair<Int, String>? = null,
 ) {
     val t = AiTheme.tokens
     val title = entry.displayTitle()
     val note = tileNote(entry)
-    val state = tileState(entry, note)
+    val state = listOfNotNull(tileState(entry, note).takeIf { it.isNotEmpty() }, badge?.second).joinToString(", ")
     val dimmed = entry.reach == Reach.peerOffline || entry.reach == Reach.paused
     // Over the dark versions of drawn artwork a name gets an edge in the ground colour to stay
     // readable; the light versions are pale enough for the text colour alone (design-guidelines.md
@@ -130,6 +137,7 @@ internal fun EntryTile(
                 isRound = entry.kind == EntryKind.agent,
             )
             TileBadge(entry.reach, Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp))
+            if (badge != null && badge.first > 0) CountBadge(badge.first, Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp))
         }
         Text(
             title,
@@ -174,6 +182,19 @@ private fun TileBadge(reach: Reach, modifier: Modifier) {
         Reach.peerOffline -> BadgeSymbol(Icons.Filled.WifiOff, modifier)
         Reach.paused -> BadgeSymbol(Icons.Filled.Pause, modifier)
         else -> {}
+    }
+}
+
+/** A number on a tile's corner, as the panel's tile badge. */
+@Composable
+private fun CountBadge(n: Int, modifier: Modifier) {
+    val t = AiTheme.tokens
+    Box(
+        modifier.defaultMinSize(minWidth = 20.dp, minHeight = 20.dp).background(ThemeTokens.danger, CircleShape).border(2.dp, t.solid, CircleShape)
+            .padding(horizontal = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(if (n > 99) "99+" else n.toString(), color = Color.White, style = HomeType.caption2, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 

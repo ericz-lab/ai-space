@@ -21,7 +21,9 @@ import dev.aispace.android.ui.theme.Appearance
  *   aispace.screen_menu  1 opens the actions a long press on a screen brings up
  *   aispace.search       the search text on Home
  *   aispace.hub          a page of the Space: inbox | tasks | modelUsage | appUsage | appModels | events |
- *                        packages | terminal | desktop | chat, or chat:<agent key>
+ *                        packages | terminal | desktop | store | shortcuts | chat, or chat:<agent key>,
+ *                        or store:<app> for an app's details in the App Store
+ *   aispace.add_app      1 opens the add-app dialog for the screen on show
  *   aispace.desktop      with aispace.hub=desktop: connect to this machine (by name) two seconds later
  *   aispace.chat_send    with aispace.hub=chat:<agent key>: this message is sent three seconds later
  *   aispace.open_url     an aispace:// link, handled as if another app had opened it
@@ -90,8 +92,14 @@ object DebugLaunch {
                 "clis" -> HubPage.MachineClis
                 "terminal" -> HubPage.Terminal
                 "desktop" -> HubPage.Desktop
+                "store" -> HubPage.Store()
+                "shortcuts" -> HubPage.Shortcuts
                 "chat" -> HubPage.Chat(null)
-                else -> if (it.startsWith("chat:")) HubPage.Chat(it.removePrefix("chat:")) else null
+                else -> when {
+                    it.startsWith("chat:") -> HubPage.Chat(it.removePrefix("chat:"))
+                    it.startsWith("store:") -> HubPage.Store(it.removePrefix("store:"))
+                    else -> null
+                }
             }
         }
         s("desktop")?.let { name ->
@@ -106,6 +114,7 @@ object DebugLaunch {
             "settings" -> model.tab = MainTab.Settings
             "web" -> model.openWebPanel()
         }
+        if (s("add_app") == "1") model.addingApp = model.homePage
         if (s("log_external") == "1") model.openInBrowser = { Log.i(TAG, "to the browser $it") }
         s("page_js")?.let { js ->
             later.postDelayed({

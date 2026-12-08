@@ -7,6 +7,7 @@ import android.content.SharedPreferences
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.pm.ShortcutInfoCompat
@@ -15,6 +16,11 @@ import androidx.core.graphics.drawable.IconCompat
 import dev.aispace.android.core.AgentGroups
 import dev.aispace.android.core.CatalogueCache
 import dev.aispace.android.core.CatalogueEntry
+import dev.aispace.android.core.CreatedApp
+import dev.aispace.android.core.StoreRules
+import dev.aispace.android.live.AppAdmin
+import dev.aispace.android.live.CatalogChange
+import dev.aispace.android.live.CatalogStore
 import dev.aispace.android.core.ChatRoute
 import dev.aispace.android.core.Connection
 import dev.aispace.android.core.ConnectionRules
@@ -95,6 +101,9 @@ sealed class HubPage {
     data object MachineClis : HubPage()
     data object Terminal : HubPage()
     data object Desktop : HubPage()
+    /** The App Store, on an app's details when [app] names one. */
+    data class Store(val app: String? = null) : HubPage()
+    data object Shortcuts : HubPage()
     /** The agents to talk to, or one agent's conversation by its catalogue key. */
     data class Chat(val agent: String?) : HubPage()
 }
@@ -395,6 +404,8 @@ class AppModel(private val context: Context) {
             icons[connection.id]?.retryFailed()
             backdrops[connection.id]?.retryFailed()
             publishQuickActions()
+            refreshStoreUpdates(connection)
+            askOffers(connection)
             val pending = pendingLink
             if (pending != null && pending.second == connection.id) {
                 pendingLink = null
@@ -581,6 +592,9 @@ class AppModel(private val context: Context) {
         val profile = profile(connection.id)
         forgetChats(connection.id)
         omniboxes[connection.id]?.clear()
+        catalogs.remove(connection.id)?.dismissAsks()
+        storeUpdates.remove(connection.id)
+        storeOffers.remove(connection.id)
         icons[connection.id]?.clear()
         AppPaths.icons(connection.id).deleteRecursively()
         discardTabs(connection.id)
@@ -634,6 +648,10 @@ class AppModel(private val context: Context) {
     private fun discard(id: UUID) {
         discardTabs(id)
         omniboxes.remove(id)?.clear()
+        catalogs.remove(id)?.dismissAsks()
+        storeUpdates.remove(id)
+        storeOffers.remove(id)
+        prefs.edit().remove("${StoreRules.WELCOME_KEY}.$id").apply()
         panels.remove(id)?.stop()
         loaders.remove(id)?.forget()
         settings.remove(id)
@@ -681,8 +699,111 @@ class AppModel(private val context: Context) {
             "inbox" -> HubPage.Inbox
             "terminal" -> HubPage.Terminal
             "desktop" -> HubPage.Desktop
+            "store" -> HubPage.Store()
+            "shortcuts" -> HubPage.Shortcuts
             else -> return
         }
+    }
+
+    // The App Store around its page: the tile's badge, the first-use card, adding and uninstalling apps
+
+    /** Installed apps with a newer release, per Space (`GET /api/app-catalog/updates`): the Store tile's badge. */
+    val storeUpdates = mutableStateMapOf<UUID, Int>()
+
+    /** Catalog apps a Space with none of them could install, per Space: the first screen's first-use card. */
+    val storeOffers = mutableStateMapOf<UUID, Int>()
+    private val offersAsked = HashSet<UUID>()
+
+    /** The add-app dialog, opened on the screen its app is pinned to. */
+    var addingApp by mutableStateOf<String?>(null)
+
+    /** The app whose uninstall is being confirmed, from a tile's long-press menu. */
+    var uninstalling by mutableStateOf<CatalogueEntry?>(null)
+
+    fun admin(connection: Connection): AppAdmin = AppAdmin(loader(connection).api)
+
+    private val catalogs = HashMap<UUID, CatalogStore>()
+
+    /** The App Store's catalog and its changes, kept while the app runs: a change under way outlives its page. */
+    fun catalog(connection: Connection): CatalogStore {
+        val api = loader(connection).api
+        catalogs[connection.id]?.let { if (it.api === api) return it }
+        return CatalogStore(api, scope).also {
+            it.onChange = { change -> storeChanged(connection, change) }
+            catalogs[connection.id] = it
+        }
+    }
+
+    /** Counts the updates again; a Space that cannot say keeps no badge. */
+    fun refreshStoreUpdates(connection: Connection) {
+        scope.launch {
+            val n = try { admin(connection).updates() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            if (n == null) storeUpdates.remove(connection.id) else storeUpdates[connection.id] = n
+        }
+    }
+
+    /** Asks once per launch whether the first-use card has anything to offer, unless it was put away. */
+    private fun askOffers(connection: Connection) {
+        if (prefs.getBoolean("${StoreRules.WELCOME_KEY}.${connection.id}", false) || !offersAsked.add(connection.id)) return
+        scope.launch {
+            val n = try { admin(connection).welcomeOffers() } catch (e: CancellationException) { throw e } catch (_: Exception) { 0 }
+            storeOffers[connection.id] = n
+            if (n == 0) offersAsked.remove(connection.id)
+        }
+    }
+
+    /** "Not now": the first-use card stays away on this phone for this Space. */
+    fun dismissOffers(connection: Connection) {
+        storeOffers.remove(connection.id)
+        prefs.edit().putBoolean("${StoreRules.WELCOME_KEY}.${connection.id}", true).apply()
+    }
+
+    /** The App Store, from the first-use card or the add-app dialog. */
+    fun openStore(connection: Connection) {
+        storeOffers.remove(connection.id)
+        addingApp = null
+        hubPage = HubPage.Store()
+    }
+
+    /**
+     * After a change in the store: an app installed from it lands on the home screen, where it can be
+     * found again; every change reads the catalogue and the updates again.
+     */
+    fun storeChanged(connection: Connection, change: CatalogChange) {
+        if (change.action == "installed") pinToHome(connection, "app:${change.app}")
+        loaders[connection.id]?.let { l -> scope.launch { l.refresh() } }
+        refreshStoreUpdates(connection)
+    }
+
+    private fun pinToHome(connection: Connection, key: String, screen: String = Screens.home) {
+        if (!screens.isPinned(key, connection.id, screen)) screens.edit(connection.id) { Screens.pin(it, screen, key) }
+    }
+
+    /** A link app was added: pinned to the screen the dialog was opened on, the catalogue read again. */
+    fun appAdded(connection: Connection, app: String?, screen: String?) {
+        if (app != null && screen != null) pinToHome(connection, "app:$app", screen)
+        loaders[connection.id]?.let { l -> scope.launch { l.refresh() } }
+    }
+
+    /**
+     * A new app was made from the template: pinned, the catalogue read again, and Space Assistant
+     * asked to build what was described (docs/app-studio.md).
+     */
+    fun appCreated(connection: Connection, made: CreatedApp, screen: String?, ask: String) {
+        appAdded(connection, made.app, screen)
+        val base = ChatRoute.base("space/assistant", null) ?: return
+        val chat = chat(connection, base)
+        if (!chat.isRunning) {
+            chat.newChat(keepComposer = true)
+            chat.send(ask, intentID = null, timezone = java.util.TimeZone.getDefault().id)
+        }
+        hubPage = HubPage.Chat("agent:space/assistant")
+    }
+
+    /** An app opened from the store's page: the page closes, then the app opens as from its tile. */
+    fun openFromStore(connection: Connection, name: String) {
+        val entry = loaders[connection.id]?.catalogue?.value?.apps?.firstOrNull { it.ref == name && it.peer == null } ?: return
+        afterHub { open(entry) }
     }
 
     /** A page of the Space opens in the app with the Space's session; any other address is the browser's. */

@@ -7,6 +7,8 @@ import dev.aispace.android.core.Hub
 import dev.aispace.android.core.JSONValue
 import dev.aispace.android.core.JsonReader
 import dev.aispace.android.core.ShortcutAction
+import dev.aispace.android.core.ShortcutGuess
+import dev.aispace.android.core.ShortcutRules
 import dev.aispace.android.core.ShortcutResolution
 import dev.aispace.android.core.ShortcutResult
 import dev.aispace.android.core.ShortcutRun
@@ -50,7 +52,18 @@ class OmniboxStore(
         private set
     var error by mutableStateOf<String?>(null)
 
+    /** The model's reading of [guessText] (docs/shortcuts.md#model-interpretation); null for none. */
+    var guess by mutableStateOf<ShortcutGuess?>(null)
+        private set
+    /** The text [guess] answers; a different text means it is not this text's. */
+    var guessText by mutableStateOf<String?>(null)
+        private set
+    /** The model is reading the text now. */
+    var guessing by mutableStateOf(false)
+        private set
+
     private var generation = 0
+    private var guessGeneration = 0
     private val previews = HashMap<String, Pair<Long, ShortcutResult>>()
 
     fun clear() {
@@ -61,6 +74,38 @@ class OmniboxStore(
         error = null
         resolving = false
         previews.clear()
+        guessGeneration += 1
+        guess = null
+        guessText = null
+        guessing = false
+    }
+
+    /**
+     * The model's reading of a longer sentence, beside [resolve] and never instead of it: asked
+     * 600 ms after typing stops. A newer text, or the caller going away, cancels the request, which
+     * cancels the model call on the Space. A failure is no suggestion; nothing is said about it.
+     */
+    suspend fun interpret(text: String) {
+        guessGeneration += 1
+        val generation = guessGeneration
+        guess = null
+        guessText = null
+        guessing = ShortcutRules.wantsInterpretation(text)
+        if (!guessing) return
+        fun current() = generation == guessGeneration
+        try {
+            delay(ShortcutRules.GUESS_DELAY_MS)
+            val answer = ShortcutGuess.of(send("/api/shortcuts/interpret", ShortcutRules.interpretBody(text, zone())))
+            if (!current()) return
+            guess = answer
+            guessText = text
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (current()) guessText = text
+        } finally {
+            if (current()) guessing = false
+        }
     }
 
     /** Resolves [text] after a short pause; a newer call, or the caller going away, drops the answer. */
@@ -119,27 +164,60 @@ class ShortcutExecution(
     private val scope: CoroutineScope,
     private val send: suspend (String, JSONObject) -> String = { path, body -> api.send("POST", path, body) },
     private val get: suspend (String) -> String = { path -> api.text(path) },
+    /** A run made earlier (the Shortcuts page's recent runs): followed while it runs, and retried. */
+    initial: ShortcutRun? = null,
+    /** Told of each new state of the run (the page's list shows it at once). */
+    private val onRun: (ShortcutRun) -> Unit = {},
 ) {
-    val timezone: String = zone()
+    val timezone: String = initial?.timezone ?: zone()
     var values by mutableStateOf(action?.initial(args) ?: emptyMap())
-    var run by mutableStateOf<ShortcutRun?>(null)
+    var run by mutableStateOf(initial)
         private set
     var busy by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
         private set
-    private val requestID = UUID.randomUUID().toString()
+    private var requestID = UUID.randomUUID().toString()
     private var submittedBody by mutableStateOf<JSONObject?>(null)
     private var work: Job? = null
 
-    val hasSubmitted: Boolean get() = submittedBody != null
-    val canSubmit: Boolean get() = !busy && run == null && action?.available == true && action.valid(values)
+    init {
+        if (initial?.status == "running") work = scope.launch { followSafely() }
+    }
+
+    /** A body is out (and kept for a resend), or a run came of it. */
+    val hasSubmitted: Boolean get() = submittedBody != null || run != null
+
+    /**
+     * Whether the form's button is shown: before a run, after a failed one, and always for a read; a
+     * write or a task that went through is not offered again from the same form ("New" starts over).
+     */
+    val offersSubmit: Boolean
+        get() {
+            val run = run ?: return true
+            return run.status == "error" || action?.effect == "read"
+        }
+
+    /** The form can be changed: nothing is out, and no write or task went through. */
+    val editable: Boolean get() = !busy && submittedBody == null && offersSubmit && run?.status != "running"
+
+    val canSubmit: Boolean
+        get() = !busy && offersSubmit && run?.status != "running" && action?.available == true && action.valid(values)
     val canRetry: Boolean
         get() {
             val run = run ?: return false
             if (busy || run.effect == "run") return false
             return run.status == "error" || (run.status == "unknown" && action?.idempotent == true)
         }
+
+    /** "New": the form again, for another run of the same action. */
+    fun reset() {
+        if (busy || run?.status == "running") return
+        run = null
+        error = null
+        submittedBody = null
+        requestID = UUID.randomUUID().toString()
+    }
 
     fun submit() {
         val action = action ?: return
@@ -165,7 +243,12 @@ class ShortcutExecution(
         error = null
         work = scope.launch {
             try {
-                run = Hub.decode(send(path, body), runReader)
+                val made = Hub.decode(send(path, body), runReader)
+                run = made
+                onRun(made)
+                // The next submission is a new one: a run came of this body.
+                submittedBody = null
+                requestID = UUID.randomUUID().toString()
                 follow()
             } catch (e: CancellationException) {
                 throw e
@@ -184,7 +267,19 @@ class ShortcutExecution(
             val current = run ?: return
             if (current.status != "running") return
             delay(1500)
-            run = Hub.decode(get("/api/shortcuts/runs/${current.id}"), runReader)
+            val next = Hub.decode(get("/api/shortcuts/runs/${current.id}"), runReader)
+            run = next
+            onRun(next)
+        }
+    }
+
+    private suspend fun followSafely() {
+        try {
+            follow()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = HubStore.message(e)
         }
     }
 

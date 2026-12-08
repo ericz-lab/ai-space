@@ -107,7 +107,7 @@ import java.util.Locale
 
 /**
  * A page of the Space drawn by the app from the Space's own routes, over the tabs: what the web
- * panel keeps under Settings, the inbox, the chat, the terminal and Remote Desktop. It sits in a cover, outside
+ * panel keeps under Settings, the inbox, the chat, the terminal, Remote Desktop, the App Store and Shortcuts. It sits in a cover, outside
  * the pager, with its own back stack so its rows can lead further in; the system's back pops that
  * stack, then closes the cover through [onClose].
  */
@@ -119,7 +119,7 @@ fun HubCover(model: AppModel, connection: Connection, page: HubPage, loader: Cat
     BackHandler { nav.back() }
     // The chat and the pages the panel keeps inside its settings sit on the same translucent sheet;
     // the inbox and the terminal are panels of their own, on the ground.
-    val sheet = page != HubPage.Inbox && page != HubPage.Terminal && page != HubPage.Desktop
+    val sheet = page != HubPage.Inbox && page != HubPage.Terminal && page != HubPage.Desktop && page !is HubPage.Store && page != HubPage.Shortcuts
     CompositionLocalProvider(LocalHubNav provides nav, LocalOnSheet provides sheet) {
         Box(Modifier.fillMaxSize().then(if (sheet) Modifier else Modifier.background(AiTheme.tokens.ground))) {
             if (sheet) Sheet(artwork)
@@ -139,6 +139,8 @@ fun HubCover(model: AppModel, connection: Connection, page: HubPage, loader: Cat
                 HubPage.MachineClis -> MachineClisPage(api)
                 HubPage.Terminal -> TerminalPage(model.terminal(connection))
                 HubPage.Desktop -> DesktopPage(model.desktop(connection))
+                is HubPage.Store -> StorePage(model, connection, loader, icons, page.app)
+                HubPage.Shortcuts -> ShortcutsPage(model, connection, api)
                 is HubPage.Chat -> {
                     val catalogue by loader.catalogue.collectAsState()
                     val shown = page.agent?.let { key -> AgentChat(model, connection, catalogue, key, icons) { model.hubPage = HubPage.Chat(it.key) } }
@@ -158,6 +160,8 @@ internal sealed class HubDest {
     data object Capabilities : HubDest()
     data class Inbox(val item: InboxThread) : HubDest()
     data class Agent(val key: String) : HubDest()
+    /** An app's details in the App Store. */
+    data class StoreApp(val name: String) : HubDest()
 }
 
 /** The cover's back stack; empty is the page itself. */

@@ -233,6 +233,8 @@ fun MainTabs(model: AppModel, connection: Connection) {
     }
 
     if (model.showingScreenMenu) ScreenMenu(model, connection, all.map { it.id }, hasCatalogue = catalogue != null)
+    model.addingApp?.let { screen -> AddAppSheet(model, connection, screen) }
+    model.uninstalling?.let { entry -> UninstallDialog(model, connection, entry) }
     if (model.confirmingDeleteScreen) {
         AlertDialog(
             onDismissRequest = { model.confirmingDeleteScreen = false },
@@ -301,6 +303,10 @@ private fun ScreenMenu(model: AppModel, connection: Connection, ids: List<String
                 title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = t.secondaryText, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
             )
+            MenuRow(stringResource(R.string.add_title)) {
+                close()
+                model.addingApp = model.homePage
+            }
             MenuRow(stringResource(R.string.shell_new_screen), enabled = ids.size < Screens.limit) {
                 close()
                 model.addScreen(connection)
