@@ -156,7 +156,7 @@ fun HubCover(model: AppModel, connection: Connection, page: HubPage, loader: Cat
 
 /** Where a row of a page leads, inside the cover. */
 internal sealed class HubDest {
-    data class Task(val id: String) : HubDest()
+    data class Task(val id: String, val peer: String? = null) : HubDest()
     data class Event(val event: SpaceEvent) : HubDest()
     data object Capabilities : HubDest()
     data class Inbox(val item: InboxThread) : HubDest()

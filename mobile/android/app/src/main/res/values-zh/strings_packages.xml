@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tasks across machines and the Packages page (src/web/Tasks.tsx, src/web/Packages.tsx; wording from src/web/messages.ts). -->
+<resources>
+    <string name="tasks_none_here">没有定时任务。</string>
+    <string name="tasks_peer_old">%1$s 的 core 版本较旧，更新后才会在这里列出它的任务。</string>
+</resources>

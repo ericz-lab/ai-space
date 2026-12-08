@@ -39,8 +39,6 @@ import dev.aispace.android.core.SpaceApiError
 import dev.aispace.android.core.SpaceEvent
 import dev.aispace.android.core.SpaceLink
 import dev.aispace.android.core.SpacePath
-import dev.aispace.android.core.SpaceTask
-import dev.aispace.android.core.TaskRun
 import dev.aispace.android.core.obj
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -191,61 +189,6 @@ open class HubStore(val api: SpaceApi, protected val scope: CoroutineScope) {
         /** A route's answer as a [T], or null when it does not decode. */
         internal fun <T> decodeOrNull(text: String, reader: JsonReader<T>): T? =
             try { Hub.decode(text, reader) } catch (e: Exception) { null }
-    }
-}
-
-class TasksStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) {
-    var tasks by mutableStateOf<List<SpaceTask>>(emptyList())
-        private set
-    var options by mutableStateOf<List<ModelChoice>>(emptyList())
-        private set
-    var runs by mutableStateOf<Map<String, List<TaskRun>>>(emptyMap())
-        private set
-    var runErrors by mutableStateOf<Map<String, String>>(emptyMap())
-        private set
-
-    override suspend fun load() {
-        if (options.isEmpty()) {
-            scope.launch {
-                val text = try { api.text("/api/tasks/models") } catch (e: CancellationException) { throw e } catch (e: Exception) { return@launch }
-                options = try { Hub.rows("models", text, ModelChoice) } catch (e: Exception) { emptyList() }
-            }
-        }
-        coroutineScope {
-            val names = async { fetchLabels() }
-            val fresh = Hub.rows("tasks", api.text("/api/tasks"), SpaceTask)
-            names.await()
-            tasks = fresh
-        }
-    }
-
-    /** The tasks by app, apps by title, tasks by name. */
-    val groups: List<Pair<String, List<SpaceTask>>>
-        get() = tasks.groupBy { it.app }
-            .map { (app, list) -> app to list.sortedBy { it.name } }
-            .sortedWith { a, b -> HubStore.titleOrder.compare(title(a.first), title(b.first)) }
-
-    fun task(id: String): SpaceTask? = tasks.firstOrNull { it.id == id }
-
-    suspend fun loadRuns(id: String) {
-        try {
-            val rows = Hub.rows("runs", api.text("/api/tasks/${SpacePath.escape(id)}/runs?limit=20"), TaskRun)
-            runs = runs + (id to rows)
-            runErrors = runErrors - id
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            runErrors = runErrors + (id to HubStore.message(e))
-        }
-    }
-
-    /** Sets the model the task runs on from its next run, or returns it to its default with null. */
-    suspend fun setModel(id: String, value: String?) {
-        save {
-            val answer = api.send("PATCH", "/api/panel/tasks/${SpacePath.escape(id)}/model", JSONObject().put("model", value ?: JSONObject.NULL))
-            val fresh = HubStore.decodeOrNull(answer, JsonReader<SpaceTask> { o -> o.obj("task")?.let { SpaceTask.from(it) } })
-            if (fresh != null) tasks = tasks.map { if (it.id == id) fresh else it }
-        }
     }
 }
 
