@@ -13,23 +13,17 @@ import dev.aispace.android.core.ChatStep
 import dev.aispace.android.core.ChatStepKind
 import dev.aispace.android.core.ChatStored
 import dev.aispace.android.core.Hub
-import dev.aispace.android.core.SSEMessage
 import dev.aispace.android.core.ShownCard
 import dev.aispace.android.core.SpaceApi
-import dev.aispace.android.core.SpaceApiError
 import dev.aispace.android.core.SpacePath
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONObject
-import java.io.IOException
 import java.util.UUID
 
 /**
@@ -350,14 +344,11 @@ class ChatStore(
 
     private suspend fun follow(turn: QueuedTurn, index: Int, generation: Int) {
         var reply = ChatReply()
-        var lastSeq = 0
-        var tries = 0
         val body = JSONObject().put("message", turn.text).put("interactive", true)
         if (turn.images.isNotEmpty()) body.put("images", ChatImage.array(turn.images))
         turn.intentID?.let { body.put("intentId", it) }
         turn.timezone?.let { body.put("timezone", it) }
         sessionID?.let { body.put("sessionId", it) }
-        fun entered(): String = shown(reply)
         fun show() {
             if (generation != this.generation) return
             val list = bubbles
@@ -368,7 +359,7 @@ class ChatStore(
             }
             bubbles = list.toMutableList().also {
                 it[index] = it[index].copy(
-                    text = entered(),
+                    text = shown(reply),
                     tools = reply.tools,
                     activity = reply.activity,
                     steps = reply.steps,
@@ -383,42 +374,10 @@ class ChatStore(
             runID = first.runId
             // Stop was pressed before the Space named the run: send it now that it has.
             if (stopRequested && generation == this.generation) first.runId?.let { sendStop(it) }
-            var stream: Flow<SSEMessage>? = first.messages
-            while (!reply.finished) {
-                try {
-                    if (stream == null) {
-                        val run = runID
-                        if (run == null || tries >= RECONNECTS) {
-                            reply = reply.copy(note = HubText.get(R.string.chat_connection_lost))
-                            break
-                        }
-                        reply = reply.copy(activity = ChatActivity.Reconnecting)
-                        show()
-                        delay(1000L shl tries)
-                        tries += 1
-                        stream = api.events("GET", "$base/runs/${SpacePath.escape(run)}/events?after=$lastSeq").messages
-                    }
-                    stream.first { message ->
-                        // A reopened stream may replay what was already applied.
-                        val seq = message.id
-                        if (seq != null && seq <= lastSeq) return@first false
-                        seq?.let { lastSeq = it }
-                        // The limit is on reconnects in a row, not over a long turn.
-                        tries = 0
-                        reply = reply.applying(message.data)
-                        show()
-                        reply.finished
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // Retry a broken stream or a transient failure opening its replacement.
-                    // Never repeat the POST: the Space may already be executing that turn.
-                    val transient = e is IOException || e is NoSuchElementException ||
-                        (e is SpaceApiError.Http && (e.code == 408 || e.code == 429 || e.code in 500..599))
-                    if (!transient) throw e
-                }
-                stream = null
+            // Never repeat the POST: the Space may already be executing that turn.
+            reply = RunFollow.follow(api, base, { runID }, first.messages, HubText.get(R.string.chat_connection_lost), reply) {
+                reply = it
+                show()
             }
         } catch (e: CancellationException) {
             // Cancelled (the Space was removed): end the turn as it stands, then stop.
@@ -526,7 +485,4 @@ class ChatStore(
     private fun note(reply: ChatReply): String? =
         listOfNotNull(reply.note, if (reply.stopped) HubText.get(R.string.chat_stopped) else null).joinToString("\n\n").ifEmpty { null }
 
-    private companion object {
-        const val RECONNECTS = 5
-    }
 }
