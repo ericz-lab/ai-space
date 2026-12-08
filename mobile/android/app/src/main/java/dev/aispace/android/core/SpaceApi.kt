@@ -205,6 +205,20 @@ class SpaceApi(
     }
 
     /**
+     * Bytes as the whole body (a package, `POST /api/panel/packages`), with [headers]; the bare
+     * answer, as [answer] gives it. A write, so it names the Space's origin; read with the slow
+     * client's patience, since the Space answers once the package is installed.
+     */
+    suspend fun answerBytes(method: String, path: String, data: ByteArray, contentType: String, headers: Map<String, String> = emptyMap()): Answer {
+        val b = request(method, path).newBuilder().method(method, data.toRequestBody(contentType.toMediaType()))
+        ConnectionRules.originHeader(url(path))?.let { b.header("Origin", it) }
+        for ((name, value) in headers) b.header(name, value)
+        val r = fetch(slowClient, b.build())
+        if (r.finalUrl != null && !ConnectionRules.sameOrigin(r.finalUrl, base)) throw SpaceApiError.AuthenticationRequired
+        return Answer(r.status, String(r.body, StandardCharsets.UTF_8))
+    }
+
+    /**
      * A file as `multipart/form-data`, with plain [fields] before it (`POST /api/voice/transcribe`);
      * the answer's text. A write, so it names the Space's origin. Read with the event streams'
      * patience: a cold transcriber loads its model before it answers.

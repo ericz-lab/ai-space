@@ -31,14 +31,11 @@ import dev.aispace.android.core.int
 import dev.aispace.android.core.ModelCall
 import dev.aispace.android.core.ModelChoice
 import dev.aispace.android.core.ModelUsage
-import dev.aispace.android.core.PackageCatalogue
 import dev.aispace.android.core.PeerAppModels
 import dev.aispace.android.core.PeerStatus
 import dev.aispace.android.core.SpaceApi
 import dev.aispace.android.core.SpaceApiError
 import dev.aispace.android.core.SpaceEvent
-import dev.aispace.android.core.SpaceLink
-import dev.aispace.android.core.SpacePath
 import dev.aispace.android.core.obj
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -398,32 +395,6 @@ class EventsStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) {
         } catch (e: Exception) {
             deliveryErrors = deliveryErrors + (id to HubStore.message(e))
         }
-    }
-}
-
-class PackagesStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) {
-    var catalogue by mutableStateOf<PackageCatalogue?>(null)
-        private set
-    var links by mutableStateOf<List<SpaceLink>>(emptyList())
-        private set
-
-    override suspend fun load() {
-        catalogue = Hub.decode(api.text("/api/panel/package-catalogue"), PackageCatalogue)
-        val data = try { api.text("/api/panel/connections") } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
-        if (data != null) links = try { Hub.rows("connections", data, SpaceLink) } catch (e: Exception) { emptyList() }
-    }
-
-    /** Turns a connection on or off. The connection itself stays. */
-    suspend fun setEnabled(link: SpaceLink, on: Boolean) {
-        save { api.send("PATCH", "/api/panel/connections/${SpacePath.escape(link.id)}", JSONObject().put("enabled", on)) }
-        refresh()
-    }
-
-    /** Shares one of this Space's packages over a connection, or stops sharing it. */
-    suspend fun setShared(link: SpaceLink, app: String, on: Boolean) {
-        val apps = (link.apps ?: emptyList()).filter { it != app } + (if (on) listOf(app) else emptyList())
-        save { api.send("PATCH", "/api/panel/connections/${SpacePath.escape(link.id)}", JSONObject().put("apps", JSONArray(apps))) }
-        refresh()
     }
 }
 
