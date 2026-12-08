@@ -894,6 +894,16 @@ struct SpaceLink: Decodable, Hashable, Identifiable {
     var alias: String?
     var remoteName: String?
     var peer: Peer?
+    /// `fallback` while the connection runs over its fallback address, which `fallback` names.
+    var via: String?
+    var fallback: String?
+    /// The mesh node its endpoint is, and how traffic goes there now.
+    var mesh: Mesh?
+
+    struct Mesh: Decodable, Hashable {
+        var node: String?
+        var path: MeshPath?
+    }
 
     /// What the other Space is called here, as the web panel names it: the alias, the name it
     /// gives itself, its peer name, or the start of its id.

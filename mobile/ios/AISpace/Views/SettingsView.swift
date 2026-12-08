@@ -119,8 +119,6 @@ struct SettingsSectionPage: View {
     @ObservedObject var settings: SettingsLoader
     let icons: IconStore
     let section: SettingsSection
-    /// The status rows, shown first as on the panel, where the section has a page of its own.
-    @State private var statusOpen = true
     /// The saved Space whose row is swiped open, so only one is open at a time.
     @State private var swipedSpace: UUID?
 
@@ -136,7 +134,7 @@ struct SettingsSectionPage: View {
                 case .automation: automation
                 case .feedback: FeedbackCards(api: loader.api)
                 case .usage: usage
-                case .status: status
+                case .status: StatusCards(loader: loader, settings: settings, icons: icons)
                 case .packages: packages
                 case .account: account
                 }
@@ -342,92 +340,6 @@ struct SettingsSectionPage: View {
         }
     }
 
-    // MARK: Status
-
-    /// The panel's Status: the peers, services and backups folded into one summary line with a
-    /// tally of what is wrong (a service or peer down, a backup gone stale), their rows under it.
-    @ViewBuilder private var status: some View {
-        let peers = loader.catalogue?.peers ?? []
-        SectionCards {
-            SettingsCard {
-                Button { withAnimation(.easeOut(duration: 0.15)) { statusOpen.toggle() } } label: {
-                    HStack(spacing: 8) {
-                        Text(verbatim: summary(peers: peers)).lineLimit(2)
-                        Spacer(minLength: 8)
-                        if let s = settings.settings, loader.status == .ok {
-                            let problems = s.services.filter { $0.state == .down }.count + peers.filter(\.isOffline).count
-                                + s.backups.filter { $0.state == .stale }.count
-                            HStack(spacing: 6) {
-                                Dot(color: problems == 0 ? Theme.success : Theme.danger, size: 8)
-                                Text(problems == 0 ? String(localized: "all ok") : String(localized: "\(problems) issues"))
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        } else if settings.isLoading {
-                            ProgressView().controlSize(.small)
-                        }
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                            .rotationEffect(.degrees(statusOpen ? 90 : 0))
-                    }
-                }
-                .buttonStyle(SettingsRowStyle())
-                .accessibilityValue(Text(statusOpen ? "Shown" : "Hidden"))
-                if statusOpen { statusRows(peers: peers) }
-            }
-        }
-    }
-
-    @ViewBuilder private func statusRows(peers: [PeerStatus]) -> some View {
-        if !peers.isEmpty {
-            CardHead("Peers")
-            ForEach(peers) { peer in
-                row(dot: peer.isOffline ? Color.secondary : Theme.success, title: peer.name, detail: peerDetail(peer),
-                    value: peer.isOffline ? String(localized: "offline") : String(localized: "online"))
-                    .settingsRow(vertical: 8)
-            }
-        }
-        if let s = settings.settings {
-            CardHead("Services")
-            if s.services.isEmpty {
-                SettingsNote("No services").padding(.horizontal, 12).padding(.bottom, 10)
-            }
-            ForEach(s.services) { service in
-                HStack(spacing: 12) {
-                    EntryIcon(icon: service.icon, fallback: "app", icons: icons, size: 28)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(verbatim: service.displayTitle).foregroundStyle(Theme.text)
-                        Text(verbatim: [service.peer, service.port.map { ":\($0)" }].compactMap { $0 }.joined(separator: " "))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    stateLabel(service.state)
-                }
-                .accessibilityElement(children: .combine)
-                .settingsRow(vertical: 8)
-            }
-            if !s.backups.isEmpty {
-                CardHead("Backups")
-                ForEach(s.backups) { backup in
-                    row(dot: backupColor(backup.state), title: backup.app, detail: backupDetail(backup), value: backupText(backup.state))
-                        .settingsRow(vertical: 8)
-                }
-                if let target = s.backupTarget {
-                    Text(verbatim: target).font(.caption).foregroundStyle(.secondary)
-                        .padding(.horizontal, 14).padding(.bottom, 12)
-                }
-            }
-        }
-    }
-
-    /// What the summary line says: the counts once read, else where the connection stands.
-    private func summary(peers: [PeerStatus]) -> String {
-        guard loader.status == .ok else { return statusText }
-        guard let s = settings.settings else { return String(localized: "Loading…") }
-        var parts = [String(localized: "\(s.services.count) services")]
-        if !s.backups.isEmpty { parts.append(String(localized: "\(s.backups.count) backups")) }
-        if !peers.isEmpty { parts.append(String(localized: "\(peers.count) peers")) }
-        return parts.joined(separator: " · ")
-    }
-
     // MARK: Account
 
     /// The Spaces saved on this phone and the sign-in of the one on show: on the panel, Account
@@ -476,83 +388,6 @@ struct SettingsSectionPage: View {
         guard swipedSpace != nil else { return false }
         withAnimation(.snappy) { swipedSpace = nil }
         return true
-    }
-
-    private func row(dot: Color, title: String, detail: String?, value: String) -> some View {
-        HStack(spacing: 10) {
-            Circle().fill(dot).frame(width: 9, height: 9)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: title).foregroundStyle(Theme.text)
-                if let detail, !detail.isEmpty {
-                    Text(verbatim: detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                }
-            }
-            Spacer(minLength: 8)
-            Text(verbatim: value).font(.subheadline).foregroundStyle(.secondary)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func stateLabel(_ state: SpaceService.State) -> some View {
-        let (color, text): (Color, String) = {
-            switch state {
-            case .running: return (Theme.success, String(localized: "running"))
-            case .down: return (Theme.danger, String(localized: "not answering"))
-            case .paused: return (Color.secondary, String(localized: "paused"))
-            case .unknown: return (Color.secondary, String(localized: "unknown"))
-            }
-        }()
-        return HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 9, height: 9)
-            Text(verbatim: text).font(.subheadline).foregroundStyle(.secondary)
-        }
-    }
-
-    private func peerDetail(_ peer: PeerStatus) -> String {
-        var parts: [String] = []
-        if let apps = peer.apps { parts.append(String(localized: "\(apps) apps")) }
-        if let agents = peer.agents { parts.append(String(localized: "\(agents) agents")) }
-        if let widgets = peer.widgets { parts.append(String(localized: "\(widgets) widgets")) }
-        if peer.isOffline, let date = peer.asOf.flatMap(Times.parse) { parts.append(Times.ago(date)) }
-        return parts.joined(separator: " · ")
-    }
-
-    private func backupColor(_ state: SpaceBackup.State) -> Color {
-        switch state {
-        case .ok: return Theme.success
-        case .stale: return Theme.warning
-        case .failed: return Theme.danger
-        case .retired, .none: return .secondary
-        }
-    }
-
-    private func backupText(_ state: SpaceBackup.State) -> String {
-        switch state {
-        case .ok: return String(localized: "ok")
-        case .stale: return String(localized: "out of date")
-        case .failed: return String(localized: "failed")
-        case .retired: return String(localized: "retired")
-        case .none: return String(localized: "none yet")
-        }
-    }
-
-    private func backupDetail(_ backup: SpaceBackup) -> String {
-        var parts: [String] = []
-        if let count = backup.count { parts.append(String(localized: "\(count) snapshots")) }
-        if let date = backup.lastOk { parts.append(Times.ago(date)) }
-        if let bytes = backup.lastOkBytes { parts.append(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) }
-        if backup.state == .failed, let error = backup.lastError { parts.append(error) }
-        return parts.joined(separator: " · ")
-    }
-
-    private var statusText: String {
-        switch loader.status {
-        case .ok: return String(localized: "Connected")
-        case .loading: return String(localized: "Connecting…")
-        case .signInNeeded: return String(localized: "Signed out")
-        case .unreachable: return String(localized: "Cannot reach this Space")
-        case .incompatible: return String(localized: "Not an ai-space panel")
-        }
     }
 }
 
