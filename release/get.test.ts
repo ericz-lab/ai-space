@@ -116,7 +116,7 @@ beforeAll(async () => {
   await Bun.write(spaceStub, SPACE_STUB);
   await chmod(spaceStub, 0o755);
   const all = [...["uname", "systemctl", "launchctl", "open", "curl"].map((n) => join(stubs, n)), spaceStub];
-  await Promise.all(all.map((f) => Bun.spawn([f], { cwd: root, env: { GET_TEST_MARK: join(root, "warm") }, stdout: "ignore", stderr: "ignore" }).exited));
+  if (process.platform === "darwin") await Promise.all(all.map((f) => Bun.spawn([f], { cwd: root, env: { GET_TEST_MARK: join(root, "warm") }, stdout: "ignore", stderr: "ignore" }).exited));
 });
 
 afterAll(async () => {

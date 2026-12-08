@@ -31,7 +31,7 @@ beforeAll(async () => {
   await chmod(stubBun, 0o755);
   await chmod(oldBun, 0o755);
   // Each run once now, side by side: macOS's first-run checks of the two overlap (see linkBun).
-  await Promise.all([stubBun, oldBun].map((f) => Bun.spawn([f], { cwd: root, env: {}, stdout: "ignore", stderr: "ignore" }).exited));
+  if (process.platform === "darwin") await Promise.all([stubBun, oldBun].map((f) => Bun.spawn([f], { cwd: root, env: {}, stdout: "ignore", stderr: "ignore" }).exited));
 });
 afterAll(async () => {
   await rm(root, { recursive: true, force: true });
