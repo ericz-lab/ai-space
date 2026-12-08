@@ -24,6 +24,7 @@
     "set-version": "bun src/space/version.ts",
     "sync-prices": "bun scripts/sync-model-watch-prices.ts",
     "prices": "bun scripts/prices.ts",
+    "mutate": "bun scripts/mutate.ts",
     "release:server": "bun release/server.ts",
     "release:smoke": "bun release/smoke.ts",
     "release:electron": "bun release/electron.ts",
