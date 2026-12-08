@@ -213,7 +213,8 @@ describe("on this machine", () => {
     dir = mkdtempSync(join(tmpdir(), "desktop-test-"));
     logFile = join(dir, "helper.log");
     db = new Database(":memory:");
-    service = new DesktopService({ config: { ...CONFIG, passphrase: "desk-pass-1" }, dataDir: dir, store: new DesktopStore(db), probe: PROBE, helperArgv: FAKE, env: { ...process.env, FAKE_HELPER_LOG: logFile }, log: quiet, screen: UNLOCKED, platform: "linux" });
+    // Stats every 200 ms rather than every second: a test waiting for them waits less.
+    service = new DesktopService({ config: { ...CONFIG, passphrase: "desk-pass-1" }, dataDir: dir, store: new DesktopStore(db), probe: PROBE, helperArgv: FAKE, env: { ...process.env, FAKE_HELPER_LOG: logFile }, log: quiet, screen: UNLOCKED, platform: "linux", statsMs: 200 });
     server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createDesktopRoutes({ service, name: "workstation" }), websocket: terminalWebSocket, fetch: () => new Response("404", { status: 404 }) });
     base = `http://127.0.0.1:${server.port}`;
   });
@@ -607,8 +608,8 @@ describe("a locked screen, paste and the bitrate", () => {
 
   test("a path that queues lowers the encoder's bitrate", async () => {
     writeFileSync(logFile, "");
-    // 2 Mbit/s: a 250 KB budget, 25 frames of 10 KB; the viewer never acknowledges, so the next stats tick sees a hold.
-    const h = host(logFile, dir, { config: { bitrateKbps: 2000 }, env: { FAKE_HELPER_FRAME: "10000" } });
+    // 2 Mbit/s: a 250 KB budget, 5 frames of 50 KB; the viewer never acknowledges, so the next stats tick sees a hold.
+    const h = host(logFile, dir, { statsMs: 100, config: { bitrateKbps: 2000 }, env: { FAKE_HELPER_FRAME: "50000" } });
     try {
       const { v } = await h.open({}, { ack: false });
       const stats = await v.until(() => v.controls.find((c) => c.type === "stats" && c.targetKbps === 1400), "a lower target", 4000);
@@ -720,14 +721,16 @@ describe("a dropped viewer, a hidden page, native pixels", () => {
 
   test("a hidden page drops the helper to 2 fps and keeps the bitrate; shown again, the full rate and a keyframe", async () => {
     writeFileSync(logFile, "");
-    // 2 Mbit/s and 200 KB frames never acknowledged: shown, the path would step the bitrate down within two ticks.
-    const h = host(logFile, dir, { config: { bitrateKbps: 2000 }, env: { FAKE_HELPER_FRAME: "200000" } });
+    // 2 Mbit/s and 300 KB frames never acknowledged: one frame fills the 250 KB budget and holds the helper, and
+    // a shown page's next tick would step the bitrate down. The fake sends nothing before the page is hidden
+    // (its first `fps` line), so every tick that sees the full path is a hidden one.
+    const h = host(logFile, dir, { statsMs: 100, config: { bitrateKbps: 2000 }, env: { FAKE_HELPER_FRAME: "300000", FAKE_HELPER_WAIT_FPS: "1" } });
     try {
       const { v } = await h.open({}, { ack: false });
       await ready(v);
       v.send({ type: "visible", visible: false });
       await v.until(() => logLines(logFile).some((l) => l.type === "fps" && l.fps === 2) || undefined, "fps 2");
-      await Bun.sleep(3200);
+      await v.until(() => v.controls.filter((c) => c.type === "stats" && (c.held as number) > 0.25).length >= 3 || undefined, "three ticks held past the step threshold");
       expect(logLines(logFile).some((l) => l.type === "bitrate")).toBe(false);
       expect(v.controls.filter((c) => c.type === "stats").every((c) => c.targetKbps === 2000)).toBe(true);
       v.send({ type: "visible", visible: true });
@@ -842,6 +845,22 @@ describe("sources: displays and windows", () => {
   const ready = (v: Viewer) => v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
   const sent = (type: string) => logLines(logFile).filter((l) => l.type === type);
   const mac = (o: Parameters<typeof host>[2] = {}) => host(logFile, dir, { probe: MAC_PROBE, ...o });
+  /** The service's clock, moved on by hand: the gap between two switches passes without waiting it out. */
+  const clock = () => {
+    let skew = 0;
+    return { now: () => Date.now() + skew, skip: (ms: number) => void (skew += ms) };
+  };
+  /**
+   * Everything the viewer sent before is through: the helper logs a `keyframe` asked for last (its stdin keeps
+   * order) and the service answers a `ping` last (the socket keeps order). Nothing sent before can arrive after.
+   */
+  const settled = async (v: Viewer) => {
+    const keyframes = sent("keyframe").length;
+    const pongs = v.controls.filter((c) => c.type === "pong").length;
+    v.send({ type: "keyframe" });
+    v.send({ type: "ping" });
+    await v.until(() => (sent("keyframe").length > keyframes && v.controls.filter((c) => c.type === "pong").length > pongs) || undefined, "the viewer's messages through");
+  };
 
   test("the status offers sources only where the helper switches, as the operator narrows them", () => {
     const linux = host(logFile, dir, { platform: "linux" });
@@ -861,7 +880,8 @@ describe("sources: displays and windows", () => {
 
   test("the viewer lists the sources and switches; each switch says the new size and a keyframe follows", async () => {
     writeFileSync(logFile, "");
-    const h = mac();
+    const time = clock();
+    const h = mac({ now: time.now });
     try {
       const { v } = await h.open();
       expect(await ready(v)).toMatchObject({ display: 1, sourceWidth: 1280 });
@@ -879,7 +899,7 @@ describe("sources: displays and windows", () => {
       const at = v.framesAt[v.controls.indexOf(to2)]!;
       await v.until(() => v.frames.length > at, "a frame of the new source");
       expect(v.frames[at]!.key).toBe(true);
-      await Bun.sleep(300);
+      time.skip(300);
       v.send({ type: "source", window: 101 });
       expect(await v.until(() => v.controls.filter((c) => c.type === "source")[1], "the window")).toMatchObject({ window: 101, width: 800, height: 600 });
       expect(sent("source")).toEqual([
@@ -896,7 +916,7 @@ describe("sources: displays and windows", () => {
   });
 
   test("a window that closes falls back to the main display with the reason, and the session goes on", async () => {
-    const h = mac();
+    const h = mac({ env: { FAKE_HELPER_CLOSE_MS: "50" } });
     try {
       const { v } = await h.open();
       await ready(v);
@@ -925,7 +945,7 @@ describe("sources: displays and windows", () => {
       const list = await v.until(() => v.controls.find((c) => c.type === "sources"), "the list");
       expect(list).not.toHaveProperty("windows");
       for (const bad of [{ window: 101 }, { display: "2" }, { display: 1.5 }, { display: -1 }, { display: 2 ** 33 }, {}]) v.send({ type: "source", ...bad });
-      await Bun.sleep(200);
+      await settled(v);
       expect(sent("sources")).toHaveLength(1);
       expect(sent("source")).toEqual([]);
       v.ws.close();
@@ -941,7 +961,7 @@ describe("sources: displays and windows", () => {
       expect(await ready(v)).not.toHaveProperty("display");
       v.send({ type: "sources" });
       v.send({ type: "source", display: 2 });
-      await Bun.sleep(150);
+      await settled(v);
       expect(sent("sources")).toEqual([]);
       expect(sent("source")).toEqual([]);
       expect(v.controls.some((c) => c.type === "sources" || c.type === "source")).toBe(false);
@@ -954,15 +974,17 @@ describe("sources: displays and windows", () => {
 
   test("windows only: the main display is still the way back", async () => {
     writeFileSync(logFile, "");
-    const h = mac({ config: { sources: ["windows"] } });
+    const time = clock();
+    const h = mac({ now: time.now, config: { sources: ["windows"] } });
     try {
       const { v } = await h.open();
       await ready(v);
       v.send({ type: "source", display: 2 });
-      await Bun.sleep(300);
+      // Past the switch gap: were display 2 passed on, the window would still go through.
+      time.skip(300);
       v.send({ type: "source", window: 101 });
       await v.until(() => v.controls.find((c) => c.type === "source"), "the window");
-      await Bun.sleep(300);
+      time.skip(300);
       v.send({ type: "source", display: 1 });
       await v.until(() => v.controls.filter((c) => c.type === "source")[1], "back to the main display");
       expect(sent("source")).toEqual([

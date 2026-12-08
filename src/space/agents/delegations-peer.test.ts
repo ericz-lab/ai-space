@@ -156,13 +156,13 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${server.port}`;
 });
 
-afterAll(() => {
+afterAll(async () => {
   service.stop();
   server.stop(true);
   peerServer.stop(true);
   for (const c of cleanup) c();
-  removeTemp(home);
-  removeTemp(peerHome);
+  await removeTemp(home);
+  await removeTemp(peerHome);
 });
 
 const until = async (cond: () => boolean, ms = 10_000) => {

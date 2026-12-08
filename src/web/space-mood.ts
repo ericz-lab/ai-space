@@ -51,7 +51,7 @@ function read() {
   clearTimeout(timer);
   if (reading || !readers.size || !visible()) return;
   reading = true;
-  fetch("/api/pets/mood")
+  void fetch("/api/pets/mood")
     .then((r) => r.json())
     .then((j: SpaceMood) => (j.ok ? j : null))
     .catch(() => null)

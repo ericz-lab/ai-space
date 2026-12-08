@@ -1,8 +1,9 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTemp } from "../testing.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import { LayoutStore } from "../panel/layout.ts";
 import { claudeOnly } from "../runtimes/registry.ts";
@@ -53,7 +54,7 @@ test("an agent's skills resolve from its app, shared skills and other apps; the 
     expect(prompt).toContain("Not available on this space: news:gone");
     expect(agentSkillsPrompt({ skills: [], missing: [] })).toBe("");
   } finally {
-    await rm(f.home, { recursive: true, force: true });
+    await removeTemp(f.home);
   }
 });
 
@@ -95,7 +96,7 @@ console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
     expect(runs.status).toBe(403);
   } finally {
     server.stop(true);
-    await rm(f.home, { recursive: true, force: true });
+    await removeTemp(f.home);
   }
 });
 
@@ -138,6 +139,6 @@ console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
     expect((await chat("board/analyst", "not-an-app")).status).toBe(403);
   } finally {
     server.stop(true);
-    await rm(f.home, { recursive: true, force: true });
+    await removeTemp(f.home);
   }
 });

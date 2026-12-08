@@ -18,6 +18,29 @@ export async function readVersion(root = SPACE_ROOT): Promise<string> {
   return version;
 }
 
+/**
+ * The code this process runs, for `/healthz` (docs/install.md#git-push-deploys): the commit, and the
+ * id of the git-push deploy that started it, so the deploy hook can tell the new process from the
+ * old one still answering. A git-push deploy writes both into `.deploy` in the checkout (key=value
+ * lines, `deploy/post-receive`) before it restarts the service; a release names its commit in
+ * `RELEASE.json`. Neither: an empty answer, never an error.
+ */
+export type Revision = { commit?: string; deploy?: string };
+
+export async function readRevision(root = SPACE_ROOT): Promise<Revision> {
+  const marker = await Bun.file(join(root, ".deploy")).text().catch(() => "");
+  if (marker) {
+    const out: Revision = {};
+    for (const line of marker.split("\n")) {
+      const m = /^(commit|deploy)=([0-9A-Za-z._-]{1,80})\s*$/.exec(line);
+      if (m) out[m[1] as keyof Revision] = m[2]!;
+    }
+    if (out.commit || out.deploy) return out;
+  }
+  const release = (await Bun.file(join(root, "RELEASE.json")).json().catch(() => undefined)) as { commit?: unknown } | undefined;
+  return typeof release?.commit === "string" && /^[0-9a-f]{4,64}$/.test(release.commit) ? { commit: release.commit } : {};
+}
+
 /** A copy of the version outside `package.json`: the file, and the pattern whose group 2 is the version. */
 export type VersionCopy = { path: string; pattern: RegExp };
 

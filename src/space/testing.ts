@@ -33,6 +33,23 @@ export async function removeTemp(path: string): Promise<void> {
   }
 }
 
+/**
+ * `Bun.spawnSync` for test helpers that shell out (git). On Windows, Bun 1.3's spawnSync now and then
+ * throws `ENOTCONN: socket is not connected, open` before the program starts: it could not open its
+ * own pipes. That says nothing about the program or the code under test, so the call is tried again a
+ * few times; a program that ran and exited non-zero is returned as it is, on every system. Its output is piped.
+ */
+export function spawnSyncSteady(cmd: string[], opts: { cwd?: string; env?: Record<string, string | undefined> } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return Bun.spawnSync(cmd, { ...opts, stdout: "pipe", stderr: "pipe" });
+    } catch (e) {
+      if (!WINDOWS || (e as NodeJS.ErrnoException).code !== "ENOTCONN" || attempt >= 4) throw e;
+      Bun.sleepSync(20 * (attempt + 1));
+    }
+  }
+}
+
 /** `removeTemp` for a synchronous teardown: one collection, one retry, then the same leniency on Windows. */
 export function removeTempSync(path: string): void {
   if (!WINDOWS) return rmSync(path, { recursive: true, force: true });

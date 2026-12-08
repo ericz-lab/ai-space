@@ -110,6 +110,14 @@ export function onShape(p: Point, open: boolean, center: Point): boolean {
 /** The pointer is out of the open dial (a little slack past the rim), for the close timer. */
 export const outsideDial = (pointer: Point, center: Point) => Math.hypot(pointer.x - center.x, pointer.y - center.y) > DIAL_DIAMETER / 2 + CLOSE_SLACK;
 
+/**
+ * The close timer's count after one look: one more while the pointer is out of the dial, back to 0
+ * when it is on it. A dial not on the screen yet (its window still the ball's, waiting for the page
+ * to hide, main/features/floating-ball.ts `reshape`) counts nothing: the pointer cannot have left
+ * what is not shown, and a page slow to answer must not turn a hover into nothing.
+ */
+export const ticksAway = (ticks: number, out: boolean, shown: boolean) => (shown && out ? ticks + 1 : 0);
+
 // ---------------------------------------------------------------- what the dial shows
 
 /** One section as the page draws it. */

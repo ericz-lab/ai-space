@@ -26,7 +26,7 @@ beforeEach(async () => {
   svc = new NotifyService({ store, channels, channelErrors: errors, fetch: f.fetch, sleep: instantSleep().sleep, log: () => {}, imageDir: (app) => join(dir, app) });
   svc.syncApp("my-app", { default: "default", channels: ["default", "ops"], title: "My App", windowMs: 60_000 });
   svc.syncApp("other", { default: "ops", channels: ["ops"], windowMs: 60_000 });
-  server = Bun.serve({
+  server = Bun.serve({ hostname: "127.0.0.1",
     port: 0,
     routes: createNotifyRoutes({ notify: svc, store, token: "op-token", appForToken: async (t) => TOKENS[t] }),
     fetch: () => new Response("nf", { status: 404 }),

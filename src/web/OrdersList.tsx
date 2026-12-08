@@ -56,7 +56,7 @@ export default function OrdersList({ topics, err, selection, onSelect, archived,
     return (
       <div key={tp.id} className="orders-group-item">
         <button type="button" className={`orders-nav orders-topic ${tp.state}${on ? " on" : ""}${unread ? " unread" : ""}`} aria-current={current(on)} title={tp.title} onClick={() => onSelect({ kind: "topic", topic: tp.id })}>
-          <StatusGlyph kind={TOPIC_GLYPH[tp.state]} />
+          <StatusGlyph kind={TOPIC_GLYPH[tp.state]} still />
           <span className="orders-row">
             <span className="orders-row-top">
               <span className="orders-nav-name">{tp.title}</span>
@@ -79,7 +79,7 @@ export default function OrdersList({ topics, err, selection, onSelect, archived,
           const dOn = topicsOn && selection?.kind === "delegation" && selection.delegation === d.id;
           return (
             <button key={d.id} type="button" className={`orders-nav orders-sub ${d.state}${dOn ? " on" : ""}`} aria-current={current(dOn)} title={t(`dlg.state.${d.state}`)} onClick={() => onSelect({ kind: "delegation", topic: tp.id, delegation: d.id })}>
-              <StatusGlyph kind={DELEGATION_GLYPH[d.state]} label={t(`dlg.state.${d.state}`)} />
+              <StatusGlyph kind={DELEGATION_GLYPH[d.state]} label={t(`dlg.state.${d.state}`)} still />
               <span className="orders-nav-name">{delegateLabel(lang, members, d)}</span>
               {d.to.machine && <small className="orders-sub-machine">{d.to.machine}</small>}
             </button>

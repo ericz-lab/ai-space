@@ -129,11 +129,6 @@ type Probe = { ok: boolean; at: number };
 /** Per Space, for this tab: the last answer and when. */
 const probes = new Map<string, Probe>();
 
-/** For tests. */
-export function resetProbes(): void {
-  probes.clear();
-}
-
 /**
  * The Spaces confirmed as this browser's machine, as state: probes run when `on`, the page may probe and the app
  * list names a Space not asked within `PROBE_TTL_MS`, and again when the tab becomes visible after that.

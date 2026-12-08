@@ -75,7 +75,7 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
   useEffect(() => {
     if (!open) return;
     setItems(null);
-    load();
+    void load();
     return pollWhileVisible(load, 30_000);
   }, [open, filter, app]);
 
@@ -83,7 +83,7 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
     sendJson<{ summary: InboxSummary }>("POST", "/api/inbox/mark", { threads: [thread], ...patch })
       .then((d) => {
         report(d.summary);
-        load();
+        void load();
       })
       .catch((e) => setErr(String((e as Error).message || e)));
 
@@ -100,7 +100,7 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
     sendJson<{ summary: InboxSummary }>("POST", "/api/inbox/read-all", app ? { app } : {})
       .then((d) => {
         report(d.summary);
-        load();
+        void load();
       })
       .catch((e) => setErr(String((e as Error).message || e)));
 

@@ -139,6 +139,8 @@ export type DesktopServiceOptions = {
   platform?: string;
   ticketTtlMs?: number;
   sweepMs?: number;
+  /** How often a session's stats go to the viewer and its bitrate adapts; default STATS_MS. */
+  statsMs?: number;
   log?: (m: string) => void;
 };
 
@@ -503,7 +505,7 @@ export class DesktopService {
       return;
     }
     this.log(`session ${s.id} opening (${s.path}, ${s.quality}, ${s.mode}, helper pid ${s.helper.pid})`);
-    s.stats = setInterval(() => this.stats(s), STATS_MS);
+    s.stats = setInterval(() => this.stats(s), this.opts.statsMs ?? STATS_MS);
   }
 
   private helperEvent(s: Session, e: Record<string, unknown>): void {
@@ -752,7 +754,7 @@ export class DesktopService {
     if (s.ended || !s.ws) return;
     this.pace(s);
     const now = this.now();
-    const held = Math.min(1, (s.heldMs + (s.held ? now - (s.heldSince ?? now) : 0)) / STATS_MS);
+    const held = Math.min(1, (s.heldMs + (s.held ? now - (s.heldSince ?? now) : 0)) / (this.opts.statsMs ?? STATS_MS));
     // Video only: pictures are skipped while the path is full and have no encoder bitrate to move. A tick
     // with the page hidden says nothing about the path (two frames a second fill nothing).
     const hiddenTick = s.hidden || s.hiddenInTick;

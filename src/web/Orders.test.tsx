@@ -5,7 +5,7 @@ import type { DelegationView } from "../space/agents/delegation-view.ts";
 import { LangContext } from "./i18n.ts";
 import { OrdersLayout, ShortcutSheet } from "./Orders.tsx";
 import { translate } from "./messages.ts";
-import { DelegationCentre, NewCentre, TopicCentre } from "./OrdersConversation.tsx";
+import { DelegationCentre, NewCentre, TopicCentre, TopicFacts } from "./OrdersConversation.tsx";
 import OrdersBoard from "./OrdersBoard.tsx";
 import { Composer, ModelMenu, type ComposerProps, type ToOption } from "./OrdersComposer.tsx";
 import OrdersSchedules, { type ScheduleView } from "./OrdersSchedules.tsx";
@@ -54,7 +54,9 @@ test("the left column: views, New order, search, topics grouped needs you, worki
   // One glyph set, colour for state only: the failed topic's red dot, the waiting one's question mark.
   expect(html).toContain(`orders-glyph failed`);
   expect(html).toContain(`orders-glyph needs`);
-  expect(html).toContain(`orders-glyph working`);
+  // Working rows hold still in the column: a static half-filled dot, never the spinner.
+  expect(html).toContain(`orders-glyph working still`);
+  expect(html).not.toMatch(/orders-glyph working"/);
   expect(html).toContain("2 being sorted");
   expect(html).toContain("New order");
   expect(html).not.toContain("aria-current");
@@ -100,6 +102,13 @@ test("the selected row is marked current: a topic, a nested delegation, or New o
   const settings = list({ kind: "topic", topic: 1 }, "en", { settingsOn: true });
   expect(settings).not.toContain("aria-current");
   expect(settings).toContain(`aria-pressed="true"`);
+});
+
+test("the title bar of a working topic has no spinner, only its state words; other states keep their glyph", () => {
+  const working = render(h(TopicFacts, { topic: topics[0]! }), "zh");
+  expect(working).not.toContain("orders-glyph");
+  expect(working).toContain(`orders-state working">处理中<`);
+  expect(render(h(TopicFacts, { topic: topics[2]! }))).toContain("orders-glyph failed");
 });
 
 const idle: LiveRun = { steps: [], live: false, message: null, error: "" };

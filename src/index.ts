@@ -44,7 +44,7 @@ import { Launchctl, Supervisor, Systemctl, createServiceRoutes } from "./space/s
 import { createWebRoutes } from "./web/routes.ts";
 import { EDITION, createIdentityRoutes } from "./space/identity.ts";
 import { UptimeStore, createUptimeRoutes } from "./space/uptime.ts";
-import { readVersion } from "./space/version.ts";
+import { readRevision, readVersion } from "./space/version.ts";
 import { logsToFile } from "./space/service.ts";
 import { createPackageRoutes } from "./space/packages/api.ts";
 import { BUILTIN_PUBLISHERS } from "./space/packages/publishers.ts";
@@ -107,6 +107,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const packageInstaller = new PackageInstaller(ws, packageStore);
   await packageInstaller.recover();
   const version = await readVersion();
+  const revision = await readRevision();
   // Publishers ai-space ships with (packages/publishers.json), then the operator's own keys.
   const packageTrustKeys = [...BUILTIN_PUBLISHERS.map((p) => p.publicKey), ...await Promise.all(config.packageTrustKeys.map((path) => Bun.file(path).text()))];
   const storage = await openStorage(ws, config);
@@ -843,6 +844,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         store,
         runtimes,
         token: config.apiToken,
+        health: { version, ...revision },
         resolve,
         load: loadApp,
         onManifest: provision,
