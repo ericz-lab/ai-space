@@ -1,4 +1,4 @@
-import type { PlayerInfo } from "./desktop-player.ts";
+import type { PlayerInfo, SourcesList } from "./desktop-player.ts";
 import { type DeskRecord, type DeskStatus, type Machine, machineState, mergeRecent } from "./desktop-rules.ts";
 import type { MachineView } from "./DesktopViews.tsx";
 
@@ -37,7 +37,7 @@ const base: DeskStatus = { enabled: true, modes: ["video", "pictures"], missing:
 
 export const STATUSES: Record<string, DeskStatus | undefined> = {
   // This Mac: a supported system with the desktop not turned on, so its card says how (with the macOS grants).
-  "MacBook-Pro": { ...base, enabled: false, modes: [], platform: "darwin", supported: true, machines: MACHINES, recent: [] },
+  "MacBook-Pro": { ...base, enabled: false, modes: [], platform: "darwin", supported: true, program: "AI Space Screen", machines: MACHINES, recent: [] },
   "ubuntu-studio": {
     ...base,
     platform: "linux",
@@ -101,6 +101,35 @@ export const SESSION_INFO: PlayerInfo = {
   sourceHeight: 1800,
   drawnFps: 22,
 };
+
+/** A Mac peer that offers its displays and windows (the Source group of the Display menu). */
+export const MAC_VIEW: MachineView = {
+  machine: { name: "mac-studio", peer: "mac-studio", enabled: true, health: "ok", link: "mesh-direct" },
+  status: { ...base, platform: "darwin", supported: true, encoder: "videotoolbox", source: "screencapturekit", locked: false, unlock: false, lockable: false, qualities: ["auto", "full", "sharp", "balanced", "smooth"], sources: ["displays", "windows"], program: "AI Space Screen", machines: [] },
+  state: "ready",
+};
+
+/** Two displays and a window list with long titles, an untitled window and a Chinese app. */
+export const SOURCES: SourcesList = {
+  type: "sources",
+  displays: [
+    { id: 1, name: "Built-in Retina Display", width: 1512, height: 982, pixelWidth: 3024, pixelHeight: 1964, main: true },
+    { id: 69733632, name: "LG UltraFine 5K Display (DisplayPort, Thunderbolt 3)", width: 2560, height: 1440, pixelWidth: 5120, pixelHeight: 2880, main: false },
+  ],
+  windows: [
+    { id: 4211, app: "Safari", title: "ai-space/docs/desktop.md at feat/desktop-direct-and-polish · ericz-lab/ai-space · GitHub — a long title that has to be cut", width: 1440, height: 900, onScreen: true },
+    { id: 4212, app: "Terminal", title: "eric@mac-studio: ~/my-software/ai-space — zsh — 160×48", width: 1120, height: 720, onScreen: true },
+    { id: 4213, app: "Mail", title: "Inbox — 2,341 messages, 12 unread", width: 1280, height: 800, onScreen: true },
+    { id: 4214, app: "微信", title: "文件传输助手", width: 960, height: 680, onScreen: true },
+    { id: 4215, app: "Notes", title: "Groceries", width: 800, height: 600, onScreen: false },
+    { id: 4216, app: "Xcode", title: "AISpace — AppModel.swift", width: 1600, height: 1000, onScreen: false },
+    { id: 4217, app: "Finder", title: "", width: 900, height: 560, onScreen: false },
+    { id: 4218, app: "Preview", title: "screenshot-2026-12-08-at-14.32.07-with-a-very-long-file-name.png", width: 1000, height: 700, onScreen: false },
+  ],
+};
+
+/** A session on the Mac, on its main display, with the list already in hand. */
+export const MAC_SESSION_INFO: PlayerInfo = { ...SESSION_INFO, encoder: "videotoolbox", quality: "full", width: 3024, height: 1964, frameWidth: 3024, frameHeight: 1964, sourceWidth: 3024, sourceHeight: 1964, source: { display: 1 }, sources: SOURCES };
 
 /** A plausible Linux desktop at 1920×1200: wallpaper, top bar, a dock, an editor and a terminal. */
 export function drawFakeDesktop(canvas: HTMLCanvasElement): void {

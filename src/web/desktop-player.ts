@@ -1,4 +1,4 @@
-import { KIND_PICTURE, KIND_VIDEO, type HostMessage, type Quality, type ViewerMessage, codecFromAnnexB, decodeFrame } from "../space/desktop/protocol.ts";
+import { KIND_PICTURE, KIND_VIDEO, type HostMessage, type Quality, type SourceRef, type ViewerMessage, codecFromAnnexB, decodeFrame } from "../space/desktop/protocol.ts";
 import { clipText, mapKeyCode } from "./desktop-rules.ts";
 
 /**
@@ -13,7 +13,15 @@ import { clipText, mapKeyCode } from "./desktop-rules.ts";
  * The scale is the page's business (CSS on the canvas): the canvas's box is the drawn picture, so
  * fractions of its bounding rect are right at any size. Input stops when the host is view-only or
  * the viewer asked for it locally (`setViewOnly`).
+ *
+ * Sources (docs/desktop.md#sources): the host's list and the current source are kept in `info`; a
+ * switch changes the picture's size, so the next keyframe sets the decoder up afresh and the canvas
+ * takes the new size when it draws.
  */
+
+export type SourcesList = Extract<HostMessage, { type: "sources" }>;
+/** Something the host did by itself that the window says in a passing chip; `n` tells one from the next. */
+export type Notice = { kind: "source" | "mode"; reason: string; n: number };
 
 export type PlayerInfo = {
   state: "connecting" | "open" | "closed";
@@ -45,6 +53,13 @@ export type PlayerInfo = {
   frameHeight?: number;
   /** Why it closed, or an error the host sent. */
   note?: string;
+  /** What the session captures, when the host offers sources. */
+  source?: SourceRef;
+  /** The host's last list of sources, and when it came (performance.now()). */
+  sources?: SourcesList;
+  sourcesAt?: number;
+  /** The host's last switch or mode change made by itself, with its reason. */
+  notice?: Notice;
   /** The host said why it ended the session (a `closed` or `error` message): an answer, not a dropped path. */
   answered?: boolean;
   /** The viewer closed it (`close()`): not a drop. */
@@ -72,6 +87,9 @@ export class DesktopPlayer {
   private metaAsCtrl = false;
   private drawn = 0;
   private drawnSince = 0;
+  /** The source changed: the next keyframe sets the decoder up afresh, whatever its codec string. */
+  private reconfigure = false;
+  private notices = 0;
 
   constructor(
     private readonly ws: WebSocket,
@@ -102,6 +120,16 @@ export class DesktopPlayer {
 
   setMode(mode: "video" | "pictures"): void {
     this.send({ type: "mode", mode });
+  }
+
+  /** Ask the host for its displays and windows (`info.sources` when they come). */
+  askSources(): void {
+    this.send({ type: "sources" });
+  }
+
+  /** Watch another display or one window; `info.source` follows when the host has switched. */
+  pickSource(ref: SourceRef): void {
+    this.send(ref.window !== undefined ? { type: "source", window: ref.window } : { type: "source", display: ref.display });
   }
 
   /** Press and release keys the browser keeps to itself (the Super key, Ctrl+Alt+Delete…), as given: no ⌘ mapping. */
@@ -191,12 +219,27 @@ export class DesktopPlayer {
         ...(m.path ? { path: m.path } : {}),
         ...(m.unlocked !== undefined ? { unlocked: m.unlocked } : {}),
         ...(m.sourceWidth && m.sourceHeight ? { sourceWidth: m.sourceWidth, sourceHeight: m.sourceHeight } : {}),
+        ...(typeof m.window === "number" ? { source: { window: m.window } } : typeof m.display === "number" ? { source: { display: m.display } } : {}),
       });
       // A browser that cannot decode video watches pictures.
       if (m.mode === "video" && !canDecodeVideo() && m.modes.includes("pictures")) this.setMode("pictures");
     } else if (m.type === "mode") {
       this.needKey = true;
-      this.update({ mode: m.mode });
+      this.update({ mode: m.mode, ...(m.reason ? { notice: { kind: "mode", reason: m.reason, n: ++this.notices } } : {}) });
+    } else if (m.type === "source") {
+      // A new size: what is still in flight of the old source is dropped, the keyframe that follows
+      // reconfigures the decoder, and the canvas takes the new size when it draws.
+      this.needKey = true;
+      this.reconfigure = true;
+      this.update({
+        source: typeof m.window === "number" ? { window: m.window } : { display: m.display! },
+        width: m.width,
+        height: m.height,
+        ...(m.sourceWidth && m.sourceHeight ? { sourceWidth: m.sourceWidth, sourceHeight: m.sourceHeight } : {}),
+        ...(m.reason ? { notice: { kind: "source", reason: m.reason, n: ++this.notices } } : {}),
+      });
+    } else if (m.type === "sources") {
+      this.update({ sources: m, sourcesAt: performance.now() });
     } else if (m.type === "stats") {
       const now = performance.now();
       const drawnFps = this.drawnSince ? Math.round((this.drawn * 1000) / Math.max(1, now - this.drawnSince)) : undefined;
@@ -236,7 +279,8 @@ export class DesktopPlayer {
     }
     if (f.key) {
       const codec = codecFromAnnexB(f.data) ?? "avc1.42E01F";
-      if (!this.decoder || this.decoder.state === "closed" || codec !== this.codec) this.configure(codec);
+      if (!this.decoder || this.decoder.state === "closed" || codec !== this.codec || this.reconfigure) this.configure(codec);
+      this.reconfigure = false;
     }
     const d = this.decoder;
     if (!d || d.state !== "configured") {

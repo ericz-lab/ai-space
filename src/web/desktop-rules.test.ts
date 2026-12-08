@@ -17,7 +17,13 @@ import {
   pictureSize,
   reasonKey,
   reconnects,
+  macProgram,
+  sameSource,
   savePrefs,
+  sessionBody,
+  sortWindows,
+  sourceKinds,
+  sourceReasonKey,
   whereKey,
 } from "./desktop-rules.ts";
 
@@ -177,5 +183,63 @@ describe("remembered choices", () => {
     savePrefs(s, "a", DEFAULT_PREFS);
     expect(loadPrefs(s, "a")).toEqual(DEFAULT_PREFS);
     expect(loadPrefs(undefined, "a")).toEqual(DEFAULT_PREFS);
+  });
+});
+
+describe("sources", () => {
+  test("what a host offers and which program a Mac's grants go to", () => {
+    expect(sourceKinds(st({ sources: ["windows", "displays"] }))).toEqual(["displays", "windows"]);
+    expect(sourceKinds(st({ sources: ["screens" as "displays"] }))).toEqual([]);
+    expect(sourceKinds(st())).toEqual([]);
+    expect(macProgram(st({ program: "AI Space Screen" }))).toBe("AI Space Screen");
+    // An older host, whose helper ran as bun.
+    expect(macProgram(st())).toBe("bun");
+  });
+
+  test("the current source", () => {
+    expect(sameSource({ display: 2 }, { display: 2 })).toBe(true);
+    expect(sameSource({ display: 2 }, { display: 1 })).toBe(false);
+    expect(sameSource({ window: 2 }, { display: 2 })).toBe(false);
+    expect(sameSource({ window: 9 }, { window: 9 })).toBe(true);
+    expect(sameSource(undefined, { display: 1 })).toBe(false);
+  });
+
+  test("windows on screen first, then by app", () => {
+    const w = (id: number, app: string, onScreen: boolean) => ({ id, app, title: "", width: 1, height: 1, onScreen });
+    expect(sortWindows([w(1, "Zed", false), w(2, "Mail", true), w(3, "Arc", false), w(4, "Mail", true)]).map((x) => x.id)).toEqual([2, 4, 3, 1]);
+  });
+
+  test("a switch's reason in words; a switch as asked says nothing", () => {
+    expect(sourceReasonKey(undefined)).toBeNull();
+    expect(sourceReasonKey("resized")).toBeNull();
+    expect(sourceReasonKey("window closed")?.key).toBe("desk.src.windowClosed");
+    expect(sourceReasonKey("no window 12")?.key).toBe("desk.src.windowGone");
+    expect(sourceReasonKey("no display 3")?.key).toBe("desk.src.displayGone");
+    expect(sourceReasonKey("the capture of display 2 did not start: x")).toEqual({ key: "desk.src.fellBack", detail: "the capture of display 2 did not start: x" });
+  });
+
+  test("a session asks for the remembered display; a reopened one keeps its source; only what the host offers", () => {
+    const both = st({ sources: ["displays", "windows"] });
+    expect(sessionBody("auto", both, { display: 2 })).toEqual({ quality: "auto", display: 2 });
+    expect(sessionBody("sharp", both, { display: 2 }, { window: 9 })).toEqual({ quality: "sharp", window: 9 });
+    expect(sessionBody("sharp", both, { display: 2 }, { display: 3 })).toEqual({ quality: "sharp", display: 3 });
+    expect(sessionBody("auto", st({ sources: ["displays"] }), {}, { window: 9 })).toEqual({ quality: "auto" });
+    expect(sessionBody("auto", st(), { display: 2 })).toEqual({ quality: "auto" });
+    expect(sessionBody("auto", undefined, { display: 2 })).toEqual({ quality: "auto" });
+  });
+
+  test("the display is remembered per machine, a bad one dropped", () => {
+    const mem = new Map<string, string>();
+    const store = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) };
+    savePrefs(store, "mac", { ...DEFAULT_PREFS, display: 69733632 });
+    expect(loadPrefs(store, "mac").display).toBe(69733632);
+    expect(loadPrefs(store, "other")).not.toHaveProperty("display");
+    mem.set(PREFS_KEY, JSON.stringify({ mac: { display: "2" } }));
+    expect(loadPrefs(store, "mac")).not.toHaveProperty("display");
+  });
+
+  test("frames too large for the path are said in words and not tried again", () => {
+    expect(reasonKey("frames too large for the path").key).toBe("desk.why.tooLarge");
+    expect(reconnects("frames too large for the path", false)).toBe(false);
   });
 });

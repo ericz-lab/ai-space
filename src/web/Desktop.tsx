@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getJson } from "./api.ts";
 import { DesktopPlayer, type PlayerInfo } from "./desktop-player.ts";
-import { type DeskStatus, type Machine, type Prefs, type Quality, RECONNECT_DELAYS_MS, isMacViewer, loadPrefs, machineState, mergeRecent, offersMetaAsCtrl, reconnects, savePrefs } from "./desktop-rules.ts";
+import { type DeskStatus, type Machine, type Prefs, type Quality, RECONNECT_DELAYS_MS, type SourceRef, isMacViewer, loadPrefs, machineState, mergeRecent, offersMetaAsCtrl, reconnects, savePrefs, sessionBody, sourceReasonKey } from "./desktop-rules.ts";
 import { DesktopHome, DesktopSession, type MachineView, type Overlay } from "./DesktopViews.tsx";
 import { useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
@@ -18,6 +18,8 @@ import { pollWhileVisible } from "./poll.ts";
 // - A session that drops (the host did not end it, the viewer did not leave) is opened again a few
 //   times with the last picture kept, inside the host's relock grace (docs/desktop.md#a-locked-screen);
 //   Disconnect and the page closing say `bye` so the host locks a screen it unlocked at once.
+// - Where the host offers sources (a Mac), the Display menu picks a display or a window; the display
+//   is remembered per machine and asked for when a session opens, and a reopened session keeps the source.
 // - The drawing lives in DesktopViews.tsx (props only); the rules without the DOM in desktop-rules.ts.
 
 const baseOf = (m: Machine) => (m.peer ? `/api/peers/${encodeURIComponent(m.peer)}/desktop` : "/api/desktop");
@@ -67,6 +69,10 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
   const slow = useRef(0);
   const switched = useRef(false);
   const unlockedSaid = useRef(false);
+  /** The last notice of the host (a switch it made by itself) already shown. */
+  const noticeSeen = useRef(0);
+  /** What the session showed, kept for a reconnection or a quality change. */
+  const lastSource = useRef<SourceRef | undefined>(undefined);
   /** Attempts made to reopen a dropped session, and the next one's timer; null when none is under way. */
   const retry = useRef<{ n: number } | null>(null);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -186,6 +192,15 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
       unlockedSaid.current = true;
       setToast(t("desk.unlocked"));
     }
+    if (i.source) lastSource.current = i.source;
+    if (i.notice && i.notice.n !== noticeSeen.current) {
+      noticeSeen.current = i.notice.n;
+      if (i.notice.kind === "mode") setToast(t("desk.tooLargePictures"));
+      else {
+        const why = sourceReasonKey(i.notice.reason);
+        if (why) setToast(t(why.key, why.detail ? { why: why.detail } : undefined));
+      }
+    }
     if (i.mode === "video" && (m.peer || i.path === "channel") && typeof i.delayMs === "number" && !switched.current) {
       slow.current = i.delayMs > SLOW_MS ? slow.current + 1 : 0;
       if (slow.current >= 5 && i.modes.includes("pictures")) {
@@ -210,10 +225,13 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
     setSlowConnect(false);
     slow.current = 0;
     switched.current = false;
+    // A new player counts its notices from one again.
+    noticeSeen.current = 0;
     if (!opts.keep) {
       setPicture(null);
       setReconnecting(false);
       unlockedSaid.current = false;
+      lastSource.current = undefined;
     } else setReconnecting(true);
     const pass = passes.current.get(name) ?? "";
     if (v.status?.passphrase && !pass) {
@@ -235,7 +253,7 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
         method: "POST",
         signal: ctl.signal,
         headers: { "content-type": "application/json", ...(pass ? { "x-desktop-passphrase": pass } : {}) },
-        body: JSON.stringify({ quality }),
+        body: JSON.stringify(sessionBody(quality, v.status, prefs, opts.keep ? lastSource.current : undefined)),
       });
       const j = (await r.json().catch(() => ({}))) as { ok?: boolean; ticket?: string; error?: string };
       if (g !== gen.current) return;
@@ -356,6 +374,13 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
               if (q !== (info?.quality ?? prefs.quality)) void connect(session, { keep: true, quality: q });
             }}
             onMode={(m) => player.current?.setMode(m)}
+            onSources={() => player.current?.askSources()}
+            onSource={(ref) => {
+              player.current?.pickSource(ref);
+              // A display is remembered for the next session; a window's id does not outlive the window.
+              if (ref.display !== undefined) setPrefs(session, { ...prefsOf(session), display: ref.display });
+              canvasRef.current?.focus({ preventScroll: true });
+            }}
             onCombo={(codes) => {
               player.current?.combo(codes);
               canvasRef.current?.focus();

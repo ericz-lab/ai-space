@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { DesktopPlayer } from "./desktop-player.ts";
+import { KIND_VIDEO, encodeFrame } from "../space/desktop/protocol.ts";
+import { DesktopPlayer, type PlayerInfo } from "./desktop-player.ts";
 
 // Closing a player cancels its animation frame; Bun has none.
 const raf = globalThis as unknown as { cancelAnimationFrame?: (id: number) => void };
@@ -58,4 +59,65 @@ test("a hidden page tells the host, and so does the page shown again or going aw
     delete g.document;
     delete g.window;
   }
+});
+
+test("a switch of source reconfigures the decoder at the next keyframe, even with the same codec", () => {
+  const g = globalThis as unknown as Record<string, unknown>;
+  const configured: string[] = [];
+  const decoded: string[] = [];
+  class FakeDecoder {
+    state = "unconfigured";
+    decodeQueueSize = 0;
+    constructor(_init: unknown) {}
+    configure(c: { codec: string }) {
+      configured.push(c.codec);
+      this.state = "configured";
+    }
+    decode(chunk: { type: string }) {
+      decoded.push(chunk.type);
+    }
+    close() {
+      this.state = "closed";
+    }
+  }
+  const saved = { VideoDecoder: g.VideoDecoder, EncodedVideoChunk: g.EncodedVideoChunk };
+  g.VideoDecoder = FakeDecoder;
+  g.EncodedVideoChunk = class {
+    type: string;
+    constructor(o: { type: string }) {
+      this.type = o.type;
+    }
+  };
+  try {
+    const sent: Record<string, unknown>[] = [];
+    const infos: PlayerInfo[] = [];
+    const ws = { readyState: 1, binaryType: "", send: (s: string) => sent.push(JSON.parse(s)), close: () => {} } as unknown as WebSocket & { onmessage: (e: { data: string | ArrayBuffer }) => void };
+    const canvas = Object.assign(new EventTarget(), { getContext: () => null, focus: () => {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) }) as unknown as HTMLCanvasElement;
+    new DesktopPlayer(ws, canvas, (i) => infos.push(i));
+    const sps = [0, 0, 0, 1, 0x67, 0x64, 0x0c, 0x33];
+    const frame = (num: number, key: boolean) => encodeFrame({ kind: KIND_VIDEO, key, num, time: 0, data: new Uint8Array(key ? sps : [0, 0, 0, 1, 0x41]) }).buffer as ArrayBuffer;
+    ws.onmessage({ data: JSON.stringify({ type: "ready", mode: "video", modes: ["video"], width: 1920, height: 1200, encoder: "videotoolbox", input: true, idleMs: 0, display: 1 }) });
+    expect(infos.at(-1)!.source).toEqual({ display: 1 });
+    ws.onmessage({ data: frame(1, true) });
+    ws.onmessage({ data: frame(2, false) });
+    ws.onmessage({ data: JSON.stringify({ type: "source", window: 9, width: 800, height: 600, sourceWidth: 1600, sourceHeight: 1200, reason: "resized" }) });
+    expect(infos.at(-1)).toMatchObject({ source: { window: 9 }, width: 800, height: 600, sourceWidth: 1600, notice: { kind: "source", reason: "resized" } });
+    // A delta still in flight from before the switch is dropped (and acknowledged); the keyframe sets the decoder up again.
+    ws.onmessage({ data: frame(3, false) });
+    ws.onmessage({ data: frame(4, true) });
+    expect(configured).toEqual(["avc1.640C33", "avc1.640C33"]);
+    expect(decoded).toEqual(["key", "delta", "key"]);
+    expect(sent.filter((m) => m.type === "ack").map((m) => m.num)).toEqual([3]);
+  } finally {
+    g.VideoDecoder = saved.VideoDecoder;
+    g.EncodedVideoChunk = saved.EncodedVideoChunk;
+  }
+});
+
+test("the player asks for the sources and picks one", () => {
+  const r = rig({});
+  r.player.askSources();
+  r.player.pickSource({ window: 4 });
+  r.player.pickSource({ display: 2 });
+  expect(r.sent.slice(-3)).toEqual([{ type: "sources" }, { type: "source", window: 4 }, { type: "source", display: 2 }]);
 });

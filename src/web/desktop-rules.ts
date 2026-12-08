@@ -1,14 +1,16 @@
-import type { Quality } from "../space/desktop/protocol.ts";
+import type { Quality, SourceDisplay, SourceRef, SourceWindow } from "../space/desktop/protocol.ts";
 import type { Key } from "./messages.ts";
 
 /**
  * The Desktop window's rules that need no DOM (docs/desktop.md#the-viewer): what a machine's card
  * says, an ended session's reason in words, the recent sessions of every machine as one list, the
- * keys a Mac sends to another system, the picture's size on the stage, and the choices remembered
- * per machine. Desktop.tsx and DesktopViews.tsx draw them; desktop-rules.test.ts pins them.
+ * keys a Mac sends to another system, the picture's size on the stage, the sources a host offers and
+ * a switch's reason in words, and the choices remembered per machine. Desktop.tsx and DesktopViews.tsx
+ * draw them; desktop-rules.test.ts pins them.
  */
 
-export type { Quality };
+export type { Quality, SourceDisplay, SourceRef, SourceWindow };
+export type SourceKind = "displays" | "windows";
 export type Link = "mesh-direct" | "mesh-relay" | "hub";
 export type Machine = { name: string; peer?: string; enabled: boolean; health: "ok" | "down"; link?: Link };
 export type DeskRecord = { id: string; startedAt: number; endedAt?: number; reason?: string; path: string; mode: string; agent: string; frames: number; bytes: number };
@@ -35,6 +37,10 @@ export type DeskStatus = {
   qualities?: Quality[];
   /** The panel asking is on this very machine: its card is the screen being looked at. Absent from an older host. */
   here?: boolean;
+  /** What a viewer may pick to watch besides the main display (macOS); absent where the host offers nothing or predates sources. */
+  sources?: SourceKind[];
+  /** macOS: the program the grants go to, as System Settings lists it; absent from an older host, whose program was bun. */
+  program?: string;
   machines: Machine[];
   recent?: DeskRecord[];
 };
@@ -113,6 +119,7 @@ export function reasonKey(reason?: string): { key: Key; detail?: string } {
     "screen locked: unlock failed": "desk.why.unlockFailed",
     "locked by the viewer": "desk.why.lockedByViewer",
     "passphrase wrong": "desk.why.passWrong",
+    "frames too large for the path": "desk.why.tooLarge",
   };
   const k = exact[r];
   if (k) return { key: k };
@@ -130,7 +137,7 @@ export function reasonKey(reason?: string): { key: Key; detail?: string } {
 export const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000];
 
 /** Reasons that are the host's answer, not a broken path: connecting again would get the same answer. */
-const ANSWERS = new Set(["screen locked", "screen locked: unlock failed", "locked by the viewer", "idle", "killed", "shutdown", "closed"]);
+const ANSWERS = new Set(["screen locked", "screen locked: unlock failed", "locked by the viewer", "idle", "killed", "shutdown", "closed", "frames too large for the path"]);
 
 /**
  * Whether a session that closed by itself (the viewer did not leave) is tried again: not when the
@@ -217,6 +224,52 @@ export function pictureSize(stage: { w: number; h: number }, pic: { w: number; h
   return { w: Math.max(1, Math.floor(pic.w * k)), h: Math.max(1, Math.floor(pic.h * k)) };
 }
 
+// ---------------------------------------------------------------- sources
+
+/** The program a Mac host's grants go to: its status's, else `bun`, which an older host's helper ran under. */
+export const macProgram = (st?: { program?: string }): string => st?.program || "bun";
+
+/** The kinds of source a host offers the viewer (only these two names, in this order). */
+export const sourceKinds = (st?: { sources?: string[] }): SourceKind[] => (["displays", "windows"] as const).filter((k) => st?.sources?.includes(k));
+
+/** Whether `ref` is what the session captures now. */
+export const sameSource = (a: SourceRef | undefined, b: SourceRef): boolean => !!a && (b.window !== undefined ? a.window === b.window : a.window === undefined && a.display === b.display);
+
+/** A display's line in the menu: its name, and its pixels as a hint. */
+export const displayHint = (d: SourceDisplay): string => (d.pixelWidth && d.pixelHeight ? `${d.pixelWidth}×${d.pixelHeight}` : d.width && d.height ? `${d.width}×${d.height}` : "");
+
+/** The windows in the menu: those on screen first, then by app and title; the host's own order within. */
+export function sortWindows(ws: SourceWindow[]): SourceWindow[] {
+  return ws.map((w, i) => ({ w, i })).sort((a, b) => Number(b.w.onScreen) - Number(a.w.onScreen) || a.w.app.localeCompare(b.w.app) || a.i - b.i).map((x) => x.w);
+}
+
+/**
+ * A switch the host made by itself, or one that did not go as asked, in words for a passing chip; null
+ * when there is nothing to say (a switch as asked, a window that changed size). `detail` is the host's
+ * own words for a reason with no sentence of its own.
+ */
+export function sourceReasonKey(reason?: string): { key: Key; detail?: string } | null {
+  const r = (reason ?? "").trim();
+  if (!r || r === "resized") return null;
+  if (r === "window closed") return { key: "desk.src.windowClosed" };
+  if (/^no window /.test(r)) return { key: "desk.src.windowGone" };
+  if (/^no display /.test(r)) return { key: "desk.src.displayGone" };
+  return { key: "desk.src.fellBack", detail: r };
+}
+
+/**
+ * The body of a session's request. A new session asks for the display remembered for the machine (a
+ * window's id does not outlive the window, so windows are not remembered); a reconnection or a quality
+ * change keeps what the session showed. Only kinds the host offers; nothing for a host without sources.
+ */
+export function sessionBody(quality: Quality, st: { sources?: string[] } | undefined, prefs: { display?: number }, keep?: SourceRef): Record<string, unknown> {
+  const kinds = sourceKinds(st);
+  if (keep?.window !== undefined && kinds.includes("windows")) return { quality, window: keep.window };
+  if (keep?.display !== undefined && kinds.length) return { quality, display: keep.display };
+  if (prefs.display !== undefined && kinds.includes("displays")) return { quality, display: prefs.display };
+  return { quality };
+}
+
 // ---------------------------------------------------------------- numbers
 
 export const fmtRate = (kbps: number): string => (kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mbit/s` : `${Math.round(kbps)} kbit/s`);
@@ -225,7 +278,8 @@ export const encoderName = (e?: string | null): string => (e ? e.replace(/enc$/,
 
 // ---------------------------------------------------------------- remembered choices
 
-export type Prefs = { quality: Quality; viewOnly: boolean; scale: Scale; metaAsCtrl: boolean; stats: boolean };
+/** `display`: the display last picked on that machine (its host's id), asked for when a session opens. */
+export type Prefs = { quality: Quality; viewOnly: boolean; scale: Scale; metaAsCtrl: boolean; stats: boolean; display?: number };
 export const DEFAULT_PREFS: Prefs = { quality: "auto", viewOnly: false, scale: "fit", metaAsCtrl: true, stats: false };
 export const PREFS_KEY = "desktop-prefs";
 
@@ -242,6 +296,7 @@ export function loadPrefs(store: Store | undefined, machine: string): Prefs {
       scale: SCALES.includes(p.scale as Scale) ? (p.scale as Scale) : DEFAULT_PREFS.scale,
       metaAsCtrl: typeof p.metaAsCtrl === "boolean" ? p.metaAsCtrl : DEFAULT_PREFS.metaAsCtrl,
       stats: typeof p.stats === "boolean" ? p.stats : DEFAULT_PREFS.stats,
+      ...(typeof p.display === "number" && Number.isInteger(p.display) && p.display >= 0 ? { display: p.display } : {}),
     };
   } catch {
     return { ...DEFAULT_PREFS };
