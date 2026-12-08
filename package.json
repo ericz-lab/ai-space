@@ -38,7 +38,7 @@
     "lint": "bunx --bun biome lint",
     "boundaries": "bun scripts/boundaries.ts",
     "deadcode": "bunx --bun knip --no-progress",
-    "check": "bun run typecheck && bun test",
+    "check": "bun run typecheck && bun run lint && bun run boundaries && bun run deadcode && bun test",
     "hooks": "git config core.hooksPath .githooks",
     "feishu:deploy": "bun deploy/feishu-oidc/deploy.ts deploy",
     "feishu:verify": "bun deploy/feishu-oidc/deploy.ts verify",
