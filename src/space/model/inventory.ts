@@ -28,6 +28,8 @@ import { AGENT_CLIS, type HealthCell, type RuntimeHealth } from "./health.ts";
  *                                      `models:` in runtimes.yaml and applied at once when the runtime runs;
  *                                      "" clears a tier. A new pin must be one magpie offers now; a saved one
  *                                      it no longer lists may stay
+ * On this space's own row a CLI's `pending` names the runtimes of its kind runtimes.yaml has and
+ * this space does not run yet (added, waiting for a restart).
  * The inventory's `magpie` says whether magpie is on this machine, what it offers (its routing
  * groups marked), and each runtime through it with its tier pins as runtimes.yaml has them.
  */
@@ -47,6 +49,8 @@ export type CliEntry = {
   configured: boolean;
   /** Those runtimes, by name. */
   runtimes: string[];
+  /** Runtimes of this kind runtimes.yaml has and this space does not run yet: added, waiting for a restart. Only on this space's own row. */
+  pending?: string[];
 };
 
 export type MachineInventory = {
@@ -91,6 +95,19 @@ export function machineRow(health: RuntimeHealth, runtimes: RuntimeRegistry, mac
 export function peerRow(health: RuntimeHealth, runtimes: RuntimeRegistry): MachineInventory {
   const row = machineRow(health, runtimes, "", "local");
   return { ...row, clis: row.clis.map(({ path: _, ...c }) => c) };
+}
+
+/** This space's own row with each CLI's runtimes that runtimes.yaml (`file`) has and the registry does not run yet. */
+export function withPending(row: MachineInventory, runtimes: RuntimeRegistry, file: RuntimesConfig | undefined): MachineInventory {
+  if (!file) return row;
+  const running = new Set(runtimes.list().map((r) => r.name));
+  return {
+    ...row,
+    clis: row.clis.map((c) => {
+      const pending = file.runtimes.filter((r) => r.kind === c.kind && !running.has(r.name)).map((r) => r.name);
+      return pending.length ? { ...c, pending } : c;
+    }),
+  };
 }
 
 export type InventoryOptions = {
@@ -387,7 +404,12 @@ export function createInventoryRoutes(opts: InventoryOptions) {
     const spec = opts.runtimes.spec(r.name);
     return spec && (spec.kind === "claude-code" || spec.kind === "anthropic-api") && spec.gateway === "space";
   }).map((r) => r.name);
-  const list = async () => json({ ok: true, machines: inventory(opts), magpie: magpieView(await findMagpieHere(), opts.runtimes, localClaude(), await fileConfig()), gatewayRuntimes: gatewayRuntimes() });
+  const list = async () => {
+    const file = await fileConfig();
+    // The first row is this space's own: there a runtime added to the file shows as waiting for a restart.
+    const [local, ...rest] = inventory(opts);
+    return json({ ok: true, machines: [withPending(local!, opts.runtimes, file), ...rest], magpie: magpieView(await findMagpieHere(), opts.runtimes, localClaude(), file), gatewayRuntimes: gatewayRuntimes() });
+  };
   return {
     "/api/model/inventory": { GET: list },
     "/api/model/status/probe": {
