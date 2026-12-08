@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { executableAgrees, renameToAbsent, settleWorkingDirectory, syncDirectory } from "./host-fs.ts";
+import { executableAgrees, renameToAbsent, replaceFileSync, settleWorkingDirectory, syncDirectory } from "./host-fs.ts";
 
 const dirs: string[] = [];
 const tmp = async () => {
@@ -62,4 +62,35 @@ test("a working directory reached through a link becomes the real one on Windows
     throw new Error("ENOENT");
   });
   expect(moved).toEqual([release]);
+});
+
+const refusal = (code: string) => Object.assign(new Error(code), { code });
+
+test("replaceFileSync on Windows tries again while another handle holds a file, and only then", () => {
+  let calls = 0;
+  const busyTwice = () => { if (++calls <= 2) throw refusal("EPERM"); };
+  replaceFileSync("a", "b", { platform: "win32", rename: busyTwice });
+  expect(calls).toBe(3);
+
+  // An error that waiting cannot cure is thrown at once.
+  calls = 0;
+  expect(() => replaceFileSync("a", "b", { platform: "win32", rename: () => { calls++; throw refusal("ENOENT"); } })).toThrow("ENOENT");
+  expect(calls).toBe(1);
+
+  // A handle that never closes: the refusal is reported once the wait is over.
+  expect(() => replaceFileSync("a", "b", { platform: "win32", waitMs: 20, rename: () => { throw refusal("EBUSY"); } })).toThrow("EBUSY");
+
+  // POSIX replaces whatever is open, so a refusal there is real.
+  calls = 0;
+  expect(() => replaceFileSync("a", "b", { platform: "linux", rename: () => { calls++; throw refusal("EPERM"); } })).toThrow("EPERM");
+  expect(calls).toBe(1);
+});
+
+test("replaceFileSync puts the new file in place of the old one", async () => {
+  const dir = await tmp();
+  await Bun.write(join(dir, "new"), "new");
+  await Bun.write(join(dir, "old"), "old");
+  replaceFileSync(join(dir, "new"), join(dir, "old"));
+  expect(await Bun.file(join(dir, "old")).text()).toBe("new");
+  expect(await readdir(dir)).toEqual(["old"]);
 });
