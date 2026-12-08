@@ -31,7 +31,7 @@ These decisions were made while reviewing the v0.1 draft. They are binding for t
 
 | # | Decision | Reason |
 | --- | --- | --- |
-| D1 | The orbital-arc identity ships as a new built-in preset, **Space**. Aurora remains the default until Space passes the checklist in section 12 on real screens. Making Space the default is a separate decision. | Operators who already saved Aurora (or never chose) must not see their panel change without warning. |
+| D1 | The orbital-arc identity ships as a new built-in preset, **Space**. Aurora remains the default until Space passes the checklist in section 12 on real screens. Making Space the default is a separate decision. **Superseded 2026-12-08:** by the owner's decision the default is **Window Light** (section 13); Aurora stays a preset and the base the presets list their differences from. Only a browser that stored nothing changes; a saved choice, Aurora included, is kept. | Operators who already saved Aurora (or never chose) must not see their panel change without warning. |
 | D2 | Space uses the existing token set (`COLOR_VARS` in `src/web/theme.ts`). It adds no new color tokens. The arc is drawn from the three glow tokens. | Import, export, overrides, and the boot script all work on that token set. A new token would change the export format version. |
 | D3 | Atmospheric colors (`glowA`–`glowC`, `background`) and functional colors (`accent`, `link`, `focus`, status) stay separate. No functional color may depend on the glow to pass contrast. | The glow moves with the viewport and can be switched off; readability must not change when it does. |
 | D4 | The three surface roles of v0.1 map onto existing tokens: background field = `background` + glow; glass = `surface` / `surfaceStrong`; reading surface = `panel`. | The panel already distinguishes these; only their values change per preset. |
@@ -53,13 +53,19 @@ These decisions were made while reviewing the v0.1 draft. They are binding for t
 
 **Implemented (Aurora).** Three blurred blobs (`.aurora i` in `src/web/styles.css`), colored by `--blob-a/b/c`, opacity `--glow-opacity` (0.55 or 0).
 
-**Implemented (Orbit, Northern Lights, Paper Cut, Prism).** These presets are deliberately expressive: a full-viewport drawing (a preset's `backdrop`, [panel.md](panel.md#appearance)) carries weight through the upper and middle of the page, not only its edges. They trade the quiet content area of section 1 for a memorable field, so headings on the field get a halo, tile names are white with a soft dark shadow like a phone's home screen (on the dark versions; the light versions are too pale for white, so names there keep the text color without a shadow), and everything else sits on glass or a reading surface. The `glow` switch removes the drawing. The contrast method of section 9.2 does not cover a drawing; these four are checked by eye on the screens of section 12.
+**Implemented (Orbit, Northern Lights, Paper Cut, Prism, Window Light, Contour, Ribbons).** These presets are deliberately expressive: a full-viewport drawing (a preset's `backdrop`, [panel.md](panel.md#appearance)) carries weight through the upper and middle of the page, not only its edges. They trade the quiet content area of section 1 for a memorable field, so headings on the field get a halo, tile names are white with a soft dark shadow like a phone's home screen (on the dark versions; the light versions are too pale for white, so names there keep the text color without a shadow), the ground-color veil sits over the middle where tiles and cards are, and everything else sits on glass or a reading surface. The `glow` switch removes the drawing. The contrast method of section 9.2 does not cover a drawing; these seven are checked by eye on the screens of section 12.
+
+The three added on 2026-12-08 bring their own palette as well as a drawing, each light and dark, and paint the ground as a top-to-bottom gradient from `background`:
+
+- **Window Light** (窗光, `window`), **the default since 2026-12-08** by the owner's decision: sunlight through a three-by-three window falling across the upper right of a warm paper wall, a fainter window lower left and the soft shadow of a few leaves; warm paper `#ece6d9` with ink `#1c1a17` and a cobalt accent `#3560d8`, or at night a blue-grey `#141822` with pale cobalt `#8fb0ff` light. Scaled as a cover.
+- **Contour** (等高线, `contour`): the one-pixel contour lines of two hills, one at the top right and one at the bottom left, every fifth line stronger; sage `#e9ece3` with a pine accent `#1f7a5a`, or `#111815` with `#6fd3a8` lines and accent. Each hill is scaled as a cover and pinned to its own corner, so both corners keep a hill on any aspect ratio.
+- **Ribbons** (色带, `ribbons`): four wide bands (peach, rose, lilac, sand) sweeping up across the lower half under a fine paper grain; cream `#f6efe9` with a raspberry accent `#ba3567`, or `#1a1320` with the bands deepened and `#ff8fb1`. Scaled as a cover; the grain stays at device scale.
 
 ## 4. Color
 
 ### 4.1 Token roles
 
-These roles are implemented. The values below are for the proposed Space preset; Aurora's values are in `DEFAULT_THEME`.
+These roles are implemented. The values below are for the proposed Space preset; Aurora's values are in `DEFAULT_THEME` (the base every preset falls back to), the default Window Light's in its entry of `PRESETS`.
 
 | Token (CSS variable) | Role | Space light | Space dark |
 | --- | --- | --- | --- |
@@ -335,7 +341,9 @@ A change to the panel's look is ready when every box can be checked. Screens to 
 
 ## 13. Themes and customization
 
-Implemented (panel.md#appearance): seven presets (Aurora, Simple, Warm, and the four with a backdrop: Orbit, Northern Lights, Paper Cut, Prism); every preset defines light and dark; resolution is default → preset → operator overrides; the settings offer accent, background, radius (0–28), blur (0–40), glass opacity, and glow, with live preview, Save, Cancel, and reset to Aurora; import and export are strict JSON.
+Implemented (panel.md#appearance): ten presets (Aurora, Simple, Warm, and the seven with a backdrop: Orbit, Northern Lights, Paper Cut, Prism, Window Light, Contour, Ribbons); every preset defines light and dark; resolution is base (Aurora's tokens) → preset → operator overrides; the settings offer accent, background, radius (0–28), blur (0–40), glass opacity, and glow, with live preview, Save, Cancel, and reset to the default; import and export are strict JSON.
+
+**The default preset is Window Light** (`DEFAULT_PRESET_ID` in `theme.ts`) since 2026-12-08, by the owner's decision: a browser that stored nothing, and every new install, opens with it, in its first frame (the boot script holds its record). Saved choices are untouched: stored preferences always name their preset, and stored or imported data that names none, cannot be read, or comes from the earlier light/dark switch resolves to Aurora, which is what it showed when it was written. Aurora stays in the list with its blobs and remains the base the presets list their differences from. Window Light's and Ribbons' light accents moved from the approved mock (`#2f5bd7` → `#3560d8`, `#b4235a` → `#ba3567`, the smallest step toward white) so the mono widget style's coal card keeps 3:1 (`mono-accent.test.ts`).
 
 Rules for presets:
 

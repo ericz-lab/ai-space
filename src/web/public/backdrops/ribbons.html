@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ribbons</title>
+<!-- A panel backdrop (docs/panel.md#appearance): static artwork the panel frames behind the page.
+     data-theme on <html> picks the light or dark version; the framing page sets it.
+     Ribbons: four wide bands of colour sweeping up across the lower half, under a fine paper grain.
+     Drawn on a 1440 x 900 field and scaled as a cover to any viewport; the grain stays at device scale. -->
+<script>
+(function () {
+  var e = document.documentElement, t;
+  try { t = parent.document.documentElement.dataset.theme; } catch (_) {}
+  if (t !== "dark" && t !== "light") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  e.dataset.theme = t;
+})();
+</script>
+<style>
+:root { --bg: #1a1320; --bg2: #110c16; --r1: #7b3b3c; --r2: #7c2f55; --r3: #44367f; --r4: #6d4c2b; --grain: .3; }
+:root[data-theme="light"] { --bg: #f6efe9; --bg2: #f0e4dc; --r1: #f9c9b3; --r2: #f4a9b4; --r3: #cdbbf3; --r4: #fbe3b8; --grain: .16; }
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body { background: linear-gradient(180deg, var(--bg), var(--bg2)); }
+svg { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+path { fill: none; stroke-linecap: round; }
+.a { stroke: var(--r1); } .b { stroke: var(--r2); } .c { stroke: var(--r3); } .d { stroke: var(--r4); }
+.grain { opacity: var(--grain); }
+</style>
+</head>
+<body>
+<svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+  <path class="d" stroke-width="210" d="M-160 1010C320 700 760 1090 1620 640"/>
+  <path class="c" stroke-width="190" d="M-160 860C360 560 820 950 1620 470"/>
+  <path class="b" stroke-width="170" d="M-160 720C400 430 860 810 1620 310"/>
+  <path class="a" stroke-width="150" d="M-160 590C430 310 900 670 1620 160"/>
+</svg>
+<!-- grain at device scale, the mock's at 1440 wide -->
+<svg class="grain" aria-hidden="true">
+  <filter id="grain" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" stitchTiles="stitch"/>
+    <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .55 0"/>
+  </filter>
+  <rect width="100%" height="100%" filter="url(#grain)"/>
+</svg>
+</body>
+</html>

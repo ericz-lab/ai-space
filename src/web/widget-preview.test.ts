@@ -70,7 +70,7 @@ test("the preview paints the picked accent, Aurora's without one, and lists a sw
   expect(accentVars("#c2410c", "light")).toEqual({ "--accent": "#c2410c", "--on-accent": "#ffffff", "--link": "#c2410c", "--focus": "#c2410c" });
   const html = await previewPage(new URL("http://localhost/?accent=c2410c&theme=light"));
   expect(html).toContain('style="--accent: #c2410c; --on-accent: #ffffff;');
-  expect(html.match(/<button type="button" data-accent=/g)).toHaveLength(7);
+  expect(html.match(/<button type="button" data-accent=/g)).toHaveLength(10);
   expect(html).toContain('data-accent="#c2410c" aria-pressed="true" aria-label="Warm"');
   expect(await previewPage(new URL("http://localhost/?accent=%22%3E%3Cscript%3E"))).toContain('style="--accent: #8b5cf6;');
 });

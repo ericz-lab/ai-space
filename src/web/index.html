@@ -8,26 +8,34 @@
 <!-- PWA shell: "add to home screen" runs the panel standalone; the square icon is rounded by the OS. -->
 <link rel="manifest" href="./public/manifest.webmanifest">
 <link rel="apple-touch-icon" href="./public/apple-touch-icon.png">
-<meta name="theme-color" content="#f6f7fb">
+<meta name="theme-color" content="#ece6d9">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="space">
 <link rel="stylesheet" href="./styles.css">
 <!-- Paint the saved appearance before the bundle runs (no flash): theme.ts stores the resolved
-     variables of both schemes under panel-appearance-boot; before that exists, the legacy
-     light/dark switch or the system decides data-theme and styles.css supplies the colors. -->
+     variables of both schemes under panel-appearance-boot; with nothing stored the script paints
+     the default preset's record it holds; with only the legacy light/dark switch, that switch
+     decides data-theme and styles.css supplies the colors (Aurora). -->
 <script>
 (function () {
   try {
     var root = document.documentElement, dark = matchMedia("(prefers-color-scheme: dark)").matches, scheme;
+    // theme.ts bootRecord(defaultPreferences()): the default preset, Window Light, for a browser
+    // that stored nothing (theme.test.ts keeps it equal). A boot record left without a stored
+    // choice is the default of an earlier version, so it gives way to this one.
+    var FIRST = {"light":{"--bg":"#ece6d9","--text":"#1c1a17","--muted":"rgba(28, 26, 23, 0.66)","--glass":"rgba(255, 253, 247, 0.62)","--glass-strong":"rgba(255, 253, 247, 0.86)","--panel":"rgba(255, 253, 247, 0.96)","--solid":"#fffdf7","--glass-border":"rgba(255, 255, 255, 0.7)","--hairline":"rgba(28, 26, 23, 0.09)","--shadow-color":"rgba(84, 60, 20, 0.12)","--accent":"#3560d8","--on-accent":"#ffffff","--link":"#2a52c4","--focus":"#3560d8","--success":"#34c759","--warning":"#ff9500","--danger":"#ef4444","--blob-a":"#c7d2fe","--blob-b":"#fbcfe8","--blob-c":"#a5f3fc","--code-bg":"rgba(14, 17, 22, 0.06)","--term-bg":"#fbfbfd","--term-fg":"#1d1d1f","--selection":"rgba(53, 96, 216, 0.22)","--inverse":"#ffffff","--scrim":"rgba(0, 0, 0, 0.3)","--radius":"18px","--blur":"20px","--glow-opacity":"0.55"},"dark":{"--bg":"#141822","--text":"#eef1f6","--muted":"rgba(232, 236, 245, 0.68)","--glass":"rgba(255, 255, 255, 0.08)","--glass-strong":"rgba(30, 35, 48, 0.88)","--panel":"rgba(30, 35, 48, 0.97)","--solid":"#232937","--glass-border":"rgba(255, 255, 255, 0.14)","--hairline":"rgba(255, 255, 255, 0.11)","--shadow-color":"rgba(0, 0, 0, 0.38)","--accent":"#8fb0ff","--on-accent":"#0e1116","--link":"#a3bdff","--focus":"#8fb0ff","--success":"#34c759","--warning":"#ff9500","--danger":"#ef4444","--blob-a":"#2a2872","--blob-b":"#5f1642","--blob-c":"#134354","--code-bg":"rgba(0, 0, 0, 0.3)","--term-bg":"#0b0d12","--term-fg":"#e6e8ee","--selection":"rgba(143, 176, 255, 0.32)","--inverse":"#0e1116","--scrim":"rgba(0, 0, 0, 0.3)","--radius":"18px","--blur":"20px","--glow-opacity":"0.55"},"themeColor":{"light":"#ece6d9","dark":"#141822"},"backdrop":{"light":"window","dark":"window"}};
     var boot = JSON.parse(localStorage.getItem("panel-appearance-boot") || "null");
+    var legacy = localStorage.getItem("panel-theme");
+    if (localStorage.getItem("panel-appearance") === null && legacy !== "light" && legacy !== "dark") boot = FIRST;
     if (boot && typeof boot === "object") {
       scheme = boot.mode === "light" || boot.mode === "dark" ? boot.mode : dark ? "dark" : "light";
       var vars = boot[scheme] || {};
       for (var k in vars) if (/^--[a-z0-9-]+$/.test(k) && typeof vars[k] === "string") root.style.setProperty(k, vars[k]);
+      var art = boot.backdrop && boot.backdrop[scheme];
+      if (typeof art === "string" && /^[a-z0-9-]{1,40}$/.test(art)) root.dataset.backdrop = art;
     } else {
-      var legacy = localStorage.getItem("panel-theme");
       scheme = legacy === "light" || legacy === "dark" ? legacy : dark ? "dark" : "light";
     }
     root.dataset.theme = scheme;

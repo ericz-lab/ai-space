@@ -26,6 +26,9 @@ const PUBLIC: Record<string, string> = {
   "/backdrops/northern.html": "backdrops/northern.html",
   "/backdrops/papercut.html": "backdrops/papercut.html",
   "/backdrops/prism.html": "backdrops/prism.html",
+  "/backdrops/window.html": "backdrops/window.html",
+  "/backdrops/contour.html": "backdrops/contour.html",
+  "/backdrops/ribbons.html": "backdrops/ribbons.html",
 };
 
 type WebRoutes = Record<string, typeof index | (() => Response)>;
