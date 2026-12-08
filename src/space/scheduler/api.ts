@@ -10,7 +10,7 @@ import { type Schedule, type SpaceEvent, type Task, type TaskCreate, type TaskPa
 /**
  * HTTP surface for the scheduler, shaped as a Bun.serve `routes` table.
  *
- *   GET    /healthz
+ *   GET    /healthz                   { ok: true, version, commit?, deploy? } (public; the deploy hook's check)
  *   GET    /api/tasks                 list (effective view + state)
  *   POST   /api/tasks                 create an API task
  *   GET    /api/tasks/:id
@@ -45,6 +45,8 @@ export type ApiOptions = {
   onGone?: (app: string) => Promise<void>;
   /** Resolve an app's own `SPACE_APP_TOKEN` to its name, for `POST /api/events`. */
   appForToken?: (token: string) => Promise<string | undefined>;
+  /** Added to `GET /healthz`'s `{ ok: true }`: the version, commit and deploy id this process runs (`readRevision`), which the git-push deploy hook checks. */
+  health?: { version?: string; commit?: string; deploy?: string };
 };
 
 type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
@@ -89,7 +91,7 @@ export function createRoutes(opts: ApiOptions): Routes {
   };
 
   return {
-    "/healthz": () => json({ ok: true }),
+    "/healthz": () => json({ ok: true, ...opts.health }),
 
     "/api/tasks/models": { GET: () => json({ ok: true, models: opts.runtimes?.tierOptions() ?? [] }) },
 
