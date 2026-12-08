@@ -48,7 +48,7 @@ export function runTmpBase(platform = process.platform): string {
 
 /**
  * The environment a test process gets: `env` with its home at `home` and nothing leading out of it;
- * with `tmp`, its temporary folder there too.
+ * with `tmp`, its temporary folder there too (TMPDIR; not on Windows).
  */
 export function hermeticEnv(env: Record<string, string | undefined>, home: string, platform = process.platform, tmp?: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -59,10 +59,8 @@ export function hermeticEnv(env: Record<string, string | undefined>, home: strin
     out.APPDATA = join(home, "AppData", "Roaming");
     out.LOCALAPPDATA = join(home, "AppData", "Local");
   }
-  if (tmp) {
-    out.TMPDIR = tmp;
-    if (platform === "win32") out.TEMP = out.TMP = tmp;
-  }
+  // Never TEMP or TMP on Windows: Git Bash keeps /tmp on the TEMP of the first MSYS process (scripts/test.ts).
+  if (tmp && platform !== "win32") out.TMPDIR = tmp;
   out[MARK] = home;
   return out;
 }
