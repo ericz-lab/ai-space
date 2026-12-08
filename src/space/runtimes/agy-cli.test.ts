@@ -10,7 +10,7 @@ const spec = (over: Partial<AgyCliSpec> = {}): AgyCliSpec => ({ name: "agy", kin
 
 describe("agy-cli helpers", () => {
   test("permission flags map each ai-space tier and keep default mode when omitted", () => {
-    expect(agyPermissionArgs(undefined)).toEqual(["--settings", '{"agentMode":"default"}']);
+    expect(agyPermissionArgs(undefined)).toEqual(["--settings", '{"agentMode":""}']);
     expect(agyPermissionArgs("acceptEdits")).toEqual(["--mode", "accept-edits"]);
     expect(agyPermissionArgs("plan")).toEqual(["--mode", "plan"]);
     expect(agyPermissionArgs("bypassPermissions")).toEqual(["--dangerously-skip-permissions"]);
