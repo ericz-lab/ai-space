@@ -106,7 +106,7 @@ bun run control-space down                 # add --session <name> for others
 
 ## Desktop (Electron)
 
-`control-space` does not drive the Electron client in this version. The client's own harnesses live in `desktop/electron/dev/`; run them with a temporary HOME (AGENTS.md) after `bun run electron:install` once:
+`control-space` does not drive the Electron client in this version. The client's own harnesses live in `desktop/electron/dev/`; run them with a temporary HOME (the `desktop/electron/` section of `docs/repository-map.md`) after `bun run electron:install` once:
 
 - Screenshots of every page and state against the fake Space, light and dark: `HOME=$(mktemp -d) bun run electron:shots`, or with options `HOME=$(mktemp -d) bun desktop/electron/dev/screenshots.ts --lang=zh --only=<regex>`.
 - Flash check, every change of page recorded frame by frame (needs a desktop and screen-recording permission; local only): `cd desktop/electron && HOME=$(mktemp -d) bun run flicker`.
