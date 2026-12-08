@@ -53,9 +53,6 @@ function grantee(identity: MacIdentity): string {
   return identity === "helper" ? HELPER_APP_NAME : "bun";
 }
 
-export const SCREEN_PERMISSION = screenPermission("parent");
-export const INPUT_PERMISSION = inputPermission("parent");
-
 /** Which program macOS holds responsible for the helper: the helper itself, or the `bun` that started it. */
 export type MacIdentity = "helper" | "parent";
 

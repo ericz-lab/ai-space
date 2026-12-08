@@ -4,7 +4,7 @@ import { PERMISSION_MODE, type TeamPermission, type TeamStore } from "../team/st
 import { DELEGATION_STATES, type DelegationNoteView, type DelegationState, type DelegationView, ENDED_STATES, type NoteKind, delegationLabel, resultHeader } from "./delegation-view.ts";
 import type { ChatImage } from "./images.ts";
 import { type RemoteMachines, peerAgentPath, readRunEvents, splitDelegate } from "./delegations-remote.ts";
-import { RunStateError, type RunInfo, type RunRegistry } from "./runs.ts";
+import { RunStateError, type RunRegistry } from "./runs.ts";
 
 /**
  * Delegation (docs/orders.md#delegation): an agent's run hands a piece of work to a member of the
@@ -1124,4 +1124,3 @@ export function tailOf(lines: string[], max = 12): string[] {
   return out.slice(-max);
 }
 
-export type { RunInfo };
