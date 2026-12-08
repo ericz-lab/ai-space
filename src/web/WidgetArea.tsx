@@ -2,6 +2,7 @@ import { type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEve
 import type { WidgetInfo } from "./api.ts";
 import { useLang } from "./i18n.ts";
 import { type DragProps, Widget } from "./Tiles.tsx";
+import { ConfirmButton } from "./Controls.tsx";
 import {
   type Align,
   type Box,
@@ -147,10 +148,7 @@ export function WidgetArea({
     return () => clearTimeout(h);
   }, [error]);
   useEffect(() => {
-    if (!editing) {
-      setUndoable(null);
-      setConfirmReset(false);
-    }
+    if (!editing) setUndoable(null);
   }, [editing]);
   const run = (write: LayoutWrite, undo: LayoutWrite, animate: boolean, undoing = false) => {
     if (animate) animateNext.current = true;
@@ -285,12 +283,10 @@ export function WidgetArea({
       : undefined;
 
   // The toolbar's operations, each one write over the area's cards.
-  const [confirmReset, setConfirmReset] = useState(false);
   const doAlign = () => commit(frames, alignTwelfths(frames, width), true);
   const doSplit = () => commit(frames, splitEvenly(frames), true);
   const doCenter = () => run({ widgetAlign: align === "center" ? "start" : "center" }, { widgetAlign: align }, true);
   const doReset = () => {
-    setConfirmReset(false);
     const framed = cards.filter((c) => c.w.frame);
     if (!framed.length) return;
     run({ frames: Object.fromEntries(framed.map((c) => [c.w.id, null])) }, { frames: Object.fromEntries(framed.map((c) => [c.w.id, c.w.frame!])), sizes: Object.fromEntries(framed.map((c) => [c.w.id, c.w.size])) }, true);
@@ -334,21 +330,7 @@ export function WidgetArea({
           <button type="button" className="btn2" title={t("layout.splitHint")} onClick={doSplit}>
             {t("layout.split")}
           </button>
-          {confirmReset ? (
-            <span className="wl-confirm" role="group" aria-label={t("layout.resetAsk")}>
-              <span>{t("layout.resetAsk")}</span>
-              <button type="button" className="btn2" onClick={() => setConfirmReset(false)}>
-                {t("common.cancel")}
-              </button>
-              <button type="button" className="btn2 danger" autoFocus onClick={doReset}>
-                {t("layout.reset")}
-              </button>
-            </span>
-          ) : (
-            <button type="button" className="btn2" title={t("layout.resetHint")} disabled={!cards.some((c) => c.w.frame)} onClick={() => setConfirmReset(true)}>
-              {t("layout.reset")}
-            </button>
-          )}
+          <ConfirmButton className="btn2" title={t("layout.resetHint")} disabled={!cards.some((c) => c.w.frame)} label={t("layout.reset")} ask={t("layout.resetAsk")} onConfirm={doReset} />
           {undoable && (
             <button type="button" className="btn2 wl-undo" onClick={doUndo}>
               ↶ {t("layout.undo")}

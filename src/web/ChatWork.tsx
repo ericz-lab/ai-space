@@ -32,10 +32,10 @@ export function ApprovalStep({ step, onAnswer }: { step: ChatStep; onAnswer?: (d
     {step.text && <pre className="chat-work-input">{step.text}</pre>}
     {step.output && <p className="chat-approval-why">{step.output}</p>}
     {waiting && <div className="chat-approval-actions">
-      <button className="primary" disabled={sending} onClick={() => void reply("allow")}>{t("chat.approval.allow")}</button>
-      <button disabled={sending} onClick={() => void reply("deny")}>{t("chat.approval.deny")}</button>
+      <button type="button" className="btn2 sm" disabled={sending} onClick={() => void reply("deny")}>{t("chat.approval.deny")}</button>
+      <button type="button" className="btn2 sm primary" disabled={sending} onClick={() => void reply("allow")}>{t("chat.approval.allow")}</button>
     </div>}
-    {error && <small role="alert">{error}</small>}
+    {error && <small className="form-err" role="alert">{error}</small>}
   </section>;
 }
 
@@ -89,16 +89,16 @@ export function QuestionStep({ step, onAnswer }: { step: ChatStep; onAnswer?: (a
             </button>;
           })}
         </div>}
-        <input className="chat-question-own" value={typed[q.id] ?? ""} disabled={sending} placeholder={t(q.options.length ? "chat.question.other" : "chat.question.type")} aria-label={t("chat.question.type")}
+        <input className="field sm chat-question-own" value={typed[q.id] ?? ""} disabled={sending} placeholder={t(q.options.length ? "chat.question.other" : "chat.question.type")} aria-label={t("chat.question.type")}
           onChange={(e) => setTyped({ ...typed, [q.id]: e.target.value })}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && ready) { e.preventDefault(); void reply(all(picked, typed)); } }} />
       </> : shown[q.id]?.length ? <p className="chat-question-answer">→ {shown[q.id]!.join(", ")}</p> : null}
     </div>)}
     {waiting && <div className="chat-approval-actions">
-      {(questions.length > 1 || questions.some((q) => q.multiSelect) || questions.some((q) => (typed[q.id] ?? "").trim())) && <button className="primary" disabled={sending || !ready} onClick={() => void reply(all(picked, typed))}>{t("chat.question.send")}</button>}
-      <button disabled={sending} onClick={() => void reply(null)}>{t("chat.question.skip")}</button>
+      {(questions.length > 1 || questions.some((q) => q.multiSelect) || questions.some((q) => (typed[q.id] ?? "").trim())) && <button type="button" className="btn2 sm primary" disabled={sending || !ready} onClick={() => void reply(all(picked, typed))}>{t("chat.question.send")}</button>}
+      <button type="button" className="btn2 sm" disabled={sending} onClick={() => void reply(null)}>{t("chat.question.skip")}</button>
     </div>}
-    {error && <small role="alert">{error}</small>}
+    {error && <small className="form-err" role="alert">{error}</small>}
   </section>;
 }
 
@@ -172,7 +172,7 @@ export function DelegationStep({ delegation, id }: { delegation?: DelegationView
     {result && <Fold label={t("dlg.result")} text={result.text} markdown />}
     {d.delivered === "held" && <p className="chat-dlg-note">{t("dlg.held")}</p>}
     {d.to.session && <div className="chat-dlg-actions">
-      <a className="inbox-pill" href={chatHref(d.to.machine ? `${d.to.machine}/${d.to.agent}` : d.to.agent, d.to.session)} target="_blank" rel="noopener noreferrer">{t("dlg.open")} ↗</a>
+      <a className="btn2 sm" href={chatHref(d.to.machine ? `${d.to.machine}/${d.to.agent}` : d.to.agent, d.to.session)} target="_blank" rel="noopener noreferrer">{t("dlg.open")} ↗</a>
     </div>}
     {err && <small role="alert">{err}</small>}
   </section>;

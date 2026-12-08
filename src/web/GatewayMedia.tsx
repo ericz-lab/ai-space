@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { getJson, sendJson, type GatewayInfo, type GatewayMediaProvider, type GatewaySpeechInfo, type SpeechChainItem, type SpeechChains, type SpeechCustomProvider, type SpeechOrder } from "./api.ts";
+import { Loading } from "./States.tsx";
 import type { T } from "./MachineClis.tsx";
 
 /**
@@ -89,7 +90,7 @@ export function SpeechCard({ g, editable, onAddProvider, initial, t }: { g: Gate
       clearTimeout(id);
     };
   }, [changed, complete, JSON.stringify(draft)]);
-  if (!info || !draft) return <div className="setcard gw"><p className="sethead">{t("speechg.title")}</p><p className="setnote">{error || t("common.loading")}</p></div>;
+  if (!info || !draft) return <div className="setcard gw"><p className="sethead">{t("speechg.title")}</p>{error ? <p className="setnote err" role="alert">{t("common.loadFailed", { error })}</p> : <Loading small />}</div>;
   const lock = !editable || Boolean(info.readOnly) || busy;
   const speechGw = info.providers.filter((p) => canGw(p, "asr") || canGw(p, "tts"));
   const gwOf = (name: string) => info.providers.find((p) => p.name === name);
@@ -248,7 +249,7 @@ export function SpeechCard({ g, editable, onAddProvider, initial, t }: { g: Gate
                                   {models.map((m) => <option key={m} value={m}>{m}</option>)}
                                 </select>
                               ) : (
-                                <input className="setselect" value={item.model} spellCheck={false} autoCapitalize="off" placeholder={t("speechg.modelTyped")} disabled={lock} onChange={(e) => patch(role, i, { model: e.target.value.trim() })} />
+                                <input className="field sm" value={item.model} spellCheck={false} autoCapitalize="off" placeholder={t("speechg.modelTyped")} disabled={lock} onChange={(e) => patch(role, i, { model: e.target.value.trim() })} />
                               )}
                             </label>
                             {role === "tts" && (
@@ -257,7 +258,7 @@ export function SpeechCard({ g, editable, onAddProvider, initial, t }: { g: Gate
                                 {voices.length && p.voicesOpen ? (
                                   // The vendor's documented voices to pick from, and any other voice id it has (a cloned one) typed.
                                   <>
-                                    <input className="setselect" list={`gw-voices-${p.name}`} value={item.voice ?? ""} spellCheck={false} autoCapitalize="off" placeholder={t("speechg.voiceTyped")} disabled={lock} onChange={(e) => patch(role, i, { voice: e.target.value })} />
+                                    <input className="field sm" list={`gw-voices-${p.name}`} value={item.voice ?? ""} spellCheck={false} autoCapitalize="off" placeholder={t("speechg.voiceTyped")} disabled={lock} onChange={(e) => patch(role, i, { voice: e.target.value })} />
                                     <datalist id={`gw-voices-${p.name}`}>{voices.map((v) => <option key={v} value={v} />)}</datalist>
                                   </>
                                 ) : voices.length ? (
@@ -265,7 +266,7 @@ export function SpeechCard({ g, editable, onAddProvider, initial, t }: { g: Gate
                                     {voices.map((v) => <option key={v} value={v}>{v}</option>)}
                                   </select>
                                 ) : (
-                                  <input className="setselect" value={item.voice ?? ""} spellCheck={false} autoCapitalize="off" placeholder={t("speechg.voiceTyped")} disabled={lock} onChange={(e) => patch(role, i, { voice: e.target.value.trim() })} />
+                                  <input className="field sm" value={item.voice ?? ""} spellCheck={false} autoCapitalize="off" placeholder={t("speechg.voiceTyped")} disabled={lock} onChange={(e) => patch(role, i, { voice: e.target.value.trim() })} />
                                 )}
                               </label>
                             )}
@@ -331,10 +332,10 @@ function AddImageModel({ offered, taken, busy, onAdd, t }: { offered: string[]; 
   return (
     <div className="gw-addmodel">
       {offered.map((m) => (
-        <button key={m} type="button" className="btn2" disabled={busy} onClick={() => onAdd(m)}>{t("imageg.addOffered", { model: m })}</button>
+        <button key={m} type="button" className="btn2 sm" disabled={busy} onClick={() => onAdd(m)}>{t("imageg.addOffered", { model: m })}</button>
       ))}
-      <input className="setinput" value={id} placeholder={t("imageg.addPlaceholder")} aria-label={t("imageg.addPlaceholder")} disabled={busy} onChange={(e) => setId(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && typed && !taken.includes(typed)) { onAdd(typed); setId(""); } }} />
-      <button type="button" className="btn2" disabled={busy || !typed || taken.includes(typed)} onClick={() => { onAdd(typed); setId(""); }}>{t("imageg.add")}</button>
+      <input className="field sm" value={id} placeholder={t("imageg.addPlaceholder")} aria-label={t("imageg.addPlaceholder")} disabled={busy} onChange={(e) => setId(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && typed && !taken.includes(typed)) { onAdd(typed); setId(""); } }} />
+      <button type="button" className="btn2 sm" disabled={busy || !typed || taken.includes(typed)} onClick={() => { onAdd(typed); setId(""); }}>{t("imageg.add")}</button>
     </div>
   );
 }

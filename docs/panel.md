@@ -169,6 +169,41 @@ itself, nor in the phone app.
 What else still opens as a floating panel over the launcher: the tasks list, a window asked for by
 a [panel link](#panel-links), and every window in the phone app, which has no tabs.
 
+### Windows
+
+Every floating window (Settings, Chat, Orders, Inbox, App Store, Shortcuts, Tasks, Terminal,
+Remote Desktop) is the same shell, `Window` in `src/web/Window.tsx` with its rules in
+`src/web/window-rules.ts` ([design-guidelines.md](design-guidelines.md#102-components), Windows):
+one material, one head (title, subtitle, the window's actions, close), four sizes, all centred.
+Escape is one listener for the whole panel: an open dialog cancels first, then the window steps
+back inside itself (a Settings sub-page, an App Store detail, a history list), then it closes; it
+also works with the focus in a field, never while an input method composes, and not for the
+Terminal's shell while the focus is in it or a remote session, whose keys are the remote machine's.
+A click on the scrim closes unless the window guards something (a remote session, the App Store
+while it works). The focus goes into the window when it opens, Tab stays in it, and closing gives
+the focus back to what opened it. On a page the window fills the tab and Escape never closes it.
+Confirmations and small forms over the page (Add app, Uninstall, the App Store's asks, the
+Packages confirms, the sign-in card) are `Dialog`s from the same file: a flat card above every
+window, Cancel then the primary action, Escape cancelling.
+
+### Controls
+
+Inside the windows every control comes from one small set
+([design-guidelines.md](design-guidelines.md#102-components), Controls): the button `.btn2`
+(34 px, or 28 px `.sm`; primary ink, ghost, danger), the link button `.linkbtn`, three ways to show
+what is chosen (a list row's neutral fill with `aria-current` or `aria-selected`; a segmented control,
+`Segmented`, a tablist with the arrow keys; a filter chip `.chip` with `aria-pressed`), the field
+`.field` (34 or 28 px), the native select `.setselect`, the search `SearchField` (Escape clears it
+before it closes the window), the composer box `.composer` shared by Chat and Orders, and the
+Settings switch. `src/web/States.tsx` draws a pane's three states the same way everywhere: an empty
+pane (`EmptyState`), still loading (`Loading`, the one spinner), and a notice (`Notice`; a failure to
+load is a red line with what failed and a Retry where the window can read again). Small or
+reversible actions (stop a run, close a terminal session, delete a schedule or a screen, reset the
+widget layout) act on the second click of `ConfirmButton` (`src/web/Controls.tsx`, 3 s, Escape or
+leaving it disarms); what loses data asks with a `ConfirmDialog`. One `Toast` speaks at the bottom
+centre. The focus ring is one rule (2 px `--focus`, 2 px offset) and `src/web/styles.test.ts` fails
+on an outline taken away without a ring in its place.
+
 ### Built-in pages in a host
 
 In the desktop client (`HOST_NAV`) the panel shows a built-in's page inside the document already
@@ -409,6 +444,8 @@ src/web/            index.html, main.tsx (language root), App.tsx, screens.ts (s
                     theme.ts (appearance: presets, resolution, storage), ThemeSettings.tsx (its settings rows),
                     direct.ts (the direct origin's probe and link rewrite, router.md#the-direct-origin),
                     i18n.ts (dictionaries, language choice), styles.css, api.ts, routes.ts (HTML import + public files),
+                    Window.tsx (window and dialog shell), Controls.tsx (ConfirmButton, SearchField, Segmented, Toast),
+                    States.tsx (EmptyState, Loading, Notice, Spinner),
                     public/ (PWA shell, pet sprites), pets/ (the Claude pet's Blender model and sheet builder)
 ```
 

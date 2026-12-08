@@ -318,7 +318,7 @@ export function Composer(p: ComposerProps) {
         </ul>
       )}
       <div
-        className={`orders-composer${drag ? " drag" : ""}${running ? " running" : ""}`}
+        className={`composer orders-composer${drag ? " drag" : ""}${running ? " running" : ""}`}
         onDragOver={(e) => {
           if ([...e.dataTransfer.items].some((i) => i.kind === "file")) {
             e.preventDefault();
@@ -400,7 +400,7 @@ export function Composer(p: ComposerProps) {
           </div>
           <div className="orders-composer-send">
             {running && text.trim() && (
-              <button type="button" className="orders-queue-btn" title={t("orders.queue.hint", { alt })} disabled={busy} onClick={() => void send("queue")}>
+              <button type="button" className="btn2 sm ghost orders-queue-btn" title={t("orders.queue.hint", { alt })} disabled={busy} onClick={() => void send("queue")}>
                 <Glyph name="queue" size={13} />
                 <span>{t("orders.queue.button")}</span>
               </button>
@@ -479,7 +479,7 @@ export function SayBox({ base, runId }: { base: string; runId: string }) {
   };
   return (
     <div className="orders-compose">
-      <div className="orders-composer orders-composer-line">
+      <div className="composer orders-composer orders-composer-line">
         <input
           value={text}
           placeholder={t("orders.say")}

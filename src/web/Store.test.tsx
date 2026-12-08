@@ -113,7 +113,7 @@ test("the tabs: discover puts recommended apps first, installed and updates narr
   expect(tabApps(apps, "discover", "笔记").map((a) => a.name)).toEqual(["behind"]);
   expect(tabApps(apps, "discover", "acme plain").map((a) => a.name)).toEqual(["plain"]);
   // The Updates tab carries the count.
-  expect(render(view(apps))).toContain('Updates<span class="store-count">1</span>');
+  expect(render(view(apps))).toContain('<span class="seg-label">Updates</span><span class="store-count">1</span>');
 });
 
 test("the details show every fact and offer what the state allows", () => {

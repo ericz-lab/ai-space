@@ -26,7 +26,8 @@ import Orders from "./Orders.tsx";
 import Library, { libraryEntries } from "./Library.tsx";
 import Omnibox from "./Omnibox.tsx";
 import Shortcuts from "./Shortcuts.tsx";
-import Store from "./Store.tsx";
+import Store, { BackRow } from "./Store.tsx";
+import { Window, useLinger } from "./Window.tsx";
 import Pager from "./Pager.tsx";
 import ScreenNav, { PhoneNav, ScreenEdges } from "./ScreenNav.tsx";
 import { BUILTINS, type Builtin, HOME, type Screen, addScreen, entryKey, move, parseKey, pin, removeScreen, seedScreens, unpin } from "./screens.ts";
@@ -43,6 +44,7 @@ import { DirectContext, appHref, directLinks, loadDirectOpen, saveDirectOpen, us
 import ThemeSettings from "./ThemeSettings.tsx";
 import { type DragProps, HEALTH, STATUS, Tile } from "./Tiles.tsx";
 import { WidgetArea } from "./WidgetArea.tsx";
+import { ConfirmButton, Toast } from "./Controls.tsx";
 import { type Align, type LayoutWrite, applyWrite } from "./widget-layout.ts";
 
 // Launcher-style panel: App and Agent tiles with hover details, widget cards, a chat window.
@@ -189,6 +191,10 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     if (panel === "chat") void reload();
     setPanel(null);
   };
+  // The windows mounted only while open stay a moment longer, for their exit (Window.tsx).
+  const settingsLinger = useLinger(panel === "settings");
+  const storeLinger = useLinger(panel === "store");
+  const desktopLinger = useLinger(panel === "desktop");
   // The chat opens on the space agent by default; an agent tile switches to that agent.
   const [chatAgent, setChatAgent] = useState<AgentInfo>({ id: "space/assistant", app: "space", name: "assistant", title: "Space Assistant", i18n: { zh: { title: "空间助手" } }, avatar: "/assistant.svg", appIcon: "✨", runtime: "claude" });
   const [prefs, setPrefs] = useState<Prefs>(() => {
@@ -209,20 +215,6 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   // Settings is open as a window (over the launcher, or a browser's tab of its own) or as a host's page.
   const setsFloating = panel === "settings";
   const setsOpen = setsFloating || hostPages.some((p) => p.page === "settings");
-  useEffect(() => {
-    if (!setsFloating || PAGE) return;
-    // Escape goes one step back: out of the field being typed in, then from a page to its section,
-    // then out of the settings. What is half typed is not lost to one key.
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      const el = e.target;
-      if (el instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !(el instanceof HTMLInputElement && /^(checkbox|radio|button|range|color|file)$/.test(el.type))) return el.blur();
-      settingsEscape.current();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [setsFloating]);
-  const settingsEscape = useRef<() => void>(() => setPanel(null));
   // An appearance draft is previewed while the settings are open, whichever section is shown, and dropped when they close.
   useEffect(() => {
     if (!setsOpen) previewAppearance(null);
@@ -794,8 +786,6 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     const root = document.documentElement;
     root.dataset.panelPage = pos === -1 ? "library" : String(pos);
   }, [pos, screens?.length]);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  useEffect(() => setConfirmDelete(false), [pos, editing]);
   const deleteScreen = (id: string) => {
     updateScreens((cur) => removeScreen(cur, id));
     setDir("from-left");
@@ -846,7 +836,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
         return;
       }
       // Escape in the library's empty search field leaves the library too.
-      const emptySearch = e.target instanceof HTMLInputElement && e.target.classList.contains("lib-search") && !e.target.value;
+      const emptySearch = e.target instanceof HTMLInputElement && !!e.target.closest(".lib-search") && !e.target.value;
       // Escape leaves edit mode, as the Done button does.
       if (e.key === "Escape" && k.editing && !k.floating) return setEditing(false);
       if (e.key === "Escape" && k.pos === -1 && !k.floating && (emptySearch || !typing(e.target))) return k.go(HOST_NAV ? Math.min(lastScreen.current, (screensRef.current?.length ?? 1) - 1) : 0);
@@ -1237,23 +1227,16 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     onLang(next);
   };
 
+  // A Settings page steps back to its section (an app's tasks to the task list first).
+  const settingsBack = () => (settingsPage === "tasks" && tasksApp ? setTasksApp(null) : setSettingsPage(null));
   /** The Settings window: over the launcher, the whole page in a browser's tab of its own, or a host's page (`shown` while in front). */
   const settingsWindow = (shown: boolean, onClose: () => void) => (
-        <div className={`overlay top${shown ? "" : " off"}`} onClick={onClose}>
-          <div className="panel settings" role="dialog" aria-label={t("settings.title")} onClick={(e) => e.stopPropagation()}>
-            <div className="panel-head">
-              <b>{t("settings.title")}</b>
-              <button className="set-close" title={t("common.close")} aria-label={t("common.close")} onClick={onClose}>
-                ✕
-              </button>
-            </div>
+          <Window open={shown} onClose={onClose} keepMounted size="l" className="panel settings" title={t("settings.title")} onEscape={() => (settingsPage ? (settingsBack(), true) : false)}>
             <div className="setlayout">
               <SettingsNav sections={setSections} current={setSection} onPick={pickSection} t={t} groups={hostSets} />
               <div className="setbody" key={settingsPage ?? setSection}>
                 {settingsPage ? <>
-                  <button className="setpage-back" onClick={() => (settingsPage === "tasks" && tasksApp ? setTasksApp(null) : setSettingsPage(null))}>
-                    <span aria-hidden="true">‹</span> {settingsPage === "tasks" && tasksApp ? t("tasks.title") : t(SECTION_LABEL[ownSection])}
-                  </button>
+                  <BackRow label={settingsPage === "tasks" && tasksApp ? t("tasks.title") : t(SECTION_LABEL[ownSection])} onBack={settingsBack} />
                   {settingsPage === "usage" && <Usage />}
                   {settingsPage === "activity" && <Activity nameOf={nameOf} />}
                   {settingsPage === "appModels" && <AppModels selected={appModelsApp} onSelect={openAppModel} />}
@@ -1385,8 +1368,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
                 </>}
               </div>
             </div>
-          </div>
-        </div>
+          </Window>
   );
 
   // The pages of the row, without their frame: one at a time in a browser, all of them in a host's row (Pager.tsx).
@@ -1427,9 +1409,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
           <button className="btn2 primary" onClick={() => setEditing(false)}>
             {t("screens.done")}
           </button>
-          {s.id !== HOME && <button className={`btn2${confirmDelete ? " danger" : ""}`} onClick={() => (confirmDelete ? deleteScreen(s.id) : setConfirmDelete(true))}>
-            {confirmDelete ? t("screens.deleteConfirm") : t("screens.delete")}
-          </button>}
+          {s.id !== HOME && <ConfirmButton key={`${s.id}:${pos}`} className="btn2" label={t("screens.delete")} ask={t("screens.deleteConfirm")} onConfirm={() => deleteScreen(s.id)} />}
         </div>
       )}
       {s.id === HOME && !editing && <Omnibox entries={entries} onOpen={openEntry} onAsk={askAssistant} focusSignal={omniFocus} onOpenShortcuts={openShortcuts} onOpenTasks={openTasks} onAgentIntent={askSkillAgent} />}
@@ -1437,8 +1417,6 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       {renderScreen(s)}
     </>
   );
-
-  settingsEscape.current = () => (settingsPage ? (settingsPage === "tasks" && tasksApp ? setTasksApp(null) : setSettingsPage(null)) : setPanel(null));
 
   return (
     <DirectContext.Provider value={direct}>
@@ -1481,10 +1459,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       )}
       {screens && !IN_PHONE_APP && !pageShown && !HOST_NAV && <ScreenNav pos={pos} names={rows.map(screenName)} onGo={go} onNew={newScreen} onSearch={searchLibrary} />}
       {layoutUnsaved && (
-        <div className="lib-toast" role="alert">
-          <span>{t("screens.notSaved")}</span>
-          <button onClick={retryLayout}>{t("screens.retrySave")}</button>
-        </div>
+        <Toast action={{ label: t("screens.retrySave"), onClick: retryLayout }}>{t("screens.notSaved")}</Toast>
       )}
       {!prefs.noPet && !pageShown && <Pet name={pet} />}
       {uninstalling && (
@@ -1518,7 +1493,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
           }}
         />
       )}
-      {panel === "settings" && settingsWindow(true, close)}
+      {settingsLinger && settingsWindow(panel === "settings", close)}
       {/* The built-in pages a host has tabs for (HOST_NAV): mounted while their tab exists, the one in front shown. */}
       {HOST_NAV && hostPages.map((p) => (
         <PageContext.Provider key={p.key} value={{ page: p.page, search: p.search }}>
@@ -1528,12 +1503,12 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       <Tasks open={panel === "tasks"} onClose={close} onBack={openSettings} />
       <Terminal open={panel === "terminal"} onClose={close} />
       {/* Mounted only while open: a screen session must not outlive the window. */}
-      {panel === "desktop" && <Desktop open onClose={close} />}
+      {desktopLinger && <Desktop open={panel === "desktop"} onClose={close} />}
       <Inbox open={panel === "inbox"} onClose={close} onSummary={setInbox} />
       <Orders open={panel === "orders"} onClose={close} focus={orderFocus} />
       <Shortcuts open={panel === "shortcuts"} onClose={close} onOpenTasks={openTasks} />
       {/* Mounted only while open: it reads the catalog when it mounts. */}
-      {panel === "store" && <Store open onClose={close} onChange={storeChanged} openUrl={appUrl} />}
+      {storeLinger && <Store open={panel === "store"} onClose={close} onChange={storeChanged} openUrl={appUrl} />}
       <Chat open={panel === "chat"} agent={chatAgent} agents={agents} apps={apps} onClose={close} onSwitch={openChat} newTab={BUILTIN_PAGES && PAGE !== "chat"} session={pageSessionId ?? undefined} ask={ask} draft={draft} onTurnSettled={() => { void reload(); }} />
     </DirectContext.Provider>
   );

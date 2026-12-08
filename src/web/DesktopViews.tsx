@@ -25,6 +25,7 @@ import {
   whereKey,
 } from "./desktop-rules.ts";
 import { type Key, useLang } from "./i18n.ts";
+import { EmptyState, Loading, Notice, Spinner } from "./States.tsx";
 
 // The Desktop window's drawing, driven by props only (Desktop.tsx owns the data, the sockets and the
 // player; desktop-preview.tsx feeds the same components fixtures): the home with the machine cards
@@ -126,7 +127,6 @@ export type HomeProps = {
   onPrefs: (machine: string, p: Prefs) => void;
   onConnect: (machine: string) => void;
   onRetry: () => void;
-  onClose: () => void;
   /** The preview opens a card's options or its "how to turn it on" from the start. */
   initialOptions?: string;
   initialHowTo?: string;
@@ -139,35 +139,15 @@ export function DesktopHome(p: HomeProps) {
   const none = p.machines !== null && !ms.some((m) => connectable(m.state));
   return (
     <div className="desk-home">
-      <div className="task-head desk-head">
-        <b>{t("desk.title")}</b>
-        <button type="button" className="chat-hbtn desk-x" aria-label={t("common.close")} title={t("common.close")} onClick={p.onClose}>
-          <Icon name="close" size={16} />
-        </button>
-      </div>
       <div className="desk-scroll">
         {p.error ? (
-          <div className="desk-banner err" role="alert">
-            <p>{t("desk.loadFailed", { why: p.error })}</p>
-            <button type="button" className="btn2" onClick={p.onRetry}>
-              {t("desk.retry")}
-            </button>
-          </div>
+          <Notice tone="danger" action={{ label: t("desk.retry"), onClick: p.onRetry }}>
+            {t("desk.loadFailed", { why: p.error })}
+          </Notice>
         ) : p.machines === null ? (
-          <div className="desk-loading" aria-busy="true">
-            <span className="desk-spin" aria-hidden="true" />
-            {t("common.loading")}
-          </div>
+          <Loading label={t("common.loading")} />
         ) : null}
-        {none && !p.error && (
-          <div className="desk-banner">
-            <OsGlyph os="unknown" size={28} />
-            <div>
-              <p className="desk-banner-title">{t("desk.empty1")}</p>
-              <p>{t("desk.empty2")}</p>
-            </div>
-          </div>
-        )}
+        {none && !p.error && <EmptyState icon={<OsGlyph os="unknown" size={28} />} title={t("desk.empty1")} hint={t("desk.empty2")} />}
         {ms.length > 0 && (
           <section className="desk-sec" aria-labelledby="desk-machines">
             <h3 className="desk-h" id="desk-machines">
@@ -213,7 +193,7 @@ export function DesktopHome(p: HomeProps) {
                 })}
               </ul>
             ) : (
-              <p className="desk-quiet">{t("desk.noRecent")}</p>
+              <EmptyState small title={t("desk.noRecent")} />
             )}
           </section>
         )}
@@ -486,7 +466,7 @@ export function DesktopSession(p: SessionProps) {
           {p.toast && <p className="desk-chip">{p.toast}</p>}
           {p.reconnecting && (
             <p className="desk-chip">
-              <span className="desk-spin sm" aria-hidden="true" />
+              <Spinner size="sm" />
               {t("desk.reconnecting")}
             </p>
           )}
@@ -505,7 +485,7 @@ function SessionCard({ overlay, name, onCancel, onReconnect, onBack, onPass }: {
     return (
       <div className="desk-card-wrap">
         <div className="desk-sheet" role="status" aria-live="polite">
-          <span className="desk-spin lg" aria-hidden="true" />
+          <Spinner size="lg" className="desk-spin" />
           <b className="desk-sheet-name">{name}</b>
           <p>{overlay.waiting ? t("desk.waiting") : t("desk.connecting")}</p>
           {overlay.slow && <p className="desk-sheet-hint">{t("desk.firstTime", { name })}</p>}
@@ -560,7 +540,7 @@ function SessionCard({ overlay, name, onCancel, onReconnect, onBack, onPass }: {
         </b>
         <p>{t("desk.passphraseHint", { name })}</p>
         {overlay.error && <p className="desk-sheet-err">{reasonKey(overlay.error).detail ?? t(reasonKey(overlay.error).key)}</p>}
-        <input className="desk-pass" type="password" autoComplete="off" autoFocus value={pass} placeholder={t("desk.passphrase")} aria-label={t("desk.passphrase")} onChange={(e) => setPass(e.target.value)} />
+        <input className="field desk-pass" type="password" autoComplete="off" autoFocus value={pass} placeholder={t("desk.passphrase")} aria-label={t("desk.passphrase")} onChange={(e) => setPass(e.target.value)} />
         <div className="desk-sheet-actions">
           <button type="button" className="btn2" onClick={onBack}>
             {t("desk.cancel")}

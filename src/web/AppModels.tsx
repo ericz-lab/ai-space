@@ -2,6 +2,7 @@ import type { GatewayModelChoice, ModelChoice } from "./api.ts";
 import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type AppInfo, getJson, isImgIcon, sendJson } from "./api.ts";
+import { EmptyState, Loading, Notice } from "./States.tsx";
 import { type Key, type Lang, localized, useLang } from "./i18n.ts";
 
 // App models page under Settings: which model each app's calls run on when they name none (docs/model.md#app-models).
@@ -135,7 +136,7 @@ function ModelRow({ app, peer, row, options, onSaved }: { app: string; peer?: st
           </span>
         </label>
         <div className="task-model-controls">
-          <select id={`app-model-${peer ? `${peer}-` : ""}${app}-${row.tag ?? ""}`} value={choice ?? row.override ?? ""} onChange={(e) => void save(e.target.value)}>
+          <select className="setselect" id={`app-model-${peer ? `${peer}-` : ""}${app}-${row.tag ?? ""}`} value={choice ?? row.override ?? ""} onChange={(e) => void save(e.target.value)}>
             <option value="">{t("appModels.noOverride")}</option>
             {row.override && !options.some((o) => o.value === row.override) && <SavedChoice value={row.override} t={t} />}
             {[...new Set(runtimeOptions.map((o) => o.runtime))].map((runtime) => (
@@ -185,12 +186,14 @@ export default function AppModels({ selected, onSelect: select }: {
   const { lang, t } = useLang();
   const [data, setData] = useState<{ apps: AppRows[]; options: Option[] } | null>(null);
   const [peers, setPeers] = useState<PeerModels[]>([]);
+  const [tries, setTries] = useState(0);
   const [labels, setLabels] = useState<Record<string, AppLabel>>({});
   const [err, setErr] = useState("");
   const root = useRef<HTMLDivElement>(null);
   const lastOpened = useRef<string | null>(null);
 
   useEffect(() => {
+    setErr("");
     getJson<{ apps: AppRows[]; options: Option[] }>("/api/model/apps")
       .then((d) => {
         setData(d);
@@ -209,7 +212,7 @@ export default function AppModels({ selected, onSelect: select }: {
     getJson<{ apps: AppInfo[] }>("/api/apps?all=1")
       .then((d) => setLabels(Object.fromEntries((d.apps || []).map((a) => [a.id || a.name, { title: a.title, ...(a.i18n ? { i18n: a.i18n } : {}), icon: a.icon }]))))
       .catch(() => {});
-  }, []);
+  }, [tries]);
 
   // An app's page starts at the top; back on the list, the app just left keeps the focus and stays in view.
   useEffect(() => {
@@ -257,10 +260,10 @@ export default function AppModels({ selected, onSelect: select }: {
           <span className="chat-sub">{group?.peer ? t("appModels.onPeer", { peer: group.peer }) : t("appModels.summary")}</span>
         </div>
         <div className="task-body">
-          {err && <p className="task-note">{t("common.unavailable", { error: err })}</p>}
-          {data === null && !err && <p className="task-note">{t("common.loading")}</p>}
-          {data !== null && !selected && all.length === 0 && peers.length === 0 && <p className="task-note">{t("appModels.empty")}</p>}
-          {data !== null && selected && !group && !peerGroups.some(loading) && <p className="task-note">{t("appModels.missing")}</p>}
+          {err && <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => setTries((n) => n + 1) }}>{t("common.loadFailed", { error: err })}</Notice>}
+          {data === null && !err && <Loading />}
+          {data !== null && !selected && all.length === 0 && peers.length === 0 && <EmptyState title={t("appModels.empty")} />}
+          {data !== null && selected && !group && !peerGroups.some(loading) && <EmptyState title={t("appModels.missing")} />}
           {!selected && <AppModelList groups={groups} onOpen={select} t={t} {...(peers.length ? { heading: t("appModels.here") } : {})} />}
           {!selected &&
             peerGroups.map((p) => (
