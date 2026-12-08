@@ -169,6 +169,7 @@ fun SettingsPage(
 
     val peers = catalogue?.peers ?: emptyList()
     val strings = SettingsStrings.current()
+    val accountSection = rememberAccountSection(loader.api, status)
 
     PullToRefreshBox(
         isRefreshing = refreshing,
@@ -178,6 +179,7 @@ fun SettingsPage(
                 try {
                     loader.refresh()
                     settings.refresh()
+                    accountSection.store.refresh()
                 } finally {
                     refreshing = false
                 }
@@ -211,6 +213,7 @@ fun SettingsPage(
             }
             packages(model)
             account(model)
+            builtinAccount(accountSection)
             pages(model)
             about()
         }

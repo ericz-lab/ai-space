@@ -34,6 +34,7 @@ import dev.aispace.android.core.SpaceHosts
 import dev.aispace.android.core.SpaceState
 import dev.aispace.android.core.Lang
 import dev.aispace.android.core.VoiceLanguage
+import dev.aispace.android.live.AccountStore
 import dev.aispace.android.live.AppPaths
 import dev.aispace.android.live.BackdropStore
 import dev.aispace.android.live.CatalogueLoader
@@ -611,6 +612,8 @@ class AppModel(private val context: Context) {
         settings[connection.id]?.forget()
         showingWebPanel = false
         scope.launch {
+            // The built-in sign-in's session ends on the Space too, while its cookie is still here.
+            loader?.api?.let { AccountStore.logOut(it) }
             profile.clear()
             // Again, for a refresh that started while the cookies were still there.
             loader?.forget()

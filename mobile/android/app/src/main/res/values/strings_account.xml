@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Settings › Account under the built-in sign-in (src/web/messages.ts auth.*). -->
+<resources>
+    <string name="account_change_password">Change password</string>
+    <string name="account_current">Current password</string>
+    <string name="account_new">New password (at least 8 characters)</string>
+    <string name="account_change_help">Every other signed-in device is signed out; this one stays signed in.</string>
+    <string name="account_save">Save</string>
+    <string name="account_changed">Password changed.</string>
+    <string name="account_wrong_current">Wrong current password.</string>
+    <string name="account_limited">Too many failed attempts. Try again in a few minutes.</string>
+    <string name="account_sessions">Signed-in sessions: %1$d</string>
+    <string name="account_this_session">this session</string>
+    <string name="account_last_seen">last seen %1$s</string>
+    <string name="account_unknown_client">Unknown client</string>
+    <string name="account_revoke">Sign out this device</string>
+</resources>
