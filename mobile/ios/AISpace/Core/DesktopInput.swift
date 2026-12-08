@@ -218,3 +218,55 @@ struct DesktopTapSnap {
         return (x, y)
     }
 }
+
+/// Text an input method composes (Pinyin, Kana, Hangul) on its way to the machine. While the
+/// keyboard holds marked text, nothing is sent: the Latin keys typed to compose it are the input
+/// method's, not the machine's. When the composition ends (a candidate is picked, or the marked
+/// text is accepted as it stands), the result goes once, as text the host types by itself.
+/// Without a composition, what is typed goes as keys (DesktopTyping).
+struct DesktopComposer: Equatable {
+    enum Out: Equatable {
+        /// The composed text, sent as `{type:"text"}`.
+        case commit(String)
+        /// Plain typing, sent as keys where a US key types it.
+        case typed(String)
+        /// Backspace on the machine.
+        case backspace
+    }
+
+    /// The text being composed; nil when nothing is.
+    private(set) var marked: String?
+
+    var isComposing: Bool { marked != nil }
+
+    /// The input method shows new marked text; nil or empty ends the composition without a result
+    /// (the person deleted it all).
+    mutating func setMarked(_ text: String?) {
+        marked = (text?.isEmpty ?? true) ? nil : text
+    }
+
+    /// The input method accepts the marked text as it stands.
+    mutating func unmark() -> [Out] {
+        defer { marked = nil }
+        guard let marked, !marked.isEmpty else { return [] }
+        return [.commit(marked)]
+    }
+
+    /// Text inserted: during a composition it is the composition's result and replaces the
+    /// marked text; otherwise it is plain typing.
+    mutating func insert(_ text: String) -> [Out] {
+        if marked != nil {
+            marked = nil
+            return text.isEmpty ? [] : [.commit(text)]
+        }
+        return text.isEmpty ? [] : [.typed(text)]
+    }
+
+    /// Backspace: it edits the marked text while there is some, and reaches the machine otherwise.
+    mutating func deleteBackward() -> [Out] {
+        guard var m = marked else { return [.backspace] }
+        m.removeLast()
+        marked = m.isEmpty ? nil : m
+        return []
+    }
+}

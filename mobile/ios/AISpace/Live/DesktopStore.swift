@@ -280,6 +280,12 @@ final class DesktopStore: HubStore {
         modifiers = []
     }
 
+    /// What an input method composed, once its composition ended: text the host types by itself.
+    func commit(_ text: String) {
+        session?.send([.text(DesktopText.clip(text).text)])
+        modifiers = []
+    }
+
     /// A key of the row (or Backspace), with the sticky modifiers.
     func press(_ code: String) {
         session?.send(DesktopKeys.press(code, modifiers: modifiers))

@@ -166,6 +166,10 @@ struct DesktopStoreTests {
         // Input goes out; view only stops it.
         s.typed("a")
         #expect(sock.messages("key").count == 2)
+        // An input method's result goes once, as text, with no keys of its own.
+        s.commit("你好")
+        #expect(sock.messages("text").map { $0["text"] as? String } == ["你好"])
+        #expect(sock.messages("key").count == 2)
         s.editPrefs("seoul") { $0.viewOnly = true }
         s.typed("b")
         #expect(sock.messages("key").count == 2)

@@ -398,12 +398,18 @@ final class DesktopStageView: UIView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 }
 
-/// The soft keyboard's target: invisible, it takes what is typed and hands it to the store.
-final class DesktopKeyInput: UIView, UIKeyInput {
+/// The soft keyboard's target: invisible, it takes what is typed and hands it to the store. It is
+/// a text input so an input method (Pinyin, Kana) can compose here: the marked text stays on the
+/// phone while it is composed, and its result reaches the machine once, as text (DesktopComposer).
+/// The document it shows the input method is the marked text alone.
+final class DesktopKeyInput: UIView, UITextInput {
     weak var store: DesktopStore?
     var hardware: (Set<UIPress>, Bool) -> Set<UIPress> = { p, _ in p }
     var onResign: () -> Void = {}
     private var accessory: UIView?
+    private var composer = DesktopComposer()
+    /// The selection inside the marked text, in UTF-16 units.
+    private var selection = NSRange(location: 0, length: 0)
 
     override var inputAccessoryView: UIView? {
         get { accessory }
@@ -414,7 +420,11 @@ final class DesktopKeyInput: UIView, UIKeyInput {
 
     override func resignFirstResponder() -> Bool {
         let done = super.resignFirstResponder()
-        if done { onResign() }
+        if done {
+            // A composition left open when the keyboard goes is accepted as it stands.
+            deliver(composer.unmark())
+            onResign()
+        }
         return done
     }
 
@@ -425,7 +435,7 @@ final class DesktopKeyInput: UIView, UIKeyInput {
     var smartQuotesType: UITextSmartQuotesType = .no
     var smartDashesType: UITextSmartDashesType = .no
     var smartInsertDeleteType: UITextSmartInsertDeleteType = .no
-    var keyboardType: UIKeyboardType = .asciiCapable
+    var keyboardType: UIKeyboardType = .default
     var returnKeyType: UIReturnKeyType = .default
     var inlinePredictionType: UITextInlinePredictionType = .no
 
@@ -433,14 +443,36 @@ final class DesktopKeyInput: UIView, UIKeyInput {
     var hasText: Bool { true }
 
     func insertText(_ text: String) {
-        store?.typed(text)
+        let wasComposing = composer.isComposing
+        inputDelegate?.textWillChange(self)
+        let out = composer.insert(text)
+        selection = NSRange(location: 0, length: 0)
+        inputDelegate?.textDidChange(self)
+        deliver(out)
+        if wasComposing { inputDelegate?.selectionDidChange(self) }
     }
 
     func deleteBackward() {
-        store?.press("Backspace")
+        inputDelegate?.textWillChange(self)
+        let out = composer.deleteBackward()
+        selection = NSRange(location: (composer.marked ?? "").utf16.count, length: 0)
+        inputDelegate?.textDidChange(self)
+        deliver(out)
+    }
+
+    private func deliver(_ out: [DesktopComposer.Out]) {
+        for o in out {
+            switch o {
+            case .commit(let text): store?.commit(text)
+            case .typed(let text): store?.typed(text)
+            case .backspace: store?.press("Backspace")
+            }
+        }
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        // A hardware keyboard composing with an input method keeps its keys to itself.
+        if composer.isComposing { return super.pressesBegan(presses, with: event) }
         let rest = hardware(presses, true)
         if !rest.isEmpty { super.pressesBegan(rest, with: event) }
     }
@@ -449,6 +481,119 @@ final class DesktopKeyInput: UIView, UIKeyInput {
         let rest = hardware(presses, false)
         if !rest.isEmpty { super.pressesEnded(rest, with: event) }
     }
+
+    // MARK: Marked text
+
+    private var document: String { composer.marked ?? "" }
+    private var length: Int { document.utf16.count }
+
+    func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        inputDelegate?.textWillChange(self)
+        composer.setMarked(markedText)
+        let n = length
+        selection = NSRange(location: min(max(0, selectedRange.location), n), length: min(max(0, selectedRange.length), n - min(max(0, selectedRange.location), n)))
+        inputDelegate?.textDidChange(self)
+    }
+
+    func unmarkText() {
+        inputDelegate?.textWillChange(self)
+        let out = composer.unmark()
+        selection = NSRange(location: 0, length: 0)
+        inputDelegate?.textDidChange(self)
+        deliver(out)
+    }
+
+    var markedTextRange: UITextRange? {
+        composer.isComposing ? DesktopTextRange(0, length) : nil
+    }
+
+    var markedTextStyle: [NSAttributedString.Key: Any]?
+
+    var selectedTextRange: UITextRange? {
+        get { DesktopTextRange(selection.location, selection.location + selection.length) }
+        set {
+            guard let r = newValue as? DesktopTextRange else { return }
+            selection = NSRange(location: r.lo, length: r.hi - r.lo)
+        }
+    }
+
+    func text(in range: UITextRange) -> String? {
+        guard let r = range as? DesktopTextRange else { return nil }
+        let s = document as NSString
+        let lo = min(r.lo, s.length), hi = min(r.hi, s.length)
+        return s.substring(with: NSRange(location: lo, length: max(0, hi - lo)))
+    }
+
+    func replace(_ range: UITextRange, withText text: String) {
+        // Only the marked text lives here; a replacement of it is the composition's result.
+        if composer.isComposing { insertText(text) } else if !text.isEmpty { insertText(text) }
+    }
+
+    var beginningOfDocument: UITextPosition { DesktopTextPosition(0) }
+    var endOfDocument: UITextPosition { DesktopTextPosition(length) }
+
+    func textRange(from fromPosition: UITextPosition, to toPosition: UITextPosition) -> UITextRange? {
+        guard let a = fromPosition as? DesktopTextPosition, let b = toPosition as? DesktopTextPosition else { return nil }
+        return DesktopTextRange(min(a.offset, b.offset), max(a.offset, b.offset))
+    }
+
+    func position(from position: UITextPosition, offset: Int) -> UITextPosition? {
+        guard let p = position as? DesktopTextPosition else { return nil }
+        let o = p.offset + offset
+        return o < 0 || o > length ? nil : DesktopTextPosition(o)
+    }
+
+    func position(from position: UITextPosition, in direction: UITextLayoutDirection, offset: Int) -> UITextPosition? {
+        switch direction {
+        case .left, .up: return self.position(from: position, offset: -offset)
+        default: return self.position(from: position, offset: offset)
+        }
+    }
+
+    func compare(_ position: UITextPosition, to other: UITextPosition) -> ComparisonResult {
+        let a = (position as? DesktopTextPosition)?.offset ?? 0, b = (other as? DesktopTextPosition)?.offset ?? 0
+        return a < b ? .orderedAscending : a > b ? .orderedDescending : .orderedSame
+    }
+
+    func offset(from: UITextPosition, to toPosition: UITextPosition) -> Int {
+        ((toPosition as? DesktopTextPosition)?.offset ?? 0) - ((from as? DesktopTextPosition)?.offset ?? 0)
+    }
+
+    weak var inputDelegate: UITextInputDelegate?
+    lazy var tokenizer: UITextInputTokenizer = UITextInputStringTokenizer(textInput: self)
+
+    func position(within range: UITextRange, farthestIn direction: UITextLayoutDirection) -> UITextPosition? {
+        guard let r = range as? DesktopTextRange else { return nil }
+        return DesktopTextPosition(direction == .left || direction == .up ? r.lo : r.hi)
+    }
+
+    func characterRange(byExtending position: UITextPosition, in direction: UITextLayoutDirection) -> UITextRange? {
+        guard let p = position as? DesktopTextPosition else { return nil }
+        return direction == .left || direction == .up ? DesktopTextRange(0, p.offset) : DesktopTextRange(p.offset, length)
+    }
+
+    func baseWritingDirection(for position: UITextPosition, in direction: UITextStorageDirection) -> NSWritingDirection { .leftToRight }
+    func setBaseWritingDirection(_ writingDirection: NSWritingDirection, for range: UITextRange) {}
+    /// The candidates sit at the bottom of the stage, where the input would be.
+    func firstRect(for range: UITextRange) -> CGRect { CGRect(x: bounds.midX, y: bounds.maxY, width: 1, height: 1) }
+    func caretRect(for position: UITextPosition) -> CGRect { CGRect(x: bounds.midX, y: bounds.maxY, width: 1, height: 1) }
+    func selectionRects(for range: UITextRange) -> [UITextSelectionRect] { [] }
+    func closestPosition(to point: CGPoint) -> UITextPosition? { DesktopTextPosition(length) }
+    func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? { (range as? DesktopTextRange).map { DesktopTextPosition($0.hi) } }
+    func characterRange(at point: CGPoint) -> UITextRange? { nil }
+}
+
+final class DesktopTextPosition: UITextPosition {
+    let offset: Int
+    init(_ offset: Int) { self.offset = offset }
+}
+
+final class DesktopTextRange: UITextRange {
+    let lo: Int, hi: Int
+    init(_ lo: Int, _ hi: Int) { self.lo = lo; self.hi = hi }
+    override var start: UITextPosition { DesktopTextPosition(lo) }
+    override var end: UITextPosition { DesktopTextPosition(hi) }
+    override var isEmpty: Bool { lo == hi }
 }
 
 /// The keys above the soft keyboard for a remote screen: Esc, Tab, sticky Ctrl, Alt, Shift and
