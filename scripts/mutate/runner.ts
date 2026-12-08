@@ -6,6 +6,7 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { hermeticEnv } from "../test-env.ts";
 import { join } from "node:path";
 
 export interface CaseResult {
@@ -80,12 +81,14 @@ function guard() {
  */
 export function runTests(copy: string, tests: string[], timeoutMs: number, extra: string[] = []): Promise<RunOutcome> {
   guard();
-  const home = mkdtempSync(join(scratchBase(), "mutate-home-"));
-  const junit = join(home, "junit.xml");
+  // A temporary folder with the home in it, the environment the test preload (scripts/test-home.ts)
+  // takes as hermetic, so it does not start the run a second time.
+  const root = mkdtempSync(join(scratchBase(), "mutate-home-"));
+  const home = join(root, "home");
+  mkdirSync(home);
+  const junit = join(root, "junit.xml");
   const started = performance.now();
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("SPACE_")) env[k] = v;
-  env.HOME = home;
+  const env = hermeticEnv(process.env, home, process.platform, root);
   env.BUN_RUNTIME_TRANSPILER_CACHE_PATH = "0";
   return new Promise(resolve => {
     const child = spawn("bun", ["test", "--reporter=junit", `--reporter-outfile=${junit}`, ...extra, ...tests.map(t => `./${t}`)], {
@@ -104,7 +107,7 @@ export function runTests(copy: string, tests: string[], timeoutMs: number, extra
       live.delete(pid);
       let cases: CaseResult[] = [];
       try { cases = parseJunit(readFileSync(junit, "utf8")); } catch {}
-      rmSync(home, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
       resolve({ cases, exitCode, timedOut, ms: performance.now() - started });
     };
     child.on("exit", code => finish(code));

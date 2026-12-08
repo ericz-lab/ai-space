@@ -88,7 +88,7 @@ export function parseArgs(argv: string[]): Options {
         o.kinds = kinds;
         break;
       }
-      case "-h": case "--help": console.log(USAGE); process.exit(0);
+      case "-h": case "--help": console.log(USAGE); return process.exit(0);
       default:
         if (a.startsWith("-")) throw new Error(`unknown option ${a}\n${USAGE}`);
         o.paths.push(a);
