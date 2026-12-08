@@ -45,6 +45,7 @@ import {
   slotChoices,
   slotValue,
   CLOSE_TICKS,
+  ticksAway,
 } from "../../shared/floating-ball.ts";
 import { circleStrips, type OrnamentShot, overlaySupport, overlayUsable, parseOrnamentShot, type Rect } from "../../shared/overlay.ts";
 import type { Ctx, Feature } from "../ctx.ts";
@@ -381,8 +382,8 @@ class FloatingBall {
     this.ticksOutside = 0;
     this.watch = setInterval(() => {
       if (!this.open || this.press || this.dragging) return;
-      const out = outsideDial(screen.getCursorScreenPoint(), this.center);
-      this.ticksOutside = out ? this.ticksOutside + 1 : 0;
+      // The close delay starts once the dial is on the screen (`fitted`), not while it waits for the page.
+      this.ticksOutside = ticksAway(this.ticksOutside, outsideDial(screen.getCursorScreenPoint(), this.center), this.fitted === this.open);
       if (this.ticksOutside >= CLOSE_TICKS) this.collapse();
     }, 100);
   }
