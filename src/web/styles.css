@@ -2663,6 +2663,40 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
    time on a phone: container queries on the window (`orders`), the pane a phone shows set by Orders.tsx
    (`pane-*`). Each column scrolls on its own. Colour is for state only: amber needs you, green done, red failed,
    the accent for the working spinner. Motion is short, eased out, and off under reduced motion. */
+/* The window's own palette, magpie's light and dark (its internal/gui/assets/app.css): neutral cool grey,
+   flat opaque surfaces, an indigo accent. The panel's tokens are set again here, so every rule inside the
+   window, its own and the shared chat, markdown, pill and select rules, reads these and not the operator's
+   theme preset or accent (docs/orders.md#the-page). Derived tokens are declared again too: a custom
+   property's var() is resolved where it is declared, so :root's --faint or --tone-* would keep the panel's
+   values. Light --muted is magpie's control grey (--ctl-fg), not its --muted (#85858d), which reaches only
+   3.3:1 on the ground; the panel's muted text keeps 4.5:1 (design-guidelines.md 9.2, theme.test.ts). */
+.tasks.orders {
+  --bg: #f4f4f6; --panel: #f4f4f6; --solid: #ffffff; --glass: #f1f1f4; --glass-strong: #ffffff; --code-bg: #f9f9fb;
+  --glass-border: #e3e3e8; --hairline: #e3e3e8;
+  --text: #1c1c21; --muted: #63636b; --faint: #85858d; --inverse: #ffffff;
+  --accent: #4f46e5; --on-accent: #ffffff; --link: #4f46e5; --focus: #4f46e5; --selection: #ecebfb;
+  --success: #189a58; --warning: #b45309; --danger: #d64545;
+  --shadow-color: rgba(20, 22, 30, 0.1);
+  --shadow: 0 16px 44px rgba(20, 22, 30, 0.16), 0 2px 8px rgba(20, 22, 30, 0.06), 0 0 0 0.5px rgba(20, 22, 30, 0.1);
+  --orders-seg-track: #e6e6eb; --orders-seg-thumb: #ffffff;
+  --glass-filter: none;
+  --success-text: color-mix(in srgb, var(--success) 50%, var(--text));
+  --tone-positive: color-mix(in srgb, var(--success) 82%, var(--text));
+  --tone-negative: color-mix(in srgb, var(--danger) 84%, var(--text));
+  --tone-warning: color-mix(in srgb, var(--warning) 84%, var(--text));
+  color: var(--text); accent-color: var(--accent);
+}
+:root[data-theme="dark"] .tasks.orders {
+  --bg: #1a1a1e; --panel: #1a1a1e; --solid: #232327; --glass: #2d2d33; --glass-strong: #232327; --code-bg: #1f1f23;
+  --glass-border: #333339; --hairline: #333339;
+  --text: #ededf1; --muted: #9c9ca6; --faint: #90909a; --inverse: #1a1a1e;
+  --accent: #a5b4fc; --on-accent: #14142a; --link: #a5b4fc; --focus: #a5b4fc; --selection: #33345a;
+  --success: #6fd99b; --warning: #f2b544; --danger: #f28b82;
+  --shadow-color: rgba(0, 0, 0, 0.3);
+  --shadow: 0 16px 44px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.3), 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+  --orders-seg-track: rgba(255, 255, 255, 0.035); --orders-seg-thumb: rgba(255, 255, 255, 0.15);
+}
+.tasks.orders ::selection { background: var(--selection); }
 .tasks.orders { width: min(1280px, 96vw); height: min(90vh, 920px); height: min(90dvh, 920px); container: orders / inline-size; }
 .page-mode .overlay > .tasks.orders > * { width: 100%; }
 .orders-body { position: relative; flex: 1; min-height: 0; display: flex; }
@@ -2673,8 +2707,8 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .tasks.orders .inbox-pill { display: inline-flex; align-items: center; gap: 5px; }
 .tasks.orders :is(button, a, input, select, textarea):focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .orders-side, .orders-main, .orders-rail { flex-direction: column; min-width: 0; min-height: 0; }
-.orders-side { container: orders-side / inline-size; display: flex; flex: 0 0 272px; gap: 6px; padding: 10px; box-sizing: border-box; border-right: 1px solid var(--hairline); background: color-mix(in srgb, var(--text) 3%, transparent); }
-.orders-main { display: flex; flex: 1; position: relative; background: color-mix(in srgb, var(--solid) 82%, transparent); }
+.orders-side { container: orders-side / inline-size; display: flex; flex: 0 0 272px; gap: 6px; padding: 10px; box-sizing: border-box; border-right: 1px solid var(--hairline); background: var(--panel); }
+.orders-main { display: flex; flex: 1; position: relative; background: var(--solid); }
 /* Narrower than three columns: the rail lies over the centre while it is open. */
 .orders-rail { display: none; background: var(--solid); }
 .orders-body.has-rail.rail-over .orders-rail {
@@ -2731,7 +2765,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 /* The left column: title, views, New order, search, the topics by group with their running delegations, the switch and Settings. */
 .orders-side-head { display: flex; align-items: center; gap: 8px; padding: 2px 2px 2px 8px; }
 .orders-side-head b { flex: 1; font-size: 16px; font-weight: 700; }
-.orders-seg { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: color-mix(in srgb, var(--text) 6%, transparent); }
+.orders-seg { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--orders-seg-track); }
 .orders-seg button {
   flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; padding: 0 8px; border: 0; border-radius: 7px;
   background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background 0.12s ease-out, color 0.12s ease-out;
@@ -2740,7 +2774,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-seg button:hover { color: var(--text); }
 /* Too narrow for icon and word in each segment: the words stay. */
 @container orders-side (max-width: 330px) { .orders-seg button svg { display: none; } }
-.orders-seg button.on { background: var(--solid); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px var(--shadow-color), 0 0 0 1px var(--hairline); }
+.orders-seg button.on { background: var(--orders-seg-thumb); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px var(--shadow-color), 0 0 0 1px var(--hairline); }
 .orders-new {
   display: flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 10px; cursor: pointer;
   border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); background: var(--solid); color: var(--text); font: inherit; font-size: 13px; font-weight: 600;

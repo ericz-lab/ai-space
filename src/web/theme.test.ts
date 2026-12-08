@@ -88,6 +88,29 @@ describe("muted text contrast", () => {
   });
 });
 
+// The Orders window's own palette (magpie's, styles.css `.tasks.orders`) is set apart from the presets,
+// so the same rule is checked on its surfaces: text and muted text reach 4.5:1 on each.
+describe("orders palette contrast", () => {
+  const css = require("node:fs").readFileSync(join(import.meta.dir, "styles.css"), "utf8") as string;
+  const block = (selector: string) => {
+    const start = css.indexOf(`\n${selector} {\n`);
+    expect(start, selector).toBeGreaterThan(-1);
+    const body = css.slice(start, css.indexOf("\n}", start + 1));
+    return Object.fromEntries([...body.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2]!.trim()]));
+  };
+  const light = block(".tasks.orders");
+  const schemes = { light, dark: { ...light, ...block(':root[data-theme="dark"] .tasks.orders') } };
+  const ratio = (a: string, b: string) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi! + 0.05) / (lo! + 0.05);
+  };
+
+  test.each(Object.entries(schemes))("%s", (_scheme, vars) => {
+    for (const surface of ["--panel", "--solid", "--glass", "--glass-strong", "--code-bg"])
+      for (const fg of ["--text", "--muted"]) expect(ratio(vars[fg]!, vars[surface]!), `${fg} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
 describe("default preset mirrors styles.css", () => {
   const css = require("node:fs").readFileSync(join(import.meta.dir, "styles.css"), "utf8") as string;
   const block = (selector: string) => {
