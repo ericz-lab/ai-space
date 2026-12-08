@@ -76,8 +76,8 @@ test("make an app, open it, change it, build it again", async () => {
   expect(body).toMatchObject({ ok: true, build: { version: "0.1.0", action: "installed" } });
   const yaml = await Bun.file(join(body.dir, "space.yaml")).text();
   expect(yaml).toContain("name: notes");
-  expect(yaml).toContain("title: Notes");
-  expect(yaml).toContain("description: Keep short notes.");
+  expect(yaml).toContain(`title: "Notes"`);
+  expect(yaml).toContain(`description: "Keep short notes."`);
 
   const open = await openApp("notes");
   const page = await open("/");

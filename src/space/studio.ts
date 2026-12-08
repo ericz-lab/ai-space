@@ -70,6 +70,29 @@ async function files(dir: string, skip: Set<string> = new Set(), rel = ""): Prom
   return out;
 }
 
+/**
+ * One template file with the placeholders replaced, each written the way its file reads it: a YAML
+ * scalar is quoted (a title or description holding ": " or "#" would otherwise break space.yaml), a
+ * script gets the text escaped for its string literal, a page gets it HTML-escaped. The name needs
+ * none of this: NAME_RE allows no special characters.
+ */
+export function fillTemplate(file: string, text: string, v: { name: string; title: string; description: string }): string {
+  const ext = file.slice(file.lastIndexOf(".") + 1).toLowerCase();
+  const html = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const inString = (s: string) => JSON.stringify(s).slice(1, -1);
+  let out = text;
+  if (ext === "yaml" || ext === "yml") {
+    out = out
+      .replace(new RegExp(`^(\\s*description:\\s*)${escapeRe(PLACEHOLDERS.description)}\\s*$`, "gm"), (_, k) => k + JSON.stringify(v.description))
+      .replace(new RegExp(`^(\\s*title:\\s*)${escapeRe(PLACEHOLDERS.title)}\\s*$`, "gm"), (_, k) => k + JSON.stringify(v.title));
+  }
+  const enc = ext === "ts" || ext === "js" || ext === "tsx" || ext === "json" ? inString : ext === "html" ? html : (s: string) => s;
+  // The description first: it contains the title's placeholder words in no template, but keep the order fixed.
+  return out.replaceAll(PLACEHOLDERS.description, enc(v.description)).replaceAll(PLACEHOLDERS.title, enc(v.title)).replaceAll(PLACEHOLDERS.name, v.name);
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /** The source of a new app, from the package template. A local Git history when git is installed; never a remote. */
 export async function createSource(d: StudioDeps, input: { name: string; title?: string; description?: string }): Promise<string> {
   const name = input.name.trim();
@@ -83,8 +106,7 @@ export async function createSource(d: StudioDeps, input: { name: string; title?:
   await cp(d.templateDir ?? PACKAGE_TEMPLATE, dir, { recursive: true });
   for (const f of await files(dir)) {
     const text = await Bun.file(join(dir, f)).text();
-    // The description first: it contains the title's placeholder words in no template, but keep the order fixed.
-    const filled = text.replaceAll(PLACEHOLDERS.description, description.replace(/"/g, "'")).replaceAll(PLACEHOLDERS.title, title).replaceAll(PLACEHOLDERS.name, name);
+    const filled = fillTemplate(f, text, { name, title, description: description.replace(/"/g, "'") });
     if (filled !== text) await Bun.write(join(dir, f), filled);
   }
   const git = whichUsable("git");
