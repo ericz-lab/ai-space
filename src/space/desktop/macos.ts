@@ -231,6 +231,9 @@ export type MacProbe = {
   height: number;
   pixelWidth: number;
   pixelHeight: number;
+  /** The same as pixelWidth and pixelHeight, under the names helper.ts reads. */
+  screenWidth: number;
+  screenHeight: number;
   pointWidth: number;
   pointHeight: number;
   identity: MacIdentity;
@@ -274,7 +277,8 @@ export async function probeMac(cacheDir: string, opts: { requestPermissions?: bo
     typeof r.pixelWidth === "number" && typeof r.pixelHeight === "number"
       ? { pixelWidth: r.pixelWidth, pixelHeight: r.pixelHeight, width: r.pointWidth ?? r.pixelWidth, height: r.pointHeight ?? r.pixelHeight }
       : undefined;
-  const about = { identity, program, helperApp: bin.app, ...(display ? { display } : {}) };
+  const screen = typeof r.screenWidth === "number" && typeof r.screenHeight === "number" ? { screenWidth: r.screenWidth, screenHeight: r.screenHeight } : {};
+  const about = { identity, program, helperApp: bin.app, ...screen, ...(display ? { display } : {}) };
   if (!r.displays) return { capture: false, ...about, missing: ["no display (is ai-space running in the user's session?)"] };
   if ((!r.screen || !r.input) && opts.requestPermissions !== false) {
     try {

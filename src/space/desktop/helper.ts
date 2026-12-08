@@ -33,6 +33,9 @@ export type HostProbe = {
   program?: string;
   /** macOS: the helper's app bundle. */
   helperApp?: string;
+  /** macOS: the main display's size in pixels (not points), the widest a "full" picture can be. */
+  screenWidth?: number;
+  screenHeight?: number;
   /** macOS: the main display, in points (width, height) and pixels: the most a "full" picture can be. */
   display?: { width: number; height: number; pixelWidth: number; pixelHeight: number };
 };
@@ -113,6 +116,8 @@ export type HelperOptions = {
   mode: "video" | "pictures";
   encoder?: string;
   maxWidth: number;
+  /** Pictures (JPEG) only: scaled to at most this width; video keeps `maxWidth`. */
+  picturesMaxWidth?: number;
   fps: number;
   bitrateKbps: number;
   viewOnly: boolean;
@@ -141,6 +146,7 @@ export function startHelper(o: HelperOptions): HelperHandle {
     ...(o.encoder ? ["--encoder", o.encoder] : []),
     "--max-width",
     String(o.maxWidth),
+    ...(o.picturesMaxWidth ? ["--pictures-max-width", String(o.picturesMaxWidth)] : []),
     "--fps",
     String(o.fps),
     "--bitrate",

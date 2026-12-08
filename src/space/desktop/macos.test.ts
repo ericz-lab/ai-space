@@ -15,7 +15,19 @@ import { codecFromAnnexB } from "./protocol.ts";
 const MAC = process.platform === "darwin" && Boolean(findSwiftc());
 const CACHE = join(tmpdir(), "ai-space-desktop-test-helper");
 const FFPROBE = ["/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe"].find((p) => existsSync(p)) ?? Bun.which("ffprobe");
-const MAX_SOCKET_FRAME = 4 * 1024 * 1024;
+const MAX_CHANNEL_MESSAGE = 1024 * 1024;
+
+/** A JPEG's size from its start-of-frame marker. */
+function jpegSize(d: Uint8Array): { width: number; height: number } | undefined {
+  for (let i = 2; i + 9 < d.length; ) {
+    if (d[i] !== 0xff) return undefined;
+    const marker = d[i + 1]!;
+    const len = (d[i + 2]! << 8) | d[i + 3]!;
+    if (marker >= 0xc0 && marker <= 0xc3) return { height: (d[i + 5]! << 8) | d[i + 6]!, width: (d[i + 7]! << 8) | d[i + 8]! };
+    i += 2 + len;
+  }
+  return undefined;
+}
 
 type Got = { branch: number; key: boolean; time: number; data: Uint8Array; at: number };
 
@@ -103,7 +115,8 @@ async function until<T>(probe: () => T | undefined | false, what: string, ms = 8
 function session(bin: string, scratch: string, extra: string[], o: Partial<HelperOptions> = {}) {
   const frames: Got[] = [];
   const events: Record<string, unknown>[] = [];
-  const s = { frames, events, exit: undefined as number | null | undefined, h: undefined as unknown as HelperHandle };
+  const framesBefore = new WeakMap<object, number>();
+  const s = { frames, events, framesBefore, exit: undefined as number | null | undefined, h: undefined as unknown as HelperHandle };
   s.h = startHelper({
     argv: [bin, "--test-pattern", ...extra],
     tokenFile: join(scratch, "token"),
@@ -114,7 +127,11 @@ function session(bin: string, scratch: string, extra: string[], o: Partial<Helpe
     bitrateKbps: 1500,
     viewOnly: false,
     onFrame: (branch, key, time, data) => frames.push({ branch, key, time, data, at: Date.now() }),
-    onEvent: (e) => events.push(e),
+    onEvent: (e) => {
+      // How many frames came before it: a frame after a switch is one at or past this index.
+      framesBefore.set(e, frames.length);
+      events.push(e);
+    },
     onExit: (code) => {
       s.exit = code;
     },
@@ -187,6 +204,8 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     expect(r.bundle).toBe(HELPER_BUNDLE_ID);
     if (r.displays) {
       expect(r.pixelWidth).toBe(r.width!);
+      expect(r.screenWidth).toBe(r.pixelWidth!);
+      expect(r.screenHeight).toBe(r.pixelHeight!);
       expect(r.pixelHeight).toBe(r.height!);
       expect(r.pixelWidth!).toBeGreaterThanOrEqual(r.pointWidth!);
       expect(r.pointHeight).toBeGreaterThan(0);
@@ -208,9 +227,13 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     expect(p.program).toBe(HELPER_APP_NAME);
     expect(p.helperApp).toBe(join(CACHE, "AI Space Screen.app"));
     expect(p.capture).toBe(Boolean(r.screen && r.displays));
+    if (r.displays) expect([p.screenWidth, p.screenHeight]).toEqual([r.pixelWidth!, r.pixelHeight!]);
     if (r.displays) expect(p.display).toEqual({ width: r.pointWidth!, height: r.pointHeight!, pixelWidth: r.pixelWidth!, pixelHeight: r.pixelHeight! });
-    if (!r.screen) expect(p.missing.join(" ")).toContain(`Screen Recording permission for ${HELPER_APP_NAME}`);
-    if (!r.input) expect(p.missing.join(" ")).toContain(`Accessibility permission for ${HELPER_APP_NAME}`);
+    // "… permission for AI Space Screen", or "the helper was updated; allow AI Space Screen again" after a rebuild.
+    const screenLine = p.missing.find((m) => m.includes("Screen & System Audio Recording"));
+    const inputLine = p.missing.find((m) => m.includes("Privacy & Security → Accessibility"));
+    if (!r.screen) expect(screenLine).toMatch(new RegExp(`permission for ${HELPER_APP_NAME}|allow ${HELPER_APP_NAME} again`));
+    if (!r.input) expect(inputLine).toMatch(new RegExp(`permission for ${HELPER_APP_NAME}|allow ${HELPER_APP_NAME} again`));
     expect(p.missing.join(" ")).not.toContain("for bun");
   }, 300_000);
 
@@ -247,7 +270,7 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     const { frames, events, h } = s;
     try {
       const ready = await until(() => events.find((e) => e.type === "ready"), "ready");
-      expect(ready).toMatchObject({ mode: "video", width: 1280, height: 720, encoder: "videotoolbox", modes: ["video", "pictures"], input: false, identity: "helper", display: 1 });
+      expect(ready).toMatchObject({ mode: "video", width: 1280, height: 720, sourceWidth: 1920, sourceHeight: 1080, encoder: "videotoolbox", modes: ["video", "pictures"], input: false, identity: "helper", display: 1 });
 
       // The first access unit is a whole keyframe: parameter sets, then the IDR slice.
       await until(() => frames.length >= 5, "five video frames");
@@ -371,7 +394,7 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     const { frames, events, h } = s;
     try {
       const ready = await until(() => events.find((e) => e.type === "ready"), "ready");
-      expect(ready).toMatchObject({ width: 2880, height: 1800, display: 2, profile: "constrained-high" });
+      expect(ready).toMatchObject({ width: 2880, height: 1800, sourceWidth: 2880, sourceHeight: 1800, display: 2, profile: "constrained-high" });
       await until(() => frames.length >= 3, "the first frames", 15_000);
       for (let i = 0; i < 3; i++) {
         const mark = frames.length;
@@ -388,7 +411,8 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
         expect(sps!.level).toBeGreaterThanOrEqual(51);
         expect(codecFromAnnexB(k.data)).toMatch(/^avc1\.640c/i);
       }
-      expect(Math.max(...frames.map((f) => f.data.byteLength))).toBeLessThan(MAX_SOCKET_FRAME);
+      // Under a channel message's 1 MiB, let alone the local socket's 4 MB.
+      expect(Math.max(...frames.map((f) => f.data.byteLength))).toBeLessThan(MAX_CHANNEL_MESSAGE);
       if (FFPROBE) {
         const clip = join(scratch, "native.h264");
         writeFileSync(clip, Buffer.concat(frames.map((f) => f.data)));
@@ -396,6 +420,26 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
         const st = (JSON.parse(p.stdout.toString()) as { streams: Record<string, unknown>[] }).streams[0];
         expect(st).toMatchObject({ codec_name: "h264", width: 2880, height: 1800, has_b_frames: 0 });
       }
+    } finally {
+      h.kill();
+    }
+  }, 300_000);
+
+  test("--pictures-max-width: JPEGs at most that wide while video keeps the native width; a channel's keyframe under 1 MiB", async () => {
+    const s = session(await binary(), scratch, ["--fake-sources", "--display", "2"], { maxWidth: 2880, picturesMaxWidth: 1920, fps: 30, bitrateKbps: 3000 });
+    const { frames, events, h } = s;
+    try {
+      const ready = await until(() => events.find((e) => e.type === "ready"), "ready");
+      expect(ready).toMatchObject({ mode: "video", width: 2880, height: 1800 });
+      const key = await until(() => frames.find((f) => f.key), "the first keyframe", 15_000);
+      expect(spsSize(key.data)).toMatchObject({ width: 2880, height: 1800 });
+      expect(key.data.byteLength).toBeLessThan(MAX_CHANNEL_MESSAGE);
+
+      const mark = frames.length;
+      h.send({ type: "mode", mode: "pictures" });
+      const pic = await until(() => frames.slice(mark).find((f) => f.branch === 2), "a picture", 15_000);
+      expect(jpegSize(pic.data)).toEqual({ width: 1920, height: 1200 });
+      expect(pic.data.byteLength).toBeLessThan(MAX_CHANNEL_MESSAGE);
     } finally {
       h.kill();
     }
@@ -420,17 +464,16 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     const { frames, events, h } = s;
     const sourceEvent = async (send: Record<string, unknown>, what: string, ms = 8000) => {
       const mark = events.length;
-      const fmark = frames.length;
       h.send(send);
       const e = await until(() => events.slice(mark).find((x) => x.type === "source"), what, ms);
-      // The first frame after a switch is a keyframe of the new size.
-      const k = await until(() => frames.slice(fmark).find((f) => f.branch === 1), `a frame after ${what}`);
+      // The first frame after the event is a keyframe of the new size (the old size's frames come before it).
+      const k = await until(() => frames.slice(s.framesBefore.get(e)).find((f) => f.branch === 1), `a frame after ${what}`);
       expect(k.key).toBe(true);
       return { e, size: spsSize(k.data) };
     };
     try {
       const ready = await until(() => events.find((e) => e.type === "ready"), "ready");
-      expect(ready).toMatchObject({ window: 101, width: 800, height: 600 });
+      expect(ready).toMatchObject({ window: 101, width: 800, height: 600, sourceWidth: 800, sourceHeight: 600 });
       expect(ready.display).toBeUndefined();
 
       let mark = events.length;
@@ -439,18 +482,18 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
       expect(answer).toEqual(list);
 
       let r = await sourceEvent({ type: "source", display: 2 }, "a switch to display 2");
-      expect(r.e).toEqual({ type: "source", display: 2, width: 1280, height: 800 });
+      expect(r.e).toEqual({ type: "source", display: 2, width: 1280, height: 800, sourceWidth: 2880, sourceHeight: 1800 });
       expect(r.size).toMatchObject({ width: 1280, height: 800 });
 
       r = await sourceEvent({ type: "source", window: 999 }, "a switch to a window that is not there");
-      expect(r.e).toEqual({ type: "source", display: 1, width: 1280, height: 720, reason: "no window 999" });
+      expect(r.e).toEqual({ type: "source", display: 1, width: 1280, height: 720, sourceWidth: 1920, sourceHeight: 1080, reason: "no window 999" });
 
       r = await sourceEvent({ type: "source", window: 102 }, "a switch to window 102");
-      expect(r.e).toEqual({ type: "source", window: 102, width: 640, height: 480 });
+      expect(r.e).toEqual({ type: "source", window: 102, width: 640, height: 480, sourceWidth: 640, sourceHeight: 480 });
       expect(r.size).toMatchObject({ width: 640, height: 480 });
       mark = events.length;
       const closed = await until(() => events.slice(mark).find((e) => e.type === "source"), "the window closing", 5000);
-      expect(closed).toEqual({ type: "source", display: 1, width: 1280, height: 720, reason: "window closed" });
+      expect(closed).toEqual({ type: "source", display: 1, width: 1280, height: 720, sourceWidth: 1920, sourceHeight: 1080, reason: "window closed" });
 
       // Not a session end: frames go on, nothing was an error.
       const fmark = frames.length;

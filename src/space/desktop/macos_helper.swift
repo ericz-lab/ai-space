@@ -25,7 +25,8 @@
 //   quit. Anything else is ignored.
 //
 // Flags: --token-file (accepted, unused), --mode video|pictures, --encoder (ignored), --max-width N,
-// --fps N, --bitrate KBPS, --view-only, --display ID, --window ID; --test-pattern (synthetic frames
+// --fps N, --bitrate KBPS, --view-only, --pictures-max-width N (pictures only: the JPEG is scaled to
+// at most this width), --display ID, --window ID; --test-pattern (synthetic frames
 // instead of the screen, no permission needed, no input injected), --fake-sources (with
 // --test-pattern: two displays and two windows to switch between); --probe (one JSON line with the
 // permission answers and the main display, no prompts); --list-sources (one JSON line: the displays
@@ -166,6 +167,7 @@ func responsibleIdentity() -> String {
 struct Options {
   var mode = "video"
   var maxWidth = 1920
+  var picturesMaxWidth: Int?
   var fps = 30
   var bitrateKbps = 8000
   var viewOnly = false
@@ -198,6 +200,7 @@ func parseArgs() -> Options {
       guard m == "video" || m == "pictures" else { finish(2, error: "bad --mode: \(m)") }
       o.mode = m
     case "--max-width": o.maxWidth = int(a, 64, 16384)
+    case "--pictures-max-width": o.picturesMaxWidth = int(a, 64, 16384)
     case "--fps": o.fps = int(a, 1, 120)
     case "--bitrate": o.bitrateKbps = int(a, 50, 200_000)
     case "--view-only": o.viewOnly = true
@@ -407,6 +410,9 @@ let startCode: [UInt8] = [0, 0, 0, 1]
 /// ai-space refuses a record over 16 MB and the panel's socket a frame over 4 MB; an access unit stays
 /// well under the latter.
 let maxFrameBytes = 3_500_000
+/// What the rate control lets out in any quarter second: under a channel message's 1 MiB, so a keyframe
+/// fits one even at a high bitrate.
+let quarterSecondBytes = 900_000
 
 /// One AVCC sample from VideoToolbox as an Annex B access unit; SPS and PPS in front of a keyframe.
 func annexB(_ sb: CMSampleBuffer) -> (Data, Bool)? {
@@ -522,9 +528,9 @@ final class VideoEncoder {
     let bps = kbps * 1000
     VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bps))
     // At most twice the average in any one second (room for a keyframe, no long bursts), and never
-    // more than a frame may carry in a quarter second.
-    let perSecond = min(bps / 8 * 2, maxFrameBytes * 4)
-    let limits = [NSNumber(value: perSecond), NSNumber(value: 1.0), NSNumber(value: maxFrameBytes), NSNumber(value: 0.25)] as CFArray
+    // more than a channel message holds in a quarter second.
+    let perSecond = min(bps / 8 * 2, quarterSecondBytes * 4)
+    let limits = [NSNumber(value: perSecond), NSNumber(value: 1.0), NSNumber(value: quarterSecondBytes), NSNumber(value: 0.25)] as CFArray
     VTSessionSetProperty(s, key: kVTCompressionPropertyKey_DataRateLimits, value: limits)
   }
 
@@ -566,7 +572,8 @@ final class VideoEncoder {
 
 let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
-func jpeg(_ pb: CVPixelBuffer, quality: Double = 0.7) -> Data? {
+/// A picture as JPEG, scaled down to at most `maxWidth` pixels wide when given.
+func jpeg(_ pb: CVPixelBuffer, quality: Double = 0.7, maxWidth: Int? = nil) -> Data? {
   CVPixelBufferLockBaseAddress(pb, .readOnly)
   defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
   guard let base = CVPixelBufferGetBaseAddress(pb) else { return nil }
@@ -575,8 +582,17 @@ func jpeg(_ pb: CVPixelBuffer, quality: Double = 0.7) -> Data? {
     let ctx = CGContext(
       data: base, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), bitsPerComponent: 8,
       bytesPerRow: CVPixelBufferGetBytesPerRow(pb), space: srgb, bitmapInfo: info),
-    let image = ctx.makeImage()
+    var image = ctx.makeImage()
   else { return nil }
+  if let mw = maxWidth, image.width > mw {
+    let (w, h) = scaled(image.width, image.height, mw)
+    guard let small = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: srgb, bitmapInfo: info)
+    else { return nil }
+    small.interpolationQuality = .medium
+    small.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+    guard let scaledImage = small.makeImage() else { return nil }
+    image = scaledImage
+  }
   let out = NSMutableData()
   guard let dest = CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil) else { return nil }
   CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
@@ -603,6 +619,11 @@ final class Pipeline {
   private(set) var width: Int
   private(set) var height: Int
   let maxWidth: Int
+  /// Pictures (JPEG) are scaled to at most this width; video keeps `width`.
+  let picturesMaxWidth: Int?
+  /// The captured source's own size in pixels, before scaling.
+  private(set) var sourceWidth: Int
+  private(set) var sourceHeight: Int
   var fps: Int
   var bitrateKbps: Int
   var encoder: VideoEncoder?
@@ -623,14 +644,19 @@ final class Pipeline {
   /// Frames wait for the `ready` event.
   var started = false
 
-  init(width: Int, height: Int, maxWidth: Int, fps: Int, bitrateKbps: Int, mode: String, target: Target) {
-    self.width = width
-    self.height = height
+  init(
+    sourceWidth: Int, sourceHeight: Int, maxWidth: Int, picturesMaxWidth: Int?, fps: Int, bitrateKbps: Int, mode: String,
+    target: Target
+  ) {
+    (self.width, self.height) = pictureSize(sourceWidth, sourceHeight, maxWidth)
+    self.sourceWidth = sourceWidth
+    self.sourceHeight = sourceHeight
     self.maxWidth = maxWidth
+    self.picturesMaxWidth = picturesMaxWidth
     self.fps = fps
     self.bitrateKbps = bitrateKbps
     self.target = target
-    self.encoder = VideoEncoder(width: width, height: height, fps: fps, bitrateKbps: bitrateKbps)
+    self.encoder = VideoEncoder(width: self.width, height: self.height, fps: fps, bitrateKbps: bitrateKbps)
     self.mode = (mode == "video" && encoder != nil) ? "video" : "pictures"
   }
 
@@ -698,7 +724,7 @@ final class Pipeline {
         }
         frameRecord(branch: 1, key: isKey, timeMs: ms, data: data)
       }
-    } else if let data = jpeg(pb, quality: width * height > 2_500_000 ? 0.6 : 0.7) {
+    } else if let data = jpeg(pb, quality: width * height > 2_500_000 ? 0.6 : 0.7, maxWidth: picturesMaxWidth) {
       frameRecord(branch: 2, key: true, timeMs: Date().timeIntervalSince1970 * 1000, data: data)
     }
   }
@@ -707,7 +733,9 @@ final class Pipeline {
   /// size, the `source` event, and a keyframe with the first new picture.
   func switched(to target: Target, sourceWidth w: Int, sourceHeight h: Int, reason: String?) {
     resize(to: target, sourceWidth: w, sourceHeight: h)
-    var e: [String: Any] = ["type": "source", "width": width, "height": height]
+    var e: [String: Any] = [
+      "type": "source", "width": width, "height": height, "sourceWidth": sourceWidth, "sourceHeight": sourceHeight,
+    ]
     e.merge(target.json) { a, _ in a }
     if let reason { e["reason"] = reason }
     event(e)
@@ -716,6 +744,8 @@ final class Pipeline {
   /// The target and its size without an event (the first source, before `ready`).
   func resize(to target: Target, sourceWidth w: Int, sourceHeight h: Int) {
     let (nw, nh) = pictureSize(w, h, maxWidth)
+    sourceWidth = w
+    sourceHeight = h
     self.target = target
     setTarget(target)
     if nw != width || nh != height {
@@ -1377,7 +1407,7 @@ if opts.probe {
   let points = CGDisplayBounds(CGMainDisplayID())
   printLine([
     "screen": CGPreflightScreenCaptureAccess(), "input": inputAllowed(), "displays": Int(count), "width": w, "height": h,
-    "pixelWidth": w, "pixelHeight": h, "pointWidth": Int(points.width), "pointHeight": Int(points.height),
+    "pixelWidth": w, "pixelHeight": h, "screenWidth": w, "screenHeight": h, "pointWidth": Int(points.width), "pointHeight": Int(points.height),
     "identity": identity, "bundle": Bundle.main.bundleIdentifier ?? NSNull(), "pid": Int(getpid()),
   ])
   exit(0)
@@ -1453,15 +1483,15 @@ if opts.testPattern {
   default: (srcW, srcH) = mainDisplayPixels()
   }
 }
-let (width, height) = pictureSize(srcW, srcH, opts.maxWidth)
 let pipeline = Pipeline(
-  width: width, height: height, maxWidth: opts.maxWidth, fps: opts.fps, bitrateKbps: opts.bitrateKbps, mode: opts.mode,
-  target: first)
+  sourceWidth: srcW, sourceHeight: srcH, maxWidth: opts.maxWidth, picturesMaxWidth: opts.picturesMaxWidth, fps: opts.fps,
+  bitrateKbps: opts.bitrateKbps, mode: opts.mode, target: first)
 if pipeline.encoder == nil { diag("no H.264 encoder: pictures only") }
 
 func announce(_ reason: String?) {
   var ready: [String: Any] = [
     "type": "ready", "mode": pipeline.mode, "width": pipeline.width, "height": pipeline.height,
+    "sourceWidth": pipeline.sourceWidth, "sourceHeight": pipeline.sourceHeight,
     "encoder": pipeline.encoder != nil ? "videotoolbox" : NSNull(), "modes": pipeline.modes, "input": input != nil,
     "source": opts.testPattern ? "test-pattern" : "screencapturekit", "identity": identity,
     "profile": pipeline.encoder?.profile ?? NSNull(),
