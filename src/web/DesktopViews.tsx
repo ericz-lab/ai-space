@@ -126,7 +126,6 @@ export type HomeProps = {
   onPrefs: (machine: string, p: Prefs) => void;
   onConnect: (machine: string) => void;
   onRetry: () => void;
-  onClose: () => void;
   /** The preview opens a card's options or its "how to turn it on" from the start. */
   initialOptions?: string;
   initialHowTo?: string;
@@ -139,12 +138,6 @@ export function DesktopHome(p: HomeProps) {
   const none = p.machines !== null && !ms.some((m) => connectable(m.state));
   return (
     <div className="desk-home">
-      <div className="task-head desk-head">
-        <b>{t("desk.title")}</b>
-        <button type="button" className="chat-hbtn desk-x" aria-label={t("common.close")} title={t("common.close")} onClick={p.onClose}>
-          <Icon name="close" size={16} />
-        </button>
-      </div>
       <div className="desk-scroll">
         {p.error ? (
           <div className="desk-banner err" role="alert">

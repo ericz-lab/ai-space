@@ -32,7 +32,7 @@ const topics = [
 ];
 const render = (node: ReactNode, lang: "en" | "zh" = "en") => renderToStaticMarkup(h(LangContext.Provider, { value: lang }, node));
 const list = (selection: Selection, lang: "en" | "zh" = "en", over: Record<string, unknown> = {}) =>
-  render(h(OrdersList, { topics, err: "", selection, onSelect: () => {}, archived: false, onArchived: () => {}, sorting: 2, settingsOn: false, onSettings: () => {}, onClose: () => {}, ...over }), lang);
+  render(h(OrdersList, { topics, err: "", selection, onSelect: () => {}, archived: false, onArchived: () => {}, sorting: 2, settingsOn: false, onSettings: () => {}, ...over }), lang);
 
 const noop = () => {};
 const headA = { onBack: noop, rail: { on: true, toggle: noop } };
@@ -82,7 +82,7 @@ test("unread rows are bold with a dot; a member-led topic shows its lead; search
 test("delegates are named by the current team in the page's language", () => {
   const team = [{ role: "engineer", title: "Engineer", i18n: { zh: { title: "工程师" } }, agent: "space/engineer", summary: "", model: null, permission: "edit" as const, enabled: true, builtin: true, updatedAt: "" }];
   const html = renderToStaticMarkup(h(LangContext.Provider, { value: "zh" }, h(TeamContext.Provider, { value: team },
-    h(OrdersList, { topics, err: "", selection: null, onSelect: noop, archived: false, onArchived: noop, sorting: 0, settingsOn: false, onSettings: noop, onClose: noop }))));
+    h(OrdersList, { topics, err: "", selection: null, onSelect: noop, archived: false, onArchived: noop, sorting: 0, settingsOn: false, onSettings: noop }))));
   const rows = [...html.matchAll(/orders-nav-name">([^<]+)</g)].map((m) => m[1]);
   expect(rows).toEqual(["Logs", "designer", "Header fix", "工程师", "Old work"]);
   expect(html).toContain("工程师 正在处理");

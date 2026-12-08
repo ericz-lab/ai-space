@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { type AppInfo, type InboxItem, type InboxSummary, dateTime, getJson, relTime, sendJson } from "./api.ts";
 import { useDirectHref } from "./direct.ts";
 import { type Key, localized, useLang } from "./i18n.ts";
-import { usePage } from "./page-context.ts";
 import { pollWhileVisible } from "./poll.ts";
+import { Window } from "./Window.tsx";
 
 // Inbox window (a floating panel): every app's notifications in one list (docs/notify.md#inbox).
 // - A thread is one app's notifications with the same key: a task that failed 300 times is one row with a count.
@@ -23,8 +23,6 @@ const QUERY: Record<Filter, string> = { all: "filter=all", unread: "filter=unrea
 const LEVEL_DOT: Record<InboxItem["level"], string> = { alert: "down", warn: "paused", success: "ok", report: "", info: "" };
 
 export default function Inbox({ open, onClose, onSummary }: { open: boolean; onClose: () => void; onSummary: (s: InboxSummary) => void }) {
-  // Shown as a page (a browser's tab of its own, or a host's page): no Escape, it is not a window over the launcher.
-  const shownAs = usePage();
   const { lang, t } = useLang();
   const direct = useDirectHref();
   const [filter, setFilter] = useState<Filter>("all");
@@ -80,13 +78,6 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
     return pollWhileVisible(load, 30_000);
   }, [open, filter, app]);
 
-  useEffect(() => {
-    if (!open || shownAs.page) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
   const mark = (thread: string, patch: { read?: boolean; done?: boolean }) =>
     sendJson<{ summary: InboxSummary }>("POST", "/api/inbox/mark", { threads: [thread], ...patch })
       .then((d) => {
@@ -113,18 +104,20 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
       .catch((e) => setErr(String((e as Error).message || e)));
 
   return (
-    <div className={`overlay${open ? "" : " off"}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="tasks" role="dialog" aria-label={t("inbox.title")}>
-        <div className="task-head">
-          <b>{t("inbox.title")}</b>
-          <span className="chat-sub">{summary ? t("inbox.summary", { unread: summary.unread, open: summary.open }) : ""}</span>
-          <button className="inbox-pill" disabled={!summary?.unread} onClick={readAll}>
-            {t("inbox.readAll")}
-          </button>
-          <button className="chat-hbtn" title={t("common.close")} onClick={onClose}>
-            ✕
-          </button>
-        </div>
+    <Window
+      open={open}
+      onClose={onClose}
+      keepMounted
+      size="s"
+      className="tasks"
+      title={t("inbox.title")}
+      subtitle={summary ? t("inbox.summary", { unread: summary.unread, open: summary.open }) : ""}
+      actions={
+        <button className="inbox-pill" disabled={!summary?.unread} onClick={readAll}>
+          {t("inbox.readAll")}
+        </button>
+      }
+    >
         <div className="inbox-filters">
           {FILTERS.map((f) => (
             <button key={f.id} className={`inbox-pill${filter === f.id ? " on" : ""}`} onClick={() => setFilter(f.id)}>
@@ -190,8 +183,7 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
             </div>
           ))}
         </div>
-      </div>
-    </div>
+    </Window>
   );
 }
 

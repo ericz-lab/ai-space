@@ -15,7 +15,7 @@ import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
 import { chatPermOfTeam, queuedChatTurn, teamMemberOf, teamPermOfChat, type QueuedChatTurn, type TeamPermissionMember } from "./chat-request.ts";
 import { localized, useLang } from "./i18n.ts";
 import { chatHref, withDraft } from "./panel-link.ts";
-import { usePage } from "./page-context.ts";
+import { IconButton, Window } from "./Window.tsx";
 import { watchWhileVisible } from "./watch-stream.ts";
 
 // Chat window (a floating panel). The server streams the runtime's stream-json events over SSE.
@@ -107,8 +107,6 @@ export type Ask = { id: number; text: string; intentId?: string };
 export type Draft = { id: number; text: string };
 
 export default function Chat({ open, agent, agents = [], apps = [], onClose, onSwitch, newTab, session, ask, draft, onTurnSettled }: { open: boolean; agent: AgentInfo; agents?: AgentInfo[]; /** The panel's apps, for the icon and name heading a chat card. */ apps?: AppInfo[]; onClose: () => void; onSwitch?: (a: AgentInfo) => void; /** Shows the button that opens this chat as a page in a new tab. */ newTab?: boolean; /** A session of the agent to resume once shown (a chat page opened from a conversation). */ session?: string; ask?: Ask | null; draft?: Draft | null; onTurnSettled?: () => void }) {
-  // Shown as a page (a browser's tab of its own, or a host's page): no Escape, it is not a window over the launcher.
-  const shownAs = usePage();
   const { lang, t } = useLang();
   // Status lines are written into the message state while a turn streams, so they read `t` through a
   // ref: a language change mid-turn applies from the next status on.
@@ -284,9 +282,6 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   useEffect(() => {
     if (stick) bodyRef.current?.scrollTo(0, 1e9);
   }, [conv.msgs, stick]);
-  useEffect(() => {
-    if (open) inputRef.current?.focus();
-  }, [open]);
 
   const onScroll = () => {
     const el = bodyRef.current;
@@ -750,17 +745,6 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     setStopping((s) => (s[key] ? { ...s, [key]: false } : s));
     setStopFailed("");
   }, [conv.busy, key]);
-  // Escape closes the window, as it does the Inbox, Tasks and Settings; what is typed stays for next time.
-  useEffect(() => {
-    if (!open || shownAs.page) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
-      if (histRef.current) return setHist(null);
-      onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
   // Leaving a conversation (new one, a past session) stops its running turn and detaches; a turn
   // started elsewhere (an order's) is only detached from: it is not this window's to stop.
   const leave = (k: string) => {
@@ -872,9 +856,9 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   const member = teamMemberOf(team, agent);
 
   return (
-    // Always mounted so conversations survive closing; the overlay is hidden, not removed.
-    <div className={`overlay${open ? "" : " off"}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <aside className="chat" role="dialog" aria-label={shown.title}>
+    // Always mounted so conversations survive closing; the window is hidden, not removed. Escape
+    // closes the history list first; what is typed stays for next time.
+    <Window open={open} onClose={onClose} keepMounted size="l" head="none" as="aside" className="chat" title={shown.title} initialFocus={inputRef} onEscape={() => (histRef.current ? (setHist(null), true) : false)}>
       {/* Shown on a phone only (styles.css), and there always, a single conversation too: the agent's
           icon shows nowhere else on a phone. */}
       <div className="chat-tabs">
@@ -939,26 +923,11 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
               <span className="chat-sub">{conv.busy ? `${t("chat.thinking")}${conv.queued ? t("chat.queued", { n: conv.queued }) : ""}` : conv.sid ? t("chat.inSession") : t("chat.newSession")}</span>
             </span>
             <JobsBadge jobs={conv.jobs ?? []} />
-            {conv.busy && (
-              <button className="chat-hbtn" title={t(stopping[key] ? "chat.stopping" : "chat.interrupt")} aria-label={t(stopping[key] ? "chat.stopping" : "chat.interrupt")} disabled={!!stopping[key]} aria-busy={!!stopping[key]} onClick={stop}>
-                <Glyph name="stop" size={15} />
-              </button>
-            )}
-            <button className={`chat-hbtn chat-narrow${hist ? " on" : ""}`} title={t("chat.history")} aria-label={t("chat.history")} aria-pressed={!!hist} onClick={toggleHist}>
-              <Glyph name="history" size={16} weight={1.3} />
-            </button>
-            <button className="chat-hbtn chat-narrow" title={t("chat.newConversation")} aria-label={t("chat.newConversation")} onClick={reset}>
-              <Glyph name="compose" size={16} weight={1.3} />
-            </button>
-            {newTab && (
-              // The chat as a page of its own (docs/panel.md#built-in-pages), on this conversation; the floating one closes.
-              <a className="chat-hbtn" href={chatHref(agent.id, conv.sid)} target="_blank" rel="noopener noreferrer" title={t("chat.openTab")} aria-label={t("chat.openTab")} onClick={onClose}>
-                <Glyph name="popout" size={15} weight={1.3} />
-              </a>
-            )}
-            <button className="chat-hbtn" title={t("common.close")} aria-label={t("common.close")} onClick={onClose}>
-              ✕
-            </button>
+            {conv.busy && <IconButton icon="stop" label={t(stopping[key] ? "chat.stopping" : "chat.interrupt")} disabled={!!stopping[key]} onClick={stop} />}
+            <IconButton icon="history" className="chat-narrow" label={t("chat.history")} pressed={!!hist} onClick={() => void toggleHist()} />
+            <IconButton icon="compose" className="chat-narrow" label={t("chat.newConversation")} onClick={reset} />
+            {/* The chat as a page of its own (docs/panel.md#built-in-pages), on this conversation; the floating one closes. */}
+            {newTab && <IconButton icon="popout" href={chatHref(agent.id, conv.sid)} label={t("chat.openTab")} onClick={onClose} />}
           </div>
           <div className="chat-opts">
             {machines.length > 1 && (
@@ -1100,7 +1069,6 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
           </button>
         </div>
       </div>
-      </aside>
-    </div>
+    </Window>
   );
 }

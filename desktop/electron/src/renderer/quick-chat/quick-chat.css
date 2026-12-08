@@ -19,6 +19,7 @@ html, body.qc-body { background: transparent !important; overflow: hidden; min-h
   width: 100%; height: auto; max-height: 100%;
   border-radius: 16px; box-shadow: none;
   background: linear-gradient(var(--panel), var(--panel)), var(--bg);
+  -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 .qc .chat-main { min-height: 0; }
 
@@ -31,11 +32,14 @@ html, body.qc-body { background: transparent !important; overflow: hidden; min-h
 .qc .chat-name b::after { content: " ▾"; font-size: 10px; font-weight: 400; color: var(--muted); }
 .qc .chat-name:hover b { color: var(--link); }
 
-/* The header is the window's handle; its controls stay clickable. */
-.qc .chat .chat-head { padding: 7px 10px 7px 12px; -webkit-app-region: drag; }
-.qc .chat-head-top { gap: 6px; }
+/* The header is the window's handle; its controls stay clickable. The panel window's close button
+   (src/web/Window.tsx, `.win-x`) stands at the header's right end, which leaves it room. */
+.qc .chat .chat-head { padding: 7px 42px 7px 12px; -webkit-app-region: drag; }
+.qc .chat .chat-head-top { height: auto; gap: 6px; }
 .qc .chat-head :is(button, a, select, label, .chat-name, .chat-ava, .chat-hist) { -webkit-app-region: no-drag; }
-.qc .chat .chat-hbtn { width: 26px; height: 26px; }
+.qc .chat .icon-btn { width: 26px; height: 26px; }
+.qc .chat > .win-x { top: 7px; right: 10px; -webkit-app-region: no-drag; }
+.qc .qc-notice .chat-head { padding-right: 10px; }
 
 /* The model and permission menus in one row under the name, drawn as on the panel's desktop
    layout (pills sized to their label), not as the phone's full-width rows. */

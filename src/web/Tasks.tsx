@@ -3,8 +3,8 @@ import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type AppInfo, type RunInfo, type TaskInfo, dateTime, fmtDuration, getJson, isImgIcon, relTime, scheduleText, sendJson, untilTime } from "./api.ts";
 import { type Key, type Lang, localized, useLang } from "./i18n.ts";
-import { PAGE } from "./panel-link.ts";
 import { pollWhileVisible } from "./poll.ts";
+import { Window } from "./Window.tsx";
 
 // Tasks window: scheduler state and per-task model selection, by machine and app.
 // - Reads `GET /api/tasks` when opened and every 30 s while open; the list is small (tens of tasks).
@@ -311,13 +311,6 @@ export default function Tasks({ open, onClose, onBack, embedded = false, selecte
     if (!open) setSelectedHere(null);
   }, [open]);
 
-  useEffect(() => {
-    if (!open || embedded || PAGE) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose, embedded]);
-
   // An app's page starts at the top with every task closed; back on the list, the app just left keeps the focus and stays in view.
   useEffect(() => {
     setOpenId(null);
@@ -359,26 +352,14 @@ export default function Tasks({ open, onClose, onBack, embedded = false, selecte
   const shown = counts(group ? group.list : [...(tasks ?? []), ...peers.flatMap((p) => p.tasks ?? [])]);
   const summary = tasks === null || (selected && !group) ? "" : `${t("tasks.summary", shown)}${shown.failing ? t("tasks.failing", { n: shown.failing }) : ""}`;
 
-  return (
-    <div ref={root} className={embedded ? "settings-detail" : `overlay${open ? "" : " off"}`} onClick={(e) => !embedded && e.target === e.currentTarget && onClose()}>
-      <div className="tasks" role={embedded ? "region" : "dialog"} aria-label={selected ? (group?.title ?? selected) : t("tasks.title")}>
-      <div className="task-head">
-        {!embedded && (selected || onBack) && (
-          <button className="chat-hbtn back" title={t("common.back")} onClick={() => (selected ? select(null) : onBack?.())}>
-            ‹
-          </button>
-        )}
-        {selected && group && (
-          <span className="svc-ico">
-            <Ico icon={group.icon} />
-          </span>
-        )}
-        <b>{selected ? (group?.title ?? selected) : t("tasks.title")}</b>
-        <span className="chat-sub">{[group?.peer ? t("appModels.onPeer", { peer: group.peer }) : "", summary].filter(Boolean).join(" · ")}</span>
-        {!embedded && (<button className="chat-hbtn" title={t("common.close")} onClick={onClose}>
-          ✕
-        </button>)}
-      </div>
+  const title = selected ? (group?.title ?? selected) : t("tasks.title");
+  const icon = selected && group && (
+    <span className="svc-ico">
+      <Ico icon={group.icon} />
+    </span>
+  );
+  const sub = [group?.peer ? t("appModels.onPeer", { peer: group.peer }) : "", summary].filter(Boolean).join(" · ");
+  const body = (
       <div className="task-body">
         {err && <p className="task-note">{t("common.unavailable", { error: err })}</p>}
         {tasks === null && !err && <p className="task-note">{t("common.loading")}</p>}
@@ -406,7 +387,37 @@ export default function Tasks({ open, onClose, onBack, embedded = false, selecte
           </section>
         )}
       </div>
+  );
+  // Inside Settings the page is a region of its body, with no shell of its own.
+  if (embedded)
+    return (
+      <div ref={root} className="settings-detail">
+        <div className="tasks" role="region" aria-label={title}>
+          <div className="task-head">
+            {icon}
+            <b>{title}</b>
+            <span className="chat-sub">{sub}</span>
+          </div>
+          {body}
+        </div>
       </div>
-    </div>
+    );
+  return (
+    <Window
+      open={open}
+      onClose={onClose}
+      keepMounted
+      size="s"
+      className="tasks"
+      surfaceRef={root}
+      title={title}
+      icon={icon}
+      subtitle={sub}
+      // Back from an app's page to the list, and from the list to Settings when it was opened there.
+      onBack={selected ? () => select(null) : onBack}
+      onEscape={() => (selected ? (select(null), true) : false)}
+    >
+      {body}
+    </Window>
   );
 }

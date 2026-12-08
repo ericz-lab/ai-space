@@ -1,22 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { sendJson, type AppInfo } from "./api.ts";
 import { localized, useLang } from "./i18n.ts";
+import { Dialog } from "./Window.tsx";
 
 // The panel's two dialogs in edit mode: add an app (make a new one inside the Space, or from a link;
 // the app catalog is the App Store, which the dialog opens), and confirm an uninstall.
-
-/** Escape closes a dialog, as it does the panel's windows; not while its request is under way. */
-function useEscape(onClose: () => void, busy: boolean) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || busy) return;
-      e.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose, busy]);
-}
 
 export type CreatedApp = { app: string; version: string; dir: string; description: string };
 
@@ -33,8 +21,8 @@ export function AddForm({ onClose, onSaved, onCreated, onOpenStore }: { onClose:
   const [busy, setBusy] = useState(false);
   // A name from the title the user types, until they type a name themselves.
   const [nameTouched, setNameTouched] = useState(false);
-  useEscape(onClose, busy);
   // A click outside closes an untouched dialog only: what was typed is not lost to a stray click.
+  // Escape cancels either way (Dialog), not while the request is under way.
   const dirty = !!(link.trim() || title.trim() || name.trim() || description.trim());
   const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
   const create = async () => {
@@ -66,12 +54,7 @@ export function AddForm({ onClose, onSaved, onCreated, onOpenStore }: { onClose:
     }
   };
   return (
-    <div className="overlay" onClick={busy || dirty ? undefined : onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3>
-          {t("add.title")}
-          <span className="modal-sub">{mode === "new" ? t("create.sub") : t("add.sub")}</span>
-        </h3>
+    <Dialog title={t("add.title")} subtitle={mode === "new" ? t("create.sub") : t("add.sub")} onCancel={onClose} busy={busy} holding={dirty}>
         {onOpenStore && (
           <button className="add-store" onClick={onOpenStore} disabled={busy}>
             <span>
@@ -127,7 +110,7 @@ export function AddForm({ onClose, onSaved, onCreated, onOpenStore }: { onClose:
         )}
         {err && <div className="form-err">{err}</div>}
         <div className="actions">
-          <button className="btn2" onClick={onClose} disabled={busy}>
+          <button className="btn2" onClick={onClose} disabled={busy} data-cancel="">
             {t("common.cancel")}
           </button>
           {mode === "new" ? (
@@ -140,8 +123,7 @@ export function AddForm({ onClose, onSaved, onCreated, onOpenStore }: { onClose:
             </button>
           )}
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -153,7 +135,6 @@ export function UninstallForm({ app, onClose, onDone }: { app: AppInfo; onClose:
   const { lang, t } = useLang();
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  useEscape(onClose, busy);
   const path = app.peer ? `/api/peers/${encodeURIComponent(app.peer)}/apps/${encodeURIComponent(app.name)}` : `/api/apps/${encodeURIComponent(app.name)}`;
   const run = async () => {
     setErr("");
@@ -167,12 +148,7 @@ export function UninstallForm({ app, onClose, onDone }: { app: AppInfo; onClose:
     }
   };
   return (
-    <div className="overlay" onClick={busy ? undefined : onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3>
-          {t("uninstall.title", { title: localized(lang, app).title })}
-          {app.peer && <span className="modal-sub">{t("common.onPeer", { peer: app.peer })}</span>}
-        </h3>
+    <Dialog kind="confirm" title={t("uninstall.title", { title: localized(lang, app).title })} subtitle={app.peer ? t("common.onPeer", { peer: app.peer }) : undefined} onCancel={onClose} busy={busy}>
         <ul className="modal-list">
           {app.service ? <li>{t("uninstall.stopService", { port: app.service.port })}</li> : <li>{t("uninstall.noService")}</li>}
           {app.manifestOnly ? <li>{t("uninstall.deleteLink")}</li> : <li>{t("uninstall.moveDir")}</li>}
@@ -180,14 +156,13 @@ export function UninstallForm({ app, onClose, onDone }: { app: AppInfo; onClose:
         </ul>
         {err && <div className="form-err">{err}</div>}
         <div className="actions">
-          <button className="btn2" onClick={onClose} disabled={busy}>
+          <button className="btn2" onClick={onClose} disabled={busy} data-cancel="">
             {t("common.cancel")}
           </button>
           <button className="btn2 danger" onClick={run} disabled={busy}>
             {busy ? t("uninstall.busy") : t("uninstall.action")}
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

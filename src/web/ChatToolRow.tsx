@@ -3,7 +3,7 @@ import { allCommands, toolSummary, toolVariant, type ChatJob, type ChatStep, typ
 import { useLang } from "./i18n.ts";
 
 /** Line glyphs on a 16px grid, drawn in the row's text color (after DeepSeek Harness's tool rows). */
-const GLYPHS: Record<ToolVariant | "chevron" | "shield" | "question" | "history" | "compose" | "popout" | "stop" | "send" | "down" | "attach" | "notice" | "plus" | "close" | "gear" | "check" | "board" | "topics" | "calendar" | "rail" | "queue" | "keyboard" | "back", ReactNode> = {
+const GLYPHS: Record<ToolVariant | "chevron" | "shield" | "question" | "history" | "compose" | "popout" | "stop" | "send" | "down" | "attach" | "notice" | "plus" | "close" | "gear" | "check" | "board" | "topics" | "calendar" | "rail" | "queue" | "keyboard" | "back" | "refresh", ReactNode> = {
   notice: <><circle cx="8" cy="8" r="1.8" /><path d="M5 5A4.2 4.2 0 0 0 5 11" /><path d="M11 5A4.2 4.2 0 0 1 11 11" /><path d="M2.8 2.8A7.3 7.3 0 0 0 2.8 13.2" /><path d="M13.2 2.8A7.3 7.3 0 0 1 13.2 13.2" /></>,
   bash: <><path d="M3 4L7 8L3 12" /><path d="M9 12H13" /></>,
   read: <><path d="M4.9 5.9H11.1" /><path d="M4.9 9H8.3" /><rect x="2.5" y="1.8" width="11" height="12.4" rx="1.2" /></>,
@@ -36,6 +36,7 @@ const GLYPHS: Record<ToolVariant | "chevron" | "shield" | "question" | "history"
   queue: <><path d="M2.6 4H13.4" /><path d="M2.6 8H9.4" /><path d="M2.6 12H7.4" /><path d="M11.6 9.8V14" /><path d="M9.8 12.2L11.6 14L13.4 12.2" /></>,
   keyboard: <><rect x="1.6" y="3.6" width="12.8" height="8.8" rx="1.6" /><path d="M4.4 6.4H4.5M7 6.4H7.1M9.6 6.4H9.7M12 6.4H12.1M5 10H11" /></>,
   back: <path d="M10 3.4L5.8 7.6C5.6 7.8 5.6 8.2 5.8 8.4L10 12.6" />,
+  refresh: <><path d="M13.2 8A5.2 5.2 0 1 1 11.6 4.3" /><path d="M11.9 1.9V4.6H9.2" /></>,
   shield: <><path d="M6.8 2.1C7.7 1.8 8.7 1.8 9.6 2.1L14.1 3.8V7.1C14.1 11.6 10.8 13.6 8.2 14.6C5.6 13.6 2.3 11.6 2.3 7.1V3.8L6.8 2.1Z" /><path d="M8.2 5.5V8.6" /><path d="M8.2 10.6V10.7" /></>,
 };
 export const Glyph = ({ name, className, size = 14, weight = 1.1 }: { name: keyof typeof GLYPHS; className?: string; size?: number; weight?: number }) =>

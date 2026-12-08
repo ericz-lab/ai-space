@@ -39,6 +39,11 @@
   --tone-positive: color-mix(in srgb, var(--success) 82%, var(--text));
   --tone-negative: color-mix(in srgb, var(--danger) 84%, var(--text));
   --tone-warning: color-mix(in srgb, var(--warning) 84%, var(--text));
+  /* Motion: durations and easings, defined once (docs/design-guidelines.md 10.3). The window shell
+     (Window.tsx) uses them; the rest of the stylesheet keeps its own values for now. */
+  --dur-1: 150ms; --dur-2: 200ms; --dur-3: 280ms; --dur-exit: 140ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-spring: cubic-bezier(0.34, 1.3, 0.64, 1);
 }
 :root[data-theme="dark"] {
   /* A lifted dark: slate ground, brighter aurora, glass that reads as a surface rather than a hole. */
@@ -189,8 +194,9 @@ h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 
 .sc-task { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .sc-badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--glass); border: 1px solid var(--glass-border); }
 .sc-badge.ok { color: var(--success); } .sc-badge.error { color: var(--danger); } .sc-badge.unknown { color: var(--warning); } .sc-badge.running { color: var(--link); }
-.sc-window { width: min(760px, 96vw); }
+.sc-blurb { margin: 0; font-size: 13px; color: var(--muted); }
 .sc-body { display: flex; flex-direction: column; gap: 12px; }
+.task-body.sc-body { padding: 14px 20px 24px; }
 .sc-search { width: 100%; }
 .sc-catalogue { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
 .sc-card { text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--glass-border); background: var(--glass); color: inherit; font: inherit; cursor: pointer; }
@@ -283,8 +289,9 @@ h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 
 }
 .empty code { font-size: 13px; }
 
-/* Settings: a floating panel near the top of the page, scrolling on its own; the same shell as the
-   chat and tasks panels. Its tile, like the inbox's and the terminal's, is pinned like any other. */
+/* Settings: a window like the others (Window.tsx), its body scrolling on its own. Its tile, like the
+   inbox's and the terminal's, is pinned like any other. `.panel` and `.panel-head` stay for the
+   desktop client's own Settings page (desktop/electron ClientSettings.tsx). */
 .tile.builtin .tile-icon { background: var(--solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .panel {
   position: relative; display: flex; flex-direction: column; max-height: 100%;
@@ -293,16 +300,10 @@ h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 
   overflow: hidden;
 }
 /* Settings: sections listed on the left, the picked one's rows in bordered cards on the right. */
-.panel.settings { width: min(860px, 96vw); height: min(640px, calc(100vh - clamp(40px, 8vh, 80px) - 20px)); }
 .panel.settings .panel-head { border-bottom: none; padding: 16px 18px 8px 20px; }
-.set-close {
-  width: 28px; height: 28px; border: none; border-radius: 8px; background: none; color: var(--muted);
-  font-size: 14px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
-}
-.set-close:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
-.set-close:focus-visible, .setnav button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.setnav button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .setlayout { flex: 1; min-height: 0; display: grid; grid-template-columns: 196px minmax(0, 1fr); }
-.setnav { display: flex; flex-direction: column; gap: 2px; padding: 4px 10px 16px 12px; overflow-y: auto; }
+.setnav { display: flex; flex-direction: column; gap: 2px; padding: 12px 10px 16px 12px; overflow-y: auto; }
 .setnav button {
   display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px;
   border: none; border-radius: 9px; background: none; color: var(--muted);
@@ -325,7 +326,7 @@ h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 
 .setnav button span:not(.setnav-icon) { overflow: hidden; text-overflow: ellipsis; }
 .setnav-host button { white-space: normal; line-height: 1.3; }
 .setnav-note { margin: 8px 10px 0; font-size: 11px; line-height: 1.45; color: var(--faint); white-space: normal; }
-.panel.settings .setbody { padding: 4px 20px calc(20px + env(safe-area-inset-bottom)) 8px; }
+.panel.settings .setbody { padding: 12px 20px calc(20px + env(safe-area-inset-bottom)) 8px; }
 .setpage-title { margin: 6px 2px 12px; font-size: 13px; font-weight: 500; color: var(--muted); }
 .setcard {
   border: 1px solid var(--hairline); border-radius: 12px; overflow: hidden;
@@ -448,7 +449,7 @@ button.gw-chip { cursor: pointer; }
 .gateway-example { margin: 4px 0; padding: 8px 10px; max-width: 100%; overflow-x: auto; border: 1px solid var(--hairline); border-radius: 9px; font-size: 12px; line-height: 1.45; }
 @media (max-width: 640px) {
   .setlayout { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
-  .setnav { flex-direction: row; overflow-x: auto; overflow-y: hidden; padding: 0 12px 8px; border-bottom: 1px solid var(--hairline); scrollbar-width: none; }
+  .setnav { flex-direction: row; overflow-x: auto; overflow-y: hidden; padding: 8px 12px; border-bottom: 1px solid var(--hairline); scrollbar-width: none; }
   .setnav button { width: auto; flex: none; }
   .setnav-group, .setnav-note { display: none; }
   .setnav-host { flex-direction: row; margin: 0 0 0 6px; padding: 0 0 0 6px; border-top: none; border-left: 1px solid var(--hairline); }
@@ -599,12 +600,9 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 .setchev.open { transform: rotate(90deg); }
 .sethead.sub { border-top: none; padding-top: 4px; }
 
-/* Tasks: the scheduler's task list, grouped by app, with run history per row, in a floating panel. */
-.tasks {
-  position: relative; width: min(560px, 94vw); height: min(80vh, 760px); display: flex; flex-direction: column;
-  background: var(--panel);
-  border: 1px solid var(--glass-border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden;
-}
+/* Tasks: the scheduler's task list, grouped by app, with run history per row, in a window
+   (Window.tsx: its size, surface and head). The same list classes serve Inbox, Store and Shortcuts. */
+.tasks { position: relative; display: flex; flex-direction: column; }
 .task-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--glass-border); }
 .task-head b { font-size: 15px; }
 .task-body { flex: 1; overflow-y: auto; padding: 10px 10px 24px; }
@@ -745,15 +743,11 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 .act-spark { display: block; width: 90px; height: 20px; margin-left: auto; fill: #30a14e; }
 .act-spark .zero { fill: var(--glass-border); }
 
-/* Terminal: shells on this machine and on peers, one xterm per tab, in a floating panel. */
-.term {
-  position: relative; width: min(960px, 96vw); height: min(84vh, 820px); display: flex; flex-direction: column;
-  background: var(--panel);
-  border: 1px solid var(--glass-border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden;
-}
-.term .task-head { gap: 8px; }
-.term .task-head .chat-model { margin-left: auto; max-width: 40%; }
-.term .task-head .chat-sub { margin-right: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Terminal: shells on this machine and on peers, one xterm per tab, in a window (Window.tsx). */
+.term { position: relative; display: flex; flex-direction: column; }
+.term .win-actions .chat-model { max-width: 220px; min-width: 72px; flex: 0 1 auto; }
+.term .win-actions { flex: 0 1 auto; min-width: 0; }
+.win-actions > .icon-btn { flex: none; }
 /* Chips align with the terminal box below (its margin plus the focus ring), with room for the ring. */
 .term-tabs { flex: none; display: flex; gap: 6px; padding: 10px 14px 4px; overflow-x: auto; overflow-y: hidden; }
 .term-tab {
@@ -788,11 +782,12 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
    cards and recent sessions, then a session where the picture owns the window and a floating pill
    at the top holds the controls. The stage is dark in both themes (it frames a screen); the cards,
    menus and pill follow the panel's theme. */
-/* Opaque: the launcher must not show through a page of cards to read. */
-.term.desk { width: min(1080px, 96vw); height: min(86vh, 860px); background: linear-gradient(var(--panel), var(--panel)), var(--bg); }
+/* The home is a window like the others (Window.tsx, size xl); a session keeps its larger size and
+   its dark stage, with the window's close button light on it. */
 .term.desk.in-session { width: min(1440px, 97vw); height: min(92vh, 1000px); background: #0b0d12; }
+.term.desk.in-session > .win-x { color: rgba(255, 255, 255, 0.72); }
+.term.desk.in-session > .win-x:hover { color: #fff; background: rgba(255, 255, 255, 0.12); }
 .desk-home { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.desk-head .desk-x { margin-left: auto; }
 .desk-ico { display: block; flex: none; }
 .desk-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 24px 18px; display: flex; flex-direction: column; gap: 28px; }
 .desk-scroll > * { flex: none; }
@@ -1013,15 +1008,11 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 
 /* Chat: a floating panel in the middle of the page. A sidebar on its left holds New session, the agents
    and the recent sessions; on a phone the avatar bar and the history button take its place. */
-.chat {
-  position: relative; width: min(1000px, 96vw); height: min(82vh, 800px); display: flex; flex-direction: row;
-  background: var(--panel);
-  border: 1px solid var(--glass-border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden;
-}
+.chat { position: relative; display: flex; flex-direction: row; }
 .chat-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .chat-side {
   flex: none; width: 236px; display: flex; flex-direction: column; min-height: 0;
-  padding: 14px 10px 12px; border-right: 1px solid var(--hairline);
+  padding: 12px 10px 12px; border-right: 1px solid var(--hairline);
   background: color-mix(in srgb, var(--text) 2.5%, transparent);
 }
 .chat-new {
@@ -1052,11 +1043,14 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 .chat-side .hist-empty { padding: 6px 10px; text-align: left; }
 /* The avatar bar and the head's history and new-session buttons serve the phone layout only. */
 .chat-tabs, .chat-narrow { display: none !important; }
-/* The head and the composer sit on the reading surface with hairlines; header buttons are flat. */
-.chat .chat-head { border-bottom-color: var(--hairline); padding: 14px 18px 12px; }
+/* The head and the composer sit on the window's sheet with hairlines. The chat draws its own head
+   (it has columns: Window.tsx `head="none"`), with the window head's measures: a 52 px row, the
+   title at 15 px / 650, its buttons the shell's icon buttons, room on the right for the close. */
+.chat .chat-head { border-bottom-color: var(--hairline); padding: 0 52px 12px 20px; }
+.chat .chat-head-top { height: 52px; box-sizing: border-box; gap: 8px; }
+.chat .chat-head b { font-size: 15px; font-weight: 650; }
+.chat .chat-opts { margin-top: 0; }
 .chat .chat-input { border-top-color: var(--hairline); padding: 12px 18px 16px; }
-.chat .chat-hbtn { border-color: transparent; background: none; border-radius: 8px; }
-.chat .chat-hbtn:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
 .chat .chat-body { padding: 20px 22px; }
 @media (max-width: 640px) {
   .chat-side { display: none; }
@@ -1100,7 +1094,7 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 @media (max-width: 640px) {
   /* A phone's head: the name over its state, so neither breaks across lines next to the buttons;
      a name too long for the row ends in an ellipsis (its full text is the title). */
-  .chat .chat-head { padding: 10px 12px; }
+  .chat .chat-head { padding: 0 52px 10px 12px; }
   .chat-head-top { gap: 8px; }
   .chat-name { display: flex; flex-direction: column; min-width: 0; margin-right: auto; line-height: 1.3; }
   .chat-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1125,7 +1119,6 @@ a.chat-hbtn { box-sizing: border-box; text-decoration: none; }
 .chat-hbtn:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, var(--glass)); }
 .chat-hbtn.on { color: var(--link); border-color: color-mix(in srgb, var(--link) 45%, transparent); background: color-mix(in srgb, var(--link) 14%, var(--glass)); }
 .chat-hbtn svg, .chat-send svg, .chat-down svg, .chat-attach svg { display: block; flex: none; }
-.chat-hbtn.back { font-size: 20px; padding-bottom: 2px; }
 .chat-hist { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; max-height: 260px; overflow-y: auto; }
 .hist-empty { font-size: 12px; color: var(--muted); text-align: center; padding: 8px 0; margin: 0; }
 .hist-item {
@@ -1539,15 +1532,16 @@ a.chat-card-stat:hover { background: color-mix(in srgb, var(--text) 4%, var(--so
 .tile.add { border: none; background: transparent; padding: 0; font: inherit; color: var(--muted); }
 .tile.add .tile-icon { background: transparent; border-style: dashed; font-size: 26px; }
 
+/* Windows (Window.tsx; docs/design-guidelines.md, "Windows"): an overlay holds the scrim and the
+   window's surface, centred. */
 .overlay {
   position: fixed; inset: 0; z-index: 40;
   display: flex; align-items: center; justify-content: center; padding: 20px;
-  animation: fadeIn 0.18s ease;
+  animation: fadeIn var(--dur-1) ease;
 }
-/* The dim and the blur of the page live on a static layer behind the panel, not on the overlay
+/* The dim and the blur of the page live on a static layer behind the window, not on the overlay
    itself: a scroller inside a backdrop-filtered element makes the browser re-blur the backdrop
-   on every scroll frame, which stutters. Same reason the panels below carry no backdrop-filter
-   of their own: their surface (--panel) is nearly opaque, so the blur showed nothing anyway. */
+   on every scroll frame, which stutters. */
 .overlay::before {
   content: ""; position: absolute; inset: 0; z-index: -1; background: var(--scrim);
   -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
@@ -1557,36 +1551,110 @@ a.chat-card-stat:hover { background: color-mix(in srgb, var(--text) 4%, var(--so
    terminal takes all of it. A window opened from the page (the tasks list from Shortcuts) fills
    the tab the same way. */
 .page-mode .shell { display: none; }
-.page-mode .overlay, .page-mode .overlay.top { padding: 0; animation: none; }
+.page-mode .overlay { padding: 0; animation: none; }
 .page-mode .overlay::before { display: none; }
-.page-mode .overlay > :is(.panel.settings, .tasks, .term, .chat) {
+.page-mode .overlay > .win {
   width: 100%; height: 100%; max-height: none; border: none; border-radius: 0; box-shadow: none; animation: none;
 }
-.page-mode .overlay > :is(.panel.settings, .tasks) > * { width: min(100%, 1080px); align-self: center; box-sizing: border-box; }
-/* A mounted panel that is closed (the chat keeps its conversations). */
+.page-mode .overlay > :is(.panel.settings, .tasks) > :not(.win-x) { width: min(100%, 1080px); align-self: center; box-sizing: border-box; }
+/* A mounted window that is closed (the chat keeps its conversations). */
 .overlay.off { display: none; }
-/* A page under an open panel stays put. The lock goes on html, not body: html already has a
+/* A page under an open window stays put. The lock goes on html, not body: html already has a
    non-visible overflow (overflow-x above), so body's overflow does not propagate to the viewport.
    Touch panning is disallowed on the overlay too: xterm forwards touches it cannot use to the page,
-   and iOS scrolls the document on touch regardless of overflow. Scrollers inside a panel (chat,
+   and iOS scrolls the document on touch regardless of overflow. Scrollers inside a window (chat,
    tasks, xterm viewport) keep their own touch behaviour and stop chaining at either end. */
 html:has(.overlay:not(.off)) { overflow: hidden; }
 .overlay { touch-action: none; }
 /* Containment goes on the real scrollers only, never on a blanket `.overlay *`: Chrome latches a
    scroll to the innermost scroll container under the pointer, and one that cannot move that way
    but has overscroll-behavior: contain swallows the gesture instead of chaining it. Every
-   overflow: hidden box counts, so an ellipsised name in a list row froze the panel whenever a
+   overflow: hidden box counts, so an ellipsised name in a list row froze the window whenever a
    wheel or swipe started over it. Sideways scrollers (tables, code blocks, run output, the
-   terminal's tabs) contain x only, so a vertical gesture over them still reaches the panel. */
-.overlay :is(.setbody, .task-body, .term-hist, .chat-tabs, .chat-hist, .chat-body, .xterm-viewport, textarea, .modal) { overscroll-behavior: contain; }
+   terminal's tabs) contain x only, so a vertical gesture over them still reaches the window. */
+.overlay :is(.setbody, .task-body, .term-hist, .chat-tabs, .chat-hist, .chat-body, .xterm-viewport, textarea, .modal, .win-dialog) { overscroll-behavior: contain; }
 .overlay :is(.usage-scroll, .term-tabs, .run-out, .md pre, .md .tblwrap) { overscroll-behavior-x: contain; }
-/* Panels that belong near the top of the page, such as the settings. */
-.overlay.top { align-items: flex-start; padding-top: clamp(40px, 8vh, 80px); }
-.overlay.top .panel { max-height: calc(100vh - clamp(40px, 8vh, 80px) - 20px); }
-.overlay > .panel, .overlay > .chat, .overlay > .tasks, .overlay > .term, .overlay > .modal { animation: rise 0.2s ease; }
+
+/* The surface: one size scale, all centred, each a fixed height so pages inside do not jump. */
+.win {
+  position: relative; box-sizing: border-box; max-width: 100%; max-height: 100%; outline: none;
+  border: 1px solid var(--glass-border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden;
+  /* One material for every window: a sheet of the reading surface over a strong blur, so the page
+     shows through as colour while text keeps its contrast; in dark mode the fill is pulled toward
+     black. Inner areas that need a solid ground keep their own fill (the terminal's screen, a
+     desktop session's stage, the Orders window's columns, cards). */
+  --sheet: color-mix(in srgb, var(--panel) 80%, transparent);
+  background: var(--sheet);
+  -webkit-backdrop-filter: blur(28px) saturate(150%); backdrop-filter: blur(28px) saturate(150%);
+}
+:root[data-theme="dark"] .win {
+  --sheet: color-mix(in srgb, color-mix(in srgb, var(--panel) 40%, #05060a) 74%, transparent);
+  border-color: rgba(255, 255, 255, 0.09);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .win { background: var(--panel); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .win { background: var(--panel); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+.win-s { width: min(560px, 94vw); height: min(80dvh, 760px); }
+.win-m { width: min(760px, 96vw); height: min(84dvh, 820px); }
+.win-l { width: min(960px, 96vw); height: min(86dvh, 860px); }
+.win-xl { width: min(1280px, 96vw); height: min(90dvh, 920px); }
+
+/* The head: 52 px, the same in every window. Back, title, subtitle on the title's baseline, the
+   head's actions, close. */
+.win-head {
+  flex: none; display: flex; align-items: center; gap: 8px; height: 52px; box-sizing: border-box;
+  padding: 0 12px 0 20px; border-bottom: 1px solid var(--hairline); min-width: 0;
+}
+.win-head > .win-back { margin-left: -8px; }
+.win-heading { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.win-title { flex: 0 0 auto; max-width: 100%; margin: 0; font-size: 15px; font-weight: 650; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.win-sub { flex: 0 1 auto; min-width: 0; font-size: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.win-actions { flex: none; display: flex; align-items: center; gap: 6px; }
+
+/* The icon button: close, back and a head's icon actions. */
+.icon-btn {
+  position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted);
+  font: inherit; text-decoration: none; cursor: pointer; transition: background var(--dur-1) ease, color var(--dur-1) ease;
+}
+.icon-btn svg { display: block; flex: none; }
+.icon-btn:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
+.icon-btn:active, .icon-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--text) 12%, transparent); color: var(--text); }
+.icon-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.icon-btn:disabled { opacity: 0.55; cursor: default; background: transparent; color: var(--muted); }
+/* 44 px under a finger, the button drawn the same. */
+@media (pointer: coarse) { .icon-btn::after { content: ""; position: absolute; inset: -8px; } }
+/* A window that draws its own column heads: the close button stands where a head would put it. */
+.win > .win-x { position: absolute; top: 12px; right: 12px; z-index: 6; }
+
+/* Motion: in with a fade and a rise, out with a fade and a small sink, then hidden or unmounted. */
+.overlay > :is(.win, .modal, .win-dialog) { animation: rise var(--dur-2) var(--ease-out); }
+.overlay.closing { pointer-events: none; }
+.overlay.closing::before { animation: winFadeOut var(--dur-exit) ease forwards; }
+.overlay.closing > .win { animation: winOut var(--dur-exit) ease forwards; }
 @keyframes fadeIn { from { opacity: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(10px) scale(0.985); } }
-@media (prefers-reduced-motion: reduce) { .overlay, .overlay > * { animation: none; } }
+@keyframes winFadeOut { to { opacity: 0; } }
+@keyframes winOut { to { opacity: 0; transform: translateY(6px) scale(0.985); } }
+@media (prefers-reduced-motion: reduce) { .overlay, .overlay::before, .overlay > * { animation: none; } }
+
+/* A small question (Dialog): over a window or the page, its scrim plain (no second blur), its card
+   opaque enough to read with no backdrop filter of its own. A phone shows it as a card too. */
+.overlay.win-dialog-scrim { z-index: 60; padding: 16px; }
+.win-dialog-scrim::before { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.win-dialog {
+  width: min(440px, 94vw); max-height: 90dvh; overflow-y: auto; box-sizing: border-box; padding: 24px; outline: none;
+  border: 1px solid var(--glass-border); border-radius: var(--radius); box-shadow: var(--shadow);
+  background: linear-gradient(var(--glass-strong), var(--glass-strong)), linear-gradient(var(--panel), var(--panel)), var(--bg);
+  font-size: 13px;
+}
+.win-dialog-title { margin: 0; font-size: 15px; font-weight: 650; line-height: 1.35; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.win-dialog-body { margin-top: 8px; font-size: 13px; line-height: 1.5; color: var(--text); }
+.win-dialog .actions { margin-top: 20px; }
+.win-dialog .modal-list { font-size: 13px; }
 .modal {
   width: min(440px, 94vw); max-height: 90vh; overflow-y: auto;
   background: var(--glass-strong);
@@ -1596,7 +1664,6 @@ html:has(.overlay:not(.off)) { overflow: hidden; }
 /* The App Store page (Store.tsx), the Add dialog's way to it, and the home screen's first-use card (AppCatalog.tsx). */
 .cat-pick { width: 16px; height: 16px; flex: none; margin: 0; }
 .cat-icon { width: 36px; height: 36px; flex: none; border-radius: 9px; object-fit: cover; }
-.tasks.store { width: min(960px, 96vw); height: min(88vh, 900px); }
 .store-bar { align-items: center; }
 .store-search { flex: 1; min-width: 160px; margin-left: auto; padding: 5px 12px; }
 .store-count { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; border-radius: 999px; background: var(--danger); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
@@ -1626,7 +1693,6 @@ html:has(.overlay:not(.off)) { overflow: hidden; }
 .store-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .store-facts .cat-needs { margin-top: 0; }
 .store-facts .cat-link { margin-left: 0; }
-.store-ask { z-index: 60; }
 .store-body .form-err { white-space: pre-line; }
 .store-updateall { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; padding: 12px 14px; border: 1px solid var(--glass-border); border-radius: var(--radius-md); background: var(--glass); }
 .store-progress { display: flex; flex-direction: column; gap: 6px; padding: 0 14px 12px; font-size: 12px; color: var(--muted); }
@@ -1653,7 +1719,7 @@ html:has(.overlay:not(.off)) { overflow: hidden; }
 .cat-trust { margin-top: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--glass-border); background: var(--glass-strong); font-size: 13px; }
 .cat-welcome {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-  width: min(640px, calc(100% - 32px)); margin: 12px auto 0; padding: 14px 16px;
+  width: min(640px, calc(100% - 32px)); margin: 12px auto 56px; padding: 14px 16px;
   border: 1px solid var(--glass-border); border-radius: var(--radius); background: var(--glass-strong); font-size: 15px;
 }
 .cat-welcome .cat-actions { margin-top: 0; }
@@ -1694,17 +1760,17 @@ html:has(.overlay:not(.off)) { overflow: hidden; }
 @media (max-width: 640px) {
   .shell { padding: 28px 20px calc(96px + env(safe-area-inset-bottom)); }
   section + section { margin-top: 40px; }
+  .cat-welcome { margin-bottom: 40px; }
   .launcher { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 22px 10px; }
 
   .pop { display: none; }
 
-  /* Panels take the whole screen on a phone. */
-  .overlay, .overlay.top { padding: 0; }
-  .panel.settings, .chat, .tasks, .term { width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
+  /* Windows take the whole screen on a phone (a dialog stays a card). */
+  .overlay { padding: 0; }
+  .overlay > .win { width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
   /* The terminal keeps to the part of the screen the soft keyboard leaves (Terminal.tsx sets the
      visual viewport's height and offset), so its key row sits on the keyboard. */
-  .term { position: absolute; left: 0; top: var(--term-top, 0px); height: var(--term-vh, 100%); }
-  .overlay.top .panel { max-height: none; }
+  .overlay > .term { position: absolute; left: 0; top: var(--term-top, 0px); height: var(--term-vh, 100%); }
   .task-body { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
   .chat-input { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
   .chat-down { bottom: calc(84px + env(safe-area-inset-bottom)); }
@@ -2312,8 +2378,6 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 @keyframes omni-spin { to { transform: rotate(360deg); } }
 
 /* Built-in sign-in (docs/auth.md#the-panel): the card sits above every panel. */
-.auth-overlay { z-index: 60; }
-.auth-overlay .modal { width: min(360px, 100%); }
 .auth-change { padding: 4px 12px 8px; }
 .auth-session { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .auth-session small { color: var(--muted); }
@@ -2328,31 +2392,15 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .chat-attach:hover { background: rgba(128,128,128,.12); color: var(--text); }
 .chat-attach:disabled { opacity: .4; cursor: default; }
 
-/* Settings and the agent chat are a translucent sheet: the page shows through a strong blur, and in
-   dark mode the fill is pulled toward black so text keeps its contrast over any backdrop. */
-.panel.settings, .chat {
-  --sheet: color-mix(in srgb, var(--panel) 80%, transparent);
-  background: var(--sheet);
-  -webkit-backdrop-filter: blur(28px) saturate(150%); backdrop-filter: blur(28px) saturate(150%);
-}
-:root[data-theme="dark"] :is(.panel.settings, .chat) {
-  --sheet: color-mix(in srgb, color-mix(in srgb, var(--panel) 40%, #05060a) 74%, transparent);
-  border-color: rgba(255, 255, 255, 0.09);
-}
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .panel.settings, .chat { background: var(--panel); }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .panel.settings, .chat { background: var(--panel); -webkit-backdrop-filter: none; backdrop-filter: none; }
-}
-
 /* Settings owns the navigation, surface and scrolling of its detail pages. */
+/* Back to the list from a page in a window's body: the shell's back button with the list's name. */
 .setpage-back {
-  display: flex; align-items: center; gap: 6px; margin: 6px 0 4px; padding: 4px 2px;
-  border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer;
+  display: flex; align-items: center; gap: 4px; margin: 0 0 4px -6px; padding: 0 8px 0 0; border: 0; border-radius: 8px;
+  background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer;
 }
-.setpage-back:hover { color: var(--text); }
-.setpage-back span { font-size: 20px; line-height: 16px; }
+.setpage-back:hover, .setpage-back:hover .icon-btn { color: var(--text); }
+.setpage-back:hover .icon-btn { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.setpage-back:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .settings-detail { min-width: 0; }
 .settings-detail .tasks {
   width: 100%; height: auto; max-height: none; overflow: visible;
@@ -2697,8 +2745,12 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   --orders-seg-track: rgba(255, 255, 255, 0.035); --orders-seg-thumb: rgba(255, 255, 255, 0.15);
 }
 .tasks.orders ::selection { background: var(--selection); }
-.tasks.orders { width: min(1280px, 96vw); height: min(90vh, 920px); height: min(90dvh, 920px); container: orders / inline-size; }
-.page-mode .overlay > .tasks.orders > * { width: 100%; }
+.tasks.orders { container: orders / inline-size; }
+.page-mode .overlay > .tasks.orders > :not(.win-x) { width: 100%; }
+/* The window's close stands at its top right over the column heads, which leave it room. */
+.tasks.orders :is(.orders-main-head, .orders-rail-head) { padding-right: 52px; }
+@container orders (min-width: 1000px) { .orders-body.has-rail:not(.rail-hidden) .orders-main-head { padding-right: 12px; } }
+.tasks.orders .icon-btn:focus-visible { outline-offset: 2px; }
 .orders-body { position: relative; flex: 1; min-height: 0; display: flex; }
 /* The window's sections (groups, rail sections, steps) are spaced by their columns, not by the page's `section + section`. */
 .tasks.orders section + section { margin-top: 0; }
@@ -2716,6 +2768,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   border-left: 1px solid var(--hairline); box-shadow: var(--shadow); animation: orders-slide 0.18s ease-out;
 }
 .orders-back { display: none; }
+.orders-back.always { display: inline-flex; margin-left: -8px; }
 @container orders (min-width: 1000px) {
   .orders-body.has-rail .orders-rail, .orders-body.has-rail.rail-over .orders-rail { display: flex; position: static; flex: 0 0 300px; width: auto; box-shadow: none; animation: none; border-left: 1px solid var(--hairline); }
   .orders-body.has-rail.rail-hidden .orders-rail { display: none; }
@@ -2746,11 +2799,6 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-ava.lg { width: 36px; height: 36px; font-size: 15px; }
 .orders-lead { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font-size: 12px; color: var(--text); }
 .orders-lead-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orders-iconbtn {
-  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px;
-  background: transparent; color: var(--muted); cursor: pointer; transition: background 0.12s ease-out, color 0.12s ease-out;
-}
-.orders-iconbtn:hover, .orders-iconbtn.on { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
 .orders-stopped-mark { text-align: center; }
 .orders-quiet { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .orders-linkbtn { border: 0; background: none; padding: 0 0 0 6px; font: inherit; font-size: 12px; color: var(--link); cursor: pointer; }
@@ -2763,8 +2811,8 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-confirm.armed { color: var(--tone-negative); border-color: color-mix(in srgb, var(--danger) 55%, transparent) !important; background: color-mix(in srgb, var(--danger) 8%, transparent); }
 
 /* The left column: title, views, New order, search, the topics by group with their running delegations, the switch and Settings. */
-.orders-side-head { display: flex; align-items: center; gap: 8px; padding: 2px 2px 2px 8px; }
-.orders-side-head b { flex: 1; font-size: 16px; font-weight: 700; }
+.orders-side-head { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 2px 2px 2px 8px; }
+.orders-side-head b { flex: 1; font-size: 15px; font-weight: 650; }
 .orders-seg { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--orders-seg-track); }
 .orders-seg button {
   flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; padding: 0 8px; border: 0; border-radius: 7px;
@@ -3172,7 +3220,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   .orders-side { flex: 1; border-right: 0; }
   .orders-body.has-rail.rail-over.pane-rail .orders-rail { position: static; flex: 1; width: auto; border-left: 0; box-shadow: none; animation: none; }
   .orders-main-head { padding-left: 8px; }
-  .orders-main-head .orders-back { display: flex; }
+  .orders-main-head .orders-back { display: inline-flex; }
   .orders-head-facts { display: none; }
   .orders-col { padding: 16px 14px 20px; }
   .orders-compose { padding: 0 10px max(10px, env(safe-area-inset-bottom)); }

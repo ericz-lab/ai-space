@@ -7,6 +7,7 @@ import { type Key, useLang } from "./i18n.ts";
 import { type Appearance, currentAppearance, luminance, onAppearance } from "./theme.ts";
 import { pollWhileVisible } from "./poll.ts";
 import TerminalKeyRow from "./TerminalKeyRow.tsx";
+import { IconButton, Window } from "./Window.tsx";
 import { type Modifiers, NO_MODIFIERS, type TerminalKey, keySequence, typedSequence } from "./terminal-keys.ts";
 
 // Terminal window (a floating panel): shells on this machine and on peer machines, in xterm.js.
@@ -342,11 +343,20 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
   const localOff = status && !status.enabled && machines.every((m) => !m.enabled);
 
   return (
-    <div className={`overlay${open ? "" : " off"}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="term" role="dialog" aria-label={t("term.title")} ref={panelRef}>
-        <div className="task-head">
-          <b>{t("term.title")}</b>
-          <span className="chat-sub">{status ? `${t("term.openCount", { n: status.sessions.length + tabs.filter((x) => x.machine.peer && x.state === "open").length })}${status.idleMs ? ` · ${t("term.idleAfter", { idle: fmtDuration(status.idleMs, lang) })}` : ""}` : ""}</span>
+    <Window
+      open={open}
+      onClose={onClose}
+      keepMounted
+      size="l"
+      className="term"
+      surfaceRef={panelRef}
+      title={t("term.title")}
+      subtitle={status ? `${t("term.openCount", { n: status.sessions.length + tabs.filter((x) => x.machine.peer && x.state === "open").length })}${status.idleMs ? ` · ${t("term.idleAfter", { idle: fmtDuration(status.idleMs, lang) })}` : ""}` : ""}
+      // Escape belongs to the shell while the terminal has the focus; elsewhere in the window it
+      // closes the session list, then the window.
+      onEscape={() => !!document.activeElement?.closest(".xterm") || (hist ? (setHist(false), true) : false)}
+      actions={
+        <>
           <select className="chat-model" value={machine} onChange={(e) => setMachine(e.target.value)} title={t("term.machine")} aria-label={t("term.machine")} disabled={!machines.length}>
             {machines.map((m) => (
               <option key={m.name} value={m.name} disabled={!m.enabled || m.health !== "ok"}>
@@ -355,25 +365,21 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
               </option>
             ))}
           </select>
-          <button
-            className="chat-hbtn"
-            title={t("term.new")}
+          <IconButton
+            icon="plus"
+            className="term-new"
+            label={t("term.new")}
             // Focus moves to the new terminal; left on the button, a space or enter typed early would open another session.
             onClick={(e) => {
               e.currentTarget.blur();
               newTab();
             }}
             disabled={!machines.some((m) => m.enabled)}
-          >
-            ＋
-          </button>
-          <button className="chat-hbtn" title={t("term.history")} onClick={() => setHist((h) => !h)}>
-            🕘
-          </button>
-          <button className="chat-hbtn" title={t("common.close")} onClick={onClose}>
-            ✕
-          </button>
-        </div>
+          />
+          <IconButton icon="history" label={t("term.history")} pressed={hist} onClick={() => setHist((h) => !h)} />
+        </>
+      }
+    >
         {tabs.length > 0 && (
           <div className="term-tabs">
             {tabs.map((tab) => (
@@ -452,7 +458,6 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
         </div>
         <p className="term-note">{t("term.securityNote")}</p>
         {current && <TerminalKeyRow mods={mods} onKey={pressKey} t={t} />}
-      </div>
-    </div>
+    </Window>
   );
 }
