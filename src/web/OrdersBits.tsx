@@ -23,11 +23,14 @@ export function useDelegateName(): (d: Pick<DelegationView, "to">) => string {
 
 const GLYPH_KEY = { working: "orders.working", needs: "orders.needsYou", done: "orders.done", failed: "orders.failed", idle: "orders.idle" } as const;
 
-/** A state as one glyph: a spinner (working), the amber question badge (needs you), a check (done), a red dot (failed), a grey dot (idle). */
-export function StatusGlyph({ kind, label }: { kind: Glyphish; label?: string }) {
+/**
+ * A state as one glyph: a spinner (working), the amber question badge (needs you), a check (done), a red dot (failed), a grey dot (idle).
+ * `still` draws working as a static half-filled dot instead of the spinner, for lists that hold many rows (the left column).
+ */
+export function StatusGlyph({ kind, label, still }: { kind: Glyphish; label?: string; still?: boolean }) {
   const { t } = useLang();
   return (
-    <span className={`orders-glyph ${kind}`} role="img" aria-label={label ?? t(GLYPH_KEY[kind])} title={label ?? t(GLYPH_KEY[kind])}>
+    <span className={`orders-glyph ${kind}${still ? " still" : ""}`} role="img" aria-label={label ?? t(GLYPH_KEY[kind])} title={label ?? t(GLYPH_KEY[kind])}>
       {kind === "needs" ? "?" : kind === "done" ? <Glyph name="check" size={10} weight={2} /> : null}
     </span>
   );
