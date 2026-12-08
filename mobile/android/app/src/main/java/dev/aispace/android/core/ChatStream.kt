@@ -100,7 +100,8 @@ data class ChatApproval(
     val answers: Map<String, List<String>> = emptyMap(),
 )
 
-enum class ChatStepKind { Text, Tool, Approval, Steer }
+/** A `notice` is a background job's report (a `notice` event, or a task notification); a `delegation` a delegation of the turn (docs/orders.md#in-the-chat-view). */
+enum class ChatStepKind { Text, Tool, Approval, Steer, Notice, Delegation }
 
 enum class ChatStepState { Running, Succeeded, Failed, Incomplete, Waiting, Allowed, Denied, Cancelled }
 
@@ -119,6 +120,9 @@ data class ChatStep(
     val state: ChatStepState = ChatStepState.Running,
     val questions: List<ChatQuestion> = emptyList(),
     val answers: Map<String, List<String>> = emptyMap(),
+    /** `delegation`: the delegation's id, and its view when the stream carried one (a restored transcript has only the id). */
+    val delegationId: Long? = null,
+    val delegation: DelegationView? = null,
 ) {
     /** The approval this step stands for, with the request's own ID; null for any other kind. */
     val approval: ChatApproval?
@@ -148,8 +152,12 @@ data class ChatStep(
                 val step = steps.opt(i) as? JSONObject ?: continue
                 when (step.str("kind")) {
                     "text" -> out.add(ChatStep("history:$i", ChatStepKind.Text, text = step.str("text") ?: "", state = ChatStepState.Succeeded))
+                    "notice" -> out.add(ChatStep("history:$i", ChatStepKind.Notice, text = step.str("text") ?: "", output = step.str("detail") ?: "", state = ChatStepState.Succeeded))
                     "tool" -> out.add(
-                        ChatStep(
+                        DelegationRules.startedBy(step.str("input") ?: "", step.str("output") ?: "", step.bool("failed") == true)?.let { id ->
+                            // A restored `space delegate start` call is the delegation's step (src/web/chat-steps.ts `historySteps`).
+                            ChatStep("history:$i", ChatStepKind.Delegation, title = step.str("name") ?: "", text = step.str("input") ?: "", output = step.str("output") ?: "", state = ChatStepState.Succeeded, delegationId = id)
+                        } ?: ChatStep(
                             "history:$i", ChatStepKind.Tool,
                             title = step.str("name") ?: "tool",
                             text = step.str("input") ?: "",
@@ -344,9 +352,25 @@ data class ChatReply(
                     serial = serial + 1,
                 )
             }
-            "system" -> if (ev.str("subtype") == "init") {
-                copy(sessionID = ev.str("session_id") ?: sessionID, activity = ChatActivity.Thinking(ev.str("model") ?: ""))
-            } else this
+            "system" -> when (ev.str("subtype")) {
+                "init" -> copy(sessionID = ev.str("session_id") ?: sessionID, activity = ChatActivity.Thinking(ev.str("model") ?: ""))
+                // A background job's end, as the CLI reports it.
+                "task_notification" -> ev.str("task_id")?.let { task ->
+                    val summary = ev.str("summary") ?: ""
+                    val status = ev.str("status")
+                    notice("notice:$task:${status ?: ""}", summary.ifEmpty { task }, listOfNotNull(summary.ifEmpty { null }, status?.let { "status: $it" }).joinToString("\n"))
+                } ?: this
+                else -> this
+            }
+            // ai-space's own report of a background job.
+            "notice" -> ev.str("text")?.takeIf { it.isNotEmpty() }?.let { notice("notice:${serial + 1}", it, "").copy(serial = serial + 1) } ?: this
+            // A delegation of this turn started or changed: one step per delegation, where it first appeared.
+            "delegation" -> {
+                val d = ev.obj("delegation")?.let { DelegationView.from(it) } ?: return this
+                val at = steps.indexOfFirst { it.id == "delegation:${d.id}" }
+                if (at >= 0) copy(steps = steps.replaced(at, steps[at].copy(delegation = d)))
+                else copy(steps = steps + ChatStep("delegation:${d.id}", ChatStepKind.Delegation, title = d.to.role, text = d.label, state = ChatStepState.Succeeded, delegationId = d.id, delegation = d))
+            }
             "stream_event" -> {
                 val delta = ev.obj("event")?.obj("delta")
                 val t = delta?.str("text")
@@ -419,6 +443,10 @@ data class ChatReply(
             else -> this
         }
     }
+
+    private fun notice(id: String, text: String, output: String): ChatReply =
+        if (steps.any { it.id == id }) this
+        else copy(steps = steps + ChatStep(id, ChatStepKind.Notice, text = text.take(300), output = output.take(12000), state = ChatStepState.Succeeded))
 
     /**
      * A turn that ended: work still running is over (text done, a tool call without a result
