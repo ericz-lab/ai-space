@@ -1,10 +1,13 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { resolveHome } from "../workspace.ts";
+import { macHelperPath, probeMac } from "./macos.ts";
 
 /**
  * The host helper (docs/desktop.md#shape): one process per session that owns the capture, the
  * encoders and input. On Linux it is `linux_helper.py`, run by the system Python, which has
- * PyGObject and GStreamer from the distribution. Other systems have no helper yet.
+ * PyGObject and GStreamer from the distribution. On macOS it is `macos_helper.swift`, compiled on first
+ * use (macos.ts). Other systems have no helper yet.
  *
  * Its stdout carries records (1 byte kind, 4 bytes length, payload): frames and JSON events. Its stdin
  * takes JSON lines. ai-space never interprets a pixel.
@@ -20,8 +23,8 @@ export type HostProbe = {
   capture: boolean;
   /** The first H.264 encoder found; undefined = pictures only. */
   encoder?: string;
-  /** Wayland's portal or X11; undefined when capture is impossible. */
-  source?: "portal" | "x11";
+  /** Wayland's portal, X11 or macOS's ScreenCaptureKit; undefined when capture is impossible. */
+  source?: "portal" | "x11" | "screencapturekit";
   /** What to install or change, in words for the status. */
   missing: string[];
 };
@@ -52,8 +55,19 @@ out["display"] = bool(os.environ.get("DISPLAY"))
 print(json.dumps(out))
 `;
 
-export async function probeHost(platform: string = process.platform, env: Record<string, string | undefined> = process.env): Promise<HostProbe> {
-  if (platform !== "linux") return { capture: false, missing: [`no desktop host for ${platform} yet (Linux first, docs/desktop.md#rollout)`] };
+/** The systems with a desktop host (a helper): Linux and macOS. Windows has none yet. */
+export function hostSupported(platform: string): boolean {
+  return platform === "linux" || platform === "darwin";
+}
+
+export async function probeHost(
+  platform: string = process.platform,
+  env: Record<string, string | undefined> = process.env,
+  /** macOS: where the compiled helper is kept (default `<workspace>/run/desktop`), and whether a missing permission is asked for. */
+  mac: { cacheDir?: string; requestPermissions?: boolean } = {},
+): Promise<HostProbe> {
+  if (platform === "darwin") return probeMac(mac.cacheDir ?? join(resolveHome(env), "run", "desktop"), mac);
+  if (!hostSupported(platform)) return { capture: false, missing: [`no desktop host for ${platform} yet (Linux and macOS, docs/desktop.md#rollout)`] };
   if (!existsSync(SYSTEM_PYTHON)) return { capture: false, missing: ["/usr/bin/python3"] };
   let r: { gi: boolean; elements: Record<string, boolean>; portal: boolean; display: boolean; error?: string };
   try {
@@ -80,7 +94,7 @@ export async function probeHost(platform: string = process.platform, env: Record
 }
 
 export type HelperOptions = {
-  /** The program before its arguments; default: the system Python running linux_helper.py. Tests start a fake. */
+  /** The program before its arguments; default: the system Python running linux_helper.py, on macOS the helper the probe built. Tests start a fake. */
   argv?: string[];
   tokenFile: string;
   mode: "video" | "pictures";
@@ -104,7 +118,7 @@ export type HelperHandle = {
 
 export function startHelper(o: HelperOptions): HelperHandle {
   const argv = [
-    ...(o.argv ?? [SYSTEM_PYTHON, LINUX_HELPER]),
+    ...(o.argv ?? defaultArgv()),
     "--token-file",
     o.tokenFile,
     "--mode",
@@ -188,6 +202,13 @@ export function startHelper(o: HelperOptions): HelperHandle {
       proc.exited.then(() => clearTimeout(t));
     },
   };
+}
+
+function defaultArgv(): string[] {
+  if (process.platform !== "darwin") return [SYSTEM_PYTHON, LINUX_HELPER];
+  const bin = macHelperPath();
+  if (!bin) throw new Error("the macOS helper is not built (see the desktop status)");
+  return [bin];
 }
 
 /** A write to a helper that already exited fails later, as a rejected promise (EPIPE on Windows): its exit reports it. */

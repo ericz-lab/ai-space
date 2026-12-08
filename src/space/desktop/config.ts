@@ -7,13 +7,15 @@ import { isOn, parseIdle } from "../terminal/config.ts";
  *   SPACE_DESKTOP_MODES=video,pictures  what this host offers; video also needs an H.264 encoder
  *   SPACE_DESKTOP_MAX_WIDTH=1920        the picture is scaled down to this
  *   SPACE_DESKTOP_FPS=30                most frames per second in video
- *   SPACE_DESKTOP_BITRATE=8M            video bitrate on a local path
+ *   SPACE_DESKTOP_BITRATE=8M            the most video bitrate any session gets
  *   SPACE_DESKTOP_VIEW_ONLY=1           watch only: input is never injected
  *   SPACE_DESKTOP_PASSPHRASE=…          typed in the viewer before a session opens
  *   SPACE_DESKTOP_IDLE=30m              a session with no input for this long is closed; 0 = never
  *   SPACE_DESKTOP_MAX_SESSIONS=2        open sessions (and unredeemed tickets) at the same time
+ *   SPACE_DESKTOP_UNLOCK=1              a session unlocks a locked screen and locks it again after (Linux)
  *
- * The viewer never chooses the screen, the encoder or the limits: everything comes from here.
+ * The viewer never chooses the screen, the encoder or the limits: everything comes from here. Its
+ * quality preset only picks a point under them (rate.ts).
  */
 
 export type DesktopMode = "video" | "pictures";
@@ -23,19 +25,18 @@ export type DesktopConfig = {
   modes: DesktopMode[];
   maxWidth: number;
   fps: number;
-  /** Video bitrate on a local path, kbit/s. */
+  /** The most video bitrate any session gets, kbit/s; a local session in auto or sharp starts at it. */
   bitrateKbps: number;
   viewOnly: boolean;
   passphrase: string;
   idleMs: number;
   maxSessions: number;
+  /** A session against a locked screen unlocks it (loginctl), and the screen locks again after (docs/desktop.md#a-locked-screen). */
+  unlock: boolean;
 };
 
 export const DEFAULT_DESKTOP_IDLE_MS = 30 * 60_000;
 export const DEFAULT_DESKTOP_MAX_SESSIONS = 2;
-/** What a path through the hub's channel uses at most (docs/desktop.md#bitrate). */
-export const CHANNEL_BITRATE_KBPS = 1000;
-export const CHANNEL_MAX_WIDTH = 1280;
 
 export type DesktopLoad = { config: DesktopConfig; warnings: string[] };
 
@@ -88,6 +89,7 @@ export function loadDesktopConfig(env: Record<string, string | undefined> = proc
       passphrase,
       idleMs,
       maxSessions: int("SPACE_DESKTOP_MAX_SESSIONS", env.SPACE_DESKTOP_MAX_SESSIONS, 1, 16, DEFAULT_DESKTOP_MAX_SESSIONS),
+      unlock: isOn(env.SPACE_DESKTOP_UNLOCK),
     },
     warnings,
   };

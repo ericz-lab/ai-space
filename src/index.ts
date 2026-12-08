@@ -68,6 +68,10 @@ import { type Config, SHARED_SKILLS, backupTaskDefaults, openBackups, openStorag
 import { run } from "./cli/main.ts";
 import { bearer, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth.ts";
 import { guardHosts, hostRules, localViewer } from "./space/hosts.ts";
+import { createMeshRoutes } from "./space/mesh/api.ts";
+import { MeshListener, type MeshRoutes } from "./space/mesh/listener.ts";
+import { MeshReader } from "./space/mesh/status.ts";
+import { createLinkOf } from "./space/mesh/link.ts";
 import { AUTH_PUBLIC, AUTH_SELF, AuthService, AuthStore, composeRoutes, createAuthRoutes, ensureOperatorToken, gateRoutes } from "./space/auth/index.ts";
 import { ShortcutStore, Shortcuts, createShortcutRoutes } from "./space/shortcuts/index.ts";
 import { settleWorkingDirectory } from "./space/host-fs.ts";
@@ -148,8 +152,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const registry = new AppRegistry();
   const isPackage = (app: string) => packageStore.list().some((o) => o.app === app && o.state === "installed");
   let packageGateway: PackageGateway;
+  // The local mesh client (docs/mesh.md): read only, cached; a connection may dial a node it reports over plain HTTP.
+  const mesh = new MeshReader({ env });
   const packageLinks = new PackageLinks(packageConnections, {
     env,
+    mesh,
     name: config.name,
     handle: (_connection, meta, body, signal) => packageGateway.local(meta, body, signal),
     open: (connection, meta) => packageGateway.openFor(connection.id, meta.app as string, meta.path ?? "/", { local: meta.local === true }),
@@ -811,7 +818,14 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const terminalRoutes = createTerminalRoutes({ service: terminal, name: config.name, hub: peers });
   // This machine's screen, opt-in like the terminal (docs/desktop.md); offered to a hub while enabled here.
   const desktop = new DesktopService({ config: config.desktop, dataDir: ws.data, store: new DesktopStore(store.db), env });
-  const desktopRoutes = createDesktopRoutes({ service: desktop, name: config.name, hub: peers });
+  // A peer's link (mesh direct or relayed, or through the hub) from the mesh status as last read; reading it here
+  // also starts a fresh read (at most one per ten seconds) for the next listing.
+  const peerLink = createLinkOf({
+    peer: (name) => peers.get(name)?.config,
+    connection: (id) => packageConnections.get(id),
+    mesh: () => { void mesh.status(); return mesh.cached(); },
+  });
+  const desktopRoutes = createDesktopRoutes({ service: desktop, name: config.name, hub: peers, link: peerLink });
 
   // This Space as a peer (docs/peers.md): the same /api/peer/* handlers behind SPACE_HUB_TOKEN over HTTPS and behind a
   // connection's scopes over its channel. Packages stay out of both: a connection shares them by its own app grant.
@@ -904,6 +918,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createAppCatalogRoutes(appCatalog, config.apiToken)],
       ["owner", createPackagePanelRoutes({ installer: packageInstaller, token: config.apiToken, trustedKeys: packageTrustKeys, runtime: packageRuntime, lifecycle: packageLifecycle, activate: activatePackage, gateway: packageGateway, links: packageLinks, localViewer: isLocalViewer })],
       ["owner", createConnectionRoutes({ links: packageLinks, token: config.apiToken })],
+      // The private network as the local client sees it, for Settings › Status and `space mesh status` (docs/mesh.md).
+      ["owner", createMeshRoutes({ mesh, connections: () => packageConnections.list(), token: config.apiToken })],
       ["owner", createPackageOpenRoutes(packageGateway, config.apiToken, isLocalViewer)],
       ["owner", createRouterRoutes({ router })],
       ["owner", createUsageRoutes({ service: usage, knownApp: (app) => Boolean(registry.get(app)), routerKey })],
@@ -1013,6 +1029,19 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     },
   );
 
+  // Panel routes carry no token: a write from another site's page is refused (src/space/auth.ts).
+  // Under SPACE_AUTH=builtin each route also needs the caller its policy names (src/space/auth/gate.ts).
+  // Each module types its own table; the merged one is a plain record, hence the cast.
+  // A name this space does not know, without a credential, is refused (DNS rebinding; src/space/hosts.ts).
+  const served = guardHosts(guardBrowserWrites(gateRoutes(routes, policies, { mode: config.auth, auth, operatorToken: config.apiToken, isAppCredential: async (t) => Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)) })), policies, {
+    rules: hostRules({ panelHost: config.router.panelHost, domain: config.router.domain, allowed: config.allowedHosts, ...(config.router.direct ? { direct: config.router.direct.domain } : {}) }),
+    hasCredential: async (req) => {
+      const t = bearer(req);
+      if (!t) return false;
+      return tokenEquals(t, config.apiToken) || tokenEquals(t, config.hubToken) || Boolean(auth.verifyDevice(t)) || runTokens.known(t) || Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t));
+    },
+    log: (l) => console.error(l),
+  }) as Record<string, unknown>;
   const server = Bun.serve({
     hostname: config.host,
     port: config.port,
@@ -1021,22 +1050,21 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     idleTimeout: 255,
     // The web UI is bundled once at boot; SPACE_DEV=1 turns on Bun's dev server (hot reload) instead.
     development: process.env.SPACE_DEV === "1",
-    // Panel routes carry no token: a write from another site's page is refused (src/space/auth.ts).
-    // Under SPACE_AUTH=builtin each route also needs the caller its policy names (src/space/auth/gate.ts).
-    // Each module types its own table; the merged one is a plain record, hence the cast.
-    // A name this space does not know, without a credential, is refused (DNS rebinding; src/space/hosts.ts).
-    routes: guardHosts(guardBrowserWrites(gateRoutes(routes, policies, { mode: config.auth, auth, operatorToken: config.apiToken, isAppCredential: async (t) => Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)) })), policies, {
-      rules: hostRules({ panelHost: config.router.panelHost, domain: config.router.domain, allowed: config.allowedHosts, ...(config.router.direct ? { direct: config.router.direct.domain } : {}) }),
-      hasCredential: async (req) => {
-        const t = bearer(req);
-        if (!t) return false;
-        return tokenEquals(t, config.apiToken) || tokenEquals(t, config.hubToken) || Boolean(auth.verifyDevice(t)) || runTokens.known(t) || Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t));
-      },
-      log: (l) => console.error(l),
-    }) as never,
+    routes: served as never,
     websocket: terminalWebSocket,
     fetch: () => new Response(JSON.stringify({ ok: false, error: "not found" }), { status: 404, headers: { "content-type": "application/json" } }),
   });
+  // The second listener (docs/mesh.md#a-second-listener): under SPACE_MESH=1, this node's own mesh address and the
+  // same port, serving only /healthz and the connection channel, the very handlers above. Not when the main
+  // listener already binds every interface.
+  let meshListener: MeshListener | undefined;
+  if (env.SPACE_MESH?.trim() === "1") {
+    if (["0.0.0.0", "::", ""].includes(config.host)) console.log(`[mesh] SPACE_MESH=1 ignored: SPACE_HOST=${config.host} already listens on every interface`);
+    else {
+      meshListener = new MeshListener({ mesh, port: server.port ?? config.port, routes: { "/healthz": served["/healthz"], "/api/connections/channel": served["/api/connections/channel"] } as MeshRoutes, websocket: terminalWebSocket, log: (l) => console.log(l) });
+      void meshListener.start();
+    }
+  }
   const gatewayAt = gatewayBase(config.host, server.port ?? config.port);
   modelGateway.listen("base" in gatewayAt ? gatewayAt.base : undefined, "reason" in gatewayAt ? gatewayAt.reason : undefined);
   if (modelGateway.enabled && "reason" in gatewayAt) console.error(`[model-gateway] ${gatewayAt.reason}`);
@@ -1069,6 +1097,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     packageCatalogue.close();
     packageLinks.close();
     packageGateway.close();
+    meshListener?.stop();
     const at = Date.now();
     const [runs, calls, chats] = await Promise.all([scheduler.drain(config.drainMs), model.drain(config.drainMs), agentRuns.shutdown(config.drainMs)]);
     console.log(`[space] drained in ${Date.now() - at}ms: ${runs.finished} run(s) finished, ${runs.aborted} aborted; ${calls.finished} model call(s) finished, ${calls.interrupted} interrupted; ${chats.finished} chat turn(s) finished, ${chats.interrupted} interrupted`);

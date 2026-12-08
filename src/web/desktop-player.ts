@@ -1,4 +1,5 @@
-import { KIND_PICTURE, KIND_VIDEO, type HostMessage, type ViewerMessage, codecFromAnnexB, decodeFrame } from "../space/desktop/protocol.ts";
+import { KIND_PICTURE, KIND_VIDEO, type HostMessage, type Quality, type ViewerMessage, codecFromAnnexB, decodeFrame } from "../space/desktop/protocol.ts";
+import { clipText, mapKeyCode } from "./desktop-rules.ts";
 
 /**
  * The desktop viewer without React (docs/desktop.md#the-viewer): one socket, one canvas.
@@ -9,6 +10,9 @@ import { KIND_PICTURE, KIND_VIDEO, type HostMessage, type ViewerMessage, codecFr
  * paces the host. A decoder that errs or falls behind drops to the next keyframe and asks for one.
  *
  * Input: pointer positions as fractions of the canvas, the wheel, and keys while the canvas has focus.
+ * The scale is the page's business (CSS on the canvas): the canvas's box is the drawn picture, so
+ * fractions of its bounding rect are right at any size. Input stops when the host is view-only or
+ * the viewer asked for it locally (`setViewOnly`).
  */
 
 export type PlayerInfo = {
@@ -22,6 +26,18 @@ export type PlayerInfo = {
   fps?: number;
   kbps?: number;
   delayMs?: number | null;
+  /** The bitrate the host aims at, when it says. */
+  targetKbps?: number;
+  quality?: Quality;
+  /** The path the host sees the session on: its own panel, or a channel through the hub. */
+  path?: "local" | "channel";
+  /** The host unlocked its screen to open this session. */
+  unlocked?: boolean;
+  /** Set once the first picture is on the canvas. */
+  drawn?: boolean;
+  /** The size of the last picture drawn (may differ from `width`/`height` after a mode change). */
+  frameWidth?: number;
+  frameHeight?: number;
   /** Why it closed, or an error the host sent. */
   note?: string;
 };
@@ -41,12 +57,17 @@ export class DesktopPlayer {
   private keysDown = new Set<string>();
   private lastAck = 0;
   private detach: (() => void)[] = [];
+  private viewOnly = false;
+  private metaAsCtrl = false;
 
   constructor(
     private readonly ws: WebSocket,
     private readonly canvas: HTMLCanvasElement,
     private readonly onInfo: (info: PlayerInfo) => void,
+    opts: { viewOnly?: boolean; metaAsCtrl?: boolean } = {},
   ) {
+    this.viewOnly = opts.viewOnly === true;
+    this.metaAsCtrl = opts.metaAsCtrl === true;
     this.ctx = canvas.getContext("2d", { alpha: false });
     ws.binaryType = "arraybuffer";
     ws.onopen = () => this.update({ state: "open" });
@@ -66,10 +87,43 @@ export class DesktopPlayer {
     this.send({ type: "mode", mode });
   }
 
-  /** Press and release keys the browser keeps to itself (the Super key, Ctrl+Alt+Delete…). */
+  /** Press and release keys the browser keeps to itself (the Super key, Ctrl+Alt+Delete…), as given: no ⌘ mapping. */
   combo(codes: string[]): void {
+    if (!this.usable()) return;
     for (const code of codes) this.send({ type: "key", code, key: "", down: true });
     for (const code of [...codes].reverse()) this.send({ type: "key", code, key: "", down: false });
+  }
+
+  /** Stop or resume sending input, on the viewer's side only; keys held are let go first. */
+  setViewOnly(on: boolean): void {
+    if (on) this.releaseKeys();
+    this.viewOnly = on;
+  }
+
+  /** Send the Command keys as the Control keys (a Mac viewer on a Linux or Windows host). */
+  setMetaAsCtrl(on: boolean): void {
+    this.releaseKeys();
+    this.metaAsCtrl = on;
+  }
+
+  /** Have the host type text (the clipboard's); false when input is off. Cut at the host's limit. */
+  typeText(text: string): { sent: boolean; cut: boolean } {
+    const c = clipText(text);
+    if (!this.usable() || !c.text) return { sent: false, cut: false };
+    this.send({ type: "text", text: c.text });
+    return { sent: true, cut: c.cut };
+  }
+
+  /** Lock the host's screen; the host ends the session (`locked by the viewer`). */
+  lock(): boolean {
+    if (!this.usable()) return false;
+    this.send({ type: "lock" });
+    return true;
+  }
+
+  /** Whether input reaches the host now. */
+  usable(): boolean {
+    return this.info.input && !this.viewOnly && this.ws.readyState === 1;
   }
 
   close(): void {
@@ -106,13 +160,13 @@ export class DesktopPlayer {
       return;
     }
     if (m.type === "ready") {
-      this.update({ mode: m.mode, modes: m.modes, width: m.width, height: m.height, encoder: m.encoder, input: m.input });
+      this.update({ mode: m.mode, modes: m.modes, width: m.width, height: m.height, encoder: m.encoder, input: m.input, ...(m.quality ? { quality: m.quality } : {}), ...(m.path ? { path: m.path } : {}), ...(m.unlocked !== undefined ? { unlocked: m.unlocked } : {}) });
       // A browser that cannot decode video watches pictures.
       if (m.mode === "video" && !canDecodeVideo() && m.modes.includes("pictures")) this.setMode("pictures");
     } else if (m.type === "mode") {
       this.needKey = true;
       this.update({ mode: m.mode });
-    } else if (m.type === "stats") this.update({ fps: m.fps, kbps: m.kbps, delayMs: m.delayMs });
+    } else if (m.type === "stats") this.update({ fps: m.fps, kbps: m.kbps, delayMs: m.delayMs, ...(typeof m.targetKbps === "number" ? { targetKbps: m.targetKbps } : {}) });
     else if (m.type === "closed") this.update({ note: m.reason });
     else if (m.type === "error") this.update({ note: m.error });
   }
@@ -202,11 +256,13 @@ export class DesktopPlayer {
 
   private draw(src: CanvasImageSource, w: number, h: number): void {
     if (!this.ctx) return;
-    if (this.canvas.width !== w || this.canvas.height !== h) {
+    const resized = this.canvas.width !== w || this.canvas.height !== h;
+    if (resized) {
       this.canvas.width = w;
       this.canvas.height = h;
     }
     this.ctx.drawImage(src, 0, 0, w, h);
+    if (resized || !this.info.drawn) this.update({ drawn: true, frameWidth: w, frameHeight: h });
   }
 
   // ---------------------------------------------------------------- input
@@ -222,7 +278,7 @@ export class DesktopPlayer {
       c.addEventListener(type, fn as EventListener, opts);
       this.detach.push(() => c.removeEventListener(type, fn as EventListener, opts));
     };
-    const usable = () => this.info.input && this.ws.readyState === 1;
+    const usable = () => this.usable();
 
     on("pointermove", (e) => {
       if (!usable()) return;
@@ -260,16 +316,22 @@ export class DesktopPlayer {
       if (!usable()) return;
       e.preventDefault();
       const down = e.type === "keydown";
-      if (down) this.keysDown.add(e.code);
-      else this.keysDown.delete(e.code);
-      this.send({ type: "key", code: e.code, key: e.key.length === 1 ? e.key : "", down });
+      const code = mapKeyCode(e.code, this.metaAsCtrl);
+      if (down) this.keysDown.add(code);
+      else this.keysDown.delete(code);
+      this.send({ type: "key", code, key: e.key.length === 1 ? e.key : "", down });
+      // A Mac browser sends no keyup for a key released while ⌘ is down: ⌘C as Ctrl+C would leave C
+      // held on the machine. Letting go of ⌘ lets go of everything.
+      if (!down && this.metaAsCtrl && (e.code === "MetaLeft" || e.code === "MetaRight")) this.releaseKeys();
     };
     on("keydown", key);
     on("keyup", key);
     // Leaving the canvas with a key held would leave it pressed on the machine.
-    on("blur", () => {
-      for (const code of this.keysDown) this.send({ type: "key", code, key: "", down: false });
-      this.keysDown.clear();
-    });
+    on("blur", () => this.releaseKeys());
+  }
+
+  private releaseKeys(): void {
+    for (const code of this.keysDown) this.send({ type: "key", code, key: "", down: false });
+    this.keysDown.clear();
   }
 }

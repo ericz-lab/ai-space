@@ -6,6 +6,10 @@ import { LOCALE, type Key } from "./messages.ts";
 import { HEALTH, Icon, STATUS } from "./Tiles.tsx";
 import { fmtCostOf } from "./Usage.tsx";
 
+/** A node of the private network as `GET /api/mesh` gives it (src/space/mesh/status.ts). */
+type MeshNode = { name: string; dnsName: string; addresses: string[]; online: boolean; os?: string; tags: string[]; path?: "direct" | "relay" | "idle"; relay?: string };
+type MeshInfo = { available: boolean; self?: MeshNode; nodes: MeshNode[] };
+
 /**
  * The status part of the settings: peers, runtimes, speech providers, services and backups fold into one
  * summary line; the rows show when it is expanded. A problem is a service or peer that is down, a runtime
@@ -71,6 +75,13 @@ export default function SettingsStatus() {
       .then((d) => setUptime(d.uptime ?? null))
       .catch(() => setUptime(null));
   }, []);
+  // The private network (docs/mesh.md): shown only when this machine's mesh client runs; an older Space has no route.
+  const [mesh, setMesh] = useState<MeshInfo | null>(null);
+  useEffect(() => {
+    getJson<MeshInfo>("/api/mesh")
+      .then((d) => setMesh(d.available ? { ...d, nodes: d.nodes || [] } : null))
+      .catch(() => setMesh(null));
+  }, []);
   // The status section has a page of its own, so its rows start shown.
   const [statusOpen, setStatusOpen] = useState(true);
   const statusLoaded = services !== null && backups !== null;
@@ -87,6 +98,7 @@ export default function SettingsStatus() {
         t("settings.countServices", { n: services.services.length }),
         backupsOn || backups.length ? t("settings.countBackups", { n: backups.length }) : "",
         services.peers.length ? t("settings.countPeers", { n: services.peers.length }) : "",
+        mesh ? t("settings.countMesh", { n: mesh.nodes.length + (mesh.self ? 1 : 0) }) : "",
         machines?.cells.length ? t("settings.countRuntimes", { n: machines.cells.length }) : "",
         speech?.providers.length ? t("settings.countSpeech", { n: speech.providers.length }) : "",
       ]
@@ -127,6 +139,27 @@ export default function SettingsStatus() {
               </span>
             </div>
           ))}
+        </>
+      )}
+      {mesh && (
+        <>
+          <p className="sethead sub">{t("settings.mesh")}</p>
+          {[...(mesh.self ? [mesh.self] : []), ...mesh.nodes].map((n) => {
+            const self = n === mesh.self;
+            return (
+              <div key={n.dnsName || n.name} className="svcrow" title={[n.dnsName, n.addresses.join(", "), [n.os, n.tags.join(", ")].filter(Boolean).join(" · "), n.relay ? `relay: ${n.relay}` : ""].filter(Boolean).join("\n")}>
+                <span className="svc-ico">🕸</span>
+                <span className="svc-name">{n.name}</span>
+                <span className="svc-peer">{self ? t("settings.meshSelf") : n.addresses.find((a) => !a.includes(":")) ?? n.addresses[0] ?? ""}</span>
+                {/* Online is the word for this machine; for another node it is how traffic goes now: direct, relayed or idle.
+                    An offline node is grey, not red: a laptop or phone that sleeps is not a fault. Relayed is amber, worth a look. */}
+                <span className={`status ${!n.online || n.path === "idle" ? "archived" : n.path === "relay" ? "paused" : "ok"}`}>
+                  <i />
+                  {!n.online ? t("mesh.offline") : self || !n.path ? t("status.up") : t(`mesh.${n.path}`)}
+                </span>
+              </div>
+            );
+          })}
         </>
       )}
       {machines && machines.cells.length > 0 && (

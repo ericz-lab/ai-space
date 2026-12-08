@@ -9,15 +9,61 @@ import { terminalWebSocket } from "../terminal/api.ts";
 import { DESKTOP_PASSPHRASE_HEADER, createDesktopRoutes } from "./api.ts";
 import { type DesktopConfig, loadDesktopConfig, parseBitrate } from "./config.ts";
 import { KIND_PICTURE, KIND_VIDEO, codecFromAnnexB, decodeFrame, encodeFrame } from "./protocol.ts";
-import { DesktopService } from "./service.ts";
+import type { ScreenLock } from "./screen-lock.ts";
+import { DesktopService, type DesktopServiceOptions } from "./service.ts";
 import { DesktopStore } from "./store.ts";
 
 // The routes a browser uses, with a fake host helper (fake_helper.ts) in place of the screen, then through a hub.
 
 const FAKE = [process.execPath, join(import.meta.dir, "fake_helper.ts")];
-const CONFIG: DesktopConfig = { enabled: true, modes: ["video", "pictures"], maxWidth: 1920, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 0, maxSessions: 2 };
+const CONFIG: DesktopConfig = { enabled: true, modes: ["video", "pictures"], maxWidth: 1920, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 0, maxSessions: 2, unlock: false };
 const PROBE = { capture: true, source: "portal" as const, encoder: "x264enc", missing: [] };
 const quiet = () => {};
+
+/** A screen lock that remembers what was asked of it; never loginctl, whatever machine runs the tests. */
+function fakeScreen(o: { locked?: boolean; unlockOk?: boolean; unlockMs?: number; canLock?: boolean } = {}) {
+  const calls: string[] = [];
+  let locked = o.locked ?? false;
+  const screen: ScreenLock = {
+    state: async () => (calls.push("state"), { locked }),
+    unlock: async () => {
+      calls.push("unlock");
+      if (o.unlockMs) await Bun.sleep(o.unlockMs);
+      if (o.unlockOk === false) return false;
+      locked = false;
+      return true;
+    },
+    lock: async () => {
+      calls.push("lock");
+      locked = true;
+    },
+    canLock: o.canLock ?? true,
+  };
+  return { screen, calls, isLocked: () => locked };
+}
+const UNLOCKED = fakeScreen().screen;
+
+/** A service and a server around it on a free port, with the fake helper logging to `log`. */
+function host(log: string, dir: string, o: Partial<Omit<DesktopServiceOptions, "config" | "env">> & { config?: Partial<DesktopConfig>; env?: Record<string, string> } = {}) {
+  const { config, env, ...rest } = o;
+  const service = new DesktopService({ dataDir: dir, probe: PROBE, helperArgv: FAKE, log: quiet, screen: UNLOCKED, ...rest, config: { ...CONFIG, ...config }, env: { ...process.env, FAKE_HELPER_LOG: log, ...env } });
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createDesktopRoutes({ service, name: "workstation" }), websocket: terminalWebSocket, fetch: () => new Response("404", { status: 404 }) });
+  const base = `http://127.0.0.1:${server.port}`;
+  return {
+    service,
+    base,
+    open: async (body: Record<string, unknown> = {}, opts: { ack?: boolean } = {}) => {
+      const t = await j(await post(base, "/api/desktop/sessions", { origin: base }, body));
+      if (!t.ok) throw new Error(String(t.error));
+      return { t, v: view(wsUrl(base, "/api/desktop/ws", t.ticket!), opts) };
+    },
+    stop: () => {
+      service.stop();
+      server.stop(true);
+    },
+  };
+}
+const logLines = (file: string) => readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
 
 type Viewer = {
   ws: WebSocket;
@@ -59,13 +105,14 @@ function view(url: string, opts: { ack?: boolean } = {}): Viewer {
 }
 
 const j = async (r: Response) => (await r.json()) as Record<string, unknown> & { ok: boolean; error?: string; ticket?: string; id?: string; modes?: string[] };
-const post = (base: string, path: string, headers: Record<string, string> = {}) => fetch(base + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: "{}" });
+const post = (base: string, path: string, headers: Record<string, string> = {}, body: unknown = {}) => fetch(base + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
 const wsUrl = (base: string, path: string, ticket: string) => `${base.replace(/^http/, "ws")}${path}?ticket=${encodeURIComponent(ticket)}`;
 
 describe("config and protocol", () => {
   test("off by default, with safe defaults", () => {
     const { config, warnings } = loadDesktopConfig({});
-    expect(config).toEqual({ enabled: false, modes: ["video", "pictures"], maxWidth: 1920, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 30 * 60_000, maxSessions: 2 });
+    expect(config).toEqual({ enabled: false, modes: ["video", "pictures"], maxWidth: 1920, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 30 * 60_000, maxSessions: 2, unlock: false });
+    expect(loadDesktopConfig({ SPACE_DESKTOP_UNLOCK: "1" }).config.unlock).toBe(true);
     expect(warnings).toEqual([]);
   });
 
@@ -108,7 +155,7 @@ describe("on this machine", () => {
     dir = mkdtempSync(join(tmpdir(), "desktop-test-"));
     logFile = join(dir, "helper.log");
     db = new Database(":memory:");
-    service = new DesktopService({ config: { ...CONFIG, passphrase: "desk-pass-1" }, dataDir: dir, store: new DesktopStore(db), probe: PROBE, helperArgv: FAKE, env: { ...process.env, FAKE_HELPER_LOG: logFile }, log: quiet });
+    service = new DesktopService({ config: { ...CONFIG, passphrase: "desk-pass-1" }, dataDir: dir, store: new DesktopStore(db), probe: PROBE, helperArgv: FAKE, env: { ...process.env, FAKE_HELPER_LOG: logFile }, log: quiet, screen: UNLOCKED, platform: "linux" });
     server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createDesktopRoutes({ service, name: "workstation" }), websocket: terminalWebSocket, fetch: () => new Response("404", { status: 404 }) });
     base = `http://127.0.0.1:${server.port}`;
   });
@@ -120,7 +167,7 @@ describe("on this machine", () => {
 
   test("the status says what this host offers", async () => {
     const s = await j(await fetch(`${base}/api/desktop`));
-    expect(s).toMatchObject({ ok: true, enabled: true, source: "portal", encoder: "x264enc", modes: ["video", "pictures"], passphrase: true, machines: [{ name: "workstation", enabled: true, health: "ok" }] });
+    expect(s).toMatchObject({ ok: true, enabled: true, source: "portal", encoder: "x264enc", modes: ["video", "pictures"], passphrase: true, platform: "linux", supported: true, locked: false, unlock: false, qualities: ["auto", "sharp", "balanced", "smooth"], machines: [{ name: "workstation", enabled: true, health: "ok" }] });
   });
 
   test("a session needs the same origin and the passphrase, and its ticket works once", async () => {
@@ -130,6 +177,7 @@ describe("on this machine", () => {
     const t = await j(await post(base, "/api/desktop/sessions", { origin: base, [DESKTOP_PASSPHRASE_HEADER]: "desk-pass-1" }));
     expect(t.ok).toBe(true);
     expect(t.modes).toEqual(["video", "pictures"]);
+    expect(t.quality).toBe("auto");
     const v = view(wsUrl(base, "/api/desktop/ws", t.ticket!));
     await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
     const again = view(wsUrl(base, "/api/desktop/ws", t.ticket!));
@@ -143,7 +191,7 @@ describe("on this machine", () => {
     const t = await j(await post(base, "/api/desktop/sessions", { origin: base, [DESKTOP_PASSPHRASE_HEADER]: "desk-pass-1" }));
     const v = view(wsUrl(base, "/api/desktop/ws", t.ticket!));
     const ready = await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
-    expect(ready).toMatchObject({ mode: "video", modes: ["video", "pictures"], width: 1280, height: 720, encoder: "x264enc", input: true });
+    expect(ready).toMatchObject({ mode: "video", modes: ["video", "pictures"], width: 1280, height: 720, encoder: "x264enc", input: true, quality: "auto", path: "local", unlocked: false });
     await v.until(() => v.frames.length >= 5, "frames");
     expect(v.frames[0]).toMatchObject({ kind: KIND_VIDEO, key: true, num: 1 });
     expect(codecFromAnnexB(v.frames[0]!.data)).toBe("avc1.42E01F");
@@ -152,6 +200,7 @@ describe("on this machine", () => {
     const stats = await v.until(() => v.controls.find((c) => c.type === "stats"), "stats", 3000);
     expect(stats.fps).toBeGreaterThan(0);
     expect(typeof stats.delayMs).toBe("number");
+    expect(stats.targetKbps).toBe(8000);
 
     // Input reaches the helper, cleaned; pictures on request, a keyframe on request.
     v.send({ type: "pointer", x: 0.5, y: 2, buttons: 1, extra: "dropped" });
@@ -177,8 +226,8 @@ describe("on this machine", () => {
 
   test("a viewer that stops acknowledging holds the helper, and acknowledging lets it go", async () => {
     writeFileSync(logFile, "");
-    // 200 kbit/s: a one-second budget of 25 KB, a dozen 2 KB frames.
-    const slow = new DesktopService({ config: { ...CONFIG, bitrateKbps: 200 }, dataDir: dir, probe: PROBE, helperArgv: FAKE, env: { ...process.env, FAKE_HELPER_LOG: logFile }, log: quiet });
+    // 200 kbit/s: one second is 25 KB, under the budget's floor of 128 KB (a keyframe must fit): 14 frames of 10 KB.
+    const slow = new DesktopService({ config: { ...CONFIG, bitrateKbps: 200 }, dataDir: dir, probe: PROBE, helperArgv: FAKE, env: { ...process.env, FAKE_HELPER_LOG: logFile, FAKE_HELPER_FRAME: "10000" }, log: quiet, screen: UNLOCKED });
     const s2 = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createDesktopRoutes({ service: slow, name: "workstation" }), websocket: terminalWebSocket, fetch: () => new Response("404", { status: 404 }) });
     const b2 = `http://127.0.0.1:${s2.port}`;
     try {
@@ -186,7 +235,7 @@ describe("on this machine", () => {
       const v = view(wsUrl(b2, "/api/desktop/ws", t.ticket!), { ack: false });
       await v.until(() => readFileSync(logFile, "utf8").includes('"hold"'), "hold");
       const held = v.frames.length;
-      expect(held).toBeGreaterThanOrEqual(12);
+      expect(held).toBeGreaterThanOrEqual(13);
       expect(held).toBeLessThan(20);
       await Bun.sleep(200);
       expect(v.frames.length).toBeLessThanOrEqual(held + 2);
@@ -202,7 +251,7 @@ describe("on this machine", () => {
   });
 
   test("a helper that fails ends the session with its reason", async () => {
-    const failing = new DesktopService({ config: CONFIG, dataDir: dir, probe: PROBE, helperArgv: FAKE, env: { ...process.env, FAKE_HELPER_FAIL: "screen sharing was declined on the machine" }, log: quiet });
+    const failing = new DesktopService({ config: CONFIG, dataDir: dir, probe: PROBE, helperArgv: FAKE, env: { ...process.env, FAKE_HELPER_FAIL: "screen sharing was declined on the machine" }, log: quiet, screen: UNLOCKED });
     const s3 = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createDesktopRoutes({ service: failing, name: "workstation" }), websocket: terminalWebSocket, fetch: () => new Response("404", { status: 404 }) });
     const b3 = `http://127.0.0.1:${s3.port}`;
     try {
@@ -217,8 +266,19 @@ describe("on this machine", () => {
     }
   });
 
+  test("the status names the system and whether it has a desktop host, also with the desktop off", async () => {
+    const off = (platform: string) => new DesktopService({ config: { ...CONFIG, enabled: false }, dataDir: dir, log: quiet, screen: UNLOCKED, platform });
+    const get = async (service: DesktopService) => {
+      const routes = createDesktopRoutes({ service, name: "workstation" });
+      return j(await (routes["/api/desktop"] as { GET: (req: Request) => Promise<Response> }).GET(new Request("http://host.test/api/desktop")));
+    };
+    expect(await get(off("darwin"))).toMatchObject({ enabled: false, platform: "darwin", supported: true, missing: [] });
+    expect(await get(off("linux"))).toMatchObject({ enabled: false, platform: "linux", supported: true });
+    expect(await get(off("win32"))).toMatchObject({ enabled: false, platform: "win32", supported: false });
+  });
+
   test("a host with nothing to capture has the routes and says why", async () => {
-    const none = new DesktopService({ config: CONFIG, dataDir: dir, probe: { capture: false, missing: ["pipewiresrc (gstreamer1.0-pipewire)"] }, log: quiet });
+    const none = new DesktopService({ config: CONFIG, dataDir: dir, probe: { capture: false, missing: ["pipewiresrc (gstreamer1.0-pipewire)"] }, log: quiet, screen: UNLOCKED });
     const routes = createDesktopRoutes({ service: none, name: "workstation" });
     const s4 = Bun.serve({ port: 0, hostname: "127.0.0.1", routes, websocket: terminalWebSocket, fetch: () => new Response("404", { status: 404 }) });
     const b4 = `http://127.0.0.1:${s4.port}`;
@@ -230,6 +290,248 @@ describe("on this machine", () => {
     } finally {
       none.stop();
       s4.stop(true);
+    }
+  });
+});
+
+describe("a locked screen, paste and the bitrate", () => {
+  let dir = "";
+  let logFile = "";
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "desktop-lock-test-"));
+    logFile = join(dir, "helper.log");
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const helperStarted = () => logLines(logFile).some((l) => l.type === "args");
+
+  test("a locked screen is refused when unlocking is off, and the helper never starts", async () => {
+    writeFileSync(logFile, "");
+    const fake = fakeScreen({ locked: true });
+    const h = host(logFile, dir, { screen: fake.screen });
+    try {
+      expect(await j(await fetch(`${h.base}/api/desktop`))).toMatchObject({ locked: true, unlock: false });
+      const { v } = await h.open();
+      expect((await v.closed).reason).toBe("screen locked");
+      expect(v.controls.find((c) => c.type === "error")).toBeDefined();
+      expect(fake.calls).not.toContain("unlock");
+      expect(helperStarted()).toBe(false);
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("with unlocking on, a session unlocks the screen and the last one out locks it again", async () => {
+    writeFileSync(logFile, "");
+    const fake = fakeScreen({ locked: true });
+    const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true } });
+    try {
+      const a = await h.open();
+      expect(await a.v.until(() => a.v.controls.find((c) => c.type === "ready"), "ready")).toMatchObject({ unlocked: true });
+      expect(fake.calls).toContain("unlock");
+      expect(fake.isLocked()).toBe(false);
+      // A second session finds the screen unlocked: it did not unlock it, and it keeps it open after the first leaves.
+      const b = await h.open();
+      expect(await b.v.until(() => b.v.controls.find((c) => c.type === "ready"), "ready")).toMatchObject({ unlocked: false });
+      a.v.ws.close();
+      await a.v.closed;
+      await Bun.sleep(50);
+      expect(fake.calls).not.toContain("lock");
+      b.v.ws.close();
+      await b.v.closed;
+      await b.v.until(() => fake.calls.includes("lock") || undefined, "lock again");
+      expect(fake.isLocked()).toBe(true);
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a screen that was unlocked when the session came is never locked by it", async () => {
+    const fake = fakeScreen({ locked: false });
+    const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true } });
+    try {
+      const { v } = await h.open();
+      await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+      v.ws.close();
+      await v.closed;
+      h.stop();
+      await Bun.sleep(50);
+      expect(fake.calls).not.toContain("lock");
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("an unlock that fails ends the session with its own reason", async () => {
+    writeFileSync(logFile, "");
+    const fake = fakeScreen({ locked: true, unlockOk: false });
+    const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true } });
+    try {
+      const { v } = await h.open();
+      expect((await v.closed).reason).toBe("screen locked: unlock failed");
+      expect(helperStarted()).toBe(false);
+      expect(fake.calls).not.toContain("lock");
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a viewer that leaves while the screen unlocks: no helper, and the screen locks again", async () => {
+    writeFileSync(logFile, "");
+    const fake = fakeScreen({ locked: true, unlockMs: 300 });
+    const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true } });
+    try {
+      const { v } = await h.open();
+      await v.until(() => fake.calls.includes("unlock") || undefined, "unlocking");
+      v.ws.close();
+      await v.closed;
+      await v.until(() => fake.calls.includes("lock") || undefined, "lock again", 3000);
+      expect(fake.isLocked()).toBe(true);
+      await Bun.sleep(100);
+      expect(helperStarted()).toBe(false);
+      expect(h.service.list()).toEqual([]);
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a reconnection that asks for its new session first keeps the screen unlocked in between", async () => {
+    const fake = fakeScreen({ locked: true });
+    const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true } });
+    try {
+      const a = await h.open();
+      await a.v.until(() => a.v.controls.find((c) => c.type === "ready"), "ready");
+      // The viewer's order on a quality change: the new ticket, then the old socket closed, then the new one.
+      const t = await j(await post(h.base, "/api/desktop/sessions", { origin: h.base }, { quality: "smooth" }));
+      a.v.ws.close();
+      await a.v.closed;
+      await Bun.sleep(50);
+      expect(fake.calls.filter((c) => c === "lock")).toEqual([]);
+      const b = view(wsUrl(h.base, "/api/desktop/ws", t.ticket!));
+      await b.until(() => b.controls.find((c) => c.type === "ready"), "ready");
+      expect(fake.calls.filter((c) => c === "unlock")).toEqual(["unlock"]);
+      b.ws.close();
+      await b.closed;
+      await Bun.sleep(50);
+      expect(fake.calls.filter((c) => c === "lock")).toEqual(["lock"]);
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a ticket never redeemed does not keep an unlocked screen open: its drop locks it", async () => {
+    const fake = fakeScreen({ locked: true });
+    const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true } });
+    try {
+      const a = await h.open();
+      await a.v.until(() => a.v.controls.find((c) => c.type === "ready"), "ready");
+      const t = await j(await post(h.base, "/api/desktop/sessions", { origin: h.base }, {}));
+      a.v.ws.close();
+      await a.v.closed;
+      await Bun.sleep(50);
+      expect(fake.calls).not.toContain("lock");
+      expect(h.service.kill(String(t.id))).toBe(true);
+      expect(fake.calls.filter((c) => c === "lock")).toEqual(["lock"]);
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("stopping the service locks a screen a session unlocked", async () => {
+    const fake = fakeScreen({ locked: true });
+    const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true } });
+    const { v } = await h.open();
+    await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+    h.stop();
+    await v.closed;
+    expect(fake.calls.filter((c) => c === "lock")).toEqual(["lock"]);
+  });
+
+  test("the viewer can lock the screen, unless the host is view-only", async () => {
+    const fake = fakeScreen({ locked: false });
+    const h = host(logFile, dir, { screen: fake.screen });
+    try {
+      const { v } = await h.open();
+      await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+      v.send({ type: "lock" });
+      expect((await v.closed).reason).toBe("locked by the viewer");
+      expect(v.controls).toContainEqual({ type: "closed", reason: "locked by the viewer" });
+      expect(fake.calls.filter((c) => c === "lock")).toEqual(["lock"]);
+    } finally {
+      h.stop();
+    }
+    const watch = fakeScreen({ locked: false });
+    const w = host(logFile, dir, { screen: watch.screen, config: { viewOnly: true } });
+    try {
+      const { v } = await w.open();
+      await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+      v.send({ type: "lock" });
+      await Bun.sleep(100);
+      expect(watch.calls).not.toContain("lock");
+      expect(w.service.list()).toHaveLength(1);
+    } finally {
+      w.stop();
+    }
+  });
+
+  test("a host that cannot lock its screen says so and does not end a session as locked", async () => {
+    const fake = fakeScreen({ locked: false, canLock: false });
+    const h = host(logFile, dir, { screen: fake.screen });
+    try {
+      expect(h.service.status().lockable).toBe(false);
+      const { v } = await h.open();
+      await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+      v.send({ type: "lock" });
+      await Bun.sleep(100);
+      expect(fake.calls).not.toContain("lock");
+      expect(h.service.list()).toHaveLength(1);
+    } finally {
+      h.stop();
+    }
+    const linux = host(logFile, dir, { screen: fakeScreen().screen });
+    try {
+      expect(linux.service.status().lockable).toBe(true);
+    } finally {
+      linux.stop();
+    }
+  });
+
+  test("a paste reaches the helper as text, cleaned and bounded", async () => {
+    writeFileSync(logFile, "");
+    const h = host(logFile, dir);
+    try {
+      const { v } = await h.open();
+      await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+      v.send({ type: "text", text: "one\r\ntwo\tthree\u0007\u001b[0m\u0085 中文" });
+      v.send({ type: "text", text: "x".repeat(5000) });
+      v.send({ type: "text", text: "\u0001\u0002" });
+      v.send({ type: "text", text: 42 });
+      await v.until(() => logLines(logFile).filter((l) => l.type === "text").length >= 2 || undefined, "text lines");
+      await Bun.sleep(50);
+      const texts = logLines(logFile).filter((l) => l.type === "text");
+      expect(texts).toEqual([
+        { type: "text", text: "one\ntwo\tthree[0m 中文" },
+        { type: "text", text: "x".repeat(2000) },
+      ]);
+      v.ws.close();
+      await v.closed;
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a path that queues lowers the encoder's bitrate", async () => {
+    writeFileSync(logFile, "");
+    // 2 Mbit/s: a 250 KB budget, 25 frames of 10 KB; the viewer never acknowledges, so the next stats tick sees a hold.
+    const h = host(logFile, dir, { config: { bitrateKbps: 2000 }, env: { FAKE_HELPER_FRAME: "10000" } });
+    try {
+      const { v } = await h.open({}, { ack: false });
+      const stats = await v.until(() => v.controls.find((c) => c.type === "stats" && c.targetKbps === 1400), "a lower target", 4000);
+      expect(stats.held).toBeGreaterThan(0.25);
+      expect(logLines(logFile)).toContainEqual({ type: "bitrate", kbps: 1400 });
+      v.ws.close();
+      await v.closed;
+    } finally {
+      h.stop();
     }
   });
 });
@@ -271,7 +573,7 @@ describe("through a hub", () => {
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "desktop-hub-test-"));
     logFile = join(dir, "helper.log");
-    peerService = new DesktopService({ config: { ...CONFIG, passphrase: "peer-pass-1" }, dataDir: dir, probe: PROBE, helperArgv: FAKE, env: { ...process.env, FAKE_HELPER_LOG: logFile }, log: quiet });
+    peerService = new DesktopService({ config: { ...CONFIG, passphrase: "peer-pass-1" }, dataDir: dir, probe: PROBE, helperArgv: FAKE, env: { ...process.env, FAKE_HELPER_LOG: logFile }, log: quiet, screen: UNLOCKED });
     const peerDesktop = createDesktopRoutes({ service: peerService, name: "david" });
     peerServer = Bun.serve({
       port: 0,
@@ -281,7 +583,7 @@ describe("through a hub", () => {
       fetch: () => new Response("404", { status: 404 }),
     });
     const peerBase = `http://127.0.0.1:${peerServer.port}`;
-    hubService = new DesktopService({ config: { ...CONFIG, enabled: false }, dataDir: dir, log: quiet });
+    hubService = new DesktopService({ config: { ...CONFIG, enabled: false }, dataDir: dir, log: quiet, screen: UNLOCKED });
     peers = new PeerHub([{ name: "david", url: peerBase, token: "s3cret", headers: {}, refreshMs: 10_000 }]);
     await peers.refreshAll();
     hubServer = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createDesktopRoutes({ service: hubService, name: "hub", hub: peers }), websocket: terminalWebSocket, fetch: () => new Response("404", { status: 404 }) });
@@ -303,23 +605,53 @@ describe("through a hub", () => {
     ]);
   });
 
-  test("a session on the peer, bridged by the hub, takes the channel's settings", async () => {
+  test("each peer carries the link it is reached over, when one is known", async () => {
+    const asked: string[] = [];
+    const listing = async (link: (peer: string) => "mesh-direct" | "mesh-relay" | "hub" | undefined) => {
+      const routes = createDesktopRoutes({ service: hubService, name: "hub", hub: peers, link });
+      const get = routes["/api/desktop"] as { GET: (req: Request) => Promise<Response> };
+      return (await j(await get.GET(new Request("http://hub.test/api/desktop")))).machines as Record<string, unknown>[];
+    };
+    expect(await listing((p) => { asked.push(p); return "mesh-relay"; })).toEqual([
+      { name: "hub", enabled: false, health: "ok" },
+      { name: "david", peer: "david", enabled: true, health: "ok", link: "mesh-relay" },
+    ]);
+    expect(asked).toEqual(["david"]);
+    // Not known (an incoming connection, a mesh node not reported now): no field, not a guess.
+    expect((await listing(() => undefined))[1]).not.toHaveProperty("link");
+  });
+
+  test("a session on the peer, bridged by the hub, starts at the channel's bitrate", async () => {
     writeFileSync(logFile, "");
     expect((await post(hub, "/api/peers/david/desktop/sessions", { origin: hub })).status).toBe(401);
     const t = await j(await post(hub, "/api/peers/david/desktop/sessions", { origin: hub, [DESKTOP_PASSPHRASE_HEADER]: "peer-pass-1" }));
     expect(t.ok).toBe(true);
     const v = view(wsUrl(hub, "/api/peers/david/desktop/ws", t.ticket!));
     const ready = await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
-    expect(ready).toMatchObject({ mode: "video" });
-    // The helper was started with the channel's width and bitrate.
-    const args = (JSON.parse(readFileSync(logFile, "utf8").split("\n")[0]!) as { args: string[] }).args.join(" ");
-    expect(args).toContain("--max-width 1280");
-    expect(args).toContain("--bitrate 1000");
+    expect(ready).toMatchObject({ mode: "video", quality: "auto", path: "channel", unlocked: false });
+    // Auto on the channel: the host's width, a start of 1.5 Mbit/s under its 8 Mbit/s ceiling.
+    const args = (logLines(logFile).find((l) => l.type === "args")!.args as string[]).join(" ");
+    expect(args).toContain("--max-width 1920");
+    expect(args).toContain("--bitrate 1500");
     await v.until(() => v.frames.length >= 3, "frames over the bridge");
     v.send({ type: "key", code: "Enter", key: "", down: true });
     await v.until(() => readFileSync(logFile, "utf8").includes('"Enter"'), "input over the bridge");
     const rec = (await j(await fetch(`${hub}/api/peers/david/desktop`))).sessions as { path: string }[];
     expect(rec[0]!.path).toBe("channel");
+    v.ws.close();
+    await v.closed;
+  });
+
+  test("the viewer's quality reaches the peer through the hub", async () => {
+    writeFileSync(logFile, "");
+    const t = await j(await post(hub, "/api/peers/david/desktop/sessions", { origin: hub, [DESKTOP_PASSPHRASE_HEADER]: "peer-pass-1" }, { quality: "smooth" }));
+    expect(t).toMatchObject({ ok: true, quality: "smooth" });
+    const v = view(wsUrl(hub, "/api/peers/david/desktop/ws", t.ticket!));
+    expect(await v.until(() => v.controls.find((c) => c.type === "ready"), "ready")).toMatchObject({ quality: "smooth", path: "channel" });
+    const args = (logLines(logFile).find((l) => l.type === "args")!.args as string[]).join(" ");
+    expect(args).toContain("--max-width 1280");
+    expect(args).toContain("--fps 20");
+    expect(args).toContain("--bitrate 800");
     v.ws.close();
     await v.closed;
   });

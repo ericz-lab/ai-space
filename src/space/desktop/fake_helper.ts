@@ -1,8 +1,9 @@
 /**
  * A stand-in for linux_helper.py in tests (desktop.test.ts): the same record stream and stdin lines,
  * no screen. It announces itself, then sends a frame every 20 ms of the current mode (an H.264-looking
- * keyframe first, then deltas; or a "JPEG"), honours hold/go/mode/keyframe, and writes every stdin line
- * to FAKE_HELPER_LOG so a test can see what reached it. FAKE_HELPER_FAIL makes it exit with an error.
+ * keyframe first, then deltas; or a "JPEG"), honours hold/go/mode/keyframe, takes `bitrate` and `text`
+ * as the real one does (nothing to encode or type here), and writes every stdin line to FAKE_HELPER_LOG
+ * so a test can see what reached it. FAKE_HELPER_FAIL makes it exit with an error.
  */
 import { appendFileSync } from "node:fs";
 
@@ -59,6 +60,7 @@ process.stdin.on("data", (d) => {
     pending = pending.slice(i + 1);
     if (log) appendFileSync(log, line + "\n");
     const m = JSON.parse(line) as { type: string; mode?: string };
+    // `bitrate` and `text` need nothing here: the log above is what a test asserts on.
     if (m.type === "hold") held = true;
     else if (m.type === "go") held = false;
     else if (m.type === "keyframe") key = true;
