@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 
-import { assertIsolated, axText, extraEnv, chromeArgs, CliError, COMMANDS, dialogNext, dialogNote, formatAx, main, parseArgs, parseHoldMs, parseKey, parseTarget, parseViewport, readDialog, readState, realPlaces, removeState, roleNameMatches, serverEnv, statePath, summarizeNetwork, validSession, writeState, type State } from "./control-space.ts";
+import { assertIsolated, axText, extraEnv, parseAt, chromeArgs, CliError, COMMANDS, dialogNext, dialogNote, formatAx, main, parseArgs, parseHoldMs, parseKey, parseTarget, parseViewport, readDialog, readState, realPlaces, removeState, roleNameMatches, serverEnv, statePath, summarizeNetwork, validSession, writeState, type State } from "./control-space.ts";
 
 // Pure logic only. The end-to-end run (a real Server and Chrome) is opt-in: CONTROL_SPACE_E2E=1.
 
@@ -26,6 +26,14 @@ describe("arguments", () => {
     expect(parseArgs(["eval", "--", "--x", "1 - -2"])).toEqual({ command: "eval", args: ["--x", "1 - -2"], flags: {} });
     expect(parseArgs(["-h"]).flags.help).toBe(true);
     expect(() => parseArgs(["up", "--session"])).toThrow(/--session needs a value/);
+  });
+
+  test("--at is a point inside an element as fractions of its box", () => {
+    expect(parseAt(undefined)).toEqual([0.5, 0.5]);
+    expect(parseAt("0.25, 0.8")).toEqual([0.25, 0.8]);
+    expect(() => parseAt("1.5,0")).toThrow(/fractions/);
+    expect(() => parseAt(true)).toThrow(/fractions/);
+    expect(() => parseAt("10")).toThrow(/fractions/);
   });
 
   test("--env repeats and becomes the Server's extra variables; the isolation's own are refused", () => {
