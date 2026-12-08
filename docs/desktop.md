@@ -174,7 +174,7 @@ The panel's Remote Desktop window (and the desktop client, which shows the same 
 
 - **What the host offers it**: the quality presets (`qualities` in the status, chosen when a session opens; the toolbar also lists the session's own when the host did not, such as `full` asked for on a Linux host before its first session), the sources (`sources`), pasting text as typing (`text`), locking the host's screen (`lock`), and the screen's lock state and whether this host unlocks (`locked`, `unlock` in the status), so the viewer can say before opening whether a locked screen will be unlocked or the session refused.
 
-Later: touch as a trackpad on a phone, the terminal's key row, clipboard both ways, native decoding in the phone apps.
+The Android client has a native viewer (`mobile/android/README.md`, Remote Desktop): `MediaCodec` decoding, touch and trackpad pointer modes, and the terminal's key row. Later: clipboard both ways, the same in the iPhone app.
 
 ## The socket
 
