@@ -17,13 +17,14 @@ struct OmniboxView: View {
     private var resolution: ShortcutResolution? { store.resolvedText == query ? store.resolution : nil }
     private var entries: [CatalogueEntry] {
         guard let c = loader.catalogue else { return [] }
-        return Array(OmniboxRules.rank(query, (c.entries + builtinEntries + [c.settingsTile])).prefix(6))
+        return Array(OmniboxRules.rank(query, (c.entries + c.builtinTiles + builtinEntries)).prefix(6))
     }
     private var builtinPages: [(String, String, String, HubPage)] {
-        [("inbox", "Inbox", "收件箱", .inbox), ("tasks", "Tasks", "任务", .tasks),
+        // Inbox, Terminal and Remote Desktop are the built-in tiles (Catalogue.builtinTiles).
+        [("tasks", "Tasks", "任务", .tasks),
          ("model-usage", "Model Usage", "模型用量", .modelUsage), ("app-usage", "App Usage", "应用使用情况", .appUsage),
          ("app-models", "App Models", "应用模型", .appModels), ("events", "Events", "事件", .events),
-         ("packages", "Packages", "应用包", .packages), ("terminal", "Terminal", "终端", .terminal)]
+         ("packages", "Packages", "应用包", .packages)]
     }
     private var builtinEntries: [CatalogueEntry] {
         builtinPages.map { id, title, zh, _ in
@@ -31,7 +32,7 @@ struct OmniboxView: View {
         }
     }
     private func openEntry(_ entry: CatalogueEntry) {
-        if entry.isSettingsTile { model.showingSettings = true }
+        if let id = entry.builtinID, Screens.drawnBuiltins.contains(id) { model.openBuiltin(id) }
         else if let builtin = builtinPages.first(where: { "builtin/" + $0.0 == entry.ref }) { model.hubPage = builtin.3 }
         else { model.open(entry) }
         query = ""

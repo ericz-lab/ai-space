@@ -35,23 +35,17 @@ struct EntryIcon: View {
     }
 }
 
-/// The panel's Settings tile (src/web/screens.ts BUILTINS): with the Space's own icon for it
-/// when it sends one, a gear otherwise. It is pinned by the panel's key, `builtin:settings`.
-extension Catalogue {
-    var settingsTile: CatalogueEntry {
-        CatalogueEntry(kind: .app, ref: "builtin/settings", title: "Settings", i18n: ["zh": LocalizedText(title: "设置")],
-                       icon: builtinIcons["settings"], reach: .link)
-    }
-
-    /// The entry a screen's key stands for, the Settings tile among them.
-    func tile(_ key: String) -> CatalogueEntry? { key == Screens.settingsKey ? settingsTile : entry(key) }
-}
-
 extension CatalogueEntry {
-    var isSettingsTile: Bool { kind == .app && ref == "builtin/settings" }
-    /// The key a screen pins it by: the panel's for a built-in tile.
-    var pinKey: String { isSettingsTile ? Screens.settingsKey : key }
-    var fallbackSymbol: String { isSettingsTile ? "gearshape.fill" : (kind == .agent ? "person.fill" : "app") }
+    var fallbackSymbol: String {
+        switch builtinID {
+        case "settings"?: return "gearshape.fill"
+        case "inbox"?: return "tray.fill"
+        case "terminal"?: return "terminal.fill"
+        case "desktop"?: return "display"
+        case .some: return "square.grid.2x2.fill"
+        case nil: return kind == .agent ? "person.fill" : "app"
+        }
+    }
 }
 
 struct EntryTile: View {

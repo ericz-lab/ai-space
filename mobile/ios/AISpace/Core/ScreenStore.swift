@@ -32,8 +32,8 @@ final class ScreenStore: ObservableObject {
     func seed(_ connection: UUID, from panel: [PanelScreen]) {
         guard records[connection.uuidString]?.seeded != true else { return }
         let copy = Self.copy(panel)
-        // A panel with nothing pinned is not a layout yet: wait for a catalogue that has one.
-        guard copy.contains(where: { !$0.items.isEmpty }) else { return }
+        // A panel with nothing pinned (its built-in tiles aside) is not a layout yet: wait for a catalogue that has one.
+        guard copy.contains(where: { $0.items.contains { !$0.hasPrefix("builtin:") } }) else { return }
         write(connection, Record(screens: copy, seeded: true))
     }
 
@@ -60,15 +60,15 @@ final class ScreenStore: ObservableObject {
         save()
     }
 
-    /// The panel's screens as the phone keeps them: only entries of a kind the phone shows
-    /// (of the `builtin:` tiles, the panel's own windows, only Settings), each once per screen.
-    /// A key whose entry is gone is kept, so it comes back with the entry.
+    /// The panel's screens as the phone keeps them: only entries of a kind the phone knows (apps,
+    /// agents, widgets and the panel's built-in tiles), each once per screen. A key whose entry is
+    /// gone, or a built-in the phone has no page for yet, is kept, so it comes back with the entry.
     static func copy(_ panel: [PanelScreen]) -> [PanelScreen] {
         let kinds = EntryKind.allCases.map { $0.rawValue + ":" }
         return normalized(panel.map { s in
             var seen = Set<String>()
             return PanelScreen(id: s.id, name: s.name, items: s.items.filter { key in
-                (key == Screens.settingsKey || kinds.contains { key.hasPrefix($0) }) && seen.insert(key).inserted
+                (Screens.builtins.contains { key == Screens.builtinKey($0) } || kinds.contains { key.hasPrefix($0) }) && seen.insert(key).inserted
             })
         })
     }

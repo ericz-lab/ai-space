@@ -28,11 +28,22 @@ enum Screens {
     static let home = "home"
     /// As many as the panel allows (MAX_SCREENS in layout.ts).
     static let limit = 20
-    /// The panel's own tiles, in the order a seeded home screen has them.
-    static let builtins = ["inbox", "terminal", "settings"]
-    /// The one built-in tile the phone draws: Settings, which opens over the pages as on the panel.
-    /// The other built-ins are the panel's own windows; the phone has their pages under Settings.
+    /// The panel's own tiles, in the order the library and a seeded home screen have them
+    /// (`BUILTINS` in src/web/screens.ts). Every one is recognised: a copied screen keeps its key.
+    static let builtins = ["store", "orders", "inbox", "shortcuts", "terminal", "desktop", "settings"]
+    /// The built-ins the phone has a native page for, and so draws as tiles; in the panel's order.
+    /// A built-in whose page comes later is added here and in `AppModel.openBuiltin`.
+    static let drawnBuiltins = ["inbox", "terminal", "desktop", "settings"]
     static let settingsKey = "builtin:settings"
+
+    static func builtinKey(_ id: String) -> String { "builtin:\(id)" }
+
+    /// The built-in a key names, when the phone draws it.
+    static func drawnBuiltin(_ key: String) -> String? {
+        guard key.hasPrefix("builtin:") else { return nil }
+        let id = String(key.dropFirst("builtin:".count))
+        return drawnBuiltins.contains(id) ? id : nil
+    }
     /// How many entries of each kind a first home screen takes (SEED in screens.ts).
     static let seedApps = 8, seedAgents = 4, seedWidgets = 4
 
@@ -104,4 +115,46 @@ enum Screens {
     static func holding(_ screens: [PanelScreen], _ key: String) -> [String] {
         screens.filter { $0.items.contains(key) }.map(\.id)
     }
+}
+
+/// The panel's built-in tiles as entries of the catalogue (src/web/Library.tsx BUILTIN_TEXT): with
+/// the Space's own icon for each when `/api/apps` sends one in `builtins`. An entry's ref is
+/// `builtin/<id>`; a screen pins it by the panel's key, `builtin:<id>`.
+extension Catalogue {
+    /// The titles of every built-in, English and Chinese, as the panel names them.
+    static let builtinTitles: [String: (en: String, zh: String)] = [
+        "store": ("App Store", "应用商店"), "orders": ("Orders", "口谕"), "inbox": ("Inbox", "收件箱"),
+        "shortcuts": ("Shortcuts", "快捷指令"), "terminal": ("Terminal", "终端"), "desktop": ("Remote Desktop", "远程桌面"),
+        "settings": ("Settings", "设置"),
+    ]
+
+    func builtinTile(_ id: String) -> CatalogueEntry {
+        let t = Self.builtinTitles[id] ?? (id, id)
+        return CatalogueEntry(kind: .app, ref: "builtin/\(id)", title: t.en, i18n: ["zh": LocalizedText(title: t.zh)],
+                              icon: builtinIcons[id], reach: .link)
+    }
+
+    /// The built-in tiles the phone draws, in the panel's order: they follow the apps in the library.
+    var builtinTiles: [CatalogueEntry] { Screens.drawnBuiltins.map(builtinTile) }
+
+    var settingsTile: CatalogueEntry { builtinTile("settings") }
+
+    /// The entry a screen's key stands for, a drawn built-in among them.
+    func tile(_ key: String) -> CatalogueEntry? {
+        if let id = Screens.drawnBuiltin(key) { return builtinTile(id) }
+        return key.hasPrefix("builtin:") ? nil : entry(key)
+    }
+}
+
+extension CatalogueEntry {
+    /// The built-in this entry is, when it is one of the panel's own tiles.
+    var builtinID: String? {
+        guard kind == .app, ref.hasPrefix("builtin/") else { return nil }
+        let id = String(ref.dropFirst("builtin/".count))
+        return Screens.builtins.contains(id) ? id : nil
+    }
+
+    var isSettingsTile: Bool { builtinID == "settings" }
+    /// The key a screen pins it by: the panel's for a built-in tile.
+    var pinKey: String { builtinID.map(Screens.builtinKey) ?? key }
 }

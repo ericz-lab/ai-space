@@ -142,7 +142,7 @@ struct HomeView: View {
     @ViewBuilder private func library(_ catalogue: Catalogue, _ layout: TileLayout) -> some View {
         let query = model.query
         // The panel's built-in tiles follow the apps in their section (src/web/Library.tsx).
-        let apps = CatalogueSearch.filter(catalogue.apps + [catalogue.settingsTile], query: query)
+        let apps = CatalogueSearch.filter(catalogue.apps + catalogue.builtinTiles, query: query)
         let agents = CatalogueSearch.filter(catalogue.agents, query: query)
         let widgets = catalogue.widgets.filter { CatalogueSearch.matches(Catalogue.entry($0), query: query) }
 
@@ -187,7 +187,7 @@ struct HomeView: View {
             LazyVGrid(columns: layout.columns, alignment: .leading) {
                 ForEach(row) { entry in
                     EntryTile(entry: current(entry), icons: icons, peer: catalogue.peer(entry.peer)) {
-                        if entry.isSettingsTile { model.showingSettings = true } else { model.open(entry) }
+                        if let id = entry.builtinID { model.openBuiltin(id) } else { model.open(entry) }
                     }
                         .contextMenu { menu(entry, on: screen) }
                 }
