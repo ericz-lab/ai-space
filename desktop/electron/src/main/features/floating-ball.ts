@@ -50,6 +50,7 @@ import { circleStrips, type OrnamentShot, overlaySupport, overlayUsable, parseOr
 import type { Ctx, Feature } from "../ctx.ts";
 import { createOverlay, onCall, onMessage, passThrough, setInputShape, showOverlay } from "../overlay-window.ts";
 import { desktopSelftest, selftestHooks } from "../selftest-hooks.ts";
+import { driveBallFlicker } from "./ball-flicker.ts";
 
 declare module "../../shared/ipc.ts" {
   interface Invokes {
@@ -83,6 +84,11 @@ class FloatingBall {
   /** The ball's top-left on the screen, as it stands now (while dragged too). */
   private origin: Point = { x: 0, y: 0 };
   private open = false;
+  /** The window's bounds are the dial's (they follow `open` once the page has hidden what it drew, `reshape`). */
+  private fitted = false;
+  /** A change of the window's bounds waiting for the page to hide what it draws. */
+  private morph: { id: number; timer: ReturnType<typeof setTimeout> } | null = null;
+  private morphs = 0;
   private center: Point = { x: 0, y: 0 };
   private dragging = false;
   private press: { pressed: Point; start: Point; moved: boolean; timer: ReturnType<typeof setInterval> } | null = null;
@@ -158,7 +164,7 @@ class FloatingBall {
     this.publish();
     void this.catalogue();
     this.sync();
-    if (desktopSelftest()) selftestHooks.ball = { win: () => this.win, again: () => (this.hide(), this.sync()), state: () => ({ open: this.open, through: this.through, shape: this.ctx.platform === "linux" ? this.lastShape : null, origin: this.origin, presses: this.presses, passes: [...this.passes] }) };
+    if (desktopSelftest()) selftestHooks.ball = { win: () => this.win, again: () => (this.hide(), this.sync()), state: () => ({ open: this.fitted, through: this.through, shape: this.ctx.platform === "linux" ? this.lastShape : null, origin: this.origin, presses: this.presses, passes: [...this.passes] }) };
   }
 
   // ------------------------------------------------------------ the window
@@ -176,9 +182,12 @@ class FloatingBall {
   /** The ball at its kept place, on a display that still has it. */
   private place(): void {
     const { all, primary } = this.displays();
-    const saved = this.shot ? { x: primary.workArea.x + 40, y: primary.workArea.y + 40 } : this.settings.origin;
+    // The recorded open and close (dev/ball-flicker.ts): at the right edge, where the dial opens shifted inwards.
+    const wa = primary.workArea;
+    const saved = this.shot?.state === "flicker" ? { x: wa.x + wa.width - DIAMETER - 12, y: wa.y + 200 } : this.shot ? { x: wa.x + 40, y: wa.y + 40 } : this.settings.origin;
     this.origin = placeBall(saved, all, primary);
-    if (this.win && !this.open) this.win.setBounds(ballWindow(this.origin));
+    // A change of bounds on its way (`reshape`) puts the window at the new place itself.
+    if (this.win && !this.fitted && !this.morph) this.win.setBounds(ballWindow(this.origin));
     this.shape();
   }
 
@@ -188,11 +197,11 @@ class FloatingBall {
     const win = createOverlay({
       distDir: join(app.getAppPath(), "dist"),
       page: "ball.html",
-      ...(this.shot ? { query: { shot: this.shot.state } } : {}),
+      ...(this.shot && this.shot.state !== "flicker" ? { query: { shot: this.shot.state } } : {}),
       bounds: ballWindow(this.origin),
       platform: ctx.platform,
       support: this.support,
-      quiet: !!ctx.flags.screenshot,
+      quiet: !!ctx.flags.screenshot && this.shot?.state !== "flicker",
       devTools: ctx.flags.devtools,
     });
     this.win = win;
@@ -210,6 +219,9 @@ class FloatingBall {
     onCall(win, "ball.expand", (_e, dragging) => {
       this.expand(dragging === true);
       return true;
+    });
+    onMessage(win, "ball.hidden", (_e, id) => {
+      if (typeof id === "number") this.reshaped(id);
     });
     onMessage(win, "ball.pass", (_e, through, why) => this.pass(win, through === true, typeof why === "string" ? why : ""));
     onMessage(win, "ball.dragEnd", () => {
@@ -229,12 +241,15 @@ class FloatingBall {
       this.menu();
       return true;
     });
-    win.once("ready-to-show", () => showOverlay(win, !!ctx.flags.screenshot));
+    win.once("ready-to-show", () => showOverlay(win, !!ctx.flags.screenshot && this.shot?.state !== "flicker"));
     this.shape();
   }
 
   private hide(): void {
     this.collapse();
+    if (this.morph) clearTimeout(this.morph.timer);
+    this.morph = null;
+    this.fitted = false;
     const w = this.win;
     this.win = null;
     w?.destroy();
@@ -242,9 +257,9 @@ class FloatingBall {
 
   /** On Linux the window takes the pointer only where it draws: the ball, or the dial's disc. */
   private shape(): void {
-    if (!this.win) return;
-    const size = this.open ? DIAL_WINDOW : this.win.getBounds().width;
-    const r = this.open ? DIAL_DIAMETER / 2 : DIAMETER / 2;
+    if (!this.win || this.morph) return;
+    const size = this.fitted ? DIAL_WINDOW : this.win.getBounds().width;
+    const r = this.fitted ? DIAL_DIAMETER / 2 : DIAMETER / 2;
     this.lastShape = circleStrips(size / 2, size / 2, r + 2);
     setInputShape(this.win, this.ctx.platform, this.lastShape);
   }
@@ -271,10 +286,12 @@ class FloatingBall {
     // An icon's path stays a path: the page turns it into the Space's own origin (src/renderer/shell/bridge.ts `spaceImage`).
     const items = dialItems(resolved, ctx.i18n.lang(), (icon) => icon);
     const b = w.getBounds();
-    const center = this.open ? { x: this.center.x - b.x, y: this.center.y - b.y } : { x: b.width / 2, y: b.height / 2 };
+    const center = this.fitted ? { x: this.center.x - b.x, y: this.center.y - b.y } : { x: b.width / 2, y: b.height / 2 };
     w.webContents.send("ball.state", {
-      open: this.open,
+      open: this.fitted,
       center,
+      size: b.width,
+      ...(this.morph ? { hide: this.morph.id } : {}),
       ...(sp ? { space: { id: sp.conn.id, url: sp.conn.url } } : {}),
       dragging: this.dragging,
       dark: nativeTheme.shouldUseDarkColors,
@@ -303,11 +320,8 @@ class FloatingBall {
     const mid = ballCenter(this.origin);
     this.center = dialCenter(mid, displayAt(mid, all, primary).workArea);
     this.open = true;
-    w.setBounds(dialWindow(this.center));
-    this.pass(w, false);
-    this.shape();
+    this.reshape();
     void this.catalogue();
-    this.push();
     if (!this.shot) this.startWatch();
   }
 
@@ -318,9 +332,44 @@ class FloatingBall {
     this.open = false;
     this.dragging = false;
     if (at) this.origin = { x: Math.round(at.x - DIAMETER / 2), y: Math.round(at.y - DIAMETER / 2) };
-    if (this.win) {
-      this.win.setBounds(ballWindow(this.origin));
-      this.pass(this.win, false);
+    this.reshape();
+  }
+
+  /**
+   * The window grows to the dial's or shrinks to the ball's with nothing drawn in it. The page draws
+   * at places in its window, and the system shows new bounds and the page's next picture in no fixed
+   * order: the closed ball drawn in the grown window (or the ball drawn while the window still has the
+   * dial's place) lands at the window's corner for a frame or two, away from where the ball is. So
+   * the page hides what it draws first (the open dial shrinks away) and says so once that is on the
+   * screen (`ball.hidden`); then the bounds change, and the page draws again once its window has the
+   * new size (ball.tsx `Ball`).
+   * A page that does not answer gets the bounds anyway, after a moment.
+   */
+  private reshape(): void {
+    if (this.morph) clearTimeout(this.morph.timer);
+    this.morph = null;
+    const w = this.win;
+    if (!w || w.isDestroyed() || !this.ready) return this.fit();
+    if (this.fitted === this.open) return this.push();
+    const id = ++this.morphs;
+    this.morph = { id, timer: setTimeout(() => this.reshaped(id), 400) };
+    this.push();
+  }
+
+  private reshaped(id: number): void {
+    if (!this.morph || this.morph.id !== id) return;
+    clearTimeout(this.morph.timer);
+    this.morph = null;
+    this.fit();
+  }
+
+  /** The window's bounds for the dial open or closed, the pointer taken, the input shape (Linux), then what the page draws. */
+  private fit(): void {
+    this.fitted = this.open;
+    const w = this.win;
+    if (w && !w.isDestroyed()) {
+      w.setBounds(this.open ? dialWindow(this.center) : ballWindow(this.origin));
+      this.pass(w, false);
     }
     this.shape();
     this.push();
@@ -367,6 +416,8 @@ class FloatingBall {
       p.start = this.origin;
     }
     this.origin = dragged(p.start, p.pressed, now);
+    // Still the dial's window, hidden for the change to the ball's (`reshape`): that change puts it at the ball's place.
+    if (this.fitted) return;
     const r = ballWindow(this.origin);
     w.setPosition(r.x, r.y);
   }
@@ -497,6 +548,13 @@ class FloatingBall {
       await wait(100);
     }
     if (shot.state === "quick-chat-click" || shot.state === "quick-chat-drop") return this.driveQuickChat(shot);
+    if (shot.state === "flicker") {
+      await wait(800);
+      const r = await driveBallFlicker({ ball: () => w.getBounds(), expand: () => (this.expand(), dialWindow(this.center)), collapse: () => this.collapse(), out: shot.out });
+      console.log(`[drive] ${r.ok ? "ok" : "fail"} ball flicker: ${r.detail}`);
+      app.exit(r.ok ? 0 : 1);
+      return;
+    }
     if (shot.state !== "idle") this.expand(shot.state === "drag");
     if (shot.state === "hover" || shot.state === "empty" || shot.state === "drag") {
       const section: Section = shot.state === "empty" ? "design" : shot.state === "drag" ? "keep" : "assistant";
