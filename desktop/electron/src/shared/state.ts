@@ -36,6 +36,8 @@ export type TabView = {
   problem: LoadProblem | null;
   /** A built-in's page, shown by the panel's own document (src/web/host-pages.ts), not a view of its own. */
   page?: boolean;
+  /** An app tab's colour (`#rrggbb`), its page's `theme-color` or else its background: the bar takes it while the tab is in front (src/shared/tint.ts). */
+  tint?: string;
 };
 
 export type FirstLaunchView =

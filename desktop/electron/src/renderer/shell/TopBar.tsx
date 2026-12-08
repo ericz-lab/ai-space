@@ -9,10 +9,14 @@
  * home): the tab is on whenever the frame is in front, and a click brings the screens back with a
  * page link (`panel.page`), from the library or from another tab.
  * On macOS the bar leaves room for the traffic lights, except in full screen, where there are none.
+ *
+ * With an app's tab in front, the bar takes that app's colour (its page's `theme-color`, else its
+ * background: src/shared/tint.ts `barTint`) and a light or dark foreground (`data-tint`).
  */
-import type { MouseEvent } from "react";
+import type { CSSProperties, MouseEvent } from "react";
 import { hostOf } from "../../core/url.ts";
 import type { TabView } from "../../shared/state.ts";
+import { barTint } from "../../shared/tint.ts";
 import { space, spaceImage, useShell } from "./bridge.ts";
 import { DownloadsButton } from "./Downloads.tsx";
 import { IconBack, IconBrowser, IconChevron, IconClose, IconForward, IconMaximize, IconMinimize, IconReload, IconRestore, IconScreens, IconWinClose } from "./icons.tsx";
@@ -30,6 +34,7 @@ export function TopBar() {
   const mac = s.platform === "darwin";
   const fullScreen = !!s.window?.fullScreen;
   const onPanel = s.route === "/";
+  const tint = welcome ? null : barTint(s.route, s.tabs);
 
   const openSwitcher = (e: MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -38,7 +43,7 @@ export function TopBar() {
   const statusWord = status ? w.t(({ ready: "statusConnected", connecting: "statusConnecting", signin: "statusSignedOut", unreachable: "statusUnreachable", incompatible: "statusIncompatible" } as const)[status.kind]) : "";
 
   return (
-    <header className={`dk-bar${mac ? " mac" : ""}${fullScreen ? " full" : ""}`}>
+    <header className={`dk-bar${mac ? " mac" : ""}${fullScreen ? " full" : ""}`} data-tint={tint?.tone} style={tint ? ({ "--dk-tint": tint.color } as CSSProperties) : undefined}>
       {!welcome && conn && (
         <button className="dk-switch" onClick={openSwitcher} title={`${conn.name} · ${statusWord}`} aria-haspopup="menu">
           <i className={`dk-dot ${STATUS_CLASS[status?.kind ?? "connecting"]}`} aria-label={statusWord} />

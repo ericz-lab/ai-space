@@ -732,6 +732,8 @@ The `<head>` part, before any stylesheet that paints (the rest, the dictionary a
 
 The built-in apps share one stylesheet, served at `/_space/ui.css`; a page that wants the same look links it as [ui-kit.md](ui-kit.md) describes.
 
+The desktop client's bar takes the colour of the app in front, as Safari's tab bar and Android Chrome do ([electron-desktop.md](electron-desktop.md#the-bar-follows-the-app)). Without anything declared it takes the page's background; to choose the colour, declare `<meta name="theme-color">`, one per scheme with `media`: `<meta name="theme-color" content="#f6ead8" media="(prefers-color-scheme: light)">` and `<meta name="theme-color" content="#2b2118" media="(prefers-color-scheme: dark)">`. A page whose theme button overrides the system scheme sets the meta's `content` to match when it switches; the bar follows the change. Use an opaque colour (one with transparency is ignored).
+
 Before shipping a page, look at it at 1440 px and 375 px wide, in both languages and both themes: nothing frames the app, every string switches, and the theme button cycles and survives a reload.
 
 `bun skills/app-fix/verify-app.ts <page url>` does the mechanical part: it screenshots the page at both widths in both languages and both themes and reports console errors, failed requests, horizontal overflow, an outer frame, and two input problems (a field under 16 px at phone width, Enter sending while an input method composes). In a workspace the script is at `.claude/skills/app-fix/verify-app.ts`. Its report lists under `notChecked` what a person still has to look at: every string switching, the theme button cycling and surviving a reload, no flash before the first paint.
