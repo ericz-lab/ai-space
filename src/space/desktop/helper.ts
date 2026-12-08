@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { resolveHome } from "../workspace.ts";
-import { macHelperPath, probeMac, runProbe } from "./macos.ts";
+import { macHelperPath, probeMac } from "./macos.ts";
 
 /**
  * The host helper (docs/desktop.md#shape): one process per session that owns the capture, the
@@ -27,9 +27,17 @@ export type HostProbe = {
   source?: "portal" | "x11" | "screencapturekit";
   /** What to install or change, in words for the status. */
   missing: string[];
-  /** The screen's own size in pixels, when the probe can read it without a session (macOS); Linux learns it from the first session. */
+  /** macOS: whose Screen Recording and Accessibility grants count, the helper's own ("helper") or the Server's `bun` ("parent"). */
+  identity?: "helper" | "parent";
+  /** macOS: the program to grant them to, as System Settings lists it ("AI Space Screen" or "bun"). */
+  program?: string;
+  /** macOS: the helper's app bundle. */
+  helperApp?: string;
+  /** macOS: the main display's size in pixels (not points), the widest a "full" picture can be. */
   screenWidth?: number;
   screenHeight?: number;
+  /** macOS: the main display, in points (width, height) and pixels: the most a "full" picture can be. */
+  display?: { width: number; height: number; pixelWidth: number; pixelHeight: number };
 };
 
 export const ENCODERS = ["vah264enc", "x264enc", "openh264enc"] as const;
@@ -66,10 +74,15 @@ export function hostSupported(platform: string): boolean {
 export async function probeHost(
   platform: string = process.platform,
   env: Record<string, string | undefined> = process.env,
-  /** macOS: where the compiled helper is kept (default `<workspace>/run/desktop`), and whether a missing permission is asked for. */
-  mac: { cacheDir?: string; requestPermissions?: boolean } = {},
+  /**
+   * macOS: where the helper's bundle is kept (default `<workspace>/run/desktop`), whether a missing
+   * permission is asked for, and the signing identity (default `SPACE_DESKTOP_SIGN_IDENTITY`, else ad hoc).
+   */
+  mac: { cacheDir?: string; requestPermissions?: boolean; signIdentity?: string } = {},
 ): Promise<HostProbe> {
-  if (platform === "darwin") return withScreenSize(await probeMac(mac.cacheDir ?? join(resolveHome(env), "run", "desktop"), mac));
+  if (platform === "darwin") {
+    return probeMac(mac.cacheDir ?? join(resolveHome(env), "run", "desktop"), { ...mac, signIdentity: mac.signIdentity ?? env.SPACE_DESKTOP_SIGN_IDENTITY });
+  }
   if (!hostSupported(platform)) return { capture: false, missing: [`no desktop host for ${platform} yet (Linux and macOS, docs/desktop.md#rollout)`] };
   if (!existsSync(SYSTEM_PYTHON)) return { capture: false, missing: ["/usr/bin/python3"] };
   let r: { gi: boolean; elements: Record<string, boolean>; portal: boolean; display: boolean; error?: string };
@@ -96,21 +109,6 @@ export async function probeHost(
   return { capture: true, source, ...(encoder ? { encoder } : {}), missing: encoder ? [] : ["an H.264 encoder for video (gstreamer1.0-plugins-ugly for x264enc); pictures only until then"] };
 }
 
-/**
- * The Mac's main display in pixels, from the helper's `--probe` (no prompt), so the status can offer
- * the `full` preset before any session; a probe that already says is kept.
- */
-async function withScreenSize(p: HostProbe): Promise<HostProbe> {
-  const bin = macHelperPath();
-  if (!p.capture || p.screenWidth || !bin) return p;
-  try {
-    const r = await runProbe(bin);
-    return r.width && r.height ? { ...p, screenWidth: r.width, screenHeight: r.height } : p;
-  } catch {
-    return p;
-  }
-}
-
 export type HelperOptions = {
   /** The program before its arguments; default: the system Python running linux_helper.py, on macOS the helper the probe built. Tests start a fake. */
   argv?: string[];
@@ -123,6 +121,8 @@ export type HelperOptions = {
   fps: number;
   bitrateKbps: number;
   viewOnly: boolean;
+  /** macOS: what to capture first (`sources` lists the ids); default the main display. */
+  capture?: { display: number } | { window: number };
   env?: Record<string, string | undefined>;
   onFrame: (branch: number, key: boolean, time: number, data: Uint8Array) => void;
   onEvent: (e: Record<string, unknown>) => void;
@@ -152,6 +152,7 @@ export function startHelper(o: HelperOptions): HelperHandle {
     "--bitrate",
     String(o.bitrateKbps),
     ...(o.viewOnly ? ["--view-only"] : []),
+    ...(o.capture ? ("window" in o.capture ? ["--window", String(o.capture.window)] : ["--display", String(o.capture.display)]) : []),
   ];
   const proc = Bun.spawn(argv, { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: (o.env ?? process.env) as Record<string, string> });
   let lastErr = "";
