@@ -23,7 +23,7 @@ import { type BrowserWindow, type HandlerDetails, nativeImage, type NativeImage,
 import { crashReload } from "../core/navigation.ts";
 import { origin, sameOrigin } from "../core/url.ts";
 import { carrierAction } from "../shared/downloads.ts";
-import { parseTint, readTintProbe, TINT_PROBE_SCRIPT } from "../shared/tint.ts";
+import { parseTint, readTintProbe, TINT_PROBE_SCRIPT, TINT_WATCH_SCRIPT } from "../shared/tint.ts";
 import { blankProblem, browserUrl, decidePopup, failProblem, GESTURE_MS, type LoadProblem, type PageProbe, popupLogLine, popupSize, PROBE_SCRIPT, type Rect, redirectOrigin, responseProblem, tabNavigation, tabOrigins, viewKey, viewRect } from "../shared/app-view.ts";
 
 /** How long after a load, and between, the tab looks at a page that may show nothing; how long a look waits for the page. */
@@ -66,12 +66,14 @@ type Tab = {
    * Its page's colours for the bar (src/shared/tint.ts): the `theme-color` meta (Electron's event, or
    * the look), the page's own background (the look), and the one the bar takes (`meta`, else `page`).
    * `docs` counts the documents shown, so a look answered for one gone is dropped; `looks` orders them.
+   * `watching` is the document whose watch for a change of colours (`watchTint`) is armed or settling.
    */
   meta?: string | null;
   page?: string | null;
   tint?: string;
   docs?: number;
   looks?: number;
+  watching?: number;
 };
 
 /** A built-in's page as a tab: drawn by the panel's own document, so no view; `url` is its address on the Space (Open in Browser). */
@@ -425,6 +427,38 @@ export class Views {
   }
 
   /**
+   * Waits for the tab's page to change its colours by itself, with no navigation (`TINT_WATCH_SCRIPT`:
+   * an app's own light/dark switch), then looks at it once it has restyled and again in case it
+   * fades, and waits again after the second look: so a page that mutates its root without pause
+   * costs one cycle every `TINT_SETTLE_MS * 4`, never a hot loop. One watch per tab and document; an
+   * answer for a document gone is dropped (the next document's `dom-ready` arms its own), and a watch
+   * that fails is not retried until then.
+   */
+  private watchTint(tab: Tab): void {
+    if (tab.id === SIGNIN_TAB || !this.alive(tab)) return;
+    const doc = tab.docs ?? 0;
+    if (tab.watching === doc) return;
+    tab.watching = doc;
+    const same = () => this.alive(tab) && (tab.docs ?? 0) === doc && tab.watching === doc;
+    tab.view.webContents.executeJavaScript(TINT_WATCH_SCRIPT).then(
+      (changed) => {
+        if (!same()) return;
+        if (changed !== true) return void (tab.watching = undefined);
+        setTimeout(() => void (same() && this.lookTint(tab)), TINT_SETTLE_MS);
+        setTimeout(() => {
+          if (!same()) return;
+          void this.lookTint(tab);
+          tab.watching = undefined;
+          this.watchTint(tab);
+        }, TINT_SETTLE_MS * 4);
+      },
+      () => {
+        if (same()) tab.watching = undefined;
+      },
+    );
+  }
+
+  /**
    * The new windows of a page of a tab (the tab's own, or a window it opened): the decision, then
    * the window opened by Chromium itself (`allow`), so `window.opener`, `postMessage` and
    * BroadcastChannel work between them, on the tab's session with a tab's hardening, the same
@@ -628,7 +662,8 @@ export class Views {
   /**
    * The bar's colour for an app's tab: the page's `theme-color` as Electron reports it, and a look at
    * the page (its meta and background) once its document is ready, after each load and in-page
-   * navigation; a new document starts with none until its page reports.
+   * navigation, and whenever the page changes its colours by itself (`watchTint`, armed once its
+   * document is ready); a new document starts with none until its page reports.
    */
   private tintOf(tab: Tab, wc: WebContents): void {
     if (tab.id === SIGNIN_TAB) return;
@@ -637,7 +672,10 @@ export class Views {
       tab.docs = (tab.docs ?? 0) + 1;
       this.setTint(tab, { meta: null, page: null });
     });
-    wc.on("dom-ready", () => void this.lookTint(tab));
+    wc.on("dom-ready", () => {
+      void this.lookTint(tab);
+      this.watchTint(tab);
+    });
     wc.on("did-stop-loading", () => void this.lookTint(tab));
     wc.on("did-navigate-in-page", (_e, _url, isMainFrame) => {
       if (isMainFrame) setTimeout(() => void this.lookTint(tab), TINT_SETTLE_MS);
