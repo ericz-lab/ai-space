@@ -137,6 +137,12 @@ class SpaceApi(
     /** For event streams: a run may think for minutes between events. */
     private val streamClient: OkHttpClient = this.client.newBuilder().readTimeout(300, TimeUnit.SECONDS).build()
 
+    /**
+     * For a change that answers only when it is done (an app installed from the catalog, a build):
+     * the download and the build run before the first byte, for minutes.
+     */
+    private val slowClient: OkHttpClient = this.client.newBuilder().readTimeout(30, TimeUnit.MINUTES).build()
+
     /** For sockets: a shell at its prompt is silent, so silence must never end it. */
     private val socketClient: OkHttpClient = this.client.newBuilder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -190,10 +196,10 @@ class SpaceApi(
      * terminal's passphrase). A redirect is returned as its 3xx status; one that ended off the
      * Space is still a sign-in.
      */
-    suspend fun answer(method: String, path: String, json: JSONObject, headers: Map<String, String> = emptyMap()): Answer {
+    suspend fun answer(method: String, path: String, json: JSONObject, headers: Map<String, String> = emptyMap(), slow: Boolean = false): Answer {
         val built = request(method, path, json).newBuilder()
         for ((name, value) in headers) built.header(name, value)
-        val r = fetch(client, built.build())
+        val r = fetch(if (slow) slowClient else client, built.build())
         if (r.finalUrl != null && !ConnectionRules.sameOrigin(r.finalUrl, base)) throw SpaceApiError.AuthenticationRequired
         return Answer(r.status, String(r.body, StandardCharsets.UTF_8))
     }

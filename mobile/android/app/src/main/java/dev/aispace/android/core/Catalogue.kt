@@ -15,6 +15,8 @@ data class CatalogApp(
     val id: String,
     val name: String,
     val peer: String? = null,
+    /** Set for a package another Space shares over a connection: used here, managed only there. */
+    val connection: String? = null,
     val stale: Boolean? = null,
     val title: String,
     val description: String? = null,
@@ -38,6 +40,7 @@ data class CatalogApp(
                 id = o.str("id") ?: return null,
                 name = o.str("name") ?: return null,
                 peer = o.str("peer"),
+                connection = o.str("connection"),
                 stale = o.bool("stale"),
                 title = o.str("title") ?: return null,
                 description = o.str("description"),
@@ -169,6 +172,15 @@ enum class Reach {
     paused,
 }
 
+/** What an app's uninstall touches (src/web/AppForms.tsx `UninstallForm`). */
+data class AppFacts(
+    val name: String,
+    /** Set for a package another Space shares: this Space cannot uninstall it. */
+    val connection: String? = null,
+    val servicePort: Int? = null,
+    val manifestOnly: Boolean = false,
+)
+
 /**
  * One app, agent or widget, keyed the way the panel keys it (`app:<id>`, `agent:<id>`,
  * `widget:<id>`, peer prefix included), so a pin survives a title change.
@@ -188,6 +200,8 @@ data class CatalogueEntry(
     val reach: Reach,
     /** An agent's app icon (`appIcon`), which heads its chat cards; null for anything else. */
     val appIcon: String? = null,
+    /** An app's facts its uninstall dialog names: its name, service and how it is installed; null for anything else. */
+    val app: AppFacts? = null,
 ) {
     val id: String get() = key
     val key: String get() = "${kind.name}:$ref"
@@ -345,6 +359,7 @@ data class Catalogue(
             return CatalogueEntry(
                 kind = EntryKind.app, ref = a.id, title = a.title, detail = a.description, i18n = a.i18n,
                 icon = a.icon, peer = a.peer, link = a.url, reach = reach,
+                app = AppFacts(a.name, a.connection, a.service?.port, a.manifestOnly == true),
             )
         }
 
