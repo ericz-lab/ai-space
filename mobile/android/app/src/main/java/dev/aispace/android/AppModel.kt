@@ -48,6 +48,9 @@ import dev.aispace.android.live.DesktopStore
 import dev.aispace.android.live.TerminalStore
 import dev.aispace.android.ui.theme.Appearance
 import dev.aispace.android.ui.theme.ThemePreset
+import dev.aispace.android.core.ThemeFile
+import dev.aispace.android.core.ThemeMode
+import dev.aispace.android.core.ThemePreferences
 import dev.aispace.android.web.SpaceProfile
 import dev.aispace.android.web.WebSession
 import kotlinx.coroutines.Job
@@ -166,16 +169,46 @@ class AppModel(private val context: Context) {
         private set
     fun updateAppearance(value: Appearance) {
         appearance = value
-        prefs.edit().putString("appearance", value.name).apply()
+        // The theme on show is kept with the mode: without one, a stored mode reads as Aurora (ThemeFile.initialPresetId).
+        prefs.edit().putString("appearance", value.name).putString("theme", themeID).apply()
     }
 
-    /** The theme this phone is drawn in, by the id of one of the panel's presets. */
-    var themeID by mutableStateOf(prefs.getString("theme", null) ?: ThemePreset.aurora.id)
+    /**
+     * The theme this phone is drawn in, by the id of one of the panel's presets: Window Light for a
+     * phone that never chose one, what it showed before for one that did (ThemeFile.initialPresetId).
+     */
+    var themeID by mutableStateOf(ThemeFile.initialPresetId(prefs.getString("theme", null), prefs.contains("appearance")))
         private set
     val theme: ThemePreset get() = ThemePreset.named(themeID)
     fun updateTheme(id: String) {
         themeID = id
         prefs.edit().putString("theme", id).apply()
+    }
+
+    /** The operator's adjustments per mode (Settings › Appearance › Customize), kept as the theme file's `overrides`. */
+    var themeAdjustments by mutableStateOf(ThemeFile.readStoredOverrides(prefs.getString("themeOverrides", null), ThemePreferences()))
+        private set
+    fun updateThemeAdjustments(value: ThemePreferences) {
+        themeAdjustments = value
+        prefs.edit().putString("themeOverrides", ThemeFile.storeOverrides(value)).putString("theme", themeID).apply()
+    }
+
+    /** This phone's appearance in the panel's theme file terms, for Export. */
+    val themePreferences: ThemePreferences
+        get() = themeAdjustments.copy(
+            mode = when (appearance) {
+                Appearance.System -> ThemeMode.System
+                Appearance.Light -> ThemeMode.Light
+                Appearance.Dark -> ThemeMode.Dark
+            },
+            presetId = themeID,
+        )
+
+    /** Takes an imported theme file whole: mode, theme and adjustments. */
+    fun applyThemePreferences(value: ThemePreferences) {
+        updateTheme(value.presetId)
+        updateThemeAdjustments(value)
+        updateAppearance(Appearance.of(value.mode.id))
     }
 
     /** Draws the app in a theme for this launch without keeping it (DebugLaunch): the saved choice is the operator's. */

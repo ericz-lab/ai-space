@@ -9,10 +9,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.text.format.Formatter
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -85,8 +83,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -126,10 +122,8 @@ import dev.aispace.android.ui.home.HomeType
 import dev.aispace.android.ui.hub.choiceLabel
 import dev.aispace.android.ui.theme.AiTheme
 import dev.aispace.android.ui.theme.Appearance
-import dev.aispace.android.ui.theme.ThemePreset
 import dev.aispace.android.ui.theme.ThemeTokens
 import dev.aispace.android.ui.theme.cardPiece
-import dev.aispace.android.ui.theme.rgb
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -473,38 +467,8 @@ private fun RowScope.VoiceLanguageRow(model: AppModel) {
     }
 }
 
-/** Appearance: light or dark, and the panel's themes. */
-private fun LazyListScope.appearance(model: AppModel) {
-    val rows = ArrayList<SettingsRow>()
-    rows += SettingsRow("appearance", content = {
-        val t = AiTheme.tokens
-        Text(stringResource(R.string.settings_appearance), style = HomeType.body, color = t.text, modifier = Modifier.weight(1f))
-        Segments(
-            options = listOf(
-                Appearance.System to stringResource(R.string.settings_system),
-                Appearance.Light to stringResource(R.string.settings_light),
-                Appearance.Dark to stringResource(R.string.settings_dark),
-            ),
-            selected = model.appearance,
-            onSelect = { model.updateAppearance(it) },
-        )
-    })
-    rows += ThemePreset.all.map { preset ->
-        SettingsRow("theme-${preset.id}", onClick = { model.updateTheme(preset.id) }, content = {
-            val t = AiTheme.tokens
-            val on = model.themeID == preset.id
-            Swatch(preset, t.dark)
-            Text(preset.name, style = HomeType.body, color = t.text, modifier = Modifier.weight(1f))
-            if (on) Icon(Icons.Filled.Check, contentDescription = stringResource(R.string.settings_selected), tint = t.accent, modifier = Modifier.size(22.dp))
-        })
-    }
-    section(
-        "appearance",
-        header = { stringResource(R.string.settings_appearance) },
-        footer = { Footer(stringResource(R.string.settings_display_footer)) },
-        rows = rows,
-    )
-}
+/** Appearance: the mode, the panel's themes and their adjustments (AppearanceSection.kt). */
+private fun LazyListScope.appearance(model: AppModel) = appearanceSection(model)
 
 /**
  * The app's language: Android 13 and later keep one per app, chosen in the system's settings for the
@@ -522,24 +486,6 @@ private fun openLanguageSettings(context: Context) {
             return
         } catch (_: ActivityNotFoundException) {
         }
-    }
-}
-
-/** A theme as a small picture: its ground, its glows when it has them, its accent in the middle. */
-@Composable
-private fun Swatch(preset: ThemePreset, dark: Boolean) {
-    val t = AiTheme.tokens
-    val p = if (dark) preset.dark else preset.light
-    val ground = rgb(p.ground)
-    val accent = rgb(p.accent)
-    val glows = if (preset.glow) listOf(rgb(p.glowA), rgb(p.glowB), rgb(p.glowC)) else emptyList()
-    Canvas(Modifier.size(30.dp).border(1.dp, t.hairline, RoundedCornerShape(8.dp)).clearAndSetSemantics {}) {
-        val w = size.width
-        val corner = CornerRadius(8.dp.toPx())
-        drawRoundRect(ground, cornerRadius = corner)
-        val spots = listOf(Offset(w * 0.25f, w * 0.25f), Offset(w * 0.8f, w * 0.45f), Offset(w * 0.35f, w * 0.85f))
-        glows.forEachIndexed { i, c -> drawCircle(c.copy(alpha = 0.8f), radius = w * 0.26f, center = spots[i]) }
-        drawCircle(accent, radius = w * 0.17f, center = Offset(w / 2, w / 2))
     }
 }
 

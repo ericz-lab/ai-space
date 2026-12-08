@@ -82,7 +82,7 @@ import kotlin.math.abs
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RootView(model: AppModel) {
-    AISpaceTheme(model.theme, model.appearance) {
+    AISpaceTheme(model.theme, model.appearance, model.themeAdjustments) {
         val t = AiTheme.tokens
         // Read so a change to the saved Spaces makes the view again (model.selected reads the store).
         val connections by model.store.connections.collectAsState()
