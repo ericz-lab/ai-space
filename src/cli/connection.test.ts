@@ -19,3 +19,22 @@ test("connection ls says which channels ride the mesh, and how", async () => {
   expect(r.out.find((l) => l.startsWith("c4 "))).toContain("down: the endpoint is not on the mesh");
   expect(r.out.find((l) => l.startsWith("c4 "))).not.toContain("mesh (");
 });
+
+test("connection ls says when a channel is on its fallback; create and fallback set it", async () => {
+  const connections = [
+    row({ id: "c1", remoteName: "hub", fallback: "https://space.example.com", via: "fallback", mesh: undefined }),
+    row({ id: "c2", remoteName: "seoul", fallback: "https://space.example.com", via: "endpoint", mesh: { node: "seoul", path: "direct" } }),
+  ];
+  const r = await runCli(["connection", "ls"], (t) => t.scripted.reply({ status: 200, body: { ok: true, spaceId: "s", connections } }));
+  expect(r.out.find((l) => l.startsWith("c1 "))).toContain("fallback (space.example.com)");
+  expect(r.out.find((l) => l.startsWith("c2 "))).toContain("mesh (direct)");
+  const made = await runCli(["connection", "create", "outgoing", "0d8c0000-0000-4000-8000-000000000000", "--endpoint", "http://hub.ts.internal:8700", "--fallback", "https://space.example.com", "--token-env", "HUB_ACCESS"]);
+  expect(made.code).toBe(0);
+  expect(made.calls[0]?.body).toMatchObject({ direction: "outgoing", url: "http://hub.ts.internal:8700", fallback: "https://space.example.com", tokenEnv: "HUB_ACCESS" });
+  const set = await runCli(["connection", "fallback", "c1", "https://space.example.com"]);
+  expect(set.calls[0]).toMatchObject({ method: "PATCH", url: expect.stringMatching(/\/api\/connections\/c1$/), body: { fallback: "https://space.example.com" } });
+  expect(set.out).toContain("connection c1 falls back to https://space.example.com");
+  const cleared = await runCli(["connection", "fallback", "c1", "--clear"]);
+  expect(cleared.calls[0]?.body).toEqual({ fallback: null });
+  expect((await runCli(["connection", "fallback", "c1"])).code).not.toBe(0);
+});
