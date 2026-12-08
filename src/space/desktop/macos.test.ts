@@ -221,8 +221,10 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
   test("probeHost on darwin: ScreenCaptureKit and VideoToolbox, the identity and the program named", async () => {
     const r = await runProbe(await binary());
     const p = await probeHost("darwin", process.env, { cacheDir: CACHE, requestPermissions: false });
-    expect(p.source).toBe("screencapturekit");
-    expect(p.encoder).toBe("videotoolbox");
+    // A Mac whose display is asleep lists no display: the probe then stops at "no display" and names no source.
+    if (r.displays) expect(p.source).toBe("screencapturekit");
+    if (r.displays) expect(p.encoder).toBe("videotoolbox");
+    else expect(p.missing.join(" ")).toContain("no display");
     expect(p.identity).toBe("helper");
     expect(p.program).toBe(HELPER_APP_NAME);
     expect(p.helperApp).toBe(join(CACHE, "AI Space Screen.app"));
@@ -232,8 +234,8 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     // "… permission for AI Space Screen", or "the helper was updated; allow AI Space Screen again" after a rebuild.
     const screenLine = p.missing.find((m) => m.includes("Screen & System Audio Recording"));
     const inputLine = p.missing.find((m) => m.includes("Privacy & Security → Accessibility"));
-    if (!r.screen) expect(screenLine).toMatch(new RegExp(`permission for ${HELPER_APP_NAME}|allow ${HELPER_APP_NAME} again`));
-    if (!r.input) expect(inputLine).toMatch(new RegExp(`permission for ${HELPER_APP_NAME}|allow ${HELPER_APP_NAME} again`));
+    if (r.displays && !r.screen) expect(screenLine).toMatch(new RegExp(`permission for ${HELPER_APP_NAME}|allow ${HELPER_APP_NAME} again`));
+    if (r.displays && !r.input) expect(inputLine).toMatch(new RegExp(`permission for ${HELPER_APP_NAME}|allow ${HELPER_APP_NAME} again`));
     expect(p.missing.join(" ")).not.toContain("for bun");
   }, 300_000);
 
