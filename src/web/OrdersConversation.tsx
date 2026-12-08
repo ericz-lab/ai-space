@@ -1,15 +1,15 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { parseResultHeader, type DelegationView } from "../space/agents/delegation-view.ts";
 import { stripStatus } from "../space/orders/status.ts";
 import { mdHtml } from "./chat-markdown.ts";
 import { historySteps, stepGroups } from "./chat-steps.ts";
 import { Glyph, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
-import { DelegationResult, DelegationStep, RunSteps, delegateName, isEnded, useScrollToWaiting } from "./ChatWork.tsx";
+import { DelegationResult, DelegationStep, RunSteps, isEnded, useScrollToWaiting } from "./ChatWork.tsx";
 import { type ModelChoice, dateTime, relTime } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
-import { Avatar, LeadChip, StatusGlyph } from "./OrdersBits.tsx";
+import { Avatar, LeadChip, StatusGlyph, useDelegateName } from "./OrdersBits.tsx";
 import { SayBox } from "./OrdersComposer.tsx";
-import { type ImportedTranscript, type Message, type OrderView, type TopicState, type TopicView, TOPIC_GLYPH, elapsed, leadOf, liveWords, nameIn, personWords, stepLine } from "./orders-rules.ts";
+import { type ImportedTranscript, type Message, type OrderView, type TopicState, type TopicView, TOPIC_GLYPH, elapsed, leadOf, liveWords, nameIn, personWords, stepLine, steeredOrders, isInterruptMark } from "./orders-rules.ts";
 import { type LiveRun, agentPath, historyBeforeRun, postAnswer } from "./run-follow.ts";
 
 /**
@@ -107,8 +107,8 @@ export function OrdersScroll({ resetKey, colRef, children }: { resetKey: string;
 }
 
 /** The person's words, right-aligned. */
-const PersonBubble = ({ text, note }: { text: string; note?: string }) => (
-  <div className={`orders-msg person${note ? " waiting" : ""}`}>
+const PersonBubble = ({ text, note, added }: { text: string; note?: string; added?: boolean }) => (
+  <div className={`orders-msg person${note ? (added ? " added" : " waiting") : ""}`}>
     {text}
     {note && <small>{note}</small>}
   </div>
@@ -116,6 +116,8 @@ const PersonBubble = ({ text, note }: { text: string; note?: string }) => (
 
 /** A restored message of the lead's conversation: the person's words, a delivered result, or the lead's steps. */
 function HistoryMessageView({ m, known }: { m: Message; known: DelegationView[] }) {
+  const { t } = useLang();
+  if (m.role === "user" && isInterruptMark(m.text)) return <p className="orders-quiet orders-stopped-mark">{t("orders.stoppedHere")}</p>;
   if (m.role === "user") return parseResultHeader(m.text) ? <div className="msg ai orders-ai"><DelegationResult text={m.text} /></div> : <PersonBubble text={personWords(m.text)} />;
   if (!m.steps?.length) return <div className="msg ai orders-ai"><div className="md" dangerouslySetInnerHTML={{ __html: mdHtml(stripStatus(m.text)) }} /></div>;
   return <div className="msg ai orders-ai">
@@ -205,6 +207,8 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
   const history = run.live ? historyBeforeRun(messages ?? [], run.message) : messages ?? [];
   // Waiting orders not queued are drawn as the person's bubbles; queued ones wait as chips over the box.
   const waiting = (orders ?? []).filter((o) => o.waiting && !o.queued);
+  // Orders added to a turn while it ran: the transcript does not hold them.
+  const steered = steeredOrders(history, orders ?? [], run.live ? { runId: topic.runId, message: run.message } : undefined);
   // Never blank: no transcript here, but the topic has orders: they and the lead's last words.
   const fallback = messages !== null && history.length === 0 && !run.live && !imported && (orders ?? []).some((o) => !o.waiting);
   const loading = messages === null && orders === null;
@@ -218,7 +222,8 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
       {warning}
       <OrdersScroll resetKey={`topic:${topic.id}`} colRef={root}>
         {err && <p className="orders-err">{err}</p>}
-        {topic.asking?.length ? (
+        {/* While the running turn shows its own approval or question card, that card is the question. */}
+        {topic.asking?.length && !(run.live && waits) ? (
           <div className="orders-asking" role="status">
             <StatusGlyph kind="needs" />
             <div>{topic.asking.map((a, i) => <p key={i}>{a}</p>)}</div>
@@ -226,7 +231,12 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
         ) : null}
         {loading && <p className="orders-quiet">{t("common.loading")}</p>}
         {imported && <ImportedView transcript={imported} />}
-        {history.map((m, i) => <HistoryMessageView key={i} m={m} known={known} />)}
+        {history.map((m, i) => (
+          <Fragment key={i}>
+            <HistoryMessageView m={m} known={known} />
+            {steered.after.get(i)?.map((o) => <PersonBubble key={`s${o.id}`} text={o.text} note={t("orders.steered")} added />)}
+          </Fragment>
+        ))}
         {fallback && (
           <>
             {(orders ?? []).filter((o) => !o.waiting).map((o) => <PersonBubble key={o.id} text={o.text} />)}
@@ -237,6 +247,7 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
         {run.live && (
           <>
             {run.message && (parseResultHeader(run.message) ? <div className="msg ai orders-ai"><DelegationResult text={run.message} /></div> : <PersonBubble text={personWords(run.message)} />)}
+            {steered.live.map((o) => <PersonBubble key={`s${o.id}`} text={o.text} note={t("orders.steered")} added />)}
             <div className="msg ai orders-ai">
               <RunSteps steps={run.steps} live={run.live} text={liveWords} onAnswer={(rid, decision, answers) => postAnswer(base, topic.runId!, rid, decision, answers).then((e) => (e === null ? null : t("chat.approval.failed", { error: e })))} />
               <div className="orders-live-foot">
@@ -272,6 +283,7 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
  */
 export function DelegationCentre({ topic, d, focusAt, onTopic, onChanged, head, warning }: { topic: TopicView; d: DelegationView; focusAt: number | null; onTopic: () => void; onChanged: () => void; head: HeadActions; warning?: ReactNode }) {
   const { t } = useLang();
+  const delegateName = useDelegateName();
   const root = useRef<HTMLDivElement>(null);
   useScrollToWaiting(root, focusAt, d.state === "waiting");
   const ended = isEnded(d);
@@ -330,7 +342,8 @@ export function NewCentre({ head, warning, composer, quick, onQuick, onExample, 
           <p className="orders-hero-blurb">{t(archivedEmpty ? "orders.emptyArchived" : "orders.hero.blurb")}</p>
           {composer}
           {quick.length > 1 && (
-            <div className="orders-hero-team" role="group" aria-label={t("orders.to")}>
+            <div className="orders-hero-team" role="group" aria-label={t("orders.hero.giveTo")}>
+              <span className="orders-hero-team-label" aria-hidden="true">{t("orders.hero.giveTo")}</span>
               {quick.map((q) => (
                 <button key={q.role} type="button" className={`orders-hero-to${q.on ? " on" : ""}`} aria-pressed={q.on} onClick={() => onQuick(q.role)}>
                   <Avatar name={q.name} size="sm" />

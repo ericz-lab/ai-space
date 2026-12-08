@@ -1,10 +1,10 @@
-import { useState, type RefObject } from "react";
+import { useContext, useState, type RefObject } from "react";
 import { Glyph } from "./ChatToolRow.tsx";
-import { FullMark, delegateName } from "./ChatWork.tsx";
+import { FullMark } from "./ChatWork.tsx";
 import { dateTime } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
-import { Avatar, StatusGlyph } from "./OrdersBits.tsx";
-import { DELEGATION_GLYPH, DIRECTOR_AGENT, EARLIER_FOLD, TOPIC_GLYPH, type OrdersView, type SeenRecord, type Selection, type TopicView, endedSplit, isUnread, leadOf, nameIn, runningDelegations, searchTopics, shortAgo, topicGroups, topicLine } from "./orders-rules.ts";
+import { Avatar, StatusGlyph, TeamContext } from "./OrdersBits.tsx";
+import { DELEGATION_GLYPH, delegateLabel, DIRECTOR_AGENT, EARLIER_FOLD, TOPIC_GLYPH, type OrdersView, type SeenRecord, type Selection, type TopicView, endedSplit, isUnread, leadOf, nameIn, runningDelegations, searchTopics, shortAgo, topicGroups, topicLine } from "./orders-rules.ts";
 
 /**
  * The Orders window's left column (docs/orders.md#the-command-desk-page-as-built): the title, the
@@ -41,6 +41,7 @@ export default function OrdersList({ topics, err, selection, onSelect, archived,
   searchRef?: RefObject<HTMLInputElement | null>;
 }) {
   const { lang, t } = useLang();
+  const members = useContext(TeamContext);
   const [showEarlier, setShowEarlier] = useState(false);
   const current = (on: boolean) => (on ? ("true" as const) : undefined);
   const topicsOn = view === "topics" && !settingsOn;
@@ -48,7 +49,7 @@ export default function OrdersList({ topics, err, selection, onSelect, archived,
   const row = (tp: TopicView) => {
     const on = topicsOn && selection?.kind === "topic" && selection.topic === tp.id;
     const unread = !!seen && isUnread(seen, tp) && !on;
-    const line = topicLine(tp, lang);
+    const line = topicLine(tp, lang, members);
     const lead = leadOf(tp);
     return (
       <div key={tp.id} className="orders-group-item">
@@ -78,7 +79,7 @@ export default function OrdersList({ topics, err, selection, onSelect, archived,
           return (
             <button key={d.id} type="button" className={`orders-nav orders-sub ${d.state}${dOn ? " on" : ""}`} aria-current={current(dOn)} title={t(`dlg.state.${d.state}`)} onClick={() => onSelect({ kind: "delegation", topic: tp.id, delegation: d.id })}>
               <StatusGlyph kind={DELEGATION_GLYPH[d.state]} label={t(`dlg.state.${d.state}`)} />
-              <span className="orders-nav-name">{delegateName(d)}</span>
+              <span className="orders-nav-name">{delegateLabel(lang, members, d)}</span>
               {d.to.machine && <small className="orders-sub-machine">{d.to.machine}</small>}
             </button>
           );

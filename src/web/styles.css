@@ -2487,7 +2487,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .tasks.orders .inbox-pill { display: inline-flex; align-items: center; gap: 5px; }
 .tasks.orders :is(button, a, input, select, textarea):focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .orders-side, .orders-main, .orders-rail { flex-direction: column; min-width: 0; min-height: 0; }
-.orders-side { display: flex; flex: 0 0 272px; gap: 6px; padding: 10px; box-sizing: border-box; border-right: 1px solid var(--hairline); background: color-mix(in srgb, var(--text) 3%, transparent); }
+.orders-side { container: orders-side / inline-size; display: flex; flex: 0 0 272px; gap: 6px; padding: 10px; box-sizing: border-box; border-right: 1px solid var(--hairline); background: color-mix(in srgb, var(--text) 3%, transparent); }
 .orders-main { display: flex; flex: 1; position: relative; background: color-mix(in srgb, var(--solid) 82%, transparent); }
 /* Narrower than three columns: the rail lies over the centre while it is open. */
 .orders-rail { display: none; background: var(--solid); }
@@ -2531,6 +2531,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   background: transparent; color: var(--muted); cursor: pointer; transition: background 0.12s ease-out, color 0.12s ease-out;
 }
 .orders-iconbtn:hover, .orders-iconbtn.on { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
+.orders-stopped-mark { text-align: center; }
 .orders-quiet { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .orders-linkbtn { border: 0; background: none; padding: 0 0 0 6px; font: inherit; font-size: 12px; color: var(--link); cursor: pointer; }
 .orders-linkbtn:hover { text-decoration: underline; }
@@ -2546,11 +2547,13 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-side-head b { flex: 1; font-size: 16px; font-weight: 700; }
 .orders-seg { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: color-mix(in srgb, var(--text) 6%, transparent); }
 .orders-seg button {
-  flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; padding: 0 6px; border: 0; border-radius: 7px;
+  flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; padding: 0 8px; border: 0; border-radius: 7px;
   background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background 0.12s ease-out, color 0.12s ease-out;
 }
 .orders-seg button svg { flex: none; }
 .orders-seg button:hover { color: var(--text); }
+/* Too narrow for icon and word in each segment: the words stay. */
+@container orders-side (max-width: 330px) { .orders-seg button svg { display: none; } }
 .orders-seg button.on { background: var(--solid); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px var(--shadow-color), 0 0 0 1px var(--hairline); }
 .orders-new {
   display: flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 10px; cursor: pointer;
@@ -2634,6 +2637,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-msg { font-size: 13px; line-height: 1.55; padding: 8px 12px; border-radius: 14px; overflow-wrap: anywhere; }
 .orders-msg.person { align-self: flex-end; max-width: 80%; white-space: pre-wrap; background: color-mix(in srgb, var(--text) 7%, transparent); }
 .orders-msg.person.waiting { background: none; border: 1px dashed color-mix(in srgb, var(--text) 22%, transparent); }
+.orders-msg.person.added small { display: block; margin-top: 2px; text-align: right; font-size: 11px; color: var(--muted); }
 .orders-msg.person.waiting small { display: block; margin-top: 2px; text-align: right; font-size: 11px; color: var(--muted); }
 .orders-imported { display: flex; flex-direction: column; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--hairline); }
 .orders-imported > summary { cursor: pointer; font-size: 13px; color: var(--muted, inherit); }
@@ -2770,7 +2774,8 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-hero-title { margin: 0; text-align: center; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
 .orders-hero-blurb { margin: 0 auto 6px; max-width: 520px; text-align: center; font-size: 14px; line-height: 1.55; color: var(--muted); }
 .orders-hero .orders-compose { padding: 0; max-width: none; }
-.orders-hero-team { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.orders-hero-team { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
+.orders-hero-team-label { font-size: 12px; color: var(--muted); margin-right: 2px; }
 .orders-hero-to {
   display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 6px; border-radius: 999px; cursor: pointer;
   border: 1px solid color-mix(in srgb, var(--text) 12%, transparent); background: transparent; color: var(--text); font: inherit; font-size: 12px;
@@ -2864,7 +2869,8 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-work-topic { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
 .orders-work-state { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .orders-work-line { min-width: 0; font-size: 12px; line-height: 1.45; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
-.orders-work-line.needs { padding: 4px 8px; border-radius: 6px; color: var(--text); background: color-mix(in srgb, var(--warning) 12%, transparent); }
+/* Padding would show a sliver of the next line under the clamp: the vertical room is a transparent border the background fills. */
+.orders-work-line.needs { -webkit-line-clamp: 3; padding: 0 8px; border-block: 4px solid transparent; border-radius: 6px; color: var(--text); background: color-mix(in srgb, var(--warning) 12%, transparent); }
 .orders-work-line.working { -webkit-line-clamp: 1; font: 11px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted); }
 .orders-work-line.done { color: var(--muted); }
 .orders-work-stop {

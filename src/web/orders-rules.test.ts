@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import type { ChatStep } from "./chat-steps.ts";
-import { atMatches, atQuery, boardCards, boardCounts, defaultTopic, elapsed, emptySeen, endedSplit, featuresOf, firstWords, isUnread, leadRuntime, liveKeys, markSeen, memberState, neighbourTopic, nextNeedsYou, orderDelegations, parseSeen, resolveSelection, resultLine, runningDelegations, searchTopics, SEEN_MAX, sendWhen, shortAgo, slashMatches, slashQuery, slashWithText, stepLine, topicGroups, topicLine, type TopicView } from "./orders-rules.ts";
+import { plainWords, isInterruptMark, steeredOrders, atMatches, delegateLabel, memberName, atQuery, boardCards, boardCounts, defaultTopic, elapsed, emptySeen, endedSplit, featuresOf, firstWords, isUnread, leadRuntime, liveKeys, markSeen, memberState, neighbourTopic, nextNeedsYou, orderDelegations, parseSeen, resolveSelection, resultLine, runningDelegations, searchTopics, SEEN_MAX, sendWhen, shortAgo, slashMatches, slashQuery, slashWithText, stepLine, topicGroups, topicLine, type TopicView } from "./orders-rules.ts";
 
 let next = 0;
 const dlg = (over: Partial<DelegationView> = {}): DelegationView => ({
@@ -216,4 +216,42 @@ test("the board: delegations by state, a topic's lead turn only when no delegati
   expect(memberState("space/director", cards)).toEqual({ state: "needs", n: 1 });
   expect(memberState("space/nobody", cards)).toEqual({ state: "idle", n: 0 });
   expect([...liveKeys(cards, 1)]).toEqual(["t4"]);
+});
+
+test("a member's name is the current team's, localized, by role; else the stored title", () => {
+  const team = [{ role: "engineer", title: "Engineer", i18n: { zh: { title: "工程师" } } }];
+  expect(memberName("zh", team, "engineer", "Engineer")).toBe("工程师");
+  expect(memberName("en", team, "engineer", "Old name")).toBe("Engineer");
+  expect(memberName("zh", team, "gone", "Gone")).toBe("Gone");
+  expect(memberName("zh", team, "", "Nobody")).toBe("Nobody");
+  expect(delegateLabel("zh", team, dlg())).toBe("工程师");
+  expect(delegateLabel("zh", [], dlg())).toBe("Engineer");
+  expect(delegateLabel("zh", [], dlg({ to: { agent: "space/x", role: "", title: "", machine: "", session: null, runId: null } }))).toBe("space/x");
+  expect(topicLine(topic(9, "working", "2026-12-01T10:00:00Z", [dlg()]), "zh", team).text).toBe("工程师 正在处理");
+});
+
+test("orders added to a running turn, which the transcript lacks, are placed after the message that started it", () => {
+  const order = (id: number, text: string, runId: string | null, over: Record<string, unknown> = {}) => ({ id, label: `Order #${id}`, topic: 2, text, via: "type", createdAt: "2026-12-01T10:00:00Z", routedBy: "person", waiting: false, runId, ...over });
+  const history = [
+    { role: "user" as const, text: "〔Order #7〕\nRun the ping" }, { role: "ai" as const, text: "finished steered" },
+    { role: "user" as const, text: "Reply one.\n\nReply two." }, { role: "ai" as const, text: "one two" },
+  ];
+  const orders = [order(7, "Run the ping", "r1"), order(8, "Also say steered", "r1"), order(9, "Reply one.", "r2"), order(10, "Reply two.", "r2"), order(11, "Lost", "r9"), order(12, "Still queued", null, { waiting: true, queued: true })];
+  const s = steeredOrders(history, orders);
+  expect([...s.after.entries()].map(([i, os]) => [i, os.map((o) => o.id)])).toEqual([[0, [8]]]);
+  expect(s.live).toEqual([]);
+  // The turn running now: its added orders, not the one that started it.
+  const live = steeredOrders(history.slice(0, 2), [...orders.slice(0, 2), order(13, "Start", "r3"), order(14, "Steer now", "r3")], { runId: "r3", message: "Start" });
+  expect(live.live.map((o) => o.id)).toEqual([14]);
+});
+
+test("the runtime's stop marker is not the person's message", () => {
+  expect(isInterruptMark("[Request interrupted by user for tool use]")).toBe(true);
+  expect(isInterruptMark("[Request interrupted by user]")).toBe(true);
+  expect(isInterruptMark("Please [Request interrupted by user] this")).toBe(false);
+});
+
+test("a Markdown plan as a question reads as plain words", () => {
+  expect(plainWords("# Plan: add a line\n\n## Context\nThe **request** is `x`.\n- one\n- two")).toBe("Plan: add a line Context The request is x. one two");
+  expect(topicLine({ ...topic(1, "needs-you", "2026-12-01T10:00:00Z"), asking: ["# Plan ## Context more"] }, "en").text).toBe("Plan Context more");
 });

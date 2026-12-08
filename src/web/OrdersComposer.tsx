@@ -269,8 +269,8 @@ export function Composer(p: ComposerProps) {
       className={`orders-pill-mode${p.mode.value === "plan" ? " lit" : ""}`}
       title={p.mode.can ? undefined : t("orders.mode.cannot")}
       items={[
-        { key: "default", label: t("orders.mode.default"), hint: t("orders.mode.defaultHint"), selected: p.mode.value !== "plan" },
-        { key: "plan", label: t("orders.mode.plan"), hint: p.mode.can ? t("orders.mode.planHint") : t("orders.mode.cannot"), disabled: !p.mode.can, selected: p.mode.value === "plan" },
+        { key: "default", label: t("orders.mode.pill"), hint: t("orders.mode.defaultHint"), selected: p.mode.value !== "plan" },
+        { key: "plan", label: t("orders.mode.pillPlan"), hint: p.mode.can ? t("orders.mode.planHint") : t("orders.mode.cannot"), disabled: !p.mode.can, selected: p.mode.value === "plan" },
       ]}
       onPick={(k) => p.mode!.onChange(k === "plan" ? "plan" : null)}
       foot={[inTopic ? t("orders.model.nextTurn") : t("orders.mode.newNote")]}

@@ -49,6 +49,19 @@ export const leadOf = (topic: Pick<TopicView, "lead">): LeadView => topic.lead ?
 /** A member's or a lead's name in the panel's language. */
 export const nameIn = (lang: Lang, x: { title: string; i18n?: { zh?: { title?: string } } }) => (lang === "zh" && x.i18n?.zh?.title) || x.title;
 /** Whether a member runs on another machine (`<peer>/<app>/<agent>`), and which. */
+/**
+ * A member's name in the language, looked up by role in the current team (so a delegation or a
+ * topic stored with the English title is drawn as 工程师 in Chinese), else the stored name.
+ */
+export function memberName(lang: Lang, members: readonly { role: string; title: string; i18n?: { zh?: { title?: string } } }[], role: string, fallback: string): string {
+  const m = role ? members.find((x) => x.role === role) : undefined;
+  return m ? nameIn(lang, m) : fallback;
+}
+
+/** A delegate's name: the team member's, localized, else the delegation's stored title, role or agent. */
+export const delegateLabel = (lang: Lang, members: Parameters<typeof memberName>[1], d: Pick<DelegationView, "to">) =>
+  memberName(lang, members, d.to.role, d.to.title || d.to.role || d.to.agent);
+
 export const machineOf = (agent: string) => (agent.split("/").length === 3 ? agent.split("/")[0]! : "");
 
 /** The left column's groups, in this order. */
@@ -130,6 +143,15 @@ export function firstWords(text: string): string {
   return line.trim().replace(/^(?:#{1,6}\s+|[-*+]\s+|>\s*)/, "").replace(/\*\*|__|`/g, "").trim();
 }
 
+/** A question or a plan as plain words on one line: Markdown's heading, list and emphasis marks taken out (a lead's asking is often a Markdown plan). */
+export function plainWords(text: string): string {
+  return text
+    .replace(/(^|\s)(?:#{1,6}|[-*+]|>)\s+/g, "$1")
+    .replace(/\*\*|__|`/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** A run's latest step as one line: a tool's or an approval's name, else the first line of its text. */
 export function stepLine(steps: ChatStep[]): string {
   for (let i = steps.length - 1; i >= 0; i--) {
@@ -184,6 +206,43 @@ export function markSeen(seen: SeenRecord, topic: Pick<TopicView, "id" | "lastAc
   return { ...seen, topics };
 }
 
+/** The marker a runtime writes as the person's message when a turn was stopped ("[Request interrupted by user…]"): not the person's words. */
+export const isInterruptMark = (text: string) => /^\[Request interrupted by user[^\]]*\]$/.test(text.trim());
+
+// ---------------------------------------------------------------- orders added to a running turn
+
+const flat = (s: string) => personWords(s).replace(/\s+/g, " ").trim();
+
+/**
+ * The orders added to a running turn (steered, or sent now from the queue) that the transcript
+ * does not hold: a runtime takes them into the turn without writing them as the person's message,
+ * so the page draws them itself. `after` maps the index of the history's user message that started
+ * their turn (an order of the same run the transcript holds) to them; `live` are those of the turn
+ * running now, apart from the message that started it.
+ */
+export function steeredOrders(history: Message[], orders: OrderView[], live?: { runId: string | null; message: string | null }): { after: Map<number, OrderView[]>; live: OrderView[] } {
+  const users = history.map((m, i) => (m.role === "user" ? { i, text: flat(m.text) } : null)).filter((x): x is { i: number; text: string } => !!x);
+  const holds = (o: OrderView) => users.filter((u) => flat(o.text) && u.text.includes(flat(o.text))).map((u) => u.i);
+  const byRun = new Map<string, OrderView[]>();
+  for (const o of orders) if (o.runId && !o.waiting && !o.queued) byRun.set(o.runId, [...(byRun.get(o.runId) ?? []), o]);
+  const after = new Map<number, OrderView[]>();
+  const liveOut: OrderView[] = [];
+  for (const [runId, group] of byRun) {
+    const missing = group.filter((o) => !holds(o).length);
+    if (!missing.length) continue;
+    if (live?.runId && runId === live.runId) {
+      const started = flat(live.message ?? "");
+      liveOut.push(...missing.filter((o) => !(started && started.includes(flat(o.text)))));
+      continue;
+    }
+    const anchors = group.flatMap(holds);
+    if (!anchors.length) continue;
+    const at = Math.max(...anchors);
+    after.set(at, [...(after.get(at) ?? []), ...missing]);
+  }
+  return { after, live: liveOut };
+}
+
 // ---------------------------------------------------------------- search and moving through the list
 
 /** The topics whose title or summary holds every word of the query, any case; all for an empty query. */
@@ -219,11 +278,11 @@ export function nextNeedsYou(topics: TopicView[], current: number | null): numbe
 // ---------------------------------------------------------------- a row's second line and short times
 
 /** A topic row's second line: what it asks, who works on it, or how it ended, in a few words. */
-export function topicLine(topic: TopicView, lang: Lang): { kind: "asking" | "working" | "ended"; text: string } {
-  if (topic.state === "needs-you") return { kind: "asking", text: clip(topic.asking?.[0] ?? firstWords(topic.summary), 120) };
+export function topicLine(topic: TopicView, lang: Lang, members: Parameters<typeof memberName>[1] = []): { kind: "asking" | "working" | "ended"; text: string } {
+  if (topic.state === "needs-you") return { kind: "asking", text: clip(topic.asking?.[0] ? plainWords(topic.asking[0]) : firstWords(topic.summary), 120) };
   if (topic.state === "working") {
     const d = runningDelegations(topic)[0];
-    const who = d ? d.to.title || d.to.role || d.to.agent : nameIn(lang, leadOf(topic));
+    const who = d ? delegateLabel(lang, members, d) : nameIn(lang, leadOf(topic));
     return { kind: "working", text: translate(lang, "orders.row.working", { who }) };
   }
   return { kind: "ended", text: clip(firstWords(stripStatus(topic.summary)), 120) };

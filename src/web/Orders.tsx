@@ -4,7 +4,7 @@ import { Glyph } from "./ChatToolRow.tsx";
 import { FullMark } from "./ChatWork.tsx";
 import { type ModelChoice, getJson, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
-import { ConfirmButton } from "./OrdersBits.tsx";
+import { ConfirmButton, TeamContext } from "./OrdersBits.tsx";
 import OrdersBoard from "./OrdersBoard.tsx";
 import { Composer, type ComposerProps, type ModelPick, type ToOption, optionLabel } from "./OrdersComposer.tsx";
 import { DelegationCentre, NewCentre, OrdersHead, TopicCentre, type HeadActions, type ModelsView } from "./OrdersConversation.tsx";
@@ -370,9 +370,10 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
     void sendJson<TeamView>("PUT", "/api/team", { members: [{ role: m.role, permission: p }] })
       .then((d) => { setTeam(d); setPermErr(""); void load(); })
       .catch((e) => setPermErr(t("chat.permTeamFailed", { error: (e as Error).message })));
-  const permPick = (role: string, fallback: Permission, name: string) => {
+  // `current`: the permission as the last poll gave it (a topic's lead), newer than the team read when the window opened.
+  const permPick = (role: string, current: Permission | undefined, name: string) => {
     const m = memberOf(role);
-    return m ? { value: m.permission, name, onChange: setPermission(m), error: permErr } : { value: fallback, name, onChange: () => {}, readOnly: true };
+    return m ? { value: current ?? m.permission, name, onChange: setPermission(m), error: permErr } : { value: current ?? "ask", name, onChange: () => {}, readOnly: true };
   };
   const toOptions: ToOption[] = members.map((m) => ({ role: m.role, title: m.title, i18n: m.i18n, agent: m.agent, machine: machineOf(m.agent), director: m.agent === DIRECTOR_AGENT, enabled: m.enabled }));
   const directorDefault = (): string => {
@@ -450,7 +451,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
       mode: { value: feats.plan ? newMode : null, can: feats.plan, onChange: setNewMode },
       model: models ? { value: chosenModel, onChange: (v) => { setNewModel(v); saveNewModel(v); }, options: models.options, defaultName: memberDefault(m), notes: [t("orders.model.newNote")] } : undefined,
       effort: feats.effort ? { value: newEffort, onChange: setNewEffort } : null,
-      permission: m ? permPick(m.role, m.permission, name) : null,
+      permission: m ? permPick(m.role, undefined, name) : null,
       onCommand: command,
       onSent: (id) => { if (id) select({ kind: "topic", topic: id }); void load(); },
       seed,
@@ -489,6 +490,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   );
 
   return (
+    <TeamContext.Provider value={members}>
     <div className={`overlay${open ? "" : " off"}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
       <OrdersLayout
         winRef={win}
@@ -497,10 +499,11 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
         railOver={railOver}
         side={<OrdersList topics={list?.topics ?? null} err={err} selection={sel} onSelect={select} archived={archived} onArchived={setArchived} sorting={list?.sorting ?? 0} settingsOn={showSettings} onSettings={() => setShowSettings((s) => !s)} onClose={onClose} view={view} onView={setView} seen={seen} query={query} onQuery={setQuery} searchRef={search} />}
         main={main}
-        rail={hasRail && topic ? <OrdersRail topic={topic} delegations={shownDelegations} orders={data.orders} picked={delegation?.id ?? null} onPick={(id) => select({ kind: "delegation", topic: topic.id, delegation: id })} act={data.act} onChanged={load} err={data.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} /> : null}
+        rail={hasRail && topic ? <OrdersRail topic={topic} delegations={shownDelegations} orders={data.orders} picked={delegation?.id ?? null} onPick={(id) => select({ kind: "delegation", topic: topic.id, delegation: id })} act={data.act} onChanged={load} err={data.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} modelName={team?.options.find((o) => o.value === topic.model)?.model} /> : null}
         overlay={help ? <ShortcutSheet onClose={() => setHelp(false)} /> : null}
       />
     </div>
+    </TeamContext.Provider>
   );
 }
 

@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from "react";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import { Glyph } from "./ChatToolRow.tsx";
-import { FullMark, delegateName, isEnded } from "./ChatWork.tsx";
+import { FullMark, isEnded } from "./ChatWork.tsx";
 import { dateTime, relTime, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
-import { Avatar, ConfirmButton, LeadChip, StatusGlyph } from "./OrdersBits.tsx";
+import { Avatar, ConfirmButton, LeadChip, StatusGlyph, useDelegateName } from "./OrdersBits.tsx";
 import { DELEGATION_GLYPH, type OrderView, type TopicView, leadOf, orderDelegations, resultLine, stepLine } from "./orders-rules.ts";
 import { chatHref } from "./panel-link.ts";
 import { agentPath, useLiveRun } from "./run-follow.ts";
@@ -45,7 +45,7 @@ function RailCard({ id, title, count, folded, onFold, children }: { id: string; 
   );
 }
 
-export default function OrdersRail({ topic, delegations, orders, picked, onPick, act, onChanged, err, onHide, onRename, renameAt }: {
+export default function OrdersRail({ topic, delegations, orders, picked, onPick, act, onChanged, err, onHide, onRename, renameAt, modelName }: {
   topic: TopicView;
   delegations: DelegationView[];
   orders: OrderView[] | null;
@@ -61,6 +61,8 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
   onRename?: () => void;
   /** `/rename` from the box: start renaming, once per value. */
   renameAt?: number;
+  /** The topic's model by name ("haiku"), as the box's pill names it. */
+  modelName?: string;
 }) {
   const { lang, t } = useLang();
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -134,7 +136,7 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
             <dt>{t("orders.fact.lead")}</dt>
             <dd><LeadChip lead={lead} showFull={false} /></dd>
             <dt>{t("orders.team.model")}</dt>
-            <dd>{topic.model ?? t("orders.model.default")}{topic.runtime ? <small> · {topic.runtime}</small> : null}</dd>
+            <dd>{topic.model ? modelName ?? topic.model : t("orders.model.default")}{topic.runtime ? <small> · {topic.runtime}</small> : null}</dd>
             <dt>{t("orders.mode")}</dt>
             <dd>{topic.mode === "plan" ? t("orders.mode.plan") : t("orders.mode.default")}</dd>
             <dt>{t("orders.effort")}</dt>
@@ -168,6 +170,7 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
 /** One delegation as a card: who, where, its state, what it asks, and one line of its work (followed while it runs) or its result. */
 export function DelegationCard({ d, on, onPick, onChanged }: { d: DelegationView; on: boolean; onPick: () => void; onChanged: () => void }) {
   const { lang, t } = useLang();
+  const delegateName = useDelegateName();
   const ended = isEnded(d);
   const run = useLiveRun(agentPath(d.to.agent, d.to.machine), d.to.runId, !ended, onChanged);
   const line = ended ? resultLine(d) : stepLine(run.steps);

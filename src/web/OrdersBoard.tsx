@@ -1,10 +1,10 @@
-import { FullMark, delegateName } from "./ChatWork.tsx";
+import { FullMark } from "./ChatWork.tsx";
 import { Glyph } from "./ChatToolRow.tsx";
 import { dateTime, sendJson } from "./api.ts";
 import { useLang } from "./i18n.ts";
-import { Avatar, ConfirmButton, StatusGlyph } from "./OrdersBits.tsx";
+import { Avatar, ConfirmButton, StatusGlyph, useDelegateName } from "./OrdersBits.tsx";
 import { type HeadActions, OrdersHead } from "./OrdersConversation.tsx";
-import { type BoardCard, type BoardColumn, DELEGATION_GLYPH, KEY, type Member, TOPIC_GLYPH, type TopicView, boardCards, boardCounts, elapsed, firstWords, leadOf, liveKeys, machineOf, memberState, nameIn, resultLine, shortAgo, stepLine } from "./orders-rules.ts";
+import { type BoardCard, type BoardColumn, DELEGATION_GLYPH, KEY, type Member, TOPIC_GLYPH, type TopicView, boardCards, boardCounts, elapsed, firstWords, leadOf, liveKeys, machineOf, plainWords, memberState, nameIn, resultLine, shortAgo, stepLine } from "./orders-rules.ts";
 import { agentPath, stopRunAt, useLiveRun } from "./run-follow.ts";
 
 /**
@@ -100,6 +100,7 @@ export default function OrdersBoard({ topics, members, head, onOpenTopic, onOpen
 /** One unit of work: who, the topic, its state and time, one line of what it does, asks or gave, Stop while it runs. */
 function WorkCard({ card, live, now, onOpen, onChanged, lang }: { card: BoardCard; live: boolean; now: number; onOpen: () => void; onChanged: () => void; lang: "en" | "zh" }) {
   const { t } = useLang();
+  const delegateName = useDelegateName();
   const d = card.kind === "delegation" ? card.delegation : null;
   const tp = card.topic;
   const lead = leadOf(tp);
@@ -113,7 +114,7 @@ function WorkCard({ card, live, now, onOpen, onChanged, lang }: { card: BoardCar
   const stateWords = d ? t(`dlg.state.${d.state}`) : t(tp.state === "needs-you" ? "orders.needsYou" : tp.state === "working" ? "orders.working" : tp.state === "failed" ? "orders.failed" : "orders.done");
   const full = d ? d.permission === "full" : !!tp.full;
   const line =
-    card.column === "needs" ? (d ? d.asking[0] : tp.asking?.[0] ?? firstWords(tp.summary)) ?? "" :
+    card.column === "needs" ? plainWords((d ? d.asking[0] : tp.asking?.[0] ?? firstWords(tp.summary)) ?? "") :
     card.column === "working" ? (live ? stepLine(run.steps) : "") :
     d ? resultLine(d) : firstWords(tp.summary);
   const stop = () => {

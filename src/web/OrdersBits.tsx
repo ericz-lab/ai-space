@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import type { DelegationView } from "../space/agents/delegation-view.ts";
 import { Glyph } from "./ChatToolRow.tsx";
 import { FullMark } from "./ChatWork.tsx";
 import { useLang } from "./i18n.ts";
-import { type Glyphish, type LeadView, monogram, nameIn } from "./orders-rules.ts";
+import { type Glyphish, type LeadView, type Member, delegateLabel, monogram, nameIn } from "./orders-rules.ts";
 
 /**
  * The Orders window's small shared pieces (docs/orders.md#the-command-desk-page-as-built): the one
@@ -10,6 +11,16 @@ import { type Glyphish, type LeadView, monogram, nameIn } from "./orders-rules.t
  * native confirm(), and the quiet pill with a menu that opens upward (the composer's To, Mode,
  * Model, Effort and Permission, the schedule form's pickers).
  */
+
+/** The current team, for drawing members' names in the page's language (`delegateLabel`). */
+export const TeamContext = createContext<Member[]>([]);
+
+/** A delegate's name as the page draws it: the team member's localized title, else the stored one. */
+export function useDelegateName(): (d: Pick<DelegationView, "to">) => string {
+  const { lang } = useLang();
+  const members = useContext(TeamContext);
+  return (d) => delegateLabel(lang, members, d);
+}
 
 const GLYPH_KEY = { working: "orders.working", needs: "orders.needsYou", done: "orders.done", failed: "orders.failed", idle: "orders.idle" } as const;
 

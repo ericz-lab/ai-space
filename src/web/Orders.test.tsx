@@ -12,6 +12,7 @@ import OrdersSchedules, { type ScheduleView } from "./OrdersSchedules.tsx";
 import type { ModelChoice } from "./api.ts";
 import OrdersList from "./OrdersList.tsx";
 import OrdersRail from "./OrdersRail.tsx";
+import { TeamContext } from "./OrdersBits.tsx";
 import type { Member, Selection, TopicView } from "./orders-rules.ts";
 
 const view = (id: number, over: Partial<DelegationView> = {}): DelegationView => ({
@@ -75,6 +76,15 @@ test("unread rows are bold with a dot; a member-led topic shows its lead; search
   const found = list(null, "en", { query: "header" });
   expect([...found.matchAll(/orders-nav-name">([^<]+)</g)].map((m) => m[1])).toEqual(["Header fix", "Engineer"]);
   expect(list(null, "en", { query: "zzz" })).toContain("No topic matches");
+});
+
+test("delegates are named by the current team in the page's language", () => {
+  const team = [{ role: "engineer", title: "Engineer", i18n: { zh: { title: "工程师" } }, agent: "space/engineer", summary: "", model: null, permission: "edit" as const, enabled: true, builtin: true, updatedAt: "" }];
+  const html = renderToStaticMarkup(h(LangContext.Provider, { value: "zh" }, h(TeamContext.Provider, { value: team },
+    h(OrdersList, { topics, err: "", selection: null, onSelect: noop, archived: false, onArchived: noop, sorting: 0, settingsOn: false, onSettings: noop, onClose: noop }))));
+  const rows = [...html.matchAll(/orders-nav-name">([^<]+)</g)].map((m) => m[1]);
+  expect(rows).toEqual(["Logs", "designer", "Header fix", "工程师", "Old work"]);
+  expect(html).toContain("工程师 正在处理");
 });
 
 test("the selected row is marked current: a topic, a nested delegation, or New order", () => {
@@ -184,7 +194,9 @@ test("each pill opens its menu upward as a listbox with numbered options; Permis
   expect(to).toMatch(/role="option" aria-selected="true"[^>]*>.*Director/);
   // A member on another machine is listed greyed.
   expect(to).toMatch(/role="option" aria-selected="false" disabled=""[^>]*>.*Builder/);
-  expect(box({ initialPill: "mode" })).toContain("read-only until you approve a plan");
+  const mode = box({ initialPill: "mode" });
+  // The menu names its choices as the pill does.
+  expect([...mode.matchAll(/orders-menu-label">([^<]+)</g)].map((m) => m[1])).toEqual(["Default mode", "Plan mode"]);
   const model = box({ initialPill: "model" });
   expect([...model.matchAll(/orders-menu-head">([^<]+)</g)].map((m) => m[1])).toEqual(["claude", "codex"]);
   expect(model).toMatch(/disabled="" class="orders-menu-opt"><span class="orders-menu-label">sol<\/span><small>Intermediate · not signed in<\/small>/);
@@ -249,6 +261,7 @@ test("New order is a hero: the question, the box, the team as quick To chips and
   expect(html).toContain("BOX");
   expect(html).toMatch(/orders-hero-to on" aria-pressed="true"[^>]*>.*总管/);
   expect(html.match(/orders-hero-ex"/g)).toHaveLength(4);
+  expect(html).toContain(`orders-hero-team-label" aria-hidden="true">交给<`);
 });
 
 const members: Member[] = [
