@@ -2892,7 +2892,6 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-pill.fixed { cursor: default; color: var(--text); }
 .orders-pill-chev { opacity: 0.7; }
 .orders-pill-mode.lit .orders-pill, .orders-pill.lit { color: var(--link); background: color-mix(in srgb, var(--link) 10%, transparent); }
-.orders-pill-perm.full .orders-pill { color: var(--tone-warning); }
 .orders-menu {
   position: absolute; z-index: 6; bottom: calc(100% + 8px); left: 0; width: min(300px, calc(100vw - 48px)); max-height: 360px; overflow: auto;
   box-sizing: border-box; padding: 4px; background: var(--solid); border: 1px solid var(--hairline); border-radius: 12px; box-shadow: var(--shadow);
