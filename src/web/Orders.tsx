@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import { Glyph } from "./ChatToolRow.tsx";
-import { FullMark } from "./ChatWork.tsx";
+import { FullMark, isEnded } from "./ChatWork.tsx";
 import { type ModelChoice, getJson, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { ConfirmButton, TeamContext } from "./OrdersBits.tsx";
@@ -14,7 +14,7 @@ import OrdersSchedules from "./OrdersSchedules.tsx";
 import { type ChatFeatures, DIRECTOR_AGENT, type ImportedTranscript, type Member, type Message, type OrderView, type OrdersView, type Permission, SEEN_KEY, type SeenRecord, type Selection, type SlashCommand, type TopicView, defaultTopic, featuresOf, leadOf, leadRuntime, machineOf, markSeen, nameIn, neighbourTopic, nextNeedsYou, parseSeen, resolveSelection } from "./orders-rules.ts";
 import { usePage } from "./page-context.ts";
 import { pollWhileVisible } from "./poll.ts";
-import { agentPath, stopRunAt, useLiveRun } from "./run-follow.ts";
+import { type LiveRun, agentPath, stopRunAt, useLiveRun } from "./run-follow.ts";
 
 // Orders window (docs/orders.md#the-page and #the-command-desk-page-as-built): every order the person
 // gave, by topic, laid out as an agent command desk.
@@ -105,6 +105,34 @@ function useTopicData(topic: TopicView | null, onChanged: () => void) {
   useEffect(load, [id, topic?.lastActiveAt, topic?.state, topic?.sessionId, topic?.queued]);
   const act = (p: Promise<unknown>) => p.then(() => { setActErr(""); onChanged(); load(); }).catch((e) => setActErr(String((e as Error).message || e)));
   return { orders, delegations, messages, imported, err, setErr, actErr, reload: load, act };
+}
+
+/**
+ * An open delegation's delegate conversation (docs/orders.md#the-page): the delegate's session, read
+ * from its agent's route (through the peer route on another machine) again when the delegation's
+ * state, run or session changes and when its followed run ends; its running turn, followed. Null
+ * messages while the first read is out; `unread` when the session could not be read.
+ */
+function useDelegateData(d: DelegationView | null, onChanged: () => void): { messages: Message[] | null; unread: boolean; run: LiveRun } {
+  const [messages, setMessages] = useState<Message[] | null>(null);
+  const [unread, setUnread] = useState(false);
+  const [ends, setEnds] = useState(0);
+  const base = d ? agentPath(d.to.agent, d.to.machine) : null;
+  const run = useLiveRun(base, d?.to.runId ?? null, !!d && !isEnded(d), () => { setEnds((n) => n + 1); onChanged(); });
+  useEffect(() => {
+    setMessages(null);
+    setUnread(false);
+  }, [d?.id]);
+  useEffect(() => {
+    if (!d || !base) return;
+    if (!d.to.session) { setMessages([]); return; }
+    let live = true;
+    getJson<{ messages: Message[] }>(`${base}/sessions/${encodeURIComponent(d.to.session)}`)
+      .then((j) => { if (live) { setMessages(j.messages ?? []); setUnread(false); } })
+      .catch(() => { if (live) { setMessages((m) => m ?? []); setUnread(true); } });
+    return () => { live = false; };
+  }, [d?.id, base, d?.to.session, d?.state, d?.to.runId, ends]);
+  return { messages, unread, run };
 }
 
 function readSeen(): SeenRecord {
@@ -265,6 +293,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   const data = useTopicData(topic, load);
   const shownDelegations = topic?.delegations ?? data.delegations ?? [];
   const delegation = sel?.kind === "delegation" ? shownDelegations.find((d) => d.id === sel.delegation) ?? null : null;
+  const delegate = useDelegateData(delegation, load);
   const lead = topic ? leadOf(topic) : null;
   const leadBase = lead ? agentPath(lead.agent) : null;
   // The lead's turn, followed while it runs; at its end the transcript holds it.
@@ -481,7 +510,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   ) : view === "scheduled" ? (
     <OrdersSchedules members={members} options={team?.options ?? []} head={head} onOpenOrder={(id) => void openOrder(id)} prefill={schedulePrefill} />
   ) : topic && delegation ? (
-    <DelegationCentre key={`d${delegation.id}`} topic={topic} d={delegation} focusAt={focusAt} onTopic={() => select({ kind: "topic", topic: topic.id })} onChanged={load} head={head} />
+    <DelegationCentre key={`d${delegation.id}`} topic={topic} d={delegation} messages={delegate.messages} unread={delegate.unread} run={delegate.run} focusAt={focusAt} onTopic={() => select({ kind: "topic", topic: topic.id })} onChanged={load} head={head} />
   ) : topic ? (
     <TopicCentre key={`t${topic.id}`} topic={topic} messages={data.messages} imported={data.imported} orders={data.orders} known={shownDelegations} run={run} stopping={stopping} onStop={stop} err={data.err} focusAt={focusAt} head={head} composer={composer} />
   ) : (

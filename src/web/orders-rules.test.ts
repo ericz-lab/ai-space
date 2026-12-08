@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import type { ChatStep } from "./chat-steps.ts";
-import { plainWords, isInterruptMark, steeredOrders, atMatches, delegateLabel, memberName, atQuery, boardCards, boardCounts, defaultTopic, elapsed, emptySeen, endedSplit, featuresOf, firstWords, isUnread, leadRuntime, liveKeys, markSeen, memberState, neighbourTopic, nextNeedsYou, orderDelegations, parseSeen, resolveSelection, resultLine, runningDelegations, searchTopics, SEEN_MAX, sendWhen, shortAgo, slashMatches, slashQuery, slashWithText, stepLine, topicGroups, topicLine, type TopicView } from "./orders-rules.ts";
+import { plainWords, isInterruptMark, steeredOrders, parseBrief, missingSays, atMatches, delegateLabel, memberName, atQuery, boardCards, boardCounts, defaultTopic, elapsed, emptySeen, endedSplit, featuresOf, firstWords, isUnread, leadRuntime, liveKeys, markSeen, memberState, neighbourTopic, nextNeedsYou, orderDelegations, parseSeen, resolveSelection, resultLine, runningDelegations, searchTopics, SEEN_MAX, sendWhen, shortAgo, slashMatches, slashQuery, slashWithText, stepLine, topicGroups, topicLine, type TopicView } from "./orders-rules.ts";
 
 let next = 0;
 const dlg = (over: Partial<DelegationView> = {}): DelegationView => ({
@@ -254,4 +254,25 @@ test("the runtime's stop marker is not the person's message", () => {
 test("a Markdown plan as a question reads as plain words", () => {
   expect(plainWords("# Plan: add a line\n\n## Context\nThe **request** is `x`.\n- one\n- two")).toBe("Plan: add a line Context The request is x. one two");
   expect(topicLine({ ...topic(1, "needs-you", "2026-12-01T10:00:00Z"), asking: ["# Plan ## Context more"] }, "en").text).toBe("Plan Context more");
+});
+
+test("a delegate's session: the brief under its header is the delegator's; a message without one is the person's", () => {
+  expect(parseBrief("〔Delegation #3 · from the Director〕\nGoal: fix the header.\nDone when: it shows.")).toEqual({ id: 3, from: "the Director", text: "Goal: fix the header.\nDone when: it shows." });
+  // A note the platform put first is left out.
+  expect(parseBrief("The page changed since your last turn.\n\n〔Delegation #12 · from space/director〕\nGo on")).toEqual({ id: 12, from: "space/director", text: "Go on" });
+  expect(parseBrief("please also fix the footer")).toBeUndefined();
+  expect(parseBrief("see 〔Delegation #3 · from the Director〕 above")).toBeUndefined();
+});
+
+test("added messages the transcript or the live run does not hold are drawn by the page", () => {
+  const notes = [
+    { kind: "brief", text: "Goal: fix the header." },
+    { kind: "say", text: "also the label" },
+    { kind: "say", text: "and  the\nfooter" },
+    { kind: "say", text: "  " },
+  ];
+  expect(missingSays(notes, ["〔Delegation #3 · from the Director〕\nGoal: fix the header."]).map((n) => n.text)).toEqual(["also the label", "and  the\nfooter"]);
+  // Held when a user message or a steer step carries it, whitespace aside.
+  expect(missingSays(notes, ["Note: also the label", "and the footer"])).toEqual([]);
+  expect(missingSays(notes, [])).toHaveLength(2);
 });

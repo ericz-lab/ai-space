@@ -243,6 +243,29 @@ export function steeredOrders(history: Message[], orders: OrderView[], live?: { 
   return { after, live: liveOut };
 }
 
+// ---------------------------------------------------------------- a delegate's conversation
+
+/**
+ * A delegation's brief as the delegate's session holds it: the message starts (after any note the
+ * platform put before it) with the header `〔Delegation #3 · from the Director〕`. The delegation's
+ * id, who it names as the delegator, and the brief after the header; undefined for a message without
+ * one (the person typed it in the delegate's own chat).
+ */
+export function parseBrief(text: string): { id: number; from: string; text: string } | undefined {
+  const m = /(?:^|\n)〔Delegation #(\d+) · from ([^〕\n]+)〕[ \t]*\n?/.exec(text);
+  return m ? { id: Number(m[1]), from: m[2]!.trim(), text: text.slice(m.index + m[0].length).trim() } : undefined;
+}
+
+/**
+ * The messages added to a delegation (`say` notes) that none of `texts` holds (the transcript's
+ * user messages; while it runs, also the run's message and its steer steps): a runtime may take
+ * them into the turn without writing them down, so the page draws them itself.
+ */
+export function missingSays<N extends { kind: string; text: string }>(notes: N[], texts: string[]): N[] {
+  const held = texts.map(flat).filter(Boolean);
+  return notes.filter((n) => n.kind === "say" && !!flat(n.text) && !held.some((t) => t.includes(flat(n.text))));
+}
+
 // ---------------------------------------------------------------- search and moving through the list
 
 /** The topics whose title or summary holds every word of the query, any case; all for an empty query. */

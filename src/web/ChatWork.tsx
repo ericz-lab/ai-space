@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { ENDED_STATES, parseResultHeader, type DelegationNoteView, type DelegationView } from "../space/agents/delegation-view.ts";
-import { dateTime, getJson, relTime, sendJson } from "./api.ts";
+import { dateTime, getJson, relTime } from "./api.ts";
 import { mdHtml } from "./chat-markdown.ts";
 import { stepGroups, type ChatQuestion, type ChatStep } from "./chat-steps.ts";
 import { Glyph, NoticeStep, WorkStep } from "./ChatToolRow.tsx";
 import { useLang } from "./i18n.ts";
 import { chatHref } from "./panel-link.ts";
-import { agentPath, postAnswer, useLiveRun } from "./run-follow.ts";
 
 /**
  * The work steps of a turn that the person acts on, shared by the chat window and the Orders page:
@@ -114,7 +113,7 @@ export const delegateName = (d: DelegationView) => d.to.title || d.to.role || d.
 export const isEnded = (d: DelegationView) => (ENDED_STATES as readonly string[]).includes(d.state);
 
 /** How an added message fared: read, taken but not read yet, or not taken and why. */
-function SayFate({ note }: { note: DelegationNoteView }) {
+export function SayFate({ note }: { note: DelegationNoteView }) {
   const { lang, t } = useLang();
   if (note.taken === false) return <small className="chat-dlg-fate refused">{t(note.reason === "ended" ? "dlg.notTaken.ended" : note.reason === "unsupported" ? "dlg.notTaken.unsupported" : note.reason === "unreachable" ? "dlg.notTaken.unreachable" : "dlg.notTaken")}</small>;
   if (note.readAt) return <small className="chat-dlg-fate read" title={dateTime(note.readAt, lang)}>{t("dlg.read", { time: relTime(note.readAt, lang) })}</small>;
@@ -131,16 +130,15 @@ function Fold({ label, text, markdown, open: initial = false }: { label: string;
 }
 
 /**
- * One delegation: who it went to, its state, the brief, each added message and how it fared, the
- * stop, the result, and the delegate's conversation. Without `delegation` it is read by `id`
- * (a restored transcript). With `follow`, while it runs, the delegate's own steps, approvals and
- * questions are drawn under it and answered on the delegate's run, and Stop stops the delegation.
+ * One delegation as a step of the delegator's conversation: who it went to, its state, the brief,
+ * each added message and how it fared, the stop, the result, and a link to the delegate's
+ * conversation. Without `delegation` it is read by `id` (a restored transcript). The Orders page
+ * draws an opened delegation as the delegate's conversation itself (OrdersConversation.tsx).
  */
-export function DelegationStep({ delegation, id, follow, onChanged }: { delegation?: DelegationView; id?: number; follow?: boolean; onChanged?: () => void }) {
+export function DelegationStep({ delegation, id }: { delegation?: DelegationView; id?: number }) {
   const { lang, t } = useLang();
   const [fetched, setFetched] = useState<DelegationView | null>(null);
   const [err, setErr] = useState("");
-  const [stopping, setStopping] = useState(false);
   const wanted = delegation ? undefined : id;
   useEffect(() => {
     if (wanted === undefined) return;
@@ -152,20 +150,11 @@ export function DelegationStep({ delegation, id, follow, onChanged }: { delegati
   }, [wanted]);
   const d = delegation ?? fetched;
   const running = !!d && !isEnded(d);
-  const base = d ? agentPath(d.to.agent, d.to.machine) : null;
-  const run = useLiveRun(base, d?.to.runId ?? null, !!follow && running, onChanged);
   if (!d) return <section className="chat-work chat-delegation"><div className="chat-work-head"><span className="chat-work-icon" aria-hidden="true"><Glyph name="task" /></span><strong>{t("dlg.label", { id: id ?? "?" })}</strong></div><small>{err || t("dlg.loading")}</small></section>;
   const brief = d.notes.find((n) => n.kind === "brief");
   const says = d.notes.filter((n) => n.kind === "say");
   const stop = d.notes.find((n) => n.kind === "stop");
   const result = d.notes.findLast((n) => n.kind === "result");
-  const stopIt = () => {
-    setStopping(true);
-    setErr("");
-    sendJson("POST", `/api/delegations/${d.id}/stop`)
-      .then(() => onChanged?.())
-      .catch((e) => { setStopping(false); setErr(t("dlg.stopFailed", { error: (e as Error).message })); });
-  };
   return <section className={`chat-work chat-delegation ${d.state}`} aria-label={t("dlg.label", { id: d.id })}>
     <div className="chat-work-head">
       <span className="chat-work-icon" aria-hidden="true"><Glyph name="task" /></span>
@@ -179,15 +168,13 @@ export function DelegationStep({ delegation, id, follow, onChanged }: { delegati
     {says.map((n) => <div key={n.seq} className="chat-steer chat-dlg-say"><b>↳ {t("dlg.added")}</b> {n.text} <SayFate note={n} /></div>)}
     {running && d.unreachableSince && <p className="chat-dlg-note" role="status" title={dateTime(d.unreachableSince, lang)}>{t("dlg.unreachable", { machine: d.to.machine, time: relTime(d.unreachableSince, lang) })}</p>}
     {d.asking.length > 0 && <div className="chat-dlg-asking">{d.asking.map((a, i) => <p key={i}>{a}</p>)}</div>}
-    {follow && run.steps.length > 0 && <div className="chat-dlg-run"><RunSteps steps={run.steps} live={run.live} steerBy={(text) => (says.some((n) => n.text.trim() === text.trim()) ? (d.from.agent === "space/director" ? t("dlg.director") : d.from.agent) : t("chat.steerYou"))} onAnswer={(rid, decision, answers) => postAnswer(base!, d.to.runId!, rid, decision, answers).then((e) => (e === null ? null : t("chat.approval.failed", { error: e })))} /></div>}
     {stop && <p className="chat-dlg-note">{t(stop.reason === "person" ? "dlg.stoppedByYou" : stop.reason === "delegator" ? "dlg.stoppedByDelegator" : "dlg.stopNote")}{stop.text ? ` · ${stop.text}` : ""}</p>}
     {result && <Fold label={t("dlg.result")} text={result.text} markdown />}
     {d.delivered === "held" && <p className="chat-dlg-note">{t("dlg.held")}</p>}
-    <div className="chat-dlg-actions">
-      {d.to.session && <a className="inbox-pill" href={chatHref(d.to.machine ? `${d.to.machine}/${d.to.agent}` : d.to.agent, d.to.session)} target="_blank" rel="noopener noreferrer">{t("dlg.open")} ↗</a>}
-      {follow && running && <button className="inbox-pill" disabled={stopping} onClick={stopIt}>{t(stopping ? "dlg.stopping" : "dlg.stop")}</button>}
-    </div>
-    {(err || run.error) && <small role="alert">{err || run.error}</small>}
+    {d.to.session && <div className="chat-dlg-actions">
+      <a className="inbox-pill" href={chatHref(d.to.machine ? `${d.to.machine}/${d.to.agent}` : d.to.agent, d.to.session)} target="_blank" rel="noopener noreferrer">{t("dlg.open")} ↗</a>
+    </div>}
+    {err && <small role="alert">{err}</small>}
   </section>;
 }
 

@@ -2825,6 +2825,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-msg.person.waiting { background: none; border: 1px dashed color-mix(in srgb, var(--text) 22%, transparent); }
 .orders-msg.person.added small { display: block; margin-top: 2px; text-align: right; font-size: 11px; color: var(--muted); }
 .orders-msg.person.waiting small { display: block; margin-top: 2px; text-align: right; font-size: 11px; color: var(--muted); }
+.orders-msg.person.from small { display: block; margin-bottom: 2px; font-size: 11px; color: var(--muted); }
 .orders-imported { display: flex; flex-direction: column; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--hairline); }
 .orders-imported > summary { cursor: pointer; font-size: 13px; color: var(--muted, inherit); }
 .orders-imported[open] { max-height: 60vh; overflow-y: auto; }
@@ -3175,7 +3176,6 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .chat-dlg-fate.refused { color: var(--danger); }
 .chat-dlg-asking { padding: 6px 10px; border-radius: 8px; font-size: 12px; background: color-mix(in srgb, var(--warning) 12%, transparent); }
 .chat-dlg-asking p { margin: 0; }
-.chat-dlg-run { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-left: 10px; border-left: 2px solid var(--glass-border); }
 .chat-dlg-note { margin: 0; font-size: 12px; color: var(--muted); }
 .chat-dlg-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .chat-dlg-actions:empty { display: none; }
