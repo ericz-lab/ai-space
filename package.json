@@ -37,6 +37,7 @@
     "typecheck": "tsc --noEmit",
     "check": "bun run typecheck && bun test",
     "hooks": "git config core.hooksPath .githooks",
+    "deploy": "bun scripts/deploy.ts",
     "feishu:deploy": "bun deploy/feishu-oidc/deploy.ts deploy",
     "feishu:verify": "bun deploy/feishu-oidc/deploy.ts verify",
     "feishu:logs": "bun deploy/feishu-oidc/deploy.ts logs",
