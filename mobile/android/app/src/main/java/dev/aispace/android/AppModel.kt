@@ -104,6 +104,11 @@ sealed class HubPage {
     /** The App Store, on an app's details when [app] names one. */
     data class Store(val app: String? = null) : HubPage()
     data object Shortcuts : HubPage()
+    /**
+     * Orders, the agent command desk; [open] starts it on a view or screen: `board`, `scheduled`,
+     * `new`, `settings`, `order:<id>` (that order's topic), `<topic>` or `<topic>/<delegation>`.
+     */
+    data class Orders(val open: String? = null) : HubPage()
     /** The agents to talk to, or one agent's conversation by its catalogue key. */
     data class Chat(val agent: String?) : HubPage()
 }
@@ -701,6 +706,7 @@ class AppModel(private val context: Context) {
             "desktop" -> HubPage.Desktop
             "store" -> HubPage.Store()
             "shortcuts" -> HubPage.Shortcuts
+            "orders" -> HubPage.Orders()
             else -> return
         }
     }

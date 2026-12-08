@@ -21,8 +21,9 @@ import dev.aispace.android.ui.theme.Appearance
  *   aispace.screen_menu  1 opens the actions a long press on a screen brings up
  *   aispace.search       the search text on Home
  *   aispace.hub          a page of the Space: inbox | tasks | modelUsage | appUsage | appModels | events |
- *                        packages | terminal | desktop | store | shortcuts | chat, or chat:<agent key>,
- *                        or store:<app> for an app's details in the App Store
+ *                        packages | terminal | desktop | store | shortcuts | orders | chat, or chat:<agent key>,
+ *                        store:<app> for an app's details in the App Store, or orders:<where> for
+ *                        Orders on board | scheduled | new | settings | order:<id> | <topic> | <topic>/<delegation>
  *   aispace.add_app      1 opens the add-app dialog for the screen on show
  *   aispace.desktop      with aispace.hub=desktop: connect to this machine (by name) two seconds later
  *   aispace.chat_send    with aispace.hub=chat:<agent key>: this message is sent three seconds later
@@ -94,10 +95,12 @@ object DebugLaunch {
                 "desktop" -> HubPage.Desktop
                 "store" -> HubPage.Store()
                 "shortcuts" -> HubPage.Shortcuts
+                "orders" -> HubPage.Orders()
                 "chat" -> HubPage.Chat(null)
                 else -> when {
                     it.startsWith("chat:") -> HubPage.Chat(it.removePrefix("chat:"))
                     it.startsWith("store:") -> HubPage.Store(it.removePrefix("store:"))
+                    it.startsWith("orders:") -> HubPage.Orders(it.removePrefix("orders:"))
                     else -> null
                 }
             }

@@ -273,6 +273,7 @@ private val builtinPages: List<Triple<String, Pair<String, String>, HubPage>> = 
     Triple("desktop", "Remote Desktop" to "远程桌面", HubPage.Desktop),
     Triple("store", "App Store" to "应用商店", HubPage.Store()),
     Triple("shortcuts", "Shortcuts" to "快捷指令", HubPage.Shortcuts),
+    Triple("orders", "Orders" to "口谕", HubPage.Orders()),
 )
 
 /** An action opened from the list: what fills its form, and whether a complete read runs at once. */

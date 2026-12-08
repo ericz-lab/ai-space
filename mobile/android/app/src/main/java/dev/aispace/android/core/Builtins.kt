@@ -13,11 +13,12 @@ object Builtins {
     val all = listOf("store", "orders", "inbox", "shortcuts", "terminal", "desktop", "settings")
 
     /** The ones this client draws as tiles, because it has a page for them. */
-    val drawn = listOf("store", "inbox", "shortcuts", "terminal", "desktop")
+    val drawn = listOf("store", "orders", "inbox", "shortcuts", "terminal", "desktop")
 
     /** English and Chinese titles, as the panel names its windows. */
     val titles: Map<String, Pair<String, String>> = mapOf(
         "store" to ("App Store" to "应用商店"),
+        "orders" to ("Orders" to "口谕"),
         "inbox" to ("Inbox" to "收件箱"),
         "shortcuts" to ("Shortcuts" to "快捷指令"),
         "terminal" to ("Terminal" to "终端"),

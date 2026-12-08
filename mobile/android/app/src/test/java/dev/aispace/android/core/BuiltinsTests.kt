@@ -6,14 +6,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BuiltinsTests {
-    @Test fun knowsThePanelsBuiltInsAndDrawsFiveOfThem() {
+    @Test fun knowsThePanelsBuiltInsAndDrawsSixOfThem() {
         assertEquals(listOf("store", "orders", "inbox", "shortcuts", "terminal", "desktop", "settings"), Builtins.all)
-        assertEquals(listOf("store", "inbox", "shortcuts", "terminal", "desktop"), Builtins.entries(emptyMap()).map { it.ref })
+        assertEquals(listOf("store", "orders", "inbox", "shortcuts", "terminal", "desktop"), Builtins.entries(emptyMap()).map { it.ref })
         assertEquals(Screens.builtins, Builtins.all)
         // Recognised but not drawn: the phone has no page for them yet.
         assertEquals("App Store", Builtins.entry("store")?.title)
         assertEquals("快捷指令", Builtins.entry("shortcuts")?.i18n?.get("zh")?.title)
-        assertNull(Builtins.entry("orders"))
+        assertEquals("口谕", Builtins.entry("orders")?.i18n?.get("zh")?.title)
         assertNull(Builtins.entry("settings"))
         assertNull(Builtins.entry("nope"))
     }
