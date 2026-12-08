@@ -18,16 +18,22 @@ export type Connection = {
    * of the other Space's hostname (Cloudflare Access's `CF-Access-Client-Id` and `-Secret`). Null: none.
    */
   headersEnv: string | null;
+  /**
+   * An outgoing connection's second endpoint, an HTTPS origin (the other Space's public origin), dialed after the
+   * endpoint (`url`) failed to connect (docs/mesh.md#connections-over-the-mesh). Null: none.
+   */
+  fallback: string | null;
   apps: string[]; enabled: boolean; scopes: PeerScope[]; fullTrust: boolean; alias: string | null; remoteName: string | null;
 };
 type Row = Omit<Connection, "apps" | "enabled" | "scopes" | "fullTrust"> & { apps: string; enabled: number; scopes: string; fullTrust: number; token_hash: string | null };
 /**
  * What a change did: `grants` changed only the app list or the scopes (`revoked` names the apps taken off,
  * `revokedScopes` the scopes no longer granted, full trust included), so the channel stays up; `label`
- * changed only the name (`alias`, `remoteName`); `reset` (create, enable or disable, rotation, removal)
+ * changed only the name (`alias`, `remoteName`); `fallback` changed only the fallback endpoint, so a channel on
+ * the endpoint stays and one on the old fallback reconnects (links.ts); `reset` (create, enable or disable, rotation, removal)
  * ends the channel's trust.
  */
-export type ConnectionChange = { kind: "grants"; revoked: string[]; revokedScopes: PeerScope[] } | { kind: "label" } | { kind: "reset" };
+export type ConnectionChange = { kind: "grants"; revoked: string[]; revokedScopes: PeerScope[] } | { kind: "label" } | { kind: "fallback" } | { kind: "reset" };
 type Listener = (id: string, change: ConnectionChange) => void;
 
 /** A peer name (peers/config.ts `PEER_NAME_RE`): lowercase, as `SPACE_PEER_<NAME>` makes them. */
@@ -43,7 +49,7 @@ export class Connections {
     )`);
     // Added with peer scopes; a table from before gets them with nothing granted.
     const columns = new Set((db.query("PRAGMA table_info(package_connections)").all() as { name: string }[]).map((c) => c.name));
-    for (const [name, decl] of [["scopes", "TEXT NOT NULL DEFAULT '[]'"], ["fullTrust", "INTEGER NOT NULL DEFAULT 0"], ["alias", "TEXT"], ["remoteName", "TEXT"], ["headersEnv", "TEXT"]] as const) {
+    for (const [name, decl] of [["scopes", "TEXT NOT NULL DEFAULT '[]'"], ["fullTrust", "INTEGER NOT NULL DEFAULT 0"], ["alias", "TEXT"], ["remoteName", "TEXT"], ["headersEnv", "TEXT"], ["fallback", "TEXT"]] as const) {
       if (!columns.has(name)) db.exec(`ALTER TABLE package_connections ADD COLUMN ${name} ${decl}`);
     }
   }
@@ -60,7 +66,7 @@ export class Connections {
    * (mesh/status.ts `isMeshHost`); an outgoing endpoint there may be plain HTTP (`connectionUrl`).
    */
   create(raw: unknown, opts: { meshHost?: (hostname: string) => boolean } = {}): { connection: Connection; token?: string } {
-    const d = mapping(raw, "connection", ["remoteSpaceId", "direction", "url", "tokenEnv", "headersEnv", "apps", "scopes", "fullTrust", "alias"]);
+    const d = mapping(raw, "connection", ["remoteSpaceId", "direction", "url", "fallback", "tokenEnv", "headersEnv", "apps", "scopes", "fullTrust", "alias"]);
     const remoteSpaceId = text(d.remoteSpaceId, "remoteSpaceId", 36);
     installationKey(remoteSpaceId, "validation");
     if (remoteSpaceId === this.spaceId) throw new Error("cannot connect a Space to itself");
@@ -69,38 +75,42 @@ export class Connections {
     const scopes = parseScopes(d.scopes ?? []);
     const fullTrust = flag(d.fullTrust ?? false, "fullTrust");
     const alias = aliasOf(d.alias ?? null);
-    let url: string | null = null, tokenEnv: string | null = null, headersEnv: string | null = null;
+    let url: string | null = null, fallback: string | null = null, tokenEnv: string | null = null, headersEnv: string | null = null;
     if (d.direction === "outgoing") {
       url = connectionUrl(text(d.url, "url", 2048), opts.meshHost);
+      fallback = fallbackOf(d.fallback ?? null, url);
       tokenEnv = envName(d.tokenEnv, "tokenEnv");
       if (d.headersEnv !== undefined && d.headersEnv !== null) headersEnv = envName(d.headersEnv, "headersEnv");
-    } else if (d.url !== undefined || d.tokenEnv !== undefined || d.headersEnv !== undefined) throw new Error("incoming connections do not take url, tokenEnv or headersEnv");
+    } else if (d.url !== undefined || d.fallback !== undefined || d.tokenEnv !== undefined || d.headersEnv !== undefined) throw new Error("incoming connections do not take url, fallback, tokenEnv or headersEnv");
     const id = crypto.randomUUID();
     const token = d.direction === "incoming" ? randomBytes(32).toString("base64url") : undefined;
-    this.db.query("INSERT INTO package_connections(id,remoteSpaceId,direction,url,tokenEnv,headersEnv,token_hash,apps,scopes,fullTrust,alias) VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(id, remoteSpaceId, d.direction, url, tokenEnv, headersEnv, token ? digest(token) : null, JSON.stringify(apps), JSON.stringify(scopes), fullTrust ? 1 : 0, alias);
+    this.db.query("INSERT INTO package_connections(id,remoteSpaceId,direction,url,fallback,tokenEnv,headersEnv,token_hash,apps,scopes,fullTrust,alias) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").run(id, remoteSpaceId, d.direction, url, fallback, tokenEnv, headersEnv, token ? digest(token) : null, JSON.stringify(apps), JSON.stringify(scopes), fullTrust ? 1 : 0, alias);
     this.changed(id);
     return { connection: this.get(id)!, ...(token ? { token } : {}) };
   }
 
   /**
-   * Change what this Space grants (`apps`, `scopes`, `fullTrust`), the connection's `alias` (null clears it)
-   * or `enabled`, all or nothing. Only enabling or disabling resets the channel; a narrower grant ends just
-   * the streams that needed what was taken away.
+   * Change what this Space grants (`apps`, `scopes`, `fullTrust`), the connection's `alias` (null clears it),
+   * an outgoing connection's `fallback` (null clears it) or `enabled`, all or nothing. Only enabling or disabling
+   * resets the channel; a narrower grant ends just the streams that needed what was taken away.
    */
   update(id: string, raw: unknown): Connection {
     const before = this.get(id);
     if (!before) throw new Error("connection not found");
-    const d = mapping(raw, "connection patch", ["apps", "enabled", "scopes", "fullTrust", "alias"]);
+    const d = mapping(raw, "connection patch", ["apps", "enabled", "scopes", "fullTrust", "alias", "fallback"]);
     const apps = d.apps === undefined ? undefined : appNames(d.apps);
     const scopes = d.scopes === undefined ? undefined : parseScopes(d.scopes);
     const fullTrust = d.fullTrust === undefined ? undefined : flag(d.fullTrust, "fullTrust");
     const alias = d.alias === undefined ? undefined : aliasOf(d.alias);
+    if (d.fallback !== undefined && before.direction !== "outgoing") throw new Error("only an outgoing connection takes a fallback endpoint");
+    const fallback = d.fallback === undefined ? undefined : fallbackOf(d.fallback, before.url!);
     if (d.enabled !== undefined && typeof d.enabled !== "boolean") throw new Error("enabled must be a boolean");
     this.db.transaction(() => {
       if (apps) this.db.query("UPDATE package_connections SET apps=? WHERE id=?").run(JSON.stringify(apps), id);
       if (scopes) this.db.query("UPDATE package_connections SET scopes=? WHERE id=?").run(JSON.stringify(scopes), id);
       if (fullTrust !== undefined) this.db.query("UPDATE package_connections SET fullTrust=? WHERE id=?").run(fullTrust ? 1 : 0, id);
       if (alias !== undefined) this.db.query("UPDATE package_connections SET alias=? WHERE id=?").run(alias, id);
+      if (fallback !== undefined) this.db.query("UPDATE package_connections SET fallback=? WHERE id=?").run(fallback, id);
       if (d.enabled !== undefined) this.db.query("UPDATE package_connections SET enabled=? WHERE id=?").run(d.enabled ? 1 : 0, id);
     })();
     const after = this.get(id)!;
@@ -108,9 +118,10 @@ export class Connections {
     else {
       const granted = new Set(grantedScopes(after));
       const revokedScopes = grantedScopes(before).filter((s) => !granted.has(s));
-      // Any patch but a rename alone reports its grants, as one that changed nothing always has.
-      if (apps || scopes || fullTrust !== undefined || alias === undefined) this.changed(id, { kind: "grants", revoked: before.apps.filter((a) => !after.apps.includes(a)), revokedScopes });
+      // Any patch but a rename or a fallback alone reports its grants, as one that changed nothing always has.
+      if (apps || scopes || fullTrust !== undefined || (alias === undefined && fallback === undefined)) this.changed(id, { kind: "grants", revoked: before.apps.filter((a) => !after.apps.includes(a)), revokedScopes });
       if (after.alias !== before.alias) this.changed(id, { kind: "label" });
+      if (after.fallback !== before.fallback) this.changed(id, { kind: "fallback" });
     }
     return after;
   }
@@ -212,7 +223,20 @@ export function connectionUrl(raw: string, meshHost?: (hostname: string) => bool
   if (u.protocol !== "https:" && !plainOk) throw new Error("connections require HTTPS; plain HTTP is accepted only on loopback or to a node of the mesh the local client reports (docs/mesh.md#connections-over-the-mesh)");
   return u.origin;
 }
+/**
+ * An outgoing connection's fallback endpoint: an HTTPS origin without credentials, never plain HTTP (it is the
+ * public way in, for when the endpoint, usually a mesh address, cannot be reached), and not the endpoint itself.
+ * Null: none.
+ */
+function fallbackOf(raw: unknown, url: string): string | null {
+  if (raw === null) return null;
+  const value = text(raw, "fallback", 2048);
+  if (new URL(value).protocol !== "https:") throw new Error("a fallback endpoint must be an HTTPS origin");
+  const origin = connectionUrl(value);
+  if (origin === url) throw new Error("the fallback endpoint must differ from the endpoint");
+  return origin;
+}
 function digest(token: string): string { return createHash("sha256").update(token).digest("hex"); }
 function view({ token_hash: _secret, apps, enabled, scopes, fullTrust, ...row }: Row): Connection {
-  return { ...row, apps: JSON.parse(apps), enabled: Boolean(enabled), scopes: parseScopes(JSON.parse(scopes)), fullTrust: Boolean(fullTrust), alias: row.alias ?? null, remoteName: row.remoteName ?? null, headersEnv: row.headersEnv ?? null };
+  return { ...row, apps: JSON.parse(apps), enabled: Boolean(enabled), scopes: parseScopes(JSON.parse(scopes)), fullTrust: Boolean(fullTrust), alias: row.alias ?? null, remoteName: row.remoteName ?? null, headersEnv: row.headersEnv ?? null, fallback: row.fallback ?? null };
 }

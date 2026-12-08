@@ -824,6 +824,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     peer: (name) => peers.get(name)?.config,
     connection: (id) => packageConnections.get(id),
     mesh: () => { void mesh.status(); return mesh.cached(); },
+    via: (id) => packageLinks.viaOf(id),
   });
   // A panel on this very machine views its own screen (`here`): the local-open rule's test of the request, whether or not
   // SPACE_LOCAL_OPEN hands out loopback addresses.
