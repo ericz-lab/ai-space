@@ -162,6 +162,24 @@ stderr:
   Trust Eric Z Lab and install notes? [y/N] n
 exit 1
 
+## install: a publisher without a page, no terminal
+$ space app install notes
+> POST /api/app-catalog/notes/install {}
+stderr:
+  installing notes...
+  notes is published by Someone, key ed25519:77; this Space does not trust them yet.
+  run again with --trust to trust this publisher
+exit 1
+
+## install --ref with a slash still names a catalog app
+$ space app install --ref feature/x notes
+> POST /api/app-catalog/notes/install {"ref":"feature/x","from":"source"}
+stdout:
+  notes 1.2.0 installed from source (feature/x)
+stderr:
+  installing notes from source; building can take a few minutes...
+exit 0
+
 ## install: trust required without the publisher is an error
 $ space app install notes
 > POST /api/app-catalog/notes/install {}

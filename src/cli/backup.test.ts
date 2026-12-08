@@ -26,6 +26,7 @@ const snapshots = {
   snapshots: [
     { key: "notes/2026-03-01T110000Z.tar.zst", at: at(3_600_000), bytes: 2_400_000, status: "ok", entries: 12, verifiedAt: at(1000), verifyOk: true },
     { key: "notes/2026-02-28T110000Z.tar.zst", at: at(25 * 3_600_000), bytes: 2_300_000, status: "ok", entries: 11, verifiedAt: at(1000), verifyOk: false, verifyError: "checksum mismatch" },
+    { key: "notes/2026-02-26T110000Z.tar.zst", at: at(73 * 3_600_000), bytes: 2_200_000, status: "ok", entries: 11, verifiedAt: at(1000), verifyOk: false },
     { key: "notes/2026-02-27T110000Z.tar.zst", at: at(49 * 3_600_000), bytes: 0, status: "error", entries: 0, error: "disk full" },
   ],
 };
@@ -36,6 +37,7 @@ g.case("ls --json", ["backup", "ls", "--json"], (t) => t.scripted.reply({ status
 g.case("ls APP: one app's snapshots", ["backup", "ls", "notes"], (t) => t.scripted.reply({ status: 200, body: snapshots }));
 g.case("ls APP: none yet", ["backup", "ls", "lab"], (t) => t.scripted.reply({ status: 200, body: { snapshots: [] } }));
 g.case("ls APP --json", ["backup", "ls", "lab", "--json"], (t) => t.scripted.reply({ status: 200, body: { snapshots: [] } }));
+g.case("help: the verbs", ["help", "backup"]);
 g.case("ls: one APP at most", ["backup", "ls", "notes", "board"]);
 
 // The disk-bound verbs, against a workspace and a file:// target of this file's own.

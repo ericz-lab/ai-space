@@ -39,6 +39,17 @@ stdout:
   last sync  2h ago FAILED caddy reload: exit 1
 exit 0
 
+## show: the last sync failed without a reason
+$ space router show
+> GET /api/router
+stdout:
+  router     caddy
+  domain     ai-space.example
+  port       443
+  file       /srv/space/router/Caddyfile
+  last sync  1m ago FAILED
+exit 0
+
 ## show: never synced
 $ space router show
 > GET /api/router
@@ -134,6 +145,17 @@ stderr:
   space: unexpected argument: now
   usage: space router sync
 exit 2
+
+## help: the verbs
+$ space router help
+stdout:
+  usage: space router <verb> [args]
+
+    the hostnames routed on this machine
+
+    show  backend, domain, every route with its status, the last sync
+    sync  write the configuration and reload now
+exit 0
 
 ## the Server refuses
 $ space router sync

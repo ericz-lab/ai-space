@@ -81,6 +81,7 @@ g.case("uninstall: confirmed on the terminal", ["app", "uninstall", "notes"], (t
 });
 g.case("uninstall: refused on the terminal", ["app", "uninstall", "notes"], (t) => answers(t, "n"));
 g.case("uninstall: without a terminal, --yes is needed", ["app", "uninstall", "notes"]);
+g.case("uninstall: APP is required", ["app", "uninstall"]);
 g.case("uninstall: a task is running", ["app", "uninstall", "notes", "-y"], (t) => t.scripted.reply({ status: 409, body: { ok: false, error: "notes/digest is running; --force to uninstall anyway" } }));
 g.case("uninstall --json", ["app", "uninstall", "notes", "-y", "--json"], (t) => t.scripted.reply(gone({ kind: "none" })));
 
@@ -111,6 +112,9 @@ g.case("start: APP is required", ["app", "start"]);
 g.case("mode: background", ["app", "mode", "notes", "background"], (t) => t.scripted.reply(ok({ ok: true, runtime: runtime("running", { mode: "background" }) })));
 g.case("mode: default", ["app", "mode", "notes", "default", "-q"], (t) => t.scripted.reply(ok({ ok: true, runtime: runtime("idle") })));
 g.case("mode --json: refused", ["app", "mode", "notes", "standalone", "--json"], (t) => t.scripted.reply({ status: 409, body: { ok: false, error: "no unit support here", runtime: runtime("idle") } }));
+g.case("mode --json: ok", ["app", "mode", "notes", "on-demand", "--json"], (t) => t.scripted.reply(ok({ ok: true, runtime: runtime("idle") })));
+g.case("mode: APP is required", ["app", "mode"]);
+g.case("mode: one mode only", ["app", "mode", "notes", "background", "now"]);
 g.case("mode: an unknown mode", ["app", "mode", "notes", "forever"]);
 g.case("mode: the mode is required", ["app", "mode", "notes"]);
 
@@ -121,6 +125,7 @@ g.case("supervise: not rolled back", ["app", "supervise", "notes"], (t) => t.scr
 g.case("supervise: failed, nothing said about a rollback", ["app", "supervise", "notes"], (t) => t.scripted.reply(ok({ ok: false, handover: { ok: false, steps: [], error: "busy" } })));
 g.case("supervise --json: failed exits 1", ["app", "supervise", "notes", "--json"], (t) => t.scripted.reply({ status: 502, body: { ok: false, handover: { ok: false, steps: [] } } }));
 g.case("supervise: refused without a hand-over", ["app", "supervise", "notes"], (t) => t.scripted.reply({ status: 409, body: { ok: false, error: "SPACE_SUPERVISOR=operator" } }));
+g.case("help: the verbs", ["app", "help"]);
 g.case("supervise: space or operator only", ["app", "supervise", "notes", "nobody"]);
 
 // `env` reads storage on this machine: a workspace of its own.

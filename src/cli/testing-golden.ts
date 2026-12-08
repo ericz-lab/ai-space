@@ -67,7 +67,15 @@ export function goldenFile(testFile: string): {
   });
   const run = async (title: string, argv: string[], setup?: Setup, overrides?: Partial<Io>): Promise<TestRun> => {
     if (actual.has(title)) throw new Error(`golden case "${title}" twice`);
-    const r = await runCli(argv, setup, { cwd: "/nonexistent/space-cli-cwd", ...overrides });
+    const r = await runCli(
+      argv,
+      (t) => {
+        // A question asked with no terminal to answer it shows, answered with nothing.
+        t.io.prompt = async (q) => (t.err.push(`${q}<no answer>`), "");
+        setup?.(t);
+      },
+      { cwd: "/nonexistent/space-cli-cwd", ...overrides },
+    );
     // Windows paths read with forward slashes, so one file serves every system.
     const slash = (v: string) => (WINDOWS ? v.replace(/\\\\/g, "/").replace(/\\/g, "/") : v);
     let text = slash(transcript(argv, r));

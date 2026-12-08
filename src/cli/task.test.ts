@@ -45,11 +45,16 @@ g.case("show --json", ["task", "show", "sync", "--json"], (t) => t.scripted.repl
 g.case("show: a bare name two apps have", ["task", "show", "digest"], (t) => t.scripted.reply(list));
 g.case("show: an unknown task", ["task", "show", "notes/nope"], (t) => t.scripted.reply(list));
 g.case("show: TASK is required", ["task", "show"]);
+g.case("show: one TASK only", ["task", "show", "notes/digest", "notes/sync"]);
+g.case("show: a last run without a status", ["task", "show", "gone/old"], (t) =>
+  t.scripted.reply({ status: 200, body: { tasks: [{ ...tasks[3], state: { ...tasks[3]!.state, lastStatus: undefined } }] } }, { status: 200, body: { runs: [] } }),
+);
 
 g.case("runs: the history", ["task", "runs", "notes/digest", "-n", "2"], (t) => t.scripted.reply(list, { status: 200, body: { runs: [run(), run({ id: 6, status: "error", error: "x".repeat(120) })] } }));
 g.case("runs --output: each run's output", ["task", "runs", "notes/digest", "--output"], (t) => t.scripted.reply(list, { status: 200, body: { runs: [run(), run({ id: 6, status: "error", error: "HTTP 502", output: "" })] } }));
 g.case("runs: none yet", ["task", "runs", "board/digest"], (t) => t.scripted.reply(list, { status: 200, body: { runs: [] } }));
 g.case("runs --json", ["task", "runs", "board/digest", "--json"], (t) => t.scripted.reply(list, { status: 200, body: { runs: [] } }));
+g.case("runs: one TASK only", ["task", "runs", "a", "b"]);
 g.case("runs -n must be a count", ["task", "runs", "board/digest", "-n", "0"], (t) => t.scripted.reply(list));
 
 g.case("run: started", ["task", "run", "notes/digest"], (t) => t.scripted.reply(list, { status: 202, body: { started: true, task: tasks[0] } }));
@@ -72,6 +77,7 @@ g.case("run --wait --json: a failed run exits 1", ["task", "run", "notes/digest"
 g.case("enable", ["task", "enable", "board/digest"], (t) => t.scripted.reply(list, { status: 200, body: { task: { ...tasks[2], enabled: true } } }));
 g.case("disable", ["task", "disable", "notes/digest"], (t) => t.scripted.reply(list, { status: 200, body: { task: { ...tasks[0], enabled: false } } }));
 g.case("enable --reset clears the override", ["task", "enable", "notes/digest", "--reset"], (t) => t.scripted.reply(list, { status: 200, body: { task: tasks[0] } }));
+g.case("enable: one TASK only", ["task", "enable", "a", "b"]);
 g.case("disable --json", ["task", "disable", "notes/digest", "--json"], (t) => t.scripted.reply(list, { status: 200, body: { task: { id: ID } } }));
 
 const created = (over: Record<string, unknown>) => ({ status: 201, body: { task: task({ source: "api", ...over }) } });
@@ -86,6 +92,7 @@ g.case("create: manual by flags", ["task", "create", "--app", "notes", "--name",
 g.case("create: --app and --name are required", ["task", "create", "--app", "notes", "--command", "true"]);
 g.case("create: a target is required", ["task", "create", "--app", "notes", "--name", "x", "--every", "1h"]);
 g.case("create: --every must be a duration", ["task", "create", "--app", "notes", "--name", "x", "--every", "often", "--command", "true"]);
+g.case("create: --timeout must be a duration", ["task", "create", "--app", "notes", "--name", "x", "--command", "true", "--timeout", "long"]);
 g.case("create: the body must be JSON", ["task", "create", "{not json"]);
 
 g.case("rm: an API task, confirmed on the terminal", ["task", "rm", "board/digest"], (t) => {
@@ -96,6 +103,11 @@ g.case("rm: refused on the terminal", ["task", "rm", "board/digest"], (t) => {
   answers(t, "no");
   t.scripted.reply(list);
 });
+g.case("rm: an orphaned task, confirmed on the terminal", ["task", "rm", "gone/old"], (t) => {
+  answers(t, "y");
+  t.scripted.reply(list, { status: 200, body: { ok: true } });
+});
+g.case("help: the verbs", ["task", "help"]);
 g.case("rm --yes: an orphaned manifest task", ["task", "rm", "gone/old", "--yes"], (t) => t.scripted.reply(list, { status: 200, body: { ok: true } }));
 g.case("rm --json", ["task", "rm", "gone/old", "-y", "--json"], (t) => t.scripted.reply(list, { status: 200, body: { ok: true } }));
 g.case("rm: without a terminal, --yes is needed", ["task", "rm", "board/digest"], (t) => t.scripted.reply(list));

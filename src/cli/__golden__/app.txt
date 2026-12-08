@@ -292,6 +292,13 @@ stderr:
   usage: space app uninstall APP [--yes] [--force]
 exit 2
 
+## uninstall: APP is required
+$ space app uninstall
+stderr:
+  space: APP is required
+  usage: space app uninstall APP [--yes] [--force]
+exit 2
+
 ## uninstall: a task is running
 $ space app uninstall notes -y
 > DELETE /api/apps/notes
@@ -583,6 +590,39 @@ stderr:
   setting notes's mode to standalone...
 exit 1
 
+## mode --json: ok
+$ space app mode notes on-demand --json
+> POST /api/packages/apps/notes/runtime {"mode":"on-demand"}
+stdout:
+  {
+    "ok": true,
+    "runtime": {
+      "app": "notes",
+      "state": "idle",
+      "leases": 0,
+      "kind": "process",
+      "mode": "on-demand",
+      "declaredMode": "on-demand"
+    }
+  }
+stderr:
+  setting notes's mode to on-demand...
+exit 0
+
+## mode: APP is required
+$ space app mode
+stderr:
+  space: APP is required
+  usage: space app mode APP on-demand|background|standalone|default
+exit 2
+
+## mode: one mode only
+$ space app mode notes background now
+stderr:
+  space: unexpected argument: now
+  usage: space app mode APP on-demand|background|standalone|default
+exit 2
+
 ## mode: an unknown mode
 $ space app mode notes forever
 stderr:
@@ -667,6 +707,49 @@ stderr:
   handing notes over to space; this waits for its health (up to 30 s)...
   space: app supervise: 409: SPACE_SUPERVISOR=operator
 exit 1
+
+## help: the verbs
+$ space app help
+stdout:
+  usage: space app <verb> [args]
+
+    the apps of the workspace: list, show, sync, deploy, service, start/stop/restart, mode, supervise, hide, uninstall, env, new; the app catalog: catalog, install, upgrade
+
+    create NAME [--title T] [--description D]                 make a new app inside the Space: source in app-src/NAME from the template, packed and installed (no GitHub)
+    build NAME                                                pack app-src/NAME and install it, or upgrade the installed app (patch version +1)
+    catalog [--refresh]                                       apps of the app catalog: release, what is installed, whether an update waits, what each needs
+    install NAME [--source [--ref REF]] [--no-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+                                                              install an app of the catalog (signed package, or --source: cloned to app-src and built here), or a package file
+    upgrade NAME [--source|--package] [--replace-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+                                                              bring a catalog app to its new release (or its checkout forward), or replace a package from a file; code and data are retained
+    packages                                                  Space identity and package installation history
+    open APP [--space-id UUID --connection UUID]              print a one-use URL for a local or authorized remote package app
+    rollback APP RETAINED_OPERATION_ID [--yes] [--operation-id UUID]
+                                                              restore retained package code without restoring data
+    remove-package APP [--yes] [--operation-id UUID]          unregister a package and retain code and data
+    pack DIR --output FILE [--include PATH,...] [--manifest FILE] [--target OS/ARCH] [--source-included] [--sign-key FILE]
+                                                              create an offline application package from explicitly selected prepared files
+    inspect-package FILE [--trusted-key FILE] [--check-host]  verify package contents and inspect its signature without executing code
+    release [DIR] [--output-dir D] [--variant bundle|source|both] [--sign-key FILE]
+                                                              build a checkout (space.release.yaml or space.yaml, its build: section) into packages to publish
+    keygen --out FILE                                         a publisher's Ed25519 signing key: FILE (private, mode 600) and FILE.pub, with its key ID
+    ls [--panel]                                              every app (--panel: only what the panel shows)
+    show APP                                                  manifest, storage, backups and tasks of one app
+    sync [APP]                                                re-read one space.yaml, or every app directory
+    deploy APP [--rev REV] [--git-dir DIR] [--no-restart]     on the host: check out, install, check and build, then sync and restart; a failure restores the previous tree
+    service APP                                               who runs the app's process, its state, pid, mode, since when; for a spec-1 app its unit and the last sync's outcome
+    start APP                                                 start the app's process (a package app, or the space's unit under SPACE_SUPERVISOR=space)
+    stop APP                                                  stop the app's process: a package app stays off until start; a unit until its next sync
+    restart APP                                               restart the app's process
+    mode APP on-demand|background|standalone|default          how this Space runs a package app: started when used and stopped when idle, kept running, as a system service of its own that outlives a restart of the Space, or as the app declares
+    supervise APP [space|operator]                            hand the app from the operator's unit to the space's (or back), rolled back unless healthy
+    hide APP                                                  hide the app on the panel
+    unhide APP                                                show the app on the panel again
+    uninstall APP [--yes] [--force]                           stop, take out of the workspace, forget (data kept; --force: even with a task running)
+    env APP                                                   the variables storage provisioned, as export lines (eval "$(space app env APP)")
+    new NAME [--dir DIR] [--title T] [--port N] [--no-github]
+                                                              a new app from the template: git init, first commit, private GitHub repository when GitHub is set up
+exit 0
 
 ## supervise: space or operator only
 $ space app supervise notes nobody

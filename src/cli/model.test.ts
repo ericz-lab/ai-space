@@ -14,7 +14,7 @@ const usage = (over: Record<string, unknown> = {}) => ({
   since: before(24 * 3_600_000),
   backend: "space",
   totals: totals(5, { errors: 1, tokens: 1_234_567, costUsd: 0.005 }),
-  byApp: [{ app: "notes", ...totals(3, { errors: 1 }) }, { app: "board", ...totals(2, { costUsd: 0.004, durationMs: 0 }) }],
+  byApp: [{ app: "notes", ...totals(3, { errors: 1 }) }, { app: "board", ...totals(2, { costUsd: 0.004, durationMs: 0 }) }, { app: "idle", ...totals(0) }],
   byTag: [{ app: "notes", tag: "summary", model: "haiku", ...totals(3) }],
   byModel: [{ model: "haiku", ...totals(5) }],
   byRuntime: [{ runtime: "claude", model: "haiku", ...totals(5) }],
@@ -27,6 +27,7 @@ g.case("usage: the totals line and the table by app", ["model", "usage"], reply(
 g.case("usage --by tag --app --window", ["model", "usage", "--by", "tag", "--app", "notes", "-w", "7d"], reply(usage({ window: "7d", history: { totals: totals(0) } })));
 g.case("usage --by model", ["model", "usage", "--by", "model"], reply(usage()));
 g.case("usage --by runtime", ["model", "usage", "--by", "runtime"], reply(usage()));
+g.case("usage: nothing in the window, by app", ["model", "usage"], reply(usage({ totals: totals(0), byApp: [], history: { totals: totals(0) } })));
 g.case("usage: nothing in the window", ["model", "usage", "--by", "model"], reply(usage({ totals: totals(0), byModel: [], history: { totals: totals(0) } })));
 g.case("usage --by something else", ["model", "usage", "--by", "day"], reply(usage()));
 g.case("usage --json", ["model", "usage", "--json"], reply({ window: "24h", totals: totals(0) }));
@@ -36,6 +37,7 @@ const call = (over: Record<string, unknown> = {}) => ({ id: 1, app: "notes", tag
 g.case("calls: newest first", ["model", "calls"], reply({ calls: [call(), call({ id: 2, status: "error", error: `runtime exited 1: ${"x".repeat(80)}`, usage: undefined, costUsd: undefined, durationMs: 61_000, startedAt: before(3 * 3_600_000) })] }));
 g.case("calls --app --tag -n", ["model", "calls", "--app", "notes", "--tag", "summary", "-n", "5"], reply({ calls: [] }));
 g.case("calls --json", ["model", "calls", "--json"], reply({ calls: [] }));
+g.case("calls takes no argument", ["model", "calls", "notes"]);
 g.case("calls -n must be a count", ["model", "calls", "-n", "many"]);
 
 g.case("status: runtimes and the queue", ["model", "status"], reply({
@@ -69,6 +71,7 @@ g.case("run outside a task names the app from SPACE_APP", ["model", "run", "hell
 });
 g.case("run --json: ok", ["model", "run", "--app", "notes", "--json", "--mode", "full", "hi"], reply({ ok: true, text: "hello" }));
 g.case("run --json: a failed call exits 1", ["model", "run", "--app", "notes", "--json", "hi"], (t) => t.scripted.reply({ status: 502, body: { ok: false, error: "runtime exited 1" } }));
+g.case("help: the verbs", ["model", "help"]);
 g.case("run: a prompt is required", ["model", "run", "--app", "notes", "  "]);
 g.case("run: an app is required outside a task", ["model", "run", "hello"]);
 g.case("run --mode must be slim or full", ["model", "run", "--app", "notes", "--mode", "fast", "hi"]);
@@ -98,5 +101,6 @@ test("import: twice, the second run skips what is there", async () => {
 test("import: errors", async () => {
   await g.run("import: a malformed line imports nothing", ["model", "import", "notes", join(home, "bad.jsonl")], undefined, env());
   await g.run("import: APP and FILE are required", ["model", "import", "notes"], undefined, env());
+  await g.run("import: APP is required", ["model", "import"], undefined, env());
   await g.run("import: an invalid app name", ["model", "import", "No Such", join(home, "calls.jsonl")], undefined, env());
 });

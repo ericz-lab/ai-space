@@ -62,6 +62,10 @@ g.case("install: a publisher not trusted, refused on the terminal", ["app", "ins
   answers(t, "n");
   t.scripted.reply(trustRequired);
 });
+g.case("install: a publisher without a page, no terminal", ["app", "install", "notes"], (t) =>
+  t.scripted.reply({ status: 403, body: { ok: false, code: "trust-required", publisher: { name: "Someone", keyId: "ed25519:77" } } }),
+);
+g.case("install --ref with a slash still names a catalog app", ["app", "install", "--ref", "feature/x", "notes"], (t) => t.scripted.reply(ok({ from: "source", ref: "feature/x" })));
 g.case("install: trust required without the publisher is an error", ["app", "install", "notes"], (t) => t.scripted.reply({ status: 403, body: { ok: false, code: "trust-required", error: "no publisher" } }));
 g.case("install: another refusal", ["app", "install", "notes"], (t) => t.scripted.reply({ status: 404, body: { ok: false, error: "no app notes in the catalog" } }));
 

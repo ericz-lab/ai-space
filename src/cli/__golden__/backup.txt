@@ -40,6 +40,7 @@ stdout:
   WHEN       STATUS    SIZE  ENTRIES  VERIFIED                  KEY                               ERROR
   1h ago     ok      2.3 MB       12  ok                        notes/2026-03-01T110000Z.tar.zst
   25h ago    ok      2.2 MB       11  FAILED checksum mismatch  notes/2026-02-28T110000Z.tar.zst
+  3d 1h ago  ok      2.1 MB       11  FAILED                    notes/2026-02-26T110000Z.tar.zst
   2d 1h ago  error      0 B        0                            notes/2026-02-27T110000Z.tar.zst  disk full
 exit 0
 
@@ -57,6 +58,20 @@ stdout:
   {
     "snapshots": []
   }
+exit 0
+
+## help: the verbs
+$ space help backup
+stdout:
+  usage: space backup <verb> [args]
+
+    snapshots of every app's data: run, list, verify, restore
+
+    run APP                                                   snapshot one app now (space for space.db); what the daily task runs
+    ls [APP] [--target]                                       every app's last snapshot, or one app's list (--target: read the bucket itself)
+    verify [APP…]                                             open the newest snapshot of every app, or of the named ones
+    restore APP [--at TIME] (--to DIR | --in-place [--stopped])
+                                                              unpack a snapshot
 exit 0
 
 ## ls: one APP at most

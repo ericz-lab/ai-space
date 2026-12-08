@@ -196,6 +196,31 @@ stderr:
   usage: space task show TASK
 exit 2
 
+## show: one TASK only
+$ space task show notes/digest notes/sync
+stderr:
+  space: unexpected argument: notes/sync
+  usage: space task show TASK
+exit 2
+
+## show: a last run without a status
+$ space task show gone/old
+> GET /api/tasks
+> GET /api/tasks/44444444-2222-3333-4444-555555555555/runs?limit=5
+stdout:
+  task         gone/old
+  id           44444444-2222-3333-4444-555555555555
+  description  the morning digest
+  source       manifest (orphaned: no longer in the manifest)
+  enabled      yes
+  schedule     at 2026-04-01T00:00:00.000Z
+  target       http POST /digest
+  timeout      10m
+  next run     2026-03-02 07:00:00Z (in 19h)
+  last run     2026-03-01 07:00:00Z (5h ago) 4.2s
+  failures     1 in a row
+exit 0
+
 ## runs: the history
 $ space task runs notes/digest -n 2
 > GET /api/tasks
@@ -234,6 +259,13 @@ stdout:
     "runs": []
   }
 exit 0
+
+## runs: one TASK only
+$ space task runs a b
+stderr:
+  space: unexpected argument: b
+  usage: space task runs TASK [-n 20] [--output]
+exit 2
 
 ## runs -n must be a count
 $ space task runs board/digest -n 0
@@ -360,6 +392,13 @@ stdout:
   notes/digest: override cleared, enabled
 exit 0
 
+## enable: one TASK only
+$ space task enable a b
+stderr:
+  space: unexpected argument: b
+  usage: space task enable TASK [--reset]
+exit 2
+
 ## disable --json
 $ space task disable notes/digest --json
 > GET /api/tasks
@@ -455,6 +494,13 @@ stderr:
   usage: space task create --app A --name N [--cron E|--every D|--at T] --http URL|--command C
 exit 2
 
+## create: --timeout must be a duration
+$ space task create --app notes --name x --command true --timeout long
+stderr:
+  space: --timeout must look like 30m, 2h, 90s or 1d
+  usage: space task create --app A --name N [--cron E|--every D|--at T] --http URL|--command C
+exit 2
+
 ## create: the body must be JSON
 $ space task create "{not json"
 stderr:
@@ -479,6 +525,34 @@ stderr:
   Delete task board/digest and its run history? [y/N] no
   nothing done
 exit 1
+
+## rm: an orphaned task, confirmed on the terminal
+$ space task rm gone/old
+> GET /api/tasks
+> DELETE /api/tasks/44444444-2222-3333-4444-555555555555
+stdout:
+  gone/old: deleted
+stderr:
+  Delete task gone/old (orphaned) and its run history? [y/N] y
+exit 0
+
+## help: the verbs
+$ space task help
+stdout:
+  usage: space task <verb> [args]
+
+    scheduled and event-driven tasks: list, show, run, history, enable, create
+
+    ls [--app APP] [--failing] [--all]                        every task with its schedule, last run and next run (--all: orphaned too)
+    show TASK                                                 one task and its last five runs
+    run TASK [--wait] [--timeout DUR]                         force a run now; --wait follows it to the end and exits with its status
+    runs TASK [-n 20] [--output]                              run history, newest first (--output: with each run's output)
+    enable TASK [--reset]                                     enable (--reset clears the override, back to the manifest)
+    disable TASK [--reset]                                    disable until enabled again
+    create --app A --name N [--cron E|--every D|--at T] --http URL|--command C
+                                                              an API task (or a JSON body: argument, - for stdin, --json-file F)
+    rm TASK [--yes]                                           delete an API task, or an orphaned manifest task, with its history
+exit 0
 
 ## rm --yes: an orphaned manifest task
 $ space task rm gone/old --yes
