@@ -1,4 +1,3 @@
-import { FullMark } from "./ChatWork.tsx";
 import { Glyph } from "./ChatToolRow.tsx";
 import { dateTime, sendJson } from "./api.ts";
 import { useLang } from "./i18n.ts";
@@ -58,7 +57,6 @@ export default function OrdersBoard({ topics, members, head, onOpenTopic, onOpen
                   <small>{machine ? `${machine} · ` : ""}{label}</small>
                 </span>
                 <StatusGlyph kind={st.state === "needs" ? "needs" : st.state === "working" ? "working" : "idle"} label={label} />
-                {m.permission === "full" && <FullMark />}
               </button>
             );
           })}
@@ -112,7 +110,6 @@ function WorkCard({ card, live, now, onOpen, onChanged, lang }: { card: BoardCar
   const machine = d?.to.machine ?? "";
   const glyph = d ? DELEGATION_GLYPH[d.state] : TOPIC_GLYPH[tp.state];
   const stateWords = d ? t(`dlg.state.${d.state}`) : t(tp.state === "needs-you" ? "orders.needsYou" : tp.state === "working" ? "orders.working" : tp.state === "failed" ? "orders.failed" : "orders.done");
-  const full = d ? d.permission === "full" : !!tp.full;
   const line =
     card.column === "needs" ? plainWords((d ? d.asking[0] : tp.asking?.[0] ?? firstWords(tp.summary)) ?? "") :
     card.column === "working" ? (live ? stepLine(run.steps) : "") :
@@ -128,7 +125,6 @@ function WorkCard({ card, live, now, onOpen, onChanged, lang }: { card: BoardCar
           <Avatar name={who} size="sm" />
           <b className="orders-work-who">{who}</b>
           {machine && <small className="orders-card-dim">{machine}</small>}
-          {full && <FullMark />}
           <span className="orders-work-time" title={dateTime(card.at, lang)}>
             {running && run.live && run.startedAt ? elapsed(run.startedAt, now) : shortAgo(card.at, lang, now)}
           </span>

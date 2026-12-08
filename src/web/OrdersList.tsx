@@ -1,6 +1,5 @@
 import { useContext, useState, type RefObject } from "react";
 import { Glyph } from "./ChatToolRow.tsx";
-import { FullMark } from "./ChatWork.tsx";
 import { dateTime } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { Avatar, StatusGlyph, TeamContext } from "./OrdersBits.tsx";
@@ -70,7 +69,6 @@ export default function OrdersList({ topics, err, selection, onSelect, archived,
               )}
               <span className="orders-row-line">{line.text || t(tp.state === "failed" ? "orders.failed" : "orders.done")}</span>
               {(tp.orders ?? 0) > 1 && <span className="orders-row-count">×{tp.orders}</span>}
-              {tp.full && <FullMark />}
             </span>
           </span>
         </button>

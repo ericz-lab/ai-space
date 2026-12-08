@@ -33,7 +33,7 @@ export type DelegationView = {
   from: { agent: string; session: string | null };
   to: { agent: string; role: string; title: string; machine: string; session: string | null; runId: string | null };
   state: DelegationState;
-  /** The member's permission when it started; `full` is marked wherever it shows. */
+  /** The permission the delegate runs with: the member's own, or Full passed on by a delegator running with Full. */
   permission: "ask" | "edit" | "full";
   orderId: number | null;
   /** The delegation it continued (same delegate session), if any. */

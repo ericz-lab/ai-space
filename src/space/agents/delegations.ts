@@ -329,9 +329,9 @@ export type DelegationServiceOptions = {
   chat: ChatHandler;
   /** Whether `<app>/<agent>` is an agent of this Space now. */
   agentExists: (id: string) => Promise<boolean> | boolean;
-  /** The orders behind a session (docs/orders.md#delegation): the newest order of its topic, its topic, and an order's screenshot when the order belongs to that session. */
+  /** The orders behind a session (docs/orders.md#delegation): the newest order of its topic, its topic, whether the topic is in plan mode, and an order's screenshot when the order belongs to that session. */
   orders?: {
-    of: (session: string) => { orderId: number | null; topicId: number | null };
+    of: (session: string) => { orderId: number | null; topicId: number | null; plan?: boolean };
     image: (orderId: number, session: string) => Promise<ChatImage | undefined>;
   };
   publish?: (name: string, data: Record<string, unknown>) => void;
@@ -346,6 +346,13 @@ export type DelegationServiceOptions = {
 export type StartInput = { to: string; brief: string; continue?: number; images?: number[] };
 
 export type SayOutcome = { ok: true } | { ok: false; reason: "ended" | "unsupported" | "unreachable"; error: string };
+
+/**
+ * The permission a delegate runs with (docs/orders.md#permission): Full when its delegator's turn
+ * runs with Full (its team row is Full and its topic is not in plan mode), else the member's own.
+ * Only Full is passed down; a delegator with Edit leaves the member's own row in force.
+ */
+export const delegatePermission = (delegator: TeamPermission | undefined, member: TeamPermission, plan: boolean): TeamPermission => (delegator === "full" && !plan ? "full" : member);
 
 /** The agent a delegation went to, with its machine: `<peer>/<app>/<agent>` or `<app>/<agent>`. */
 export const delegateOf = (d: Pick<Delegation, "toAgent" | "toMachine">) => (d.toMachine ? `${d.toMachine}/${d.toAgent}` : d.toAgent);
@@ -568,10 +575,12 @@ export class DelegationService {
       images.push(img);
     }
     const context = this.opts.orders?.of(session) ?? { orderId: null, topicId: null };
-    const d = this.store.create({ fromAgent: caller.agent, fromSession: session, fromRun: caller.runId, toAgent: where.agent, toMachine: where.machine, toRole: member.role, toTitle: member.title, permission: member.permission, orderId: ids[0] ?? context.orderId, continued: earlier?.id ?? null }, brief);
+    // A delegator running with Full passes Full on; the record holds what the delegate runs with.
+    const permission = delegatePermission(this.opts.team.byAgent(caller.agent)?.permission, member.permission, context.plan === true);
+    const d = this.store.create({ fromAgent: caller.agent, fromSession: session, fromRun: caller.runId, toAgent: where.agent, toMachine: where.machine, toRole: member.role, toTitle: member.title, permission, orderId: ids[0] ?? context.orderId, continued: earlier?.id ?? null }, brief);
     const [app, agent] = where.agent.split("/") as [string, string];
     const toSession = earlier ? this.sessionOfDelegate(earlier) : null;
-    const permissionMode = PERMISSION_MODE[member.permission];
+    const permissionMode = PERMISSION_MODE[permission];
     const body = {
       message: `〔${delegationLabel(d.id)} · from ${caller.agent === "space/director" ? "the Director" : caller.agent}〕\n${brief}`,
       ...(images.length ? { images } : {}),

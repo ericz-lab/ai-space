@@ -13,7 +13,8 @@ import type { ModelChoice } from "./api.ts";
 import OrdersList from "./OrdersList.tsx";
 import OrdersRail from "./OrdersRail.tsx";
 import { TeamContext } from "./OrdersBits.tsx";
-import type { Member, Selection, TopicView } from "./orders-rules.ts";
+import type { Member, Message, Selection, TopicView } from "./orders-rules.ts";
+import type { LiveRun } from "./run-follow.ts";
 
 const view = (id: number, over: Partial<DelegationView> = {}): DelegationView => ({
   id, label: `Delegation #${id}`, from: { agent: "space/director", session: "s1" },
@@ -49,7 +50,7 @@ test("the left column: views, New order, search, topics grouped needs you, worki
   expect(html).toContain("orders-sub waiting");
   expect(html).toContain(`orders-sub-machine">david<`);
   expect(html).toContain("×3");
-  expect(html).toContain("full-mark");
+  expect(html).not.toContain("full-mark");
   // One glyph set, colour for state only: the failed topic's red dot, the waiting one's question mark.
   expect(html).toContain(`orders-glyph failed`);
   expect(html).toContain(`orders-glyph needs`);
@@ -101,27 +102,107 @@ test("the selected row is marked current: a topic, a nested delegation, or New o
   expect(settings).toContain(`aria-pressed="true"`);
 });
 
-const centre = (d: DelegationView, lang: "en" | "zh" = "en") =>
-  render(h(DelegationCentre, { topic: topics[0]!, d, focusAt: null, onTopic: noop, onChanged: noop, head: headA }), lang);
+const idle: LiveRun = { steps: [], live: false, message: null, error: "" };
+const centre = (d: DelegationView, lang: "en" | "zh" = "en", over: { messages?: Message[] | null; unread?: boolean; run?: LiveRun } = {}) =>
+  render(h(DelegationCentre, { topic: topics[0]!, d, messages: [], unread: false, run: idle, focusAt: null, onTopic: noop, onChanged: noop, head: headA, ...over }), lang);
 
-test("a running delegation opens with its topic, the way back and the box that steers its own run", () => {
+test("a running delegation opens with its topic, its state, the way back and the box that steers its own run", () => {
   const html = centre(view(1), "zh");
   expect(html).toContain("Header fix");
   expect(html).toContain("Engineer");
+  expect(html).toContain(`orders-state working">进行中<`);
   expect(html).toContain("回到话题");
-  expect(html).toContain("chat-delegation running");
   expect(html).toContain(`aria-label="给它补一句…"`);
   expect(html).toContain("orders-composer-line");
   expect(html).not.toContain("这项委派已结束");
+  // Not a card inside a card: no delegation card, no link out, Stop in the live line.
+  expect(html).not.toContain("chat-delegation");
+  expect(html).not.toContain("打开受托方的对话");
+  expect(html).toContain("orders-stop-pill");
+  expect(html).not.toContain("full-mark");
+  // While the session is read.
+  expect(centre(view(1), "en", { messages: null })).toContain("Loading");
 });
 
 test("an ended delegation has no box, only the line that further work goes through the Director", () => {
   const html = centre(view(2, { state: "done", endedAt: "2026-12-01T10:30:00Z" }));
   expect(html).not.toContain("Add a line for it");
   expect(html).not.toContain("<textarea");
+  expect(html).not.toContain("orders-stop-pill");
   expect(html).toContain("This delegation has ended; further work goes through the Director.");
   // A delegation without a run of its own yet has no box either.
   expect(centre(view(4, { to: { ...view(4).to, runId: null } }))).not.toContain("Add a line for it");
+});
+
+test("the delegate's conversation is drawn flat: the brief as the delegator's message, its steps, the added message the transcript lacks before the reply", () => {
+  const d = view(3, { state: "done", endedAt: "2026-12-01T10:30:00Z", notes: [
+    { seq: 1, at: "2026-12-01T10:00:00Z", kind: "brief", text: "Goal: fix the header." },
+    { seq: 2, at: "2026-12-01T10:05:00Z", kind: "say", text: "also the label", taken: true, readAt: "2026-12-01T10:06:00Z" },
+    { seq: 3, at: "2026-12-01T10:30:00Z", kind: "result", text: "Fixed the header and the label." },
+  ] });
+  const messages: Message[] = [
+    { role: "user", text: "〔Delegation #3 · from the Director〕\nGoal: fix the header." },
+    { role: "ai", text: "", steps: [{ kind: "tool", name: "Bash", input: "bun test", output: "ok", failed: false }, { kind: "text", text: "Fixed the **header** and the label." }] },
+    { role: "user", text: "and the colour?" },
+    { role: "ai", text: "Blue." },
+  ];
+  const html = centre(d, "zh", { messages });
+  expect(html).not.toContain("chat-delegation");
+  expect(html).not.toContain("chat-dlg-run");
+  // The brief: the delegator named above it, the header gone.
+  expect(html).toMatch(/orders-msg person from"><small>总管 交代的任务<\/small>Goal: fix the header\.<\/div>/);
+  expect(html).not.toContain("〔Delegation");
+  // The delegate's steps and words as the topic draws its lead's.
+  expect(html).toContain("<strong>header</strong>");
+  expect(html).toContain("chat-tools");
+  // The person's own words in the delegate's chat stay theirs.
+  expect(html).toMatch(/orders-msg person">and the colour\?<\/div>/);
+  // The added message, not in the transcript, with its fate, before the final reply.
+  expect(html).toContain("总管 追加 · ");
+  expect(html).toContain("chat-dlg-fate read");
+  expect(html.indexOf("also the label")).toBeLessThan(html.indexOf("Blue."));
+  expect(html.indexOf("and the colour?")).toBeLessThan(html.indexOf("also the label"));
+  // The result note is not repeated: the transcript holds the reply.
+  expect(html).not.toContain("Fixed the header and the label.</p>");
+});
+
+test("without a transcript the delegation is never blank: the brief, added messages, the result, and a working line while it runs", () => {
+  const ended = view(5, { state: "stopped", endedAt: "2026-12-01T10:30:00Z", to: { ...view(5).to, session: null }, notes: [
+    { seq: 1, at: "2026-12-01T10:00:00Z", kind: "brief", text: "Goal: fix the header." },
+    { seq: 2, at: "2026-12-01T10:05:00Z", kind: "say", text: "also the label", taken: false, reason: "ended" },
+    { seq: 3, at: "2026-12-01T10:20:00Z", kind: "stop", text: "", reason: "person" },
+    { seq: 4, at: "2026-12-01T10:30:00Z", kind: "result", text: "## Half done" },
+  ], delivered: "held" });
+  const html = centre(ended);
+  expect(html).toMatch(/orders-msg person from"><small>Brief from Director<\/small>Goal: fix the header\.<\/div>/);
+  expect(html).toContain("also the label");
+  expect(html).toContain("not taken: the delegate&#x27;s turn had ended");
+  expect(html).toContain("<h2>Half done</h2>");
+  expect(html).toContain("Stopped by you");
+  expect(html).toContain("The result is held");
+  expect(html).toContain(`orders-state ">Stopped<`);
+  // A session that could not be read says so; a running one says it works, with Stop.
+  expect(centre(ended, "en", { unread: true })).toContain("The delegate&#x27;s conversation cannot be read here");
+  const running = centre(view(6, { to: { ...view(6).to, session: null } }));
+  expect(running).toContain("Goal: fix the header.");
+  expect(running).toContain("Engineer is working");
+  expect(running).toContain("orders-stop-pill");
+  const asking = centre(view(7, { state: "waiting", asking: ["Bash: rm -rf build"] }));
+  expect(asking).toContain("orders-asking");
+  expect(asking).toContain("Engineer waits for your answer above");
+});
+
+test("a running delegate's turn is followed in the column: the brief, its steps, the live line with its step and Stop", () => {
+  const run: LiveRun = { live: true, message: "〔Delegation #1 · from the Director〕\nGoal: fix the header.", error: "", steps: [
+    { id: "tool:1", kind: "tool", name: "Bash", text: "bun test", output: "", state: "running" },
+  ] };
+  const html = centre(view(1), "en", { messages: [{ role: "user", text: "〔Delegation #1 · from the Director〕\nGoal: fix the header." }], run });
+  // The transcript's copy of the running turn is cut: the brief once.
+  expect(html.match(/Goal: fix the header\./g)).toHaveLength(1);
+  expect(html).toContain("Brief from Director");
+  expect(html).toContain("orders-live-foot");
+  expect(html).toContain("Engineer is working");
+  expect(html).toContain(`orders-live-step">Bash<`);
 });
 
 const rail = (over: Record<string, unknown> = {}, lang: "en" | "zh" = "en") =>

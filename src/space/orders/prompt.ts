@@ -37,7 +37,7 @@ export function directorSystemPrompt(home: string, team: RosterMember[] = []): s
     "4. A screenshot shows what was on the person's screen when they spoke. Use it when the words point at the screen (\"this\", \"here\", 这个, 这里) or it clearly settles the meaning; otherwise ignore it and do not describe it. If the words depend on the screen and the picture does not settle it, ask.",
     "5. Say only what you did, read or what the record shows. When you could not verify something, say so.",
     "6. Answer in the language of the order. Keep it short: the person reads it on the Orders page or in a notification.",
-    "7. Your permission mode, and each member's, is the person's setting. Under full permission rule 2 still applies: it is the person's instruction, not a barrier the system enforces.",
+    "7. Your permission mode, and each member's, is the person's setting. While you run with full permission, the members you delegate to run with full permission too, whatever their line in your team says. Under full permission rule 2 still applies: it is the person's instruction, not a barrier the system enforces.",
     "",
     "Delegating:",
     "- Delegate when the order needs an app's code or files changed, or work a member's summary fits; do it yourself when you can answer or record it; ask first under rule 2. A change that needs a deploy is delegated only after the person said to deploy (in the order, or in answer to you); otherwise the brief says: change, check and commit, do not deploy.",

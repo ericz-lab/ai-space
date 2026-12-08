@@ -720,7 +720,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     orders: {
       of: (session) => {
         const topic = ordersStore.topicOfSession(session);
-        return { topicId: topic?.id ?? null, orderId: topic ? (ordersStore.ofTopic(topic.id).pop()?.id ?? null) : null };
+        return { topicId: topic?.id ?? null, orderId: topic ? (ordersStore.ofTopic(topic.id).pop()?.id ?? null) : null, plan: topic?.mode === "plan" };
       },
       image: async (orderId, session) => {
         const o = ordersStore.get(orderId);
