@@ -58,9 +58,10 @@ export class PackageGateway {
    */
   servicePort?: (app: string) => number | undefined;
   constructor(readonly runtime: PackageRuntime, readonly links: PackageLinks, readonly spaceId: string) {
-    // A session opened directly over a connection ends with it, as the channel's streams do (links.ts).
+    // A session opened directly over a connection ends with it, as the channel's streams do (links.ts). A new
+    // fallback endpoint keeps the connection and its grants; a channel it moves ends its streams by itself.
     this.unsubscribe = links.connections.onChange((id, change) => {
-      if (change.kind === "label") return;
+      if (change.kind === "label" || change.kind === "fallback") return;
       if (change.kind === "reset") { this.noDirect.delete(id); this.noDirect.delete(`${id} local`); }
       const gone = change.kind === "grants" ? (app: string) => change.revoked.includes(app) : () => true;
       for (const w of this.work) if (w.via === id && gone(w.app)) { this.work.delete(w); w.controller.abort(); }
