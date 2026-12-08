@@ -7,7 +7,7 @@ import { isOperator } from "../auth.ts";
 import { whichUsable } from "../host-tools.ts";
 import { buildSource, sourceDir, StudioError, type StudioDeps } from "../studio.ts";
 import { DEFAULT_ARCHIVE_LIMIT } from "./archive.ts";
-import { allowedLocation } from "./catalog-sources.ts";
+import { allowedLocation, DEFAULT_CATALOG_URL } from "./catalog-sources.ts";
 import { integer, releaseVersion } from "./contract.ts";
 import { inspectPackage, readPackageFile, sha256 } from "./pack.ts";
 import { keyIdOf } from "./publishers.ts";
@@ -30,11 +30,19 @@ import { placeSource, sourceCondition, type SourceOutcome } from "./source-copy.
  * `SPACE_PACKAGE_TRUST_KEYS`) installs without a question. Any other publisher the catalog names
  * needs the owner's confirmation once (`trust: true`); the Space then remembers its key. A package
  * that is unsigned, or signed by a key its catalog does not name, never installs from a catalog.
+ *
+ * Download counts: for the default catalog only, `downloads.json` beside it (the store's download
+ * counter, `{ apps: { <app>: n } }`) is read with the same cache and fallback as the catalog, and
+ * each app's count goes into the view. Another catalog has no counts; a count that cannot be read
+ * is left out, never an error.
  */
 
 export const CATALOG_FORMAT = 1;
 const CACHE_TTL_MS = 6 * 3600_000;
 const MAX_CATALOG_BYTES = 1024 * 1024;
+const MAX_COUNTS_BYTES = 256 * 1024;
+/** After download counts could not be read, how long a view goes without trying again (it waits for the read). */
+const COUNTS_RETRY_MS = 15 * 60_000;
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const TOKEN_RE = /^[a-z][a-z0-9-]{0,31}$/;
 
@@ -165,6 +173,22 @@ export function parseCatalog(raw: unknown): Catalog {
   return { catalog: 1, publishers, apps };
 }
 
+/**
+ * The store's `downloads.json`: each app's downloads, `{ since, updatedAt, apps: { <app>: n } }`.
+ * An entry that is not an app name with a whole number of at least 1 is left out.
+ */
+export function parseDownloads(raw: unknown): Map<string, number> {
+  const apps = obj(obj(raw, "downloads").apps, "downloads.apps");
+  const out = new Map<string, number>();
+  for (const [name, n] of Object.entries(apps)) if (NAME_RE.test(name) && Number.isSafeInteger(n) && (n as number) > 0) out.set(name, n as number);
+  return out;
+}
+
+/** Where the download counts of a catalog are: only the default catalog has them, beside it. */
+export function downloadsUrl(catalog: string): string | undefined {
+  return catalog === DEFAULT_CATALOG_URL ? new URL("downloads.json", catalog).href : undefined;
+}
+
 /** True when `a` is a later major.minor.patch than `b`. */
 export function newerVersion(a: string, b: string): boolean {
   const pa = a.split(".").map(Number), pb = b.split(".").map(Number);
@@ -176,6 +200,7 @@ export function newerVersion(a: string, b: string): boolean {
 
 export type SourceState = { url: string; ok: boolean; fetchedAt?: string; stale?: boolean; error?: string; apps: number };
 type Loaded = { url: string; catalog?: Catalog; fetchedAt?: number; error?: string; stale?: boolean };
+type Counts = { url: string; apps?: Map<string, number>; fetchedAt?: number; failedAt?: number };
 type Origin = { app: string; origin: "package" | "source"; catalog: string; ref: string | null; variant: string | null; version: string };
 
 export type AppState = "available" | "installed" | "update" | "unreleased" | "legacy";
@@ -190,6 +215,8 @@ export type CatalogEntryView = {
   needs: string[];
   online: Localized[];
   catalog: string;
+  /** Downloads of the app's packages from the default store since its counter started; absent when 0 or unknown. */
+  downloads?: number;
   publisher: { id: string; name: string; keyId: string; url?: string; trusted: boolean };
   latest: { version: string; tag: string; sourcePackage: boolean; requires: CatalogRelease["requires"] } | null;
   /** `source`: the copy in app-src the Space made, untouched or changed by the owner; `own` for a directory that is not such a copy (a checkout, an app made here); absent without one. */
@@ -226,6 +253,7 @@ export type AppCatalogDeps = {
 
 export class AppCatalog {
   private readonly memory = new Map<string, Loaded>();
+  private readonly counts = new Map<string, Counts>();
   private readonly fetchFn: (url: string, init?: RequestInit) => Promise<Response>;
   private readonly now: () => number;
   private busy: Promise<unknown> = Promise.resolve();
@@ -343,6 +371,36 @@ export class AppCatalog {
     return Promise.all(this.d.sources.map((url) => this.loadOne(url, refresh)));
   }
 
+  /** A catalog's download counts, cached like the catalog; the last good copy when they cannot be read, else none. */
+  private async loadCounts(catalog: string, refresh: boolean): Promise<Map<string, number> | undefined> {
+    const url = downloadsUrl(catalog);
+    if (!url) return undefined;
+    let cached = this.counts.get(url);
+    if (!cached) {
+      const file = Bun.file(this.cacheFile(url));
+      if (await file.exists()) {
+        try {
+          const saved = (await file.json()) as { url: string; fetchedAt: number; body: unknown };
+          if (saved.url === url) cached = { url, apps: parseDownloads(saved.body), fetchedAt: saved.fetchedAt };
+        } catch {}
+      }
+    }
+    if (cached?.apps && !refresh && this.now() - (cached.fetchedAt ?? 0) < CACHE_TTL_MS) return cached.apps;
+    if (cached?.failedAt !== undefined && !refresh && this.now() - cached.failedAt < COUNTS_RETRY_MS) return cached.apps;
+    try {
+      const body = JSON.parse(new TextDecoder().decode(await this.fetchText(new URL(url), MAX_COUNTS_BYTES, 10_000)));
+      const loaded: Counts = { url, apps: parseDownloads(body), fetchedAt: this.now() };
+      this.counts.set(url, loaded);
+      await mkdir(this.cacheDir, { recursive: true });
+      await Bun.write(this.cacheFile(url), JSON.stringify({ url, fetchedAt: loaded.fetchedAt, body }));
+      return loaded.apps;
+    } catch {
+      // Counts are a nicety: keep the last copy, or show none, and do not hold every view up trying again.
+      this.counts.set(url, { ...(cached ?? { url }), failedAt: this.now() });
+      return cached?.apps;
+    }
+  }
+
   /** An app's entry: the first catalog listing it wins. */
   private async find(name: string): Promise<{ entry: CatalogApp; publisher: CatalogPublisher; catalog: string }> {
     for (const loaded of await this.loadAll()) {
@@ -359,11 +417,14 @@ export class AppCatalog {
   }
 
   async view(refresh = false): Promise<CatalogView> {
-    const loaded = await this.loadAll(refresh);
+    const [loaded, counts] = await Promise.all([
+      this.loadAll(refresh),
+      Promise.all(this.d.sources.map((url) => this.loadCounts(url, refresh))),
+    ]);
     const trusted = this.trustedKeyIds();
     const seen = new Set<string>();
     const apps: CatalogEntryView[] = [];
-    for (const l of loaded) {
+    for (const [li, l] of loaded.entries()) {
       for (const a of l.catalog?.apps ?? []) {
         if (seen.has(a.name)) continue;
         seen.add(a.name);
@@ -384,6 +445,7 @@ export class AppCatalog {
         apps.push({
           name: a.name, title: a.title, description: a.description, ...(a.icon ? { icon: new URL(a.icon, l.url).href } : {}),
           repo: a.repo, license: a.license, recommended: a.recommended, needs: a.needs, online: a.online, catalog: l.url,
+          ...(counts[li]?.get(a.name) ? { downloads: counts[li]!.get(a.name)! } : {}),
           publisher: { id: p.id, name: p.name, keyId: p.keyId, ...(p.url ? { url: p.url } : {}), trusted: trusted.has(p.keyId) },
           latest: a.latest ? { version: a.latest.version, tag: a.latest.tag, sourcePackage: !!a.latest.sourcePackage, requires: a.latest.requires } : null,
           installed, state,

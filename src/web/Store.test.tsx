@@ -2,7 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { type Catalog, type CatalogEntry, type CatalogView, catalogOffers, useCatalog } from "./AppCatalog.tsx";
 import { LangContext } from "./i18n.ts";
-import Store, { Detail, ProgressLine, UpdateAll, tabApps } from "./Store.tsx";
+import { translate } from "./i18n.ts";
+import Store, { Detail, downloadsText, ProgressLine, UpdateAll, tabApps } from "./Store.tsx";
 
 const publisher = { id: "acme", name: "Acme", keyId: "a".repeat(64), trusted: true };
 const entry = (name: string, over: Partial<CatalogEntry> = {}): CatalogEntry => ({
@@ -114,6 +115,30 @@ test("the tabs: discover puts recommended apps first, installed and updates narr
   expect(tabApps(apps, "discover", "acme plain").map((a) => a.name)).toEqual(["plain"]);
   // The Updates tab carries the count.
   expect(render(view(apps))).toContain('<span class="seg-label">Updates</span><span class="store-count">1</span>');
+});
+
+test("a download count shows on the card and in the details, short when large, and not at all when 0 or unknown", () => {
+  const text = (n: number | undefined, lang: "en" | "zh") => downloadsText(n, lang, (k, vars) => translate(lang, k, vars));
+  expect(text(undefined, "en")).toBeNull();
+  expect(text(0, "zh")).toBeNull();
+  expect(text(1, "en")).toBe("1 download");
+  expect(text(1, "zh")).toBe("1 次下载");
+  expect(text(9999, "en")).toBe("9,999 downloads");
+  expect(text(12_000, "en")).toBe("12K downloads");
+  expect(text(12_000, "zh")).toBe("1.2万 次下载");
+  expect(text(1_234_567, "en")).toBe("1.2M downloads");
+
+  const v = view([entry("hot", { downloads: 12_000 }), entry("few", { downloads: 3 }), entry("none", { downloads: 0 }), entry("unknown")]);
+  const html = render(v);
+  expect(card(html, "hot")).toContain("Acme · v1.0.0 · 12K downloads");
+  expect(card(html, "few")).toContain("Acme · v1.0.0 · 3 downloads");
+  expect(card(html, "none")).not.toContain("download");
+  expect(card(html, "unknown")).not.toContain("download");
+  expect(render(v, { lang: "zh" })).toContain("Acme · v1.0.0 · 1.2万 次下载");
+  expect(detail(v, "hot")).toContain("<dt>Downloads</dt><dd>12K downloads</dd>");
+  expect(detail(v, "hot", "zh")).toContain("<dt>下载次数</dt><dd>1.2万 次下载</dd>");
+  expect(detail(v, "none")).not.toContain("Downloads");
+  expect(detail(v, "unknown")).not.toContain("Downloads");
 });
 
 test("the details show every fact and offer what the state allows", () => {
