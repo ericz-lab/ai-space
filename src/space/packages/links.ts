@@ -5,7 +5,7 @@ import { peerRouteOf } from "../peers/scopes.ts";
 import type { WsAttachment, WsData } from "../terminal/service.ts";
 import { CHANNEL_PROTOCOL, PackageChannel, type RequestOptions } from "./channel.ts";
 import { meshNode, type MeshPath, type MeshStatus } from "../mesh/status.ts";
-import { Connections, grantedScopes, loopbackHost, type Connection } from "./connections.ts";
+import { Connections, grantedScopes, loopbackHost, type Connection, type OutgoingConnection } from "./connections.ts";
 import { decode, mapping, object, unknown } from "../decode.ts";
 
 /** `icon` is a short text icon (an emoji); `iconFile` says the `icon` operation returns an image. */
@@ -206,15 +206,15 @@ export class PackageLinks {
    * timeout before the upgrade) and the connection has a fallback, the fallback is dialed next; a refused
    * handshake is an answer and is not followed by the fallback.
    */
-  private connect(c: Connection): void {
+  private connect(c: OutgoingConnection): void {
     const failed = c.fallback ? () => this.onward(c) : undefined;
-    const host = new URL(c.url!).hostname;
-    if (!c.url!.startsWith("http:") || loopbackHost(host)) { this.dial(c, "endpoint", failed); return; }
+    const host = new URL(c.url).hostname;
+    if (!c.url.startsWith("http:") || loopbackHost(host)) { this.dial(c, "endpoint", failed); return; }
     this.pending.add(c.id);
     void (this.options.mesh?.status() ?? Promise.resolve(undefined)).then((status) => {
       this.pending.delete(c.id);
       const now = this.connections.get(c.id);
-      if (this.closed || this.live.has(c.id) || !now?.enabled || now.url !== c.url) return;
+      if (this.closed || this.live.has(c.id) || now?.direction !== "outgoing" || !now.enabled || now.url !== c.url) return;
       if (!meshNode(status, host)) { this.errors.set(c.id, NOT_ON_MESH); failed?.(); return; }
       this.dial(now, "endpoint", failed);
     });
@@ -224,9 +224,9 @@ export class PackageLinks {
    * After the endpoint failed to connect: the fallback, while the connection is still the same one and nothing
    * else dialed meanwhile. A fallback that fails too says both reasons.
    */
-  private onward(c: Connection): void {
+  private onward(c: OutgoingConnection): void {
     const now = this.connections.get(c.id);
-    if (this.closed || this.live.has(c.id) || this.pending.has(c.id) || !now?.enabled || now.url !== c.url || !now.fallback) return;
+    if (this.closed || this.live.has(c.id) || this.pending.has(c.id) || now?.direction !== "outgoing" || !now.enabled || now.url !== c.url || !now.fallback) return;
     const first = this.errors.get(c.id);
     this.errors.delete(c.id);
     this.dial(now, "fallback", () => { this.errors.set(c.id, `fallback: ${this.errors.get(c.id) ?? "connection failed"}; endpoint: ${first ?? "connection failed"}`); });
@@ -246,7 +246,7 @@ export class PackageLinks {
     if (live.back && idle) { this.moveBack(id); return; }
     if (Date.now() - (live.probedAt ?? 0) < endpointRetryMs) return;
     const c = this.connections.get(id);
-    if (!c?.enabled || !c.url) return;
+    if (c?.direction !== "outgoing" || !c.enabled) return;
     live.probing = true; live.probedAt = Date.now();
     void this.endpointAnswers(c).then((ok) => {
       live.probing = false;
@@ -261,12 +261,12 @@ export class PackageLinks {
   private moveBack(id: string): void {
     this.disconnect(id);
     const c = this.connections.get(id);
-    if (c?.enabled && !this.closed) this.connect(c);
+    if (c?.direction === "outgoing" && c.enabled && !this.closed) this.connect(c);
   }
 
   /** Whether the endpoint answers `/healthz` now: on the mesh when it is plain HTTP beyond loopback, with the connection's headers. */
-  private async endpointAnswers(c: Connection): Promise<boolean> {
-    const url = c.url!, host = new URL(url).hostname;
+  private async endpointAnswers(c: OutgoingConnection): Promise<boolean> {
+    const url = c.url, host = new URL(url).hostname;
     if (url.startsWith("http:") && !loopbackHost(host) && !meshNode(await this.options.mesh?.status(), host)) return false;
     const headers = this.extraHeaders(c);
     if (typeof headers === "string") return false;
@@ -278,7 +278,7 @@ export class PackageLinks {
   }
 
   /** An access layer's credentials in front of the other Space (Cloudflare Access's service token), never ours to override; a string says what is wrong. */
-  private extraHeaders(c: Connection): Record<string, string> | string {
+  private extraHeaders(c: OutgoingConnection): Record<string, string> | string {
     if (!c.headersEnv) return {};
     const raw = this.options.env[c.headersEnv];
     if (!raw?.trim()) return `connection headers ${c.headersEnv} are not configured`;
@@ -289,9 +289,10 @@ export class PackageLinks {
   }
 
   /** Dial one of a connection's endpoints; `failed` runs after a failed connect (never after a refused handshake). */
-  private dial(c: Connection, via: ConnectionVia = "endpoint", failed?: () => void): void {
-    const url = via === "fallback" ? c.fallback! : c.url!;
-    const token = c.tokenEnv ? this.options.env[c.tokenEnv] : undefined;
+  private dial(c: OutgoingConnection, via: ConnectionVia = "endpoint", failed?: () => void): void {
+    const url = via === "fallback" ? c.fallback : c.url;
+    if (!url) { this.errors.set(c.id, "the connection has no fallback endpoint"); failed?.(); return; }
+    const token = this.options.env[c.tokenEnv];
     if (!token) { this.errors.set(c.id, "connection credential is not configured"); return; }
     // The same headers go to either endpoint: the fallback is usually the one behind the access layer.
     const extra = this.extraHeaders(c);

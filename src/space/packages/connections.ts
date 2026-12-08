@@ -11,22 +11,32 @@ import { type SpaceId, spaceId } from "./contract.ts";
  * Space gives the other one as a peer (its `<name>/` prefix and the key of what is kept about it); unset,
  * the name the other Space last gave itself (`remoteName`, learned from its catalogue) or the start of its id.
  */
-export type Connection = {
-  id: string; remoteSpaceId: SpaceId; direction: "incoming" | "outgoing"; url: string | null; tokenEnv: string | null;
+export type Connection = IncomingConnection | OutgoingConnection;
+type ConnectionCommon = {
+  id: string; remoteSpaceId: SpaceId;
+  apps: string[]; enabled: boolean; scopes: PeerScope[]; fullTrust: boolean; alias: string | null; remoteName: string | null;
+};
+/** The other Space dials this one, with the token this one issued; there is no endpoint to dial here. */
+export type IncomingConnection = ConnectionCommon & { direction: "incoming"; url: null; tokenEnv: null; headersEnv: null; fallback: null };
+/** This Space dials the other one at `url`, with the token in the host environment variable `tokenEnv`. */
+export type OutgoingConnection = ConnectionCommon & {
+  direction: "outgoing"; url: string; tokenEnv: string;
   /**
-   * An outgoing connection's extra request headers, by the name of a host environment variable holding
+   * Extra request headers, by the name of a host environment variable holding
    * `Name: value; Name: value` (peers/config.ts `parseHeaders`): an access layer's service credentials in front
    * of the other Space's hostname (Cloudflare Access's `CF-Access-Client-Id` and `-Secret`). Null: none.
    */
   headersEnv: string | null;
   /**
-   * An outgoing connection's second endpoint, an HTTPS origin (the other Space's public origin), dialed after the
+   * A second endpoint, an HTTPS origin (the other Space's public origin), dialed after the
    * endpoint (`url`) failed to connect (docs/mesh.md#connections-over-the-mesh). Null: none.
    */
   fallback: string | null;
-  apps: string[]; enabled: boolean; scopes: PeerScope[]; fullTrust: boolean; alias: string | null; remoteName: string | null;
 };
-type Row = Omit<Connection, "apps" | "enabled" | "scopes" | "fullTrust"> & { apps: string; enabled: number; scopes: string; fullTrust: number; token_hash: string | null };
+type Row = {
+  id: string; remoteSpaceId: SpaceId; direction: string; url: string | null; tokenEnv: string | null; headersEnv: string | null; fallback: string | null;
+  apps: string; enabled: number; scopes: string; fullTrust: number; alias: string | null; remoteName: string | null; token_hash: string | null;
+};
 /**
  * What a change did: `grants` changed only the app list or the scopes (`revoked` names the apps taken off,
  * `revokedScopes` the scopes no longer granted, full trust included), so the channel stays up; `label`
@@ -106,7 +116,7 @@ export class Connections {
     const fullTrust = d.fullTrust === undefined ? undefined : flag(d.fullTrust, "fullTrust");
     const alias = d.alias === undefined ? undefined : aliasOf(d.alias);
     if (d.fallback !== undefined && before.direction !== "outgoing") throw new Error("only an outgoing connection takes a fallback endpoint");
-    const fallback = d.fallback === undefined ? undefined : fallbackOf(d.fallback, before.url!);
+    const fallback = d.fallback === undefined || before.direction !== "outgoing" ? undefined : fallbackOf(d.fallback, before.url);
     if (d.enabled !== undefined && typeof d.enabled !== "boolean") throw new Error("enabled must be a boolean");
     this.db.transaction(() => {
       if (apps) this.db.query("UPDATE package_connections SET apps=? WHERE id=?").run(JSON.stringify(apps), id);
@@ -240,6 +250,10 @@ function fallbackOf(raw: unknown, url: string): string | null {
   return origin;
 }
 function digest(token: string): string { return createHash("sha256").update(token).digest("hex"); }
-function view({ token_hash: _secret, apps, enabled, scopes, fullTrust, ...row }: Row): Connection {
-  return { ...row, apps: JSON.parse(apps), enabled: Boolean(enabled), scopes: parseScopes(JSON.parse(scopes)), fullTrust: Boolean(fullTrust), alias: row.alias ?? null, remoteName: row.remoteName ?? null, headersEnv: row.headersEnv ?? null, fallback: row.fallback ?? null };
+function view({ token_hash: _secret, apps, enabled, scopes, fullTrust, direction, url, tokenEnv, headersEnv, fallback, ...row }: Row): Connection {
+  const common = { ...row, apps: JSON.parse(apps), enabled: Boolean(enabled), scopes: parseScopes(JSON.parse(scopes)), fullTrust: Boolean(fullTrust), alias: row.alias ?? null, remoteName: row.remoteName ?? null };
+  if (direction === "incoming") return { ...common, direction, url: null, tokenEnv: null, headersEnv: null, fallback: null };
+  // create() writes an outgoing row with both; one without is not a connection this Space can dial.
+  if (direction !== "outgoing" || !url || !tokenEnv) throw new Error(`connection ${row.id} is stored without its direction, endpoint or token variable`);
+  return { ...common, direction, url, tokenEnv, headersEnv: headersEnv ?? null, fallback: fallback ?? null };
 }
