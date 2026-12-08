@@ -43,6 +43,8 @@ export type DeployOptions = {
   /** How long the independent health check waits for the new commit (default 60 s). */
   healthWaitMs?: number;
   healthIntervalMs?: number;
+  /** How long one push, its remote install and health wait included, may take (default 30 min). */
+  pushTimeoutMs?: number;
 };
 
 export type DeployRun = { code: number; commit?: string; results: RemoteResult[] };
@@ -59,23 +61,32 @@ export async function deploy(o: DeployOptions): Promise<DeployRun> {
   // Variables a git hook sets (GIT_DIR and friends) would point every command below at another repository.
   const env: Record<string, string | undefined> = { ...(o.env ?? process.env) };
   for (const k of Object.keys(env)) if (/^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|COMMON_DIR|PREFIX|QUARANTINE_PATH)$/.test(k)) delete env[k];
-  const run = async (cmd: string[], extra: Record<string, string | undefined> = {}, onChunk?: (c: string) => void): Promise<Ran> => {
+  // `limitMs`: a command still running then (a remote hook that never ends, or a process it left
+  // holding the push's output open) is killed and reported with what it printed, never waited on forever.
+  const run = async (cmd: string[], extra: Record<string, string | undefined> = {}, onChunk?: (c: string) => void, limitMs?: number): Promise<Ran> => {
     const p = Bun.spawn(cmd, { cwd: o.cwd, env: { ...env, ...extra }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-    const read = async (s: ReadableStream<Uint8Array>) => {
-      let text = "";
+    const text = { out: "", err: "" };
+    const read = async (s: ReadableStream<Uint8Array>, key: "out" | "err") => {
       const dec = new TextDecoder();
       const reader = s.getReader();
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
         const t = dec.decode(value, { stream: true });
-        text += t;
+        text[key] += t;
         onChunk?.(t);
       }
-      return text;
     };
-    const [o1, e1] = await Promise.all([read(p.stdout), read(p.stderr)]);
-    return { code: await p.exited, out: o1, err: e1 };
+    const all = Promise.all([read(p.stdout, "out"), read(p.stderr, "err"), p.exited]).then(() => true);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = limitMs === undefined ? new Promise<boolean>(() => {}) : new Promise<boolean>((r) => { timer = setTimeout(() => r(false), limitMs); });
+    const finished = await Promise.race([all, late]);
+    clearTimeout(timer);
+    if (!finished) {
+      p.kill("SIGKILL");
+      return { code: 124, out: text.out, err: `${text.err}\n${cmd.join(" ")} did not finish within ${Math.round(limitMs! / 1000)}s` };
+    }
+    return { code: p.exitCode ?? -1, ...text };
   };
   const git = (...args: string[]) => run(["git", ...args]);
   const fail = (line: string, results: RemoteResult[] = [], commit?: string): DeployRun => { out(`deploy: ${line}`); return { code: 1, commit, results }; };
@@ -161,13 +172,14 @@ export async function deploy(o: DeployOptions): Promise<DeployRun> {
       continue;
     }
     out(`${x.remote}${i === 0 ? " (canary)" : ""}: pushing ${short(commit)}`);
-    const push = await run(["git", "push", x.remote, `${commit}:refs/heads/main`], { AI_SPACE_CHECKED_COMMIT: commit }, passthrough);
+    const push = await run(["git", "push", x.remote, `${commit}:refs/heads/main`], { AI_SPACE_CHECKED_COMMIT: commit }, passthrough, o.pushTimeoutMs ?? 30 * 60_000);
     const text = push.out + push.err;
     const result = [...text.matchAll(RESULT_RE)].at(-1);
     x.after = await remoteMain(x.remote);
     const problems: string[] = [];
     let note = "";
-    if (push.code !== 0) problems.push(`git push exited ${push.code}`);
+    if (push.code === 124) problems.push(`git push did not finish within ${Math.round((o.pushTimeoutMs ?? 30 * 60_000) / 1000)}s and was stopped; the machine may still be deploying`);
+    else if (push.code !== 0) problems.push(`git push exited ${push.code}`);
     else if (result) {
       if (result[1] !== "ok") problems.push(`its hook reported ${result[1]} (running: ${short(result[3])})`);
     } else if (text.includes(LEGACY_OK)) note = " (an older hook, which installed the new one for the next deploy: no commit check this time)";

@@ -35,10 +35,32 @@ function gitEnv(): Record<string, string | undefined> {
   return env;
 }
 
-async function sh(cwd: string, cmd: string[], env = gitEnv()): Promise<{ code: number; out: string }> {
-  const p = Bun.spawn(cmd, { cwd, env, stdout: "pipe", stderr: "pipe" });
-  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-  return { code, out: out + err };
+/**
+ * A command's exit code and output. Bounded: a push whose hook never ends (or whose pipes a child
+ * keeps open) fails at once with everything it printed so far, instead of a bare test timeout.
+ */
+async function sh(cwd: string, cmd: string[], env = gitEnv(), limitMs = 15_000): Promise<{ code: number; out: string }> {
+  const p = Bun.spawn(cmd, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  let out = "";
+  const drain = async (s: ReadableStream<Uint8Array>) => {
+    const reader = s.getReader();
+    const dec = new TextDecoder();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      out += dec.decode(value, { stream: true });
+    }
+  };
+  const all = Promise.all([drain(p.stdout), drain(p.stderr), p.exited]).then(() => "done" as const);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((r) => { timer = setTimeout(() => r("late"), limitMs); });
+  const state = await Promise.race([all, late]);
+  clearTimeout(timer);
+  if (state === "late") {
+    p.kill("SIGKILL");
+    throw new Error(`${cmd.join(" ")} did not finish within ${limitMs / 1000}s (exit ${p.exitCode ?? "none yet"}); its output so far:\n${out}`);
+  }
+  return { code: p.exitCode ?? -1, out };
 }
 async function git(cwd: string, ...args: string[]): Promise<string> {
   const r = await sh(cwd, ["git", ...args]);
@@ -66,10 +88,10 @@ if [ -f "$pidf" ]; then
   pid=$(cat "$pidf"); kill "$pid" 2>/dev/null
   while kill -0 "$pid" 2>/dev/null; do sleep 0.02; done
 fi
-# Started through Bun.spawn, which passes on stdin, stdout and stderr only: a descriptor of the
-# push's own pipes left open in the server would keep \`git push\` waiting (a real Server is the
-# service manager's child, not the hook's).
-"$FAKE_BUN" -e 'const p = Bun.spawn([process.execPath, "fake-server.ts"], { stdio: ["ignore", Bun.file(process.argv[1]), Bun.file(process.argv[1])] }); p.unref(); await Bun.write(process.argv[2], String(p.pid));' "$SPACE_HOME/fake.log" "$pidf"
+# Left running in the background with the installer's own output, as a careless app installer
+# might: the hook must not let such a process hold the push open (it did, on Linux CI).
+"$FAKE_BUN" fake-server.ts &
+echo $! > "$pidf"
 # Like the real installer: return once the service answers.
 for _ in $(seq 1 200); do curl -fsS "http://127.0.0.1:$SPACE_PORT/healthz" >/dev/null 2>&1 && { echo "fake install: started"; exit 0; }; sleep 0.05; done
 echo "fake install: the server did not start"; exit 1
@@ -121,7 +143,7 @@ async function machine(name: string, opts: { spaceHome?: boolean; work?: string 
     `export HOME=${JSON.stringify(home)}`,
     opts.spaceHome === false ? "unset SPACE_HOME" : `export SPACE_HOME=${JSON.stringify(ws)}`,
     `export SPACE_PORT=${port} FAKE_BUN=${JSON.stringify(process.execPath)}`,
-    "export AI_SPACE_DEPLOY_TIMEOUT=1 AI_SPACE_DEPLOY_INTERVAL=0.05",
+    "export AI_SPACE_DEPLOY_TIMEOUT=1 AI_SPACE_DEPLOY_INTERVAL=0.05 AI_SPACE_DEPLOY_LOCK_WAIT=1",
   ].join("\n");
   await writeFile(join(bare, "hooks", "post-receive"), `#!/bin/bash\n${env}\nbash "$(dirname "$0")/ai-space-post-receive"\ncode=$?\necho $code > "$(dirname "$0")/../hook-exit"\nexit $code\n`);
   await chmod(join(bare, "hooks", "post-receive"), 0o755);
@@ -225,6 +247,31 @@ describe.skipIf(WINDOWS)("deploy/post-receive", () => {
     expect(await exitOf(m)).toBe(0);
   }, SLOW);
 
+  test("one deploy at a time: a live lock holds a push back, a dead owner's lock is taken over", async () => {
+    const { src, commit } = await source();
+    const m = await machine("lock");
+    const lock = join(m.bare, "ai-space-deploy.lock");
+    await mkdir(lock);
+    await writeFile(join(lock, "pid"), String(process.pid));
+    const c1 = await commit("good");
+    const out = await push(src, m);
+    expect(out).toContain("another deploy (pid");
+    expect(out).toContain(`result: failed commit=${c1}`);
+    expect(await exitOf(m)).toBe(2);
+    expect(await health(m)).toBeUndefined();
+
+    // A pid that no longer runs: a hook that was killed. Its lock is taken over.
+    const dead = Bun.spawn(["true"]);
+    await dead.exited;
+    await writeFile(join(lock, "pid"), String(dead.pid));
+    const c2 = await commit("good");
+    const again = await push(src, m);
+    expect(again).toContain("taking over the lock");
+    expect(again).toContain(`result: ok commit=${c2}`);
+    // Released at the end.
+    expect(await Bun.file(join(lock, "pid")).exists()).toBe(false);
+  }, SLOW);
+
   test("on a Mac the checkout is the LaunchAgent's WorkingDirectory, and its SPACE_HOME the workspace", async () => {
     const { src, commit } = await source();
     const work = join(root, "mac", "elsewhere & co");
@@ -303,8 +350,14 @@ describe.skipIf(WINDOWS)("bun run deploy", () => {
     await git(s.src, "config", "core.hooksPath", join(REPO, ".githooks"));
     const checks = join(root, "checks");
     const lines: string[] = [];
-    const run = (o: { remotes?: string[]; dryRun?: boolean } = {}) =>
-      deploy({ cwd: s.src, env: gitEnv(), check: ["sh", "-c", `echo checked >> ${JSON.stringify(checks)}`], out: (l) => lines.push(l), passthrough: () => {}, healthWaitMs: 2000, healthIntervalMs: 50, ...o });
+    let pushed = "";
+    // A run that fails unexpectedly shows its summary and the pushes' output in the assertion.
+    const run = async (o: { remotes?: string[]; dryRun?: boolean; expect?: number } = {}) => {
+      pushed = "";
+      const r = await deploy({ cwd: s.src, env: gitEnv(), check: ["sh", "-c", `echo checked >> ${JSON.stringify(checks)}`], out: (l) => lines.push(l), passthrough: (c) => { pushed += c; }, pushTimeoutMs: 15_000, healthWaitMs: 2000, healthIntervalMs: 50, ...o });
+      if (o.expect !== undefined && r.code !== o.expect) expect({ code: r.code, summary: lines.join("\n"), pushed }).toEqual({ code: o.expect, summary: "", pushed: "" });
+      return r;
+    };
     const checked = async () => (await readFile(checks, "utf8").catch(() => "")).split("\n").filter(Boolean).length;
     return { ...s, a, b, run, lines, checked };
   }
@@ -314,8 +367,7 @@ describe.skipIf(WINDOWS)("bun run deploy", () => {
     await git(src, "config", "ai-space.deployRemotes", "b, a");
     await git(src, "config", "ai-space.a.healthUrl", `http://127.0.0.1:${a.port}/healthz`);
     const c1 = await commit("good");
-    const r = await run();
-    expect(r.code).toBe(0);
+    const r = await run({ expect: 0 });
     expect(r.results.map((x) => [x.remote, x.status, x.after])).toEqual([["b", "ok", c1], ["a", "ok", c1]]);
     expect(r.results[1]!.detail).toContain("healthUrl agrees");
     expect(lines[0]).toContain("b first, alone, as the canary");
@@ -328,7 +380,7 @@ describe.skipIf(WINDOWS)("bun run deploy", () => {
   test("a failing canary stops the rest: rolled back there, never pushed to the others", async () => {
     const { commit, a, b, run, lines } = await setup();
     const c1 = await commit("good");
-    expect((await run({ remotes: ["a", "b"] })).code).toBe(0);
+    await run({ remotes: ["a", "b"], expect: 0 });
     const c2 = await commit("broken");
     const r = await run({ remotes: ["a", "b"] });
     expect(r.code).toBe(1);
@@ -344,8 +396,8 @@ describe.skipIf(WINDOWS)("bun run deploy", () => {
   test("a remote already at the commit is not pushed again", async () => {
     const { commit, run, checked } = await setup();
     const c1 = await commit("good");
-    await run({ remotes: ["a"] });
-    const r = await run({ remotes: ["a", "b"] });
+    await run({ remotes: ["a"], expect: 0 });
+    const r = await run({ remotes: ["a", "b"], expect: 0 });
     expect(r.results.map((x) => [x.remote, x.status, x.after])).toEqual([["a", "unchanged", c1], ["b", "ok", c1]]);
     expect(await checked()).toBe(2);
   }, SLOW);
