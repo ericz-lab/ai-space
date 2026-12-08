@@ -29,7 +29,7 @@ struct OmniboxView: View {
         return Array(OmniboxRules.rank(query, (c.entries + c.builtinTiles + builtinEntries)).prefix(6))
     }
     private var builtinPages: [(String, String, String, HubPage)] {
-        // Inbox, Terminal, Remote Desktop, the App Store and Shortcuts are the built-in tiles (Catalogue.builtinTiles).
+        // Orders, Inbox, Terminal, Remote Desktop, the App Store and Shortcuts are the built-in tiles (Catalogue.builtinTiles).
         [("tasks", "Tasks", "任务", .tasks),
          ("model-usage", "Model Usage", "模型用量", .modelUsage), ("app-usage", "App Usage", "应用使用情况", .appUsage),
          ("app-models", "App Models", "应用模型", .appModels), ("events", "Events", "事件", .events),

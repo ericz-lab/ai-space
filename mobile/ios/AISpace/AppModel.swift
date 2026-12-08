@@ -136,6 +136,7 @@ final class AppModel: ObservableObject {
     private var terminals: [UUID: TerminalStore] = [:]
     private var desktops: [UUID: DesktopStore] = [:]
     private var appStores: [UUID: AppStoreStore] = [:]
+    private var ordersStores: [UUID: OrdersStore] = [:]
     private var storeUpdates: [UUID: StoreUpdates] = [:]
     private var welcomes: [UUID: StoreWelcome] = [:]
     /// The add-app dialog, opened from a screen's actions (src/web/AppForms.tsx `AddForm`).
@@ -327,8 +328,17 @@ final class AppModel: ObservableObject {
         case "desktop": hubPage = .desktop
         case "store": hubPage = .store
         case "shortcuts": hubPage = .shortcuts
+        case "orders": hubPage = .orders
         default: break
         }
+    }
+
+    /// The Space's Orders page, kept while the app runs: a draft and what is open outlive the cover.
+    func orders(for connection: Connection) -> OrdersStore {
+        if let s = ordersStores[connection.id] { return s }
+        let s = OrdersStore(api: loader(for: connection).api, seenKey: "orders-seen:\(connection.id.uuidString)")
+        ordersStores[connection.id] = s
+        return s
     }
 
     /// The Space's App Store, kept while the app runs so an install under way outlives the page.
@@ -550,6 +560,7 @@ final class AppModel: ObservableObject {
         terminals[connection.id]?.closeAll()
         desktops[connection.id]?.closeAll()
         appStores[connection.id] = nil
+        ordersStores[connection.id] = nil
         storeUpdates[connection.id] = nil
         welcomes[connection.id] = nil
         panels[connection.id]?.stop()
@@ -620,6 +631,8 @@ final class AppModel: ObservableObject {
         desktops[id]?.forgetPrefs()
         desktops[id] = nil
         appStores[id] = nil
+        ordersStores[id] = nil
+        UserDefaults.standard.removeObject(forKey: "orders-seen:\(id.uuidString)")
         storeUpdates[id] = nil
         welcomes[id] = nil
         icons[id]?.clear()
@@ -751,6 +764,13 @@ final class AppModel: ObservableObject {
             if let entry, let text, let base = ChatRoute.base(ref: entry.ref, peer: entry.peer) { chat(for: connection, base: base).draft = text }
             hubPage = .chat(agent: entry?.key)
         case .open(let app):
+            // A built-in by name (`orders`, `builtin:orders`), as the desktop client opens it.
+            if let id = Screens.linkedBuiltin(app) {
+                page = nil
+                showingWebPanel = false
+                openBuiltin(id)
+                return
+            }
             guard let catalogue = loaders[connection.id]?.catalogue ?? loader(for: connection).catalogue else {
                 pendingLink = (link, connection.id)
                 return

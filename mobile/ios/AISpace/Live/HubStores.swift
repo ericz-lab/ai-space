@@ -510,10 +510,7 @@ final class ChatStore: ObservableObject {
         var cards: [ShownChatCard] = []
     }
 
-    struct Ask: Equatable {
-        var questions: [ChatRows.Question]
-        var answers: [String: [String]]?
-    }
+    typealias Ask = ChatAsk
 
     let api: SpaceAPI
     let base: String
@@ -751,8 +748,6 @@ final class ChatStore: ObservableObject {
 
     private func follow(_ turn: QueuedTurn, into index: Int) async {
         var reply = ChatReply()
-        var lastSeq = 0
-        var failures = 0
         var asks: [String: Ask] = [:]
         var cards: [ShownChatCard] = []
         // The phone has no permission picker: its turns run as "Ask before changes", whose
@@ -778,51 +773,25 @@ final class ChatStore: ObservableObject {
             bubbles[index].pending = pending
         }
         do {
-            var (id, stream) = try await api.events("POST", "\(base)/chat", json: body)
+            let (id, first) = try await api.events("POST", "\(base)/chat", json: body)
             runID = id
             // Stop was pressed before the Space named the run: send it now that it has.
             if stopRequested, let id { sendStop(id) }
-            while !reply.finished {
-                do {
-                    for try await message in stream {
-                        if let seq = message.id {
-                            guard seq > lastSeq else { continue }
-                            lastSeq = seq
-                        }
-                        failures = 0
-                        reply.apply(message.data)
-                        if let more = ShownChatCard.event(message.data) { cards += more }
-                        switch ChatRows.questionEvent(message.data) {
-                        case .asked(let step, let questions)?: asks[step] = asks[step] ?? Ask(questions: questions)
-                        case .answered(let step, let answers)?: asks[step]?.answers = answers
-                        case nil: break
-                        }
-                        show()
-                        if reply.finished { break }
-                    }
-                } catch {
-                    if Task.isCancelled { break }
-                }
-                if reply.finished || Task.isCancelled { break }
+            let end = try await RunEvents.read(first, reopen: { after in
                 // The stream ended without the run saying it was done: follow the run again.
-                failures += 1
-                guard let run = runID, failures <= ChatReconnect.maxFailures else {
-                    reply.note = String(localized: "The connection was lost; the reply may still be running on the Space.")
-                    break
-                }
+                guard let run = self.runID else { return nil }
+                return try await self.api.events("GET", "\(self.base)/runs/\(SpacePath.escape(run))/events?after=\(after)").stream
+            }, reconnecting: {
                 reply.activity = .reconnecting
                 show()
-                try await Task.sleep(for: ChatReconnect.delay(after: failures))
-                do {
-                    (_, stream) = try await api.events("GET", "\(base)/runs/\(SpacePath.escape(run))/events?after=\(lastSeq)")
-                } catch SpaceAPIError.authenticationRequired {
-                    throw SpaceAPIError.authenticationRequired
-                } catch {
-                    // A reopen that fails is one of the tries, not the end of the turn: the run goes on on the Space.
-                    if Task.isCancelled { break }
-                    stream = AsyncThrowingStream { $0.finish() }
-                }
+            }) { line in
+                reply.apply(line)
+                if let more = ShownChatCard.event(line) { cards += more }
+                ChatRows.track(line, in: &asks)
+                show()
+                return reply.finished
             }
+            if end == .lost { reply.note = String(localized: "The connection was lost; the reply may still be running on the Space.") }
         } catch {
             if !Task.isCancelled { reply.note = "⚠️ " + HubStore.message(error) }
         }

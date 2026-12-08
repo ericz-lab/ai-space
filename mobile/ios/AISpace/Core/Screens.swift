@@ -33,10 +33,18 @@ enum Screens {
     static let builtins = ["store", "orders", "inbox", "shortcuts", "terminal", "desktop", "settings"]
     /// The built-ins the phone has a native page for, and so draws as tiles; in the panel's order.
     /// A built-in whose page comes later is added here and in `AppModel.openBuiltin`.
-    static let drawnBuiltins = ["store", "inbox", "shortcuts", "terminal", "desktop", "settings"]
+    static let drawnBuiltins = ["store", "orders", "inbox", "shortcuts", "terminal", "desktop", "settings"]
     static let settingsKey = "builtin:settings"
 
     static func builtinKey(_ id: String) -> String { "builtin:\(id)" }
+
+    /// The built-in a link names (`orders`, `builtin:orders`), as the desktop client reads
+    /// `aispace://open?app=` (desktop/electron/src/shared/open.ts `builtinOf`); nil for any other name
+    /// and for one the phone has no page for.
+    static func linkedBuiltin(_ name: String) -> String? {
+        let id = name.hasPrefix("builtin:") ? String(name.dropFirst("builtin:".count)) : name
+        return drawnBuiltins.contains(id) ? id : nil
+    }
 
     /// The built-in a key names, when the phone draws it.
     static func drawnBuiltin(_ key: String) -> String? {

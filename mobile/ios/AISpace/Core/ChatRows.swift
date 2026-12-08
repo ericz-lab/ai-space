@@ -92,9 +92,18 @@ enum ChatRows {
     static func steps(of stored: ChatStored) -> [ChatStep] {
         if let steps = stored.steps, !steps.isEmpty {
             return steps.enumerated().map { i, step in
-                step.kind == "tool"
-                    ? ChatStep(id: "history:\(i)", kind: .tool, title: step.name ?? "tool", text: step.input ?? "", output: step.output ?? "", state: step.failed == true ? .failed : .succeeded)
-                    : ChatStep(id: "history:\(i)", kind: .text, text: step.text ?? "", state: .succeeded)
+                switch step.kind {
+                case "tool":
+                    // A restored `space delegate start` call is the delegation it started (src/web/chat-steps.ts `historySteps`).
+                    if let id = delegationStarted(input: step.input ?? "", output: step.output ?? "", failed: step.failed == true) {
+                        return ChatStep(id: "history:\(i)", kind: .delegation, title: step.name ?? "", text: step.input ?? "", output: "", state: .succeeded, delegationID: id)
+                    }
+                    return ChatStep(id: "history:\(i)", kind: .tool, title: step.name ?? "tool", text: step.input ?? "", output: step.output ?? "", state: step.failed == true ? .failed : .succeeded)
+                case "notice":
+                    return ChatStep(id: "history:\(i)", kind: .notice, text: step.text ?? "", output: step.detail ?? "", state: .succeeded)
+                default:
+                    return ChatStep(id: "history:\(i)", kind: .text, text: step.text ?? "", state: .succeeded)
+                }
             }
         }
         let tools = (stored.tools ?? []).enumerated().map { i, tool in
@@ -103,6 +112,13 @@ enum ChatRows {
         guard !tools.isEmpty else { return [] }
         let text = stored.text ?? ""
         return tools + (text.isEmpty ? [] : [ChatStep(id: "history-text", kind: .text, text: text, state: .succeeded)])
+    }
+
+    /// The delegation a restored `space delegate start` call started ("Delegation #3 started …"); nil for any other call.
+    static func delegationStarted(input: String, output: String, failed: Bool) -> Int? {
+        guard !failed, input.range(of: #"\bspace\s+delegate\s+start\b"#, options: .regularExpression) != nil,
+              let m = output.range(of: #"Delegation #\d+ started"#, options: .regularExpression) else { return nil }
+        return Int(output[m].dropFirst("Delegation #".count).prefix { $0.isNumber })
     }
 
     // MARK: Pictures
@@ -185,6 +201,16 @@ enum ChatRows {
         }
     }
 
+    /// Keeps a turn's questions up to date from one of its events (`questionEvent`): new ones by
+    /// their approval step, the answers once given.
+    static func track(_ line: String, in asks: inout [String: ChatAsk]) {
+        switch questionEvent(line) {
+        case .asked(let step, let questions)?: asks[step] = asks[step] ?? ChatAsk(questions: questions)
+        case .answered(let step, let answers)?: asks[step]?.answers = answers
+        case nil: break
+        }
+    }
+
     /// One question's answer as the panel sends it: the typed text alone for a single choice, the
     /// picked labels and then the typed text for several.
     static func answer(to question: Question, picked: [String], typed: String) -> [String] {
@@ -200,4 +226,10 @@ enum ChatRows {
         if allow, let answers { body["answers"] = answers }
         return body
     }
+}
+
+/// The questions of one approval step and the answers once given, as a turn's events tell them.
+struct ChatAsk: Equatable {
+    var questions: [ChatRows.Question]
+    var answers: [String: [String]]?
 }

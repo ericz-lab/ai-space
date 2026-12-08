@@ -106,3 +106,17 @@
 "run.error" = "Failed";
 "run.unknown" = "Unknown";
 "store.sourceDir" = "Source";
+
+/* Orders: words the panel says the same in English but differently in Chinese */
+"Open (topics)" = "Open";
+"Needs you (group)" = "Needs you";
+"Working (topics)" = "Working";
+"Working (delegation)" = "Working";
+"Needs you (board)" = "Needs you";
+"Working (board)" = "Working";
+"Orders (records)" = "Orders";
+"Ask (permission)" = "Ask";
+"Edit (permission)" = "Edit";
+"on %@ (machine)" = "on %@";
+"open (run)" = "open";
+"Agents (delegates)" = "Agents";

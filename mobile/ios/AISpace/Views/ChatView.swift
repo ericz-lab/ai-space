@@ -328,7 +328,7 @@ struct ChatPage: View {
 }
 
 /// The panel's Send: a round button in the accent's gradient, grey while there is nothing to send.
-private struct ChatSendButton: View {
+struct ChatSendButton: View {
     let enabled: Bool
     let send: () -> Void
 
@@ -401,29 +401,7 @@ struct ChatBubble: View {
             if bubble.steps.isEmpty {
                 if !bubble.text.isEmpty { ChatMarkdownText(text: bubble.text) }
             } else {
-                ForEach(ChatRows.groups(bubble.steps)) { group in
-                    switch group {
-                    case .tools(let steps):
-                        if ChatRows.folds(steps, historic: bubble.historic) {
-                            ChatToolGroup(steps: steps)
-                        } else {
-                            VStack(alignment: .leading, spacing: 2) { ForEach(steps) { ChatToolRow(step: $0) } }
-                        }
-                    case .step(let step):
-                        switch step.kind {
-                        case .text:
-                            ChatMarkdownText(text: step.text)
-                        case .approval:
-                            if let ask = bubble.asks[step.id] {
-                                ChatQuestionCard(step: step, ask: ask, answer: bubble.live ? answer : nil)
-                            } else {
-                                ChatApprovalCard(step: step, answer: bubble.live ? answer : nil)
-                            }
-                        case .steer, .tool:
-                            ChatSteerLine(text: step.text)
-                        }
-                    }
-                }
+                ChatStepList(steps: bubble.steps, asks: bubble.asks, historic: bubble.historic, answer: bubble.live ? answer : nil)
                 if let note = bubble.note {
                     Text(verbatim: note).font(.footnote).foregroundStyle(note.hasPrefix("⚠️") ? Theme.danger : .secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -468,7 +446,7 @@ struct ChatBubble: View {
 }
 
 /// A picture of a message, small and square.
-private struct ChatImageThumb: View {
+struct ChatImageThumb: View {
     let image: ChatImage
 
     var body: some View {
@@ -483,7 +461,7 @@ private struct ChatImageThumb: View {
 
 /// A run of calls of a past conversation folded to one line (src/web/ChatToolRow.tsx): what kind
 /// of work ran and how many calls, so a reopened chat reads as its answers; a tap opens the calls.
-private struct ChatToolGroup: View {
+struct ChatToolGroup: View {
     let steps: [ChatStep]
     @State private var open = false
 
@@ -520,7 +498,7 @@ private struct ChatToolGroup: View {
 /// One tool call as a quiet single line (src/web/ChatToolRow.tsx): its glyph, title and first
 /// line; a running call spins, and once it ends its dot says how, red for a failure and green
 /// for a success. A tap opens the call's full input and output.
-private struct ChatToolRow: View {
+struct ChatToolRow: View {
     let step: ChatStep
     @State private var open = false
 
@@ -641,7 +619,7 @@ private struct ChatToolRow: View {
 
 /// An action the agent waits on (docs/runtimes.md#live-chat): what it wants to do, why, and the
 /// person's answer while the turn runs. Nothing is allowed without a tap here.
-private struct ChatApprovalCard: View {
+struct ChatApprovalCard: View {
     let step: ChatStep
     let answer: ((String, Bool, [String: [String]]?) async -> String?)?
     @State private var sending = false
@@ -720,9 +698,9 @@ private struct ChatApprovalCard: View {
 /// A question the agent asks while its turn runs (src/web/Chat.tsx `QuestionStep`): pick an
 /// option or type an answer. One question with one choice goes back on the tap; otherwise the
 /// answers go back with Send. Skip answers nothing and the agent goes on without it.
-private struct ChatQuestionCard: View {
+struct ChatQuestionCard: View {
     let step: ChatStep
-    let ask: ChatStore.Ask
+    let ask: ChatAsk
     let answer: ((String, Bool, [String: [String]]?) async -> String?)?
     @State private var picked: [String: [String]] = [:]
     @State private var typed: [String: String] = [:]
@@ -855,14 +833,16 @@ private struct ChatQuestionCard: View {
 }
 
 /// A message the person added while the turn ran, waiting for the agent to read it or already read.
-private struct ChatSteerLine: View {
+struct ChatSteerLine: View {
     let text: String
     var pending = false
+    /// Who added it; nil: the person.
+    var by: String? = nil
 
     /// The panel's `.chat-steer`: a line in the link colour down its edge, dashed while it waits.
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(verbatim: "↳ " + String(localized: "You")).font(.footnote.weight(.semibold)).foregroundStyle(Theme.link)
+            Text(verbatim: "↳ " + (by ?? String(localized: "You"))).font(.footnote.weight(.semibold)).foregroundStyle(Theme.link)
             if !text.isEmpty { Text(verbatim: text).font(.footnote).foregroundStyle(Theme.text) }
             if pending {
                 Text(verbatim: "· " + String(localized: "the agent reads it after its current step")).font(.caption2).foregroundStyle(.secondary)
@@ -888,7 +868,7 @@ private struct ChatSteerLine: View {
 }
 
 /// The small glyph at the head of an approval or a question, on a tile of its own colour.
-private struct ChatWorkIcon: View {
+struct ChatWorkIcon: View {
     let symbol: String
     let tint: Color
 
@@ -900,7 +880,7 @@ private struct ChatWorkIcon: View {
     }
 }
 
-private extension View {
+extension View {
     /// The panel's `.chat-work` card: the sheet's glass without a border, tinted and edged in the
     /// colour of what it waits for while it waits.
     func chatWork(tint: Color?, fill: Double, edge: Double) -> some View {
@@ -912,5 +892,103 @@ private extension View {
             }
         }
         .overlay { if let tint { shape.strokeBorder(tint.opacity(edge)) } }
+    }
+}
+
+/// A reply's steps in the order they happened (src/web/ChatWork.tsx `RunSteps`): its words, runs of
+/// tool calls (folded in a past conversation), approvals and questions as cards, messages added
+/// while it ran, the delegations it started and the reports ai-space put in. The agent chat and the
+/// Orders page draw a turn with it.
+struct ChatStepList: View {
+    let steps: [ChatStep]
+    let asks: [String: ChatAsk]
+    var historic = false
+    /// Answers an approval or the questions of the running turn; nil once the turn is over.
+    let answer: ((String, Bool, [String: [String]]?) async -> String?)?
+    /// What a text step shows of its words (the Orders page leaves the Director's status line out).
+    var words: (String) -> String = { $0 }
+    /// Who added a message while it ran; nil: the person.
+    var steerBy: (String) -> String? = { _ in nil }
+    /// The delegations the page knows, for a restored step that holds only the id.
+    var delegations: [DelegationView] = []
+    /// Opens a delegation's own conversation; nil: the card does not open.
+    var openDelegation: ((Int) -> Void)? = nil
+
+    var body: some View {
+        ForEach(ChatRows.groups(steps)) { group in
+            switch group {
+            case .tools(let run):
+                if ChatRows.folds(run, historic: historic) {
+                    ChatToolGroup(steps: run)
+                } else {
+                    VStack(alignment: .leading, spacing: 2) { ForEach(run) { ChatToolRow(step: $0) } }
+                }
+            case .step(let step):
+                switch step.kind {
+                case .text:
+                    let shown = words(step.text)
+                    if !shown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { ChatMarkdownText(text: shown) }
+                case .approval:
+                    if let ask = asks[step.id] {
+                        ChatQuestionCard(step: step, ask: ask, answer: answer)
+                    } else {
+                        ChatApprovalCard(step: step, answer: answer)
+                    }
+                case .steer, .tool:
+                    ChatSteerLine(text: step.text, by: steerBy(step.text))
+                case .delegation:
+                    ChatDelegationStep(step: step, known: delegations, open: openDelegation)
+                case .notice:
+                    Label { Text(verbatim: step.text).font(.footnote) } icon: { Image(systemName: "info.circle") }
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+}
+
+/// A delegation the turn started (docs/orders.md#in-the-chat-view): who it went to, its number
+/// and state, and what it asks or gave; on the Orders page a tap opens the delegate's conversation.
+struct ChatDelegationStep: View {
+    let step: ChatStep
+    let known: [DelegationView]
+    let open: ((Int) -> Void)?
+
+    private var delegation: DelegationView? {
+        if let d = step.output.data(using: .utf8).flatMap({ try? JSONDecoder().decode(DelegationView.self, from: $0) }) {
+            // The page's own copy is newer than the event the turn sent at its start.
+            return known.first { $0.id == d.id } ?? d
+        }
+        return step.delegationID.flatMap { id in known.first { $0.id == id } }
+    }
+
+    var body: some View {
+        let d = delegation
+        let id = d?.id ?? step.delegationID ?? 0
+        let content = VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                ChatWorkIcon(symbol: "person.2.fill", tint: Theme.link)
+                Text(verbatim: d.map { $0.to.title.isEmpty ? $0.to.role : $0.to.title } ?? step.title).font(.footnote.weight(.semibold))
+                Text(verbatim: "#\(id)").font(.caption2.monospaced()).foregroundStyle(.secondary)
+                Spacer(minLength: 6)
+                if let d { OrdersStateLabel(state: d.state).font(.caption2) }
+                if open != nil { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary) }
+            }
+            if let d, d.state == .waiting, let ask = d.asking.first {
+                Text(verbatim: OrdersRules.plainWords(ask)).font(.caption).foregroundStyle(Theme.warning).lineLimit(3)
+            } else if let d, d.ended, !OrdersRules.resultLine(d).isEmpty {
+                Text(verbatim: OrdersRules.resultLine(d)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .chatWork(tint: d?.state == .waiting ? Theme.warning : nil, fill: 0.10, edge: 0.40)
+        if let open, id > 0 {
+            Button { open(id) } label: { content }.buttonStyle(.plain)
+                .accessibilityLabel(Text("Open the delegate's conversation"))
+        } else {
+            content
+        }
     }
 }

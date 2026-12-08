@@ -3,7 +3,7 @@ import SwiftUI
 /// A page of the Space drawn by the app from the Space's own routes, over the tabs: what the
 /// web panel keeps under Settings, the inbox and the chat.
 enum HubPage: Identifiable, Hashable {
-    case inbox, tasks, modelUsage, appUsage, appModels, events, packages, terminal, desktop, store, shortcuts
+    case inbox, tasks, modelUsage, appUsage, appModels, events, packages, terminal, desktop, store, shortcuts, orders
     /// The agents to talk to, or one agent's conversation by its catalogue key.
     case chat(agent: String?)
 
@@ -20,6 +20,7 @@ enum HubPage: Identifiable, Hashable {
         case .desktop: return "desktop"
         case .store: return "store"
         case .shortcuts: return "shortcuts"
+        case .orders: return "orders"
         case .chat(let agent): return "chat:\(agent ?? "")"
         }
     }
@@ -35,6 +36,15 @@ struct HubCover: View {
     let icons: IconStore
 
     var body: some View {
+        if page == .orders {
+            // Orders moves through its own path (a link, a command, a sent order open a topic).
+            OrdersCover(model: model, store: model.orders(for: connection))
+        } else {
+            stack
+        }
+    }
+
+    private var stack: some View {
         NavigationStack {
             HubPageContent(model: model, connection: connection, page: page, loader: loader, icons: icons)
                 .navigationBarTitleDisplayMode(.inline)
@@ -75,6 +85,8 @@ struct HubPageContent: View {
             StorePage(model: model, connection: connection, store: model.appStore(for: connection), loader: loader, icons: icons)
         case .shortcuts:
             ShortcutsPage(model: model, connection: connection, api: api)
+        case .orders:
+            OrdersPage(store: model.orders(for: connection)).modifier(OrdersReading(store: model.orders(for: connection)))
         case .chat(let key):
             if let key, loader.catalogue?.agent(key) != nil {
                 AgentChat(model: model, connection: connection, loader: loader, icons: icons, key: key)

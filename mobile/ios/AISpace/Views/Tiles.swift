@@ -44,6 +44,7 @@ extension CatalogueEntry {
         case "desktop"?: return "display"
         case "store"?: return "bag.fill"
         case "shortcuts"?: return "bolt.fill"
+        case "orders"?: return "text.bubble.fill"
         case .some: return "square.grid.2x2.fill"
         case nil: return kind == .agent ? "person.fill" : "app"
         }

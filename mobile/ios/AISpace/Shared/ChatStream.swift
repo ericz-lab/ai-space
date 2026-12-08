@@ -170,9 +170,12 @@ struct ChatQuestion: Decodable, Equatable, Identifiable {
 /// Ordered, observable work in one turn. Tool IDs remain stable from start to result. A live turn
 /// adds two kinds: an action the agent waits for (`approval`: `title` the tool, `text` what it wants
 /// to do, `output` why) and a message the person added while it ran (`steer`). An approval with
-/// `questions` is a question the agent asks; `answers` is what the person chose.
+/// `questions` is a question the agent asks; `answers` is what the person chose. A delegation the
+/// turn started (docs/orders.md#in-the-chat-view) is a step keyed `delegation:<id>` whose `output`
+/// holds the delegation as the event sent it (JSON), replaced by each later event of the same id;
+/// a `notice` is a report ai-space put into the turn (`text`).
 struct ChatStep: Identifiable, Equatable {
-    enum Kind: Equatable { case text, tool, approval, steer }
+    enum Kind: Equatable { case text, tool, approval, steer, delegation, notice }
     enum State: Equatable { case running, succeeded, failed, incomplete, waiting, allowed, denied, cancelled }
     var id: String
     var kind: Kind
@@ -182,6 +185,8 @@ struct ChatStep: Identifiable, Equatable {
     var state: State = .running
     var questions: [ChatQuestion] = []
     var answers: [String: [String]] = [:]
+    /// A delegation step's delegation id.
+    var delegationID: Int? = nil
 }
 
 /// How a tool row is drawn, after the web panel's `toolVariant` and `toolSummary`
@@ -422,6 +427,20 @@ struct ChatReply: Equatable {
             if let answers = ev["answers"] as? [String: [String]] { steps[i].answers = answers }
             // Answered: the turn goes on, unless it still waits for another answer.
             if !finished && !steps.contains(where: { $0.kind == .approval && $0.state == .waiting }) { activity = resumed }
+        case "delegation":
+            // One step per delegation, where it first appeared; a later event of the same id replaces its view.
+            guard let d = ev["delegation"] as? [String: Any], let id = d["id"] as? Int,
+                  let json = try? JSONSerialization.data(withJSONObject: d), let text = String(data: json, encoding: .utf8) else { return }
+            if let i = steps.firstIndex(where: { $0.id == "delegation:\(id)" }) {
+                steps[i].output = text
+            } else {
+                let role = (d["to"] as? [String: Any])?["role"] as? String ?? ""
+                steps.append(ChatStep(id: "delegation:\(id)", kind: .delegation, title: role, text: d["label"] as? String ?? "",
+                                      output: text, state: .succeeded, delegationID: id))
+            }
+        case "notice":
+            guard let text = ev["text"] as? String, !text.isEmpty else { return }
+            steps.append(ChatStep(id: "notice:" + UUID().uuidString, kind: .notice, text: String(text.prefix(300)), state: .succeeded))
         case "steer":
             let text = ev["text"] as? String ?? ""
             consumedSteers.append(text)

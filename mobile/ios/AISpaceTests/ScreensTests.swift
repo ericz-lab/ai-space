@@ -64,15 +64,18 @@ struct ScreensTests {
     }
 
     @Test func theBuiltInsThePhoneDraws() {
-        #expect(Screens.drawnBuiltins == ["store", "inbox", "shortcuts", "terminal", "desktop", "settings"])
-        #expect(Screens.drawnBuiltin("builtin:desktop") == "desktop" && Screens.drawnBuiltin("builtin:store") == "store")
-        // Recognised, but no page yet: not drawn.
-        #expect(Screens.drawnBuiltin("builtin:orders") == nil && Screens.drawnBuiltin("app:desktop") == nil)
+        #expect(Screens.drawnBuiltins == ["store", "orders", "inbox", "shortcuts", "terminal", "desktop", "settings"])
+        #expect(Screens.drawnBuiltins == Screens.builtins)
+        #expect(Screens.drawnBuiltin("builtin:desktop") == "desktop" && Screens.drawnBuiltin("builtin:orders") == "orders")
+        #expect(Screens.drawnBuiltin("builtin:nope") == nil && Screens.drawnBuiltin("app:desktop") == nil)
+        // aispace://open?app= names a built-in plainly or by its key, as the desktop client reads it.
+        #expect(Screens.linkedBuiltin("orders") == "orders" && Screens.linkedBuiltin("builtin:orders") == "orders")
+        #expect(Screens.linkedBuiltin("notes") == nil)
         let c = Catalogue()
-        #expect(c.builtinTiles.map(\.pinKey) == ["builtin:store", "builtin:inbox", "builtin:shortcuts", "builtin:terminal", "builtin:desktop", "builtin:settings"])
+        #expect(c.builtinTiles.map(\.pinKey) == ["builtin:store", "builtin:orders", "builtin:inbox", "builtin:shortcuts", "builtin:terminal", "builtin:desktop", "builtin:settings"])
         #expect(c.tile("builtin:shortcuts")?.displayTitle(lang: "zh") == "快捷指令" && c.tile("builtin:store")?.displayTitle() == "App Store")
         #expect(c.tile("builtin:desktop")?.displayTitle(lang: "zh") == "远程桌面")
-        #expect(c.tile("builtin:orders") == nil)
+        #expect(c.tile("builtin:orders")?.displayTitle(lang: "zh") == "口谕")
         #expect(c.settingsTile.isSettingsTile && c.tile("builtin:inbox")?.builtinID == "inbox")
     }
 

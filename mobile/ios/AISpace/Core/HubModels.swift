@@ -974,13 +974,15 @@ struct ChatStored: Decodable, Hashable {
         var hint: String?
     }
     struct Step: Decodable, Hashable {
-        /// `text` or `tool`.
+        /// `text`, `tool` or `notice`.
         var kind: String
         var text: String?
         var name: String?
         var input: String?
         var output: String?
         var failed: Bool?
+        /// A notice's detail.
+        var detail: String?
     }
 
     var role: String

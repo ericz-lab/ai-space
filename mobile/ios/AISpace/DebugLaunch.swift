@@ -33,6 +33,11 @@ import WebKit
 ///                      AISPACE_STORE_BATCH 1 turns Batch Install on, AISPACE_STORE_DETAIL an app's details,
 ///                      AISPACE_STORE_INSTALL an app installed (with its source) three seconds after launch,
 ///                      AISPACE_STORE_TRUST 1 answering yes to an untrusted publisher on the way
+///   AISPACE_ORDERS_VIEW with AISPACE_HUB=orders: topics | board | scheduled | settings | new, the view
+///                      it opens on; AISPACE_ORDERS_ARCHIVED 1 the archive; AISPACE_ORDERS_TOPIC a topic (by id)
+///                      pushed, AISPACE_ORDERS_DELEGATION one of its delegations over it, AISPACE_ORDERS_RAIL 1
+///                      its rail; AISPACE_ORDERS_TEXT words put in the box; AISPACE_ORDERS_SCHEDULE words read
+///                      as a schedule three seconds after launch (the proposal, or the form)
 ///   AISPACE_SHORTCUTS_ACTION with AISPACE_HUB=shortcuts: this action's form opens (by catalogue key),
 ///                      AISPACE_SHORTCUTS_RUN 1 opens the newest recent run's card instead
 ///   AISPACE_COMMAND    the text of universal search on the first screen
@@ -78,6 +83,34 @@ enum DebugLaunch {
                 }
                 answer(tries: 0)
             }
+        }
+    }
+
+    /// What the Orders page opens on at launch.
+    @MainActor private static func applyOrders(_ env: [String: String], to model: AppModel) {
+        guard let c = model.selected else { return }
+        let store = model.orders(for: c)
+        if env["AISPACE_ORDERS_ARCHIVED"] == "1" { store.archived = true }
+        switch env["AISPACE_ORDERS_VIEW"] {
+        case "board": store.page = .board
+        case "scheduled": store.page = .scheduled
+        case "settings": store.path = [.settings]
+        case "new": store.path = [.newOrder]
+        default: break
+        }
+        if let topic = env["AISPACE_ORDERS_TOPIC"].flatMap(Int.init) {
+            store.path = [.topic(topic)]
+            if let d = env["AISPACE_ORDERS_DELEGATION"].flatMap(Int.init) { store.path.append(.delegation(topic: topic, delegation: d)) }
+            if env["AISPACE_ORDERS_RAIL"] == "1" { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { store.showRail = true } }
+        }
+        if let text = env["AISPACE_ORDERS_TEXT"] {
+            let topic = env["AISPACE_ORDERS_TOPIC"].flatMap(Int.init)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { store.setText(text, topic.flatMap(store.topic)) }
+        }
+        if let words = env["AISPACE_ORDERS_SCHEDULE"] {
+            store.page = .scheduled
+            store.scheduleWords = words
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Task { await store.propose() } }
         }
     }
 
@@ -166,6 +199,7 @@ enum DebugLaunch {
             open(tries: 0)
         }
         if env["AISPACE_HUB"] == "store" { applyStore(env, to: model) }
+        if env["AISPACE_HUB"] == "orders" { applyOrders(env, to: model) }
         if let mode = env["AISPACE_ADD_APP"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                 guard let c = model.selected else { return }
@@ -189,7 +223,7 @@ enum DebugLaunch {
         }
         if let hub = env["AISPACE_HUB"] {
             let pages: [String: HubPage] = ["inbox": .inbox, "tasks": .tasks, "modelUsage": .modelUsage, "appUsage": .appUsage,
-                                            "appModels": .appModels, "events": .events, "packages": .packages, "terminal": .terminal, "desktop": .desktop, "store": .store, "shortcuts": .shortcuts, "chat": .chat(agent: nil)]
+                                            "appModels": .appModels, "events": .events, "packages": .packages, "terminal": .terminal, "desktop": .desktop, "store": .store, "shortcuts": .shortcuts, "orders": .orders, "chat": .chat(agent: nil)]
             model.hubPage = hub.hasPrefix("chat:") ? .chat(agent: String(hub.dropFirst(5))) : pages[hub]
         }
         switch env["AISPACE_TAB"] {
@@ -252,7 +286,7 @@ enum DebugLaunch {
         guard path.isEmpty, let section = env["AISPACE_SETTINGS_SECTION"].flatMap(SettingsSection.init(rawValue:)) else { return }
         path.append(section)
         let pages: [String: HubPage] = ["inbox": .inbox, "tasks": .tasks, "modelUsage": .modelUsage, "appUsage": .appUsage,
-                                        "appModels": .appModels, "events": .events, "packages": .packages, "terminal": .terminal, "desktop": .desktop, "store": .store, "shortcuts": .shortcuts, "chat": .chat(agent: nil)]
+                                        "appModels": .appModels, "events": .events, "packages": .packages, "terminal": .terminal, "desktop": .desktop, "store": .store, "shortcuts": .shortcuts, "orders": .orders, "chat": .chat(agent: nil)]
         if let page = env["AISPACE_SETTINGS_PAGE"].flatMap({ pages[$0] }) { path.append(page) }
     }
 
