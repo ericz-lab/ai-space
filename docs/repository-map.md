@@ -134,7 +134,7 @@ Design in `docs/prices.md`.
 
 `test.ts` (`bun run test`: the test files across worker processes), `test-home.ts` (the test preload: every `bun test` with a temporary home), `test-env.ts` (what a hermetic test environment is), `test-home.test.ts` with `fixtures/home-probe.ts` (the guard proved from outside); docs/testing.md.
 
-The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (`bun run boundaries`: the import rules between the repository's parts, on the TypeScript parser; tested in `boundaries.test.ts`) and `local-iso-slice.grit` (a Biome rule for docs/time.md, loaded by `biome.jsonc`). Biome's config is `biome.jsonc` and knip's `knip.jsonc`, at the root.
+The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (`bun run boundaries`: the import rules between the repository's parts, on the TypeScript parser; tested in `boundaries.test.ts`), `boundary-casts.ts` (`bun run boundary-casts`: no file gains an unchecked cast of parsed data, `JSON.parse(s) as T` and the like, over its count in `boundary-casts.json`, a baseline that only goes down; `--update` lowers it, `--list` prints every cast; tested in `boundary-casts.test.ts`) and `local-iso-slice.grit` (a Biome rule for docs/time.md, loaded by `biome.jsonc`). Biome's config is `biome.jsonc` and knip's `knip.jsonc`, at the root.
 
 `agents-map.test.ts` keeps AGENTS.md's Repository Map and this file in step with the tree, and AGENTS.md under its size limit. `verify-space.test.ts` imports the verify-space skill's tests so the root `bun test` runs them.
 

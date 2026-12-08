@@ -22,9 +22,11 @@ jobs:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
-      # The static checks (AGENTS.md#validation): Biome's lint, the import boundaries, unused code.
+      # The static checks (AGENTS.md#validation): Biome's lint, the import boundaries, the casts of
+      # parsed data, unused code.
       - run: bun run lint
       - run: bun run boundaries
+      - run: bun run boundary-casts
       - run: bun run deadcode
       # The files across worker processes, one per core (scripts/test.ts, docs/testing.md).
       - run: bun run test
