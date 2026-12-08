@@ -69,7 +69,7 @@ internal fun StatusGlyph(kind: Glyphish, size: Dp = 14.dp) {
         when (kind) {
             Glyphish.Working -> CircularProgressIndicator(Modifier.size(size - 2.dp), strokeWidth = 1.6.dp, color = ThemeTokens.link)
             Glyphish.Needs -> Box(Modifier.size(size).clip(CircleShape).background(ThemeTokens.warning), contentAlignment = Alignment.Center) {
-                Text("?", fontSize = (size.value * 0.7f).sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text("?", fontSize = (size.value * 0.72f).sp, lineHeight = (size.value * 0.72f).sp, fontWeight = FontWeight.Bold, color = Color.White, style = androidx.compose.ui.text.TextStyle(platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false), lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.Both)))
             }
             Glyphish.Done -> Icon(Icons.Filled.Check, contentDescription = null, tint = ThemeTokens.success, modifier = Modifier.size(size))
             Glyphish.Failed -> Box(Modifier.size(size * 0.6f).clip(CircleShape).background(ThemeTokens.danger))
@@ -102,7 +102,7 @@ internal fun Avatar(name: String, size: Dp = 24.dp) {
     val hues = listOf(0xFF5B8DEF, 0xFF8B5CF6, 0xFF14B8A6, 0xFFF59E0B, 0xFFEC4899, 0xFF22C55E, 0xFF0EA5E9, 0xFFEF4444)
     val color = Color(hues[Math.floorMod(name.hashCode(), hues.size)])
     Box(Modifier.size(size).clip(CircleShape).background(color.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-        Text(OrdersRules.monogram(name), fontSize = (size.value * 0.46f).sp, fontWeight = FontWeight.SemiBold, color = color)
+        Text(OrdersRules.monogram(name), fontSize = (size.value * 0.46f).sp, lineHeight = (size.value * 0.46f).sp, fontWeight = FontWeight.SemiBold, color = color, style = androidx.compose.ui.text.TextStyle(platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false), lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.Both)))
     }
 }
 

@@ -176,6 +176,15 @@ internal fun TopicScreen(desk: OrdersDesk, id: Long) {
     val lang = Lang.current
     val inFront = rememberInFront()
     var rail by remember { mutableStateOf(false) }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    // The sheet is its own window: a composer that kept focus under it makes the keyboard and the
+    // sheet fight over the input (a busy main thread, an ANR on the emulator), so the box lets go first.
+    val openRail = {
+        focus.clearFocus(force = true)
+        keyboard?.hide()
+        rail = true
+    }
     var boxErr by remember { mutableStateOf<String?>(null) }
     var stopping by remember { mutableStateOf(false) }
     val run = conv.run
@@ -224,7 +233,7 @@ internal fun TopicScreen(desk: OrdersDesk, id: Long) {
     val waits = run.steps.any { it.kind == ChatStepKind.Approval && it.state == ChatStepState.Waiting }
     Column(Modifier.fillMaxSize()) {
         OrdersHead(onBack = { desk.back() }, actions = {
-            IconButton(onClick = { rail = true }) { Icon(Icons.Outlined.Info, contentDescription = stringResource(R.string.orders_info), tint = t.accent) }
+            IconButton(onClick = openRail) { Icon(Icons.Outlined.Info, contentDescription = stringResource(R.string.orders_info), tint = t.accent) }
         }) {
             if (topic.state != TopicState.Working) StatusGlyph(OrdersRules.topicGlyph(topic.state))
             Column(Modifier.weight(1f, fill = false)) {
@@ -305,7 +314,7 @@ internal fun TopicScreen(desk: OrdersDesk, id: Long) {
                 permission = permPick(desk, lead.role, lead.permission, leadName) { boxErr = it },
                 running = if (run.live) Running(feats.steer, stopping, stop) else null,
                 queued = orders,
-                onCommand = { c, rest -> command(desk, topic, c, rest, { rail = true }, patch) },
+                onCommand = { c, rest -> command(desk, topic, c, rest, openRail, patch) },
                 onSent = { conv.load(topic, force = true) },
                 voiceLanguage = { desk.model.voiceLanguageCode },
             ),

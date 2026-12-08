@@ -186,9 +186,10 @@ private fun WorkCardView(desk: OrdersDesk, card: BoardCard, live: Boolean, now: 
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Avatar(who, 20.dp)
-            Text(who, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = t.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            if (d != null && d.to.machine.isNotEmpty()) Text(d.to.machine, fontSize = 11.sp, color = t.secondaryText)
-            Spacer(Modifier.weight(1f))
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(who, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = t.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (d != null && d.to.machine.isNotEmpty()) Text(d.to.machine, fontSize = 11.sp, color = t.secondaryText)
+            }
             Text(
                 if (running && run.live && run.startedAt != null) OrdersRules.elapsed(run.startedAt!!, now) else OrdersRules.shortAgo(card.at, lang, java.time.Instant.ofEpochMilli(now)),
                 fontSize = 11.sp, color = t.secondaryText,
