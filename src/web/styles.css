@@ -2923,6 +2923,8 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   box-sizing: border-box; border-radius: 50%; font-size: 11px; font-weight: 700; line-height: 1;
 }
 .orders-glyph.working { border: 2px solid color-mix(in srgb, var(--accent) 22%, transparent); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
+/* Working without motion (the left column): an accent ring, half filled. */
+.orders-glyph.working.still { border: 1.5px solid var(--accent); background: linear-gradient(90deg, var(--accent) 50%, transparent 50%); animation: none; }
 .orders-glyph.needs { background: color-mix(in srgb, var(--warning) 24%, transparent); border: 1.5px solid var(--warning); color: var(--tone-warning); }
 .orders-glyph.done { background: color-mix(in srgb, var(--success) 20%, transparent); color: var(--success-text); }
 .orders-glyph.failed::after, .orders-glyph.idle::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); }

@@ -157,12 +157,12 @@ function Elapsed({ since }: { since: number }) {
   return <span className="orders-elapsed" aria-label={elapsed(since, now)}>{elapsed(since, now)}</span>;
 }
 
-/** The title bar's facts about a topic: its state, its lead, plan mode, the running turn's time. */
+/** The title bar's facts about a topic: its state (no spinner while working: the label says it), its lead, plan mode, the running turn's time. */
 export function TopicFacts({ topic, run }: { topic: TopicView; run?: LiveRun }) {
   const { t } = useLang();
   return (
     <>
-      <StatusGlyph kind={TOPIC_GLYPH[topic.state]} />
+      {topic.state !== "working" && <StatusGlyph kind={TOPIC_GLYPH[topic.state]} />}
       <span className="orders-title" title={topic.title}>{topic.title}</span>
       <span className={`orders-state ${topic.state}`}>{t(STATE_KEY[topic.state])}</span>
       <span className="orders-head-facts">
