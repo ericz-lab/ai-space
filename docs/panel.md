@@ -165,6 +165,23 @@ itself, nor in the phone app.
 What else still opens as a floating panel over the launcher: the tasks list, a window asked for by
 a [panel link](#panel-links), and every window in the phone app, which has no tabs.
 
+### Windows
+
+Every floating window (Settings, Chat, Orders, Inbox, App Store, Shortcuts, Tasks, Terminal,
+Remote Desktop) is the same shell, `Window` in `src/web/Window.tsx` with its rules in
+`src/web/window-rules.ts` ([design-guidelines.md](design-guidelines.md#102-components), Windows):
+one material, one head (title, subtitle, the window's actions, close), four sizes, all centred.
+Escape is one listener for the whole panel: an open dialog cancels first, then the window steps
+back inside itself (a Settings sub-page, an App Store detail, a history list), then it closes; it
+also works with the focus in a field, never while an input method composes, and not for the
+Terminal's shell while the focus is in it or a remote session, whose keys are the remote machine's.
+A click on the scrim closes unless the window guards something (a remote session, the App Store
+while it works). The focus goes into the window when it opens, Tab stays in it, and closing gives
+the focus back to what opened it. On a page the window fills the tab and Escape never closes it.
+Confirmations and small forms over the page (Add app, Uninstall, the App Store's asks, the
+Packages confirms, the sign-in card) are `Dialog`s from the same file: a flat card above every
+window, Cancel then the primary action, Escape cancelling.
+
 ### Built-in pages in a host
 
 In the desktop client (`HOST_NAV`) the panel shows a built-in's page inside the document already
