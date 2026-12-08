@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 
-import { assertIsolated, axText, chromeArgs, CliError, COMMANDS, dialogNext, dialogNote, formatAx, main, parseArgs, parseHoldMs, parseKey, parseTarget, parseViewport, readDialog, readState, realPlaces, removeState, roleNameMatches, serverEnv, statePath, summarizeNetwork, validSession, writeState, type State } from "./control-space.ts";
+import { assertIsolated, axText, extraEnv, chromeArgs, CliError, COMMANDS, dialogNext, dialogNote, formatAx, main, parseArgs, parseHoldMs, parseKey, parseTarget, parseViewport, readDialog, readState, realPlaces, removeState, roleNameMatches, serverEnv, statePath, summarizeNetwork, validSession, writeState, type State } from "./control-space.ts";
 
 // Pure logic only. The end-to-end run (a real Server and Chrome) is opt-in: CONTROL_SPACE_E2E=1.
 
@@ -26,6 +26,16 @@ describe("arguments", () => {
     expect(parseArgs(["eval", "--", "--x", "1 - -2"])).toEqual({ command: "eval", args: ["--x", "1 - -2"], flags: {} });
     expect(parseArgs(["-h"]).flags.help).toBe(true);
     expect(() => parseArgs(["up", "--session"])).toThrow(/--session needs a value/);
+  });
+
+  test("--env repeats and becomes the Server's extra variables; the isolation's own are refused", () => {
+    const { flags } = parseArgs(["up", "--env", "SPACE_DESKTOP_ENABLED=1", "--env=SPACE_NAME=a=b"]);
+    expect(flags.env).toEqual(["SPACE_DESKTOP_ENABLED=1", "SPACE_NAME=a=b"]);
+    expect(extraEnv(flags.env)).toEqual({ SPACE_DESKTOP_ENABLED: "1", SPACE_NAME: "a=b" });
+    expect(extraEnv(undefined)).toEqual({});
+    expect(() => extraEnv(["SPACE_HOME=/x"])).toThrow(/cannot set SPACE_HOME/);
+    expect(() => extraEnv(["SPACE_SUPERVISOR=space"])).toThrow(/cannot set SPACE_SUPERVISOR/);
+    expect(() => extraEnv(["no-equals"])).toThrow(/KEY=VALUE/);
   });
 
   test("session names", () => {

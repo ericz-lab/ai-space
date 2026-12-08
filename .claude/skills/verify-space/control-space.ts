@@ -50,9 +50,11 @@ function emit(ctx: Ctx, human: string, data: Record<string, unknown>) {
 // ---------------------------------------------------------------------------------------------
 // Arguments
 
-export type Flags = Record<string, string | true>;
+export type Flags = Record<string, string | true | string[]>;
 /** Flags that take a value, across all commands; any other `--x` is a boolean. */
-export const VALUE_FLAGS = new Set(["session", "evidence", "timeout", "quiet", "within", "name", "ms", "text"]);
+export const VALUE_FLAGS = new Set(["session", "evidence", "timeout", "quiet", "within", "name", "ms", "text", "env"]);
+/** Value flags that may repeat: each occurrence is kept, in order, as a list. */
+export const REPEAT_FLAGS = new Set(["env"]);
 
 export function parseArgs(argv: string[]): { command: string | undefined; args: string[]; flags: Flags } {
   const flags: Flags = {};
@@ -69,12 +71,17 @@ export function parseArgs(argv: string[]): { command: string | undefined; args: 
     if (a.startsWith("--") && a.length > 2) {
       const eq = a.indexOf("=");
       const name = eq === -1 ? a.slice(2) : a.slice(2, eq);
-      if (eq !== -1) flags[name] = a.slice(eq + 1);
+      let value: string | true;
+      if (eq !== -1) value = a.slice(eq + 1);
       else if (VALUE_FLAGS.has(name)) {
         const v = argv[++i];
         if (v === undefined) throw new CliError(`--${name} needs a value`, `${CLI} ${command ?? ""} --help`.replace(/\s+/g, " "), 2);
-        flags[name] = v;
-      } else flags[name] = true;
+        value = v;
+      } else value = true;
+      if (REPEAT_FLAGS.has(name) && typeof value === "string") {
+        const prior = flags[name];
+        flags[name] = [...(Array.isArray(prior) ? prior : []), value];
+      } else flags[name] = value;
       continue;
     }
     if (a === "-h") {
@@ -271,6 +278,24 @@ export function assertIsolated(env: Record<string, string>, runDir: string, real
       if (inside(canon(p), canon(r)) || inside(canon(r), canon(p))) throw new CliError(`refusing to start: ${name}=${p} overlaps the real ${r}`);
     }
   }
+}
+
+/** What `up --env KEY=VALUE` may not set: the isolation and the instance's own address stay control-space's. */
+export const RESERVED_ENV = new Set(["PATH", "HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "SPACE_HOME", "SPACE_HOST", "SPACE_PORT", "SPACE_PACKAGE_PORT", "SPACE_SUPERVISOR"]);
+
+/** `up --env` values as variables for the Server, each `KEY=VALUE`; a reserved or malformed one is refused. */
+export function extraEnv(values: string | true | string[] | undefined): Record<string, string> {
+  const list = values === undefined ? [] : Array.isArray(values) ? values : [values];
+  const out: Record<string, string> = {};
+  for (const v of list) {
+    if (typeof v !== "string") throw new CliError("--env needs KEY=VALUE", `${CLI} up --env SPACE_DESKTOP_ENABLED=1`, 2);
+    const eq = v.indexOf("=");
+    const key = eq === -1 ? "" : v.slice(0, eq);
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new CliError(`--env "${v}" is not KEY=VALUE`, `${CLI} up --env SPACE_DESKTOP_ENABLED=1`, 2);
+    if (RESERVED_ENV.has(key)) throw new CliError(`--env cannot set ${key}: control-space sets it to keep the instance isolated`, `${CLI} up --help`, 2);
+    out[key] = v.slice(eq + 1);
+  }
+  return out;
 }
 
 /** The Server's whole environment: built from nothing, never inherited, so no caller's SPACE_* leaks in. */
@@ -665,10 +690,10 @@ async function pressAt(cdp: Cdp, d: Described, force: boolean, holdMs = 0, touch
 const clickAt = (cdp: Cdp, d: Described, force: boolean, touch = false) => pressAt(cdp, d, force, 0, touch);
 
 /** `hold --ms`: how long the button stays down, default 700 (the panel's long press is 550 ms). */
-export function parseHoldMs(v: string | true | undefined): number {
+export function parseHoldMs(v: Flags[string] | undefined): number {
   if (v === undefined) return 700;
   const n = Number(v);
-  if (v === true || !Number.isInteger(n) || n < 50 || n > 10_000) throw new CliError(`--ms takes whole milliseconds from 50 to 10000, not ${v === true ? "nothing" : v}`, `${CLI} hold --help`, 2);
+  if (typeof v !== "string" || !Number.isInteger(n) || n < 50 || n > 10_000) throw new CliError(`--ms takes whole milliseconds from 50 to 10000, not ${v === true ? "nothing" : v}`, `${CLI} hold --help`, 2);
   return n;
 }
 
@@ -833,6 +858,7 @@ async function cmdUp(ctx: Ctx) {
     if (owned(prior.pids.server) || owned(prior.pids.chrome) || owned(prior.pids.keeper)) throw new CliError(`session "${session}" is already up at ${prior.url}`, `${CLI} down${sess(prior)}   (or pick another: --session <name>)`);
     await teardown(prior); // stale: nothing of it runs any more
   }
+  const extra = extraEnv(ctx.flags.env);
   const chrome = await findChrome();
   if (!chrome) throw new CliError("no Chrome found (looked at $CHROME, /Applications/Google Chrome.app, google-chrome, chromium on PATH)", "CHROME=/path/to/chrome bun run control-space up");
   if (!existsSync(join(ROOT, "node_modules"))) throw new CliError(`${ROOT} has no node_modules`, `cd ${ROOT} && bun install`);
@@ -854,7 +880,7 @@ async function cmdUp(ctx: Ctx) {
   const bootMs = Number(ctx.flags.timeout ?? 120) * 1000;
   const progress = (l: string) => !ctx.json && console.error(`[up] ${l}`);
   try {
-    const env = serverEnv({ path: process.env.PATH ?? "/usr/bin:/bin", home, spaceHome, tmp, port, packagePort, session });
+    const env = { ...serverEnv({ path: process.env.PATH ?? "/usr/bin:/bin", home, spaceHome, tmp, port, packagePort, session }), ...extra };
     assertIsolated(env, runDir);
     const serverLog = join(evidence, "server.log");
     progress(`server: HOME=${home} SPACE_HOME=${spaceHome} port ${port}`);
@@ -1251,10 +1277,10 @@ type Command = { usage: string; summary: string; flags?: Record<string, string>;
 
 export const COMMANDS: Record<string, Command> = {
   up: {
-    usage: "up [--evidence <dir>] [--timeout <s>]",
+    usage: "up [--evidence <dir>] [--timeout <s>] [--env KEY=VALUE]...",
     summary: "start an isolated Server (temp HOME and SPACE_HOME, free port, SPACE_SUPERVISOR=operator) and headless Chrome on its panel ($CHROME or the installed one; temporary profile, no updater); waits until the panel renders",
-    flags: { evidence: "where screenshots and logs go (kept by down); default <tmp>/control-space-evidence/<session>-<time>", timeout: "seconds to wait for the Server's boot (default 120)" },
-    examples: ["up", "up --session b"],
+    flags: { evidence: "where screenshots and logs go (kept by down); default <tmp>/control-space-evidence/<session>-<time>", timeout: "seconds to wait for the Server's boot (default 120)", env: "an extra variable for the Server, repeatable; not the isolation's own (HOME, SPACE_HOME, SPACE_PORT, SPACE_SUPERVISOR, ...)" },
+    examples: ["up", "up --session b", "up --env SPACE_DESKTOP_ENABLED=1 --env SPACE_NAME=desk"],
     run: cmdUp,
   },
   doctor: { usage: "doctor", summary: "read-only health: our Server and port, the panel, Chrome, the keeper, the page has no uncaught error since load", run: cmdDoctor },
