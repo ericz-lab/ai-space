@@ -80,6 +80,9 @@ git tag v0.2.0
 git push origin main v0.2.0        # origin is GitHub; the deploy remotes are separate
 ```
 
+The machines that run from source take the commit with `bun run deploy` (one canary first, then
+the rest, each checked and rolled back on failure: [install.md](install.md#git-push-deploys)).
+
 The tag must equal `package.json`'s version, or the run stops at its first job. The run
 (`.github/workflows/release.yml`):
 
