@@ -2,7 +2,7 @@
  * What a hermetic test environment is: shared by the test preload (scripts/test-home.ts) and the
  * parallel runner (scripts/test.ts). Importing it changes nothing.
  */
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 
@@ -36,8 +36,21 @@ export function underTemp(p: string | undefined, tmp = tmpdir()): boolean {
   return inside(resolve(tmp), resolve(p)) || inside(real(tmp), real(p));
 }
 
-/** The environment a test process gets: `env` with its home at `home` and nothing leading out of it. */
-export function hermeticEnv(env: Record<string, string | undefined>, home: string, platform = process.platform): Record<string, string> {
+/**
+ * Where a run's temporary folders go: the system's, except on macOS. There the per-user $TMPDIR
+ * (/var/folders/…/T) keeps piling up entries, and Bun reads every directory above the script it
+ * starts whole: under a folder of 140,000 entries a `bun` start took 0.3 s instead of 0.02 s, for
+ * every fake CLI a test spawned from its scratch directory.
+ */
+export function runTmpBase(platform = process.platform): string {
+  return platform === "darwin" && existsSync("/private/tmp") ? "/private/tmp" : tmpdir();
+}
+
+/**
+ * The environment a test process gets: `env` with its home at `home` and nothing leading out of it;
+ * with `tmp`, its temporary folder there too.
+ */
+export function hermeticEnv(env: Record<string, string | undefined>, home: string, platform = process.platform, tmp?: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) if (v !== undefined && !dropped(k)) out[k] = v;
   out.HOME = home;
@@ -45,6 +58,10 @@ export function hermeticEnv(env: Record<string, string | undefined>, home: strin
     out.USERPROFILE = home;
     out.APPDATA = join(home, "AppData", "Roaming");
     out.LOCALAPPDATA = join(home, "AppData", "Local");
+  }
+  if (tmp) {
+    out.TMPDIR = tmp;
+    if (platform === "win32") out.TEMP = out.TMP = tmp;
   }
   out[MARK] = home;
   return out;

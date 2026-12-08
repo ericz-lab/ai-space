@@ -19,7 +19,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { hermeticEnv, MARK } from "./test-env.ts";
+import { hermeticEnv, MARK, runTmpBase } from "./test-env.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const SYSTEM_TMP = process.env.AI_SPACE_TEST_SHARED_TMP || tmpdir();
@@ -137,7 +137,7 @@ async function main(): Promise<number> {
   const times = readTimes();
   const serial = files.filter((f) => f in SERIAL);
   const parallel = files.filter((f) => !(f in SERIAL)).sort((a, b) => (times[b] ?? 0) - (times[a] ?? 0) || a.localeCompare(b));
-  const base = mkdtempSync(join(tmpdir(), "ai-space-test-run-"));
+  const base = mkdtempSync(join(runTmpBase(), "ai-space-test-run-"));
   const tty = process.stderr.isTTY;
   const results: Result[] = [];
   const started = performance.now();

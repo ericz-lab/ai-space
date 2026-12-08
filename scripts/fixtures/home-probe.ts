@@ -2,10 +2,10 @@
 // file sees of its home, so the guard (scripts/test-home.ts) can be checked from the outside. Its name
 // keeps it out of the suite's own discovery.
 import { test } from "bun:test";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 
 test("the home a test sees", () => {
   const child = Bun.spawnSync(["/bin/sh", "-c", 'printf "%s|%s|%s" "$HOME" "$XDG_CONFIG_HOME" "$SPACE_HOME"']).stdout.toString();
   const [childHome, childXdg, childSpace] = child.split("|");
-  console.log(`PROBE ${JSON.stringify({ homedir: homedir(), env: process.env.HOME, xdg: process.env.XDG_CONFIG_HOME ?? "", space: process.env.SPACE_HOME ?? "", keep: process.env.SPACE_TEST_KEEP ?? "", childHome, childXdg, childSpace })}`);
+  console.log(`PROBE ${JSON.stringify({ homedir: homedir(), tmp: tmpdir(), env: process.env.HOME, xdg: process.env.XDG_CONFIG_HOME ?? "", space: process.env.SPACE_HOME ?? "", keep: process.env.SPACE_TEST_KEEP ?? "", childHome, childXdg, childSpace })}`);
 });

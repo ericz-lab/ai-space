@@ -10,16 +10,16 @@
  * Changing `process.env` here is not enough under Bun 1.3: `os.homedir()` keeps the home the process
  * started with, and `Bun.spawn` and `node:child_process` give children the environment the process
  * started with. So when the environment is not already hermetic, the preload runs the same
- * `bun test` command again as a child with a hermetic one, waits for it, removes the temporary home
- * and exits with the child's code; this process never loads a test. The child (and the parallel
+ * `bun test` command again as a child with a hermetic one (and a temporary folder of its own, TMPDIR,
+ * that holds the home), waits for it, removes that folder and exits with the child's code; this process never loads a test. The child (and the parallel
  * runner's workers, `scripts/test.ts`) arrive with `AI_SPACE_TEST_HOME` naming their HOME and pass
  * straight through. Windows has no way here to read the command line back, so there the variables
  * are changed in this process only (best effort; the runner gives every worker a hermetic start).
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hermeticEnv, isHermetic } from "./test-env.ts";
+import { hermeticEnv, isHermetic, runTmpBase } from "./test-env.ts";
 
 /** This process's own command line, exactly as it was started; undefined where it cannot be read. */
 function ownArgv(): string[] | undefined {
@@ -74,18 +74,23 @@ function darwinArgv(pid: number): string[] | undefined {
 
 async function guard(): Promise<void> {
   if (isHermetic(process.env)) return;
-  const home = mkdtempSync(join(tmpdir(), "ai-space-test-home-"));
-  const env = hermeticEnv(process.env, home);
   const argv = ownArgv();
   if (argv?.length) {
+    // A temporary folder of its own (runTmpBase: not under macOS's crowded $TMPDIR) with the home in it.
+    const root = mkdtempSync(join(runTmpBase(), "ai-space-test-"));
+    const home = join(root, "home");
+    mkdirSync(home);
+    const env = hermeticEnv(process.env, home, process.platform, root);
     // The same command, the executable this process runs on: the child passes through above.
     const child = Bun.spawn([process.execPath, ...argv.slice(1)], { env, stdio: ["inherit", "inherit", "inherit"] });
-    // A signal for this process is the child's: it ends, then the home goes.
+    // A signal for this process is the child's: it ends, then the folder goes.
     for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => child.kill(sig));
     const code = await child.exited;
-    rmSync(home, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
     process.exit(child.signalCode ? 1 : code);
   }
+  const home = mkdtempSync(join(tmpdir(), "ai-space-test-home-"));
+  const env = hermeticEnv(process.env, home);
   // No command line to run again (Windows): this process only.
   for (const k of Object.keys(process.env)) if (!(k in env)) delete process.env[k];
   Object.assign(process.env, env);

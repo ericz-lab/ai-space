@@ -36,12 +36,14 @@ describe("the test preload", () => {
       expect(r.exitCode).toBe(0);
       expect(out).toContain("1 pass");
       const seen = JSON.parse(/PROBE (.*)/.exec(out)![1]!) as Record<string, string>;
-      expect(seen.homedir).toStartWith(join(scratch, "ai-space-test-home-"));
+      // The home inside a temporary folder of its own, under the system's (or /private/tmp on macOS).
+      expect(seen.homedir).toBe(join(seen.tmp!, "home"));
+      expect(seen.tmp).toStartWith(join(process.platform === "darwin" ? "/private/tmp" : scratch, "ai-space-test-"));
       expect(seen.env).toBe(seen.homedir!);
       expect(seen.childHome).toBe(seen.homedir!);
       expect([seen.xdg, seen.space, seen.childXdg, seen.childSpace]).toEqual(["", "", "", ""]);
       expect(seen.keep).toBe("kept");
-      expect(existsSync(seen.homedir!)).toBe(false);
+      expect(existsSync(seen.tmp!)).toBe(false);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
