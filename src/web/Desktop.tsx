@@ -1,123 +1,231 @@
 import { useEffect, useRef, useState } from "react";
 import { getJson } from "./api.ts";
 import { DesktopPlayer, type PlayerInfo } from "./desktop-player.ts";
+import { type DeskStatus, type Machine, type Prefs, type Quality, isMacViewer, loadPrefs, machineState, mergeRecent, offersMetaAsCtrl, savePrefs } from "./desktop-rules.ts";
+import { DesktopHome, DesktopSession, type MachineView, type Overlay } from "./DesktopViews.tsx";
 import { useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
 
-// Desktop window (a floating panel): another machine's screen, or this one's (docs/desktop.md).
-// - One session at a time; picking another machine ends the current one.
-// - Opening is the terminal's two requests: POST for a one-time ticket (same-origin, optional
-//   passphrase header), then the socket with the ticket. desktop-player.ts decodes and draws, sends
-//   input and acknowledges frames, which paces the host.
-// - The viewer chooses nothing about the host but video or pictures.
-
-type Machine = { name: string; peer?: string; enabled: boolean; health: "ok" | "down" };
-type Status = { enabled: boolean; probing: boolean; modes: string[]; missing: string[]; passphrase: boolean; idleMs: number; viewOnly: boolean; machines: Machine[] };
+// Desktop window (a floating panel): another machine's screen, or this one's (docs/desktop.md#the-viewer).
+// - Home: a card per machine (this one first) saying whether it can be used and why not, and the
+//   recent sessions of all of them. A peer's own status (`/api/peers/<peer>/desktop`) is read for its
+//   system, its lock state and its recent rows; a peer that does not answer just says less.
+// - One session at a time. Opening is the terminal's two requests: POST for a one-time ticket
+//   (same-origin, optional passphrase header, the chosen quality), then the socket with the ticket.
+//   desktop-player.ts decodes and draws, sends input and acknowledges frames, which paces the host.
+// - Changing the quality opens a new session and keeps the last picture on screen until the new
+//   one draws. Every socket and request carries a generation, so a late answer of an old one is ignored.
+// - The drawing lives in DesktopViews.tsx (props only); the rules without the DOM in desktop-rules.ts.
 
 const baseOf = (m: Machine) => (m.peer ? `/api/peers/${encodeURIComponent(m.peer)}/desktop` : "/api/desktop");
 /** A path slower than this in video switches to pictures once (docs/desktop.md#two-modes). */
 const SLOW_MS = 150;
+/** After this long connecting, say that someone at the machine may have to allow sharing. */
+const SLOW_CONNECT_MS = 3000;
+const TOAST_MS = 4000;
+
+const storage = (): Storage | undefined => {
+  try {
+    return localStorage;
+  } catch {
+    return undefined;
+  }
+};
 
 export default function Desktop({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useLang();
-  const [status, setStatus] = useState<Status | null>(null);
+  const [status, setStatus] = useState<DeskStatus | null>(null);
+  const [peers, setPeers] = useState<Record<string, DeskStatus | null>>({});
   const [err, setErr] = useState("");
-  const [machine, setMachine] = useState("");
-  const [pass, setPass] = useState("");
-  const [needPass, setNeedPass] = useState<string | null>(null);
+  const [session, setSession] = useState<string | null>(null);
   const [info, setInfo] = useState<PlayerInfo | null>(null);
-  const [on, setOnState] = useState<Machine | null>(null);
-  const onRef = useRef<Machine | null>(null);
-  const setOn = (m: Machine | null) => {
-    onRef.current = m;
-    setOnState(m);
+  const [picture, setPicture] = useState<{ w: number; h: number } | null>(null);
+  const [needPass, setNeedPass] = useState<{ error?: string } | null>(null);
+  const [slowConnect, setSlowConnect] = useState(false);
+  const [reconnecting, setReconnectingState] = useState(false);
+  const reconnectingRef = useRef(false);
+  const setReconnecting = (on: boolean) => {
+    reconnectingRef.current = on;
+    setReconnectingState(on);
   };
-  const [autoNote, setAutoNote] = useState(false);
-  const passRef = useRef("");
+  const [toast, setToastState] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [, setPrefsTick] = useState(0);
+  const passes = useRef(new Map<string, string>());
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const wrapRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const player = useRef<DesktopPlayer | null>(null);
+  const gen = useRef(0);
+  const abort = useRef<AbortController | null>(null);
+  const slowTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const slow = useRef(0);
   const switched = useRef(false);
+  const unlockedSaid = useRef(false);
+
+  const setToast = (text: string) => {
+    clearTimeout(toastTimer.current);
+    setToastState(text);
+    toastTimer.current = setTimeout(() => setToastState(null), TOAST_MS);
+  };
 
   const load = () =>
-    getJson<Status>("/api/desktop")
+    getJson<DeskStatus>("/api/desktop")
       .then((s) => {
         setStatus(s);
         setErr("");
-        setMachine((m) => (m && s.machines.some((x) => x.name === m) ? m : (s.machines.find((x) => x.enabled) ?? s.machines[0])?.name ?? ""));
+        // Each usable peer's own status: its system, lock state and recent sessions.
+        for (const m of s.machines)
+          if (m.peer && m.enabled && m.health === "ok")
+            void getJson<DeskStatus>(baseOf(m))
+              .then((p) => setPeers((cur) => ({ ...cur, [m.name]: p })))
+              .catch(() => setPeers((cur) => ({ ...cur, [m.name]: null })));
       })
       .catch((e) => setErr(String((e as Error).message || e)));
 
   useEffect(() => {
-    if (!open) return;
-    load();
+    if (!open || session) return;
+    void load();
     return pollWhileVisible(load, 30_000);
-  }, [open]);
+  }, [open, session]);
 
   // Ends with the window (a host page closed, src/web/host-pages.ts).
-  useEffect(() => () => player.current?.close(), []);
+  useEffect(
+    () => () => {
+      gen.current++;
+      abort.current?.abort();
+      player.current?.close();
+      clearTimeout(slowTimer.current);
+      clearTimeout(toastTimer.current);
+    },
+    [],
+  );
 
-  const onInfo = (i: PlayerInfo) => {
+  useEffect(() => {
+    const on = () => setFullscreen(document.fullscreenElement === rootRef.current && !!rootRef.current);
+    document.addEventListener("fullscreenchange", on);
+    return () => document.removeEventListener("fullscreenchange", on);
+  }, []);
+
+  const machines = status?.machines ?? [];
+  const statusOf = (m: Machine): DeskStatus | undefined => (m.peer ? (peers[m.name] ?? undefined) : (status ?? undefined));
+  const views: MachineView[] = machines.map((m) => ({ machine: m, status: statusOf(m), state: machineState(m, statusOf(m)) }));
+  const viewOf = (name: string) => views.find((v) => v.machine.name === name);
+  const recent = mergeRecent(machines.map((m) => ({ machine: m.name, recent: statusOf(m)?.recent })));
+  const prefsOf = (name: string) => loadPrefs(storage(), name);
+  const setPrefs = (name: string, p: Prefs) => {
+    savePrefs(storage(), name, p);
+    setPrefsTick((n) => n + 1);
+  };
+  const macViewer = isMacViewer(typeof navigator === "undefined" ? undefined : (navigator as Navigator & { userAgentData?: { platform?: string } }));
+  const offerMetaFor = (name: string) => offersMetaAsCtrl(macViewer, viewOf(name)?.status?.platform);
+
+  const endPlayer = () => {
+    gen.current++;
+    abort.current?.abort();
+    abort.current = null;
+    player.current?.close();
+    player.current = null;
+    clearTimeout(slowTimer.current);
+  };
+
+  const onInfoFor = (g: number, m: Machine) => (i: PlayerInfo) => {
+    if (g !== gen.current) return;
     setInfo({ ...i });
-    if (i.mode === "video" && onRef.current?.peer && typeof i.delayMs === "number" && !switched.current) {
+    if (i.frameWidth && i.frameHeight) setPicture((p) => (p && p.w === i.frameWidth && p.h === i.frameHeight ? p : { w: i.frameWidth!, h: i.frameHeight! }));
+    if (i.drawn && reconnectingRef.current) setReconnecting(false);
+    if (i.state !== "connecting") clearTimeout(slowTimer.current);
+    if (i.state === "closed") setReconnecting(false);
+    if (i.unlocked && !unlockedSaid.current) {
+      unlockedSaid.current = true;
+      setToast(t("desk.unlocked"));
+    }
+    if (i.mode === "video" && (m.peer || i.path === "channel") && typeof i.delayMs === "number" && !switched.current) {
       slow.current = i.delayMs > SLOW_MS ? slow.current + 1 : 0;
       if (slow.current >= 5 && i.modes.includes("pictures")) {
         switched.current = true;
-        setAutoNote(true);
+        setToast(t("desk.autoPictures"));
         player.current?.setMode("pictures");
       }
     }
   };
 
-  const stop = () => {
-    player.current?.close();
-    player.current = null;
-    setOn(null);
-    setInfo(null);
-    load();
-  };
-
-  const start = async () => {
-    const m = status?.machines.find((x) => x.name === machine);
-    if (!m || !canvasRef.current) return;
-    if (!m.enabled) {
-      setErr(t("desk.disabled", { name: m.name }));
-      return;
-    }
-    player.current?.close();
+  /** Open a session on `name`; `keep` keeps the picture on screen (a reconnection with another quality). */
+  const connect = async (name: string, opts: { keep?: boolean; quality?: Quality } = {}) => {
+    const v = viewOf(name);
+    if (!v) return;
+    endPlayer();
+    const g = gen.current;
+    setSession(name);
+    setNeedPass(null);
+    setSlowConnect(false);
     slow.current = 0;
     switched.current = false;
-    setAutoNote(false);
-    setErr("");
-    setOn(m);
-    setInfo({ state: "connecting", modes: [], input: false });
-    const base = baseOf(m);
+    if (!opts.keep) {
+      setPicture(null);
+      setReconnecting(false);
+      unlockedSaid.current = false;
+    } else setReconnecting(true);
+    const pass = passes.current.get(name) ?? "";
+    if (v.status?.passphrase && !pass) {
+      setInfo(null);
+      setReconnecting(false);
+      setNeedPass({});
+      return;
+    }
+    if (!opts.keep) setInfo({ state: "connecting", modes: [], input: false });
+    slowTimer.current = setTimeout(() => g === gen.current && setSlowConnect(true), SLOW_CONNECT_MS);
+    const prefs = prefsOf(name);
+    const quality = opts.quality ?? prefs.quality;
+    const ctl = new AbortController();
+    abort.current = ctl;
+    const base = baseOf(v.machine);
     try {
       const r = await fetch(`${base}/sessions`, {
         method: "POST",
-        headers: { "content-type": "application/json", ...(passRef.current ? { "x-desktop-passphrase": passRef.current } : {}) },
-        body: "{}",
+        signal: ctl.signal,
+        headers: { "content-type": "application/json", ...(pass ? { "x-desktop-passphrase": pass } : {}) },
+        body: JSON.stringify({ quality }),
       });
       const j = (await r.json().catch(() => ({}))) as { ok?: boolean; ticket?: string; error?: string };
+      if (g !== gen.current) return;
       if (!r.ok || !j.ok || !j.ticket) {
         if (r.status === 401) {
-          passRef.current = "";
-          setPass("");
-          setNeedPass(j.error || "passphrase required");
+          passes.current.delete(name);
+          clearTimeout(slowTimer.current);
+          setInfo(null);
+          setReconnecting(false);
+          setNeedPass(j.error && j.error !== "passphrase required" ? { error: j.error } : {});
+          return;
         }
         throw new Error(j.error || `HTTP ${r.status}`);
       }
+      const canvas = canvasRef.current;
+      if (!canvas) return;
       const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${base}/ws?ticket=${encodeURIComponent(j.ticket)}`);
-      player.current = new DesktopPlayer(ws, canvasRef.current, onInfo);
-      canvasRef.current.focus();
+      player.current = new DesktopPlayer(ws, canvas, onInfoFor(g, v.machine), { viewOnly: prefs.viewOnly, metaAsCtrl: offerMetaFor(name) && prefs.metaAsCtrl });
+      canvas.focus({ preventScroll: true });
     } catch (e) {
+      if (g !== gen.current || ctl.signal.aborted) return;
+      clearTimeout(slowTimer.current);
+      setReconnecting(false);
       setInfo({ state: "closed", modes: [], input: false, note: (e as Error).message });
     }
   };
 
-  const fullscreen = async () => {
-    const el = wrapRef.current;
+  const home = () => {
+    endPlayer();
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    setSession(null);
+    setInfo(null);
+    setPicture(null);
+    setNeedPass(null);
+    setReconnecting(false);
+    setToastState(null);
+  };
+
+  const fullscreenToggle = async () => {
+    const el = rootRef.current;
     if (!el) return;
     if (document.fullscreenElement) {
       await document.exitFullscreen().catch(() => {});
@@ -129,109 +237,76 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
     canvasRef.current?.focus();
   };
 
-  const machines = status?.machines ?? [];
-  const label = (m: Machine) => (m.peer ? m.name : t("desk.thisMachine", { name: m.name }));
-  const live = info && info.state !== "closed";
-  const local = machines.find((m) => !m.peer);
-  const stats =
-    info?.state === "open" && info.mode
-      ? [
-          info.mode === "video" ? t("desk.video") : t("desk.pictures"),
-          on?.peer ? t("desk.pathChannel") : t("desk.pathLocal"),
-          info.width ? `${info.width}×${info.height}` : "",
-          info.fps !== undefined ? `${info.fps} fps` : "",
-          info.kbps !== undefined ? `${info.kbps >= 1000 ? `${(info.kbps / 1000).toFixed(1)} Mbit/s` : `${info.kbps} kbit/s`}` : "",
-          typeof info.delayMs === "number" ? t("desk.delay", { ms: info.delayMs }) : "",
-          info.input ? "" : t("desk.viewOnly"),
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : "";
+  const paste = async () => {
+    let text = "";
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      setToast(t("desk.pasteRefused"));
+      return;
+    }
+    if (!text) return setToast(t("desk.pasteEmpty"));
+    const r = player.current?.typeText(text);
+    if (!r?.sent) return;
+    setToast(r.cut ? t("desk.pasteCut") : t("desk.pasted", { n: [...text].length }));
+    canvasRef.current?.focus();
+  };
+
+  const v = session ? viewOf(session) : undefined;
+  const prefs = session ? prefsOf(session) : null;
+  const overlay: Overlay = needPass
+    ? { kind: "pass", ...needPass }
+    : info?.state === "closed"
+      ? { kind: "closed", ...(info.note ? { reason: info.note } : {}) }
+      : !reconnecting && (info?.state === "connecting" || (info?.state === "open" && !info.drawn))
+        ? { kind: "connecting", waiting: info.state === "open", slow: slowConnect }
+        : null;
 
   return (
     <div className={`overlay${open ? "" : " off"}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="term desk" role="dialog" aria-label={t("desk.title")}>
-        <div className="task-head">
-          <b>{t("desk.title")}</b>
-          <span className="chat-sub">{stats}</span>
-          <select className="chat-model" value={machine} onChange={(e) => setMachine(e.target.value)} title={t("desk.machine")} aria-label={t("desk.machine")} disabled={!machines.length}>
-            {machines.map((m) => (
-              <option key={m.name} value={m.name} disabled={!m.enabled || m.health !== "ok"}>
-                {label(m)}
-                {!m.enabled ? ` · ${t("desk.off")}` : m.health !== "ok" ? ` · ${t("status.down")}` : ""}
-              </option>
-            ))}
-          </select>
-          {live ? (
-            <button className="chat-hbtn" title={t("desk.stop")} onClick={stop}>
-              ■
-            </button>
-          ) : (
-            <button
-              className="chat-hbtn"
-              title={t("desk.start")}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                void start();
-              }}
-              disabled={!machines.some((m) => m.enabled)}
-            >
-              ▶
-            </button>
-          )}
-          {info?.state === "open" && info.modes.length > 1 && (
-            <button className="chat-hbtn" title={info.mode === "video" ? t("desk.toPictures") : t("desk.toVideo")} onClick={() => player.current?.setMode(info.mode === "video" ? "pictures" : "video")}>
-              {info.mode === "video" ? "🖼" : "🎞"}
-            </button>
-          )}
-          {info?.state === "open" && info.input && (
-            <button className="chat-hbtn" title={t("desk.superKey")} onClick={() => player.current?.combo(["MetaLeft"])}>
-              ❖
-            </button>
-          )}
-          <button className="chat-hbtn" title={t("desk.fullscreen")} onClick={() => void fullscreen()} disabled={!live}>
-            ⛶
-          </button>
-          <button className="chat-hbtn" title={t("common.close")} onClick={onClose}>
-            ✕
-          </button>
-        </div>
-        {(needPass || (status?.passphrase && !passRef.current && machines.find((m) => m.name === machine && !m.peer))) && (
-          <form
-            className="term-pass"
-            onSubmit={(e) => {
-              e.preventDefault();
-              passRef.current = pass;
-              setNeedPass(null);
-              void start();
+      <div className={`term desk${session ? " in-session" : ""}`} role="dialog" aria-label={session ? t("desk.screenOf", { name: session }) : t("desk.title")}>
+        {session && v && prefs ? (
+          <DesktopSession
+            machine={v}
+            info={info}
+            picture={picture}
+            canvasRef={canvasRef}
+            rootRef={rootRef}
+            prefs={prefs}
+            onPrefs={(p) => {
+              setPrefs(session, p);
+              player.current?.setViewOnly(p.viewOnly);
+              player.current?.setMetaAsCtrl(offerMetaFor(session) && p.metaAsCtrl);
             }}
-          >
-            <span className="setnote">{needPass && needPass !== "passphrase required" ? needPass : t("desk.passphraseHint")}</span>
-            <div className="term-pass-row">
-              <input type="password" autoComplete="off" value={pass} placeholder={t("term.passphrase")} onChange={(e) => setPass(e.target.value)} />
-              <button type="submit" className="chat-send" disabled={!pass}>
-                {t("term.unlock")}
-              </button>
-            </div>
-          </form>
+            overlay={overlay}
+            reconnecting={reconnecting}
+            toast={toast}
+            fullscreen={fullscreen}
+            offerMeta={offerMetaFor(session)}
+            onCancel={home}
+            onBack={home}
+            onDisconnect={home}
+            onReconnect={() => void connect(session)}
+            onPass={(p) => {
+              passes.current.set(session, p);
+              void connect(session);
+            }}
+            onQuality={(q) => {
+              setPrefs(session, { ...prefsOf(session), quality: q });
+              if (q !== (info?.quality ?? prefs.quality)) void connect(session, { keep: true, quality: q });
+            }}
+            onMode={(m) => player.current?.setMode(m)}
+            onCombo={(codes) => {
+              player.current?.combo(codes);
+              canvasRef.current?.focus();
+            }}
+            onPaste={() => void paste()}
+            onLock={() => player.current?.lock()}
+            onFullscreen={() => void fullscreenToggle()}
+          />
+        ) : (
+          <DesktopHome machines={status ? views : null} error={err || undefined} recent={recent} prefsOf={prefsOf} onPrefs={setPrefs} onConnect={(name) => void connect(name)} onRetry={() => void load()} onClose={onClose} />
         )}
-        <div className="desk-body" ref={wrapRef}>
-          <canvas ref={canvasRef} className={`desk-canvas${info?.state === "open" && info.mode ? "" : " hidden"}`} tabIndex={0} />
-          {err && <p className="task-note err">{err}</p>}
-          {!err && status === null && <p className="task-note">{t("common.loading")}</p>}
-          {!err && status && !info && local && !local.enabled && !machines.some((m) => m.enabled) && (
-            <p className="task-note">
-              {t("desk.disabled", { name: local.name })}
-              {status.missing.length ? ` ${t("desk.missing", { what: status.missing.join("; ") })}` : ""}
-            </p>
-          )}
-          {!err && status && !info && machines.some((m) => m.enabled) && <p className="task-note">{t("desk.empty")}</p>}
-          {info?.state === "connecting" && <p className="task-note">{t("desk.connecting")}</p>}
-          {info?.state === "open" && !info.mode && <p className="task-note">{t("desk.waiting")}</p>}
-          {info?.state === "closed" && <p className="task-note">{info.note ? t("desk.closedWhy", { why: info.note }) : t("desk.closed")}</p>}
-          {autoNote && info?.state === "open" && <span className="term-state">{t("desk.autoPictures")}</span>}
-        </div>
-        <p className="term-note">{t("desk.securityNote")}</p>
       </div>
     </div>
   );
