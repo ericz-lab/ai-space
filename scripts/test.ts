@@ -55,7 +55,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
   const flags: string[] = [];
   let jobs = Number(env.AI_SPACE_TEST_JOBS) || Math.max(1, Math.min(cores, 16));
   // A file still running after this is stopped and failed, so a hung one cannot hold the run (CI) forever.
-  let fileTimeoutMs = Number(env.AI_SPACE_TEST_FILE_TIMEOUT_MS) || 5 * 60_000;
+  let fileTimeoutMs = Number(env.AI_SPACE_TEST_FILE_TIMEOUT_MS) || 120_000;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "--jobs" || a === "-j") jobs = Number(argv[++i]);
