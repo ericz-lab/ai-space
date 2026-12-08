@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import { Glyph } from "./ChatToolRow.tsx";
-import { FullMark, isEnded } from "./ChatWork.tsx";
+import { isEnded } from "./ChatWork.tsx";
 import { dateTime, relTime, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { Avatar, ConfirmButton, LeadChip, StatusGlyph, useDelegateName } from "./OrdersBits.tsx";
@@ -134,7 +134,7 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
         <RailCard id="topic" title={t("orders.topic")} folded={folded.includes("topic")} onFold={() => fold("topic")}>
           <dl className="orders-facts">
             <dt>{t("orders.fact.lead")}</dt>
-            <dd><LeadChip lead={lead} showFull={false} /></dd>
+            <dd><LeadChip lead={lead} /></dd>
             <dt>{t("orders.team.model")}</dt>
             <dd>{topic.model ? modelName ?? topic.model : t("orders.model.default")}{topic.runtime ? <small> · {topic.runtime}</small> : null}</dd>
             <dt>{t("orders.mode")}</dt>
@@ -142,7 +142,7 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
             <dt>{t("orders.effort")}</dt>
             <dd>{topic.effort ? t(EFFORT_KEY[topic.effort] ?? "orders.effort.default") : t("orders.effort.default")}</dd>
             <dt>{t("orders.permission")}</dt>
-            <dd>{t(PERM_KEY[lead.permission])}{topic.full && <> <FullMark /></>}</dd>
+            <dd>{t(PERM_KEY[lead.permission])}</dd>
           </dl>
           <div className="orders-order-actions">
             {topic.sessionId && (
@@ -181,7 +181,6 @@ export function DelegationCard({ d, on, onPick, onChanged }: { d: DelegationView
         <strong>{delegateName(d)}</strong>
         {d.to.machine && <small className="orders-card-dim">{t("dlg.onMachine", { machine: d.to.machine })}</small>}
         <small className="orders-card-dim chat-dlg-id" title={dateTime(d.createdAt, lang)}>#{d.id}</small>
-        {d.permission === "full" && <FullMark />}
         <span className="orders-card-state">
           <StatusGlyph kind={DELEGATION_GLYPH[d.state]} label={t(`dlg.state.${d.state}`)} />
           {t(`dlg.state.${d.state}`)}

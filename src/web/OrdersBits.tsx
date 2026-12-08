@@ -1,7 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import { Glyph } from "./ChatToolRow.tsx";
-import { FullMark } from "./ChatWork.tsx";
 import { useLang } from "./i18n.ts";
 import { type Glyphish, type LeadView, type Member, delegateLabel, monogram, nameIn } from "./orders-rules.ts";
 
@@ -41,15 +40,14 @@ export const Avatar = ({ name, size = "md" }: { name: string; size?: "sm" | "md"
   </span>
 );
 
-/** Who leads a topic: monogram and name; Full marked. */
-export function LeadChip({ lead, showFull = true }: { lead: LeadView; showFull?: boolean }) {
+/** Who leads a topic: monogram and name. */
+export function LeadChip({ lead }: { lead: LeadView }) {
   const { lang, t } = useLang();
   const name = nameIn(lang, lead) || lead.agent;
   return (
     <span className="orders-lead" title={lead.role ? `${name} · ${lead.agent}` : t("orders.lead.removed", { agent: lead.agent })}>
       <Avatar name={name} size="sm" />
       <span className="orders-lead-name">{name}</span>
-      {showFull && lead.permission === "full" && <FullMark />}
     </span>
   );
 }
