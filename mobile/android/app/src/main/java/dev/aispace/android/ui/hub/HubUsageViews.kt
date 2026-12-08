@@ -248,6 +248,7 @@ internal fun AppUsagePage(api: SpaceApi, catalogue: Catalogue?) {
                     if (rows.isEmpty()) NoteCell(stringResource(R.string.hub_nothing_opened))
                 }
             }
+            deviceUsage(store, catalogue)
             groupItems(rows, key = { "usage:${it.id}" }) { row ->
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),

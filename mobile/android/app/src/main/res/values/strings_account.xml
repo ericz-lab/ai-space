@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Settings › Account under the built-in sign-in (src/web/messages.ts auth.*). -->
+<!-- Settings › Account under the built-in sign-in (src/web/messages.ts auth.*), and App usage's device section (the iPhone's wording). -->
 <resources>
     <string name="account_change_password">Change password</string>
     <string name="account_current">Current password</string>
@@ -14,4 +14,15 @@
     <string name="account_last_seen">last seen %1$s</string>
     <string name="account_unknown_client">Unknown client</string>
     <string name="account_revoke">Sign out this device</string>
+
+    <string name="usage_devices">Device usage</string>
+    <string name="usage_devices_unavailable">Device usage is unavailable on this Space.</string>
+    <string name="usage_devices_empty">No device activity in this period. Updated clients report while in the foreground.</string>
+    <string name="usage_devices_footer">Foreground time in the Space client. Overlapping windows count once per device. App filters do not affect device usage.</string>
+    <string name="usage_device_visits">Foreground visits: %1$d</string>
+    <string name="usage_device_last_used">Last used: %1$s</string>
+    <string name="usage_device_apps_empty">No app activity recorded for this device.</string>
+    <string name="usage_device_apps_unavailable">This Space does not provide app activity by device yet.</string>
+    <string name="usage_device_opens">Opens: %1$d</string>
+    <string name="usage_device_time_not_measured">Time not measured</string>
 </resources>

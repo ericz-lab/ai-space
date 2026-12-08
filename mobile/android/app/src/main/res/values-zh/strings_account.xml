@@ -13,4 +13,15 @@
     <string name="account_last_seen">最近活动 %1$s</string>
     <string name="account_unknown_client">未知客户端</string>
     <string name="account_revoke">让此设备退出</string>
+
+    <string name="usage_devices">设备使用</string>
+    <string name="usage_devices_unavailable">此 Space 的设备统计暂不可用。</string>
+    <string name="usage_devices_empty">此时间段暂无设备记录。新版客户端在前台运行时才会上报。</string>
+    <string name="usage_devices_footer">Space 客户端处于前台的时长，同一设备多窗口重叠只计一次。应用分类不影响设备统计。</string>
+    <string name="usage_device_visits">前台访问次数：%1$d</string>
+    <string name="usage_device_last_used">最近使用：%1$s</string>
+    <string name="usage_device_apps_empty">此设备暂无应用使用记录。</string>
+    <string name="usage_device_apps_unavailable">此 Space 尚未提供按设备区分的应用统计。</string>
+    <string name="usage_device_opens">打开次数：%1$d</string>
+    <string name="usage_device_time_not_measured">时长未采集</string>
 </resources>

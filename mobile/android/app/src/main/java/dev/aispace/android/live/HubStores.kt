@@ -12,6 +12,7 @@ import dev.aispace.android.core.AppModelRows
 import dev.aispace.android.core.AppUsageRow
 import dev.aispace.android.core.CapabilityApp
 import dev.aispace.android.core.DecodingException
+import dev.aispace.android.core.DeviceUsageRow
 import dev.aispace.android.core.EventDelivery
 import dev.aispace.android.core.Feedback
 import dev.aispace.android.core.FeedbackItem
@@ -295,6 +296,14 @@ class AppUsageStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope)
     var month by mutableStateOf<Map<String, AppUsageRow>>(emptyMap())
         private set
 
+    /** Each Space client's foreground time in the window (`/api/usage/devices`); the kind does not apply. */
+    var devices by mutableStateOf<List<DeviceUsageRow>>(emptyList())
+        private set
+    var devicesError by mutableStateOf<String?>(null)
+        private set
+    var devicesLoaded by mutableStateOf(false)
+        private set
+
     fun choose(window: String = this.window, kind: String = this.kind) {
         if (window == this.window && kind == this.kind) return
         this.window = window
@@ -306,6 +315,8 @@ class AppUsageStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope)
         val w = window
         val k = kind
         val q = if (k == "all") "" else "&kind=$k"
+        // An older Space without the device report still shows the apps' use.
+        loadDevices(w)
         val fresh = Hub.rows("usage", api.text("/api/usage?window=$w$q"), AppUsageRow)
         var thirty = fresh
         if (w != "30d") {
@@ -317,6 +328,22 @@ class AppUsageStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope)
         val map = LinkedHashMap<String, AppUsageRow>()
         for (r in thirty) map.putIfAbsent(r.id, r)
         month = map
+    }
+
+    private suspend fun loadDevices(asked: String) {
+        devicesLoaded = false
+        devicesError = null
+        devices = emptyList()
+        try {
+            val fresh = Hub.rows("devices", api.text(DeviceUsageRow.path(asked)), DeviceUsageRow)
+            if (asked != window) return
+            devices = fresh
+            devicesLoaded = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (asked == window) devicesError = message(e)
+        }
     }
 
     val opens: Int get() = rows.sumOf { it.opens }
