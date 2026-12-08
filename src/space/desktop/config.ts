@@ -16,12 +16,18 @@ import { isOn, parseIdle } from "../terminal/config.ts";
  *   SPACE_DESKTOP_UNLOCK=1              a session unlocks a locked screen and locks it again after (Linux)
  *   SPACE_DESKTOP_RELOCK_GRACE=30s      a session that drops (no goodbye) leaves the screen unlocked this long for
  *                                       a reconnection; 0 = lock at once
+ *   SPACE_DESKTOP_SOURCES=displays,windows  what the viewer may pick to watch, where the helper can switch
+ *                                       (macOS); empty = the main display only
+ *   SPACE_DESKTOP_SIGN_IDENTITY=…       macOS: the certificate that signs the helper (helper.ts probeHost reads
+ *                                       it); unset = ad hoc, and every rebuild needs the grants again
  *
- * The viewer never chooses the screen, the encoder or the limits: everything comes from here. Its
- * quality preset only picks a point under them (rate.ts).
+ * The viewer never chooses the encoder or the limits: everything comes from here. Its quality preset
+ * only picks a point under them (rate.ts), and it picks a source only among those listed here.
  */
 
 export type DesktopMode = "video" | "pictures";
+/** What a viewer may pick to watch besides the main display (docs/desktop.md#sources). */
+export type SourceKind = "displays" | "windows";
 
 export type DesktopConfig = {
   enabled: boolean;
@@ -41,6 +47,8 @@ export type DesktopConfig = {
   unlock: boolean;
   /** How long a screen a dropped session unlocked stays unlocked for a reconnection; 0 = locked at once (docs/desktop.md#a-locked-screen). */
   relockGraceMs: number;
+  /** The kinds of source a viewer may pick, where the host's helper can switch (macOS); empty = the main display only. */
+  sources: SourceKind[];
 };
 
 export const DEFAULT_DESKTOP_IDLE_MS = 30 * 60_000;
@@ -98,6 +106,15 @@ export function loadDesktopConfig(env: Record<string, string | undefined> = proc
     }
   }
 
+  let sources: SourceKind[] = ["displays", "windows"];
+  const rawSources = env.SPACE_DESKTOP_SOURCES;
+  if (rawSources !== undefined) {
+    const list = rawSources.split(/[\s,]+/).filter(Boolean);
+    const known = list.filter((k): k is SourceKind => k === "displays" || k === "windows");
+    if (known.length === list.length) sources = [...new Set(known)];
+    else warnings.push(`SPACE_DESKTOP_SOURCES "${rawSources.trim()}" names something other than displays and windows; using displays,windows`);
+  }
+
   const maxWidthSet = Boolean(env.SPACE_DESKTOP_MAX_WIDTH?.trim());
   const maxWidth = int("SPACE_DESKTOP_MAX_WIDTH", env.SPACE_DESKTOP_MAX_WIDTH, 320, 7680, 1920);
   // A bad value is replaced by the default and caps nothing more than the unset variable would.
@@ -120,6 +137,7 @@ export function loadDesktopConfig(env: Record<string, string | undefined> = proc
       maxSessions: int("SPACE_DESKTOP_MAX_SESSIONS", env.SPACE_DESKTOP_MAX_SESSIONS, 1, 16, DEFAULT_DESKTOP_MAX_SESSIONS),
       unlock: isOn(env.SPACE_DESKTOP_UNLOCK),
       relockGraceMs,
+      sources,
     },
     warnings,
   };

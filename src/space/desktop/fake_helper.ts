@@ -5,6 +5,13 @@
  * `bitrate` and `text` as the real one does (nothing to encode or type here), and writes every stdin line
  * to FAKE_HELPER_LOG so a test can see what reached it. FAKE_HELPER_FAIL makes it exit with an error;
  * FAKE_HELPER_SOURCE ("2880x1800") is the screen's own size it reports, 1280x720 by default.
+ *
+ * Sources, as the macOS helper's contract has them (docs/desktop.md#sources): two displays (1, the main
+ * one, at FAKE_HELPER_SOURCE; 2 at 2880x1800 pixels) and two windows (101 "Notes", 102 "Preview", which
+ * closes FAKE_HELPER_CLOSE_MS after it is chosen, 300 ms by default). `--display` and `--window` choose
+ * the first; `sources` answers the list (FAKE_HELPER_NO_WINDOWS: none, `windowsNeed: "screen"`); `source`
+ * switches, says so with a `source` event and the new size, and the next frame is a keyframe; an unknown
+ * id falls back to the main display with a reason, as a closed window does.
  */
 import { appendFileSync } from "node:fs";
 
@@ -33,8 +40,48 @@ if (process.env.FAKE_HELPER_FAIL) {
   process.exit(2);
 }
 
+type Target = { display: number } | { window: number };
+const DISPLAYS = [
+  { id: 1, name: "Built-in Display", width: sourceWidth!, height: sourceHeight!, pixelWidth: sourceWidth!, pixelHeight: sourceHeight!, main: true },
+  { id: 2, name: "Studio Display", width: 1440, height: 900, pixelWidth: 2880, pixelHeight: 1800, main: false },
+];
+const WINDOWS = [
+  { id: 101, app: "Notes", title: "Shopping list", width: 800, height: 600, onScreen: true },
+  { id: 102, app: "Preview", title: "Closes soon", width: 640, height: 480, onScreen: true },
+];
+const maxWidth = Number(arg("--max-width") ?? 1920);
+/** The source's pixels, or undefined for an id that does not exist. */
+const sizeOf = (t: Target): [number, number] | undefined => {
+  if ("display" in t) {
+    const d = DISPLAYS.find((x) => x.id === t.display);
+    return d ? [d.pixelWidth, d.pixelHeight] : undefined;
+  }
+  const w = WINDOWS.find((x) => x.id === t.window);
+  return w ? [w.width, w.height] : undefined;
+};
+const picture = ([w, h]: [number, number]): [number, number] => (w <= maxWidth ? [w, h] : [maxWidth, Math.round((h * maxWidth) / w)]);
+let closer: ReturnType<typeof setTimeout> | undefined;
+/** Capture `want`, or the main display with a reason when it does not exist; the size it has now. */
+const choose = (want: Target): { target: Target; size: [number, number]; reason?: string } => {
+  clearTimeout(closer);
+  const size = sizeOf(want);
+  if (!size) return { target: { display: 1 }, size: sizeOf({ display: 1 })!, reason: "display" in want ? `no display ${want.display}` : `no window ${want.window}` };
+  if ("window" in want && want.window === 102) closer = setTimeout(() => switchTo({ display: 1 }, "window closed"), Number(process.env.FAKE_HELPER_CLOSE_MS ?? 300));
+  return { target: want, size };
+};
+const switchTo = (want: Target, why?: string) => {
+  const c = choose(want);
+  const [width, height] = picture(c.size);
+  key = true;
+  const reason = why ?? c.reason;
+  event({ type: "source", ...c.target, width, height, sourceWidth: c.size[0], sourceHeight: c.size[1], ...(reason ? { reason } : {}) });
+};
+
+const firstArg = arg("--window") !== undefined ? { window: Number(arg("--window")) } : arg("--display") !== undefined ? { display: Number(arg("--display")) } : { display: 1 };
+const first = choose(firstArg);
+const [firstW, firstH] = picture(first.size);
 if (log) appendFileSync(log, JSON.stringify({ type: "args", args }) + "\n");
-event({ type: "ready", mode, width: 1280, height: 720, encoder: encoder ?? null, modes: encoder ? ["video", "pictures"] : ["pictures"], input: !args.includes("--view-only"), source: "fake", sourceWidth, sourceHeight, args });
+event({ type: "ready", mode, width: firstW, height: firstH, encoder: encoder ?? null, modes: encoder ? ["video", "pictures"] : ["pictures"], input: !args.includes("--view-only"), source: "fake", sourceWidth: first.size[0], sourceHeight: first.size[1], ...first.target, ...(first.reason ? { sourceReason: first.reason } : {}), args });
 
 let held = false;
 let key = true;
@@ -67,7 +114,7 @@ process.stdin.on("data", (d) => {
     const line = pending.slice(0, i);
     pending = pending.slice(i + 1);
     if (log) appendFileSync(log, line + "\n");
-    const m = JSON.parse(line) as { type: string; mode?: string; fps?: number };
+    const m = JSON.parse(line) as { type: string; mode?: string; fps?: number; display?: unknown; window?: unknown };
     // `bitrate` and `text` need nothing here: the log above is what a test asserts on.
     if (m.type === "hold") held = true;
     else if (m.type === "go") held = false;
@@ -77,6 +124,11 @@ process.stdin.on("data", (d) => {
       mode = m.mode;
       key = true;
       event({ type: "mode", mode });
+    } else if (m.type === "sources") {
+      const none = Boolean(process.env.FAKE_HELPER_NO_WINDOWS);
+      event({ type: "sources", displays: DISPLAYS, windows: none ? [] : WINDOWS, ...(none ? { windowsNeed: "screen" } : {}) });
+    } else if (m.type === "source" && (typeof m.display === "number" || typeof m.window === "number")) {
+      switchTo(typeof m.window === "number" ? { window: m.window } : { display: m.display as number });
     } else if (m.type === "quit") process.exit(0);
   }
 });

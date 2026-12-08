@@ -289,7 +289,7 @@ export async function probeMac(cacheDir: string, opts: { requestPermissions?: bo
   }
   if (r.screen && r.input) await clearUpdated(cacheDir);
   const updated = bin.updated && identity === "helper";
-  const base = { encoder: "videotoolbox", source: "screencapturekit" as const, ...about };
+  const base = { encoder: "videotoolbox", source: "screencapturekit" as const, sources: true, ...about };
   const inputLine = r.input ? [] : [inputPermission(identity, updated)];
   if (!r.screen) return { capture: false, ...base, missing: [screenPermission(identity, updated), ...inputLine] };
   return { capture: true, ...base, missing: inputLine };

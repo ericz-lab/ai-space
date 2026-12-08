@@ -2,10 +2,11 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import type { ServerWebSocket } from "bun";
 import type { PassphraseCheck, WsAttachment, WsData } from "../terminal/service.ts";
-import type { DesktopConfig, DesktopMode } from "./config.ts";
+import type { DesktopConfig, DesktopMode, SourceKind } from "./config.ts";
 import { type HelperHandle, type HelperOptions, type HostProbe, hostSupported, probeHost, startHelper } from "./helper.ts";
-import { type DesktopPath, HEADER_BYTES, type HostMessage, KIND_PICTURE, KIND_VIDEO, type Quality, type ViewerMessage, encodeFrame } from "./protocol.ts";
-import { HIDDEN_FPS, PICTURES_MAX_WIDTH, type RatePlan, type RateState, budgetOf, plan, qualitiesFor, qualityOf, rateStart, rateStep } from "./rate.ts";
+import { type DesktopPath, HEADER_BYTES, type HostMessage, KIND_PICTURE, KIND_VIDEO, type Quality, type SourceDisplay, type SourceRef, type SourceWindow, type ViewerMessage, encodeFrame } from "./protocol.ts";
+import { HIDDEN_FPS, PICTURES_MAX_WIDTH, RATE_FLOOR_KBPS, type RatePlan, type RateState, budgetOf, plan, qualitiesFor, qualityOf, rateStart, rateStep } from "./rate.ts";
+import { HELPER_APP_NAME } from "./macos.ts";
 import { type ScreenLock, screenLockFor } from "./screen-lock.ts";
 import type { DesktopRecord, DesktopStore } from "./store.ts";
 
@@ -28,6 +29,10 @@ import type { DesktopRecord, DesktopStore } from "./store.ts";
  *
  * While the viewer's page is hidden the helper is capped at HIDDEN_FPS (`fps` on its stdin) and the
  * bitrate does not adapt; shown again, the session's own rate comes back with a keyframe.
+ *
+ * Where the helper can switch what it captures (macOS), the viewer may pick among the displays and
+ * windows the host offers (`SPACE_DESKTOP_SOURCES`, docs/desktop.md#sources): its `sources` and
+ * `source` messages are checked here and passed on, the helper's answers bounded on the way back.
  */
 
 export type { DesktopPath } from "./protocol.ts";
@@ -56,6 +61,10 @@ export type DesktopStatus = {
   /** The viewer's "lock and disconnect" locks this host's screen (Linux); elsewhere it is not offered. */
   lockable: boolean;
   qualities: Quality[];
+  /** What a viewer may pick to watch besides the main display; absent where the helper cannot switch (Linux) or the operator offers nothing. */
+  sources?: SourceKind[];
+  /** macOS: the program the owner grants Screen Recording and Accessibility to, as System Settings lists it. */
+  program?: string;
 };
 
 export type DesktopSessionView = { id: string; startedAt?: number; path: DesktopPath; quality: Quality; mode: DesktopMode; agent: string; frames: number; bytes: number; state: "pending" | "open" };
@@ -78,6 +87,17 @@ type Session = {
   hiddenInTick: boolean;
   /** A video frame was too big to send: the deltas after it are dropped until a keyframe. */
   awaitKey: boolean;
+  /** Frames in a row too big for the path: pictures that keep failing end the session. */
+  oversizedRun: number;
+  /** Why the host is about to change the mode by itself: said with the helper's `mode` event. */
+  modeReason?: string;
+  /** What to capture first (the viewer's remembered display, or the source kept through a reconnection). */
+  capture?: SourceRef;
+  /** The main display's id, once the helper said it: the one display a host that offers windows only still allows. */
+  mainDisplay?: number;
+  /** When the viewer last asked for the list, and last switched: both are bounded. */
+  sourcesAt: number;
+  switchedAt: number;
   agent: string;
   ticket?: string;
   ticketExpiresAt: number;
@@ -144,6 +164,16 @@ export const REASON_LOCKED_BY_VIEWER = "locked by the viewer";
 export const REASON_DROPPED = "dropped";
 /** A pasted text is typed key by key; more than this is not a paste for a remote screen. */
 export const MAX_TEXT_CHARS = 2000;
+/** Even at the lowest bitrate a video frame, and then pictures in a row, did not fit the path. */
+export const REASON_TOO_LARGE = "frames too large for the path";
+/** Pictures in a row over the path's limit before the session ends (about five seconds of them). */
+const MAX_OVERSIZED_PICTURES = 25;
+/** The viewer asks for the list at most this often, and switches at most this often. */
+const SOURCES_GAP_MS = 1000;
+const SWITCH_GAP_MS = 250;
+/** Bounds on the helper's list as it is passed to the viewer. */
+const MAX_DISPLAYS = 16;
+const MAX_WINDOWS = 200;
 
 export class DesktopService {
   private probed: HostProbe | undefined;
@@ -216,6 +246,9 @@ export class DesktopService {
       unlock: c.unlock,
       lockable: this.screen.canLock,
       qualities: qualitiesFor(this.screenSize?.width, c),
+      ...(this.offeredSources().length ? { sources: this.offeredSources() } : {}),
+      // The probe's answer; on a Mac that has not probed (the desktop is off) the program this version asks for.
+      ...(p?.program ? { program: p.program } : (this.opts.platform ?? process.platform) === "darwin" ? { program: HELPER_APP_NAME } : {}),
     };
   }
 
@@ -241,7 +274,12 @@ export class DesktopService {
     return "wrong";
   }
 
-  create(input: { path?: DesktopPath; agent?: string; quality?: unknown }): { id: string; ticket: string; expiresIn: number; modes: DesktopMode[]; quality: Quality } {
+  /**
+   * `display` or `window`: what to capture first, honoured where the host offers that kind (a viewer's
+   * remembered display; the source kept through a reconnection). An id that no longer exists falls back
+   * to the main display in the helper.
+   */
+  create(input: { path?: DesktopPath; agent?: string; quality?: unknown; display?: unknown; window?: unknown }): { id: string; ticket: string; expiresIn: number; modes: DesktopMode[]; quality: Quality } {
     if (!this.enabled) throw new Error("desktop is not available on this machine");
     this.sweep();
     if (this.sessions.size >= this.opts.config.maxSessions) throw new TooManyDesktops(this.opts.config.maxSessions);
@@ -253,6 +291,7 @@ export class DesktopService {
     const path = input.path === "channel" ? "channel" : "local";
     const quality = qualityOf(input.quality);
     const p = plan(quality, path, this.opts.config);
+    const capture = this.sourceOf(input, undefined);
     // A session about to open: the screen a dropped one left unlocked stays so (relockIfLast looks again when this one ends).
     this.cancelRelock();
     const s: Session = {
@@ -267,6 +306,10 @@ export class DesktopService {
       hidden: false,
       hiddenInTick: false,
       awaitKey: false,
+      oversizedRun: 0,
+      ...(capture ? { capture } : {}),
+      sourcesAt: 0,
+      switchedAt: 0,
       agent: (input.agent ?? "").slice(0, 200),
       ticket,
       ticketExpiresAt: now + ttl,
@@ -364,6 +407,26 @@ export class DesktopService {
     if (p.screenWidth && p.screenHeight) this.screenSize = { width: p.screenWidth, height: p.screenHeight };
   }
 
+  /** The kinds of source a viewer may pick: the operator's list, where the helper can switch at all. */
+  private offeredSources(): SourceKind[] {
+    return this.probed?.sources ? this.opts.config.sources : [];
+  }
+
+  /**
+   * A viewer's `{ display }` or `{ window }` as the helper gets it, or undefined: ids are whole numbers,
+   * and only of a kind the host offers. A host that offers windows but not displays still lets the
+   * viewer go back to the main display.
+   */
+  private sourceOf(m: { display?: unknown; window?: unknown }, s: Session | undefined): SourceRef | undefined {
+    const kinds = this.offeredSources();
+    const w = sourceId(m.window);
+    if (w !== undefined) return kinds.includes("windows") ? { window: w } : undefined;
+    const d = sourceId(m.display);
+    if (d === undefined) return undefined;
+    if (kinds.includes("displays") || (kinds.includes("windows") && s?.mainDisplay === d)) return { display: d };
+    return undefined;
+  }
+
   private offered(): DesktopMode[] {
     const c = this.opts.config;
     const p = this.probed;
@@ -426,6 +489,7 @@ export class DesktopService {
       fps: s.hidden ? Math.min(s.plan.fps, HIDDEN_FPS) : s.plan.fps,
       bitrateKbps: s.rate.targetKbps,
       viewOnly: c.viewOnly,
+      ...(s.capture ? { capture: s.capture } : {}),
       env: this.opts.env ?? process.env,
       onFrame: (branch, key, time, data) => this.frame(s, branch, key, time, data),
       onEvent: (e) => this.helperEvent(s, e),
@@ -453,10 +517,13 @@ export class DesktopService {
       }
       if (e.mode === "video" || e.mode === "pictures") s.mode = e.mode;
       if (!s.modes.includes(s.mode)) this.setMode(s, s.modes[0]!);
-      // The screen's own size (a helper that predates the fields says nothing): it decides whether `full` is offered.
+      // The screen's own size (a helper that predates the fields says nothing): it decides whether `full` is
+      // offered. Not from a session that began on a window or another display: that size is not the screen's.
       const sw = Number(e.sourceWidth) || 0;
       const sh = Number(e.sourceHeight) || 0;
-      if (sw > 0 && sh > 0) this.screenSize = { width: sw, height: sh };
+      if (sw > 0 && sh > 0 && (!s.capture || typeof e.sourceReason === "string")) this.screenSize = { width: sw, height: sh };
+      const at = this.offeredSources().length ? capturedOf(e) : undefined;
+      if (at?.display !== undefined && (!s.capture || typeof e.sourceReason === "string")) s.mainDisplay = at.display;
       send(s.ws, {
         type: "ready",
         id: s.id,
@@ -471,11 +538,26 @@ export class DesktopService {
         path: s.path,
         unlocked: s.unlocked,
         ...(sw > 0 && sh > 0 ? { sourceWidth: sw, sourceHeight: sh } : {}),
+        ...(at ?? {}),
       });
       this.log(`session ${s.id} ready (${e.source}, ${e.width}x${e.height}, ${s.mode})`);
     } else if (e.type === "mode" && (e.mode === "video" || e.mode === "pictures")) {
       s.mode = e.mode;
-      send(s.ws, { type: "mode", mode: s.mode });
+      send(s.ws, { type: "mode", mode: s.mode, ...(s.modeReason ? { reason: s.modeReason } : {}) });
+      s.modeReason = undefined;
+    } else if (e.type === "source") {
+      // The helper switched (asked, or by itself: a window closed). Pacing and the bitrate carry on; the
+      // helper's next frame is a keyframe of the new size, which the viewer's decoder is set up for.
+      const at = capturedOf(e);
+      if (!at || !this.offeredSources().length) return;
+      const reason = typeof e.reason === "string" ? clean(e.reason, 120) : "";
+      this.log(`session ${s.id}: now ${at.window !== undefined ? `window ${at.window}` : `display ${at.display}`}${reason ? ` (${reason})` : ""}`);
+      send(s.ws, { type: "source", ...at, width: whole(e.width), height: whole(e.height), sourceWidth: whole(e.sourceWidth), sourceHeight: whole(e.sourceHeight), ...(reason ? { reason } : {}) });
+    } else if (e.type === "sources") {
+      const list = boundSources(e, this.offeredSources());
+      const main = list.displays.find((d) => d.main);
+      if (main) s.mainDisplay = main.id;
+      send(s.ws, list);
     } else if (e.type === "error" || e.type === "closed") {
       const reason = String(e.error ?? e.reason ?? e.type).slice(0, 200);
       send(s.ws, e.type === "error" ? { type: "error", error: reason } : { type: "closed", reason });
@@ -498,6 +580,7 @@ export class DesktopService {
       this.oversized(s, kind, data.byteLength);
       return;
     }
+    s.oversizedRun = 0;
     const num = ++s.num;
     const now = this.now();
     s.inflight.set(num, [data.byteLength, now]);
@@ -563,6 +646,22 @@ export class DesktopService {
       case "bye":
         s.bye = true;
         return;
+      case "sources": {
+        // The list is the helper's to make (windows need Screen Recording); asking is bounded.
+        const now = this.now();
+        if (!s.helper || !this.offeredSources().length || now - s.sourcesAt < SOURCES_GAP_MS) return;
+        s.sourcesAt = now;
+        s.helper.send({ type: "sources" });
+        return;
+      }
+      case "source": {
+        const to = this.sourceOf(msg, s);
+        const now = this.now();
+        if (!to || !s.helper || now - s.switchedAt < SWITCH_GAP_MS) return;
+        s.switchedAt = now;
+        s.helper.send({ type: "source", ...to });
+        return;
+      }
       case "lock":
         // Where nothing can lock the screen, ending the session as "locked by the viewer" would be a lie.
         if (this.opts.config.viewOnly || !this.screen.canLock) return;
@@ -600,13 +699,29 @@ export class DesktopService {
   /**
    * A frame over the path's limit is never sent (the channel would end the socket). A picture is just
    * skipped; a video frame breaks the chain, so the deltas after it are dropped too, the bitrate steps
-   * down and a keyframe is asked for.
+   * down and a keyframe is asked for. A keyframe still too big at the lowest bitrate switches the session
+   * to pictures (narrower, and each one stands alone), and where there are none, or pictures keep failing
+   * too, the session ends saying so: never a session that sends nothing and asks for keyframes forever.
    */
   private oversized(s: Session, kind: number, bytes: number): void {
     this.log(`session ${s.id}: a ${kind === KIND_VIDEO ? "video frame" : "picture"} of ${bytes} bytes is over the ${s.path} limit; not sent`);
-    if (kind !== KIND_VIDEO) return;
+    s.oversizedRun++;
+    if (kind !== KIND_VIDEO) {
+      if (s.oversizedRun >= MAX_OVERSIZED_PICTURES) this.end(s, REASON_TOO_LARGE);
+      return;
+    }
+    if (s.rate.targetKbps <= RATE_FLOOR_KBPS) {
+      if (s.modes.includes("pictures")) {
+        this.log(`session ${s.id}: video frames do not fit the ${s.path} even at ${RATE_FLOOR_KBPS} kbit/s; switching to pictures`);
+        s.awaitKey = false;
+        s.oversizedRun = 0;
+        s.modeReason = REASON_TOO_LARGE;
+        this.setMode(s, "pictures");
+      } else this.end(s, REASON_TOO_LARGE);
+      return;
+    }
     s.awaitKey = true;
-    const lower = Math.max(300, Math.round(s.rate.targetKbps * 0.5));
+    const lower = Math.max(RATE_FLOOR_KBPS, Math.round(s.rate.targetKbps * 0.5));
     if (lower < s.rate.targetKbps) {
       s.rate = { ...s.rate, targetKbps: lower, lastStepAt: this.now(), calm: 0 };
       s.budget = budgetOf(lower);
@@ -668,7 +783,7 @@ export class DesktopService {
     s.ws = undefined;
     if (ws) {
       try {
-        if (reason === "idle" || reason === "killed" || reason === "shutdown" || reason === REASON_LOCKED_BY_VIEWER) send(ws, { type: "closed", reason });
+        if (reason === "idle" || reason === "killed" || reason === "shutdown" || reason === REASON_LOCKED_BY_VIEWER || reason === REASON_TOO_LARGE) send(ws, { type: "closed", reason });
         ws.close(4000, reason.slice(0, 120));
       } catch {
         /* already closed */
@@ -770,6 +885,49 @@ export function cleanText(raw: unknown): string {
   if (typeof raw !== "string") return "";
   const text = raw.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g, "");
   return [...text].slice(0, MAX_TEXT_CHARS).join("");
+}
+
+/** A whole number of pixels from the helper, 0 when it is not one. */
+const whole = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(100_000, Math.round(v))) : 0);
+/** A helper's string as the viewer gets it: no control characters, at most `max` characters. */
+const clean = (v: unknown, max: number): string => (typeof v === "string" ? [...v.replace(/[\u0000-\u001F\u007F-\u009F]/g, "")].slice(0, max).join("") : "");
+const sourceId = (v: unknown): number | undefined => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 0xffffffff ? v : undefined);
+
+/** What a helper's `ready` or `source` says is captured: a display or a window, by id. */
+function capturedOf(e: Record<string, unknown>): SourceRef | undefined {
+  const w = sourceId(e.window);
+  if (w !== undefined) return { window: w };
+  const d = sourceId(e.display);
+  return d !== undefined ? { display: d } : undefined;
+}
+
+/**
+ * The helper's `sources` answer as the viewer gets it: only the kinds the host offers (with windows
+ * only, the main display stays, to go back to), whole numbers, bounded counts and strings. Window titles
+ * pass through to the viewer that asked and nowhere else.
+ */
+export function boundSources(e: Record<string, unknown>, kinds: SourceKind[]): Extract<HostMessage, { type: "sources" }> {
+  const rows = (v: unknown) => (Array.isArray(v) ? (v as unknown[]).filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : []);
+  const displays: SourceDisplay[] = [];
+  for (const d of rows(e.displays)) {
+    const id = sourceId(d.id);
+    if (id === undefined || displays.some((x) => x.id === id)) continue;
+    displays.push({ id, name: clean(d.name, 80) || `Display ${id}`, width: whole(d.width), height: whole(d.height), pixelWidth: whole(d.pixelWidth), pixelHeight: whole(d.pixelHeight), main: d.main === true });
+    if (displays.length >= MAX_DISPLAYS) break;
+  }
+  const out: Extract<HostMessage, { type: "sources" }> = { type: "sources", displays: kinds.includes("displays") ? displays : displays.filter((d) => d.main) };
+  if (!kinds.includes("windows")) return out;
+  const windows: SourceWindow[] = [];
+  for (const w of rows(e.windows)) {
+    const id = sourceId(w.id);
+    if (id === undefined || windows.some((x) => x.id === id)) continue;
+    windows.push({ id, app: clean(w.app, 80), title: clean(w.title, 200), width: whole(w.width), height: whole(w.height), onScreen: w.onScreen !== false });
+    if (windows.length >= MAX_WINDOWS) break;
+  }
+  out.windows = windows;
+  if (e.windowsNeed === "screen") out.windowsNeed = "screen";
+  if (typeof e.windowsError === "string" && e.windowsError) out.windowsError = clean(e.windowsError, 200);
+  return out;
 }
 
 function send(ws: ServerWebSocket<WsData>, msg: HostMessage): void {

@@ -38,6 +38,8 @@ export type HostProbe = {
   screenHeight?: number;
   /** macOS: the main display, in points (width, height) and pixels: the most a "full" picture can be. */
   display?: { width: number; height: number; pixelWidth: number; pixelHeight: number };
+  /** The helper lists displays and windows and switches between them on a running session (macOS; docs/desktop.md#sources). */
+  sources?: boolean;
 };
 
 export const ENCODERS = ["vah264enc", "x264enc", "openh264enc"] as const;

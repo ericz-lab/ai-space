@@ -10,7 +10,7 @@ import { type DesktopService, TooManyDesktops } from "./service.ts";
  * upgraded with.
  *
  *   GET    /api/desktop                    status, `here` (the panel asking is on this machine), the machines, open and recent sessions
- *   POST   /api/desktop/sessions           { quality? } → { id, ticket, expiresIn, modes, quality }; header x-desktop-passphrase when one is set
+ *   POST   /api/desktop/sessions           { quality?, display? | window? } → { id, ticket, expiresIn, modes, quality }; header x-desktop-passphrase when one is set
  *   DELETE /api/desktop/sessions/:id       end a session
  *   GET    /api/desktop/ws?ticket=         the session's socket
  *
@@ -94,7 +94,7 @@ export function createDesktopRoutes(opts: DesktopApiOptions): Routes {
         if (pass === "wrong") return error(401, "passphrase wrong");
         if (pass === "locked") return error(429, "too many wrong passphrases; try again in a minute");
         const body = await jsonBody(req);
-        const t = service.create({ path: req.headers.get(DESKTOP_PATH_HEADER) === "channel" ? "channel" : "local", agent: req.headers.get("user-agent") ?? "", quality: body.quality });
+        const t = service.create({ path: req.headers.get(DESKTOP_PATH_HEADER) === "channel" ? "channel" : "local", agent: req.headers.get("user-agent") ?? "", quality: body.quality, display: body.display, window: body.window });
         return json({ ok: true, ...t });
       }),
     },
