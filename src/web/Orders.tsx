@@ -1,41 +1,47 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
+import { Glyph } from "./ChatToolRow.tsx";
 import { FullMark } from "./ChatWork.tsx";
 import { type ModelChoice, getJson, sendJson } from "./api.ts";
-import { useLang } from "./i18n.ts";
+import { type Key, useLang } from "./i18n.ts";
+import { ConfirmButton } from "./OrdersBits.tsx";
+import OrdersBoard from "./OrdersBoard.tsx";
+import { Composer, type ComposerProps, type ModelPick, type ToOption, optionLabel } from "./OrdersComposer.tsx";
 import { DelegationCentre, NewCentre, OrdersHead, TopicCentre, type HeadActions, type ModelsView } from "./OrdersConversation.tsx";
 import OrdersList from "./OrdersList.tsx";
 import OrdersRail from "./OrdersRail.tsx";
-import { type ImportedTranscript, type Message, type OrderView, type Selection, type TopicView, defaultTopic, resolveSelection } from "./orders-rules.ts";
+import OrdersSchedules from "./OrdersSchedules.tsx";
+import { type ChatFeatures, DIRECTOR_AGENT, type ImportedTranscript, type Member, type Message, type OrderView, type OrdersView, type Permission, SEEN_KEY, type SeenRecord, type Selection, type SlashCommand, type TopicView, defaultTopic, featuresOf, leadOf, leadRuntime, machineOf, markSeen, nameIn, neighbourTopic, nextNeedsYou, parseSeen, resolveSelection } from "./orders-rules.ts";
 import { usePage } from "./page-context.ts";
 import { pollWhileVisible } from "./poll.ts";
-import { stopRunAt, useLiveRun } from "./run-follow.ts";
+import { agentPath, stopRunAt, useLiveRun } from "./run-follow.ts";
 
-// Orders window (docs/orders.md#the-page): every order the person gave, by topic, laid out as a chat app.
-// - Left (OrdersList.tsx): New order, the topics grouped needs you / working / ended with each one's
-//   running delegations nested under it, the Open / Archived switch and Settings.
-// - Centre (OrdersConversation.tsx): the open topic's conversation with the Director, its running turn
-//   followed (steps, approvals, questions, Stop), and a box pinned at the bottom that sends a follow-up;
-//   or one delegation followed, with a box that adds a line to the delegate's own run; or a new order.
-// - Right (OrdersRail.tsx): the open topic's delegations, its orders with their actions, the topic's actions.
+// Orders window (docs/orders.md#the-page and #the-command-desk-page-as-built): every order the person
+// gave, by topic, laid out as an agent command desk.
+// - Left (OrdersList.tsx): the three views (Topics, Board, Scheduled), New order, the search, the
+//   topics grouped needs you / working / ended with each one's running delegations nested under it,
+//   the Open / Archived switch and Settings.
+// - Centre (OrdersConversation.tsx): the open topic's conversation with its lead (the Director or the
+//   member it was given to), its running turn followed (steps, approvals, questions, Stop), and the
+//   composer (OrdersComposer.tsx) pinned at the bottom; or one delegation followed; or New order, a
+//   centred hero. Board (OrdersBoard.tsx) and Scheduled (OrdersSchedules.tsx) take the centre and the rail.
+// - Right (OrdersRail.tsx): the open topic's agents, orders and facts, as folding cards.
 // - Settings (below) replace the centre and the rail: the sorting look-back, where "needs you" goes, the team.
 // Three columns on a wide window, the rail over the centre on a narrower one, one pane at a time on a
 // phone (container queries on the window). The list refreshes every 5 s while open; a deep link
 // `#order=<id>` opens that order's topic (or its delegation that waits) on what waits for the person.
+// Keys: Ctrl/⌘+K search, Alt+N new order, Alt+A the next topic that needs you, Alt+↑/↓ the topic
+// before or after, Alt+1/2/3 the views, `/` the box, `?` the keys; none while an IME composes.
 
 export { liveWords, personWords } from "./orders-rules.ts";
 
 type Settings = { topicDays: number; notify: string };
-type ListView = { topics: TopicView[]; sorting: number; settings: Settings; channels: string[]; full: boolean; director?: ModelsView["director"] };
-type Permission = "ask" | "edit" | "full";
-type Member = { role: string; title: string; i18n?: { zh?: { title?: string } }; agent: string; summary: string; model: string | null; permission: Permission; enabled: boolean; builtin: boolean; updatedAt: string };
+type ListView = { topics: TopicView[]; sorting: number; settings: Settings; channels: string[]; full: boolean; director?: ModelsView["director"]; capabilities?: Record<string, ChatFeatures> };
 /** An agent a member may be; a peer's carries its machine, whether it answers, why it cannot be used, and its machine's models. */
 type TeamAgent = { id: string; title: string; description: string; builtin?: boolean; peer?: string; offline?: boolean; unavailable?: string; models?: ModelChoice[] };
 type TeamView = { members: Member[]; options: ModelChoice[]; permissions: Permission[]; agents: TeamAgent[] };
 
 const PERM_KEY: Record<Permission, "orders.permAsk" | "orders.permEdit" | "orders.permFull"> = { ask: "orders.permAsk", edit: "orders.permEdit", full: "orders.permFull" };
-const DIRECTOR = "space/director";
-const DIRECTOR_BASE = "/api/agents/space/director";
 
 /** The window's widths, as the container queries in styles.css draw them: one pane, list and centre with the rail over it, three columns. */
 type Size = "phone" | "mid" | "wide";
@@ -49,7 +55,7 @@ export type Pane = "list" | "main" | "rail";
  * show at a width is the stylesheet's (container queries on the window); `pane` is the one a
  * phone-width window shows, `railHidden` and `railOver` the rail's switch as a column and as an overlay.
  */
-export function OrdersLayout({ winRef, pane, railHidden, railOver, side, main, rail }: { winRef?: RefObject<HTMLDivElement | null>; pane: Pane; railHidden: boolean; railOver: boolean; side: ReactNode; main: ReactNode; rail: ReactNode }) {
+export function OrdersLayout({ winRef, pane, railHidden, railOver, side, main, rail, overlay }: { winRef?: RefObject<HTMLDivElement | null>; pane: Pane; railHidden: boolean; railOver: boolean; side: ReactNode; main: ReactNode; rail: ReactNode; overlay?: ReactNode }) {
   const { t } = useLang();
   return (
     <div ref={winRef} className="tasks orders" role="dialog" aria-label={t("orders.title")}>
@@ -57,6 +63,7 @@ export function OrdersLayout({ winRef, pane, railHidden, railOver, side, main, r
         <nav className="orders-side" aria-label={t("orders.title")}>{side}</nav>
         <section className="orders-main">{main}</section>
         {rail && <aside className="orders-rail" aria-label={t("orders.info")}>{rail}</aside>}
+        {overlay}
       </div>
     </div>
   );
@@ -79,8 +86,9 @@ function useTopicData(topic: TopicView | null, onChanged: () => void) {
     getJson<{ orders: OrderView[]; topic?: TopicView; delegations?: DelegationView[]; transcript?: ImportedTranscript }>(`/api/orders/topics/${topic.id}`)
       .then((d) => { if (mine !== request.current) return; setOrders(d.orders); setDelegations(d.topic?.delegations ?? d.delegations ?? null); setImported(d.transcript ?? null); })
       .catch((e) => mine === request.current && setErr(String((e as Error).message || e)));
+    // The conversation is the lead's: the Director's, or the member's the topic was given to.
     if (topic.sessionId)
-      getJson<{ messages: Message[] }>(`${DIRECTOR_BASE}/sessions/${encodeURIComponent(topic.sessionId)}`)
+      getJson<{ messages: Message[] }>(`${agentPath(leadOf(topic).agent)}/sessions/${encodeURIComponent(topic.sessionId)}`)
         .then((d) => mine === request.current && setMessages(d.messages))
         .catch(() => mine === request.current && setMessages([]));
     else setMessages([]);
@@ -93,20 +101,50 @@ function useTopicData(topic: TopicView | null, onChanged: () => void) {
     setErr("");
     setActErr("");
   }, [id]);
-  // Again whenever the topic changes: a turn ended, an order came in.
-  useEffect(load, [id, topic?.lastActiveAt, topic?.state, topic?.sessionId]);
+  // Again whenever the topic changes: a turn ended, an order came in, one was queued.
+  useEffect(load, [id, topic?.lastActiveAt, topic?.state, topic?.sessionId, topic?.queued]);
   const act = (p: Promise<unknown>) => p.then(() => { setActErr(""); onChanged(); load(); }).catch((e) => setActErr(String((e as Error).message || e)));
   return { orders, delegations, messages, imported, err, setErr, actErr, reload: load, act };
 }
 
+function readSeen(): SeenRecord {
+  try {
+    const raw = localStorage.getItem(SEEN_KEY);
+    const seen = parseSeen(raw);
+    if (!raw) localStorage.setItem(SEEN_KEY, JSON.stringify(seen));
+    return seen;
+  } catch {
+    return parseSeen(null);
+  }
+}
+
+const NEW_MODEL_KEY = "orders-new-model";
+function savedNewModel(): string | null {
+  try {
+    return localStorage.getItem(NEW_MODEL_KEY) || null;
+  } catch { /* storage blocked, or no browser */ }
+  return null;
+}
+function saveNewModel(v: string | null): void {
+  try {
+    if (v) localStorage.setItem(NEW_MODEL_KEY, v);
+    else localStorage.removeItem(NEW_MODEL_KEY);
+  } catch { /* storage blocked */ }
+}
+
+/** Whether a key press happened while typing in a field. */
+const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+
 export default function Orders({ open, onClose, focus }: { open: boolean; onClose: () => void; focus?: { order: number; at: number } | null }) {
   // Shown as a page (a browser's tab of its own, or a host's page): no Escape, it is not a window over the launcher.
   const shownAs = usePage();
-  const { t } = useLang();
+  const { lang, t } = useLang();
   const [archived, setArchived] = useState(false);
   const [list, setList] = useState<ListView | null>(null);
   const [err, setErr] = useState("");
   const [sel, setSel] = useState<Selection>(null);
+  const [view, setViewState] = useState<OrdersView>("topics");
+  const [query, setQuery] = useState("");
   // The topic a link opened, and when: its conversation (or its waiting delegation) scrolls to what waits for the person.
   const [focused, setFocused] = useState<{ topic: number; at: number } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
@@ -114,9 +152,25 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   const [railOver, setRailOver] = useState(false);
   const [size, setSize] = useState<Size>("wide");
   const [stopping, setStopping] = useState(false);
-  // The models the message box offers: the team route's options, read once per opening.
-  const [options, setOptions] = useState<ModelChoice[] | null>(null);
+  const [help, setHelp] = useState(false);
+  // The team (members, the models a turn may take), read once per opening and after a change.
+  const [team, setTeam] = useState<TeamView | null>(null);
+  // Each agent's own runtime (what a new conversation of a member starts on).
+  const [runtimes, setRuntimes] = useState<Record<string, string>>({});
+  const [seen, setSeen] = useState<SeenRecord | null>(null);
+  // New order: who gets it, its mode and effort; the model is remembered in the browser.
+  const [newTo, setNewTo] = useState("director");
+  const [newMode, setNewMode] = useState<"plan" | null>(null);
+  const [newEffort, setNewEffort] = useState<string | null>(null);
+  const [newModel, setNewModel] = useState<string | null>(savedNewModel);
+  const [seed, setSeed] = useState<{ text: string; at: number } | null>(null);
+  const [schedulePrefill, setSchedulePrefill] = useState<{ text: string; at: number } | null>(null);
+  const [renameAt, setRenameAt] = useState(0);
+  const [boxErr, setBoxErr] = useState("");
+  const [permErr, setPermErr] = useState("");
   const win = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
   // Whether this opening already chose what to show (the default topic, or a link's).
   const chosen = useRef(false);
   const request = useRef(0);
@@ -131,6 +185,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
       })
       .catch((e) => mine === request.current && setErr(String((e as Error).message || e)));
   };
+  const loadTeam = () => getJson<TeamView>("/api/team").then(setTeam).catch(() => setTeam(null));
   useEffect(() => {
     if (!open) {
       chosen.current = false;
@@ -142,28 +197,38 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   }, [open, archived]);
   useEffect(() => {
     if (!open) return;
-    getJson<{ options: ModelChoice[] }>("/api/team").then((d) => setOptions(d.options ?? [])).catch(() => setOptions(null));
+    setSeen(readSeen());
+    void loadTeam();
+    getJson<{ agents: { id: string; runtime: string; peer?: string }[] }>("/api/agents")
+      .then((d) => setRuntimes(Object.fromEntries(d.agents.filter((a) => !a.peer).map((a) => [a.id, a.runtime]))))
+      .catch(() => setRuntimes({}));
   }, [open]);
-  const models: ModelsView | null = options && list ? { options, director: list.director ?? { model: null, runtime: null } } : null;
+  const models: ModelsView | null = team && list ? { options: team.options, director: list.director ?? { model: null, runtime: null } } : null;
+  const members = team?.members ?? [];
 
   // The window's width class, for what Escape, the rail's switch and the first choice do.
   useEffect(() => {
     const el = win.current;
     if (!open || !el) return;
-    const seen = new ResizeObserver(() => setSize(sizeOf(el.clientWidth)));
-    seen.observe(el);
-    return () => seen.disconnect();
+    const seenSize = new ResizeObserver(() => setSize(sizeOf(el.clientWidth)));
+    seenSize.observe(el);
+    return () => seenSize.disconnect();
   }, [open]);
 
-  // A deep link names an order: open its topic (in the archive when it is archived), or the
-  // topic's delegation that waits for the person, where its approval or question shows.
-  useEffect(() => {
-    if (!open || !focus) return;
-    getJson<{ order: OrderView; topic: TopicView | null }>(`/api/orders/${focus.order}`)
+  const setView = (v: OrdersView) => {
+    setShowSettings(false);
+    setViewState(v);
+    setRailOver(false);
+  };
+
+  /** Open the topic of an order (a link, a schedule's last run): in the archive when it is archived, on its waiting delegation. */
+  const openOrder = (order: number, at = Date.now()) =>
+    getJson<{ order: OrderView; topic: TopicView | null }>(`/api/orders/${order}`)
       .then((d) => {
         if (!d.topic) return;
         chosen.current = true;
         setShowSettings(false);
+        setViewState("topics");
         if (d.topic.archived !== archived) {
           setList(null);
           setArchived(d.topic.archived);
@@ -171,19 +236,24 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
         const waits = d.topic.delegations?.find((x) => x.state === "waiting");
         setSel(waits ? { kind: "delegation", topic: d.topic.id, delegation: waits.id } : { kind: "topic", topic: d.topic.id });
         setRailOver(false);
-        setFocused({ topic: d.topic.id, at: focus.at });
+        setFocused({ topic: d.topic.id, at });
       })
       .catch((e) => setErr(String((e as Error).message || e)));
+
+  useEffect(() => {
+    if (!open || !focus) return;
+    void openOrder(focus.order, focus.at);
   }, [open, focus?.at]);
 
-  // Once per opening a wide window opens the topic that most needs the person; after that what is
-  // open stays open while the list still has it.
+  // Once per opening a wide window opens the topic that most needs the person (with no topics at
+  // all, New order); after that what is open stays open while the list still has it.
   useEffect(() => {
     if (!list) return;
     if (!chosen.current) {
       chosen.current = true;
       const first = defaultTopic(list.topics);
-      if (sel === null && first !== null && sizeOf(win.current?.clientWidth ?? 0) !== "phone") setSel({ kind: "topic", topic: first });
+      if (sel === null && first === null && !archived) setSel({ kind: "new" });
+      else if (sel === null && first !== null && sizeOf(win.current?.clientWidth ?? 0) !== "phone") setSel({ kind: "topic", topic: first });
       return;
     }
     const next = resolveSelection(sel, list.topics);
@@ -195,64 +265,227 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   const data = useTopicData(topic, load);
   const shownDelegations = topic?.delegations ?? data.delegations ?? [];
   const delegation = sel?.kind === "delegation" ? shownDelegations.find((d) => d.id === sel.delegation) ?? null : null;
-  // The Director's turn, followed while it runs; at its end the transcript holds it.
+  const lead = topic ? leadOf(topic) : null;
+  const leadBase = lead ? agentPath(lead.agent) : null;
+  // The lead's turn, followed while it runs; at its end the transcript holds it.
   const watching = !!topic?.runId && (topic.state === "working" || topic.state === "needs-you");
-  const run = useLiveRun(DIRECTOR_BASE, topic?.runId ?? null, watching, () => { void load(); data.reload(); });
+  const run = useLiveRun(leadBase, topic?.runId ?? null, watching, () => { void load(); data.reload(); });
   useEffect(() => setStopping(false), [topic?.runId, run.live]);
   const stop = () => {
-    if (!topic?.runId) return;
+    if (!topic?.runId || !leadBase) return;
     setStopping(true);
-    stopRunAt(DIRECTOR_BASE, topic.runId).catch((e) => { setStopping(false); data.setErr(t("chat.stopFailed", { error: (e as Error).message })); });
+    stopRunAt(leadBase, topic.runId).catch((e) => { setStopping(false); data.setErr(t("chat.stopFailed", { error: (e as Error).message })); });
   };
 
-  const hasRail = !!topic && !showSettings;
+  // An open topic is read: what it says now is seen (kept in the browser).
+  useEffect(() => {
+    if (!topic || !seen || view !== "topics") return;
+    const next = markSeen(seen, topic);
+    if (next === seen) return;
+    setSeen(next);
+    try {
+      localStorage.setItem(SEEN_KEY, JSON.stringify(next));
+    } catch { /* storage blocked */ }
+  }, [topic?.id, topic?.lastActiveAt, view, seen]);
+
+  const hasRail = view === "topics" && !!topic && !showSettings;
   const railOn = size === "wide" ? !railHidden : railOver;
   const toggleRail = () => (size === "wide" ? setRailHidden((h) => !h) : setRailOver((o) => !o));
-  const pane: Pane = showSettings ? "main" : railOver && hasRail ? "rail" : sel ? "main" : "list";
+  const pane: Pane = showSettings || view !== "topics" ? "main" : railOver && hasRail ? "rail" : sel ? "main" : "list";
   const select = (s: Selection) => {
     setShowSettings(false);
+    setViewState("topics");
     setSel(s);
+    setBoxErr("");
     if (size !== "wide") setRailOver(false);
   };
+  const newOrderTo = (role: string) => {
+    setNewTo(role);
+    select({ kind: "new" });
+    setTimeout(() => box.current?.focus(), 0);
+  };
 
-  // Escape closes the rail where it lies over the centre, then goes back to the list where the
-  // centre replaced it, then closes the window.
+  // Escape closes the shortcut sheet, then the rail where it lies over the centre, then goes back
+  // to the list where the centre replaced it, then closes the window.
   const onEscape = useRef(() => {});
   onEscape.current = () => {
-    if (hasRail && railOver && size !== "wide") setRailOver(false);
+    if (help) setHelp(false);
+    else if (hasRail && railOver && size !== "wide") setRailOver(false);
     else if (size === "phone" && showSettings) setShowSettings(false);
+    else if (size === "phone" && view !== "topics") setView("topics");
     else if (size === "phone" && sel) setSel(null);
     else onClose();
   };
   useEffect(() => {
     if (!open || shownAs.page) return;
-    // A menu that closed on this Escape (the message box's model) took it already.
+    // A menu that closed on this Escape (a pill's, the box's command list) took it already.
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && onEscape.current();
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [open]);
 
-  const head: HeadActions = { onBack: () => setSel(null), rail: hasRail ? { on: railOn, toggle: toggleRail } : undefined };
+  // The window's keys. None fires while an IME composes, or (the bare ones) while typing in a field.
+  const keys = useRef((_e: KeyboardEvent) => {});
+  keys.current = (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    const stopIt = () => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    if (help && e.key === "Escape" && shownAs.page) return (stopIt(), setHelp(false));
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+      stopIt();
+      setShowSettings(false);
+      if (size === "phone") {
+        setViewState("topics");
+        setSel(null);
+      }
+      setTimeout(() => search.current?.focus(), 0);
+      return;
+    }
+    if (e.altKey && !e.metaKey && !e.ctrlKey) {
+      const go = (id: number | null) => id !== null && select({ kind: "topic", topic: id });
+      const current = topic?.id ?? null;
+      if (e.code === "KeyN") return (stopIt(), newOrderTo(newTo));
+      if (e.code === "KeyA") return (stopIt(), go(nextNeedsYou(topics, current)));
+      if (e.code === "ArrowUp" || e.code === "ArrowDown") return (stopIt(), go(neighbourTopic(topics, current, e.code === "ArrowDown" ? 1 : -1)));
+      if (e.code === "Digit1" || e.code === "Digit2" || e.code === "Digit3") return (stopIt(), setView(e.code === "Digit1" ? "topics" : e.code === "Digit2" ? "board" : "scheduled"));
+      return;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
+    if (e.key === "/" && box.current) return (stopIt(), box.current.focus());
+    if (e.key === "?") return (stopIt(), setHelp(true));
+  };
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => keys.current(e);
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [open]);
+
+  // ---------------------------------------------------------------- the composer's pills
+
+  const memberOf = (role: string) => members.find((m) => m.role === role);
+  const setPermission = (m: Member) => (p: Permission) =>
+    void sendJson<TeamView>("PUT", "/api/team", { members: [{ role: m.role, permission: p }] })
+      .then((d) => { setTeam(d); setPermErr(""); void load(); })
+      .catch((e) => setPermErr(t("chat.permTeamFailed", { error: (e as Error).message })));
+  const permPick = (role: string, fallback: Permission, name: string) => {
+    const m = memberOf(role);
+    return m ? { value: m.permission, name, onChange: setPermission(m), error: permErr } : { value: fallback, name, onChange: () => {}, readOnly: true };
+  };
+  const toOptions: ToOption[] = members.map((m) => ({ role: m.role, title: m.title, i18n: m.i18n, agent: m.agent, machine: machineOf(m.agent), director: m.agent === DIRECTOR_AGENT, enabled: m.enabled }));
+  const directorDefault = (): string => {
+    if (!models) return t("orders.modelDefault");
+    const d = models.director;
+    const o = d.model ? models.options.find((x) => x.value === d.model) : undefined;
+    return o ? optionLabel(o, t) : d.model ?? d.runtime ?? t("orders.modelDefault");
+  };
+  const memberDefault = (m: Member | undefined): string => {
+    if (!m || m.agent === DIRECTOR_AGENT) return directorDefault();
+    const o = m.model ? models?.options.find((x) => x.value === m.model) : undefined;
+    return o ? optionLabel(o, t) : m.model ?? runtimes[m.agent] ?? t("orders.modelDefault");
+  };
+  const caps = list?.capabilities;
+  const command = (c: SlashCommand, rest?: string) => {
+    if (c === "new") return select({ kind: "new" });
+    if (c === "schedule") return (setView("scheduled"), setSchedulePrefill({ text: rest ?? "", at: Date.now() }));
+    if (c === "board") return setView("board");
+    if (c === "settings") return setShowSettings(true);
+    if (c === "help") return setHelp(true);
+    if (c === "rename" && topic) {
+      if (size === "wide") setRailHidden(false);
+      else setRailOver(true);
+      return setRenameAt(Date.now());
+    }
+    if (c === "archive" && topic) return void data.act(sendJson("PATCH", `/api/orders/topics/${topic.id}`, { archived: !topic.archived }));
+  };
+
+  let composer: ReactNode = null;
+  if (topic && lead) {
+    const m = memberOf(lead.role);
+    const name = nameIn(lang, lead) || lead.agent;
+    const runtime = leadRuntime({ topicRuntime: topic.runtime, chosenModel: topic.model, memberModel: m?.model, director: lead.agent === DIRECTOR_AGENT, directorRuntime: list?.director?.runtime, agentRuntime: runtimes[lead.agent] });
+    const feats = featuresOf(caps, runtime);
+    const patch = (body: Record<string, unknown>) => sendJson("PATCH", `/api/orders/topics/${topic.id}`, body).then(() => { setBoxErr(""); void load(); }).catch((e) => setBoxErr(String((e as Error).message || e)));
+    const picker: ModelPick | undefined = models ? {
+      value: topic.model ?? null,
+      onChange: (v) => void patch({ model: v }),
+      options: topic.runtime ? models.options.filter((o) => o.runtime === topic.runtime) : models.options,
+      // With a conversation and no model of its own, a turn keeps what the conversation last ran on.
+      defaultName: topic.runtime ? t("orders.model.asBefore", { runtime: topic.runtime }) : memberDefault(m),
+      notes: [t("orders.model.nextTurn"), ...(topic.runtime ? [t("orders.model.oneRuntime", { runtime: topic.runtime })] : [])],
+    } : undefined;
+    const props: ComposerProps = {
+      topic: topic.id,
+      draftKey: `topic:${topic.id}`,
+      label: t("orders.followUpLabel"),
+      placeholder: t("orders.followUpTo", { name }),
+      lead,
+      mode: { value: topic.mode ?? null, can: feats.plan, onChange: (v) => void patch({ mode: v }) },
+      model: picker,
+      effort: feats.effort ? { value: topic.effort ?? null, onChange: (v) => void patch({ effort: v }) } : null,
+      permission: permPick(lead.role, lead.permission, name),
+      running: run.live ? { canSteer: feats.steer, onStop: stop, stopping } : null,
+      queued: data.orders ?? [],
+      onCommand: command,
+      onSent: () => { void load(); data.reload(); },
+      inputRef: box,
+      error: boxErr,
+    };
+    composer = <Composer key={`c${topic.id}`} {...props} />;
+  } else {
+    const m = memberOf(newTo) ?? members.find((x) => x.agent === DIRECTOR_AGENT);
+    const director = !m || m.agent === DIRECTOR_AGENT;
+    const name = m ? nameIn(lang, m) : t("orders.director");
+    const offered = models?.options.find((o) => o.value === newModel && !o.unavailable);
+    const chosenModel = offered ? newModel : null;
+    const runtime = leadRuntime({ chosenModel, memberModel: m?.model, director, directorRuntime: list?.director?.runtime, agentRuntime: m ? runtimes[m.agent] : null });
+    const feats = featuresOf(caps, runtime);
+    const props: ComposerProps = {
+      draftKey: "new",
+      label: t("orders.newOrder"),
+      placeholder: director ? t("orders.placeholder") : t("orders.placeholderTo", { name }),
+      to: members.length ? { value: m?.role ?? "director", options: toOptions, onChange: setNewTo } : undefined,
+      mode: { value: feats.plan ? newMode : null, can: feats.plan, onChange: setNewMode },
+      model: models ? { value: chosenModel, onChange: (v) => { setNewModel(v); saveNewModel(v); }, options: models.options, defaultName: memberDefault(m), notes: [t("orders.model.newNote")] } : undefined,
+      effort: feats.effort ? { value: newEffort, onChange: setNewEffort } : null,
+      permission: m ? permPick(m.role, m.permission, name) : null,
+      onCommand: command,
+      onSent: (id) => { if (id) select({ kind: "topic", topic: id }); void load(); },
+      seed,
+      inputRef: box,
+      hero: true,
+    };
+    composer = <Composer {...props} />;
+  }
+
+  const head: HeadActions = { onBack: () => (view !== "topics" ? setView("topics") : setSel(null)), rail: hasRail ? { on: railOn, toggle: toggleRail } : undefined };
   const warning = list?.full ? <p className="orders-warn">{t("orders.fullWarning")}</p> : null;
   const focusAt = topic && focused?.topic === topic.id ? focused.at : null;
+  const quick = members.filter((m) => m.enabled && !machineOf(m.agent)).map((m) => ({ role: m.role, name: nameIn(lang, m), on: m.role === newTo }));
   const main = showSettings ? (
     <>
       <OrdersHead onBack={() => setShowSettings(false)}>
         <span className="orders-title">{t("orders.settings")}</span>
-        <button type="button" className="chat-hbtn" title={t("common.close")} aria-label={t("common.close")} onClick={() => setShowSettings(false)}>
-          ✕
+        <button type="button" className="orders-iconbtn" title={t("common.close")} aria-label={t("common.close")} onClick={() => setShowSettings(false)}>
+          <Glyph name="close" size={14} weight={1.4} />
         </button>
       </OrdersHead>
       <div className="orders-scroll">
-        <div className="orders-col">{list ? <OrdersSettings settings={list.settings} channels={list.channels} onSaved={load} /> : <p className="task-note">{t("common.loading")}</p>}</div>
+        <div className="orders-col">{list ? <OrdersSettings settings={list.settings} channels={list.channels} onSaved={() => { void load(); void loadTeam(); }} /> : <p className="orders-quiet">{t("common.loading")}</p>}</div>
       </div>
     </>
+  ) : view === "board" ? (
+    <OrdersBoard topics={list ? list.topics : null} members={members} head={head} onOpenTopic={(id) => select({ kind: "topic", topic: id })} onOpenDelegation={(tp, d) => select({ kind: "delegation", topic: tp, delegation: d })} onNewTo={newOrderTo} onChanged={() => void load()} />
+  ) : view === "scheduled" ? (
+    <OrdersSchedules members={members} options={team?.options ?? []} head={head} onOpenOrder={(id) => void openOrder(id)} prefill={schedulePrefill} />
   ) : topic && delegation ? (
     <DelegationCentre key={`d${delegation.id}`} topic={topic} d={delegation} focusAt={focusAt} onTopic={() => select({ kind: "topic", topic: topic.id })} onChanged={load} head={head} warning={warning} />
   ) : topic ? (
-    <TopicCentre key={`t${topic.id}`} topic={topic} messages={data.messages} imported={data.imported} orders={data.orders} known={shownDelegations} run={run} stopping={stopping} onStop={stop} err={data.err} focusAt={focusAt} onSent={() => { void load(); data.reload(); }} head={head} warning={warning} models={models} onModel={(model) => sendJson("PATCH", `/api/orders/topics/${topic.id}`, { model }).then(() => void load())} />
+    <TopicCentre key={`t${topic.id}`} topic={topic} messages={data.messages} imported={data.imported} orders={data.orders} known={shownDelegations} run={run} stopping={stopping} onStop={stop} err={data.err} focusAt={focusAt} head={head} warning={warning} composer={composer} />
   ) : (
-    <NewCentre empty={list && !topics.length ? t(archived ? "orders.emptyArchived" : "orders.empty") : null} onSent={(id) => { if (id) select({ kind: "topic", topic: id }); void load(); }} head={head} warning={warning} models={models} />
+    <NewCentre head={head} warning={warning} composer={composer} quick={quick} onQuick={setNewTo} onExample={(text) => setSeed({ text, at: Date.now() })} onSchedule={(text) => { setView("scheduled"); setSchedulePrefill({ text, at: Date.now() }); }} archivedEmpty={archived && !!list && !topics.length} />
   );
 
   return (
@@ -262,10 +495,54 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
         pane={pane}
         railHidden={railHidden}
         railOver={railOver}
-        side={<OrdersList topics={list?.topics ?? null} err={err} selection={sel} onSelect={select} archived={archived} onArchived={setArchived} sorting={list?.sorting ?? 0} settingsOn={showSettings} onSettings={() => setShowSettings((s) => !s)} onClose={onClose} />}
+        side={<OrdersList topics={list?.topics ?? null} err={err} selection={sel} onSelect={select} archived={archived} onArchived={setArchived} sorting={list?.sorting ?? 0} settingsOn={showSettings} onSettings={() => setShowSettings((s) => !s)} onClose={onClose} view={view} onView={setView} seen={seen} query={query} onQuery={setQuery} searchRef={search} />}
         main={main}
-        rail={hasRail && topic ? <OrdersRail topic={topic} delegations={shownDelegations} orders={data.orders} picked={delegation?.id ?? null} onPick={(id) => select({ kind: "delegation", topic: topic.id, delegation: id })} act={data.act} onChanged={load} err={data.actErr} onHide={() => setRailOver(false)} /> : null}
+        rail={hasRail && topic ? <OrdersRail topic={topic} delegations={shownDelegations} orders={data.orders} picked={delegation?.id ?? null} onPick={(id) => select({ kind: "delegation", topic: topic.id, delegation: id })} act={data.act} onChanged={load} err={data.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} /> : null}
+        overlay={help ? <ShortcutSheet onClose={() => setHelp(false)} /> : null}
       />
+    </div>
+  );
+}
+
+const SHORTCUTS: [string, Key][] = [
+  ["⌘/Ctrl K", "orders.keys.search"],
+  ["Alt N", "orders.keys.new"],
+  ["Alt A", "orders.keys.needs"],
+  ["Alt ↑ ↓", "orders.keys.move"],
+  ["Alt 1 2 3", "orders.keys.views"],
+  ["/", "orders.keys.box"],
+  ["Enter", "orders.keys.send"],
+  ["Alt Enter", "orders.keys.queue"],
+  ["Shift Enter", "orders.keys.line"],
+  ["?", "orders.keys.help"],
+  ["Esc", "orders.keys.escape"],
+];
+
+/** The keys, in a small sheet over the window. */
+export function ShortcutSheet({ onClose }: { onClose: () => void }) {
+  const { t } = useLang();
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  return (
+    <div className="orders-sheet-scrim" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="orders-sheet" role="dialog" aria-label={t("orders.keys.title")} tabIndex={-1} ref={ref}>
+        <div className="orders-sheet-head">
+          <Glyph name="keyboard" size={16} />
+          <b>{t("orders.keys.title")}</b>
+          <button type="button" className="orders-iconbtn" title={t("common.close")} aria-label={t("common.close")} onClick={onClose}>
+            <Glyph name="close" size={14} weight={1.4} />
+          </button>
+        </div>
+        <dl className="orders-keys">
+          {SHORTCUTS.map(([k, key]) => (
+            <div key={key}>
+              <dt>{k.split(" ").map((p, i) => <kbd key={i}>{p}</kbd>)}</dt>
+              <dd>{t(key)}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="orders-quiet">{t("orders.keys.slash")}</p>
+      </div>
     </div>
   );
 }
@@ -356,7 +633,7 @@ function MemberRow({ member: m, team, put }: { member: Member; team: TeamView; p
   const info = team.agents.find((a) => a.id === m.agent);
   const agentTitle = info?.title;
   // A member on another machine takes that machine's models; its permission applies there.
-  const machine = m.agent.split("/").length === 3 ? m.agent.split("/")[0]! : "";
+  const machine = machineOf(m.agent);
   const options = machine ? (info?.models ?? []) : team.options;
   return (
     <div className={`orders-member${m.enabled ? "" : " off"}${m.permission === "full" ? " full" : ""}`}>
@@ -365,11 +642,7 @@ function MemberRow({ member: m, team, put }: { member: Member; team: TeamView; p
         <span className="task-badge" title={m.agent}>{m.role}</span>
         {m.builtin && <span className="task-badge">{t("orders.team.builtin")}</span>}
         {m.permission === "full" && <FullMark />}
-        {!m.builtin && (
-          <button className="inbox-pill orders-member-remove" onClick={() => confirm(t("orders.team.removeConfirm", { name: shownTitle })) && void put({ remove: [m.role] })}>
-            {t("orders.team.remove")}
-          </button>
-        )}
+        {!m.builtin && <ConfirmButton className="inbox-pill orders-member-remove" label={t("orders.team.remove")} ask={t("orders.team.removeAsk")} onConfirm={() => void put({ remove: [m.role] })} />}
       </div>
       <small className="orders-member-agent">
         {agentTitle ? `${agentTitle} · ${m.agent}` : m.agent}
@@ -427,7 +700,7 @@ function AddMember({ team, put }: { team: TeamView; put: (body: { members?: Memb
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
   const [busy, setBusy] = useState(false);
-  const choices = team.agents.filter((a) => a.id !== DIRECTOR);
+  const choices = team.agents.filter((a) => a.id !== DIRECTOR_AGENT);
   const pick = (id: string) => {
     const a = choices.find((x) => x.id === id);
     setAgent(id);
