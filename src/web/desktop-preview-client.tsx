@@ -76,7 +76,7 @@ function Preview({ lang, state: initial }: Data) {
               onRetry={() => setState("home")}
               onClose={() => {}}
               initialOptions={state === "home-options" ? "ubuntu-studio" : undefined}
-              initialHowTo={state === "home-howto" ? "thinkbook" : undefined}
+              initialHowTo={state === "home-howto" ? "MacBook-Pro" : undefined}
             />
           )}
         </div>
