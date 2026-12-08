@@ -824,6 +824,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     peer: (name) => peers.get(name)?.config,
     connection: (id) => packageConnections.get(id),
     mesh: () => { void mesh.status(); return mesh.cached(); },
+    via: (id) => packageLinks.viaOf(id),
   });
   const desktopRoutes = createDesktopRoutes({ service: desktop, name: config.name, hub: peers, link: peerLink });
 
