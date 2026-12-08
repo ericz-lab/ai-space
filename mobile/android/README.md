@@ -60,6 +60,18 @@ Orders (口谕), the agent command desk, as the panel's `src/web/Orders*.tsx` ha
 
 Left out: an `aispace://` link to Orders (the desktop's `parseDeepLink` has none), keyboard shortcuts, and the board's columns side by side.
 
+## Settings
+
+Settings holds the web panel's sections in its order (`src/web/SettingsNav.tsx`), over the same routes, with the panel's words in English and Chinese.
+
+- **Gateway** (`core/Gateway.kt`, `live/GatewayStore.kt`, `ui/settings/GatewaySection.kt`, `ui/hub/GatewayViews.kt`, `GatewayMedia.kt`; [docs/model-gateway.md](../../docs/model-gateway.md)): the gateway's state and file; providers from the presets with their site switches, added, edited, turned off, removed (optionally with the stored key), tested and with their model list fetched; groups; the four tiers; routing a runtime through the gateway; pictures with a test; speech as one ordered ASR and TTS chain with a dry run, apply and tests; magpie added as a runtime, with its models and tier pickers. A key is typed into a password field, sent once and kept neither on the phone nor in a log. The machine CLIs page links here.
+- **Status** (`core/SpaceStatus.kt`, `live/StatusStore.kt`, `ui/settings/StatusSection.kt`): uptime (`/api/space/uptime`), the summary with its issues, services with Start, Stop and Restart asked first (`POST /api/apps/:app/service`), the private network (`/api/mesh`) with how each peer is reached, the runtimes by machine (`/api/model/status`) and the speech providers (`/api/speech`).
+- **Account** (`core/Account.kt`, `live/AccountStore.kt`, `ui/settings/AccountSection.kt`): under `SPACE_AUTH=builtin` only, change password, the signed-in sessions with Sign out this device, then Sign Out, which also ends the session on the Space (`POST /api/auth/logout`).
+- **Appearance and General** (`core/ThemeFile.kt`, `ui/theme/CustomTheme.kt`, `ui/settings/AppearanceSection.kt`, `core/HiddenWidgets.kt`, `ui/settings/HiddenWidgetsRow.kt`): the presets with Window Light the default, Contour and Ribbons with their backdrops; accent, background and radius per light and dark; the theme exported in the web's JSON (`ai-space-panel-theme`) through the share sheet and imported through the file picker; widgets removed from the panel shown again. The web has no user switch for a mono widget look, so there is none here.
+- **Tasks** (`core/TaskRoutes.kt`, `live/TasksStore.kt`): a hub's peers' tasks, runs and model changes beside this Space's.
+- **Packages** (`core/Packages.kt`, `live/PackagesStore.kt`, `ui/hub/PackageViews.kt`): Installing, upgrading, rolling back and removing a package, a package's process and run mode, and making, naming, scoping and removing a connection are all native, since every route the panel's Packages section uses takes the phone's signed-in panel session; the web panel row remains for anything else.
+- **App usage** (`core/DeviceUsage.kt`, `ui/hub/HubDeviceUsageViews.kt`): the devices section (`/api/usage/devices`), as the iPhone client draws it.
+
 ## Built-in tiles
 
 The client knows the panel's built-ins (`core/Builtins.kt`: store, orders, inbox, shortcuts, terminal, desktop, settings) and keeps their keys on the copied screens; it draws a tile only for those it has a page for: store, orders, inbox, shortcuts, terminal and desktop, in the library's Apps, on screens and in universal search's built-in pages, with the Space's icon from `/api/apps` `builtins` (a fallback icon otherwise). Settings stays the last page of the pager. To draw another: add it to `Builtins.drawn` and `titles`, and open its page in `AppModel.openBuiltin`.
@@ -86,11 +98,13 @@ mobile/android/
                          VoiceModels (voice input's language, transcript, frames and clip), RemoteDesktop*
                          and AnnexB (Remote Desktop's protocol, rules, keys, touch, H.264), Builtins,
                          AppStore (the App Store and the add-app dialog), Shortcuts (the page, interpretation),
-                         OrdersModels, OrdersRules, OrdersSchedule (Orders)
+                         OrdersModels, OrdersRules, OrdersSchedule (Orders), Gateway, SpaceStatus, Account,
+                         ThemeFile, HiddenWidgets, TaskRoutes, Packages, DeviceUsage (Settings)
     live/                CatalogueLoader, OmniboxVoice (voice input), SettingsLoader, IconStore (+ SVG via an offscreen WebView),
                          BackdropStore, the stores of the Space's pages, ChatStore, TerminalStore and
                          TerminalConnection, DesktopStore and DesktopDecoder (Remote Desktop), CatalogStore,
-                         ShortcutsStore, AppPaths, RunFollow (a run followed over SSE), OrdersStore (Orders)
+                         ShortcutsStore, AppPaths, RunFollow (a run followed over SSE), OrdersStore (Orders),
+                         GatewayStore, StatusStore, AccountStore, HiddenWidgetsStore, TasksStore, PackagesStore
     web/                 SpaceProfile, WebSession, downloads, the activity host for pickers and permissions
     ui/                  theme/ (presets, backdrop, glass, mark), common/, home/, settings/, hub/,
                          orders/ (Orders), terminal/, desktop/ (Remote Desktop), shell/ (root, pager, app page, web panel, connect)
@@ -145,6 +159,8 @@ The Remote Desktop bar was checked in portrait with input on against the scratch
 Orders was checked by JVM tests of `core/OrdersRules.kt` and `OrdersSchedule.kt` (the web's `orders-rules.test.ts` and `orders-schedule.test.ts` ported) and of `OrdersStore` against MockWebServer, and on the emulator against a scratch Space (the worktree's Server, its own HOME and workspace) whose claude runtime was `src/space/runtimes/testing-live.ts` behind a small wrapper that starts a delegation with the turn's `SPACE_RUN_TOKEN`, in English and Chinese, light and dark: the tile, the list with its groups, asks and a running delegation nested under its topic, a topic with a live step, an approval card and a question answered (the turn ended with the answer), a follow-up sent, the rail sheet with Move to a new topic (the order became its own topic), an opened delegation with its brief, live step and Stop, a line steered to the delegate (it heard it and ended), the board, Scheduled with Run now (the order opened in its topic), the new-order screen, Settings with the team and a topic-days change saved. Not checked live: a peer's member or delegation, `/` and `@` menus, queued orders, images and the microphone in the composer, the proposal from words (the stand-in runtime does not answer the model call), a refusal to a non-owner (only by the store tests), and the delegate's own transcript (the stand-in keeps none, so the fallback of brief and result showed).
 
 The emulator also showed a bug, now fixed: opening the rail sheet while the composer held the keyboard kept the main thread busy (an ANR on the emulator); the composer now lets go of focus first.
+
+Settings was checked by JVM tests of its `core/` files (gateway, status, account, theme file, hidden widgets, task routes, packages, device usage) and of the gateway, status, account, tasks, packages and app usage stores against MockWebServer, and on the emulator against a scratch Space (the worktree's Server with `SPACE_AUTH=builtin`, its own HOME and workspace), in English and Chinese, light and dark: a DeepSeek provider added with a fake key (the key reached `.env` and nowhere in the Server's log or logcat), its Test (the vendor's 401), a tier set to one of its models and then the provider removed with its key (the tier cleared, `.env` and `gateway.yaml` emptied); the speech page; the CLIs page's link to Gateway; Status with uptime, the summary, the mesh's real nodes and the runtimes by machine; a wrong and a right password change, a second session signed out from the phone (its cookie then got 401); Window Light as the default, Contour, an accent, the theme exported through the share sheet and a Ribbons file imported through the picker; the devices on App usage; a connection accepted, renamed, a scope granted and the connection removed after its question. Not checked live: service Start, Stop and Restart (the scratch Space ran no service), groups, pictures, magpie and a runtime routed through the gateway (no real key), speech dry run and apply, installing, rolling back and removing a package file, a peer's tasks (no hub with peers), hidden widgets shown again (none were hidden), and Sign Out's logout call. A locale change while the app ran gave the emulator an ANR inside WebView's draw (software GPU); a cold start had none.
 
 ### Async regression checks
 
