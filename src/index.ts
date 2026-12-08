@@ -68,6 +68,7 @@ import { run } from "./cli/main.ts";
 import { bearer, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth.ts";
 import { guardHosts, hostRules, localViewer } from "./space/hosts.ts";
 import { createMeshRoutes } from "./space/mesh/api.ts";
+import { MeshListener, type MeshRoutes } from "./space/mesh/listener.ts";
 import { MeshReader } from "./space/mesh/status.ts";
 import { AUTH_PUBLIC, AUTH_SELF, AuthService, AuthStore, composeRoutes, createAuthRoutes, ensureOperatorToken, gateRoutes } from "./space/auth/index.ts";
 import { ShortcutStore, Shortcuts, createShortcutRoutes } from "./space/shortcuts/index.ts";
@@ -1000,6 +1001,19 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     },
   );
 
+  // Panel routes carry no token: a write from another site's page is refused (src/space/auth.ts).
+  // Under SPACE_AUTH=builtin each route also needs the caller its policy names (src/space/auth/gate.ts).
+  // Each module types its own table; the merged one is a plain record, hence the cast.
+  // A name this space does not know, without a credential, is refused (DNS rebinding; src/space/hosts.ts).
+  const served = guardHosts(guardBrowserWrites(gateRoutes(routes, policies, { mode: config.auth, auth, operatorToken: config.apiToken, isAppCredential: async (t) => Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)) })), policies, {
+    rules: hostRules({ panelHost: config.router.panelHost, domain: config.router.domain, allowed: config.allowedHosts, ...(config.router.direct ? { direct: config.router.direct.domain } : {}) }),
+    hasCredential: async (req) => {
+      const t = bearer(req);
+      if (!t) return false;
+      return tokenEquals(t, config.apiToken) || tokenEquals(t, config.hubToken) || Boolean(auth.verifyDevice(t)) || runTokens.known(t) || Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t));
+    },
+    log: (l) => console.error(l),
+  }) as Record<string, unknown>;
   const server = Bun.serve({
     hostname: config.host,
     port: config.port,
@@ -1008,22 +1022,21 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     idleTimeout: 255,
     // The web UI is bundled once at boot; SPACE_DEV=1 turns on Bun's dev server (hot reload) instead.
     development: process.env.SPACE_DEV === "1",
-    // Panel routes carry no token: a write from another site's page is refused (src/space/auth.ts).
-    // Under SPACE_AUTH=builtin each route also needs the caller its policy names (src/space/auth/gate.ts).
-    // Each module types its own table; the merged one is a plain record, hence the cast.
-    // A name this space does not know, without a credential, is refused (DNS rebinding; src/space/hosts.ts).
-    routes: guardHosts(guardBrowserWrites(gateRoutes(routes, policies, { mode: config.auth, auth, operatorToken: config.apiToken, isAppCredential: async (t) => Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)) })), policies, {
-      rules: hostRules({ panelHost: config.router.panelHost, domain: config.router.domain, allowed: config.allowedHosts, ...(config.router.direct ? { direct: config.router.direct.domain } : {}) }),
-      hasCredential: async (req) => {
-        const t = bearer(req);
-        if (!t) return false;
-        return tokenEquals(t, config.apiToken) || tokenEquals(t, config.hubToken) || Boolean(auth.verifyDevice(t)) || runTokens.known(t) || Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t));
-      },
-      log: (l) => console.error(l),
-    }) as never,
+    routes: served as never,
     websocket: terminalWebSocket,
     fetch: () => new Response(JSON.stringify({ ok: false, error: "not found" }), { status: 404, headers: { "content-type": "application/json" } }),
   });
+  // The second listener (docs/mesh.md#a-second-listener): under SPACE_MESH=1, this node's own mesh address and the
+  // same port, serving only /healthz and the connection channel, the very handlers above. Not when the main
+  // listener already binds every interface.
+  let meshListener: MeshListener | undefined;
+  if (env.SPACE_MESH?.trim() === "1") {
+    if (["0.0.0.0", "::", ""].includes(config.host)) console.log(`[mesh] SPACE_MESH=1 ignored: SPACE_HOST=${config.host} already listens on every interface`);
+    else {
+      meshListener = new MeshListener({ mesh, port: server.port ?? config.port, routes: { "/healthz": served["/healthz"], "/api/connections/channel": served["/api/connections/channel"] } as MeshRoutes, websocket: terminalWebSocket, log: (l) => console.log(l) });
+      void meshListener.start();
+    }
+  }
   const gatewayAt = gatewayBase(config.host, server.port ?? config.port);
   modelGateway.listen("base" in gatewayAt ? gatewayAt.base : undefined, "reason" in gatewayAt ? gatewayAt.reason : undefined);
   if (modelGateway.enabled && "reason" in gatewayAt) console.error(`[model-gateway] ${gatewayAt.reason}`);
@@ -1056,6 +1069,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     packageCatalogue.close();
     packageLinks.close();
     packageGateway.close();
+    meshListener?.stop();
     const at = Date.now();
     const [runs, calls, chats] = await Promise.all([scheduler.drain(config.drainMs), model.drain(config.drainMs), agentRuns.shutdown(config.drainMs)]);
     console.log(`[space] drained in ${Date.now() - at}ms: ${runs.finished} run(s) finished, ${runs.aborted} aborted; ${calls.finished} model call(s) finished, ${calls.interrupted} interrupted; ${chats.finished} chat turn(s) finished, ${chats.interrupted} interrupted`);
