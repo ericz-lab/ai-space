@@ -18,6 +18,7 @@ bun dev/fake-space.ts --mode=access   # a stand-in Space on :8790 (modes: ready,
 bun dev/lifecycle.ts         # a visible self-test: window, tray, menus, links, second launch, quit
 bun run desktop-selftest     # (here) the floating ball and the note's key with real input (--wayland on Linux)
 bun run flicker              # (here, a desktop) every change of page recorded frame by frame; fails on a flash
+bun run ball-flicker         # (here, a desktop) the floating ball's dial opened and closed, recorded on the screen; fails on a stray ball
 bun run portal-check         # (here, Linux) the Wayland GlobalShortcuts module against the real xdg-desktop-portal
                              # (the self-tests take --packaged=<the app's executable> to run a package.ts --dir build)
 ```
