@@ -16,12 +16,19 @@ struct ShortcutAction: Decodable, Identifiable {
     }
     struct Translation: Decodable {
         var title: String?
+        var description: String?
+        var keywords: [String]?
         var inputs: [String: String]?
         var options: [String: String]?
     }
     var id: String
     var peer: String?
     var title: String
+    var description: String?
+    var keywords: [String]?
+    /// `space` for a built-in, else the app that provides it.
+    var app: String?
+    var builtin: Bool?
     var effect: String
     var available: Bool
     var reason: String?
@@ -33,6 +40,9 @@ struct ShortcutAction: Decodable, Identifiable {
         return i18n?[language] ?? i18n?.first(where: { $0.key.split(separator: "-").first.map(String.init) == language })?.value
     }
     var displayTitle: String { translation?.title ?? title }
+    var displayDescription: String? { translation?.description ?? description }
+    /// The catalogue's key of an action: `<peer>:<id>` on a peer (src/space/shortcuts/resolve.ts `actionKey`).
+    var key: String { peer.map { "\($0):\(id)" } ?? id }
     func label(_ input: Input) -> String { translation?.inputs?[input.name] ?? input.label }
 
     func initial(_ args: [String: JSONValue]) -> [String: String] {
@@ -92,6 +102,9 @@ struct ShortcutResult: Decodable {
         var time: String?
         var timezone: String?
         var at: String?
+        /// A receipt's id of what was created; a list item's tag.
+        var id: String?
+        var tag: String?
     }
     var kind: String
     var text: String?
@@ -106,6 +119,8 @@ struct ShortcutResult: Decodable {
     var status: String?
     var output: String?
     var error: String?
+    var startedAt: String?
+    var runId: Int?
 }
 struct ShortcutRun: Decodable, Identifiable {
     var id: Int
@@ -115,6 +130,11 @@ struct ShortcutRun: Decodable, Identifiable {
     var result: ShortcutResult?
     var error: String?
     var createdAt: String
+    /// The action's id and its peer, to find it in the catalogue.
+    var action: String?
+    var peer: String?
+    var args: [String: JSONValue]?
+    var timezone: String?
 }
 
 /// Provisional text replaces its segment; final events commit even an empty correction.

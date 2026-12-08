@@ -92,8 +92,10 @@ final class SpaceAPI {
 
     /// A write's bare answer, for a route whose 401 is its own and not the access layer's (the
     /// terminal's passphrase). A redirect off the Space is still a sign-in.
-    func answer(_ method: String, _ path: String, json: [String: Any], headers: [String: String] = [:]) async throws -> (status: Int, data: Data) {
+    func answer(_ method: String, _ path: String, json: [String: Any], headers: [String: String] = [:], timeout: TimeInterval? = nil) async throws -> (status: Int, data: Data) {
         var r = await request(method, path, json: json)
+        // An install answers when everything is done, which can take minutes of silence.
+        if let timeout { r.timeoutInterval = timeout }
         for (name, value) in headers { r.setValue(value, forHTTPHeaderField: name) }
         let (data, response) = try await session.data(for: r)
         guard let http = response as? HTTPURLResponse else { throw SpaceAPIError.invalidResponse }

@@ -135,6 +135,13 @@ final class AppModel: ObservableObject {
     private var chats: [String: ChatStore] = [:]
     private var terminals: [UUID: TerminalStore] = [:]
     private var desktops: [UUID: DesktopStore] = [:]
+    private var appStores: [UUID: AppStoreStore] = [:]
+    private var storeUpdates: [UUID: StoreUpdates] = [:]
+    private var welcomes: [UUID: StoreWelcome] = [:]
+    /// The add-app dialog, opened from a screen's actions (src/web/AppForms.tsx `AddForm`).
+    @Published var addingApp: AddAppStore?
+    /// An app's uninstall, asked from its tile's menu (src/web/AppForms.tsx `UninstallForm`).
+    @Published var uninstalling: AppUninstall?
     private var backdrops: [UUID: BackdropStore] = [:]
     private var panels: [UUID: WebSession] = [:]
     private var cookieSessions: [UUID: WebCookieSession] = [:]
@@ -254,6 +261,9 @@ final class AppModel: ObservableObject {
             self.icons[connection.id]?.retryFailed()
             self.backdrops[connection.id]?.retryFailed()
             self.publishQuickActions()
+            // The App Store tile's badge follows the catalogue; the Space counts it from its cached catalogs.
+            let updates = self.storeUpdates(for: connection)
+            Task { await updates.refresh() }
             if let pending = self.pendingLink, pending.connection == connection.id {
                 self.pendingLink = nil
                 // The operator may have moved to another Space while this one was loading.
@@ -315,8 +325,100 @@ final class AppModel: ObservableObject {
         case "inbox": hubPage = .inbox
         case "terminal": hubPage = .terminal
         case "desktop": hubPage = .desktop
+        case "store": hubPage = .store
+        case "shortcuts": hubPage = .shortcuts
         default: break
         }
+    }
+
+    /// The Space's App Store, kept while the app runs so an install under way outlives the page.
+    func appStore(for connection: Connection) -> AppStoreStore {
+        if let s = appStores[connection.id] { return s }
+        let s = AppStoreStore(api: loader(for: connection).api)
+        s.onChange = { [weak self] change in self?.storeChanged(change, in: connection) }
+        appStores[connection.id] = s
+        return s
+    }
+
+    /// The App Store tile's badge.
+    func storeUpdates(for connection: Connection) -> StoreUpdates {
+        if let s = storeUpdates[connection.id] { return s }
+        let s = StoreUpdates(api: loader(for: connection).api)
+        storeUpdates[connection.id] = s
+        return s
+    }
+
+    /// The first-use card of a Space without catalog apps.
+    func storeWelcome(for connection: Connection) -> StoreWelcome {
+        if let s = welcomes[connection.id] { return s }
+        let s = StoreWelcome(api: loader(for: connection).api, space: connection.id.uuidString)
+        welcomes[connection.id] = s
+        return s
+    }
+
+    /// An app installed from the App Store lands on the home screen, where it can be found again;
+    /// every change reads the catalogue and the badge again, so tiles appear and disappear.
+    private func storeChanged(_ change: StoreChange, in connection: Connection) {
+        if change.action == .installed { screens.edit(connection.id) { Screens.pin($0, Screens.home, "app:\(change.app)") } }
+        welcomes[connection.id]?.hide()
+        let loader = loader(for: connection), updates = storeUpdates(for: connection)
+        Task {
+            await loader.refresh(afterCurrent: true)
+            await updates.refresh()
+        }
+    }
+
+    /// The add-app dialog for a screen of this phone.
+    func addApp(to screen: String, in connection: Connection) {
+        addingApp = AddAppStore(api: loader(for: connection).api, screen: screen)
+    }
+
+    /// A new app made by Studio: pinned, the catalogue read again, and Space Assistant asked to build
+    /// what was described (docs/app-studio.md).
+    func madeApp(_ made: AddAppStore.Made, on screen: String, in connection: Connection) {
+        screens.edit(connection.id) { Screens.pin($0, screen, "app:\(made.app)") }
+        addingApp = nil
+        Task { await loader(for: connection).refresh(afterCurrent: true) }
+        askAssistant(NewAppRules.ask(name: made.app, what: made.description), in: connection)
+    }
+
+    /// A link app: pinned to the screen it was added from, the catalogue read again.
+    func linkedApp(_ id: String, on screen: String, in connection: Connection) {
+        if !id.isEmpty { screens.edit(connection.id) { Screens.pin($0, screen, "app:\(id)") } }
+        addingApp = nil
+        Task { await loader(for: connection).refresh(afterCurrent: true) }
+    }
+
+    /// Opens the uninstall of an app's tile.
+    func uninstall(_ entry: CatalogueEntry, in connection: Connection) {
+        guard let removal = AppRemoval.of(entry) else { return }
+        uninstalling = AppUninstall(api: loader(for: connection).api, removal: removal)
+    }
+
+    func uninstalled(in connection: Connection) {
+        uninstalling = nil
+        let loader = loader(for: connection), updates = storeUpdates(for: connection)
+        if let store = appStores[connection.id] { Task { await store.refresh() } }
+        Task {
+            await loader.refresh(afterCurrent: true)
+            await updates.refresh()
+        }
+    }
+
+    /// A new conversation with Space Assistant, as universal search's Ask opens it.
+    func askAssistant(_ text: String, in connection: Connection) {
+        guard let base = ChatRoute.base(ref: "space/assistant", peer: nil) else { return }
+        let chat = chat(for: connection, base: base)
+        guard !chat.isRunning else { hubPage = .chat(agent: "agent:space/assistant"); return }
+        chat.newChat()
+        chat.send(text: text, intentID: nil, timezone: TimeZone.current.identifier)
+        hubPage = .chat(agent: "agent:space/assistant")
+    }
+
+    /// An entry opened from a page of the Space: the page's cover goes first, then the app's page comes up.
+    func openFromCover(_ entry: CatalogueEntry) {
+        hubPage = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in self?.open(entry) }
     }
 
     /// The Space's Remote Desktop, one session at a time, with its decoder (kept while the app runs).
@@ -447,6 +549,9 @@ final class AppModel: ObservableObject {
         discardTabs(for: connection.id)
         terminals[connection.id]?.closeAll()
         desktops[connection.id]?.closeAll()
+        appStores[connection.id] = nil
+        storeUpdates[connection.id] = nil
+        welcomes[connection.id] = nil
         panels[connection.id]?.stop()
         panels[connection.id] = nil
         let loader = loaders[connection.id]
@@ -514,6 +619,9 @@ final class AppModel: ObservableObject {
         desktops[id]?.closeAll()
         desktops[id]?.forgetPrefs()
         desktops[id] = nil
+        appStores[id] = nil
+        storeUpdates[id] = nil
+        welcomes[id] = nil
         icons[id]?.clear()
         // A Space can be removed before its icon store has been opened in this launch.
         try? FileManager.default.removeItem(at: AppPaths.icons(id))

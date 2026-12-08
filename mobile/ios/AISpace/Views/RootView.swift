@@ -84,6 +84,8 @@ struct MainTabs: View {
             Button("New Screen") { withAnimation { model.addScreen(in: connection) } }
                 .disabled(all.count >= Screens.limit)
             Button("Edit This Screen") { model.editingScreen = model.homePage }
+            Button("Add App") { model.addApp(to: model.homePage, in: connection) }
+                .disabled(loader.catalogue == nil)
             Button("Copy the Panel's Layout") { model.confirmingResetScreens = true }
                 .disabled(loader.catalogue == nil)
             if model.homePage != Screens.home {
@@ -103,6 +105,23 @@ struct MainTabs: View {
         .sheet(isPresented: Binding(get: { model.editingScreen != nil }, set: { if !$0 { model.editingScreen = nil } })) {
             if let id = model.editingScreen {
                 ScreenEditor(model: model, connection: connection, loader: loader, icons: icons, store: screens, screen: id)
+            }
+        }
+        .sheet(item: $model.addingApp) { form in
+            AddAppSheet(model: model, connection: connection, form: form)
+        }
+        .background {
+            Color.clear.sheet(item: $model.uninstalling) { job in
+                UninstallSheet(model: model, connection: connection, job: job)
+            }
+        }
+        // The App Store tile's badge, asked every 5 minutes while the app is in front.
+        .task(id: connection.id) {
+            let updates = model.storeUpdates(for: connection)
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 300_000_000_000)
+                if Task.isCancelled { break }
+                await updates.refresh()
             }
         }
         .fullScreenCover(isPresented: Binding(get: { model.page != nil }, set: { if !$0 { model.page = nil } })) {

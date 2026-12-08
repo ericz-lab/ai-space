@@ -99,3 +99,10 @@
 "chat.card.done" = "Done";
 "chat.card.changed" = "Changed elsewhere";
 "Read-only now: the conversation has moved on." = "Read-only now: the conversation has moved on.";
+
+/* Keys that are not their English text */
+"run.running" = "Running";
+"run.ok" = "Done";
+"run.error" = "Failed";
+"run.unknown" = "Unknown";
+"store.sourceDir" = "Source";

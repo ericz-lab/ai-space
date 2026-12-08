@@ -43,6 +43,8 @@ struct CatalogApp: Decodable, Hashable {
     var manifestOnly: Bool?
     var hidden: Bool?
     var service: Service?
+    /// Set when the app is a package another Space shares over a connection: used here, never managed.
+    var connection: String?
 }
 
 struct CatalogWidget: Decodable, Hashable, Identifiable {
@@ -116,6 +118,15 @@ enum Reach: Equatable {
     case paused
 }
 
+/// What a tile's uninstall says and where it sends it (src/web/AppForms.tsx `UninstallForm`).
+struct AppFacts: Hashable {
+    /// The app's name on its machine (a peer's app is `<peer>/<name>` in the catalogue).
+    var name: String
+    var port: Int?
+    var manifestOnly: Bool
+    var connection: String?
+}
+
 /// One app, agent or widget, keyed the way the panel keys it (`app:<id>`, `agent:<id>`,
 /// `widget:<id>`, peer prefix included), so a pin survives a title change.
 struct CatalogueEntry: Identifiable, Hashable {
@@ -131,6 +142,8 @@ struct CatalogueEntry: Identifiable, Hashable {
     /// The page to open: the app's `url` or the widget's `link`, `{lang}` and `{accent}` not yet filled in.
     var link: String?
     var reach: Reach
+    /// An app's own facts, for uninstalling it from its tile (AppRemoval); nil for the rest.
+    var app: AppFacts? = nil
 
     var id: String { key }
     var key: String { "\(kind.rawValue):\(ref)" }
@@ -283,7 +296,8 @@ struct Catalogue: Equatable {
             reach = .link
         }
         return CatalogueEntry(kind: .app, ref: a.id, title: a.title, detail: a.description, i18n: a.i18n,
-                              icon: a.icon, peer: a.peer, link: a.url, reach: reach)
+                              icon: a.icon, peer: a.peer, link: a.url, reach: reach,
+                              app: AppFacts(name: a.name, port: a.service?.port, manifestOnly: a.manifestOnly == true, connection: a.connection))
     }
 
     static func entry(_ a: AgentInfo, offlinePeers: Set<String> = []) -> CatalogueEntry {

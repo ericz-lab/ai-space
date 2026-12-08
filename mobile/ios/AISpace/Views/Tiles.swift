@@ -42,6 +42,8 @@ extension CatalogueEntry {
         case "inbox"?: return "tray.fill"
         case "terminal"?: return "terminal.fill"
         case "desktop"?: return "display"
+        case "store"?: return "bag.fill"
+        case "shortcuts"?: return "bolt.fill"
         case .some: return "square.grid.2x2.fill"
         case nil: return kind == .agent ? "person.fill" : "app"
         }
@@ -52,6 +54,8 @@ struct EntryTile: View {
     let entry: CatalogueEntry
     let icons: IconStore
     let peer: PeerStatus?
+    /// The App Store tile's count of apps with an update.
+    var updates: StoreUpdates? = nil
     let action: () -> Void
     @Environment(\.colorScheme) private var scheme
 
@@ -62,6 +66,7 @@ struct EntryTile: View {
             VStack(spacing: 6) {
                 EntryIcon(icon: entry.icon, fallback: entry.fallbackSymbol, icons: icons, isRound: entry.kind == .agent)
                     .overlay(alignment: .topTrailing) { badge.offset(x: 4, y: -4) }
+                    .overlay(alignment: .topTrailing) { if let updates { CountBadge(updates: updates).offset(x: 6, y: -6) } }
                     .opacity(dimmed ? 0.5 : 1)
                 Text(verbatim: entry.displayTitle())
                     .font(.caption.weight(artwork ? .semibold : .medium))
@@ -123,6 +128,22 @@ struct EntryTile: View {
         Image(systemName: name).font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
             .frame(width: 18, height: 18).background(Color.gray, in: Circle())
             .overlay(Circle().strokeBorder(Theme.solid, lineWidth: 2))
+    }
+}
+
+/// A number on a tile's icon, as the panel's tile badge (src/web/Tiles.tsx): 99+ above 99, nothing at 0.
+struct CountBadge: View {
+    @ObservedObject var updates: StoreUpdates
+
+    var body: some View {
+        if updates.count > 0 {
+            Text(verbatim: updates.count > 99 ? "99+" : "\(updates.count)")
+                .font(.caption2.weight(.bold)).monospacedDigit().foregroundStyle(.white)
+                .padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20)
+                .background(Theme.danger, in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.solid, lineWidth: 2))
+                .accessibilityLabel(Text("\(updates.count) app updates"))
+        }
     }
 }
 

@@ -29,6 +29,10 @@ struct HomeView: View {
                         OmniboxField(query: $commandText, api: loader.api, store: model.omnibox(for: connection), voiceBusy: $searchVoiceBusy, focused: $searchFocused, submit: { searchSubmit += 1 })
                             .anchorPreference(key: OmniboxFieldBounds.self, value: .bounds) { $0 }
                     }
+                    // A Space with no catalog app on it: the App Store, one tap away (the panel's first-use card).
+                    if screenID == screens.first?.id, loader.catalogue != nil {
+                        StoreWelcomeCard(welcome: model.storeWelcome(for: connection)) { model.openBuiltin("store") }
+                    }
                     if let catalogue = loader.catalogue, let screen = screens.first(where: { $0.id == screenID }) {
                         self.screen(screen, catalogue, layout)
                     }
@@ -48,6 +52,14 @@ struct HomeView: View {
         .onChange(of: model.hubPage) { _, _ in searchFocused = false }
         .onChange(of: model.showingWebPanel) { _, _ in searchFocused = false }
         .onChange(of: connection.id) { _, _ in commandText = "" }
+        // The first-use card's catalog read, here because the card draws nothing until it has an answer.
+        .task(id: "\(connection.id)|\(screenID ?? "")|\(loader.catalogue != nil)") {
+            guard let screenID, screenID == screens.first?.id, loader.catalogue != nil else { return }
+            await model.storeWelcome(for: connection).check()
+        }
+        #if DEBUG
+        .onAppear { if let text = DebugLaunch.command, screenID != nil, screenID == screens.first?.id, commandText.isEmpty { commandText = text } }
+        #endif
         .onDisappear { searchFocused = false }
     }
 
@@ -186,7 +198,8 @@ struct HomeView: View {
         ForEach(rows, id: \.first!.id) { row in
             LazyVGrid(columns: layout.columns, alignment: .leading) {
                 ForEach(row) { entry in
-                    EntryTile(entry: current(entry), icons: icons, peer: catalogue.peer(entry.peer)) {
+                    EntryTile(entry: current(entry), icons: icons, peer: catalogue.peer(entry.peer),
+                              updates: entry.builtinID == "store" ? model.storeUpdates(for: connection) : nil) {
                         if let id = entry.builtinID { model.openBuiltin(id) } else { model.open(entry) }
                     }
                         .contextMenu { menu(entry, on: screen) }
@@ -253,6 +266,10 @@ struct HomeView: View {
         if let url = entry.pageURL(space: connection.url) {
             Button { model.openInBrowser(url) } label: { Label("Open in Safari", systemImage: "safari") }
             Button { UIPasteboard.general.url = url } label: { Label("Copy Link", systemImage: "doc.on.doc") }
+        }
+        // The panel's edit mode uninstalls an app dropped on its zone; one a connected Space shares is not this Space's to remove.
+        if AppRemoval.of(entry) != nil {
+            Button(role: .destructive) { model.uninstall(entry, in: connection) } label: { Label("Uninstall", systemImage: "trash") }
         }
     }
 

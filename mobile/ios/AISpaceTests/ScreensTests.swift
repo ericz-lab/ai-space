@@ -64,12 +64,13 @@ struct ScreensTests {
     }
 
     @Test func theBuiltInsThePhoneDraws() {
-        #expect(Screens.drawnBuiltins == ["inbox", "terminal", "desktop", "settings"])
-        #expect(Screens.drawnBuiltin("builtin:desktop") == "desktop")
+        #expect(Screens.drawnBuiltins == ["store", "inbox", "shortcuts", "terminal", "desktop", "settings"])
+        #expect(Screens.drawnBuiltin("builtin:desktop") == "desktop" && Screens.drawnBuiltin("builtin:store") == "store")
         // Recognised, but no page yet: not drawn.
-        #expect(Screens.drawnBuiltin("builtin:store") == nil && Screens.drawnBuiltin("app:desktop") == nil)
+        #expect(Screens.drawnBuiltin("builtin:orders") == nil && Screens.drawnBuiltin("app:desktop") == nil)
         let c = Catalogue()
-        #expect(c.builtinTiles.map(\.pinKey) == ["builtin:inbox", "builtin:terminal", "builtin:desktop", "builtin:settings"])
+        #expect(c.builtinTiles.map(\.pinKey) == ["builtin:store", "builtin:inbox", "builtin:shortcuts", "builtin:terminal", "builtin:desktop", "builtin:settings"])
+        #expect(c.tile("builtin:shortcuts")?.displayTitle(lang: "zh") == "快捷指令" && c.tile("builtin:store")?.displayTitle() == "App Store")
         #expect(c.tile("builtin:desktop")?.displayTitle(lang: "zh") == "远程桌面")
         #expect(c.tile("builtin:orders") == nil)
         #expect(c.settingsTile.isSettingsTile && c.tile("builtin:inbox")?.builtinID == "inbox")
