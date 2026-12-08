@@ -109,7 +109,7 @@ Service designs:
 
 Engineering notes on work done: what was measured, what was changed and why.
 
-`ios-scroll-performance.md` (the iPhone launcher's dropped frames on widget cards), `web-chat-parity.md` (a review of chat behaviour across the native Mac client, since removed, and the web panel).
+`ios-scroll-performance.md` (the iPhone launcher's dropped frames on widget cards), `web-chat-parity.md` (a review of chat behaviour across the native Mac client, since removed, and the web panel), `mutation-testing.md` (how to run `bun run mutate` and read its output).
 
 ### release/
 
@@ -135,6 +135,8 @@ Design in `docs/prices.md`.
 `test.ts` (`bun run test`: the test files across worker processes), `test-home.ts` (the test preload: every `bun test` with a temporary home), `test-env.ts` (what a hermetic test environment is), `test-home.test.ts` with `fixtures/home-probe.ts` (the guard proved from outside); docs/testing.md.
 
 The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (`bun run boundaries`: the import rules between the repository's parts, on the TypeScript parser; tested in `boundaries.test.ts`) and `local-iso-slice.grit` (a Biome rule for docs/time.md, loaded by `biome.jsonc`). Biome's config is `biome.jsonc` and knip's `knip.jsonc`, at the root.
+
+`mutate.ts` (`bun run mutate`: mutation testing, docs/dev/mutation-testing.md) with `mutate/`: `mutators.ts` (the mutation sites of a file on its syntax tree), `typecheck.ts` (whether a mutant still compiles), `graph.ts` (the import graph and the tests that reach a file), `planner.ts` (each file's sample, in a worker thread), `runner.ts` (scratch copies and one `bun test` per mutant), `report.ts` (scores and per-case kill counts), `focus.ts` (the second look at a case that killed nothing), and their tests.
 
 `agents-map.test.ts` keeps AGENTS.md's Repository Map and this file in step with the tree, and AGENTS.md under its size limit. `verify-space.test.ts` imports the verify-space skill's tests so the root `bun test` runs them.
 
