@@ -188,6 +188,8 @@ One directory per service.
 
 `guide.ts` generates the workspace `AGENTS.md` (template with a "This machine" section from `SPACE_NAME`, hostname, user and workspace path, plus the operator's `AGENTS.local.md`, written once) and links `CLAUDE.md` to it, on boot, `init` and each workspace sync, for sessions of any agent tool started by hand there.
 
+`testing-gen.ts` is for tests only: a seeded PRNG and `checkSequences`, which runs generated operation sequences against a model and the real code and shrinks a failing one; CI runs fixed seeds, `SPACE_TEST_SEEDS=N` runs seeds 1..N.
+
 `testing-golden.ts` is for tests only: `expectGolden` compares a generated file another program reads with its copy in `__golden__/` beside the test (`__golden__/ai-space.service` and `ai.space.server.plist` here, the unit and LaunchAgent `space service install` writes; `services/__golden__/`, `packages/__golden__/` for the apps' units and LaunchAgents).
 
 `testing.ts` is for tests only: what they need from the host and Windows gives differently (`removeTemp` for a scratch directory, `CAN_SYMLINK`, `WINDOWS`, `rejection` for a promise that settles on socket traffic, where `expect().rejects` would hang); a test of something Windows does not have skips itself there with a one-line reason.
@@ -231,7 +233,8 @@ Events and calls between apps (docs/events.md):
 - `consumers.ts` (external consumers: operator-made credentials stored as hashes, subscriptions, the call allowlist with body filters, revoke and rotate)
 - `prompt.ts` (the catalogue as a system-prompt section for agents)
 - `api.ts` (HTTP routes, the SSE stream, calls forwarded to a peer, `capabilityCaller`: one capability call here or on a peer, as the speech layer makes them)
-- `builtin.ts` (ai-space's own bus entry `space`: its events and the in-process capture target `space/order`).
+- `builtin.ts` (ai-space's own bus entry `space`: its events and the in-process capture target `space/order`)
+- `bus.model.test.ts` checks the bus against a reference model: seeded sequences of syncs, consumers, events, prunes, stream connects and acks, retries, http answers and clock steps, compared after every step (`SPACE_TEST_SEEDS=N` explores N seeds).
 
 ### src/space/chat/
 
