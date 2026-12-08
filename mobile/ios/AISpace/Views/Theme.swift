@@ -126,6 +126,21 @@ enum Theme {
     static var glowA: Color { Color(light: current.light.glowA, dark: current.dark.glowA) }
     static var glowB: Color { Color(light: current.light.glowB, dark: current.dark.glowB) }
     static var glowC: Color { Color(light: current.light.glowC, dark: current.dark.glowC) }
+    /// The agent tile's rings (docs/design-guidelines.md section 8): the working arc is the accent
+    /// mixed with the text (75% accent in light, 55% in dark), the waiting ring the warning amber
+    /// mixed with the text (50% in light, 70% in dark), so both follow every preset.
+    static var agentWork: Color {
+        Color(light: mix(current.light.accent, current.light.text, 0.75), dark: mix(current.dark.accent, current.dark.text, 0.55))
+    }
+    static var agentWait: Color {
+        Color(light: mix(0xF59E0B, current.light.text, 0.5), dark: mix(0xF59E0B, current.dark.text, 0.7))
+    }
+    /// `a` at `share` over `b`, as CSS color-mix in sRGB.
+    static func mix(_ a: UInt32, _ b: UInt32, _ share: Double) -> UInt32 {
+        func ch(_ v: UInt32, _ s: UInt32) -> Double { Double((v >> s) & 0xFF) }
+        func m(_ s: UInt32) -> UInt32 { UInt32((ch(a, s) * share + ch(b, s) * (1 - share)).rounded()) << s }
+        return m(16) | m(8) | m(0)
+    }
     static let hairline = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.12) : UIColor(red: 14 / 255, green: 17 / 255, blue: 22 / 255, alpha: 0.08) })
     /// `--radius` and the two radii derived from it.
     static var radius: CGFloat { current.radius(dark: isDark) }

@@ -1530,3 +1530,8 @@
 "%@ runs an older core; update it to list its tasks here." = "%@ 的 core 版本较旧，更新后才会在这里列出它的任务。";
 "No scheduled tasks." = "没有定时任务。";
 "No connection yet." = "还没有连接。";
+
+/* Library and agent rings */
+"Show" = "显示";
+"%@, working" = "%@，正在工作";
+"%@, waiting for you" = "%@，在等你";

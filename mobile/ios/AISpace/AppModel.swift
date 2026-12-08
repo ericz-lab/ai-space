@@ -176,6 +176,7 @@ final class AppModel: ObservableObject {
     private var appStores: [UUID: AppStoreStore] = [:]
     private var ordersStores: [UUID: OrdersStore] = [:]
     private var storeUpdates: [UUID: StoreUpdates] = [:]
+    private var agentRings: [UUID: AgentRingStore] = [:]
     private var welcomes: [UUID: StoreWelcome] = [:]
     /// The add-app dialog, opened from a screen's actions (src/web/AppForms.tsx `AddForm`).
     @Published var addingApp: AddAppStore?
@@ -390,6 +391,17 @@ final class AppModel: ObservableObject {
     }
 
     /// The App Store tile's badge.
+    /// The agents' states drawn as rings on the screens' tiles.
+    func agentRings(for connection: Connection) -> AgentRingStore {
+        if let s = agentRings[connection.id] { return s }
+        let s = AgentRingStore(api: loader(for: connection).api)
+        agentRings[connection.id] = s
+        return s
+    }
+
+    /// The library's filter by kind; the panel keeps it for the session, not across launches.
+    @Published var libraryFilter: LibraryFilter = .all
+
     func storeUpdates(for connection: Connection) -> StoreUpdates {
         if let s = storeUpdates[connection.id] { return s }
         let s = StoreUpdates(api: loader(for: connection).api)
@@ -611,6 +623,7 @@ final class AppModel: ObservableObject {
         appStores[connection.id] = nil
         ordersStores[connection.id] = nil
         storeUpdates[connection.id] = nil
+        agentRings[connection.id] = nil
         welcomes[connection.id] = nil
         panels[connection.id]?.stop()
         panels[connection.id] = nil
@@ -683,6 +696,7 @@ final class AppModel: ObservableObject {
         ordersStores[id] = nil
         UserDefaults.standard.removeObject(forKey: "orders-seen:\(id.uuidString)")
         storeUpdates[id] = nil
+        agentRings[id] = nil
         welcomes[id] = nil
         icons[id]?.clear()
         // A Space can be removed before its icon store has been opened in this launch.

@@ -37,6 +37,10 @@ struct HomeView: View {
                         self.screen(screen, catalogue, layout)
                     }
                 }
+                .background {
+                    AgentRingPoller(model: model, pager: model.pager, rings: model.agentRings(for: connection), screenID: screenID,
+                                    wanted: AgentRings.wanted(screens.first { $0.id == screenID }?.items ?? [], catalogue: loader.catalogue))
+                }
             } else {
                 page(spacing: 12) { layout in
                     if let catalogue = loader.catalogue { library(catalogue, layout) }
@@ -154,24 +158,31 @@ struct HomeView: View {
     @ViewBuilder private func library(_ catalogue: Catalogue, _ layout: TileLayout) -> some View {
         let query = model.query
         // The panel's built-in tiles follow the apps in their section (src/web/Library.tsx).
-        let apps = CatalogueSearch.filter(catalogue.apps + catalogue.builtinTiles, query: query)
-        let agents = CatalogueSearch.filter(catalogue.agents, query: query)
-        let widgets = catalogue.widgets.filter { CatalogueSearch.matches(Catalogue.entry($0), query: query) }
+        let allApps = CatalogueSearch.filter(catalogue.apps + catalogue.builtinTiles, query: query)
+        let allAgents = CatalogueSearch.filter(catalogue.agents, query: query)
+        let allWidgets = catalogue.widgets.filter { CatalogueSearch.matches(Catalogue.entry($0), query: query) }
+        let filter = model.libraryFilter
+        let apps = filter.shows(.app) ? allApps : []
+        let agents = filter.shows(.agent) ? allAgents : []
+        let widgets = filter.shows(.widget) ? allWidgets : []
 
+        LibraryChips(model: model, counts: LibraryFilter.counts(apps: allApps.count, agents: allAgents.count, widgets: allWidgets.count))
         if !apps.isEmpty {
-            heading("Apps", first: true)
+            if filter.titled { heading("Apps", first: true) }
             grid(apps, catalogue, layout, on: nil)
         }
         if !agents.isEmpty {
-            heading("Agents", first: apps.isEmpty)
+            if filter.titled { heading("Agents", first: apps.isEmpty) }
             grid(agents, catalogue, layout, on: nil)
         }
         if !widgets.isEmpty {
-            heading("Widgets", first: apps.isEmpty && agents.isEmpty)
+            if filter.titled { heading("Widgets", first: apps.isEmpty && agents.isEmpty) }
             ForEach(widgets) { widgetCard($0, on: nil) }
         }
         if apps.isEmpty && agents.isEmpty && widgets.isEmpty {
-            if query.isEmpty {
+            if query.isEmpty && filter != .all {
+                ContentUnavailableView("Nothing here yet", systemImage: "line.3.horizontal.decrease.circle")
+            } else if query.isEmpty {
                 ContentUnavailableView("Nothing here yet", systemImage: "square.grid.2x2",
                                        description: Text("This Space has no apps with a page. Add one on the panel."))
             } else {
@@ -198,9 +209,16 @@ struct HomeView: View {
         ForEach(rows, id: \.first!.id) { row in
             LazyVGrid(columns: layout.columns, alignment: .leading) {
                 ForEach(row) { entry in
-                    EntryTile(entry: current(entry), icons: icons, peer: catalogue.peer(entry.peer),
-                              updates: entry.builtinID == "store" ? model.storeUpdates(for: connection) : nil) {
-                        if let id = entry.builtinID { model.openBuiltin(id) } else { model.open(entry) }
+                    let updates = entry.builtinID == "store" ? model.storeUpdates(for: connection) : nil
+                    let action = { if let id = entry.builtinID { model.openBuiltin(id) } else { model.open(entry) } }
+                    Group {
+                        // The rings are the screens' only: library cards do not show an agent's state.
+                        if screen != nil, entry.kind == .agent {
+                            ScreenTile(entry: current(entry), icons: icons, peer: catalogue.peer(entry.peer), updates: updates,
+                                       rings: model.agentRings(for: connection), action: action)
+                        } else {
+                            EntryTile(entry: current(entry), icons: icons, peer: catalogue.peer(entry.peer), updates: updates, action: action)
+                        }
                     }
                         .contextMenu { menu(entry, on: screen) }
                 }
@@ -273,6 +291,70 @@ struct HomeView: View {
         }
     }
 
+}
+
+/// The library's filter by kind, as the panel's chips: All, Apps, Agents, Widgets, each with the
+/// count the search leaves.
+private struct LibraryChips: View {
+    @ObservedObject var model: AppModel
+    let counts: [LibraryFilter: Int]
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(LibraryFilter.allCases) { f in
+                    let on = model.libraryFilter == f
+                    Button { model.libraryFilter = f } label: {
+                        HStack(spacing: 6) {
+                            Text(title(f)).font(.subheadline.weight(.medium))
+                            Text(verbatim: "\(counts[f] ?? 0)").font(.caption.weight(.semibold)).monospacedDigit()
+                                .foregroundStyle(on ? Color.white.opacity(0.85) : Color.secondary)
+                        }
+                        .foregroundStyle(on ? Color.white : Theme.text)
+                        .padding(.horizontal, 14).frame(height: 34)
+                        .background { if on { Capsule().fill(Theme.accent) } else { Capsule().fill(.regularMaterial) } }
+                        .overlay(Capsule().strokeBorder(on ? Color.clear : Theme.hairline))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .scrollClipDisabled()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text("Show"))
+    }
+
+    private func title(_ f: LibraryFilter) -> LocalizedStringKey {
+        switch f {
+        case .all: return "All"
+        case .app: return "Apps"
+        case .agent: return "Agents"
+        case .widget: return "Widgets"
+        }
+    }
+}
+
+/// Reads the agents' states every 4 seconds while this screen is the page on show, nothing covers
+/// it, the app is in front and the screen holds a local agent (docs/panel.md#agent-state).
+private struct AgentRingPoller: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var pager: PagerPosition
+    let rings: AgentRingStore
+    let screenID: String
+    let wanted: Bool
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        let active = wanted && phase == .active && pager.id == screenID && model.page == nil && model.hubPage == nil
+            && !model.showingSettings && !model.showingWebPanel
+        Color.clear.task(id: active) {
+            guard active else { return }
+            await rings.poll()
+        }
+    }
 }
 
 /// A page's tile columns, as many as fit the width, and the spacing of the stack the tile rows are rows of.

@@ -57,6 +57,8 @@ struct EntryTile: View {
     let peer: PeerStatus?
     /// The App Store tile's count of apps with an update.
     var updates: StoreUpdates? = nil
+    /// An agent's state as a ring around its avatar, on the screens' tiles only.
+    var ring: AgentRing? = nil
     let action: () -> Void
     @Environment(\.colorScheme) private var scheme
 
@@ -66,6 +68,7 @@ struct EntryTile: View {
         Button(action: action) {
             VStack(spacing: 6) {
                 EntryIcon(icon: entry.icon, fallback: entry.fallbackSymbol, icons: icons, isRound: entry.kind == .agent)
+                    .overlay { if let ring { AgentRingView(ring: ring) } }
                     .overlay(alignment: .topTrailing) { badge.offset(x: 4, y: -4) }
                     .overlay(alignment: .topTrailing) { if let updates { CountBadge(updates: updates).offset(x: 6, y: -6) } }
                     .opacity(dimmed ? 0.5 : 1)
@@ -86,7 +89,7 @@ struct EntryTile: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: entry.displayTitle()))
+        .accessibilityLabel(Text(verbatim: AgentRings.label(entry.displayTitle(), ring)))
         .accessibilityValue(Text(stateLabel))
         .accessibilityAddTraits(.isButton)
     }
@@ -129,6 +132,50 @@ struct EntryTile: View {
         Image(systemName: name).font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
             .frame(width: 18, height: 18).background(Color.gray, in: Circle())
             .overlay(Circle().strokeBorder(Theme.solid, lineWidth: 2))
+    }
+}
+
+/// The ring around a working or waiting agent's avatar, 7 pt outside it, taking no layout: an arc
+/// fading in from a transparent tail that orbits once every 1.8 s while the agent works (still
+/// under Reduce Motion), a still dashed ring while it waits for the person.
+struct AgentRingView: View {
+    let ring: AgentRing
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            switch ring {
+            case .waiting:
+                Circle().strokeBorder(Theme.agentWait, style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+            case .working:
+                TimelineView(.animation(paused: reduceMotion)) { context in
+                    let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8
+                    Circle().trim(from: 0, to: 130.0 / 360)
+                        .stroke(AngularGradient(colors: [Theme.agentWork.opacity(0), Theme.agentWork], center: .center,
+                                                startAngle: .degrees(0), endAngle: .degrees(130)),
+                                style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .padding(1.5)
+                        .rotationEffect(.degrees(reduceMotion ? 0 : turn * 360))
+                }
+            }
+        }
+        .padding(-7)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A tile on a screen: an agent's carries the ring of its state, read by the ring store.
+struct ScreenTile: View {
+    let entry: CatalogueEntry
+    let icons: IconStore
+    let peer: PeerStatus?
+    var updates: StoreUpdates? = nil
+    @ObservedObject var rings: AgentRingStore
+    let action: () -> Void
+
+    var body: some View {
+        EntryTile(entry: entry, icons: icons, peer: peer, updates: updates, ring: rings.ring(entry), action: action)
     }
 }
 
