@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,17 +89,17 @@ internal fun statusHeadRows(report: StatusReport?, space: SpaceSettings?, peers:
     if (space != null) {
         rows += SettingsRow("summary", content = {
             val parts = ArrayList<String>()
-            parts += stringResource(R.string.status_count_services, space.services.size)
-            if (space.backups.isNotEmpty()) parts += stringResource(R.string.status_count_backups, space.backups.size)
-            if (peers.isNotEmpty()) parts += stringResource(R.string.status_count_peers, peers.size)
-            report?.mesh?.let { parts += stringResource(R.string.status_count_mesh, it.all.size) }
-            report?.runtimes?.cells?.size?.takeIf { it > 0 }?.let { parts += stringResource(R.string.status_count_runtimes, it) }
-            report?.speech?.providers?.size?.takeIf { it > 0 }?.let { parts += stringResource(R.string.status_count_speech, it) }
+            parts += pluralStringResource(R.plurals.status_count_services, space.services.size, space.services.size)
+            if (space.backups.isNotEmpty()) parts += pluralStringResource(R.plurals.status_count_backups, space.backups.size, space.backups.size)
+            if (peers.isNotEmpty()) parts += pluralStringResource(R.plurals.status_count_peers, peers.size, peers.size)
+            report?.mesh?.let { parts += pluralStringResource(R.plurals.status_count_mesh, it.all.size, it.all.size) }
+            report?.runtimes?.cells?.size?.takeIf { it > 0 }?.let { parts += pluralStringResource(R.plurals.status_count_runtimes, it, it) }
+            report?.speech?.providers?.size?.takeIf { it > 0 }?.let { parts += pluralStringResource(R.plurals.status_count_speech, it, it) }
             val problems = StatusReport.problems(space, peers.count { it.isOffline }, report)
             Text(parts.joinToString(" · "), style = HomeType.footnote, color = AiTheme.tokens.text, modifier = Modifier.weight(1f))
             Dot(if (problems > 0) StatusTone.down else StatusTone.ok)
             Text(
-                if (problems > 0) stringResource(R.string.status_issues, problems) else stringResource(R.string.status_all_ok),
+                if (problems > 0) pluralStringResource(R.plurals.status_issues, problems, problems) else stringResource(R.string.status_all_ok),
                 style = HomeType.subheadline, color = AiTheme.tokens.secondaryText, maxLines = 1,
             )
         })

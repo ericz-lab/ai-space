@@ -3,13 +3,27 @@
 <resources>
     <string name="status_uptime">本次已运行 %1$s · 自 %3$s 起累计 %2$s</string>
     <string name="status_all_ok">全部正常</string>
-    <string name="status_issues">%1$d 项异常</string>
-    <string name="status_count_services">%1$d 个服务</string>
-    <string name="status_count_backups">%1$d 个备份</string>
-    <string name="status_count_peers">%1$d 个对等节点</string>
-    <string name="status_count_mesh">%1$d 个内网节点</string>
-    <string name="status_count_runtimes">%1$d 个运行时</string>
-    <string name="status_count_speech">%1$d 个语音供应者</string>
+    <plurals name="status_issues">
+        <item quantity="other">%1$d 项异常</item>
+    </plurals>
+    <plurals name="status_count_services">
+        <item quantity="other">%1$d 个服务</item>
+    </plurals>
+    <plurals name="status_count_backups">
+        <item quantity="other">%1$d 个备份</item>
+    </plurals>
+    <plurals name="status_count_peers">
+        <item quantity="other">%1$d 个对等节点</item>
+    </plurals>
+    <plurals name="status_count_mesh">
+        <item quantity="other">%1$d 个内网节点</item>
+    </plurals>
+    <plurals name="status_count_runtimes">
+        <item quantity="other">%1$d 个运行时</item>
+    </plurals>
+    <plurals name="status_count_speech">
+        <item quantity="other">%1$d 个语音供应者</item>
+    </plurals>
     <string name="status_up">正常</string>
 
     <string name="status_peer_legacy">旧通道</string>

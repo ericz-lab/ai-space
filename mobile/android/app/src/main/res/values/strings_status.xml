@@ -3,13 +3,34 @@
 <resources>
     <string name="status_uptime">Running for %1$s · %2$s in all since %3$s</string>
     <string name="status_all_ok">all ok</string>
-    <string name="status_issues">%1$d issues</string>
-    <string name="status_count_services">%1$d services</string>
-    <string name="status_count_backups">%1$d backups</string>
-    <string name="status_count_peers">%1$d peers</string>
-    <string name="status_count_mesh">%1$d mesh nodes</string>
-    <string name="status_count_runtimes">%1$d runtimes</string>
-    <string name="status_count_speech">%1$d speech providers</string>
+    <plurals name="status_issues">
+        <item quantity="one">%1$d issue</item>
+        <item quantity="other">%1$d issues</item>
+    </plurals>
+    <plurals name="status_count_services">
+        <item quantity="one">%1$d service</item>
+        <item quantity="other">%1$d services</item>
+    </plurals>
+    <plurals name="status_count_backups">
+        <item quantity="one">%1$d backup</item>
+        <item quantity="other">%1$d backups</item>
+    </plurals>
+    <plurals name="status_count_peers">
+        <item quantity="one">%1$d peer</item>
+        <item quantity="other">%1$d peers</item>
+    </plurals>
+    <plurals name="status_count_mesh">
+        <item quantity="one">%1$d mesh node</item>
+        <item quantity="other">%1$d mesh nodes</item>
+    </plurals>
+    <plurals name="status_count_runtimes">
+        <item quantity="one">%1$d runtime</item>
+        <item quantity="other">%1$d runtimes</item>
+    </plurals>
+    <plurals name="status_count_speech">
+        <item quantity="one">%1$d speech provider</item>
+        <item quantity="other">%1$d speech providers</item>
+    </plurals>
     <string name="status_up">up</string>
 
     <string name="status_peer_legacy">legacy</string>
