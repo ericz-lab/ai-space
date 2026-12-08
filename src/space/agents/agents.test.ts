@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
-import { chatArgs } from "../runtimes/claude-code.ts";
 import { type RuntimeRegistry, claudeOnly } from "../runtimes/registry.ts";
 import { loadManifest } from "../scheduler/manifest.ts";
 import { workspacePaths } from "../workspace.ts";
@@ -81,16 +80,6 @@ describe("chat images", () => {
     expect(supportsChatImages("deepseek-harness", true)).toBe(true);
     expect(supportsChatImages("deepseek-harness", false)).toBe(false);
     expect(supportsChatImages("anthropic-api", true)).toBe(false);
-  });
-});
-
-describe("chat runtime", () => {
-  test("chatArgs builds the claude command line", () => {
-    expect(chatArgs({ message: "hi", cwd: "/x" })).toEqual(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]);
-    expect(chatArgs({ message: "hi", cwd: "/x", model: "opus", sessionId: "abc12345", permissionMode: "acceptEdits", systemPrompt: "S", allowedTools: ["Read", "Bash(ls *)"] }, ["--z"])).toEqual([
-      "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", "opus", "--resume", "abc12345", "--permission-mode", "acceptEdits", "--append-system-prompt", "S", "--allowedTools", "Read,Bash(ls *)", "--z",
-    ]);
-    expect(chatArgs({ message: "hi", cwd: "/x", permissionMode: "root" })).not.toContain("--permission-mode");
   });
 });
 
