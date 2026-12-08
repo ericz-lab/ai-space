@@ -1,0 +1,155 @@
+import { describe, expect, test } from "bun:test";
+import {
+  type DeskStatus,
+  type Machine,
+  DEFAULT_PREFS,
+  PREFS_KEY,
+  clipText,
+  connectable,
+  encoderName,
+  fmtRate,
+  isMacViewer,
+  loadPrefs,
+  machineState,
+  mapKeyCode,
+  mergeRecent,
+  offersMetaAsCtrl,
+  pictureSize,
+  reasonKey,
+  savePrefs,
+  whereKey,
+} from "./desktop-rules.ts";
+
+const st = (patch: Partial<DeskStatus> = {}): DeskStatus => ({ enabled: true, modes: ["video", "pictures"], missing: [], viewOnly: false, passphrase: false, machines: [], ...patch });
+const m = (patch: Partial<Machine> = {}): Machine => ({ name: "box", enabled: true, health: "ok", ...patch });
+
+describe("a machine's state", () => {
+  test("down beats everything, then a system without a host, then off", () => {
+    expect(machineState(m({ health: "down", enabled: true }), st())).toBe("down");
+    expect(machineState(m({ enabled: false }), st({ enabled: false, missing: ["no desktop host for darwin yet (Linux first, docs/desktop.md#rollout)"] }))).toBe("unsupported");
+    expect(machineState(m({ enabled: false }))).toBe("off");
+    expect(machineState(m({ enabled: false }), st({ enabled: false, probing: true }))).toBe("checking");
+  });
+  test("a locked screen says whether the host unlocks it, and still connects", () => {
+    expect(machineState(m(), st({ locked: true, unlock: true }))).toBe("lockedAuto");
+    expect(machineState(m(), st({ locked: true }))).toBe("lockedManual");
+    expect(machineState(m(), st({ locked: false }))).toBe("ready");
+    expect(machineState(m(), st({ locked: null }))).toBe("ready");
+    // A peer whose status did not answer: the machine list's word stands.
+    expect(machineState(m({ peer: "box" }))).toBe("ready");
+    expect(connectable("lockedManual")).toBe(true);
+    expect(connectable("off")).toBe(false);
+    expect(connectable("unsupported")).toBe(false);
+  });
+  test("where a machine is", () => {
+    expect(whereKey(m())).toBe("desk.where.local");
+    expect(whereKey(m({ peer: "a", link: "mesh-direct" }))).toBe("desk.where.direct");
+    expect(whereKey(m({ peer: "a", link: "mesh-relay" }))).toBe("desk.where.relay");
+    expect(whereKey(m({ peer: "a", link: "hub" }))).toBe("desk.where.hub");
+    expect(whereKey(m({ peer: "a" }))).toBeUndefined();
+  });
+});
+
+describe("end reasons in words", () => {
+  test("known reasons have their own sentence", () => {
+    for (const [r, k] of [
+      ["idle", "desk.why.idle"],
+      ["killed", "desk.why.killed"],
+      ["shutdown", "desk.why.shutdown"],
+      ["closed", "desk.why.closed"],
+      ["screen locked", "desk.why.locked"],
+      ["screen locked: unlock failed", "desk.why.unlockFailed"],
+      ["locked by the viewer", "desk.why.lockedByViewer"],
+      ["the sharing dialog was declined", "desk.why.declined"],
+      ["nobody answered the sharing dialog", "desk.why.noAnswer"],
+    ] as const)
+      expect(reasonKey(r)).toEqual({ key: k });
+  });
+  test("the helper's and the portal's words ride along; unknown ones are shown as they are", () => {
+    expect(reasonKey("helper exited with 1")).toEqual({ key: "desk.why.helper", detail: "helper exited with 1" });
+    expect(reasonKey("helper: no pipewire")).toEqual({ key: "desk.why.helper", detail: "helper: no pipewire" });
+    expect(reasonKey("the portal refused: 2")).toEqual({ key: "desk.why.portal", detail: "the portal refused: 2" });
+    expect(reasonKey("HTTP 502")).toEqual({ key: "desk.why.unknown", detail: "HTTP 502" });
+    expect(reasonKey(undefined)).toEqual({ key: "desk.why.unknown" });
+  });
+});
+
+test("recent rows of every machine, newest first, six at most, a repeat once", () => {
+  const row = (id: string, startedAt: number) => ({ id, startedAt, path: "local", mode: "video", agent: "", frames: 0, bytes: 0 });
+  const rows = mergeRecent([
+    { machine: "mac", recent: [row("a", 5), row("b", 1)] },
+    { machine: "ubuntu", recent: [row("c", 9), row("d", 3), row("e", 2), row("f", 8), row("c", 9)] },
+    { machine: "off" },
+  ]);
+  expect(rows.map((r) => `${r.machine}/${r.id}`)).toEqual(["ubuntu/c", "ubuntu/f", "mac/a", "ubuntu/d", "ubuntu/e", "mac/b"]);
+  expect(mergeRecent([{ machine: "x", recent: [row("a", 1), row("b", 2)] }], 1)).toHaveLength(1);
+});
+
+describe("keys", () => {
+  test("a Mac viewer, by userAgentData, platform or the user agent", () => {
+    expect(isMacViewer({ userAgentData: { platform: "macOS" } })).toBe(true);
+    expect(isMacViewer({ platform: "MacIntel" })).toBe(true);
+    expect(isMacViewer({ platform: "Linux x86_64" })).toBe(false);
+    expect(isMacViewer({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" })).toBe(true);
+    expect(isMacViewer(undefined)).toBe(false);
+  });
+  test("⌘ as Ctrl is offered to a Mac viewer of a host that is not a Mac", () => {
+    expect(offersMetaAsCtrl(true, "linux")).toBe(true);
+    expect(offersMetaAsCtrl(true, undefined)).toBe(true);
+    expect(offersMetaAsCtrl(true, "darwin")).toBe(false);
+    expect(offersMetaAsCtrl(false, "linux")).toBe(false);
+  });
+  test("the Command keys become the Control keys only when asked", () => {
+    expect(mapKeyCode("MetaLeft", true)).toBe("ControlLeft");
+    expect(mapKeyCode("MetaRight", true)).toBe("ControlRight");
+    expect(mapKeyCode("KeyC", true)).toBe("KeyC");
+    expect(mapKeyCode("MetaLeft", false)).toBe("MetaLeft");
+  });
+  test("pasted text is cut at 2000 characters, by character not by UTF-16 unit", () => {
+    expect(clipText("hello")).toEqual({ text: "hello", cut: false });
+    const long = "字".repeat(2500);
+    const c = clipText(long);
+    expect(c.cut).toBe(true);
+    expect([...c.text]).toHaveLength(2000);
+    expect(clipText("😀".repeat(2000)).cut).toBe(false);
+  });
+});
+
+test("the picture's size on the stage in each scale", () => {
+  const stage = { w: 1000, h: 800 };
+  expect(pictureSize(stage, { w: 1920, h: 1200 }, "fit")).toEqual({ w: 1000, h: 625 });
+  // Fit never enlarges; fill does.
+  expect(pictureSize(stage, { w: 640, h: 400 }, "fit")).toEqual({ w: 640, h: 400 });
+  expect(pictureSize(stage, { w: 640, h: 400 }, "fill")).toEqual({ w: 1000, h: 625 });
+  expect(pictureSize(stage, { w: 1920, h: 1200 }, "native")).toEqual({ w: 1920, h: 1200 });
+  expect(pictureSize(stage, { w: 0, h: 0 }, "fit")).toEqual({ w: 0, h: 0 });
+});
+
+test("numbers and names", () => {
+  expect(fmtRate(1234)).toBe("1.2 Mbit/s");
+  expect(fmtRate(640)).toBe("640 kbit/s");
+  expect(encoderName("x264enc")).toBe("x264");
+  expect(encoderName(null)).toBe("");
+});
+
+describe("remembered choices", () => {
+  const mem = () => {
+    const m = new Map<string, string>();
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), m };
+  };
+  test("per machine, defaults for anything missing or wrong", () => {
+    const s = mem();
+    expect(loadPrefs(s, "a")).toEqual(DEFAULT_PREFS);
+    savePrefs(s, "a", { ...DEFAULT_PREFS, quality: "smooth", scale: "native" });
+    savePrefs(s, "b", { ...DEFAULT_PREFS, viewOnly: true });
+    expect(loadPrefs(s, "a")).toMatchObject({ quality: "smooth", scale: "native", viewOnly: false });
+    expect(loadPrefs(s, "b").viewOnly).toBe(true);
+    s.m.set(PREFS_KEY, JSON.stringify({ a: { quality: "ultra", scale: 3, stats: "yes" } }));
+    expect(loadPrefs(s, "a")).toEqual(DEFAULT_PREFS);
+    s.m.set(PREFS_KEY, "{not json");
+    expect(loadPrefs(s, "a")).toEqual(DEFAULT_PREFS);
+    savePrefs(s, "a", DEFAULT_PREFS);
+    expect(loadPrefs(s, "a")).toEqual(DEFAULT_PREFS);
+    expect(loadPrefs(undefined, "a")).toEqual(DEFAULT_PREFS);
+  });
+});

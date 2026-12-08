@@ -784,18 +784,204 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 .term-pane .xterm { height: 100%; }
 .term-state { position: absolute; right: 10px; top: 8px; font-size: 11px; color: var(--muted); }
 .term-note { flex: none; margin: 0; padding: 6px 14px calc(8px + env(safe-area-inset-bottom)); font-size: 11px; color: var(--muted); }
-/* The desktop window (Desktop.tsx): the terminal's frame, wider, a black ground and the screen fitted inside it. */
-.term.desk { width: min(1280px, 96vw); height: min(88vh, 900px); }
-.desk-body {
-  position: relative; flex: 1; min-height: 0; margin: 6px 12px 0; border-radius: 12px; overflow: hidden;
-  background: #000; border: 1px solid var(--hairline); display: flex; align-items: center; justify-content: center;
+/* The Remote Desktop window (Desktop.tsx, DesktopViews.tsx), modelled on RustDesk: a home of machine
+   cards and recent sessions, then a session where the picture owns the window and a floating pill
+   at the top holds the controls. The stage is dark in both themes (it frames a screen); the cards,
+   menus and pill follow the panel's theme. */
+/* Opaque: the launcher must not show through a page of cards to read. */
+.term.desk { width: min(1080px, 96vw); height: min(86vh, 860px); background: linear-gradient(var(--panel), var(--panel)), var(--bg); }
+.term.desk.in-session { width: min(1440px, 97vw); height: min(92vh, 1000px); background: #0b0d12; }
+.desk-home { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.desk-head .desk-x { margin-left: auto; }
+.desk-ico { display: block; flex: none; }
+.desk-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 24px 18px; display: flex; flex-direction: column; gap: 28px; }
+.desk-scroll > * { flex: none; }
+.desk-scroll section + section { margin-top: 0; }
+.desk-h { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 12px; }
+.desk-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 14px; }
+.desk-card {
+  position: relative; display: flex; flex-direction: column; gap: 10px; padding: 16px; min-height: 150px;
+  border-radius: var(--radius-md); border: 1px solid var(--hairline); background: color-mix(in srgb, var(--text) 3%, var(--panel));
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 }
-.desk-body:fullscreen { margin: 0; border: 0; border-radius: 0; }
-.desk-body .task-note { position: absolute; left: 0; right: 0; top: 0; z-index: 1; color: #d1d5db; }
-.desk-body .task-note.err { color: var(--danger); }
-/* Its own aspect kept by max-width and max-height; pointer fractions are read from its box. */
-.desk-canvas { display: block; max-width: 100%; max-height: 100%; outline: none; cursor: default; touch-action: none; }
-.desk-canvas.hidden { visibility: hidden; position: absolute; }
+.desk-card.can { cursor: pointer; }
+.desk-card.can:hover { border-color: color-mix(in srgb, var(--text) 20%, transparent); box-shadow: var(--shadow); transform: translateY(-1px); }
+.desk-card:is([data-state="off"], [data-state="unsupported"], [data-state="down"], [data-state="checking"]) .desk-os { opacity: 0.55; }
+.desk-card-top { display: flex; align-items: center; gap: 12px; }
+.desk-os { width: 44px; height: 44px; flex: none; border-radius: 12px; display: grid; place-items: center; background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text); }
+.desk-card-id { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+.desk-card-id b { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-card-id span { font-size: 12px; color: var(--muted); font-weight: 400; }
+.desk-card-opts { position: relative; align-self: flex-start; }
+.chat-hbtn.desk-more { border-color: transparent; background: none; width: 30px; height: 30px; }
+.chat-hbtn.desk-more:hover, .chat-hbtn.desk-more[aria-expanded="true"] { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.desk-state { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; line-height: 1.4; }
+.desk-state i, .desk-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: rgba(120, 120, 128, 0.6); }
+:is(.desk-state, .desk-dot).tone-ok i, .desk-dot.tone-ok { background: var(--success); }
+:is(.desk-state, .desk-dot).tone-warn i, .desk-dot.tone-warn { background: var(--warning); }
+:is(.desk-state, .desk-dot).tone-bad i, .desk-dot.tone-bad { background: var(--danger); }
+.desk-state.tone-idle, .desk-state.tone-bad { color: var(--muted); }
+.desk-tag { margin-left: auto; font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--muted); white-space: nowrap; }
+.desk-card-note { font-size: 12px; color: var(--muted); line-height: 1.5; font-weight: 400; }
+.desk-howto { font-size: 12px; font-weight: 400; }
+.desk-howto summary { display: inline-flex; align-items: center; gap: 4px; color: var(--link); cursor: pointer; font-weight: 500; list-style: none; border-radius: 6px; }
+.desk-howto summary::-webkit-details-marker { display: none; }
+.desk-howto summary::after { content: ""; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-1px) rotate(45deg); margin-left: 3px; transition: transform 0.15s ease; }
+.desk-howto[open] summary::after { transform: translateY(1px) rotate(-135deg); }
+.desk-howto summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.desk-howto p { color: var(--muted); line-height: 1.5; margin-top: 8px; }
+.desk-code { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding: 4px 4px 4px 10px; border-radius: 8px; background: var(--code-bg); }
+.desk-code code { flex: 1; min-width: 0; font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap: anywhere; color: var(--text); }
+.chat-hbtn.desk-copy { width: 26px; height: 26px; border-color: transparent; background: none; }
+.desk-missing { margin: 4px 0 0; padding-left: 16px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+.desk-card-foot { margin-top: auto; display: flex; justify-content: flex-end; }
+.desk-connect { padding: 6px 20px; font-size: 13px; font-weight: 600; }
+.desk-connect:focus-visible, .desk-rrow:focus-visible, .desk-sheet .btn2:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.desk-recent { list-style: none; margin: 0; padding: 0; border: 1px solid var(--hairline); border-radius: 12px; overflow: hidden; }
+.desk-recent li + li { border-top: 1px solid var(--hairline); }
+.desk-rrow {
+  display: grid; grid-template-columns: 32px minmax(0, 1fr) minmax(0, 1.6fr); align-items: center; gap: 12px; width: 100%;
+  padding: 10px 14px; border: 0; background: none; color: var(--text); text-align: left; font: inherit; cursor: pointer;
+}
+.desk-rrow:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.desk-rrow:disabled { cursor: default; }
+.desk-rrow:disabled .desk-ros { opacity: 0.55; }
+.desk-ros { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: color-mix(in srgb, var(--text) 6%, transparent); }
+.desk-rmain { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
+.desk-rmain b { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-rmeta { font-size: 12px; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.desk-rwhy { font-size: 13px; color: var(--muted); font-weight: 400; line-height: 1.4; }
+.desk-quiet { font-size: 13px; color: var(--muted); font-weight: 400; }
+.desk-foot { margin-top: auto; font-size: 12px; color: var(--muted); font-weight: 400; line-height: 1.5; }
+.desk-banner { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--hairline); background: color-mix(in srgb, var(--text) 4%, transparent); font-size: 13px; font-weight: 400; color: var(--muted); line-height: 1.5; }
+.desk-banner > .desk-ico { color: var(--text); margin-top: 2px; }
+.desk-banner-title { color: var(--text); font-weight: 600; font-size: 14px; margin-bottom: 2px; }
+.desk-banner.err { align-items: center; justify-content: space-between; border-color: color-mix(in srgb, var(--danger) 40%, transparent); color: var(--danger); }
+.desk-banner.err .btn2 { flex: none; padding: 5px 14px; font-size: 13px; }
+.desk-loading { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 64px 0; color: var(--muted); font-size: 13px; }
+.desk-spin { display: inline-block; flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 22%, transparent); border-top-color: currentColor; animation: desk-spin 0.8s linear infinite; }
+.desk-spin.lg { width: 30px; height: 30px; border-width: 3px; color: var(--text); margin-bottom: 4px; }
+.desk-spin.sm { width: 12px; height: 12px; }
+@keyframes desk-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .desk-spin { animation: none; border-top-color: color-mix(in srgb, currentColor 22%, transparent); border-right-color: currentColor; } }
+
+/* Menus: a card's options and the toolbar's Display and Keyboard. A reading surface, not glass:
+   they open over the picture. */
+.desk-menu {
+  position: absolute; z-index: 30; width: max-content; min-width: 220px; max-width: min(320px, calc(100vw - 24px));
+  max-height: min(70vh, 560px); overflow-y: auto; overscroll-behavior: contain; padding: 6px;
+  border-radius: 12px; background: linear-gradient(var(--panel), var(--panel)), var(--bg); border: 1px solid var(--hairline); color: var(--text);
+  box-shadow: 0 14px 44px rgba(0, 0, 0, 0.28); animation: fadeIn 0.15s ease; cursor: default;
+}
+@media (prefers-reduced-motion: reduce) { .desk-menu { animation: none; } }
+.desk-card-menu { right: 0; top: calc(100% + 6px); }
+.desk-mg + .desk-mg { margin-top: 2px; border-top: 1px solid var(--hairline); padding-top: 2px; }
+.desk-mg-label { font-size: 11px; font-weight: 600; color: var(--muted); padding: 8px 10px 4px 30px; }
+.desk-mi {
+  display: flex; align-items: flex-start; gap: 6px; width: 100%; padding: 7px 12px 7px 8px; border: 0; background: none;
+  border-radius: 8px; color: var(--text); font: inherit; font-size: 13px; font-weight: 500; line-height: 1.4; text-align: left; cursor: pointer;
+}
+.desk-mi:hover:not(:disabled), .desk-mi:focus-visible { background: color-mix(in srgb, var(--text) 8%, transparent); outline: none; }
+.desk-mi:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+.desk-mi:disabled { opacity: 0.55; cursor: default; }
+.desk-mi[aria-checked="true"] { font-weight: 600; }
+.desk-mi-mark { width: 16px; height: 19px; flex: none; display: grid; place-items: center; color: var(--accent); }
+.desk-mi-text { display: flex; flex-direction: column; min-width: 0; }
+.desk-mi-text small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.desk-msep { height: 1px; background: var(--hairline); margin: 4px 2px; }
+
+/* A session. The canvas's CSS box is the drawn picture (sized by pictureSize in desktop-rules.ts,
+   never object-fit), so pointer fractions read from its rect are right in every scale. */
+.desk-session { position: relative; flex: 1; min-height: 0; background: #0b0d12; color-scheme: dark; overflow: hidden; }
+.desk-session:fullscreen { background: #000; }
+.desk-stage { position: absolute; inset: 0; display: flex; overflow: hidden; }
+.desk-stage.scale-native { overflow: auto; }
+.desk-canvas { display: block; flex: none; margin: auto; outline: none; touch-action: none; background: #000; transition: opacity 0.2s ease; }
+.desk-canvas.hidden { visibility: hidden; }
+.desk-canvas.input { cursor: crosshair; }
+.desk-stage.dim .desk-canvas { opacity: 0.3; }
+/* Spans the stage so the pill can take all its width; only the pill and the handle take the pointer. */
+.desk-bar { position: absolute; top: 10px; left: 8px; right: 8px; z-index: 10; display: flex; justify-content: center; pointer-events: none; transition: transform 0.2s ease, opacity 0.2s ease; }
+.desk-bar > * { pointer-events: auto; }
+.desk-bar.away { transform: translateY(calc(-100% - 14px)); opacity: 0; }
+.desk-bar.away > * { pointer-events: none; }
+.desk-bar:has(.desk-handle) { top: 0; }
+.desk-pill {
+  display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 999px; max-width: 100%;
+  background: color-mix(in srgb, var(--panel) 92%, transparent); -webkit-backdrop-filter: blur(14px) saturate(160%); backdrop-filter: blur(14px) saturate(160%);
+  border: 1px solid var(--glass-border); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35); color: var(--text);
+  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+}
+.desk-pill::-webkit-scrollbar { display: none; }
+.desk-pill-id { display: flex; align-items: center; gap: 8px; padding: 0 8px 0 12px; font-size: 13px; white-space: nowrap; min-width: 0; flex: none; }
+.desk-pill-id b { font-weight: 600; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.desk-delay { color: var(--muted); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.desk-sep { width: 1px; height: 20px; background: var(--hairline); margin: 0 4px; flex: none; }
+.desk-tb {
+  flex: none; height: 34px; min-width: 34px; padding: 0 8px; border-radius: 999px; border: 0; background: none; color: var(--text);
+  display: inline-flex; align-items: center; justify-content: center; gap: 2px; cursor: pointer; transition: background 0.15s ease;
+}
+.desk-tb.menu { padding: 0 6px 0 9px; }
+.desk-tb-caret { display: inline-flex; opacity: 0.6; }
+.desk-tb:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 9%, transparent); }
+.desk-tb[aria-expanded="true"], .desk-tb.on { background: color-mix(in srgb, var(--text) 13%, transparent); }
+.desk-tb.on { color: var(--accent); }
+.desk-tb:disabled { opacity: 0.4; cursor: default; }
+.desk-tb:focus-visible, .desk-end:focus-visible, .desk-handle:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.desk-end {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px 0 11px; margin-left: 2px; border-radius: 999px; border: 0;
+  background: var(--danger); color: #fff; font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+.desk-end:hover { background: color-mix(in srgb, var(--danger) 88%, #000); }
+.desk-handle {
+  display: grid; place-items: center; width: 52px; height: 22px; border: 1px solid var(--glass-border); border-top: 0; border-radius: 0 0 12px 12px;
+  background: color-mix(in srgb, var(--panel) 92%, transparent); color: var(--text); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); cursor: pointer;
+}
+.desk-bar-menu { position: absolute; }
+.desk-info {
+  position: absolute; left: 12px; bottom: 12px; z-index: 5; max-width: calc(100% - 24px); padding: 5px 10px; border-radius: 8px;
+  background: rgba(0, 0, 0, 0.66); color: #e8eaf0; font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.desk-chips { position: absolute; left: 50%; bottom: 16px; z-index: 6; width: max-content; max-width: calc(100% - 24px); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+.desk-chip {
+  display: flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 500; line-height: 1.4; text-align: center;
+  background: rgba(22, 24, 32, 0.86); color: #f1f3f7; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3); border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.desk-chip.quiet { background: rgba(22, 24, 32, 0.66); color: rgba(241, 243, 247, 0.88); box-shadow: none; }
+/* One card at a time over the picture: connecting, closed, passphrase. */
+.desk-card-wrap { position: absolute; inset: 0; z-index: 12; display: grid; place-items: center; padding: 20px; overflow-y: auto; }
+.desk-sheet {
+  width: min(380px, 100%); display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; padding: 28px 24px 20px;
+  border-radius: var(--radius); background: linear-gradient(var(--panel), var(--panel)), var(--bg); border: 1px solid var(--glass-border); box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5); color: var(--text); color-scheme: normal;
+}
+.desk-sheet p { font-size: 14px; font-weight: 400; color: var(--muted); line-height: 1.5; }
+.desk-sheet-name { font-size: 17px; font-weight: 650; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-sheet .desk-sheet-hint { font-size: 13px; padding: 9px 12px; margin-top: 4px; border-radius: 10px; color: var(--text); background: color-mix(in srgb, var(--warning) 14%, transparent); }
+.desk-sheet .desk-sheet-detail { width: 100%; font: 12px/1.45 ui-monospace, "SF Mono", Menlo, monospace; text-align: left; padding: 6px 10px; border-radius: 8px; background: var(--code-bg); overflow-wrap: anywhere; }
+.desk-sheet .desk-sheet-err { color: var(--danger); font-size: 13px; }
+.desk-sheet-icon { width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; margin-bottom: 4px; background: color-mix(in srgb, var(--text) 7%, transparent); }
+.desk-pass { width: 100%; margin-top: 6px; border: 1px solid var(--glass-border); background: var(--glass); border-radius: 10px; padding: 9px 12px; font: inherit; font-size: 14px; color: var(--text); }
+.desk-pass:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
+.desk-sheet-actions { display: flex; gap: 10px; justify-content: center; width: 100%; margin-top: 10px; }
+.desk-sheet-actions .btn2 { flex: 1; max-width: 160px; padding: 8px 16px; }
+/* Glass on a reading surface is invisible in light mode: secondary buttons here get a flat fill. */
+:is(.desk-sheet, .desk-banner) .btn2:not(.primary) { background: color-mix(in srgb, var(--text) 8%, transparent); border-color: transparent; }
+:is(.desk-sheet, .desk-banner) .btn2:not(.primary):hover { background: color-mix(in srgb, var(--text) 13%, transparent); }
+@media (max-width: 640px) {
+  .term.desk, .term.desk.in-session { width: 100%; height: 100%; border-radius: 0; border: none; }
+  .desk-scroll { padding: 16px 16px calc(18px + env(safe-area-inset-bottom)); gap: 24px; }
+  .desk-rrow { grid-template-columns: 32px minmax(0, 1fr); row-gap: 2px; }
+  .desk-rwhy { grid-column: 2; font-size: 12px; }
+  /* The pill wraps into two rows rather than scrolling its Disconnect out of sight. */
+  .desk-pill { flex-wrap: wrap; justify-content: center; border-radius: 20px; overflow: visible; row-gap: 0; }
+  .desk-pill-id { flex-basis: 100%; justify-content: center; padding: 4px 8px 2px; }
+  .desk-pill-id b { max-width: 180px; }
+  .desk-sep { display: none; }
+  .desk-end span { display: none; }
+  .desk-end { padding: 0 10px; }
+  .desk-info { top: 90px; bottom: auto; left: 8px; max-width: calc(100% - 16px); }
+  .desk-sheet-actions .btn2 { max-width: none; }
+}
 /* The key row on a phone (TerminalKeyRow.tsx): keys that scroll, then the arrows and hide-keyboard
    fixed at the right. Only touch screens and narrow windows show it; with the keyboard up
    (data-kb, set by Terminal.tsx) it sits right on the keyboard and the note gives way. */
