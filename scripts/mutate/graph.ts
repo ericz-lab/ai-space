@@ -7,7 +7,8 @@
  * spawns, such as a fake helper), resolved against the test's directory and the repository root.
  */
 import ts from "typescript";
-import { dirname, join, normalize } from "node:path";
+// Repository paths use "/" on every system, so the POSIX functions are the ones that match them.
+import { dirname, join, normalize } from "node:path/posix";
 import { parse } from "./mutators.ts";
 
 export const isTestFile = (file: string) => /\.test\.(ts|tsx|js)$/.test(file);
