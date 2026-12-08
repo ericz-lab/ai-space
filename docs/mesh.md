@@ -1,6 +1,8 @@
 # Mesh: a private network of the hub and its peers
 
-Status, as of 2026-12-07: the `mesh` app (its own repository, like every app) exists and has run on the hub since 2026-12-06: Headscale 0.29.8, its control endpoint and embedded relay behind the operator's own web server, STUN on UDP 3478, reachable from outside since 2026-12-07. The hub is the only node that has joined. None of [Changes in ai-space](#changes-in-ai-space) is implemented, so no traffic uses the mesh yet.
+Status, as of 2026-12-07: the `mesh` app (its own repository, like every app) exists and has run on the hub since 2026-12-06: Headscale 0.29.8, its control endpoint and embedded relay behind the operator's own web server, STUN on UDP 3478, reachable from outside since 2026-12-07. Nodes `seoul` (the hub), `thinkbook` and `macbook` have joined.
+
+In ai-space, implemented: reading the local client's status ([Knowing the network](#knowing-the-network-srcspacemesh): `src/space/mesh/`, `GET /api/mesh`, `space mesh status`, the Status page), plain HTTP to a mesh node for a connection, checked at every dial ([Connections over the mesh](#connections-over-the-mesh)), the connection list saying which channels ride the mesh and whether direct or relayed, a `linkOf` helper for pages that list peers, and [a second listener](#a-second-listener) that serves `/healthz` and the connection channel only. Not implemented: the fallback endpoint (`--fallback`), the catalogue's `mesh` field, a warning for a pair relayed for minutes, the second listener's legacy `/api/peer/*` and panel under built-in sign-in, `space mesh join`/`up`/`approve`/`remove`, forwards (`SPACE_MESH_FORWARD_*`) and `service.public`.
 
 ## Problem
 
@@ -120,23 +122,28 @@ A client is in one tailnet at a time. A machine already on another tailnet (an e
 
 ### Knowing the network (`src/space/mesh/`)
 
-- Reads the local client's state through `tailscale status --json` (no socket access needed beyond what the CLI has as the operator's user): this node's name, addresses, online state, and for each other node whether the current path is direct or through which relay.
-- The catalogue a Space sends over its connections gains `mesh: { name, addresses, online }`, so each side knows the other's mesh name without asking the operator.
-- `GET /api/mesh` for the panel's Status page: every node this machine sees and its path. A pair that has been relayed for more than a few minutes says so; that is the case worth looking at (a NAT that defeats hole punching, a blocked UDP port).
-- `space mesh status` prints the same table.
+- Reads the local client's state through `tailscale status --json` (no socket access needed beyond what the CLI has as the operator's user): this node's name, addresses, online state, and for each other node its path and its home relay (`status.ts`). The CLI is `SPACE_MESH_CLI` when set, else `tailscale` on the search path, else the macOS app's `/Applications/Tailscale.app/Contents/MacOS/Tailscale`, `/usr/local/bin`, `/opt/homebrew/bin`, `/usr/bin` or `/usr/sbin`. `SPACE_MESH_SOCKET` adds `--socket=<path>`, for a machine whose mesh client is a second tailscaled beside a system one that belongs to another tailnet. One read takes at most 3 s and is reused for 10 s; a missing CLI, a stopped or logged-out client, a timeout or unreadable output is `available: false` with the reason, never an error.
+- A peer's path is `direct` when the client has a current direct address for it (`CurAddr`), `relay` when it is online with a live WireGuard session (a handshake within three minutes) but no direct address, and `idle` otherwise: nothing is flowing, and the next packets decide. `relay` in the node is its home relay region, which a relayed path would use, not a claim that it is relayed.
+- A **mesh host** is an address or full MagicDNS name the client lists for another node now, and nothing wider: an address in `100.64.0.0/10` the client does not report is not one, and neither is a short name. Addresses work as well as names, which matters where the client does not take the tailnet's DNS (the Mac today).
+- `GET /api/mesh` (owner, operator check): the status, every node with its path, and `connections`, each outgoing connection with its endpoint's host, `onMesh`, the node and its path. Incoming connections are left out: this Space does not know where the other one dialed from.
+- `space mesh status [--json]` prints the nodes (name, address, online, path, relay, OS, tags) and the connections that ride the mesh; one line and exit 1 when there is no running client.
+- Settings › Status lists the nodes (this machine first) with online and direct, relayed or idle, while a client runs.
+- `linkOf(peer)` (`link.ts`) says how a peer is reached for the pages that list peers: `mesh-direct` or `mesh-relay` for an outgoing connection (or a legacy peer) whose endpoint is a mesh node, `hub` for one over a public HTTPS origin, and nothing where it is not known: an incoming connection, an idle node, loopback.
+- Not done: the catalogue a Space sends over its connections gaining `mesh: { name, addresses, online }`, and a pair relayed for more than a few minutes saying so (a NAT that defeats hole punching, a blocked UDP port).
 
 ### A second listener
 
-ai-space binds loopback only ([ingress.md](ingress.md)). A machine on the mesh adds one more listener, on its own tailnet address and the same port, when `SPACE_MESH=1`:
+ai-space binds loopback only ([ingress.md](ingress.md)). A machine on the mesh adds one more listener, on its own tailnet address and the same port, when `SPACE_MESH=1` (`src/space/mesh/listener.ts`):
 
-- It serves `/healthz` and `/api/connections/channel` (the connection's own token and Space ID checks are unchanged) always, and the legacy `/api/peer/*` while `SPACE_HUB_TOKEN` is set.
-- It serves the panel and the rest of the API only under built-in sign-in (`SPACE_AUTH=builtin`), so the operator's laptop on the mesh can open any machine's panel with a login. Without built-in sign-in the panel stays loopback and tunnel only, because on loopback it relies on the access layer in front ([panel.md](panel.md#trust-boundary)).
-- The host check ([auth.md](auth.md#host-names)) admits the node's mesh name and address.
-- The listener follows the address: it is opened when the client reports one and closed when the node leaves the network, without a restart.
+- It serves `/healthz` and `/api/connections/channel` only, the same handlers as the main listener: `/healthz` is public and says nothing but that the Space answers, and the channel's check is the connection's own token bound to the dialing Space's ID. Neither looks at the caller's address or `Host`, so a caller on the mesh is trusted exactly as one through the public edge. Every other path is a 404 there.
+- Not built: the legacy `/api/peer/*` while `SPACE_HUB_TOKEN` is set, and the panel and the rest of the API under built-in sign-in, so that the operator's laptop on the mesh could open any machine's panel with a login. Without built-in sign-in the panel must stay loopback and tunnel only, because on loopback it relies on the access layer in front ([panel.md](panel.md#trust-boundary)).
+- The host check ([auth.md](auth.md#host-names)) is unchanged: the two routes are `public` and `self`, which it does not check, so it needs no mesh names.
+- The listener follows the address: it asks the client every 30 s, opens on this node's IPv4 mesh address when there is one, and closes and reopens when it changes or the node leaves, without a restart. It is skipped when `SPACE_HOST` is already a wildcard address.
+- It is for a client whose tailnet address is a real interface: the kernel tailscaled on Linux, the macOS app's network extension. A **userspace client** (`tailscaled --tun=userspace-networking`) has no such interface: the bind fails, which is logged once per address, and the listener is not needed there, because such a client hands each inbound tailnet connection to `127.0.0.1` on the same port. That has a consequence of its own: every route of the main listener answers a mesh node as it answers this machine (with a forged `Host` of its choosing), and under `SPACE_AUTH=external` with no `SPACE_API_TOKEN` a caller from loopback is the operator. So run a userspace client only with `SPACE_AUTH=builtin` ([auth.md](auth.md)), where loopback alone is never trusted, and keep the policy's `tag:space` → `tag:space` on the Space port only.
 
 ### Connections over the mesh
 
-A [connection](app-packages.md#connected-space-api) is what carries peers now, and the mesh changes only where it dials. An outgoing connection's endpoint may be the other Space's mesh address, with its public origin as a fallback:
+A [connection](app-packages.md#connected-space-api) is what carries peers now, and the mesh changes only where it dials. An outgoing connection's endpoint may be the other Space's mesh address (implemented), with its public origin as a fallback (not implemented: the `--fallback` flag below does not exist yet, so a connection has one endpoint):
 
 ```bash
 space connection create outgoing <hub's Space ID> \
@@ -147,8 +154,8 @@ space connection create outgoing <hub's Space ID> \
 
 Two changes to the connection rules:
 
-- **Plain HTTP to a mesh address.** Today plain HTTP is accepted only for loopback. It is also accepted for a host the local client reports as a tailnet node (by name under its MagicDNS suffix, or by address in `100.64.0.0/10`), checked at every dial, not only at creation: WireGuard already encrypts and authenticates both machines, and a TLS certificate for a private name is a cost with no gain. If the client is gone or does not know the host, the dial is refused like any other plain HTTP endpoint and the fallback is used.
-- **A fallback endpoint.** Optional, HTTPS, set at creation like the endpoint. The link dials the endpoint first and the fallback after a failed connect (not after a refused handshake, which is an answer); while on the fallback it tries the endpoint again on each reconnect and at most every five minutes. `GET /api/connections` reports which one a channel is on, and the panel shows it next to the peer's state.
+- **Plain HTTP to a mesh address** (implemented). Plain HTTP is accepted for loopback and for a host the local client reports as another node (its full MagicDNS name or one of the addresses it lists, never an address range), checked when the connection is created and again before every dial: WireGuard already encrypts and authenticates both machines, and a TLS certificate for a private name is a cost with no gain. If the client is gone or does not know the host, the dial is not made and the connection's state says `the endpoint is not on the mesh (the local mesh client does not report it)`; the link tries again on its usual schedule. `GET /api/connections` gives such a connection `mesh: { node, path }`, `space connection ls` shows `mesh (direct)` or `mesh (relay)` in its `via` column, and the panel's connection rows say it too. The receiving Space needs nothing: the channel route checks the connection's token and Space ID, whatever address or name the request came for.
+- **A fallback endpoint** (not implemented). Optional, HTTPS, set at creation like the endpoint. The link dials the endpoint first and the fallback after a failed connect (not after a refused handshake, which is an answer); while on the fallback it tries the endpoint again on each reconnect and at most every five minutes. `GET /api/connections` reports which one a channel is on, and the panel shows it next to the peer's state.
 
 Nothing else about a connection changes: the token, the Space ID handshake, the scopes and app grants are the same over either endpoint. Once every connection has run on the mesh for a while, the operator recreates them without the fallback and removes the access-layer exemption for the channel path.
 
@@ -220,4 +227,4 @@ The tunnel stays in place until the mesh has run without it; nothing is removed 
 
 - The relay's bandwidth on a small hub: relayed pairs pass all their traffic through it. Phase 1 measures how often a pair is relayed before anything depends on it.
 - Whether `tailscale status --json` is enough for "direct or relayed" on every client version, or the core has to call `tailscale ping` for a pair it has doubts about.
-- The macOS client: the App Store build and the standalone build differ in where the CLI is. The Local edition's `host-tools.ts` has to find either.
+- The macOS client: the App Store build and the standalone build differ in where the CLI is. `status.ts` looks for `tailscale` on the search path, then the app's own binary and the usual install locations; `SPACE_MESH_CLI` names any other.

@@ -58,7 +58,7 @@ test("connection scopes, full trust and the alias are set and shown", async () =
   const listed = await runCli(["connection", "ls"], (t) => t.scripted.reply({ status: 200, body: { spaceId: "me", connections: [row, { ...row, id: "c2", fullTrust: true, peer: { name: "x", state: "no-panel", reason: "no panel scope", granted: { scopes: [], fullTrust: false } } }] } }));
   expect(listed.code).toBe(0);
   const text = listed.out.join("\n");
-  expect(text).toMatch(/c1\s+outgoing\s+\S+\s+hub\s+up\s+-\s+panel\s+yes \(full trust\)/);
+  expect(text).toMatch(/c1\s+outgoing\s+\S+\s+hub\s+up\s+-\s+-\s+panel\s+yes \(full trust\)/);
   expect(text).toMatch(/c2\s+.*full trust\s+no: no panel scope/);
 });
 

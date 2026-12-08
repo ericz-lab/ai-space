@@ -7,7 +7,15 @@ type Row = {
   id: string; remoteSpaceId: string; direction: string; enabled: boolean; connected: boolean; error?: string;
   apps: string[]; scopes: string[]; fullTrust: boolean; alias: string | null; remoteName: string | null;
   peer?: { name: string; state: string; reason?: string; granted: { scopes: string[]; fullTrust: boolean } };
+  /** Set when an outgoing connection's endpoint is a node of the mesh (docs/mesh.md#connections-over-the-mesh). */
+  mesh?: { node: string; path?: string };
 };
+
+/** How a channel travels: `mesh`, with `direct` or `relay` when the client says so; `-` otherwise or when not known. */
+export function viaText(c: Pick<Row, "mesh">): string {
+  if (!c.mesh) return "-";
+  return c.mesh.path === "direct" || c.mesh.path === "relay" ? `mesh (${c.mesh.path})` : "mesh";
+}
 
 const ls = async (ctx: Ctx, argv: string[]) => {
   noMore(parseArgs(argv, {}).positional, 0);
@@ -21,6 +29,7 @@ const ls = async (ctx: Ctx, argv: string[]) => {
     { title: "remote", get: (c) => c.remoteSpaceId },
     { title: "name", get: (c) => c.alias ?? c.remoteName ?? c.remoteSpaceId.slice(0, 8) },
     { title: "state", get: (c) => (!c.enabled ? "disabled" : c.connected ? "up" : `down${c.error ? `: ${c.error}` : ""}`) },
+    { title: "via", get: viaText },
     { title: "apps here", get: (c) => c.apps.join(",") || "-" },
     { title: "scopes here", get: (c) => scopeText(c) },
     { title: "peer", get: (c) => (c.peer ? (c.peer.state === "peer" ? `yes (${scopeText(c.peer.granted)})` : `no: ${c.peer.reason ?? c.peer.state}`) : "-") },
