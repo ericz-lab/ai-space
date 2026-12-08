@@ -409,6 +409,9 @@ const en = {
   "store.stage.pull": "Bringing the checkout forward",
   "store.stage.build": "Building",
   "store.bytes": "{received} of {total}",
+  "store.downloads": "{n} downloads",
+  "store.downloadsOne": "1 download",
+  "store.downloadsLabel": "Downloads",
 
   "uninstall.action": "Uninstall",
   "uninstall.title": "Uninstall {title}",
@@ -2037,6 +2040,9 @@ const zh: Record<Key, string> = {
   "store.stage.pull": "更新检出",
   "store.stage.build": "构建中",
   "store.bytes": "{received} / {total}",
+  "store.downloads": "{n} 次下载",
+  "store.downloadsOne": "1 次下载",
+  "store.downloadsLabel": "下载次数",
 
   "uninstall.action": "卸载",
   "uninstall.title": "卸载 {title}",

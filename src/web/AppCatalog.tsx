@@ -18,6 +18,8 @@ export type CatalogEntry = {
   needs: string[];
   online: Localized[];
   publisher: { id: string; name: string; keyId: string; url?: string; trusted: boolean };
+  /** Downloads from the default store since its counter started; absent when 0 or unknown. */
+  downloads?: number;
   latest: { version: string; tag: string; sourcePackage: boolean } | null;
   installed: { version: string; origin: "package" | "source" | "local"; ref: string | null; dev: boolean; source?: "pristine" | "modified" | "own" } | null;
   state: "available" | "installed" | "update" | "unreleased" | "legacy";

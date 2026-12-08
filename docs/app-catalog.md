@@ -33,8 +33,8 @@ in the library, or long-press the background) has a way to it at the top, beside
 a link.
 
 - **Discover**: every listed app, recommended ones first, as cards: icon, title and description in
-  the panel's language, publisher (and whether the Space trusts them yet), release, what it needs,
-  and one button for its state: **Install**, **Update to X**, **Open** for an installed app, or
+  the panel's language, publisher (and whether the Space trusts them yet), release, how many times
+  it was downloaded (see below), what it needs, and one button for its state: **Install**, **Update to X**, **Open** for an installed app, or
   **From source** for an app with no release yet. A search reads the name, the titles and
   descriptions in every language, and the publisher. **Batch Install**, at the top right, puts a
   tick on every installable card, none ticked; tick several and **Install N chosen**, or **Cancel**.
@@ -50,9 +50,14 @@ a link.
   the source; for a source build cloning or bringing the checkout forward, then building). The
   install request still answers only when everything is done; the page reads the step from
   `GET /api/app-catalog/progress` every half second meanwhile.
-- **Details** (click a card): the full description, the release and its tag, what is installed and
-  how (the signed package, built from source and from which branch, or installed another way),
-  where its source is (`app-src/<app>` as released, changed by you, or your own checkout), the
+- **Download counts**, on the cards and in the details ("12 downloads", "1.2万 次下载", "12K
+  downloads"; whole numbers below 10,000), only for apps of the default catalog: shown from 1, hidden
+  at 0 or when the count is unknown. It is how many times the app's packages were downloaded from
+  the store since 2026-12-08: installs and updates on every Space, reinstalls included, not the
+  number of Spaces that have it.
+- **Details** (click a card): the full description, the release and its tag, the download count,
+  what is installed and how (the signed package, built from source and from which branch, or
+  installed another way), where its source is (`app-src/<app>` as released, changed by you, or your own checkout), the
   publisher with its key, what it needs, what only works online, the licence and the repository.
   Every change is here: **Install** with the tick **with source you can change** (on by default:
   the release's source package; unticked, the bundle alone), **From source**, **Rebuild** (build
@@ -151,7 +156,17 @@ The default catalog is the `catalog.json` of the
 `https://bucket.ai-space.me/store/…`, which also holds the packages the catalog names
 (`store/packages/<app>/<version>/`). A Space therefore needs no route to GitHub to list or install
 apps. Where the files are hosted adds no trust: every package is still checked against the catalog's
-SHA-256 and its publisher's signature. A Space released before this default reads
+SHA-256 and its publisher's signature.
+
+Beside it, `https://ai-space.me/store/downloads.json` holds the store's download counts,
+`{ "since": "2026-12-08", "updatedAt": "…", "apps": { "<app>": <n> } }`: a counter in front of the
+bucket (the `ai-space-downloads` Worker of the ai-space-landing repository) adds one for each whole
+download of a `.spaceapp`, per day, file and country, and keeps nothing about who downloaded it; the
+file sums each app's downloads since `since`. The catalog's own checks send `x-ai-space-check: 1`
+and are not counted. A Space reads the file with the default catalog only, cached and kept like it
+(a copy at most 6 hours old; the last one when it cannot be read, and then no new try for 15
+minutes; none at first), and never fails the catalog over it. Nothing is sent from the Space: the
+count is the bucket's. A Space released before this default reads
 `https://raw.githubusercontent.com/ericz-lab/ai-space-apps/main/catalog.json`, the same catalog, which
 stays in place for it.
 
@@ -242,7 +257,7 @@ directory when it runs from a bundle.
 
 | Route | Policy | Body / answer |
 | --- | --- | --- |
-| `GET /api/app-catalog[?refresh=1]` | owner | `{ sources, apps, trusted, git }`: each app with `latest`, `installed` (`version`, `origin` package / source / local, `ref`, `dev`, `source` pristine / modified / own when `app-src/<app>` exists), `state` (available, installed, update, unreleased, legacy) and its publisher's `trusted` |
+| `GET /api/app-catalog[?refresh=1]` | owner | `{ sources, apps, trusted, git }`: each app with `latest`, `downloads` (default catalog only; absent when 0 or unknown), `installed` (`version`, `origin` package / source / local, `ref`, `dev`, `source` pristine / modified / own when `app-src/<app>` exists), `state` (available, installed, update, unreleased, legacy) and its publisher's `trusted` |
 | `POST /api/app-catalog/:app/install` | owner | `{ from?: "package" \| "source", withSource?, ref?, trust? }` (`withSource` defaults to true) → `{ result: { app, version, action, from, ref, dir?, source?: { dir, action: "copied" \| "updated" \| "kept" \| "replaced", saved? } } }` |
 | `POST /api/app-catalog/:app/upgrade` | owner | `{ from?, ref?, trust?, withSource?, replaceSource? }`, same answer |
 | `GET /api/app-catalog/updates` | owner | `{ count, apps: [{ name, installed, latest }], fetchedAt? }`: installed apps with a newer release in the cached catalogs; never waits for the network (an old or missing copy is read again in the background) |

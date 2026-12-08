@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { relTime } from "./api.ts";
 import { type Catalog, type CatalogChange, type CatalogEntry, type CatalogView, loc, useCatalog } from "./AppCatalog.tsx";
-import { type Key, useLang } from "./i18n.ts";
+import { type Key, type Lang, LOCALE, useLang } from "./i18n.ts";
 import { usePage } from "./page-context.ts";
 import { matches } from "./screens.ts";
 
@@ -18,6 +18,14 @@ const TABS: { id: Tab; key: Key }[] = [
   { id: "installed", key: "store.installedTab" },
   { id: "updates", key: "store.updates" },
 ];
+
+/** A download count as the store shows it: whole below 10,000, then short (1.2万, 12K); null for 0 or none. */
+export function downloadsText(n: number | undefined, lang: Lang, t: ReturnType<typeof useLang>["t"]): string | null {
+  if (!n || n < 1) return null;
+  if (n === 1) return t("store.downloadsOne");
+  const short = n >= 10_000 ? new Intl.NumberFormat(LOCALE[lang], { notation: "compact", maximumFractionDigits: 1 }).format(n) : new Intl.NumberFormat(LOCALE[lang]).format(n);
+  return t("store.downloads", { n: short });
+}
 
 /** Recommended apps first, otherwise the catalog's order. */
 export const discoverOrder = (apps: CatalogEntry[]) => apps.map((a, i) => ({ a, i })).sort((x, y) => Number(y.a.recommended) - Number(x.a.recommended) || x.i - y.i).map((x) => x.a);
@@ -218,6 +226,7 @@ function Card({ a, cat, git, openUrl, ticking, picked, onPick, onOpen }: { a: Ca
   const { lang, t } = useLang();
   const needText = useNeedText();
   const title = loc(a.title, lang);
+  const downloads = downloadsText(a.downloads, lang, t);
   return (
     <li className="store-card">
       <button className="store-card-main" onClick={onOpen} aria-label={t("store.details", { name: title })}>
@@ -230,6 +239,7 @@ function Card({ a, cat, git, openUrl, ticking, picked, onPick, onOpen }: { a: Ca
           <span className="cat-meta">
             {a.publisher.name}
             {a.latest ? ` · v${a.latest.version}` : ` · ${t("catalog.unreleased")}`}
+            {downloads && ` · ${downloads}`}
             {!a.publisher.trusted && ` · ${t("catalog.untrusted")}`}
           </span>
           <span className="cat-desc store-card-desc">{loc(a.description, lang)}</span>
@@ -264,6 +274,7 @@ export function Detail({ a, cat, git, openUrl, onBack }: { a: CatalogEntry; cat:
   const [confirmRemove, setConfirmRemove] = useState(false);
   const doing = cat.working?.app === a.name ? cat.working.how : null;
   const title = loc(a.title, lang);
+  const downloads = downloadsText(a.downloads, lang, t);
   const i = a.installed;
   const url = i ? openUrl?.(a.name) : undefined;
   const canInstall = a.state === "available";
@@ -349,6 +360,12 @@ export function Detail({ a, cat, git, openUrl, onBack }: { a: CatalogEntry; cat:
       <dl className="store-facts">
         <dt>{t("store.version")}</dt>
         <dd>{a.latest ? `v${a.latest.version} (${a.latest.tag})` : t("catalog.unreleased")}</dd>
+        {downloads && (
+          <>
+            <dt>{t("store.downloadsLabel")}</dt>
+            <dd>{downloads}</dd>
+          </>
+        )}
         <dt>{t("store.installedAs")}</dt>
         <dd>{i ? `${t("catalog.installed", { version: i.version })} · ${originText}` : t("store.notInstalled")}</dd>
         {i && (
