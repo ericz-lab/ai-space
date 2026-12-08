@@ -208,7 +208,7 @@ Each member, the Director included, has one of the permission modes the runtimes
 | Edit (default for the Engineer) | `acceptEdits` | also change files in its working directory |
 | Full | `bypassPermissions` | run any command as the service's user, including deploys and deletions, with no approval |
 
-Full is the person's to give, to any member, the Director too. The page says in one line what it means on this machine, and shows a mark on every topic and delegation that runs with it. The Director's own rules (ask first for the platform, several apps, data deletion, deploys, spending) are in its prompt and still apply under Full; they are instructions, not a barrier, and the page says so.
+Full is the person's to give, to any member, the Director too. A delegator whose turn runs with Full (its row is Full and its topic is not in plan mode) passes Full on: the members it delegates to run with Full for that delegation, whatever their own row says, and the delegation records Full. Only Full is passed on; a delegator with Edit or Ask leaves each member's own row in force. The page says in one line what it means on this machine, and shows a mark on every topic and delegation that runs with it. The Director's own rules (ask first for the platform, several apps, data deletion, deploys, spending) are in its prompt and still apply under Full; they are instructions, not a barrier, and the page says so.
 
 A member has this one permission wherever its turns start. The chat window's permission menu, for an agent that is a team member (the Director, the Engineer, any member the person added, a peer's member as `<peer>/<app>/<agent>`), shows the member's setting (the menu's three tiers are the same three modes), and a change there writes the team (`PUT /api/team`), with the Full warning under the menu. A message typed in that window to a member is sent with the member's mode, so a turn the person starts there and one an order or a delegation starts run with the same rights. For any other agent the menu is the window's own choice, remembered in the browser.
 
@@ -218,7 +218,7 @@ An agent hands a piece of work to another agent, may add to it or stop it, and h
 
 ### What a delegate may be
 
-An enabled member of the [team](#team), named by its role. An agent that is not a member cannot be delegated to. The delegated run gets the member's model and permission mode.
+An enabled member of the [team](#team), named by its role. An agent that is not a member cannot be delegated to. The delegated run gets the member's model and permission mode, or Full when the delegator runs with Full ([Permission](#permission)).
 
 ### Who may call
 
@@ -249,7 +249,7 @@ space delegate stop  <id>
 space delegate show  <id>
 ```
 
-- **start** opens an interactive turn of the delegate with the brief as its message and the member's model and permission mode. `continue` starts it on the session of an earlier delegation of the same delegator (the delegate remembers what it did); without it the delegate starts a fresh session. `images` passes an order's screenshot along as a chat image. It answers at once with the delegation's id; it does not wait for the work.
+- **start** opens an interactive turn of the delegate with the brief as its message and the member's model and permission mode (Full instead when the delegator's turn runs with Full, [Permission](#permission)). `continue` starts it on the session of an earlier delegation of the same delegator (the delegate remembers what it did); without it the delegate starts a fresh session. `images` passes an order's screenshot along as a chat image. It answers at once with the delegation's id; it does not wait for the work.
 - **say** calls the run's `steer`. What that does is the runtime's:
 
   | runtime | a message added to the running turn | when the turn has ended |
@@ -311,7 +311,7 @@ The person answers the delegate's approvals and questions on the Orders page, th
 - The run token reaches only its own session's delegations. A delegate cannot delegate.
 - Events tell every app on the Space that an order exists, its first words and how it ended. They never carry the picture. An app that should not see them is not subscribed; the bus has no per-event secrecy today.
 - Full permission removes the approval step for that member. It is off by default and shown wherever it is in force.
-- A member on another machine runs there with the permission its row here says. The peer takes this Space's link (the hub token, or the connection) as its owner, so **a Space that lists a peer can run that peer's agents with any permission mode, Full included**: listing a peer, and granting a connection `agents`, is trusting the listing Space as much as the peer's own owner. The Team section says so when a peer member is given Edit or Full.
+- A member on another machine runs there with the permission its row here says, or with Full when the delegator here runs with Full. The peer takes this Space's link (the hub token, or the connection) as its owner, so **a Space that lists a peer can run that peer's agents with any permission mode, Full included**: listing a peer, and granting a connection `agents`, is trusting the listing Space as much as the peer's own owner. The Team section says so when a peer member is given Edit or Full.
 
 ## Failure modes considered
 

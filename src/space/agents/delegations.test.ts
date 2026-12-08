@@ -15,7 +15,7 @@ import { removeTemp } from "../testing.ts";
 import { workspacePaths } from "../workspace.ts";
 import { createAgentRoutes } from "./api.ts";
 import { parseResultHeader, type DelegationView } from "./delegation-view.ts";
-import { DelegationService, DelegationStore, MAX_RESULT_TURNS, RunTokens } from "./delegations.ts";
+import { DelegationService, DelegationStore, MAX_RESULT_TURNS, RunTokens, delegatePermission } from "./delegations.ts";
 import { createDelegationRoutes } from "./delegations-api.ts";
 import { RunRegistry } from "./runs.ts";
 import { SessionStore } from "./sessions.ts";
@@ -87,7 +87,7 @@ beforeAll(async () => {
     orders: {
       of: (session) => {
         const t = ordersStore.topicOfSession(session);
-        return { topicId: t?.id ?? null, orderId: t ? (ordersStore.ofTopic(t.id).pop()?.id ?? null) : null };
+        return { topicId: t?.id ?? null, orderId: t ? (ordersStore.ofTopic(t.id).pop()?.id ?? null) : null, plan: t?.mode === "plan" };
       },
       image: async (orderId, session) => {
         const o = ordersStore.get(orderId);
@@ -438,5 +438,52 @@ describe("an order's topic", () => {
     await until(() => ordersStore.topic(topic.id)!.state === "done", 10_000);
     team.update("director", { model: null });
     team.remove("helper");
+  });
+});
+
+describe("a delegator running with Full", () => {
+  /** One delegation to the Engineer (Edit on its own row) from a waiting Director turn: what it was given, what was stored, what its run started with. */
+  const delegate = async (plan = false) => {
+    const d = await director("wait");
+    if (plan) ordersStore.patchTopic(ordersStore.addTopic("Plan first").id, { sessionId: d.session, mode: "plan", archived: true });
+    const r = await start(d.token, { to: "engineer", brief: "wait" });
+    expect(r.status).toBe(201);
+    const del = r.body.delegation;
+    await until(() => linesOf(del.to.runId!).some((l) => l.type === "system"));
+    const mode = linesOf(del.to.runId!).find((l) => l.type === "system")!.permissionMode;
+    await call(null, "POST", `/api/delegations/${del.id}/stop`);
+    runs.stop(d.runId);
+    await until(() => !["running", "waiting"].includes(view(del.id).state));
+    await service.idle();
+    return { permission: del.permission, stored: view(del.id).permission, mode };
+  };
+
+  test("passes Full on to its delegate whatever the member's row says; Edit and Ask leave the member's own", async () => {
+    try {
+      team.update("director", { permission: "full" });
+      expect(await delegate()).toEqual({ permission: "full", stored: "full", mode: "bypassPermissions" });
+      team.update("director", { permission: "edit" });
+      expect(await delegate()).toEqual({ permission: "edit", stored: "edit", mode: "acceptEdits" });
+      team.update("director", { permission: "ask" });
+      expect(await delegate()).toEqual({ permission: "edit", stored: "edit", mode: "acceptEdits" });
+    } finally {
+      team.update("director", { permission: "ask" });
+    }
+  });
+
+  test("a Full Director in a plan-mode topic does not run with Full: the member's own applies", async () => {
+    try {
+      team.update("director", { permission: "full" });
+      expect(await delegate(true)).toEqual({ permission: "edit", stored: "edit", mode: "acceptEdits" });
+    } finally {
+      team.update("director", { permission: "ask" });
+    }
+  });
+
+  test("only Full is passed down", () => {
+    expect(delegatePermission("full", "ask", false)).toBe("full");
+    expect(delegatePermission("full", "edit", true)).toBe("edit");
+    expect(delegatePermission("edit", "ask", false)).toBe("ask");
+    expect(delegatePermission(undefined, "edit", false)).toBe("edit");
   });
 });
