@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import { Glyph } from "./ChatToolRow.tsx";
+import { IconButton } from "./Window.tsx";
 import { isEnded } from "./ChatWork.tsx";
 import { dateTime, relTime, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
@@ -88,9 +89,7 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
   return (
     <>
       <div className="orders-rail-head">
-        <button type="button" className="chat-hbtn back orders-rail-back" title={t("common.back")} aria-label={t("common.back")} onClick={onHide}>
-          <Glyph name="back" size={16} weight={1.6} />
-        </button>
+        <IconButton icon="back" label={t("common.back")} className="orders-rail-back" onClick={onHide} />
         <b>{t("orders.info")}</b>
       </div>
       <div className="orders-rail-body">

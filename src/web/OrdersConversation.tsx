@@ -4,6 +4,7 @@ import { stripStatus } from "../space/orders/status.ts";
 import { mdHtml } from "./chat-markdown.ts";
 import { historySteps, stepGroups } from "./chat-steps.ts";
 import { Glyph, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
+import { IconButton } from "./Window.tsx";
 import { DelegationResult, DelegationStep, RunSteps, SayFate, isEnded, useScrollToWaiting } from "./ChatWork.tsx";
 import { type ModelChoice, dateTime, relTime, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
@@ -34,19 +35,13 @@ export type ModelsView = { options: ModelChoice[]; director: { model: string | n
 export type HeadActions = { onBack: () => void; rail?: { on: boolean; toggle: () => void } };
 
 /** The centre's title bar. */
-export function OrdersHead({ onBack, rail, children }: HeadActions & { children: ReactNode }) {
+export function OrdersHead({ onBack, rail, backAlways, children }: HeadActions & { /** Back shows at every width (the settings page), not only where the centre replaced the list. */ backAlways?: boolean; children: ReactNode }) {
   const { t } = useLang();
   return (
     <div className="orders-main-head">
-      <button type="button" className="chat-hbtn back orders-back" title={t("common.back")} aria-label={t("common.back")} onClick={onBack}>
-        <Glyph name="back" size={16} weight={1.6} />
-      </button>
+      <IconButton icon="back" label={t("common.back")} className={`orders-back${backAlways ? " always" : ""}`} onClick={onBack} />
       <div className="orders-main-title">{children}</div>
-      {rail && (
-        <button type="button" className={`orders-iconbtn orders-rail-btn${rail.on ? " on" : ""}`} aria-pressed={rail.on} title={t("orders.info")} aria-label={t("orders.info")} onClick={rail.toggle}>
-          <Glyph name="rail" size={16} />
-        </button>
-      )}
+      {rail && <IconButton icon="rail" label={t("orders.info")} className="orders-rail-btn" pressed={rail.on} onClick={rail.toggle} />}
     </div>
   );
 }

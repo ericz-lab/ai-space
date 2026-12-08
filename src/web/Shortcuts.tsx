@@ -5,6 +5,7 @@ import { type Key, useLang } from "./i18n.ts";
 import { type Action, type Intent, type RunView, actionKey, actionText, browserZone, intentToRun, runParam } from "./shortcuts.ts";
 import { usePage } from "./page-context.ts";
 import { pollWhileVisible } from "./poll.ts";
+import { Window, keyboardOnly } from "./Window.tsx";
 
 // Shortcuts window (docs/shortcuts.md#user-experience): the action catalogue with a search, one
 // action's form and result, and the recent runs. A run started here or in the command box keeps
@@ -17,7 +18,7 @@ import { pollWhileVisible } from "./poll.ts";
 // waits for Create. The parameter is then dropped from the address, so a reload does not run it again.
 
 export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolean; onClose: () => void; onOpenTasks: () => void }) {
-  // Shown as a page (a browser's tab of its own, or a host's page): no Escape, it is not a window over the launcher.
+  // Shown as a page (a browser's tab of its own, or a host's page): it reads a run= link.
   const shownAs = usePage();
   const { lang, t } = useLang();
   const [actions, setActions] = useState<Action[] | null>(null);
@@ -28,6 +29,7 @@ export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolea
   const [openRun, setOpenRun] = useState<number | null>(null);
   const [prefill, setPrefill] = useState<{ key: string; args: Record<string, unknown>; serial: number } | null>(null);
   const runTaken = useRef(false);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const loadRuns = () =>
     getJson<{ runs: RunView[] }>("/api/shortcuts/runs?limit=30")
@@ -49,13 +51,6 @@ export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolea
     if (!open) return;
     return pollWhileVisible(loadRuns, running ? 2_000 : 15_000);
   }, [open, running]);
-
-  useEffect(() => {
-    if (!open || shownAs.page) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
 
   // A run= link, once the catalogue is here: the action the sentence names, opened with what it filled.
   useEffect(() => {
@@ -93,21 +88,14 @@ export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolea
   const byKey = (r: RunView) => (actions ?? []).find((a) => a.id === r.action && (a.peer ?? "") === (r.peer ?? ""));
 
   return (
-    <div className={`overlay${open ? "" : " off"}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="tasks sc-window" role="dialog" aria-label={t("sc.title")}>
-        <div className="task-head">
-          <b>{t("sc.title")}</b>
-          <span className="chat-sub">{t("sc.blurb")}</span>
-          <button className="chat-hbtn" title={t("common.close")} onClick={onClose}>
-            ✕
-          </button>
-        </div>
+    <Window open={open} onClose={onClose} keepMounted size="m" className="tasks sc-window" title={t("sc.title")} initialFocus={keyboardOnly(searchRef)}>
         <div className="task-body sc-body">
+          <p className="sc-blurb">{t("sc.blurb")}</p>
           {err && <p className="task-note">{t("common.unavailable", { error: err })}</p>}
           {actions === null && !err && <p className="task-note">{t("common.loading")}</p>}
           {actions && (
             <>
-              <input className="sc-input sc-search" placeholder={t("sc.search")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t("sc.search")} />
+              <input ref={searchRef} className="sc-input sc-search" placeholder={t("sc.search")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t("sc.search")} />
               <div className="sc-catalogue">
                 {shown.map((a) => {
                   const tx = actionText(a, lang);
@@ -153,8 +141,7 @@ export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolea
             </>
           )}
         </div>
-      </div>
-    </div>
+    </Window>
   );
 }
 

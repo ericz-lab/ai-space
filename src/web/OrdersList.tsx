@@ -20,7 +20,7 @@ const VIEWS: { view: OrdersView; key: Key; glyph: "topics" | "board" | "calendar
   { view: "scheduled", key: "orders.view.scheduled", glyph: "calendar" },
 ];
 
-export default function OrdersList({ topics, err, selection, onSelect, archived, onArchived, sorting, settingsOn, onSettings, onClose, view = "topics", onView = () => {}, seen = null, query = "", onQuery = () => {}, searchRef }: {
+export default function OrdersList({ topics, err, selection, onSelect, archived, onArchived, sorting, settingsOn, onSettings, view = "topics", onView = () => {}, seen = null, query = "", onQuery = () => {}, searchRef }: {
   topics: TopicView[] | null;
   err: string;
   selection: Selection;
@@ -30,7 +30,6 @@ export default function OrdersList({ topics, err, selection, onSelect, archived,
   sorting: number;
   settingsOn: boolean;
   onSettings: () => void;
-  onClose: () => void;
   view?: OrdersView;
   onView?: (v: OrdersView) => void;
   /** What the person has seen (unread rows are bold); null: nothing is marked. */
@@ -90,9 +89,6 @@ export default function OrdersList({ topics, err, selection, onSelect, archived,
     <>
       <div className="orders-side-head">
         <b>{t("orders.title")}</b>
-        <button type="button" className="orders-iconbtn" title={t("common.close")} aria-label={t("common.close")} onClick={onClose}>
-          <Glyph name="close" size={14} weight={1.4} />
-        </button>
       </div>
       <div className="orders-seg" role="tablist" aria-label={t("orders.view.label")}>
         {VIEWS.map((v) => (

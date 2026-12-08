@@ -5,6 +5,7 @@ import { DesktopHome, DesktopSession, type MenuName, type Overlay } from "./Desk
 import { EMPTY_MACHINES, SESSION_INFO, drawFakeDesktop, recentRows, views } from "./desktop-preview-fixtures.ts";
 import { LangContext, type Lang, translate } from "./i18n.ts";
 import type { PreviewState } from "./desktop-preview.tsx";
+import { Window } from "./Window.tsx";
 
 // The Desktop preview's script (bundled by desktop-preview.tsx): the real home and session
 // components over fixtures, in the state the address names. They respond: menus open, choices
@@ -35,8 +36,7 @@ function Preview({ lang, state: initial }: Data) {
 
   return (
     <LangContext.Provider value={lang}>
-      <div className="overlay">
-        <div className={`term desk${session ? " in-session" : ""}`} role="dialog" aria-label={translate(lang, "desk.title")}>
+      <Window open onClose={() => {}} size="xl" className={`term desk${session ? " in-session" : ""}`} title={translate(lang, "desk.title")} {...(session ? { head: "none" as const } : {})}>
           {session ? (
             <DesktopSession
               key={state}
@@ -74,13 +74,11 @@ function Preview({ lang, state: initial }: Data) {
               onPrefs={setPrefs}
               onConnect={() => setState("session")}
               onRetry={() => setState("home")}
-              onClose={() => {}}
               initialOptions={state === "home-options" ? "ubuntu-studio" : undefined}
               initialHowTo={state === "home-howto" ? "MacBook-Pro" : undefined}
             />
           )}
-        </div>
-      </div>
+      </Window>
     </LangContext.Provider>
   );
 }

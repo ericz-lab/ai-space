@@ -4,6 +4,7 @@ import { useDirectHref } from "./direct.ts";
 import { useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
 import { requestId } from "./shortcuts.ts";
+import { useConfirm } from "./Window.tsx";
 
 type Runtime = { state: string; kind: string; mode?: string; declaredMode?: string; unit?: string; pid?: number; startedAt?: string; error?: string };
 type App = { app: string; title: string; version: string; url: string; page?: boolean; state?: string; runtime?: Runtime; offline?: { features: string[]; online: string[] }; sourceIncluded?: boolean };
@@ -28,6 +29,10 @@ const spaceName = (c: Connection | undefined, id: string) => c?.alias || c?.remo
 export default function Packages({ onChange }: { onChange?: () => void }) {
   const { t } = useLang();
   const direct = useDirectHref();
+  // Every "are you sure" is the panel's own dialog, never the browser's confirm().
+  const { ask, dialog } = useConfirm();
+  /** Runs `work` once the person said yes. */
+  const sure = (q: Parameters<typeof ask>[0], work: () => unknown) => void ask(q).then((ok) => { if (ok) void work(); });
   // The section has a page of its own, so its rows start shown (as the Status section's do).
   const [open, setOpen] = useState(true), [data, setData] = useState<Catalogue | null>(null);
   const [connections, setConnections] = useState<Connection[]>([]), [operations, setOperations] = useState<Operation[]>([]);
@@ -97,7 +102,7 @@ export default function Packages({ onChange }: { onChange?: () => void }) {
           {a.runtime?.error && a.state !== "running" ? <><br />{a.runtime.error}</> : null}</p>
         {a.runtime?.kind === "process" && <div className="package-line">
           {a.state === "running" || a.state === "starting"
-            ? <button disabled={busy} onClick={() => { if (window.confirm(t("packages.stopConfirm"))) void act(() => sendJson("POST", `/api/panel/packages/apps/${a.app}/runtime`, { action: "stop" })); }}>{t("packages.stop")}</button>
+            ? <button disabled={busy} onClick={() => sure({ title: t("packages.stopTitle"), body: t("packages.stopConfirm"), confirmLabel: t("packages.stop"), danger: true }, () => act(() => sendJson("POST", `/api/panel/packages/apps/${a.app}/runtime`, { action: "stop" })))}>{t("packages.stop")}</button>
             : <button disabled={busy || a.state === "paused" || a.state === "archived"} onClick={() => void act(() => sendJson("POST", `/api/panel/packages/apps/${a.app}/runtime`, { action: "start" }))}>{t("packages.start")}</button>}
           <button disabled={busy || a.state === "paused" || a.state === "archived"} onClick={() => void act(() => sendJson("POST", `/api/panel/packages/apps/${a.app}/runtime`, { action: "restart" }))}>{t("packages.restart")}</button>
           <select aria-label={t("packages.mode")} disabled={busy} value={a.runtime.mode} onChange={(e) => {
@@ -111,12 +116,12 @@ export default function Packages({ onChange }: { onChange?: () => void }) {
         <div className="package-line">
           <select aria-label={t("packages.rollback")} disabled={busy} defaultValue="" onChange={(e) => {
             const operationId = e.target.value; e.target.value = "";
-            if (operationId && window.confirm(t("packages.rollbackConfirm"))) void act(() => sendJson("POST", `/api/panel/packages/apps/${a.app}/rollback`, { operationId }));
+            if (operationId) sure({ title: t("packages.rollbackTitle"), body: t("packages.rollbackConfirm"), confirmLabel: t("packages.rollback") }, () => act(() => sendJson("POST", `/api/panel/packages/apps/${a.app}/rollback`, { operationId })));
           }}>
             <option value="">{t("packages.rollback")}</option>
             {operations.filter((o) => o.app === a.app && o.state === "retired").map((o) => <option key={o.id} value={o.id}>{o.version} · {o.id.slice(0, 8)}</option>)}
           </select>
-          <button disabled={busy} onClick={() => { if (window.confirm(t("packages.removeConfirm"))) void act(() => sendJson("DELETE", `/api/panel/packages/apps/${a.app}`)); }}>{t("packages.remove")}</button>
+          <button disabled={busy} onClick={() => sure({ title: t("packages.removeTitle"), body: t("packages.removeConfirm"), confirmLabel: t("packages.remove"), danger: true }, () => act(() => sendJson("DELETE", `/api/panel/packages/apps/${a.app}`)))}>{t("packages.remove")}</button>
         </div>
       </>}
     </div>
@@ -131,7 +136,7 @@ export default function Packages({ onChange }: { onChange?: () => void }) {
         if (!operation) { setProgress(t("packages.notRecorded")); return; }
         setProgress(t(`packages.state.${operation.state}` as Parameters<typeof t>[0]));
         if (!["installing", "pending"].includes(operation.state)) remember(null);
-      })}>{t("packages.checkOperation")}</button><button disabled={busy} onClick={() => { if (window.confirm(t("packages.dismissConfirm"))) remember(null); }}>{t("packages.dismiss")}</button></div>}
+      })}>{t("packages.checkOperation")}</button><button disabled={busy} onClick={() => sure({ title: t("packages.dismissTitle"), body: t("packages.dismissConfirm"), confirmLabel: t("packages.dismiss") }, () => remember(null))}>{t("packages.dismiss")}</button></div>}
       <form onSubmit={(e) => { e.preventDefault(); void act(upload); }}>
         <label>{t("packages.file")}<input type="file" accept=".spaceapp" disabled={busy} onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
         <label><input type="checkbox" checked={upgrade} onChange={(e) => setUpgrade(e.target.checked)} />{t("packages.upgrade")}</label>
@@ -161,8 +166,9 @@ export default function Packages({ onChange }: { onChange?: () => void }) {
         <p className="setnote"><b>{t("packages.peerAccess")}</b><br />{t("packages.peerAccessHint")}</p>
         <label><input type="checkbox" disabled={busy} checked={!!c.fullTrust} onChange={(e) => {
           const on = e.target.checked;
-          if (on && !window.confirm(t("packages.fullTrustConfirm"))) return;
-          void act(() => sendJson("PATCH", `/api/panel/connections/${c.id}`, { fullTrust: on }));
+          const set = () => act(() => sendJson("PATCH", `/api/panel/connections/${c.id}`, { fullTrust: on }));
+          if (!on) return void set();
+          sure({ title: t("packages.fullTrustTitle"), body: t("packages.fullTrustConfirm"), confirmLabel: t("packages.fullTrustGrant"), danger: true }, () => set());
         }} />{t("packages.fullTrust")}</label>
         <p className="setnote" role="note">{t("packages.fullTrustWarning")}</p>
         {/* Under full trust every scope is granted; the ticks below are kept for when it is turned off. */}
@@ -171,7 +177,7 @@ export default function Packages({ onChange }: { onChange?: () => void }) {
           const next = e.target.checked ? SCOPES.filter((x) => x === s || now.includes(x)) : now.filter((x) => x !== s);
           void act(() => sendJson("PATCH", `/api/panel/connections/${c.id}`, { scopes: next }));
         }} />{t(`packages.scope.${s}`)}</label>)}
-        <button disabled={busy} onClick={() => { if (window.confirm(t("packages.removeConnectionConfirm"))) void act(() => sendJson("DELETE", `/api/panel/connections/${c.id}`)); }}>{t("packages.removeConnection")}</button>
+        <button disabled={busy} onClick={() => sure({ title: t("packages.removeConnectionTitle"), body: t("packages.removeConnectionConfirm"), confirmLabel: t("packages.removeConnection"), danger: true }, () => act(() => sendJson("DELETE", `/api/panel/connections/${c.id}`)))}>{t("packages.removeConnection")}</button>
       </div>)}
       <form onSubmit={(e) => { e.preventDefault(); void act(async () => {
         const result = await sendJson<{ token?: string }>("POST", "/api/panel/connections", { remoteSpaceId: remote.trim(), direction, apps: [], ...(direction === "outgoing" ? { url: endpoint.trim(), tokenEnv: credential.trim() } : {}) });
@@ -184,5 +190,6 @@ export default function Packages({ onChange }: { onChange?: () => void }) {
       </form>
       {invite && <label>{t("packages.invite")}<textarea readOnly value={invite} /><button onClick={() => setInvite("")}>{t("common.close")}</button></label>}
     </div>}
+    {dialog}
   </>;
 }
