@@ -1,6 +1,6 @@
 # Desktop: another machine's screen in the panel
 
-Status: rollout steps 1 to 3 are implemented for a Linux host (`src/space/desktop/`, `src/web/Desktop.tsx`), not yet tried against a live screen; macOS, X11 input, Windows and the mesh path are proposed. Off by default. It builds on the [terminal](terminal.md) (same shape, same trust rules) and, for speed across machines, later on the [mesh](mesh.md).
+Status: rollout steps 1 to 3 are implemented for a Linux host (`src/space/desktop/`, `src/web/Desktop.tsx`) and run on Ubuntu 24.04 with GNOME on Wayland; quality presets with a bitrate that adapts to the path, paste as typing, and unlocking a locked screen (off unless `SPACE_DESKTOP_UNLOCK=1`) are implemented on the host and not yet tried against a live screen. macOS, X11 input, Windows and the mesh path are proposed. Off by default. It builds on the [terminal](terminal.md) (same shape, same trust rules) and, for speed across machines, later on the [mesh](mesh.md).
 
 ## Problem
 
@@ -51,7 +51,7 @@ Between viewer and host the socket takes the paths everything else across machin
 
 Rules, the terminal's where they apply:
 
-- **The viewer chooses nothing about the host.** Which screen, which encoder, the maximum size and rate come from the host's configuration. The viewer sends input, acknowledgements, a request for a keyframe, and a choice between video and pictures. Nothing else.
+- **The viewer chooses nothing about the host.** Which screen, which encoder, the maximum size and rate come from the host's configuration. The viewer sends input (a paste is typed as keys), acknowledgements, a request for a keyframe, a choice between video and pictures, a quality preset that picks a point under the host's limits, and a request to lock the screen. Nothing else.
 - **Off unless turned on**, per machine (`SPACE_DESKTOP_ENABLED=1`). A machine that does not turn it on has no routes and reads "off" in the picker; a peer that leaves it off is not offered to the hub.
 - **The host runs in the user's graphical session.** Capture and input need the session the person sees: on Linux a `systemd --user` service with the session bus (how the Local edition already runs), on macOS a LaunchAgent, on Windows a process in the user's session, never a system service. A host started elsewhere says so in the picker.
 - **The operating system's permission is the operator's, given at the machine.** Wayland's portal shows its dialog on the machine the first time; macOS asks for Screen Recording and Accessibility. It can never be granted from a browser, and a session that needs it says what to do ([Permissions](#permissions)).
@@ -69,7 +69,7 @@ The viewer starts in video when the host offers it and the path is local or meas
 
 ### Pacing
 
-The host numbers every frame. The viewer acknowledges each one when it has decoded it, with its number and the bytes it received. The host keeps the bytes sent and not yet acknowledged under a budget, **one second of the path's bitrate** (and at least one keyframe's worth):
+The host numbers every frame. The viewer acknowledges each one when it has decoded it, with its number and the bytes it received. The host keeps the bytes sent and not yet acknowledged under a budget, **one second of the session's target bitrate**, and never under 128 KB so a keyframe fits:
 
 - While the budget is used up, ai-space tells the helper `hold`: the helper's `valve` before the encoder drops capture frames, so nothing is encoded that cannot be sent, and the reference chain stays whole (a dropped frame was never encoded).
 - When acknowledgements free the budget, `go`. On a damage-driven capture (PipeWire sends a frame only when the screen changes) a still screen sends nothing at all.
@@ -79,7 +79,24 @@ This works through the hub: the queue that matters is wherever the bytes are (th
 
 ### Bitrate
 
-Fixed per path in the first version, no ladder: `local` 8 Mbit/s at the host's size, `channel` 1 Mbit/s at 1280 pixels wide. A 1080p keyframe is 200 to 500 KB and costs one to two seconds on the channel; the channel's smaller picture and lower rate keep it near half a second. The encoder's bitrate is set when the helper starts; `x264enc` can change it while running, which a later ladder will use.
+The first version fixed the channel path at 1280 pixels and 1 Mbit/s. That was wrong for a channel that runs over a LAN, and there was no way to ask for more or less. Now the viewer picks a **quality preset** when it opens the session, the host's configuration caps it, and the bitrate **adapts** while the session runs.
+
+The preset sets the picture's width, the frame rate, the ceiling and the starting bitrate (`rate.ts`, `plan`), with `SPACE_DESKTOP_MAX_WIDTH`, `SPACE_DESKTOP_FPS` and `SPACE_DESKTOP_BITRATE` as the host's limits:
+
+| Preset | Width | Frame rate | Ceiling | Start, local | Start, channel |
+| --- | --- | --- | --- | --- | --- |
+| `auto` (absent or unknown) | the host's, at most 1920 | the host's | the host's bitrate | the ceiling | the ceiling, at most 1.5 Mbit/s |
+| `sharp` | the host's | the host's | the host's bitrate | the ceiling | the ceiling, at most 3 Mbit/s |
+| `balanced` | at most 1600 | the host's | at most 3 Mbit/s | at most 1.5 Mbit/s | at most 1.5 Mbit/s |
+| `smooth` | at most 1280 | at most 20 | at most 1.2 Mbit/s | at most 800 kbit/s | at most 800 kbit/s |
+
+The channel starts lower than its ceiling because it may cross an ocean: a 1080p keyframe is 200 to 500 KB, one to two seconds at 1 to 2 Mbit/s; the adaptation finds the rest. The width is fixed for the session (a new size needs a new pipeline); the bitrate is not.
+
+**Adaptation** (`rateStep`), once a second on the stats tick, in video only:
+
+- **Down** to 70% (never under 300 kbit/s) when the helper was held for more than a quarter of the last second, or the smoothed acknowledgement delay is above both 400 ms and three times the lowest delay this session has seen (the path's own delay with nothing queued, so a far path is not mistaken for a full one).
+- **Up** by 25%, to the ceiling at most, after four seconds in a row without any hold.
+- At most one step every two seconds. The budget follows the target. The helper is told `bitrate` only when the target changes, and every encoder changes it while running (`x264enc` and `vah264enc` in kbit/s, `openh264enc` in bit/s) without a new keyframe.
 
 ### Keyframes
 
@@ -98,17 +115,23 @@ The panel's Desktop page (and the desktop client, which shows the same page):
 - **Header**: the machine picker (this machine first, then peers; off, down, needing permission, or without the scope listed but disabled), video or pictures, the path with its live frame rate, bitrate and delay, view-only, fullscreen, special keys, ✕.
 - The page keeps the panel's language and theme; its footer says where the screen is, which path it takes, and that nothing is recorded.
 
-Later: the phone layout (touch as a trackpad, the terminal's key row), clipboard, native decoding in the phone apps.
+- **What the host offers it**: the quality presets (`qualities` in the status, chosen when a session opens), pasting text as typing (`text`), locking the host's screen (`lock`), and the screen's lock state and whether this host unlocks (`locked`, `unlock` in the status), so the viewer can say before opening that a session will be refused.
+
+Later: the phone layout (touch as a trackpad, the terminal's key row), copying from the host's clipboard, native decoding in the phone apps.
 
 ## The socket
 
-Opening a session is the terminal's two steps ([terminal.md](terminal.md#opening-a-session)): `POST /api/desktop/sessions` (same-origin, passphrase, cap) answers `{ id, ticket, expiresIn, modes }`, and `GET /api/desktop/ws?ticket=…` upgrades, the ticket redeemed once within 30 seconds.
+Opening a session is the terminal's two steps ([terminal.md](terminal.md#opening-a-session)): `POST /api/desktop/sessions` (same-origin, passphrase, cap) with an optional body `{ "quality": "auto" | "sharp" | "balanced" | "smooth" }` answers `{ id, ticket, expiresIn, modes, quality }`, and `GET /api/desktop/ws?ticket=…` upgrades, the ticket redeemed once within 30 seconds. Between the upgrade and the helper's start the host reads its screen lock ([A locked screen](#a-locked-screen)).
 
 | Direction | Frame | Content |
 | --- | --- | --- |
 | host → viewer | binary | 1 byte kind (`1` H.264 access unit, `2` JPEG), 1 byte flags (bit 0 keyframe), 4 bytes frame number, 8 bytes capture time in host milliseconds (float64), then the payload; big-endian |
-| host → viewer | text | `ready` (mode, width, height, encoder), `stats` (fps, bitrate, delay), `mode` (after a change), `closed` (reason), `error` |
-| viewer → host | text | `ack` (frame number, bytes), `keyframe`, `mode` (video or pictures), `pointer` (x, y, buttons), `wheel` (dx, dy), `key` (code, key, down) |
+| host → viewer | text | `ready` (mode, modes, width, height, encoder, input, idle limit, `quality`, `path` local or channel, `unlocked`: this session unlocked the screen), `stats` (fps, kbps sent, delay, held fraction, `targetKbps`), `mode` (after a change), `closed` (reason), `error` |
+| viewer → host | text | `ack` (frame number, bytes), `keyframe`, `mode` (video or pictures), `pointer` (x, y, buttons), `wheel` (dx, dy), `key` (code, key, down), `text` (a paste, typed), `lock` (lock the host's screen and end the session), `ping` |
+
+`text` carries at most 2000 characters; line ends become Enter, tabs Tab, every other control character is dropped, and each remaining character is typed by its keysym, which the compositor maps onto the session's own keyboard layout (a character the layout has no key for may not arrive). It counts as input for the idle limit. `text` and `lock` are ignored on a view-only host.
+
+The reasons a session ends with include `screen locked` (refused: the screen is locked and unlocking is off), `screen locked: unlock failed`, `locked by the viewer`, `closed`, `idle`, `killed`, `shutdown`, and the helper's own (`helper: …`).
 
 A frame over 4 MB is refused, as on every socket of the panel.
 
@@ -116,13 +139,25 @@ A session ends when the viewer leaves, no input has come for `SPACE_DESKTOP_IDLE
 
 ### Between ai-space and the helper
 
-The helper's stdout carries records of 1 byte kind, 4 bytes length, payload: a frame (its flags, capture time and data; ai-space numbers it) or a JSON event (`ready`, `token`, `error`). Its stdin carries JSON lines: input events as the viewer sent them, `hold`, `go`, `keyframe`, `quit`. ai-space never interprets a pixel.
+The helper's stdout carries records of 1 byte kind, 4 bytes length, payload: a frame (its flags, capture time and data; ai-space numbers it) or a JSON event (`ready`, `token`, `error`). Its stdin carries JSON lines: input events cleaned by ai-space (`pointer`, `wheel`, `key`, `text`), `mode`, `hold`, `go`, `keyframe`, `bitrate` (kbps), `quit`. ai-space never interprets a pixel.
 
 ## Permissions
 
-- **Wayland.** The first session shows the portal's dialog on the machine ("allow remote interaction and screen sharing"); someone at the machine must answer it. The helper asks with `persist_mode` 2 and keeps the `restore_token` the portal returns in `<workspace>/data/desktop/portal-token`; the token is good once, so each session stores the new one. Later sessions open without a dialog until the operator revokes it in GNOME's settings. A locked screen refuses the screencast: the session says so.
+- **Wayland.** The first session shows the portal's dialog on the machine ("allow remote interaction and screen sharing"); someone at the machine must answer it. The helper asks with `persist_mode` 2 and keeps the `restore_token` the portal returns in `<workspace>/data/desktop/portal-token`; the token is good once, so each session stores the new one. Later sessions open without a dialog until the operator revokes it in GNOME's settings. A locked screen refuses the screencast ([A locked screen](#a-locked-screen)). The first dialog still needs a person at the machine, unlocking or not: ai-space never answers it.
 - **macOS.** Screen Recording and Accessibility are granted to the *responsible* process, the one launchd started: the signed ai-space binary in an AI Space Desktop install, not a terminal it was set up from. An unsigned or ad-hoc build loses the grant when it changes. `setup` opens the two settings panes; the status reads them back. macOS 15 and later remind the person every few weeks that the program can record the screen.
 - **Windows.** No grant, but no reach into an elevated window, the lock screen or UAC.
+
+## A locked screen
+
+A machine one reaches from elsewhere is nearly always locked, and GNOME's portal refuses a screencast of a locked session (`the portal refused (code 2)`). Before the helper starts, the host reads its lock (Linux: `screen-lock.ts`, through `loginctl`):
+
+- It finds the user's own graphical session among this uid's sessions (`loginctl list-sessions`, then `show-session`: class `user`, not remote, type `wayland` or `x11`, state `active` or `online`); `XDG_SESSION_ID` is not used, since a `systemd --user` service has none. `LockedHint` says whether it is locked. The status shows the reading (cached for five seconds); on another system it is unknown and nothing changes.
+- **Unlocking off** (the default): a locked screen ends the session at once with `screen locked`, and the viewer says to unlock it at the machine.
+- **Unlocking on** (`SPACE_DESKTOP_UNLOCK=1`): the host runs `loginctl unlock-session` as the same user (no root; logind allows a user to unlock their own session), waits up to five seconds for `LockedHint` to clear, then starts the helper. A failure ends the session with `screen locked: unlock failed`. The `ready` message says `unlocked: true`.
+- **Locked again**: when the last open session ends after one of them unlocked the screen (for any reason: the viewer left, idle, the helper exited, ai-space stopped), the host runs `loginctl lock-session`. A screen that was already unlocked when the session came, because someone is using the machine, is never locked by ai-space.
+- **The viewer's lock**: `{ "type": "lock" }` locks the screen now and ends the session with `locked by the viewer`, whether or not this session unlocked it.
+
+Why the default stays off: with unlocking on, whoever can open a session reaches the unlocked desktop without the operating system's password. On the operator's own panel that adds no power: when the terminal is on, the same person already has a shell as that user, and `loginctl unlock-session` is one command in it. It does widen who could, through the panel's sign-in or a hub's `desktop` scope, get past the lock screen, so set `SPACE_DESKTOP_PASSPHRASE` with it: the passphrase is the gate the lock screen was. While a session is open, the unlocked screen is visible to anyone in front of the machine.
 
 ## Across machines
 
@@ -137,13 +172,15 @@ In `<workspace>/.env`, per machine:
 ```
 SPACE_DESKTOP_ENABLED=1            # off by default
 # SPACE_DESKTOP_MODES=video,pictures   # what this host offers; video needs an H.264 encoder
-# SPACE_DESKTOP_MAX_WIDTH=1920     # the picture is scaled down to this; the channel path uses at most 1280
+# SPACE_DESKTOP_MAX_WIDTH=1920     # the picture is scaled down to this; every quality preset stays under it
 # SPACE_DESKTOP_FPS=30             # most frames per second in video; pictures use at most 5
-# SPACE_DESKTOP_BITRATE=8M         # video on a local path; the channel path uses 1M
+# SPACE_DESKTOP_BITRATE=8M         # the most video bitrate a session gets; the channel path starts lower and adapts
 # SPACE_DESKTOP_VIEW_ONLY=0        # 1 = watch only: input is never injected
 # SPACE_DESKTOP_PASSPHRASE=        # typed in the viewer before a session, as for the terminal
 # SPACE_DESKTOP_IDLE=30m           # no input for this long ends a session; 0 = never
 # SPACE_DESKTOP_MAX_SESSIONS=2     # open sessions plus unredeemed tickets
+# SPACE_DESKTOP_UNLOCK=0           # 1 = a session unlocks a locked screen and the last one out locks it again (Linux);
+#                                  #     set SPACE_DESKTOP_PASSPHRASE with it (#a-locked-screen)
 ```
 
 A bad value is reported at boot and replaced by the default. Five wrong passphrases in a minute lock the check for a minute. At boot the host looks for its helper's requirements (on Linux: `/usr/bin/python3` with PyGObject, GStreamer, `pipewiresrc` or `ximagesrc`, and the first of `vah264enc`, `x264enc`, `openh264enc`) and reports what is missing in the status; with no H.264 encoder it offers pictures only.
@@ -157,17 +194,18 @@ What the desktop adds:
 - **A screen shows more than a shell.** Mail, chats, a password manager left open, notifications. Turn it on only where the panel's operator may see the screen.
 - **Someone may be sitting at it.** A session is visible to a person at the machine. GNOME and macOS show their own sharing indicator; on X11 and Windows ai-space shows a desktop notification when a session starts and ends. `SPACE_DESKTOP_VIEW_ONLY=1` makes a machine watch-only.
 - **The OS permissions belong to the ai-space process.** On a Mac, Screen Recording and Accessibility granted to ai-space are usable by anything ai-space runs (an agent's tools, a task). That was already true of a shell under the operator's user; the permission makes it concrete. `setup` says so before it opens the panes. On Wayland the restore token is a standing grant: it sits in the workspace's data directory, readable by the operator's user only.
-- **Input goes where the operator's hands would.** The helper injects into the user's session, never into a lock screen or the secure desktop; unlocking a locked machine is not a feature.
+- **Input goes where the operator's hands would.** The helper injects into the user's session, never into a lock screen or the secure desktop. A paste is typed as keys into whatever has focus, as hands would type it; the host's clipboard is never read or written.
+- **Unlocking is the operator's choice, per machine.** Off by default. With `SPACE_DESKTOP_UNLOCK=1` a session unlocks a locked screen without its password and locks it again when the last session ends ([A locked screen](#a-locked-screen)); the passphrase is then the gate the lock screen was. A machine that leaves it off is never unlocked by ai-space. Any viewer allowed input can lock the screen.
 - **The `desktop` scope is its own.** [peers.md](peers.md#trust-boundary) says the hub holds a shell on every peer; with this it also holds every screen whose machine enables one.
 
-What the desktop does not do: record, screenshot, transfer files, carry sound, wake a sleeping machine, or unlock a locked one.
+What the desktop does not do: record, screenshot, transfer files, read the clipboard, carry sound, wake a sleeping machine, answer the portal's first consent dialog, or unlock a locked screen unless the machine's operator turned that on.
 
 ## Routes
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/desktop` | status (enabled, what is missing, modes, encoder, limits, view-only, passphrase set, permission), the machines with their `enabled` and health, open sessions, recent audit rows |
-| `POST /api/desktop/sessions` | `{}` → `{ id, ticket, expiresIn, modes }`; `x-desktop-passphrase` when set; same-origin |
+| `GET /api/desktop` | status (enabled, what is missing, modes, encoder, limits, view-only, passphrase set, `platform`, `locked` true, false or null for unknown, `unlock`, `qualities`), the machines with their `enabled` and health, open sessions (with their quality), recent audit rows |
+| `POST /api/desktop/sessions` | `{ quality? }` → `{ id, ticket, expiresIn, modes, quality }`; `x-desktop-passphrase` when set; same-origin. Through a peer the body is forwarded unchanged |
 | `DELETE /api/desktop/sessions/:id` | end a session; same-origin |
 | `GET /api/desktop/ws?ticket=` | the session's socket; same-origin, ticket redeemed once |
 | `GET /api/peers/:peer/desktop`, `POST …/sessions`, `DELETE …/sessions/:id`, `GET …/ws` | the same on a peer: forwarded, the socket bridged over the channel |
@@ -179,8 +217,9 @@ What the desktop does not do: record, screenshot, transfer files, carry sound, w
 src/space/desktop/   config.ts (SPACE_DESKTOP_*), probe.ts (the helper's requirements on this host),
                      helper.ts (start one helper, its record stream, its stdin), linux_helper.py (portal or X11,
                      GStreamer pipeline with a valve, input), protocol.ts (frame header, shared with the viewer),
-                     service.ts (tickets, sessions, cap, idle, passphrase, pacing), store.ts (audit rows),
-                     api.ts (routes, the hub bridge), desktop.test.ts (with a fake helper)
+                     service.ts (tickets, sessions, cap, idle, passphrase, pacing, the lock around a session),
+                     rate.ts (quality presets, bitrate adaptation), screen-lock.ts (loginctl), store.ts (audit rows),
+                     api.ts (routes, the hub bridge), desktop.test.ts (with a fake helper and a fake screen lock)
 src/space/peers/scopes.ts   the desktop routes under the new `desktop` scope
 src/web/Desktop.tsx, desktop-player.ts   the viewer (decoders, canvas, input, acknowledgements)
 ```
@@ -189,8 +228,11 @@ src/web/Desktop.tsx, desktop-player.ts   the viewer (decoders, canvas, input, ac
 
 - Missing requirements: the probe's list in the status and the picker ("install gstreamer1.0-plugins-ugly for video"); pictures only without an encoder; no session at all without capture.
 - The portal dialog is declined, or nobody answers it within a minute: the session ends with that reason.
-- The screen locks: the helper exits with "screen locked"; a new session is refused until it is unlocked.
-- A slow path: the budget fills, the helper holds, the frame rate drops and the delay shows it; the operator can switch to pictures.
+- The screen is locked when a session opens: refused with `screen locked`, or with unlocking on unlocked first; an unlock that does not take within five seconds ends the session with `screen locked: unlock failed`.
+- The screen locks during a session: the portal ends the stream and the helper exits with its reason.
+- The viewer leaves while the screen unlocks: the helper is never started, and the screen locks again.
+- ai-space stops or crashes after unlocking: a stop locks the screen again; a crash (no stop) leaves it unlocked until someone locks it, the screen's own idle lock included.
+- A slow path: the budget fills, the helper holds, the bitrate steps down, the delay shows it; the operator can pick `smooth` or switch to pictures.
 - The viewer's decoder errs or falls behind: it asks for a keyframe and drops what it has.
 - The helper crashes: the session ends with its last error line.
 - ai-space restarts: helpers are killed with their process group; rows left open are marked `lost` at the next boot.
@@ -199,7 +241,7 @@ src/web/Desktop.tsx, desktop-player.ts   the viewer (decoders, canvas, input, ac
 
 - **Machines without ai-space.** The host side is part of ai-space; a machine that does not run it is reached with an ordinary remote-desktop client, outside the panel.
 - **WebRTC**, revisited once the mesh gives a direct path from the viewer, where UDP's loss handling would matter.
-- **A bitrate ladder**, **sound**, **clipboard**, **several monitors**, **a virtual desktop on a headless machine** (a cloud hub has no screen), **the phone layout** and **native viewers**: each a later addition on the same socket.
+- **A resolution ladder** (the width is fixed per session), **sound**, **the clipboard both ways** (a paste is typed; nothing is copied back), **several monitors**, **a virtual desktop on a headless machine** (a cloud hub has no screen), **the phone layout** and **native viewers**: each a later addition on the same socket.
 
 ## Rollout
 
