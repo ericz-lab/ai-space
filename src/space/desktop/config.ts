@@ -5,7 +5,8 @@ import { isOn, parseIdle } from "../terminal/config.ts";
  *
  *   SPACE_DESKTOP_ENABLED=1             off by default: a screen over HTTP is opt-in
  *   SPACE_DESKTOP_MODES=video,pictures  what this host offers; video also needs an H.264 encoder
- *   SPACE_DESKTOP_MAX_WIDTH=1920        the picture is scaled down to this
+ *   SPACE_DESKTOP_MAX_WIDTH=1920        the picture is scaled down to this; when set, it also caps the `full` preset,
+ *                                       which otherwise sends the screen's own pixels (rate.ts)
  *   SPACE_DESKTOP_FPS=30                most frames per second in video
  *   SPACE_DESKTOP_BITRATE=8M            the most video bitrate any session gets
  *   SPACE_DESKTOP_VIEW_ONLY=1           watch only: input is never injected
@@ -13,17 +14,28 @@ import { isOn, parseIdle } from "../terminal/config.ts";
  *   SPACE_DESKTOP_IDLE=30m              a session with no input for this long is closed; 0 = never
  *   SPACE_DESKTOP_MAX_SESSIONS=2        open sessions (and unredeemed tickets) at the same time
  *   SPACE_DESKTOP_UNLOCK=1              a session unlocks a locked screen and locks it again after (Linux)
+ *   SPACE_DESKTOP_RELOCK_GRACE=30s      a session that drops (no goodbye) leaves the screen unlocked this long for
+ *                                       a reconnection; 0 = lock at once
+ *   SPACE_DESKTOP_SOURCES=displays,windows  what the viewer may pick to watch, where the helper can switch
+ *                                       (macOS); empty = the main display only
+ *   SPACE_DESKTOP_SIGN_IDENTITY=…       macOS: the certificate that signs the helper (helper.ts probeHost reads
+ *                                       it); unset = ad hoc, and every rebuild needs the grants again
  *
- * The viewer never chooses the screen, the encoder or the limits: everything comes from here. Its
- * quality preset only picks a point under them (rate.ts).
+ * The viewer never chooses the encoder or the limits: everything comes from here. Its quality preset
+ * only picks a point under them (rate.ts), and it picks a source only among those listed here.
  */
 
 export type DesktopMode = "video" | "pictures";
+/** What a viewer may pick to watch besides the main display (docs/desktop.md#sources). */
+export type SourceKind = "displays" | "windows";
 
 export type DesktopConfig = {
   enabled: boolean;
   modes: DesktopMode[];
+  /** The widest picture of every preset but `full`: SPACE_DESKTOP_MAX_WIDTH, 1920 when unset. */
   maxWidth: number;
+  /** SPACE_DESKTOP_MAX_WIDTH as the operator set it, null when unset: only then does `full` send the screen's own width. */
+  widthCap: number | null;
   fps: number;
   /** The most video bitrate any session gets, kbit/s; a local session in auto or sharp starts at it. */
   bitrateKbps: number;
@@ -33,9 +45,16 @@ export type DesktopConfig = {
   maxSessions: number;
   /** A session against a locked screen unlocks it (loginctl), and the screen locks again after (docs/desktop.md#a-locked-screen). */
   unlock: boolean;
+  /** How long a screen a dropped session unlocked stays unlocked for a reconnection; 0 = locked at once (docs/desktop.md#a-locked-screen). */
+  relockGraceMs: number;
+  /** The kinds of source a viewer may pick, where the host's helper can switch (macOS); empty = the main display only. */
+  sources: SourceKind[];
 };
 
 export const DEFAULT_DESKTOP_IDLE_MS = 30 * 60_000;
+export const DEFAULT_RELOCK_GRACE_MS = 30_000;
+/** A longer grace than this would leave an unlocked screen nobody watches for too long. */
+const MAX_RELOCK_GRACE_MS = 10 * 60_000;
 export const DEFAULT_DESKTOP_MAX_SESSIONS = 2;
 
 export type DesktopLoad = { config: DesktopConfig; warnings: string[] };
@@ -75,6 +94,32 @@ export function loadDesktopConfig(env: Record<string, string | undefined> = proc
     warnings.push(`SPACE_DESKTOP_IDLE "${env.SPACE_DESKTOP_IDLE}" is not a duration (30m, 2h, 90s, 0); using 30m`);
   }
 
+  let relockGraceMs = DEFAULT_RELOCK_GRACE_MS;
+  const rawGrace = env.SPACE_DESKTOP_RELOCK_GRACE?.trim();
+  if (rawGrace) {
+    try {
+      const ms = parseIdle(rawGrace);
+      if (ms <= MAX_RELOCK_GRACE_MS) relockGraceMs = ms;
+      else warnings.push(`SPACE_DESKTOP_RELOCK_GRACE "${rawGrace}" is longer than 10m; using 30s`);
+    } catch {
+      warnings.push(`SPACE_DESKTOP_RELOCK_GRACE "${rawGrace}" is not a duration (30s, 1m, 0); using 30s`);
+    }
+  }
+
+  let sources: SourceKind[] = ["displays", "windows"];
+  const rawSources = env.SPACE_DESKTOP_SOURCES;
+  if (rawSources !== undefined) {
+    const list = rawSources.split(/[\s,]+/).filter(Boolean);
+    const known = list.filter((k): k is SourceKind => k === "displays" || k === "windows");
+    if (known.length === list.length) sources = [...new Set(known)];
+    else warnings.push(`SPACE_DESKTOP_SOURCES "${rawSources.trim()}" names something other than displays and windows; using displays,windows`);
+  }
+
+  const maxWidthSet = Boolean(env.SPACE_DESKTOP_MAX_WIDTH?.trim());
+  const maxWidth = int("SPACE_DESKTOP_MAX_WIDTH", env.SPACE_DESKTOP_MAX_WIDTH, 320, 7680, 1920);
+  // A bad value is replaced by the default and caps nothing more than the unset variable would.
+  const widthCap = maxWidthSet && !warnings.some((w) => w.startsWith("SPACE_DESKTOP_MAX_WIDTH")) ? maxWidth : null;
+
   const passphrase = env.SPACE_DESKTOP_PASSPHRASE ?? "";
   if (passphrase && passphrase.length < 8) warnings.push("SPACE_DESKTOP_PASSPHRASE is shorter than 8 characters");
 
@@ -82,7 +127,8 @@ export function loadDesktopConfig(env: Record<string, string | undefined> = proc
     config: {
       enabled: isOn(env.SPACE_DESKTOP_ENABLED),
       modes,
-      maxWidth: int("SPACE_DESKTOP_MAX_WIDTH", env.SPACE_DESKTOP_MAX_WIDTH, 320, 7680, 1920),
+      maxWidth,
+      widthCap,
       fps: int("SPACE_DESKTOP_FPS", env.SPACE_DESKTOP_FPS, 1, 60, 30),
       bitrateKbps,
       viewOnly: isOn(env.SPACE_DESKTOP_VIEW_ONLY),
@@ -90,6 +136,8 @@ export function loadDesktopConfig(env: Record<string, string | undefined> = proc
       idleMs,
       maxSessions: int("SPACE_DESKTOP_MAX_SESSIONS", env.SPACE_DESKTOP_MAX_SESSIONS, 1, 16, DEFAULT_DESKTOP_MAX_SESSIONS),
       unlock: isOn(env.SPACE_DESKTOP_UNLOCK),
+      relockGraceMs,
+      sources,
     },
     warnings,
   };

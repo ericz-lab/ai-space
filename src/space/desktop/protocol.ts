@@ -32,10 +32,17 @@ export function decodeFrame(buf: ArrayBuffer | Uint8Array): Frame | undefined {
 }
 
 /** The viewer's choice of picture size and bitrate, capped by the host (docs/desktop.md#bitrate). */
-export type Quality = "auto" | "sharp" | "balanced" | "smooth";
+export type Quality = "auto" | "full" | "sharp" | "balanced" | "smooth";
 
 /** How the viewer reaches the host: the host's own panel, or through a hub over the connection channel. */
 export type DesktopPath = "local" | "channel";
+
+/** A display the host can show (docs/desktop.md#sources): its size in points and in pixels. */
+export type SourceDisplay = { id: number; name: string; width: number; height: number; pixelWidth: number; pixelHeight: number; main: boolean };
+/** A window the host can show; its title is sent only to a viewer that asked for the list, never logged. */
+export type SourceWindow = { id: number; app: string; title: string; width: number; height: number; onScreen: boolean };
+/** What a session captures: a display or one window, by the host's ids. */
+export type SourceRef = { display: number; window?: undefined } | { window: number; display?: undefined };
 
 /** Viewer → host. */
 export type ViewerMessage =
@@ -49,6 +56,14 @@ export type ViewerMessage =
   | { type: "text"; text: string }
   /** Lock the host's screen now and end the session. */
   | { type: "lock" }
+  /** The viewer's page is shown or hidden: hidden, the host drops to a background frame rate. */
+  | { type: "visible"; visible: boolean }
+  /** The viewer is leaving on purpose (Disconnect, the page closed): a screen it unlocked locks at once. */
+  | { type: "bye" }
+  /** Ask for the displays and windows the host offers (`sources` answers; at most one a second). */
+  | { type: "sources" }
+  /** Watch another display or one window, by an id from `sources`. */
+  | ({ type: "source" } & SourceRef)
   | { type: "ping" };
 
 /** Host → viewer. */
@@ -67,8 +82,22 @@ export type HostMessage =
       path: DesktopPath;
       /** This session unlocked the host's screen; it locks again when the last such session ends. */
       unlocked: boolean;
+      /** The screen's own size before scaling, when the helper says it. */
+      sourceWidth?: number;
+      sourceHeight?: number;
+      /** What is captured, by id, when the host offers sources. */
+      display?: number;
+      window?: number;
     }
-  | { type: "mode"; mode: "video" | "pictures" }
+  /** `reason`: why the host changed the mode by itself (`frames too large for the path`). */
+  | { type: "mode"; mode: "video" | "pictures"; reason?: string }
+  /** The host's displays and windows: windows only where it offers them; `windowsNeed: "screen"` when listing them needs Screen Recording. */
+  | { type: "sources"; displays: SourceDisplay[]; windows?: SourceWindow[]; windowsNeed?: "screen"; windowsError?: string }
+  /**
+   * What is captured now, after a switch the viewer asked for or one the host made (`reason`: `window
+   * closed`, `no window 12`, `resized`…), and the picture's new size; a keyframe of that size follows.
+   */
+  | ({ type: "source"; width: number; height: number; sourceWidth: number; sourceHeight: number; reason?: string } & SourceRef)
   | { type: "stats"; fps: number; kbps: number; delayMs: number | null; held: number; targetKbps: number }
   | { type: "closed"; reason: string }
   | { type: "error"; error: string }

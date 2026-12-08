@@ -3,17 +3,31 @@ import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTemp } from "../testing.ts";
-import { type HelperHandle, probeHost, startHelper } from "./helper.ts";
-import { MACOS_HELPER_SOURCE, findSwiftc, helperBinary, runProbe } from "./macos.ts";
+import { type HelperHandle, type HelperOptions, probeHost, startHelper } from "./helper.ts";
+import { HELPER_APP_NAME, HELPER_BUNDLE_ID, MACOS_HELPER_SOURCE, findSwiftc, helperBinary, inputPermission, runProbe, screenPermission } from "./macos.ts";
 import { codecFromAnnexB } from "./protocol.ts";
 
-// The macOS helper itself, compiled with swiftc and driven with its test pattern: the same encoder,
-// Annex B rewriting, JPEG branch and controls as a real session, with no screen permission needed.
-// The binary is kept in one directory under the system's temp folder, so a rerun skips the compile.
+// The macOS helper itself, compiled with swiftc into its app bundle and driven with its test pattern:
+// the same encoder, Annex B rewriting, JPEG branch and controls as a real session, with no screen
+// permission needed. The bundle is kept in one directory under the system's temp folder (never the
+// workspace's run/desktop), so a rerun skips the compile. Nothing here asks macOS for a permission.
 
 const MAC = process.platform === "darwin" && Boolean(findSwiftc());
 const CACHE = join(tmpdir(), "ai-space-desktop-test-helper");
 const FFPROBE = ["/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe"].find((p) => existsSync(p)) ?? Bun.which("ffprobe");
+const MAX_CHANNEL_MESSAGE = 1024 * 1024;
+
+/** A JPEG's size from its start-of-frame marker. */
+function jpegSize(d: Uint8Array): { width: number; height: number } | undefined {
+  for (let i = 2; i + 9 < d.length; ) {
+    if (d[i] !== 0xff) return undefined;
+    const marker = d[i + 1]!;
+    const len = (d[i + 2]! << 8) | d[i + 3]!;
+    if (marker >= 0xc0 && marker <= 0xc3) return { height: (d[i + 5]! << 8) | d[i + 6]!, width: (d[i + 7]! << 8) | d[i + 8]! };
+    i += 2 + len;
+  }
+  return undefined;
+}
 
 type Got = { branch: number; key: boolean; time: number; data: Uint8Array; at: number };
 
@@ -28,6 +42,65 @@ function nalTypes(au: Uint8Array): number[] {
   return out;
 }
 
+/** The picture size an access unit's SPS declares (the crop applied), as a decoder reads it. */
+function spsSize(au: Uint8Array): { width: number; height: number; profile: number; level: number } | undefined {
+  let at = -1;
+  for (let i = 0; i + 3 < au.length; i++) {
+    if (au[i] === 0 && au[i + 1] === 0 && au[i + 2] === 1 && (au[i + 3]! & 0x1f) === 7) {
+      at = i + 4;
+      break;
+    }
+  }
+  if (at < 0) return undefined;
+  // The RBSP: emulation prevention bytes (00 00 03) removed.
+  const rbsp: number[] = [];
+  for (let i = at; i < au.length; i++) {
+    if (i + 2 < au.length && au[i] === 0 && au[i + 1] === 0 && au[i + 2] === 1) break;
+    if (i >= at + 2 && au[i] === 3 && au[i - 1] === 0 && au[i - 2] === 0) continue;
+    rbsp.push(au[i]!);
+  }
+  let bit = 0;
+  const u = (n: number) => {
+    let v = 0;
+    for (let k = 0; k < n; k++, bit++) v = (v << 1) | ((rbsp[bit >> 3]! >> (7 - (bit & 7))) & 1);
+    return v;
+  };
+  const ue = () => {
+    let zeros = 0;
+    while (u(1) === 0) zeros++;
+    return (1 << zeros) - 1 + u(zeros);
+  };
+  const profile = u(8);
+  u(8);
+  const level = u(8);
+  ue();
+  let chroma = 1;
+  if ([100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135].includes(profile)) {
+    chroma = ue();
+    if (chroma === 3) u(1);
+    ue();
+    ue();
+    u(1);
+    if (u(1)) throw new Error("scaling lists are not parsed here");
+  }
+  ue();
+  const poc = ue();
+  if (poc === 0) ue();
+  else if (poc === 1) throw new Error("pic_order_cnt_type 1 is not parsed here");
+  ue();
+  u(1);
+  const wMbs = ue() + 1;
+  const hMaps = ue() + 1;
+  const frameOnly = u(1);
+  if (!frameOnly) u(1);
+  u(1);
+  let [l, r, t, b] = [0, 0, 0, 0];
+  if (u(1)) [l, r, t, b] = [ue(), ue(), ue(), ue()];
+  const cropX = chroma === 0 ? 1 : 2;
+  const cropY = (chroma === 1 ? 2 : 1) * (2 - frameOnly);
+  return { width: wMbs * 16 - cropX * (l + r), height: hMaps * 16 * (2 - frameOnly) - cropY * (t + b), profile, level };
+}
+
 async function until<T>(probe: () => T | undefined | false, what: string, ms = 8000): Promise<T> {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -37,6 +110,46 @@ async function until<T>(probe: () => T | undefined | false, what: string, ms = 8
   }
   throw new Error(`timed out waiting for ${what}`);
 }
+
+/** A test-pattern session with its frames and events collected. */
+function session(bin: string, scratch: string, extra: string[], o: Partial<HelperOptions> = {}) {
+  const frames: Got[] = [];
+  const events: Record<string, unknown>[] = [];
+  const framesBefore = new WeakMap<object, number>();
+  const s = { frames, events, framesBefore, exit: undefined as number | null | undefined, h: undefined as unknown as HelperHandle };
+  s.h = startHelper({
+    argv: [bin, "--test-pattern", ...extra],
+    tokenFile: join(scratch, "token"),
+    mode: "video",
+    encoder: "videotoolbox",
+    maxWidth: 1280,
+    fps: 15,
+    bitrateKbps: 1500,
+    viewOnly: false,
+    onFrame: (branch, key, time, data) => frames.push({ branch, key, time, data, at: Date.now() }),
+    onEvent: (e) => {
+      // How many frames came before it: a frame after a switch is one at or past this index.
+      framesBefore.set(e, frames.length);
+      events.push(e);
+    },
+    onExit: (code) => {
+      s.exit = code;
+    },
+    ...o,
+  });
+  return s;
+}
+
+test("the status names the program to grant", () => {
+  expect(screenPermission("helper")).toContain(`Screen Recording permission for ${HELPER_APP_NAME}:`);
+  expect(inputPermission("helper")).toContain(`Accessibility permission for ${HELPER_APP_NAME},`);
+  expect(screenPermission("parent")).toContain("Screen Recording permission for bun:");
+  expect(inputPermission("parent")).toContain("Accessibility permission for bun,");
+  expect(screenPermission("helper", true)).toStartWith(`the helper was updated; allow ${HELPER_APP_NAME} again in System Settings → Privacy & Security → Screen & System Audio Recording`);
+  expect(inputPermission("helper", true)).toStartWith(`the helper was updated; allow ${HELPER_APP_NAME} again in System Settings → Privacy & Security → Accessibility`);
+  // Only the helper's own grants are tied to its build.
+  expect(screenPermission("parent", true)).toBe(screenPermission("parent"));
+});
 
 describe.skipIf(!MAC)("macOS desktop helper", () => {
   let bin = "";
@@ -56,57 +169,110 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
 
   afterAll(() => removeTemp(scratch));
 
-  test("--probe answers the permissions and the display as one JSON line", async () => {
+  test("an app bundle at a fixed path, signed ad hoc with the fixed identifier", async () => {
+    const b = await helperBinary(CACHE);
+    if ("missing" in b) throw new Error(b.missing);
+    expect(b.app).toBe(join(CACHE, "AI Space Screen.app"));
+    expect(b.path).toBe(join(b.app, "Contents", "MacOS", "ai-space-screen"));
+    expect(b.signing).toBe("adhoc");
+    const plist = await Bun.file(join(b.app, "Contents", "Info.plist")).text();
+    expect(plist).toContain(`<key>CFBundleIdentifier</key>\n  <string>${HELPER_BUNDLE_ID}</string>`);
+    expect(plist).toContain(`<key>CFBundleName</key>\n  <string>${HELPER_APP_NAME}</string>`);
+    expect(plist).toContain("<key>LSUIElement</key>\n  <true/>");
+    expect(plist).toContain(`<key>SpaceSourceHash</key>\n  <string>${b.version}</string>`);
+    expect(b.version).toMatch(/^[0-9a-f]{16}$/);
+    const cs = Bun.spawnSync(["/usr/bin/codesign", "-dv", b.app]);
+    const info = cs.stderr.toString();
+    expect(info).toContain(`Identifier=${HELPER_BUNDLE_ID}`);
+    expect(info).toContain("Signature=adhoc");
+    expect(info).toMatch(/Info\.plist entries=\d+/);
+    expect(Bun.spawnSync(["/usr/bin/codesign", "--verify", "--strict", b.app]).exitCode).toBe(0);
+    // An unchanged source leaves the bundle alone (its signature, so its grants).
+    const before = Bun.spawnSync(["/usr/bin/codesign", "-dv", "--verbose=4", b.app]).stderr.toString().match(/CDHash=\w+/)?.[0];
+    const again = await helperBinary(CACHE);
+    expect("path" in again && again.path).toBe(b.path);
+    expect(Bun.spawnSync(["/usr/bin/codesign", "-dv", "--verbose=4", b.app]).stderr.toString().match(/CDHash=\w+/)?.[0]).toBe(before);
+  }, 300_000);
+
+  test("--probe: the helper's own identity, the permission answers and the display in pixels and points", async () => {
     const r = await runProbe(await binary());
     expect(typeof r.screen).toBe("boolean");
     expect(typeof r.input).toBe("boolean");
     expect(r.displays).toBeGreaterThanOrEqual(0);
-    expect(typeof r.width).toBe("number");
+    // Started by bun, yet responsible for itself: the grants that count are AI Space Screen's.
+    expect(r.identity).toBe("helper");
+    expect(r.bundle).toBe(HELPER_BUNDLE_ID);
+    if (r.displays) {
+      expect(r.pixelWidth).toBe(r.width!);
+      expect(r.screenWidth).toBe(r.pixelWidth!);
+      expect(r.screenHeight).toBe(r.pixelHeight!);
+      expect(r.pixelHeight).toBe(r.height!);
+      expect(r.pixelWidth!).toBeGreaterThanOrEqual(r.pointWidth!);
+      expect(r.pointHeight).toBeGreaterThan(0);
+    }
   }, 300_000);
 
-  test("probeHost on darwin: ScreenCaptureKit and VideoToolbox, capture as Screen Recording allows", async () => {
+  test("--probe with the marker already set does not re-execute and says the parent's grants count", async () => {
+    const r = await runProbe(await binary(), "--probe", { ...process.env, SPACE_HELPER_DISCLAIMED: "1" });
+    expect(r.identity).toBe("parent");
+    expect(typeof r.screen).toBe("boolean");
+  }, 300_000);
+
+  test("probeHost on darwin: ScreenCaptureKit and VideoToolbox, the identity and the program named", async () => {
     const r = await runProbe(await binary());
     const p = await probeHost("darwin", process.env, { cacheDir: CACHE, requestPermissions: false });
-    expect(p.source).toBe("screencapturekit");
-    expect(p.encoder).toBe("videotoolbox");
+    // A Mac whose display is asleep lists no display: the probe then stops at "no display" and names no source.
+    if (r.displays) expect(p.source).toBe("screencapturekit");
+    if (r.displays) expect(p.encoder).toBe("videotoolbox");
+    else expect(p.missing.join(" ")).toContain("no display");
+    expect(p.identity).toBe("helper");
+    expect(p.program).toBe(HELPER_APP_NAME);
+    expect(p.helperApp).toBe(join(CACHE, "AI Space Screen.app"));
     expect(p.capture).toBe(Boolean(r.screen && r.displays));
-    if (!r.screen) expect(p.missing.join(" ")).toContain("Screen Recording");
+    if (r.displays) expect([p.screenWidth, p.screenHeight]).toEqual([r.pixelWidth!, r.pixelHeight!]);
+    if (r.displays) expect(p.display).toEqual({ width: r.pointWidth!, height: r.pointHeight!, pixelWidth: r.pixelWidth!, pixelHeight: r.pixelHeight! });
+    // "… permission for AI Space Screen", or "the helper was updated; allow AI Space Screen again" after a rebuild.
+    const screenLine = p.missing.find((m) => m.includes("Screen & System Audio Recording"));
+    const inputLine = p.missing.find((m) => m.includes("Privacy & Security → Accessibility"));
+    if (r.displays && !r.screen) expect(screenLine).toMatch(new RegExp(`permission for ${HELPER_APP_NAME}|allow ${HELPER_APP_NAME} again`));
+    if (r.displays && !r.input) expect(inputLine).toMatch(new RegExp(`permission for ${HELPER_APP_NAME}|allow ${HELPER_APP_NAME} again`));
+    expect(p.missing.join(" ")).not.toContain("for bun");
   }, 300_000);
 
-  test("one build for concurrent callers, older builds removed, no swiftc said in words", async () => {
+  test("a changed source rebuilds in place: same path, new version, older builds removed, the update said", async () => {
     const dir = join(scratch, "cache");
     const src = join(scratch, "helper.swift");
-    writeFileSync(src, (await Bun.file(MACOS_HELPER_SOURCE).text()) + "\n// another hash\n");
+    const text = await Bun.file(MACOS_HELPER_SOURCE).text();
+    writeFileSync(src, text + "\n// first\n");
     await Bun.write(join(dir, "macos-helper-0000000000000000"), "stale");
     const [a, b] = await Promise.all([helperBinary(dir, { source: src }), helperBinary(dir, { source: src })]);
-    expect("path" in a && "path" in b && a.path === b.path).toBe(true);
+    if ("missing" in a || "missing" in b) throw new Error("no build");
+    expect(a.path).toBe(b.path);
+    expect(a.updated).toBe(false);
     expect(existsSync(join(dir, "macos-helper-0000000000000000"))).toBe(false);
+
+    writeFileSync(src, text + "\n// second\n");
+    const c = await helperBinary(dir, { source: src });
+    if ("missing" in c) throw new Error(c.missing);
+    expect(c.path).toBe(a.path);
+    expect(c.version).not.toBe(a.version);
+    expect(c.updated).toBe(true);
+    expect((await Array.fromAsync(new Bun.Glob("*").scan({ cwd: dir, onlyFiles: false, dot: true }))).sort()).toEqual(["AI Space Screen.app", "screen-updated"]);
+    expect(Bun.spawnSync(["/usr/bin/codesign", "--verify", "--strict", c.app]).exitCode).toBe(0);
+    // The note stays until the grants are seen (probeMac clears it).
+    const d = await helperBinary(dir, { source: src });
+    expect("updated" in d && d.updated).toBe(true);
+
     const none = await helperBinary(join(scratch, "none"), { source: src, swiftc: "" });
     expect(none).toEqual({ missing: "the Swift compiler (xcode-select --install)" });
-  }, 300_000);
+  }, 600_000);
 
   test("test pattern: keyframes, deltas, hold and go, bitrate, pictures and back, quit", async () => {
-    const frames: Got[] = [];
-    const events: Record<string, unknown>[] = [];
-    let exit: number | null | undefined;
-    const h: HelperHandle = startHelper({
-      argv: [await binary(), "--test-pattern"],
-      tokenFile: join(scratch, "token"),
-      mode: "video",
-      encoder: "videotoolbox",
-      maxWidth: 1280,
-      fps: 15,
-      bitrateKbps: 1500,
-      viewOnly: false,
-      onFrame: (branch, key, time, data) => frames.push({ branch, key, time, data, at: Date.now() }),
-      onEvent: (e) => events.push(e),
-      onExit: (code) => {
-        exit = code;
-      },
-    });
+    const s = session(await binary(), scratch, []);
+    const { frames, events, h } = s;
     try {
       const ready = await until(() => events.find((e) => e.type === "ready"), "ready");
-      expect(ready).toMatchObject({ mode: "video", width: 1280, height: 720, encoder: "videotoolbox", modes: ["video", "pictures"], input: false });
+      expect(ready).toMatchObject({ mode: "video", width: 1280, height: 720, sourceWidth: 1920, sourceHeight: 1080, encoder: "videotoolbox", modes: ["video", "pictures"], input: false, identity: "helper", display: 1 });
 
       // The first access unit is a whole keyframe: parameter sets, then the IDR slice.
       await until(() => frames.length >= 5, "five video frames");
@@ -179,14 +345,163 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
       expect(back.key).toBe(true);
 
       h.send({ type: "quit" });
-      await until(() => exit !== undefined, "the helper's exit");
-      expect(exit).toBe(0);
+      await until(() => s.exit !== undefined, "the helper's exit");
+      expect(s.exit).toBe(0);
 
       if (FFPROBE) {
         const p = Bun.spawnSync([FFPROBE, "-v", "error", "-show_entries", "stream=codec_name,width,height,has_b_frames", "-of", "json", clip]);
-        const s = (JSON.parse(p.stdout.toString()) as { streams: Record<string, unknown>[] }).streams[0];
-        expect(s).toMatchObject({ codec_name: "h264", width: 1280, height: 720, has_b_frames: 0 });
+        const st = (JSON.parse(p.stdout.toString()) as { streams: Record<string, unknown>[] }).streams[0];
+        expect(st).toMatchObject({ codec_name: "h264", width: 1280, height: 720, has_b_frames: 0 });
       }
+    } finally {
+      h.kill();
+    }
+  }, 300_000);
+
+  test("fps caps the frame rate on the running session and the normal rate restores it; unknown commands are ignored", async () => {
+    const s = session(await binary(), scratch, [], { maxWidth: 640, fps: 20 });
+    const { frames, events, h } = s;
+    const count = async (ms: number) => {
+      const from = frames.length;
+      await Bun.sleep(ms);
+      return (frames.length - from) / (ms / 1000);
+    };
+    try {
+      await until(() => events.find((e) => e.type === "ready"), "ready");
+      await until(() => frames.length >= 3, "the first frames");
+      const normal = await count(1500);
+      expect(normal).toBeGreaterThan(12);
+
+      h.send({ type: "bogus", fps: 1 });
+      h.send({ type: "fps" });
+      h.send({ type: "fps", fps: "two" });
+      h.send({ type: "fps", fps: 2 });
+      await Bun.sleep(700);
+      const capped = await count(2000);
+      expect(capped).toBeGreaterThanOrEqual(1);
+      expect(capped).toBeLessThanOrEqual(3);
+
+      h.send({ type: "fps", fps: 20 });
+      await Bun.sleep(500);
+      expect(await count(1500)).toBeGreaterThan(12);
+      expect(s.exit).toBeUndefined();
+      expect(events.filter((e) => e.type === "error")).toEqual([]);
+    } finally {
+      h.kill();
+    }
+  }, 300_000);
+
+  test("a native 2880-wide picture: not clamped, constrained high without reordering, no frame near the socket's limit", async () => {
+    const s = session(await binary(), scratch, ["--fake-sources", "--display", "2"], { maxWidth: 2880, fps: 30, bitrateKbps: 8000 });
+    const { frames, events, h } = s;
+    try {
+      const ready = await until(() => events.find((e) => e.type === "ready"), "ready");
+      expect(ready).toMatchObject({ width: 2880, height: 1800, sourceWidth: 2880, sourceHeight: 1800, display: 2, profile: "constrained-high" });
+      await until(() => frames.length >= 3, "the first frames", 15_000);
+      for (let i = 0; i < 3; i++) {
+        const mark = frames.length;
+        h.send({ type: "keyframe" });
+        await until(() => frames.slice(mark).find((f) => f.key), "a requested keyframe", 15_000);
+      }
+      await Bun.sleep(500);
+      const keys = frames.filter((f) => f.key);
+      expect(keys.length).toBeGreaterThanOrEqual(4);
+      for (const k of keys) {
+        // High profile (100) with constraint_set4 and 5 (no B-frames), a level that holds 2880x1800 at 30.
+        const sps = spsSize(k.data);
+        expect(sps).toMatchObject({ width: 2880, height: 1800, profile: 100 });
+        expect(sps!.level).toBeGreaterThanOrEqual(51);
+        expect(codecFromAnnexB(k.data)).toMatch(/^avc1\.640c/i);
+      }
+      // Under a channel message's 1 MiB, let alone the local socket's 4 MB.
+      expect(Math.max(...frames.map((f) => f.data.byteLength))).toBeLessThan(MAX_CHANNEL_MESSAGE);
+      if (FFPROBE) {
+        const clip = join(scratch, "native.h264");
+        writeFileSync(clip, Buffer.concat(frames.map((f) => f.data)));
+        const p = Bun.spawnSync([FFPROBE, "-v", "error", "-show_entries", "stream=codec_name,profile,width,height,has_b_frames", "-of", "json", clip]);
+        const st = (JSON.parse(p.stdout.toString()) as { streams: Record<string, unknown>[] }).streams[0];
+        expect(st).toMatchObject({ codec_name: "h264", width: 2880, height: 1800, has_b_frames: 0 });
+      }
+    } finally {
+      h.kill();
+    }
+  }, 300_000);
+
+  test("--pictures-max-width: JPEGs at most that wide while video keeps the native width; a channel's keyframe under 1 MiB", async () => {
+    const s = session(await binary(), scratch, ["--fake-sources", "--display", "2"], { maxWidth: 2880, picturesMaxWidth: 1920, fps: 30, bitrateKbps: 3000 });
+    const { frames, events, h } = s;
+    try {
+      const ready = await until(() => events.find((e) => e.type === "ready"), "ready");
+      expect(ready).toMatchObject({ mode: "video", width: 2880, height: 1800 });
+      const key = await until(() => frames.find((f) => f.key), "the first keyframe", 15_000);
+      expect(spsSize(key.data)).toMatchObject({ width: 2880, height: 1800 });
+      expect(key.data.byteLength).toBeLessThan(MAX_CHANNEL_MESSAGE);
+
+      const mark = frames.length;
+      h.send({ type: "mode", mode: "pictures" });
+      const pic = await until(() => frames.slice(mark).find((f) => f.branch === 2), "a picture", 15_000);
+      expect(jpegSize(pic.data)).toEqual({ width: 1920, height: 1200 });
+      expect(pic.data.byteLength).toBeLessThan(MAX_CHANNEL_MESSAGE);
+    } finally {
+      h.kill();
+    }
+  }, 300_000);
+
+  test("sources: the list, a switch to a window and back, a window that closes, an unknown id", async () => {
+    const listed = Bun.spawnSync([await binary(), "--test-pattern", "--fake-sources", "--list-sources"]);
+    const list = JSON.parse(listed.stdout.toString().trim()) as Record<string, unknown>;
+    expect(list).toEqual({
+      type: "sources",
+      displays: [
+        { id: 1, name: "Test Display", width: 1920, height: 1080, pixelWidth: 1920, pixelHeight: 1080, main: true },
+        { id: 2, name: "Test Retina", width: 1440, height: 900, pixelWidth: 2880, pixelHeight: 1800, main: false },
+      ],
+      windows: [
+        { id: 101, app: "Test App", title: "Notes", width: 800, height: 600, onScreen: true },
+        { id: 102, app: "Test App", title: "Closes soon", width: 640, height: 480, onScreen: true },
+      ],
+    });
+
+    const s = session(await binary(), scratch, ["--fake-sources", "--window", "101"]);
+    const { frames, events, h } = s;
+    const sourceEvent = async (send: Record<string, unknown>, what: string, ms = 8000) => {
+      const mark = events.length;
+      h.send(send);
+      const e = await until(() => events.slice(mark).find((x) => x.type === "source"), what, ms);
+      // The first frame after the event is a keyframe of the new size (the old size's frames come before it).
+      const k = await until(() => frames.slice(s.framesBefore.get(e)).find((f) => f.branch === 1), `a frame after ${what}`);
+      expect(k.key).toBe(true);
+      return { e, size: spsSize(k.data) };
+    };
+    try {
+      const ready = await until(() => events.find((e) => e.type === "ready"), "ready");
+      expect(ready).toMatchObject({ window: 101, width: 800, height: 600, sourceWidth: 800, sourceHeight: 600 });
+      expect(ready.display).toBeUndefined();
+
+      let mark = events.length;
+      h.send({ type: "sources" });
+      const answer = await until(() => events.slice(mark).find((e) => e.type === "sources"), "the sources event");
+      expect(answer).toEqual(list);
+
+      let r = await sourceEvent({ type: "source", display: 2 }, "a switch to display 2");
+      expect(r.e).toEqual({ type: "source", display: 2, width: 1280, height: 800, sourceWidth: 2880, sourceHeight: 1800 });
+      expect(r.size).toMatchObject({ width: 1280, height: 800 });
+
+      r = await sourceEvent({ type: "source", window: 999 }, "a switch to a window that is not there");
+      expect(r.e).toEqual({ type: "source", display: 1, width: 1280, height: 720, sourceWidth: 1920, sourceHeight: 1080, reason: "no window 999" });
+
+      r = await sourceEvent({ type: "source", window: 102 }, "a switch to window 102");
+      expect(r.e).toEqual({ type: "source", window: 102, width: 640, height: 480, sourceWidth: 640, sourceHeight: 480 });
+      expect(r.size).toMatchObject({ width: 640, height: 480 });
+      mark = events.length;
+      const closed = await until(() => events.slice(mark).find((e) => e.type === "source"), "the window closing", 5000);
+      expect(closed).toEqual({ type: "source", display: 1, width: 1280, height: 720, sourceWidth: 1920, sourceHeight: 1080, reason: "window closed" });
+
+      // Not a session end: frames go on, nothing was an error.
+      const fmark = frames.length;
+      await until(() => frames.length > fmark + 2, "frames after the fallback");
+      expect(events.filter((e) => e.type === "error")).toEqual([]);
+      expect(s.exit).toBeUndefined();
     } finally {
       h.kill();
     }

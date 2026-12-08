@@ -17,6 +17,7 @@ export const PREVIEW_STATES = [
   "home-empty",
   "home-loading",
   "home-error",
+  "home-here",
   "connecting",
   "connecting-slow",
   "session",
@@ -25,8 +26,14 @@ export const PREVIEW_STATES = [
   "session-info",
   "session-toast",
   "session-reconnecting",
+  "session-dropped",
   "session-collapsed",
+  "session-source",
+  "session-windows",
+  "session-windows-empty",
+  "session-window-closed",
   "closed",
+  "closed-dropped",
   "passphrase",
 ] as const;
 export type PreviewState = (typeof PREVIEW_STATES)[number];

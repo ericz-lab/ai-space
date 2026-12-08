@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getJson } from "./api.ts";
 import { DesktopPlayer, type PlayerInfo } from "./desktop-player.ts";
-import { type DeskStatus, type Machine, type Prefs, type Quality, isMacViewer, loadPrefs, machineState, mergeRecent, offersMetaAsCtrl, savePrefs } from "./desktop-rules.ts";
+import { type DeskStatus, type Machine, type Prefs, type Quality, RECONNECT_DELAYS_MS, type SourceRef, isMacViewer, loadPrefs, machineState, mergeRecent, offersMetaAsCtrl, reconnects, savePrefs, sessionBody, sourceReasonKey } from "./desktop-rules.ts";
 import { DesktopHome, DesktopSession, type MachineView, type Overlay } from "./DesktopViews.tsx";
 import { useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
@@ -16,6 +16,11 @@ import { Window } from "./Window.tsx";
 //   desktop-player.ts decodes and draws, sends input and acknowledges frames, which paces the host.
 // - Changing the quality opens a new session and keeps the last picture on screen until the new
 //   one draws. Every socket and request carries a generation, so a late answer of an old one is ignored.
+// - A session that drops (the host did not end it, the viewer did not leave) is opened again a few
+//   times with the last picture kept, inside the host's relock grace (docs/desktop.md#a-locked-screen);
+//   Disconnect and the page closing say `bye` so the host locks a screen it unlocked at once.
+// - Where the host offers sources (a Mac), the Display menu picks a display or a window; the display
+//   is remembered per machine and asked for when a session opens, and a reopened session keeps the source.
 // - The drawing lives in DesktopViews.tsx (props only); the rules without the DOM in desktop-rules.ts.
 
 const baseOf = (m: Machine) => (m.peer ? `/api/peers/${encodeURIComponent(m.peer)}/desktop` : "/api/desktop");
@@ -65,6 +70,13 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
   const slow = useRef(0);
   const switched = useRef(false);
   const unlockedSaid = useRef(false);
+  /** The last notice of the host (a switch it made by itself) already shown. */
+  const noticeSeen = useRef(0);
+  /** What the session showed, kept for a reconnection or a quality change. */
+  const lastSource = useRef<SourceRef | undefined>(undefined);
+  /** Attempts made to reopen a dropped session, and the next one's timer; null when none is under way. */
+  const retry = useRef<{ n: number } | null>(null);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const setToast = (text: string) => {
     clearTimeout(toastTimer.current);
@@ -101,6 +113,7 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
       leaving.current?.close();
       clearTimeout(slowTimer.current);
       clearTimeout(toastTimer.current);
+      clearTimeout(retryTimer.current);
     },
     [],
   );
@@ -134,14 +147,43 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
     else player.current?.close();
     player.current = null;
     clearTimeout(slowTimer.current);
+    clearTimeout(retryTimer.current);
   };
   const dropOld = () => {
     leaving.current?.close();
     leaving.current = null;
   };
 
+  /**
+   * The next attempt to reopen a dropped session on `name`, after RECONNECT_DELAYS_MS; past the last one,
+   * the closed card with the reason. The picture stays on screen with the "Reconnecting…" badge meanwhile.
+   */
+  const retryLater = (name: string, i: PlayerInfo, note?: string) => {
+    const r = retry.current ?? { n: 0 };
+    if (r.n >= RECONNECT_DELAYS_MS.length) {
+      retry.current = null;
+      setReconnecting(false);
+      setInfo({ ...i, state: "closed", note: note || "dropped" });
+      return;
+    }
+    const wait = RECONNECT_DELAYS_MS[r.n]!;
+    r.n++;
+    retry.current = r;
+    setInfo({ ...i, state: "connecting" });
+    setReconnecting(true);
+    clearTimeout(retryTimer.current);
+    const g = gen.current;
+    retryTimer.current = setTimeout(() => g === gen.current && void connect(name, { keep: true, retry: true }), wait);
+  };
+
   const onInfoFor = (g: number, m: Machine) => (i: PlayerInfo) => {
     if (g !== gen.current) return;
+    // A session that was working (or one being reopened) and closed without the viewer leaving or the host saying why: try again.
+    if (i.state === "closed" && !i.left && (i.drawn || retry.current) && reconnects(i.note, i.answered === true)) {
+      retryLater(m.name, i, i.note);
+      return;
+    }
+    if (i.drawn) retry.current = null;
     setInfo({ ...i });
     if (i.frameWidth && i.frameHeight) setPicture((p) => (p && p.w === i.frameWidth && p.h === i.frameHeight ? p : { w: i.frameWidth!, h: i.frameHeight! }));
     if (i.drawn && reconnectingRef.current) setReconnecting(false);
@@ -150,6 +192,15 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
     if (i.unlocked && !unlockedSaid.current) {
       unlockedSaid.current = true;
       setToast(t("desk.unlocked"));
+    }
+    if (i.source) lastSource.current = i.source;
+    if (i.notice && i.notice.n !== noticeSeen.current) {
+      noticeSeen.current = i.notice.n;
+      if (i.notice.kind === "mode") setToast(t("desk.tooLargePictures"));
+      else {
+        const why = sourceReasonKey(i.notice.reason);
+        if (why) setToast(t(why.key, why.detail ? { why: why.detail } : undefined));
+      }
     }
     if (i.mode === "video" && (m.peer || i.path === "channel") && typeof i.delayMs === "number" && !switched.current) {
       slow.current = i.delayMs > SLOW_MS ? slow.current + 1 : 0;
@@ -161,10 +212,11 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
     }
   };
 
-  /** Open a session on `name`; `keep` keeps the picture on screen (a reconnection with another quality). */
-  const connect = async (name: string, opts: { keep?: boolean; quality?: Quality } = {}) => {
+  /** Open a session on `name`; `keep` keeps the picture on screen (a reconnection with another quality, or after a drop: `retry`). */
+  const connect = async (name: string, opts: { keep?: boolean; quality?: Quality; retry?: boolean } = {}) => {
     const v = viewOf(name);
     if (!v) return;
+    if (!opts.retry) retry.current = null;
     // A reconnection asks for the new session before it lets the old one go: the host then never sees
     // "the last session ended" in between, which on a screen it unlocked would lock it and unlock it again.
     endPlayer({ keepOld: opts.keep });
@@ -174,10 +226,13 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
     setSlowConnect(false);
     slow.current = 0;
     switched.current = false;
+    // A new player counts its notices from one again.
+    noticeSeen.current = 0;
     if (!opts.keep) {
       setPicture(null);
       setReconnecting(false);
       unlockedSaid.current = false;
+      lastSource.current = undefined;
     } else setReconnecting(true);
     const pass = passes.current.get(name) ?? "";
     if (v.status?.passphrase && !pass) {
@@ -199,7 +254,7 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
         method: "POST",
         signal: ctl.signal,
         headers: { "content-type": "application/json", ...(pass ? { "x-desktop-passphrase": pass } : {}) },
-        body: JSON.stringify({ quality }),
+        body: JSON.stringify(sessionBody(quality, v.status, prefs, opts.keep ? lastSource.current : undefined)),
       });
       const j = (await r.json().catch(() => ({}))) as { ok?: boolean; ticket?: string; error?: string };
       if (g !== gen.current) return;
@@ -210,6 +265,7 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
           clearTimeout(slowTimer.current);
           setInfo(null);
           setReconnecting(false);
+          retry.current = null;
           setNeedPass(j.error && j.error !== "passphrase required" ? { error: j.error } : {});
           return;
         }
@@ -225,12 +281,18 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
       if (g !== gen.current || ctl.signal.aborted) return;
       dropOld();
       clearTimeout(slowTimer.current);
+      // A reopening that failed on the way (the path is still down) waits and tries again.
+      if (opts.retry && retry.current) {
+        retryLater(name, { state: "closed", modes: [], input: false }, (e as Error).message);
+        return;
+      }
       setReconnecting(false);
       setInfo({ state: "closed", modes: [], input: false, note: (e as Error).message });
     }
   };
 
   const home = () => {
+    retry.current = null;
     endPlayer();
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     setSession(null);
@@ -322,6 +384,13 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
               if (q !== (info?.quality ?? prefs.quality)) void connect(session, { keep: true, quality: q });
             }}
             onMode={(m) => player.current?.setMode(m)}
+            onSources={() => player.current?.askSources()}
+            onSource={(ref) => {
+              player.current?.pickSource(ref);
+              // A display is remembered for the next session; a window's id does not outlive the window.
+              if (ref.display !== undefined) setPrefs(session, { ...prefsOf(session), display: ref.display });
+              canvasRef.current?.focus({ preventScroll: true });
+            }}
             onCombo={(codes) => {
               player.current?.combo(codes);
               canvasRef.current?.focus();

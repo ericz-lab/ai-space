@@ -824,8 +824,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     peer: (name) => peers.get(name)?.config,
     connection: (id) => packageConnections.get(id),
     mesh: () => { void mesh.status(); return mesh.cached(); },
+    via: (id) => packageLinks.viaOf(id),
   });
-  const desktopRoutes = createDesktopRoutes({ service: desktop, name: config.name, hub: peers, link: peerLink });
+  // A panel on this very machine views its own screen (`here`): the local-open rule's test of the request, whether or not
+  // SPACE_LOCAL_OPEN hands out loopback addresses.
+  const desktopRoutes = createDesktopRoutes({ service: desktop, name: config.name, hub: peers, link: peerLink, localViewer: (req, server) => localViewer(req, server, { client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) }) });
 
   // This Space as a peer (docs/peers.md): the same /api/peer/* handlers behind SPACE_HUB_TOKEN over HTTPS and behind a
   // connection's scopes over its channel. Packages stay out of both: a connection shares them by its own app grant.

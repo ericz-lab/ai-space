@@ -10,14 +10,17 @@ import { DESKTOP_PASSPHRASE_HEADER, createDesktopRoutes } from "./api.ts";
 import { type DesktopConfig, loadDesktopConfig, parseBitrate } from "./config.ts";
 import { KIND_PICTURE, KIND_VIDEO, codecFromAnnexB, decodeFrame, encodeFrame } from "./protocol.ts";
 import type { ScreenLock } from "./screen-lock.ts";
-import { DesktopService, type DesktopServiceOptions } from "./service.ts";
+import { DesktopService, type DesktopServiceOptions, REASON_TOO_LARGE, boundSources } from "./service.ts";
 import { DesktopStore } from "./store.ts";
 
 // The routes a browser uses, with a fake host helper (fake_helper.ts) in place of the screen, then through a hub.
 
 const FAKE = [process.execPath, join(import.meta.dir, "fake_helper.ts")];
-const CONFIG: DesktopConfig = { enabled: true, modes: ["video", "pictures"], maxWidth: 1920, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 0, maxSessions: 2, unlock: false };
+// No relock grace here: a socket closed without `bye` locks at once, as every close did before the grace; the grace has its own tests.
+const CONFIG: DesktopConfig = { enabled: true, modes: ["video", "pictures"], maxWidth: 1920, widthCap: null, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 0, maxSessions: 2, unlock: false, relockGraceMs: 0, sources: ["displays", "windows"] };
 const PROBE = { capture: true, source: "portal" as const, encoder: "x264enc", missing: [] };
+/** A Mac's helper: it lists and switches sources. */
+const MAC_PROBE = { capture: true, source: "screencapturekit" as const, encoder: "videotoolbox", missing: [], sources: true, program: "AI Space Screen" };
 const quiet = () => {};
 
 /** A screen lock that remembers what was asked of it; never loginctl, whatever machine runs the tests. */
@@ -52,8 +55,8 @@ function host(log: string, dir: string, o: Partial<Omit<DesktopServiceOptions, "
   return {
     service,
     base,
-    open: async (body: Record<string, unknown> = {}, opts: { ack?: boolean } = {}) => {
-      const t = await j(await post(base, "/api/desktop/sessions", { origin: base }, body));
+    open: async (body: Record<string, unknown> = {}, opts: { ack?: boolean; channel?: boolean } = {}) => {
+      const t = await j(await post(base, "/api/desktop/sessions", { origin: base, ...(opts.channel ? { "x-desktop-path": "channel" } : {}) }, body));
       if (!t.ok) throw new Error(String(t.error));
       return { t, v: view(wsUrl(base, "/api/desktop/ws", t.ticket!), opts) };
     },
@@ -69,6 +72,8 @@ type Viewer = {
   ws: WebSocket;
   frames: ReturnType<typeof decodeFrame>[];
   controls: Record<string, unknown>[];
+  /** How many frames had arrived when each control message came: frames after it start at that index. */
+  framesAt: number[];
   send: (m: unknown) => void;
   until: <T>(probe: () => T | undefined, what: string, ms?: number) => Promise<T>;
   closed: Promise<{ code: number; reason: string }>;
@@ -79,8 +84,12 @@ function view(url: string, opts: { ack?: boolean } = {}): Viewer {
   ws.binaryType = "arraybuffer";
   const frames: Viewer["frames"] = [];
   const controls: Record<string, unknown>[] = [];
+  const framesAt: number[] = [];
   ws.onmessage = (e) => {
-    if (typeof e.data === "string") return void controls.push(JSON.parse(e.data) as Record<string, unknown>);
+    if (typeof e.data === "string") {
+      framesAt.push(frames.length);
+      return void controls.push(JSON.parse(e.data) as Record<string, unknown>);
+    }
     const f = decodeFrame(e.data as ArrayBuffer);
     frames.push(f);
     if (f && opts.ack !== false) ws.send(JSON.stringify({ type: "ack", num: f.num, bytes: f.data.byteLength }));
@@ -90,6 +99,7 @@ function view(url: string, opts: { ack?: boolean } = {}): Viewer {
     ws,
     frames,
     controls,
+    framesAt,
     send: (m) => ws.send(JSON.stringify(m)),
     until: async (probe, what, ms = 5000) => {
       const t0 = Date.now();
@@ -111,7 +121,7 @@ const wsUrl = (base: string, path: string, ticket: string) => `${base.replace(/^
 describe("config and protocol", () => {
   test("off by default, with safe defaults", () => {
     const { config, warnings } = loadDesktopConfig({});
-    expect(config).toEqual({ enabled: false, modes: ["video", "pictures"], maxWidth: 1920, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 30 * 60_000, maxSessions: 2, unlock: false });
+    expect(config).toEqual({ enabled: false, modes: ["video", "pictures"], maxWidth: 1920, widthCap: null, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 30 * 60_000, maxSessions: 2, unlock: false, relockGraceMs: 30_000, sources: ["displays", "windows"] });
     expect(loadDesktopConfig({ SPACE_DESKTOP_UNLOCK: "1" }).config.unlock).toBe(true);
     expect(warnings).toEqual([]);
   });
@@ -122,6 +132,54 @@ describe("config and protocol", () => {
     expect(warnings.join("\n")).toContain("SPACE_DESKTOP_FPS");
     expect(warnings.join("\n")).toContain("SPACE_DESKTOP_IDLE");
     expect(loadDesktopConfig({ SPACE_DESKTOP_MODES: "video,audio" }).warnings.join()).toContain("SPACE_DESKTOP_MODES");
+  });
+
+  test("an explicit width caps the full preset; the relock grace", () => {
+    expect(loadDesktopConfig({ SPACE_DESKTOP_MAX_WIDTH: "2560" }).config).toMatchObject({ maxWidth: 2560, widthCap: 2560 });
+    // A bad width is the default and caps nothing more than an unset one.
+    expect(loadDesktopConfig({ SPACE_DESKTOP_MAX_WIDTH: "wide" }).config).toMatchObject({ maxWidth: 1920, widthCap: null });
+    expect(loadDesktopConfig({ SPACE_DESKTOP_RELOCK_GRACE: "0" }).config.relockGraceMs).toBe(0);
+    expect(loadDesktopConfig({ SPACE_DESKTOP_RELOCK_GRACE: "2m" }).config.relockGraceMs).toBe(120_000);
+    const bad = loadDesktopConfig({ SPACE_DESKTOP_RELOCK_GRACE: "later" });
+    expect(bad.config.relockGraceMs).toBe(30_000);
+    expect(bad.warnings.join()).toContain("SPACE_DESKTOP_RELOCK_GRACE");
+    expect(loadDesktopConfig({ SPACE_DESKTOP_RELOCK_GRACE: "1h" }).warnings.join()).toContain("longer than 10m");
+  });
+
+  test("the sources a viewer may pick", () => {
+    expect(loadDesktopConfig({ SPACE_DESKTOP_SOURCES: "displays" }).config.sources).toEqual(["displays"]);
+    expect(loadDesktopConfig({ SPACE_DESKTOP_SOURCES: "windows, displays" }).config.sources).toEqual(["windows", "displays"]);
+    // Set and empty: the main display only.
+    expect(loadDesktopConfig({ SPACE_DESKTOP_SOURCES: "" }).config.sources).toEqual([]);
+    const bad = loadDesktopConfig({ SPACE_DESKTOP_SOURCES: "screens" });
+    expect(bad.config.sources).toEqual(["displays", "windows"]);
+    expect(bad.warnings.join()).toContain("SPACE_DESKTOP_SOURCES");
+  });
+
+  test("the helper's list reaches the viewer bounded, with only what the host offers", () => {
+    const e = {
+      type: "sources",
+      displays: [{ id: 1, name: "Built-in\u0007 Display", width: 1512, height: 982, pixelWidth: 3024, pixelHeight: 1964, main: true }, { id: 1, name: "again" }, { id: 2.5 }, { id: 3, name: "x".repeat(300), width: -4, main: "yes" }],
+      windows: [...Array.from({ length: 250 }, (_, i) => ({ id: 1000 + i, app: "Mail", title: "t".repeat(500), width: 800, height: 600, onScreen: true })), { id: "7" }],
+      windowsNeed: "screen",
+      windowsError: 42,
+    };
+    const all = boundSources(e, ["displays", "windows"]);
+    expect(all.displays).toEqual([
+      { id: 1, name: "Built-in Display", width: 1512, height: 982, pixelWidth: 3024, pixelHeight: 1964, main: true },
+      { id: 3, name: "x".repeat(80), width: 0, height: 0, pixelWidth: 0, pixelHeight: 0, main: false },
+    ]);
+    expect(all.windows).toHaveLength(200);
+    expect(all.windows![0]!.title).toHaveLength(200);
+    expect(all).toMatchObject({ windowsNeed: "screen" });
+    expect(all).not.toHaveProperty("windowsError");
+    // Displays only: no windows, not even the reason there are none.
+    const displays = boundSources(e, ["displays"]);
+    expect(displays).not.toHaveProperty("windows");
+    expect(displays).not.toHaveProperty("windowsNeed");
+    // Windows only: the main display stays, the way back.
+    expect(boundSources(e, ["windows"]).displays.map((d) => d.id)).toEqual([1]);
+    expect(boundSources({ displays: "none", windows: null }, ["displays", "windows"])).toEqual({ type: "sources", displays: [], windows: [] });
   });
 
   test("bitrates", () => {
@@ -272,8 +330,10 @@ describe("on this machine", () => {
       const routes = createDesktopRoutes({ service, name: "workstation" });
       return j(await (routes["/api/desktop"] as { GET: (req: Request) => Promise<Response> }).GET(new Request("http://host.test/api/desktop")));
     };
-    expect(await get(off("darwin"))).toMatchObject({ enabled: false, platform: "darwin", supported: true, missing: [] });
+    // A Mac that has not probed names the program this version asks the grants for; Linux needs none.
+    expect(await get(off("darwin"))).toMatchObject({ enabled: false, platform: "darwin", supported: true, missing: [], program: "AI Space Screen" });
     expect(await get(off("linux"))).toMatchObject({ enabled: false, platform: "linux", supported: true });
+    expect(await get(off("linux"))).not.toHaveProperty("program");
     expect(await get(off("win32"))).toMatchObject({ enabled: false, platform: "win32", supported: false });
   });
 
@@ -418,6 +478,32 @@ describe("a locked screen, paste and the bitrate", () => {
     }
   });
 
+  test("a quality change says bye after its new ticket: no lock between the two sessions", async () => {
+    const fake = fakeScreen({ locked: true });
+    const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true, relockGraceMs: 60_000 } });
+    try {
+      const a = await h.open();
+      await a.v.until(() => a.v.controls.find((c) => c.type === "ready"), "ready");
+      // Desktop.tsx on a quality change: the new ticket first, then bye and close on the old socket.
+      const t = await j(await post(h.base, "/api/desktop/sessions", { origin: h.base }, { quality: "smooth" }));
+      a.v.send({ type: "bye" });
+      a.v.ws.close();
+      await a.v.closed;
+      await Bun.sleep(50);
+      expect(fake.calls.filter((c) => c === "lock")).toEqual([]);
+      const b = view(wsUrl(h.base, "/api/desktop/ws", t.ticket!));
+      expect(await b.until(() => b.controls.find((c) => c.type === "ready"), "ready")).toMatchObject({ quality: "smooth", unlocked: false });
+      expect(fake.calls.filter((c) => c === "unlock")).toEqual(["unlock"]);
+      // The new session's own deliberate end locks at once, the grace notwithstanding.
+      b.send({ type: "bye" });
+      b.ws.close();
+      await b.closed;
+      await b.until(() => fake.calls.includes("lock") || undefined, "lock after bye", 1000);
+    } finally {
+      h.stop();
+    }
+  });
+
   test("a ticket never redeemed does not keep an unlocked screen open: its drop locks it", async () => {
     const fake = fakeScreen({ locked: true });
     const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true } });
@@ -536,6 +622,399 @@ describe("a locked screen, paste and the bitrate", () => {
   });
 });
 
+describe("a dropped viewer, a hidden page, native pixels", () => {
+  let dir = "";
+  let logFile = "";
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "desktop-grace-test-"));
+    logFile = join(dir, "helper.log");
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const ready = (v: Viewer) => v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+  const locks = (calls: string[]) => calls.filter((c) => c === "lock").length;
+
+  test("a viewer that says bye locks the screen at once, whatever the grace", async () => {
+    const fake = fakeScreen({ locked: true });
+    const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true, relockGraceMs: 60_000 } });
+    try {
+      const { v } = await h.open();
+      await ready(v);
+      v.send({ type: "bye" });
+      v.ws.close();
+      await v.closed;
+      await v.until(() => locks(fake.calls) === 1 || undefined, "lock at once", 1000);
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a dropped viewer leaves the screen unlocked for the grace, then it locks", async () => {
+    const fake = fakeScreen({ locked: true });
+    const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true, relockGraceMs: 400 } });
+    try {
+      const { v } = await h.open();
+      await ready(v);
+      v.ws.close();
+      await v.closed;
+      await Bun.sleep(150);
+      expect(locks(fake.calls)).toBe(0);
+      expect(fake.isLocked()).toBe(false);
+      await v.until(() => locks(fake.calls) === 1 || undefined, "lock after the grace", 2000);
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a viewer back within the grace keeps the screen unlocked; its own end locks it", async () => {
+    const fake = fakeScreen({ locked: true });
+    const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true, relockGraceMs: 400 } });
+    try {
+      const a = await h.open();
+      await ready(a.v);
+      a.v.ws.close();
+      await a.v.closed;
+      await Bun.sleep(100);
+      // The reconnection: a new ticket within the grace cancels the pending lock.
+      const b = await h.open();
+      expect(await ready(b.v)).toMatchObject({ unlocked: false });
+      await Bun.sleep(600);
+      expect(locks(fake.calls)).toBe(0);
+      expect(fake.calls.filter((c) => c === "unlock")).toEqual(["unlock"]);
+      // The screen stays ours to lock: the second session's deliberate leave locks it.
+      b.v.send({ type: "bye" });
+      b.v.ws.close();
+      await b.v.closed;
+      await b.v.until(() => locks(fake.calls) === 1 || undefined, "lock after bye", 1000);
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("ai-space stopping during the grace locks at once", async () => {
+    const fake = fakeScreen({ locked: true });
+    const h = host(logFile, dir, { screen: fake.screen, config: { unlock: true, relockGraceMs: 60_000 } });
+    const { v } = await h.open();
+    await ready(v);
+    v.ws.close();
+    await v.closed;
+    await Bun.sleep(50);
+    expect(locks(fake.calls)).toBe(0);
+    h.stop();
+    expect(locks(fake.calls)).toBe(1);
+  });
+
+  test("an unknown message is ignored, as an older host ignores visible and bye", async () => {
+    const h = host(logFile, dir);
+    try {
+      const { v } = await h.open();
+      await ready(v);
+      v.send({ type: "something-new", x: 1 });
+      await Bun.sleep(100);
+      expect(h.service.list()).toHaveLength(1);
+      v.ws.close();
+      await v.closed;
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a hidden page drops the helper to 2 fps and keeps the bitrate; shown again, the full rate and a keyframe", async () => {
+    writeFileSync(logFile, "");
+    // 2 Mbit/s and 200 KB frames never acknowledged: shown, the path would step the bitrate down within two ticks.
+    const h = host(logFile, dir, { config: { bitrateKbps: 2000 }, env: { FAKE_HELPER_FRAME: "200000" } });
+    try {
+      const { v } = await h.open({}, { ack: false });
+      await ready(v);
+      v.send({ type: "visible", visible: false });
+      await v.until(() => logLines(logFile).some((l) => l.type === "fps" && l.fps === 2) || undefined, "fps 2");
+      await Bun.sleep(3200);
+      expect(logLines(logFile).some((l) => l.type === "bitrate")).toBe(false);
+      expect(v.controls.filter((c) => c.type === "stats").every((c) => c.targetKbps === 2000)).toBe(true);
+      v.send({ type: "visible", visible: true });
+      await v.until(() => logLines(logFile).some((l) => l.type === "fps" && l.fps === 30) || undefined, "fps 30");
+      const after = logLines(logFile);
+      expect(after.findIndex((l) => l.type === "keyframe")).toBeGreaterThan(after.findIndex((l) => l.type === "fps" && l.fps === 30));
+      v.ws.close();
+      await v.closed;
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("full is offered once the host knows its screen is wider than sharp, and sends its own pixels", async () => {
+    writeFileSync(logFile, "");
+    const h = host(logFile, dir, { env: { FAKE_HELPER_SOURCE: "2880x1800" } });
+    try {
+      expect(h.service.status().qualities).toEqual(["auto", "sharp", "balanced", "smooth"]);
+      const a = await h.open();
+      expect(await ready(a.v)).toMatchObject({ sourceWidth: 2880, sourceHeight: 1800 });
+      expect(h.service.status().qualities).toEqual(["auto", "full", "sharp", "balanced", "smooth"]);
+      a.v.ws.close();
+      await a.v.closed;
+      writeFileSync(logFile, "");
+      const b = await h.open({ quality: "full" });
+      expect(await ready(b.v)).toMatchObject({ quality: "full" });
+      const args = (logLines(logFile).find((l) => l.type === "args")!.args as string[]).join(" ");
+      expect(args).toContain("--max-width 3840");
+      expect(args).toContain("--pictures-max-width 1920");
+      expect(args).toContain("--bitrate 8000");
+      b.v.ws.close();
+      await b.v.closed;
+    } finally {
+      h.stop();
+    }
+    // A Mac's probe knows the screen before any session; an operator's explicit width keeps full away when it is sharp's.
+    const mac = host(logFile, dir, { probe: { ...PROBE, screenWidth: 2880, screenHeight: 1800 } });
+    const capped = host(logFile, dir, { probe: { ...PROBE, screenWidth: 2880, screenHeight: 1800 }, config: { widthCap: 1920 } });
+    const narrow = host(logFile, dir, { probe: { ...PROBE, screenWidth: 1920, screenHeight: 1080 } });
+    try {
+      expect(mac.service.status().qualities).toContain("full");
+      expect(capped.service.status().qualities).not.toContain("full");
+      expect(narrow.service.status().qualities).not.toContain("full");
+    } finally {
+      mac.stop();
+      capped.stop();
+      narrow.stop();
+    }
+  });
+
+  test("a frame over the path's limit is never sent: a keyframe is asked for at a lower bitrate, then pictures, then the end", async () => {
+    writeFileSync(logFile, "");
+    // 1.1 MB frames: over a channel's 1 MiB per message, under the local socket's 4 MB.
+    const h = host(logFile, dir, { env: { FAKE_HELPER_FRAME: String(1_100_000) } });
+    try {
+      const ch = await h.open({ quality: "sharp" }, { channel: true });
+      await ready(ch.v);
+      await ch.v.until(() => logLines(logFile).some((l) => l.type === "bitrate" && l.kbps === 1500) || undefined, "a lower bitrate");
+      expect(logLines(logFile).some((l) => l.type === "keyframe")).toBe(true);
+      // Every keyframe too big: halved down to the floor, then pictures (said with the reason), which are too big as well.
+      expect(await ch.v.until(() => ch.v.controls.find((c) => c.type === "mode"), "pictures")).toEqual({ type: "mode", mode: "pictures", reason: REASON_TOO_LARGE });
+      expect(logLines(logFile).filter((l) => l.type === "bitrate").map((l) => l.kbps)).toEqual([1500, 750, 375, 300]);
+      expect(await ch.v.closed).toMatchObject({ reason: REASON_TOO_LARGE });
+      expect(ch.v.controls.at(-1)).toEqual({ type: "closed", reason: REASON_TOO_LARGE });
+      expect(ch.v.frames).toHaveLength(0);
+      expect(h.service.list()).toHaveLength(0);
+      const local = await h.open();
+      await local.v.until(() => local.v.frames.length >= 1, "a large frame on the local path");
+      local.v.ws.close();
+      await local.v.closed;
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a host without pictures ends a session whose keyframes never fit, saying why", async () => {
+    const h = host(logFile, dir, { config: { modes: ["video"] }, env: { FAKE_HELPER_FRAME: String(1_100_000) } });
+    try {
+      const ch = await h.open({ quality: "smooth" }, { channel: true });
+      await ready(ch.v);
+      expect(await ch.v.closed).toMatchObject({ reason: REASON_TOO_LARGE });
+      expect(ch.v.controls.some((c) => c.type === "mode")).toBe(false);
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("the status says when the panel asking is on this very machine", async () => {
+    const service = new DesktopService({ config: CONFIG, dataDir: dir, probe: PROBE, helperArgv: FAKE, log: quiet, screen: UNLOCKED });
+    const get = async (localViewer?: (req: Request, server: unknown) => boolean) => {
+      const routes = createDesktopRoutes({ service, name: "workstation", ...(localViewer ? { localViewer } : {}) });
+      return j(await (routes["/api/desktop"] as { GET: (req: Request, server: unknown) => Promise<Response> }).GET(new Request("http://host.test/api/desktop"), undefined));
+    };
+    try {
+      expect((await get()).here).toBe(false);
+      expect((await get(() => true)).here).toBe(true);
+      expect((await get(() => false)).here).toBe(false);
+    } finally {
+      service.stop();
+    }
+  });
+});
+
+describe("sources: displays and windows", () => {
+  let dir = "";
+  let logFile = "";
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "desktop-sources-test-"));
+    logFile = join(dir, "helper.log");
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const ready = (v: Viewer) => v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+  const sent = (type: string) => logLines(logFile).filter((l) => l.type === type);
+  const mac = (o: Parameters<typeof host>[2] = {}) => host(logFile, dir, { probe: MAC_PROBE, ...o });
+
+  test("the status offers sources only where the helper switches, as the operator narrows them", () => {
+    const linux = host(logFile, dir, { platform: "linux" });
+    const full = mac();
+    const displays = mac({ config: { sources: ["displays"] } });
+    const none = mac({ config: { sources: [] } });
+    try {
+      expect(linux.service.status()).not.toHaveProperty("sources");
+      expect(linux.service.status()).not.toHaveProperty("program");
+      expect(full.service.status()).toMatchObject({ sources: ["displays", "windows"], program: "AI Space Screen" });
+      expect(displays.service.status().sources).toEqual(["displays"]);
+      expect(none.service.status()).not.toHaveProperty("sources");
+    } finally {
+      for (const h of [linux, full, displays, none]) h.stop();
+    }
+  });
+
+  test("the viewer lists the sources and switches; each switch says the new size and a keyframe follows", async () => {
+    writeFileSync(logFile, "");
+    const h = mac();
+    try {
+      const { v } = await h.open();
+      expect(await ready(v)).toMatchObject({ display: 1, sourceWidth: 1280 });
+      v.send({ type: "sources" });
+      const list = await v.until(() => v.controls.find((c) => c.type === "sources"), "the list");
+      expect((list.displays as { id: number }[]).map((d) => d.id)).toEqual([1, 2]);
+      expect((list.windows as { id: number; title: string }[]).map((w) => [w.id, w.title])).toEqual([
+        [101, "Shopping list"],
+        [102, "Closes soon"],
+      ]);
+      v.send({ type: "source", display: 2 });
+      const to2 = await v.until(() => v.controls.find((c) => c.type === "source"), "the switch");
+      // 2880x1800 pixels, sent at the session's 1920.
+      expect(to2).toEqual({ type: "source", display: 2, width: 1920, height: 1200, sourceWidth: 2880, sourceHeight: 1800 });
+      const at = v.framesAt[v.controls.indexOf(to2)]!;
+      await v.until(() => v.frames.length > at, "a frame of the new source");
+      expect(v.frames[at]!.key).toBe(true);
+      await Bun.sleep(300);
+      v.send({ type: "source", window: 101 });
+      expect(await v.until(() => v.controls.filter((c) => c.type === "source")[1], "the window")).toMatchObject({ window: 101, width: 800, height: 600 });
+      expect(sent("source")).toEqual([
+        { type: "source", display: 2 },
+        { type: "source", window: 101 },
+      ]);
+      // A window does not change what the host says about its screen.
+      expect(h.service.status().qualities).not.toContain("full");
+      v.ws.close();
+      await v.closed;
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a window that closes falls back to the main display with the reason, and the session goes on", async () => {
+    const h = mac();
+    try {
+      const { v } = await h.open();
+      await ready(v);
+      v.send({ type: "source", window: 102 });
+      const back = await v.until(() => v.controls.find((c) => c.type === "source" && c.reason), "the fallback");
+      expect(back).toMatchObject({ display: 1, reason: "window closed", sourceWidth: 1280 });
+      const n = v.frames.length;
+      await v.until(() => v.frames.length > n + 2, "frames after the fallback");
+      expect(h.service.list()).toHaveLength(1);
+      v.ws.close();
+      await v.closed;
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("asking for the list is bounded; bad ids and kinds the host does not offer never reach the helper", async () => {
+    writeFileSync(logFile, "");
+    const h = mac({ config: { sources: ["displays"] } });
+    try {
+      const { v } = await h.open();
+      await ready(v);
+      v.send({ type: "sources" });
+      v.send({ type: "sources" });
+      v.send({ type: "sources" });
+      const list = await v.until(() => v.controls.find((c) => c.type === "sources"), "the list");
+      expect(list).not.toHaveProperty("windows");
+      for (const bad of [{ window: 101 }, { display: "2" }, { display: 1.5 }, { display: -1 }, { display: 2 ** 33 }, {}]) v.send({ type: "source", ...bad });
+      await Bun.sleep(200);
+      expect(sent("sources")).toHaveLength(1);
+      expect(sent("source")).toEqual([]);
+      v.ws.close();
+      await v.closed;
+    } finally {
+      h.stop();
+    }
+    // A host whose helper cannot switch (Linux) passes nothing on.
+    writeFileSync(logFile, "");
+    const linux = host(logFile, dir);
+    try {
+      const { v } = await linux.open();
+      expect(await ready(v)).not.toHaveProperty("display");
+      v.send({ type: "sources" });
+      v.send({ type: "source", display: 2 });
+      await Bun.sleep(150);
+      expect(sent("sources")).toEqual([]);
+      expect(sent("source")).toEqual([]);
+      expect(v.controls.some((c) => c.type === "sources" || c.type === "source")).toBe(false);
+      v.ws.close();
+      await v.closed;
+    } finally {
+      linux.stop();
+    }
+  });
+
+  test("windows only: the main display is still the way back", async () => {
+    writeFileSync(logFile, "");
+    const h = mac({ config: { sources: ["windows"] } });
+    try {
+      const { v } = await h.open();
+      await ready(v);
+      v.send({ type: "source", display: 2 });
+      await Bun.sleep(300);
+      v.send({ type: "source", window: 101 });
+      await v.until(() => v.controls.find((c) => c.type === "source"), "the window");
+      await Bun.sleep(300);
+      v.send({ type: "source", display: 1 });
+      await v.until(() => v.controls.filter((c) => c.type === "source")[1], "back to the main display");
+      expect(sent("source")).toEqual([
+        { type: "source", window: 101 },
+        { type: "source", display: 1 },
+      ]);
+      v.ws.close();
+      await v.closed;
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a session can begin on a remembered display; one that is gone falls back to the main display", async () => {
+    writeFileSync(logFile, "");
+    const h = mac({ probe: { ...MAC_PROBE, screenWidth: 1280, screenHeight: 720 } });
+    try {
+      const a = await h.open({ display: 2 });
+      expect(await ready(a.v)).toMatchObject({ display: 2, sourceWidth: 2880 });
+      expect((sent("args")[0]!.args as string[]).join(" ")).toContain("--display 2");
+      // Display 2's size is not the main screen's: full stays off the list.
+      expect(h.service.status().qualities).not.toContain("full");
+      a.v.ws.close();
+      await a.v.closed;
+      const b = await h.open({ display: 9 });
+      expect(await ready(b.v)).toMatchObject({ display: 1 });
+      b.v.ws.close();
+      await b.v.closed;
+      const c = await h.open({ window: 101 });
+      expect(await ready(c.v)).toMatchObject({ window: 101, width: 800 });
+      c.v.ws.close();
+      await c.v.closed;
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("without Screen Recording for windows the list says so", async () => {
+    const h = mac({ env: { FAKE_HELPER_NO_WINDOWS: "1" } });
+    try {
+      const { v } = await h.open();
+      await ready(v);
+      v.send({ type: "sources" });
+      expect(await v.until(() => v.controls.find((c) => c.type === "sources"), "the list")).toMatchObject({ windows: [], windowsNeed: "screen" });
+      v.ws.close();
+      await v.closed;
+    } finally {
+      h.stop();
+    }
+  });
+});
+
 describe("through a hub", () => {
   let peerServer: ReturnType<typeof Bun.serve>;
   let hubServer: ReturnType<typeof Bun.serve>;
@@ -573,7 +1052,7 @@ describe("through a hub", () => {
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "desktop-hub-test-"));
     logFile = join(dir, "helper.log");
-    peerService = new DesktopService({ config: { ...CONFIG, passphrase: "peer-pass-1" }, dataDir: dir, probe: PROBE, helperArgv: FAKE, env: { ...process.env, FAKE_HELPER_LOG: logFile }, log: quiet, screen: UNLOCKED });
+    peerService = new DesktopService({ config: { ...CONFIG, passphrase: "peer-pass-1" }, dataDir: dir, probe: { ...PROBE, sources: true }, helperArgv: FAKE, env: { ...process.env, FAKE_HELPER_LOG: logFile }, log: quiet, screen: UNLOCKED });
     const peerDesktop = createDesktopRoutes({ service: peerService, name: "david" });
     peerServer = Bun.serve({
       port: 0,
@@ -652,6 +1131,19 @@ describe("through a hub", () => {
     expect(args).toContain("--max-width 1280");
     expect(args).toContain("--fps 20");
     expect(args).toContain("--bitrate 800");
+    v.ws.close();
+    await v.closed;
+  });
+
+  test("a peer's sources work through the hub: the body is forwarded, the socket bridged", async () => {
+    writeFileSync(logFile, "");
+    const t = await j(await post(hub, "/api/peers/david/desktop/sessions", { origin: hub, [DESKTOP_PASSPHRASE_HEADER]: "peer-pass-1" }, { display: 2 }));
+    const v = view(wsUrl(hub, "/api/peers/david/desktop/ws", t.ticket!));
+    expect(await v.until(() => v.controls.find((c) => c.type === "ready"), "ready")).toMatchObject({ display: 2, path: "channel" });
+    v.send({ type: "sources" });
+    expect(await v.until(() => v.controls.find((c) => c.type === "sources"), "the list over the bridge")).toMatchObject({ displays: [{ id: 1 }, { id: 2 }] });
+    v.send({ type: "source", window: 101 });
+    expect(await v.until(() => v.controls.find((c) => c.type === "source"), "the switch over the bridge")).toMatchObject({ window: 101 });
     v.ws.close();
     await v.closed;
   });

@@ -798,6 +798,7 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 .desk-state.tone-idle, .desk-state.tone-bad { color: var(--muted); }
 .desk-tag { margin-left: auto; font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--muted); white-space: nowrap; }
 .desk-card-note { font-size: 12px; color: var(--muted); line-height: 1.5; font-weight: 400; }
+.desk-here b { display: block; color: var(--text); font-weight: 600; font-size: 13px; margin-bottom: 2px; }
 .desk-howto { font-size: 12px; font-weight: 400; }
 .desk-howto summary { display: inline-flex; align-items: center; gap: 4px; color: var(--link); cursor: pointer; font-weight: 500; list-style: none; border-radius: 6px; }
 .desk-howto summary::-webkit-details-marker { display: none; }
@@ -848,6 +849,13 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 .desk-mi-text { display: flex; flex-direction: column; min-width: 0; }
 .desk-mi-text small { font-size: 12px; font-weight: 400; color: var(--muted); }
 .desk-msep { height: 1px; background: var(--hairline); margin: 4px 2px; }
+/* The Source group and the windows' list: one line per name and title, cut with an ellipsis (the
+   whole is the item's tooltip); the list scrolls inside the menu. */
+.desk-src .desk-mi-text { flex: 1; }
+.desk-src .desk-mi-text > span, .desk-src .desk-mi-text > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-src + .desk-mg { margin-top: 2px; border-top: 1px solid var(--hairline); padding-top: 2px; }
+.desk-src-list { max-height: min(46vh, 340px); overflow-y: auto; overscroll-behavior: contain; }
+.desk-src-note { display: flex; align-items: center; gap: 8px; padding: 6px 12px 10px 30px; max-width: 280px; font-size: 13px; line-height: 1.45; color: var(--muted); }
 
 /* A session. The canvas's CSS box is the drawn picture (sized by pictureSize in desktop-rules.ts,
    never object-fit), so pointer fractions read from its rect are right in every scale. */
