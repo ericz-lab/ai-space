@@ -794,9 +794,9 @@ Its downloads come from `release/electron.ts` (`bun run release:electron`, docs/
 The native Android client (mobile/android/README.md), a port of the iPhone client with the same behaviour: Kotlin and Jetpack Compose, one Gradle module `app`.
 
 - `core/` (pure Kotlin, JVM-tested: the iPhone `Core/` and `Shared/` files, the Space API on OkHttp)
-- `live/` (catalogue, settings, icons, backdrops, the stores of the Space's pages, the App Store and Shortcuts, chat, terminal, and Remote Desktop with its `MediaCodec` decoder)
+- `live/` (catalogue, settings, icons, backdrops, the stores of the Space's pages, the App Store and Shortcuts, Orders, chat, terminal, and Remote Desktop with its `MediaCodec` decoder)
 - `web/` (WebView sessions, one `androidx.webkit` profile per Space so pages and native calls share one sign-in)
-- `ui/` (Compose: theme, home, settings, the Space's pages with the App Store and Shortcuts, terminal, Remote Desktop, shell)
+- `ui/` (Compose: theme, home, settings, the Space's pages with the App Store and Shortcuts, `orders/` (the Orders desk as a navigation stack), terminal, Remote Desktop, shell)
 - `terminal/` (Termux's terminal emulator and view, Apache-2.0, vendored, with a session fed by the Space's socket).
 
 `bun run android:test`, `android:build`; needs a JDK 17 and the Android SDK; outside `bun run check`, but `check.yml` runs `android:test`'s Gradle task.
