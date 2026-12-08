@@ -15,6 +15,9 @@ struct ThemePreset: Identifiable, Equatable {
         /// `--panel`, the reading surface of settings and the chat, and its alpha.
         var panel: UInt32 = 0xFFFFFF
         var panelAlpha: CGFloat = 0.94
+        /// This mode's own radius and glow, when the person set them (ThemePrefs overrides).
+        var radius: CGFloat?
+        var glow: Bool?
     }
 
     var id: String
@@ -52,15 +55,61 @@ struct ThemePreset: Identifiable, Equatable {
         ThemePreset(id: "northern", name: "Northern Lights", light: light(0xF3F1FA, accent: 0x0B7FC9), dark: dark(0x040816, accent: 0x4BE3A8, solid: 0x182540, panel: (0x10182C, 0.97)), backdrop: "northern"),
         ThemePreset(id: "papercut", name: "Paper Cut", light: light(0xF8F5EF, accent: 0x4D79DE), dark: dark(0x1A2337, accent: 0x7CC4EA, solid: 0x26324C, panel: (0x1E283E, 0.97)), backdrop: "papercut"),
         ThemePreset(id: "prism", name: "Prism", light: light(0xE6E8ED, accent: 0x7257FF), dark: dark(0x12141C, accent: 0xA394FF, solid: 0x242838, panel: (0x1C1F2C, 0.97)), backdrop: "prism"),
+        // Three more with a backdrop; Window Light is what a phone that never chose one gets.
+        ThemePreset(id: "window", name: "Window Light",
+                    light: light(0xECE6D9, accent: 0x3560D8, text: 0x1C1A17, solid: 0xFFFDF7, panel: (0xFFFDF7, 0.96)),
+                    dark: dark(0x141822, accent: 0x8FB0FF, text: 0xEEF1F6, solid: 0x232937, panel: (0x1E2330, 0.97)), backdrop: "window"),
+        ThemePreset(id: "contour", name: "Contour",
+                    light: light(0xE9ECE3, accent: 0x1F7A5A, text: 0x18201B, solid: 0xFCFEF9, panel: (0xFCFEF9, 0.96)),
+                    dark: dark(0x111815, accent: 0x6FD3A8, text: 0xECF2EE, solid: 0x1E2A24, panel: (0x1A241F, 0.97)), backdrop: "contour"),
+        ThemePreset(id: "ribbons", name: "Ribbons",
+                    light: light(0xF6EFE9, accent: 0xBA3567, text: 0x231A1D, solid: 0xFFFCFA, panel: (0xFFFCFA, 0.96)),
+                    dark: dark(0x1A1320, accent: 0xFF8FB1, text: 0xF4EEF2, solid: 0x2A2030, panel: (0x281E2E, 0.97)), backdrop: "ribbons"),
     ]
 
+    /// The preset of a phone that stored no choice (the panel's DEFAULT_PRESET_ID).
+    static let defaultID = "window"
+
+    /// A stored id that names no preset falls back to Aurora, as the panel's stored data does.
     static func named(_ id: String) -> ThemePreset { all.first { $0.id == id } ?? aurora }
+
+    /// The preset with the person's adjustments for each mode: the colors the phone draws (background,
+    /// text, solid, accent, glows, panel), the radius and the glow. Blur, surface opacity and the other
+    /// tokens travel in the file but have no surface here.
+    func applying(_ prefs: ThemePrefs) -> ThemePreset {
+        var out = self
+        func apply(_ p: inout Palette, _ o: ThemeOverrides) {
+            if let c = o.color("background") { p.ground = c.hex }
+            if let c = o.color("text") { p.text = c.hex }
+            if let c = o.color("solid") { p.solid = c.hex }
+            if let c = o.color("accent") { p.accent = c.hex }
+            if let c = o.color("glowA") { p.glowA = c.hex }
+            if let c = o.color("glowB") { p.glowB = c.hex }
+            if let c = o.color("glowC") { p.glowC = c.hex }
+            if let c = o.color("panel") {
+                p.panel = c.hex
+                p.panelAlpha = c.a
+            }
+            if let r = o.number("radius") { p.radius = r }
+            if let g = o.bool("glow") { p.glow = g }
+        }
+        apply(&out.light, prefs.light)
+        apply(&out.dark, prefs.dark)
+        return out
+    }
+
+    func radius(dark: Bool) -> CGFloat { (dark ? self.dark.radius : light.radius) ?? radius }
+    func glow(dark: Bool) -> Bool { (dark ? self.dark.glow : light.glow) ?? glow }
+    /// Radius or glow differ between the modes, so a change of mode must draw the views again.
+    var modesDiffer: Bool { radius(dark: true) != radius(dark: false) || glow(dark: true) != glow(dark: false) }
 }
 
 /// The tokens of the theme on show, by the panel's names (src/web/styles.css), so the phone
 /// reads as the same product. `current` is this phone's choice (AppModel keeps it); the views
 /// are rebuilt when it changes.
 enum Theme {
+    /// Whether the views are drawn dark now, for the tokens a mode may set apart (radius, glow); RootView keeps it.
+    static var isDark = false
     static var current = ThemePreset.aurora {
         // App pages opened from here take this theme's accent through `{accent}` (docs/ui-kit.md#accent).
         didSet { PagePlaceholders.accent = PagePlaceholders.accent(light: current.light.accent, dark: current.dark.accent) }
@@ -79,9 +128,11 @@ enum Theme {
     static var glowC: Color { Color(light: current.light.glowC, dark: current.dark.glowC) }
     static let hairline = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.12) : UIColor(red: 14 / 255, green: 17 / 255, blue: 22 / 255, alpha: 0.08) })
     /// `--radius` and the two radii derived from it.
-    static var radius: CGFloat { current.radius }
-    static var radiusMedium: CGFloat { max(current.radius - 2, 6) }
-    static var radiusSmall: CGFloat { max(current.radius - 4, 6) }
+    static var radius: CGFloat { current.radius(dark: isDark) }
+    static var radiusMedium: CGFloat { max(radius - 2, 6) }
+    static var radiusSmall: CGFloat { max(radius - 4, 6) }
+    /// The glows (and a preset's artwork) are on.
+    static var glow: Bool { current.glow(dark: isDark) }
     /// `--panel`: the reading surface, nearly opaque.
     static var panel: Color {
         Color(UIColor { traits in
@@ -162,7 +213,7 @@ extension Color {
 /// The panel's aurora: three soft glows over the ground colour, or the ground alone in a flat theme.
 struct Backdrop: View {
     var body: some View {
-        if Theme.current.glow { glows } else { Theme.ground.ignoresSafeArea() }
+        if Theme.glow { glows } else { Theme.ground.ignoresSafeArea() }
     }
 
     private var glows: some View {
@@ -191,7 +242,7 @@ struct SpaceBackdrop: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        if let name = Theme.current.backdrop {
+        if let name = Theme.current.backdrop, Theme.glow {
             GeometryReader { geo in
                 ZStack {
                     Theme.ground

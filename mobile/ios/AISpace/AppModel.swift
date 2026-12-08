@@ -71,11 +71,49 @@ final class AppModel: ObservableObject {
         didSet { UserDefaults.standard.set(appearance.rawValue, forKey: "appearance") }
     }
     /// The theme this phone is drawn in, by the id of one of the panel's presets.
-    @Published var themeID = UserDefaults.standard.string(forKey: "theme") ?? ThemePreset.aurora.id {
+    /// A phone that stored nothing gets Window Light, as a browser does (DEFAULT_PRESET_ID).
+    @Published var themeID = UserDefaults.standard.string(forKey: "theme") ?? ThemePreset.defaultID {
         didSet {
             UserDefaults.standard.set(themeID, forKey: "theme")
-            Theme.current = ThemePreset.named(themeID)
+            applyTheme()
         }
+    }
+    /// The adjustments on top of the preset, per light/dark mode, in the panel's format (ThemePrefs).
+    @Published var themeOverrides = AppModel.storedOverrides() {
+        didSet {
+            UserDefaults.standard.set(ThemeFile.store(themePrefs), forKey: "themeOverrides")
+            applyTheme()
+        }
+    }
+
+    private static func storedOverrides() -> ThemePrefs {
+        ThemeFile.restore(UserDefaults.standard.data(forKey: "themeOverrides"), mode: "system", presetId: "")
+    }
+
+    /// The whole appearance as the panel's file has it.
+    var themePrefs: ThemePrefs {
+        var p = themeOverrides
+        p.mode = appearance.rawValue
+        p.presetId = ThemePreset.named(themeID).id
+        return p
+    }
+
+    /// Draws the views again in the theme with its adjustments; `themeKey` changes with it.
+    func applyTheme() {
+        Theme.current = ThemePreset.named(themeID).applying(themeOverrides)
+    }
+
+    /// What RootView is rebuilt on: the preset and its adjustments.
+    var themeKey: String { "\(themeID)|\(ThemeFile.export(themeOverrides))" }
+
+    /// Takes an imported file: its mode, its preset and its adjustments, at once.
+    func takeTheme(_ prefs: ThemePrefs) {
+        appearance = Appearance(rawValue: prefs.mode) ?? .system
+        var o = prefs
+        o.mode = "system"
+        o.presetId = ""
+        themeOverrides = o
+        themeID = prefs.presetId
     }
     @Published var showsWidgets = !UserDefaults.standard.bool(forKey: "hidesWidgets") {
         didSet { UserDefaults.standard.set(!showsWidgets, forKey: "hidesWidgets") }
@@ -167,7 +205,8 @@ final class AppModel: ObservableObject {
 
     init(store: ConnectionStore? = nil, screens: ScreenStore? = nil) {
         self.store = store ?? ConnectionStore(fileURL: AppPaths.connections)
-        Theme.current = ThemePreset.named(UserDefaults.standard.string(forKey: "theme") ?? "")
+        Theme.current = ThemePreset.named(UserDefaults.standard.string(forKey: "theme") ?? ThemePreset.defaultID)
+            .applying(Self.storedOverrides())
         self.screens = screens ?? ScreenStore(fileURL: AppPaths.screens)
         // Downloads are handed to the share sheet and not kept: what an earlier launch left goes.
         try? FileManager.default.removeItem(at: AppPaths.downloads)

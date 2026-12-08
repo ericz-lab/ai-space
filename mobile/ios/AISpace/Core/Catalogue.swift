@@ -200,6 +200,8 @@ struct Catalogue: Equatable {
     /// Where a short row of widget cards puts its free space; nil from a Space older than the
     /// stepless layout, which then lays the cards out by their sizes as before.
     var widgetAlign: WidgetAlign?
+    /// Widgets removed from the panel (`hidden` of `/api/widgets`), which the list leaves out.
+    var hiddenWidgets: [String] = []
     var fetchedAt = Date.distantPast
 
     /// The Space keeps frames and answers widget actions and refreshes (it sends `widgetAlign`).
@@ -236,7 +238,7 @@ struct Catalogue: Equatable {
 
     private struct AppsBody: Decodable { var ok: Bool?; var apps: Lossy<CatalogApp> }
     private struct AgentsBody: Decodable { var agents: Lossy<AgentInfo> }
-    private struct WidgetsBody: Decodable { var widgets: Lossy<CatalogWidget> }
+    private struct WidgetsBody: Decodable { var widgets: Lossy<CatalogWidget>; var hidden: [String]? }
     private struct PeersBody: Decodable { var peers: Lossy<PeerStatus> }
     private struct LayoutBody: Decodable {
         struct Layout: Decodable {
@@ -261,6 +263,7 @@ struct Catalogue: Equatable {
 
         var out = Catalogue()
         out.peers = peers
+        out.hiddenWidgets = widgetsBody.hidden ?? []
         out.apps = appsBody.apps.elements
             .filter { $0.hidden != true && $0.status != "archived" && !($0.url ?? "").isEmpty }
             .map { entry($0, offlinePeers: offline) }

@@ -128,7 +128,7 @@ struct SettingsSectionPage: View {
                 SettingsHeading(section.title)
                 switch section {
                 case .general: general
-                case .appearance: appearance
+                case .appearance: AppearanceCards(model: model)
                 case .models: models
                 case .gateway: GatewayCards(api: loader.api)
                 case .automation: automation
@@ -204,6 +204,17 @@ struct SettingsSectionPage: View {
                     .settingsRow(vertical: 6)
                 }
             }
+            if let hidden = loader.catalogue?.hiddenWidgets, !hidden.isEmpty {
+                SettingsCard {
+                    HStack {
+                        Text("Removed widgets: \(hidden.count)")
+                        Spacer()
+                        Button("Show again") { Task { try? await loader.showHiddenWidgets() } }
+                            .buttonStyle(.bordered).controlSize(.small)
+                    }
+                    .settingsRow(vertical: 8)
+                }
+            }
             SettingsNote("Claude walks along the bottom of the pages and shows what the Space is doing: it looks on while agents work, hops in the corner while one waits for you, spins when a turn is done and sleeps when all is quiet. Tap it to open that chat or the inbox.")
             SettingsCard {
                 pageRow("Inbox", "tray", .inbox)
@@ -215,32 +226,6 @@ struct SettingsSectionPage: View {
                 pageRow("Remote Desktop", "display", .desktop)
             }
             SettingsNote("These belong to this iPhone, as the same choices on the panel belong to each browser. The language follows the app's language in iOS Settings. Voice input is transcribed in that language too, unless Voice Language names another.")
-        }
-    }
-
-    // MARK: Appearance
-
-    private var appearance: some View {
-        SectionCards {
-            SettingsCard {
-                LabeledContent("Appearance") {
-                    Picker("Appearance", selection: $model.appearance) {
-                        Text("System").tag(Appearance.system)
-                        Text("Light").tag(Appearance.light)
-                        Text("Dark").tag(Appearance.dark)
-                    }
-                    .labelsHidden()
-                }
-                .settingsRow(vertical: 6)
-                CardDivider()
-                LabeledContent("Theme") {
-                    Picker("Theme", selection: $model.themeID) {
-                        ForEach(ThemePreset.all) { Text(verbatim: $0.name).tag($0.id) }
-                    }
-                    .labelsHidden()
-                }
-                .settingsRow(vertical: 6)
-            }
         }
     }
 

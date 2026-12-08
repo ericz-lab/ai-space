@@ -60,7 +60,7 @@ struct EntryTile: View {
     let action: () -> Void
     @Environment(\.colorScheme) private var scheme
 
-    private var artwork: Bool { Theme.current.backdrop != nil }
+    private var artwork: Bool { Theme.current.backdrop != nil && Theme.glow }
 
     var body: some View {
         Button(action: action) {

@@ -2,9 +2,12 @@ import SwiftUI
 
 struct RootView: View {
     @ObservedObject var model: AppModel
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Group {
+        // The radius and glow a mode may set apart are read for the mode on show.
+        Theme.isDark = scheme == .dark
+        return Group {
             if let connection = model.selected {
                 MainTabs(model: model, connection: connection, screens: model.screens)
                     .id(connection.id)
@@ -15,7 +18,7 @@ struct RootView: View {
             }
         }
         // A theme changes tokens every view reads; the views are made again in it.
-        .id(model.themeID)
+        .id(model.themeKey + (Theme.current.modesDiffer ? "|\(scheme)" : ""))
         .tint(Theme.accent)
         .preferredColorScheme(model.appearance == .system ? nil : (model.appearance == .dark ? .dark : .light))
         // Settings adds a Space from its own cover; this one serves the pages.
