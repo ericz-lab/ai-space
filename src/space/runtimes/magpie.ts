@@ -92,11 +92,6 @@ export function magpieAddress(deps: MagpieDeps = {}): { url: string; from: Magpi
   return { url: loopbackUrl(MAGPIE_DEFAULT_ADDR)!, from: "default" };
 }
 
-/** The ids of an OpenAI-style model list (`{ object: "list", data: [{ id }] }`), as magpie's `/v1/models` answers. */
-export function readModelList(body: unknown): string[] | undefined {
-  return readCatalog(body)?.models;
-}
-
 /**
  * magpie's model list, with its routing groups told apart: an id under `group/` (or `auto/`, a group
  * magpie made itself), or an entry magpie labels as one (`magpie_by` or `magpie_label` saying

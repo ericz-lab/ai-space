@@ -80,7 +80,7 @@ export default function Activity({ nameOf }: { nameOf: (kind: UsageKind, key: st
   const top = rows?.[0];
   const range = activityRange(rows ?? [], window, loadedAt);
   const utcDate = (at: number) => new Intl.DateTimeFormat(lang === "zh" ? "zh-CN" : "en-US", { timeZone: "UTC", year: "numeric", month: "short", day: "numeric" }).format(at);
-  const windowLabel = window === "all" ? t("activity.all") : t("activity.days", { days: Number.parseInt(window) });
+  const windowLabel = window === "all" ? t("activity.all") : t("activity.days", { days: Number.parseInt(window, 10) });
   const dash = "—";
 
   return (

@@ -13,7 +13,7 @@ import { routerApp } from "../usage/api.ts";
  * `/api/space` already gives anyone; what it lets another site learn is that this browser reaches here.
  */
 
-export const DIRECT_PATH = "/_space/direct";
+const DIRECT_PATH = "/_space/direct";
 
 export type DirectProbeOptions = {
   /** This Space's id (`/api/space`). */

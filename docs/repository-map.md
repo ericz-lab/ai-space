@@ -130,6 +130,8 @@ Building the release (docs/release.md), which publishes AI Space Desktop (the Se
 
 Design in `docs/prices.md`.
 
+The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (`bun run boundaries`: the import rules between the repository's parts, on the TypeScript parser; tested in `boundaries.test.ts`) and `local-iso-slice.grit` (a Biome rule for docs/time.md, loaded by `biome.jsonc`). Biome's config is `biome.jsonc` and knip's `knip.jsonc`, at the root.
+
 `agents-map.test.ts` keeps AGENTS.md's Repository Map and this file in step with the tree, and AGENTS.md under its size limit. `verify-space.test.ts` imports the verify-space skill's tests so the root `bun test` runs them.
 
 ### skills/
@@ -191,7 +193,6 @@ Chat with agents:
 - `runs.ts` (chat turns as background runs: event buffer with sequence numbers, `agent_runs` in space.db, stop, timeout, shutdown)
 - `sessions.ts` (recent sessions, retained skill-intent context, sessions exempt from the retention)
 - `skill-context.ts` (bounded app-owned skill loading)
-- `transcript.ts` (re-export of the runtimes' transcript readers)
 - `cards.ts` (chat cards: card lines out of tool results, checked, the tokens of their actions; docs/chat-cards.md)
 - `delegations.ts` (delegation, docs/orders.md#delegation: `delegations` and `delegation_notes`, the run tokens, start, say, stop, following the delegate here or on another machine, result delivery, restart)
 - `delegations-remote.ts` (what delegation needs of the peers, a run's event stream read)

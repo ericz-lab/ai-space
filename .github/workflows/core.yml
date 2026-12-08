@@ -22,6 +22,10 @@ jobs:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
+      # The static checks (AGENTS.md#validation): Biome's lint, the import boundaries, unused code.
+      - run: bun run lint
+      - run: bun run boundaries
+      - run: bun run deadcode
       - run: bun test
 
   # The Server on Windows itself (docs/install.md#windows): the same suite. A test of something Windows

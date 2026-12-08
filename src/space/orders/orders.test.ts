@@ -20,7 +20,7 @@ const tempDir = () => {
   dirs.push(d);
   return d;
 };
-afterAll(() => dirs.forEach(removeTemp));
+afterAll(() => Promise.all(dirs.map(removeTemp)));
 
 const uuid = () => crypto.randomUUID();
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2, 3]);
