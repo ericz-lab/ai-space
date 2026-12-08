@@ -91,6 +91,7 @@ object DebugLaunch {
                 "packages" -> HubPage.Packages
                 "feedback" -> HubPage.Feedback
                 "clis" -> HubPage.MachineClis
+                "gateway" -> HubPage.Gateway
                 "terminal" -> HubPage.Terminal
                 "desktop" -> HubPage.Desktop
                 "store" -> HubPage.Store()

@@ -137,6 +137,7 @@ fun HubCover(model: AppModel, connection: Connection, page: HubPage, loader: Cat
                 HubPage.Packages -> PackagesPage(model, connection, api)
                 HubPage.Feedback -> FeedbackPage(model, connection, api)
                 HubPage.MachineClis -> MachineClisPage(api)
+                HubPage.Gateway -> GatewayPage(api)
                 HubPage.Terminal -> TerminalPage(model.terminal(connection))
                 HubPage.Desktop -> DesktopPage(model.desktop(connection))
                 is HubPage.Store -> StorePage(model, connection, loader, icons, page.app)
@@ -163,6 +164,8 @@ internal sealed class HubDest {
     data class Agent(val key: String) : HubDest()
     /** An app's details in the App Store. */
     data class StoreApp(val name: String) : HubDest()
+    /** A page of Settings → Gateway. */
+    data class Gateway(val screen: GatewayScreen) : HubDest()
 }
 
 /** The cover's back stack; empty is the page itself. */

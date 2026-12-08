@@ -509,6 +509,12 @@ object Gateway {
     fun testPath(name: String) = "${provider(name)}/test"
     fun removePath(name: String, deleteKey: Boolean) = "${provider(name)}?key=${if (deleteKey) "delete" else "keep"}"
 
+    /** The runtimes the inventory says take their tiers from a model gateway: the built-in one's, then magpie's. */
+    fun through(inventory: String): List<String> {
+        val o = Json.obj(inventory) ?: return emptyList()
+        return ((o.strings("gatewayRuntimes") ?: emptyList()) + (o.obj("magpie")?.strings("runtimes") ?: emptyList())).distinct()
+    }
+
     /** A tier map as the Space sends one: tier → model, the empty ones left out. */
     fun tiersOf(o: JSONObject?, withImage: Boolean = false): Map<String, String> {
         val out = LinkedHashMap<String, String>()

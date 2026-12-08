@@ -208,6 +208,7 @@ fun SettingsPage(
             }
             appearance(model)
             models(model, space?.models, modelsError, status, saving, saveError) { value -> scope.launch { settings.setDefaultModel(value) } }
+            gateway(model)
             automation(model)
             feedback(model)
             usage(model)

@@ -18,6 +18,7 @@ import dev.aispace.android.core.Feedback
 import dev.aispace.android.core.FeedbackItem
 import dev.aispace.android.core.FeedbackPatch
 import dev.aispace.android.core.FeedbackView
+import dev.aispace.android.core.Gateway
 import dev.aispace.android.core.Hub
 import dev.aispace.android.core.InboxFilter
 import dev.aispace.android.core.InboxPage
@@ -527,13 +528,23 @@ class MachineClisStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, sco
     var pending by mutableStateOf<Set<String>>(emptySet())
         private set
 
+    /** The runtimes through a model gateway (the built-in one's and magpie's), for the link to Settings → Gateway. */
+    var through by mutableStateOf<List<String>>(emptyList())
+        private set
+
     override suspend fun load() {
-        machines = Inventory.decode(api.text(Inventory.PATH))
+        val text = api.text(Inventory.PATH)
+        machines = Inventory.decode(text)
+        through = Gateway.through(text)
     }
 
     /** Probes every runtime and CLI again now; the answer is the fresh list. */
     suspend fun recheck() {
-        save { machines = Inventory.decode(api.send("POST", Inventory.PROBE, JSONObject())) }
+        save {
+            val text = api.send("POST", Inventory.PROBE, JSONObject())
+            machines = Inventory.decode(text)
+            through = Gateway.through(text)
+        }
     }
 
     suspend fun add(kind: String) {

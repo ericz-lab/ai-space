@@ -261,6 +261,15 @@ class GatewayTests {
         assertNull(MagpieInfo.inInventory("""{"ok":true,"machines":[]}"""))
     }
 
+    @Test fun theCliPageNamesTheRuntimesThroughAGateway() {
+        assertEquals(
+            listOf("claude-gw", "magpie"),
+            Gateway.through("""{"ok":true,"machines":[],"gatewayRuntimes":["claude-gw"],"magpie":{"url":"u","running":true,"runtimes":["magpie"],"pins":[]}}"""),
+        )
+        assertEquals(emptyList<String>(), Gateway.through("""{"ok":true,"machines":[]}"""))
+        assertEquals(emptyList<String>(), Gateway.through("not json"))
+    }
+
     @Test fun picturesAddAModelAndTestTheOnePicked() {
         val body = Gateway.imageModelBody(ds, "MiniMax-H3-Image")
         assertEquals(3, body.getJSONArray("models").length())

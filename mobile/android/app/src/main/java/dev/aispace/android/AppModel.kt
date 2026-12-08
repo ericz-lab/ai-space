@@ -103,6 +103,7 @@ sealed class HubPage {
     data object Packages : HubPage()
     data object Feedback : HubPage()
     data object MachineClis : HubPage()
+    data object Gateway : HubPage()
     data object Terminal : HubPage()
     data object Desktop : HubPage()
     /** The App Store, on an app's details when [app] names one. */
