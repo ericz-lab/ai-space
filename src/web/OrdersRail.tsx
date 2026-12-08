@@ -1,22 +1,51 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
-import { FullMark, delegateName, isEnded } from "./ChatWork.tsx";
+import { Glyph } from "./ChatToolRow.tsx";
+import { FullMark, isEnded } from "./ChatWork.tsx";
 import { dateTime, relTime, sendJson } from "./api.ts";
-import { useLang } from "./i18n.ts";
-import { DELEGATION_DOT, orderDelegations, resultLine, stepLine, type OrderView, type TopicView } from "./orders-rules.ts";
+import { type Key, useLang } from "./i18n.ts";
+import { Avatar, ConfirmButton, LeadChip, StatusGlyph, useDelegateName } from "./OrdersBits.tsx";
+import { DELEGATION_GLYPH, type OrderView, type TopicView, leadOf, orderDelegations, resultLine, stepLine } from "./orders-rules.ts";
 import { chatHref } from "./panel-link.ts";
 import { agentPath, useLiveRun } from "./run-follow.ts";
 
 /**
- * The Orders window's right rail (docs/orders.md#the-page): facts about the open topic in labelled
- * sections. Delegations, each a card that opens it in the centre; the orders of the topic with
- * their actions; the topic's own actions. It stays on the topic while one of its delegations is open.
+ * The Orders window's right rail (docs/orders.md#the-command-desk-page-as-built): a stack of titled
+ * cards about the open topic, each folding away (remembered in the browser). Agents: its delegations,
+ * a card each that opens it in the centre. Orders: the topic's orders with how they came and their
+ * actions. Topic: its lead, model, mode, effort and permission as facts, and Open in chat, Rename,
+ * Archive. It stays on the topic while one of its delegations is open.
  */
 
-const VIA_KEY = { voice: "orders.viaVoice", type: "orders.viaType", screenshot: "orders.viaScreenshot", share: "orders.viaShare", pick: "orders.viaPick", paste: "orders.viaPaste" } as const;
-const DIRECTOR = "space/director";
+const VIA_KEY: Record<string, Key> = { voice: "orders.viaVoice", type: "orders.viaType", screenshot: "orders.viaScreenshot", share: "orders.viaShare", pick: "orders.viaPick", paste: "orders.viaPaste", schedule: "orders.viaSchedule" };
+const PERM_KEY = { ask: "orders.perm.ask", edit: "orders.perm.edit", full: "orders.perm.full" } as const;
+const EFFORT_KEY: Record<string, Key> = { low: "orders.effort.low", medium: "orders.effort.medium", high: "orders.effort.high", xhigh: "orders.effort.xhigh", max: "orders.effort.max" };
+const FOLD_KEY = "orders-rail-folded";
 
-export default function OrdersRail({ topic, delegations, orders, picked, onPick, act, onChanged, err, onHide }: {
+function readFolded(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(FOLD_KEY) ?? "[]") as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** One of the rail's cards: a heading that folds it, its count, its body. */
+function RailCard({ id, title, count, folded, onFold, children }: { id: string; title: string; count?: number; folded: boolean; onFold: () => void; children: ReactNode }) {
+  return (
+    <section className={`orders-rail-card${folded ? " folded" : ""}`} aria-label={title}>
+      <button type="button" className="orders-rail-card-head" aria-expanded={!folded} aria-controls={`orders-rail-${id}`} onClick={onFold}>
+        <Glyph name="chevron" size={12} weight={1.4} className="orders-rail-chev" />
+        <span>{title}</span>
+        {count !== undefined && <span className="orders-rail-count">{count}</span>}
+      </button>
+      {!folded && <div className="orders-rail-card-body" id={`orders-rail-${id}`}>{children}</div>}
+    </section>
+  );
+}
+
+export default function OrdersRail({ topic, delegations, orders, picked, onPick, act, onChanged, err, onHide, onRename, renameAt, modelName }: {
   topic: TopicView;
   delegations: DelegationView[];
   orders: OrderView[] | null;
@@ -29,39 +58,57 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
   onChanged: () => void;
   err: string;
   onHide: () => void;
+  onRename?: () => void;
+  /** `/rename` from the box: start renaming, once per value. */
+  renameAt?: number;
+  /** The topic's model by name ("haiku"), as the box's pill names it. */
+  modelName?: string;
 }) {
   const { lang, t } = useLang();
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [folded, setFolded] = useState<string[]>(readFolded);
+  const [lastRename, setLastRename] = useState(renameAt);
+  if (renameAt !== lastRename) {
+    setLastRename(renameAt);
+    if (renameAt) setRenaming(topic.title);
+  }
+  const fold = (id: string) => {
+    const next = folded.includes(id) ? folded.filter((x) => x !== id) : [...folded, id];
+    setFolded(next);
+    try {
+      localStorage.setItem(FOLD_KEY, JSON.stringify(next));
+    } catch { /* storage blocked */ }
+  };
   const rename = () => {
     if (renaming?.trim() && renaming.trim() !== topic.title) act(sendJson("PATCH", `/api/orders/topics/${topic.id}`, { title: renaming.trim() }));
     setRenaming(null);
+    onRename?.();
   };
+  const lead = leadOf(topic);
   return (
     <>
       <div className="orders-rail-head">
         <button type="button" className="chat-hbtn back orders-rail-back" title={t("common.back")} aria-label={t("common.back")} onClick={onHide}>
-          ‹
+          <Glyph name="back" size={16} weight={1.6} />
         </button>
         <b>{t("orders.info")}</b>
       </div>
       <div className="orders-rail-body">
         {err && <p className="orders-err" role="alert">{err}</p>}
         {delegations.length > 0 && (
-          <section className="orders-rail-section" aria-label={t("orders.delegations")}>
-            <p className="orders-head">{t("orders.delegations")}</p>
+          <RailCard id="agents" title={t("orders.rail.agents")} count={delegations.length} folded={folded.includes("agents")} onFold={() => fold("agents")}>
             {orderDelegations(delegations).map((d) => <DelegationCard key={d.id} d={d} on={d.id === picked} onPick={() => onPick(d.id)} onChanged={onChanged} />)}
-          </section>
+          </RailCard>
         )}
-        <section className="orders-rail-section" aria-label={t("orders.records")}>
-          <p className="orders-head">{t("orders.records")}</p>
-          {orders === null && <p className="task-desc">{t("common.loading")}</p>}
+        <RailCard id="orders" title={t("orders.records")} count={orders?.length} folded={folded.includes("orders")} onFold={() => fold("orders")}>
+          {orders === null && <p className="orders-quiet">{t("common.loading")}</p>}
           {(orders ?? []).map((o) => (
             <div key={o.id} className={`orders-order${o.waiting ? " waiting" : ""}`}>
-              <div className="task-meta">
-                <span className="task-badge">{o.label}</span>
+              <div className="orders-order-meta">
+                <span className="orders-order-label">{o.label}</span>
                 <span title={dateTime(o.createdAt, lang)}>{relTime(o.createdAt, lang)}</span>
-                {o.via && o.via in VIA_KEY && <span>{t(VIA_KEY[o.via as keyof typeof VIA_KEY])}</span>}
-                {o.waiting && <span className="task-on">{t("orders.waiting")}</span>}
+                {o.via && VIA_KEY[o.via] && <span>{t(VIA_KEY[o.via]!)}</span>}
+                {o.queued ? <span className="orders-order-flag">{t("orders.queue.flag")}</span> : o.waiting && <span className="orders-order-flag">{t("orders.waitingShort")}</span>}
                 {o.routedBy === "import" && <span>{t("orders.importedOrder")}</span>}
               </div>
               <div className="orders-order-text">{o.text}</div>
@@ -79,19 +126,28 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
                 <button type="button" className="inbox-pill" onClick={() => act(sendJson("POST", `/api/orders/${o.id}/move`, { title: firstLine(o.text).slice(0, 40) || t("orders.title") }))}>
                   {t("orders.moveNew")}
                 </button>
-                <button type="button" className="inbox-pill" onClick={() => confirm(t("orders.deleteConfirm")) && act(sendJson("DELETE", `/api/orders/${o.id}`))}>
-                  {t("orders.delete")}
-                </button>
+                <ConfirmButton label={t("orders.delete")} ask={t("orders.deleteAsk")} onConfirm={() => act(sendJson("DELETE", `/api/orders/${o.id}`))} />
               </div>
             </div>
           ))}
-        </section>
-        <section className="orders-rail-section" aria-label={t("orders.topic")}>
-          <p className="orders-head">{t("orders.topic")}</p>
-          <div className="inbox-actions">
+        </RailCard>
+        <RailCard id="topic" title={t("orders.topic")} folded={folded.includes("topic")} onFold={() => fold("topic")}>
+          <dl className="orders-facts">
+            <dt>{t("orders.fact.lead")}</dt>
+            <dd><LeadChip lead={lead} showFull={false} /></dd>
+            <dt>{t("orders.team.model")}</dt>
+            <dd>{topic.model ? modelName ?? topic.model : t("orders.model.default")}{topic.runtime ? <small> · {topic.runtime}</small> : null}</dd>
+            <dt>{t("orders.mode")}</dt>
+            <dd>{topic.mode === "plan" ? t("orders.mode.plan") : t("orders.mode.default")}</dd>
+            <dt>{t("orders.effort")}</dt>
+            <dd>{topic.effort ? t(EFFORT_KEY[topic.effort] ?? "orders.effort.default") : t("orders.effort.default")}</dd>
+            <dt>{t("orders.permission")}</dt>
+            <dd>{t(PERM_KEY[lead.permission])}{topic.full && <> <FullMark /></>}</dd>
+          </dl>
+          <div className="orders-order-actions">
             {topic.sessionId && (
-              <a className="inbox-pill" href={chatHref(DIRECTOR, topic.sessionId)} target="_blank" rel="noopener noreferrer">
-                {t("orders.openChat")} ↗
+              <a className="inbox-pill" href={chatHref(lead.agent, topic.sessionId)} target="_blank" rel="noopener noreferrer">
+                {t("orders.openChat")} <Glyph name="popout" size={11} />
               </a>
             )}
             {renaming === null ? (
@@ -99,13 +155,13 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
                 {t("orders.rename")}
               </button>
             ) : (
-              <input className="setselect orders-rename" autoFocus value={renaming} aria-label={t("orders.rename")} onChange={(e) => setRenaming(e.target.value)} onBlur={rename} onKeyDown={(e) => e.key === "Enter" && rename()} />
+              <input className="setselect orders-rename" autoFocus value={renaming} aria-label={t("orders.rename")} onChange={(e) => setRenaming(e.target.value)} onBlur={rename} onKeyDown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setRenaming(null); } }} />
             )}
             <button type="button" className="inbox-pill" onClick={() => act(sendJson("PATCH", `/api/orders/topics/${topic.id}`, { archived: !topic.archived }))}>
               {t(topic.archived ? "orders.unarchive" : "orders.archive")}
             </button>
           </div>
-        </section>
+        </RailCard>
       </div>
     </>
   );
@@ -114,22 +170,24 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
 /** One delegation as a card: who, where, its state, what it asks, and one line of its work (followed while it runs) or its result. */
 export function DelegationCard({ d, on, onPick, onChanged }: { d: DelegationView; on: boolean; onPick: () => void; onChanged: () => void }) {
   const { lang, t } = useLang();
+  const delegateName = useDelegateName();
   const ended = isEnded(d);
   const run = useLiveRun(agentPath(d.to.agent, d.to.machine), d.to.runId, !ended, onChanged);
   const line = ended ? resultLine(d) : stepLine(run.steps);
   return (
-    <button type="button" className={`chat-work orders-card ${d.state}${on ? " on" : ""}`} aria-pressed={on} onClick={onPick}>
-      <span className="chat-work-head">
-        <span className={`status ${DELEGATION_DOT[d.state]}`}>
-          <i />
-        </span>
+    <button type="button" className={`orders-card ${d.state}${on ? " on" : ""}`} aria-pressed={on} onClick={onPick}>
+      <span className="orders-card-head">
+        <Avatar name={delegateName(d)} size="sm" />
         <strong>{delegateName(d)}</strong>
-        {d.to.machine && <small className="chat-dlg-id">{t("dlg.onMachine", { machine: d.to.machine })}</small>}
-        <small className="chat-dlg-id" title={dateTime(d.createdAt, lang)}>#{d.id}</small>
+        {d.to.machine && <small className="orders-card-dim">{t("dlg.onMachine", { machine: d.to.machine })}</small>}
+        <small className="orders-card-dim chat-dlg-id" title={dateTime(d.createdAt, lang)}>#{d.id}</small>
         {d.permission === "full" && <FullMark />}
-        <span className="chat-work-state">{t(`dlg.state.${d.state}`)}</span>
+        <span className="orders-card-state">
+          <StatusGlyph kind={DELEGATION_GLYPH[d.state]} label={t(`dlg.state.${d.state}`)} />
+          {t(`dlg.state.${d.state}`)}
+        </span>
       </span>
-      {d.state === "waiting" && d.asking.length > 0 && <span className="orders-asking orders-card-asking">{d.asking.map((a, i) => <span key={i}>{a}</span>)}</span>}
+      {d.state === "waiting" && d.asking.length > 0 && <span className="orders-card-asking">{d.asking.map((a, i) => <span key={i}>{a}</span>)}</span>}
       {!ended && d.unreachableSince && <span className="chat-dlg-note" title={dateTime(d.unreachableSince, lang)}>{t("dlg.unreachable", { machine: d.to.machine, time: relTime(d.unreachableSince, lang) })}</span>}
       {line && <span className="orders-card-line">{line}</span>}
     </button>

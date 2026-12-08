@@ -3,12 +3,17 @@ import { createElement as h, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import { LangContext } from "./i18n.ts";
-import { OrdersLayout } from "./Orders.tsx";
+import { OrdersLayout, ShortcutSheet } from "./Orders.tsx";
 import { translate } from "./messages.ts";
-import { DelegationCentre, ModelMenu, NewCentre, OrderBox, TopicCentre, type ModelsView } from "./OrdersConversation.tsx";
+import { DelegationCentre, NewCentre, TopicCentre } from "./OrdersConversation.tsx";
+import OrdersBoard from "./OrdersBoard.tsx";
+import { Composer, ModelMenu, type ComposerProps, type ToOption } from "./OrdersComposer.tsx";
+import OrdersSchedules, { type ScheduleView } from "./OrdersSchedules.tsx";
+import type { ModelChoice } from "./api.ts";
 import OrdersList from "./OrdersList.tsx";
 import OrdersRail from "./OrdersRail.tsx";
-import type { Selection, TopicView } from "./orders-rules.ts";
+import { TeamContext } from "./OrdersBits.tsx";
+import type { Member, Selection, TopicView } from "./orders-rules.ts";
 
 const view = (id: number, over: Partial<DelegationView> = {}): DelegationView => ({
   id, label: `Delegation #${id}`, from: { agent: "space/director", session: "s1" },
@@ -28,23 +33,58 @@ const render = (node: ReactNode, lang: "en" | "zh" = "en") => renderToStaticMark
 const list = (selection: Selection, lang: "en" | "zh" = "en", over: Record<string, unknown> = {}) =>
   render(h(OrdersList, { topics, err: "", selection, onSelect: () => {}, archived: false, onArchived: () => {}, sorting: 2, settingsOn: false, onSettings: () => {}, onClose: () => {}, ...over }), lang);
 
-test("the left column groups the topics needs you, working, ended and nests the delegations that have not ended", () => {
+const noop = () => {};
+const headA = { onBack: noop, rail: { on: true, toggle: noop } };
+
+test("the left column: views, New order, search, topics grouped needs you, working, ended (today and earlier), delegations nested", () => {
   const html = list(null);
+  expect(html).toContain(`role="tablist"`);
+  expect([...html.matchAll(/role="tab" aria-selected="(true|false)"[^>]*>.*?<span>([^<]+)</g)].map((m) => `${m[2]}:${m[1]}`)).toEqual(["Topics:true", "Board:false", "Scheduled:false"]);
+  expect(html).toContain(`type="search"`);
   const heads = [...html.matchAll(/orders-group-head">([^<]+)</g)].map((m) => m[1]);
-  expect(heads).toEqual(["Needs you", "Working", "Ended"]);
+  expect(heads).toEqual(["Needs you", "Working", "Earlier"]);
   const rows = [...html.matchAll(/orders-nav-name">([^<]+)</g)].map((m) => m[1]);
   // Each topic, then its running or waiting delegates; the ended one is not nested.
   expect(rows).toEqual(["Logs", "designer", "Header fix", "Engineer", "Old work"]);
   expect(html).toContain("orders-sub waiting");
-  expect(html).toContain("orders-sub-machine\">david<");
+  expect(html).toContain(`orders-sub-machine">david<`);
   expect(html).toContain("×3");
   expect(html).toContain("full-mark");
-  expect(html).toContain("orders-failed\">Failed<");
+  // One glyph set, colour for state only: the failed topic's red dot, the waiting one's question mark.
+  expect(html).toContain(`orders-glyph failed`);
+  expect(html).toContain(`orders-glyph needs`);
+  expect(html).toContain(`orders-glyph working`);
   expect(html).toContain("2 being sorted");
   expect(html).toContain("New order");
   expect(html).not.toContain("aria-current");
-  expect(list(null, "zh")).toContain("等你");
-  expect(list(null, "zh")).toContain("新口谕");
+  // No emoji or ad-hoc symbols for the icons.
+  expect(html).not.toMatch(/[✕⚙＋📎]/u);
+  const zh = list(null, "zh");
+  expect(zh).toContain("等你");
+  expect(zh).toContain("新口谕");
+  expect(zh).toContain("调度台");
+  expect(zh).toContain("定时");
+});
+
+test("unread rows are bold with a dot; a member-led topic shows its lead; search narrows the rows", () => {
+  const led = topic(9, "Notes", "working", "2026-12-01T12:00:00Z", [], { lead: { agent: "space/assistant", role: "researcher", title: "Researcher", i18n: { zh: { title: "研究员" } }, permission: "ask" } });
+  const html = list(null, "zh", { topics: [...topics, led], seen: { since: "2026-12-01T09:30:00Z", topics: {} } });
+  expect(html).toMatch(/orders-topic working unread" title="Notes"/);
+  expect(html).toContain("orders-unread-dot");
+  expect(html).not.toMatch(/unread" title="Logs"/);
+  expect(html).toMatch(/orders-row-lead">.*研究员/);
+  const found = list(null, "en", { query: "header" });
+  expect([...found.matchAll(/orders-nav-name">([^<]+)</g)].map((m) => m[1])).toEqual(["Header fix", "Engineer"]);
+  expect(list(null, "en", { query: "zzz" })).toContain("No topic matches");
+});
+
+test("delegates are named by the current team in the page's language", () => {
+  const team = [{ role: "engineer", title: "Engineer", i18n: { zh: { title: "工程师" } }, agent: "space/engineer", summary: "", model: null, permission: "edit" as const, enabled: true, builtin: true, updatedAt: "" }];
+  const html = renderToStaticMarkup(h(LangContext.Provider, { value: "zh" }, h(TeamContext.Provider, { value: team },
+    h(OrdersList, { topics, err: "", selection: null, onSelect: noop, archived: false, onArchived: noop, sorting: 0, settingsOn: false, onSettings: noop, onClose: noop }))));
+  const rows = [...html.matchAll(/orders-nav-name">([^<]+)</g)].map((m) => m[1]);
+  expect(rows).toEqual(["Logs", "designer", "Header fix", "工程师", "Old work"]);
+  expect(html).toContain("工程师 正在处理");
 });
 
 test("the selected row is marked current: a topic, a nested delegation, or New order", () => {
@@ -62,7 +102,7 @@ test("the selected row is marked current: a topic, a nested delegation, or New o
 });
 
 const centre = (d: DelegationView, lang: "en" | "zh" = "en") =>
-  render(h(DelegationCentre, { topic: topics[0]!, d, focusAt: null, onTopic: () => {}, onChanged: () => {}, head: { onBack: () => {}, rail: { on: true, toggle: () => {} } } }), lang);
+  render(h(DelegationCentre, { topic: topics[0]!, d, focusAt: null, onTopic: noop, onChanged: noop, head: headA }), lang);
 
 test("a running delegation opens with its topic, the way back and the box that steers its own run", () => {
   const html = centre(view(1), "zh");
@@ -71,7 +111,7 @@ test("a running delegation opens with its topic, the way back and the box that s
   expect(html).toContain("回到话题");
   expect(html).toContain("chat-delegation running");
   expect(html).toContain(`aria-label="给它补一句…"`);
-  expect(html).toContain("详情");
+  expect(html).toContain("orders-composer-line");
   expect(html).not.toContain("这项委派已结束");
 });
 
@@ -80,21 +120,29 @@ test("an ended delegation has no box, only the line that further work goes throu
   expect(html).not.toContain("Add a line for it");
   expect(html).not.toContain("<textarea");
   expect(html).toContain("This delegation has ended; further work goes through the Director.");
-  expect(html.match(/Back to topic/g)).toHaveLength(2);
   // A delegation without a run of its own yet has no box either.
   expect(centre(view(4, { to: { ...view(4).to, runId: null } }))).not.toContain("Add a line for it");
 });
 
-test("the rail lists the topic's delegations as cards, waiting first, and the topic's actions", () => {
-  const tp = topics[0]!;
-  const html = render(h(OrdersRail, { topic: tp, delegations: [view(2, { state: "done", endedAt: "2026-12-01T10:30:00Z", notes: [{ seq: 1, at: "2026-12-01T10:30:00Z", kind: "result", text: "## Fixed the header" }] }), view(5, { state: "waiting" })], orders: [], picked: 2, onPick: () => {}, act: () => {}, onChanged: () => {}, err: "", onHide: () => {} }));
+const rail = (over: Record<string, unknown> = {}, lang: "en" | "zh" = "en") =>
+  render(h(OrdersRail, { topic: topics[0]!, delegations: [], orders: [], picked: null, onPick: noop, act: noop, onChanged: noop, err: "", onHide: noop, ...over }), lang);
+
+test("the rail: folding cards for the agents, the orders and the topic's facts and actions; Delete asks on a second click", () => {
+  const html = rail({ delegations: [view(2, { state: "done", endedAt: "2026-12-01T10:30:00Z", notes: [{ seq: 1, at: "2026-12-01T10:30:00Z", kind: "result", text: "## Fixed the header" }] }), view(5, { state: "waiting" })], picked: 2,
+    orders: [{ id: 4, label: "Order #4", topic: 1, text: "Fix the header", via: "schedule", createdAt: "2026-12-01T10:00:00Z", routedBy: "model", waiting: false }, { id: 5, label: "Order #5", topic: 1, text: "And the footer", via: "type", createdAt: "2026-12-01T10:05:00Z", routedBy: "model", waiting: true, queued: true }] });
   expect([...html.matchAll(/chat-dlg-id"[^>]*>#(\d+)</g)].map((m) => m[1])).toEqual(["5", "2"]);
   expect(html).toContain(`orders-card done on" aria-pressed="true"`);
   expect(html).toContain("Fixed the header");
+  expect([...html.matchAll(/orders-rail-card-head" aria-expanded="true"[^>]*>.*?<span>([^<]+)</g)].map((m) => m[1])).toEqual(["Agents", "Orders", "Topic"]);
+  expect(html).toContain(">scheduled<");
+  expect(html).toContain(`orders-order-flag">queued<`);
   expect(html).toContain("Open in chat");
+  expect(html).toContain("Rename");
   expect(html).toContain("Archive");
-  // No delegations, no section.
-  expect(render(h(OrdersRail, { topic: tp, delegations: [], orders: [], picked: null, onPick: () => {}, act: () => {}, onChanged: () => {}, err: "", onHide: () => {} }))).not.toContain("Delegations");
+  expect(html).toContain("orders-confirm");
+  expect(html).toMatch(/<dt>Lead<\/dt><dd>.*Director/);
+  // No delegations, no Agents card.
+  expect(rail()).not.toContain(">Agents<");
 });
 
 test("the frame shows the rail only for an open topic and says which pane a phone shows", () => {
@@ -104,56 +152,162 @@ test("the frame shows the rail only for an open topic and says which pane a phon
   expect(frame(h("p", null, "rail"))).toContain(`class="orders-body pane-main has-rail"`);
 });
 
-const models: ModelsView = {
-  options: [
-    { value: "claude/advanced", runtime: "claude", tier: "advanced", model: "fable" },
-    { value: "claude/basic", runtime: "claude", tier: "basic", model: "haiku" },
-    { value: "codex/intermediate", runtime: "codex", tier: "intermediate", model: "sol", unavailable: "signed-out" },
-  ],
-  director: { model: null, runtime: "claude" },
-};
-const conversation = (tp: TopicView, lang: "en" | "zh" = "en") =>
-  render(h(TopicCentre, { topic: tp, messages: [], imported: null, orders: [], known: [], run: { steps: [], live: false, message: null, error: "" }, stopping: false, onStop: () => {}, err: "", focusAt: null, onSent: () => {}, head: { onBack: () => {} }, models, onModel: async () => {} }), lang);
+const options: ModelChoice[] = [
+  { value: "claude/advanced", runtime: "claude", tier: "advanced", model: "fable" },
+  { value: "claude/basic", runtime: "claude", tier: "basic", model: "haiku" },
+  { value: "codex/intermediate", runtime: "codex", tier: "intermediate", model: "sol", unavailable: "signed-out" },
+];
+const toOptions: ToOption[] = [
+  { role: "director", title: "Director", i18n: { zh: { title: "总管" } }, agent: "space/director", machine: "", director: true, enabled: true },
+  { role: "engineer", title: "Engineer", agent: "space/engineer", machine: "", director: false, enabled: true },
+  { role: "builder", title: "Builder", agent: "david/space/builder", machine: "david", director: false, enabled: true },
+];
+const box = (over: Partial<ComposerProps> = {}, lang: "en" | "zh" = "en") =>
+  render(h(Composer, {
+    draftKey: `t${Math.random()}`, label: translate(lang, "orders.newOrder"), placeholder: translate(lang, "orders.placeholder"), onSent: noop,
+    to: { value: "director", options: toOptions, onChange: noop },
+    mode: { value: null, can: true, onChange: noop },
+    model: { value: null, onChange: noop, options, defaultName: "claude", notes: ["Applies from the next turn"] },
+    effort: { value: null, onChange: noop },
+    permission: { value: "ask", name: "Director", onChange: noop },
+    ...over,
+  }), lang);
 
-test("the message box carries the model control: the topic's model, or Default; none in the delegate's box", () => {
-  const chosen = conversation(topic(7, "Weather", "done", "2026-12-01T10:00:00Z", [], { model: "claude/basic", runtime: "claude" }));
-  expect(chosen).toContain(`class="orders-model-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="Model: haiku"`);
-  expect(chosen).toContain(`orders-model-name">haiku<`);
-  // Beside the attach button, closed until pressed.
-  expect(chosen).toMatch(/orders-composer-tools"><button[^>]*chat-attach[\s\S]*orders-model-btn/);
-  expect(chosen).not.toContain("orders-model-menu");
-  const plain = conversation(topic(8, "Logs", "done", "2026-12-01T10:00:00Z", [], { model: null }), "zh");
-  expect(plain).toContain(`aria-label="模型: 默认"`);
-  expect(plain).toContain(`orders-model-name">默认<`);
-  // New order too; the delegate's box has none.
-  expect(render(h(NewCentre, { empty: null, onSent: () => {}, head: { onBack: () => {} }, models }))).toContain("orders-model-btn");
-  expect(centre(view(1))).not.toContain("orders-model");
-  // Without the models (the team route not answered yet) there is no control.
-  expect(render(h(NewCentre, { empty: null, onSent: () => {}, head: { onBack: () => {} } }))).not.toContain("orders-model");
+test("the composer: words on top, then attach and the To / Mode / Model / Effort / Permission pills, and Send", () => {
+  const html = box();
+  expect(html).toMatch(/<textarea[^>]*aria-label="New order"/);
+  expect(html).toMatch(/orders-composer-tools"><button[^>]*chat-attach/);
+  const pills = [...html.matchAll(/class="orders-pill" aria-haspopup="listbox" aria-expanded="false" aria-label="([^"]+)"/g)].map((m) => m[1]);
+  expect(pills).toEqual(["To: Director", "Mode: Default mode", "Model: Default model", "Effort: Default effort", "Permission: Ask"]);
+  expect(html).toContain(`aria-label="Send"`);
+  expect(html).not.toContain(`role="listbox" aria-label`);
+  // Inside a topic the lead is fixed; a runtime without effort drops the pill.
+  const inTopic = box({ topic: 7, to: undefined, lead: { agent: "space/director", role: "director", title: "Director", i18n: { zh: { title: "总管" } }, permission: "ask" }, effort: null }, "zh");
+  expect(inTopic).toContain("orders-pill fixed");
+  expect(inTopic).not.toContain("强度");
+  expect(inTopic).not.toContain(`aria-label="To:`);
 });
 
-test("the open menu names what Default stands for, greys an unavailable model and says when a change applies", () => {
-  const menu = (over: Partial<Parameters<typeof ModelMenu>[0]>, lang: "en" | "zh" = "en") =>
-    render(h(ModelMenu, { value: null, onChange: () => {}, options: models.options, defaultName: "claude", notes: ["Applies from the next turn"], initialOpen: true, ...over }), lang);
-  const html = menu({});
-  expect(html).toContain(`role="listbox"`);
-  expect(html).toMatch(/role="option" aria-selected="true" class="orders-model-opt on"><span>Default<\/span><small>claude<\/small>/);
-  // Grouped by runtime; the signed-out one is disabled with the reason.
-  expect([...html.matchAll(/orders-model-head">([^<]+)</g)].map((m) => m[1])).toEqual(["claude", "codex"]);
-  expect(html).toMatch(/disabled="" class="orders-model-opt"><span>sol<\/span><small>Intermediate · not signed in<\/small>/);
-  expect(html).toContain(`orders-model-foot">Applies from the next turn<`);
-  // A chosen model no longer offered stays shown, marked.
-  expect(menu({ value: "gone/basic" })).toMatch(/<span>gone\/basic<\/span><small>not available<\/small>/);
+test("each pill opens its menu upward as a listbox with numbered options; Permission says it is the member's setting", () => {
+  const to = box({ initialPill: "to" });
+  expect(to).toContain(`role="listbox" aria-label="To"`);
+  expect(to).toMatch(/role="option" aria-selected="true"[^>]*>.*Director/);
+  // A member on another machine is listed greyed.
+  expect(to).toMatch(/role="option" aria-selected="false" disabled=""[^>]*>.*Builder/);
+  const mode = box({ initialPill: "mode" });
+  // The menu names its choices as the pill does.
+  expect([...mode.matchAll(/orders-menu-label">([^<]+)</g)].map((m) => m[1])).toEqual(["Default mode", "Plan mode"]);
+  const model = box({ initialPill: "model" });
+  expect([...model.matchAll(/orders-menu-head">([^<]+)</g)].map((m) => m[1])).toEqual(["claude", "codex"]);
+  expect(model).toMatch(/disabled="" class="orders-menu-opt"><span class="orders-menu-label">sol<\/span><small>Intermediate · not signed in<\/small>/);
+  expect(model).toContain(`orders-menu-foot">Applies from the next turn<`);
+  expect(model).toContain(`<kbd aria-hidden="true">1</kbd>`);
+  const effort = box({ initialPill: "effort" });
+  for (const e of ["Low", "Medium", "High", "Max"]) expect(effort).toContain(e);
+  const perm = box({ initialPill: "perm" }, "zh");
+  for (const k of ["先问", "可改文件", "完全"]) expect(perm).toContain(`orders-menu-label">${k}<`);
+  expect(perm).toMatch(/orders-menu-foot">这是 Director 在团队里的设置/);
 });
 
-test("the message box is named apart from its placeholder, as a new order or as a follow-up, and the icon buttons have names", () => {
+test("the model control on its own: a chosen model no longer offered stays shown, marked", () => {
+  const html = render(h(ModelMenu, { value: "gone/basic", onChange: noop, options, defaultName: "claude", notes: [], initialOpen: true }));
+  expect(html).toMatch(/<span class="orders-menu-label">gone\/basic<\/span><small>not available<\/small>/);
+});
+
+test("`/` lists the commands for where the box is and `@` lists the members", () => {
+  const slash = box({ initialText: "/" });
+  expect(slash).toContain(`class="orders-slash" role="listbox"`);
+  const cmds = [...slash.matchAll(/<code>\/([a-z]+)<\/code>/g)].map((m) => m[1]);
+  expect(cmds).toEqual(["new", "plan", "model", "effort", "to", "queue", "schedule", "board", "settings", "help"]);
+  const at = box({ initialText: "@eng" }, "zh");
+  expect(at).toContain(`class="orders-slash" role="listbox"`);
+  expect(at).toContain("Engineer");
+  expect(at).not.toContain("Builder");
+});
+
+test("while the lead's turn runs: Queue beside Send, a hint for the keys, and Stop for an empty box; queued orders wait as chips", () => {
+  const queued = [{ id: 9, label: "Order #9", topic: 7, text: "Also the footer", via: "type", createdAt: "2026-12-01T10:00:00Z", routedBy: "model", waiting: true, queued: true }];
+  const lead = { agent: "space/director", role: "director", title: "Director", permission: "ask" as const };
+  const running = box({ topic: 7, to: undefined, lead, running: { canSteer: true, onStop: noop, stopping: false }, queued, initialText: "and the header" });
+  expect(running).toContain("orders-queue-btn");
+  expect(running).toContain("orders-hint");
+  expect(running).toMatch(/(?:⌥|Alt)\+Enter/); // the key is named as the system names it
+  expect(running).toContain("orders-queued");
+  expect(running).toContain("Also the footer");
+  expect(running).toContain("orders-queued-now");
+  const empty = box({ topic: 7, to: undefined, lead, running: { canSteer: true, onStop: noop, stopping: false } });
+  expect(empty).toContain("orders-stop");
+  // A runtime that cannot take a message queues on Enter: the hint says so.
+  const noSteer = box({ topic: 7, to: undefined, lead, running: { canSteer: false, onStop: noop, stopping: false }, initialText: "x" });
+  expect(noSteer).not.toEqual(running);
+  expect(noSteer).toContain("orders-hint");
+});
+
+test("the topic centre is never blank: without a transcript the orders show as bubbles and the summary as the lead's reply", () => {
+  const tp = topic(7, "Budget", "needs-you", "2026-12-01T10:00:00Z", [], { summary: "Which **file**?", asking: ["Which file?"] });
+  const html = render(h(TopicCentre, { topic: tp, messages: [], imported: null, orders: [{ id: 1, label: "Order #1", topic: 7, text: "Sum up the budget", via: "voice", createdAt: "2026-12-01T09:00:00Z", routedBy: "model", waiting: false }], known: [], run: { steps: [], live: false, message: null, error: "" }, stopping: false, onStop: noop, err: "", focusAt: null, head: headA, composer: h("p", null, "BOX") }));
+  expect(html).toContain("Sum up the budget");
+  expect(html).toContain("<strong>file</strong>");
+  expect(html).toContain("orders-asking");
+  expect(html).toContain("not available on this machine");
+  expect(html).toContain("BOX");
+  expect(html).toMatch(/orders-glyph needs/);
+  expect(html).toContain("Needs you");
+});
+
+test("New order is a hero: the question, the box, the team as quick To chips and example orders", () => {
+  const html = render(h(NewCentre, { head: headA, composer: h("p", null, "BOX"), quick: [{ role: "director", name: "总管", on: true }, { role: "engineer", name: "Engineer", on: false }], onQuick: noop, onExample: noop, onSchedule: noop }), "zh");
+  expect(html).toContain("orders-hero-title");
+  expect(html).toContain("BOX");
+  expect(html).toMatch(/orders-hero-to on" aria-pressed="true"[^>]*>.*总管/);
+  expect(html.match(/orders-hero-ex"/g)).toHaveLength(4);
+  expect(html).toContain(`orders-hero-team-label" aria-hidden="true">交给<`);
+});
+
+const members: Member[] = [
+  { role: "director", title: "Director", i18n: { zh: { title: "总管" } }, agent: "space/director", summary: "", model: null, permission: "ask", enabled: true, builtin: true, updatedAt: "" },
+  { role: "engineer", title: "Engineer", agent: "space/engineer", summary: "", model: null, permission: "full", enabled: true, builtin: true, updatedAt: "" },
+];
+
+test("the board: the team strip, the counts and the three columns of cards; Stop on a running card", () => {
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  const html = render(h(OrdersBoard, { topics, members, head: headA, onOpenTopic: noop, onOpenDelegation: noop, onNewTo: noop, onChanged: noop, now }));
+  expect(html).toContain("orders-team-strip");
+  expect([...html.matchAll(/orders-member-chip ([a-z]+)"/g)].map((m) => m[1])).toEqual(["idle", "working"]);
+  expect([...html.matchAll(/orders-column ([a-z]+)" aria-label="([^"]+)"/g)].map((m) => m[2])).toEqual(["Needs you", "Working", "Done (24 h)"]);
+  expect(html).toContain("1 waiting for you · 1 working · 2 done today");
+  expect(html).toContain("rm -rf build");
+  expect(html).toContain("orders-work-stop");
+  const empty = render(h(OrdersBoard, { topics: [], members, head: headA, onOpenTopic: noop, onOpenDelegation: noop, onNewTo: noop, onChanged: noop, now }), "zh");
+  expect(empty).toContain("orders-board-empty");
+  expect(empty).toContain("调度台");
+});
+
+const schedule: ScheduleView = { id: 1, title: "Morning digest", text: "Sum up yesterday", to: null, model: null, schedule: { kind: "cron", expr: "0 9 * * 1-5", tz: "Asia/Seoul" }, into: "new", topicId: null, enabled: true, createdAt: "2026-12-01T00:00:00Z", lastAt: null, nextAt: "2026-12-08T00:00:00Z", lastOrderId: null };
+
+test("scheduled: the line in the person's words, the list with switch, cadence and actions, and the form", () => {
+  const html = render(h(OrdersSchedules, { members, options, head: headA, onOpenOrder: noop, initial: { schedules: [schedule, { ...schedule, id: 2, title: "Sweep", enabled: false, to: "engineer", schedule: { kind: "every", everyMs: 7_200_000 } }] }, zone: "Asia/Seoul" }));
+  expect(html).toContain("orders-sched-say");
+  expect(html).toContain("Morning digest");
+  expect(html).toContain("Every weekday at 09:00 (Asia/Seoul)");
+  expect(html).toContain("Every 2 hours");
+  expect(html).toMatch(/role="switch"[^>]*checked=""/);
+  expect(html).toContain("orders-sched-row off");
+  expect(html).toContain("Run now");
+  expect(html).toContain("orders-confirm");
+  expect(html).toContain("machine");
+  const form = render(h(OrdersSchedules, { members, options, head: headA, onOpenOrder: noop, initial: { schedules: [], draft: { id: null, title: "", text: "Sum up", to: "director", model: "", preset: { kind: "weekdays", time: "09:00" }, into: "new" } }, zone: "Asia/Seoul" }), "zh");
+  expect(form).toContain("orders-sched-card form");
+  for (const k of ["每天", "工作日", "每周", "小时", "一次"]) expect(form).toContain(k);
+  const proposal = render(h(OrdersSchedules, { members, options, head: headA, onOpenOrder: noop, initial: { schedules: [], proposal: { title: "Morning digest", text: "Sum up", schedule: schedule.schedule, nextAt: "2026-12-08T00:00:00Z" } }, zone: "Asia/Seoul" }));
+  expect(proposal).toContain("orders-sched-card proposal");
+  for (const k of ["Create", "Edit", "Cancel"]) expect(proposal).toContain(`>${k}<`);
+});
+
+test("the keys sheet lists the shortcuts in both languages", () => {
   for (const lang of ["en", "zh"] as const) {
-    const label = translate(lang, "orders.followUpLabel");
-    expect(label).not.toBe(translate(lang, "orders.newOrder"));
-    const html = renderToStaticMarkup(h(LangContext.Provider, { value: lang }, h(OrderBox, { label, placeholder: translate(lang, "orders.followUp"), topic: 7, onSent: () => {} })));
-    expect(html).toContain(`aria-label="${label}"`);
-    expect(html).toContain(`aria-label="${translate(lang, "orders.attach")}"`);
+    const html = render(h(ShortcutSheet, { onClose: noop }), lang);
+    expect(html).toContain(`role="dialog"`);
+    expect(html.match(/<kbd>/g)!.length).toBeGreaterThan(8);
   }
-  const html = renderToStaticMarkup(h(LangContext.Provider, { value: "zh" }, h(OrderBox, { label: translate("zh", "orders.newOrder"), placeholder: translate("zh", "orders.placeholder"), onSent: () => {} })));
-  expect(html).toMatch(/<textarea[^>]*aria-label="新口谕"/);
 });

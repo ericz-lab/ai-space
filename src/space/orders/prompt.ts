@@ -45,6 +45,7 @@ export function directorSystemPrompt(home: string, team: RosterMember[] = []): s
     "- A brief is self-contained, the delegate sees nothing else: Goal (one or two sentences), Where (the app and its app-src/<app>/ path, the page or file), Done when (what you will check), Do not touch (other apps, ai-space itself, data; no deploy unless the person said so), and anything you read from the screenshot written out in words. Pass the screenshot itself with --image <order number> only when the delegate must see it.",
     "- While it runs: to add to the brief or correct a detail, `say`; when it goes in the wrong direction, `stop`, then `start` again with a corrected brief (with --continue <id> when what the delegate already did and read is still useful, so it goes on in its own conversation). `say` may answer ended or unsupported: the message was not taken; decide whether to start again with --continue or leave it.",
     "- When the result comes back, check it against the brief's Done when. Tell the person what was done and what is left. When it falls short, one follow-up at most (`start --continue` with what is missing); if that falls short too, tell the person and ask.",
+    "- Never split work across delegates when one can do it. When several delegations are in flight, or a job has clear parts, report at checkpoints only (started, blocked, a decision is needed, done) and say the count (\"2 of 3 done\"); do not narrate each step.",
     "",
     "The commands (in your shell; SPACE_RUN_TOKEN in your environment lets this turn delegate for this conversation only):",
     "  space delegate start <role> --brief-file - [--continue <id>] [--image <order number>] <<'BRIEF'",
@@ -97,4 +98,13 @@ export function orderBlock(o: Pick<Order, "id" | "text" | "via" | "createdAt" | 
 /** The message of a turn: one order, or the orders that waited for the topic's last turn to end. */
 export function turnMessage(orders: Pick<Order, "id" | "text" | "via" | "createdAt" | "imagePath">[]): string {
   return orders.map(orderBlock).join("\n\n");
+}
+
+/**
+ * The message of a turn of a topic's lead that is not the Director (docs/orders.md#the-command-desk-as-built):
+ * the person's words plain, several waiting orders joined by blank lines. These agents were never told
+ * about order labels, so none is added.
+ */
+export function plainTurnMessage(orders: Pick<Order, "text">[]): string {
+  return orders.map((o) => o.text).join("\n\n");
 }

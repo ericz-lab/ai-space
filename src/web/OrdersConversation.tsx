@@ -1,27 +1,27 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { parseResultHeader, type DelegationView } from "../space/agents/delegation-view.ts";
 import { stripStatus } from "../space/orders/status.ts";
-import { type ChatImage, imageURL, readChatImages } from "./chat-images.ts";
 import { mdHtml } from "./chat-markdown.ts";
 import { historySteps, stepGroups } from "./chat-steps.ts";
 import { Glyph, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
-import { DelegationResult, DelegationStep, RunSteps, delegateName, isEnded, useScrollToWaiting } from "./ChatWork.tsx";
-import { type ModelChoice, dateTime, relTime, sendJson } from "./api.ts";
+import { DelegationResult, DelegationStep, RunSteps, isEnded, useScrollToWaiting } from "./ChatWork.tsx";
+import { type ModelChoice, dateTime, relTime } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
-import { type ImportedTranscript, type Message, type OrderView, type TopicState, type TopicView, liveWords, personWords } from "./orders-rules.ts";
-import { reasonKey } from "./model-choices.tsx";
+import { Avatar, LeadChip, StatusGlyph, useDelegateName } from "./OrdersBits.tsx";
+import { SayBox } from "./OrdersComposer.tsx";
+import { type ImportedTranscript, type Message, type OrderView, type TopicState, type TopicView, TOPIC_GLYPH, elapsed, leadOf, liveWords, nameIn, personWords, stepLine, steeredOrders, isInterruptMark } from "./orders-rules.ts";
 import { type LiveRun, agentPath, historyBeforeRun, postAnswer } from "./run-follow.ts";
 
 /**
  * The Orders window's centre (docs/orders.md#the-page): one conversation under a title bar, its
- * message box pinned at the bottom. A topic: the Director's conversation, its running turn and the
- * orders still waiting, with a box that sends a follow-up into the topic. A delegation: the
- * delegation as the topic's step draws it, followed, with a box that adds a line to the delegate's
- * own run while it runs. New order: a box that gives one. Data comes in as props; the window
+ * message box pinned at the bottom. A topic: the lead's conversation (the Director's, or the member
+ * the topic was given to), its running turn and the orders still waiting, with the composer
+ * (OrdersComposer.tsx). A delegation: the delegation as the topic's step draws it, followed, with a
+ * box that adds a line to the delegate's own run while it runs. New order: a centred hero with the
+ * composer, the team as quick To chips and a few example orders. Data comes in as props; the window
  * fetches it.
  */
 
-const DIRECTOR_BASE = "/api/agents/space/director";
 const STATE_KEY: Record<TopicState, Key> = { working: "orders.working", "needs-you": "orders.needsYou", done: "orders.done", failed: "orders.failed" };
 
 /**
@@ -39,12 +39,12 @@ export function OrdersHead({ onBack, rail, children }: HeadActions & { children:
   return (
     <div className="orders-main-head">
       <button type="button" className="chat-hbtn back orders-back" title={t("common.back")} aria-label={t("common.back")} onClick={onBack}>
-        ‹
+        <Glyph name="back" size={16} weight={1.6} />
       </button>
       <div className="orders-main-title">{children}</div>
       {rail && (
-        <button type="button" className={`inbox-pill orders-rail-btn${rail.on ? " on" : ""}`} aria-pressed={rail.on} onClick={rail.toggle}>
-          {t("orders.info")}
+        <button type="button" className={`orders-iconbtn orders-rail-btn${rail.on ? " on" : ""}`} aria-pressed={rail.on} title={t("orders.info")} aria-label={t("orders.info")} onClick={rail.toggle}>
+          <Glyph name="rail" size={16} />
         </button>
       )}
     </div>
@@ -53,22 +53,29 @@ export function OrdersHead({ onBack, rail, children }: HeadActions & { children:
 
 /**
  * The centre's scrolling body, its content in a centred reading column. It starts at the newest
- * content and stays there as content arrives while the person was at the bottom.
+ * content and stays there as content arrives while the person was at the bottom; scrolled up, a
+ * "Jump to latest" button floats over the box and nothing moves under the person.
  */
 export function OrdersScroll({ resetKey, colRef, children }: { resetKey: string; colRef?: RefObject<HTMLDivElement | null>; children: ReactNode }) {
+  const { t } = useLang();
   const box = useRef<HTMLDivElement>(null);
   const own = useRef<HTMLDivElement>(null);
   const col = colRef ?? own;
   const atBottom = useRef(true);
+  const [away, setAway] = useState(false);
   useEffect(() => {
     atBottom.current = true;
+    setAway(false);
     if (box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [resetKey]);
   useEffect(() => {
     const el = box.current;
     const inner = col.current;
     if (!el || !inner) return;
-    const onScroll = () => { atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48; };
+    const onScroll = () => {
+      atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+      setAway(!atBottom.current);
+    };
     el.addEventListener("scroll", onScroll, { passive: true });
     const grown = new ResizeObserver(() => { if (atBottom.current) el.scrollTop = el.scrollHeight; });
     grown.observe(inner);
@@ -77,28 +84,40 @@ export function OrdersScroll({ resetKey, colRef, children }: { resetKey: string;
       grown.disconnect();
     };
   }, []);
+  const jump = () => {
+    const el = box.current;
+    if (!el) return;
+    atBottom.current = true;
+    el.scrollTo({ top: el.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  };
   return (
-    <div className="orders-scroll" ref={box}>
-      <div className="orders-col" ref={col}>
-        {children}
+    <div className="orders-scrollwrap">
+      <div className="orders-scroll" ref={box}>
+        <div className="orders-col" ref={col}>
+          {children}
+        </div>
       </div>
+      {away && (
+        <button type="button" className="orders-jump" onClick={jump}>
+          <Glyph name="down" size={12} weight={1.6} /> {t("orders.jump")}
+        </button>
+      )}
     </div>
   );
 }
 
-/** A topic's state beside its title: a mark when it needs the person or works, else the state in words. */
-function TopicMark({ state }: { state: TopicState }) {
-  const { t } = useLang();
-  if (state === "needs-you") return <span className="orders-mark needs">{t("orders.needsYou")}</span>;
-  if (state === "working") return <span className="orders-mark working">{t("orders.working")}</span>;
-  return <span className={`orders-state${state === "failed" ? " orders-failed" : ""}`}>{t(STATE_KEY[state])}</span>;
-}
-
 /** The person's words, right-aligned. */
-const PersonBubble = ({ text }: { text: string }) => <div className="orders-msg person">{text}</div>;
+const PersonBubble = ({ text, note, added }: { text: string; note?: string; added?: boolean }) => (
+  <div className={`orders-msg person${note ? (added ? " added" : " waiting") : ""}`}>
+    {text}
+    {note && <small>{note}</small>}
+  </div>
+);
 
-/** A restored message of the Director's conversation: the person's words, a delivered result, or the Director's steps. */
+/** A restored message of the lead's conversation: the person's words, a delivered result, or the lead's steps. */
 function HistoryMessageView({ m, known }: { m: Message; known: DelegationView[] }) {
+  const { t } = useLang();
+  if (m.role === "user" && isInterruptMark(m.text)) return <p className="orders-quiet orders-stopped-mark">{t("orders.stoppedHere")}</p>;
   if (m.role === "user") return parseResultHeader(m.text) ? <div className="msg ai orders-ai"><DelegationResult text={m.text} /></div> : <PersonBubble text={personWords(m.text)} />;
   if (!m.steps?.length) return <div className="msg ai orders-ai"><div className="md" dangerouslySetInnerHTML={{ __html: mdHtml(stripStatus(m.text)) }} /></div>;
   return <div className="msg ai orders-ai">
@@ -128,12 +147,40 @@ function ImportedView({ transcript: tr }: { transcript: ImportedTranscript }) {
   );
 }
 
+/** A running turn's elapsed time, ticking once a second. */
+function Elapsed({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [since]);
+  return <span className="orders-elapsed" aria-label={elapsed(since, now)}>{elapsed(since, now)}</span>;
+}
+
+/** The title bar's facts about a topic: its state, its lead, plan mode, the running turn's time. */
+export function TopicFacts({ topic, run }: { topic: TopicView; run?: LiveRun }) {
+  const { t } = useLang();
+  return (
+    <>
+      <StatusGlyph kind={TOPIC_GLYPH[topic.state]} />
+      <span className="orders-title" title={topic.title}>{topic.title}</span>
+      <span className={`orders-state ${topic.state}`}>{t(STATE_KEY[topic.state])}</span>
+      <span className="orders-head-facts">
+        <LeadChip lead={leadOf(topic)} />
+        {topic.mode === "plan" && <span className="orders-chip-mode"><Glyph name="plan" size={12} /> {t("orders.mode.plan")}</span>}
+        {run?.live && run.startedAt ? <Elapsed since={run.startedAt} /> : null}
+      </span>
+    </>
+  );
+}
+
 /**
- * A topic's conversation: what it asks, the imported room, the Director's conversation, its running
- * turn (followed: steps, approvals and questions answered here, Stop), and the orders not handed
- * to the Director yet; the box sends a follow-up into the topic.
+ * A topic's conversation: what it asks, the imported room, the lead's conversation, its running turn
+ * (followed: steps, approvals and questions answered here, Stop), and the orders not handed to the
+ * lead yet. Never blank: a topic whose transcript cannot be read here shows its orders and the
+ * lead's last words. The composer is the window's.
  */
-export function TopicCentre({ topic, messages, imported, orders, known, run, stopping, onStop, err, focusAt, onSent, head, warning, models, onModel }: {
+export function TopicCentre({ topic, messages, imported, orders, known, run, stopping, onStop, err, focusAt, head, warning, composer }: {
   topic: TopicView;
   messages: Message[] | null;
   imported: ImportedTranscript | null;
@@ -146,80 +193,85 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
   err: string;
   /** When a link opened this topic: scroll to what waits for the person. */
   focusAt: number | null;
-  onSent: () => void;
   head: HeadActions;
   warning?: ReactNode;
-  /** The models to offer; absent until the team route answered: no control. */
-  models?: ModelsView | null;
-  /** Save the topic's model (null: the Director's setting); the promise rejects with the refusal. */
-  onModel?: (model: string | null) => Promise<unknown>;
+  composer: ReactNode;
 }) {
-  const { t } = useLang();
+  const { lang, t } = useLang();
   const root = useRef<HTMLDivElement>(null);
   useScrollToWaiting(root, focusAt, topic.state === "needs-you" || !!topic.asking?.length);
-  // The model applies to the topic's next turn. A topic with a conversation takes only its runtime's
-  // models: the chat route refuses another runtime on a session, so the turn would not start.
-  const [model, setModel] = useState(topic.model ?? null);
-  useEffect(() => setModel(topic.model ?? null), [topic.id, topic.model]);
-  const [modelErr, setModelErr] = useState("");
-  const pickModel = (v: string | null) => {
-    const before = model;
-    setModel(v);
-    setModelErr("");
-    onModel?.(v).catch((e) => { setModel(before); setModelErr(String((e as Error).message || e)); });
-  };
-  const picker: ModelPick | undefined = models ? {
-    value: model,
-    onChange: pickModel,
-    options: topic.runtime ? models.options.filter((o) => runtimeOf(o.value) === topic.runtime) : models.options,
-    // With a conversation and no model of its own, a turn keeps what the conversation last ran on.
-    defaultName: topic.runtime ? t("orders.model.asBefore", { runtime: topic.runtime }) : directorName(models, t),
-    notes: [t("orders.model.nextTurn"), ...(topic.runtime ? [t("orders.model.oneRuntime", { runtime: topic.runtime })] : [])],
-  } : undefined;
+  const lead = leadOf(topic);
+  const leadName = nameIn(lang, lead) || lead.agent;
+  const base = agentPath(lead.agent);
   // The transcript may already hold the running turn: cut it at the run's own message.
   const history = run.live ? historyBeforeRun(messages ?? [], run.message) : messages ?? [];
-  const waiting = (orders ?? []).filter((o) => o.waiting);
+  // Waiting orders not queued are drawn as the person's bubbles; queued ones wait as chips over the box.
+  const waiting = (orders ?? []).filter((o) => o.waiting && !o.queued);
+  // Orders added to a turn while it ran: the transcript does not hold them.
+  const steered = steeredOrders(history, orders ?? [], run.live ? { runId: topic.runId, message: run.message } : undefined);
+  // Never blank: no transcript here, but the topic has orders: they and the lead's last words.
+  const fallback = messages !== null && history.length === 0 && !run.live && !imported && (orders ?? []).some((o) => !o.waiting);
+  const loading = messages === null && orders === null;
+  const step = run.live ? stepLine(run.steps) : "";
+  const waits = run.steps.some((s) => s.kind === "approval" && s.state === "waiting");
   return (
     <>
       <OrdersHead {...head}>
-        <span className="orders-title" title={topic.title}>{topic.title}</span>
-        <TopicMark state={topic.state} />
+        <TopicFacts topic={topic} run={run} />
       </OrdersHead>
       {warning}
       <OrdersScroll resetKey={`topic:${topic.id}`} colRef={root}>
         {err && <p className="orders-err">{err}</p>}
-        {topic.asking?.length ? (
-          <div className="orders-asking">
-            {topic.asking.map((a, i) => (
-              <p key={i}>{a}</p>
-            ))}
+        {/* While the running turn shows its own approval or question card, that card is the question. */}
+        {topic.asking?.length && !(run.live && waits) ? (
+          <div className="orders-asking" role="status">
+            <StatusGlyph kind="needs" />
+            <div>{topic.asking.map((a, i) => <p key={i}>{a}</p>)}</div>
           </div>
         ) : null}
+        {loading && <p className="orders-quiet">{t("common.loading")}</p>}
         {imported && <ImportedView transcript={imported} />}
-        {history.map((m, i) => <HistoryMessageView key={i} m={m} known={known} />)}
+        {history.map((m, i) => (
+          <Fragment key={i}>
+            <HistoryMessageView m={m} known={known} />
+            {steered.after.get(i)?.map((o) => <PersonBubble key={`s${o.id}`} text={o.text} note={t("orders.steered")} added />)}
+          </Fragment>
+        ))}
+        {fallback && (
+          <>
+            {(orders ?? []).filter((o) => !o.waiting).map((o) => <PersonBubble key={o.id} text={o.text} />)}
+            {topic.summary.trim() && <div className="msg ai orders-ai"><div className="md" dangerouslySetInnerHTML={{ __html: mdHtml(stripStatus(topic.summary)) }} /></div>}
+            <p className="orders-quiet">{t("orders.noTranscript")}</p>
+          </>
+        )}
         {run.live && (
           <>
             {run.message && (parseResultHeader(run.message) ? <div className="msg ai orders-ai"><DelegationResult text={run.message} /></div> : <PersonBubble text={personWords(run.message)} />)}
+            {steered.live.map((o) => <PersonBubble key={`s${o.id}`} text={o.text} note={t("orders.steered")} added />)}
             <div className="msg ai orders-ai">
-              <RunSteps steps={run.steps} live={run.live} text={liveWords} onAnswer={(rid, decision, answers) => postAnswer(DIRECTOR_BASE, topic.runId!, rid, decision, answers).then((e) => (e === null ? null : t("chat.approval.failed", { error: e })))} />
+              <RunSteps steps={run.steps} live={run.live} text={liveWords} onAnswer={(rid, decision, answers) => postAnswer(base, topic.runId!, rid, decision, answers).then((e) => (e === null ? null : t("chat.approval.failed", { error: e })))} />
               <div className="orders-live-foot">
-                <span className="msg-status">{t(run.steps.some((s) => s.kind === "approval" && s.state === "waiting") ? "orders.directorWaits" : "orders.directorWorking")}</span>
-                <button type="button" className="inbox-pill" disabled={stopping} onClick={onStop}>
+                <span className="orders-live-line">
+                  <StatusGlyph kind={waits ? "needs" : "working"} />
+                  <span>{t(waits ? "orders.leadWaits" : "orders.leadWorking", { name: leadName })}</span>
+                  {step && !waits && <span className="orders-live-step">{step}</span>}
+                </span>
+                <button type="button" className="inbox-pill orders-stop-pill" disabled={stopping} onClick={onStop}>
                   <Glyph name="stop" size={11} /> {t(stopping ? "chat.stopping" : "orders.stop")}
                 </button>
               </div>
             </div>
           </>
         )}
-        {!run.live && topic.state === "working" && <p className="task-desc">{run.error ? t("common.unavailable", { error: run.error }) : t("orders.directorWorking")}</p>}
-        {waiting.map((o) => (
-          <div key={o.id} className="orders-msg person waiting">
-            {o.text}
-            <small>{t("orders.waiting")}</small>
-          </div>
-        ))}
+        {!run.live && topic.state === "working" && (
+          <p className="orders-live-line quiet">
+            <StatusGlyph kind="working" />
+            <span>{run.error ? t("common.unavailable", { error: run.error }) : t("orders.leadWorking", { name: leadName })}</span>
+          </p>
+        )}
+        {waiting.map((o) => <PersonBubble key={o.id} text={o.text} note={t("orders.waitingFor", { name: leadName })} />)}
       </OrdersScroll>
-      <OrderBox label={t("orders.followUpLabel")} placeholder={t("orders.followUp")} topic={topic.id} onSent={onSent} model={picker} error={modelErr} />
+      {composer}
     </>
   );
 }
@@ -227,10 +279,11 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
 /**
  * One delegation of a topic: the delegation as the topic's step draws it, followed while it runs.
  * While it runs, the box adds a line to the delegate's own run as the owner; once it ended, further
- * work goes through the Director.
+ * work goes through the topic's lead.
  */
 export function DelegationCentre({ topic, d, focusAt, onTopic, onChanged, head, warning }: { topic: TopicView; d: DelegationView; focusAt: number | null; onTopic: () => void; onChanged: () => void; head: HeadActions; warning?: ReactNode }) {
   const { t } = useLang();
+  const delegateName = useDelegateName();
   const root = useRef<HTMLDivElement>(null);
   useScrollToWaiting(root, focusAt, d.state === "waiting");
   const ended = isEnded(d);
@@ -239,6 +292,7 @@ export function DelegationCentre({ topic, d, focusAt, onTopic, onChanged, head, 
       <OrdersHead {...head}>
         <span className="orders-title orders-title-topic" title={topic.title}>{topic.title}</span>
         <span className="orders-title-sep" aria-hidden="true">›</span>
+        <Avatar name={delegateName(d)} size="sm" />
         <span className="orders-title">{delegateName(d)}</span>
         <button type="button" className="inbox-pill orders-to-topic" onClick={onTopic}>
           {t("orders.backToTopic")}
@@ -264,286 +318,50 @@ export function DelegationCentre({ topic, d, focusAt, onTopic, onChanged, head, 
   );
 }
 
-/** New order: what the window is for, or that there is nothing yet, and the box that gives an order. */
-export function NewCentre({ empty, onSent, head, warning, models }: { empty: string | null; onSent: (topic: number | null) => void; head: HeadActions; warning?: ReactNode; models?: ModelsView | null }) {
+/** A quick "To" chip of the hero: a member of this Space. */
+export type QuickTo = { role: string; name: string; on: boolean };
+
+/** The hero's example orders; the last one opens the schedule form. */
+const EXAMPLES: Key[] = ["orders.hero.ex1", "orders.hero.ex2", "orders.hero.ex3", "orders.hero.ex4"];
+
+/**
+ * New order: a centred hero (headline, one sentence, the composer at a readable width), the team as
+ * quick To chips and example orders under it. The page opens on it when there are no topics.
+ */
+export function NewCentre({ head, warning, composer, quick, onQuick, onExample, onSchedule, archivedEmpty }: { head: HeadActions; warning?: ReactNode; composer: ReactNode; quick: QuickTo[]; onQuick: (role: string) => void; onExample: (text: string) => void; onSchedule: (text: string) => void; archivedEmpty?: boolean }) {
   const { t } = useLang();
-  // The last choice for a new order, kept in the browser; Default unless one was made. A saved model
-  // this Space no longer offers, or cannot run now, is not sent (the order follows the Director).
-  const [saved, setSaved] = useState<string | null>(savedNewModel);
-  const offered = models?.options.find((o) => o.value === saved && !o.unavailable);
-  const pick = (v: string | null) => {
-    setSaved(v);
-    saveNewModel(v);
-  };
-  const picker: ModelPick | undefined = models ? { value: offered ? saved : null, onChange: pick, options: models.options, defaultName: directorName(models, t), notes: [t("orders.model.newNote")] } : undefined;
   return (
     <>
       <OrdersHead {...head}>
         <span className="orders-title">{t("orders.newOrder")}</span>
       </OrdersHead>
       {warning}
-      <OrdersScroll resetKey="new">
-        <p className="orders-hello">{empty ?? t("orders.blurb")}</p>
-      </OrdersScroll>
-      <OrderBox label={t("orders.newOrder")} placeholder={t("orders.placeholder")} onSent={onSent} model={picker} />
-    </>
-  );
-}
-
-/** The typed order: words, and a picture pasted or picked with it. Inside a topic it goes there. */
-export function OrderBox({ label, placeholder, topic, onSent, model, error }: { label: string; placeholder: string; topic?: number; onSent: (topic: number | null) => void; model?: ModelPick; error?: string }) {
-  const { t } = useLang();
-  const [text, setText] = useState("");
-  const [image, setImage] = useState<ChatImage | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  const pick = useRef<HTMLInputElement>(null);
-  const take = async (files: File[]) => {
-    if (!files.length) return;
-    try {
-      setImage((await readChatImages(files.slice(0, 1), []))[0] ?? null);
-      setErr("");
-    } catch {
-      setErr(t("orders.badImage"));
-    }
-  };
-  const send = async () => {
-    if (!text.trim() || busy) return;
-    setBusy(true);
-    try {
-      // In a topic the model is the topic's, saved when picked; a new order carries the choice with it.
-      const d = await sendJson<{ order: OrderView }>("POST", "/api/orders", { text, id: crypto.randomUUID(), ...(image ? { image: { mediaType: image.mediaType, data: image.data } } : {}), ...(topic ? { topic } : model?.value ? { model: model.value } : {}) });
-      setText("");
-      setImage(null);
-      setErr("");
-      onSent(d.order.topic);
-    } catch (e) {
-      setErr(String((e as Error).message || e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="orders-compose">
-      <div className="orders-composer">
-        {image && (
-          <div className="orders-thumb">
-            <img src={imageURL(image)} alt="" />
-            <button type="button" className="chat-hbtn" title={t("orders.removeImage")} aria-label={t("orders.removeImage")} onClick={() => setImage(null)}>
-              ✕
-            </button>
-          </div>
-        )}
-        <textarea
-          rows={2}
-          value={text}
-          placeholder={placeholder}
-          aria-label={label}
-          onChange={(e) => setText(e.target.value)}
-          onPaste={(e) => {
-            const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
-            if (files.length) {
-              e.preventDefault();
-              void take(files);
-            }
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void send();
-            }
-          }}
-        />
-        <div className="orders-composer-bar">
-          <div className="orders-composer-tools">
-            <button type="button" className="chat-attach" title={t("orders.attach")} aria-label={t("orders.attach")} onClick={() => pick.current?.click()}>
-              <Glyph name="attach" size={17} />
-            </button>
-            {model && <ModelMenu {...model} />}
-          </div>
-          <button type="button" className="chat-send" title={t("orders.send")} aria-label={t("orders.send")} disabled={!text.trim() || busy} onClick={() => void send()}>
-            <Glyph name="send" size={16} weight={1.6} />
-          </button>
-        </div>
-        <input ref={pick} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={(e) => { void take([...(e.target.files ?? [])]); e.target.value = ""; }} />
-      </div>
-      {(err || error) && <p className="orders-err" role="alert">{err || error}</p>}
-    </div>
-  );
-}
-
-type T = ReturnType<typeof useLang>["t"];
-const runtimeOf = (value: string) => value.slice(0, Math.max(0, value.indexOf("/")));
-const optionLabel = (o: ModelChoice, t: T) => `${o.runtime} · ${t(`modelTier.${o.tier}`)} · ${o.model}`;
-
-/** The Director's setting by name: its team model, or the runtime a new conversation starts on. */
-function directorName(models: ModelsView, t: T): string {
-  const d = models.director;
-  const o = d.model ? models.options.find((x) => x.value === d.model) : undefined;
-  return o ? optionLabel(o, t) : d.model ?? d.runtime ?? t("orders.modelDefault");
-}
-
-const NEW_MODEL_KEY = "orders-new-model";
-function savedNewModel(): string | null {
-  try {
-    return localStorage.getItem(NEW_MODEL_KEY) || null;
-  } catch { /* storage blocked, or no browser */ }
-  return null;
-}
-function saveNewModel(v: string | null): void {
-  try {
-    if (v) localStorage.setItem(NEW_MODEL_KEY, v);
-    else localStorage.removeItem(NEW_MODEL_KEY);
-  } catch { /* storage blocked */ }
-}
-
-/** What the box's model control shows and does. */
-export type ModelPick = {
-  /** The choice; null is Default. */
-  value: string | null;
-  onChange: (value: string | null) => void;
-  options: ModelChoice[];
-  /** What Default stands for here, named in the menu. */
-  defaultName: string;
-  /** One or two lines under the choices. */
-  notes: string[];
-  /** Drawn open (a static render: tests and the screenshot fixture). */
-  initialOpen?: boolean;
-};
-
-/**
- * The model control beside the attach button: a quiet button with the choice's name and a chevron
- * that opens the choices upward, grouped by runtime as the chat's model menu groups them, an
- * unavailable one greyed (model-choices.tsx). Arrow keys move, Enter or Space picks, Escape and Tab
- * close; Escape is kept from the window, which would close too.
- */
-export function ModelMenu({ value, onChange, options, defaultName, notes, initialOpen = false }: ModelPick) {
-  const { t } = useLang();
-  const [open, setOpen] = useState(initialOpen);
-  const wrap = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const current = value ? options.find((o) => o.value === value) : undefined;
-  const label = value ? (current?.model ?? value) : t("orders.model.default");
-  const items = () => [...(wrap.current?.querySelectorAll<HTMLButtonElement>("[role=option]:not(:disabled)") ?? [])];
-  useEffect(() => {
-    if (!open) return;
-    // Focus the chosen line once the menu is drawn; a press outside closes it.
-    (items().find((el) => el.getAttribute("aria-selected") === "true") ?? items()[0])?.focus();
-    const away = (e: PointerEvent) => !wrap.current?.contains(e.target as Node) && setOpen(false);
-    document.addEventListener("pointerdown", away);
-    return () => document.removeEventListener("pointerdown", away);
-  }, [open]);
-  const close = (refocus: boolean) => {
-    setOpen(false);
-    if (refocus) button.current?.focus();
-  };
-  const choose = (v: string | null) => {
-    close(true);
-    if (v !== value) onChange(v);
-  };
-  const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape" && open) {
-      // The window closes on Escape too (Orders.tsx); this one only closes the menu.
-      e.preventDefault();
-      e.stopPropagation();
-      close(true);
-    } else if (e.key === "Tab" && open) close(false);
-    else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && open) {
-      e.preventDefault();
-      const list = items();
-      const at = list.indexOf(document.activeElement as HTMLButtonElement);
-      list[(at + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length]?.focus();
-    } else if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !open && e.target === button.current) {
-      e.preventDefault();
-      setOpen(true);
-    }
-  };
-  const runtimes = [...new Set(options.map((o) => o.runtime))];
-  return (
-    <div className="orders-model" ref={wrap} onKeyDown={onKey}>
-      <button ref={button} type="button" className="orders-model-btn" aria-haspopup="listbox" aria-expanded={open} aria-label={`${t("orders.team.model")}: ${label}`} title={current ? optionLabel(current, t) : value ?? defaultName} onClick={() => setOpen((o) => !o)}>
-        <span className="orders-model-name">{label}</span>
-        <Glyph name="chevron" size={12} weight={1.4} />
-      </button>
-      {open && (
-        <div className="orders-model-menu" role="listbox" aria-label={t("orders.team.model")}>
-          <button type="button" role="option" aria-selected={!value} className={`orders-model-opt${!value ? " on" : ""}`} onClick={() => choose(null)}>
-            <span>{t("orders.model.default")}</span>
-            <small>{defaultName}</small>
-          </button>
-          {runtimes.map((rt) => (
-            <div key={rt} className="orders-model-group" role="group" aria-label={rt}>
-              {runtimes.length > 1 && <p className="orders-model-head">{rt}</p>}
-              {options.filter((o) => o.runtime === rt).map((o) => (
-                <button key={o.value} type="button" role="option" aria-selected={o.value === value} disabled={Boolean(o.unavailable)} className={`orders-model-opt${o.value === value ? " on" : ""}`} onClick={() => choose(o.value)}>
-                  <span>{o.model}</span>
-                  <small>{t(`modelTier.${o.tier}`)}{o.unavailable ? ` · ${t(reasonKey(o.unavailable))}` : ""}</small>
+      <div className="orders-hero">
+        <div className="orders-hero-col">
+          <h2 className="orders-hero-title">{t("orders.hero.title")}</h2>
+          <p className="orders-hero-blurb">{t(archivedEmpty ? "orders.emptyArchived" : "orders.hero.blurb")}</p>
+          {composer}
+          {quick.length > 1 && (
+            <div className="orders-hero-team" role="group" aria-label={t("orders.hero.giveTo")}>
+              <span className="orders-hero-team-label" aria-hidden="true">{t("orders.hero.giveTo")}</span>
+              {quick.map((q) => (
+                <button key={q.role} type="button" className={`orders-hero-to${q.on ? " on" : ""}`} aria-pressed={q.on} onClick={() => onQuick(q.role)}>
+                  <Avatar name={q.name} size="sm" />
+                  <span>{q.name}</span>
                 </button>
               ))}
             </div>
-          ))}
-          {value && !current && (
-            <button type="button" role="option" aria-selected disabled className="orders-model-opt on">
-              <span>{value}</span>
-              <small>{t("models.savedMissing")}</small>
-            </button>
           )}
-          {notes.map((n) => <p key={n} className="orders-model-foot">{n}</p>)}
+          <div className="orders-hero-examples" role="group" aria-label={t("orders.hero.examples")}>
+            {EXAMPLES.map((k, i) => (
+              <button key={k} type="button" className="orders-hero-ex" onClick={() => (i === EXAMPLES.length - 1 ? onSchedule(t(k)) : onExample(t(k)))}>
+                <Glyph name={i === EXAMPLES.length - 1 ? "calendar" : i === 0 ? "web" : i === 1 ? "read" : "code"} size={14} />
+                <span>{t(k)}</span>
+              </button>
+            ))}
+          </div>
         </div>
-      )}
-    </div>
-  );
-}
-
-/**
- * One line for the delegate, added to its running turn through the run's own steer route, as the
- * owner does from the delegate's chat (here, or the peer's route for a delegate on another machine).
- * It shows in the run's steps as the person's message once the runtime reports it read.
- */
-export function SayBox({ base, runId }: { base: string; runId: string }) {
-  const { t } = useLang();
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  const send = async () => {
-    const message = text.trim();
-    if (!message || busy) return;
-    setBusy(true);
-    try {
-      const r = await fetch(`${base}/runs/${encodeURIComponent(runId)}/steer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message }) });
-      if (r.ok) {
-        setText("");
-        setErr("");
-      } else {
-        const j = (await r.json().catch(() => ({}))) as { error?: string };
-        setErr(t("orders.sayFailed", { error: j.error || `HTTP ${r.status}` }));
-      }
-    } catch (e) {
-      setErr(t("orders.sayFailed", { error: (e as Error).message }));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="orders-compose">
-      <div className="orders-composer orders-composer-line">
-        <input
-          value={text}
-          placeholder={t("orders.say")}
-          aria-label={t("orders.say")}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void send();
-            }
-          }}
-        />
-        <button type="button" className="chat-send" title={t("orders.send")} aria-label={t("orders.send")} disabled={!text.trim() || busy} onClick={() => void send()}>
-          <Glyph name="send" size={16} weight={1.6} />
-        </button>
       </div>
-      {err && <p className="orders-err" role="alert">{err}</p>}
-    </div>
+    </>
   );
 }

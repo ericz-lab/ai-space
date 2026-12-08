@@ -130,6 +130,30 @@ export const CHAT_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type ChatEffort = (typeof CHAT_EFFORTS)[number];
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
 
+/**
+ * What an interactive chat turn of a runtime does with three of the chat route's settings
+ * (docs/runtimes.md#live-chat): `plan`, the `plan` permission mode taken as a mode of its own (Claude
+ * Code's `--permission-mode plan`, Antigravity's ACP mode `plan`, Codex's read-only sandbox with no
+ * approvals); `effort`, the `effort` field (Claude Code's `--effort`, Antigravity's `thought_level`);
+ * `steer`, a message added to a running turn. DeepSeek Harness reads `plan` as its read-only default
+ * and has neither of the others; a runtime without chat has none.
+ */
+export type ChatFeatures = { plan: boolean; effort: boolean; steer: boolean };
+
+const CHAT_FEATURES: Record<RuntimeKind, ChatFeatures> = {
+  "claude-code": { plan: true, effort: true, steer: true },
+  "codex-cli": { plan: true, effort: false, steer: true },
+  "deepseek-harness": { plan: false, effort: false, steer: false },
+  "agy-cli": { plan: true, effort: true, steer: false },
+  "anthropic-api": { plan: false, effort: false, steer: false },
+};
+
+/** A runtime's chat features, from its kind; all false for a runtime that does not chat. */
+export function chatFeatures(r: { kind: string; capabilities: { chat: boolean } }): ChatFeatures {
+  const known = CHAT_FEATURES[r.kind as RuntimeKind];
+  return r.capabilities.chat && known ? { ...known } : { plan: false, effort: false, steer: false };
+}
+
 /** An agent task: the prompt on stdin, the runtime's own tools, inside the app directory. */
 export type AgentRun = {
   prompt: string;
