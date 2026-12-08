@@ -78,6 +78,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -398,11 +399,16 @@ private fun Toolbar(
     var keys by remember { mutableStateOf(false) }
     var windows by remember { mutableStateOf(false) }
     val prefs = store.prefs(name)
+    // A phone in portrait has room for the name and five buttons: with input on, the pointer choice
+    // moves into the Display menu and the buttons narrow, so the machine's name is not cut to nothing.
+    val narrow = LocalConfiguration.current.screenWidthDp < 520
+    val pointerInMenu = narrow && store.inputOn
+    val button = if (narrow) Modifier.size(40.dp) else Modifier
     Row(
         Modifier.widthIn(max = 560.dp).fillMaxWidth().clip(RoundedCornerShape(50)).background(BarGround).padding(start = 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onCollapse) {
+        IconButton(onClick = onCollapse, modifier = button) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = stringResource(R.string.desk_collapse), tint = BarMuted)
         }
         Dot(tone, size = 8.dp)
@@ -414,10 +420,10 @@ private fun Toolbar(
             }
         }
         if (store.inputOn) {
-            IconButton(onClick = onKeyboard) {
+            IconButton(onClick = onKeyboard, modifier = button) {
                 Icon(if (keyboard) Icons.Filled.KeyboardHide else Icons.Filled.Keyboard, contentDescription = stringResource(R.string.desk_keyboard), tint = BarText)
             }
-            IconButton(onClick = {
+            if (!pointerInMenu) IconButton(onClick = {
                 store.setPrefs(name, prefs.copy(pointer = if (pointer == DeskPointer.touch) DeskPointer.trackpad else DeskPointer.touch))
             }) {
                 Icon(
@@ -429,32 +435,32 @@ private fun Toolbar(
             }
         }
         Box {
-            IconButton(onClick = {
+            IconButton(modifier = button, onClick = {
                 display = true
                 if (DeskRules.sourceKinds(store.machine(name)?.let { store.statusOf(it) }).isNotEmpty()) store.askSources()
             }) {
                 Icon(Icons.Outlined.Tune, contentDescription = stringResource(R.string.desk_display), tint = BarText)
             }
-            DisplayMenu(store, session, info, expanded = display, onDismiss = { display = false }, onWindows = {
+            DisplayMenu(store, session, info, expanded = display, pointerHere = pointerInMenu, onDismiss = { display = false }, onWindows = {
                 display = false
                 windows = true
                 store.askSources()
             })
         }
         Box {
-            IconButton(onClick = { keys = true }, enabled = open) {
+            IconButton(onClick = { keys = true }, enabled = open, modifier = button) {
                 Icon(Icons.Outlined.KeyboardCommandKey, contentDescription = stringResource(R.string.desk_keys), tint = if (open) BarText else BarMuted)
             }
             KeysMenu(store, expanded = keys, onDismiss = { keys = false })
         }
-        IconButton(onClick = onFullscreen) {
+        IconButton(onClick = onFullscreen, modifier = button) {
             Icon(
                 if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
                 contentDescription = stringResource(if (fullscreen) R.string.desk_exit_fullscreen else R.string.desk_fullscreen),
                 tint = BarText,
             )
         }
-        IconButton(onClick = { store.leave() }) {
+        IconButton(onClick = { store.leave() }, modifier = button) {
             Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.desk_disconnect), tint = BarText)
         }
     }
@@ -463,12 +469,27 @@ private fun Toolbar(
 
 /** Display: source, scale, quality, video or pictures, view only, connection info. */
 @Composable
-private fun DisplayMenu(store: DesktopStore, session: DeskSession, info: DeskInfo?, expanded: Boolean, onDismiss: () -> Unit, onWindows: () -> Unit) {
+private fun DisplayMenu(
+    store: DesktopStore,
+    session: DeskSession,
+    info: DeskInfo?,
+    expanded: Boolean,
+    pointerHere: Boolean,
+    onDismiss: () -> Unit,
+    onWindows: () -> Unit,
+) {
     val name = session.machine
     val prefs = store.prefs(name)
     val st = store.machine(name)?.let { store.statusOf(it) }
     val kinds = DeskRules.sourceKinds(st)
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (pointerHere) {
+            // The bar's pointer button, on a narrow bar.
+            MenuLabel(stringResource(R.string.desk_pointer))
+            CheckItem(stringResource(R.string.desk_pointer_touch), null, prefs.pointer == DeskPointer.touch) { store.setPrefs(name, prefs.copy(pointer = DeskPointer.touch)) }
+            CheckItem(stringResource(R.string.desk_pointer_trackpad), null, prefs.pointer == DeskPointer.trackpad) { store.setPrefs(name, prefs.copy(pointer = DeskPointer.trackpad)) }
+            HorizontalDivider()
+        }
         if (kinds.isNotEmpty() && info?.state == DeskInfo.State.open) {
             MenuLabel(stringResource(R.string.desk_source))
             val sources = info.sources
