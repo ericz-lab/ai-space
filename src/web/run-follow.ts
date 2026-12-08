@@ -138,8 +138,8 @@ export function historyBeforeRun<M extends { role: string; text: string }>(histo
   return at >= 0 ? history.slice(0, at) : history;
 }
 
-/** What `useLiveRun` knows of a run: its steps so far, whether it still runs, and its message (to cut a transcript at). */
-export type LiveRun = { steps: ChatStep[]; live: boolean; message: string | null; error: string };
+/** What `useLiveRun` knows of a run: its steps so far, whether it still runs, its message (to cut a transcript at) and when it started (unix ms). */
+export type LiveRun = { steps: ChatStep[]; live: boolean; message: string | null; error: string; startedAt?: number | null };
 
 /**
  * Follow a run while `active` and it is running on the server (`GET <base>/runs/<id>` says so):
@@ -156,10 +156,10 @@ export function useLiveRun(base: string | null, runId: string | null, active: bo
     let gone = false;
     (async () => {
       const r = await fetch(`${base}/runs/${encodeURIComponent(runId)}`, { signal: ctrl.signal });
-      const j = (await r.json().catch(() => ({}))) as { run?: { status?: string; message?: string } };
+      const j = (await r.json().catch(() => ({}))) as { run?: { status?: string; message?: string; startedAt?: number } };
       if (gone || j.run?.status !== "running") return;
       const steps = new ChatSteps();
-      setState({ steps: [], live: true, message: j.run.message ?? null, error: "" });
+      setState({ steps: [], live: true, message: j.run.message ?? null, error: "", startedAt: typeof j.run.startedAt === "number" ? j.run.startedAt : null });
       await followRun(base, runId, (ev) => {
         steps.apply(ev as Parameters<ChatSteps["apply"]>[0]);
         if (!gone) setState((s) => ({ ...s, steps: steps.snapshot() }));
