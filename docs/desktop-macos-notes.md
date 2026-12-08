@@ -49,11 +49,17 @@ The helper then asks `responsibility_get_pid_responsible_for_pid(getpid())` (als
 
 ## `fps`: a lower frame rate on a running session
 
+The service sends `fps` 2 while the viewer's page is hidden, then the session's own rate followed by a `keyframe` when it shows again.
+
 stdin: `{"type":"fps","fps":N}` with N from 1 to 120. From then on the helper delivers at most N pictures a second; a later `fps` with the session's own rate restores it. There are two layers. ScreenCaptureKit's `minimumFrameInterval` is changed on the running stream (`updateConfiguration`; if that is refused, a line goes to stderr and nothing else changes). The pipeline's own pacing, which already spaced frames by `1/fps`, follows N as well, so every source honours it, the test pattern included. The encoder's expected frame rate follows too. Pictures stay capped at 5 a second. Values that are not numbers, or are out of range, are ignored, as is any unknown command.
 
 ## A native-width picture
 
-`--max-width` (from `helper.ts`, up to 16384) is the only width limit the helper takes, and the source's size is its **pixel** size (the display mode's `pixelWidth`, not `SCDisplay.width`, which is in points). A "full" preset can therefore ask for the display's own width, such as 2880 on a 15-inch Retina MacBook Pro or 3456 on a 16-inch MacBook Pro. `--probe` gives `pixelWidth`, `pixelHeight`, `pointWidth` and `pointHeight` for the main display (`width` and `height` keep their meaning: pixels). `probeHost` passes them on as `display: { width, height, pixelWidth, pixelHeight }`.
+`--max-width` (from `helper.ts`, up to 16384) is the only width limit the helper takes, and the source's size is its **pixel** size (the display mode's `pixelWidth`, not `SCDisplay.width`, which is in points). A "full" preset can therefore ask for the display's own width, such as 2880 on a 15-inch Retina MacBook Pro or 3456 on a 16-inch MacBook Pro. `--probe` gives `pixelWidth`, `pixelHeight`, `pointWidth` and `pointHeight` for the main display (`width` and `height` keep their meaning: pixels). `probeHost` passes them on as `display: { width, height, pixelWidth, pixelHeight }`. The same pixel size is in the probe and in `HostProbe` as `screenWidth` and `screenHeight`: the names helper.ts reads to decide whether to offer the `full` preset.
+
+`ready` and every `source` event carry `sourceWidth` and `sourceHeight`: the captured source's own size in pixels, before scaling, next to `width` and `height` of the picture sent.
+
+**Pictures stay small.** `--pictures-max-width N` (`HelperOptions.picturesMaxWidth`) scales each JPEG to at most N pixels wide (CoreGraphics, medium interpolation); video keeps the full width. The service passes it when the video width is larger (typically 1920), so a picture fits a channel message (1 MiB). At 2880×1800 with N = 1920 the test pattern's JPEG is 1920×1200 and under 1 MiB.
 
 One limit the encoder sets: VideoToolbox's H.264 encoder creates a session for a 5120-wide picture, but then fails on every frame (`-12915`). The picture is therefore also kept within level 5.1/5.2's frame size: at most 4096 pixels wide and 36864 macroblocks (a 5K display becomes 4096×2304, which encodes at level 5.2). If an encoder still fails before its first frame, the session switches to pictures (a `mode` event) instead of going silent.
 
@@ -68,7 +74,7 @@ One limit the encoder sets: VideoToolbox's H.264 encoder creates a session for a
 
 VideoToolbox accepts constrained baseline at these sizes too, but its keyframes are more than twice as big at the same bitrate. Those are the seconds of stall on the channel that desktop.md warns about. The viewer reads the codec string from the SPS, so `avc1.640c33` needs no change there.
 
-**Frame size.** No frame comes near the socket's 4 MB limit. `kVTCompressionPropertyKey_DataRateLimits` now holds two limits: twice the average bitrate per second, as before, and at most 3.5 MB in any quarter second. An access unit over 3.5 MB would still be dropped before stdout, and the next picture made a keyframe; none was in testing.
+**Frame size.** A channel message holds at most 1 MiB, and the local socket 4 MB. `kVTCompressionPropertyKey_DataRateLimits` now holds two limits: twice the average bitrate per second, as before, and at most 900 KB in any quarter second, so even a keyframe at a high bitrate fits one channel message. At the channel's starting 3 Mbit/s the per-second limit is 750 KB anyway; the first keyframe at 2880×1800 measured about 93 KB at 8 Mbit/s with the worst-case pattern. As a last guard an access unit over 3.5 MB is dropped before stdout and the next picture made a keyframe (the service also drops an oversized frame, halves the bitrate and asks for a keyframe); none was dropped in testing. With real screen content (text, flat areas) keyframes are smaller than with the random pattern.
 
 ## Sources: more than the main display
 
@@ -80,8 +86,8 @@ The helper can capture any display or one window. The contract:
 | stdin `{"type":"sources"}` | answered by the event `{"type":"sources","displays":[{id,name,width,height,pixelWidth,pixelHeight,main}],"windows":[{id,app,title,width,height,onScreen}]}`. Displays come from CoreGraphics (no permission needed); `width` and `height` are points. Windows come from `SCShareableContent` and need Screen Recording: without it, `windows` is `[]` and `"windowsNeed":"screen"`, and macOS is not asked. If the listing fails, `windowsError` says why. Windows listed: layer 0, at least 100×60 points, on screen or titled, not the helper's own, not the system's chrome (Dock, Window Manager, Control Center, menu extras, Notification Center, Spotlight, wallpaper, login window, screenshot UI, input menus). |
 | `--display ID` / `--window ID` | what to capture first (`helper.ts`: `capture: { display } \| { window }`); default the main display. |
 | stdin `{"type":"source","display":ID}` / `{"type":"source","window":ID}` | switch on the running session. |
-| event `{"type":"source","display":ID \| "window":ID,"width":W,"height":H,"reason"?:…}` | after every switch: what is captured now, and the picture's new size. The encoder was rebuilt for that size, and the next frame is a keyframe. `reason` appears when the source is not what was asked for, or changed by itself: `no display ID`, `no window ID` (the main display instead), `window closed`, `resized` (the window changed size: same window, new size), or a capture that stopped or did not start. |
-| `ready` | now also carries `display` or `window` (the first source), `identity`, `profile` (`constrained-baseline` or `constrained-high`), and `sourceReason` when the first source asked for was not found. |
+| event `{"type":"source","display":ID \| "window":ID,"width":W,"height":H,"sourceWidth":SW,"sourceHeight":SH,"reason"?:…}` | after every switch: what is captured now, and the picture's new size. The encoder was rebuilt for that size, and the next frame is a keyframe. `reason` appears when the source is not what was asked for, or changed by itself: `no display ID`, `no window ID` (the main display instead), `window closed`, `resized` (the window changed size: same window, new size), or a capture that stopped or did not start. |
+| `ready` | now also carries `display` or `window` (the first source), `sourceWidth` and `sourceHeight`, `identity`, `profile` (`constrained-baseline` or `constrained-high`), and `sourceReason` when the first source asked for was not found. |
 
 A window closing is **not** an `error` event, because the service ends the session on `error`. It is a `source` event with `reason: "window closed"`, and the session goes on with the main display. The service can show the reason in words ("the window closed").
 
