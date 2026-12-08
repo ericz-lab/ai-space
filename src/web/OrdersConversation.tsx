@@ -180,7 +180,7 @@ export function TopicFacts({ topic, run }: { topic: TopicView; run?: LiveRun }) 
  * lead yet. Never blank: a topic whose transcript cannot be read here shows its orders and the
  * lead's last words. The composer is the window's.
  */
-export function TopicCentre({ topic, messages, imported, orders, known, run, stopping, onStop, err, focusAt, head, warning, composer }: {
+export function TopicCentre({ topic, messages, imported, orders, known, run, stopping, onStop, err, focusAt, head, composer }: {
   topic: TopicView;
   messages: Message[] | null;
   imported: ImportedTranscript | null;
@@ -194,7 +194,6 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
   /** When a link opened this topic: scroll to what waits for the person. */
   focusAt: number | null;
   head: HeadActions;
-  warning?: ReactNode;
   composer: ReactNode;
 }) {
   const { lang, t } = useLang();
@@ -219,7 +218,6 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
       <OrdersHead {...head}>
         <TopicFacts topic={topic} run={run} />
       </OrdersHead>
-      {warning}
       <OrdersScroll resetKey={`topic:${topic.id}`} colRef={root}>
         {err && <p className="orders-err">{err}</p>}
         {/* While the running turn shows its own approval or question card, that card is the question. */}
@@ -281,7 +279,7 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
  * While it runs, the box adds a line to the delegate's own run as the owner; once it ended, further
  * work goes through the topic's lead.
  */
-export function DelegationCentre({ topic, d, focusAt, onTopic, onChanged, head, warning }: { topic: TopicView; d: DelegationView; focusAt: number | null; onTopic: () => void; onChanged: () => void; head: HeadActions; warning?: ReactNode }) {
+export function DelegationCentre({ topic, d, focusAt, onTopic, onChanged, head }: { topic: TopicView; d: DelegationView; focusAt: number | null; onTopic: () => void; onChanged: () => void; head: HeadActions }) {
   const { t } = useLang();
   const delegateName = useDelegateName();
   const root = useRef<HTMLDivElement>(null);
@@ -298,7 +296,6 @@ export function DelegationCentre({ topic, d, focusAt, onTopic, onChanged, head, 
           {t("orders.backToTopic")}
         </button>
       </OrdersHead>
-      {warning}
       <OrdersScroll resetKey={`delegation:${d.id}`} colRef={root}>
         <div className="msg ai orders-ai">
           <DelegationStep delegation={d} follow onChanged={onChanged} />
@@ -328,14 +325,13 @@ const EXAMPLES: Key[] = ["orders.hero.ex1", "orders.hero.ex2", "orders.hero.ex3"
  * New order: a centred hero (headline, one sentence, the composer at a readable width), the team as
  * quick To chips and example orders under it. The page opens on it when there are no topics.
  */
-export function NewCentre({ head, warning, composer, quick, onQuick, onExample, onSchedule, archivedEmpty }: { head: HeadActions; warning?: ReactNode; composer: ReactNode; quick: QuickTo[]; onQuick: (role: string) => void; onExample: (text: string) => void; onSchedule: (text: string) => void; archivedEmpty?: boolean }) {
+export function NewCentre({ head, composer, quick, onQuick, onExample, onSchedule, archivedEmpty }: { head: HeadActions; composer: ReactNode; quick: QuickTo[]; onQuick: (role: string) => void; onExample: (text: string) => void; onSchedule: (text: string) => void; archivedEmpty?: boolean }) {
   const { t } = useLang();
   return (
     <>
       <OrdersHead {...head}>
         <span className="orders-title">{t("orders.newOrder")}</span>
       </OrdersHead>
-      {warning}
       <div className="orders-hero">
         <div className="orders-hero-col">
           <h2 className="orders-hero-title">{t("orders.hero.title")}</h2>

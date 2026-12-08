@@ -462,7 +462,6 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   }
 
   const head: HeadActions = { onBack: () => (view !== "topics" ? setView("topics") : setSel(null)), rail: hasRail ? { on: railOn, toggle: toggleRail } : undefined };
-  const warning = list?.full ? <p className="orders-warn">{t("orders.fullWarning")}</p> : null;
   const focusAt = topic && focused?.topic === topic.id ? focused.at : null;
   const quick = members.filter((m) => m.enabled && !machineOf(m.agent)).map((m) => ({ role: m.role, name: nameIn(lang, m), on: m.role === newTo }));
   const main = showSettings ? (
@@ -482,11 +481,11 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   ) : view === "scheduled" ? (
     <OrdersSchedules members={members} options={team?.options ?? []} head={head} onOpenOrder={(id) => void openOrder(id)} prefill={schedulePrefill} />
   ) : topic && delegation ? (
-    <DelegationCentre key={`d${delegation.id}`} topic={topic} d={delegation} focusAt={focusAt} onTopic={() => select({ kind: "topic", topic: topic.id })} onChanged={load} head={head} warning={warning} />
+    <DelegationCentre key={`d${delegation.id}`} topic={topic} d={delegation} focusAt={focusAt} onTopic={() => select({ kind: "topic", topic: topic.id })} onChanged={load} head={head} />
   ) : topic ? (
-    <TopicCentre key={`t${topic.id}`} topic={topic} messages={data.messages} imported={data.imported} orders={data.orders} known={shownDelegations} run={run} stopping={stopping} onStop={stop} err={data.err} focusAt={focusAt} head={head} warning={warning} composer={composer} />
+    <TopicCentre key={`t${topic.id}`} topic={topic} messages={data.messages} imported={data.imported} orders={data.orders} known={shownDelegations} run={run} stopping={stopping} onStop={stop} err={data.err} focusAt={focusAt} head={head} composer={composer} />
   ) : (
-    <NewCentre head={head} warning={warning} composer={composer} quick={quick} onQuick={setNewTo} onExample={(text) => setSeed({ text, at: Date.now() })} onSchedule={(text) => { setView("scheduled"); setSchedulePrefill({ text, at: Date.now() }); }} archivedEmpty={archived && !!list && !topics.length} />
+    <NewCentre head={head} composer={composer} quick={quick} onQuick={setNewTo} onExample={(text) => setSeed({ text, at: Date.now() })} onSchedule={(text) => { setView("scheduled"); setSchedulePrefill({ text, at: Date.now() }); }} archivedEmpty={archived && !!list && !topics.length} />
   );
 
   return (

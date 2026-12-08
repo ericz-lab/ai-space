@@ -49,7 +49,7 @@ test("the left column: views, New order, search, topics grouped needs you, worki
   expect(html).toContain("orders-sub waiting");
   expect(html).toContain(`orders-sub-machine">david<`);
   expect(html).toContain("×3");
-  expect(html).toContain("full-mark");
+  expect(html).not.toContain("full-mark");
   // One glyph set, colour for state only: the failed topic's red dot, the waiting one's question mark.
   expect(html).toContain(`orders-glyph failed`);
   expect(html).toContain(`orders-glyph needs`);

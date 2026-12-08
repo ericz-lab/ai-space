@@ -295,7 +295,7 @@ export function Composer(p: ComposerProps) {
       name={t("orders.permission")}
       icon={<Glyph name="shield" size={13} />}
       value={t(PERM_KEY[p.permission.value])}
-      className={`orders-pill-perm${p.permission.value === "full" ? " full" : ""}`}
+      className="orders-pill-perm"
       disabled={p.permission.readOnly}
       items={(["ask", "edit", "full"] as Permission[]).map((v) => ({ key: v, label: t(PERM_KEY[v]), hint: t(PERM_HINT[v]), selected: p.permission!.value === v }))}
       onPick={(k) => k !== p.permission!.value && p.permission!.onChange(k as Permission)}
