@@ -6,6 +6,7 @@ import { ConsumerError, type Consumers, consumerView, parseConsumerInput } from 
 import type { BusStore } from "./store.ts";
 import { CAPTURE_KINDS, type CallRecord, type CaptureKind, type Consumer, type Delivery, type DeliveryStatus, MAX_CALL_BODY_BYTES, MAX_CALL_TIMEOUT_MS, MAX_CONSUMER_STREAMS, consumerKey } from "./types.ts";
 import { OPERATOR as SPACE_OPERATOR, bearer, identify as identifyCaller, isOperator } from "../auth.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * HTTP surface of the bus, next to the scheduler's `/api/events`.
@@ -293,7 +294,7 @@ export function createBusRoutes(opts: BusApiOptions): Routes {
         const app = identified ?? (consumer ? consumerKey(consumer.name) : undefined);
         if (!app) return error(401, "unauthorized");
         if (app === OPERATOR) return error(400, "acks come from the app that received the delivery");
-        const body = (await req.json().catch(() => null)) as { delivery?: unknown } | null;
+        const body = await bodyFields(req);
         const id = Number(body?.delivery);
         if (!Number.isInteger(id) || id <= 0) return error(400, "delivery must be a delivery id");
         const d = bus.ack(app, id);

@@ -34,6 +34,7 @@ import { fixerSystemPrompt } from "../feedback/prompt.ts";
 import { DIRECTOR_AGENT, ENGINEER_AGENT, type RosterMember, directorSystemPrompt, engineerSystemPrompt } from "../orders/prompt.ts";
 import type { RunTokens } from "./delegations.ts";
 import type { RunTrigger } from "./runs.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * HTTP surface for agents, shaped as a Bun.serve `routes` table.
@@ -629,7 +630,7 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
 
     "/api/agents/cards/state": {
       POST: wrap(async (req, server) => {
-        const body = (await req.json().catch(() => null)) as { agent?: unknown; card?: unknown } | null;
+        const body = await bodyFields(req);
         const app = typeof body?.agent === "string" ? cardApp(body.agent) : null;
         if (!app) return error(400, "agent must be an app agent of this space");
         const card = parseCard(body?.card);
@@ -643,7 +644,7 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
 
     "/api/agents/cards/action": {
       POST: wrap(async (req, server) => {
-        const body = (await req.json().catch(() => null)) as { token?: unknown; card?: unknown; action?: unknown; items?: unknown } | null;
+        const body = await bodyFields(req);
         const grant = typeof body?.token === "string" ? cards.grant(body.token) : undefined;
         if (!grant) return json({ ok: false, error: "this card is read-only now: the conversation has moved on", readOnly: true }, 409);
         const card = typeof body?.card === "number" ? grant.cards[body.card] : undefined;
@@ -723,7 +724,7 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
     "/api/agents/:app/:agent/runs/:id/approvals/:rid": {
       POST: wrap(async (req) => {
         const run = runOf(req);
-        const body = (await req.json().catch(() => null)) as { decision?: unknown; answers?: unknown } | null;
+        const body = await bodyFields(req);
         const decision = body?.decision;
         if (!(APPROVAL_DECISIONS as readonly unknown[]).includes(decision)) return error(400, `decision must be one of ${APPROVAL_DECISIONS.join(", ")}`);
         const answers = parseAnswers(body?.answers);

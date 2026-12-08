@@ -2,6 +2,7 @@ import type { Server, WebSocketHandler } from "bun";
 import type { PeerHub } from "../peers/hub.ts";
 import { type TerminalService, TooManySessions, type WsAttachment, type WsData } from "./service.ts";
 import { sameOrigin } from "../auth.ts";
+import { bodyFields } from "../decode.ts";
 
 export { sameOrigin };
 
@@ -85,7 +86,7 @@ export function createTerminalRoutes(opts: TerminalApiOptions): Routes {
         if (pass === "required") return error(401, "passphrase required");
         if (pass === "wrong") return error(401, "passphrase wrong");
         if (pass === "locked") return error(429, "too many wrong passphrases; try again in a minute");
-        const body = (await req.json().catch(() => ({}))) as { cols?: unknown; rows?: unknown };
+        const body = (await bodyFields(req)) ?? {};
         const t = service.create({
           cols: typeof body.cols === "number" ? body.cols : undefined,
           rows: typeof body.rows === "number" ? body.rows : undefined,

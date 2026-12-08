@@ -7,6 +7,7 @@ import { MAGPIE_CALLER_KEY, MAGPIE_MODEL_PATTERN, type MagpieInfo, findMagpie, s
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
 import { MODEL_TIERS, RUNTIME_NAME_PATTERN, type RuntimeSpec, type RuntimesConfig, type TierModels } from "../runtimes/types.ts";
 import { AGENT_CLIS, type HealthCell, type RuntimeHealth } from "./health.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * Which agent CLIs each machine has (docs/model-machines.md#inventory): this space, every
@@ -400,7 +401,7 @@ export function createInventoryRoutes(opts: InventoryOptions) {
     "/api/model/runtimes": {
       POST: async (req: Request) => {
         if (!isOperator(req, opts.token)) return json({ ok: false, error: "unauthorized" }, 401);
-        const body = (await req.json().catch(() => null)) as { kind?: unknown; model?: unknown; models?: unknown } | null;
+        const body = await bodyFields(req);
         if (body?.kind === "magpie") return addMagpie(body);
         const known = AGENT_CLIS.find((c) => c.kind === body?.kind);
         if (!known) return json({ ok: false, error: `kind must be one of ${AGENT_CLIS.map((c) => c.kind).join(", ")}` }, 400);
@@ -425,7 +426,7 @@ export function createInventoryRoutes(opts: InventoryOptions) {
     "/api/model/runtimes/models": {
       PUT: async (req: Request) => {
         if (!isOperator(req, opts.token)) return json({ ok: false, error: "unauthorized" }, 401);
-        const body = (await req.json().catch(() => null)) as { runtime?: unknown; models?: unknown } | null;
+        const body = await bodyFields(req);
         if (typeof body?.runtime !== "string" || !RUNTIME_NAME_PATTERN.test(body.runtime)) return json({ ok: false, error: "runtime must name a runtime" }, 400);
         if (!body.models || typeof body.models !== "object" || Array.isArray(body.models)) return json({ ok: false, error: "models must map tiers to magpie's model ids" }, 400);
         return saveTierPins(body.runtime, body.models as Record<string, unknown>);

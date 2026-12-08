@@ -14,6 +14,7 @@ import { inspectPackage, readPackageFile, sha256 } from "./pack.ts";
 import { keyIdOf } from "./publishers.ts";
 import { buildEnv } from "./release.ts";
 import { placeSource, sourceCondition, type SourceOutcome } from "./source-copy.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * The app catalog (docs/app-catalog.md): apps someone published for any Space, listed in a
@@ -716,7 +717,7 @@ export function createAppCatalogRoutes(catalog: AppCatalog, token: string) {
     }
   };
   const body = async (req: Request): Promise<InstallRequest> => {
-    const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await bodyFields(req)) ?? {};
     if (b.from !== undefined && b.from !== "package" && b.from !== "source") throw new CatalogError("from is package or source");
     if (b.ref !== undefined && typeof b.ref !== "string") throw new CatalogError("ref must be a string");
     return { ...(b.from ? { from: b.from as "package" | "source" } : {}), ...(typeof b.withSource === "boolean" ? { withSource: b.withSource } : {}), ...(b.replaceSource === true ? { replaceSource: true } : {}), ...(typeof b.ref === "string" ? { ref: b.ref } : {}), trust: b.trust === true };

@@ -1,6 +1,7 @@
 import type { Manifest } from "../scheduler/manifest.ts";
 import type { Supervisor } from "./supervisor.ts";
 import { SupervisorError } from "./supervisor.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * The supervisor's HTTP surface, shaped as a Bun.serve `routes` table.
@@ -42,7 +43,7 @@ export function createServiceRoutes(opts: { supervisor: Supervisor; hasService: 
       GET: wrap(async (req) => json({ ok: true, service: await supervisor.status(known(req.params.app)) })),
       POST: wrap(async (req) => {
         const app = known(req.params.app);
-        const body = (await req.json().catch(() => ({}))) as { action?: unknown; to?: unknown };
+        const body = (await bodyFields(req)) ?? {};
         if (body.action === "supervise") {
           const to = body.to ?? "space";
           if (to !== "space" && to !== "operator") return json({ ok: false, error: "to must be space or operator" }, 400);
