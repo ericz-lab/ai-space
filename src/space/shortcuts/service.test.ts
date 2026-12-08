@@ -43,7 +43,7 @@ const NEWS = parseProvidesSpec({
 
 type Answer = (body: Record<string, unknown>, path: string) => Response | Promise<Response>;
 
-function harness(answer: Answer, opts: { tasks?: Task[]; runs?: TaskRun[]; rates?: boolean } = {}) {
+function harness(answer: Answer, opts: { tasks?: Task[]; runs?: TaskRun[]; rates?: boolean; callTimeoutMs?: number } = {}) {
   const events = new Store(":memory:");
   const busStore = new BusStore(":memory:");
   const store = new ShortcutStore(":memory:");
@@ -57,7 +57,9 @@ function harness(answer: Answer, opts: { tasks?: Task[]; runs?: TaskRun[]; rates
     return Promise.race([answer(body, path), aborted]);
   };
   const bus = new Bus({ store: busStore, events, servicePort: (app) => (app === "gone" ? undefined : 9000), fetch, log: () => {}, now: () => NOW });
-  bus.syncApp("todo", { provides: PROVIDES });
+  // A shorter call timeout than the spec allows (1s at least) keeps a lost answer quick to wait out.
+  const callTimeoutMs = opts.callTimeoutMs;
+  bus.syncApp("todo", { provides: callTimeoutMs === undefined ? PROVIDES : PROVIDES.map((c) => ({ ...c, timeoutMs: callTimeoutMs })) });
   bus.syncApp("feed", { provides: NEWS });
   if (opts.rates !== false) bus.syncApp("fx-desk", { provides: parseProvidesSpec({ rates: { http: { path: "/cap/rates" } } }) });
   const tasks = opts.tasks ?? [];
@@ -218,7 +220,7 @@ describe("runs", () => {
         await new Promise((r) => setTimeout(r, 1_500));
       }
       return ok({ ok: true, items: [{ id: 7, title: "Report" }] });
-    });
+    }, { callTimeoutMs: 200 });
     try {
       const { run } = await h.shortcuts.start({ action: "todo/create", args: { title: "Report" }, timezone: TZ, requestId: "req-unknown1" });
       await h.shortcuts.idle();

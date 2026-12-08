@@ -27,7 +27,7 @@ describe("agent CLIs", () => {
     await chmod(exe, 0o755);
     const plain = join(root, "codex.txt");
     await Bun.write(plain, "");
-    expect(await findRuntimes({ PATH: "/nowhere" }, root, { claude: exe, codex: null, dsh: null, agy: null })).toEqual({ claude: exe, codex: null, dsh: null, agy: null });
+    expect(await findRuntimes({ PATH: "/nowhere" }, root, { claude: exe, codex: null, dsh: null, agy: null }, { timeoutMs: 300 })).toEqual({ claude: exe, codex: null, dsh: null, agy: null });
     expect(await findRuntimes({ PATH: "/nowhere" }, root, { claude: "claude", codex: plain, dsh: null, agy: null })).toEqual({ claude: null, codex: null, dsh: null, agy: null });
     expect(await findRuntimes({ PATH: "/nowhere" }, root, { claude: null, codex: exe, dsh: null, agy: null })).toEqual({ claude: null, codex: null, dsh: null, agy: null });
     await Bun.write(exe, "#!/bin/sh\necho 'codex-cli 0.100.0'\n");
@@ -41,7 +41,7 @@ describe("agent CLIs", () => {
     const exe = join(root, "hung-agent");
     await Bun.write(exe, "#!/bin/sh\nexec /bin/sleep 10\n");
     await chmod(exe, 0o755);
-    expect(await findRuntimes({ PATH: "/usr/bin:/bin" }, root, { claude: exe, codex: null, dsh: null, agy: null })).toEqual({ claude: null, codex: null, dsh: null, agy: null });
+    expect(await findRuntimes({ PATH: "/usr/bin:/bin" }, root, { claude: exe, codex: null, dsh: null, agy: null }, { timeoutMs: 300 })).toEqual({ claude: null, codex: null, dsh: null, agy: null });
   });
 
   posixOnly("a chosen DeepSeek Harness CLI must answer with a version and name the harness", async () => {
