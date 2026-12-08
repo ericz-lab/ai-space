@@ -2,7 +2,7 @@ import { randomBytes, createHash } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import { PEER_SCOPES, parseScopes, type PeerScope } from "../peers/scopes.ts";
 import { mapping, text } from "../decode.ts";
-import { installationKey } from "./contract.ts";
+import { type SpaceId, spaceId } from "./contract.ts";
 
 /**
  * One connection to another Space, and what THIS Space grants it: `apps` (local apps it may open or call),
@@ -12,7 +12,7 @@ import { installationKey } from "./contract.ts";
  * the name the other Space last gave itself (`remoteName`, learned from its catalogue) or the start of its id.
  */
 export type Connection = {
-  id: string; remoteSpaceId: string; direction: "incoming" | "outgoing"; url: string | null; tokenEnv: string | null;
+  id: string; remoteSpaceId: SpaceId; direction: "incoming" | "outgoing"; url: string | null; tokenEnv: string | null;
   /**
    * An outgoing connection's extra request headers, by the name of a host environment variable holding
    * `Name: value; Name: value` (peers/config.ts `parseHeaders`): an access layer's service credentials in front
@@ -43,7 +43,10 @@ const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 /** Grants describe access to OUR applications and API. Remote configuration cannot widen them. */
 export class Connections {
   private readonly listeners = new Set<Listener>();
-  constructor(private readonly db: Database, readonly spaceId: string) {
+  /** This Space's id. */
+  readonly spaceId: SpaceId;
+  constructor(private readonly db: Database, id: string) {
+    this.spaceId = spaceId(id, "this Space's id");
     db.exec(`CREATE TABLE IF NOT EXISTS package_connections (
       id TEXT PRIMARY KEY, remoteSpaceId TEXT NOT NULL UNIQUE, direction TEXT NOT NULL,
       url TEXT, tokenEnv TEXT, token_hash TEXT, apps TEXT NOT NULL DEFAULT '[]', enabled INTEGER NOT NULL DEFAULT 1
@@ -68,8 +71,7 @@ export class Connections {
    */
   create(raw: unknown, opts: { meshHost?: (hostname: string) => boolean } = {}): { connection: Connection; token?: string } {
     const d = mapping(raw, "connection", ["remoteSpaceId", "direction", "url", "fallback", "tokenEnv", "headersEnv", "apps", "scopes", "fullTrust", "alias"]);
-    const remoteSpaceId = text(d.remoteSpaceId, "remoteSpaceId", 36);
-    installationKey(remoteSpaceId, "validation");
+    const remoteSpaceId = spaceId(text(d.remoteSpaceId, "remoteSpaceId", 36), "remoteSpaceId");
     if (remoteSpaceId === this.spaceId) throw new Error("cannot connect a Space to itself");
     if (d.direction !== "incoming" && d.direction !== "outgoing") throw new Error("direction must be incoming or outgoing");
     const apps = appNames(d.apps ?? []);

@@ -1,5 +1,5 @@
 /** Pure validation for package format 1. See docs/app-packages.md. No files are executed here. */
-import { boolean, choice, fail, integer, mapping, text } from "../decode.ts";
+import { boolean, choice, type Decoder, fail, integer, mapping, text } from "../decode.ts";
 
 export const PACKAGE_FORMAT = 1;
 export const PACKAGE_API = 1;
@@ -74,9 +74,28 @@ export function assertTarget(target: PackageTarget, host: { os: string; arch: st
   if (target.os !== "any" && (target.os !== host.os || target.arch !== host.arch)) throw new Error(`package targets ${target.os}/${target.arch}, host is ${host.os}/${host.arch}`);
 }
 
+const UUID_V4 = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+
+/** A lowercase UUID v4: a Space's id, a package operation's id. */
+export function uuidV4(raw: unknown, path: string): string {
+  return typeof raw === "string" && UUID_V4.test(raw) ? raw : fail(path, "must be a lowercase UUID v4");
+}
+
+declare const spaceIdBrand: unique symbol;
+/**
+ * A Space's identity (docs/app-packages.md): a lowercase UUID v4 that only `spaceId` makes, so a peer
+ * name, a connection id or an operation id cannot stand in for one, nor an app name swap places with it.
+ */
+export type SpaceId = string & { readonly [spaceIdBrand]: true };
+export const spaceId: Decoder<SpaceId> = (raw, path) => uuidV4(raw, path) as SpaceId;
+
+/** An installed app's name, as installation keys and app directories use it. */
+export function appId(raw: unknown, path = "appId"): string {
+  if (typeof raw !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(raw) || raw === "." || raw === "..") fail(path, "must be a lowercase app name of at most 64 characters");
+  return raw;
+}
+
 /** Installation identity is independent of peer aliases, hostnames, public URLs and ports. */
-export function installationKey(spaceId: string, appId: string): string {
-  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(spaceId)) throw new Error("spaceId must be a lowercase UUID v4");
-  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(appId) || appId === "." || appId === "..") throw new Error("invalid appId");
-  return `${spaceId}/${appId}`;
+export function installationKey(space: SpaceId, app: string): string {
+  return `${space}/${appId(app)}`;
 }
