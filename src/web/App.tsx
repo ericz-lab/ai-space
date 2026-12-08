@@ -12,6 +12,7 @@ import { HOST_EVENT, type HostSlot, hostGroups, hostItem, hostSlots, shownSectio
 import { type HostPage, type HostPageLink, hostPageSection, openHostPage, pageAddress, parseHostPageLink, reloadHostPage } from "./host-pages.ts";
 import { PageContext } from "./page-context.ts";
 import Pet, { BUILTIN, DEFAULT_PET } from "./Pet.tsx";
+import { agentRing, useSpaceMood } from "./space-mood.ts";
 import PetField from "./PetField.tsx";
 import Tasks from "./Tasks.tsx";
 import Terminal from "./Terminal.tsx";
@@ -139,6 +140,8 @@ const IN_PHONE_APP = typeof navigator !== "undefined" && /\bAISpaceMobile\//.tes
 const HOST_NAV = typeof document !== "undefined" && document.documentElement.dataset.panelHost === "desktop";
 /** A built-in tile opens its page in a new tab, as an app's does; the phone app has no tabs, so there it opens over the page. */
 const BUILTIN_PAGES = !IN_PHONE_APP;
+/** How often the launcher reads the agents' states for their rings while a screen holds an agent. */
+const AGENT_RING_MS = 4_000;
 // A built-in page fills its tab (styles.css `.page-mode`); inside a host, while a host page is in front (App's `front`).
 if (PAGE && typeof document !== "undefined") document.documentElement.classList.add("page-mode");
 
@@ -647,6 +650,10 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   const [layoutState, setLayoutState] = useState<"loading" | "ok" | "failed">("loading");
   // Where a widget row's free space goes (docs/panel.md#resize-a-widget).
   const [widgetAlign, setWidgetAlign] = useState<Align>("start");
+  // The agent tiles' rings (docs/panel.md#agent-state): each agent's state from the Space's mood,
+  // read every few seconds while a screen holds an agent and the launcher is shown.
+  const agentsPinned = !pageShown && !!screens?.some((s) => s.items.some((k) => k.startsWith("agent:")));
+  const mood = useSpaceMood(agentsPinned ? AGENT_RING_MS : null);
   useEffect(() => {
     getJson<{ layout: { screens: Screen[] | null; widgetAlign?: Align } }>("/api/panel/layout")
       .then((d) => {
@@ -1092,23 +1099,28 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       entry={key}
     />
   );
-  const agentTile = (a: AgentInfo, key: string, onRemove: () => void, drag: DragProps) => (
-    <Tile
-      key={key}
-      icon={a.avatar}
-      fallback="🦾"
-      name={localized(lang, a).title}
-      editing={editing}
-      onOpen={() => openAgent(a)}
-      onRemove={onRemove}
-      removeTitle={t("screens.unpin")}
-      showPop={false}
-      dragProps={drag}
-      corner={a.app !== "space" && a.appIcon !== a.avatar ? a.appIcon : undefined}
-      className="agent"
-      entry={key}
-    />
-  );
+  const agentTile = (a: AgentInfo, key: string, onRemove: () => void, drag: DragProps) => {
+    const name = localized(lang, a).title;
+    const ring = agentRing(mood, a);
+    return (
+      <Tile
+        key={key}
+        icon={a.avatar}
+        fallback="🦾"
+        name={name}
+        editing={editing}
+        onOpen={() => openAgent(a)}
+        onRemove={onRemove}
+        removeTitle={t("screens.unpin")}
+        showPop={false}
+        dragProps={drag}
+        corner={a.app !== "space" && a.appIcon !== a.avatar ? a.appIcon : undefined}
+        ring={ring && { state: ring, label: t(ring === "working" ? "tile.agentWorking" : "tile.agentWaiting", { name }) }}
+        className="agent"
+        entry={key}
+      />
+    );
+  };
   const renderScreen = (s: Screen) => {
     const appOf = new Map(apps.map((a) => [a.id, a]));
     const agentOf = (id: string) => groupById(groups, id)?.primary;

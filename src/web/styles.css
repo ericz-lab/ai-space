@@ -256,6 +256,23 @@ h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 
    circle's edge rather than past a square's corner. */
 .tile.agent .tile-icon { border-radius: 50%; }
 .tile.agent .tile-corner { right: -3px; bottom: -3px; border-radius: 50%; }
+/* An agent's state as a ring around its avatar (docs/panel.md#agent-state): a luminous arc orbiting
+   while a turn runs, a still dashed amber ring while a turn waits on the person. Both are the token
+   pulled toward the text, so they reach 3:1 on the page in every preset and mode (theme.test.ts);
+   a pseudo-element on the icon, so it moves with the hover lift and the jiggle and takes no layout.
+   ::before, so the app's badge on the avatar's edge stays over it. Only the arc moves, and only by
+   a transform; under reduced motion it stands still. */
+.tile.agent { --agent-ring: color-mix(in srgb, var(--accent) 75%, var(--text)); --agent-wait: color-mix(in srgb, var(--warning) 50%, var(--text)); }
+:root[data-theme="dark"] .tile.agent { --agent-ring: color-mix(in srgb, var(--accent) 55%, var(--text)); --agent-wait: color-mix(in srgb, var(--warning) 70%, var(--text)); }
+.tile.agent:is(.working, .waiting) .tile-icon::before { content: ""; position: absolute; inset: -7px; border-radius: 50%; pointer-events: none; }
+.tile.agent.working .tile-icon::before {
+  background: conic-gradient(from 0deg, transparent 0 55%, var(--agent-ring) 97%, transparent 100%);
+  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+          mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+  animation: spin 1.8s linear infinite;
+}
+.tile.agent.waiting .tile-icon::before { border: 2px dashed var(--agent-wait); }
+@media (prefers-reduced-motion: reduce) { .tile.agent.working .tile-icon::before { animation: none; } }
 .tile-corner img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; display: block; }
 .tile:focus, .tile:focus-visible { outline: none; }
 .tile:focus-visible .tile-icon { box-shadow: 0 0 0 3px var(--focus); }

@@ -35,6 +35,7 @@ export function Tile({
   stale,
   corner,
   badge,
+  ring,
   className,
   entry,
   children,
@@ -57,6 +58,8 @@ export function Tile({
   corner?: string;
   /** A count over the icon's top-right corner (the inbox's unread threads); hidden when empty. */
   badge?: { n: number; title: string };
+  /** An agent's state drawn as a ring around its avatar (docs/panel.md#agent-state), and said in its accessible name. */
+  ring?: { state: "working" | "waiting"; label: string };
   className?: string;
   /** The entry's key (`builtin:settings`, `app:notes`), on the tile as `data-entry` for whatever finds tiles without reading their words. */
   entry?: string;
@@ -104,7 +107,7 @@ export function Tile({
     if (!editing && onOpen) onOpen();
   };
   const common = {
-    className: `tile${stale ? " stale" : ""}${className ? ` ${className}` : ""}`,
+    className: `tile${stale ? " stale" : ""}${className ? ` ${className}` : ""}${ring ? ` ${ring.state}` : ""}`,
     ...(entry ? { "data-entry": entry } : {}),
     ...(dragProps as object),
     onMouseLeave: () => setPopHidden(false),
@@ -126,7 +129,7 @@ export function Tile({
       {...(asButton && {
         role: "button",
         tabIndex: 0,
-        "aria-label": badge && badge.n > 0 ? `${name}, ${badge.title}` : name,
+        "aria-label": [ring ? ring.label : name, ...(badge && badge.n > 0 ? [badge.title] : [])].join(", "),
         onKeyDown: (e: React.KeyboardEvent) => {
           if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
           e.preventDefault();

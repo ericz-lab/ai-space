@@ -89,6 +89,47 @@ describe("muted text contrast", () => {
   });
 });
 
+// The agent tiles' rings (styles.css `.tile.agent`, docs/panel.md#agent-state): the accent and the
+// warning pulled toward the text by the share styles.css gives each mode, checked against the page's
+// ground as above, 3:1 (a graphic next to the agent's name, design guidelines 9.1).
+describe("agent ring contrast", () => {
+  const css = require("node:fs").readFileSync(join(import.meta.dir, "styles.css"), "utf8") as string;
+  const share = (scheme: "light" | "dark", v: string, token: string) => {
+    const rule = scheme === "dark" ? ':root[data-theme="dark"] .tile.agent {' : "\n.tile.agent {";
+    const body = css.slice(css.indexOf(rule), css.indexOf("}", css.indexOf(rule)));
+    const m = new RegExp(`${v}: color-mix\\(in srgb, var\\(${token}\\) (\\d+)%, var\\(--text\\)\\)`).exec(body);
+    expect(m, `${scheme} ${v}`).not.toBeNull();
+    return Number(m![1]) / 100;
+  };
+  const mix = (a: string, p: number, b: string) => {
+    const x = parseColor(a)!, y = parseColor(b)!;
+    const m = (u: number, v: number) => Math.round(u * p + v * (1 - p));
+    return `rgb(${m(x.r, y.r)}, ${m(x.g, y.g)}, ${m(x.b, y.b)})`;
+  };
+  const over = (fg: string, bg: string) => {
+    const f = parseColor(fg)!, b = parseColor(bg)!;
+    const m = (x: number, y: number) => Math.round(x * f.a + y * (1 - f.a));
+    return `rgb(${m(f.r, b.r)}, ${m(f.g, b.g)}, ${m(f.b, b.b)})`;
+  };
+  const ratio = (a: string, b: string) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi! + 0.05) / (lo! + 0.05);
+  };
+  const cases = PRESETS.flatMap((p) => (["light", "dark"] as const).map((scheme) => [p.id, scheme] as const));
+
+  test.each(cases)("%s %s: the working arc and the waiting ring reach 3:1 on the page", (presetId, scheme) => {
+    const t = resolveTokens({ ...defaultPreferences(), presetId }, scheme);
+    const glow = Number(toCssVars(t)["--glow-opacity"]);
+    const grounds = [t.background, ...(glow ? [t.glowA, t.glowB, t.glowC].map((g) => over(withAlpha(g, glow), t.background)) : [])];
+    const arc = mix(t.accent, share(scheme, "--agent-ring", "--accent"), t.text);
+    const wait = mix(t.warning, share(scheme, "--agent-wait", "--warning"), t.text);
+    for (const ground of grounds) {
+      expect(ratio(arc, ground), `arc ${arc} on ${ground}`).toBeGreaterThanOrEqual(3);
+      expect(ratio(wait, ground), `wait ${wait} on ${ground}`).toBeGreaterThanOrEqual(3);
+    }
+  });
+});
+
 // The Orders window's own palette (magpie's, styles.css `.tasks.orders`) is set apart from the presets,
 // so the same rule is checked on its surfaces: text and muted text reach 4.5:1 on each.
 describe("orders palette contrast", () => {
