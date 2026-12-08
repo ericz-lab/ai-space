@@ -291,13 +291,28 @@ final class MachineClisStore: HubStore {
     /// Kinds added here and not running until ai-space restarts.
     @Published private(set) var pending: Set<String> = []
 
+    /// magpie and the runtimes that answer through the built-in gateway, for the link to Settings → Gateway.
+    @Published private(set) var gateways = InventoryGateways()
+
     override func load() async throws {
-        machines = try MachineInventory.decode(try await api.data("/api/model/inventory"))
+        let data = try await api.data("/api/model/inventory")
+        _ = try MachineInventory.decode(data)
+        show(data)
+    }
+
+    private func show(_ data: Data) {
+        guard let fresh = try? MachineInventory.decode(data) else { return }
+        machines = fresh
+        gateways = InventoryGateways.decode(data)
     }
 
     /// Probes every runtime and CLI again now; the answer is the fresh list.
     func recheck() async {
-        await save { machines = try MachineInventory.decode(try await api.send("POST", "/api/model/status/probe", json: [:])) }
+        await save {
+            let data = try await api.send("POST", "/api/model/status/probe", json: [:])
+            _ = try MachineInventory.decode(data)
+            show(data)
+        }
     }
 
     /// Adds the CLI of this kind found on the Space's own machine to runtimes.yaml.

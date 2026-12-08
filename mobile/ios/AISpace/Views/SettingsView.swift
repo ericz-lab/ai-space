@@ -2,7 +2,7 @@ import SwiftUI
 
 /// A section of Settings, as the panel's section nav and the Mac's have them.
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
-    case general, appearance, models, automation, feedback, usage, status, packages, account
+    case general, appearance, models, gateway, automation, feedback, usage, status, packages, account
 
     var id: String { rawValue }
 
@@ -11,6 +11,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .general: return "General"
         case .appearance: return "Appearance"
         case .models: return "Models"
+        case .gateway: return "Gateway"
         case .automation: return "Automation"
         case .feedback: return "Feedback"
         case .usage: return "Usage"
@@ -25,6 +26,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .general: return "gearshape"
         case .appearance: return "circle.lefthalf.filled"
         case .models: return "cylinder.split.1x2"
+        case .gateway: return "arrow.triangle.merge"
         case .automation: return "clock"
         case .feedback: return "exclamationmark.bubble"
         case .usage: return "chart.bar"
@@ -36,7 +38,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
 }
 
 /// Settings as the panel's (src/web/App.tsx, SettingsNav.tsx), opened from its tile
-/// over the pages: the sections in their order, General, Appearance, Models, Automation, Feedback,
+/// over the pages: the sections in their order, General, Appearance, Models, Gateway, Automation, Feedback,
 /// Usage, Status, Packages and Account, each an icon and a title in one glass card, drawn as the panel
 /// draws its cards over the Space's backdrop. A section opens as a page of its own with its rows
 /// in such cards, and a row there that leads to a page of the Space opens it further in, as the
@@ -130,6 +132,7 @@ struct SettingsSectionPage: View {
                 case .general: general
                 case .appearance: appearance
                 case .models: models
+                case .gateway: GatewayCards(api: loader.api)
                 case .automation: automation
                 case .feedback: FeedbackCards(api: loader.api)
                 case .usage: usage
@@ -811,6 +814,25 @@ private struct MachineClisCard: View {
                         .disabled(store.isSaving)
                 }
                 .settingsRow(vertical: 8)
+                if store.loaded {
+                    CardDivider()
+                    // Where the runtimes through a model gateway get their tiers: Settings → Gateway (MachineClis.tsx `GatewayLink`).
+                    NavigationLink(value: SettingsSection.gateway) {
+                        HStack(alignment: .firstTextBaseline) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Model gateways").font(.subheadline.weight(.semibold))
+                                Text(verbatim: store.gateways.through.isEmpty
+                                     ? String(localized: "The built-in model gateway and magpie are set up in Settings → Gateway.")
+                                     : String(localized: "\(store.gateways.through.joined(separator: ", ")) take their tiers from a model gateway, set in Settings → Gateway."))
+                                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 8)
+                            Text("Open Gateway").font(.caption).foregroundStyle(Theme.accent)
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                    }
+                    .buttonStyle(SettingsRowStyle())
+                }
                 if let added = store.added {
                     Text("Added as runtime \(added). Restart ai-space to offer it.").font(.footnote).foregroundStyle(.secondary).settingsRow(vertical: 8)
                 }
@@ -863,7 +885,7 @@ private struct MachineClisCard: View {
 // MARK: The panel's surfaces
 
 /// A section's cards and notes; the page's heading names it.
-private struct SectionCards<Content: View>: View {
+struct SectionCards<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -872,7 +894,7 @@ private struct SectionCards<Content: View>: View {
 }
 
 /// A page's title, set as the library's section titles (Apps, Agents, Widgets on Home).
-private struct SettingsHeading: View {
+struct SettingsHeading: View {
     let title: LocalizedStringKey
 
     init(_ title: LocalizedStringKey) { self.title = title }
@@ -884,7 +906,7 @@ private struct SettingsHeading: View {
 }
 
 /// Rows on the glass of the panel's widget cards: no border, the theme's radius, the soft shadow.
-private struct SettingsCard<Content: View>: View {
+struct SettingsCard<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -897,31 +919,33 @@ private struct SettingsCard<Content: View>: View {
 }
 
 /// The faint line between two rows of a card, in from its edges as the rows' text.
-private struct CardDivider: View {
+struct CardDivider: View {
     var body: some View { Theme.hairline.frame(height: 1).padding(.horizontal, 14).accessibilityHidden(true) }
 }
 
 /// A heading inside a card over a group of its rows, set as a widget card's title.
-private struct CardHead: View {
-    let title: LocalizedStringKey
+struct CardHead: View {
+    let title: Text
 
-    init(_ title: LocalizedStringKey) { self.title = title }
+    init(_ title: LocalizedStringKey) { self.title = Text(title) }
+    init(verbatim title: String) { self.title = Text(verbatim: title) }
 
     var body: some View {
-        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+        title.font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
             .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 2)
             .accessibilityAddTraits(.isHeader)
     }
 }
 
 /// A line of explanation under a card.
-private struct SettingsNote: View {
-    let text: LocalizedStringKey
+struct SettingsNote: View {
+    let text: Text
 
-    init(_ text: LocalizedStringKey) { self.text = text }
+    init(_ text: LocalizedStringKey) { self.text = Text(text) }
+    init(verbatim text: String) { self.text = Text(verbatim: text) }
 
     var body: some View {
-        Text(text).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
+        text.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -1002,7 +1026,7 @@ private struct SwipeToRemove<Content: View>: View {
 }
 
 /// A row that is a button: the card's padding, and a faint fill while pressed.
-private struct SettingsRowStyle: ButtonStyle {
+struct SettingsRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(Theme.text)
@@ -1012,7 +1036,7 @@ private struct SettingsRowStyle: ButtonStyle {
     }
 }
 
-private extension View {
+extension View {
     /// A card's row: 14 points in from its edges as a widget card's, at least 44 tall.
     func settingsRow(vertical: CGFloat = 12) -> some View {
         padding(.horizontal, 14).padding(.vertical, vertical)
