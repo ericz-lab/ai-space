@@ -24,8 +24,6 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [added, setAdded] = useState("");
-  // Kinds added here and not running until ai-space restarts: their button goes.
-  const [pending, setPending] = useState<string[]>([]);
   type Inventory = { machines: MachineInventory[]; magpie?: MagpieInfo; gatewayRuntimes?: string[] };
   const show = (d: Inventory) => {
     setRows(d.machines);
@@ -52,7 +50,7 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
     try {
       const r = await sendJson<{ runtime: string }>("POST", "/api/model/runtimes", { kind });
       setAdded(r.runtime);
-      setPending((p) => [...p, kind]);
+      // The inventory now names it as waiting for a restart, and the button goes.
       load();
     } catch (e) {
       setError((e as Error).message);
@@ -86,7 +84,7 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
                   </th>
                   {clis.map((name) => {
                     const c = r.clis.find((x) => x.cli === name);
-                    return <td key={name}>{r.old ? <span className="cli-dim">—</span> : <CliCell c={c} local={r.via === "local" && !pending.includes(c?.kind ?? "")} busy={busy} onAdd={(kind) => void add(kind)} t={t} />}</td>;
+                    return <td key={name}>{r.old ? <span className="cli-dim">—</span> : <CliCell c={c} local={r.via === "local"} busy={busy} onAdd={(kind) => void add(kind)} t={t} />}</td>;
                   })}
                 </tr>
               ))}
@@ -269,6 +267,8 @@ export function CliCell({ c, local, busy, onAdd, t }: { c?: CliInfo; local: bool
       </span>
       {c.configured ? (
         <small>{t("clis.runtime", { names: c.runtimes.join(", ") })}</small>
+      ) : c.pending?.length ? (
+        <small>{t("clis.pending", { names: c.pending.join(", ") })}</small>
       ) : local ? (
         <button className="btn2" disabled={busy} onClick={() => onAdd(c.kind)}>{t("clis.add")}</button>
       ) : (

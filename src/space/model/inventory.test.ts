@@ -9,7 +9,7 @@ import { WINDOWS } from "../testing.ts";
 import { AGENT_CLIS, RuntimeHealth, availabilityOf, probeRuntime, readStatus, readVersion, splitVersion, type ProbeResult, type ProbeTarget } from "./health.ts";
 import { fakeAgyBin } from "../runtimes/testing-agy.ts";
 import type { MagpieInfo } from "../runtimes/magpie.ts";
-import { addMagpieRuntimeText, addRuntimeText, createInventoryRoutes, inventory, machineRow, magpieTiers, peerRow, setTierPinsText } from "./inventory.ts";
+import { addMagpieRuntimeText, addRuntimeText, createInventoryRoutes, inventory, machineRow, magpieTiers, peerRow, setTierPinsText, withPending } from "./inventory.ts";
 
 /** Which CLIs each machine has, and the choices that follow from it: docs/model-machines.md#inventory. */
 
@@ -306,6 +306,22 @@ describe("routes", () => {
     expect(text).toContain('"/opt/codex"');
     expect(text).not.toContain("evil");
     expect(parseRuntimesYaml(text, {}).config.runtimes.map((x) => x.name)).toEqual(["codex", "claude"]);
+    // Until a restart loads it, this space's row says it waits; the button's 409 is not offered again.
+    const shown = (await (await call(routes["/api/model/inventory"], "GET")).json()) as { machines: { clis: { cli: string; configured: boolean; pending?: string[] }[] }[] };
+    expect(shown.machines[0]!.clis.find((c) => c.cli === "codex")).toMatchObject({ configured: false, pending: ["codex"] });
+    expect(shown.machines[0]!.clis.find((c) => c.cli === "claude")).not.toHaveProperty("pending");
+  });
+
+  test("pending: the file's runtimes of a kind the registry does not run; none once loaded, none without a file", () => {
+    const file = parseRuntimesYaml("runtimes:\n  claude:\n    kind: claude-code\n  agy:\n    kind: agy-cli\n", {}).config;
+    const row = { machine: "", via: "local" as const, clis: [{ cli: "claude", kind: "claude-code", configured: true, runtimes: ["claude"] }, { cli: "agy", kind: "agy-cli", configured: false, runtimes: [] }] };
+    const before = new RuntimeRegistry(parseRuntimesYaml("runtimes:\n  claude:\n    kind: claude-code\n", {}).config);
+    const waiting = withPending(row, before, file);
+    expect(waiting.clis[0]).not.toHaveProperty("pending");
+    expect(waiting.clis[1]).toMatchObject({ cli: "agy", pending: ["agy"] });
+    const loaded = withPending(row, new RuntimeRegistry(file), file);
+    expect(loaded.clis.some((c) => "pending" in c)).toBe(false);
+    expect(withPending(row, before, undefined)).toBe(row);
   });
 
   test("magpie: shown with what adding it makes; added only when it answers, with models it offers", async () => {
