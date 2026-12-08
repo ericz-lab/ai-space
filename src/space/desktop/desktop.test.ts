@@ -789,7 +789,8 @@ describe("a dropped viewer, a hidden page, native pixels", () => {
       const ch = await h.open({ quality: "sharp" }, { channel: true });
       await ready(ch.v);
       await ch.v.until(() => logLines(logFile).some((l) => l.type === "bitrate" && l.kbps === 1500) || undefined, "a lower bitrate");
-      expect(logLines(logFile).some((l) => l.type === "keyframe")).toBe(true);
+      // The helper logs the keyframe request as its own line, after the bitrate's.
+      await ch.v.until(() => logLines(logFile).some((l) => l.type === "keyframe") || undefined, "a keyframe asked for");
       // Every keyframe too big: halved down to the floor, then pictures (said with the reason), which are too big as well.
       expect(await ch.v.until(() => ch.v.controls.find((c) => c.type === "mode"), "pictures")).toEqual({ type: "mode", mode: "pictures", reason: REASON_TOO_LARGE });
       expect(logLines(logFile).filter((l) => l.type === "bitrate").map((l) => l.kbps)).toEqual([1500, 750, 375, 300]);
