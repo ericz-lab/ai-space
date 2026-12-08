@@ -642,7 +642,7 @@ The apps a space comes with (`SPACE_DEFAULT_APPS`: cloned by `init`, their insta
 
 ### src/space/host-fs.ts
 
-File operations whose guarantees differ by host: moving a staged directory to a destination that must be absent (`renameToAbsent`), making a directory's entries durable (`syncDirectory`), and whether a file's mode can agree with a recorded executable flag (`executableAgrees`; Windows keeps no such bit).
+File operations whose guarantees differ by host: moving a staged directory to a destination that must be absent (`renameToAbsent`), making a directory's entries durable (`syncDirectory`), replacing a file by rename (`replaceFileSync`; Windows refuses while another handle is open, so it is tried again for up to two seconds), and whether a file's mode can agree with a recorded executable flag (`executableAgrees`; Windows keeps no such bit).
 
 ### src/space/host-tools.ts
 
