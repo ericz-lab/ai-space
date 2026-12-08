@@ -27,3 +27,18 @@ Tests start services, write units and sweep them; run with the real home they ha
 - The command line is read back with `sysctl KERN_PROCARGS2` on macOS and `/proc/self/cmdline` on Linux. Windows has no way here, so there the preload changes its own process's variables only; use `bun run test`, whose files all start hermetic.
 
 So no test reaches this user's `~/.ai-space`, `~/Library/LaunchAgents` or `~/.config/systemd/user`. `scripts/test-home.test.ts` proves it with a nested `bun test` started with a fake real home. Scripts that are not `bun test` (the Electron client's harnesses, an archive's installer) still need a temporary HOME given by hand.
+
+## Golden files
+
+Output that a person or another program reads is pinned whole, in a checked-in file a reviewer reads as it is, rather than by a few `toContain` lines:
+
+- **CLI transcripts.** `src/cli/<noun>.test.ts` runs each verb's real body through `run` against a scripted Server (`goldenFile` in `src/cli/testing-golden.ts`) and compares the transcript with its section of `src/cli/__golden__/<noun>.txt`: the command line, each request (`> METHOD path body`, with the token when it is not the operator's), stdout, stderr and the exit code. The clock stands at 2026-03-01 12:00 UTC, temporary paths read `<home>`, and what differs between machines (sizes of an archive, durations, a minted token) is masked. A section no case produced fails the file.
+- **Generated files.** `expectGolden` (`src/space/testing-golden.ts`) compares a whole generated file (the Server's systemd unit and LaunchAgent, an app's unit, LaunchAgent and env file, the `space.yaml` of `space app new`) with its copy in `__golden__/` beside the test.
+
+After a deliberate change, write them again and read the diff, which is what a user or a machine would see change:
+
+```bash
+bun run test:golden src/cli src/space/service.test.ts   # or any test files that use them
+```
+
+(`SPACE_TEST_UPDATE_GOLDEN=1 bun test <files>`; the variable passes the temporary home's filter, as every `SPACE_TEST_*` does.)

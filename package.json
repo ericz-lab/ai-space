@@ -15,6 +15,7 @@
     "start": "bun src/index.ts",
     "test": "bun scripts/test.ts",
     "test:serial": "bun test",
+    "test:golden": "SPACE_TEST_UPDATE_GOLDEN=1 bun test",
     "init": "bun src/index.ts init",
     "setup": "bun src/index.ts setup",
     "new-app": "bun src/index.ts app new",
