@@ -184,6 +184,7 @@ Rules:
 - **No glass or border under image icons** (implemented, `.tile-icon:has(> img)`). An image icon covers the tile completely, so the glass border would only ring the artwork in white, and the backdrop filter would cost a compositing layer per tile without being seen. A broken image falls back to an emoji and gets the plate back.
 - **Built-in controls use one icon family** with the same stroke weight (1.75 px at 24 px) and optical size. The built-in tiles (Terminal, Settings) keep their opaque plates.
 - **Badges** sit at the top right of the icon (`-6px, -6px`), 20 px high, `danger` fill for unread or failed, with a number. The agent's app sits at the bottom right (implemented). No other positions.
+- **An agent's state is a ring around its avatar** (implemented, `.tile.agent.working` / `.waiting` in `styles.css`; [panel.md](panel.md#agent-state)), on the screens' tiles only, 7 px outside the plate as a pseudo-element of the icon, so it takes no layout, moves with the hover lift and the jiggle, and sits under the app badge. **Working:** a 3 px arc fading in from a transparent tail, orbiting once every 1.8 s. **Waiting for the person:** a still 2 px dashed ring; it wins over working. Nothing else marks the state: no caption, no dot, the artwork and the plate unchanged. The two differ in shape and motion, not only in color, and the state is in the tile's accessible name. Colors derive from tokens, no new token (D2): the arc is `accent` mixed with `text` (75% accent in light, 55% in dark), the ring `warning` mixed with `text` (50% in light, 70% in dark), so they follow every preset and an operator's accent; both reach 3:1 against the page's ground in every built-in preset and mode, measured as in 9.2 (`theme.test.ts`; Aurora light 4.9 and 5.0, Aurora dark 5.9 and 7.3). The 3 px focus ring stays inside the state ring with a 1 px gap, and both read.
 
 ## 9. Accessibility
 
@@ -232,7 +233,7 @@ Bold values miss the 4.5:1 text target. Per D7, the Aurora fixes are a separate 
 - **Inputs show focus with the focus token,** not `link` (proposed: `.field input:focus` currently uses `--link`).
 - **Every pointer path has a keyboard path:** hover pop-overs have a focus equivalent; edit mode (jiggle, remove, resize) is reachable and operable with the keyboard, and resizing has arrow-key steps.
 - **Never color alone:** state words or symbols accompany every status color.
-- **Reduced motion:** under `prefers-reduced-motion: reduce`, no jiggle, no panel rise, no pulse, no pet (rise, jiggle, and pet are implemented; proposed: also stop `pulse` and `tabPulse`, replacing them with a static dot).
+- **Reduced motion:** under `prefers-reduced-motion: reduce`, no jiggle, no panel rise, no pulse, no pet, and an agent tile's working arc stands still (rise, jiggle, pet and the arc are implemented; proposed: also stop `pulse` and `tabPulse`, replacing them with a static dot).
 
 ## 10. Interaction and motion
 
@@ -254,7 +255,7 @@ Every interactive element has these states. Values are relative to the element's
 
 Implemented unless marked *(proposed)*.
 
-**Launcher tile.** Rest: plate + name. Hover: lift and, on desktop, the pop-over after the pointer rests. Focus: ring on the plate. Edit mode: jiggle (static under reduced motion), a 22 px remove badge (`danger`, top edge), built-in tiles at 0.6 opacity and not draggable. Stale (peer offline): 0.45 opacity, 60% grayscale, explained in the pop-over.
+**Launcher tile.** Rest: plate + name. Hover: lift and, on desktop, the pop-over after the pointer rests. Focus: ring on the plate. Edit mode: jiggle (static under reduced motion), a 22 px remove badge (`danger`, top edge), built-in tiles at 0.6 opacity and not draggable. Stale (peer offline): 0.45 opacity, 60% grayscale, explained in the pop-over. Agent tiles on a screen: an orbiting arc while the agent works, a dashed amber ring while it waits for you (section 8).
 
 **Widget card.** Neutral glass over a share of the ground color, with reduced backdrop saturation. No visible outer border, inset edge highlight or warning outline. Keep the original 16 × 18 px padding, text hierarchy and chart treatment. Stacked hero and row sections retain their spacing but have no border between them. The omnibox has no visible outer border; its expanded results retain their internal separator. The preset artwork keeps its central ground-color veil. Error: the source's message in `muted`, never a blank card. Edit mode retains its resize grip and focus outline. Controls inside a card (views, copy, checks, buttons, the input, page dots) use neutral fills, pills and round shapes: the chosen view is a `text` 10% fill, never the accent; only the send button and a confirm's primary button take the accent. They keep the 11 px floor, hit 28 px with a mouse and 44 px on touch, show the `--focus` ring, and are inert in edit mode; errors read in `--danger`, the app's message in `--muted`, in one line at the bottom of the card.
 
@@ -276,6 +277,7 @@ Implemented unless marked *(proposed)*.
 | Panel open (`rise`) | 200 ms ease, from 10 px lower at 98.5% scale |
 | Glow on/off | 300 ms ease |
 | Screen change | 280 ms `cubic-bezier(0.2, 0.8, 0.2, 1)`, 48 px horizontal slide with fade; none under reduced motion |
+| Agent working (tile ring) | 1.8 s linear, one rotation of the arc, looping while the turn runs; a transform only; still under reduced motion; a hidden page draws nothing and stops reading the state |
 
 Motion explains where something came from or that something changed. Nothing loops except an indicator of active work, and that stops under reduced motion and when the page is hidden.
 

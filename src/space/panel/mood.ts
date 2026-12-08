@@ -1,4 +1,5 @@
 import type { RunInfo } from "../agents/runs.ts";
+import { type AgentState, agentStates } from "./agent-states.ts";
 
 /**
  * The Space's mood (docs/app-spec.md#space-mood): what the panel's own desk pet, and the native
@@ -15,7 +16,11 @@ import type { RunInfo } from "../agents/runs.ts";
  *   sleep     no turn started or ended for two hours                        stay
  *   idle      otherwise                                                     roam
  *
- *   GET /api/pets/mood   { ok, state, reason?, move, say?, open?, counts, asOf }
+ *   GET /api/pets/mood   { ok, state, reason?, move, say?, open?, counts, agents, asOf }
+ *
+ * `agents` is each agent's own state for its launcher tile (agent-states.ts), read fresh on every
+ * request: it comes from memory, so the panel polling it sees a turn start, ask and end without
+ * waiting out the cache that holds the rest.
  */
 
 export type MoodState = "working" | "waiting" | "error" | "done" | "idle" | "sleep";
@@ -34,6 +39,8 @@ export type SpaceMoodView = {
   open?: MoodOpen;
   /** `unread` is every unread inbox thread, shown for reference; `alerts` is what sets the inbox's mood. */
   counts: { running: number; waiting: number; failed: number; unread: number; alerts: number; feedback: number };
+  /** Each agent with a turn running, by `<app>/<agent>`: `working`, or `waiting` on the person. */
+  agents: Record<string, AgentState>;
   asOf: string;
 };
 
@@ -74,7 +81,7 @@ export function spaceMood(input: MoodInput, now: number): SpaceMoodView {
   for (const r of ended) if (!lastOf.has(r.agent)) lastOf.set(r.agent, r);
   const failed = [...lastOf.values()].filter((r) => FAILED.has(r.status) && now - r.finishedAt! < ERROR_MS && !runningAgents.has(r.agent));
   const counts = { running: input.running.length, waiting: input.waiting.length, failed: failed.length, unread: input.unread, alerts: input.alerts, feedback: input.feedback };
-  const base = { ok: true as const, counts, asOf: new Date(now).toISOString() };
+  const base = { ok: true as const, counts, agents: agentStates(input.running, input.waiting), asOf: new Date(now).toISOString() };
   const line = (one: (t: AgentTitle) => [string, string], many: (n: number) => [string, string], runs: RunInfo[]) => {
     const [en, zh] = runs.length === 1 ? one(name(runs[0]!.agent)) : many(runs.length);
     return { en, zh };
@@ -148,8 +155,8 @@ export class SpaceMood {
 
   read(): SpaceMoodView {
     const now = (this.sources.now ?? Date.now)();
-    if (this.last && now - this.last.at < MOOD_CACHE_MS) return this.last.view;
     const s = this.sources;
+    if (this.last && now - this.last.at < MOOD_CACHE_MS) return { ...this.last.view, agents: agentStates(s.running(), s.waiting()) };
     const count = (f?: () => number) => {
       try {
         return Math.max(0, f?.() ?? 0);
