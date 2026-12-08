@@ -128,10 +128,10 @@ async function main() {
     return;
   }
   const reach = testsBySource(graph);
-  const only = o.tests?.map(t => relative(root, t));
+  const only = o.tests?.map(t => relative(root, t).replaceAll("\\", "/"));
   for (const t of only ?? []) if (!graph.edges.has(t)) throw new Error(`${t} is not a test file of this repository`);
   // With --tests and no paths: the files those tests import directly.
-  const wanted = o.paths.length ? o.paths.map(p => relative(root, resolve(p))) : [...new Set(only!.flatMap(t => [...directOf(graph, t)]))];
+  const wanted = o.paths.length ? o.paths.map(p => relative(root, resolve(p)).replaceAll("\\", "/")) : [...new Set(only!.flatMap(t => [...directOf(graph, t)]))];
   const targets = ls.filter(f => isSourceFile(f) && !isSupport(f) && !f.startsWith("scripts/mutate")
     && wanted.some(w => f === w || f.startsWith(`${w}/`) || w === ""))
     .sort();
