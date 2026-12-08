@@ -241,6 +241,17 @@ stdout:
   ── 2026-03-01 11:59:00Z error schedule · HTTP 502
 exit 0
 
+## runs: just now, a few seconds ago, a clock ahead
+$ space task runs notes/digest
+> GET /api/tasks
+> GET /api/tasks/11111111-2222-3333-4444-555555555555/runs?limit=20
+stdout:
+  STARTED                          TOOK   STATUS  TRIGGER   ERROR
+  2026-03-01 12:00:00Z (just now)  290ms  ok      schedule
+  2026-03-01 11:59:57Z (just now)  2.0s   ok      schedule
+  2026-03-01 12:00:05Z (in 5s)     1.0s   ok      schedule
+exit 0
+
 ## runs: none yet
 $ space task runs board/digest
 > GET /api/tasks

@@ -125,77 +125,6 @@ describe("help and dispatch", () => {
   });
 });
 
-describe("task", () => {
-  test("ls prints one row per task with schedule, state and next run", async () => {
-    const r = await runCli(["task", "ls"], (t) => t.scripted.reply({ status: 200, body: { ok: true, tasks: [task(), task({ name: "old", orphaned: true }), task({ name: "fail", state: { consecutiveErrors: 3, lastStatus: "error", lastRunAt: new Date().toISOString() } })] } }));
-    expect(r.code).toBe(0);
-    expect(r.out[0]).toMatch(/^TASK +SCHEDULE +ON +LAST RUN +STATUS +NEXT$/);
-    expect(r.out[1]).toMatch(/^demo\/tick +every 1h +yes +1m ago +ok +in 59m$/);
-    expect(r.out[2]).toMatch(/^demo\/fail +every 1h +yes +just now +error ×3/);
-    expect(r.out).toHaveLength(3);
-    expect((await runCli(["task", "ls", "--all"], (t) => t.scripted.reply({ status: 200, body: { ok: true, tasks: [task({ orphaned: true })] } }))).out[1]).toContain("orphaned");
-  });
-
-  test("a task is found by app/name, by a unique bare name, or by id", async () => {
-    const list = { status: 200, body: { ok: true, tasks: [task(), task({ app: "other", name: "sync" })] } };
-    const r = await runCli(["task", "run", "demo/tick"], (t) => t.scripted.reply(list, { status: 202, body: { ok: true, started: true, task: task() } }));
-    expect(r.code).toBe(0);
-    expect(r.calls[1]).toMatchObject({ method: "POST", url: `http://127.0.0.1:8700/api/tasks/${task().id}/run` });
-    expect(r.out).toEqual(["demo/tick: started"]);
-    const bare = await runCli(["task", "run", "sync"], (t) => t.scripted.reply(list, { status: 202, body: { ok: true, started: true, task: task() } }));
-    expect(bare.code).toBe(0);
-    const byId = await runCli(["task", "run", task().id], (t) => t.scripted.reply({ status: 200, body: { ok: true, task: task() } }, { status: 202, body: { ok: true, started: true, task: task() } }));
-    expect(byId.calls[0]!.url).toContain(`/api/tasks/${task().id}`);
-    const missing = await runCli(["task", "run", "nope"], (t) => t.scripted.reply(list));
-    expect(missing.code).toBe(EXIT.usage);
-    expect(missing.err[0]).toContain("unknown task: nope");
-  });
-
-  test("run --wait follows the run and exits with its status", async () => {
-    const started = Date.now();
-    const r = await runCli(["task", "run", "demo/tick", "--wait"], (t) =>
-      t.scripted.reply(
-        { status: 200, body: { ok: true, tasks: [task()] } },
-        { status: 202, body: { ok: true, started: true, task: task() } },
-        { status: 200, body: { ok: true, runs: [] } },
-        { status: 200, body: { ok: true, runs: [{ id: 1, taskId: task().id, startedAt: started + 10, endedAt: started + 300, status: "error", error: "exit code 1", output: "boom", trigger: "manual" }] } },
-      ),
-    );
-    expect(r.code).toBe(EXIT.failed);
-    expect(r.out).toEqual(["demo/tick: error in 290ms · exit code 1", "boom"]);
-  });
-
-  test("a run that does not start is reported", async () => {
-    const r = await runCli(["task", "run", "demo/tick"], (t) => t.scripted.reply({ status: 200, body: { ok: true, tasks: [task()] } }, { status: 409, body: { ok: true, started: false, task: task() } }));
-    expect(r.code).toBe(EXIT.failed);
-    expect(r.err[0]).toContain("not started");
-  });
-
-  test("enable, disable and --reset patch the override", async () => {
-    const r = await runCli(["task", "disable", "demo/tick"], (t) => t.scripted.reply({ status: 200, body: { ok: true, tasks: [task()] } }, { status: 200, body: { ok: true, task: task({ enabled: false }) } }));
-    expect(r.calls[1]).toMatchObject({ method: "PATCH", body: { enabled: false } });
-    expect(r.out).toEqual(["demo/tick: disabled"]);
-    const reset = await runCli(["task", "enable", "demo/tick", "--reset"], (t) => t.scripted.reply({ status: 200, body: { ok: true, tasks: [task()] } }, { status: 200, body: { ok: true, task: task() } }));
-    expect(reset.calls[1]).toMatchObject({ body: { enabled: null } });
-  });
-
-  test("create builds the body from flags and rm refuses a manifest task", async () => {
-    const r = await runCli(["task", "create", "--app", "demo", "--name", "hourly", "--every", "1h", "--command", "echo hi", "--timeout", "5m"], (t) => t.scripted.reply({ status: 201, body: { ok: true, task: task({ name: "hourly", source: "api" }) } }));
-    expect(r.calls[0]).toMatchObject({ method: "POST", url: "http://127.0.0.1:8700/api/tasks", body: { app: "demo", name: "hourly", schedule: { kind: "every", everyMs: 3_600_000 }, target: { kind: "command", command: "echo hi" }, timeoutMs: 300_000 } });
-    expect(r.out[0]).toContain("demo/hourly: created");
-    const rm = await runCli(["task", "rm", "demo/tick", "--yes"], (t) => t.scripted.reply({ status: 200, body: { ok: true, tasks: [task()] } }));
-    expect(rm.code).toBe(EXIT.usage);
-    expect(rm.err[0]).toContain("space.yaml");
-    expect(rm.calls).toHaveLength(1);
-    // An orphaned manifest task (gone from its manifest, or its app left) is deleted like an API task.
-    const orphan = await runCli(["task", "rm", "demo/tick", "--yes"], (t) => t.scripted.reply({ status: 200, body: { ok: true, tasks: [task({ orphaned: true, enabled: false })] } }, { status: 200, body: { ok: true } }));
-    expect(orphan.code).toBe(0);
-    expect(orphan.calls[1]).toMatchObject({ method: "DELETE" });
-    expect(orphan.out).toEqual(["demo/tick: deleted"]);
-    const ok = await runCli(["task", "rm", "demo/tick", "--yes"], (t) => t.scripted.reply({ status: 200, body: { ok: true, tasks: [task({ source: "api" })] } }, { status: 200, body: { ok: true } }));
-    expect(ok.calls[1]).toMatchObject({ method: "DELETE" });
-  });
-});
 
 describe("other nouns", () => {
   test("logs prints the text as is, and follows a stream", async () => {
@@ -232,86 +161,8 @@ describe("other nouns", () => {
     expect(r.err[0]).toContain("undelivered message from demo: lost");
   });
 
-  test("app ls, hide, and uninstall asks first", async () => {
-    const apps = [{ id: "a", name: "a", title: "A", status: "active", manifestOnly: false, hidden: false, service: { port: 8710, health: "ok" }, url: "https://a.example", agents: [], widgets: [] }];
-    const r = await runCli(["app", "ls"], (t) => t.scripted.reply({ status: 200, body: { ok: true, apps } }));
-    expect(r.calls[0]!.url).toBe("http://127.0.0.1:8700/api/apps?all=1");
-    expect(r.out[1]).toMatch(/^a +A +active +:8710 ok +https:\/\/a\.example$/);
-    const hide = await runCli(["app", "hide", "a"], (t) => t.scripted.reply({ status: 200, body: { ok: true, app: { ...apps[0], hidden: true } } }));
-    expect(hide.calls[0]).toMatchObject({ method: "PATCH", body: { hidden: true } });
-    const ask = await runCli(["app", "uninstall", "a"]);
-    expect(ask.code).toBe(EXIT.usage);
-    expect(ask.err[0]).toContain("--yes");
-    expect(ask.calls).toHaveLength(0);
-    const declined = await runCli(["app", "uninstall", "a"], () => {}, { isTTY: true, prompt: async () => "n" });
-    expect(declined.code).toBe(EXIT.failed);
-    expect(declined.calls).toHaveLength(0);
-    const done = await runCli(["app", "uninstall", "a", "--yes"], (t) => t.scripted.reply({ status: 200, body: { ok: true, app: "a", stopped: "ok", dir: { kind: "moved", to: "/trash/a" }, data: "/d/a" } }));
-    expect(done.calls[0]).toMatchObject({ method: "DELETE", url: "http://127.0.0.1:8700/api/apps/a" });
-    expect(done.out[0]).toBe("a: service ok; directory moved to /trash/a; data kept at /d/a");
-  });
 
-  test("app sync reports what the supervisor did with the unit", async () => {
-    const synced = { status: 200, body: { ok: true, sync: { app: "a", created: [], updated: [], orphaned: [] } } };
-    const svc = (last: object, supervisor = "space") => ({ status: 200, body: { ok: true, service: { app: "a", supervisor, unit: "space-a.service", scope: "user", managed: true, last } } });
-    const restarted = await runCli(["app", "sync", "a"], (t) => t.scripted.reply(synced, svc({ action: "restarted", at: 0 })));
-    expect(restarted.calls[1]!.url).toBe("http://127.0.0.1:8700/api/apps/a/service");
-    expect(restarted.out[0]).toBe("a: unchanged · service restarted");
-    const conflict = await runCli(["app", "sync", "a"], (t) => t.scripted.reply(synced, svc({ action: "conflict", at: 0, error: "the operator's unit runs it" })));
-    expect(conflict.code).toBe(EXIT.failed);
-    expect(conflict.out[0]).toBe("a: unchanged · service conflict: the operator's unit runs it");
-    const operator = await runCli(["app", "sync", "a"], (t) => t.scripted.reply(synced, svc({ action: "operator", at: 0 }, "operator")));
-    expect(operator.out[0]).toBe("a: unchanged");
-    const noService = await runCli(["app", "sync", "a"], (t) => t.scripted.reply(synced, { status: 404, body: { ok: false, error: '"a" declares no service' } }));
-    expect(noService.code).toBe(0);
-    expect(noService.out[0]).toBe("a: unchanged");
-  });
 
-  test("app start, stop, restart, service and mode drive a package app's process, and a spec-1 app's unit otherwise", async () => {
-    const runtime = (state: string, more: object = {}) => ({ app: "a", state, leases: 0, kind: "process", mode: "on-demand", declaredMode: "on-demand", ...more });
-    const found = { status: 200, body: { ok: true, runtime: runtime("idle") } };
-    const started = await runCli(["app", "start", "a"], (t) => t.scripted.reply(found, { status: 200, body: { ok: true, runtime: runtime("running", { pid: 7, port: 4100 }) } }));
-    expect(started.calls.map((c) => `${c.method} ${c.url}`)).toEqual(["GET http://127.0.0.1:8700/api/packages/apps/a/runtime", "POST http://127.0.0.1:8700/api/packages/apps/a/runtime"]);
-    expect(started.calls[1]!.body).toEqual({ action: "start" });
-    expect(started.code).toBe(0);
-    expect(started.out.join("\n")).toContain("running pid 7 port 4100");
-    // The wait is announced on stderr, never on stdout; -q drops it.
-    expect(started.err).toEqual(["starting a..."]);
-    expect((await runCli(["app", "start", "a", "-q"], (t) => t.scripted.reply(found, found))).err).toEqual([]);
-    const refused = await runCli(["app", "restart", "a"], (t) => t.scripted.reply(found, { status: 409, body: { ok: false, error: "a is changing version", runtime: runtime("idle") } }));
-    expect(refused.code).toBe(EXIT.failed);
-    expect(refused.err.join("\n")).toContain("a is changing version");
-    const shown = await runCli(["app", "service", "a"], (t) => t.scripted.reply({ status: 200, body: { ok: true, runtime: runtime("stopped", { mode: "background" }) } }));
-    expect(shown.calls).toHaveLength(1);
-    expect(shown.out.join("\n")).toMatch(/mode\s+background \(chosen here; the app declares on-demand\)/);
-    const mode = await runCli(["app", "mode", "a", "background"], (t) => t.scripted.reply({ status: 200, body: { ok: true, runtime: runtime("running", { mode: "background" }) } }));
-    expect(mode.calls[0]).toMatchObject({ method: "POST", url: "http://127.0.0.1:8700/api/packages/apps/a/runtime", body: { mode: "background" } });
-    expect((await runCli(["app", "mode", "a", "forever"])).code).toBe(EXIT.usage);
-    // Not a package: the unit of a spec-1 app, as before.
-    const unit = await runCli(["app", "stop", "a"], (t) => t.scripted.reply({ status: 404, body: { ok: false, error: "package runtime not found" } }, { status: 200, body: { ok: true, service: { app: "a", supervisor: "space", unit: "space-a.service", scope: "user", managed: true } } }));
-    expect(unit.calls[1]).toMatchObject({ method: "POST", url: "http://127.0.0.1:8700/api/apps/a/service", body: { action: "stop" } });
-    expect(unit.code).toBe(0);
-  });
-
-  test("app supervise prints the steps, and a rolled-back hand-over exits 1", async () => {
-    const ok = await runCli(["app", "supervise", "a"], (t) => t.scripted.reply({ status: 200, body: { ok: true, handover: { ok: true, steps: ["disabled the user unit a.service", "installed space-a.service", "healthy"] } } }));
-    expect(ok.calls[0]).toMatchObject({ method: "POST", url: "http://127.0.0.1:8700/api/apps/a/service", body: { action: "supervise", to: "space" } });
-    expect(ok.out).toEqual(["  disabled the user unit a.service", "  installed space-a.service", "  healthy", "a: now run by the space"]);
-    const back = await runCli(["app", "supervise", "a", "operator"], (t) => t.scripted.reply({ status: 502, body: { ok: false, handover: { ok: false, steps: ["removed space-a.service"], error: "a.service failed to start", rolledBack: true } } }));
-    expect(back.calls[0]!.body).toEqual({ action: "supervise", to: "operator" });
-    expect(back.code).toBe(1);
-    expect(back.err).toEqual(["handing a over to operator; this waits for its health (up to 30 s)...", "a: hand-over failed: a.service failed to start (rolled back)"]);
-    const bad = await runCli(["app", "supervise", "a", "nobody"]);
-    expect(bad.code).toBe(EXIT.usage);
-  });
-
-  test("model usage prints the totals line and the by-app table", async () => {
-    const totals = { calls: 3, errors: 1, inputTokens: 1000, cacheWriteTokens: 0, cacheReadTokens: 500, outputTokens: 200, tokens: 1700, costUsd: 0.05, durationMs: 3000 };
-    const r = await runCli(["model", "usage", "--window", "7d"], (t) => t.scripted.reply({ status: 200, body: { ok: true, window: "7d", since: "x", backend: "b", totals, byApp: [{ app: "demo", ...totals }], byTag: [], byModel: [], byRuntime: [], history: { totals } } }));
-    expect(r.calls[0]!.url).toBe("http://127.0.0.1:8700/api/model/usage?window=7d");
-    expect(r.out[0]).toBe("last 7d: 3 calls, 1 errors, 1.7k tokens, $0.05");
-    expect(r.out[3]).toMatch(/^demo +3 +1 +1\.0k +500\/0 +200 +\$0\.05 +1\.0s\/call$/);
-  });
 
   test("usage prints the table by time in use; a dash where time is not measured", async () => {
     const usage = [
@@ -362,24 +213,3 @@ describe("other nouns", () => {
   });
 });
 
-
-test("model run forwards completion modes and system instructions", async () => {
-  for (const mode of ["slim", "full"]) {
-    const r = await runCli(["model", "run", "--app", "demo", "--json", "--mode", mode, "--system", "Custom role", "hello"],
-      (t) => t.scripted.reply({ status: 200, body: { ok: true, text: "hi" } }));
-    expect(r.code).toBe(0);
-    expect(r.calls[0]!.body).toMatchObject({ prompt: "hello", mode, system: "Custom role" });
-  }
-  const bad = await runCli(["model", "run", "--app", "demo", "--mode", "wrong", "hello"]);
-  expect(bad.code).toBe(EXIT.usage);
-  expect(bad.calls).toHaveLength(0);
-});
-
-test("model run --timeout takes a duration or plain milliseconds", async () => {
-  const reply = (t: Parameters<NonNullable<Parameters<typeof runCli>[1]>>[0]) => t.scripted.reply({ status: 200, body: { ok: true, text: "hi" } });
-  expect((await runCli(["model", "run", "--app", "demo", "--json", "--timeout", "10m", "hello"], reply)).calls[0]!.body).toMatchObject({ timeoutMs: 600_000 });
-  expect((await runCli(["model", "run", "--app", "demo", "--json", "--timeout", "90000", "hello"], reply)).calls[0]!.body).toMatchObject({ timeoutMs: 90_000 });
-  const soon = await runCli(["model", "run", "--app", "demo", "--timeout", "soon", "hello"]);
-  expect(soon.code).toBe(EXIT.usage);
-  expect(soon.calls).toHaveLength(0);
-});

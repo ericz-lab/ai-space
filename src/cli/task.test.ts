@@ -52,6 +52,9 @@ g.case("show: a last run without a status", ["task", "show", "gone/old"], (t) =>
 
 g.case("runs: the history", ["task", "runs", "notes/digest", "-n", "2"], (t) => t.scripted.reply(list, { status: 200, body: { runs: [run(), run({ id: 6, status: "error", error: "x".repeat(120) })] } }));
 g.case("runs --output: each run's output", ["task", "runs", "notes/digest", "--output"], (t) => t.scripted.reply(list, { status: 200, body: { runs: [run(), run({ id: 6, status: "error", error: "HTTP 502", output: "" })] } }));
+g.case("runs: just now, a few seconds ago, a clock ahead", ["task", "runs", "notes/digest"], (t) =>
+  t.scripted.reply(list, { status: 200, body: { runs: [run({ startedAt: before(0), endedAt: before(-290) }), run({ startedAt: before(3000), endedAt: before(1000) }), run({ startedAt: before(-5000), endedAt: before(-6000) })] } }),
+);
 g.case("runs: none yet", ["task", "runs", "board/digest"], (t) => t.scripted.reply(list, { status: 200, body: { runs: [] } }));
 g.case("runs --json", ["task", "runs", "board/digest", "--json"], (t) => t.scripted.reply(list, { status: 200, body: { runs: [] } }));
 g.case("runs: one TASK only", ["task", "runs", "a", "b"]);
