@@ -69,7 +69,9 @@ test("the connection routes check a new endpoint against the mesh status and lis
   expect((await post({ remoteSpaceId: stray, direction: "outgoing", url: "http://100.64.0.2:8700", tokenEnv: "T" })).status).toBe(400);
 });
 
-test("a plain-HTTP endpoint is dialed while the mesh reports it, and refused with the reason when it does not", async () => {
+// Not on Windows: its sockets do not carry the IPv4-mapped form of loopback to a listener bound to 127.0.0.1,
+// which is the stand-in for a mesh address here; the rule itself has nothing per system.
+test.skipIf(process.platform === "win32")("a plain-HTTP endpoint is dialed while the mesh reports it, and refused with the reason when it does not", async () => {
   const hubStore = store(), peerStore = store();
   const incoming = hubStore.create({ remoteSpaceId: peerStore.spaceId, direction: "incoming" });
   const hub = new PackageLinks(hubStore, { env: {}, apps: () => [] });
