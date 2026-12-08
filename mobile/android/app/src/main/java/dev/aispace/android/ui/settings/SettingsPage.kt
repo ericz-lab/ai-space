@@ -223,8 +223,7 @@ fun SettingsPage(
                 if (s.backups.isNotEmpty()) backupRows(s)
             }
             packages(model)
-            account(model)
-            builtinAccount(accountSection)
+            account(model, accountSection)
             pages(model)
             about()
         }
@@ -854,11 +853,16 @@ private fun backupDetail(backup: SpaceBackup): String {
 // The session and the app
 
 /** Account: the sign-in to this Space, and the web panel that manages it. */
-private fun LazyListScope.account(model: AppModel) {
-    section(
+private fun LazyListScope.account(model: AppModel, builtin: AccountSection) {
+    // The panel's order under the built-in sign-in: change password, the sessions, then sign out.
+    sectionTitle("account") { stringResource(R.string.settings_section_account) }
+    builtinAccount(builtin)
+    card(
         "account",
-        header = { stringResource(R.string.settings_section_account) },
-        footer = { Footer(stringResource(R.string.settings_session_footer)) },
+        spaced = builtin.store.offered,
+        footer = {
+            Footer(stringResource(if (builtin.store.offered) R.string.account_session_footer_builtin else R.string.settings_session_footer))
+        },
         rows = listOf(
             SettingsRow("web-panel", onClick = { model.openWebPanel() }, content = {
                 val t = AiTheme.tokens

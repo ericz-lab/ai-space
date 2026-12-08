@@ -25,4 +25,5 @@
     <string name="usage_device_apps_unavailable">This Space does not provide app activity by device yet.</string>
     <string name="usage_device_opens">Opens: %1$d</string>
     <string name="usage_device_time_not_measured">Time not measured</string>
+    <string name="account_session_footer_builtin">This Space signs you in with its own password. The app stores no password or token; the session lives in this Space\'s own web data, apart from your browser.</string>
 </resources>

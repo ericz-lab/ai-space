@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -380,6 +381,14 @@ private fun RowScope.RadiusRow(model: AppModel) {
             },
             valueRange = min.toFloat()..max.toFloat(),
             steps = (max - min).toInt() - 1,
+            // The theme's accent over a hairline track, not Material's own palette: no tick marks.
+            colors = SliderDefaults.colors(
+                thumbColor = t.accent,
+                activeTrackColor = t.accent,
+                inactiveTrackColor = t.hairline,
+                activeTickColor = Color.Transparent,
+                inactiveTickColor = Color.Transparent,
+            ),
         )
     }
 }

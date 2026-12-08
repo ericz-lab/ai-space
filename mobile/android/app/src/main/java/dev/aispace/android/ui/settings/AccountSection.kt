@@ -101,7 +101,7 @@ internal fun LazyListScope.builtinAccount(section: AccountSection) {
         if (section.changing) add(SettingsRow("password-form", content = { PasswordForm(section) }))
         if (store.notice != null || store.saveError != null) add(SettingsRow("account-notice", content = { NoticeLine(store) }))
     }
-    card("account-password", spaced = true, rows = rows)
+    card("account-password", rows = rows)
     card(
         "account-sessions",
         spaced = true,

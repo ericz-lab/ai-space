@@ -24,4 +24,5 @@
     <string name="usage_device_apps_unavailable">此 Space 尚未提供按设备区分的应用统计。</string>
     <string name="usage_device_opens">打开次数：%1$d</string>
     <string name="usage_device_time_not_measured">时长未采集</string>
+    <string name="account_session_footer_builtin">这个 Space 用自己的密码登录。本应用不保存密码或令牌，会话只存在于这个 Space 自己的网页数据中，与浏览器相互独立。</string>
 </resources>

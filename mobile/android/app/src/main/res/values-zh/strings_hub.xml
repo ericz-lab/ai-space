@@ -125,8 +125,7 @@
     <string name="hub_share">共享 %1$s</string>
     <string name="hub_connection_to">与 %1$s 的连接</string>
     <string name="hub_connection_footer">选择此连接可访问的本机应用。默认不共享；关闭共享会断开现有远程请求。</string>
-    <string name="hub_web_panel_button">在网页面板中安装、移除或建立连接</string>
-    <string name="hub_web_panel_footer">安装应用包文件、回滚、移除，以及建立新连接，都在 Space 网页面板的“设置”中进行。</string>
+    <string name="hub_web_panel_button">打开网页面板</string>
     <string name="hub_unread">未读</string>
     <string name="hub_to_handle">待处理</string>
     <string name="hub_done">已完成</string>
