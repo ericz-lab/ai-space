@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TEMPLATE_DIR, createApp, newApp, titleOf } from "./newapp.ts";
+import { expectGolden } from "../space/testing-golden.ts";
 import { testIo } from "./testing.ts";
 import { type Ctx, UsageError } from "./types.ts";
 
@@ -36,11 +37,9 @@ test("copies the template, fills in the name, title and port, renames the dotfil
   expect(r.files).toContain(".gitignore");
   expect(r.files).toContain(".env.example");
   expect(r.files).not.toContain("gitignore");
-  const yaml = await Bun.file(join(dir, "space.yaml")).text();
-  expect(yaml).toContain("name: demo-app");
-  expect(yaml).toContain("title: Demo App");
-  expect(yaml).toContain("port: 8123");
-  expect(yaml).not.toContain("my-app");
+  // The manifest the Space reads, whole, and every file the template gave: __golden__/newapp-*.
+  expectGolden(import.meta.dir, "newapp-space.yaml", await Bun.file(join(dir, "space.yaml")).text());
+  expectGolden(import.meta.dir, "newapp-files.txt", `${r.files.map((f) => f.replaceAll("\\", "/")).sort().join("\n")}\n`);
   expect(await Bun.file(join(dir, "deploy.sh")).text()).toContain('APP="${SERVICE:-demo-app}"');
   expect(calls.map((c) => c.cmd.slice(0, 2).join(" "))).toEqual(["git init", "git add", "git commit"]);
   expect(calls.every((c) => c.cwd === dir)).toBe(true);
