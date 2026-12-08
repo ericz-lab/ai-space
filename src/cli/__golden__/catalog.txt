@@ -1,0 +1,279 @@
+## catalog: every app with its release, install and publisher
+$ space app catalog
+> GET /api/app-catalog
+stdout:
+  NAME   TITLE  RELEASE  INSTALLED             STATE      NEEDS           PUBLISHER
+  notes  Notes  1.2.0                          available                  Eric Z Lab
+  board  Board  1.2.0    0.3.0 (package)       update     model, storage  Eric Z Lab
+  lab    Lab             0.1.0 (source, main)  dev                        Someone (not trusted yet)
+exit 0
+
+## catalog --refresh asks for a fresh copy
+$ space app catalog --refresh
+> GET /api/app-catalog?refresh=1
+stdout:
+  NAME   TITLE  RELEASE  INSTALLED  STATE      NEEDS  PUBLISHER
+  notes  Notes  1.2.0               available         Eric Z Lab
+exit 0
+
+## catalog: a source down, one showing its last copy
+$ space app catalog
+> GET /api/app-catalog
+stdout:
+  NAME   TITLE  RELEASE  INSTALLED  STATE      NEEDS  PUBLISHER
+  notes  Notes  1.2.0               available         Eric Z Lab
+stderr:
+  https://a.example/catalog.json: showing the last copy; timeout
+  https://b.example/catalog.json: unavailable
+exit 0
+
+## catalog: none configured
+$ space app catalog
+> GET /api/app-catalog
+stderr:
+  no app catalog configured (SPACE_APP_CATALOG=none)
+  nothing to show
+exit 0
+
+## catalog --json
+$ space app catalog --json
+> GET /api/app-catalog
+stdout:
+  {
+    "sources": [
+      {
+        "url": "https://store.example/catalog.json",
+        "ok": true,
+        "apps": 3
+      }
+    ],
+    "apps": [],
+    "git": true
+  }
+exit 0
+
+## catalog takes no argument
+$ space app catalog notes
+stderr:
+  space: unexpected argument: notes
+  usage: space app catalog [--refresh]
+exit 2
+
+## install NAME: the signed package
+$ space app install notes
+> POST /api/app-catalog/notes/install {}
+stdout:
+  notes 1.2.0 installed from package
+  its source is /srv/space/app-src/notes; change it there, then: space app build notes
+stderr:
+  installing notes...
+exit 0
+
+## install NAME --source: cloned and built
+$ space app install notes --source
+> POST /api/app-catalog/notes/install {"from":"source"}
+stdout:
+  notes 1.2.0 installed from source (v1.2.0)
+  its source is /srv/space/app-src/notes; change it there, then: space app build notes
+stderr:
+  installing notes from source; building can take a few minutes...
+exit 0
+
+## install NAME --ref: from source at that ref
+$ space app install notes --ref main --trust --no-source
+> POST /api/app-catalog/notes/install {"withSource":false,"ref":"main","from":"source","trust":true}
+stdout:
+  notes 1.2.0 installed from source (main)
+stderr:
+  installing notes from source; building can take a few minutes...
+exit 0
+
+## install --with-source --quiet: no progress line
+$ space app install notes --with-source --quiet
+> POST /api/app-catalog/notes/install {"withSource":true}
+stdout:
+  notes 1.2.0 installed from package
+exit 0
+
+## install --json
+$ space app install notes --json
+> POST /api/app-catalog/notes/install {}
+stdout:
+  {
+    "result": {
+      "app": "notes",
+      "version": "1.2.0",
+      "action": "installed",
+      "from": "package"
+    }
+  }
+stderr:
+  installing notes...
+exit 0
+
+## install: --source and --package exclude each other
+$ space app install notes --source --package
+stderr:
+  space: --source and --package exclude each other
+  usage: space app install NAME [--source [--ref REF]] [--no-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+exit 2
+
+## install: NAME is required
+$ space app install
+stderr:
+  space: NAME is required
+  usage: space app install NAME [--source [--ref REF]] [--no-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+exit 2
+
+## install: one NAME only
+$ space app install notes board
+stderr:
+  space: unexpected argument: board
+  usage: space app install NAME [--source [--ref REF]] [--no-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+exit 2
+
+## install: a publisher not trusted, no terminal
+$ space app install notes
+> POST /api/app-catalog/notes/install {}
+stderr:
+  installing notes...
+  notes is published by Eric Z Lab (https://ericz.example), key ed25519:4f2a; this Space does not trust them yet.
+  run again with --trust to trust this publisher
+exit 1
+
+## install: a publisher not trusted, trusted on the terminal
+$ space app install notes
+> POST /api/app-catalog/notes/install {}
+> POST /api/app-catalog/notes/install {"trust":true}
+stdout:
+  notes 1.2.0 installed from package
+stderr:
+  installing notes...
+  notes is published by Eric Z Lab (https://ericz.example), key ed25519:4f2a; this Space does not trust them yet.
+  Trust Eric Z Lab and install notes? [y/N] yes
+exit 0
+
+## install: a publisher not trusted, refused on the terminal
+$ space app install notes
+> POST /api/app-catalog/notes/install {}
+stderr:
+  installing notes...
+  notes is published by Eric Z Lab (https://ericz.example), key ed25519:4f2a; this Space does not trust them yet.
+  Trust Eric Z Lab and install notes? [y/N] n
+exit 1
+
+## install: a publisher without a page, no terminal
+$ space app install notes
+> POST /api/app-catalog/notes/install {}
+stderr:
+  installing notes...
+  notes is published by Someone, key ed25519:77; this Space does not trust them yet.
+  run again with --trust to trust this publisher
+exit 1
+
+## install --ref with a slash still names a catalog app
+$ space app install --ref feature/x notes
+> POST /api/app-catalog/notes/install {"ref":"feature/x","from":"source"}
+stdout:
+  notes 1.2.0 installed from source (feature/x)
+stderr:
+  installing notes from source; building can take a few minutes...
+exit 0
+
+## install: trust required without the publisher is an error
+$ space app install notes
+> POST /api/app-catalog/notes/install {}
+stderr:
+  installing notes...
+  space: app install: 403: no publisher
+exit 1
+
+## install: another refusal
+$ space app install notes
+> POST /api/app-catalog/notes/install {}
+stderr:
+  installing notes...
+  space: app install: 404: no app notes in the catalog
+exit 1
+
+## upgrade NAME: the new release
+$ space app upgrade notes
+> POST /api/app-catalog/notes/upgrade {}
+stdout:
+  notes 1.2.0 upgraded from package
+  its source is /srv/space/app-src/notes; change it there, then: space app build notes
+stderr:
+  upgrading notes...
+exit 0
+
+## upgrade --package
+$ space app upgrade notes --package
+> POST /api/app-catalog/notes/upgrade {"from":"package"}
+stdout:
+  notes 1.2.0 upgraded from package
+stderr:
+  upgrading notes...
+exit 0
+
+## upgrade: changed source kept
+$ space app upgrade notes
+> POST /api/app-catalog/notes/upgrade {}
+stdout:
+  notes 1.2.0 upgraded from package
+  /srv/space/app-src/notes is yours and was left as it is; the release's source was not copied
+stderr:
+  upgrading notes...
+exit 0
+
+## upgrade --replace-source: changed source moved aside
+$ space app upgrade notes --replace-source
+> POST /api/app-catalog/notes/upgrade {"replaceSource":true}
+stdout:
+  notes 1.2.0 upgraded from package
+  your changed source was moved to /srv/space/app-src/notes.mine-1
+  its source is /srv/space/app-src/notes; change it there, then: space app build notes
+stderr:
+  upgrading notes...
+exit 0
+
+## upgrade: the source was changed here
+$ space app upgrade notes
+> POST /api/app-catalog/notes/upgrade {}
+stderr:
+  upgrading notes...
+  app-src/notes has changes of its own
+  keep yours: space app build notes    take the release: space app upgrade notes --replace-source
+exit 1
+
+## upgrade --source: the source was changed here, no hint
+$ space app upgrade notes --source
+> POST /api/app-catalog/notes/upgrade {"from":"source"}
+stderr:
+  upgrading notes from source; building can take a few minutes...
+  409
+exit 1
+
+## upgrade: --operation-id is for a package file only
+$ space app upgrade notes --operation-id x
+stderr:
+  space: unknown option --operation-id
+  usage: space app upgrade NAME [--source|--package] [--replace-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+exit 2
+
+## upgrade: trusted on the terminal
+$ space app upgrade notes
+> POST /api/app-catalog/notes/upgrade {}
+> POST /api/app-catalog/notes/upgrade {"trust":true}
+stdout:
+  notes 1.2.0 upgraded from package
+stderr:
+  upgrading notes...
+  notes is published by Eric Z Lab (https://ericz.example), key ed25519:4f2a; this Space does not trust them yet.
+  Trust Eric Z Lab and upgrade notes? [y/N] y
+exit 0
+
+## install FILE goes to the package installer
+$ space app install ./missing.spaceapp
+stderr:
+  space: app install: ENOENT: no such file or directory, open '/nonexistent/space-cli-cwd/missing.spaceapp'
+exit 1

@@ -8,14 +8,14 @@
 
 - one per core, at most 16; `--jobs N` or `AI_SPACE_TEST_JOBS` sets it;
 - the slowest files of the last run first (`node_modules/.cache/ai-space-test/times.json`);
-- each with its own temporary folder (TMPDIR; TEMP and TMP on Windows) and HOME in it, removed when the file ends;
+- each with its own temporary folder (TMPDIR) and HOME in it, removed when the file ends; on Windows only the HOME, since Git Bash maps `/tmp` to the TEMP of the first MSYS process and keeps it while any lives, so a per-file TEMP that was removed broke every later `bash`;
 - path filters as `bun test` takes them, and `bun test` flags passed to every file (`bun run test src/space/bus --timeout 20000`);
 - a failing file's whole output, then a summary with the slowest files; exit code 1 on any failure;
 - a file still running after 2 minutes is stopped and failed (`--file-timeout <seconds>`), so a hung one cannot hold CI.
 
 `bun run test:serial` is the plain single-process `bun test`; `bun test ./path/file.test.ts` stays the quick way to run one file.
 
-A test file therefore runs beside others. It takes a port with `port: 0` and `hostname: "127.0.0.1"` (a server on every address can share its port with another process's `127.0.0.1` listener, and fetches then reach the wrong one), keeps its files in its own `mkdtemp` directory, and waits for events rather than for fixed times that a loaded machine stretches. A file that cannot runs alone after the others: add it to `SERIAL` in `scripts/test.ts` with the reason, and the one system that needs it if only one does. Today only `src/space/runtimes/codex-cli.test.ts`, on Windows: its SSH-path cases run their command through Git Bash, which exited 1 now and then beside other test processes on the 4-core runner.
+A test file therefore runs beside others. It takes a port with `port: 0` and `hostname: "127.0.0.1"` (a server on every address can share its port with another process's `127.0.0.1` listener, and fetches then reach the wrong one), keeps its files in its own `mkdtemp` directory, and waits for events rather than for fixed times that a loaded machine stretches. A file that cannot runs alone after the others: add it to `SERIAL` in `scripts/test.ts` with the reason, and the one system that needs it if only one does (the list is empty).
 
 ## The temporary home
 
@@ -27,3 +27,18 @@ Tests start services, write units and sweep them; run with the real home they ha
 - The command line is read back with `sysctl KERN_PROCARGS2` on macOS and `/proc/self/cmdline` on Linux. Windows has no way here, so there the preload changes its own process's variables only; use `bun run test`, whose files all start hermetic.
 
 So no test reaches this user's `~/.ai-space`, `~/Library/LaunchAgents` or `~/.config/systemd/user`. `scripts/test-home.test.ts` proves it with a nested `bun test` started with a fake real home. Scripts that are not `bun test` (the Electron client's harnesses, an archive's installer) still need a temporary HOME given by hand.
+
+## Golden files
+
+Output that a person or another program reads is pinned whole, in a checked-in file a reviewer reads as it is, rather than by a few `toContain` lines:
+
+- **CLI transcripts.** `src/cli/<noun>.test.ts` runs each verb's real body through `run` against a scripted Server (`goldenFile` in `src/cli/testing-golden.ts`) and compares the transcript with its section of `src/cli/__golden__/<noun>.txt`: the command line, each request (`> METHOD path body`, with the token when it is not the operator's), stdout, stderr and the exit code. The clock stands at 2026-03-01 12:00 UTC, temporary paths read `<home>`, and what differs between machines (sizes of an archive, durations, a minted token) is masked. A section no case produced fails the file.
+- **Generated files.** `expectGolden` (`src/space/testing-golden.ts`) compares a whole generated file (the Server's systemd unit and LaunchAgent, an app's unit, LaunchAgent and env file, the `space.yaml` of `space app new`) with its copy in `__golden__/` beside the test.
+
+After a deliberate change, write them again and read the diff, which is what a user or a machine would see change:
+
+```bash
+bun run test:golden src/cli src/space/service.test.ts   # or any test files that use them
+```
+
+(`SPACE_TEST_UPDATE_GOLDEN=1 bun test <files>`; the variable passes the temporary home's filter, as every `SPACE_TEST_*` does.)

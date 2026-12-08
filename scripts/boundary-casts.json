@@ -25,6 +25,7 @@
   "release/smoke.ts": 2,
   "scripts/boundaries.ts": 1,
   "scripts/deploy.ts": 1,
+  "scripts/mutate.ts": 3,
   "scripts/sync-model-watch-prices.ts": 1,
   "scripts/test.ts": 1,
   "skills/app-fix/cdp.ts": 1,

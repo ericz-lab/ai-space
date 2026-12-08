@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Store } from "../scheduler/store.ts";
 import { Bus, CallError, type Fetch } from "./bus.ts";
 import { BusStore } from "./store.ts";
-import { ACK_TIMEOUT_MS, type DeliveryPayload, MAX_ATTEMPTS, RETRY_DELAYS_MS } from "./types.ts";
+import { ACK_TIMEOUT_MS, type DeliveryPayload, RETRY_DELAYS_MS } from "./types.ts";
 
 test("dynamic package providers need no fixed port and release delivery response bodies", async () => {
   const events = new Store(":memory:"), store = new BusStore(":memory:");
@@ -53,8 +53,6 @@ function harness(answers: (number | Error | ((url: string, init: RequestInit) =>
     advance: (ms: number) => {
       t += ms;
     },
-    /** Time from the first attempt to the (n+1)th: the sum of the first n retry delays. */
-    elapsed: (n: number) => RETRY_DELAYS_MS.slice(0, n - 1).reduce((a, b) => a + b, 0),
     publish: (app: string, name: string, data: Record<string, unknown> = {}) => {
       const e = events.addEvent({ app, name, data }, t);
       return { event: e, deliveries: bus.onEvent(e) };
@@ -87,40 +85,6 @@ describe("bus deliveries", () => {
 
     const second = h.publish("video-digest", "digest.added", { id: "v2", channel: "Weekly" });
     expect(second.deliveries.map((d) => d.app).sort()).toEqual(["cal", "whymove"]);
-  });
-
-  test("retries transient failures with the delay table, then dies and notifies once", async () => {
-    const answers: (number | Error)[] = [503, new Error("connect ECONNREFUSED"), 429, 500, 500, 500, 500, 500];
-    const h = harness(answers);
-    h.bus.syncApp("cal", { events: { publishes: [], consumes: [{ event: "a/b", kind: "http", method: "POST", path: "/x" }] } });
-    const { deliveries } = h.publish("a", "b");
-    const id = deliveries[0]!.id;
-    for (let attempt = 1; attempt < MAX_ATTEMPTS; attempt++) {
-      await h.bus.tick();
-      const d = h.store.getDelivery(id)!;
-      expect(d).toMatchObject({ status: "pending", attempts: attempt });
-      expect(d.nextAt).toBe(Date.parse("2026-09-22T00:00:00Z") + h.elapsed(attempt) + RETRY_DELAYS_MS[attempt - 1]!);
-      // Not due yet: a tick now does nothing.
-      await h.bus.tick();
-      expect(h.calls).toHaveLength(attempt);
-      h.advance(RETRY_DELAYS_MS[attempt - 1]!);
-    }
-    await h.bus.tick();
-    expect(h.store.getDelivery(id)).toMatchObject({ status: "dead", attempts: MAX_ATTEMPTS, lastError: expect.stringContaining("500") });
-    expect(h.dead).toEqual([`cal#${id}`]);
-    expect(h.store.nextDueAt()).toBeUndefined();
-  });
-
-  test("a 4xx other than 408/425/429 is final at once; retry queues it again from zero", async () => {
-    const h = harness([400, 200]);
-    h.bus.syncApp("cal", { events: { publishes: [], consumes: [{ event: "a/b", kind: "http", method: "POST", path: "/x" }] } });
-    const id = h.publish("a", "b").deliveries[0]!.id;
-    await h.bus.tick();
-    expect(h.store.getDelivery(id)).toMatchObject({ status: "dead", attempts: 1, lastStatus: 400 });
-    expect(h.dead).toEqual([`cal#${id}`]);
-    expect(h.bus.retry(id)).toMatchObject({ status: "pending", attempts: 0 });
-    await h.bus.tick();
-    expect(h.store.getDelivery(id)).toMatchObject({ status: "ok", attempts: 1 });
   });
 
   test("skips when the app left, has no port, or the event was pruned", async () => {

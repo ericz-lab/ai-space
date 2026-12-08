@@ -109,7 +109,7 @@ Service designs:
 
 Engineering notes on work done: what was measured, what was changed and why.
 
-`ios-scroll-performance.md` (the iPhone launcher's dropped frames on widget cards), `web-chat-parity.md` (a review of chat behaviour across the native Mac client, since removed, and the web panel).
+`ios-scroll-performance.md` (the iPhone launcher's dropped frames on widget cards), `web-chat-parity.md` (a review of chat behaviour across the native Mac client, since removed, and the web panel), `mutation-testing.md` (how to run `bun run mutate` and read its output).
 
 ### release/
 
@@ -135,6 +135,8 @@ Design in `docs/prices.md`.
 `test.ts` (`bun run test`: the test files across worker processes), `test-home.ts` (the test preload: every `bun test` with a temporary home), `test-env.ts` (what a hermetic test environment is), `test-home.test.ts` with `fixtures/home-probe.ts` (the guard proved from outside); docs/testing.md.
 
 The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (`bun run boundaries`: the import rules between the repository's parts, on the TypeScript parser; tested in `boundaries.test.ts`), `boundary-casts.ts` (`bun run boundary-casts`: no file gains an unchecked cast of parsed data, `JSON.parse(s) as T` and the like, over its count in `boundary-casts.json`, a baseline that only goes down; `--update` lowers it, `--list` prints every cast; tested in `boundary-casts.test.ts`) and `local-iso-slice.grit` (a Biome rule for docs/time.md, loaded by `biome.jsonc`). Biome's config is `biome.jsonc` and knip's `knip.jsonc`, at the root.
+
+`mutate.ts` (`bun run mutate`: mutation testing, docs/dev/mutation-testing.md) with `mutate/`: `mutators.ts` (the mutation sites of a file on its syntax tree), `typecheck.ts` (whether a mutant still compiles), `graph.ts` (the import graph and the tests that reach a file), `planner.ts` (each file's sample, in a worker thread), `runner.ts` (scratch copies and one `bun test` per mutant), `report.ts` (scores and per-case kill counts), `focus.ts` (the second look at a case that killed nothing), and their tests.
 
 `agents-map.test.ts` keeps AGENTS.md's Repository Map and this file in step with the tree, and AGENTS.md under its size limit. `verify-space.test.ts` imports the verify-space skill's tests so the root `bun test` runs them.
 
@@ -169,7 +171,8 @@ Tests sit next to the code they test and are named `*.test.ts`.
 - `client.ts` (URL and token resolution, fetch, JSON and SSE readers)
 - `output.ts` (tables, relative times, formatters)
 - `common.ts` (task lookup, schedule text, JSON bodies, confirmations), one file per noun (`status.ts`, `app.ts` with `newapp.ts` and `deploy.ts`, `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `peer.ts`, `delegate.ts` (`space delegate`, from a Director turn), `orders.ts` (`space orders import`, `space orders schedule`), `connection.ts` (package connections and grants), `catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults`, `service.ts` for `service` (ai-space's own background service), `upgrade`, `uninstall` and `open`, `completion.ts`)
-- `testing.ts` (the scripted-fetch runner the tests use).
+- `testing.ts` (the scripted-fetch runner the tests use); `testing-golden.ts` (golden transcripts: a verb's whole body run against a scripted Server, compared with `__golden__/<noun>.txt`, docs/testing.md#golden-files).
+- `__golden__/` holds those transcripts, one file per noun's test (`router.txt`, `catalog.txt`, `backup.txt`, `model.txt`, `task.txt`, `app.txt`), and the files `app new` writes (`newapp-space.yaml`, `newapp-files.txt`).
 
 Every verb calls a route of the running ai-space; only the ones that must work with it down touch the disk.
 
@@ -186,6 +189,10 @@ One directory per service.
 `guide.ts` generates the workspace `AGENTS.md` (template with a "This machine" section from `SPACE_NAME`, hostname, user and workspace path, plus the operator's `AGENTS.local.md`, written once) and links `CLAUDE.md` to it, on boot, `init` and each workspace sync, for sessions of any agent tool started by hand there.
 
 `decode.ts` is the decoder kit for data that crosses a trust boundary (request bodies, other machines' answers, files people edit, CLI output): composable decoders that take `unknown`, return typed values and throw a `DecodeError` naming the source and the path; `decode(json, decoder, source)` parses and decodes in one step, `bodyFields` reads a JSON body's fields. Pure, so the panel may import it.
+
+`testing-gen.ts` is for tests only: a seeded PRNG and `checkSequences`, which runs generated operation sequences against a model and the real code and shrinks a failing one; CI runs fixed seeds, `SPACE_TEST_SEEDS=N` runs seeds 1..N.
+
+`testing-golden.ts` is for tests only: `expectGolden` compares a generated file another program reads with its copy in `__golden__/` beside the test (`__golden__/ai-space.service` and `ai.space.server.plist` here, the unit and LaunchAgent `space service install` writes; `services/__golden__/`, `packages/__golden__/` for the apps' units and LaunchAgents).
 
 `testing.ts` is for tests only: what they need from the host and Windows gives differently (`removeTemp` for a scratch directory, `CAN_SYMLINK`, `WINDOWS`, `rejection` for a promise that settles on socket traffic, where `expect().rejects` would hang); a test of something Windows does not have skips itself there with a one-line reason.
 
@@ -228,7 +235,8 @@ Events and calls between apps (docs/events.md):
 - `consumers.ts` (external consumers: operator-made credentials stored as hashes, subscriptions, the call allowlist with body filters, revoke and rotate)
 - `prompt.ts` (the catalogue as a system-prompt section for agents)
 - `api.ts` (HTTP routes, the SSE stream, calls forwarded to a peer, `capabilityCaller`: one capability call here or on a peer, as the speech layer makes them)
-- `builtin.ts` (ai-space's own bus entry `space`: its events and the in-process capture target `space/order`).
+- `builtin.ts` (ai-space's own bus entry `space`: its events and the in-process capture target `space/order`)
+- `bus.model.test.ts` checks the bus against a reference model: seeded sequences of syncs, consumers, events, prunes, stream connects and acks, retries, http answers and clock steps, compared after every step (`SPACE_TEST_SEEDS=N` explores N seeds).
 
 ### src/space/chat/
 
@@ -528,7 +536,8 @@ Design notes in `docs/scheduler.md`.
 - `launchd.ts` (`launchctl` with an injectable runner, waits for a job's process group on stop, log files and their rotation)
 - `schtasks.ts` (Windows: ai-space's own service as a Task Scheduler task started at logon, its launcher and `schtasks.exe` with an injectable runner; it supervises no app yet)
 - `supervisor.ts` (reconciles each app's unit with its manifest on every sync, removal, conflicts with the operator's units, hand-over)
-- `api.ts` (`GET`/`POST /api/apps/:app/service`).
+- `api.ts` (`GET`/`POST /api/apps/:app/service`)
+- `testing-systemd.ts` (the in-memory systemd behind `Systemctl` the supervisor tests drive); `supervisor.test.ts` checks the supervisor as a state machine, every world reachable from four starts to a depth of 8, with the contract checked on each step and a way back to running from each.
 
 ### src/space/shortcuts/
 
@@ -644,7 +653,7 @@ The apps a space comes with (`SPACE_DEFAULT_APPS`: cloned by `init`, their insta
 
 ### src/space/host-fs.ts
 
-File operations whose guarantees differ by host: moving a staged directory to a destination that must be absent (`renameToAbsent`), making a directory's entries durable (`syncDirectory`), and whether a file's mode can agree with a recorded executable flag (`executableAgrees`; Windows keeps no such bit).
+File operations whose guarantees differ by host: moving a staged directory to a destination that must be absent (`renameToAbsent`), making a directory's entries durable (`syncDirectory`), replacing a file by rename (`replaceFileSync`; Windows refuses while another handle is open, so it is tried again for up to two seconds), and whether a file's mode can agree with a recorded executable flag (`executableAgrees`; Windows keeps no such bit).
 
 ### src/space/host-tools.ts
 

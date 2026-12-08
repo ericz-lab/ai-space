@@ -28,12 +28,7 @@ const SYSTEM_TMP = process.env.AI_SPACE_TEST_SHARED_TMP || tmpdir();
  * Files that must not run beside others, each with the reason and, when only one system needs it,
  * that system. They run after the parallel part, one at a time.
  */
-export const SERIAL: Record<string, { reason: string; only?: NodeJS.Platform }> = {
-  // Its SSH-path cases run the remote command through Git Bash (`bash -lc`). On the 4-core Windows runner,
-  // beside other test processes, that shell exited 1 in two of five runs, a different case each time
-  // (the image archive, the web tool list); never alone, never on Linux or macOS.
-  "src/space/runtimes/codex-cli.test.ts": { reason: "Git Bash's remote command fails now and then under load", only: "win32" },
-};
+export const SERIAL: Record<string, { reason: string; only?: NodeJS.Platform }> = {};
 
 /** Whether `file` runs alone here. */
 function serialHere(file: string): boolean {
@@ -111,7 +106,7 @@ function removeDir(dir: string): void {
   }
 }
 
-/** One file in a `bun test` process of its own, with a home and a temporary folder of its own. */
+/** One file in a `bun test` process of its own, with a home and (except on Windows) a temporary folder of its own. */
 async function runFile(file: string, flags: string[], base: string, timeoutMs: number): Promise<Result> {
   const dir = mkdtempSync(join(base, "w-"));
   // No name here starts with a letter of a backslash escape (\a, \t, \n, ...): on Windows a shell or
@@ -121,8 +116,13 @@ async function runFile(file: string, flags: string[], base: string, timeoutMs: n
   const home = join(tmp, "home");
   mkdirSync(home, { recursive: true });
   // AI_SPACE_TEST_SHARED_TMP: the system's temporary folder, for a cache meant to outlive the run (macos.test.ts).
-  const env: Record<string, string | undefined> = { ...process.env, TMPDIR: tmp, HOME: home, [MARK]: home, AI_SPACE_TEST_SHARED_TMP: SYSTEM_TMP };
-  if (process.platform === "win32") Object.assign(env, { TEMP: tmp, TMP: tmp, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local") });
+  const env: Record<string, string | undefined> = { ...process.env, HOME: home, [MARK]: home, AI_SPACE_TEST_SHARED_TMP: SYSTEM_TMP };
+  // Windows keeps the system's TEMP and TMP: Git Bash (MSYS) maps /tmp to the TEMP of the first MSYS
+  // process of the session and keeps that mapping while any MSYS process lives. A per-file TEMP, removed
+  // when the file ended, left every later bash (other files', even the runner's own git) with
+  // "could not find /tmp", and a remote command's `mkdir /tmp/...` failed.
+  if (process.platform === "win32") Object.assign(env, { USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local") });
+  else env.TMPDIR = tmp;
   // Output into a file, not a pipe: a process the test left behind can hold a pipe open after
   // `bun test` exits (seen on Windows), and reading it would then never end.
   const log = join(dir, "output.txt");
