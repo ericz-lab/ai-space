@@ -61,6 +61,10 @@ describe("hermeticEnv", () => {
     expect(env.USERPROFILE).toBe(join(tmpdir(), "h"));
     expect(env.APPDATA).toBe(join(tmpdir(), "h", "AppData", "Roaming"));
     expect(env.LOCALAPPDATA).toBe(join(tmpdir(), "h", "AppData", "Local"));
+    // The temporary folder stays the system's there: Git Bash keeps /tmp on the first MSYS process's TEMP.
+    const withTmp = hermeticEnv({ TEMP: "C:\\Temp", TMP: "C:\\Temp" }, join(tmpdir(), "h"), "win32", join(tmpdir(), "t"));
+    expect([withTmp.TEMP, withTmp.TMP, withTmp.TMPDIR]).toEqual(["C:\\Temp", "C:\\Temp", undefined]);
+    expect(hermeticEnv({}, "/tmp/h", "linux", "/tmp/t").TMPDIR).toBe("/tmp/t");
   });
 
   test("hermetic only with the mark on a temporary home and nothing that leads out", () => {
