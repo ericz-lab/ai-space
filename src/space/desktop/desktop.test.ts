@@ -529,6 +529,22 @@ describe("through a hub", () => {
     ]);
   });
 
+  test("each peer carries the link it is reached over, when one is known", async () => {
+    const asked: string[] = [];
+    const listing = async (link: (peer: string) => "mesh-direct" | "mesh-relay" | "hub" | undefined) => {
+      const routes = createDesktopRoutes({ service: hubService, name: "hub", hub: peers, link });
+      const get = routes["/api/desktop"] as { GET: (req: Request) => Promise<Response> };
+      return (await j(await get.GET(new Request("http://hub.test/api/desktop")))).machines as Record<string, unknown>[];
+    };
+    expect(await listing((p) => { asked.push(p); return "mesh-relay"; })).toEqual([
+      { name: "hub", enabled: false, health: "ok" },
+      { name: "david", peer: "david", enabled: true, health: "ok", link: "mesh-relay" },
+    ]);
+    expect(asked).toEqual(["david"]);
+    // Not known (an incoming connection, a mesh node not reported now): no field, not a guess.
+    expect((await listing(() => undefined))[1]).not.toHaveProperty("link");
+  });
+
   test("a session on the peer, bridged by the hub, starts at the channel's bitrate", async () => {
     writeFileSync(logFile, "");
     expect((await post(hub, "/api/peers/david/desktop/sessions", { origin: hub })).status).toBe(401);

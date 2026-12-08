@@ -32,9 +32,18 @@ type Req = Request & { params: Record<string, string> };
 type Handler = (req: Req, server: Server<WsData>) => Response | undefined | Promise<Response | undefined>;
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST" | "DELETE", Handler>>>;
 
-export type DesktopMachine = { name: string; peer?: string; enabled: boolean; health: "ok" | "down" };
+/** How a peer's screen travels from here: over the mesh, direct or relayed, or through a public origin. */
+export type DesktopLink = "mesh-direct" | "mesh-relay" | "hub";
 
-export type DesktopApiOptions = { service: DesktopService; name: string; hub?: PeerHub };
+export type DesktopMachine = { name: string; peer?: string; enabled: boolean; health: "ok" | "down"; link?: DesktopLink };
+
+export type DesktopApiOptions = {
+  service: DesktopService;
+  name: string;
+  hub?: PeerHub;
+  /** How a peer is reached (mesh/link.ts `createLinkOf`), undefined when not known; absent without a mesh. */
+  link?: (peerName: string) => DesktopLink | undefined;
+};
 
 export function createDesktopRoutes(opts: DesktopApiOptions): Routes {
   const { service, hub } = opts;
@@ -53,7 +62,10 @@ export function createDesktopRoutes(opts: DesktopApiOptions): Routes {
 
   const machines = (): DesktopMachine[] => [
     { name: opts.name, enabled: service.enabled, health: "ok" },
-    ...(hub?.status().map((s) => ({ name: s.name, peer: s.name, enabled: hub.get(s.name)?.snapshot?.desktop === true, health: s.health })) ?? []),
+    ...(hub?.status().map((s): DesktopMachine => {
+      const link = opts.link?.(s.name);
+      return { name: s.name, peer: s.name, enabled: hub.get(s.name)?.snapshot?.desktop === true, health: s.health, ...(link ? { link } : {}) };
+    }) ?? []),
   ];
 
   const routes: Routes = {

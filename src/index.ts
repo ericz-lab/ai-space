@@ -70,6 +70,7 @@ import { guardHosts, hostRules, localViewer } from "./space/hosts.ts";
 import { createMeshRoutes } from "./space/mesh/api.ts";
 import { MeshListener, type MeshRoutes } from "./space/mesh/listener.ts";
 import { MeshReader } from "./space/mesh/status.ts";
+import { createLinkOf } from "./space/mesh/link.ts";
 import { AUTH_PUBLIC, AUTH_SELF, AuthService, AuthStore, composeRoutes, createAuthRoutes, ensureOperatorToken, gateRoutes } from "./space/auth/index.ts";
 import { ShortcutStore, Shortcuts, createShortcutRoutes } from "./space/shortcuts/index.ts";
 import { settleWorkingDirectory } from "./space/host-fs.ts";
@@ -797,7 +798,14 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const terminalRoutes = createTerminalRoutes({ service: terminal, name: config.name, hub: peers });
   // This machine's screen, opt-in like the terminal (docs/desktop.md); offered to a hub while enabled here.
   const desktop = new DesktopService({ config: config.desktop, dataDir: ws.data, store: new DesktopStore(store.db), env });
-  const desktopRoutes = createDesktopRoutes({ service: desktop, name: config.name, hub: peers });
+  // A peer's link (mesh direct or relayed, or through the hub) from the mesh status as last read; reading it here
+  // also starts a fresh read (at most one per ten seconds) for the next listing.
+  const peerLink = createLinkOf({
+    peer: (name) => peers.get(name)?.config,
+    connection: (id) => packageConnections.get(id),
+    mesh: () => { void mesh.status(); return mesh.cached(); },
+  });
+  const desktopRoutes = createDesktopRoutes({ service: desktop, name: config.name, hub: peers, link: peerLink });
 
   // This Space as a peer (docs/peers.md): the same /api/peer/* handlers behind SPACE_HUB_TOKEN over HTTPS and behind a
   // connection's scopes over its channel. Packages stay out of both: a connection shares them by its own app grant.

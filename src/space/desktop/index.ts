@@ -1,4 +1,4 @@
-export { DESKTOP_PASSPHRASE_HEADER, DESKTOP_PATH_HEADER, createDesktopRoutes, type DesktopApiOptions, type DesktopMachine } from "./api.ts";
+export { DESKTOP_PASSPHRASE_HEADER, DESKTOP_PATH_HEADER, createDesktopRoutes, type DesktopApiOptions, type DesktopLink, type DesktopMachine } from "./api.ts";
 export { loadDesktopConfig, parseBitrate, type DesktopConfig, type DesktopLoad, type DesktopMode } from "./config.ts";
 export { ENCODERS, LINUX_HELPER, probeHost, startHelper, type HelperHandle, type HelperOptions, type HostProbe } from "./helper.ts";
 export { HEADER_BYTES, KIND_PICTURE, KIND_VIDEO, codecFromAnnexB, decodeFrame, encodeFrame, type DesktopPath, type Frame, type HostMessage, type Quality, type ViewerMessage } from "./protocol.ts";

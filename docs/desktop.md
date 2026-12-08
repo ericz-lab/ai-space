@@ -209,7 +209,7 @@ What the desktop does not do: record, screenshot, transfer files, read the clipb
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/desktop` | status (enabled, what is missing, modes, encoder, limits, view-only, passphrase set, `platform`, `locked` true, false or null for unknown, `unlock`, `qualities`), the machines with their `enabled` and health, open sessions (with their quality), recent audit rows |
+| `GET /api/desktop` | status (enabled, what is missing, modes, encoder, limits, view-only, passphrase set, `platform`, `locked` true, false or null for unknown, `unlock`, `qualities`), the machines with their `enabled` and health and, for a peer, `link` when known (`mesh-direct`, `mesh-relay` or `hub`, from the mesh status and the peer's connection: [mesh.md](mesh.md)), open sessions (with their quality), recent audit rows |
 | `POST /api/desktop/sessions` | `{ quality? }` → `{ id, ticket, expiresIn, modes, quality }`; `x-desktop-passphrase` when set; same-origin. Through a peer the body is forwarded unchanged |
 | `DELETE /api/desktop/sessions/:id` | end a session; same-origin |
 | `GET /api/desktop/ws?ticket=` | the session's socket; same-origin, ticket redeemed once |
