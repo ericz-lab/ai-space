@@ -17,6 +17,8 @@ export type ScreenLock = {
   /** Unlock and wait until the session says it is unlocked; false when it did not within a few seconds. */
   unlock(): Promise<boolean>;
   lock(): Promise<void>;
+  /** Whether `lock()` locks anything here: false where there is no lock to drive (macOS, Windows). */
+  canLock: boolean;
 };
 
 /** One command's exit code and stdout; null code = it could not run or timed out. */
@@ -26,6 +28,7 @@ export const NO_SCREEN_LOCK: ScreenLock = {
   state: async () => null,
   unlock: async () => false,
   lock: async () => {},
+  canLock: false,
 };
 
 const RUN_TIMEOUT_MS = 3000;
@@ -78,6 +81,7 @@ export function linuxScreenLock(o: LinuxScreenLockOptions = {}): ScreenLock {
   };
 
   return {
+    canLock: true,
     async state() {
       try {
         const s = await find();

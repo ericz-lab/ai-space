@@ -78,6 +78,8 @@ describe("the screen lock over loginctl", () => {
 
   test("other systems have no lock to read", async () => {
     expect(screenLockFor("darwin")).toBe(NO_SCREEN_LOCK);
+    expect(NO_SCREEN_LOCK.canLock).toBe(false);
+    expect(screenLockFor("linux").canLock).toBe(true);
     expect(await NO_SCREEN_LOCK.state()).toBeNull();
   });
 });

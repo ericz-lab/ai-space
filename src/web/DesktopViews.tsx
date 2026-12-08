@@ -16,6 +16,7 @@ import {
   connectable,
   encoderName,
   fmtRate,
+  offersLock,
   osOf,
   pictureSize,
   reasonKey,
@@ -468,6 +469,7 @@ export function DesktopSession(p: SessionProps) {
           away={barAway}
           fullscreen={p.fullscreen}
           reconnecting={p.reconnecting}
+          canLock={offersLock(p.machine.status)}
           initialCollapsed={p.initialCollapsed}
           onQuality={p.onQuality}
           onMode={p.onMode}
@@ -586,6 +588,8 @@ type ToolbarProps = {
   away: boolean;
   fullscreen: boolean;
   reconnecting: boolean;
+  /** The host can lock its screen (`offersLock`); without it the lock button is not shown. */
+  canLock?: boolean;
   initialCollapsed?: boolean;
   onQuality: (q: Quality) => void;
   onMode: (m: "video" | "pictures") => void;
@@ -629,7 +633,9 @@ export function DesktopToolbar(p: ToolbarProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const info = p.info;
-  const open = info?.state === "open";
+  // The host says whether it takes input in `ready` (which also sets the mode), not when the socket opens:
+  // between the two (a reconnect, a screen being unlocked) nothing is known yet, so nothing is claimed.
+  const open = info?.state === "open" && !!info.mode;
   const hostViewOnly = open && !info.input;
   const viewOnly = p.prefs.viewOnly || hostViewOnly;
   const inputAllowed = open && !viewOnly;
@@ -682,7 +688,7 @@ export function DesktopToolbar(p: ToolbarProps) {
           <BarButton icon="display" label={t("desk.display")} menu expanded={p.menu === "display"} btnRef={displayBtn} onClick={() => toggle("display")} />
           <BarButton icon="keyboard" label={t("desk.keyboard")} menu expanded={p.menu === "keyboard"} btnRef={keysBtn} disabled={!inputAllowed} onClick={() => toggle("keyboard")} />
           <BarButton icon="eye" label={hostViewOnly ? t("desk.viewOnlyHost") : t("desk.viewOnly")} pressed={viewOnly} disabled={hostViewOnly || !open} onClick={() => p.onPrefs({ ...p.prefs, viewOnly: !p.prefs.viewOnly })} />
-          {inputAllowed && <BarButton icon="lock" label={t("desk.lockAndEnd")} onClick={p.onLock} />}
+          {inputAllowed && p.canLock && <BarButton icon="lock" label={t("desk.lockAndEnd")} onClick={p.onLock} />}
           <BarButton icon={p.fullscreen ? "shrink" : "expand"} label={p.fullscreen ? t("desk.exitFullscreen") : t("desk.fullscreen")} onClick={p.onFullscreen} />
           <BarButton
             icon="up"

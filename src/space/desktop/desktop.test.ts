@@ -21,7 +21,7 @@ const PROBE = { capture: true, source: "portal" as const, encoder: "x264enc", mi
 const quiet = () => {};
 
 /** A screen lock that remembers what was asked of it; never loginctl, whatever machine runs the tests. */
-function fakeScreen(o: { locked?: boolean; unlockOk?: boolean; unlockMs?: number } = {}) {
+function fakeScreen(o: { locked?: boolean; unlockOk?: boolean; unlockMs?: number; canLock?: boolean } = {}) {
   const calls: string[] = [];
   let locked = o.locked ?? false;
   const screen: ScreenLock = {
@@ -37,6 +37,7 @@ function fakeScreen(o: { locked?: boolean; unlockOk?: boolean; unlockMs?: number
       calls.push("lock");
       locked = true;
     },
+    canLock: o.canLock ?? true,
   };
   return { screen, calls, isLocked: () => locked };
 }
@@ -427,6 +428,28 @@ describe("a locked screen, paste and the bitrate", () => {
       expect(w.service.list()).toHaveLength(1);
     } finally {
       w.stop();
+    }
+  });
+
+  test("a host that cannot lock its screen says so and does not end a session as locked", async () => {
+    const fake = fakeScreen({ locked: false, canLock: false });
+    const h = host(logFile, dir, { screen: fake.screen });
+    try {
+      expect(h.service.status().lockable).toBe(false);
+      const { v } = await h.open();
+      await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+      v.send({ type: "lock" });
+      await Bun.sleep(100);
+      expect(fake.calls).not.toContain("lock");
+      expect(h.service.list()).toHaveLength(1);
+    } finally {
+      h.stop();
+    }
+    const linux = host(logFile, dir, { screen: fakeScreen().screen });
+    try {
+      expect(linux.service.status().lockable).toBe(true);
+    } finally {
+      linux.stop();
     }
   });
 

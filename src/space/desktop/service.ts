@@ -48,6 +48,8 @@ export type DesktopStatus = {
   locked: boolean | null;
   /** A session unlocks a locked screen (SPACE_DESKTOP_UNLOCK). */
   unlock: boolean;
+  /** The viewer's "lock and disconnect" locks this host's screen (Linux); elsewhere it is not offered. */
+  lockable: boolean;
   qualities: Quality[];
 };
 
@@ -188,6 +190,7 @@ export class DesktopService {
       supported: hostSupported(this.opts.platform ?? process.platform),
       locked: this.lockReading?.locked ?? null,
       unlock: c.unlock,
+      lockable: this.screen.canLock,
       qualities: QUALITIES,
     };
   }
@@ -505,7 +508,8 @@ export class DesktopService {
         return;
       }
       case "lock":
-        if (this.opts.config.viewOnly) return;
+        // Where nothing can lock the screen, ending the session as "locked by the viewer" would be a lie.
+        if (this.opts.config.viewOnly || !this.screen.canLock) return;
         // Locked on purpose: nothing for the last session's end to lock again.
         this.weUnlocked = false;
         this.lockReading = undefined;

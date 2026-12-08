@@ -30,6 +30,8 @@ export type DeskStatus = {
   supported?: boolean;
   locked?: boolean | null;
   unlock?: boolean;
+  /** The host can lock its screen for the viewer (Linux); absent from an older host, which offered it on Linux only in effect. */
+  lockable?: boolean;
   qualities?: Quality[];
   machines: Machine[];
   recent?: DeskRecord[];
@@ -146,6 +148,9 @@ export function isMacViewer(nav: { platform?: string; userAgent?: string; userAg
   if (p) return /^mac/i.test(p);
   return /Macintosh|Mac OS X/.test(nav.userAgent ?? "");
 }
+
+/** Whether "lock and disconnect" is offered: the host says it can lock, or an older host without the field runs Linux. */
+export const offersLock = (status?: { lockable?: boolean; platform?: string } | null): boolean => (typeof status?.lockable === "boolean" ? status.lockable : status?.platform === "linux");
 
 /** Whether "⌘ as Ctrl" is offered: a Mac viewer on a host that is not a Mac (a host of unknown system too). */
 export const offersMetaAsCtrl = (macViewer: boolean, hostPlatform?: string): boolean => macViewer && hostPlatform !== "darwin";
