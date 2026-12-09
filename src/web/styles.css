@@ -4166,6 +4166,22 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .dp-checks .pass { color: var(--tone-positive); }
 .dp-checks .zero { color: var(--muted); }
 .dp-pr-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+/* develop/fix-ui: the checks by name */
+.dp-checklist { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--hairline); }
+.dp-check { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 5px 0; border-bottom: 1px solid var(--hairline); font-size: 12px; }
+.dp-check input { flex: none; margin: 0; width: 15px; height: 15px; }
+.dp-check-pad { flex: none; width: 15px; }
+.dp-check-mark { flex: none; width: 12px; text-align: center; font-weight: 700; color: var(--muted); }
+.dp-check.failing .dp-check-mark { color: var(--tone-negative); }
+.dp-check.pending .dp-check-mark { color: var(--tone-warning); }
+.dp-check.passing .dp-check-mark { color: var(--tone-positive); }
+.dp-check-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.dp-check-name { font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+label.dp-check-name { cursor: pointer; }
+.dp-check-text small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.dp-check.failing .dp-check-state { color: var(--tone-negative); font-weight: 600; }
+.dp-check-run { flex: none; color: var(--link); font-size: 12px; text-decoration: none; padding: 4px 2px; }
+.dp-check-run:hover { text-decoration: underline; }
 .dp-pr .chg-note { padding: 8px 0; border: 0; }
 @media (prefers-reduced-motion: reduce) { .dp-icon.spinning svg { animation: none; } .dp-chev, .dp-files .chg-files-chev { transition: none; } }
 @container develop (max-width: 1100px) { .dp-resize { display: none; } }
