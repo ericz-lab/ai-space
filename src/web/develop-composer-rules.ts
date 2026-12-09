@@ -142,6 +142,15 @@ export function readUsage(report: ContextReport, ev: Record<string, unknown>): C
     const window = num((own ?? Object.values(models)[0])?.contextWindow);
     return window ? { ...report, contextWindow: window } : report;
   }
+  // Codex (codex-live.ts): how full the context is as its app-server reported it, during the turn
+  // (`context_usage`) and on the result line (`context`); the window only when Codex named one.
+  const codex = ev.type === "system" && ev.subtype === "context_usage" ? ev : ev.type === "result" && ev.context && typeof ev.context === "object" ? (ev.context as Record<string, unknown>) : null;
+  if (codex) {
+    const tokens = num(codex.tokens);
+    const window = num(codex.window);
+    if (!tokens && !window) return report;
+    return { ...report, ...(tokens ? { contextTokens: tokens } : {}), ...(window ? { contextWindow: window } : {}) };
+  }
   if (ev.type === "system" && ev.subtype === "compact_boundary") {
     // After a compaction the next call reports the new size; until then the old one is not shown.
     const { contextTokens: _, ...rest } = report;

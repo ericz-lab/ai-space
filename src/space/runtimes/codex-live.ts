@@ -335,7 +335,19 @@ export class CodexLive implements LiveProcess {
     const last = breakdown(u?.last);
     const window = typeof u?.modelContextWindow === "number" && u.modelContextWindow > 0 ? u.modelContextWindow : undefined;
     this.tokens = { total, ...(last ? { last } : {}), ...(window ? { window } : {}) };
-    if (this.current) this.current.reported = true;
+    if (this.current) {
+      this.current.reported = true;
+      // How full the context is now, for the composer's ring while the turn runs (docs/develop.md#the-context-ring).
+      const context = this.context();
+      if (context) this.current.cb.onEvent(JSON.stringify({ type: "system", subtype: "context_usage", ...context }));
+    }
+  }
+
+  /** The context Codex last reported: its newest request's tokens, and the model's window when it named one. */
+  private context(): { tokens: number; window?: number } | undefined {
+    const now = this.tokens;
+    if (!now?.last) return undefined;
+    return { tokens: now.last.totalTokens || now.last.inputTokens + now.last.outputTokens, ...(now.window ? { window: now.window } : {}) };
   }
 
   /**
@@ -351,7 +363,8 @@ export class CodexLive implements LiveProcess {
       const d = (k: keyof TokenBreakdown) => Math.max(0, now.total[k] - t.base![k]);
       out.usage = { input_tokens: Math.max(0, d("inputTokens") - d("cachedInputTokens") - d("cacheWriteInputTokens")), cache_read_input_tokens: d("cachedInputTokens"), cache_creation_input_tokens: d("cacheWriteInputTokens"), output_tokens: d("outputTokens") };
     }
-    if (now.last) out.context = { tokens: now.last.totalTokens || now.last.inputTokens + now.last.outputTokens, ...(now.window ? { window: now.window } : {}) };
+    const context = this.context();
+    if (context) out.context = context;
     return out;
   }
 
