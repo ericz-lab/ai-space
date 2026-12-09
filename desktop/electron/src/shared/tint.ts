@@ -82,13 +82,16 @@ export function tintTone(hex: string): TintTone {
 }
 
 /**
- * The script that looks at a page for its colour: the `theme-color` meta that applies (its `media`
- * matched, the first one wins, as browsers do), and the computed `background-color` of `body`,
- * else of the root element; each drawn on a 1×1 canvas and read back, so any CSS colour (a name,
- * `oklch()`) answers as `rgb(r, g, b)` and anything not fully opaque as null. Answers
- * `[meta, background]`; never throws.
+ * The look at a page for its colour, as a function declaration the scripts below call: the
+ * `theme-color` meta that applies (its `media` matched, the first one wins, as browsers do), and the
+ * computed `background-color` of `body`, else of the root element; each drawn on a 1×1 canvas and
+ * read back, so any CSS colour (a name, `oklch()`) answers as `rgb(r, g, b)` and anything not fully
+ * opaque as null. When that background is fading (a CSS transition of `background-color` running on
+ * the element), it answers the colour the fade ends on and, third, the fade's rest as
+ * `[ms, easing]`, so the bar fades with the page instead of jumping to its first frame. Answers
+ * `[meta, background, fade]`; never throws.
  */
-export const TINT_PROBE_SCRIPT = `(() => { try {
+const LOOK = `function look() { try {
   const x = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   const rgb = (c) => {
     if (!x || !c) return null;
@@ -108,49 +111,88 @@ export const TINT_PROBE_SCRIPT = `(() => { try {
     meta = rgb(c);
     break;
   }
-  const bg = (e) => (e ? rgb(getComputedStyle(e).backgroundColor) : null);
-  return [meta, bg(document.body) || bg(document.documentElement)];
-} catch { return [null, null]; } })()`;
+  const fading = (e) => { try {
+    for (const a of e.getAnimations ? e.getAnimations() : []) {
+      if (a.transitionProperty !== "background-color" || a.playState !== "running" || !a.effect) continue;
+      const k = a.effect.getKeyframes();
+      const to = k.length ? rgb(k[k.length - 1].backgroundColor) : null;
+      const ms = a.effect.getComputedTiming().endTime - (Number(a.currentTime) || 0);
+      // A CSS transition's timing function is the effect's easing (its keyframes' are linear).
+      const t = a.effect.getTiming().easing;
+      const ease = t && t !== "linear" ? t : (k[0] && k[0].easing) || t || "";
+      if (to && ms > 0) return [to, [Math.round(ms), String(ease)]];
+    }
+  } catch {} return null; };
+  const bg = (e) => {
+    const c = e ? rgb(getComputedStyle(e).backgroundColor) : null;
+    if (!c) return null;
+    const f = fading(e);
+    return f || [c, null];
+  };
+  const page = bg(document.body) || bg(document.documentElement) || [null, null];
+  return [meta, page[0], page[1]];
+} catch { return [null, null, null]; } }`;
+
+/** The script that looks at a page for its colour (`LOOK`): answers `[meta, background, fade]`; never throws. */
+export const TINT_PROBE_SCRIPT = `(() => { ${LOOK}; return look(); })()`;
 
 /**
  * The script that waits for a page to change its colours by itself, with no navigation (an app's own
  * light/dark switch setting `data-theme` or a class on `<html>`): an expression answering a Promise
- * that resolves `true` the next time the page's colours may have changed, which is any attribute of
- * the root element or of `body` (class, data-theme, style…), the root gaining or losing a child
- * (`body` arriving), in `head` a `theme-color` meta or a `style` / `link` element added, removed or
- * changed, or the system's `prefers-color-scheme` turning. One watch per document, kept on a private
- * global: arming again resolves the earlier one `false` and replaces it, so observers never stack;
- * each watch disconnects once it resolves, so a page that keeps mutating costs nothing between
- * watches. Never throws (a failure answers `false`); with no `body` yet only the root is watched.
+ * that resolves with a look at the page (`LOOK`'s `[meta, background, fade]`) the next time its
+ * colours may have changed, which is any attribute of the root element or of `body` (class,
+ * data-theme, style…), the root gaining or losing a child (`body` arriving), in `head` a
+ * `theme-color` meta or a `style` / `link` element added, removed or changed, or the system's
+ * `prefers-color-scheme` turning. The look is taken in the page's next animation frame, after the
+ * page's own code for the change has run and before that frame is painted, so the bar is told the
+ * colour the page is about to show (a page that draws no frames, a tab behind another, is looked at
+ * 100 ms later instead). One watch per document, kept on a private global: arming again resolves the
+ * earlier one `false` and replaces it, so observers never stack; each watch disconnects once it sees
+ * a change, so a page that keeps mutating costs nothing between watches. Never throws (a failure
+ * answers `false`); with no `body` yet only the root is watched.
  */
 export const TINT_WATCH_SCRIPT = `(() => { try {
+  ${LOOK}
   const K = Symbol.for("ai-space.tint-watch");
   const before = window[K];
   if (before && typeof before.stop === "function") before.stop(false);
   return new Promise((resolve) => { try {
     let done = false;
+    let seen = false;
     const root = document.documentElement;
     const body = document.body;
     const head = document.head;
     const mq = typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null;
-    const look = (n) => !!n && n.nodeType === 1 && (n.localName === "style" || n.localName === "link" || (n.localName === "meta" && /^theme-color$/i.test(n.getAttribute("name") || "")));
+    const tag = (n) => !!n && n.nodeType === 1 && (n.localName === "style" || n.localName === "link" || (n.localName === "meta" && /^theme-color$/i.test(n.getAttribute("name") || "")));
     const counts = (r) => {
       if (r.target === root || r.target === body) return true;
-      if (look(r.target) || (r.target && look(r.target.parentNode))) return true;
-      for (const n of r.addedNodes || []) if (look(n)) return true;
-      for (const n of r.removedNodes || []) if (look(n)) return true;
+      if (tag(r.target) || (r.target && tag(r.target.parentNode))) return true;
+      for (const n of r.addedNodes || []) if (tag(n)) return true;
+      for (const n of r.removedNodes || []) if (tag(n)) return true;
       return false;
     };
-    const mo = new MutationObserver((records) => { for (const r of records) if (counts(r)) return stop(true); });
-    const onScheme = () => stop(true);
+    const mo = new MutationObserver((records) => { for (const r of records) if (counts(r)) return changed(); });
+    const onScheme = () => changed();
     const me = { stop: (v) => stop(v) };
+    function quiet() {
+      try { mo.disconnect(); } catch {}
+      try { if (mq) mq.removeEventListener("change", onScheme); } catch {}
+    }
     function stop(v) {
       if (done) return;
       done = true;
-      try { mo.disconnect(); } catch {}
-      try { if (mq) mq.removeEventListener("change", onScheme); } catch {}
+      quiet();
       if (window[K] === me) delete window[K];
       resolve(v);
+    }
+    function changed() {
+      if (done || seen) return;
+      seen = true;
+      quiet();
+      let ran = false;
+      const go = () => { if (ran) return; ran = true; stop(look()); };
+      try { requestAnimationFrame(go); } catch {}
+      setTimeout(go, 100);
     }
     window[K] = me;
     if (root) mo.observe(root, { attributes: true, childList: true });
@@ -160,10 +202,24 @@ export const TINT_WATCH_SCRIPT = `(() => { try {
   } catch { resolve(false); } });
 } catch { return false; } })()`;
 
-/** What the look answered, as `{ meta, page }` colours (`#rrggbb` or null each). */
-export function readTintProbe(answer: unknown): { meta: string | null; page: string | null } {
-  if (!Array.isArray(answer)) return { meta: null, page: null };
-  return { meta: parseTint(answer[0]), page: parseTint(answer[1]) };
+/** A fade the bar copies: how long it has left (ms) and its CSS easing. */
+export type TintFade = { ms: number; ease: string };
+
+/** The longest fade the bar copies; a longer one is cut to it. */
+const FADE_MAX_MS = 2000;
+/** Easings the bar takes from a page as they are (anything else fades with `ease`). */
+const EASE = /^(ease|ease-in|ease-out|ease-in-out|linear|cubic-bezier\(\s*-?[\d.]+\s*,\s*-?[\d.]+\s*,\s*-?[\d.]+\s*,\s*-?[\d.]+\s*\))$/;
+
+/** What a look answered, as `{ meta, page, fade }`: colours (`#rrggbb` or null each), and the page's fade or null. */
+export function readTintProbe(answer: unknown): { meta: string | null; page: string | null; fade: TintFade | null } {
+  if (!Array.isArray(answer)) return { meta: null, page: null, fade: null };
+  return { meta: parseTint(answer[0]), page: parseTint(answer[1]), fade: readFade(answer[2]) };
+}
+
+function readFade(v: unknown): TintFade | null {
+  if (!Array.isArray(v) || typeof v[0] !== "number" || !Number.isFinite(v[0]) || v[0] < 1) return null;
+  const ease = typeof v[1] === "string" && EASE.test(v[1].trim()) ? v[1].trim() : "ease";
+  return { ms: Math.min(Math.round(v[0]), FADE_MAX_MS), ease };
 }
 
 /**
@@ -171,11 +227,12 @@ export function readTintProbe(answer: unknown): { meta: string | null; page: str
  * Panel, not a built-in's page, not the sign-in view) with no load problem and a colour; else null
  * (the bar keeps the panel's own colour).
  */
-export function barTint(route: string, tabs: TabView[]): { color: string; tone: TintTone } | null {
+export function barTint(route: string, tabs: TabView[]): { color: string; tone: TintTone; fade?: TintFade } | null {
   if (!route.startsWith("/app/")) return null;
   const id = decodeURIComponent(route.slice(5));
   const tab = tabs.find((t) => t.id === id);
   if (!tab || tab.page || tab.problem || !tab.tint) return null;
   const color = parseTint(tab.tint);
-  return color ? { color, tone: tintTone(color) } : null;
+  if (!color) return null;
+  return { color, tone: tintTone(color), ...(tab.tintFade ? { fade: tab.tintFade } : {}) };
 }

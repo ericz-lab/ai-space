@@ -253,15 +253,26 @@ follow a page's `theme-color` (`src/shared/tint.ts`, read per tab in `src/main/v
   gone is dropped, and the window is told only when the colour changes. A navigation to another
   document starts without a colour until the new page reports one.
 - **When the app changes its own colours**, with no navigation (its own light/dark switch setting
-  `data-theme` or a class on `<html>`): once a document is ready, each app tab, in front or not,
-  waits on the page for a change that may recolour it (`TINT_WATCH_SCRIPT`: any attribute of the
-  root element or of `body`, a `theme-color` meta or a `style` / `link` element added, removed or
-  changed in `head`, the system's `prefers-color-scheme`). On one, it looks a moment later and
-  again in case the page fades, then waits again. No preload script and no polling: the watch is
-  a script run in the page that ends at the first change, one per document; so a page that changes
-  its root without pause costs one look every 1.2 s at most.
-- **The bar** takes the colour as its background (a 150 ms fade, none with reduced motion) and
-  `data-tint="light"` or `"dark"` by the colour's luminance, which sets the tokens its content reads
+  `data-theme` or a class on `<html>`, or the page following `prefers-color-scheme`): once a
+  document is ready, each app tab, in front or not, waits on the page for a change that may
+  recolour it (`TINT_WATCH_SCRIPT`: any attribute of the root element or of `body`, a `theme-color`
+  meta or a `style` / `link` element added, removed or changed in `head`, the system's
+  `prefers-color-scheme`). On one, the page looks at itself in its next animation frame, after its
+  own code for the change has run and before that frame is painted, and the watch answers with that
+  look, so the bar is told the colour the page is about to show and turns with it (a tab behind
+  another draws no frames: it looks 100 ms later). Two later looks (0.3 s and 1.2 s) make sure of
+  the colour in case the page goes on restyling. Then it waits again: at once when the colour
+  changed, else 0.3 s later. No preload script and no polling: the watch is a script run in the
+  page that ends at the first change, one per document; so a page that changes its root without
+  pause, its colour the same, costs one look every 0.3 s at most.
+- **A page that fades** its background (a CSS transition of `background-color` on `body` or the
+  root element): the look answers the colour the fade ends on and the time it has left, with its
+  easing, and the bar fades to it over that time, so the two arrive together.
+- **The bar** takes the colour as its background in the same frame as the page, with no fade of its
+  own (only a page's own fade, as above; none with reduced motion). Leaving an app's tab for the
+  Panel or a built-in's page, its view stays until the panel under it has drawn
+  ([No flashes between pages](#no-flashes-between-pages)), and the bar keeps the tab's colour until
+  then (the state's `onScreen`). It sets `data-tint="light"` or `"dark"` by the colour's luminance, which sets the tokens its content reads
   (text, muted, hairline, the tab chip in front, hover tints) for that ground, so the Space switcher,
   the tabs, the tools and the window's own buttons stay clear on any colour (Windows' Close still
   turns red under the pointer). The downloads notice in the bar keeps the panel's own colours.
@@ -1283,6 +1294,13 @@ no fixture for.
   (four of five at least; the window's page is tried a second time below that, as its capture drops more frames now and then). It prints each change's frames and puts the pictures of any flash in
   `dist/flicker/`. It needs a desktop and, on macOS, the screen-recording permission for Electron,
   and shows the window small in a corner for about a minute a run: a local check, not run in CI.
+- **Bar tint** (`bun run bar-tint` in `desktop/electron`, `dev/bar-tint.ts`, the flow
+  `src/main/bar-tint.ts`): the same recorder with the bar kept in the picture, while the fake
+  Space's Todo turns its own theme (at once, and with its 0.4 s fade), the client's theme turns
+  under Notes (which follows `prefers-color-scheme`), and the window goes from one app tab to the
+  other and to the Panel. For each turn it prints when the page and the bar reached their new
+  colour; it fails when they are more than 50 ms apart, or the bar shows a colour that is neither
+  the one before, nor the one after, nor on the way between. Same needs as Flicker.
 - **Quick Order pictures** (`--only='^quick-order-'`, `--quick-order-shot=<state>`) show the box
   with the picture and words, without a picture (Screen Recording not allowed), sending, kept,
   failed and on a Space without Orders, in light, dark and Chinese. The picture is the stand-in
