@@ -10,22 +10,6 @@ import { join } from "node:path";
 
 export const WINDOWS = process.platform === "win32";
 
-// TEMPORARY instrumentation (chore/windows-test-speed): removed before the PR is ready.
-const RMSTAT_FILE = (process.argv.find((a) => /\.(test|spec)\.[jt]sx?$/.test(a)) ?? Bun.main).replace(/\\/g, "/").replace(/^.*?\/(src|scripts|desktop|release|deploy|skills)\//, "$1/");
-function rmstat(path: string, attempts: number, start: number, ok: boolean, sync = false): void {
-  const out = process.env.PROFILE_RMSTAT;
-  if (out) require("node:fs").appendFileSync(out, `${RMSTAT_FILE}\t${attempts}\t${Math.round(performance.now() - start)}\t${ok ? "ok" : "gave-up"}\t${sync ? "sync" : "async"}\n`);
-  const probe = process.env.PROFILE_LSOF;
-  if (probe && !WINDOWS) {
-    const held = Bun.spawnSync(["lsof", "-n", "-P", "+D", path], { stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
-    if (held) {
-      const pids = [...new Set(held.split("\n").slice(1).map((l) => l.trim().split(/\s+/)[1]!))];
-      const ps = Bun.spawnSync(["ps", "-o", "pid,ppid,command", "-p", pids.join(",")], { stdout: "pipe" }).stdout.toString();
-      require("node:fs").appendFileSync(probe, `== ${RMSTAT_FILE} ${path} (self ${process.pid})\n${held}\n${ps}`);
-    }
-  }
-}
-
 const BUSY = new Set(["EBUSY", "EPERM", "ENOTEMPTY", "EACCES"]);
 
 /** A directory still in use after the retries: left behind, or under AI_SPACE_TEST_STRICT_TEMP an error. */
@@ -44,22 +28,13 @@ function stillInUse(path: string, e: unknown): void {
  * Elsewhere it is `rm -rf`, and every error is the caller's.
  */
 export async function removeTemp(path: string): Promise<void> {
-  const start = performance.now();
-  if (!WINDOWS) {
-    rmstat(path, 0, start, true);
-    return rm(path, { recursive: true, force: true });
-  }
+  if (!WINDOWS) return rm(path, { recursive: true, force: true });
   for (let attempt = 0; ; attempt++) {
     try {
-      await rm(path, { recursive: true, force: true });
-      rmstat(path, attempt, start, true);
-      return;
+      return await rm(path, { recursive: true, force: true });
     } catch (e) {
       if (!BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
-      if (attempt >= 20) {
-        rmstat(path, attempt, start, false);
-        return stillInUse(path, e);
-      }
+      if (attempt >= 20) return stillInUse(path, e);
       Bun.gc(true);
       await Bun.sleep(25);
     }
@@ -85,22 +60,13 @@ export function spawnSyncSteady(cmd: string[], opts: { cwd?: string; env?: Recor
 
 /** `removeTemp` for a synchronous teardown: one collection, one retry, then the same leniency on Windows. */
 export function removeTempSync(path: string): void {
-  const start = performance.now();
-  if (!WINDOWS) {
-    rmstat(path, 0, start, true, true);
-    return rmSync(path, { recursive: true, force: true });
-  }
+  if (!WINDOWS) return rmSync(path, { recursive: true, force: true });
   for (let attempt = 0; ; attempt++) {
     try {
-      rmSync(path, { recursive: true, force: true });
-      rmstat(path, attempt, start, true, true);
-      return;
+      return rmSync(path, { recursive: true, force: true });
     } catch (e) {
       if (!BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
-      if (attempt >= 1) {
-        rmstat(path, attempt, start, false, true);
-        return stillInUse(path, e);
-      }
+      if (attempt >= 1) return stillInUse(path, e);
       Bun.gc(true);
     }
   }

@@ -103,7 +103,7 @@ async function guard(): Promise<void> {
  * Every database a test opens commits without waiting for the disk (`PRAGMA synchronous = OFF`). The
  * stores open in WAL mode with the default FULL, so each commit is a flush: 4.5 ms on a Windows runner
  * against 0.6 ms on Linux, which made SQLite-heavy files several times slower there (the whole suite went
- * from 103 s to 66 s on Windows CI). A test's data is thrown away with its folder, so durability buys
+ * from 113 s to 79 s on Windows CI). A test's data is thrown away with its folder, so durability buys
  * nothing. The pragma is per connection and `Database` has no hook for opening, so the first statement
  * each instance runs goes through it first.
  *
@@ -111,7 +111,7 @@ async function guard(): Promise<void> {
  * `query()` cache; the statements `transaction()` prepares (BEGIN, COMMIT, ...; kept per database) and
  * any `prepare()`d one still alive keep the connection, and so its files, open until the Database object
  * is collected. POSIX removes an open file; Windows refuses, so a test's `removeTemp` right after a
- * store's `close()` retried for about 0.6 s and then left the folder behind (docs/testing.md).
+ * store's `close()` retried for about 0.6 s and then left the folder behind (docs/testing.md#closing-before-removing).
  */
 function testSqlite(): void {
   const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
