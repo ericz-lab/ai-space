@@ -6,7 +6,7 @@ import { DelegationService, DelegationStore, RunRegistry, RunTokens, SessionStor
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
 import { ConnectionPeers, PeerHub, PeerLedgers, PeerStore, createAdoptHandler, createConnectionPeerServe, createMigrateRoutes, createPeerRoutes, createPeerServeHandlers, createPeerServeRoutes, loadPeers, peerMachines, peerRuntimes, renamePeer } from "./space/peers/index.ts";
-import { ModelService, ModelStore, RuntimeHealth, createModelRoutes, createPeerModelRoutes, createPeerUsageRoutes, recordAgentRun } from "./space/model/index.ts";
+import { ModelBudgets, ModelService, ModelStore, RuntimeHealth, createBudgetRoutes, createModelRoutes, createPeerModelRoutes, createPeerUsageRoutes, recordAgentRun, refuseAgentTask } from "./space/model/index.ts";
 import { probeTargets, statusTable } from "./space/model/machines.ts";
 import { setActivePrices } from "./space/prices/index.ts";
 import { availabilityOf, probeRuntime } from "./space/model/health.ts";
@@ -230,10 +230,14 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // The status table (docs/model-machines.md#status): limits and successes from the calls, installed and signed in from probes.
   const runtimeHealth = new RuntimeHealth({ prober: probeRuntime(undefined, undefined, undefined, undefined, () => modelGateway.problem()) });
   runtimeHealth.seed(modelStore.lastOk());
+  // Each runtime's last credit, quota or rate limit, read again from the ledger's errors and traces of the last eight days.
+  runtimeHealth.seedLimits(modelStore.limitFailures(Date.now() - 8 * 86400_000));
+  // Daily budgets per app and for the Space (docs/model.md#budgets): apps' calls past one are refused before a runtime.
+  const modelBudgets = new ModelBudgets(modelStore);
   // The choices leave out a runtime whose CLI is missing and grey one that is not signed in (docs/model-machines.md#inventory).
   runtimes.setAvailability((machine, runtime) => availabilityOf(runtimeHealth.get(machine, runtime)));
   // An app's call that names a gateway model (`ds/deepseek-chat`) goes to the gateway directly, with no runtime.
-  const model = new ModelService({ store: modelStore, runtimes, maxConcurrency: config.model.maxConcurrency, health: runtimeHealth, gateway: { link: modelGateway.link } });
+  const model = new ModelService({ store: modelStore, runtimes, maxConcurrency: config.model.maxConcurrency, health: runtimeHealth, gateway: { link: modelGateway.link }, budgets: modelBudgets });
   // Per app and tag, when a call names no model (docs/model.md#app-models): panel overrides, the manifest, then the default above.
   const appModels = new AppModels(store.db, {
     // ai-space's own calls by tag (docs/orders.md#topics): the orders' topic call and a scheduled order's proposal run on the basic tier unless overridden.
@@ -270,6 +274,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     maxConcurrency: config.maxConcurrency,
     envFor: appEnvFor,
     runner: async (task, ctx) => {
+      // An agent task spends without anyone at the keyboard: a used-up budget stops it before its runtime starts.
+      const refused = refuseAgentTask(model, task);
+      if (refused) return refused;
       const startedAt = Date.now();
       const result = packageStore.list().some((o) => o.app === task.app && o.state === "installed")
         ? await runPackageTask(packageRuntime, task, { ...ctx, runtimes })
@@ -931,6 +938,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createModelPreferenceRoutes(modelPreferences, { model: config.model.defaultModel, base: config.chatModel })],
       ["app", createModelRoutes({ service: model, token: config.apiToken, appForToken: (t) => storage.appForToken(t), resolveModel: (app, tag) => appModels.resolve(app, tag), machines: machineCells, servesPeers: config.peerModel, space: config.name, ...(peers.names().length ? { peerLedgers: new PeerLedgers(peers, config.name) } : {}) })],
       ["owner", createAppModelRoutes(appModelRouteOpts)],
+      // Apps may read the budgets (the room left today); setting one is the owner's (the route refuses an app's token).
+      ["app-read", createBudgetRoutes({ budgets: modelBudgets, knownApp: (app) => Boolean(registry.get(app)), callerApp })],
       ["app", createChatRoutes({ service: chat, token: config.apiToken, appForToken: (t) => storage.appForToken(t), widget })],
       ["public", createIdentityRoutes({ version, id: packageStore.spaceId, name: config.name, token: config.apiToken, uptime: () => uptime.summary() })],
       ["owner", createUptimeRoutes({ uptime, token: config.apiToken, appForToken: (t) => storage.appForToken(t) })],

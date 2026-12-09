@@ -393,6 +393,76 @@ describe("status table", () => {
     expect(box([{ ...old, limitedUntil: undefined } as unknown as typeof peerCell])).toMatchObject({ restKind: "rate" });
   });
 
+  test("the last limit a cell met stays after the next success, with the end of the rest it caused", () => {
+    let now = Date.parse("2026-12-09T01:00:00Z");
+    const h = new RuntimeHealth({ now: () => now, prober: async () => ({}) });
+    h.note("", "codex", "You've hit your usage limit");
+    const at = new Date(now).toISOString();
+    expect(h.get("", "codex")!.lastLimit).toEqual({ kind: "quota", at, until: new Date(now + 15 * 60_000).toISOString() });
+    now += 60_000;
+    h.note("", "codex");
+    expect(h.get("", "codex")!.limitedUntil).toBeUndefined();
+    expect(h.list()[0]!.lastLimit).toEqual({ kind: "quota", at, until: new Date(now - 60_000 + 15 * 60_000).toISOString() });
+    // Transport, auth and other failures are not the account's limits: the last limit stays as it was.
+    h.note("", "codex", "connection refused");
+    h.note("", "codex", "not logged in");
+    expect(h.get("", "codex")!.lastLimit!.kind).toBe("quota");
+    // A time the runtime named is kept and marked.
+    h.note("", "codex", "rate limited, try again in 2h");
+    expect(h.get("", "codex")!.lastLimit).toEqual({ kind: "rate", at: new Date(now).toISOString(), until: new Date(now + 2 * 3_600_000).toISOString(), said: true });
+    // A shorter limit inside a longer rest names the longer rest's end.
+    h.note("", "codex", "429 Too Many Requests");
+    expect(h.get("", "codex")!.lastLimit).toEqual({ kind: "rate", at: new Date(now).toISOString(), until: new Date(now + 2 * 3_600_000).toISOString() });
+  });
+
+  test("the ledger seeds each cell's last limit from its errors and the failed tries of its traces", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "space-model-lastlimit-"));
+    const store = new ModelStore(join(dir, "x.db"));
+    try {
+      const base = { app: "a", tag: "t", model: "m", origin: "run" as const, durationMs: 1, promptChars: 1 };
+      const t0 = Date.parse("2026-12-08T00:00:00Z");
+      store.add({ ...base, runtime: "codex", backend: "local", status: "error", error: "You've hit your usage limit", startedAt: t0 });
+      store.add({ ...base, runtime: "codex", backend: "local", status: "error", error: "credit balance is too low", startedAt: t0 + 1000 });
+      store.add({ ...base, runtime: "codex", backend: "local", status: "error", error: "timed out", startedAt: t0 + 2000 });
+      // A fallback that answered: the first try's rate limit is the box's.
+      store.add({ ...base, runtime: "claude", backend: "local", status: "ok", startedAt: t0 + 3000, fallbackFrom: "box:codex/basic", tries: 2,
+        trace: { tries: [{ runtime: "codex", machine: "box", model: "basic", ok: false, error: "429 Too Many Requests", kind: "rate", ms: 5 }, { runtime: "claude", model: "haiku", ok: true, ms: 9 }], stop: "answered" } });
+      // Imported history and refused calls (no runtime) say nothing about a runtime.
+      store.add({ ...base, runtime: "dsh", backend: "local", origin: "import", status: "error", error: "quota", startedAt: t0 + 4000 });
+      store.add({ ...base, backend: "budget", status: "error", error: "budget exceeded: …", startedAt: t0 + 5000 });
+      const h = new RuntimeHealth({ now: () => t0 + 3 * 3_600_000, prober: async () => ({}) });
+      h.seedLimits(store.limitFailures(t0 - 1));
+      expect(h.list().map((c) => [c.machine, c.runtime, c.lastLimit])).toEqual([
+        ["", "codex", { kind: "credit", at: new Date(t0 + 1000).toISOString(), until: new Date(t0 + 1000 + 30 * 60_000).toISOString() }],
+        ["box", "codex", { kind: "rate", at: new Date(t0 + 3000).toISOString(), until: new Date(t0 + 3000 + 60_000).toISOString() }],
+      ]);
+      // Those rests ended long ago: the cells are not resting.
+      expect(h.list().every((c) => !c.limitedUntil)).toBe(true);
+      // One that has not ended yet outlives the restart, with its cause.
+      const fresh = new RuntimeHealth({ now: () => t0 + 1000 + 60_000, prober: async () => ({}) });
+      fresh.seedLimits(store.limitFailures(t0 - 1));
+      expect(fresh.resting("", "codex")).toEqual({ until: new Date(t0 + 1000 + 30 * 60_000).toISOString(), kind: "credit" });
+      // Seeding never overwrites a later limit the cell already knows.
+      h.note("", "codex", "usage limit");
+      h.seedLimits(store.limitFailures(t0 - 1));
+      expect(h.get("", "codex")!.lastLimit!.kind).toBe("quota");
+    } finally {
+      store.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a merged cell keeps the later of the peer's last limit and this side's", () => {
+    const reg = new RuntimeRegistry({ default: "codex", runtimes: [{ name: "codex", kind: "codex-cli", bin: [] }] });
+    const health = new RuntimeHealth({ now: () => Date.parse("2026-12-09T01:00:00Z"), prober: async () => ({}) });
+    health.note("box", "codex", "usage limit");
+    const peer = (lastLimit?: { kind: "rate"; at: string; until: string }) =>
+      statusTable({ health, runtimes: reg, used: [], peers: [{ machine: "box", serves: [{ name: "codex", kind: "codex-cli" }], cells: [{ machine: "", runtime: "codex", kind: "codex-cli", ...(lastLimit ? { lastLimit } : {}) }] }] }).find((c) => c.machine === "box")!;
+    expect(peer().lastLimit!.kind).toBe("quota");
+    expect(peer({ kind: "rate", at: "2026-12-09T02:00:00.000Z", until: "2026-12-09T02:01:00.000Z" }).lastLimit!.kind).toBe("rate");
+    expect(peer({ kind: "rate", at: "2026-12-08T02:00:00.000Z", until: "2026-12-08T02:01:00.000Z" }).lastLimit!.kind).toBe("quota");
+  });
+
   test("the ledger seeds the last success per machine and runtime", async () => {
     const dir = await mkdtemp(join(tmpdir(), "space-model-lastok-"));
     const store = new ModelStore(join(dir, "x.db"));
