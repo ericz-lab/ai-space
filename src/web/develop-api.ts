@@ -37,7 +37,50 @@ export type SessionView = {
   missing: boolean;
   createdAt: string;
   lastActiveAt: string;
+  // ---- usage and status (docs/develop.md#usage-and-status)
+  /** The running totals over the session's turns; null before its first turn ended. */
+  usage: SessionUsage | null;
+  /** Why it cannot go on now: the Space's budget refused its turn, or a limit stopped its last one. */
+  notice: SessionNotice | null;
+  // ---- end usage and status
 };
+
+// ---- usage and status (docs/develop.md#usage-and-status): mirrors src/space/develop/store.ts and status.ts
+
+/**
+ * A session's totals: the four token kinds, the cost (reported, else at list price; `unpriced` turns
+ * had neither), the context after the last turn and the model's window, and the last turn alone.
+ * What the composer's ring and the transcript's footer read.
+ */
+export type SessionUsage = {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costUsd: number | null;
+  unpriced: number;
+  turns: number;
+  contextTokens: number | null;
+  contextWindow: number | null;
+  model: string | null;
+  lastTurn: { tokens: number; costUsd: number | null; durationMs: number; model: string | null } | null;
+};
+export type SessionNotice = { kind: "budget" | "limit"; message: string; resetsAt: string | null; at: string };
+/** A limit window the sidebar's meter shows; `rest` is the runtime resting after a limit it met. */
+export type LimitView = { runtime: string; window: string; status: "allowed" | "warning" | "rejected"; utilization: number | null; resetsAt: string | null; at: string; kind?: string };
+export type StatusSummary = { needsYou: number; working: number; failed: number; done: number };
+export type NotifySetting = "all" | "needs-you" | "off";
+/** A search hit: a session by its title (`seq` null), or a message of its transcript. */
+export type SearchHit = { session: number; title: string; seq: number | null; role: "user" | "ai" | null; snippet: string | null };
+
+export const loadSummary = () => getJson<{ summary: StatusSummary }>("/api/develop/summary");
+export const loadSettings = () => getJson<{ notify: NotifySetting }>("/api/develop/settings");
+export const saveSettings = (notify: NotifySetting) => sendJson<{ notify: NotifySetting }>("PATCH", "/api/develop/settings", { notify });
+export const searchSessions = (q: string) => getJson<{ hits: SearchHit[] }>(`/api/develop/search?q=${encodeURIComponent(q)}`);
+export const recreateWorktree = (id: number) => sendJson<{ session: SessionView }>("POST", `/api/develop/sessions/${id}/worktree`);
+/** The page's watch stream; `open` is the session the page shows while it is visible. */
+export const watchUrl = (open: number | null) => `/api/develop/watch${open ? `?open=${open}` : ""}`;
+// ---- end usage and status
 
 export type DirListing = { path: string; parent: string | null; git: boolean; entries: { name: string; hidden: boolean; git: boolean }[]; truncated: boolean };
 
@@ -51,7 +94,7 @@ export type RunView = { id: string; status: "running" | "done" | "error" | "stop
 export const DEVELOPER = "space/developer";
 export const developerBase = agentPath(DEVELOPER);
 
-export const loadDevelop = (archived = false) => getJson<{ projects: ProjectView[]; sessions: SessionView[] }>(`/api/develop${archived ? "?archived=1" : ""}`);
+export const loadDevelop = (archived = false) => getJson<{ projects: ProjectView[]; sessions: SessionView[]; limits?: LimitView[]; summary?: StatusSummary }>(`/api/develop${archived ? "?archived=1" : ""}`);
 export const addProject = (path: string, name?: string) => sendJson<{ project: ProjectView }>("POST", "/api/develop/projects", { path, ...(name ? { name } : {}) });
 export const patchProject = (id: number, patch: { name?: string; pinned?: boolean }) => sendJson<{ project: ProjectView }>("PATCH", `/api/develop/projects/${id}`, patch);
 export const removeProject = (id: number) => sendJson<{ sessions: number }>("DELETE", `/api/develop/projects/${id}`);

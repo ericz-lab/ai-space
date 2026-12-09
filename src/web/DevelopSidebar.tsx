@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { relTime } from "./api.ts";
 import { Glyph } from "./ChatToolRow.tsx";
-import { type DirListing, type ProjectView, type SessionView, addProject, createSession, listDirs } from "./develop-api.ts";
+import { type DirListing, type LimitView, type ProjectView, type SessionView, addProject, createSession, listDirs } from "./develop-api.ts";
 import { STATE_GLYPH, STATE_KEYS, crumbs, showsUnread, sidebarGroups, whereOf } from "./develop-rules.ts";
 import { useLang } from "./i18n.ts";
 import { StatusGlyph } from "./OrdersBits.tsx";
+import { type SideFilter, filterSessions, needsYou } from "./develop-status.ts";
+import { LimitMeter, NeedsYouFilter, NotifyChoice, SessionSearch } from "./DevelopStatus.tsx";
 import { Loading } from "./States.tsx";
 import { Dialog } from "./Window.tsx";
 
@@ -63,7 +65,7 @@ function SessionRow({ s, openId, onOpen, onPatch, onRename }: { s: SessionView; 
           <span className="develop-row-sub">
             {where.kind === "branch" ? <><Glyph name="branch" size={11} /> {where.branch}</> : t("develop.checkout")}
             <span aria-hidden> · </span>
-            {relTime(s.lastActiveAt, lang)}
+            {s.missing && s.kind === "worktree" ? <span className="develop-row-gone">{t("develop.worktreeGone")}</span> : relTime(s.lastActiveAt, lang)}
           </span>
         </span>
       </button>
@@ -79,7 +81,7 @@ function SessionRow({ s, openId, onOpen, onPatch, onRename }: { s: SessionView; 
   );
 }
 
-export default function DevelopSidebar({ projects, sessions, openId, archived, onArchived, onOpen, onPatch, onProject, onRemoveProject, onNewSession, onAddProject }: {
+export default function DevelopSidebar({ projects, sessions, openId, archived, onArchived, onOpen, onPatch, onProject, onRemoveProject, onNewSession, onAddProject, limits = [], onOpenAt }: {
   projects: ProjectView[] | null;
   sessions: SessionView[];
   openId: number | null;
@@ -91,26 +93,36 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
   onRemoveProject: (p: ProjectView) => void;
   onNewSession: (p: ProjectView) => void;
   onAddProject: () => void;
+  // usage and status: the limit windows for the foot, and a search hit opened at its message
+  limits?: LimitView[];
+  onOpenAt?: (id: number, seq: number | null) => void;
 }) {
   const { t } = useLang();
   const [renaming, setRenaming] = useState<Rename | null>(null);
+  const [filter, setFilter] = useState<SideFilter>("all");
   if (!projects) return <nav className="develop-side"><Loading /></nav>;
-  const g = sidebarGroups(projects, sessions, archived);
+  const waiting = needsYou(sessions);
+  const g = sidebarGroups(projects, filterSessions(sessions, filter), archived);
   return (
     <nav className="develop-side" aria-label={t("develop.sessions")}>
       <div className="develop-side-head">
         <h2>{t("develop.title")}</h2>
         <button type="button" className="btn2 sm" onClick={onAddProject}><Glyph name="plus" size={12} /> {t("develop.addProject")}</button>
       </div>
+      <div className="develop-side-tools">
+        <SessionSearch onOpen={(id, seq) => (onOpenAt ? onOpenAt(id, seq) : onOpen(id))} />
+        <NeedsYouFilter count={waiting} filter={filter} onFilter={setFilter} />
+      </div>
       <div className="develop-side-list">
         {projects.length === 0 && <p className="develop-quiet develop-side-empty">{t("develop.noProjects")}</p>}
+        {filter === "needs-you" && waiting === 0 && <p className="develop-quiet develop-side-empty">{t("develop.noneNeedYou")}</p>}
         {g.pinned.length > 0 && (
           <section className="develop-group">
             <h3 className="develop-group-head"><span className="develop-group-name">{t("develop.pinned")}</span></h3>
             <ul>{g.pinned.map((s) => <SessionRow key={s.id} s={s} openId={openId} onOpen={onOpen} onPatch={onPatch} onRename={setRenaming} />)}</ul>
           </section>
         )}
-        {g.projects.map(({ project: p, sessions: list }) => (
+        {g.projects.filter(({ sessions: list }) => filter === "all" || list.length > 0).map(({ project: p, sessions: list }) => (
           <section key={p.id} className={`develop-group${p.missing ? " gone" : ""}`}>
             <h3 className="develop-group-head" title={p.path}>
               <span className="develop-group-name">{p.pinned ? "📌 " : ""}{p.name}</span>
@@ -131,6 +143,10 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
             {list.length ? <ul>{list.map((s) => <SessionRow key={s.id} s={s} openId={openId} onOpen={onOpen} onPatch={onPatch} onRename={setRenaming} />)}</ul> : null}
           </section>
         ))}
+      </div>
+      <div className="develop-side-status">
+        <LimitMeter limits={limits} />
+        <NotifyChoice />
       </div>
       <label className="develop-side-foot">
         <input type="checkbox" checked={archived} onChange={(e) => onArchived(e.target.checked)} /> {t("develop.showArchived")}

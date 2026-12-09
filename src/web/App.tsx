@@ -24,6 +24,7 @@ import Events from "./Events.tsx";
 import Inbox from "./Inbox.tsx";
 import Orders from "./Orders.tsx";
 import Pages from "./Pages.tsx";
+import { loadSummary } from "./develop-api.ts";
 import Develop from "./Develop.tsx";
 import Library, { libraryEntries } from "./Library.tsx";
 import Omnibox from "./Omnibox.tsx";
@@ -536,6 +537,24 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   // The inbox tile's badge: unread threads, once on load, every minute while visible and when the
   // page is shown or focused again; the inbox window reports every change it makes.
   const [inbox, setInbox] = useState<InboxSummary | null>(null);
+  // ---- usage and status (docs/develop.md#usage-and-status): the Develop tile's badge, the sessions
+  // that need the person; read like the inbox's, and again when the Develop window closes.
+  const [developWaiting, setDevelopWaiting] = useState(0);
+  useEffect(() => {
+    const pull = () => {
+      if (!document.hidden) loadSummary().then((d) => setDevelopWaiting(d.summary.needsYou), () => {});
+    };
+    pull();
+    const timer = setInterval(pull, 60_000);
+    document.addEventListener("visibilitychange", pull);
+    window.addEventListener("focus", pull);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", pull);
+      window.removeEventListener("focus", pull);
+    };
+  }, [panel === "develop"]);
+  // ---- end usage and status
   useEffect(() => {
     const pull = () => {
       if (!document.hidden)
@@ -1092,7 +1111,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
         dragProps={drag}
         className="builtin"
         entry={key}
-        badge={b === "inbox" && inbox ? { n: inbox.unread, title: t("inbox.badge", { n: inbox.unread }) } : b === "store" && storeUpdates ? { n: storeUpdates, title: t("store.badge", { n: storeUpdates }) } : undefined}
+        badge={b === "inbox" && inbox ? { n: inbox.unread, title: t("inbox.badge", { n: inbox.unread }) } : b === "store" && storeUpdates ? { n: storeUpdates, title: t("store.badge", { n: storeUpdates }) } : b === "develop" && developWaiting ? { n: developWaiting, title: t("develop.badge", { n: developWaiting }) } : undefined}
       />
     );
   };
