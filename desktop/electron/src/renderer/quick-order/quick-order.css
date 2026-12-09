@@ -1,0 +1,73 @@
+/* Quick Order's box (index.tsx): one card filling a frameless window, in the web panel's tokens and
+   buttons (src/web/styles.css, imported first), laid out as Quick Chat's card (16 px corners, the
+   panel's surface on the page's ground). Own classes start with `qo`. */
+
+html, body { background: transparent !important; min-height: 0; overflow: hidden; }
+body { margin: 0; }
+
+.qo-card {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 10px 12px 12px;
+  border-radius: 16px;
+  border: 1px solid var(--hairline);
+  background: linear-gradient(var(--panel), var(--panel)), var(--bg);
+  color: var(--text);
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+}
+
+/* The header drags the window; its button stays clickable. */
+.qo-head { display: flex; align-items: center; gap: 8px; min-height: 26px; -webkit-app-region: drag; user-select: none; -webkit-user-select: none; }
+.qo-icon { width: 24px; height: 24px; flex: none; display: grid; place-items: center; border-radius: 50%; color: var(--warning); background: color-mix(in srgb, var(--warning) 16%, transparent); }
+.qo-title { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qo-x {
+  -webkit-app-region: no-drag;
+  width: 26px; height: 26px; flex: none; display: grid; place-items: center;
+  border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer;
+}
+.qo-x:hover { background: var(--fill-hover); color: var(--text); }
+
+/* The screenshot: its whole picture, at most 180 px high, with × on its corner. */
+.qo-shot {
+  position: relative; display: flex; justify-content: center;
+  border-radius: 10px; overflow: hidden;
+  background: var(--code-bg);
+  border: 1px solid var(--hairline);
+}
+.qo-shot img { display: block; max-width: 100%; max-height: 180px; object-fit: contain; }
+.qo-remove {
+  position: absolute; top: 6px; right: 6px;
+  width: 24px; height: 24px; display: grid; place-items: center;
+  border: 0; border-radius: 50%; cursor: pointer;
+  color: #fff; background: rgba(0, 0, 0, 0.55);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+.qo-remove:hover { background: rgba(0, 0, 0, 0.75); }
+
+.qo-notice {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+  padding: 10px 12px; border-radius: 10px;
+  background: var(--fill-hover); color: var(--muted);
+}
+.qo-notice p { margin: 0; }
+.qo-notice.warn { background: color-mix(in srgb, var(--warning) 12%, transparent); color: var(--tone-warning); }
+
+.qo-field {
+  display: block; width: 100%; box-sizing: border-box; resize: none;
+  min-height: 72px; max-height: 160px;
+  padding: 8px 10px; border-radius: 10px;
+  border: 1px solid var(--hairline); outline: none;
+  background: var(--glass-strong); color: var(--text);
+  font: inherit; font-size: 14px;
+}
+.qo-field:focus { border-color: color-mix(in srgb, var(--focus) 60%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 18%, transparent); }
+.qo-field::placeholder { color: var(--faint); }
+.qo-card.sending .qo-field { opacity: 0.6; }
+
+.qo-foot { display: flex; align-items: center; gap: 10px; }
+.qo-hint { flex: 1; min-width: 0; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qo-hint.error { color: var(--tone-negative); white-space: normal; }
+.qo-send { flex: none; min-width: 72px; }
+
+.qo-kept { display: flex; align-items: center; gap: 10px; padding: 6px 2px 2px; }
+.qo-kept-glyph { color: var(--success); display: grid; place-items: center; }
+.qo-kept-text { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; }

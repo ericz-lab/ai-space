@@ -554,8 +554,8 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   - the Inbox (its tab).
 
   Then come this computer's Space's status line (and Start while the client's own Server is
-  stopped; [This computer's Space](#settings--this-computers-space)), Quick Chat (with its
-  shortcut), Open, Settings and Quit. The title (macOS) and the
+  stopped; [This computer's Space](#settings--this-computers-space)), Quick Chat and Screenshot
+  Order… ([Quick Order](#quick-order)), each with its shortcut, Open, Settings and Quit. The title (macOS) and the
   tooltip carry the unread count of every Space. While an agent works anywhere, the icon has a dot,
   drawn on the icon's own pixels (`src/shared/tray-icon.ts`).
 - **Badge.** It shows the unread count of every reachable Space together:
@@ -588,10 +588,12 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   - `chat?agent=&text=` opens Quick Chat with that agent. The text goes into the field without
     being sent (at most 20,000 characters).
 - **Second launch.** A second launch hands over its `aispace://` link, `--route`, `--open`,
-  `--quick-chat` and `--dictate` to the running client, then exits. With none of them the window is
+  `--quick-chat`, `--quick-order` and `--dictate` to the running client, then exits. With none of them the window is
   shown.
 - **`--quick-chat`** opens [Quick Chat](#quick-chat) only: asked alone it shows no main window, at
   the first launch (the window is made hidden) and from a second launch.
+- **`--quick-order`** takes a screenshot and opens [Quick Order](#quick-order)'s box only, the
+  same way: asked alone it shows no main window.
 - **`--dictate`** toggles voice input ([Voice in any app](#voice-in-any-app)). Asked alone it shows
   no window, at the first launch (the window is made hidden) and from a second launch, so the words
   go into the app in front; beside a link, `--route` or `--open` those still show it.
@@ -618,6 +620,7 @@ kept in `desktop-settings.json`.
 - **This Computer's Space**: the Server on this computer
   ([This computer's Space](#settings--this-computers-space)).
 - **Quick Chat**: the global shortcut ([Quick Chat](#quick-chat)).
+- **Quick Order**: the global shortcut of the screenshot order ([Quick Order](#quick-order)).
 - **Voice**: see [Voice in any app](#voice-in-any-app).
 - **Floating Ball** ([On the desktop](#on-the-desktop)).
 - **Downloads**: the folder, a save dialog for each file, the list opened at each start
@@ -717,6 +720,48 @@ looked at, the client waits for the answer, for up to five seconds (`settingsPla
     `{spaceId?, agent?, text?, images?, anchor?}`, checked by `parseOpen`.
 - **No Services menu entry** on macOS: Electron has no clean way to declare an NSServices
   provider. Other apps can use an `aispace://chat?text=` link instead.
+
+### Quick Order
+
+`src/main/features/quick-order.ts`, rules `src/shared/quick-order.ts`, page
+`src/renderer/quick-order/` (快捷口谕). A screenshot taken over any app, then a small box to write
+an order ([orders.md](orders.md)) with the picture attached.
+
+- **The screenshot** is taken at the press, before the box shows:
+  - macOS: the system's own selection (`screencapture -i -x`): drag a region, or press Space to
+    pick a window. Esc there takes none, and nothing opens. The file goes to a temporary folder and
+    is removed once read. Without Screen Recording it is not run: the system is asked once (as
+    voice asks), and the box opens without a picture, saying so, with Open Settings.
+  - Windows and Linux: the whole display under the pointer, as a spoken note's screenshot.
+  - Either way a JPEG stepped down to fit 3 MiB (the call is capped at 4 MiB).
+  - Pressed while the box is open: the box is hidden, a new screenshot replaces the picture, and
+    the words stay.
+- **The box.** 420 px wide, frameless, always on top, on every desktop, in the upper middle of the
+  display under the pointer; it takes the keyboard. It is the client's own page (not the panel's
+  chat), in the panel's tokens, following the client's theme and language. It shows "Order to
+  <Space>" (口谕 · <Space>), the picture with × to remove it, a field (Enter sends, Shift+Enter is
+  a new line, nothing while an input method composes), Send and a hint. Esc or × hides it and
+  drops the picture and the words; a click elsewhere does not hide it.
+- **Where it goes.** The Space a spoken note goes to: the one on show. Its `GET /api/capture` must
+  list `space/order`; with no Space, one to sign in to, one out of reach or one without Orders the
+  box says so instead of offering Send.
+  - With the picture: `POST /api/capture/image?to=space/order`, multipart `file` (`screen.jpg`),
+    `text`, `via: screenshot`, `id`.
+  - Without it: `POST /api/capture/text?to=space/order`, `{ text, via: "type", id }`.
+  - No words, no Send: Orders refuses a picture alone.
+  - `id` is made when the box opens and kept across retries. The fallbacks are a spoken note's:
+    a picture refused (400, 404, 413) goes once as words, a network error is tried once more.
+  - Kept: "Sent: Order #12" with Open, which opens the answer's link (`/#order=12`) in the main
+    window as an Orders notification does; the box hides by itself after 2.5 s. Failed: the reason
+    in one line, the words and the picture kept, Send again.
+- **Ways to open it:**
+  - the global shortcut: Off, ⇧⌘ A (the default), ⌃⌘ A, or ⇧⌘ 2 (Ctrl+Shift+A, Ctrl+Alt+A,
+    Ctrl+Shift+2 elsewhere). None is Quick Chat's or a menu's. Settings says when another app
+    holds it, or when a Wayland desktop gives none;
+  - the Space menu and the tray: Screenshot Order… (截图口谕…);
+  - `--quick-order` (a second launch hands it to the running client), the Wayland way: bind it
+    to a key in the desktop's settings;
+  - the command `quickOrder.open` for other features.
 
 ### Notifications
 
@@ -1238,6 +1283,14 @@ no fixture for.
   (four of five at least; the window's page is tried a second time below that, as its capture drops more frames now and then). It prints each change's frames and puts the pictures of any flash in
   `dist/flicker/`. It needs a desktop and, on macOS, the screen-recording permission for Electron,
   and shows the window small in a corner for about a minute a run: a local check, not run in CI.
+- **Quick Order pictures** (`--only='^quick-order-'`, `--quick-order-shot=<state>`) show the box
+  with the picture and words, without a picture (Screen Recording not allowed), sending, kept,
+  failed and on a Space without Orders, in light, dark and Chinese. The picture is the stand-in
+  screen: a hidden run never reads the real one, never runs `screencapture` and registers no
+  shortcut. `bun run voice --only=order` drives the box against the fake Space
+  (`--quick-order-drive=image|text|fallback`): words typed, the picture kept or removed, Send
+  clicked on the page; each run checks what `space/order` got (`via: screenshot` with the JPEG,
+  or `via: type`, also after a 413).
 - **Quick Chat pictures** (`--only='^quick-chat-'`) show it empty, with a draft, streaming, at an
   approval, replied, and with the agent list, in light and dark. They come from hidden runs that
   drive the real page against the fake Space's scripted chat ("slow" streams, "approval" asks).
@@ -1298,7 +1351,8 @@ no fixture for.
 - **What a person checks**: a real click on the Dock icon and the menu bar icon, a shortcut typed on
   the keyboard (a synthetic key event does not reach the system's menu), a link opened from another
   app, the system's microphone prompt, a real two-finger swipe on a trackpad, real full screen
-  (the traffic lights gone), right ⌥ held on a Mac (the hook and the flags probe), an AltGr layout
+  (the traffic lights gone), right ⌥ held on a Mac (the hook and the flags probe), Quick Order's shortcut pressed over
+  another app with the system's selection and its Screen Recording prompt, an AltGr layout
   and an elevated window on Windows, a real Wayland desktop's shortcut dialog (KDE Plasma 6,
   GNOME 48+), and a picture dragged from another app onto the ball.
 

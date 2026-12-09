@@ -7,7 +7,10 @@
  * sign-in, an unreachable Space, the client's settings (each section in the Settings tab, in English
  * and Chinese, and as the window's own page with no Space); in light and dark, and with the Windows and Linux bars.
  * Quick Chat's window is drawn on its own (`--quick-chat-shot`): empty, with a draft, a streaming
- * reply, an approval card, a reply, and the agent list.
+ * reply, an approval card, a reply, and the agent list. Quick Order's box likewise
+ * (`--quick-order-shot`, the stand-in screen as its picture): with the picture and words, without a
+ * picture (Screen Recording not allowed), sending, kept, failed, and on a Space without Orders; in
+ * light, dark and Chinese.
  *
  * Every run is hidden (no window shown, no focus taken, no Dock icon: src/main/index.ts) and keeps
  * all its files in a throwaway `--user-data` folder; the first launch asks only an unused port
@@ -35,6 +38,8 @@ if (!packaged) await buildElectron({ minify: process.env.AI_SPACE_MINIFY !== "0"
 await mkdir(out, { recursive: true });
 
 const electron = packaged ?? String(require(join(HERE, "node_modules", "electron", "index.js")));
+/** Quick Order's box in each of its states (src/main/features/quick-order.ts `shot`). */
+const QUICK_ORDER_STATES = ["idle", "denied", "sending", "kept", "failed", "no-orders"];
 /** A port nothing listens on: the first launch finds no Space there. */
 const NO_SPACE = "1";
 
@@ -65,6 +70,8 @@ type Shot = {
   settings?: Record<string, unknown>;
   /** A picture of Quick Chat in this state instead of the window (src/main/features/quick-chat.ts `shot`). */
   quickChat?: string;
+  /** A picture of Quick Order's box in this state instead of the window (src/main/features/quick-order.ts `shot`). */
+  quickOrder?: string;
   /**
    * This computer's Space, from a stub payload (dev/stub-payload.ts): what its `space service info`
    * says, the payload's version, and whether the fake Space answers as the local one.
@@ -112,8 +119,9 @@ async function shot(name: string, s: Shot): Promise<void> {
         "--size=1280x800",
         ...(localFlags.some((f) => f.startsWith("--local-ports=")) ? [] : [`--local-ports=${NO_SPACE}`]),
         ...localFlags,
-        `--shot-wait=${s.quickChat ? 60_000 : (s.wait ?? 1200)}`,
+        `--shot-wait=${s.quickChat || s.quickOrder ? 60_000 : (s.wait ?? 1200)}`,
         ...(s.quickChat ? [`--quick-chat-shot=${s.quickChat}`] : []),
+        ...(s.quickOrder ? [`--quick-order-shot=${s.quickOrder}`] : []),
         ...(s.route ? [`--route=${s.route}`] : []),
         ...(s.page ? [`--page=${s.page}`] : []),
         ...(s.open ? [`--open=${s.open}`] : []),
@@ -159,7 +167,7 @@ for (const theme of ["light", "dark"] as const) {
   await shot(`signin-builtin-${theme}`, { theme, mode: "builtin" });
   // The client's own settings: each section in the Settings tab (its group under the Space's own), in both languages.
   for (const l of ["en", "zh"] as const) {
-    for (const id of ["connections", "local-space", "quick-chat", "voice", "floating-ball", "downloads", "notifications", "general", "desk-pet"])
+    for (const id of ["connections", "local-space", "quick-chat", "quick-order", "voice", "floating-ball", "downloads", "notifications", "general", "desk-pet"])
       await shot(`settings-${id}-${theme}-${l}`, { theme, lang: l, route: `/settings/${id}`, wait: 2500, two: id === "connections" || id === "notifications" });
     // With no Space to show them (none saved; one out of reach): the window's own Settings page.
     await shot(`settings-alone-none-${theme}-${l}`, { theme, lang: l, mode: "none", route: "/settings/connections", wait: 1500 });
@@ -188,6 +196,8 @@ for (const portal of ["bound", "unavailable"] as const)
   await shot(`settings-voice-wayland-${portal}`, { platform: "linux", route: "/settings/voice", wait: 2500, extra: ["--key-session=wayland", `--portal-shot=${portal}`], settings: { features: { voice: { dictation: true, notes: true } } } });
 for (const theme of ["light", "dark"] as const) {
   for (const state of ["empty", "draft", "streaming", "approval", "replied", "picker"]) await shot(`quick-chat-${state}-${theme}`, { theme, quickChat: state, two: state === "picker" });
+  for (const l of ["en", "zh"] as const)
+    for (const state of QUICK_ORDER_STATES) await shot(`quick-order-${state}-${theme}${l === "zh" ? "-zh" : ""}`, { theme, lang: l, quickOrder: state });
 }
 // Flows, driven as a person would, each ending in a picture of where it got to.
 await shot("drive-signin-builtin", { mode: "builtin", drive: "signin-builtin" });

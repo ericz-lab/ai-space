@@ -60,7 +60,7 @@ The request is the existing one, unchanged: JSON `{ text, via?, id }` on the tex
 
 **The client needs no code change.** It already lists targets, sends through the image route when the target takes both kinds, and falls back to the text route. The only difference is which target the person picks in Settings; `space/order` becomes the default when the Space offers it and nothing was chosen.
 
-The Orders page also takes a typed order (and a pasted picture), through the same service.
+The Orders page also takes a typed order (and a pasted picture), through the same service. The desktop client's Quick Order ([electron-desktop.md](electron-desktop.md#quick-order)) sends a screenshot with typed words the same way: the image route with `via: screenshot`, or the text route with `via: type` when the picture was removed.
 
 ### Data
 
