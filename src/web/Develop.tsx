@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { type AgentInfo, getJson } from "./api.ts";
 import { Glyph } from "./ChatToolRow.tsx";
 import { DEVELOPER, type LimitView, type ProjectView, recreateWorktree, watchUrl, type SessionView, type Turn, developerBase, forkSession, loadDevelop, loadRun, patchProject, patchSession, removeProject, startTurn, steerTurn } from "./develop-api.ts";
-import { isRunning, sessionPath, whereOf } from "./develop-rules.ts";
+import { isRunning, sessionPath, snapshotOf, whereOf } from "./develop-rules.ts";
+import { loadFacts } from "./develop-panels/api.ts";
 import DevelopComposer from "./DevelopComposer.tsx";
 import DevelopConversation from "./DevelopConversation.tsx";
 import DevelopPanels, { type PanelTab, usePanelsApi } from "./DevelopPanels.tsx";
@@ -200,8 +201,16 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 onAnswer={(rid, decision, answers, scope) => (session.runId ? postAnswer(developerBase, session.runId, rid, decision, answers, scope).then((e) => (e === null ? null : t("chat.approval.failed", { error: e }))) : Promise.resolve(null))}
                 onStop={() => session.runId && (setStopping(true), void stopRunAt(developerBase, session.runId).catch((e: Error) => (setStopping(false), setErr(e.message))))}
                 stopping={stopping}
-                // A transcript turn `turn:<i>` (from 0) is the session's snapshot i + 1; the running turn is the newest one.
-                onReview={(turnId) => panelsApi.openChanges("turn", /^turn:\d+$/.test(turnId) ? Number(turnId.slice(5)) + 1 : undefined)}
+                // A transcript turn reviews the snapshot taken as it began, found by time: the
+                // transcript's turns and the snapshots need not pair one to one; the running turn is the newest one.
+                onReview={(turnId) => {
+                  const turn = (transcript.history ?? []).find((x) => x.id === turnId);
+                  if (!turn) return panelsApi.openChanges("turn");
+                  void loadFacts(session.id).then(
+                    (f) => panelsApi.openChanges("turn", f.git ? snapshotOf(f.turns, turn.startedAt) : undefined),
+                    () => panelsApi.openChanges("turn"),
+                  );
+                }}
                 onOpenFile={(path, line) => panelsApi.openFile(sessionPath(session.cwd, path), line)}
                 onFork={() => void forkSession(session.id).then((d) => (openSession(d.session.id), reload()), (e: Error) => setErr(e.message))}
               />

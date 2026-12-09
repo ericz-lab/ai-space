@@ -49,6 +49,24 @@ export function sessionPath(cwd: string, path: string): string {
   return root && p.startsWith(`${root}/`) ? p.slice(root.length + 1) : path;
 }
 
+/**
+ * The turn snapshot (`refs/space/develop/<s>/<n>`, docs/develop.md#turn-snapshots) a transcript turn's
+ * changes start from: the newest one taken at or before the turn began. A snapshot is taken as a
+ * Developer turn starts, so its time (a commit's, in whole seconds) is never after the turn's first
+ * line; a message added to a running turn, which the transcript may show as a turn of its own,
+ * falls to the snapshot of the turn it joined. Undefined when the turn's start is unknown or older
+ * than every snapshot.
+ */
+export function snapshotOf(snapshots: { n: number; at: string }[], startedAt: number | undefined): number | undefined {
+  if (startedAt === undefined) return undefined;
+  let best: { n: number; t: number } | undefined;
+  for (const s of snapshots) {
+    const t = Date.parse(s.at);
+    if (Number.isFinite(t) && t <= startedAt && (!best || t >= best.t)) best = { n: s.n, t };
+  }
+  return best?.n;
+}
+
 /** The session a link opens: `#develop=<id>`'s id; null for `#develop` alone or anything else. */
 export function linkedSession(value: string | null | undefined): number | null {
   if (!value || !/^[1-9]\d{0,9}$/.test(value)) return null;
