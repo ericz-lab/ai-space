@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 196 40" role="img" aria-label="Tidewell">
+  <rect x="0" y="2" width="36" height="36" rx="10" fill="#14655D"/>
+  <path d="M7.5 22.5c3.5-4.6 7-4.6 10.5 0s7 4.6 10.5 0" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M7.5 15.5c3.5-3.4 7-3.4 10.5 0s7 3.4 10.5 0" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" opacity=".55"/>
+  <text x="48" y="28" font-family="Geist, Helvetica Neue, Arial, sans-serif" font-size="24" font-weight="600" letter-spacing="-0.5" fill="#171512">Tidewell</text>
+</svg>

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 300" width="720" height="300" font-family="-apple-system, 'PingFang SC', 'Noto Sans SC', sans-serif">
+  <rect width="720" height="300" fill="#fafaf9"/>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8a8a86"/></marker></defs>
+  <g font-size="15" text-anchor="middle">
+    <rect x="40" y="40" width="170" height="70" rx="12" fill="#fff" stroke="#d6d6d2"/>
+    <text x="125" y="72" fill="#1b1b1b" font-weight="600">店长网页端</text>
+    <text x="125" y="94" fill="#6b6b67" font-size="12">生成初稿、调整、发布</text>
+    <rect x="40" y="190" width="170" height="70" rx="12" fill="#fff" stroke="#d6d6d2"/>
+    <text x="125" y="222" fill="#1b1b1b" font-weight="600">员工小程序</text>
+    <text x="125" y="244" fill="#6b6b67" font-size="12">看班表、发起换班</text>
+    <rect x="285" y="105" width="170" height="90" rx="12" fill="#efeafe" stroke="#8b5cf6"/>
+    <text x="370" y="143" fill="#1b1b1b" font-weight="600">排班服务</text>
+    <text x="370" y="165" fill="#6b6b67" font-size="12">约束求解 · 冲突检查</text>
+    <rect x="530" y="105" width="150" height="90" rx="12" fill="#fff" stroke="#d6d6d2"/>
+    <text x="605" y="143" fill="#1b1b1b" font-weight="600">HR 系统</text>
+    <text x="605" y="165" fill="#6b6b67" font-size="12">员工 · 合同 · 考勤</text>
+  </g>
+  <g stroke="#8a8a86" stroke-width="1.6" fill="none">
+    <path d="M210 75 C250 75 250 130 283 135" marker-end="url(#a)"/>
+    <path d="M210 225 C250 225 250 170 283 165" marker-end="url(#a)"/>
+    <path d="M457 140 H528" marker-end="url(#a)"/>
+    <path d="M528 160 H457" marker-end="url(#a)"/>
+  </g>
+  <g font-size="11" fill="#6b6b67" text-anchor="middle">
+    <text x="492" y="132">推送班表</text>
+    <text x="492" y="178">员工与合同</text>
+  </g>
+</svg>

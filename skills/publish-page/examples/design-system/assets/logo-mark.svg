@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Tidewell mark">
+  <rect width="64" height="64" rx="18" fill="#14655D"/>
+  <path d="M13 37c6.3-8.3 12.7-8.3 19 0s12.7 8.3 19 0" fill="none" stroke="#FFFFFF" stroke-width="4.6" stroke-linecap="round"/>
+  <path d="M13 25c6.3-6 12.7-6 19 0s12.7 6 19 0" fill="none" stroke="#FFFFFF" stroke-width="4.6" stroke-linecap="round" opacity=".55"/>
+  <circle cx="50" cy="14" r="4" fill="#E2673F"/>
+</svg>
