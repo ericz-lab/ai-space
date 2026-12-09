@@ -76,6 +76,8 @@ Read from git whenever a worktree is shown (`WorktreeService.status`), never sto
 
 `rm` (`WorktreeService.remove`) refuses a tree with changed or untracked files (409 `dirty`, naming up to five) unless `--force`; checks that git lists the path as a worktree of that repository (409 `not-listed` otherwise, and nothing is deleted); runs `git worktree remove [--force]`, then `git worktree prune`. A directory already deleted by hand is pruned and recorded as removed. **The branch stays**: its commits and its pull request outlive the directory. The row keeps `removed_at`; removing again is 409 `removed`. Publishes `space/worktree.removed`.
 
+`restore` (`WorktreeService.restore`, used by a Develop session whose worktree was removed: [develop.md](develop.md#a-removed-worktree)) makes a removed tree again: it refuses when the path exists or the branch is gone, prunes, runs `git worktree add <path> <branch>` and clears `removed_at`.
+
 ## The sweep
 
 `space worktree sweep` and `GET /api/worktrees/sweep` list the worktrees not removed that can go, each with why: `topic-archived` (its topic is archived), `merged` (by git, or its pull request's state is `merged`, which also covers a squash merge), `missing` (the directory is gone). Nothing is removed by itself; the person removes one with `space worktree rm` or Remove on its chip.

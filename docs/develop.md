@@ -98,7 +98,7 @@ another site's page are refused before (`guardBrowserWrites`).
 
 | Route | |
 | --- | --- |
-| `GET /api/develop[?archived=1]` | `{ projects, sessions }`: the sidebar in one read |
+| `GET /api/develop[?archived=1]` | `{ projects, sessions, limits, summary }`: the sidebar in one read |
 | `GET /api/develop/projects` | `{ projects: [{ id, path, name, pinned, createdAt, missing, sessions }] }` |
 | `POST /api/develop/projects` | `{ path, name? }` → 201 `{ project }`; 400 relative or not a directory, 404 missing, 409 added already |
 | `PATCH /api/develop/projects/:id` | `{ name?, pinned? }` |
@@ -107,10 +107,15 @@ another site's page are refused before (`guardBrowserWrites`).
 | `GET /api/develop/sessions?project=&archived=1` | `{ sessions }` newest first |
 | `POST /api/develop/sessions` | `{ project, mode: "checkout" \| "worktree", branch?, title?, model?, permission?, effort? }` → 201 `{ session }` |
 | `GET`/`PATCH`/`DELETE /api/develop/sessions/:id` | one session; `{ title?, pinned?, archived?, read?, model?, permission?, effort? }`; forget its row (its directory and transcript stay) |
+| `POST /api/develop/sessions/:id/worktree` | make a removed worktree again on its branch → `{ session }`; 409 not a worktree session, or its directory is there |
+| `GET /api/develop/summary` | `{ summary: { needsYou, working, failed, done } }`, what the tile's badge reads |
+| `GET /api/develop/watch[?open=<id>]` | an event stream: the summary first, then `{ type: "session", id }` and `{ type: "summary", summary }` as states change; `open` is the session the page shows |
+| `GET /api/develop/search?q=` | `{ hits: [{ session, title, seq, role, snippet }] }`: titles first, then transcript text, Develop sessions only, 30 at most |
+| `GET`/`PATCH /api/develop/settings` | `{ notify: "all" \| "needs-you" \| "off" }` |
 
 A session as the routes answer it: `{ id, projectId, projectName, cwd, kind, worktreeId, branch, sid,
 title, runtime, model, permission, effort, state, runId, pinned, archived, unread, missing,
-createdAt, lastActiveAt }`.
+createdAt, lastActiveAt, usage, notice }` (`usage` and `notice`: [Usage and status](#usage-and-status)).
 
 ## The command
 
@@ -138,7 +143,8 @@ to open a session ([panel.md](panel.md#panel-links)). Three regions:
 - **The panels** (`DevelopPanels.tsx`): a tab strip, Changes, Files, Terminal and Pull request,
   each a placeholder naming the session's directory in this version.
 
-The page reads `GET /api/develop` every 3 seconds while it shows, follows the open session's run
+The page reads `GET /api/develop` again on each piece of news from `GET /api/develop/watch` while
+it shows ([Usage and status](#usage-and-status)), follows the open session's run
 through the agent's run routes, and marks the open session read. On a window narrower than 1,100 px
 the panels lie over the conversation (closed at first); on a phone (700 px or less) the sidebar is
 a drawer behind the head's sessions button and the panels a sheet from the bottom.
@@ -154,9 +160,8 @@ a drawer behind the head's sessions button and the panels a sheet from the botto
   started by the command or by another tab gets one too.
 - **A fork** of a Developer conversation runs in the session's directory but does not move the
   session to the fork's conversation.
-- **The Developer in the Chat window**: it is listed in `/api/agents` with the other built-in
-  agents (the plan's "same model options"), so it shows as a tile and in the Chat window, where a
-  turn is refused with 400 (no session). Hiding it there is left to part B or C.
+- **The Developer in the Chat window**: left out of `/api/agents` unless the page asks with
+  `?develop=1`, and out of the team's choices and delegation ([Usage and status](#usage-and-status)).
 - **Deleting** a session or a project removes rows only. There is no route that removes a
   worktree or a directory; `space worktree rm` stays the way to remove a worktree.
 - **A project in a sub-directory of its repository**: the worktree is of the whole repository, and
@@ -192,8 +197,9 @@ What the next parts will trip over:
 - The terminal service opens its sessions in the workspace root; the Terminal tab needs a
   directory it is given (checked with `inside`).
 - A worktree session's directory is removed by `space worktree rm` or `sweep` without the session
-  knowing; it then shows `missing` and refuses turns, as designed, but has no "recreate".
-- The page polls; a later part that needs changes pushed should use the runs' `watch` stream.
+  knowing; it then shows `missing` and refuses turns, and offers "Recreate worktree" and archive.
+- The page follows `GET /api/develop/watch`; a part that needs other changes pushed adds its news
+  there.
 
 ## Verified / Not verified
 
@@ -217,3 +223,150 @@ Not verified:
   queue against a real model (no sign-in in the isolated Server); unread set by a finished turn
   while the page is elsewhere (covered by the service test only).
 - Pictures sent with a turn; Windows.
+
+## Usage and status
+
+What a Developer turn costs, what limits it runs into, and how its state reaches the person.
+Server: `src/space/develop/usage.ts` (reading a turn's lines), `status.ts` (`DevelopStatus`, the
+hooks `DevelopService` calls), `inbox.ts` (the reply target), the status block of `store.ts`.
+Page: `DevelopStatus.tsx` and `develop-status.ts`.
+
+### Usage
+
+When a Developer turn's run ends, `DevelopStatus` replays the run's lines and writes **one ledger
+row** ([model.md](model.md#budgets)): app `space`, tag `develop.turn`, the runtime, the model the
+runtime named (else the session's), backend `agent:<runtime>`, origin `run`, status `ok` or
+`error`, and the four token kinds. The cost is the runtime's own figure for the turn, else the
+tokens at the model's list price (`src/space/prices/`), else none. A fork of the conversation gets
+its row too; a stopped turn gets one with what it had used.
+
+What each runtime gives:
+
+| Runtime | Tokens | Cost | Context | Limits |
+| --- | --- | --- | --- | --- |
+| Claude Code | the result line's `usage` (the turn's own) | `total_cost_usd`, a running total of the CLI process: the turn's share is the growth since the last result line of that conversation, or the whole when the process started with the turn; unknown otherwise, then the list price | the last assistant line's input, cache read and cache write; the window from `modelUsage.<model>.contextWindow` | `rate_limit_event` lines: `five_hour`, `seven_day…`, how full (0 to 1), the reset; a turn the CLI stops at a limit fails with its message |
+| Codex | `thread/tokenUsage/updated`, passed through on the result line as the turn's share (codex-live) | none; the list price | `last.totalTokens` and `modelContextWindow` | none on the app-server; a limit is a failed turn whose error the failure classes read |
+| DeepSeek Harness, agy | none | none | none | a failed turn's error |
+
+The session row keeps running totals (`usage`): the four kinds, the cost and how many turns had
+none (`unpriced`), the turns, the context after the last turn and its window, the model, and the
+last turn alone (tokens, cost, duration). `usage` is `null` before the first turn ends.
+
+### Budget and limits
+
+The Space's daily budget ([model.md](model.md#budgets)) is checked before a Developer turn starts:
+a refusal answers the chat route `429` with the budget's words and keeps a `budget` notice on the
+session, shown at the top of the conversation with the time to the reset; nothing starts and no row
+is written. A turn that starts clears it. A turn cut off by a limit (a rejected window, or an error
+the failure classes call rate, quota or credit) keeps a `limit` notice with the reset. Other
+agents' turns are not checked and write no row (tests say so).
+
+`GET /api/develop` has `limits`: each runtime's windows last reported (kept a day when no reset is
+known, across restarts in `develop_settings`), plus a runtime resting after a limit
+([runtimes.md](runtimes.md)) as window `rest`. The sidebar's foot shows up to three, the hit ones
+first, each with how full and the time to its reset, amber from 80 % and red when hit; nothing
+when nothing is known.
+
+### Status
+
+States: `working` (a run going), `needs-you` (an approval or question waits), `done` (ended,
+unread), `failed`, `idle`. The Server computes them when a run starts, changes and ends and keeps
+them on the row (`status`), which `summary` counts. The page opens `GET /api/develop/watch` while
+it is visible (closed after 5 s hidden, as the chat's streams) and reads the list again on each
+piece of news, instead of the 3-second poll. The sidebar has a "Needs you" filter with the count;
+the Develop tile has a badge with it (read every minute and on focus); the browser tab's title
+starts with `(n)` while the page is open.
+
+### Notifications
+
+Sent with `notify` as app `space`, at most once per session and kind (keys `develop:<id>:needs`
+and `develop:<id>:end`):
+
+- when a session starts to need the person: level `warn`, the tool and its command;
+- with the setting `all`, when a turn ends (`success`) or fails (`warn`), except a stopped one.
+
+Not while the session is open in a visible page (the watch stream's `open`). The setting is in
+the sidebar's foot: all, needs-you (default), off. The link is `#develop=<id>` and the reply target
+is `{ kind: "develop", session }` ([notify.md](notify.md#replying-from-the-inbox)): a reply steers
+the running turn or starts the next one, and an approval or question is answered from the inbox.
+
+### Titles
+
+After the first turn of a session with no title of the person's, a basic-tier call (tag
+`develop.title`, 20 s, the Space's budget checked first) names it in a few words. A refusal, a
+failure or an empty answer keeps the first line. A title the person set (`title_by = person`) is
+never replaced.
+
+### Search
+
+The sidebar's search box asks `GET /api/develop/search`: titles first, then the session index's
+transcript hits for the Developer, mapped to their sessions. A hit opens the session and scrolls to
+the message.
+
+### The Developer elsewhere
+
+It works only with a session, so it is left out where it could only refuse: `GET /api/agents`
+(and so the Chat window's list, Home's tiles and a peer's snapshot) unless `?develop=1`; the team's
+choices and members (`memberable` in `src/space/team/store.ts`); delegation (`delegable`). Each
+list is filtered where it is made, with tests.
+
+### A removed worktree
+
+A worktree session whose directory is gone says so with "Recreate worktree" and Archive.
+Recreating runs `git worktree add <path> <branch>` on the same path and branch
+([worktrees.md](worktrees.md#removing-one)); the runtimes keep a conversation by its directory, so
+moving it to the checkout would lose it and is not offered.
+
+### What was taken from where
+
+Read through the GitHub API only; no code copied.
+
+- **Orca**: state names (working, waiting for input, blocked, done, failed, idle) and a dot per row;
+  the 5-hour and weekly windows in the status bar with a short window label and a compact reset
+  time. Taken: the window labels and "resets in". Left: decaying states, monitoring.
+- **emdash**: the row's trailing slot shows the agent's state while active, else the time; a
+  notification per conversation with attention and complete kinds. Taken: the two kinds.
+- **t3code**: Settle and Snooze; a Working section; snooze wakes early on approvals, questions and
+  errors. Taken: needs-you overrides everything. Left: Settle and Snooze (archive and unread cover
+  this version).
+- **Paseo**: status dot buckets by attention reason (finished, error, permission); the Claude
+  `rate_limit_event` read into 5h and weekly windows, shown as a usage item in the sidebar footer.
+  Taken: the footer meter and the reading of that event.
+- **OpenChamber**: a turn footer with model and duration; usage bars with resets; notifications
+  for finish, error, question, permission. Taken: the per-turn figures kept as `lastTurn` (shown by
+  the transcript and composer parts).
+
+### Verified / Not verified
+
+Verified:
+
+- `bun test src/space/develop/status.test.ts`: recorded Claude Code lines (tokens, model, context,
+  window; the per-process cost taken apart per turn), a rate limit line, a Codex result line;
+  through the chat route with the stand-in Claude Code: the ledger row, the session's totals and
+  limit windows, the model title and the person's title kept, a limit notice with its reset, the
+  states with an approval waiting, the watch stream's news, the needs-you notification once with
+  its reply target, an answer and a reply from the inbox port, no notification while open, the
+  `all` setting, the budget's `429` and notice with the Space Assistant unchecked and unrecorded,
+  title search, recreating a removed worktree, and the lists the Developer is left out of.
+  `live.test.ts`: Codex's counts on its result line; `agents.test.ts`, `peers.test.ts`.
+- `develop-status.test.ts`: the filter, the tab title, the reset time, the meter.
+- An isolated Server (verify-space) at 1440 and 375, English and Chinese, light and dark. It has
+  no model sign-in, so its Claude runtime was pointed at the test stand-in
+  (`src/space/runtimes/testing-live.ts`) in its `runtimes.yaml`, and turns were played from
+  recorded lines: one with usage, a cost and two limit windows, one cut off by a usage limit, one
+  waiting for an approval; a Space budget of 1,000 tokens refused the next turn (`429`, notice
+  shown) while the Space Assistant's turn ran; a worktree removed by hand showed the card. Seen:
+  the meter, the notices, the filter and its count, search, the tab's `(n)`, the tile's badge,
+  two inbox items with `reply: { kind: "develop" }`, the Developer absent from Home.
+
+Not verified:
+
+- A real model: Claude Code's `rate_limit_event` shape is the Agent SDK's, not seen from a signed-in
+  CLI here; Codex's counts against the real app-server; per-turn cost with a CLI restarted between
+  turns (no figure then, the list price instead).
+- The stand-in answers every plain turn on one conversation id, so on that Server two sessions
+  shared a run and the tile's badge counted one where the sidebar showed two; real CLIs give each
+  conversation its own id.
+- Recreating a worktree and the notification setting from the page (route and service tests only);
+  a search hit scrolling to its message; Windows.
+
