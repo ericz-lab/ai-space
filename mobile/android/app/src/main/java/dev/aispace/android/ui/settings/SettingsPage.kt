@@ -106,6 +106,7 @@ import dev.aispace.android.R
 import dev.aispace.android.core.Connection
 import dev.aispace.android.core.Lang
 import dev.aispace.android.core.VoiceLanguage
+import dev.aispace.android.core.PetSize
 import dev.aispace.android.core.ModelChoices
 import dev.aispace.android.core.ModelPreferences
 import dev.aispace.android.core.PeerStatus
@@ -430,6 +431,28 @@ private fun LazyListScope.general(model: AppModel, hiddenWidgets: List<String>, 
                 }
             }),
             SettingsRow("voice-language", content = { VoiceLanguageRow(model) }),
+        ),
+    )
+    card(
+        "pet",
+        spaced = true,
+        footer = { Footer(stringResource(R.string.pet_note)) },
+        rows = listOfNotNull(
+            SettingsRow("pet", onClick = { model.updateShowsPet(!model.showsPet) }, content = {
+                Text(stringResource(R.string.pet_label), style = HomeType.body, color = AiTheme.tokens.text, modifier = Modifier.weight(1f))
+                Switch(checked = model.showsPet, onCheckedChange = { model.updateShowsPet(it) })
+            }),
+            if (!model.showsPet) null else SettingsRow("pet-size", content = {
+                Text(stringResource(R.string.pet_size), style = HomeType.body, color = AiTheme.tokens.text, modifier = Modifier.weight(1f))
+                Segments(
+                    listOf(
+                        PetSize.Small to stringResource(R.string.pet_size_small),
+                        PetSize.Medium to stringResource(R.string.pet_size_medium),
+                        PetSize.Large to stringResource(R.string.pet_size_large),
+                    ),
+                    model.petSize,
+                ) { model.updatePetSize(it) }
+            }),
         ),
     )
 }

@@ -215,6 +215,9 @@ fun MainTabs(model: AppModel, connection: Connection) {
                 .background(Brush.verticalGradient(0f to t.ground.copy(alpha = 0.85f), 0.5f to t.ground.copy(alpha = 0.85f), 1f to t.ground.copy(alpha = 0f))),
         )
 
+        // The desk pet walks along the bottom of every page, under whatever comes up over them.
+        if (model.showsPet) PhonePet(model, loader.api, Modifier.align(Alignment.BottomStart))
+
         // Covers over the pages: a page of the Space, the web panel, an app's page.
         var lastHub by remember { mutableStateOf<HubPage?>(null) }
         model.hubPage?.let { if (lastHub != it) lastHub = it }

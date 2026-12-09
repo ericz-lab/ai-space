@@ -230,6 +230,29 @@ class AppModel(private val context: Context) {
         prefs.edit().putBoolean("hidesWidgets", !value).apply()
     }
 
+    /** The desk pet along the bottom of the pages (docs/app-spec.md#space-mood), and how big it is. */
+    var showsPet by mutableStateOf(!prefs.getBoolean("hidesPet", false))
+        private set
+    fun updateShowsPet(value: Boolean) {
+        showsPet = value
+        prefs.edit().putBoolean("hidesPet", !value).apply()
+    }
+
+    var petSize by mutableStateOf(dev.aispace.android.core.PetSize.of(prefs.getString("petSize", null)))
+        private set
+    fun updatePetSize(value: dev.aispace.android.core.PetSize) {
+        petSize = value
+        prefs.edit().putString("petSize", value.id).apply()
+    }
+
+    /** A tap on the desk pet: the conversation of the agent the Space's mood points at, or the inbox. */
+    fun openPet(open: dev.aispace.android.core.SpaceMood.Open) {
+        when (open.kind) {
+            "inbox" -> handle(DeepLink.Inbox)
+            "chat" -> open.agent?.let { handle(DeepLink.Chat(it, null)) }
+        }
+    }
+
     /**
      * What voice input is transcribed in (VoiceLanguage): "" the app's language, "auto" detect, or
      * a code. Settings › General › Voice language.
