@@ -95,6 +95,8 @@ export function topicView(t: Topic, extra: { lead: LeadView; queued?: number; or
     ...(extra.asking?.length ? { asking: extra.asking } : {}),
     ...(extra.delegations?.length ? { delegations: extra.delegations } : {}),
     ...(extra.full ? { full: true } : {}),
+    // The GitHub issue it was opened from (orders/issues.ts).
+    ...(t.issue ? { issue: t.issue } : {}),
   };
 }
 

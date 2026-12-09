@@ -22,7 +22,7 @@ import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
 import { chatFeatures } from "./space/runtimes/types.ts";
 import { Bus, BusStore, Consumers, SPACE_BUS_SPEC, capabilityCaller, createBusRoutes, isConsumerKey } from "./space/bus/index.ts";
 import { Pages } from "./space/pages/index.ts";
-import { DIRECTOR_ID, GroupService, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createOrdersRoutes, topicReplyPort } from "./space/orders/index.ts";
+import { DIRECTOR_ID, GroupService, IssueService, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createIssueRoutes, createOrdersRoutes, topicReplyPort } from "./space/orders/index.ts";
 import { TeamStore } from "./space/team/store.ts";
 import { createTeamRoutes } from "./space/team/api.ts";
 import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
@@ -806,6 +806,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     },
     panelBase: config.router.panelHost ? `https://${config.router.panelHost}` : "",
   });
+  // Orders from GitHub issues (docs/orders.md#issues): one issue by hand, and a watcher of the repositories the person adds (off until one is).
+  const orderIssues = new IssueService({ db: store.db, orders, store: ordersStore });
   // Worktrees (docs/worktrees.md): the platform makes and records the git worktree of a piece of work.
   const worktrees = new WorktreeService({
     store: new WorktreeStore(store.db),
@@ -817,6 +819,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   bus.syncBuiltin(SPACE_APP, SPACE_BUS_SPEC, { order: captureHandler(orders) });
   orders.start();
   orderGroups.start();
+  orderIssues.start();
   delegations.start();
   pages.start();
   const feedbackScript = buildFeedbackScript({ dev: process.env.SPACE_DEV === "1" });
@@ -975,6 +978,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", feedbackRoutes],
       ["owner", pages.routes],
       ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_ID)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])), groups: orderGroups })],
+      ["owner", createIssueRoutes({ issues: orderIssues, orders, store: ordersStore, callerApp })],
       ["owner", createTeamRoutes({
         team,
         callerApp,
@@ -1144,6 +1148,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     console.log("[space] shutting down");
     scheduler.stop();
     orders.stop();
+    orderIssues.stop();
     delegations.stop();
     pages.stop();
     bus.stop();

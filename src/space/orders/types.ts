@@ -10,11 +10,11 @@ export type TopicState = (typeof TOPIC_STATES)[number];
 /**
  * How an order reached its topic: the model's decision, the fallback when the model gave none, the
  * person (a topic named, or a member chosen as the lead of a new one), a scheduled order's own topic,
- * or an import of the old path (orders/import.ts).
+ * an import of the old path (orders/import.ts), or the issue watcher (orders/issues.ts).
  */
-export type RoutedBy = "model" | "fallback" | "person" | "schedule" | "import";
+export type RoutedBy = "model" | "fallback" | "person" | "schedule" | "import" | "issue";
 
-export const ORDER_VIA = ["voice", "type", "screenshot", "share", "pick", "paste", "schedule", "inbox"] as const;
+export const ORDER_VIA = ["voice", "type", "screenshot", "share", "pick", "paste", "schedule", "inbox", "issue"] as const;
 export type OrderVia = (typeof ORDER_VIA)[number];
 
 /** A topic's mode for its next turns: `plan` sends the `plan` permission mode instead of the lead's (docs/orders.md#the-command-desk-as-built). */
@@ -53,7 +53,12 @@ export type Topic = {
   kind: "topic" | "group";
   /** A group's lead, the role of one of its members; absent on a topic. */
   groupLead?: string;
+  /** The GitHub issue the topic was opened from (orders/issues.ts); null for any other topic. */
+  issue: TopicIssue | null;
 };
+
+/** A topic's GitHub issue: its link, `owner/name` as GitHub spells it, and its number. */
+export type TopicIssue = { url: string; repo: string; number: number };
 
 export type Order = {
   id: number;

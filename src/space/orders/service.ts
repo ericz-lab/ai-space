@@ -28,6 +28,7 @@ import {
   type RoutedBy,
   SORT_TIMEOUT_MS,
   type Topic,
+  type TopicIssue,
   type TopicMode,
   type TopicState,
   orderUrl,
@@ -133,8 +134,8 @@ export type SubmitInput = {
   effort?: string | null;
   /** `now` (default): steered into a running turn; `queue`: waits for the running turn's end. */
   when?: "now" | "queue";
-  /** In process only (a scheduled order): open a new topic with this title, no sorting call. */
-  newTopic?: { title: string; by: RoutedBy };
+  /** In process only (a scheduled order, an issue): open a new topic with this title, no sorting call; `issue` is kept on it. */
+  newTopic?: { title: string; by: RoutedBy; issue?: TopicIssue };
 };
 
 /** A topic's lead: its agent, its team row (undefined when removed since), and whether it is the Director. */
@@ -379,6 +380,7 @@ export class OrdersService {
       if (input.topicId !== undefined) this.file(o, this.store.topic(input.topicId)!, false, "person");
       else if (opens) {
         opened = this.store.addTopic(opens.title, lead);
+        if (input.newTopic?.issue) this.store.setTopicIssue(opened.id, input.newTopic.issue);
         this.file(o, opened, true, opens.by);
         this.publish("order.state", { topic: { id: opened.id, title: opened.title }, state: "working", order: o.id });
       }
