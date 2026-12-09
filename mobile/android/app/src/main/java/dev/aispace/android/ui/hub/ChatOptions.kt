@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.MonitorHeart
-import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -145,7 +144,6 @@ internal fun ChatOptions(store: ChatStore, running: Boolean) {
             permText(mode),
             ChatTurns.PERMISSIONS.map { MenuItem(it, permText(it), selected = it == mode) },
             { k -> if (k != mode) scope.launch { store.pickPermission(k) } },
-            leading = { Icon(Icons.Outlined.Shield, contentDescription = stringResource(R.string.chat_perm_title), tint = if (all) ThemeTokens.danger else t.secondaryText, modifier = Modifier.size(13.dp)) },
             foot = listOf(stringResource(if (member != null) R.string.chat_perm_team else R.string.chat_perm_title)),
             accent = if (all) ThemeTokens.danger else null,
         )

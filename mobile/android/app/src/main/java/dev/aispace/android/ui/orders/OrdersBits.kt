@@ -132,7 +132,7 @@ internal fun PillMenu(
     val shape = RoundedCornerShape(50)
     Box {
         Row(
-            Modifier.clip(shape).border(1.dp, (accent ?: t.hairline).copy(alpha = if (accent != null) 0.5f else 1f), shape)
+            Modifier.clip(shape).border(1.dp, accent?.copy(alpha = 0.5f) ?: t.hairline, shape)
                 .background(accent?.copy(alpha = 0.10f) ?: Color.Transparent)
                 .then(if (fixed || !enabled) Modifier else Modifier.clickable { open = true })
                 .alpha(if (enabled) 1f else 0.5f)
