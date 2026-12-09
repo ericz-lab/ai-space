@@ -1,6 +1,6 @@
 # Orders: a spoken order handled by a built-in Director, who may delegate
 
-Status: phases 1 and 2 ([Phases](#phases)) are implemented as [Phase 1 as built](#phase-1-as-built) and [Phase 2 as built](#phase-2-as-built) describe: the capture target, the orders store, topics, the Director, the `space/order.*` events, the notification and the Orders page (phase 1); the team table and its page section, the built-in Engineer, delegation with its run token, routes, CLI, record, result delivery, chat step and `space/delegation.*` events (phase 2); delegation to an agent on another machine (phase 4) and the import of the old path's history (the import half of phase 3), as [Cross-machine and import as built](#cross-machine-and-import-as-built) describes. Retiring the old path (switching the client's default target, removing `decree`, `hive`'s order pieces and `agent-org`) is still a proposal. The command desk's server side is built as [The command desk as built](#the-command-desk-as-built) describes: a topic led by a team member other than the Director, plan mode and effort per topic, an order queued for the next turn instead of steered into the running one, and scheduled orders; the page that uses it is built as [The command desk page as built](#the-command-desk-page-as-built) describes. It builds on [panel.md](panel.md) (agent runs, sessions, approvals, steering), [runtimes.md](runtimes.md) (what a live turn can do per runtime), [events.md](events.md#capture) (capture targets), [electron-desktop.md](electron-desktop.md#a-spoken-note) (the capture key and its screenshot) and [peers.md](peers.md) (agents on other machines). It replaces a path that today runs through three apps: `decree`, `hive` and `agent-org`. The person's decisions of 2026-11-27 are built in: one Director per Space, a built-in Engineer and a built-in team (the roster `agent-org` holds today), events on the bus, a permission setting per team member up to full permission, and a notification when a topic waits for the person.
+Status: phases 1 and 2 ([Phases](#phases)) are implemented as [Phase 1 as built](#phase-1-as-built) and [Phase 2 as built](#phase-2-as-built) describe: the capture target, the orders store, topics, the Director, the `space/order.*` events, the notification and the Orders page (phase 1); the team table and its page section, the built-in Engineer, delegation with its run token, routes, CLI, record, result delivery, chat step and `space/delegation.*` events (phase 2); delegation to an agent on another machine (phase 4) and the import of the old path's history (the import half of phase 3), as [Cross-machine and import as built](#cross-machine-and-import-as-built) describes. Retiring the old path (switching the client's default target, removing `decree`, `hive`'s order pieces and `agent-org`) is still a proposal. The command desk's server side is built as [The command desk as built](#the-command-desk-as-built) describes: a topic led by a team member other than the Director, plan mode and effort per topic, an order queued for the next turn instead of steered into the running one, and scheduled orders; the page that uses it is built as [The command desk page as built](#the-command-desk-page-as-built) describes. Groups, a conversation of the person with several team members, are built as [Groups](#groups) describes. It builds on [panel.md](panel.md) (agent runs, sessions, approvals, steering), [runtimes.md](runtimes.md) (what a live turn can do per runtime), [events.md](events.md#capture) (capture targets), [electron-desktop.md](electron-desktop.md#a-spoken-note) (the capture key and its screenshot) and [peers.md](peers.md) (agents on other machines). It replaces a path that today runs through three apps: `decree`, `hive` and `agent-org`. The person's decisions of 2026-11-27 are built in: one Director per Space, a built-in Engineer and a built-in team (the roster `agent-org` holds today), events on the bus, a permission setting per team member up to full permission, and a notification when a topic waits for the person.
 
 ## Problem
 
@@ -42,7 +42,7 @@ Three parts, specified below in this order:
 
 - A chat turn still runs on the machine where its agent lives ([model-machines.md](model-machines.md#the-rule)). The Director lives on the machine that receives the order.
 - Adding a message to a running turn and stopping a turn are the runtimes' own functions (Claude Code's stdin message and `interrupt`, Codex's `turn/steer` and `turn/interrupt`); the platform already wraps them as `POST …/runs/:id/steer` and `…/stop` ([panel.md](panel.md)). Delegation calls those. It adds no mechanism of its own for either.
-- `hive` remains an ordinary app (a group chat of agents). It is no longer on an order's path. `agent-org`'s roster moves into the platform as the team; the app is retired with the old path.
+- `hive` remains an ordinary app (a group chat of agents). It is no longer on an order's path. Since [Groups](#groups) it can be stopped: a group in Orders does what its rooms did. `agent-org`'s roster moves into the platform as the team; the app is retired with the old path.
 
 ## Orders
 
@@ -547,6 +547,56 @@ Ctrl/⌘+K search; Alt+N New order; Alt+A the next topic that needs you; Alt+↑
 #### Look
 
 Neutral chrome; colour only for state: a spinner in the accent for working, an amber question badge for needs you, a green check for done, a red dot for failed, a grey dot for idle; the glyphs are the panel's `Glyph` set. Type sizes 11 to 22 from the design guidelines; the theme's variables only, both themes; motion at most 200 ms, CSS only, none under reduced motion. Every string has an English and a Chinese key in `messages.ts`.
+
+## Groups
+
+A group is a conversation of the person with several team members at once. The person asked for it on 2026-12-08 ("给 order 新增 group，可以人和几个 agent 聊天"); with it, `hive` (a group chat of agents) has nothing left that Orders does not do, and can be stopped.
+
+### Design
+
+1. **A kind of topic.** A group is a row of `order_topics` with `kind = 'group'`. It has its own section, Groups, in the left column, above the topics, and New group in that section's head: a name and two or more members picked from the team.
+2. **Members and the lead.** A group has 2 to 12 members, all from the team table. The lead is the Director when it is a member, else the first member picked; the person may make another member the lead.
+3. **Who answers.** The members a message @mentions answer it, in the order they are named and one after another. A message that names no one goes to the lead. `@all` (also `@everyone`, `@所有人`, `@全体`) addresses every member: the lead first, then the others in member order. A mention is `@` and the member's role, its title or its Chinese title, matched case-insensitively at a word boundary; `@` inside a word (`a@b`) is not a mention.
+4. **Sessions and context.** Each member has its own session per group. A turn is given what was said since that member's last turn (the person's messages and the other members' replies, in the order they were said), with the message it answers marked `▶`, and a short preface: this is a group, its members by name and `@role`, hand work to another member by putting `@role` at the start of a line, a reply that names no one is only a reply. The context is cut to 14,000 characters (4,000 per message), the oldest first.
+5. **Hand-overs.** A reply with `@member` at the start of a line hands over to that member: its turn is queued, marked as triggered by an agent. At most 4 agent-triggered turns follow in a row without the person; the fifth hand-over is held, the group goes to `needs-you` and the notification is sent. Any message from the person resets the count.
+6. **Permissions, approvals, Stop.** Each member works with its permission from the team table (Ask, Edit, Full) and its model when the session starts. A turn waiting on an approval or a question puts the group in `needs-you`; it is answered in the group. Stop stops the running turn and drops the queued ones.
+7. **The page.** The centre is the transcript: the person's words on the right, each member's reply under its monogram and name ("from Director" when it was handed over), the running turn's steps drawn with the chat's components (approvals and questions answered there, Stop in its live line), who is up next, a held hand-over as a quiet line. The box lists the members (and everyone) when `@` is typed at the caret, and says who answers a message without `@`. The rail lists the members with their status (idle, up next, working, waiting for you), the lead marked, Make lead, Open in chat, Remove (a group keeps two at least) and Add; and the group's facts with Rename and Archive.
+8. **CLI and API.** In the orders style; see [Routes and CLI](#routes-and-cli).
+9. **Events.** No new event: a group publishes `space/order.state` with `kind: "group"` when its state changes, like a topic.
+10. **Not in this change.** Importing `hive`'s rooms, voice capture into a group, members that are not on the team, members on another machine, pictures in a group message.
+
+### As built
+
+- **Store.** `order_topics` gains `kind` (null for a topic, `group`) and `group_lead` (the lead's role). `topics()` excludes groups, so the topic list, sorting, the Board, restart handling and the capture target never see one. `order_group_members(topic_id, role, agent, position, session_id, seen, added_at)` holds the members: `agent` is the team member's agent when it joined (a session is dropped when the team gives the role another agent), `seen` the last message the member was given. `order_group_messages(id, topic_id, speaker, agent, text, status, trigger, cause, run_id, client_id, seq, created_at, ended_at, error)` holds the conversation: `speaker` is `person`, a member's role, or `space` (a held hand-over, `text` the member it was for); `status` is `said`, `pending`, `running`, `done`, `error`, `stopped`, `cancelled` or `held`. `seq` is the order things were said: given to the person's message at once and to a turn when it ends, so a member's "since your last turn" is right even when turns end out of order. Group sessions are pinned like a topic's, so the 10-session cap does not drop them (`src/space/orders/group-store.ts`, `store.ts`).
+- **Service.** `GroupService` (`src/space/orders/groups.ts`) runs one member's turn at a time per group, through the same in-process chat route a topic uses. The turn runs with the member's permission, its model only when its session is new, and no run token: a member in a group cannot delegate; it hands over with `@`. The service follows the run for approvals and questions (shown as "Name: question" in the group's `asking`), stores the reply, the session and `seen`, reads the hand-overs and starts the next queued turn. A busy session (the member's chat is running a turn of its own) fails the turn with the error rather than waiting. On a restart, a turn still marked running is settled from its run record and the queue goes on.
+- **State.** `needs-you` when a turn waits on an approval or a question, when a hand-over was held, or when the last reply ends with a question; `working` while a turn runs or is queued; `failed` when the last turn failed; else `done`. The notification on `needs-you` links `/#group=<id>` (the panel opens Orders on the group) and uses the key `orders:group:<id>`.
+
+### Routes and CLI
+
+| route | what |
+| --- | --- |
+| `GET /api/orders` | also lists `groups` (open, or archived with `?archived=1`) |
+| `GET /api/orders/groups[?archived=1]` / `POST` `{title, members: [role...], lead?}` | the groups; create one (201) |
+| `GET /api/orders/groups/:id` / `PATCH` `{title?, lead?, add?: [role], remove?: [role], archived?}` | one group with its messages; change it. Removing a member whose turn runs is 409; fewer than two members is 400; the lead leaving makes the default lead again |
+| `POST /api/orders/groups/:id/messages` `{text, id?}` | the person says something; the answer lists the turns it queued. `id` makes a repeat harmless; an archived group is 409 |
+| `POST /api/orders/groups/:id/stop` | stop the running turn, drop the queued ones |
+
+`POST /api/orders` with a group's `topicId` is refused (400, naming the route above), and `GET /api/orders/topics/:id` of a group is 404.
+
+`space orders group ls [--archived] | new --title T --member ROLE --member ROLE... [--lead ROLE] | show ID | say ID WORDS... | set ID [--title T] [--lead ROLE] [--add ROLE]... [--remove ROLE]... [--archive|--unarchive] | stop ID` ([cli.md](cli.md)).
+
+### Departures from the design, and why
+
+- **Hand-overs only at the start of a line.** The design said a reply that @mentions another member hands over. Read anywhere, a reply that *talks about* a member ("as @engineer said") would wake it, and with four bounded turns that loop is cheap to start and confusing to watch. A hand-over is `@member` at the start of a line (after list, quote or bold marks); several may follow one another. The preface tells each member so. `@all` from a member hands over to no one.
+- **Stop also drops the queued turns.** Stopping only the running turn would start the next member at once, which is rarely what the person who pressed Stop wants.
+- **A fourth member status, "up next".** A member whose turn is queued is shown as such; otherwise it would look idle while the person waits for it.
+- **A busy session fails the turn.** A member's group session is its own, so it is busy only when its chat is opened and used by hand; waiting for it would hold the whole group.
+- **Groups are not on the Board** and have no scheduled orders; the Board's columns are a topic's states and a group's work is the conversation itself.
+- **Pictures** are not taken in a group message yet.
+
+### Verified
+
+Server: `src/space/orders/groups.test.ts` (mention rules, the turn message, create and validation, sequential answers with context and permission, hand-overs at a line start against mid-sentence, the bound of four and its notification, approvals then Stop, members and lead and archive, a busy session and a repeated id, restart) and the CLI tests. Page: `src/web/Orders.test.tsx` and `orders-rules.test.ts` render the list, the transcript, the `@` list, the rail and New group in both languages. The page was looked at with `verify-space` on an isolated Server; see the pull request for the screenshots. A real model run in a group is not part of the automated checks.
 
 ## Decided
 

@@ -3032,6 +3032,28 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-imported[open] { max-height: 60vh; overflow-y: auto; }
 .orders-imported .orders-msg small { display: block; opacity: 0.7; }
 .orders-ai.msg.ai { align-self: stretch; width: auto; max-width: 100%; padding: 2px 0; gap: 8px; }
+/* A group (docs/orders.md#groups): each member's reply under its monogram and name; quiet lines for who is next and a held hand-over. */
+.orders-said { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.orders-speaker { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
+.orders-speaker b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.orders-speaker small, .orders-speaker time { flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.orders-said > .orders-quiet { padding-left: 24px; }
+.orders-held { display: flex; align-items: center; gap: 6px; color: var(--tone-warning); }
+.orders-group-empty { text-align: center; padding: 24px 0; }
+.orders-ava-stack { flex: none; display: inline-flex; align-items: center; }
+.orders-ava-stack .orders-ava + .orders-ava { margin-left: -5px; box-shadow: 0 0 0 1.5px var(--panel); }
+.orders-row-sub .orders-ava-stack .orders-ava.sm { width: 16px; height: 16px; font-size: 10px; }
+.orders-group-head .orders-new-group { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.orders-group-head .orders-new-group.on { color: var(--text); }
+.orders-gmember { display: flex; flex-direction: column; gap: 5px; padding: 9px 10px; border-radius: 10px; background: var(--solid); border: 1px solid var(--hairline); min-width: 0; }
+.orders-gmember.waiting { box-shadow: inset 3px 0 0 var(--warning); }
+.orders-gmember.waiting .orders-card-state { color: var(--tone-warning); }
+.orders-gadd { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.orders-gadd .setselect { flex: 1; min-width: 0; }
+.orders-col .orders-group-blurb { margin: 0; max-width: none; text-align: left; }
+.orders-newgroup-members { display: flex; flex-direction: column; gap: 6px; }
+.orders-newgroup .orders-hero-team { justify-content: flex-start; }
+.orders-newgroup input.field { flex: 1 1 220px; min-width: 0; }
 .orders-asking { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 10px; font-size: 13px; background: color-mix(in srgb, var(--warning) 12%, transparent); border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent); }
 .orders-asking > .orders-glyph { margin-top: 2px; }
 .orders-asking p { margin: 0; }

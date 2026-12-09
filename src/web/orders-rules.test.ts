@@ -1,7 +1,7 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import type { ChatStep } from "./chat-steps.ts";
-import { plainWords, isInterruptMark, steeredOrders, parseBrief, missingSays, atMatches, delegateLabel, memberName, atQuery, boardCards, boardCounts, defaultTopic, elapsed, emptySeen, endedSplit, featuresOf, firstWords, isUnread, leadRuntime, liveKeys, markSeen, memberState, neighbourTopic, nextNeedsYou, orderDelegations, parseSeen, resolveSelection, resultLine, runningDelegations, searchTopics, SEEN_MAX, sendWhen, shortAgo, slashMatches, slashQuery, slashWithText, stepLine, topicGroups, topicLine, type TopicView } from "./orders-rules.ts";
+import { groupLine, insertMention, mentionOptions, mentionQuery, searchGroups, type GroupMemberView, type GroupView, plainWords, isInterruptMark, steeredOrders, parseBrief, missingSays, atMatches, delegateLabel, memberName, atQuery, boardCards, boardCounts, defaultTopic, elapsed, emptySeen, endedSplit, featuresOf, firstWords, isUnread, leadRuntime, liveKeys, markSeen, memberState, neighbourTopic, nextNeedsYou, orderDelegations, parseSeen, resolveSelection, resultLine, runningDelegations, searchTopics, SEEN_MAX, sendWhen, shortAgo, slashMatches, slashQuery, slashWithText, stepLine, topicGroups, topicLine, type TopicView } from "./orders-rules.ts";
 
 let next = 0;
 const dlg = (over: Partial<DelegationView> = {}): DelegationView => ({
@@ -275,4 +275,43 @@ test("added messages the transcript or the live run does not hold are drawn by t
   // Held when a user message or a steer step carries it, whitespace aside.
   expect(missingSays(notes, ["Note: also the label", "and the footer"])).toEqual([]);
   expect(missingSays(notes, [])).toHaveLength(2);
+});
+
+describe("groups", () => {
+  const m = (role: string, title: string, over: Partial<GroupMemberView> = {}): GroupMemberView => ({ role, agent: `space/${role}`, title, permission: "ask", status: "idle", sessionId: null, lead: false, ...over });
+  const g = (over: Partial<GroupView> = {}): GroupView => ({ id: 3, kind: "group", title: "Launch", state: "done", summary: "Director: **Done**, shipped.", createdAt: "", lastActiveAt: "", archived: false, lead: "director", messages: 2, members: [m("director", "Director", { lead: true, i18n: { zh: { title: "总管" } } }), m("engineer", "Engineer")], ...over });
+
+  test("the @ at the caret: after a space or at the start, no space after it", () => {
+    expect(mentionQuery("@", 1)).toEqual({ start: 0, typed: "" });
+    expect(mentionQuery("hi @eng", 7)).toEqual({ start: 3, typed: "eng" });
+    expect(mentionQuery("hi @eng more", 12)).toBeNull();
+    expect(mentionQuery("mail a@b", 8)).toBeNull();
+    expect(mentionQuery("请（@工程", 5)).toEqual({ start: 2, typed: "工程" });
+  });
+
+  test("a picked member replaces what was typed, with a space after it and the caret there", () => {
+    expect(insertMention("hi @eng please", { start: 3, typed: "eng" }, "Engineer")).toEqual({ text: "hi @Engineer please", caret: 13 });
+    expect(insertMention("@", { start: 0, typed: "" }, "all")).toEqual({ text: "@all ", caret: 5 });
+  });
+
+  test("mention options: a name with a space is inserted as its role; everyone in the language", () => {
+    const opts = mentionOptions([m("designer", "Web Designer")], "", "zh");
+    expect(opts.map((o) => o.insert)).toEqual(["designer", "所有人"]);
+    expect(mentionOptions([m("designer", "Designer")], "zz", "en")).toEqual([]);
+  });
+
+  test("a group's row line: what it asks, who works, or its last words; search by members", () => {
+    expect(groupLine(g(), "en")).toEqual({ kind: "ended", text: "Director: Done, shipped." });
+    expect(groupLine(g({ state: "working", members: [m("director", "Director"), m("engineer", "Engineer", { status: "working" })] }), "zh")).toEqual({ kind: "working", text: "Engineer 正在处理" });
+    expect(groupLine(g({ state: "needs-you", asking: ["Engineer: **Approve** rm?"] }), "en")).toEqual({ kind: "asking", text: "Engineer: Approve rm?" });
+    expect(searchGroups([g()], "engineer").length).toBe(1);
+    expect(searchGroups([g()], "总管").length).toBe(1);
+    expect(searchGroups([g()], "zebra")).toEqual([]);
+  });
+
+  test("an open group stays open while the list has it", () => {
+    expect(resolveSelection({ kind: "group", group: 3 }, [], [g()])).toEqual({ kind: "group", group: 3 });
+    expect(resolveSelection({ kind: "group", group: 4 }, [], [g()])).toBeNull();
+    expect(resolveSelection({ kind: "newGroup" }, [], [])).toEqual({ kind: "newGroup" });
+  });
 });
