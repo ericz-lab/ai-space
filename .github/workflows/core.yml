@@ -49,6 +49,18 @@ jobs:
       # 4.9 s. Bun's 5 s limit then fails a test that works, so it is 20 s here (a test's own limit wins).
       # The runner passes the flag to every file's `bun test`.
       - run: bun run test --timeout 20000
+        # TEMPORARY (chore/windows-test-speed): removeTemp's retries per file; removed before the PR is ready.
+        env:
+          PROFILE_RMSTAT: ${{ runner.temp }}/rmstat.tsv
+      - name: removeTemp stats (temporary)
+        if: always()
+        shell: bash
+        run: |
+          f="$RUNNER_TEMP/rmstat.tsv"
+          [ -f "$f" ] || { echo "no removeTemp calls recorded"; exit 0; }
+          awk -F'\t' '{c++; ms+=$3; if ($4=="gave-up") g++} END {printf "removeTemp: %d calls, %d gave up, %d ms in all\n", c, g, ms}' "$f"
+          echo "file  ms  calls  gave-up"
+          awk -F'\t' '{ms[$1]+=$3; c[$1]++; if ($4=="gave-up") g[$1]++} END {for (k in ms) if (ms[k] > 0 || g[k] > 0) printf "%s  %d  %d  %d\n", k, ms[k], c[k], g[k]}' "$f" | sort -k2 -n -r
 
   # The Electron desktop client (desktop/electron, docs/electron-desktop.md): its own node_modules,
   # typecheck and tests (the root tsconfig leaves the folder out), and its bundle.
