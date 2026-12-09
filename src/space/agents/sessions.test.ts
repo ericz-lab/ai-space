@@ -1,0 +1,236 @@
+import { Database } from "bun:sqlite";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LayoutStore } from "../panel/layout.ts";
+import { AppRegistry } from "../panel/registry.ts";
+import { RuntimeRegistry } from "../runtimes/registry.ts";
+import { claudeTranscriptPath } from "../runtimes/transcripts.ts";
+import type { TranscriptMessage } from "../runtimes/types.ts";
+import { workspacePaths } from "../workspace.ts";
+import { createAgentRoutes } from "./api.ts";
+import { RunRegistry } from "./runs.ts";
+import { SessionIndex, SessionIndexer, messageText, queryTerms, snippetOf } from "./search.ts";
+import { SessionStore } from "./sessions.ts";
+import { fakeChatBin } from "./testing-chat.ts";
+
+const user = (text: string): TranscriptMessage => ({ role: "user", text });
+/** A clock that moves one millisecond per call, so the sessions' order is the order they were recorded in. */
+const ticking = () => {
+  let t = 1_000;
+  return () => ++t;
+};
+const ai = (text: string, tools: { name: string; input: string }[] = []): TranscriptMessage => ({ role: "ai", text, tools: [], steps: [{ kind: "text", text }, ...tools.map((t) => ({ kind: "tool" as const, name: t.name, input: t.input, output: "not indexed", failed: false }))] });
+
+describe("session store: forks", () => {
+  test("a fork is a row of its own naming its parent; the parent outlives retention while the fork is kept", () => {
+    const store = new SessionStore(new Database(":memory:"), 2, ticking());
+    store.record("a/b", "parent-0001", undefined, "the parent", "claude");
+    store.record("a/b", "fork-00001", undefined, "the fork", "claude", undefined, undefined, "parent-0001");
+    expect(store.get("a/b", "fork-00001")).toMatchObject({ title: "the fork", parent: "parent-0001" });
+    expect(store.get("a/b", "parent-0001")).toMatchObject({ title: "the parent", parent: null });
+    // A newer session pushes the parent out of the newest two: it stays, listed, while its fork is kept.
+    store.record("a/b", "other-0001", undefined, "x", "claude");
+    expect(store.list("a/b").map((s) => s.sid)).toEqual(["other-0001", "fork-00001", "parent-0001"]);
+    // The next one pushes the fork out too: the fork goes; its parent is an ordinary old session from then on.
+    store.record("a/b", "other-0002", undefined, "y", "claude");
+    expect(store.get("a/b", "fork-00001")).toBeNull();
+    expect(store.list("a/b").map((s) => s.sid)).toEqual(["other-0002", "other-0001"]);
+    store.record("a/b", "other-0003", undefined, "z", "claude");
+    expect(store.get("a/b", "parent-0001")).toBeNull();
+  });
+
+  test("a renamed parent takes its forks along; a fork's later turns keep its parent", () => {
+    const store = new SessionStore(new Database(":memory:"), 3, ticking());
+    store.record("a/b", "parent-0001", undefined, "the parent", "claude");
+    store.record("a/b", "other-0001", undefined, "x", "claude");
+    store.record("a/b", "fork-00001", undefined, "the fork", "claude", undefined, undefined, "parent-0001");
+    store.record("a/b", "other-0002", undefined, "y", "claude");
+    expect(store.list("a/b").map((s) => s.sid)).toEqual(["other-0002", "fork-00001", "other-0001", "parent-0001"]);
+    // A runtime that reports a new id for a resumed turn: the row is renamed, and the fork points at it.
+    store.record("a/b", "parent-0002", "parent-0001", "ignored", "claude");
+    expect(store.get("a/b", "parent-0002")).toMatchObject({ title: "the parent" });
+    expect(store.get("a/b", "fork-00001")).toMatchObject({ parent: "parent-0002" });
+    // A later turn of the fork keeps its parent and title; recording it again does not make it its own parent.
+    store.record("a/b", "fork-00001", "fork-00001", "again", "claude");
+    expect(store.get("a/b", "fork-00001")).toMatchObject({ parent: "parent-0002", title: "the fork" });
+  });
+});
+
+describe("session index", () => {
+  const setup = () => {
+    const db = new Database(":memory:");
+    const store = new SessionStore(db);
+    const index = new SessionIndex(db);
+    return { db, store, index };
+  };
+
+  test("FTS5 with the trigram tokenizer is there", () => {
+    expect(setup().index.available).toBe(true);
+  });
+
+  test("finds every word of a query, in any letter case, in English and in Chinese, best first", () => {
+    const { store, index } = setup();
+    store.record("notes/librarian", "s-0000001", undefined, "deploy talk", "claude");
+    store.record("space/assistant", "s-0000002", undefined, "部署", "claude");
+    index.put("notes/librarian", "s-0000001", [user("How do I Deploy the notes app?"), ai("Run the deploy script.", [{ name: "Bash", input: "bun run deploy --prod" }])]);
+    index.put("space/assistant", "s-0000002", [user("帮我部署一下笔记应用"), ai("好的，已经部署完成。")]);
+    const hits = index.search("deploy");
+    expect(hits.map((h) => [h.agent, h.sid, h.seq, h.role])).toEqual(expect.arrayContaining([["notes/librarian", "s-0000001", 0, "user"], ["notes/librarian", "s-0000001", 1, "ai"]]));
+    expect(hits[0]).toMatchObject({ title: "deploy talk", runtime: "claude" });
+    // A tool's input is searchable; its output is not.
+    expect(index.search("--prod").map((h) => h.seq)).toEqual([1]);
+    expect(index.search("not indexed")).toEqual([]);
+    // Three characters or more go through the index; shorter words (two Chinese characters) through LIKE.
+    expect(index.search("笔记应用").map((h) => [h.sid, h.seq])).toEqual([["s-0000002", 0]]);
+    expect(index.search("部署").map((h) => h.seq).sort()).toEqual([0, 1]);
+    expect(index.search("部署 笔记").map((h) => h.seq)).toEqual([0]);
+    expect(index.search("deploy 部署")).toEqual([]);
+    expect(index.search("deploy", { agent: "space/assistant" })).toEqual([]);
+    // A quoted phrase is one term; LIKE's wildcards are plain characters.
+    expect(index.search('"deploy script"').map((h) => h.seq)).toEqual([1]);
+    expect(index.search('"script deploy"')).toEqual([]);
+    expect(index.search("100%")).toEqual([]);
+  });
+
+  test("a session indexed again replaces what it held; one retention removed leaves the index", () => {
+    const { store, index } = setup();
+    store.record("a/b", "s-0000001", undefined, "t", "claude");
+    index.put("a/b", "s-0000001", [user("alpha words")]);
+    index.put("a/b", "s-0000001", [user("alpha words"), ai("beta words")]);
+    expect(index.search("words").map((h) => h.seq).sort()).toEqual([0, 1]);
+    expect(index.has("a/b", "s-0000001")).toBe(true);
+    // Gone from chat_sessions (retention): no longer found, and dropped at the next write.
+    store.record("a/b", "s-0000002", "s-0000001", "t", "claude");
+    expect(index.search("alpha")).toEqual([]);
+    index.put("a/b", "s-0000002", null);
+    expect(index.has("a/b", "s-0000001")).toBe(false);
+    expect(index.has("a/b", "s-0000002")).toBe(true);
+  });
+
+  test("the indexer reads each session once at backfill, again when touched, and survives a failed read", async () => {
+    const { store, index } = setup();
+    store.record("a/b", "s-0000001", undefined, "t", "claude");
+    store.record("a/b", "s-0000002", undefined, "t", "claude");
+    const reads: string[] = [];
+    let words = "first";
+    const indexer = new SessionIndexer(index, async (_agent, sid) => {
+      reads.push(sid);
+      if (sid === "s-0000002") throw new Error("unreadable");
+      return [user(`${words} reading`)];
+    });
+    indexer.backfill(store.all());
+    await indexer.idle();
+    expect(reads.sort()).toEqual(["s-0000001", "s-0000002"]);
+    expect(index.search("first").map((h) => h.sid)).toEqual(["s-0000001"]);
+    // Done once: a second backfill reads nothing.
+    indexer.backfill(store.all());
+    await indexer.idle();
+    expect(reads).toHaveLength(2);
+    words = "second";
+    indexer.touch("a/b", "s-0000001");
+    await indexer.idle();
+    expect(index.search("second").map((h) => h.sid)).toEqual(["s-0000001"]);
+    expect(index.search("first")).toEqual([]);
+    indexer.close();
+  });
+
+  test("query words, snippets and indexed text", () => {
+    expect(queryTerms(' deploy  "the notes app" deploy ')).toEqual(["deploy", "the notes app"]);
+    expect(snippetOf(`${"x ".repeat(100)}the hit is here${" y".repeat(100)}`, ["HIT"])).toMatch(/^….*the hit is here.*…$/);
+    expect(snippetOf("short text", ["nothing"])).toBe("short text");
+    expect(messageText(ai("said", [{ name: "Read", input: "/a/b.md" }]))).toBe("said\nRead: /a/b.md");
+  });
+});
+
+describe("routes: fork and search", () => {
+  let server: ReturnType<typeof Bun.serve>;
+  let base = "";
+  let home = "";
+  let appDir = "";
+  const db = new Database(":memory:");
+  const sessions = new SessionStore(db);
+  const index = new SessionIndex(db);
+  const runs = new RunRegistry(db);
+
+  beforeAll(async () => {
+    home = await realpath(await mkdtemp(join(tmpdir(), "space-sessions-")));
+    const ws = workspacePaths(home);
+    appDir = join(ws.apps, "notes");
+    await mkdir(appDir, { recursive: true });
+    await writeFile(join(appDir, "space.yaml"), "name: notes\ntitle: Notes\nagents:\n  - { name: librarian }\n");
+    const registry = new AppRegistry();
+    const { loadManifest } = await import("../scheduler/manifest.ts");
+    await registry.set(await loadManifest(appDir));
+    const runtimes = new RuntimeRegistry({ default: "claude", runtimes: [
+      { name: "claude", kind: "claude-code", bin: fakeChatBin("echo"), chatArgs: [] },
+      { name: "agy", kind: "agy-cli", bin: ["agy-is-not-run-here"] },
+    ] });
+    server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createAgentRoutes({ ws, registry, layout: new LayoutStore(db), sessions, runtimes, runs, index, defaultModel: "sonnet", home }) });
+    base = `http://127.0.0.1:${server.port}`;
+  });
+
+  afterAll(() => server.stop(true));
+
+  const chat = (body: unknown) => fetch(`${base}/api/agents/notes/librarian/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const transcript = async (sid: string, lines: unknown[]) => {
+    const file = claudeTranscriptPath(appDir, sid, home);
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(file, lines.map((l) => JSON.stringify(l)).join("\n"));
+  };
+
+  test("a fork runs on a copy, is recorded beside its parent, and the parent is left as it was", async () => {
+    const parent = "cafe0001-0000-4000-8000-000000000000";
+    await (await chat({ message: "the first question" })).text();
+    expect(sessions.get("notes/librarian", parent)).toMatchObject({ title: "the first question", parent: null });
+    const r = await chat({ message: "go another way", sessionId: parent, fork: true });
+    const body = await r.text();
+    expect(r.status).toBe(200);
+    expect(body).toContain("--resume --fork-session");
+    expect(sessions.get("notes/librarian", parent)).toMatchObject({ title: "the first question" });
+    expect(sessions.get("notes/librarian", "cafe00f0-0000-4000-8000-000000000000")).toMatchObject({ title: "go another way", parent });
+    const list = (await (await fetch(`${base}/api/agents/notes/librarian/sessions`)).json()) as { sessions: { sid: string; parent: string | null; forkable: boolean }[] };
+    expect(list.sessions.find((s) => s.sid === "cafe00f0-0000-4000-8000-000000000000")).toMatchObject({ parent, forkable: true });
+    expect(list.sessions.find((s) => s.sid === parent)).toMatchObject({ parent: null, forkable: true });
+  });
+
+  test("a fork needs a session and a runtime that can fork; the others say so", async () => {
+    expect((await chat({ message: "x", fork: true })).status).toBe(400);
+    expect((await chat({ message: "x", sessionId: "cafe0001-0000-4000-8000-000000000000", fork: "yes" })).status).toBe(400);
+    sessions.record("notes/librarian", "a9a90001-0000-4000-8000-000000000000", undefined, "on agy", "agy");
+    const r = await chat({ message: "x", sessionId: "a9a90001-0000-4000-8000-000000000000", fork: true });
+    expect(r.status).toBe(501);
+    expect(((await r.json()) as { error: string }).error).toBe("runtime agy cannot fork a conversation; start a new one instead");
+    const list = (await (await fetch(`${base}/api/agents/notes/librarian/sessions`)).json()) as { sessions: { sid: string; forkable: boolean }[] };
+    expect(list.sessions.find((s) => s.sid === "a9a90001-0000-4000-8000-000000000000")!.forkable).toBe(false);
+  });
+
+  test("search finds a turn's words once it ended, and points at the message", async () => {
+    // The turn's end indexes the session from the runtime's transcript.
+    await transcript("cafe0001-0000-4000-8000-000000000000", [
+      { type: "user", message: { content: "where is the invoice template" } },
+      { type: "assistant", message: { content: [{ type: "text", text: "It is under templates/invoice.md" }] } },
+    ]);
+    await (await chat({ message: "hello again" })).text();
+    let hits: { agent: string; sid: string; seq: number; snippet: string }[] = [];
+    for (let i = 0; i < 50 && !hits.length; i++) {
+      await Bun.sleep(20);
+      hits = ((await (await fetch(`${base}/api/sessions/search?q=invoice%20template`)).json()) as { hits: typeof hits }).hits;
+    }
+    expect(hits[0]).toMatchObject({ agent: "notes/librarian", sid: "cafe0001-0000-4000-8000-000000000000", seq: 0, snippet: "where is the invoice template" });
+    expect((await fetch(`${base}/api/sessions/search?q=`)).status).toBe(400);
+    expect((await fetch(`${base}/api/sessions/search?q=${"x".repeat(201)}`)).status).toBe(400);
+    const none = (await (await fetch(`${base}/api/sessions/search?q=invoice&agent=space/assistant`)).json()) as { hits: unknown[] };
+    expect(none.hits).toEqual([]);
+  });
+
+  test("without an index the search route says it is not available", async () => {
+    const plain = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createAgentRoutes({ ws: workspacePaths(home), registry: new AppRegistry(), layout: new LayoutStore(db), sessions, runtimes: new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: fakeChatBin("echo"), chatArgs: [] }] }) }) });
+    try {
+      expect((await fetch(`http://127.0.0.1:${plain.port}/api/sessions/search?q=x`)).status).toBe(501);
+    } finally {
+      plain.stop(true);
+    }
+  });
+});

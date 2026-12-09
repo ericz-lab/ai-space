@@ -3,3 +3,4 @@ export { DelegationService, DelegationStore, RunTokens } from "./delegations.ts"
 export { createDelegationRoutes } from "./delegations-api.ts";
 export { RunRegistry } from "./runs.ts";
 export { SessionStore } from "./sessions.ts";
+export { SessionIndex } from "./search.ts";

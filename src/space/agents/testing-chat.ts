@@ -2,8 +2,8 @@
  * Stand-ins for the claude CLI (`-p --output-format stream-json`) in the agents tests, kept in the
  * repository rather than written into each test's scratch directory.
  *
- *   `echo`   (agents.test.ts) prints the message (on stdin) and its arguments back; the message
- *            `crash` exits 3, `slow` answers after 250 ms
+ *   `echo`   (agents.test.ts, sessions.test.ts) prints the message (on stdin) and its arguments back; the
+ *            message `crash` exits 3, `slow` answers after 250 ms; a fork reports a session of its own
  *   `parts`  (runs.test.ts) the message is `<verb> <file> <count>`: `count` parts (3 by default)
  *            60 ms apart; `hang` writes its pid to `file` and never ends; `ticks` writes
  *            `finished` to `file` once the parts are out
@@ -19,7 +19,8 @@ async function echo(args: string[]): Promise<void> {
     msg = JSON.stringify(input.message.content);
   }
   const resume = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : "";
-  const sid = resume ? "cafe0002-0000-4000-8000-000000000000" : "cafe0001-0000-4000-8000-000000000000";
+  // A fork (`--fork-session`) is a session of its own.
+  const sid = args.includes("--fork-session") ? "cafe00f0-0000-4000-8000-000000000000" : resume ? "cafe0002-0000-4000-8000-000000000000" : "cafe0001-0000-4000-8000-000000000000";
   if (msg === "crash") {
     console.error("boom");
     process.exit(3);
