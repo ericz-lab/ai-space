@@ -129,7 +129,7 @@ export function createWorktreeRoutes(opts: WorktreeApiOptions): Record<string, P
 }
 
 /** Whether a worktree is the run's: same topic, or same delegation. */
-function mine(caller: WorktreeCaller, w: Worktree): boolean {
+export function mine(caller: WorktreeCaller, w: Worktree): boolean {
   return (caller.topicId !== null && w.topicId === caller.topicId) || (caller.delegationId !== null && w.delegationId === caller.delegationId);
 }
 

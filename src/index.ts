@@ -35,7 +35,7 @@ import { applyEnvOverrides, loopbackUrl } from "./space/defaults.ts";
 import { localMachine, syncGuide } from "./space/guide.ts";
 import { TerminalService, TerminalStore, createTerminalRoutes, terminalWebSocket } from "./space/terminal/index.ts";
 import { DesktopService, DesktopStore, createDesktopRoutes } from "./space/desktop/index.ts";
-import { WorktreeService, WorktreeStore, createWorktreeRoutes } from "./space/worktrees/index.ts";
+import { WorktreePrs, WorktreeService, WorktreeStore, createWorktreePrRoutes, createWorktreeRoutes } from "./space/worktrees/index.ts";
 import { Router, createDirectProbeRoutes, createRouterRoutes, directOriginRule } from "./space/router/index.ts";
 import { createLogsRoutes } from "./space/logs/index.ts";
 import { APP_HEADER, ROUTER_KEY_HEADER, UsageService, UsageStore, createUsageRoutes } from "./space/usage/index.ts";
@@ -812,10 +812,23 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     home: ws.home,
     topicArchived: (id) => ordersStore.topic(id)?.archived,
     publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
+    pr: (id) => worktreePrs.view(id),
+  });
+  // Their pull requests (docs/worktrees.md#pull-requests): gh on a timer; failing checks and review comments sent to the topic on request.
+  const worktreePrs: WorktreePrs = new WorktreePrs({
+    db: store.db,
+    worktree: (id) => worktrees.get(id),
+    publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
+    // The topic is the reply target, as for an order's needs-you (docs/notify.md#replying-from-the-inbox).
+    notify: async (n) => {
+      await notify.send(SPACE_APP, { level: n.level, title: n.title, text: n.text, url: n.url, key: n.key, windowMs: 1, ...(n.topic ? { reply: { kind: "topic", topic: n.topic } } : {}) }, { internal: true });
+    },
+    send: async (topicId, text) => (await orders.submit({ text, topicId, via: "pr" })).order.id,
   });
   // ai-space's own entry in the bus (docs/events.md#events-of-ai-space-itself): its events and the order target.
   bus.syncBuiltin(SPACE_APP, SPACE_BUS_SPEC, { order: captureHandler(orders) });
   orders.start();
+  worktreePrs.start();
   orderGroups.start();
   delegations.start();
   pages.start();
@@ -1005,6 +1018,16 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
           return t.startsWith("srt_") ? "stale" : undefined;
         },
         owner: selfOwner("worktrees are the owner's or the turn's that works in them"),
+      })],
+      ["self", createWorktreePrRoutes({
+        prs: worktreePrs,
+        worktree: (id) => worktrees.get(id),
+        runCaller: (t) => {
+          const run = runTokens.resolve(t);
+          if (run) return delegations.bindingOf(run);
+          return t.startsWith("srt_") ? "stale" : undefined;
+        },
+        owner: selfOwner("a worktree's pull request is the owner's or the turn's that works in it"),
       })],
       ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: `tail -n {lines} {follow} '${join(ws.logs, "space.log").replace(/'/g, `'\\''`)}'` } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
       ["owner", createServiceRoutes({ supervisor, hasService: (app) => { const e = registry.get(app); return e ? Boolean(e.manifest.service) : undefined; }, manifest: (app) => registry.get(app)?.manifest })],

@@ -234,7 +234,7 @@ describe("the capture target space/order", () => {
     expect(list.targets.find((t) => t.id === "space/order")).toEqual({ id: "space/order", app: "space", capability: "order", title: "Orders", i18n: { zh: { title: "口谕" } }, kinds: ["text", "image"] });
     expect(list.textTargets.map((t) => t.id)).toEqual(["space/order", "david/space/order"]);
     const cat = (await (await fetch(`${url}/api/capabilities`)).json()) as { apps: { app: string; publishes: { name: string }[] }[] };
-    expect(cat.apps.find((a) => a.app === "space")!.publishes.map((p) => p.name)).toEqual(["peer.renamed", "order.issued", "order.sorted", "order.state", "delegation.started", "delegation.noted", "delegation.ended", "inbox.action", "worktree.created", "worktree.removed"]);
+    expect(cat.apps.find((a) => a.app === "space")!.publishes.map((p) => p.name)).toEqual(["peer.renamed", "order.issued", "order.sorted", "order.state", "delegation.started", "delegation.noted", "delegation.ended", "inbox.action", "worktree.created", "worktree.removed", "worktree.pr"]);
   });
 
   test("words and a picture reach the orders in process, once per id; a peer's goes through the peer", async () => {
