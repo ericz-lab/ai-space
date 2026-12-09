@@ -117,3 +117,103 @@ createdAt, lastActiveAt }`.
 `space develop` ([cli.md](cli.md)): `ls`, `add PATH [--name]`, `rm PROJECT`, `sessions [ls]`,
 `sessions new PROJECT [--worktree [--branch]] …`, `sessions show ID`, `sessions archive ID [--undo]`.
 Golden transcripts in `src/cli/__golden__/develop.txt`.
+
+## The page
+
+A built-in tile, **Develop** (开发), after Orders; `/?page=develop`, `#develop`, and `#develop=<id>`
+to open a session ([panel.md](panel.md#panel-links)). Three regions:
+
+- **The sidebar** (`DevelopSidebar.tsx`): pinned sessions first, then each project (pinned projects
+  first, then by name) with its sessions, newest first; archived ones only with "Show archived".
+  A row has the status glyph Orders draws (spinner working, amber needs you, check done, red
+  failed, grey idle), the title (bold while unread and not open) and the branch or "checkout";
+  its menu renames, pins and archives. "Add project" opens the directory picker; a project's ＋
+  (or its menu) makes a session on the checkout or on a new worktree with an optional branch name.
+- **The conversation** (`DevelopConversation.tsx`): the transcript read from the session's own
+  directory, the running turn as it streams, approvals and questions answered in place, Stop, and
+  how a failed turn ended (the run's error). The message box (`DevelopComposer.tsx`): text, pasted,
+  dropped or attached pictures (four at most), the model, effort and permission pills (kept on the
+  session), Enter to send; while a turn runs Enter adds the message to it and Alt+Enter queues it
+  until the turn ends (a message the turn cannot take is queued too).
+- **The panels** (`DevelopPanels.tsx`): a tab strip, Changes, Files, Terminal and Pull request,
+  each a placeholder naming the session's directory in this version.
+
+The page reads `GET /api/develop` every 3 seconds while it shows, follows the open session's run
+through the agent's run routes, and marks the open session read. On a window narrower than 1,100 px
+the panels lie over the conversation (closed at first); on a phone (700 px or less) the sidebar is
+a drawer behind the head's sessions button and the panels a sheet from the bottom.
+
+## Decisions and deviations
+
+- **Ids** are integers, as Orders' topics are.
+- **State** is computed: a running run's state comes from the run registry, the ended state from
+  the row. `done` shows only while unread, then the session is `idle`; a stopped turn is `idle`.
+- **Unread** is set by the Server when a turn ends, so a turn that ends while no page is open
+  still shows bold; the page clears it on the open session.
+- **The title** is written by the Server from the first message, not by the page, so a session
+  started by the command or by another tab gets one too.
+- **A fork** of a Developer conversation runs in the session's directory but does not move the
+  session to the fork's conversation.
+- **The Developer in the Chat window**: it is listed in `/api/agents` with the other built-in
+  agents (the plan's "same model options"), so it shows as a tile and in the Chat window, where a
+  turn is refused with 400 (no session). Hiding it there is left to part B or C.
+- **Deleting** a session or a project removes rows only. There is no route that removes a
+  worktree or a directory; `space worktree rm` stays the way to remove a worktree.
+- **A project in a sub-directory of its repository**: the worktree is of the whole repository, and
+  the session works in the same sub-directory of it.
+- **The real Claude CLI and `.env`**: the Server no longer adds a project's `.env` to the agent's
+  environment. A runtime that reads a `.env` in its own working directory by itself (a Bun program
+  does) would still see it; the tests run the stand-in with `--no-env-file` for that reason.
+
+## For the parts that follow
+
+The files and the seams parts B and C build on:
+
+| Seam | Where |
+| --- | --- |
+| Routes and tables | `src/space/develop/` (`store.ts`, `service.ts`, `api.ts`); a new route goes in `api.ts` behind the same `owner` check |
+| A path inside a session | `inside(roots, rel)` in `paths.ts`: every route that reads or writes a session's files resolves through it; roots are `[session.cwd]` (and the project's path for a checkout) |
+| The turn's directory | `DevelopService.turn(id)`; the chat route's Developer branch in `src/space/agents/api.ts` (`opts.develop`) |
+| The page's shell | `Develop.tsx`: what is open, the queue, the polling; regions are their own files |
+| One turn, one step kind | `DevelopConversation.tsx`: `PersonTurn`, `AgentTurn`, `LiveTurn`, `EndedTurn`; `TextStep`, `ToolSteps`, `ApprovalView`, `SteerStep` (a diff in an edit step replaces `ToolSteps`' row) |
+| The box | `DevelopComposer.tsx`: `/` commands and `@` files go here |
+| A panel tab | `develop-panels/<Tab>.tsx` (`Changes`, `Files`, `Terminal`, `PullRequest`), given `{ session }`; listed in `TABS` in `DevelopPanels.tsx` |
+| Pure rules | `develop-rules.ts` with `develop-rules.test.ts` |
+| Fetches and types | `develop-api.ts` (mirrors `SessionView`; the page's bundle does not import the server) |
+| CSS | `styles.css`, the "Develop" block: sections layout, sidebar, picker and new session, conversation, composer, panels, phone |
+| Words | `develop.*` in `messages.ts`, English and Chinese |
+| The command | `src/cli/develop.ts`, golden transcripts in `src/cli/__golden__/develop.txt` |
+
+What the next parts will trip over:
+
+- The Developer tile and its Chat window (above).
+- `chat_sessions.cwd` is recorded for the Developer only; another agent's row keeps `null`, and
+  the sessions list does not answer it.
+- The terminal service opens its sessions in the workspace root; the Terminal tab needs a
+  directory it is given (checked with `inside`).
+- A worktree session's directory is removed by `space worktree rm` or `sweep` without the session
+  knowing; it then shows `missing` and refuses turns, as designed, but has no "recreate".
+- The page polls; a later part that needs changes pushed should use the runs' `watch` stream.
+
+## Verified / Not verified
+
+Verified:
+
+- `bun test src/space/develop/develop.test.ts`: real directories and git repositories, a real
+  worktree, the chat route with the stand-in Claude Code: the directory from the row, `--resume`
+  on the second turn, no project `.env`, transcripts read from the session's directory, another
+  agent's directory, `.env`, prompt, `cwd` and sessions list unchanged; owner only; retention.
+- `space develop` golden transcripts; `develop-rules.test.ts`; panel links; the built-in lists.
+- The page on an isolated Server (verify-space) at 1440 and 375 px, English and Chinese, light and
+  dark: adding a git repository through the picker, a checkout session and a worktree session
+  (the worktree made beside it with its branch), pinning, the permission menu saving `edit`, the
+  page as `/?page=develop`, the tile on Home, the phone drawer and sheet, and a turn: the isolated
+  Server has no model sign-in, so the turn failed with the CLI's "Not logged in", and the page
+  shows the message, the session's title from it, the red state and the run's error.
+
+Not verified:
+
+- An agent's reply, a running turn's live steps, approvals, questions, Stop, steering and the
+  queue against a real model (no sign-in in the isolated Server); unread set by a finished turn
+  while the page is elsewhere (covered by the service test only).
+- Pictures sent with a turn; Windows.

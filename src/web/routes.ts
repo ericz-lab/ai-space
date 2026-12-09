@@ -14,6 +14,7 @@ const PUBLIC: Record<string, string> = {
   "/terminal.svg": "terminal.svg",
   "/desktop.svg": "desktop.svg",
   "/orders.svg": "orders.svg",
+  "/develop.svg": "develop.svg",
   "/pages.svg": "pages.svg",
   "/inbox.svg": "inbox.svg",
   "/store.svg": "store.svg",

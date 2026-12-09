@@ -1,0 +1,207 @@
+import { useEffect, useRef, useState } from "react";
+import { type AgentInfo, getJson } from "./api.ts";
+import { Glyph } from "./ChatToolRow.tsx";
+import { DEVELOPER, type HistoryMessage, type ProjectView, type SessionView, type Turn, developerBase, loadDevelop, loadRun, loadTranscript, patchProject, patchSession, removeProject, startTurn, steerTurn } from "./develop-api.ts";
+import { isRunning, whereOf } from "./develop-rules.ts";
+import DevelopComposer from "./DevelopComposer.tsx";
+import DevelopConversation from "./DevelopConversation.tsx";
+import DevelopPanels, { type PanelTab } from "./DevelopPanels.tsx";
+import DevelopSidebar, { DirectoryPicker, NewSession } from "./DevelopSidebar.tsx";
+import { useLang } from "./i18n.ts";
+import { pollWhileVisible } from "./poll.ts";
+import { postAnswer, stopRunAt, useLiveRun } from "./run-follow.ts";
+import { EmptyState } from "./States.tsx";
+import { IconButton, Window, useConfirm } from "./Window.tsx";
+
+/**
+ * The Develop page (docs/develop.md#the-page): projects and their sessions on the left, the open
+ * session's conversation and message box in the centre, its panels (changes, files, terminal, pull
+ * request) on the right. The page holds what is open and the queued messages; the regions are their
+ * own files. A turn names its session (`develop`) and the Space takes the directory from it.
+ */
+
+/** Read again every few seconds while the page shows, for states a turn changes on its own. */
+const POLL_MS = 3_000;
+
+export default function Develop({ open, onClose, focus }: { open: boolean; onClose: () => void; focus?: { session?: number; at: number } | null }) {
+  const { t } = useLang();
+  const [projects, setProjects] = useState<ProjectView[] | null>(null);
+  const [sessions, setSessions] = useState<SessionView[]>([]);
+  const [archived, setArchived] = useState(false);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [err, setErr] = useState("");
+  const [drawer, setDrawer] = useState(false);
+  // The panels start open where they sit beside the conversation, closed where they would cover it.
+  const [panels, setPanels] = useState(() => typeof matchMedia !== "function" || matchMedia("(min-width: 1101px)").matches);
+  const [tab, setTab] = useState<PanelTab>("changes");
+  const [picking, setPicking] = useState(false);
+  const [making, setMaking] = useState<ProjectView | null>(null);
+  const [messages, setMessages] = useState<HistoryMessage[] | null>(null);
+  const [runError, setRunError] = useState<string | null>(null);
+  const [queues, setQueues] = useState<Record<number, Turn[]>>({});
+  const [stopping, setStopping] = useState(false);
+  const [developer, setDeveloper] = useState<AgentInfo | null>(null);
+  const confirm = useConfirm();
+  const loads = useRef(0);
+
+  const reload = async () => {
+    const n = ++loads.current;
+    try {
+      const d = await loadDevelop(archived);
+      if (n !== loads.current) return;
+      setProjects(d.projects);
+      setSessions(d.sessions);
+      setErr("");
+    } catch (e) {
+      if (n === loads.current) setErr((e as Error).message);
+    }
+  };
+  useEffect(() => {
+    if (!open) return;
+    void reload();
+    return pollWhileVisible(reload, POLL_MS);
+  }, [open, archived]);
+  useEffect(() => {
+    if (!open || developer) return;
+    getJson<{ agents: AgentInfo[] }>("/api/agents").then((d) => setDeveloper(d.agents.find((a) => a.id === DEVELOPER && !a.peer) ?? null), () => {});
+  }, [open]);
+  // A link (`#develop=<id>`) opens its session.
+  useEffect(() => {
+    if (focus?.session) {
+      setOpenId(focus.session);
+      setDrawer(false);
+    }
+  }, [focus?.at]);
+
+  const session = sessions.find((s) => s.id === openId) ?? null;
+  const running = !!session && isRunning(session);
+  const run = useLiveRun(developerBase, session?.runId ?? null, open && running, () => void reload());
+
+  // Shown: no longer unread.
+  useEffect(() => {
+    if (open && session?.unread && !document.hidden) void patchSession(session.id, { read: true }).then(reload, () => {});
+  }, [open, session?.id, session?.unread]);
+  // The transcript: read when the session opens, and again when a turn ends.
+  useEffect(() => {
+    setMessages(null);
+    if (!session?.sid) return;
+    let gone = false;
+    loadTranscript(session.sid).then((d) => !gone && setMessages(d.messages), () => !gone && setMessages([]));
+    return () => {
+      gone = true;
+    };
+  }, [session?.id, session?.sid, running ? "running" : session?.lastActiveAt]);
+  // How the newest turn failed, in its own words.
+  useEffect(() => {
+    setRunError(null);
+    if (session?.state !== "failed" || !session.runId) return;
+    loadRun(session.runId).then((d) => setRunError(d.run.error), () => {});
+  }, [session?.id, session?.runId, session?.state]);
+  // A queued message goes when the turn it waited for ends.
+  useEffect(() => {
+    if (!session || running || session.missing) return;
+    const queue = queues[session.id];
+    if (!queue?.length) return;
+    setQueues((q) => ({ ...q, [session.id]: [] }));
+    const turn = { message: queue.map((x) => x.message).filter(Boolean).join("\n\n"), images: queue.flatMap((x) => x.images).slice(0, 4) };
+    void startTurn(session, turn).then(reload, (e: Error) => setErr(e.message));
+  }, [session?.id, running]);
+  useEffect(() => setStopping(false), [session?.runId, running]);
+
+  const send = async (turn: Turn): Promise<string | null> => {
+    if (!session) return null;
+    try {
+      if (running && session.runId) {
+        try {
+          await steerTurn(session.runId, turn);
+        } catch {
+          // The turn cannot take words now (it is ending): they go after it.
+          setQueues((q) => ({ ...q, [session.id]: [...(q[session.id] ?? []), turn] }));
+        }
+      } else await startTurn(session, turn);
+      await reload();
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  };
+  const act = (p: Promise<unknown>) => p.then(reload, (e: Error) => setErr(e.message));
+  const openSession = (id: number) => {
+    setOpenId(id);
+    setDrawer(false);
+  };
+  const removeOne = async (p: ProjectView) => {
+    const ok = await confirm.ask({ title: t("develop.removeProject"), body: t("develop.removeAsk", { name: p.name, n: p.sessions }), confirmLabel: t("develop.removeProject"), danger: true });
+    if (!ok) return;
+    if (session?.projectId === p.id) setOpenId(null);
+    void act(removeProject(p.id));
+  };
+
+  const where = session ? whereOf(session) : null;
+  return (
+    <Window open={open} onClose={onClose} keepMounted size="xl" head="none" className="develop" title={t("develop.title")} onEscape={() => (drawer ? (setDrawer(false), true) : false)}>
+      <div className={`develop-body${drawer ? " drawer" : ""}${panels ? " has-panels" : ""}`}>
+        <DevelopSidebar
+          projects={projects}
+          sessions={sessions}
+          openId={openId}
+          archived={archived}
+          onArchived={setArchived}
+          onOpen={openSession}
+          onPatch={(id, patch) => void act(patchSession(id, patch))}
+          onProject={(id, patch) => void act(patchProject(id, patch))}
+          onRemoveProject={(p) => void removeOne(p)}
+          onNewSession={setMaking}
+          onAddProject={() => setPicking(true)}
+        />
+        {drawer && <button type="button" className="develop-scrim" aria-label={t("develop.closeDrawer")} onClick={() => setDrawer(false)} />}
+        <main className="develop-main">
+          <header className="develop-head">
+            <IconButton icon="history" label={t("develop.sessions")} className="develop-drawer-btn" onClick={() => setDrawer(true)} />
+            <div className="develop-head-title">
+              {session && <h1>{session.title || t("develop.untitled")}</h1>}
+              {session && (
+                <span className="develop-head-sub" title={session.cwd}>
+                  {session.projectName}
+                  {where?.kind === "branch" ? <span className="develop-branch"><Glyph name="branch" size={11} /> {where.branch}</span> : <span className="develop-branch">{t("develop.checkout")}</span>}
+                </span>
+              )}
+            </div>
+            <IconButton icon="rail" label={t(panels ? "develop.panelsClose" : "develop.panelsOpen")} pressed={panels} className="develop-panels-btn" onClick={() => setPanels(!panels)} />
+          </header>
+          {err && <p className="develop-err develop-top-err" role="alert">{err}</p>}
+          {session ? (
+            <>
+              <DevelopConversation
+                session={session}
+                messages={session.sid ? messages : []}
+                run={run}
+                runError={runError}
+                queued={(queues[session.id] ?? []).map((q) => q.message)}
+                onAnswer={(rid, decision, answers) => (session.runId ? postAnswer(developerBase, session.runId, rid, decision, answers).then((e) => (e === null ? null : t("chat.approval.failed", { error: e }))) : Promise.resolve(null))}
+                onStop={() => session.runId && (setStopping(true), void stopRunAt(developerBase, session.runId).catch((e: Error) => (setStopping(false), setErr(e.message))))}
+                stopping={stopping}
+              />
+              <DevelopComposer
+                session={session}
+                models={developer?.modelOptions ?? []}
+                defaultModel={developer?.runtime ?? ""}
+                onSend={send}
+                onQueue={(turn) => setQueues((q) => ({ ...q, [session.id]: [...(q[session.id] ?? []), turn] }))}
+                onStop={() => session.runId && (setStopping(true), void stopRunAt(developerBase, session.runId).catch((e: Error) => (setStopping(false), setErr(e.message))))}
+                stopping={stopping}
+                onSettings={(patch) => void act(patchSession(session.id, patch))}
+              />
+            </>
+          ) : (
+            <EmptyState className="develop-empty" title={t(projects?.length ? "develop.pick" : "develop.welcome")} hint={t(projects?.length ? "develop.pickHint" : "develop.welcomeHint")} action={projects?.length ? undefined : { label: t("develop.addProject"), onClick: () => setPicking(true) }} />
+          )}
+        </main>
+        {panels && <DevelopPanels session={session} tab={tab} onTab={setTab} onClose={() => setPanels(false)} />}
+      </div>
+      {picking && <DirectoryPicker onCancel={() => setPicking(false)} onAdded={(p) => (setPicking(false), setMaking(p), void reload())} />}
+      {making && <NewSession project={making} onCancel={() => setMaking(null)} onMade={(s) => (setMaking(null), openSession(s.id), void reload())} />}
+      {confirm.dialog}
+    </Window>
+  );
+}

@@ -3708,3 +3708,148 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .memory-text b { font-weight: 500; margin-right: 4px; }
 .memory-when { flex: none; }
 .memory-editor .memory-area { width: 100%; min-height: 240px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.5; }
+
+/* ==========================================================================================
+   Develop (docs/develop.md#the-page): a built-in page for working in a repository with a coding
+   agent. Three regions in a row: the sessions on the left (`.develop-side`), the conversation
+   with its message box in the centre (`.develop-main`), the session's panels on the right
+   (`.develop-panels`). Narrower than 1100 px the panels lie over the centre; on a phone the
+   sidebar is a drawer and the panels a sheet from the bottom. Container queries on the window
+   (`develop`). Sections: layout, sidebar, picker and new session, conversation, composer, panels,
+   phone. Colour is for state only, with the status glyphs Orders draws (`.orders-glyph`).
+   ========================================================================================== */
+
+/* ---------- Develop: layout ---------- */
+.win.develop { display: flex; flex-direction: column; overflow: hidden; background: var(--panel); container: develop / inline-size; }
+.page-mode .overlay > .win.develop > :not(.win-x) { width: 100%; }
+.develop-body { position: relative; flex: 1; min-height: 0; display: flex; }
+.develop-main { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--solid); }
+.develop-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px 52px 8px 16px; box-sizing: border-box; border-bottom: 1px solid var(--hairline); }
+.develop-head-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.develop-head-title h1 { margin: 0; font-size: 15px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.develop-head-sub { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.develop-branch { display: inline-flex; align-items: center; gap: 3px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--fill-hover); color: var(--text); }
+.develop-drawer-btn { display: none; }
+.develop-empty { margin: auto; max-width: 420px; }
+.develop-quiet { color: var(--muted); font-size: 13px; }
+.develop-err { margin: 8px 0; padding: 8px 12px; border-radius: var(--radius-sm); font-size: 13px; color: var(--tone-negative); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.develop-top-err { margin: 8px 16px 0; }
+
+/* ---------- Develop: sidebar ---------- */
+.develop-side { flex: 0 0 280px; min-width: 0; min-height: 0; display: flex; flex-direction: column; box-sizing: border-box; border-right: 1px solid var(--hairline); background: var(--panel); }
+.develop-side-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 52px; padding: 8px 10px 8px 16px; box-sizing: border-box; border-bottom: 1px solid var(--hairline); }
+.develop-side-head h2 { margin: 0; font-size: 15px; font-weight: 650; }
+.develop-side-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 8px 12px; }
+.develop-side-empty { padding: 12px 8px; }
+.develop-group { margin-top: 10px; }
+.develop-group ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.develop-group-head { display: flex; align-items: center; gap: 2px; margin: 0 0 2px; padding: 0 2px 0 8px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.develop-group-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.develop-group.gone .develop-group-name { text-decoration: line-through; }
+.develop-gone { margin: 0 8px 4px; font-size: 12px; }
+.develop-row { position: relative; display: flex; align-items: center; border-radius: var(--radius-xs); }
+.develop-row:hover, .develop-row:focus-within { background: var(--fill-hover); }
+.develop-row.on { background: var(--fill-on); }
+.develop-row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 7px 4px 7px 8px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; border-radius: inherit; }
+.develop-row-main:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.develop-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.develop-row-title { font-size: 13px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.develop-row.unread .develop-row-title { font-weight: 650; }
+.develop-row.gone .develop-row-title { color: var(--muted); text-decoration: line-through; }
+.develop-row-sub { display: flex; align-items: center; gap: 3px; font-size: 11px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.develop-new, .develop-more {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--radius-xs);
+  background: none; color: var(--muted); font: inherit; font-size: 15px; line-height: 1; cursor: pointer;
+}
+.develop-new:hover:not(:disabled), .develop-more:hover, .develop-more[aria-expanded="true"] { background: var(--fill-hover); color: var(--text); }
+.develop-new:disabled { opacity: var(--disabled); cursor: default; }
+.develop-row .develop-more { opacity: 0; }
+.develop-row:hover .develop-more, .develop-row:focus-within .develop-more, .develop-row .develop-more[aria-expanded="true"] { opacity: 1; }
+@media (hover: none) { .develop-row .develop-more { opacity: 1; } }
+.develop-rowmenu { position: relative; flex: none; }
+.develop-menu {
+  position: absolute; z-index: 8; top: calc(100% + 4px); right: 0; min-width: 160px; padding: 4px; box-sizing: border-box;
+  background: var(--solid); border: 1px solid var(--hairline); border-radius: 10px; box-shadow: var(--shadow); animation: menuIn var(--dur-2) var(--ease-out);
+}
+.develop-menu button { display: block; width: 100%; min-height: 32px; padding: 5px 10px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.develop-menu button:hover { background: var(--fill-hover); }
+.develop-menu button:focus-visible { background: var(--fill-hover); outline: 2px solid var(--focus); outline-offset: -2px; }
+.develop-menu button.danger { color: var(--tone-negative); }
+.develop-side-foot { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 16px; border-top: 1px solid var(--hairline); font-size: 12px; color: var(--muted); }
+
+/* ---------- Develop: picker and new session ---------- */
+.develop-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 4px 0 8px; font-size: 12px; }
+.develop-crumb { padding: 2px 6px; border: 0; border-radius: 6px; background: none; color: var(--link); font: inherit; cursor: pointer; }
+.develop-crumb[aria-current] { color: var(--text); font-weight: 600; }
+.develop-crumb:hover { background: var(--fill-hover); }
+.develop-crumb + .develop-crumb::before { content: "/"; margin-right: 6px; color: var(--muted); }
+.develop-crumb:first-child + .develop-crumb::before { content: none; }
+.develop-git { margin-left: auto; padding: 0 6px; border-radius: 6px; font-size: 10px; font-weight: 600; color: var(--success-text, var(--success)); background: color-mix(in srgb, var(--success) 14%, transparent); }
+.develop-dirs { list-style: none; margin: 0; padding: 4px; max-height: min(320px, 45dvh); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--hairline); border-radius: var(--radius-sm); }
+.develop-dirs button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.develop-dirs button:hover { background: var(--fill-hover); }
+.develop-dirs button:focus-visible { background: var(--fill-hover); outline: 2px solid var(--focus); outline-offset: -2px; }
+.develop-dirs button.hidden { color: var(--muted); }
+.develop-dirs li.develop-quiet { padding: 6px 8px; }
+.develop-hidden-toggle { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.develop-modes { margin: 0 0 12px; padding: 0; border: 0; display: flex; flex-direction: column; gap: 8px; }
+.develop-modes legend { margin: 8px 0 6px; padding: 0; font-size: 13px; font-weight: 600; }
+.develop-modes label { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--hairline); border-radius: var(--radius-sm); cursor: pointer; }
+.develop-modes label:has(input:checked) { border-color: var(--focus); background: color-mix(in srgb, var(--focus) 6%, transparent); }
+.develop-modes span { display: flex; flex-direction: column; gap: 2px; }
+.develop-modes small { color: var(--muted); font-size: 12px; }
+
+/* ---------- Develop: conversation ---------- */
+.develop-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.develop-col { width: 100%; max-width: 760px; margin: 0 auto; padding: 20px 24px 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; }
+.develop-first { text-align: center; margin: 40px 0; overflow-wrap: anywhere; }
+.develop-person.queued { opacity: 0.7; border-style: dashed; }
+.develop-person.queued small { display: block; font-size: 11px; color: var(--muted); }
+.develop-agent { width: 100%; }
+.develop-live { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.develop-live .btn2 { margin-left: auto; }
+.develop-failed { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--danger) 8%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 30%, transparent); font-size: 13px; }
+.develop-failed > div { min-width: 0; }
+.develop-failed p { margin: 0; font-weight: 600; color: var(--tone-negative); }
+.develop-failed-why { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; color: var(--text); max-height: 200px; overflow: auto; }
+
+/* ---------- Develop: composer ---------- */
+.develop-compose { flex: none; width: 100%; max-width: 760px; margin: 0 auto; padding: 0 24px max(12px, env(safe-area-inset-bottom)); box-sizing: border-box; }
+.develop-hint { margin: 6px 4px 0; font-size: 11px; color: var(--muted); }
+
+/* ---------- Develop: panels ---------- */
+.develop-panels { flex: 0 0 360px; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--hairline); background: var(--panel); }
+.develop-tabs { flex: none; display: flex; align-items: center; gap: 2px; min-height: 52px; padding: 8px 52px 8px 10px; box-sizing: border-box; border-bottom: 1px solid var(--hairline); overflow-x: auto; scrollbar-width: none; }
+.develop-tab { flex: none; height: 30px; padding: 0 10px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.develop-tab:hover { background: var(--fill-hover); color: var(--text); }
+.develop-tab.on { background: var(--fill-on); color: var(--text); font-weight: 600; }
+.develop-panels-x { display: none; }
+.develop-tabbody { flex: 1; min-height: 0; overflow: auto; }
+.develop-panel-empty { padding: 24px 18px; }
+.develop-panel-title { margin: 0 0 6px; font-weight: 600; }
+.develop-panel-where { margin: 12px 0 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.develop-panel-none { padding: 24px 18px; }
+/* With the panels open the window's close stands over them, so the centre's head needs no room for it. */
+.develop-body.has-panels .develop-head { padding-right: 16px; }
+@container develop (max-width: 1100px) {
+  .develop-body.has-panels .develop-panels { background: var(--solid); position: absolute; z-index: 4; top: 0; right: 0; bottom: 0; width: min(360px, 90%); box-shadow: var(--shadow); }
+  .develop-body.has-panels .develop-head { padding-right: 52px; }
+  .develop-panels-x { display: inline-flex; margin-left: auto; }
+  .develop-tabs { padding-right: 10px; }
+}
+
+/* ---------- Develop: phone ---------- */
+@container develop (max-width: 700px) {
+  .develop-drawer-btn { display: inline-flex; margin-left: -6px; }
+  .develop-head { padding-left: 12px; }
+  .develop-side { position: absolute; z-index: 5; top: 0; bottom: 0; left: 0; width: min(300px, 86%); background: var(--solid); transform: translateX(-100%); visibility: hidden; transition: transform 0.2s var(--ease-out), visibility 0s 0.2s; box-shadow: var(--shadow); }
+  .develop-body.drawer .develop-side { transform: none; visibility: visible; transition: transform 0.2s var(--ease-out); }
+  .develop-body.drawer .develop-panels { display: none; }
+  .develop-scrim { position: absolute; inset: 0; z-index: 4; border: 0; padding: 0; background: rgba(0, 0, 0, 0.32); cursor: default; }
+  .develop-body.has-panels .develop-panels { background: var(--solid); top: auto; left: 0; width: auto; height: min(70%, 520px); border-left: 0; border-top: 1px solid var(--hairline); border-radius: 14px 14px 0 0; }
+  .develop-col { padding: 14px 12px 10px; }
+  .develop-compose { padding: 0 10px max(10px, env(safe-area-inset-bottom)); }
+  .develop-hint { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .develop-side { transition: none !important; } }
+/* ======================================== end of Develop ======================================== */
