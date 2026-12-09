@@ -57,6 +57,8 @@ export type SessionView = {
   missing: boolean;
   createdAt: string;
   lastActiveAt: string;
+  /** Made as a copy of another session (fork from here): the conversation its first turn forks, until it has its own. */
+  forkOf: string | null;
 };
 
 export class DevelopError extends Error {
@@ -69,7 +71,7 @@ export class DevelopError extends Error {
 }
 
 /** A turn's directory for the chat route, or why there is none. */
-export type TurnDir = { ok: true; cwd: string; sid: string | null } | { ok: false; status: number; error: string };
+export type TurnDir = { ok: true; cwd: string; sid: string | null; forkOf?: string } | { ok: false; status: number; error: string };
 
 const TITLE_MAX = 80;
 /** A title from a first message: its first line, cut at a word when it is long. */
@@ -203,6 +205,7 @@ export class DevelopService {
       missing: !p || !(await isDir(s.cwd)),
       createdAt: new Date(s.createdAt).toISOString(),
       lastActiveAt: new Date(s.lastActiveAt).toISOString(),
+      forkOf: s.sid ? null : s.forkSid,
     };
   }
 
@@ -243,6 +246,21 @@ export class DevelopService {
     })!;
   }
 
+  // ---------------------------------------------------------------- fork from here (docs/develop.md#transcript)
+
+  /**
+   * A new session on a copy of session `id`'s conversation: the same project, directory (a worktree
+   * session shares the worktree: the runtimes key a conversation by its directory), runtime, model,
+   * permission and effort. Its first turn forks the conversation at its latest point (the runtimes
+   * fork from there only, docs/sessions.md#fork); from then on it has a conversation of its own.
+   */
+  fork(id: number): DevelopSession {
+    const s = this.session(id);
+    if (!s.sid) throw new DevelopError(409, `develop session #${id} has no conversation to fork yet`);
+    const title = `${s.title || "Session"} (fork)`.slice(0, TITLE_MAX);
+    return this.store.addSession({ projectId: s.projectId, cwd: s.cwd, worktreeId: s.worktreeId, title, model: s.model, permission: s.permission, effort: s.effort, runtime: s.runtime, forkSid: s.sid });
+  }
+
   /** Forget a session's row; its directory (a worktree too) and its transcript stay. */
   removeSession(id: number): void {
     this.session(id);
@@ -263,7 +281,7 @@ export class DevelopService {
     if (!(await isDir(s.cwd))) return { ok: false, status: 409, error: `the directory ${s.cwd} of develop session #${id} no longer exists` };
     // B3 panels: the files before the turn, kept once its run starts (`started`).
     await this.opts.turns?.before(s);
-    return { ok: true, cwd: s.cwd, sid: s.sid };
+    return { ok: true, cwd: s.cwd, sid: s.sid, ...(!s.sid && s.forkSid ? { forkOf: s.forkSid } : {}) };
   }
 
   /** A turn of the person's started on session `id`: its run is the session's newest; the first one names it. */
@@ -277,7 +295,7 @@ export class DevelopService {
 
   /** The runtime reported the turn's session: the next turn continues it. */
   sessionStarted(id: number, sid: string): void {
-    if (this.store.session(id)) this.store.updateSession(id, { sid });
+    if (this.store.session(id)) this.store.updateSession(id, { sid, forkSid: null });
   }
 
   /** The chat sessions the retention keeps for the Developer: every one a Develop session continues. */

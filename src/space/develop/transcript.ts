@@ -1,0 +1,120 @@
+import { homedir } from "node:os";
+import { claudeTranscriptPath } from "../runtimes/transcripts.ts";
+
+/**
+ * A Develop session's history as the page draws it (docs/develop.md#transcript): Claude Code's own
+ * transcript lines, kept as the lines they are (the page builds turns from them with the same code
+ * it builds a running turn with), with only what the page reads and every long text clipped.
+ *
+ * Read from the session's directory and its conversation's id, as the agent's transcript route reads
+ * them. Null when the conversation has no Claude Code transcript (another runtime, or not written yet):
+ * the page then reads the agent's transcript route instead.
+ */
+
+const TEXT_MAX = 12_000;
+const INPUT_MAX = 40_000;
+const PATCH_LINES_MAX = 2_000;
+/** The newest lines kept of a very long conversation. */
+export const LINES_MAX = 4_000;
+
+type Rec = Record<string, unknown>;
+const rec = (v: unknown): Rec | undefined => (v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : undefined);
+
+const clipText = (v: unknown, max: number): unknown => (typeof v === "string" && v.length > max ? `${v.slice(0, max)}\n…` : v);
+
+/** A tool's input with each long string clipped (a Write's content, an edit's old and new text). */
+function clipInput(input: unknown): unknown {
+  const i = rec(input);
+  if (!i) return input;
+  return Object.fromEntries(Object.entries(i).map(([k, v]) => [k, Array.isArray(v) ? v.map((x) => clipInput(clipText(x, INPUT_MAX))) : clipInput(clipText(v, INPUT_MAX))]));
+}
+
+function clipContent(content: unknown): unknown {
+  if (typeof content === "string") return clipText(content, TEXT_MAX);
+  if (!Array.isArray(content)) return content;
+  return content.flatMap((raw) => {
+    const b = rec(raw);
+    if (!b) return [];
+    if (b.type === "text") return [{ type: "text", text: clipText(b.text, TEXT_MAX) }];
+    if (b.type === "thinking") return [{ type: "thinking", thinking: clipText(b.thinking, TEXT_MAX) }];
+    if (b.type === "redacted_thinking") return [{ type: "thinking", thinking: "" }];
+    if (b.type === "tool_use") return [{ type: "tool_use", id: b.id, name: b.name, input: clipInput(b.input) }];
+    if (b.type === "tool_result") {
+      const c = Array.isArray(b.content) ? b.content.flatMap((x) => (rec(x)?.type === "text" ? [{ type: "text", text: clipText(rec(x)!.text, TEXT_MAX) }] : [])) : clipText(b.content, TEXT_MAX);
+      return [{ type: "tool_result", tool_use_id: b.tool_use_id, content: c, ...(b.is_error === true ? { is_error: true } : {}) }];
+    }
+    if (b.type === "image") return [{ type: "image" }];
+    return [];
+  });
+}
+
+/** What the page reads of a tool's extra result: a patch, counts, a command's end. */
+function clipResult(raw: unknown): Rec | undefined {
+  const r = rec(raw);
+  if (!r) return undefined;
+  const out: Rec = {};
+  for (const k of ["type", "filePath", "numFiles", "numLines", "numMatches", "interrupted", "status", "totalDurationMs", "exitCode"]) if (r[k] !== undefined) out[k] = r[k];
+  const file = rec(r.file);
+  if (file) out.file = { numLines: file.numLines, startLine: file.startLine, totalLines: file.totalLines };
+  if (Array.isArray(r.structuredPatch)) {
+    let budget = PATCH_LINES_MAX;
+    out.structuredPatch = r.structuredPatch.flatMap((h) => {
+      const hunk = rec(h);
+      if (!hunk || budget <= 0) return [];
+      const lines = (Array.isArray(hunk.lines) ? hunk.lines : []).slice(0, budget).map((l) => clipText(l, 2_000));
+      budget -= lines.length;
+      return [{ oldStart: hunk.oldStart, oldLines: hunk.oldLines, newStart: hunk.newStart, newLines: hunk.newLines, lines }];
+    });
+  }
+  return out;
+}
+
+/** One transcript line as the page reads it; null for a line it does not draw. */
+export function pageLine(raw: unknown): Rec | null {
+  const ev = rec(raw);
+  if (!ev || ev.isSidechain === true) return null;
+  const message = rec(ev.message);
+  const timestamp = ev.timestamp;
+  if (ev.type === "user" && message) {
+    const result = clipResult(ev.toolUseResult);
+    return { type: "user", timestamp, message: { content: clipContent(message.content) }, ...(ev.isMeta === true ? { isMeta: true } : {}), ...(ev.isCompactSummary === true ? { isCompactSummary: true } : {}), ...(ev.isVisibleInTranscriptOnly === true ? { isVisibleInTranscriptOnly: true } : {}), ...(result ? { toolUseResult: result } : {}) };
+  }
+  if (ev.type === "assistant" && message) {
+    return { type: "assistant", timestamp, message: { model: message.model, content: clipContent(message.content) }, ...(typeof ev.thinkingDurationMs === "number" ? { thinkingDurationMs: ev.thinkingDurationMs } : {}) };
+  }
+  if (ev.type === "system" && ev.subtype === "compact_boundary") {
+    const meta = rec(ev.compactMetadata) ?? {};
+    return { type: "system", subtype: "compact_boundary", timestamp, compactMetadata: { trigger: meta.trigger, preTokens: meta.preTokens } };
+  }
+  return null;
+}
+
+/** A Claude Code transcript's lines as the page reads them, the newest `LINES_MAX` of them. */
+export function pageLines(jsonl: string): Rec[] {
+  const out: Rec[] = [];
+  for (const line of jsonl.split("\n")) {
+    if (!line.trim()) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue; // a torn last line while the CLI writes
+    }
+    const kept = pageLine(parsed);
+    if (kept) out.push(kept);
+  }
+  return out.length > LINES_MAX ? out.slice(-LINES_MAX) : out;
+}
+
+/** The session's Claude Code transcript as page lines; null when there is none. */
+export async function readSessionLines(cwd: string, sid: string, home = homedir()): Promise<Rec[] | null> {
+  let path: string;
+  try {
+    path = claudeTranscriptPath(cwd, sid, home);
+  } catch {
+    return null;
+  }
+  const file = Bun.file(path);
+  if (!(await file.exists())) return null;
+  return pageLines(await file.text());
+}

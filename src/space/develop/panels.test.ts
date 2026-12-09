@@ -54,7 +54,7 @@ function service(sessions: Record<number, { cwd: string; worktree?: Worktree }>,
   const session = (id: number): DevelopSession => {
     const s = sessions[id];
     if (!s) throw new DevelopError(404, `no develop session #${id}`);
-    return { id, projectId: 1, cwd: s.cwd, worktreeId: s.worktree?.id ?? null, sid: null, title: "", runtime: null, model: null, permission: "ask", effort: null, state: "idle", runId: null, pinned: false, archived: false, unread: false, createdAt: 0, lastActiveAt: 0 };
+    return { id, projectId: 1, cwd: s.cwd, worktreeId: s.worktree?.id ?? null, sid: null, forkSid: null, title: "", runtime: null, model: null, permission: "ask", effort: null, state: "idle", runId: null, pinned: false, archived: false, unread: false, createdAt: 0, lastActiveAt: 0 };
   };
   const worktree = (id: number) => Object.values(sessions).find((s) => s.worktree?.id === id)?.worktree;
   return new PanelService({ db, session, worktree, log: () => {}, ...(gh ? { gh } : {}) });

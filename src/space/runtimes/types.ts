@@ -226,6 +226,14 @@ export type SteerInput = { message: string; images?: ChatImage[] };
 /** The person's answer to an approval request: run the action once, or refuse it. */
 export const APPROVAL_DECISIONS = ["allow", "deny"] as const;
 export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number];
+/**
+ * How far an `allow` reaches when the request offers more than once (its `scopes` in the
+ * `approval_request` event): `session` allows the same kind of action for the rest of the
+ * conversation's process (Claude Code's `permission_suggestions` applied to the session, Codex's
+ * `acceptForSession`).
+ */
+export const APPROVAL_SCOPES = ["session"] as const;
+export type ApprovalScope = (typeof APPROVAL_SCOPES)[number];
 
 /**
  * A question the agent asks the person while its turn runs (an `approval_request` whose `tool` is
@@ -248,7 +256,7 @@ export type ChatHandle = {
    * Answer an approval request (`approval_request` event); false for an unknown or settled one.
    * A question is answered with `allow` and its `answers`; `deny`, or `allow` without answers, skips it.
    */
-  respond?: (id: string, decision: ApprovalDecision, answers?: QuestionAnswers) => boolean;
+  respond?: (id: string, decision: ApprovalDecision, answers?: QuestionAnswers, scope?: ApprovalScope) => boolean;
 };
 
 export type ChatCallbacks = {

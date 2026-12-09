@@ -19,7 +19,7 @@ import { type AppRegistry, manifestFor } from "../panel/registry.ts";
 import { type AgentView, agentView } from "../panel/view.ts";
 import type { PeerHub } from "../peers/hub.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
-import { APPROVAL_DECISIONS, CHAT_EFFORTS, MODEL_TIERS, chatFeatures, type ApprovalDecision, type ChatEffort, type QuestionAnswers, type RuntimeKind, type TranscriptMessage } from "../runtimes/types.ts";
+import { APPROVAL_DECISIONS, APPROVAL_SCOPES, CHAT_EFFORTS, MODEL_TIERS, chatFeatures, type ApprovalDecision, type ApprovalScope, type ChatEffort, type QuestionAnswers, type RuntimeKind, type TranscriptMessage } from "../runtimes/types.ts";
 import type { Manifest, ManifestAgent } from "../scheduler/manifest.ts";
 import { loadAppEnv } from "../scheduler/targets.ts";
 import type { Workspace } from "../workspace.ts";
@@ -53,7 +53,7 @@ import { type MemoryScope, mountMemory, scopeOf } from "./memory.ts";
  *   GET  /api/agents/:app/:agent/runs/:id/events?after=<seq>   SSE: replay after `seq`, then live
  *   POST /api/agents/:app/:agent/runs/:id/stop     stop a running turn
  *   POST /api/agents/:app/:agent/runs/:id/steer    { message, images? } add a message to a running interactive turn
- *   POST /api/agents/:app/:agent/runs/:id/approvals/:rid  { decision: allow|deny } answer the turn's approval request
+ *   POST /api/agents/:app/:agent/runs/:id/approvals/:rid  { decision: allow|deny, scope?: session } answer the turn's approval request
  *   GET  /api/agents/watch                         SSE: the same as below, for every agent on this space
  *   GET  /api/agents/:app/:agent/watch             SSE: the agent's runs starting and ending (also those it starts by itself) and its conversations' background jobs
  *   GET  /api/agents/:app/:agent/sessions         recent sessions; `parent` is the session one was forked from, `forkable` whether its runtime can fork it
@@ -154,7 +154,7 @@ export type AgentsApiOptions = {
 /** What the chat route asks the Develop service (develop/service.ts) about a Developer turn. */
 export type DevelopTurns = {
   /** The session's directory and the runtime session it continues; or why a turn cannot run there. */
-  turn(id: number): Promise<{ ok: true; cwd: string; sid: string | null } | { ok: false; status: number; error: string }>;
+  turn(id: number): Promise<{ ok: true; cwd: string; sid: string | null; forkOf?: string } | { ok: false; status: number; error: string }>;
   /** A turn started on the session (not a fork): its run is the session's newest, the first one names it. */
   started(id: number, run: { id: string; message: string; runtime: string }): void;
   /** The runtime reported the turn's session. */
@@ -669,11 +669,12 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         if (message.length > MAX_MESSAGE) return error(400, `message is longer than ${MAX_MESSAGE} characters`);
         let sessionId = typeof body.sessionId === "string" && SESSION_ID_RE.test(body.sessionId) ? body.sessionId : undefined;
         if (body.fork !== undefined && typeof body.fork !== "boolean") return error(400, "fork must be true or false");
-        const fork = body.fork === true;
+        let fork = body.fork === true;
         // A Developer turn runs in the directory of the Develop session it names, on that session's
         // conversation: both come from the session row, never from the body (docs/develop.md#the-chat-route).
         const developer = agent.id === `${SPACE_APP}/${DEVELOPER_AGENT}`;
         let developId: number | undefined;
+        let developFork = false;
         if (developer) {
           if (!opts.develop) return error(501, "the Developer works on the Develop page, which this Space does not serve");
           if (typeof body.develop !== "number" || !Number.isSafeInteger(body.develop) || body.develop <= 0) return error(400, "the Developer works in a Develop session: name it as develop (its id)");
@@ -682,6 +683,13 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
           if (sessionId && sessionId !== dir.sid) return error(400, "sessionId is not this Develop session's conversation");
           developId = body.develop;
           sessionId = dir.sid ?? undefined;
+          // Fork from here (docs/develop.md#transcript): a session made as a copy forks on its first turn.
+          if (dir.forkOf) {
+            if (fork) return error(400, "this Develop session forks on its first turn already");
+            sessionId = dir.forkOf;
+            fork = true;
+            developFork = true;
+          }
           agent.cwd = dir.cwd;
           agent.systemPrompt = developerSystemPrompt(dir.cwd);
         }
@@ -778,10 +786,10 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
               if (fork) sessions.record(agent.id, sid, undefined, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined, sessionId, cwd);
               else sessions.record(agent.id, sid, sessionId, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined, undefined, cwd);
               // A fork is a conversation of its own: the Develop session goes on with the one it copied.
-              if (developId !== undefined && !fork) opts.develop?.sessionStarted(developId, sid);
+              if (developId !== undefined && (!fork || developFork)) opts.develop?.sessionStarted(developId, sid);
             },
           });
-          if (developId !== undefined && !fork) opts.develop?.started(developId, run);
+          if (developId !== undefined && (!fork || developFork)) opts.develop?.started(developId, run);
           if (release) runs.subscribe(run.id, run.lastSeq, { onEvent() {}, onEnd: release });
           minted?.bind(run.id);
         } catch (e) {
@@ -896,7 +904,10 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         if (!(APPROVAL_DECISIONS as readonly unknown[]).includes(decision)) return error(400, `decision must be one of ${APPROVAL_DECISIONS.join(", ")}`);
         const answers = parseAnswers(body?.answers);
         if (answers === false) return error(400, "answers must map question ids to lists of strings");
-        const answered = runs.respond(run.id, req.params.rid ?? "", decision as ApprovalDecision, answers);
+        // "Allow for this session" (docs/develop.md#transcript): with allow only, and a scope the runtimes know.
+        const scope = body?.scope;
+        if (scope !== undefined && (decision !== "allow" || !(APPROVAL_SCOPES as readonly unknown[]).includes(scope))) return error(400, `scope must be one of ${APPROVAL_SCOPES.join(", ")}, with allow`);
+        const answered = scope ? runs.respond(run.id, req.params.rid ?? "", decision as ApprovalDecision, answers, scope as ApprovalScope) : runs.respond(run.id, req.params.rid ?? "", decision as ApprovalDecision, answers);
         return answered ? json({ ok: true }) : error(409, "this request is no longer waiting for an answer");
       }),
     },

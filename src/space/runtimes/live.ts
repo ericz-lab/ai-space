@@ -164,7 +164,7 @@ export class PendingApprovals<T> {
 
   constructor(private readonly emit: (event: unknown) => void) {}
 
-  add(id: string, value: T, request: { tool: string; title: string; detail?: string; input?: unknown; questions?: AgentQuestion[] }): void {
+  add(id: string, value: T, request: { tool: string; title: string; detail?: string; input?: unknown; questions?: AgentQuestion[]; scopes?: string[] }): void {
     this.map.set(id, value);
     this.emit({ type: "approval_request", id, ...request });
   }

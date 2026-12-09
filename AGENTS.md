@@ -91,6 +91,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/web/develop-composer/` - the Develop page's message box; docs/develop.md
 - `src/web/develop-panels/` - the Develop page's panels (changes, files, terminal, pull request); docs/develop.md
 - `src/web/feedback-widget/` - the Fix this button on app pages; docs/feedback.md
+- `src/web/develop-transcript/` - the Develop page's transcript renderers; docs/develop.md
 - `src/web/pages/` - W-Pages' view and its kinds' viewers; docs/pages.md
 - `src/web/pets/` - the desk pet's sprite build
 - `src/web/public/` - PWA shell, icons, backdrops

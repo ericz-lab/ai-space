@@ -37,6 +37,8 @@ export type SessionView = {
   missing: boolean;
   createdAt: string;
   lastActiveAt: string;
+  /** Made as a copy of another session: the conversation its first turn forks, until it has its own. */
+  forkOf?: string | null;
 };
 
 export type DirListing = { path: string; parent: string | null; git: boolean; entries: { name: string; hidden: boolean; git: boolean }[]; truncated: boolean };
@@ -59,6 +61,12 @@ export const listDirs = (path?: string | null) => getJson<DirListing>(`/api/deve
 export const createSession = (body: { project: number; mode: "checkout" | "worktree"; branch?: string; model?: string | null; permission?: Permission; effort?: string | null }) => sendJson<{ session: SessionView }>("POST", "/api/develop/sessions", body);
 export const patchSession = (id: number, patch: { title?: string; pinned?: boolean; archived?: boolean; read?: boolean; model?: string | null; permission?: Permission; effort?: string | null }) => sendJson<{ session: SessionView }>("PATCH", `/api/develop/sessions/${id}`, patch);
 export const loadTranscript = (sid: string) => getJson<{ messages: HistoryMessage[] }>(`${developerBase}/sessions/${encodeURIComponent(sid)}`);
+// ---------------------------------------------------------------- the transcript (docs/develop.md#transcript)
+/** The session's Claude Code transcript lines; `events: null` when it keeps none (read the agent's route then). */
+export const loadDevelopTranscript = (id: number) => getJson<{ events: unknown[] | null }>(`/api/develop/sessions/${id}/transcript`);
+/** Fork from here: a new session on a copy of this one's conversation. */
+export const forkSession = (id: number) => sendJson<{ session: SessionView }>("POST", `/api/develop/sessions/${id}/fork`);
+
 export const loadRun = (runId: string) => getJson<{ run: RunView }>(`${developerBase}/runs/${encodeURIComponent(runId)}`);
 
 /** The chat route's permission mode for the page's permission (docs/develop.md#the-agent). */

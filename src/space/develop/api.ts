@@ -4,6 +4,7 @@ import { projectSkills } from "./commands.ts";
 import { FileIndex } from "./files-search.ts";
 import { PathError, listDirs, typedPath } from "./paths.ts";
 import { DevelopError, type DevelopService, isEffort, isPermission } from "./service.ts";
+import { readSessionLines } from "./transcript.ts";
 
 /**
  * HTTP surface of the Develop page (docs/develop.md#routes), the owner's only: an app's token, a
@@ -23,6 +24,8 @@ import { DevelopError, type DevelopService, isEffort, isPermission } from "./ser
  *   DELETE /api/develop/sessions/:id          forget the session's row; its directory and transcript stay
  *   GET    /api/develop/sessions/:id/files?q=  { files: [{ path, dir }], source, truncated }: `@` search in the session's directory
  *   GET    /api/develop/sessions/:id/commands  { skills: [{ name, description, file }], runtimes: { <name>: { kind, plan, effort, steer, fork } } }
+ *   GET    /api/develop/sessions/:id/transcript   { events }: its Claude Code transcript lines as the page reads them; null when it has none
+ *   POST   /api/develop/sessions/:id/fork     → 201 { session }: a new session on a copy of its conversation (fork from here)
  *
  * `dirs` is the one route that looks outside the projects: it is how a project is chosen. It lists
  * directory names only, never a file or a file's contents.
@@ -34,6 +37,8 @@ type Routes = Record<string, Partial<Record<Method, Handler>>>;
 
 export type DevelopApiOptions = {
   service: DevelopService;
+  /** Where Claude Code keeps its transcripts (the home directory); for tests. */
+  claudeHome?: string;
   /** `null` for the owner; anything else is refused. Absent: everyone is the owner. */
   callerApp?: (req: Request) => Promise<string | null>;
   // ---- composer (part B2) ----
@@ -202,6 +207,18 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
         service.removeSession(idOf(req.params.id));
         return json({});
       }),
+    },
+    // ---------------------------------------------------------------- the transcript (docs/develop.md#transcript)
+    "/api/develop/sessions/:id/transcript": {
+      GET: owner(async (req) => {
+        const s = service.session(idOf(req.params.id));
+        // A session made as a copy shows the conversation it copies until its first turn.
+        const sid = s.sid ?? s.forkSid;
+        return json({ events: sid ? await readSessionLines(s.cwd, sid, opts.claudeHome) : [] });
+      }),
+    },
+    "/api/develop/sessions/:id/fork": {
+      POST: owner(async (req) => json({ session: await service.view(service.fork(idOf(req.params.id))) }, 201)),
     },
   };
 }

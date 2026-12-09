@@ -106,10 +106,13 @@ export async function stopRunAt(base: string, runId: string): Promise<void> {
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
 }
 
-/** Answer a run's approval or question; null when it went through, else why not. */
-export async function postAnswer(base: string, runId: string, requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>): Promise<string | null> {
+/**
+ * Answer a run's approval or question; null when it went through, else why not. `scope: "session"`
+ * allows for the rest of the session, when the request offered it (docs/develop.md#transcript).
+ */
+export async function postAnswer(base: string, runId: string, requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: "session"): Promise<string | null> {
   try {
-    const r = await fetch(`${base}/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(requestId)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision, ...(answers ? { answers } : {}) }) });
+    const r = await fetch(`${base}/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(requestId)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision, ...(answers ? { answers } : {}), ...(scope ? { scope } : {}) }) });
     if (r.ok) return null;
     const j = (await r.json().catch(() => ({}))) as { error?: string };
     return j.error || `HTTP ${r.status}`;
