@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { runCli } from "./testing.ts";
 import { EXIT } from "./types.ts";
 
@@ -42,7 +42,7 @@ describe("space pages", () => {
     expect(back.calls[0]).toMatchObject({ method: "PATCH", url: "http://127.0.0.1:8711/api/pages/sites/report", body: { current: 1 } });
     expect(back.out).toEqual(["http://127.0.0.1:8703/p/report/ now shows version 1"]);
     const out = await runCli(["pages", "export", "report", "--version", "1", "--to", "work"], (t) => t.scripted.reply({ status: 200, body: { ok: true, dir: "/x/work", version: 1, files: 1, missing: [] } }), { env, cwd: "/x" });
-    expect(out.calls[0]).toMatchObject({ method: "POST", url: "http://127.0.0.1:8711/api/pages/sites/report/export", body: { version: 1, to: "/x/work" } });
+    expect(out.calls[0]).toMatchObject({ method: "POST", url: "http://127.0.0.1:8711/api/pages/sites/report/export", body: { version: 1, to: resolve("/x", "work") } });
     expect(out.out.at(-1)).toBe("edit them there, then: space pages publish /x/work --name report");
   });
 

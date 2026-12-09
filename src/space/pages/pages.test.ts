@@ -3,7 +3,7 @@ import { deflateRawSync } from "node:zlib";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve as resolvePath } from "node:path";
 import { apiRoutes, PREVIEW_CSP, previewHandler, refuseCrossOrigin, rootLinks } from "./api.ts";
 import { cleanChips, Conversations } from "./chat.ts";
 import { loadConfig, siteUrl, type Config } from "./config.ts";
@@ -152,7 +152,7 @@ describe("links", () => {
   });
   test("the pages listener: its own port beside the Server's, off, or refused when invalid; files under data/pages", () => {
     const c = loadConfig("/w/data", 8700, {});
-    expect(c).toMatchObject({ sitePort: 8703, dataDir: "/w/data/pages", objectsDir: "/w/data/pages/objects", workDir: "/w/data/pages/work", keepVersions: 30, maxFiles: 2000 });
+    expect(c).toMatchObject({ sitePort: 8703, dataDir: join("/w/data", "pages"), objectsDir: join("/w/data", "pages", "objects"), workDir: join("/w/data", "pages", "work"), keepVersions: 30, maxFiles: 2000 });
     expect(loadConfig("/w/data", 8700, { SPACE_PAGES_PORT: "off" }).sitePort).toBeNull();
     expect(() => loadConfig("/w/data", 8700, { SPACE_PAGES_PORT: "99999" })).toThrow("SPACE_PAGES_PORT");
   });
@@ -338,7 +338,7 @@ describe("admin side", () => {
 
 describe("origin", () => {
   test("from the environment, only what is there", () => {
-    expect(originFromEnv({ CODEX_THREAD_ID: "01a2111c-096b" }, "/w", "page")).toEqual({ cwd: "/w", source: "/w/page", codexThread: "01a2111c-096b" });
+    expect(originFromEnv({ CODEX_THREAD_ID: "01a2111c-096b" }, "/w", "page")).toEqual({ cwd: "/w", source: resolvePath("/w", "page"), codexThread: "01a2111c-096b" });
     expect(originFromEnv({ CLAUDE_CODE_SESSION_ID: "c1d2e3f4-aa", SPACE_AGENT_ID: "notes/writer" }, "/w", "/abs/x.html")).toEqual({ cwd: "/w", source: "/abs/x.html", claudeSession: "c1d2e3f4-aa", spaceAgent: "notes/writer" });
   });
   test("cleaned: bad ids and unknown fields dropped", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { previewHandler, PREVIEW_CSP } from "../../api.ts";
 import { cleanChips } from "../../chat.ts";
 import type { PageError } from "../../errors.ts";
@@ -26,13 +26,13 @@ const code = (o: unknown, files = has("a.html", "b.html", "c.html")) => {
 
 /** The example film in the repository, as an upload. */
 async function example() {
-  const root = new URL("../../../../../skills/publish-page/examples/motion/", import.meta.url).pathname;
+  const root = Bun.fileURLToPath(new URL("../../../../../skills/publish-page/examples/motion/", import.meta.url));
   const out: { path: string; bytes: Uint8Array }[] = [];
   const walk = async (dir: string) => {
     for (const e of await readdir(dir, { withFileTypes: true })) {
       const p = join(dir, e.name);
       if (e.isDirectory()) await walk(p);
-      else out.push({ path: relative(root, p), bytes: new Uint8Array(await Bun.file(p).arrayBuffer()) });
+      else out.push({ path: relative(root, p).split(sep).join("/"), bytes: new Uint8Array(await Bun.file(p).arrayBuffer()) });
     }
   };
   await walk(root);

@@ -1,5 +1,5 @@
 import { readdirSync, statSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ERROR_TEXT } from "../space/pages/kinds/index.ts";
 import { originFromEnv } from "../space/pages/origin.ts";
 import { need, noMore, parseArgs } from "./args.ts";
@@ -39,7 +39,7 @@ function walk(dir: string, root = dir, out: string[] = []): string[] {
     if (n === ".git" || n === "node_modules" || n === ".DS_Store") continue;
     const p = join(dir, n);
     if (statSync(p).isDirectory()) walk(p, root, out);
-    else out.push(relative(root, p));
+    else out.push(relative(root, p).split(sep).join("/")); // a page's paths use / on every host
   }
   return out;
 }

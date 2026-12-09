@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { previewHandler, PREVIEW_CSP } from "../../api.ts";
 import { cleanChips } from "../../chat.ts";
 import type { PageError } from "../../errors.ts";
@@ -20,7 +20,7 @@ async function exampleFiles(): Promise<{ path: string; bytes: Uint8Array }[]> {
   for (const name of await readdir(root, { recursive: true })) {
     const full = join(root, name);
     const f = Bun.file(full);
-    if ((await f.exists()) && !(await import("node:fs")).statSync(full).isDirectory()) out.push({ path: relative(root, full), bytes: new Uint8Array(await f.arrayBuffer()) });
+    if ((await f.exists()) && !(await import("node:fs")).statSync(full).isDirectory()) out.push({ path: relative(root, full).split(sep).join("/"), bytes: new Uint8Array(await f.arrayBuffer()) });
   }
   return out;
 }

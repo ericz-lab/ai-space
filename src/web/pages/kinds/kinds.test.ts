@@ -55,8 +55,8 @@ test("kinds do not share class prefixes (all kinds' CSS loads in the app at once
   const shared = new Set(["pz", "sp", "wp"]); // web/shared and the Space kit
   const owner = new Map<string, string>();
   for (const k of WEB_KINDS) {
-    for await (const f of new Glob(`${k.id}/*.css`).scan({ cwd: new URL(".", import.meta.url).pathname })) {
-      const css = await Bun.file(new URL(f, import.meta.url)).text();
+    for await (const f of new Glob(`${k.id}/*.css`).scan({ cwd: import.meta.dir })) {
+      const css = await Bun.file(`${import.meta.dir}/${f}`).text();
       for (const m of css.matchAll(/\.([a-z]{2,4})-[a-z]/g)) {
         const p = m[1]!;
         if (shared.has(p)) continue;

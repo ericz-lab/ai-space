@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { previewHandler, PREVIEW_CSP } from "../../api.ts";
 import { cleanChips } from "../../chat.ts";
 import type { PageError } from "../../errors.ts";
@@ -12,7 +12,7 @@ import { ERROR_TEXT, kindOf, MARKERS_TEXT } from "../index.ts";
 import { parseDeck, sections } from "./format.ts";
 import { slides } from "./index.ts";
 
-const EXAMPLE = new URL("../../../../../skills/publish-page/examples/slides/", import.meta.url).pathname;
+const EXAMPLE = Bun.fileURLToPath(new URL("../../../../../skills/publish-page/examples/slides/", import.meta.url));
 
 /** The example deck as uploads, under one top folder as the CLI would send it. */
 async function example(): Promise<{ path: string; bytes: Uint8Array }[]> {
@@ -21,7 +21,7 @@ async function example(): Promise<{ path: string; bytes: Uint8Array }[]> {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const p = join(dir, e.name);
       if (e.isDirectory()) walk(p);
-      else out.push({ path: `slides/${relative(EXAMPLE, p)}`, bytes: new Uint8Array() });
+      else out.push({ path: `slides/${relative(EXAMPLE, p).split(sep).join("/")}`, bytes: new Uint8Array() });
     }
   };
   walk(EXAMPLE);
