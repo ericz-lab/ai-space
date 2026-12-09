@@ -166,8 +166,10 @@ posix("the first launch, installing from the bundle", () => {
     expect(await r.fl.connectLocal()).toMatchObject({ ok: false, reason: "failed", code: 3 });
     expect(r.fl.state).toMatchObject({ phase: "failed", reason: "failed", code: 3 });
     const tail = (r.fl.state as { tail: string[] }).tail;
-    expect(tail).toContain("ai-space core: installed, answering on 127.0.0.1:0");
-    expect(tail.at(-1)).toBe("a warning on stderr");
+    // stdout's lines in their order, and stderr's line among them: the two are separate pipes, so
+    // where it lands between them is not defined.
+    expect(tail).toContain("a warning on stderr");
+    expect(tail.filter((l) => l !== "a warning on stderr")).toEqual(STEPS);
   });
 
   test("the installer ends but no Space answers: said so, not waited on forever", async () => {

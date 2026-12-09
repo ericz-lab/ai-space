@@ -509,6 +509,15 @@ export class AppCatalog {
     this.refreshing.set(url, run);
   }
 
+  /**
+   * Resolves once no background read is running: each has fetched, kept its copy in memory and
+   * written it to the run directory. For whoever must see their result or remove that directory
+   * (a test, a shutdown); `updates()` itself never waits on them.
+   */
+  async refreshed(): Promise<void> {
+    while (this.refreshing.size) await Promise.all(this.refreshing.values());
+  }
+
   /** Installs and upgrades in flight, for the page to show while their requests wait. */
   progress(): Progress[] {
     return [...this.inFlight.values()];

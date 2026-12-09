@@ -40,7 +40,8 @@ export const MAX_SDP = 20_000;
 
 export async function answerUdp(offerSdp: string, stun: string[], ev: UdpEvents): Promise<UdpLink> {
   const { RTCPeerConnection } = await import("werift");
-  const pc: RTCPeerConnection = new RTCPeerConnection({ iceServers: stun.length ? [{ urls: stun[0]! }, ...stun.slice(1).map((urls) => ({ urls }))] : [] });
+  // No configured server means none: werift's own default (stun.l.google.com) is never asked.
+  const pc: RTCPeerConnection = new RTCPeerConnection({ iceServers: stun.map((urls) => ({ urls })), iceUseDefaultStunServer: false });
   let channel: RTCDataChannel | undefined;
   let done = false;
   const closed = (why: string) => {

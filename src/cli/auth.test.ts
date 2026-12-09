@@ -9,16 +9,23 @@ import { runCli } from "./testing.ts";
 import { removeTemp } from "../space/testing.ts";
 
 let home: string;
+/** Every database a test opened on the Space's file, closed before the folder goes (docs/testing.md#closing-before-removing). */
+const opened: Database[] = [];
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "space-cli-auth-"));
 });
 afterEach(async () => {
+  for (const db of opened.splice(0)) db.close();
   await removeTemp(home);
 });
 
 const env = () => ({ SPACE_HOME: home, SPACE_AUTH: "builtin" });
 const piped = (password: string) => ({ env: env(), stdin: async () => `${password}\n` });
-const auth = () => new AuthService(new AuthStore(new Database(join(home, "data", "space.db"))));
+const auth = () => {
+  const db = new Database(join(home, "data", "space.db"));
+  opened.push(db);
+  return new AuthService(new AuthStore(db));
+};
 
 describe("space auth", () => {
   test("init takes the password from stdin once; a second init is refused", async () => {

@@ -129,14 +129,17 @@ export const execProgram: Exec = (argv, o) =>
       return resolve({ code: -1, stdout: "", stderr: (e as Error).message });
     }
     const timer = o.timeoutMs ? setTimeout(() => child.kill(), o.timeoutMs) : undefined;
-    let rest = "";
+    // Each pipe keeps its own unfinished line, so a line half written on one is never joined to
+    // what the other sends meanwhile. Between the two, lines come in the order they arrive: two pipes
+    // have no common order, and arrival is the nearest to the order they were written in.
+    const rest = { out: "", err: "" };
     const feed = (chunk: Buffer, into: "out" | "err") => {
       const text = chunk.toString("utf8");
       if (into === "out") stdout += text;
       else stderr += text;
       if (!o.onLine) return;
-      const lines = (rest + text).split(/\r?\n/);
-      rest = lines.pop() ?? "";
+      const lines = (rest[into] + text).split(/\r?\n/);
+      rest[into] = lines.pop() ?? "";
       for (const l of lines) o.onLine(l);
     };
     child.stdout.on("data", (c: Buffer) => feed(c, "out"));
@@ -147,7 +150,7 @@ export const execProgram: Exec = (argv, o) =>
     });
     child.on("close", (code) => {
       if (timer) clearTimeout(timer);
-      if (rest) o.onLine?.(rest);
+      for (const l of [rest.out, rest.err]) if (l) o.onLine?.(l);
       resolve({ code: code ?? -1, stdout, stderr });
     });
   });

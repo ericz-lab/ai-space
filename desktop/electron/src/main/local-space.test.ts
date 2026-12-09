@@ -254,7 +254,10 @@ posix("installing from the bundle", () => {
     const w = await world();
     await payload(w, { install: `#!/bin/bash\necho "ai-space 1.1.0 (c1) in /x"\necho "ai-space 1.1.0 did not come up" >&2\nexit 3\n` });
     const out = await local(w).install();
-    expect(out).toEqual({ ok: false, reason: "failed", code: 3, tail: ["ai-space 1.1.0 (c1) in /x", "ai-space 1.1.0 did not come up"] });
+    // Both lines, from stdout and stderr: two pipes, so which of them arrives first is not defined.
+    const tail = ["ai-space 1.1.0 (c1) in /x", "ai-space 1.1.0 did not come up"];
+    expect(out).toEqual({ ok: false, reason: "failed", code: 3, tail: expect.arrayContaining(tail) });
+    expect(out.ok ? [] : out.tail).toHaveLength(tail.length);
     expect(await Bun.file(join(w.prefix, "current")).exists()).toBe(false);
     expect((await readdir(w.home)).filter((n) => n.startsWith("ai-space-payload-"))).toEqual([]);
   });

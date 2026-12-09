@@ -395,7 +395,9 @@ describe("catalog sources and format", () => {
     const c = new AppCatalog({ db, sources: ["https://example.com/catalog.json"], studio: { ws, store: installed, installer: new PackageInstaller(ws, store), lifecycle: undefined as never, activate: async () => {} }, trustedKeys: [], fetch, now: () => now, git: null });
     // No copy yet: nothing to count, and one read starts behind the answer.
     expect(await c.updates()).toEqual({ count: 0, apps: [] });
-    await Bun.sleep(10);
+    // That read must be done (copy kept and written) before the copy can grow old below: while it
+    // runs, another background read of the same catalog is not started.
+    await c.refreshed();
     expect(calls).toBe(1);
     expect((await c.updates()).count).toBe(0);
     expect(calls).toBe(1);
@@ -408,7 +410,7 @@ describe("catalog sources and format", () => {
     expect((await c.updates()).count).toBe(0);
     expect(Date.now() - before).toBeLessThan(1000);
     gate!();
-    await Bun.sleep(10);
+    await c.refreshed();
     expect(calls).toBe(2);
     expect(await c.updates()).toMatchObject({ count: 1, apps: [{ name: "a", installed: "1.0.0", latest: "1.1.0" }] });
   });
