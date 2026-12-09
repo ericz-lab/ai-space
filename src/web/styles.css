@@ -3776,6 +3776,8 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-menu button:focus-visible { background: var(--fill-hover); outline: 2px solid var(--focus); outline-offset: -2px; }
 .develop-menu button.danger { color: var(--tone-negative); }
 .develop-menu.up { top: auto; bottom: calc(100% + 4px); } /* develop/fix-ui: near the list's foot it opens upwards */
+/* develop/fix-ui: the tab list inside the strip; it scrolls itself, so a tab that does not fit stops short of the window's close button instead of running under it. */
+.develop-tablist { display: flex; align-items: center; gap: inherit; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .develop-side-foot { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 16px; border-top: 1px solid var(--hairline); font-size: 12px; color: var(--muted); }
 /* ---- develop/fix-ui: archived sessions with the others, the new session's model, the checks by name */
 .develop-tag { flex: none; display: inline-block; margin-inline: 2px 4px; padding: 0 5px; border-radius: 5px; background: var(--fill-on); color: var(--muted); font-size: 10px; font-weight: 600; line-height: 16px; font-family: inherit; white-space: nowrap; vertical-align: 1px; }
