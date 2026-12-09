@@ -173,7 +173,7 @@ Tests sit next to the code they test and are named `*.test.ts`.
 - `args.ts` (hand-written flag parser)
 - `client.ts` (URL and token resolution, fetch, JSON and SSE readers)
 - `output.ts` (tables, relative times, formatters)
-- `common.ts` (task lookup, schedule text, JSON bodies, confirmations), one file per noun (`status.ts`, `app.ts` with `newapp.ts` and `deploy.ts`, `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `peer.ts`, `delegate.ts` (`space delegate`, from a Director turn), `worktree.ts` (`space worktree`, docs/worktrees.md), `orders.ts` (`space orders import`, `space orders schedule`) with `orders-issues.ts` (`space orders from-issue`, `space orders issues`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults`, `service.ts` for `service` (ai-space's own background service), `upgrade`, `uninstall` and `open`, `completion.ts`)
+- `common.ts` (task lookup, schedule text, JSON bodies, confirmations), one file per noun (`status.ts`, `app.ts` with `newapp.ts` and `deploy.ts`, `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `peer.ts`, `delegate.ts` (`space delegate`, from a Director turn), `worktree.ts` (`space worktree`, docs/worktrees.md), `orders.ts` (`space orders import`, `space orders schedule`) with `orders-issues.ts` (`space orders from-issue`, `space orders issues`) and `orders-goal.ts` (`space orders give`, `space orders goal`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults`, `service.ts` for `service` (ai-space's own background service), `upgrade`, `uninstall` and `open`, `completion.ts`)
 - `testing.ts` (the scripted-fetch runner the tests use); `testing-golden.ts` (golden transcripts: a verb's whole body run against a scripted Server, compared with `__golden__/<noun>.txt`, docs/testing.md#golden-files).
 - `__golden__/` holds those transcripts, one file per noun's test (`router.txt`, `catalog.txt`, `backup.txt`, `model.txt`, `task.txt`, `app.txt`), and the files `app new` writes (`newapp-space.yaml`, `newapp-files.txt`).
 
@@ -396,6 +396,7 @@ Orders for the built-in Director and the command desk (docs/orders.md, phases 1,
 - `store.ts` (bun:sqlite: `order_topics` with each topic's lead, mode and effort, `orders` with the queue flag, the screenshot files, the settings in `panel_kv`, import keys, `order_transcripts`)
 - `schedules.ts` (`order_schedules`: scheduled orders, their strict schedule checks, a run's topic title, the proposal's prompt and answer)
 - `sort.ts` (the topic decision: prompt, answer, fallback)
+- `goals.ts` (a topic's goal, docs/orders.md#goals: `order_goals` and `order_goal_checks`, the check's prompt and verdict, the loop that starts a round, its restart)
 - `prompt.ts` (`space/director`'s prompt with the team's roster and delegation, `space/engineer`'s prompt, an order's turn message, a member lead's plain one)
 - `status.ts` (the reply's status line, a last line that asks)
 - `service.ts` (submit, sorting, a topic's lead, turns through the chat route with plan mode and effort, steering and the queue, state, events, notification, the schedules' ticker and proposal)
@@ -787,11 +788,13 @@ The web UI, bundled by Bun's HTML import:
 - `OrdersBits.tsx` (the status glyph, monogram, lead chip and the pill menu)
 - `OrdersBoard.tsx` (the board: team strip and Needs you / Working / Done columns)
 - `OrdersSchedules.tsx` (scheduled orders: proposal, form, list)
+- `OrdersGoal.tsx` (a topic's goal: the band, its form, a round in the conversation)
 - `OrdersRail.tsx` (its right rail: folding cards for the delegations, the orders and the topic)
 - `OrdersWorktrees.tsx` (a topic's worktrees as a chip row under its title bar)
 - `OrdersIssues.tsx` (a topic's GitHub issue as a link, New order's "From a GitHub issue" line, the watched repositories in Settings)
 - `orders-rules.ts` (its rules without React: grouping, unread, search, row lines, the lead's runtime, the commands, the board's cards, what opens first)
 - `orders-schedule.ts` (a schedule's presets, zones and words)
+- `orders-goal.ts` (a goal's view, draft and a round's words read back)
 - `Desktop.tsx` (the Remote Desktop window: another machine's screen; its data, requests and player) with `DesktopViews.tsx` (what it draws, props only: the home's machine cards and recent sessions, a session's stage, toolbar, menus and cards)
 - `desktop-icons.tsx` (its line icons and the systems' glyphs)
 - `desktop-rules.ts` (its rules without the DOM: a machine's state, end reasons, the recent list, the ⌘ mapping, the picture's size, the choices kept per machine)

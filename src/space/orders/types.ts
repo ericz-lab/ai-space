@@ -10,12 +10,12 @@ export type TopicState = (typeof TOPIC_STATES)[number];
 /**
  * How an order reached its topic: the model's decision, the fallback when the model gave none, the
  * person (a topic named, or a member chosen as the lead of a new one), a scheduled order's own topic,
- * an import of the old path (orders/import.ts), or the issue watcher (orders/issues.ts).
+ * an import of the old path (orders/import.ts), the issue watcher (orders/issues.ts), or a round its goal started (orders/goals.ts).
  */
-export type RoutedBy = "model" | "fallback" | "person" | "schedule" | "import" | "issue";
+export type RoutedBy = "model" | "fallback" | "person" | "schedule" | "import" | "issue" | "goal";
 
 /** `fix`: a Fix this request from an app's page, handed to the Fix Engineer (docs/feedback.md#through-orders). */
-export const ORDER_VIA = ["voice", "type", "screenshot", "share", "pick", "paste", "schedule", "fix", "inbox", "pr", "issue"] as const;
+export const ORDER_VIA = ["voice", "type", "screenshot", "share", "pick", "paste", "schedule", "fix", "inbox", "pr", "issue", "goal"] as const;
 export type OrderVia = (typeof ORDER_VIA)[number];
 
 /** A topic's mode for its next turns: `plan` sends the `plan` permission mode instead of the lead's (docs/orders.md#the-command-desk-as-built). */
@@ -89,8 +89,11 @@ export type Order = {
   /** Given with `when: "queue"`: not steered into a running turn; it starts the next one (cleared when taken). */
   queued: boolean;
   /** The mode and effort the person chose with the order, for the topic it lands in (a key present: set; null: cleared). */
-  topicSettings: { mode?: TopicMode | null; effort?: string | null } | null;
+  topicSettings: { mode?: TopicMode | null; effort?: string | null; goal?: GoalInput } | null;
 };
+
+/** A topic's goal as the person gives it (docs/orders.md#goals): one sentence, when it counts as done, and the cap on rounds. */
+export type GoalInput = { text: string; doneWhen: string; maxRounds: number };
 
 export type OrdersSettings = {
   /** How many days back a topic is a candidate for a new order (`orders.topicDays`). */
@@ -107,8 +110,10 @@ export const MAX_TOPIC_DAYS = 30;
 export const ORDERS_TOPIC_TAG = "orders.topic";
 /** The model tag of a scheduled order's proposal (the words read for their timing); the basic tier unless overridden. */
 export const ORDERS_SCHEDULE_TAG = "orders.schedule";
+/** The model tag of a topic's goal check (orders/goals.ts); the basic tier unless overridden. */
+export const ORDERS_GOAL_TAG = "orders.goal";
 /** ai-space's own model layers, as an app's manifest `model:` section would give them (docs/model.md#app-models). */
-export const SPACE_MODEL_SPEC = { tags: { [ORDERS_TOPIC_TAG]: "basic", [ORDERS_SCHEDULE_TAG]: "basic" } };
+export const SPACE_MODEL_SPEC = { tags: { [ORDERS_TOPIC_TAG]: "basic", [ORDERS_SCHEDULE_TAG]: "basic", [ORDERS_GOAL_TAG]: "basic" } };
 
 /** At most this many candidate topics go to the sorting call. */
 export const MAX_CANDIDATES = 20;

@@ -94,7 +94,7 @@ export function engineerSystemPrompt(home: string, scopeScript?: string): string
   ].join("\n");
 }
 
-const VIA: Record<string, string> = { voice: "spoken", type: "typed", screenshot: "with a screenshot", share: "shared", pick: "picked", paste: "pasted", fix: "from Fix this", issue: "from a GitHub issue" };
+const VIA: Record<string, string> = { voice: "spoken", type: "typed", screenshot: "with a screenshot", share: "shared", pick: "picked", paste: "pasted", fix: "from Fix this", issue: "from a GitHub issue", goal: "the goal check, not the person" };
 
 /**
  * What the Director is told about an order that quotes a GitHub issue (orders/issues.ts fences it): the

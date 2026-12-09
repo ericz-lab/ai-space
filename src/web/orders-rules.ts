@@ -6,6 +6,7 @@
  * topics, search, the board's cards and counts, the composer's commands, the lead's runtime and
  * what it can take, short times. `Orders.tsx` and the window's parts draw them.
  */
+import type { GoalView } from "./orders-goal.ts";
 import { ENDED_STATES, type DelegationView } from "../space/agents/delegation-view.ts";
 import { stripStatus } from "../space/orders/status.ts";
 import type { ChatStep, HistoryStep } from "./chat-steps.ts";
@@ -32,7 +33,9 @@ export type TopicView = { id: number; title: string; sessionId: string | null; r
   forkedFrom?: number;
   forkPending?: boolean;
   /** The GitHub issue it was opened from (docs/orders.md#issues). */
-  issue?: TopicIssue };
+  issue?: TopicIssue;
+  /** Its goal, rounds and verdicts (docs/orders.md#goals). */
+  goal?: GoalView };
 /** A topic's GitHub issue: its link, `owner/name` and number. */
 export type TopicIssue = { url: string; repo: string; number: number };
 export type OrderView = { id: number; label: string; topic: number | null; text: string; via: string | null; image?: { mime: string; bytes: number; url: string }; createdAt: string; routedBy: string | null; waiting: boolean; queued?: boolean; runId?: string | null };
