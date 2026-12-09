@@ -1114,7 +1114,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: `tail -n {lines} {follow} '${join(ws.logs, "space.log").replace(/'/g, `'\\''`)}'` } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
       ["owner", createServiceRoutes({ supervisor, hasService: (app) => { const e = registry.get(app); return e ? Boolean(e.manifest.service) : undefined; }, manifest: (app) => registry.get(app)?.manifest })],
       ["owner", agentRoutes],
-      ["owner", createDevelopRoutes({ service: develop!, callerApp })],
+      ["owner", createDevelopRoutes({ service: develop!, callerApp, /* composer (part B2): */ runtimes: () => Object.fromEntries(runtimes.list().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])) })],
       // The agents' memory, for Settings › Memory and `space memory` (docs/app-spec.md#memory).
       ["owner", createMemoryRoutes({ ws, registry, builtinShared: Object.entries(BUILTIN_MEMORY).filter(([, m]) => m === "shared").map(([name]) => `${SPACE_APP}/${name}`) })],
       // A rename moves what this hub keeps under the peer's name and tells the apps (docs/peers.md#renaming-a-peer).

@@ -107,6 +107,8 @@ another site's page are refused before (`guardBrowserWrites`).
 | `GET /api/develop/sessions?project=&archived=1` | `{ sessions }` newest first |
 | `POST /api/develop/sessions` | `{ project, mode: "checkout" \| "worktree", branch?, title?, model?, permission?, effort? }` → 201 `{ session }` |
 | `GET`/`PATCH`/`DELETE /api/develop/sessions/:id` | one session; `{ title?, pinned?, archived?, read?, model?, permission?, effort? }`; forget its row (its directory and transcript stay) |
+| `GET /api/develop/sessions/:id/files?q=` | `{ files: [{ path, dir }], source: "git" \| "walk", truncated }`: `@` search in the session's directory ([Composer](#composer)); 409 when the directory is gone |
+| `GET /api/develop/sessions/:id/commands` | `{ skills: [{ name, description, file }], runtimes: { <name>: { kind, plan, effort, steer, fork } } }`: the project's skills and what each runtime's chat can do |
 
 A session as the routes answer it: `{ id, projectId, projectName, cwd, kind, worktreeId, branch, sid,
 title, runtime, model, permission, effort, state, runId, pinned, archived, unread, missing,
@@ -142,6 +144,179 @@ The page reads `GET /api/develop` every 3 seconds while it shows, follows the op
 through the agent's run routes, and marks the open session read. On a window narrower than 1,100 px
 the panels lie over the conversation (closed at first); on a phone (700 px or less) the sidebar is
 a drawer behind the head's sessions button and the panels a sheet from the bottom.
+
+## Composer
+
+Part B2 of the plan: the message box (`DevelopComposer.tsx`, its pieces in `develop-composer/`, pure
+rules in `develop-composer-rules.ts` and `develop-commands.ts`, the server side in
+`src/space/develop/files-search.ts` and `commands.ts`).
+
+### `@` files
+
+Typing `@` where a word starts opens the session's files and folders; ↑/↓ and Enter (or Tab) pick,
+Escape closes, several mentions per message. `GET /api/develop/sessions/:id/files?q=` answers:
+
+- **The list.** In a git repository `git ls-files --cached --others --exclude-standard` (tracked,
+  plus untracked files `.gitignore` does not exclude), with every folder above a file; elsewhere a
+  breadth-first walk that does not follow links into directories and skips `.git`, `node_modules`,
+  `dist`, `build`, `target`, `.venv` and the like (`WALK_SKIP`).
+- **The caps** (`SEARCH_LIMITS`): 50 results; `git ls-files` read up to 200,000 files and killed
+  after 5 s; a walk stops at 20,000 entries, depth 12 or 2 s; a directory's list is kept 10 s (8
+  directories at most), so a query per keystroke (the box waits 120 ms) does not list it again; a
+  query is cut at 200 characters. `truncated` says a list was cut, and the menu says so.
+- **The ranking.** A query without `/` is matched against the name: exact name, name prefix, word
+  prefix (after `-`, `_`, `.`, a space, a digit run or a camelCase hump), inside the name, inside
+  the path, a subsequence of the name, of the path. A query with `/` is matched against the path:
+  exact, prefix, at a segment, inside, subsequence. Ties go to the shallower, then the shorter path.
+  An empty query lists the top of the directory, folders first. 100,000 paths rank in well under a
+  second (`files-search.test.ts`).
+- **Inside.** Every path answered is resolved through `inside([session.cwd], …)`; one that resolves
+  outside (a symlink git lists) is left out. The query is a string to match, never a path to open.
+- **What is inserted**: the path relative to the session's directory, plain (`src/api.ts`, a folder
+  as `src/web/`, in backticks when it holds white space). Every runtime's agent reads a relative
+  path with its own tools from its working directory, which is the session's; `@path` is a
+  convention of Claude Code's own interactive input, not something its stream-json input or Codex's
+  app-server are documented to expand, so the `@` would only be noise.
+
+### `/` commands and skills
+
+`/` as the message's first word opens one list in three groups:
+
+| Group | Source | Picking it |
+| --- | --- | --- |
+| This page | `new` (the new-session flow of this project), `fork`, `compact`, `clear-queue`, `stop`, `model`, `effort`, `permission`, `plan` | acts at once: opens the pill's menu, toggles plan, clears the queue, stops, sends `/compact` |
+| The agent's commands | what the runtime reported (below) | inserts `/name ` as the first word, for the runtime to read |
+| The project's skills | `.claude/skills/*/SKILL.md` under the session's directory (`GET …/commands`), the ones the runtime did not already name | Claude Code: `/name `; another runtime: `Follow the skill in .claude/skills/<name>/SKILL.md: ` |
+
+A page command that cannot act now is shown greyed with why (a fork while a turn runs, plan on a
+runtime without it). `fork` is offered only when the shell passes `onFork`; this version of the page
+does not (a fork of a Develop conversation needs a session row for it, which part A's service does
+not make), so it is not listed. `compact` is offered only when the runtime reported a `compact`
+command. A page command's name wins over the runtime's command of the same name.
+
+What each runtime reports, found in the adapters and, for Claude Code 2.1.340, with an
+`initialize` request to the installed CLI (it answers before any model call):
+
+- **Claude Code**: the answer to the live process's `initialize` control request holds
+  `commands: [{ name, description, argumentHint, aliases?, builtin? }]`: the built-in commands
+  (`compact`, `clear`, `model`, `review`, `init`, …), user, project and plugin skills (described
+  "(project)", "(user)"). It also holds the account and the models, which are never passed on.
+  `ClaudeLive` keeps the commands (`reportedCommands`: names checked, 300 at most, descriptions cut
+  to 200 characters) and gives every turn of the process an event
+  `{"type":"commands","commands":[…]}` ([runtimes.md](runtimes.md#live-chat)).
+  The `system`/`init` line is not used.
+- **Codex** (`app-server`), **DeepSeek Harness** and **Antigravity** (ACP): the adapters receive no
+  command list (ACP's `available_commands_update` is not read by them), so the group is empty and
+  nothing is invented; the project's skills are offered as sentences naming their file.
+
+The composer reads the commands event from the session's newest run (`followRun`, replayed while
+the Space keeps the run, 10 minutes) and keeps it in `localStorage` (`develop.report.<id>`), so the
+list survives a reload; before the first turn of a session only the page's commands and the
+project's skills show.
+
+### The queue
+
+While a turn runs, Enter adds the message to it where the runtime takes that (`chatFeatures.steer`),
+Alt+Enter queues it; a runtime without steering queues on Enter. The queued messages show above the
+box, each with Send now (added to the running turn, or a new turn when none runs), move up, move
+down, edit in place (Enter saves, Escape cancels; emptied, it goes) and remove. The queue belongs to
+the page (`Develop.tsx`), which sends it, joined, when the turn ends; the conversation no longer
+draws it a second time.
+
+### History and drafts
+
+↑ in an empty box (or on a prompt ↑ put there, unchanged) walks back through the session's earlier
+prompts, ↓ forward and back to what was typed. The prompts are the transcript's person messages and
+the ones sent from this page (`develop.sent.<id>`, 50 kept, a queued one included), each once.
+
+The draft is kept per session in `localStorage` (`develop.draft.<id>`): the words, and the pictures
+when together they stay under 1.5 MB of base64; larger ones are counted instead, and the restored
+draft says how many to attach again. It is written 250 ms after the last change and removed when the
+message goes.
+
+### Voice
+
+A microphone beside attach, shown when `GET /api/speech` says speech is configured with a live (or
+ASR) default and the browser can record: the panel's recorder (`voice.ts`, the command box's) on
+`WS /api/speech/live` with the tag `voice-input`, the words added after what is typed. Hidden
+otherwise.
+
+### The model during a session
+
+The model pill stays live. What a change means, from runtimes.md and the chat route:
+
+- **Same runtime, another tier or model**: the session's `model` is patched and the next turn asks
+  for it; Claude Code's live process switches in place (`set_model`), Codex's starts the next turn
+  with it. The menu's foot says "takes effect from the next turn".
+- **Another runtime**: a conversation cannot move. The chat route answers 400 "start a new
+  conversation to switch runtimes" to a turn that continues a session on another runtime, and a fork
+  (`--fork-session`, `thread/fork`) copies a conversation within its own runtime only. So "fork into
+  a new session on <model>" is not possible and not offered: once the session has a runtime session,
+  the other runtimes' models (and Default, when it stands for another runtime) are shown disabled,
+  "needs a new session", with the reason in the menu's foot. Before the first turn any model goes.
+- **Effort** shows only where the runtime takes it (`chatFeatures.effort`: not Codex, not DeepSeek
+  Harness); **plan** is disabled with why where the runtime has no plan mode.
+
+### The context ring
+
+A ring with the percentage at the box's right edge (the number hides in a narrow box): how full the
+context window is, from what the runtime reported, never estimated, hidden when either number is
+missing.
+
+- **Tokens used**: the newest top-level `assistant` event's `message.usage`: input + cache written +
+  cache read + output tokens (what the model read and wrote in its last call). A sub-agent's call
+  does not count; a `compact_boundary` clears it until the next call reports.
+- **The window**: the `result` line's `modelUsage[<model>].contextWindow` (Claude Code reports it
+  per model, 1,000,000 for Sonnet 5.5 in the recording).
+- **Codex**: its app-server sends `thread/tokenUsage/updated` (with `modelContextWindow`), but the
+  live adapter drops it, so the ring stays hidden for Codex; likewise for DeepSeek Harness and
+  Antigravity, whose live events carry no usage.
+- **The popover**: tokens used of the window, tokens left, the session's cost so far when the shell
+  gives it (`usage.costUsd`; the usage part owns the session's totals; a process's
+  `total_cost_usd` is per process, so it is not used), and Compact now (sends `/compact` as a turn;
+  only where the runtime reported `compact`; disabled while a turn runs).
+
+The last report is kept with the commands (`develop.report.<id>`).
+
+### From the shell
+
+`DevelopComposer` takes, besides part A's `session`, `models`, `defaultModel`, `onSend`, `onQueue`,
+`onStop`, `stopping` and `onSettings`:
+
+| Prop | |
+| --- | --- |
+| `queue`, `onQueueChange(turns)` | the session's queued messages and their edits (absent: no list) |
+| `prompts` | the transcript's person messages, oldest first, for ↑ |
+| `onNewSession()` | `/new`: the shell opens its new-session flow for the session's project |
+| `onFork()` | `/fork`; not passed yet (above) |
+| `usage` | `{ costUsd?, contextTokens?, contextWindow? }`: the session's stored totals from the usage part; absent changes nothing (the live report wins for the ring, the cost comes only from here) |
+
+### What the other apps showed
+
+Read on 2026-12-09 through GitHub (no code copied):
+
+- **Orca**: file search on the host (ripgrep `--files`, about 20k), its own fuzzy scorer with
+  word-start and file-name bonuses; Claude's commands from the init line plus its own; a queue of
+  cards with edit, delete and drag; ↑ from the visible conversation; the ring from Claude's
+  `get_context_usage` or turn usage with `modelUsage.contextWindow`. Taken: server-side listing,
+  word-start ranking, ↑ from the conversation, `contextWindow` from `modelUsage`.
+- **t3code**: server-side search over an index capped at 25k entries, 120 ms debounce, a plain
+  path inserted; Claude's commands from the SDK's `initializationResult().commands`; a queue above
+  the composer with edit, remove and send into the turn; drafts per thread in `localStorage`;
+  history from the thread's messages. Taken: the `initialize` answer as the command source, the
+  debounce, the queue above the box, `localStorage` drafts.
+- **OpenChamber**: server search with `.gitignore` via git and a 10k cap, short-lived cache; the
+  queue strip with edit, send now (steer), remove and reorder; drafts in `localStorage`; a context
+  reading from the newest assistant message's tokens. Taken: git for ignore rules, the cached list,
+  reorder and send now, usage from the newest assistant message.
+- **Paradev**: host search capped at 50 results, cached per workspace; app commands that act and
+  agent commands inserted as `/name`; history from the transcript; a ring whose popover shows
+  percent, used, left, cost and "Compact now". Taken: 50 results, act-versus-insert, the popover's
+  contents and Compact now.
+
+Where they differ, this page inserts a plain path (not a chip), lists only what the runtime named
+(no hard-coded list per runtime, unlike t3code's for Codex), and hides the ring rather than assume
+a window (OpenChamber falls back to 200k).
 
 ## Decisions and deviations
 
@@ -217,3 +392,39 @@ Not verified:
   queue against a real model (no sign-in in the isolated Server); unread set by a finished turn
   while the page is elsewhere (covered by the service test only).
 - Pictures sent with a turn; Windows.
+
+### Composer (part B2)
+
+Verified:
+
+- `bun test src/space/develop/files-search.test.ts`: ranking tiers and order, an empty query,
+  100,000 paths, a real git repository (tracked, untracked, ignored left out), a walk with its
+  skips and bounds, the routes on real directories (`?q=` ranks, folders, a walked directory),
+  traversal (`..`, absolute paths, NUL) and a symlink out of the project refused, 404, 409, 403,
+  the project's skills read safely (one line, a linked skill from outside left out).
+- `bun test src/space/runtimes/claude-live.test.ts`: the `initialize` answer's commands checked and
+  carried by the first and a later turn, the account never passed on.
+- `bun test src/web/develop-composer-rules.test.ts`: the token under the caret, mentions and
+  insertion, history walk, queue edits, the ring's numbers from recorded event shapes, drafts and
+  their stored forms, the command merge and what a pick inserts.
+- The installed Claude Code 2.1.340 answers `initialize` with `commands` (a token-free probe).
+- The page on an isolated Server (verify-space) with a project of 286 files and two skills, the
+  Claude runtime replaced by a stand-in that speaks stream-json (it answers `initialize` with four
+  commands and each message with one reply reporting usage and a 200,000 window; a message with
+  "slow" keeps its turn running): `@` with keys (a file, a folder, a path in backticks), `/` before
+  the first turn (page commands and the project's skills) and after (the agent's commands), a pick
+  inserting `/review `, a running turn with three messages queued by Alt+Enter, moved, edited, one
+  sent now and read by the turn as an added message, Stop sending the rest joined as the next turn,
+  ↑/↓ through earlier prompts, the draft restored after a reload, the model menu with the other
+  runtime's models disabled, the ring (33%, then 48% live during a turn) and its popover, Compact
+  now sending `/compact`; at 1440 and 375, English and Chinese, light and dark; no uncaught error in
+  the console (the only failed requests are the transcript reads the stand-in has none for).
+
+Not verified:
+
+- A real model's turn, its real usage figures and a real `/compact` (no sign-in in the isolated
+  Server); the commands of a real CLI reaching the page (the CLI's answer was checked on its own).
+- Voice input (no speech provider in the isolated Server: the microphone stays hidden, as meant);
+  pictures kept in a draft through a reload (covered by the unit tests only); Windows.
+- Codex's usage (`thread/tokenUsage/updated` is dropped by its adapter, so its ring stays hidden).
+

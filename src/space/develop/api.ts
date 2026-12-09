@@ -1,4 +1,7 @@
 import { bodyFields } from "../decode.ts";
+import type { ChatFeatures } from "../runtimes/types.ts";
+import { projectSkills } from "./commands.ts";
+import { FileIndex } from "./files-search.ts";
 import { PathError, listDirs, typedPath } from "./paths.ts";
 import { DevelopError, type DevelopService, isEffort, isPermission } from "./service.ts";
 
@@ -18,6 +21,8 @@ import { DevelopError, type DevelopService, isEffort, isPermission } from "./ser
  *   GET    /api/develop/sessions/:id          { session }
  *   PATCH  /api/develop/sessions/:id          { title?, pinned?, archived?, read?, model?, permission?, effort? } → { session }
  *   DELETE /api/develop/sessions/:id          forget the session's row; its directory and transcript stay
+ *   GET    /api/develop/sessions/:id/files?q=  { files: [{ path, dir }], source, truncated }: `@` search in the session's directory
+ *   GET    /api/develop/sessions/:id/commands  { skills: [{ name, description, file }], runtimes: { <name>: { kind, plan, effort, steer, fork } } }
  *
  * `dirs` is the one route that looks outside the projects: it is how a project is chosen. It lists
  * directory names only, never a file or a file's contents.
@@ -31,7 +36,14 @@ export type DevelopApiOptions = {
   service: DevelopService;
   /** `null` for the owner; anything else is refused. Absent: everyone is the owner. */
   callerApp?: (req: Request) => Promise<string | null>;
+  // ---- composer (part B2) ----
+  /** What each runtime's chat can do, by runtime name (`chatFeatures`), for the composer's commands. */
+  runtimes?: () => Record<string, RuntimeFeatures>;
+  // ---- end composer ----
 };
+
+/** A runtime as the composer needs it: its kind and its chat features. */
+export type RuntimeFeatures = ChatFeatures & { kind: string };
 
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
 const NAME_MAX = 80;
@@ -92,7 +104,34 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
     return v;
   };
 
+  // ---- composer (part B2): `@` files and `/` commands (docs/develop.md#composer) ----
+  const files = new FileIndex();
+  /** A session's directory as a search root; 409 when it is gone. */
+  const sessionDir = async (raw: string | undefined): Promise<string> => {
+    const turn = await service.turn(idOf(raw));
+    if (!turn.ok) throw new DevelopError(turn.status, turn.error);
+    return turn.cwd;
+  };
+  const composerRoutes: Routes = {
+    "/api/develop/sessions/:id/files": {
+      GET: owner(async (req) => {
+        const cwd = await sessionDir(req.params.id);
+        const q = new URL(req.url).searchParams.get("q") ?? "";
+        if (q.includes("\0")) return error(400, "a query cannot hold a NUL character");
+        return json(await files.search(cwd, [cwd], q));
+      }),
+    },
+    "/api/develop/sessions/:id/commands": {
+      GET: owner(async (req) => {
+        const cwd = await sessionDir(req.params.id);
+        return json({ skills: await projectSkills(cwd), runtimes: opts.runtimes?.() ?? {} });
+      }),
+    },
+  };
+  // ---- end composer ----
+
   return {
+    ...composerRoutes,
     "/api/develop": {
       GET: owner(async (req) => {
         const archived = new URL(req.url).searchParams.get("archived") === "1";

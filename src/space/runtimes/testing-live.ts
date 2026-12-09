@@ -75,7 +75,9 @@ async function claude(args: string[]): Promise<void> {
       const req = m.request as Json;
       if (req.subtype === "set_model") model = String(req.model);
       if (req.subtype === "set_permission_mode") mode = String(req.mode);
-      out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: {} } });
+      // `initialize` names the slash commands and skills, as the CLI's answer does (and more the adapter leaves out).
+      const response = req.subtype === "initialize" ? { commands: [{ name: "compact", description: "Clear conversation history but keep a summary in context", argumentHint: "<optional custom summarization instructions>" }, { name: "review", description: "Review a pull request", argumentHint: "" }, { name: "__hidden", description: "", argumentHint: "" }], account: { email: "someone@example.com" } } : {};
+      out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response } });
       if (req.subtype === "interrupt" && turn) {
         out({ type: "user", message: { content: [{ type: "text", text: "[Request interrupted by user]" }] }, session_id: sid });
         result(true);

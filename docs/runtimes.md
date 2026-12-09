@@ -286,13 +286,14 @@ Motivation for questions: an agent that needs a decision (which of two data sour
 
 Other requests either runtime sends that ai-space does not handle (MCP elicitation, dynamic tool calls) are refused rather than left waiting. A stop the runtime has not answered within 4 s kills the process. An event line over 8 MB, more than live chat reads, ends the process and the turn at once with that reason; the conversation's next turn resumes in a new process.
 
-The turn's events are the runtime's, translated into Claude Code's `stream-json` shapes as for one-shot chat, plus three:
+The turn's events are the runtime's, translated into Claude Code's `stream-json` shapes as for one-shot chat, plus these:
 
 | event | meaning |
 | --- | --- |
 | `{"type":"approval_request","id","tool","title","detail"?,"input"?,"questions"?}` | the turn waits for an answer: `title` is what the agent wants to do (the command, the file), `detail` why. A question has `tool` `AskUserQuestion`, `title` the question text and `questions`: `[{id, header, question, options: [{label, description}], multiSelect}]` |
 | `{"type":"approval_resolved","id","decision","answers"?}` | `allow`, `deny`, or `cancelled` when the turn ended or the runtime withdrew the request; an answered question carries `answers` (question id → labels or typed text), a skipped one is `deny` |
 | `{"type":"steer","text"}` | the agent has read a message the person added to the turn |
+| `{"type":"commands","commands":[{name,description,argumentHint}]}` | Claude Code only: the slash commands and skills the CLI named in its answer to `initialize` (checked, at most 300; nothing else of that answer), once it answered and at the start of every later turn of the process; the Develop composer lists them ([develop.md](develop.md#composer)) |
 
 The answers and the added messages go through the run ([panel.md](panel.md#background-runs)). Nothing waits for an approval except the turn: an unanswered one lasts until the run's timeout, a stop or a shutdown, which deny it.
 
