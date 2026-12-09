@@ -1,0 +1,3 @@
+/* A cover over a framed file (cover.ts): the surface keeps the pointer; a crosshair while commenting. */
+.wp-cover { position: absolute; inset: 0; }
+.commenting .wp-cover { cursor: crosshair; }

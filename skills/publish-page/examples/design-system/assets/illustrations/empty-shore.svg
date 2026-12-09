@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" role="img" aria-label="An empty shore">
+  <rect width="240" height="160" rx="16" fill="#F3EFE7"/>
+  <circle cx="178" cy="44" r="16" fill="#F4A98E"/>
+  <path d="M0 96c20-10 40-10 60 0s40 10 60 0 40-10 60 0 40 10 60 0v64H0z" fill="#A9D5CF"/>
+  <path d="M0 112c20-8 40-8 60 0s40 8 60 0 40-8 60 0 40 8 60 0v48H0z" fill="#44998F"/>
+  <path d="M0 130c20-6 40-6 60 0s40 6 60 0 40-6 60 0 40 6 60 0v30H0z" fill="#14655D"/>
+  <path d="M40 132l22-12 22 12" fill="none" stroke="#FAF8F4" stroke-width="2" stroke-linecap="round" opacity=".7"/>
+  <rect x="96" y="64" width="40" height="30" rx="5" fill="#FFFFFF" stroke="#CFC5B4"/>
+  <path d="M103 74h20M103 81h14" stroke="#A99D89" stroke-width="2" stroke-linecap="round"/>
+</svg>

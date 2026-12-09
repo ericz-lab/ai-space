@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Button</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  .btn { display: inline-flex; align-items: center; gap: var(--space-2); height: 40px; padding: 0 var(--space-4); border: 1px solid transparent;
+    border-radius: var(--radius-md); font: 500 15px/1 var(--font-sans); cursor: pointer;
+    transition: background var(--duration-instant) var(--ease-standard), box-shadow var(--duration-instant) var(--ease-standard); }
+  .btn.sm { height: 32px; padding: 0 var(--space-3); font-size: 13px; }
+  .primary { background: var(--color-accent); color: var(--color-on-accent); }
+  .primary:hover { background: var(--color-tide-700); }
+  .secondary { background: var(--color-surface); color: var(--color-text); border-color: var(--color-border); box-shadow: var(--shadow-sm); }
+  .secondary:hover { border-color: var(--color-sand-300); }
+  .quiet { background: transparent; color: var(--color-accent); }
+  .quiet:hover { background: var(--color-accent-wash); }
+  .danger { background: var(--color-surface); color: var(--color-danger); border-color: var(--color-border); }
+  .btn:focus-visible, .btn.focus { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+</style>
+</head>
+<body>
+<div class="stack">
+  <div>
+    <div class="caption">Variants</div>
+    <div class="row">
+      <button class="btn primary"><svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New note</button>
+      <button class="btn secondary">Share</button>
+      <button class="btn quiet">Add a tag</button>
+      <button class="btn danger">Delete note</button>
+    </div>
+  </div>
+  <div>
+    <div class="caption">States</div>
+    <div class="row">
+      <button class="btn primary focus">Focused</button>
+      <button class="btn primary" disabled>Saving…</button>
+      <button class="btn secondary sm">Small</button>
+      <button class="btn quiet sm">Small quiet</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>

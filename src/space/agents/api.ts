@@ -9,7 +9,7 @@ import { isTimezone } from "../shortcuts/time.ts";
 import { skillContext } from "./skill-context.ts";
 import { agentSkillsPrompt, resolveAgentSkills } from "../skills.ts";
 import { Database } from "bun:sqlite";
-import { realpath } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { AppCapabilities } from "../bus/bus.ts";
 import { capabilitiesPrompt } from "../bus/prompt.ts";
@@ -32,6 +32,7 @@ import { CardBook, parseCard, parseItemStates, transcriptCards, withoutChangesNo
 import { resolveLink } from "../panel/view.ts";
 import { fixerSystemPrompt } from "../feedback/prompt.ts";
 import { DIRECTOR_AGENT, ENGINEER_AGENT, type RosterMember, directorSystemPrompt, engineerSystemPrompt } from "../orders/prompt.ts";
+import { PAGE_EDITOR_TOOLS, pageEditorSystemPrompt } from "../pages/prompt.ts";
 import type { RunTokens } from "./delegations.ts";
 import type { RunTrigger } from "./runs.ts";
 import { bodyFields } from "../decode.ts";
@@ -224,9 +225,31 @@ export function engineerAgentView(runtimes?: RuntimeRegistry, defaultModel?: str
   };
 }
 
+/**
+ * The space's page editor (docs/pages.md#the-editor): changes a page published in W-Pages when the
+ * conversation that published it cannot be continued, on the page's files exported under
+ * `data/pages/work/<name>/`. The pages service starts its turns; the person can chat with it too.
+ */
+export const PAGE_EDITOR_AGENT = "page-editor";
+
+export function pageEditorAgentView(runtimes?: RuntimeRegistry, defaultModel?: string): AgentView {
+  return {
+    id: `${SPACE_APP}/${PAGE_EDITOR_AGENT}`,
+    app: SPACE_APP,
+    name: PAGE_EDITOR_AGENT,
+    title: "Page Editor",
+    description: "Changes one page in W-Pages: edits its exported files, publishes them again under the same name and says what changed.",
+    i18n: { zh: { title: "网页编辑", description: "改 W-Pages 里的一个网页：编辑导出的文件，按原名重新发布，并说明改了什么。" } },
+    avatar: "/assistant.svg",
+    appIcon: "🌐",
+    runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
+    ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
+  };
+}
+
 /** The space's own agents, in the order the agent list shows them. */
 export function builtinAgentViews(runtimes?: RuntimeRegistry, defaultModel?: string): AgentView[] {
-  return [spaceAgentView(runtimes, defaultModel), directorAgentView(runtimes, defaultModel), engineerAgentView(runtimes, defaultModel), fixerAgentView(runtimes, defaultModel)];
+  return [spaceAgentView(runtimes, defaultModel), directorAgentView(runtimes, defaultModel), engineerAgentView(runtimes, defaultModel), fixerAgentView(runtimes, defaultModel), pageEditorAgentView(runtimes, defaultModel)];
 }
 
 /** The runtime/tier values any agent's chat may pick. */
@@ -420,6 +443,14 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
       const skill = skillDir ? await Bun.file(join(skillDir, "SKILL.md")).text().catch(() => "") : "";
       const prompt = [engineerSystemPrompt(opts.ws.home, skillDir ? join(skillDir, "scope.ts") : undefined), skill ? `--- The app-fix skill (how the Fix Engineer changes an app; a brief from the Director replaces the Fix this request, your rules above replace its Source, Scope, Commit and Ship steps where they differ, and the RESULT line is optional) ---\n${skill.slice(0, MAX_CONTEXT)}` : ""].filter(Boolean).join("\n\n");
       return { id: `${SPACE_APP}/${ENGINEER_AGENT}`, runtime: model?.includes("/") ? model.slice(0, model.indexOf("/")) : baseRuntime(opts.runtimes, baseDefault()), ...(model ? { model } : {}), cwd: opts.ws.home, systemPrompt: withCatalogue(prompt, SPACE_APP), tools: [], app: SPACE_APP };
+    }
+    if (app === SPACE_APP && name === PAGE_EDITOR_AGENT) {
+      // Its prompt, then the publish-page skill it publishes with; it works in the pages' work directory.
+      const cwd = join(opts.ws.data, "pages", "work");
+      await mkdir(cwd, { recursive: true });
+      const skill = opts.sharedSkills ? await Bun.file(join(opts.sharedSkills, "publish-page", "SKILL.md")).text().catch(() => "") : "";
+      const prompt = [pageEditorSystemPrompt(cwd), skill ? `--- The publish-page skill (its kinds/ files are in ${join(opts.sharedSkills!, "publish-page", "kinds")}) ---\n${skill.slice(0, MAX_CONTEXT)}` : ""].filter(Boolean).join("\n\n");
+      return { id: `${SPACE_APP}/${PAGE_EDITOR_AGENT}`, runtime: baseRuntime(opts.runtimes, baseDefault()), cwd, systemPrompt: prompt, tools: [...PAGE_EDITOR_TOOLS], app: SPACE_APP };
     }
     const entry = registry.get(app);
     const a = entry?.manifest.agents.find((x) => x.name === name);

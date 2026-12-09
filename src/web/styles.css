@@ -732,6 +732,12 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 
 /* Terminal: shells on this machine and on peers, one xterm per tab, in a window (Window.tsx). */
 .term { position: relative; display: flex; flex-direction: column; }
+/* W-Pages (Pages.tsx): its own page framed under the head, on the solid ground the page draws itself. */
+.win.pages-win { display: flex; flex-direction: column; background: var(--panel); }
+.pages-frame { flex: 1 1 auto; min-height: 0; width: 100%; border: 0; display: block; background: transparent; }
+@media (max-width: 640px) {
+  .pages-win { width: 100%; height: 100%; border-radius: 0; border: none; }
+}
 .term .win-actions .chat-model { max-width: 220px; min-width: 72px; flex: 0 1 auto; }
 .term .win-actions { flex: 0 1 auto; min-width: 0; }
 .win-actions > .icon-btn { flex: none; }

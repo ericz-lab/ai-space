@@ -1,0 +1,75 @@
+/* The film player (player.ts). Colors from the --sv-* theme; the film itself keeps its own background. */
+.mo { position: absolute; inset: 0; overflow: hidden; background: var(--sv-bg, #efefed); user-select: none; -webkit-user-select: none;
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "PingFang SC", "Hiragino Sans GB", sans-serif; color: var(--sv-ink, #1b1b1b);
+  container-type: inline-size; }
+.mo:fullscreen { background: #000; }
+.mo-view { position: absolute; inset: 0; }
+.mo-film { position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; border-radius: 3px;
+  box-shadow: 0 0 0 1px var(--sv-line, rgba(0,0,0,.09)), 0 6px 28px rgba(0,0,0,.16); }
+.mo.still .mo-film { border-radius: 0; box-shadow: none; }
+.mo-layer { position: absolute; inset: 0; will-change: opacity, transform; }
+.mo-ph { position: absolute; inset: 0; display: grid; place-items: center; color: rgba(255,255,255,.55); mix-blend-mode: difference;
+  font-size: 48px; font-weight: 600; letter-spacing: -.01em; }
+.mo-frame { position: absolute; left: 0; top: 0; display: block; border: 0; background: transparent; opacity: 0; }
+.mo-layer.ready .mo-frame { opacity: 1; }
+.mo-layer.ready .mo-ph { visibility: hidden; }
+.mo-caps { position: absolute; left: 6%; right: 6%; bottom: 6%; z-index: 999; display: flex; flex-direction: column; align-items: center; gap: .25em; pointer-events: none;
+  font: 500 var(--cap, 40px)/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "PingFang SC", sans-serif; text-align: center; }
+.mo-caps[hidden] { display: none; }
+.mo-cap { padding: .12em .5em; border-radius: .25em; background: rgba(0,0,0,.72); color: #fff; max-width: 100%; }
+.mo-cover { position: absolute; inset: 0; z-index: 1000; cursor: pointer; }
+.mo.still .mo-cover { cursor: default; }
+.mo.commenting .mo-cover { cursor: crosshair; }
+.mo-big { position: absolute; left: 50%; top: 50%; z-index: 2; width: 76px; height: 76px; margin: -38px 0 0 -38px; display: grid; place-items: center;
+  border: 0; border-radius: 50%; background: rgba(20,20,22,.62); color: #fff; cursor: pointer; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 6px 24px rgba(0,0,0,.25); }
+.mo-big[hidden] { display: none; }
+.mo-big .pz-ic { width: 34px; height: 34px; margin-left: 4px; }
+.mo-big:hover { background: rgba(20,20,22,.78); }
+.mo-big:focus-visible { outline: 2px solid var(--sv-accent, #7c5cff); outline-offset: 3px; }
+
+/* The control bar: the timeline over a row of buttons, floating at the bottom. */
+.mo-bar { left: 16px; right: 16px; bottom: 16px; flex-direction: column; align-items: stretch; gap: 4px; padding: 8px 8px 4px; }
+.mo-track { position: relative; height: 30px; border-radius: 8px; cursor: pointer; touch-action: none; outline: none; }
+.mo-track:focus-visible { box-shadow: 0 0 0 2px var(--sv-accent, #7c5cff); }
+.mo-seg { position: absolute; top: 0; bottom: 0; padding: 0 2px; box-sizing: border-box; }
+.mo-seg::before { content: ""; position: absolute; left: 1px; right: 1px; top: 0; bottom: 0; border-radius: 6px; background: var(--sv-sel, rgba(0,0,0,.07)); }
+.mo-seg.on::before { background: color-mix(in srgb, var(--sv-accent, #7c5cff) 16%, transparent); }
+.mo-seg-t { position: relative; display: block; padding: 0 8px; line-height: 30px; font-size: 12px; color: var(--sv-muted, #6b6b67);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mo-seg.on .mo-seg-t { color: var(--sv-ink, #1b1b1b); font-weight: 500; }
+.mo-head { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--sv-accent, #7c5cff); pointer-events: none; }
+.mo-head::before { content: ""; position: absolute; left: -4px; top: -3px; width: 10px; height: 10px; border-radius: 50%; background: var(--sv-accent, #7c5cff); }
+.mo-marks { position: absolute; inset: 0; pointer-events: none; }
+.mo-mark { position: absolute; top: -15px; width: 12px; height: 12px; margin-left: -6px; padding: 0; border: 2px solid var(--sv-ui, #fff); border-radius: 50% 50% 50% 0;
+  background: var(--sv-accent, #7c5cff); cursor: pointer; pointer-events: auto; transform: rotate(-45deg); }
+.mo-mark.open { background: var(--sv-ink, #1b1b1b); }
+.mo-tip { position: absolute; bottom: calc(100% + 8px); transform: translateX(-50%); padding: 4px 8px; border-radius: 7px; background: #1b1b1b; color: #fff;
+  font-size: 12px; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
+.mo-tip[hidden] { display: none; }
+.mo-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mo-left, .mo-right { display: flex; align-items: center; gap: 2px; flex: none; }
+.mo-scene { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sv-muted, #6b6b67); text-align: center; }
+.mo-time { margin: 0 6px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--sv-ink, #1b1b1b); }
+.mo-btn { display: inline-grid; place-items: center; min-width: 32px; height: 32px; padding: 0 6px; border: 0; border-radius: 9px; background: transparent;
+  color: var(--sv-ink, #1b1b1b); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; text-decoration: none; box-sizing: border-box; }
+.mo-btn:hover { background: var(--sv-hover, rgba(0,0,0,.07)); }
+.mo-btn:focus-visible { outline: 2px solid var(--sv-accent, #7c5cff); outline-offset: 1px; }
+.mo-btn[aria-pressed="false"] { color: var(--sv-muted, #6b6b67); }
+.mo-btn[aria-pressed="true"] { background: var(--sv-sel, rgba(0,0,0,.07)); color: var(--sv-accent, #7c5cff); }
+.mo-btn .pz-ic { width: 17px; height: 17px; }
+.mo-play .pz-ic { width: 19px; height: 19px; }
+.mo-speed { min-width: 40px; font-size: 12.5px; font-weight: 500; }
+@container (max-width: 640px) {
+  .mo-scene { display: none; }
+  .mo-row { justify-content: space-between; }
+}
+@container (max-width: 520px) {
+  .mo-bar { left: 8px; right: 8px; bottom: 8px; padding: 6px 6px 2px; }
+  .mo-wide { display: none; }
+  .mo-time { margin: 0 4px; font-size: 12px; }
+  .mo-btn { min-width: 30px; height: 30px; padding: 0 4px; }
+  .mo-speed { min-width: 34px; }
+  .mo-seg-t { padding: 0 5px; font-size: 11px; }
+}
+

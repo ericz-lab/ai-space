@@ -148,6 +148,8 @@ When `init` creates the workspace's `.env` (the first install, or `SPACE_HOME` p
 
 A workspace whose `.env` already exists is never rewritten: it keeps what it had, including the old defaults below (no package gateway until `SPACE_PACKAGE_PORT` is set, the built-in default apps when `SPACE_DEFAULT_APPS` is unset). The web terminal stays off on a new workspace too: with `SPACE_AUTH=external` and no access layer, anything that reaches the loopback port would get a shell ([terminal.md](terminal.md)).
 
+Every workspace, new or old, also opens W-Pages' pages listener on `127.0.0.1`, `SPACE_PORT` + 3 (8703) by default ([pages.md](pages.md#serving-and-trust)). When that port is taken it takes any free port and pages' addresses change with it: set `SPACE_PAGES_PORT` to keep them stable, or `off` for no listener.
+
 ### Default apps
 
 With `SPACE_DEFAULT_APPS` unset (a workspace made before the defaults above), `init` clones the built-in default apps (`src/space/defaults.ts`) into `apps/<name>` when that directory is absent, and once ai-space answers, `install.sh` runs `bun src/index.ts install-defaults`, which runs each default app's own `deploy/install.sh` (a user unit, started) now that the app's `space.env` exists. Today the list is `ai-usage`, the usage dashboard; `SPACE_DEFAULT_APPS=none` in `.env` (or the environment of the `init` run) skips it, a comma-separated list of clone URLs replaces it. The default app binds loopback and its manifest names `http://127.0.0.1:<port>`; on a server with a hostname, set `SPACE_APP_URL_AI_USAGE=https://usage.<domain>` in `.env` (it keeps the manifest's `?lang={lang}&accent={accent}`) and add the hostname to the tunnel (step 5) like any other app. Its dashboard merges the peers of step 9 that run it too.

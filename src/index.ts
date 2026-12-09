@@ -21,6 +21,7 @@ import { RuntimeRegistry, loadRuntimes } from "./space/runtimes/index.ts";
 import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
 import { chatFeatures } from "./space/runtimes/types.ts";
 import { Bus, BusStore, Consumers, SPACE_BUS_SPEC, capabilityCaller, createBusRoutes, isConsumerKey } from "./space/bus/index.ts";
+import { Pages } from "./space/pages/index.ts";
 import { DIRECTOR_ID, GroupService, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createOrdersRoutes } from "./space/orders/index.ts";
 import { TeamStore } from "./space/team/store.ts";
 import { createTeamRoutes } from "./space/team/api.ts";
@@ -699,7 +700,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // of the Director (`space/director`) started in process through the chat route, as the Fix Engineer's are.
   const ordersStore = new OrdersStore(store.db, { dataDir: ws.data });
   // A session an order topic points at outlives the chat sessions' retention, for the agent that leads the topic.
-  sessions.exempt((agent) => ordersStore.pinnedSessions(agent));
+  // Pages (docs/pages.md): W-Pages built in; a page's conversation is reached through the agents' routes in process.
+  const pages = new Pages({ db: store.db, data: ws.data, serverPort: config.port, env, agentRoutes });
+  sessions.exempt((agent) => [...ordersStore.pinnedSessions(agent), ...pages.store.pinnedSessions(agent)]);
   const sessionRoute = (agentRoutes["/api/agents/:app/:agent/sessions/:sid"] as { GET: Parameters<typeof localFixer>[0] }).GET;
   /** An agent of this Space: a built-in one, or an app's (a delegate, a topic's lead). */
   const agentExists = (id: string) => {
@@ -793,6 +796,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   orders.start();
   orderGroups.start();
   delegations.start();
+  pages.start();
   const feedbackScript = buildFeedbackScript({ dev: process.env.SPACE_DEV === "1" });
   const uiKit = loadUiKit({ dev: process.env.SPACE_DEV === "1" });
   packageGateway.uiKit = (req) => uiKitResponse(req, uiKit);
@@ -945,6 +949,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // The direct origin's probe (docs/router.md#the-direct-origin): through the router only, CORS for the panels allowed to ask.
       ["public", createDirectProbeRoutes({ spaceId: packageStore.spaceId, routerKey, allowed: directOriginRule({ connections: () => packageConnections.list(), panelHost: config.router.panelHost, extra: config.router.direct?.origins }) })],
       ["owner", feedbackRoutes],
+      ["owner", pages.routes],
       ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_ID)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])), groups: orderGroups })],
       ["owner", createTeamRoutes({
         team,
@@ -1004,6 +1009,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       "/_space/feedback/config": "public",
       "/_space/feedback/recent": "public",
       "/_space/feedback": "public",
+      // The selection overlay of the pages' preview (docs/pages.md#serving-and-trust): static, loaded by a sandboxed frame that holds no session.
+      "/pages/overlay.js": "public",
       // Probed from another Space's panel before any sign-in and with no access layer in front; it only names this Space.
       "/_space/direct": "public",
       // Checked by the connection's own token and the remote space's id.
@@ -1106,6 +1113,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     scheduler.stop();
     orders.stop();
     delegations.stop();
+    pages.stop();
     bus.stop();
     notify.stop();
     peers.stop();

@@ -1,0 +1,218 @@
+# W-Pages: web pages built into the Space
+
+Status: phase 1 implemented (`src/space/pages/`, `src/web/pages/`, `src/web/Pages.tsx`,
+`src/cli/pages.ts`). It was the app `wpages`; the owner asked on 2026-12-08 for it to be built in
+("wpages 做成内置应用"), the way [Orders](orders.md) was. What was not moved is under
+[What is left out](#what-is-left-out); retiring the app is under [What goes away](#what-goes-away).
+
+## Problem
+
+Agents make things people look at: a report, a prototype, a deck, a table. W-Pages gave each one its
+own address on this machine, kept every version, and let the person comment on the page and have
+the agent that made it change it. As an app it had to be installed on every Space, it reached the
+Space's agents over HTTP with its own token (so `SPACE_AGENT_CALLERS` had to let it call the
+built-in agents), its CLI had to be found by path (`apps/wpages/src/cli.ts`), and the conversations
+pages were bound to were pruned by the Space's session retention like any other. Built in, every
+Space has it after an upgrade, with nothing to install.
+
+## Shape
+
+```
+                 ┌── :8700 the Space   panel (W-Pages window), /pages/ (the view), /api/pages/*,
+browser ─────────┤                     /pages/preview/<name>@<v>/ (sandboxed), /pages/overlay.js
+                 └── :8703 pages       GET/HEAD only: /p/<name>/…  (nothing injected)
+
+agent ── space pages publish ─▶ /api/pages/sites ── store (space.db pages_*) + data/pages/objects/
+viewer ── a comment ─▶ /api/pages/sites/<name>/chat ── the agents' routes, in process ── the run
+```
+
+- **One module, one process.** `src/space/pages/` is the app's server code, moved: the store, the
+  nine kinds, the overlay, the conversation, the published-page server. `class Pages`
+  (`index.ts`) is built in `src/index.ts` on the Server's database handle and route table, like
+  orders.
+- **Two origins.** The published pages are served by a second listener on 127.0.0.1, by default
+  the Server's port + 3 (8703). It is a different origin from the panel, so a page's scripts cannot
+  read the Space's API or its cookies. The panel's own origin only shows pages inside a sandboxed
+  frame (opaque origin).
+- **Its own view, framed.** The view (the list of pages, one page with its pins and comment cards,
+  versions, the conversation) is the app's DOM page, moved to `src/web/pages/` and served at
+  `/pages/` as a Bun HTML import. The panel's W-Pages window (`src/web/Pages.tsx`) frames it and
+  hands it the language, scheme and accent (`?embed=1&lang=&theme=&accent=`); its own switches for
+  them are then hidden. It was not rewritten in React (about 13k lines, nine kinds' viewers).
+- **Agents in process.** A message about a page goes to the Space's agent routes as the owner, in
+  process (`agents.ts`, `inProcessFetch`): no token, no `SPACE_AGENT_CALLERS`, every agent of this
+  Space reachable, built-in ones included. Peers' agents are never asked.
+
+## Data
+
+In `space.db`, prefixed tables (`store.ts`):
+
+| Table | Holds |
+|---|---|
+| `pages_sites` | a page: name, visibility (`public`, `unlisted`), spa, the current version, times, `import_key` |
+| `pages_versions` | a version: its files (path to sha, size, type, as JSON), bytes, count, note, kind, `origin` (who published it) |
+| `pages_objects` | every stored file by sha256, with its size |
+| `pages_threads` | a comment thread: its anchor (a chip), resolved, times, `import_key` |
+| `pages_messages` | a message in a thread: text, chips, status, the run, reply and steps, mode, agent, session, base and new version, `import_key` |
+| `pages_bindings` | the conversation a page is bound to (agent and session) |
+
+On disk, `<workspace>/data/pages/`:
+
+- `objects/<sha256>`: each file once, content-addressed. A version is a map of path to file;
+  publishing adds a version and rollback moves a pointer. The newest 30 versions are kept; files
+  no version uses any more are removed.
+- `work/<name>/`: the working copy of a page, where `space pages export` puts a version's files and
+  where `space/page-editor` edits. It replaces the app's `data/work/<name>/`.
+
+The sessions a page is bound to (`pages_bindings`, and the conversation that published a page's
+latest version) are exempt from the Space's session retention (`Store.pinnedSessions`), so the
+conversation a comment goes to is not pruned under it. The app lost them after ten newer sessions.
+
+## Serving and trust
+
+- **The pages listener** (`Pages.start`) binds 127.0.0.1 only and answers GET and HEAD under
+  `/p/<name>/` (and `<name>.<domain>` in subdomain mode), with the files as published and nothing
+  injected. HTML is sent with `cache-control: no-cache` and an ETag, other files with
+  `max-age=300`. Secret links add a random tail and `X-Robots-Tag: noindex`. A page that asks for
+  `/style.css` is sent to its own `/p/<name>/style.css` by its Referer. When the default port is
+  taken the listener takes any free port and logs it (pages' addresses follow it, unless
+  `SPACE_PAGES_PUBLIC_URL` is set); `SPACE_PAGES_PORT=off` turns it off.
+- **The preview** (`/pages/preview/<name>@<v>/…`, owner policy) serves a version's files to the
+  view's frame with a `sandbox allow-scripts …` CSP (opaque origin), and injects the overlay
+  (`/pages/overlay.js`, public policy: a sandboxed frame sends no cookie) that highlights and
+  reports elements. Pins and cards are drawn by the view over the frame, never on the page.
+- **The API** (`/api/pages/*`) is owner policy and refuses a cross-origin browser write, as every
+  owner route.
+- **No login on the listener.** As the app: the published pages are for the person at this
+  computer. Giving them a hostname is the operator's choice (below).
+
+### A hostname for the pages
+
+The router ([router.md](router.md)) routes apps from the registry and the panel's own hostname;
+it does not render a block for the pages listener yet. To open pages from elsewhere, give the
+listener a hostname by hand and tell pages to write its addresses with it:
+
+1. A tunnel rule (or a Caddy block of the operator's own) `pages.example.com` to
+   `127.0.0.1:8703`, with Access in front, as any hostname of this machine.
+2. `SPACE_PAGES_PUBLIC_URL=https://pages.example.com` in the workspace `.env`, so `publish`,
+   `ls` and the view print `https://pages.example.com/p/<name>/`. For one hostname per page,
+   `SPACE_PAGES_DOMAIN=pages.example.com` with a wildcard rule `*.pages.example.com` to the same
+   port (`SPACE_PAGES_PUBLIC_SCHEME=https`).
+
+## Configuration
+
+Workspace `.env`:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SPACE_PAGES_PORT` | `SPACE_PORT + 3` (8703) | the pages listener; `off` (or `0`, `false`, `no`) turns it off |
+| `SPACE_PAGES_PUBLIC_URL` | `http://127.0.0.1:<pages port>` | how path-mode addresses are written |
+| `SPACE_PAGES_DOMAIN` | empty | subdomain mode: `<name>.<domain>` |
+| `SPACE_PAGES_PUBLIC_SCHEME` / `SPACE_PAGES_PUBLIC_PORT` | `http` / empty | subdomain addresses |
+| `SPACE_PAGES_MAX_SITE_MB` / `SPACE_PAGES_MAX_FILES` | `50` / `2000` | upload limits per page |
+| `SPACE_PAGES_KEEP_VERSIONS` | `30` | versions kept per page, the current one included |
+
+## The conversation
+
+A message about a page (a comment thread, or a whole-page thread) continues the conversation that
+published the page: the version's `origin` (`SPACE_AGENT_ID` with `CLAUDE_CODE_SESSION_ID` or
+`CODEX_THREAD_ID`, which `space pages publish` reads from its environment) names the agent and the
+session, and the message is sent to that agent's chat route with `sessionId`. The binding is
+direct: the app had to find which agent owned a session by asking every agent; now the publishing
+agent is recorded. When there is no such conversation, or continuing it fails, the message starts
+one with the built-in agent **`space/page-editor`** (Page Editor, 网页编辑) on the page's files
+exported to `data/pages/work/<name>/`, and the page is bound to it. The run's reply and steps stream
+to the view (`/api/pages/sites/<name>/live`); its new version reloads the frame.
+
+`space/page-editor` (`agents/api.ts`, `pageEditorAgentView`) runs in `data/pages/work/`, with the
+publish-page skill in its system prompt and tools limited to reading and editing files and
+`space pages …`. It replaces the app's `wpages/editor`.
+
+## The page
+
+The W-Pages tile (built in, after Orders; `/?page=pages`, `#pages`) opens a window filling most of
+the screen with the view:
+
+- the list of pages as cards with a live thumbnail (the preview), name, kind, version and time,
+  and the empty state saying how to publish (`space pages publish ./report.html`);
+- a page in a browser-like frame with its address, open in a new tab, copy; the comment mode and
+  the pins; a comment card per thread with the agent's answer, and the dock to write in;
+- the versions panel with who published each, view an old one, roll back; delete;
+- the nine kinds' own viewers (design canvas, slides with present mode, docs, sheets, data
+  dashboards, whiteboard, design-system book, motion player).
+
+## The command
+
+`space pages` (`src/cli/pages.ts`), over the Space's API with the operator's token as every noun:
+
+| Command | Does |
+|---|---|
+| `publish FILE.html\|FOLDER\|FILE.zip [--name NAME] [--secret] [--spa] [--note TEXT]` | a new page, or a new version of NAME; sends the caller's origin; prints the address and any warnings |
+| `ls` | every page, its version, kind, visibility and address |
+| `show NAME` | one page: address, kind, versions, comments, where a message about it goes |
+| `versions NAME` | the versions kept, newest first, the current one marked, and who published each |
+| `rollback NAME VERSION` | the page's address shows VERSION |
+| `export NAME [--version N] [--to DIR]` | a version's files into a folder, by default `data/pages/work/NAME` (replaced), to edit and publish again |
+| `rm NAME [--yes]` | delete the page and its versions |
+| `import wpages [--from DIR] [--dry-run]` | the app's pages into the Space (below) |
+
+The publish-page skill (`skills/publish-page/`, with one file per kind in `kinds/` and a complete
+example of each in `examples/`) is a shared skill of the platform now, linked into the workspace's `.claude/skills/` on boot; an
+app's agent lists it as `space:publish-page`.
+
+## Importing the app's pages
+
+`space pages import wpages [--from DIR] [--dry-run]` (`import.ts`, `POST /api/pages/import`) reads
+the app's data directory (default `<workspace>/data/wpages`): a copy of its database (`main.db`, or
+an older `wpages.db`, with `-wal` and `-shm`) is read, never the file the app has open, and the
+files are copied from its `objects/`. It adds:
+
+- every page, version (with its origin), file, thread and message, and each binding to a
+  conversation of a Space agent;
+- old comments with the app's own later renames applied (`board` anchors become `part`), and
+  messages from before threads existed in one whole-page thread per page;
+- a turn the app was following as failed, `interrupted`.
+
+It skips, with the reason: a page whose name a page published here already has (the one here is
+kept), and a binding to `wpages/editor` (the next message starts `space/page-editor`). It writes in
+one transaction; a dry run counts and rolls back. A second run adds nothing (`import_key`). It
+reads only: it does not stop, change or uninstall the app.
+
+**Addresses change.** The app served pages on `http://127.0.0.1:9191/p/<name>/`; here they are on
+the pages listener's (`http://127.0.0.1:8703/p/<name>/` by default). The import prints each page's
+old and new address. The old ones work only while the app runs.
+
+## As built
+
+- `src/space/pages/`: `index.ts` (`Pages`: config, store, conversation, routes, the listener),
+  `store.ts`, `objects.ts`, `sites.ts` (the listener's handler), `shell.ts`, `overlay.ts`,
+  `chat.ts`, `prompt.ts`, `agents.ts`, `api.ts`, `export.ts`, `import.ts`, `config.ts`,
+  `origin.ts`, `zip.ts`, `errors.ts`, `kinds/` (one folder per kind).
+- `src/web/pages/`: the view (`index.html`, `app.ts`, `threads.ts`, `ui.ts`, `i18n.ts`, `styles.css`
+  on the Space Tiles kit) and each kind's viewer and public page (`kinds/<kind>/`).
+- `src/web/Pages.tsx`: the panel's window; `src/cli/pages.ts`: the command.
+- Tests moved with the code (`pages.test.ts`, each kind's tests, the view's i18n test), plus
+  `import.test.ts` and `src/cli/pages.test.ts`.
+
+## What is left out
+
+- **The router does not route the pages listener**: a hostname is set by hand
+  ([above](#a-hostname-for-the-pages)).
+- **Under `SPACE_AUTH=builtin`**, the sandboxed preview's own requests (a page's CSS, images) carry
+  no cookie and may be refused; the preview of a page with subresources has only been checked
+  without auth.
+- **The view is the app's page, framed**, not panel components: it keeps its own i18n tables
+  (`src/web/pages/i18n.ts`) and does not appear in the panel's host tabs as more than the window.
+- **Peers**: pages are this machine's; another machine's pages are not listed.
+
+## What goes away
+
+Once the import ran and the pages were checked here, on each machine that has the app:
+
+1. `space pages import wpages` (a dry run first), and check the pages in the W-Pages window.
+2. Point anything that links to `127.0.0.1:9191` at the new addresses (the import lists them).
+3. `space app uninstall wpages` (its data directory stays until removed by hand).
+4. Remove `wpages` from `SPACE_AGENT_CALLERS` where it was added.
+5. Remove the app's skill copy (`skills/publish-page` in the app) from agents that listed it by
+   path; the shared skill of the same name replaces it.
+6. Later, delist it from the app store (ai-space-apps).

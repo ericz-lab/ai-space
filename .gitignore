@@ -34,6 +34,10 @@ __pycache__/
 
 # Runtime data (SQLite)
 data/
+# ...but not the source of the W-Pages kind named data
+!src/space/pages/kinds/data/
+!src/web/pages/kinds/data/
+!skills/publish-page/examples/data/
 *.db
 *.db-shm
 *.db-wal

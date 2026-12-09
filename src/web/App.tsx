@@ -23,6 +23,7 @@ import AppModels from "./AppModels.tsx";
 import Events from "./Events.tsx";
 import Inbox from "./Inbox.tsx";
 import Orders from "./Orders.tsx";
+import Pages from "./Pages.tsx";
 import Library, { libraryEntries } from "./Library.tsx";
 import Omnibox from "./Omnibox.tsx";
 import Shortcuts from "./Shortcuts.tsx";
@@ -64,7 +65,7 @@ import { type Align, type LayoutWrite, applyWrite } from "./widget-layout.ts";
 type Prefs = { noPop?: boolean; noPet?: boolean; noWidget?: boolean; petBuiltin?: string };
 
 /** Floating panels over the page; one at a time. */
-type Panel = "settings" | "chat" | "tasks" | "terminal" | "desktop" | "inbox" | "shortcuts" | "store" | "orders";
+type Panel = "settings" | "chat" | "tasks" | "terminal" | "desktop" | "inbox" | "shortcuts" | "store" | "orders" | "pages";
 
 /**
  * What is behind the page: the three glow blobs, or the preset's backdrop (theme.ts) framed from
@@ -195,6 +196,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   const settingsLinger = useLinger(panel === "settings");
   const storeLinger = useLinger(panel === "store");
   const desktopLinger = useLinger(panel === "desktop");
+  const pagesLinger = useLinger(panel === "pages");
   // The chat opens on the space agent by default; an agent tile switches to that agent.
   const [chatAgent, setChatAgent] = useState<AgentInfo>({ id: "space/assistant", app: "space", name: "assistant", title: "Space Assistant", i18n: { zh: { title: "空间助手" } }, avatar: "/assistant.svg", appIcon: "✨", runtime: "claude" });
   const [prefs, setPrefs] = useState<Prefs>(() => {
@@ -277,6 +279,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   const openInbox = () => setPanel("inbox");
   const openShortcuts = () => setPanel("shortcuts");
   const openOrders = () => setPanel("orders");
+  const openPages = () => setPanel("pages");
   // The order a link (`#order=<id>`) names, for the Orders window to open its topic.
   const [orderFocus, setOrderFocus] = useState<{ order?: number; group?: number; at: number } | null>(null);
   const openStore = () => setPanel("store");
@@ -947,7 +950,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   // The details under the pointer: shown on the library's tiles (Home, left of the screens), not on
   // the screens' own tiles, and not in add mode.
   const builtinText = (b: Builtin) =>
-    b === "store" ? { title: t("store.title"), blurb: t("store.blurb"), fallback: "🛍️" } : b === "orders" ? { title: t("orders.title"), blurb: t("orders.blurb"), fallback: "📜" } : b === "inbox" ? { title: t("inbox.title"), blurb: t("inbox.blurb"), fallback: "📥" } : b === "shortcuts" ? { title: t("sc.title"), blurb: t("sc.blurb"), fallback: "⚡" } : b === "terminal" ? { title: t("term.title"), blurb: t("term.blurb"), fallback: "⌨️" } : b === "desktop" ? { title: t("desk.title"), blurb: t("desk.blurb"), fallback: "🖥️" } : { title: t("settings.title"), blurb: t("settings.blurb"), fallback: "⚙️" };
+    b === "store" ? { title: t("store.title"), blurb: t("store.blurb"), fallback: "🛍️" } : b === "orders" ? { title: t("orders.title"), blurb: t("orders.blurb"), fallback: "📜" } : b === "pages" ? { title: t("pages.title"), blurb: t("pages.blurb"), fallback: "🌐" } : b === "inbox" ? { title: t("inbox.title"), blurb: t("inbox.blurb"), fallback: "📥" } : b === "shortcuts" ? { title: t("sc.title"), blurb: t("sc.blurb"), fallback: "⚡" } : b === "terminal" ? { title: t("term.title"), blurb: t("term.blurb"), fallback: "⌨️" } : b === "desktop" ? { title: t("desk.title"), blurb: t("desk.blurb"), fallback: "🖥️" } : { title: t("settings.title"), blurb: t("settings.blurb"), fallback: "⚙️" };
   // A built-in page's tab is named after it, as an app's is.
   useEffect(() => {
     if (PAGE) document.title = `${PAGE === "chat" ? localized(lang, chatAgent).title : builtinText(PAGE).title} · ai-space`;
@@ -976,6 +979,8 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
         return <Inbox open={shown} onClose={onClose} onSummary={setInbox} />;
       case "orders":
         return <Orders open={shown} onClose={onClose} focus={null} />;
+      case "pages":
+        return <Pages open={shown} onClose={onClose} />;
       case "shortcuts":
         return <Shortcuts open={shown} onClose={onClose} onOpenTasks={openTasks} />;
       case "store":
@@ -1060,7 +1065,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   // One screen: its tiles (apps, agents, the panel's own) in a grid, then its widget cards. A key
   // whose entry is gone (uninstalled, a peer that left) is skipped and stays in the layout.
   const builtinTile = (b: Builtin, key: string, onRemove: () => void, drag: DragProps) => {
-    const open = b === "store" ? openStore : b === "orders" ? openOrders : b === "inbox" ? openInbox : b === "shortcuts" ? openShortcuts : b === "terminal" ? openTerminal : b === "desktop" ? openDesktop : openSettings;
+    const open = b === "store" ? openStore : b === "orders" ? openOrders : b === "pages" ? openPages : b === "inbox" ? openInbox : b === "shortcuts" ? openShortcuts : b === "terminal" ? openTerminal : b === "desktop" ? openDesktop : openSettings;
     const text = builtinText(b);
     return (
       <Tile
@@ -1216,7 +1221,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
 
   /** An entry's title for the App usage window; a key whose entry is gone shows as itself. */
   const nameOf = (kind: UsageKind, key: string) => {
-    if (kind === "builtin") return key === "store" ? t("store.title") : key === "orders" ? t("orders.title") : key === "inbox" ? t("inbox.title") : key === "shortcuts" ? t("sc.title") : key === "terminal" ? t("term.title") : key === "desktop" ? t("desk.title") : key === "settings" ? t("settings.title") : key;
+    if (kind === "builtin") return key === "store" ? t("store.title") : key === "orders" ? t("orders.title") : key === "pages" ? t("pages.title") : key === "inbox" ? t("inbox.title") : key === "shortcuts" ? t("sc.title") : key === "terminal" ? t("term.title") : key === "desktop" ? t("desk.title") : key === "settings" ? t("settings.title") : key;
     const found = kind === "app" ? apps.find((a) => a.id === key) : agents.find((a) => a.id === key);
     return found ? localized(lang, found).title : key;
   };
@@ -1506,6 +1511,8 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       {desktopLinger && <Desktop open={panel === "desktop"} onClose={close} />}
       <Inbox open={panel === "inbox"} onClose={close} onSummary={setInbox} />
       <Orders open={panel === "orders"} onClose={close} focus={orderFocus} />
+      {/* Mounted only while open: its frame loads W-Pages' page when it mounts. */}
+      {pagesLinger && <Pages open={panel === "pages"} onClose={close} />}
       <Shortcuts open={panel === "shortcuts"} onClose={close} onOpenTasks={openTasks} />
       {/* Mounted only while open: it reads the catalog when it mounts. */}
       {storeLinger && <Store open={panel === "store"} onClose={close} onChange={storeChanged} openUrl={appUrl} />}
