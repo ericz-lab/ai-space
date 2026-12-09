@@ -896,7 +896,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   });
   // A session made on a new worktree works in the worktree's copy of the project's directory (a project may be a sub-directory of its repository).
   // --- B3 panels: changes, files and the pull request of a Develop session, and the snapshot before each turn (docs/develop.md#panels).
-  const developPanels = new PanelService({ db: store.db, session: (id) => develop!.session(id), worktree: (id) => worktrees.get(id), prs: { view: (id) => worktreePrs.view(id), refresh: (id) => worktreePrs.refresh(id) } });
+  const developPanels = new PanelService({ db: store.db, session: (id) => develop!.session(id), worktree: (id) => worktrees.get(id), prs: { view: (id) => worktreePrs.view(id), refresh: (id) => worktreePrs.refresh(id), /* develop/fix-ui: the checks by name */ refreshChecks: (id) => worktreePrs.refreshChecks(id) } });
   // --- C3 preview (docs/develop.md#preview): what the Preview tab shows; it carries no page's traffic.
   const developPreview = new PreviewService({
     db: store.db,

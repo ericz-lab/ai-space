@@ -356,7 +356,7 @@ export default function DevelopComposer({
       >
         {listOpen && (
           <div className="orders-slash develop-picker" role="listbox" id={`develop-picker-${session.id}`} aria-label={t(menu === "/" ? "develop.cmd.title" : "develop.mention.title")}>
-            {menu === "/" ? <CommandList items={commands} active={active} onPick={pickCommand} t={t} /> : <FileList hits={fileHits} active={active} onPick={pickFile} loading={!files || files.q !== atQuery} error={files?.error ?? ""} partial={!!files?.partial} t={t} />}
+            {menu === "/" ? <CommandList items={commands} active={active} onPick={pickCommand} t={t} idOf={(i) => `develop-opt-${session.id}-${i}`} /> : <FileList hits={fileHits} active={active} onPick={pickFile} loading={!files || files.q !== atQuery} error={files?.error ?? ""} partial={!!files?.partial} t={t} idOf={(i) => `develop-opt-${session.id}-${i}`} />}
           </div>
         )}
         {/* C3 preview: a chip per picked element, removable */}
@@ -398,6 +398,8 @@ export default function DevelopComposer({
           aria-autocomplete="list"
           aria-expanded={listOpen}
           aria-controls={listOpen ? `develop-picker-${session.id}` : undefined}
+          // develop/fix-ui: the highlighted option of the `/` or `@` list is announced as ↑/↓ move it
+          aria-activedescendant={listOpen && count > 0 ? `develop-opt-${session.id}-${active}` : undefined}
           onChange={(e) => {
             setText(e.target.value);
             setCaret(e.target.selectionStart ?? e.target.value.length);
@@ -456,7 +458,7 @@ export default function DevelopComposer({
 type T = ReturnType<typeof useLang>["t"];
 
 /** The `/` list: the page's commands, the runtime's, the project's skills, each group headed. */
-function CommandList({ items, active, onPick, t }: { items: CommandItem[]; active: number; onPick: (c: CommandItem) => void; t: T }) {
+function CommandList({ items, active, onPick, t, idOf }: { items: CommandItem[]; active: number; onPick: (c: CommandItem) => void; t: T; idOf: (i: number) => string }) {
   if (!items.length) return <p className="develop-picker-empty">{t("develop.cmd.none")}</p>;
   const head: Record<CommandItem["kind"], Key> = { page: "develop.cmd.page", runtime: "develop.cmd.runtime", skill: "develop.cmd.skills" };
   return (
@@ -467,6 +469,8 @@ function CommandList({ items, active, onPick, t }: { items: CommandItem[]; activ
           <button
             type="button"
             role="option"
+            id={idOf(i)}
+            tabIndex={-1}
             aria-selected={i === active}
             aria-disabled={c.kind === "page" && !!c.why}
             className={`orders-slash-opt develop-cmd${i === active ? " on" : ""}${c.kind === "page" && c.why ? " off" : ""}`}
@@ -485,7 +489,7 @@ function CommandList({ items, active, onPick, t }: { items: CommandItem[]; activ
 }
 
 /** The `@` list: each match's name, with its folder beside it. */
-function FileList({ hits, active, onPick, loading, error, partial, t }: { hits: FileHit[]; active: number; onPick: (h: FileHit) => void; loading: boolean; error: string; partial: boolean; t: T }) {
+function FileList({ hits, active, onPick, loading, error, partial, t, idOf }: { hits: FileHit[]; active: number; onPick: (h: FileHit) => void; loading: boolean; error: string; partial: boolean; t: T; idOf: (i: number) => string }) {
   if (error) return <p className="develop-picker-empty">{error}</p>;
   if (!hits.length) return <p className="develop-picker-empty">{t(loading ? "develop.mention.loading" : "develop.mention.none")}</p>;
   return (
@@ -496,7 +500,7 @@ function FileList({ hits, active, onPick, loading, error, partial, t }: { hits: 
         const name = h.path.slice(cut + 1);
         const dir = cut > 0 ? h.path.slice(0, cut) : "";
         return (
-          <button key={h.path} type="button" role="option" aria-selected={i === active} className={`orders-slash-opt develop-file${i === active ? " on" : ""}`} title={h.path} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(h)}>
+          <button key={h.path} type="button" role="option" id={idOf(i)} tabIndex={-1} aria-selected={i === active} className={`orders-slash-opt develop-file${i === active ? " on" : ""}`} title={h.path} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(h)}>
             {h.dir ? (
               <svg className="develop-file-icon" width="14" height="14" viewBox="0 0 16 16" aria-label={t("develop.mention.folder")}>
                 <path d="M2 4.2C2 3.5 2.5 3 3.2 3H6.3L7.8 4.6H12.8C13.5 4.6 14 5.1 14 5.8V11.8C14 12.5 13.5 13 12.8 13H3.2C2.5 13 2 12.5 2 11.8Z" fill="none" stroke="currentColor" strokeWidth="1.3" />

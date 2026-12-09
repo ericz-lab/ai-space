@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { relTime } from "./api.ts";
+import { type ModelChoice, relTime } from "./api.ts";
 import { Glyph } from "./ChatToolRow.tsx";
-import { type DirListing, type LimitView, type ProjectView, type SessionView, addProject, createSession, listDirs } from "./develop-api.ts";
-import { STATE_GLYPH, STATE_KEYS, crumbs, showsUnread, sidebarGroups, whereOf } from "./develop-rules.ts";
-import { useLang } from "./i18n.ts";
+import { type DirListing, type LimitView, PERMISSIONS, type Permission, type ProjectView, type RuntimeFeatures, type SessionView, addProject, createSession, listDirs } from "./develop-api.ts";
+import { type SessionChoice, choiceBody, choiceKey, decodeChoice, encodeChoice, fitChoice, modelGroups, runtimeOf } from "./develop-new-session.ts";
+import { PERMISSION_KEYS, STATE_GLYPH, STATE_KEYS, crumbs, showsUnread, sidebarGroups, whereOf } from "./develop-rules.ts";
+import { type Key, useLang } from "./i18n.ts";
+import { reasonKey } from "./model-choices.tsx";
+import { EFFORTS } from "./orders-rules.ts";
 import { StatusGlyph } from "./OrdersBits.tsx";
 import { type SideFilter, filterSessions, needsYou } from "./develop-status.ts";
 import { LimitMeter, NeedsYouFilter, NotifyChoice, SessionSearch } from "./DevelopStatus.tsx";
@@ -22,27 +25,58 @@ type Patch = { title?: string; pinned?: boolean; archived?: boolean };
 /** A small menu behind a row's "…" button; Escape and a press outside close it. */
 function RowMenu({ label, items }: { label: string; items: { key: string; label: string; run: () => void; danger?: boolean }[] }) {
   const [open, setOpen] = useState(false);
+  // develop/fix-ui: opens upwards where the room below is too short (the list's last rows, a phone).
+  const [up, setUp] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const entries = () => [...(wrap.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])];
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => !wrap.current?.contains(e.target as Node) && setOpen(false);
     document.addEventListener("pointerdown", away);
-    wrap.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus();
+    entries()[0]?.focus();
     return () => document.removeEventListener("pointerdown", away);
   }, [open]);
+  /** An item that takes the row away (Archive): focus goes to the list's first row, not to the page. */
+  const keepFocus = () => {
+    const mine = button.current;
+    const list = mine?.closest(".develop-side-list");
+    window.setTimeout(() => {
+      if (mine && !mine.isConnected && document.activeElement === document.body) list?.querySelector<HTMLButtonElement>(".develop-row-main")?.focus();
+    }, 400);
+  };
+  const toggle = () => {
+    if (!open) {
+      // The scrolling list clips what hangs below it: open upwards when the menu would not fit under the button.
+      const r = button.current?.getBoundingClientRect();
+      const box = button.current?.closest(".develop-side-list")?.getBoundingClientRect();
+      const bottom = Math.min(box?.bottom ?? window.innerHeight, window.innerHeight);
+      setUp(!!r && bottom - r.bottom < items.length * 34 + 16 && r.top - (box?.top ?? 0) > bottom - r.bottom);
+    }
+    setOpen(!open);
+  };
   return (
     <div className="develop-rowmenu" ref={wrap} onKeyDown={(e) => {
-      if (e.key === "Escape" && open) {
+      if (!open) return;
+      if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
         setOpen(false);
+        button.current?.focus();
+      } else if (e.key === "Tab") setOpen(false);
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+        e.preventDefault();
+        const list = entries();
+        const at = list.indexOf(document.activeElement as HTMLButtonElement);
+        const next = e.key === "Home" ? 0 : e.key === "End" ? list.length - 1 : (at + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length;
+        list[next]?.focus();
       }
     }}>
-      <button type="button" className="develop-more" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={(e) => (e.stopPropagation(), setOpen(!open))}>⋯</button>
+      <button ref={button} type="button" className="develop-more" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={(e) => (e.stopPropagation(), toggle())}>⋯</button>
       {open && (
-        <div className="develop-menu" role="menu">
+        <div className={`develop-menu${up ? " up" : ""}`} role="menu" aria-label={label}>
           {items.map((i) => (
-            <button key={i.key} type="button" role="menuitem" className={i.danger ? "danger" : ""} onClick={(e) => (e.stopPropagation(), setOpen(false), i.run())}>{i.label}</button>
+            <button key={i.key} type="button" role="menuitem" tabIndex={-1} className={i.danger ? "danger" : ""} onClick={(e) => (e.stopPropagation(), setOpen(false), button.current?.focus(), i.run(), keepFocus())}>{i.label}</button>
           ))}
         </div>
       )}
@@ -52,17 +86,31 @@ function RowMenu({ label, items }: { label: string; items: { key: string; label:
 
 type Rename = { current: string; save: (name: string) => void };
 
+/** ↑/↓/Home/End on a session row move the focus to the previous, next, first or last row. */
+function rowKeys(e: React.KeyboardEvent<HTMLElement>) {
+  if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
+  const rows = [...e.currentTarget.querySelectorAll<HTMLElement>(".develop-row-main")];
+  const at = rows.indexOf(e.target as HTMLElement);
+  if (at < 0) return;
+  e.preventDefault();
+  const next = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : Math.max(0, Math.min(rows.length - 1, at + (e.key === "ArrowDown" ? 1 : -1)));
+  rows[next]?.focus();
+}
+
 function SessionRow({ s, openId, onOpen, onPatch, onRename, onPoints }: { s: SessionView; openId: number | null; onOpen: (id: number) => void; onPatch: (id: number, patch: Patch) => void; onRename: (r: Rename) => void; onPoints?: (id: number) => void }) {
   const { lang, t } = useLang();
   const where = whereOf(s);
   const title = s.title || t("develop.untitled");
   return (
-    <li className={`develop-row${s.id === openId ? " on" : ""}${showsUnread(s, openId) ? " unread" : ""}${s.missing ? " gone" : ""}`}>
-      <button type="button" className="develop-row-main" aria-current={s.id === openId ? "page" : undefined} onClick={() => onOpen(s.id)} title={`${title} · ${t(STATE_KEYS[s.state])}`}>
+    <li className={`develop-row${s.id === openId ? " on" : ""}${showsUnread(s, openId) ? " unread" : ""}${s.missing ? " gone" : ""}${s.archived ? " archived" : ""}`}>
+      <button type="button" className="develop-row-main" aria-current={s.id === openId ? "page" : undefined} onClick={() => onOpen(s.id)} title={`${title} · ${t(STATE_KEYS[s.state])}${s.archived ? ` · ${t("develop.archivedTag")}` : ""}`}>
         <StatusGlyph kind={STATE_GLYPH[s.state]} label={t(STATE_KEYS[s.state])} still />
         <span className="develop-row-text">
           <span className="develop-row-title">{title}</span>
           <span className="develop-row-sub">
+            {/* develop/fix-ui: an archived session shown with the others, dimmed and tagged */}
+            {s.archived && <span className="develop-tag">{t("develop.archivedTag")}</span>}
             {where.kind === "branch" ? <><Glyph name="branch" size={11} /> {where.branch}</> : t("develop.checkout")}
             <span aria-hidden> · </span>
             {s.missing && s.kind === "worktree" ? <span className="develop-row-gone">{t("develop.worktreeGone")}</span> : relTime(s.lastActiveAt, lang)}
@@ -114,10 +162,11 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
         <button type="button" className="btn2 sm" onClick={onAddProject}><Glyph name="plus" size={12} /> {t("develop.addProject")}</button>
       </div>
       <div className="develop-side-tools">
-        <SessionSearch onOpen={(id, seq) => (onOpenAt ? onOpenAt(id, seq) : onOpen(id))} />
+        <SessionSearch archived={archived} onOpen={(id, seq) => (onOpenAt ? onOpenAt(id, seq) : onOpen(id))} />
         <NeedsYouFilter count={waiting} filter={filter} onFilter={setFilter} />
       </div>
-      <div className="develop-side-list">
+      {/* develop/fix-ui: ↑ ↓ Home End move between the sessions, as a list of links does in the repository's other lists */}
+      <div className="develop-side-list" onKeyDown={rowKeys}>
         {projects.length === 0 && <p className="develop-quiet develop-side-empty">{t("develop.noProjects")}</p>}
         {filter === "needs-you" && waiting === 0 && <p className="develop-quiet develop-side-empty">{t("develop.noneNeedYou")}</p>}
         {g.pinned.length > 0 && (
@@ -208,7 +257,7 @@ export function DirectoryPicker({ onAdded, onCancel }: { onAdded: (p: ProjectVie
   };
   const entries = (listing?.entries ?? []).filter((e) => hidden || !e.hidden);
   return (
-    <Dialog kind="form" title={t("develop.pickTitle")} subtitle={t("develop.pickSub")} onCancel={onCancel} busy={busy} className="develop-picker">
+    <Dialog kind="form" title={t("develop.pickTitle")} subtitle={t("develop.pickSub")} onCancel={onCancel} busy={busy} className="develop-dirpicker">
       <div className="field">
         <label htmlFor="develop-path">{t("develop.path")}</label>
         <input id="develop-path" value={typed} spellCheck={false} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => {
@@ -248,24 +297,69 @@ export function DirectoryPicker({ onAdded, onCancel }: { onAdded: (p: ProjectVie
   );
 }
 
-/** A new session on a project: on its checkout, or on a new worktree with a branch of its own. */
-export function NewSession({ project, onMade, onCancel }: { project: ProjectView; onMade: (s: SessionView) => void; onCancel: () => void }) {
+const EFFORT_KEY: Record<string, Key> = { low: "orders.effort.low", medium: "orders.effort.medium", high: "orders.effort.high", xhigh: "orders.effort.xhigh", max: "orders.effort.max" };
+
+const stored = {
+  get: (key: string) => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set: (key: string, value: string) => {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // Refused storage: the choice is not remembered, the session is still made with it.
+    }
+  },
+};
+
+/**
+ * A new session on a project: on its checkout, or on a new worktree with a branch of its own; then
+ * the model, with effort and permission under More: the composer's choices and defaults, the last
+ * ones remembered per project (docs/develop.md#the-page).
+ */
+export function NewSession({ project, onMade, onCancel, models = [], defaultModel = "", runtimes }: {
+  project: ProjectView;
+  onMade: (s: SessionView) => void;
+  onCancel: () => void;
+  /** The Developer's model choices, as the composer gets them. */
+  models?: ModelChoice[];
+  /** What Default stands for: the Developer's own runtime. */
+  defaultModel?: string;
+  /** What each runtime's chat can do (`GET /api/develop`'s `runtimes`); undefined: not known, every choice offered. */
+  runtimes?: Record<string, RuntimeFeatures>;
+}) {
   const { t } = useLang();
   const [mode, setMode] = useState<"checkout" | "worktree">("checkout");
   const [branch, setBranch] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [choice, setChoice] = useState<SessionChoice>(() => decodeChoice(stored.get(choiceKey(project.id)), models));
+  const features = runtimes?.[runtimeOf(choice.model, models, defaultModel)];
+  const sent = fitChoice(choice, features);
   const make = async () => {
     setBusy(true);
     setErr("");
     try {
-      onMade((await createSession({ project: project.id, mode, ...(mode === "worktree" && branch.trim() ? { branch: branch.trim() } : {}) })).session);
+      const made = (await createSession({ project: project.id, mode, ...(mode === "worktree" && branch.trim() ? { branch: branch.trim() } : {}), ...choiceBody(sent) })).session;
+      stored.set(choiceKey(project.id), encodeChoice(choice));
+      onMade(made);
     } catch (e) {
       setErr((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
+  const groups = modelGroups(models);
+  const option = (o: ModelChoice) => (
+    <option key={o.value} value={o.value} disabled={!!o.unavailable && o.value !== choice.model}>
+      {`${o.model} · ${t(`modelTier.${o.tier}`)}${o.unavailable ? ` · ${t(reasonKey(o.unavailable))}` : ""}`}
+    </option>
+  );
+  const effortName = sent.effort ? t(EFFORT_KEY[sent.effort] ?? "orders.model.default") : t("orders.model.default");
   return (
     <Dialog kind="form" title={t("develop.newSessionIn", { name: project.name })} subtitle={project.path} onCancel={onCancel} busy={busy} className="develop-new-session">
       <fieldset className="develop-modes">
@@ -279,6 +373,46 @@ export function NewSession({ project, onMade, onCancel }: { project: ProjectView
           <input id="develop-branch" value={branch} placeholder={t("develop.branchAuto")} spellCheck={false} onChange={(e) => setBranch(e.target.value)} />
         </div>
       )}
+      {/* develop/fix-ui: the plan's third step, the model; effort and permission under More */}
+      <div className="field develop-ns-model">
+        <label htmlFor="develop-ns-model">{t("orders.team.model")}</label>
+        <select id="develop-ns-model" value={choice.model ?? ""} aria-describedby="develop-ns-kept" onChange={(e) => setChoice({ ...choice, model: e.target.value || null })}>
+          <option value="">{defaultModel ? t("develop.ns.default", { model: defaultModel }) : t("orders.model.default")}</option>
+          {groups.length > 1 ? groups.map((g) => <optgroup key={g.runtime} label={g.runtime}>{g.models.map(option)}</optgroup>) : models.map(option)}
+        </select>
+        <small id="develop-ns-kept" className="develop-quiet">{t("develop.ns.kept")}</small>
+      </div>
+      <details className="develop-ns-more">
+        <summary>
+          {t("develop.ns.more")}
+          <span className="develop-quiet"> · {t("develop.effort")}: {features?.effort === false ? t("develop.ns.noEffortShort") : effortName} · {t("develop.permission")}: {t(PERMISSION_KEYS[sent.permission].label)}</span>
+        </summary>
+        <div className="develop-ns-more-body">
+          {features?.effort === false ? (
+            <p className="develop-quiet">{t("develop.ns.noEffort")}</p>
+          ) : (
+            <div className="field">
+              <label htmlFor="develop-ns-effort">{t("develop.effort")}</label>
+              <select id="develop-ns-effort" value={choice.effort ?? ""} onChange={(e) => setChoice({ ...choice, effort: e.target.value || null })}>
+                <option value="">{t("orders.model.default")}</option>
+                {EFFORTS.map((x) => <option key={x} value={x}>{t(EFFORT_KEY[x]!)}</option>)}
+              </select>
+            </div>
+          )}
+          <div className="field">
+            <label htmlFor="develop-ns-perm">{t("develop.permission")}</label>
+            <select id="develop-ns-perm" value={sent.permission} aria-describedby="develop-ns-perm-hint" onChange={(e) => setChoice({ ...choice, permission: e.target.value as Permission })}>
+              {PERMISSIONS.map((p) => (
+                <option key={p} value={p} disabled={p === "plan" && features?.plan === false}>
+                  {t(PERMISSION_KEYS[p].label)}{p === "plan" && features?.plan === false ? ` · ${t("develop.cmd.why.noPlan")}` : ""}
+                </option>
+              ))}
+            </select>
+            <small id="develop-ns-perm-hint" className="develop-quiet">{t(PERMISSION_KEYS[sent.permission].hint)}</small>
+          </div>
+        </div>
+      </details>
+      {/* end develop/fix-ui */}
       {err && <p className="develop-err" role="alert">{err}</p>}
       <div className="actions">
         <button type="button" className="btn2" data-cancel="" onClick={onCancel} disabled={busy}>{t("common.cancel")}</button>

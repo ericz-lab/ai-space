@@ -1,4 +1,5 @@
 import { RunStateError } from "../agents/runs.ts";
+import type { ApprovalScope } from "../runtimes/types.ts";
 import { type PendingRequest, type ReplyPort, type ReplyTarget, pendingOf } from "../notify/reply.ts";
 import type { DevelopService, RunsPort } from "./service.ts";
 
@@ -14,7 +15,7 @@ const MODE: Record<string, string | undefined> = { ask: undefined, edit: "accept
  * id, model, permission and effort, as the page sends it; an approval or question its turn waits on
  * is answered from the thread.
  */
-export function developReplyPort(opts: { chat: ChatHandler; runs: RunsPort & { openRequests(id: string): string[]; steer(id: string, input: { message: string }): Promise<void>; respond(id: string, request: string, decision: "allow" | "deny", answers?: Record<string, string[]>): boolean }; service: Pick<DevelopService, "session" | "view"> }): ReplyPort {
+export function developReplyPort(opts: { chat: ChatHandler; runs: RunsPort & { openRequests(id: string): string[]; steer(id: string, input: { message: string }): Promise<void>; respond(id: string, request: string, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: ApprovalScope): boolean }; service: Pick<DevelopService, "session" | "view"> }): ReplyPort {
   const { chat, runs, service } = opts;
   const idOf = (target: ReplyTarget) => {
     if (target.kind !== "develop") throw new Error("not a Develop session");
@@ -74,10 +75,12 @@ export function developReplyPort(opts: { chat: ChatHandler; runs: RunsPort & { o
       await res.body?.cancel().catch(() => {});
       return { text: "a new turn started", how: "turn", url: `/#develop=${id}` };
     },
-    async answer(target, run, request, decision, answers) {
+    async answer(target, run, request, decision, answers, scope) {
       const id = idOf(target);
-      if (!waiting(id).some((p) => p.run === run && p.id === request)) return false;
-      return runs.respond(run, request, decision, answers);
+      if (!waiting(id).some((p) => p.run === run && p.id === request && (!scope || p.scopes?.includes(scope)))) return false;
+      return scope ? runs.respond(run, request, decision, answers, scope) : runs.respond(run, request, decision, answers);
     },
+    // develop/fix-ui: "Allow for this session" from the thread, when the request offers it.
+    scoped: true,
   };
 }

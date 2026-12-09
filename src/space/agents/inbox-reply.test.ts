@@ -8,6 +8,7 @@ import { RunRegistry } from "./runs.ts";
 function harness() {
   const runs = new RunRegistry(new Database(":memory:"));
   const turns: { turn: ChatTurn; cb: ChatCallbacks; steered: SteerInput[] }[] = [];
+  const responded: unknown[][] = [];
   const runtime = {
     name: "fake",
     kind: "claude-code",
@@ -18,7 +19,8 @@ function harness() {
       return {
         kill: () => queueMicrotask(() => cb.onFinish("aborted")),
         steer: async (input: SteerInput) => void t.steered.push(input),
-        respond: (id: string, decision: string) => {
+        respond: (id: string, decision: string, ...rest: unknown[]) => {
+          responded.push([id, decision, ...rest]);
           cb.onEvent(JSON.stringify({ type: "approval_resolved", id, decision }));
           return true;
         },
@@ -32,7 +34,7 @@ function harness() {
     const run = runs.start({ agent: "my-app/helper", runtime, turn: { message: "m", images: [], sessionId: "sess-0001", interactive: true, cwd: "/" } });
     return new Response("data: {}\n\n", { headers: { "x-run-id": run.id } });
   };
-  return { runs, turns, bodies, port: sessionReplyPort({ chat, runs }), runtime };
+  return { runs, turns, bodies, responded, port: sessionReplyPort({ chat, runs }), runtime };
 }
 
 const target = { kind: "session" as const, agent: "my-app/helper", session: "sess-0001" };
@@ -57,6 +59,23 @@ describe("a chat session as a reply target", () => {
     expect(await h.port.answer({ ...target, session: "sess-0002" }, run.id, "a1", "allow")).toBe(false);
     expect(await h.port.answer(target, run.id, "a1", "allow")).toBe(true);
     expect((await h.port.view(target))!.waiting).toEqual([]);
+  });
+
+  test("develop/fix-ui: a request that offers the session scope lists it, and is allowed for the session; one that does not refuses the scope", async () => {
+    const h = harness();
+    await h.port.reply(target, "start");
+    const run = h.runs.running()[0]!;
+    h.turns[0]!.cb.onEvent(JSON.stringify({ type: "approval_request", id: "a1", tool: "Bash", title: "Run ls", scopes: ["session", "forever"] }));
+    h.turns[0]!.cb.onEvent(JSON.stringify({ type: "approval_request", id: "a2", tool: "Edit", title: "a.ts" }));
+    expect(h.port.scoped).toBe(true);
+    expect((await h.port.view(target))!.waiting).toEqual([
+      { run: run.id, id: "a1", tool: "Bash", title: "Run ls", detail: "", scopes: ["session"] },
+      { run: run.id, id: "a2", tool: "Edit", title: "a.ts", detail: "" },
+    ]);
+    expect(await h.port.answer(target, run.id, "a2", "allow", undefined, "session")).toBe(false);
+    expect(await h.port.answer(target, run.id, "a1", "allow", undefined, "session")).toBe(true);
+    expect(await h.port.answer(target, run.id, "a2", "allow")).toBe(true);
+    expect(h.responded).toEqual([["a1", "allow", undefined, "session"], ["a2", "allow", undefined]]);
   });
 
   test("a refusal of the chat route is the reply's error, with its status", async () => {

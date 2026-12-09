@@ -22,7 +22,7 @@ const TOKENS: Record<string, string> = { "sat_my-app": "my-app", sat_other: "oth
 /** A stand-in for a kind of reply target: what it was sent, one request it waits on, a refusal on "fail". */
 const port = {
   sent: [] as { target: ReplyTarget; text: string }[],
-  answered: [] as { run: string; request: string; decision: string; answers?: Record<string, string[]> }[],
+  answered: [] as { run: string; request: string; decision: string; answers?: Record<string, string[]>; scope?: string }[],
   waiting: [{ run: "r1", id: "a1", tool: "Bash", title: "Run ls", detail: "" }] as PendingRequest[],
   published: [] as { name: string; data: Record<string, unknown> }[],
 };
@@ -41,6 +41,18 @@ const fakePort: ReplyPort = {
     return true;
   },
 };
+/** develop/fix-ui: a target that passes an approval's scope on (a chat session's, a Develop session's). */
+const scopedPort: ReplyPort = {
+  ...fakePort,
+  scoped: true,
+  answer: async (_target, run, request, decision, answers, scope) => {
+    const at = port.waiting.findIndex((w) => w.run === run && w.id === request);
+    if (at < 0) return false;
+    port.waiting.splice(at, 1);
+    port.answered.push({ run, request, decision, ...(answers ? { answers } : {}), ...(scope ? { scope } : {}) });
+    return true;
+  },
+};
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "space-notify-api-"));
@@ -52,7 +64,7 @@ beforeEach(async () => {
   svc.syncApp("other", { default: "ops", channels: ["ops"], windowMs: 60_000 });
   server = Bun.serve({ hostname: "127.0.0.1",
     port: 0,
-    routes: createNotifyRoutes({ notify: svc, store, token: "op-token", appForToken: async (t) => TOKENS[t], replies: { topic: fakePort, session: fakePort }, publish: (name, data) => port.published.push({ name, data }) }),
+    routes: createNotifyRoutes({ notify: svc, store, token: "op-token", appForToken: async (t) => TOKENS[t], replies: { topic: fakePort, session: fakePort, develop: scopedPort }, publish: (name, data) => port.published.push({ name, data }) }),
     fetch: () => new Response("nf", { status: 404 }),
   });
   base = `http://127.0.0.1:${server.port}`;
@@ -271,6 +283,28 @@ describe("replying from the inbox", () => {
     const q = await post("/api/inbox/answer", { thread: th, run: "r1", request: "q1", decision: "allow", answers: { which: ["B"] } });
     expect(await q.json()).toMatchObject({ reply: { kind: "answer", text: "B" } });
     expect(port.answered[1]).toEqual({ run: "r1", request: "q1", decision: "allow", answers: { which: ["B"] } });
+  });
+
+  test("develop/fix-ui: Allow for this session where the target takes it and the request offers it; elsewhere Allow and Deny as before", async () => {
+    port.waiting = [{ run: "r1", id: "a1", tool: "Bash", title: "Run ls", detail: "", scopes: ["session"] }];
+    // A topic does not pass a scope on: its thread shows none, and a scope sent to it is refused.
+    await post("/api/notify", { level: "warn", text: "waiting", key: "orders:3", reply: { topic: 3 }, wait: true }, "sat_my-app");
+    expect((await thread("k:my-app:orders:3")).target!.waiting).toEqual([{ run: "r1", id: "a1", tool: "Bash", title: "Run ls", detail: "" }]);
+    expect((await post("/api/inbox/answer", { thread: "k:my-app:orders:3", run: "r1", request: "a1", decision: "allow", scope: "session" })).status).toBe(400);
+    expect(port.answered).toEqual([]);
+    // A Develop session (ai-space's own) does: the scope shows, and goes through with allow only.
+    await post("/api/notify", { app: "space", level: "warn", text: "needs you", key: "develop:4:needs", reply: { develop: 4 }, wait: true }, "op-token");
+    const th = "k:space:develop:4:needs";
+    expect((await thread(th)).target!.waiting).toEqual([{ run: "r1", id: "a1", tool: "Bash", title: "Run ls", detail: "", scopes: ["session"] }]);
+    expect((await post("/api/inbox/answer", { thread: th, run: "r1", request: "a1", decision: "deny", scope: "session" })).status).toBe(400);
+    expect((await post("/api/inbox/answer", { thread: th, run: "r1", request: "a1", decision: "allow", scope: "forever" })).status).toBe(400);
+    const ok = await post("/api/inbox/answer", { thread: th, run: "r1", request: "a1", decision: "allow", scope: "session" });
+    expect(await ok.json()).toMatchObject({ ok: true, reply: { kind: "answer", text: "allow:session", ok: true } });
+    expect(port.answered).toEqual([{ run: "r1", request: "a1", decision: "allow", scope: "session" }]);
+    // An older client sends no scope: allowed once, as before.
+    port.waiting = [{ run: "r1", id: "a2", tool: "Bash", title: "Run ls", detail: "", scopes: ["session"] }];
+    await post("/api/inbox/answer", { thread: th, run: "r1", request: "a2", decision: "allow" });
+    expect(port.answered[1]).toEqual({ run: "r1", request: "a2", decision: "allow" });
   });
 
   test("an action with reply text is a reply; one without goes to the bus for its sender", async () => {

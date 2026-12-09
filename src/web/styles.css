@@ -3775,7 +3775,22 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-menu button:hover { background: var(--fill-hover); }
 .develop-menu button:focus-visible { background: var(--fill-hover); outline: 2px solid var(--focus); outline-offset: -2px; }
 .develop-menu button.danger { color: var(--tone-negative); }
+.develop-menu.up { top: auto; bottom: calc(100% + 4px); } /* develop/fix-ui: near the list's foot it opens upwards */
+/* develop/fix-ui: the tab list inside the strip; it scrolls itself, so a tab that does not fit stops short of the window's close button instead of running under it. */
+.develop-tablist { display: flex; align-items: center; gap: inherit; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .develop-side-foot { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 16px; border-top: 1px solid var(--hairline); font-size: 12px; color: var(--muted); }
+/* ---- develop/fix-ui: archived sessions with the others, the new session's model, the checks by name */
+.develop-tag { flex: none; display: inline-block; margin-inline: 2px 4px; padding: 0 5px; border-radius: 5px; background: var(--fill-on); color: var(--muted); font-size: 10px; font-weight: 600; line-height: 16px; font-family: inherit; white-space: nowrap; vertical-align: 1px; }
+.develop-head-sub > .develop-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* develop/fix-ui: a long branch gives way, so the Archived tag after it stays whole at 375 px */
+.develop-row.archived .develop-row-title, .develop-row.archived .develop-row-sub > :not(.develop-tag) { opacity: 0.62; }
+.develop-row.archived .develop-row-main > .orders-glyph { opacity: 0.62; }
+.develop-ns-more-body > .field { margin-top: 0; }
+.develop-ns-model small, .develop-ns-more small { display: block; margin-top: 4px; font-size: 12px; }
+.develop-ns-more { margin: 10px 0 4px; }
+.develop-ns-more summary { cursor: pointer; padding: 4px 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; border-radius: var(--radius-xs); -webkit-tap-highlight-color: transparent; }
+.develop-ns-more summary .develop-quiet { font-weight: 400; font-size: 12px; }
+.develop-ns-more-body { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; }
+/* ---- end develop/fix-ui */
 
 /* ---------- Develop: picker and new session ---------- */
 .develop-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 4px 0 8px; font-size: 12px; }
@@ -4166,6 +4181,22 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .dp-checks .pass { color: var(--tone-positive); }
 .dp-checks .zero { color: var(--muted); }
 .dp-pr-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+/* develop/fix-ui: the checks by name */
+.dp-checklist { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--hairline); }
+.dp-check { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 5px 0; border-bottom: 1px solid var(--hairline); font-size: 12px; }
+.dp-check input { flex: none; margin: 0; width: 15px; height: 15px; }
+.dp-check-pad { flex: none; width: 15px; }
+.dp-check-mark { flex: none; width: 12px; text-align: center; font-weight: 700; color: var(--muted); }
+.dp-check.failing .dp-check-mark { color: var(--tone-negative); }
+.dp-check.pending .dp-check-mark { color: var(--tone-warning); }
+.dp-check.passing .dp-check-mark { color: var(--tone-positive); }
+.dp-check-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.dp-check-name { font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+label.dp-check-name { cursor: pointer; }
+.dp-check-text small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.dp-check.failing .dp-check-state { color: var(--tone-negative); font-weight: 600; }
+.dp-check-run { flex: none; color: var(--link); font-size: 12px; text-decoration: none; padding: 4px 2px; }
+.dp-check-run:hover { text-decoration: underline; }
 .dp-pr .chg-note { padding: 8px 0; border: 0; }
 @media (prefers-reduced-motion: reduce) { .dp-icon.spinning svg { animation: none; } .dp-chev, .dp-files .chg-files-chev { transition: none; } }
 @container develop (max-width: 1100px) { .dp-resize { display: none; } }

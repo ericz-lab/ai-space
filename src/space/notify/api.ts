@@ -22,7 +22,7 @@ import { bodyFields } from "../decode.ts";
  *   POST /api/inbox/read-all                { app? }: mark every unread thread read
  *   GET  /api/inbox/thread?thread           one thread with its reply target now (what waits on the person) and its replies
  *   POST /api/inbox/reply                   { thread, text }: the text goes to the thread's reply target
- *   POST /api/inbox/answer                  { thread, run, request, decision, answers? }: answer what the target waits on
+ *   POST /api/inbox/answer                  { thread, run, request, decision, answers?, scope? }: answer what the target waits on (`scope: "session"` with allow, where the target takes it)
  *   POST /api/inbox/action                  { thread, action }: one of the thread's declared actions
  *   POST /api/inbox/quiet                   { app, quiet }: set an app to alerts only, or back to everything
  *
@@ -207,7 +207,9 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
         let targetError: string | undefined;
         if (item.reply && port) {
           try {
-            target = (await port.view(item.reply)) ?? null;
+            const view = (await port.view(item.reply)) ?? null;
+            // develop/fix-ui: an approval's scopes only from a port that passes them on.
+            target = view && !port.scoped ? { ...view, waiting: view.waiting.map(({ scopes: _, ...p }) => p) } : view;
             if (!target) targetError = "gone";
           } catch (e) {
             targetError = (e as Error).message ?? String(e);
@@ -248,13 +250,16 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
         } catch (e) {
           return error(400, (e as Error).message);
         }
-        const shown = answer.answers && Object.keys(answer.answers).length ? Object.values(answer.answers).flat().join(", ") : answer.decision;
+        // develop/fix-ui: "Allow for this session" where the target passes the scope on; kept as `allow:session`.
+        if (answer.scope && !port.scoped) return error(400, "this target answers an approval once: scope is not taken");
+        const shown = answer.answers && Object.keys(answer.answers).length ? Object.values(answer.answers).flat().join(", ") : answer.scope ? `${answer.decision}:${answer.scope}` : answer.decision;
         try {
-          if (!(await port.answer(item.reply, run, request, answer.decision, answer.answers))) return refused(item, "answer", shown, new Error("this request is no longer waiting for an answer"));
+          const answered = answer.scope ? await port.answer(item.reply, run, request, answer.decision, answer.answers, answer.scope) : await port.answer(item.reply, run, request, answer.decision, answer.answers);
+          if (!answered) return refused(item, "answer", shown, new Error("this request is no longer waiting for an answer"));
         } catch (e) {
           return refused(item, "answer", shown, e);
         }
-        return outcome(item, "answer", shown, { text: answer.decision, how: "answer" });
+        return outcome(item, "answer", shown, { text: answer.scope ? shown : answer.decision, how: "answer" });
       },
     },
 

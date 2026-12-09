@@ -98,7 +98,7 @@ another site's page are refused before (`guardBrowserWrites`).
 
 | Route | |
 | --- | --- |
-| `GET /api/develop[?archived=1]` | `{ projects, sessions, limits, summary }`: the sidebar in one read |
+| `GET /api/develop[?archived=1\|all]` | `{ projects, sessions, limits, summary, runtimes }`: the sidebar in one read; `archived=all` lists the archived sessions with the others ("Show archived"), `archived=1` only them; `runtimes` is what each runtime's chat can do (`{ kind, plan, effort, steer, fork }`), for the new-session dialog |
 | `GET /api/develop/projects` | `{ projects: [{ id, path, name, pinned, createdAt, missing, sessions }] }` |
 | `POST /api/develop/projects` | `{ path, name? }` → 201 `{ project }`; 400 relative or not a directory, 404 missing, 409 added already |
 | `PATCH /api/develop/projects/:id` | `{ name?, pinned? }` |
@@ -112,7 +112,7 @@ another site's page are refused before (`guardBrowserWrites`).
 | `POST /api/develop/sessions/:id/worktree` | make a removed worktree again on its branch → `{ session }`; 409 not a worktree session, or its directory is there |
 | `GET /api/develop/summary` | `{ summary: { needsYou, working, failed, done } }`, what the tile's badge reads |
 | `GET /api/develop/watch[?open=<id>]` | an event stream: the summary first, then `{ type: "session", id }` and `{ type: "summary", summary }` as states change; `open` is the session the page shows |
-| `GET /api/develop/search?q=` | `{ hits: [{ session, title, seq, role, snippet }] }`: titles first, then transcript text, Develop sessions only, 30 at most |
+| `GET /api/develop/search?q=[&archived=1]` | `{ hits: [{ session, title, seq, role, snippet, archived }] }`: titles first, then transcript text, Develop sessions only, 30 at most; archived sessions only with `archived=1` |
 | `GET`/`PATCH /api/develop/settings` | `{ notify: "all" \| "needs-you" \| "off" }` |
 
 A session as the routes answer it: `{ id, projectId, projectName, cwd, kind, worktreeId, branch, sid,
@@ -131,11 +131,20 @@ A built-in tile, **Develop** (开发), after Orders; `/?page=develop`, `#develop
 to open a session ([panel.md](panel.md#panel-links)). Three regions:
 
 - **The sidebar** (`DevelopSidebar.tsx`): pinned sessions first, then each project (pinned projects
-  first, then by name) with its sessions, newest first; archived ones only with "Show archived".
+  first, then by name) with its sessions, newest first. "Show archived" adds the archived sessions
+  in their projects, dimmed and tagged "Archived", with Unarchive in their menu.
   A row has the status glyph Orders draws (spinner working, amber needs you, check done, red
   failed, grey idle), the title (bold while unread and not open) and the branch or "checkout";
   its menu renames, pins and archives. "Add project" opens the directory picker; a project's ＋
-  (or its menu) makes a session on the checkout or on a new worktree with an optional branch name.
+  (or its menu) opens **New session**: the checkout or a new worktree (with an optional branch
+  name), then the model ("Default · <runtime>" or one of the composer's choices, grouped by
+  runtime, an unavailable one shown disabled with why), and under a collapsed **More** the effort
+  and permission (the composer's options and defaults; no effort for a runtime that takes none,
+  plan disabled for one without it). The choice is kept per project in this browser
+  (`develop.newSession.<id>`) and offered next time; the composer keeps its own pickers.
+- **An archived session open in the middle** says "Archived" in its head, and in place of the
+  message box a bar says the session is archived with **Unarchive to continue**. The page keeps an
+  open session the list leaves out (archived while "Show archived" is off) by reading it alone.
 - **The conversation** (`DevelopConversation.tsx`): the transcript read from the session's own
   directory, the running turn as it streams, approvals and questions answered in place, Stop, and
   how a failed turn ended (the run's error). The message box (`DevelopComposer.tsx`): text, pasted,
@@ -348,8 +357,8 @@ unknown session; an error answers `{ ok: false, error, reason? }`.
 | `PATCH`/`DELETE …/comments/:cid` | edit a draft's body; remove one |
 | `GET …/comments/message` | `{ message, ids }`: the drafts as one review message |
 | `POST …/comments/sent` | `{ ids }`: marks them sent, after the page delivered the message |
-| `GET …/pr`, `POST …/pr/refresh` | the branch's pull request and checks (the stored one for a worktree; looked up with `gh` for a checkout) |
-| `POST …/pr/message` | `{ what: "checks" \| "comments" }` → `{ message }` for the session |
+| `GET …/pr`, `POST …/pr/refresh` | the branch's pull request and checks (the stored one for a worktree; looked up with `gh` for a checkout), and `checkList: { at, checks: [{ name, workflow, state, conclusion, url, startedAt, completedAt, durationMs }] }` once the tab has refreshed |
+| `POST …/pr/message` | `{ what: "checks" \| "comments", checks?: [{ name, workflow? }] }` → `{ message, count }` for the session; `checks` (1 to 200, with `checks` only) sends only those of the failing checks, 409 when none of them fails now |
 
 Every path a route reads goes through `inside()` from `paths.ts`. A symbolic link that leads out of
 the session's directory is listed (`outside: true`) but not followed or read; `.git` is refused;
@@ -409,10 +418,18 @@ sent only after that.
   the browser never names a path. The terminal's gate is unchanged; with the terminal off the tab
   says how to turn it on. Kept while the page is open (switching tabs or sessions does not close
   it); the key row on a phone.
-- **Pull request**: the branch's pull request, its state and checks, refreshed on demand (and once
-  when the tab first opens). "Send failing checks to the agent" and "Send review comments to the
-  agent" send the worktree pull request's messages to this session; a checkout session's pull
-  request is looked up by its branch the same way.
+- **Pull request**: the branch's pull request, its state and checks, refreshed on demand (and when
+  the tab opens with nothing looked up yet, or a list older than a minute). Each check by name:
+  failing, pending, passing or skipped (a mark, and the word), its workflow, how long it ran when
+  GitHub gives both times, and a link to its run; failing first, then pending, passing, skipped.
+  "Send failing checks to the agent" sends all failing checks; ticking some of them sends only
+  those ("Send 2 ticked to the agent"). "Send review comments to the agent" as before; a checkout
+  session's pull request is looked up by its branch the same way. The list comes with the tab's
+  lookup only: for a worktree, `WorktreePrs.refreshChecks` makes the same one `gh pr view` call
+  as a refresh, keeps the counts on the row exactly as `refresh` does (Orders' chip and every other
+  reader unchanged) and hands back the checks; the timer's lookups stay counts only. The list is
+  kept per session in memory; `gh` missing, signed out or rate limited is shown as before, with the
+  last list kept; "no pull request" clears it.
 
 The tabs carry the changed-file count and a red dot when a check fails. The panels' width is
 dragged (or set with the arrow keys, double-click resets) and kept in `space.develop.panelsWidth`;
@@ -780,7 +797,8 @@ and `develop:<id>:end`):
 Not while the session is open in a visible page (the watch stream's `open`). The setting is in
 the sidebar's foot: all, needs-you (default), off. The link is `#develop=<id>` and the reply target
 is `{ kind: "develop", session }` ([notify.md](notify.md#replying-from-the-inbox)): a reply steers
-the running turn or starts the next one, and an approval or question is answered from the inbox.
+the running turn or starts the next one, and an approval or question is answered from the inbox,
+with "Allow for this session" when the request offers that scope, as on the page.
 
 ### Titles
 
@@ -793,7 +811,7 @@ never replaced.
 
 The sidebar's search box asks `GET /api/develop/search`: titles first, then the session index's
 transcript hits for the Developer, mapped to their sessions. A hit opens the session and scrolls to
-the message.
+the message. Archived sessions are found only while "Show archived" is ticked, and say so.
 
 ### The Developer elsewhere
 
@@ -1431,12 +1449,72 @@ Fixed:
 
 Still open:
 
-- The pull request tab shows the checks as counts, not by name, so which check failed is only in
-  the message sent to the agent.
-- The new-session flow has no model step (the plan's "project, checkout or worktree, model"); the
-  model is chosen in the box before the first turn.
-- "Show archived" lists only the archived sessions, and an archived session open in the middle says
-  nothing of being archived.
-- The inbox's approval card has no "Allow for this session".
 - Not verified: a real model; the two assumed shapes of an added message ([Transcript](#transcript));
   Windows.
+
+The four other items this list named (checks by name, the model in the new-session flow, "Show
+archived", "Allow for this session" from the inbox) are closed: [Fix-up pass](#fix-up-pass).
+
+## Fix-up pass
+
+Closed:
+
+- **New session chooses the model** ([The page](#the-page)), effort and permission under "More",
+  kept per project.
+- **Archived sessions**: shown with the others under "Show archived", dimmed and tagged, Unarchive in
+  the row's menu; an open one says so and offers "Unarchive to continue"; search finds them only
+  with the box ticked (`archived=all` on `GET /api/develop`, `archived=1` on search).
+- **Checks by name** in the Pull request tab ([Files, Terminal, Pull request](#files-terminal-pull-request)),
+  and "Send failing checks" with all of them or the ticked ones (`checks` on `…/pr/message`).
+- **"Allow for this session" from the inbox**: `scopes` on a waiting request and `scope` on
+  `POST /api/inbox/answer` ([notify.md](notify.md#replying-from-the-inbox)); the third button shows
+  exactly when the request offers the scope. A topic (Orders) does not pass a scope on: its waiting
+  requests carry none and a scope sent to it is a 400, so Orders and older clients are unchanged.
+
+Fixed in the dialogs, menus and sheets (375 px, Chinese, keyboard):
+
+- "Add a project" had a scrollbar of its own: the dialog shared the class `develop-picker` with the
+  message box's `@`/`/` list and took its 340 px height cap; it is `develop-dirpicker` now, and only
+  the folder list scrolls.
+- A row's menu had no arrow keys, did not give focus back on Escape, and at the list's foot hung
+  under the list's edge; it now moves with ↑ ↓ Home End, Escape and Tab close it and return focus,
+  it opens upwards where the room below is short, and an item that takes the row away (Archive)
+  leaves focus on the list's first row instead of the page.
+- The panels' tab list held the close button, had no name, no Home/End, and its panel no label; the
+  tabs are now a named `tablist` (← → Home End, the repository's `onTabKeys`), each tab tied to the
+  `tabpanel`. A tab that does not fit (the changed-file count widens "Changes") ran under the
+  window's close button; the list now scrolls within its own box.
+- The session list moves with ↑ ↓ Home End between rows; ↓ from the search box goes into its hits,
+  Escape back.
+- The message box's `@` and `/` lists were not announced and sat in the Tab order: the box now
+  names the active option (`aria-activedescendant`) and the options are out of the Tab order.
+- The phone drawer did not take focus and the page behind it stayed reachable: it now focuses its
+  first control, the conversation and panels are `inert` while it is open, and focus returns to the
+  sessions button when it closes.
+- A screen reader heard nothing when a turn ended or a session needed the person: one polite live
+  region says "Turn ended", "Turn failed" for the open session and "Needs you" for any session, once
+  per change, nothing on the first read.
+- An open archived session's "Archived" tag was cut off at 375 px; the branch label gives way now.
+- A skipped check showed "0 ms"; a check that did not run has no duration.
+
+Verified: `src/web/develop-new-session.test.ts` (the choice's rules and the dialog's markup),
+`src/space/develop/sidebar.test.ts` (`archived=all`, search with and without archived, `runtimes`,
+a session made with the dialog's choice), `src/space/develop/pr-checks.test.ts` (a stand-in `gh`
+answering in the shapes `gh` printed for public pull requests: each check's state and times, the
+zero time GitHub gives an unfinished check, the tracker's row unchanged and no list from the timer,
+signed out and rate limited kept as states, picks through the route),
+`src/web/develop-panels/pr-rules.test.ts`, the scope through the route and both scoped ports
+(`notify/api.test.ts`, `agents/inbox-reply.test.ts`), the inbox's third button
+(`InboxThread.test.tsx`), the live region's rules (`develop-status.test.ts`). On an isolated Server
+with the stand-in runtimes and a stand-in `gh` first on the `PATH`, at 1440 and 375 px, English and
+Chinese, light and dark: a project added, a session started on a Codex model with Edit (the row and
+the composer showed both, the next dialog offered them again), the tab's six checks by name and one
+ticked check sent (one `gh pr view`, one job log read), `gh` signed out shown with the list kept, a
+session archived from its menu by keyboard with the page and the list showing it, search with and
+without archived, "Unarchive to continue", an approval answered from the inbox with "Allow for this
+session" (the stand-in Claude Code reported the session rule back), the live region's words, the
+row and tab keys.
+
+Not verified: a real model and a real `gh` against a pull request of the person's (the shapes come
+from read-only calls on public repositories); a screen reader itself (the roles, names and live
+region were read from the accessibility tree); Windows.

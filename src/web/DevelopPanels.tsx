@@ -12,6 +12,7 @@ import { PANEL_WIDTH, clampWidth } from "./develop-panels/rules.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
 import { IconButton } from "./Window.tsx";
+import { onTabKeys } from "./Controls.tsx";
 
 /**
  * The Develop page's right panel (docs/develop.md#panels): a tab strip over one tab's body. Each
@@ -119,15 +120,8 @@ export default function DevelopPanels({ session, tab, onTab, onClose, request = 
     if (session) reloadFacts();
   }, [session?.state, session?.lastActiveAt]);
 
-  // Arrow keys move between the tabs, as a tab list does.
-  const onKey = (e: React.KeyboardEvent) => {
-    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-    e.preventDefault();
-    const at = TABS.findIndex((x) => x.id === current.id);
-    const next = TABS[(at + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length]!;
-    onTab(next.id);
-    strip.current?.querySelector<HTMLButtonElement>(`[data-tab="${next.id}"]`)?.focus();
-  };
+  // ← → Home End move between the tabs, as the repository's other tab lists do (Controls.tsx `onTabKeys`).
+  const onKey = (e: React.KeyboardEvent<HTMLElement>) => onTabKeys(e, (i) => onTab(TABS[i]!.id));
   // The left edge drags the width; a double click puts it back. Kept in this browser.
   const page = () => aside.current?.parentElement?.clientWidth ?? window.innerWidth;
   const keep = (w: number) => {
@@ -165,17 +159,20 @@ export default function DevelopPanels({ session, tab, onTab, onClose, request = 
   return (
     <aside className="develop-panels" aria-label={t("develop.panels")} ref={aside} style={{ "--develop-panels-w": `${clampWidth(width, typeof window === "undefined" ? 1440 : page())}px` } as React.CSSProperties}>
       <div className="dp-resize" role="separator" aria-orientation="vertical" aria-label={t("develop.p.resize")} aria-valuenow={width} aria-valuemin={PANEL_WIDTH.min} aria-valuemax={PANEL_WIDTH.max} tabIndex={0} onPointerDown={drag} onDoubleClick={() => keep(PANEL_WIDTH.initial)} onKeyDown={nudge} />
-      <div className="develop-tabs" role="tablist" ref={strip} onKeyDown={onKey}>
+      <div className="develop-tabs" ref={strip}>
+        {/* develop/fix-ui: the tab list holds the tabs only (the close button stands beside it), labelled, each tab tied to the panel */}
+        <div className="develop-tablist" role="tablist" aria-label={t("develop.panels")} onKeyDown={onKey}>
         {TABS.map((x) => (
-          <button key={x.id} type="button" role="tab" data-tab={x.id} aria-selected={x.id === current.id} tabIndex={x.id === current.id ? 0 : -1} className={`develop-tab${x.id === current.id ? " on" : ""}`} onClick={() => onTab(x.id)}>
+          <button key={x.id} type="button" role="tab" id={`develop-tab-${x.id}`} aria-controls="develop-tabpanel" data-tab={x.id} aria-selected={x.id === current.id} tabIndex={x.id === current.id ? 0 : -1} className={`develop-tab${x.id === current.id ? " on" : ""}`} onClick={() => onTab(x.id)}>
             {t(x.label)}
             {x.id === "changes" && changed > 0 && <span className="dp-badge" aria-label={t("develop.p.changedBadge", { n: changed })}>{changed > 999 ? "999+" : changed}</span>}
             {x.id === "pr" && failing && <span className="dp-dot" role="img" aria-label={t("develop.p.failingBadge")} />}
           </button>
         ))}
+        </div>
         <IconButton icon="close" label={t("develop.panelsClose")} className="develop-panels-x" onClick={onClose} />
       </div>
-      <div className="develop-tabbody" role="tabpanel">
+      <div className="develop-tabbody" role="tabpanel" id="develop-tabpanel" aria-labelledby={`develop-tab-${current.id}`}>
         {session ? <current.Body key={`${session.id}-${current.id}`} session={session} facts={facts} request={request} api={api ?? noop} onSend={onSend ?? (async () => t("develop.p.noSend"))} reloadFacts={reloadFacts} /> : <p className="develop-quiet develop-panel-none">{t("develop.panelsNone")}</p>}
       </div>
     </aside>

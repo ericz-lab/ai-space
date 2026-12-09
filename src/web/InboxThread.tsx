@@ -89,8 +89,9 @@ export function InboxThread({ item, appTitle, version = 0, onChange }: { item: I
     if (failed) setErr(failed);
     else setText("");
   };
-  const answer = (p: PendingRequest, decision: "allow" | "deny", answers?: Record<string, string[]>) =>
-    after(sendJson("POST", "/api/inbox/answer", { thread: item.thread, run: p.run, request: p.id, decision, ...(answers ? { answers } : {}) }));
+  // develop/fix-ui: `scope: "session"` ("Allow for this session") only when the request offers it.
+  const answer = (p: PendingRequest, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: "session") =>
+    after(sendJson("POST", "/api/inbox/answer", { thread: item.thread, run: p.run, request: p.id, decision, ...(answers ? { answers } : {}), ...(scope ? { scope } : {}) }));
 
   const target = view?.target;
   const label = item.reply && t(item.reply.kind === "topic" ? "inbox.reply.topic" : item.reply.kind === "develop" ? "inbox.reply.develop" : "inbox.reply.session", { title: target?.title ?? (item.reply.kind === "topic" ? `#${item.reply.topic}` : item.reply.kind === "develop" ? `#${item.reply.session}` : item.reply.agent) });
@@ -116,7 +117,7 @@ export function InboxThread({ item, appTitle, version = 0, onChange }: { item: I
             {p.questions?.length ? (
               <QuestionStep step={step} onAnswer={(answers) => answer(p, answers ? "allow" : "deny", answers ?? undefined)} />
             ) : (
-              <ApprovalStep step={step} onAnswer={(decision) => answer(p, decision)} />
+              <ApprovalStep step={step} sessionScope={!!p.scopes?.includes("session")} onAnswer={(decision, scope) => answer(p, decision, undefined, scope)} />
             )}
           </div>
         );
@@ -178,6 +179,7 @@ type T = ReturnType<typeof useLang>["t"];
 
 export function replyWords(r: InboxReplyView, item: InboxItem, lang: string, t: T): string {
   if (r.kind === "answer" && (r.text === "allow" || r.text === "deny")) return t(r.text === "allow" ? "inbox.reply.allowed" : "inbox.reply.denied");
+  if (r.kind === "answer" && r.text === "allow:session") return t("inbox.reply.allowedSession");
   if (r.kind === "answer") return t("inbox.reply.answered", { text: r.text });
   if (r.kind === "action") {
     const a = item.actions?.find((x) => x.id === r.text);

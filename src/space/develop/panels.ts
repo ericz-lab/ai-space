@@ -4,6 +4,8 @@ import { git } from "../worktrees/git.ts";
 import { reviewMessageOf } from "../worktrees/comments.ts";
 import type { PrView } from "../worktrees/pr-service.ts";
 import { type GhRunner, type PrFound, checksState, failingChecks, failingChecksMessage, lookupPr, reviewComments, reviewCommentsMessage, runGh, summarize } from "../worktrees/pr.ts";
+// develop/fix-ui: the checks by name (docs/develop.md#panels)
+import { type CheckPick, type CheckView, type PrCheck, checkViews, pickedFailing } from "../worktrees/pr.ts";
 import type { Worktree } from "../worktrees/store.ts";
 import { ChangesError, type ChangesTarget, type GitFacts, type Scope, gitFacts, sessionDiff } from "./changes.ts";
 import { type DevelopComment, DevelopCommentStore } from "./comments.ts";
@@ -23,7 +25,7 @@ export const MAX_COMMENT = 4_000;
 const MAX_RANGE = 500;
 
 /** The pull request tracker as this one needs it (worktrees/pr-service.ts). */
-export type PrTrackerPort = { view(id: number): PrView | undefined; refresh(id: number): Promise<PrView> };
+export type PrTrackerPort = { view(id: number): PrView | undefined; refresh(id: number): Promise<PrView>; /** develop/fix-ui: the refresh with the checks one by one; absent: the tab lists none. */ refreshChecks?(id: number): Promise<{ view: PrView; checks: PrCheck[] | null }> };
 
 export type PanelServiceOptions = {
   db: Database;
@@ -37,7 +39,7 @@ export type PanelServiceOptions = {
 };
 
 /** A session's pull request as the tab shows it: from the tracker for a worktree, looked up the same way for a checkout. */
-export type SessionPr = { kind: "worktree" | "checkout"; branch: string | null; pr: PrView | null };
+export type SessionPr = { kind: "worktree" | "checkout"; branch: string | null; pr: PrView | null; /** develop/fix-ui: the checks by name, as the tab's last refresh read them (`at`); absent before one. */ checkList?: { at: string; checks: CheckView[] } };
 
 /** A snapshot that takes longer than this lets the turn start without one. */
 const SNAPSHOT_WAIT_MS = 15_000;
@@ -50,6 +52,8 @@ export class PanelService {
   private readonly pending = new Map<number, Prepared>();
   /** The last lookup of a checkout session's pull request (a worktree's is on its row). */
   private readonly prs = new Map<number, PrView>();
+  /** develop/fix-ui: the checks by name a refresh read, per session; read again only on the tab's refresh, never by a timer. */
+  private readonly checkLists = new Map<number, { at: string; checks: CheckView[] }>();
 
   constructor(private readonly opts: PanelServiceOptions) {
     this.comments = new DevelopCommentStore(opts.db, opts.now);
@@ -215,13 +219,26 @@ export class PanelService {
   async pr(id: number): Promise<SessionPr> {
     const t = this.target(id);
     const kind = t.worktreeRecord ? "worktree" : "checkout";
-    return { kind, branch: t.worktreeRecord?.branch ?? (await this.branchOf(t.cwd)), pr: this.knownPr(t.session) };
+    const list = this.checkLists.get(id);
+    return { kind, branch: t.worktreeRecord?.branch ?? (await this.branchOf(t.cwd)), pr: this.knownPr(t.session), ...(list ? { checkList: list } : {}) };
+  }
+
+  /** develop/fix-ui: keep the list a lookup read; none when it found no pull request; the last one when it could not look. */
+  private keepChecks(id: number, lookup: string, checks: PrCheck[] | null): { checkList?: { at: string; checks: CheckView[] } } {
+    if (checks) this.checkLists.set(id, { at: new Date(this.now()).toISOString(), checks: checkViews(checks) });
+    else if (lookup === "none") this.checkLists.delete(id);
+    const list = this.checkLists.get(id);
+    return list ? { checkList: list } : {};
   }
 
   /** Look the pull request up now: through the worktrees' tracker for a worktree, with the same `gh pr view` for the checkout's branch. */
   async refreshPr(id: number): Promise<SessionPr> {
     const t = this.target(id);
-    if (t.worktreeRecord && this.opts.prs) return { kind: "worktree", branch: t.worktreeRecord.branch, pr: await this.opts.prs.refresh(t.worktreeRecord.id) };
+    if (t.worktreeRecord && this.opts.prs) {
+      if (!this.opts.prs.refreshChecks) return { kind: "worktree", branch: t.worktreeRecord.branch, pr: await this.opts.prs.refresh(t.worktreeRecord.id) };
+      const r = await this.opts.prs.refreshChecks(t.worktreeRecord.id);
+      return { kind: "worktree", branch: t.worktreeRecord.branch, pr: r.view, ...this.keepChecks(id, r.view.lookup, r.checks) };
+    }
     const branch = await this.branchOf(t.cwd);
     if (!branch) throw new ChangesError(409, "HEAD is detached: there is no branch to look a pull request up for", "detached");
     const r = await lookupPr(this.gh, t.cwd, branch);
@@ -232,11 +249,14 @@ export class PanelService {
         ? { lookup: "found", error: null, number: r.pr.number, url: r.pr.url, title: r.pr.title, state: r.pr.state, checks: summarize(r.pr.checks), checksState: checksState(summarize(r.pr.checks)), checkedAt: at, following: false }
         : { lookup: r.lookup, error: r.lookup === "none" ? null : r.error, number: r.lookup === "none" ? null : prev?.number ?? null, url: r.lookup === "none" ? null : prev?.url ?? null, title: r.lookup === "none" ? null : prev?.title ?? null, state: r.lookup === "none" ? null : prev?.state ?? null, checks: r.lookup === "none" ? null : prev?.checks ?? null, checksState: r.lookup === "none" ? "none" : prev?.checksState ?? "none", checkedAt: at, following: false };
     this.prs.set(id, view);
-    return { kind: "checkout", branch, pr: view };
+    return { kind: "checkout", branch, pr: view, ...this.keepChecks(id, r.lookup, r.lookup === "found" ? r.pr.checks : null) };
   }
 
-  /** The failing checks, or the unresolved review comments, as one message for this session. */
-  async prMessage(id: number, what: "checks" | "comments"): Promise<{ message: string; count: number }> {
+  /**
+   * The failing checks, or the unresolved review comments, as one message for this session.
+   * develop/fix-ui: `picks` sends only those failing checks (the ones the person ticked); absent, all of them.
+   */
+  async prMessage(id: number, what: "checks" | "comments", picks?: CheckPick[]): Promise<{ message: string; count: number }> {
     const t = this.target(id);
     const repo = t.worktreeRecord?.repo ?? t.cwd;
     const branch = t.worktreeRecord?.branch ?? (await this.branchOf(t.cwd));
@@ -246,8 +266,8 @@ export class PanelService {
     const pr: PrFound = r.pr;
     const subject = { worktreeId: t.worktreeRecord?.id ?? null, branch, path: t.cwd, number: pr.number, title: pr.title, url: pr.url };
     if (what === "checks") {
-      const failing = await failingChecks(this.gh, repo, pr.checks);
-      if (!failing.length) throw new ChangesError(409, `pull request #${pr.number} has no failing check now`, "no-failing-checks");
+      const failing = await failingChecks(this.gh, repo, pickedFailing(pr.checks, picks));
+      if (!failing.length) throw new ChangesError(409, picks ? `none of the ticked checks of pull request #${pr.number} fails now` : `pull request #${pr.number} has no failing check now`, "no-failing-checks");
       return { message: failingChecksMessage(subject, failing), count: failing.length };
     }
     const c = await reviewComments(this.gh, repo, pr.url);

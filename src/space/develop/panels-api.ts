@@ -1,4 +1,5 @@
-import { bodyFields } from "../decode.ts";
+import { array, bodyFields, decodeValue, object, optional, string } from "../decode.ts";
+import type { CheckPick } from "../worktrees/pr.ts";
 import { WorktreeError } from "../worktrees/service.ts";
 import { ChangesError, SCOPES, type Scope } from "./changes.ts";
 import { commentView } from "./comments.ts";
@@ -22,13 +23,16 @@ import { DevelopError } from "./service.ts";
  *   POST   /api/develop/sessions/:id/comments/sent        { ids } → { sent, comments }: the page sent it
  *   GET    /api/develop/sessions/:id/pr                   { kind, branch, pr }: as last looked up
  *   POST   /api/develop/sessions/:id/pr/refresh           { kind, branch, pr }: looked up now
- *   POST   /api/develop/sessions/:id/pr/message           { what: checks | comments } → { message, count }
+ *   POST   /api/develop/sessions/:id/pr/message           { what: checks | comments, checks?: [{ name, workflow? }] } → { message, count }
  *
  * A message is answered, not sent: the page sends it to the session as the person's own message is
  * sent, which is what makes it a steer while a turn runs and the next turn otherwise.
  */
 
 type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
+
+/** develop/fix-ui: the failing checks the person ticked to send. */
+const picksDecoder = array(object({ name: string, workflow: optional(string) }));
 type Routes = Record<string, Partial<Record<"GET" | "POST" | "PATCH" | "DELETE", Handler>>>;
 
 export type DevelopPanelApiOptions = {
@@ -158,7 +162,18 @@ export function createDevelopPanelRoutes(opts: DevelopPanelApiOptions): Routes {
       POST: owner(async (req, id) => {
         const b = await body(req);
         if (b.what !== "checks" && b.what !== "comments") return error(400, 'the body must be JSON { what: "checks" | "comments" }');
-        return json(await panels.prMessage(id, b.what));
+        // develop/fix-ui: `checks: [{ name, workflow? }]` sends only those failing checks (the ones ticked).
+        let picks: CheckPick[] | undefined;
+        if (b.checks !== undefined) {
+          if (b.what !== "checks") return error(400, 'checks goes with what: "checks"');
+          try {
+            picks = decodeValue(b.checks, picksDecoder, "checks");
+          } catch (e) {
+            return error(400, (e as Error).message);
+          }
+          if (!picks.length || picks.length > 200) return error(400, "checks must name 1 to 200 checks");
+        }
+        return json(await panels.prMessage(id, b.what, picks));
       }),
     },
   };
