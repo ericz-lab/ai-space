@@ -63,7 +63,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   }, [open, archived]);
   useEffect(() => {
     if (!open || developer) return;
-    getJson<{ agents: AgentInfo[] }>("/api/agents").then((d) => setDeveloper(d.agents.find((a) => a.id === DEVELOPER && !a.peer) ?? null), () => {});
+    getJson<{ agents: AgentInfo[] }>("/api/agents?develop=1").then((d) => setDeveloper(d.agents.find((a) => a.id === DEVELOPER && !a.peer) ?? null), () => {});
   }, [open]);
   // A link (`#develop=<id>`) opens its session.
   useEffect(() => {
