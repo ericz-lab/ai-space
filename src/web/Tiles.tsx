@@ -1,11 +1,12 @@
 import { type CSSProperties, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { type BlockAction, type CardAction, isImgIcon, relTime, type WidgetBlock, type WidgetInfo } from "./api.ts";
 import { appHref, useDirectHref } from "./direct.ts";
-import { type Key, localized, useLang } from "./i18n.ts";
+import { type Key, localized, useLang, type Vars } from "./i18n.ts";
 import { useAccentParam } from "./theme.ts";
 import { type BlockCtx, Blocks, type Flash, isOutdated, txt } from "./WidgetBlocks.tsx";
 import { onTabKeys } from "./Controls.tsx";
 import { blockChanges, loadView, postWidget, saveView } from "./widget-interact.ts";
+import { Spinner } from "./States.tsx";
 
 // The panel's building blocks: app and agent tiles with their hover pop-over, and widget cards.
 
@@ -139,6 +140,30 @@ export function Tile({
     >
       {inner}
     </div>
+  );
+}
+
+/**
+ * A card whose source failed: the error, and a Reload button that reads that one widget again
+ * (POST /refresh) without reloading the panel. No `onReload` (edit mode, the library, a peer's card): no button.
+ */
+export function WidgetError({ t, error, reloading, onReload }: { t: (key: Key, vars?: Vars) => string; error: string; reloading?: boolean; onReload?: () => void }) {
+  return (
+    <p className="widget-err" role="alert">
+      <span>{t("common.loadFailed", { error })}</span>
+      {onReload && (
+        <button type="button" className="linkbtn widget-reload" disabled={reloading} aria-busy={reloading || undefined} onClick={onReload}>
+          {reloading ? (
+            <>
+              <Spinner size="sm" />
+              {t("widget.reloading")}
+            </>
+          ) : (
+            t("widget.reload")
+          )}
+        </button>
+      )}
+    </p>
   );
 }
 
@@ -380,7 +405,7 @@ export function Widget({
           {!w.items.length && <p className="widget-empty">{t("widget.empty")}</p>}
         </div>
       ) : (
-        <p className="widget-err" role="alert">{t("common.loadFailed", { error: w.error })}</p>
+        <WidgetError t={t} error={w.error} reloading={refreshing} onReload={actLive ? () => void refresh() : undefined} />
       )}
       {link && !hasBlocks && (
         <a className="widget-more" href={link} target="_blank" rel="noopener noreferrer">
