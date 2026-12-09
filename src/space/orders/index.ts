@@ -3,3 +3,4 @@ export { OrdersStore } from "./store.ts";
 export { DIRECTOR_ID, OrdersService } from "./service.ts";
 export { captureHandler, createOrdersRoutes } from "./api.ts";
 export { PROPOSE_TIMEOUT_MS } from "./schedules.ts";
+export { GroupService } from "./groups.ts";

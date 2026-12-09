@@ -346,6 +346,7 @@ export class OrdersService {
     if (repeat) return { order: repeat, created: false };
     const filed = input.topicId === undefined ? undefined : this.store.topic(input.topicId);
     if (input.topicId !== undefined && !filed) throw new OrdersError(404, `unknown topic ${input.topicId}`);
+    if (filed?.kind === "group") throw new OrdersError(400, `${filed.id} is a group; write in it with POST /api/orders/groups/${filed.id}/messages`);
     const lead = await this.leadFor(input.to, filed);
     if (input.model !== undefined) this.checkModel(input.model, filed);
     // A member's order, or a scheduled one, opens its own topic: no sorting call.
@@ -411,7 +412,7 @@ export class OrdersService {
     let topic: Topic | undefined;
     if (to.topicId !== undefined) {
       topic = this.store.topic(to.topicId);
-      if (!topic) throw new OrdersError(404, `unknown topic ${to.topicId}`);
+      if (!topic || topic.kind === "group") throw new OrdersError(404, `unknown topic ${to.topicId}`);
     } else {
       const title = to.title?.trim() ?? "";
       if (!title) throw new OrdersError(400, "name the topic, or give the new topic's title");

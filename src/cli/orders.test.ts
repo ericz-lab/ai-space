@@ -49,3 +49,41 @@ describe("space orders schedule", () => {
     }
   });
 });
+
+describe("space orders group", () => {
+  const group = { id: 4, title: "Launch", state: "working", lead: "director", archived: false, messages: 3, lastActiveAt: "2026-12-08T00:00:00.000Z", members: [{ role: "director", title: "Director", status: "idle", lead: true }, { role: "engineer", title: "Engineer", status: "working", lead: false }] };
+
+  test("new sends the members and lead; ls lists the lead and who works; say writes as the person and names who answers", async () => {
+    const made = await runCli(["orders", "group", "new", "--title", "Launch", "--member", "director", "--member", "engineer"], (t) => t.scripted.reply({ status: 201, body: { ok: true, group } }), { env });
+    expect(made.code).toBe(EXIT.ok);
+    expect(made.calls[0]).toMatchObject({ method: "POST", url: "http://127.0.0.1:8711/api/orders/groups", body: { title: "Launch", members: ["director", "engineer"] } });
+    expect(made.out).toEqual([`Group #4 "Launch": director*, engineer (working)`]);
+    const ls = await runCli(["orders", "group", "ls"], (t) => t.scripted.reply({ status: 200, body: { ok: true, groups: [group] } }), { env });
+    expect(ls.out[0]).toMatch(/^ID\s+TITLE\s+STATE\s+MEMBERS\s+MESSAGES\s+ACTIVE$/);
+    expect(ls.out[1]).toMatch(/^ 4\s+Launch\s+working\s+director\*, engineer \(working\)\s+3\s+/);
+    const say = await runCli(["orders", "group", "say", "4", "@engineer", "build", "it"], (t) => t.scripted.reply({ status: 201, body: { ok: true, message: { id: 9 }, turns: ["engineer"] } }), { env });
+    expect(say.calls[0]).toMatchObject({ method: "POST", url: "http://127.0.0.1:8711/api/orders/groups/4/messages", body: { text: "@engineer build it" } });
+    expect(say.out).toEqual(["Sent; engineer will answer"]);
+  });
+
+  test("show prints the conversation; set and stop name the id", async () => {
+    const messages = [
+      { id: 1, speaker: "person", text: "hi all", status: "said", createdAt: "" },
+      { id: 2, speaker: "director", text: "Hello.", status: "done", createdAt: "" },
+      { id: 3, speaker: "space", text: "engineer", status: "held", createdAt: "" },
+      { id: 4, speaker: "engineer", text: "", status: "running", createdAt: "" },
+    ];
+    const show = await runCli(["orders", "group", "show", "4"], (t) => t.scripted.reply({ status: 200, body: { ok: true, group, messages } }), { env });
+    expect(show.out).toEqual([`Group #4 "Launch" · working · director*, engineer (working)`, "you: hi all", "director: Hello.", "-- hand-over to engineer held: write to go on", "engineer: (working)"]);
+    const set = await runCli(["orders", "group", "set", "4", "--add", "designer", "--lead", "engineer", "--archive"], (t) => t.scripted.reply({ status: 200, body: { ok: true, group: { ...group, archived: true } } }), { env });
+    expect(set.calls[0]).toMatchObject({ method: "PATCH", url: "http://127.0.0.1:8711/api/orders/groups/4", body: { add: ["designer"], lead: "engineer", archived: true } });
+    const stop = await runCli(["orders", "group", "stop", "4"], (t) => t.scripted.reply({ status: 200, body: { ok: true, stopped: true, cancelled: 2 } }), { env });
+    expect(stop.out).toEqual(["Stopped the running turn; 2 queued turns dropped"]);
+  });
+
+  test("new needs a title and two members; set needs a change; a known action", async () => {
+    for (const argv of [["new", "--member", "a", "--member", "b"], ["new", "--title", "t", "--member", "a"], ["set", "4"], ["say", "4"], ["show", "x"], ["later"]]) {
+      expect((await runCli(["orders", "group", ...argv], () => {}, { env })).code).toBe(EXIT.usage);
+    }
+  });
+});
