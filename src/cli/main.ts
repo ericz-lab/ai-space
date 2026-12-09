@@ -30,6 +30,7 @@ import { openNoun, serviceNoun, uninstallNoun, upgradeNoun } from "./service.ts"
 import { statusNoun } from "./status.ts";
 import { taskNoun } from "./task.ts";
 import { worktreeNoun } from "./worktree.ts";
+import { developNoun } from "./develop.ts";
 
 /**
  * The `space` command: nouns, then verbs (docs/cli.md).
@@ -41,7 +42,7 @@ import { worktreeNoun } from "./worktree.ts";
  * the docs and the scheduler's tasks spell keeps working.
  */
 
-export const NOUNS: Noun[] = [statusNoun, authNoun, appNoun, taskNoun, logsNoun, modelNoun, usageNoun, notifyNoun, backupNoun, chatNoun, delegateNoun, worktreeNoun, ordersNoun, pagesNoun, eventNoun, consumerNoun, peerNoun, connectionNoun, meshNoun, memoryNoun, routerNoun, apiNoun, serviceNoun, upgradeNoun, uninstallNoun, openNoun, ...lifecycleNouns, completionNoun];
+export const NOUNS: Noun[] = [statusNoun, authNoun, appNoun, taskNoun, logsNoun, modelNoun, usageNoun, notifyNoun, backupNoun, chatNoun, delegateNoun, worktreeNoun, developNoun, ordersNoun, pagesNoun, eventNoun, consumerNoun, peerNoun, connectionNoun, meshNoun, memoryNoun, routerNoun, apiNoun, serviceNoun, upgradeNoun, uninstallNoun, openNoun, ...lifecycleNouns, completionNoun];
 
 /** Older spellings of `src/index.ts`: word → noun and verb. */
 export const ALIASES: Record<string, string[]> = {
