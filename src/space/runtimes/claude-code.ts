@@ -28,9 +28,12 @@ import { assertCompletionMode, CHAT_EFFORTS, FILE_NAME_PATTERN, PERMISSION_MODES
  * prompt. `--system-prompt` replaces the prompt, `--tools ""` drops the tool
  * set, `--strict-mcp-config` drops the servers; the same prompt then costs 393
  * tokens. A call that asks for tools gets exactly those and nothing else.
- * Thinking is the other fixed cost: the CLI thinks before every answer, ten
- * times a one-line translation's tokens; a request's `thinking` cap becomes
- * `MAX_THINKING_TOKENS` in the runtime's environment, 0 turning it off.
+ * Thinking is the other fixed cost. A request's `thinking` cap becomes
+ * `MAX_THINKING_TOKENS` in the runtime's environment. Claude Code applies it
+ * only to models with a fixed thinking budget; on Opus 5.5, Sonnet 5.5,
+ * Haiku 5.5 and the Fable models it has no effect (0 included) and the effort
+ * level decides how much they think. `complete` passes no effort, so those
+ * models run at the CLI's default.
  *
  * Files (the chat service's image attachments) are opened by the CLI's Read
  * tool: the call gets `Read` among its tools and a note at the end of the

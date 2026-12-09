@@ -574,12 +574,16 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
           if (typeof body.timezone !== "string" || !isTimezone(body.timezone)) return error(400, "Agent intent requires an IANA timezone");
           skillIntent = { id: body.intentId, timezone: body.timezone };
         }
+        let stamp = "";
         if (skillIntent) {
           const intent = opts.shortcuts?.agentIntents().find((i) => i.id === skillIntent.id);
           if (!intent || !intent.enabled) return error(404, "Unknown or disabled agent intent");
           if (intent.agent !== agent.id) return error(400, "Intent belongs to a different agent");
           const context = await intentContext(intent.agent, intent.skills);
-          agent.systemPrompt = [agent.systemPrompt, `User timezone: ${skillIntent.timezone}. Request time: ${new Date().toISOString()}. Interpret relative dates in the user's timezone.`, context].filter(Boolean).join("\n\n");
+          // The request time travels with the message, not in the system prompt: a system prompt that
+          // changes every turn defeats prompt caching and restarts the conversation's live process.
+          agent.systemPrompt = [agent.systemPrompt, `User timezone: ${skillIntent.timezone}. Each message starts with its request time. Interpret relative dates in the user's timezone.`, context].filter(Boolean).join("\n\n");
+          stamp = `〔Request time: ${new Date().toISOString()}〕`;
         }
         // A chat runs where its app lives (docs/model-machines.md): another machine's runtime is that machine's agent.
         const onMachine = typeof body.model === "string" ? splitMachine(body.model) : undefined;
@@ -642,9 +646,9 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
             runtime,
             model,
             ...(trigger ? { trigger } : {}),
-            ...(changes ? { message } : {}),
+            ...(changes || stamp ? { message } : {}),
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
-            turn: { message: changes ? `${changes}\n\n${message}` : message, images, sessionId, model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: runtime.kind === "claude-code" ? agent.tools : [], cwd: agent.cwd, env },
+            turn: { message: [changes, stamp, message].filter(Boolean).join("\n\n"), images, sessionId, model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: runtime.kind === "claude-code" ? agent.tools : [], cwd: agent.cwd, env },
             onSession: (sid) => sessions.record(agent.id, sid, sessionId, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined),
           });
           if (release) runs.subscribe(run.id, run.lastSeq, { onEvent() {}, onEnd: release });
