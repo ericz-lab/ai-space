@@ -97,6 +97,8 @@ type Session = {
   capture?: SourceRef;
   /** The main display's id, once the helper said it: the one display a host that offers windows only still allows. */
   mainDisplay?: number;
+  /** The helper sends the pointer's shape and position (its `ready` said `cursor`): the viewer may draw it. */
+  cursor?: boolean;
   /** When the viewer last asked for the list, and last switched: both are bounded. */
   sourcesAt: number;
   switchedAt: number;
@@ -543,6 +545,7 @@ export class DesktopService {
       if (sw > 0 && sh > 0 && (!s.capture || typeof e.sourceReason === "string")) this.screenSize = { width: sw, height: sh };
       const at = this.offeredSources().length ? capturedOf(e) : undefined;
       if (at?.display !== undefined && (!s.capture || typeof e.sourceReason === "string")) s.mainDisplay = at.display;
+      s.cursor = e.cursor === true;
       send(s.ws, {
         type: "ready",
         id: s.id,
@@ -559,6 +562,7 @@ export class DesktopService {
         ...(sw > 0 && sh > 0 ? { sourceWidth: sw, sourceHeight: sh } : {}),
         ...(at ?? {}),
         ...(this.opts.config.udp ? { udp: { iceServers: this.opts.config.stun.map((urls) => ({ urls })) } } : {}),
+        ...(s.cursor ? { cursor: true } : {}),
       });
       this.log(`session ${s.id} ready (${e.source}, ${e.width}x${e.height}, ${s.mode})`);
     } else if (e.type === "mode" && (e.mode === "video" || e.mode === "pictures")) {
@@ -573,6 +577,9 @@ export class DesktopService {
       const reason = typeof e.reason === "string" ? clean(e.reason, 120) : "";
       this.log(`session ${s.id}: now ${at.window !== undefined ? `window ${at.window}` : `display ${at.display}`}${reason ? ` (${reason})` : ""}`);
       send(s.ws, { type: "source", ...at, width: whole(e.width), height: whole(e.height), sourceWidth: whole(e.sourceWidth), sourceHeight: whole(e.sourceHeight), ...(reason ? { reason } : {}) });
+    } else if (e.type === "cursor" || e.type === "cursorAt") {
+      const m = s.cursor ? cursorEvent(e) : undefined;
+      if (m) send(s.ws, m);
     } else if (e.type === "sources") {
       const list = boundSources(e, this.offeredSources());
       const main = list.displays.find((d) => d.main);
@@ -693,6 +700,10 @@ export class DesktopService {
         s.helper.send({ type: "source", ...to });
         return;
       }
+      case "cursor":
+        // Whether the picture carries the pointer: the viewer's to say, for a helper that can leave it out.
+        if (s.cursor) s.helper?.send({ type: "cursor", local: msg.local === true });
+        return;
       case "lock":
         // Where nothing can lock the screen, ending the session as "locked by the viewer" would be a lie.
         if (this.opts.config.viewOnly || !this.screen.canLock) return;
@@ -1010,6 +1021,37 @@ const whole = (v: unknown): number => (typeof v === "number" && Number.isFinite(
 /** A helper's string as the viewer gets it: no control characters, at most `max` characters. */
 const clean = (v: unknown, max: number): string => (typeof v === "string" ? [...v.replace(/[\u0000-\u001F\u007F-\u009F]/g, "")].slice(0, max).join("") : "");
 const sourceId = (v: unknown): number | undefined => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 0xffffffff ? v : undefined);
+
+/** The largest cursor image passed on (base64 of a PNG; a 64×64 cursor at 2x is a few kilobytes). */
+const MAX_CURSOR_IMAGE = 128 * 1024;
+
+/**
+ * The helper's `cursor` or `cursorAt` event as the viewer gets it: finite numbers in range, an id of hex
+ * digits, an image only as base64 under MAX_CURSOR_IMAGE; anything else is dropped.
+ */
+export function cursorEvent(e: Record<string, unknown>): Extract<HostMessage, { type: "cursor" | "cursorAt" }> | undefined {
+  const num = (v: unknown, lo: number, hi: number): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined);
+  if (e.type === "cursorAt") {
+    const x = num(e.x, -10, 10);
+    const y = num(e.y, -10, 10);
+    return x !== undefined && y !== undefined ? { type: "cursorAt", x, y } : undefined;
+  }
+  const id = typeof e.id === "string" && /^[0-9a-f]{1,32}$/.test(e.id) ? e.id : undefined;
+  const width = num(e.width, 0.5, 1024);
+  const height = num(e.height, 0.5, 1024);
+  const hotX = num(e.hotX, 0, 1024);
+  const hotY = num(e.hotY, 0, 1024);
+  if (!id || width === undefined || height === undefined || hotX === undefined || hotY === undefined) return undefined;
+  const out: Extract<HostMessage, { type: "cursor" }> = { type: "cursor", id, width, height, hotX, hotY };
+  const iw = num(e.imageWidth, 1, 512);
+  const ih = num(e.imageHeight, 1, 512);
+  if (typeof e.image === "string" && e.image.length <= MAX_CURSOR_IMAGE && /^[A-Za-z0-9+/]+=*$/.test(e.image) && iw && ih) {
+    out.image = e.image;
+    out.imageWidth = Math.round(iw);
+    out.imageHeight = Math.round(ih);
+  }
+  return out;
+}
 
 /** What a helper's `ready` or `source` says is captured: a display or a window, by id. */
 function capturedOf(e: Record<string, unknown>): SourceRef | undefined {

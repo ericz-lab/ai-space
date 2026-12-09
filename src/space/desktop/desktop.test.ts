@@ -10,7 +10,7 @@ import { DESKTOP_PASSPHRASE_HEADER, createDesktopRoutes } from "./api.ts";
 import { type DesktopConfig, loadDesktopConfig, parseBitrate } from "./config.ts";
 import { KIND_PICTURE, KIND_VIDEO, Reassembler, chunkFrame, codecFromAnnexB, decodeFrame, encodeFrame } from "./protocol.ts";
 import type { ScreenLock } from "./screen-lock.ts";
-import { DesktopService, type DesktopServiceOptions, REASON_TOO_LARGE, boundSources } from "./service.ts";
+import { DesktopService, type DesktopServiceOptions, REASON_TOO_LARGE, boundSources, cursorEvent } from "./service.ts";
 import { DesktopStore } from "./store.ts";
 
 // The routes a browser uses, with a fake host helper (fake_helper.ts) in place of the screen, then through a hub.
@@ -188,6 +188,21 @@ describe("config and protocol", () => {
     // Windows only: the main display stays, the way back.
     expect(boundSources(e, ["windows"]).displays.map((d) => d.id)).toEqual([1]);
     expect(boundSources({ displays: "none", windows: null }, ["displays", "windows"])).toEqual({ type: "sources", displays: [], windows: [] });
+  });
+
+  test("the helper's cursor events reach the viewer checked", () => {
+    expect(cursorEvent({ type: "cursorAt", x: 0.5, y: 1.2 })).toEqual({ type: "cursorAt", x: 0.5, y: 1.2 });
+    expect(cursorEvent({ type: "cursorAt", x: "0.5", y: 0 })).toBeUndefined();
+    expect(cursorEvent({ type: "cursorAt", x: Number.NaN, y: 0 })).toBeUndefined();
+    const shape = { type: "cursor" as const, id: "ff00", width: 19.2, height: 18.3, hotX: 9.6, hotY: 9.2 };
+    expect(cursorEvent({ ...shape, extra: "dropped" })).toEqual(shape);
+    expect(cursorEvent({ ...shape, image: "iVBORw0=", imageWidth: 46, imageHeight: 44 })).toEqual({ ...shape, image: "iVBORw0=", imageWidth: 46, imageHeight: 44 });
+    // An image that is not base64, or too big, is left out; the shape still counts.
+    expect(cursorEvent({ ...shape, image: "<svg onload=x>", imageWidth: 46, imageHeight: 44 })).toEqual(shape);
+    expect(cursorEvent({ ...shape, image: "A".repeat(200_000), imageWidth: 46, imageHeight: 44 })).toEqual(shape);
+    expect(cursorEvent({ ...shape, id: "../x" })).toBeUndefined();
+    expect(cursorEvent({ ...shape, width: 5000 })).toBeUndefined();
+    expect(cursorEvent({ ...shape, hotX: -1 })).toBeUndefined();
   });
 
   test("a frame in chunks comes back whole; a chunk that never came abandons its frame and says how many were lost", () => {
@@ -733,6 +748,51 @@ describe("a dropped viewer, a hidden page, native pixels", () => {
     expect(locks(fake.calls)).toBe(0);
     h.stop();
     expect(locks(fake.calls)).toBe(1);
+  });
+
+  test("the cursor: offered only by a helper that says so, its shape and position passed on checked", async () => {
+    writeFileSync(logFile, "");
+    const h = host(logFile, dir, { env: { FAKE_HELPER_CURSOR: "1" } });
+    try {
+      const { v } = await h.open();
+      const r = await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+      expect(r.cursor).toBe(true);
+      v.send({ type: "cursor", local: true });
+      await v.until(() => v.controls.find((c) => c.type === "cursorAt"), "cursorAt");
+      await Bun.sleep(50);
+      expect(logLines(logFile).filter((l) => l.type === "cursor")).toEqual([{ type: "cursor", local: true }]);
+      const shapes = v.controls.filter((c) => c.type === "cursor");
+      // The one with the bad id never reaches the viewer.
+      expect(shapes).toEqual([{ type: "cursor", id: "a1b2", width: 14, height: 22, hotX: 1, hotY: 1, image: expect.any(String), imageWidth: 28, imageHeight: 44 }]);
+      expect(v.controls.find((c) => c.type === "cursorAt")).toEqual({ type: "cursorAt", x: 0.25, y: 0.5 });
+      // Anything but true puts the pointer back into the picture.
+      v.send({ type: "cursor", local: "yes" });
+      await v.until(() => logLines(logFile).filter((l) => l.type === "cursor").length >= 2 || undefined, "the second cursor line");
+      expect(logLines(logFile).filter((l) => l.type === "cursor")[1]).toEqual({ type: "cursor", local: false });
+      v.ws.close();
+      await v.closed;
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a helper that does not offer the cursor is never asked, and says nothing of it", async () => {
+    writeFileSync(logFile, "");
+    const h = host(logFile, dir);
+    try {
+      const { v } = await h.open();
+      const r = await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+      expect(r).not.toHaveProperty("cursor");
+      v.send({ type: "cursor", local: true });
+      v.send({ type: "ping" });
+      await v.until(() => v.controls.find((c) => c.type === "pong"), "pong");
+      await Bun.sleep(50);
+      expect(logLines(logFile).filter((l) => l.type === "cursor")).toEqual([]);
+      v.ws.close();
+      await v.closed;
+    } finally {
+      h.stop();
+    }
   });
 
   test("the UDP path: a data channel from the viewer carries the frames in chunks, acknowledged on it; closed, back to the socket", async () => {

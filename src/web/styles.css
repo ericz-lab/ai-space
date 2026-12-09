@@ -866,6 +866,8 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 .desk-canvas { display: block; flex: none; margin: auto; touch-action: none; background: #000; transition: opacity 0.2s ease; }
 .desk-canvas.hidden { visibility: hidden; }
 .desk-canvas.input { cursor: crosshair; }
+.desk-cursor { position: absolute; left: 0; top: 0; display: none; pointer-events: none; user-select: none; z-index: 1; }
+.desk-stage.dim .desk-cursor { opacity: 0.3; }
 .desk-canvas:focus-visible { outline-offset: -2px; }
 .desk-stage.dim .desk-canvas { opacity: 0.3; }
 /* Spans the stage so the pill can take all its width; only the pill and the handle take the pointer. */

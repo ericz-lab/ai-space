@@ -6,6 +6,8 @@ import {
   PREFS_KEY,
   clipText,
   connectable,
+  cursorBox,
+  cursorCss,
   encoderName,
   fmtRate,
   isMacViewer,
@@ -241,5 +243,37 @@ describe("sources", () => {
   test("frames too large for the path are said in words and not tried again", () => {
     expect(reasonKey("frames too large for the path").key).toBe("desk.why.tooLarge");
     expect(reconnects("frames too large for the path", false)).toBe(false);
+  });
+});
+
+describe("the cursor the viewer draws", () => {
+  // A Retina arrow: 46×44 image pixels, 19.2×18.3 picture pixels with its tip at 9.6, 9.2 (a 1440-wide picture of a 3456-wide screen).
+  const arrow = { url: "data:image/png;base64,AAAA", imageWidth: 46, imageHeight: 44, width: 19.2, height: 18.3, hotX: 9.6, hotY: 9.2 };
+
+  test("the size the picture shows it at, in every scale", () => {
+    // 1:1 and fit at half size.
+    expect(cursorBox(arrow, 1)).toEqual({ w: 19.2, h: 18.3, hotX: 10, hotY: 9 });
+    const half = cursorBox(arrow, 0.75);
+    expect(half.w).toBeCloseTo(14.4);
+    expect(half.hotX).toBe(7);
+    // Fill on a big window: larger, as the picture is.
+    expect(cursorBox(arrow, 2).w).toBeCloseTo(38.4);
+  });
+
+  test("never too small to see nor larger than a browser draws", () => {
+    expect(Math.max(cursorBox(arrow, 0.1).w, cursorBox(arrow, 0.1).h)).toBeCloseTo(12);
+    expect(Math.max(cursorBox(arrow, 20).w, cursorBox(arrow, 20).h)).toBeCloseTo(96);
+    expect(cursorBox(arrow, Number.NaN).w).toBeCloseTo(19.2);
+    // The hot spot stays on the image.
+    const b = cursorBox({ width: 4, height: 4, hotX: 4, hotY: 4 }, 3);
+    expect(b.hotX).toBeLessThan(b.w);
+    expect(b.hotY).toBeLessThan(b.h);
+  });
+
+  test("a CSS cursor at the image's own resolution, with its hot spot and a fallback", () => {
+    // 46 image pixels over 19.2 CSS pixels: sharp on a 2x screen.
+    expect(cursorCss(arrow, 1)).toBe('-webkit-image-set(url("data:image/png;base64,AAAA") 2.396x) 10 9, crosshair');
+    // At half size it would be under 12 CSS pixels: held at 12, the hot spot with it.
+    expect(cursorCss(arrow, 0.5, "default")).toEndWith(" 6 6, default");
   });
 });

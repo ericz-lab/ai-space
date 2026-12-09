@@ -66,6 +66,11 @@ export type ViewerMessage =
   | ({ type: "source" } & SourceRef)
   /** An offer for the UDP path (docs/desktop.md#the-udp-path): the viewer's SDP with its candidates gathered. */
   | { type: "rtc"; sdp: string }
+  /**
+   * The viewer draws the host's pointer itself (`local`), so the host leaves it out of the picture and
+   * sends `cursor` and `cursorAt`; false puts it back into the picture. Only to a host whose `ready` says `cursor`.
+   */
+  | { type: "cursor"; local: boolean }
   | { type: "ping" };
 
 /** Host → viewer. */
@@ -92,11 +97,21 @@ export type HostMessage =
       window?: number;
       /** The host offers the video a UDP path: the STUN servers to use, from its configuration. */
       udp?: { iceServers: { urls: string }[] };
+      /** The host can leave the pointer out of the picture and send its shape and position instead (docs/desktop.md#the-cursor). */
+      cursor?: boolean;
     }
   /** The host's answer to `rtc`. */
   | { type: "rtc"; sdp: string }
   /** What carries the frames from now on; `reason` when the UDP path did not come up or was left. */
   | { type: "via"; via: "ws" | "udp"; reason?: string }
+  /**
+   * The pointer's shape, once the viewer asked for `cursor` and whenever it changes: its size and hot spot
+   * in the picture's pixels; `image` (a PNG, base64, `imageWidth` by `imageHeight` pixels) only the first
+   * time this `id` is sent, the viewer keeps it.
+   */
+  | { type: "cursor"; id: string; width: number; height: number; hotX: number; hotY: number; image?: string; imageWidth?: number; imageHeight?: number }
+  /** Where the host's pointer is, as fractions of the picture (outside 0 to 1: not on it); not sent when the viewer's own pointer message put it there. */
+  | { type: "cursorAt"; x: number; y: number }
   /** `reason`: why the host changed the mode by itself (`frames too large for the path`). */
   | { type: "mode"; mode: "video" | "pictures"; reason?: string }
   /** The host's displays and windows: windows only where it offers them; `windowsNeed: "screen"` when listing them needs Screen Recording. */

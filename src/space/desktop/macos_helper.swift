@@ -3,7 +3,7 @@
 // stream and stdin lines.
 //
 // Capture: ScreenCaptureKit (`SCStream` of a display, the main one unless asked otherwise, or of one
-// window; cursor drawn into the picture, BGRA, scaled to at most --max-width pixels). SCK delivers a
+// window; the cursor drawn into the picture unless the viewer draws it itself, BGRA, scaled to at most --max-width pixels). SCK delivers a
 // frame only when the screen changes, so a still screen sends nothing. Video: VideoToolbox H.264 (no
 // frame reordering, real time, one keyframe at the start and then only on request), its AVCC samples
 // rewritten as Annex B access units with SPS and PPS in front of every keyframe. Pictures: JPEG through
@@ -19,15 +19,18 @@
 //   kind 1, frame: 1 byte branch (1 video, 2 pictures), 1 byte flags (bit 0 keyframe), 8 bytes capture
 //           time in milliseconds (float64, big-endian), the encoded data
 //   kind 2, event: JSON ({"type":"ready",...}, {"type":"mode",...}, {"type":"source",...},
-//           {"type":"sources",...}, {"type":"error","error":...}, {"type":"closed","reason":...})
+//           {"type":"sources",...}, {"type":"cursor",...}, {"type":"cursorAt",...},
+//           {"type":"error","error":...}, {"type":"closed","reason":...})
 // stdin: JSON lines: pointer {x,y,buttons}, wheel {dx,dy}, key {code,key,down}, text {text},
-//   mode {mode}, bitrate {kbps}, fps {fps}, source {display} or {window}, sources, hold, go, keyframe,
-//   quit. Anything else is ignored.
+//   mode {mode}, bitrate {kbps}, fps {fps}, source {display} or {window}, sources, cursor {local}, hold,
+//   go, keyframe, quit. Anything else is ignored.
 //
 // Flags: --token-file (accepted, unused), --mode video|pictures, --encoder (ignored), --max-width N,
 // --fps N, --bitrate KBPS, --view-only, --pictures-max-width N (pictures only: the JPEG is scaled to
 // at most this width), --display ID, --window ID; --test-pattern (synthetic frames
-// instead of the screen, no permission needed, no input injected), --fake-sources (with
+// instead of the screen, no permission needed, no input injected; a drawn cursor stands in for the
+// system's), --test-input (with --test-pattern: say input is on and move that cursor by the pointer
+// messages, injecting nothing), --fake-sources (with
 // --test-pattern: two displays and two windows to switch between); --probe (one JSON line with the
 // permission answers and the main display, no prompts); --list-sources (one JSON line: the displays
 // and windows, no prompts); --request-permissions (ask macOS for what is missing, then exit).
@@ -173,6 +176,7 @@ struct Options {
   var viewOnly = false
   var testPattern = false
   var fakeSources = false
+  var testInput = false
   var probe = false
   var listSources = false
   var requestPermissions = false
@@ -208,6 +212,7 @@ func parseArgs() -> Options {
     case "--window": o.target = .window(UInt32(int(a, 0, Int(UInt32.max))))
     case "--test-pattern": o.testPattern = true
     case "--fake-sources": o.fakeSources = true
+    case "--test-input": o.testInput = true
     case "--probe": o.probe = true
     case "--list-sources": o.listSources = true
     case "--request-permissions": o.requestPermissions = true
@@ -610,6 +615,8 @@ protocol CaptureSource: AnyObject {
   func switchTo(_ target: Target, reason: String?)
   /// The displays and windows, as the `sources` event.
   func listSources(_ done: @escaping ([String: Any]) -> Void)
+  /// Draw the cursor into the picture, or leave it out because the viewer draws it.
+  func setCursorShown(_ shown: Bool)
 }
 
 /// Everything here runs on `work`, one serial queue: captured frames, the test pattern's timer and
@@ -799,11 +806,210 @@ final class Pipeline {
       if let t = Target.from(m) { source?.switchTo(t, reason: nil) }
     case "sources":
       source?.listSources { answer in event(answer) }
+    case "cursor":
+      guard let local = m["local"] as? Bool, local != cursorLocal else { break }
+      cursorLocal = local
+      source?.setCursorShown(!local)
+      DispatchQueue.main.async { cursorWatch.set(local: local) }
     default:
       break
     }
   }
 }
+
+// MARK: - the cursor, for a viewer that draws it itself
+
+/// The viewer draws the pointer itself (docs/desktop.md#the-cursor): the capture leaves it out and the
+/// helper sends its shape and position as events. Set by `cursor` on stdin; read by the stream's settings.
+var cursorLocal = false
+
+/// The area the picture shows, in global display points: the display's bounds, or the window's frame as
+/// it is now (it may have moved).
+func captureRegion(_ t: Target) -> CGRect {
+  switch t {
+  case .display(let id):
+    let b = CGDisplayBounds(id)
+    return b.isEmpty ? CGDisplayBounds(CGMainDisplayID()) : b
+  case .window(let id):
+    return liveWindow(id)?.frame ?? CGDisplayBounds(CGMainDisplayID())
+  }
+}
+
+let injectedLock = NSLock()
+/// The last pointer position the viewer sent, as fractions of the picture, and when (system uptime):
+/// the cursor got there because the viewer put it there, so its position is not echoed back.
+var injectedAt: (x: Double, y: Double, at: Double) = (-1, -1, 0)
+
+func noteInjected(_ m: [String: Any]) {
+  let x = min(max((m["x"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
+  let y = min(max((m["y"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
+  injectedLock.lock()
+  injectedAt = (x, y, ProcessInfo.processInfo.systemUptime)
+  injectedLock.unlock()
+}
+
+func readInjected() -> (x: Double, y: Double, at: Double) {
+  injectedLock.lock()
+  defer { injectedLock.unlock() }
+  return injectedAt
+}
+
+/// A cursor image drawn at `scale` pixels per point: its pixels, its size and hot spot in points.
+struct CursorShape {
+  let image: CGImage
+  /// A hash of the pixels and the hot spot: the same cursor gets the same id.
+  let id: String
+  let pointSize: CGSize
+  let hotSpot: CGPoint
+}
+
+func drawShape(pointSize: CGSize, hotSpot: CGPoint, scale: Double, _ draw: (CGContext) -> Void) -> CursorShape? {
+  let pw = Int((pointSize.width * scale).rounded(.up))
+  let ph = Int((pointSize.height * scale).rounded(.up))
+  guard pw > 0, ph > 0, pw <= 256, ph <= 256,
+    let ctx = CGContext(
+      data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: pw * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+  else { return nil }
+  ctx.interpolationQuality = .high
+  ctx.scaleBy(x: scale, y: scale)
+  draw(ctx)
+  guard let data = ctx.data, let image = ctx.makeImage() else { return nil }
+  var h = Hasher()
+  h.combine(bytes: UnsafeRawBufferPointer(start: data, count: pw * ph * 4))
+  h.combine(Int(hotSpot.x * 8))
+  h.combine(Int(hotSpot.y * 8))
+  h.combine(Int(pointSize.width * 8))
+  let id = String(UInt64(bitPattern: Int64(h.finalize())), radix: 16)
+  return CursorShape(image: image, id: id, pointSize: pointSize, hotSpot: hotSpot)
+}
+
+/// The cursor macOS shows now (whichever app set it), drawn at `scale` pixels per point.
+func systemShape(scale: Double) -> CursorShape? {
+  guard let c = NSCursor.currentSystem else { return nil }
+  let img = c.image
+  let size = img.size
+  return drawShape(pointSize: size, hotSpot: c.hotSpot, scale: scale) { ctx in
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+    img.draw(in: NSRect(origin: .zero, size: size))
+    NSGraphicsContext.restoreGraphicsState()
+  }
+}
+
+/// The test pattern's stand-in: an arrow over the left half of the picture, an I-beam over the right.
+func testShape(ibeam: Bool, scale: Double) -> CursorShape? {
+  if ibeam {
+    return drawShape(pointSize: CGSize(width: 9, height: 18), hotSpot: CGPoint(x: 4.5, y: 9), scale: scale) { ctx in
+      ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+      ctx.fill(CGRect(x: 4, y: 1, width: 1, height: 16))
+      ctx.fill(CGRect(x: 1, y: 0, width: 7, height: 1.5))
+      ctx.fill(CGRect(x: 1, y: 16.5, width: 7, height: 1.5))
+    }
+  }
+  return drawShape(pointSize: CGSize(width: 14, height: 22), hotSpot: CGPoint(x: 1, y: 1), scale: scale) { ctx in
+    // CoreGraphics' origin is the bottom left: the tip at the top left.
+    let path = CGMutablePath()
+    path.addLines(between: [
+      CGPoint(x: 1, y: 21), CGPoint(x: 1, y: 4), CGPoint(x: 5, y: 8), CGPoint(x: 8, y: 1), CGPoint(x: 10.5, y: 2),
+      CGPoint(x: 7.5, y: 9), CGPoint(x: 13, y: 9),
+    ])
+    path.closeSubpath()
+    ctx.addPath(path)
+    ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+    ctx.setStrokeColor(CGColor(gray: 1, alpha: 1))
+    ctx.setLineWidth(1.2)
+    ctx.drawPath(using: .fillStroke)
+  }
+}
+
+func pngData(_ image: CGImage) -> Data? {
+  let out = NSMutableData()
+  guard let dest = CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil) else { return nil }
+  CGImageDestinationAddImage(dest, image, nil)
+  return CGImageDestinationFinalize(dest) ? out as Data : nil
+}
+
+/// While the viewer draws the cursor: 30 times a second, on the main queue, the cursor's shape (sent
+/// when it changes, its image only the first time) and its position (sent when it moves, unless the
+/// viewer's own pointer message put it there).
+final class CursorWatch {
+  var timer: DispatchSourceTimer?
+  /// The shape and size the viewer was last told, and the ids whose image it already has.
+  var told = ""
+  var sentImages = Set<String>()
+  var lastAt: (x: Double, y: Double)?
+  var phase = 0.0
+
+  func set(local: Bool) {
+    timer?.cancel()
+    timer = nil
+    told = ""
+    lastAt = nil
+    guard local else { return }
+    let t = DispatchSource.makeTimerSource(queue: .main)
+    t.schedule(deadline: .now(), repeating: 1.0 / 30)
+    t.setEventHandler { [weak self] in self?.tick() }
+    t.resume()
+    timer = t
+  }
+
+  func tick() {
+    let pictureWidth = Double(pipeline.width)
+    let sourceWidth = Double(pipeline.sourceWidth)
+    var fx: Double
+    var fy: Double
+    /// Points across the picture, and the shape drawn at the source's own pixels per point.
+    var pointsWide: Double
+    var shape: CursorShape?
+    if opts.testPattern {
+      let inj = readInjected()
+      if inj.at > 0 {
+        (fx, fy) = (inj.x, inj.y)
+      } else {
+        phase += 1.0 / 30
+        (fx, fy) = (0.5 + 0.3 * cos(phase), 0.5 + 0.3 * sin(phase))
+      }
+      pointsWide = sourceWidth
+      shape = testShape(ibeam: fx > 0.5, scale: 1)
+    } else {
+      let region = captureRegion(readTarget().0)
+      guard region.width > 0, region.height > 0, let loc = CGEvent(source: nil)?.location else { return }
+      fx = (loc.x - region.minX) / region.width
+      fy = (loc.y - region.minY) / region.height
+      pointsWide = region.width
+      shape = systemShape(scale: max(1, sourceWidth / region.width))
+    }
+    guard pointsWide > 0, pictureWidth > 0 else { return }
+    let perPoint = pictureWidth / pointsWide
+    if let shape {
+      let key = "\(shape.id)@\(Int(perPoint * 1000))"
+      if key != told, let png = sentImages.contains(shape.id) ? Data() : pngData(shape.image) {
+        told = key
+        let r = { (v: Double) in (v * 10).rounded() / 10 }
+        var e: [String: Any] = [
+          "type": "cursor", "id": shape.id, "width": r(shape.pointSize.width * perPoint), "height": r(shape.pointSize.height * perPoint),
+          "hotX": r(shape.hotSpot.x * perPoint), "hotY": r(shape.hotSpot.y * perPoint),
+        ]
+        if !png.isEmpty {
+          e["image"] = png.base64EncodedString()
+          e["imageWidth"] = shape.image.width
+          e["imageHeight"] = shape.image.height
+          sentImages.insert(shape.id)
+        }
+        event(e)
+      }
+    }
+    if let last = lastAt, abs(last.x - fx) < 0.0002, abs(last.y - fy) < 0.0002 { return }
+    lastAt = (fx, fy)
+    let inj = readInjected()
+    if ProcessInfo.processInfo.systemUptime - inj.at < 2, abs(inj.x - fx) < 0.003, abs(inj.y - fy) < 0.003 { return }
+    let r4 = { (v: Double) in (v * 10000).rounded() / 10000 }
+    event(["type": "cursorAt", "x": r4(fx), "y": r4(fy)])
+  }
+}
+
+let cursorWatch = CursorWatch()
 
 // MARK: - input
 
@@ -909,20 +1115,8 @@ final class Input {
     raiseWindow(id)
   }
 
-  /// The area the picture shows, in global display points: the display's bounds, or the window's frame
-  /// as it is now (it may have moved).
-  func region() -> CGRect {
-    switch readTarget().0 {
-    case .display(let id):
-      let b = CGDisplayBounds(id)
-      return b.isEmpty ? CGDisplayBounds(CGMainDisplayID()) : b
-    case .window(let id):
-      return liveWindow(id)?.frame ?? CGDisplayBounds(CGMainDisplayID())
-    }
-  }
-
   func point(_ m: [String: Any]) -> CGPoint {
-    let b = region()
+    let b = captureRegion(readTarget().0)
     let fx = min(max((m["x"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
     let fy = min(max((m["y"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
     return CGPoint(x: b.minX + min(fx * b.width, b.width - 1), y: b.minY + min(fy * b.height, b.height - 1))
@@ -958,6 +1152,7 @@ final class Input {
       }
     }
     lastPoint = p
+    noteInjected(m)
     for (bit, b, down, up, _) in Input.buttonBits where (next ^ buttons) & bit != 0 {
       if next & bit != 0 {
         let now = ProcessInfo.processInfo.systemUptime
@@ -1132,14 +1327,7 @@ final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, CaptureSou
         return
       }
       let (sw, sh) = pictureSize(w, h, self.pipeline.maxWidth)
-      let cfg = SCStreamConfiguration()
-      cfg.width = sw
-      cfg.height = sh
-      cfg.pixelFormat = kCVPixelFormatType_32BGRA
-      cfg.colorSpaceName = CGColorSpace.sRGB
-      cfg.showsCursor = true
-      cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(self.fps))
-      cfg.queueDepth = 4
+      let cfg = self.configuration(width: sw, height: sh)
       let old = self.stream
       self.stream = nil
       old?.stopCapture { _ in }
@@ -1201,20 +1389,33 @@ final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, CaptureSou
     switchTo(.display(CGMainDisplayID()), reason: reason)
   }
 
+  /// The stream's settings: the picture's size, the frame rate, and the cursor drawn in unless the
+  /// viewer draws it (`cursor` with `local`).
+  func configuration(width: Int, height: Int) -> SCStreamConfiguration {
+    let cfg = SCStreamConfiguration()
+    cfg.width = width
+    cfg.height = height
+    cfg.pixelFormat = kCVPixelFormatType_32BGRA
+    cfg.colorSpaceName = CGColorSpace.sRGB
+    cfg.showsCursor = !cursorLocal
+    cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
+    cfg.queueDepth = 4
+    return cfg
+  }
+
   func setFps(_ fps: Int) {
     self.fps = fps
     guard let stream else { return }
-    let cfg = SCStreamConfiguration()
-    cfg.width = pipeline.width
-    cfg.height = pipeline.height
-    cfg.pixelFormat = kCVPixelFormatType_32BGRA
-    cfg.colorSpaceName = CGColorSpace.sRGB
-    cfg.showsCursor = true
-    cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
-    cfg.queueDepth = 4
     // The pipeline drops by time as well, so a refusal here only costs some wasted captures.
-    stream.updateConfiguration(cfg) { error in
+    stream.updateConfiguration(configuration(width: pipeline.width, height: pipeline.height)) { error in
       if let error { diag("the frame rate was not changed on the stream: \(error.localizedDescription)") }
+    }
+  }
+
+  func setCursorShown(_ shown: Bool) {
+    guard let stream else { return }
+    stream.updateConfiguration(configuration(width: pipeline.width, height: pipeline.height)) { error in
+      if let error { diag("the cursor was not \(shown ? "shown" : "hidden") on the stream: \(error.localizedDescription)") }
     }
   }
 
@@ -1309,6 +1510,9 @@ final class TestPattern: CaptureSource {
   }
 
   func setFps(_ fps: Int) { start(fps: fps) }
+
+  /// The pattern draws no cursor of its own: nothing to hide.
+  func setCursorShown(_ shown: Bool) {}
 
   func switchTo(_ target: Target, reason: String?) {
     closer?.cancel()
@@ -1492,9 +1696,11 @@ func announce(_ reason: String?) {
   var ready: [String: Any] = [
     "type": "ready", "mode": pipeline.mode, "width": pipeline.width, "height": pipeline.height,
     "sourceWidth": pipeline.sourceWidth, "sourceHeight": pipeline.sourceHeight,
-    "encoder": pipeline.encoder != nil ? "videotoolbox" : NSNull(), "modes": pipeline.modes, "input": input != nil,
+    "encoder": pipeline.encoder != nil ? "videotoolbox" : NSNull(), "modes": pipeline.modes, "input": input != nil || (opts.testPattern && opts.testInput),
     "source": opts.testPattern ? "test-pattern" : "screencapturekit", "identity": identity,
     "profile": pipeline.encoder?.profile ?? NSNull(),
+    // The cursor's shape and position as events, for a viewer that draws it itself (`cursor`).
+    "cursor": true,
   ]
   ready.merge(pipeline.target.json) { a, _ in a }
   if let reason { ready["sourceReason"] = reason }
@@ -1516,7 +1722,11 @@ func startStdin() {
       case "quit":
         finish(0)
       case "pointer", "wheel", "key", "text":
-        if let inp = input { inp.queue.async { inp.handle(m) } }
+        if let inp = input {
+          inp.queue.async { inp.handle(m) }
+        } else if opts.testPattern && opts.testInput && type == "pointer" {
+          noteInjected(m)
+        }
       default:
         pipeline.work.async { pipeline.control(m) }
       }

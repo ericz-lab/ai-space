@@ -16,6 +16,7 @@ import {
   SCALES,
   SPECIAL_KEYS,
   connectable,
+  cursorCss,
   displayHint,
   encoderName,
   fmtRate,
@@ -340,6 +341,8 @@ export type SessionProps = {
   /** The picture's size (kept through a reconnection), null before the first one. */
   picture: { w: number; h: number } | null;
   canvasRef: RefObject<HTMLCanvasElement | null>;
+  /** The image the player moves to the host's pointer (docs/desktop.md#the-cursor). */
+  cursorRef?: RefObject<HTMLImageElement | null>;
   rootRef?: RefObject<HTMLDivElement | null>;
   prefs: Prefs;
   onPrefs: (p: Prefs) => void;
@@ -369,7 +372,7 @@ export type SessionProps = {
   initialCollapsed?: boolean;
 };
 
-/** A cursor of a small ring: the host draws its own pointer into the picture, so ours only marks the spot. */
+/** A cursor of a small ring, for a host that draws its own pointer into the picture: ours only marks the spot. */
 const DOT_CURSOR = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><circle cx="6" cy="6" r="3.2" fill="#fff" stroke="#000" stroke-opacity=".55" stroke-width="1.4"/></svg>')}") 6 6, crosshair`;
 
 export function DesktopSession(p: SessionProps) {
@@ -454,6 +457,9 @@ export function DesktopSession(p: SessionProps) {
           .join(" · ")
       : "";
   const hint = inputAllowed && !!info?.drawn && !focused && !p.overlay && !menu;
+  // The host's own pointer shape at the viewer's pointer, sized as the picture shows it; the ring until
+  // the first shape comes, and for a host that draws the pointer into the picture.
+  const cursor = inputAllowed ? (info.shape && info.width && size ? cursorCss(info.shape, size.w / info.width) : DOT_CURSOR) : undefined;
 
   return (
     <div ref={rootRef} className={`desk-session${p.fullscreen ? " fs" : ""}`} onPointerMove={onPointerMove}>
@@ -461,12 +467,13 @@ export function DesktopSession(p: SessionProps) {
         <canvas
           ref={p.canvasRef}
           className={`desk-canvas${showPicture ? "" : " hidden"}${inputAllowed ? " input" : ""}${focused ? " focused" : ""}`}
-          style={size ? { width: `${size.w}px`, height: `${size.h}px`, ...(inputAllowed ? { cursor: DOT_CURSOR } : {}) } : undefined}
+          style={size ? { width: `${size.w}px`, height: `${size.h}px`, ...(cursor ? { cursor } : {}) } : undefined}
           tabIndex={0}
           aria-label={t("desk.screenOf", { name })}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
         />
+        <img ref={p.cursorRef} className="desk-cursor" alt="" aria-hidden="true" draggable={false} />
       </div>
       {!p.overlay && (open || p.reconnecting) && (
         <DesktopToolbar

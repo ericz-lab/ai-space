@@ -224,6 +224,41 @@ export function pictureSize(stage: { w: number; h: number }, pic: { w: number; h
   return { w: Math.max(1, Math.floor(pic.w * k)), h: Math.max(1, Math.floor(pic.h * k)) };
 }
 
+// ---------------------------------------------------------------- the cursor
+
+/**
+ * The host's pointer as the viewer draws it (docs/desktop.md#the-cursor): a PNG of `imageWidth` by
+ * `imageHeight` pixels, shown `width` by `height` picture pixels with its hot spot at `hotX`, `hotY`.
+ */
+export type CursorShape = { url: string; imageWidth: number; imageHeight: number; width: number; height: number; hotX: number; hotY: number };
+
+/** The smallest and largest a drawn cursor gets, in CSS pixels (a browser ignores a CSS cursor over 128). */
+const CURSOR_MIN = 12;
+const CURSOR_MAX = 96;
+
+/**
+ * The cursor's CSS size and hot spot at `k` CSS pixels per picture pixel: the size it has in the picture,
+ * so it matches what the host shows in every scale, but never under CURSOR_MIN nor over CURSOR_MAX.
+ */
+export function cursorBox(shape: Pick<CursorShape, "width" | "height" | "hotX" | "hotY">, k: number): { w: number; h: number; hotX: number; hotY: number } {
+  const big = Math.max(shape.width, shape.height, 0.5);
+  const s = Math.min(Math.max(Number.isFinite(k) && k > 0 ? k : 1, CURSOR_MIN / big), CURSOR_MAX / big);
+  const w = shape.width * s;
+  const h = shape.height * s;
+  return { w, h, hotX: Math.min(Math.round(shape.hotX * s), Math.max(0, Math.ceil(w) - 1)), hotY: Math.min(Math.round(shape.hotY * s), Math.max(0, Math.ceil(h) - 1)) };
+}
+
+/**
+ * The CSS `cursor` that draws the host's shape at the viewer's own pointer, so it moves with the hand at
+ * once: the PNG at the resolution that makes it `cursorBox` wide (sharp on a HiDPI screen), its hot spot,
+ * and `fallback` for a browser that refuses the image.
+ */
+export function cursorCss(shape: CursorShape, k: number, fallback = "crosshair"): string {
+  const b = cursorBox(shape, k);
+  const res = Math.round((shape.imageWidth / Math.max(b.w, 0.5)) * 1000) / 1000;
+  return `-webkit-image-set(url("${shape.url}") ${res}x) ${b.hotX} ${b.hotY}, ${fallback}`;
+}
+
 // ---------------------------------------------------------------- sources
 
 /** The program a Mac host's grants go to: its status's, else `bun`, which an older host's helper ran under. */

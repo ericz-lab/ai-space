@@ -1,5 +1,5 @@
 import { KIND_PICTURE, KIND_VIDEO, type HostMessage, type Quality, Reassembler, type SourceRef, type ViewerMessage, codecFromAnnexB, decodeFrame } from "../space/desktop/protocol.ts";
-import { clipText, mapKeyCode } from "./desktop-rules.ts";
+import { type CursorShape, clipText, cursorBox, mapKeyCode } from "./desktop-rules.ts";
 
 /**
  * The desktop viewer without React (docs/desktop.md#the-viewer): one socket, one canvas.
@@ -19,7 +19,14 @@ import { clipText, mapKeyCode } from "./desktop-rules.ts";
  * takes the host's answer. The host says with `via` which path carries the frames; frames come in chunks on
  * the channel, and a frame that never arrived whole on it is a broken chain for video (a keyframe is asked
  * for). Acknowledgements go back on the path the frames came on. The socket stays the fallback: the host
- * moves the frames back to it by itself, and a frame older than the last one drawn is dropped.
+ * moves the frames back to it by itself, and a frame older than the last one drawn is dropped. Cursor
+ * messages stay on the socket.
+ *
+ * The cursor (docs/desktop.md#the-cursor): a host whose `ready` says `cursor` is asked to leave the
+ * pointer out of the picture and send its shape and position. The shape becomes the canvas's CSS cursor
+ * (`info.shape`, drawn by the page at the viewer's own pointer, without a round trip); the host's
+ * position moves `cursorEl` (an image over the canvas) when the viewer is not steering: view only, the
+ * pointer outside the canvas, or the host's pointer moved by someone else since the viewer last moved.
  *
  * Sources (docs/desktop.md#sources): the host's list and the current source are kept in `info`; a
  * switch changes the picture's size, so the next keyframe sets the decoder up afresh and the canvas
@@ -76,12 +83,19 @@ export type PlayerInfo = {
   viaReason?: string;
   /** The UDP path's pair of addresses, once connected ("192.168.1.9:53120 ⇄ 192.168.1.5:61234"). */
   udpRoute?: string;
+  /** The host leaves the pointer out of the picture and sends its shape and position. */
+  cursor?: boolean;
+  /** The host's pointer shape now, once it sent one. */
+  shape?: CursorShape;
 };
 
 /** How long the data channel keeps trying to deliver a message before giving it up. */
 const UDP_LIFETIME_MS = 300;
 /** How long the player waits for its own candidates before it offers what it has. */
 const GATHER_MS = 1500;
+
+/** A position the host reports less than this after the viewer's own pointer message is taken as old news. */
+const STALE_AFTER_LOCAL_MS = 250;
 
 const MAX_DECODE_QUEUE = 4;
 
@@ -112,15 +126,24 @@ export class DesktopPlayer {
   private chunks = new Reassembler();
   /** The newest frame number seen on either path: an older one (still on its way on the path left) is dropped. */
   private newest = 0;
+  /** Cursor images by the host's id: each comes once. */
+  private shapes = new Map<string, { url: string; imageWidth: number; imageHeight: number }>();
+  /** Where the host's pointer is: reported by the host, or put there by this viewer (`own`). */
+  private hostAt: { x: number; y: number; at: number; own: boolean } | undefined;
+  /** When this viewer last moved the host's pointer, and whether its own pointer is over the canvas. */
+  private localAt = 0;
+  private inside = false;
+  private readonly cursorEl: HTMLImageElement | null;
 
   constructor(
     private readonly ws: WebSocket,
     private readonly canvas: HTMLCanvasElement,
     private readonly onInfo: (info: PlayerInfo) => void,
-    opts: { viewOnly?: boolean; metaAsCtrl?: boolean } = {},
+    opts: { viewOnly?: boolean; metaAsCtrl?: boolean; cursorEl?: HTMLImageElement | null } = {},
   ) {
     this.viewOnly = opts.viewOnly === true;
     this.metaAsCtrl = opts.metaAsCtrl === true;
+    this.cursorEl = opts.cursorEl ?? null;
     this.ctx = canvas.getContext("2d", { alpha: false });
     ws.binaryType = "arraybuffer";
     ws.onopen = () => {
@@ -165,6 +188,7 @@ export class DesktopPlayer {
   setViewOnly(on: boolean): void {
     if (on) this.releaseKeys();
     this.viewOnly = on;
+    this.placeCursor();
   }
 
   /** Send the Command keys as the Control keys (a Mac viewer on a Linux or Windows host). */
@@ -215,6 +239,7 @@ export class DesktopPlayer {
     }
     this.pc = undefined;
     this.dc = undefined;
+    if (this.cursorEl) this.cursorEl.style.display = "none";
     cancelAnimationFrame(this.raf);
     try {
       if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
@@ -252,6 +277,11 @@ export class DesktopPlayer {
       });
       this.update({ via: "ws" });
       if (m.udp) void this.offerUdp(m.udp.iceServers);
+      // The host can leave its pointer out of the picture: this viewer draws it.
+      if (m.cursor === true) {
+        this.update({ cursor: true });
+        this.send({ type: "cursor", local: true });
+      }
       // A browser that cannot decode video watches pictures.
       if (m.mode === "video" && !canDecodeVideo() && m.modes.includes("pictures")) this.setMode("pictures");
     } else if (m.type === "mode") {
@@ -277,6 +307,15 @@ export class DesktopPlayer {
       this.update({ via: m.via, viaReason: m.reason, ...(m.via === "ws" ? { udpRoute: undefined } : {}) });
     } else if (m.type === "sources") {
       this.update({ sources: m, sourcesAt: performance.now() });
+    } else if (m.type === "cursor") {
+      if (m.image && m.imageWidth && m.imageHeight && !this.shapes.has(m.id)) this.shapes.set(m.id, { url: `data:image/png;base64,${m.image}`, imageWidth: m.imageWidth, imageHeight: m.imageHeight });
+      const img = this.shapes.get(m.id);
+      if (!img) return;
+      this.update({ shape: { ...img, width: m.width, height: m.height, hotX: m.hotX, hotY: m.hotY } });
+      this.placeCursor();
+    } else if (m.type === "cursorAt") {
+      this.hostAt = { x: m.x, y: m.y, at: performance.now(), own: false };
+      this.placeCursor();
     } else if (m.type === "stats") {
       const now = performance.now();
       const drawnFps = this.drawnSince ? Math.round((this.drawn * 1000) / Math.max(1, now - this.drawnSince)) : undefined;
@@ -453,7 +492,39 @@ export class DesktopPlayer {
     }
     this.ctx.drawImage(src, 0, 0, w, h);
     this.drawn++;
-    if (resized || !this.info.drawn) this.update({ drawn: true, frameWidth: w, frameHeight: h });
+    if (resized || !this.info.drawn) {
+      this.update({ drawn: true, frameWidth: w, frameHeight: h });
+      this.placeCursor();
+    }
+  }
+
+  /**
+   * The host's pointer drawn over the canvas at the host's position, when the viewer is not the one
+   * steering it: view only, its own pointer outside the canvas, or someone at the host moved it since.
+   * While the viewer steers, the canvas's CSS cursor is the pointer and this image stays hidden.
+   */
+  private placeCursor(): void {
+    const el = this.cursorEl;
+    if (!el) return;
+    const s = this.info.shape;
+    const at = this.hostAt;
+    const stage = this.canvas.parentElement;
+    const steering = this.usable() && this.inside && (!at || at.own || at.at < this.localAt + STALE_AFTER_LOCAL_MS);
+    if (!s || !at || !stage || !this.info.drawn || !this.info.width || steering || at.x < 0 || at.x > 1 || at.y < 0 || at.y > 1) {
+      el.style.display = "none";
+      return;
+    }
+    const r = this.canvas.getBoundingClientRect();
+    const sr = stage.getBoundingClientRect();
+    const b = cursorBox(s, r.width / this.info.width);
+    if (el.getAttribute("src") !== s.url) el.setAttribute("src", s.url);
+    el.style.width = `${b.w}px`;
+    el.style.height = `${b.h}px`;
+    // In the stage's scrolled content, so it scrolls with the picture at 1:1.
+    const left = r.left - sr.left - stage.clientLeft + stage.scrollLeft + at.x * r.width - b.hotX;
+    const top = r.top - sr.top - stage.clientTop + stage.scrollTop + at.y * r.height - b.hotY;
+    el.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+    el.style.display = "block";
   }
 
   // ---------------------------------------------------------------- input
@@ -471,14 +542,35 @@ export class DesktopPlayer {
     };
     const usable = () => this.usable();
 
+    // Where the viewer put the host's pointer: the host does not report it back.
+    const moved = (p: { x: number; y: number }) => {
+      this.localAt = performance.now();
+      this.hostAt = { ...p, at: this.localAt, own: true };
+    };
+    on("pointerenter", () => {
+      this.inside = true;
+      this.placeCursor();
+    });
+    on("pointerleave", () => {
+      this.inside = false;
+      this.placeCursor();
+    });
     on("pointermove", (e) => {
+      if (!this.inside) {
+        this.inside = true;
+        this.placeCursor();
+      }
       if (!usable()) return;
       // Coalesced to one message per animation frame.
       this.moveQueued = { ...this.point(e), buttons: e.buttons };
       if (!this.raf)
         this.raf = requestAnimationFrame(() => {
           this.raf = 0;
-          if (this.moveQueued) this.send({ type: "pointer", ...this.moveQueued });
+          if (this.moveQueued) {
+            this.send({ type: "pointer", ...this.moveQueued });
+            moved(this.moveQueued);
+            this.placeCursor();
+          }
           this.moveQueued = undefined;
         });
     });
@@ -488,7 +580,10 @@ export class DesktopPlayer {
       c.focus();
       if (e.type === "pointerdown") c.setPointerCapture?.(e.pointerId);
       this.moveQueued = undefined;
-      this.send({ type: "pointer", ...this.point(e), buttons: e.buttons });
+      const p = this.point(e);
+      this.send({ type: "pointer", ...p, buttons: e.buttons });
+      moved(p);
+      this.placeCursor();
     };
     on("pointerdown", button);
     on("pointerup", button);
@@ -525,6 +620,12 @@ export class DesktopPlayer {
     // The page going away is a deliberate leave too (best effort: the socket may already be gone).
     const onPageHide = () => this.close();
     if (typeof document === "undefined" || typeof window === "undefined") return;
+    // A new scale or window size moves the picture under the host's pointer.
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(() => this.placeCursor());
+      ro.observe(c);
+      this.detach.push(() => ro.disconnect());
+    }
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", onPageHide);
     this.detach.push(() => {
