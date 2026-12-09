@@ -419,7 +419,7 @@ The panel probes `GET 127.0.0.1:<port><service.health>` (two-second timeout), ca
 | `GET /api/agents/:app/:agent/sessions[/:sid]` | recent sessions (each with its fork `parent` and whether it is `forkable`), restored transcript |
 | `GET /api/sessions/search?q=` | messages of every agent's sessions holding the words, with where they are ([sessions.md](sessions.md#search)) |
 | `POST /api/agents/cards/state`, `POST /api/agents/cards/action` | a chat card's current items and its Undo ([chat-cards.md](chat-cards.md)) |
-| `GET /api/inbox`, `POST /api/inbox/mark`, `POST /api/inbox/read-all`, `POST /api/inbox/quiet` | the inbox: threads with read and done state, changing it, and apps set to alerts only ([notify.md](notify.md#inbox)) |
+| `GET /api/inbox`, `GET /api/inbox/watch`, `POST /api/inbox/mark`, `POST /api/inbox/read-all`, `POST /api/inbox/quiet` | the inbox: threads with read and done state, changing it, and apps set to alerts only ([notify.md](notify.md#inbox)) |
 | `GET /api/inbox/thread`, `POST /api/inbox/reply`, `POST /api/inbox/answer`, `POST /api/inbox/action` | a thread's reply target, a reply, an answer to what it waits on, a declared action ([notify.md](notify.md#replying-from-the-inbox)) |
 | `GET /api/peers`, `PATCH`/`DELETE /api/peers/:peer/apps/:app`, `/api/peers/:peer/…` | peer machines, hub-side hide, forwarded uninstall/icon/embed/chat/sessions ([peers.md](peers.md)) |
 | `GET /api/terminal`, `POST /api/terminal/sessions`, `DELETE /api/terminal/sessions/:id`, `GET /api/terminal/ws`, `/api/peers/:peer/terminal/…` | the web terminal: status and machines, open a session (one-time ticket), end one, the session socket; the same on a peer, forwarded and bridged ([terminal.md](terminal.md)) |

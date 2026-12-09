@@ -323,3 +323,29 @@ describe("replying from the inbox", () => {
     expect(await thread("k:my-app:g")).toMatchObject({ target: null, targetError: "gone", canReply: false });
   });
 });
+
+test("the inbox's watch stream says so after a notification is stored and after a thread is marked", async () => {
+  const res = await fetch(`${base}/api/inbox/watch`);
+  expect(res.headers.get("content-type")).toContain("text/event-stream");
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let seen = "";
+  const until = async (n: number) => {
+    while (seen.split('data: {"type":"inbox"}').length - 1 < n) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error("the stream ended");
+      seen += dec.decode(value);
+    }
+  };
+  await svc.send("blog", { text: "first", key: "k" }, { internal: true });
+  await until(1);
+  // A repeat inside its window is not sent to a channel, but it is in the thread: the inbox is told.
+  await svc.send("blog", { text: "again", key: "k" }, { internal: true });
+  await until(2);
+  const list = (await (await fetch(`${base}/api/inbox`)).json()) as { items: { thread: string; count: number }[] };
+  const thread = list.items.find((i) => i.count === 2)!.thread;
+  const marked = await fetch(`${base}/api/inbox/mark`, { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ threads: [thread], done: true }) });
+  expect(marked.status).toBe(200);
+  await until(3);
+  await reader.cancel();
+});

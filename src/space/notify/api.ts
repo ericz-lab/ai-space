@@ -18,6 +18,7 @@ import { bodyFields } from "../decode.ts";
  *   GET  /api/notifications/:id             one notification and its deliveries
  *   GET  /api/inbox?app&filter&action&limit every app's notifications as threads, with read and done state,
  *                                           the summary and the quiet apps; filter: all, unread, open, done, focus
+ *   GET  /api/inbox/watch                   server-sent events: `{"type":"inbox"}` after each notification stored and each change of read, done or quiet
  *   POST /api/inbox/mark                    { threads, read?, done? }: set or clear read and done
  *   POST /api/inbox/read-all                { app? }: mark every unread thread read
  *   GET  /api/inbox/thread?thread           one thread with its reply target now (what waits on the person) and its replies
@@ -46,6 +47,8 @@ export type NotifyApiOptions = {
   /** Publish a `space/<name>` event: an action without reply text goes to its sender as `space/inbox.action`. */
   publish?: (name: string, data: Record<string, unknown>) => void;
   now?: () => number;
+  /** How often the inbox's watch stream says it is alive; for tests. */
+  heartbeatMs?: number;
 };
 
 type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
@@ -70,7 +73,7 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
   const record = (item: InboxItem, r: Pick<InboxReply, "kind" | "text" | "ok" | "result" | "how" | "order" | "url">): InboxReply => {
     const at = now();
     const kept = inbox.addReply({ thread: item.thread, notificationId: item.notificationId, at, ...r });
-    if (r.ok) inbox.mark([item.thread], { done: true }, at);
+    if (r.ok && inbox.mark([item.thread], { done: true }, at)) store.changed();
     return kept;
   };
   const outcome = (item: InboxItem, kind: InboxReply["kind"], text: string, o: ReplyOutcome | { text: string; how: "event" | "answer" }) =>
@@ -171,6 +174,10 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
       },
     },
 
+    "/api/inbox/watch": {
+      GET: () => inboxWatch(store, opts.heartbeatMs),
+    },
+
     "/api/inbox/mark": {
       POST: async (req) => {
         const body = await bodyFields(req);
@@ -182,6 +189,7 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
         if (done !== undefined && typeof done !== "boolean") return error(400, "done must be a boolean");
         if (read === undefined && done === undefined) return error(400, "set read or done");
         const changed = inbox.mark(threads as string[], { read, done }, now());
+        if (changed) store.changed();
         return json({ ok: true, changed, summary: inbox.summary() });
       },
     },
@@ -192,6 +200,7 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
         const app = body.app;
         if (app !== undefined && (typeof app !== "string" || !APP_PATTERN.test(app))) return error(400, "invalid app");
         const changed = inbox.readAll(now(), app as string | undefined);
+        if (changed) store.changed();
         return json({ ok: true, changed, summary: inbox.summary() });
       },
     },
@@ -290,7 +299,9 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
         const { app, quiet } = body;
         if (typeof app !== "string" || !APP_PATTERN.test(app)) return error(400, "invalid app");
         if (typeof quiet !== "boolean") return error(400, "quiet must be a boolean");
-        return json({ ok: true, quiet: inbox.setQuiet(app, quiet, now()), summary: inbox.summary() });
+        const quietNow = inbox.setQuiet(app, quiet, now());
+        store.changed();
+        return json({ ok: true, quiet: quietNow, summary: inbox.summary() });
       },
     },
 
@@ -304,6 +315,35 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
   };
 }
 
+
+/** The inbox's news as server-sent events: nothing but "it changed"; the page reads the list again. */
+function inboxWatch(store: NotifyStore, heartbeatMs = 20_000): Response {
+  const enc = new TextEncoder();
+  let unwatch: (() => void) | null = null;
+  let beat: ReturnType<typeof setInterval> | undefined;
+  const stop = () => {
+    clearInterval(beat);
+    unwatch?.();
+  };
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const write = (chunk: string) => {
+        try {
+          controller.enqueue(enc.encode(chunk));
+        } catch {
+          stop();
+        }
+      };
+      beat = setInterval(() => write(": keepalive\n\n"), heartbeatMs);
+      write(": watching\n\n"); // the headers go out with the first bytes
+      unwatch = store.watch(() => write('data: {"type":"inbox"}\n\n'));
+    },
+    cancel: stop,
+  });
+  return new Response(stream, {
+    headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" },
+  });
+}
 
 export function view(n: Notification, deliveries: Delivery[]) {
   return {

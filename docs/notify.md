@@ -222,6 +222,9 @@ POST   /api/notify/channels/:name/test   send a test message to one channel; ope
 GET    /api/notifications?app&limit      history, newest first, with deliveries
 GET    /api/notifications/:id            one notification and its deliveries
 GET    /api/inbox?app&filter&action&limit  every app's notifications as threads, with read and done state (see Inbox)
+GET    /api/inbox/watch                  server-sent events: {"type":"inbox"} after each notification stored (a repeat inside
+                                         its window too) and each change of read, done or quiet; the open inbox window reads
+                                         its list again on each, and still every 30 s for a stream cut without a word
 POST   /api/inbox/mark                   { threads, read?, done? }
 POST   /api/inbox/read-all               { app? }
 GET    /api/inbox/thread?thread          one thread, its reply target now and what was sent from it

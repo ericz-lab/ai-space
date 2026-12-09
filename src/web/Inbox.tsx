@@ -3,6 +3,7 @@ import { type AppInfo, type InboxItem, type InboxSummary, dateTime, getJson, rel
 import { useDirectHref } from "./direct.ts";
 import { type Key, localized, useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
+import { watchWhileVisible } from "./watch-stream.ts";
 import { Window } from "./Window.tsx";
 import { EmptyState, Loading, Notice } from "./States.tsx";
 import { InboxActions, InboxThread } from "./InboxThread.tsx";
@@ -84,7 +85,14 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
     if (!open) return;
     setItems(null);
     void load();
-    return pollWhileVisible(load, 30_000);
+    // News comes over the watch stream (docs/notify.md#inbox) while the window is open; the slow
+    // poll stays for a stream a proxy cut without a word.
+    const unwatch = watchWhileVisible("/api/inbox/watch", { news: () => void load(), resync: () => void load() });
+    const unpoll = pollWhileVisible(load, 30_000);
+    return () => {
+      unwatch();
+      unpoll();
+    };
   }, [open, filter, app]);
 
   const mark = (thread: string, patch: { read?: boolean; done?: boolean }) => {

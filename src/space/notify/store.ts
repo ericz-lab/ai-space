@@ -77,6 +77,22 @@ type DeliveryRow = {
 
 export class NotifyStore {
   readonly db: Database;
+  private readonly watchers = new Set<() => void>();
+
+  /** Told after every notification stored (a deduped one too: it is in its thread) and every change of the inbox's state. */
+  watch(listener: () => void): () => void {
+    this.watchers.add(listener);
+    return () => void this.watchers.delete(listener);
+  }
+
+  /** The inbox changed: a watcher that throws does not stop the others, nor the write that was made. */
+  changed(): void {
+    for (const w of [...this.watchers]) {
+      try {
+        w();
+      } catch {}
+    }
+  }
 
   constructor(path: string) {
     this.db = new Database(path, { create: true });
@@ -126,7 +142,9 @@ export class NotifyStore {
         .run(n.app, n.app, MAX_NOTIFICATIONS_PER_APP);
       return deliveries;
     });
-    return insert();
+    const made = insert();
+    this.changed();
+    return made;
   }
 
   getNotification(id: string): Notification | undefined {
