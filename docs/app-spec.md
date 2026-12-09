@@ -161,7 +161,7 @@ agents:
       - ./skills                   # every skill directory under skills/
       - ./skills/import-notes      # or a single one
       - space:keep                 # a shared skill ai-space provides
-    memory: shared                 # shared (default: the workspace memory) | app | none
+    memory: shared                 # shared (default: the workspace memory) | app | none; see Memory below
 ```
 
 | Key | Notes |
@@ -171,7 +171,59 @@ agents:
 | `prompt` | The system prompt. The app's `AGENTS.md` and `description` are appended so every agent knows the app it belongs to. |
 | `tools` | Passed to Claude Code as its allow-list. Server-side only: the chat client cannot widen it. On Codex the chat's permission sandbox applies instead. |
 | `skills` | App-local paths (`./...`) or shared skills (`space:<name>`). See [Skills](#skills). |
-| `memory` | Which long-term memory directory the session mounts. |
+| `memory` | Which long-term memory directory each turn mounts: `shared` (the default) the workspace's, `app` the app's own, `none` nothing. See [Memory](#memory). |
+
+#### Memory
+
+An agent keeps what it learns between conversations as plain Markdown files, which the person reads and corrects in Settings › Memory or with `space memory`. The agent's `memory:` key picks the directory each chat turn mounts:
+
+| `memory` | Directory | Shared with |
+| --- | --- | --- |
+| `shared` (default) | `<workspace>/memory/` | every agent that keeps the default, plus Space Assistant and the Director |
+| `app` | `<workspace>/data/<app>/memory/` | the app's agents with `memory: app` |
+| `none` | nothing | |
+
+An app's memory sits beside its data, not in its deployed tree (`apps/<app>/`, which a deploy replaces): a deploy leaves it alone, the app's [backup](#backup) snapshots it with the rest of `data/<app>/`, and the app's own service can read it as `$SPACE_APP_DATA_DIR/memory/`. The workspace memory is outside every app's data and is not in a backup snapshot yet.
+
+The directory holds an index and one file per fact:
+
+```text
+<dir>/MEMORY.md               - [Prefers Chinese](prefers-zh.md) — answer in Chinese unless asked otherwise
+<dir>/prefers-zh.md           ---
+                              name: Prefers Chinese
+                              description: the language of answers
+                              ---
+                              Answer in Chinese. Why: said so on 2026-12-01; code and identifiers stay English.
+```
+
+Every turn's system prompt gets a `--- Memory ---` section after the skills: where the directory is and who shares it, the rules for keeping it (one fact per file with a `name`/`description` frontmatter; one index line per file; save what cannot be looked up again: what the person asks to remember, preferences, corrections, facts about their setup no file holds; not what the code, the files or the conversation already hold; update the file on the subject instead of adding a second; delete what turned out wrong; never secrets; check a memory against the current state before acting on it; write only inside the directory), then `MEMORY.md` itself, cut at **200 lines and 12,000 characters** with a line saying how long the whole index is. The directory is made on the first turn; an empty index is shown as "no memories yet". Because the index is in the system prompt, a turn after the memory changed starts without the prompt cache, and a [live process](runtimes.md#live-chat) restarts on its session.
+
+What the runtime may do with the directory (`ChatTurn.addDirs`):
+
+| Runtime | How | Writes in the read-only default | edit files | all permissions | plan |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code | `--add-dir <dir>` and an `Edit(//<dir>/**)` allow rule (one-shot and live) | yes, without asking | yes | yes | no |
+| Codex | `--add-dir <dir>` (one-shot) or a writable root (live), in the `workspace-write` sandbox only | no: the read-only sandbox writes nothing | yes | yes (no sandbox) | no |
+| DeepSeek Harness, Antigravity CLI | not passed: the prompt names the directory | as the runtime's own sandbox allows | as the runtime's own sandbox allows | yes | no |
+
+An agent that cannot write its memory in a turn is told to say what it would have saved. Reading the directory works everywhere: Codex's sandboxes read the whole disk, and Claude Code reads what `--add-dir` names.
+
+The built-in agents: Space Assistant and the Director keep the workspace memory (they are the ones the person talks to); the Engineer, the Fix Engineer and the Page Editor keep none, since they work from a brief and what they learn about an app belongs in its `AGENTS.md`, where it travels with the source (`BUILTIN_MEMORY` in `src/space/agents/api.ts`). Scheduled agent tasks mount no memory.
+
+The panel and the command reach the files through owner routes (`src/space/agents/memory-api.ts`):
+
+```text
+GET    /api/memory                         the scopes: shared, then each app whose agents keep memory: app or that has files
+GET    /api/memory/shared                  its files (index first): name, size, modifiedAt, title, description, indexed; and the limits
+GET    /api/memory/shared/:file            { name, text }
+PUT    /api/memory/shared/:file            { text }: the file written whole, at most 64 KB
+DELETE /api/memory/shared/:file            the file, and its line in MEMORY.md
+       /api/memory/apps/:app[/:file]       the same for an app's own memory
+```
+
+A file is a flat name ending in `.md` (letters, digits, `.`, `_`, `-`; no leading dot, no `..`), never a path; an entry that is a link or a directory is neither listed nor opened, so nothing outside the directory is reachable. The memory directory itself may be a link (to a synced folder, say).
+
+Verified: the routes, the path guards, the prompt section and the arguments each runtime gets, by tests beside the code; Claude Code writing the mounted directory in the read-only default and being refused its working directory, by hand; Settings › Memory on an isolated Server (list, open, edit, add, delete, switch scope; both widths, languages and themes). Not verified: Codex writing the directory (its sandbox could not start where this was built), DeepSeek Harness and Antigravity CLI, a model's use of its memory over several conversations, peers (memory is per machine) and the desktop and phone clients.
 
 Scheduled agent runs are not agents. They are tasks with an `agent` target (see [`tasks`](#tasks)); a task may reuse a declared agent's configuration with `run: { agent: { use: assistant, prompt: prompts/daily.md } }`.
 
@@ -813,7 +865,7 @@ notify:
 | Top-level `spec`, `title`, `description`, `icon`, `url`, `status`, `repo` | Implemented (`src/space/scheduler/manifest.ts`); `paused`/`archived` stop the app's tasks |
 | `service` | Implemented (`src/space/services/`): under `SPACE_SUPERVISOR=space` one user unit per app (a LaunchAgent on macOS), reconciled on every sync, the environment file with `PORT`, logs from its journal (a log file on macOS); under `operator` the operator's units, probed, stopped through `SPACE_SERVICE_STOP`, logs through `SPACE_SERVICE_LOGS` |
 | Router, `/api/router` | Implemented (`src/space/router/`): with `SPACE_ROUTER=caddy` every app's hostname is routed on the machine, no per-app registration ([router.md](router.md)) |
-| `agents`, chat route | Implemented (`src/space/agents/`) on every chat runtime; `skills` listed in the agent's prompt per turn; `memory` parsed but not applied yet; an app reaches its own agents with its token, and every app's when the operator lists it in `SPACE_AGENT_CALLERS` ([panel.md](panel.md#apps-and-their-agents)) |
+| `agents`, chat route | Implemented (`src/space/agents/`) on every chat runtime; `skills` listed in the agent's prompt per turn; `memory` mounted per turn with its index in the prompt, kept in Settings › Memory and `space memory` ([Memory](#memory)); not for scheduled agent tasks; an app reaches its own agents with its token, and every app's when the operator lists it in `SPACE_AGENT_CALLERS` ([panel.md](panel.md#apps-and-their-agents)) |
 | Model service, `/api/model/run` | Implemented (`src/space/model/`) |
 | Built-in model gateway, `/api/model-gateway/*` | Implemented (`src/space/gateway/`): passthrough of Anthropic Messages, OpenAI audio and OpenAI Images for ai-space's own runtimes and speech, never for apps ([model-gateway.md](model-gateway.md)) |
 | Speech service, `/api/speech/*`, `speech` | Implemented (`src/space/speech/`): `voice-studio`, `speech-server`, `openai-compatible` and `minimax` providers; `dashscope`, live through an API and `clone` later ([speech.md](speech.md#later)) |

@@ -110,6 +110,75 @@ the mounted directory holds a `MEMORY.md` index and one Markdown file per fact, 
 where it is and how to keep it, the index goes into the prompt (capped), and the panel shows and
 edits the files. Plain files a person can read and correct, like Orca's bots and Pi.
 
+*As built* (the contract is in [app-spec.md](../app-spec.md#memory); code in
+`src/space/agents/memory.ts`, `memory-api.ts`, `src/cli/memory.ts`, `src/web/MemorySettings.tsx`):
+
+- Directories: `shared` → `<workspace>/memory/`; `app` → `<workspace>/data/<app>/memory/`, chosen over
+  a directory in the app's tree because a deploy replaces `apps/<app>/`, while `data/<app>/` survives
+  it, is in the app's backup snapshot and is readable by the app's service; `none` → nothing.
+- Every turn's system prompt gets a `--- Memory ---` section (directory, who shares it, the rules,
+  then `MEMORY.md` cut at 200 lines and 12,000 characters, with a line when cut). Each fact file has
+  a `name`/`description` frontmatter; the index has one `- [Title](file.md) — hook` line per file.
+- The runtime is handed the directory as `ChatTurn.addDirs`: Claude Code `--add-dir` plus an
+  `Edit(//<dir>/**)` allow rule, so it writes its memory even in the read-only default (not in plan);
+  Codex `--add-dir` / a writable root, in the `workspace-write` sandbox only; DeepSeek Harness and
+  Antigravity are not passed it. It joins the live-process fingerprint.
+- Built-in agents: Space Assistant and the Director keep `shared`; the Engineer, the Fix Engineer and
+  the Page Editor keep none (their lessons belong in the app's `AGENTS.md`). Scheduled agent tasks
+  mount none.
+- Routes `GET /api/memory`, `GET /api/memory/shared`, `GET|PUT|DELETE /api/memory/shared/:file` and the
+  same under `/api/memory/apps/:app` (owner, 64 KB a file, flat `.md` names, links refused); deleting a
+  fact drops its index line. `space memory [ls] / show / write / rm`. Settings › Memory (记忆) lists
+  the scopes, a scope's files (index first, "not in the index" marked), and opens one to edit, save
+  or delete (asked in a dialog); a new file is added there too.
+
+Changed from the plan: the panel view is a Settings section per scope, not part of an agent's
+view, since one memory is shared by several agents; the workspace memory is not
+in a backup snapshot (the backup module snapshots apps' data and `space.db` only), which the roadmap
+row now says.
+
+Where the ideas came from (read, nothing copied):
+
+- `stablyai/orca` (MIT), its bots: `MEMORY.md` as the index, one fact per line with details in
+  `memory/<topic>.md`, "never store secrets", only the first 200 index lines loaded per session
+  (`BOT_MEMORY_INDEX_LINE_CAP`), and a generated `AGENTS.md` telling the agent where its memory is.
+  Taken: the 200-line cap, the index plus files, the rules in the prompt. Left out: `SOUL.md` (an
+  agent's manifest `prompt` already says who it is), the nightly model-run tidy-up with checked
+  operations and undo, the two-week re-add guard and the `forget` command that keeps provenance:
+  each needs a scheduled model run or a history store, more than this part's scope; a later part
+  can add a tidy-up as a scheduler task.
+- `earendil-works/pi` (MIT): context files (`AGENTS.md`/`CLAUDE.md`, global then ancestors) loaded
+  into named prompt sections that carry their path, and extensions that can change the sections.
+  Taken: the memory is one named section that states its path. Left out: the ancestor walk and
+  extensions (an agent's directory is fixed by its manifest).
+- The plain-file convention of an index with one line per memory pointing at one Markdown file per
+  fact (as Claude Code's own memory directories keep it): the shape of the directory and the
+  frontmatter.
+
+Verified:
+
+- Unit and route tests: `src/space/agents/memory.test.ts` (names, caps, listing, links, size, delete
+  with its index line), `memory-api.test.ts` (routes, traversal, links, 404/413; a turn through the
+  chat route carries `--add-dir`, the `Edit` rule and the section for shared, app, none, Space
+  Assistant, Director, Engineer), the runtimes' argument tests, `src/cli/memory.test.ts`,
+  `src/web/memory-settings.test.ts`.
+- Claude Code 2.1 by hand, outside the repository: with `--add-dir <mem> --allowedTools
+  "Edit(//<mem>/**)"` in the default permission mode, a `-p` turn wrote a file in `<mem>` and was
+  refused a write in its working directory. (A `Write(...)` rule is rejected by the CLI: only `Edit`
+  rules match file writes.)
+- The panel on an isolated Server (`verify-space`): Settings › Memory lists both scopes and the files,
+  opens a file, saves an edit (file changed on disk), adds a file, deletes one through the dialog
+  (file and its index line gone), switches to an app's scope; 1440 and 375, en and zh, light and dark.
+
+Not verified:
+
+- Codex writing the directory: its sandbox cannot start on the machine this was built on, so neither
+  `--add-dir` in `workspace-write` nor the live writable root was seen working; they follow Codex's
+  documented options.
+- DeepSeek Harness and Antigravity CLI (not installed here), an agent's real reply using its memory,
+  the prompt-cache cost of a changed index, peers (memory is per machine; the panel shows this
+  machine's), and the Electron and phone clients.
+
 ### Wave 2 (on wave 1)
 
 **6. Changes** (`src/space/worktrees/`, `src/web/`). `GET /api/worktrees/:id/diff` (files, hunks;

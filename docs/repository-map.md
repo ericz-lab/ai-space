@@ -214,8 +214,12 @@ Chat with agents:
 - `delegations-remote.ts` (what delegation needs of the peers, a run's event stream read)
 - `delegations-api.ts` (`/api/delegations*`)
 - `delegation-view.ts` (the shapes and labels the web shares)
-- `api.ts` (HTTP routes, the space agent and the built-in agents' identities)
+- `api.ts` (HTTP routes, the space agent and the built-in agents' identities, which of them keep memory)
+- `memory.ts` (an agent's memory, docs/app-spec.md#memory: the directory of a scope, the prompt section with the capped index, the guarded file reads and writes)
+- `memory-api.ts` (`/api/memory*`)
 - `testing-chat.ts` (the claude CLI stand-ins the agents tests run).
+
+`space memory` is `src/cli/memory.ts`; Settings › Memory is `src/web/MemorySettings.tsx`.
 
 ### src/space/auth/
 

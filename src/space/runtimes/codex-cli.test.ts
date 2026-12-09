@@ -247,6 +247,14 @@ describe("Codex chat", () => {
     }
   });
 
+  test("makes the turn's extra directories writable only in the edit sandbox", () => {
+    const at = (permissionMode?: string) => codexChatArgs({ ...turn({ permissionMode }), addDirs: ["/w/memory"] });
+    const edit = at("acceptEdits");
+    expect(edit.slice(edit.indexOf("--add-dir"), edit.indexOf("--add-dir") + 2)).toEqual(["--add-dir", "/w/memory"]);
+    expect(at()).not.toContain("--add-dir");
+    expect(at("bypassPermissions")).not.toContain("--add-dir");
+  });
+
   test("surfaces crashes, invalid streams, auth failures, partial output and cancellation", async () => {
     for (const mode of ["exit", "malformed", "error", "partial", "hang"]) expect((await run(mode)).error).toBeTruthy();
     expect((await run("ok", { allowedTools: ["Read"] })).error).toContain("allow-lists");

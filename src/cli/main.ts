@@ -23,6 +23,7 @@ import { usageNoun } from "./usage.ts";
 import { notifyNoun } from "./notify.ts";
 import { peerNoun } from "./peer.ts";
 import { connectionNoun } from "./connection.ts";
+import { memoryNoun } from "./memory.ts";
 import { meshNoun } from "./mesh.ts";
 import { routerNoun } from "./router.ts";
 import { openNoun, serviceNoun, uninstallNoun, upgradeNoun } from "./service.ts";
@@ -39,7 +40,7 @@ import { taskNoun } from "./task.ts";
  * the docs and the scheduler's tasks spell keeps working.
  */
 
-export const NOUNS: Noun[] = [statusNoun, authNoun, appNoun, taskNoun, logsNoun, modelNoun, usageNoun, notifyNoun, backupNoun, chatNoun, delegateNoun, ordersNoun, pagesNoun, eventNoun, consumerNoun, peerNoun, connectionNoun, meshNoun, routerNoun, apiNoun, serviceNoun, upgradeNoun, uninstallNoun, openNoun, ...lifecycleNouns, completionNoun];
+export const NOUNS: Noun[] = [statusNoun, authNoun, appNoun, taskNoun, logsNoun, modelNoun, usageNoun, notifyNoun, backupNoun, chatNoun, delegateNoun, ordersNoun, pagesNoun, eventNoun, consumerNoun, peerNoun, connectionNoun, meshNoun, memoryNoun, routerNoun, apiNoun, serviceNoun, upgradeNoun, uninstallNoun, openNoun, ...lifecycleNouns, completionNoun];
 
 /** Older spellings of `src/index.ts`: word → noun and verb. */
 export const ALIASES: Record<string, string[]> = {

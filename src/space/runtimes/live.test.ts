@@ -220,3 +220,16 @@ test("readLines rejects a line over the limit, ended or not, and reads the rest"
   // A long line that arrives with its newline in the same chunk is caught too.
   await expect(readLines(stream("x".repeat(6) + "\nok\n"), () => {}, 5)).rejects.toThrow(lineTooLong(5));
 });
+
+test("a turn's extra directories (its memory): Claude Code mounts them and may edit there; Codex writes them only in its edit sandbox", () => {
+  const turn: ChatTurn = { message: "hi", cwd: "/w/apps/notes", addDirs: ["/w/memory"], allowedTools: ["Read"] };
+  const args = claudeLiveArgs(turn);
+  expect(args.slice(args.indexOf("--add-dir"), args.indexOf("--add-dir") + 2)).toEqual(["--add-dir", "/w/memory"]);
+  expect(args[args.indexOf("--allowedTools") + 1]).toBe("Read,Edit(//w/memory/**)");
+  // A path the rule syntax cannot hold is mounted without a rule; no list is passed when nothing is in it.
+  const odd = claudeLiveArgs({ message: "hi", cwd: "/w", addDirs: ["/w/my memory"] });
+  expect(odd).toContain("/w/my memory");
+  expect(odd).not.toContain("--allowedTools");
+  expect(codexLivePolicy("acceptEdits", ["/w/memory"]).sandbox.policy).toMatchObject({ writableRoots: ["/w/memory"] });
+  expect(codexLivePolicy(undefined, ["/w/memory"]).sandbox.mode).toBe("read-only");
+});

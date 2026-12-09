@@ -197,6 +197,12 @@ export type ChatTurn = {
   systemPrompt?: string;
   allowedTools?: string[];
   cwd: string;
+  /**
+   * Directories outside `cwd` the agent may read and write in every write tier (its memory,
+   * docs/app-spec.md#memory). Claude Code gets `--add-dir` and an `Edit` allow rule for each; Codex
+   * makes them writable where its sandbox writes at all (edit files); other runtimes ignore them.
+   */
+  addDirs?: string[];
   env?: Record<string, string | undefined>;
   /**
    * The client answers approvals and may add messages while the turn runs: the turn goes to a

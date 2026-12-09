@@ -40,6 +40,7 @@ import SettingsStatus from "./SettingsStatus.tsx";
 import { SECTION_LABEL, type SettingsSection, SettingsNav, saveSection, savedSection } from "./SettingsNav.tsx";
 import Packages from "./Packages.tsx";
 import FeedbackSettings from "./FeedbackSettings.tsx";
+import MemorySettings from "./MemorySettings.tsx";
 import { backdropOf, previewAppearance, useAccentParam, useAppearance } from "./theme.ts";
 import { DirectContext, appHref, directLinks, loadDirectOpen, saveDirectOpen, useDirectSpaces } from "./direct.ts";
 import ThemeSettings from "./ThemeSettings.tsx";
@@ -226,7 +227,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   useEffect(() => {
     if (setsOpen) void loadAuth().then((s) => setHasAccount(s.mode === "builtin" && !!s.signedIn)).catch(() => {});
   }, [setsOpen]);
-  const setSections: SettingsSection[] = ["general", "appearance", "models", "gateway", "automation", "feedback", "usage", "status", "packages", ...(hasAccount ? ["account" as const] : [])];
+  const setSections: SettingsSection[] = ["general", "appearance", "models", "gateway", "automation", "feedback", "memory", "usage", "status", "packages", ...(hasAccount ? ["account" as const] : [])];
   // What a host adds to the navigation (settings-host.ts; the desktop client's own sections), none in a browser.
   const [hostSets, setHostSets] = useState(hostGroups);
   const [hostRows, setHostRows] = useState(hostSlots);
@@ -1355,6 +1356,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
                   </div>
                 )}
                 {setSection === "feedback" && <FeedbackSettings />}
+                {setSection === "memory" && <MemorySettings />}
                 {setSection === "status" && (
                   <div className="setcard">
                     <SettingsStatus />
