@@ -243,4 +243,54 @@ class DesktopStoreTests {
         delay(300)
         assertEquals(1, requests.count { it.path!!.startsWith("/api/desktop/ws") })
     }
+
+    @Test fun heldKeysAreLetGoBeforeByeAndANewSessionClearsTheDecoder() = runBlocking {
+        answers["GET /api/desktop"] = json(status)
+        answers["POST /api/desktop/sessions"] = json("""{"ok":true,"id":"s3","ticket":"t3","expiresIn":30,"modes":["pictures"],"quality":"auto"}""")
+        answers["DELETE /api/desktop/sessions/s3"] = json("""{"ok":true}""")
+        answers["GET /api/desktop/ws"] = {
+            MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    webSocket.send("""{"type":"ready","mode":"pictures","modes":["pictures"],"width":640,"height":400,"input":true,"quality":"auto","path":"local","display":1}""")
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    sent.add(text)
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {}
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                }
+            })
+        }
+        val clears = java.util.concurrent.atomic.AtomicInteger(0)
+        val store = store()
+        store.sink = object : DeskSink {
+            override fun frame(frame: DeskFrame, host: DeskSinkHost) = host.ack(frame.num, frame.data.size)
+            override fun restart() {}
+            override fun clear() {
+                clears.incrementAndGet()
+            }
+        }
+        withContext(scope.coroutineContext) { store.refresh() }
+        until("the status") { store.status != null }
+        on { store.connect("here") }
+        val s = store.session!!
+        until("the host's ready") { s.info?.state == DeskInfo.State.open && s.info?.input == true }
+        assertEquals(1, clears.get())
+        // A hardware key held down, then input turned off: its key-up still reaches the host.
+        on { store.strokes(listOf(dev.aispace.android.core.DeskKeys.Stroke("ControlLeft", "Control", true), dev.aispace.android.core.DeskKeys.Stroke("KeyA", "a", true))) }
+        on { store.setViewOnly(true) }
+        on { store.strokes(listOf(dev.aispace.android.core.DeskKeys.Stroke("KeyA", "a", false))) }
+        // Down is not sent while view only.
+        on { store.strokes(listOf(dev.aispace.android.core.DeskKeys.Stroke("KeyB", "b", true))) }
+        // Leaving lets go of what is still held (Ctrl), then says bye.
+        on { store.leave() }
+        until("bye") { sent.any { it.contains("\"bye\"") } }
+        val keys = sent.filter { it.contains("\"key\"") }.map { org.json.JSONObject(it) }.map { "${it.getString("code")}:${it.getBoolean("down")}" }
+        assertEquals(listOf("ControlLeft:true", "KeyA:true", "KeyA:false", "ControlLeft:false"), keys)
+        assertTrue(sent.indexOfLast { it.contains("\"key\"") } < sent.indexOfFirst { it.contains("\"bye\"") })
+    }
 }

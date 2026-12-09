@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import dev.aispace.android.core.AnnexB
 import dev.aispace.android.core.DeskFrame
+import dev.aispace.android.core.DeskRules
 import java.util.ArrayDeque
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -59,6 +60,9 @@ class DesktopDecoder : DeskSink {
     @Volatile
     private var released = false
 
+    /** Bumped by [clear]: a frame that arrived under an older one belongs to an earlier session. */
+    private val generation = AtomicInteger(0)
+
     // Decoder thread only.
     private var surface: Surface? = null
     private var codec: MediaCodec? = null
@@ -85,6 +89,23 @@ class DesktopDecoder : DeskSink {
         }
     }
 
+    /**
+     * The stage's surface [s] is going: the codec drawing to it is released on the decoder thread,
+     * then [free] runs there, so nothing renders to a freed surface. Once the decoder thread has
+     * ended (the page went first) the codec is already released and [free] runs at once.
+     */
+    fun surfaceGone(s: Surface, free: () -> Unit) {
+        val posted = handler.post {
+            if (surface === s) {
+                releaseCodec()
+                surface = null
+                needKey = true
+            }
+            free()
+        }
+        if (!posted) free()
+    }
+
     /** The page is gone: the decoder and its threads end. */
     fun release() {
         released = true
@@ -104,30 +125,47 @@ class DesktopDecoder : DeskSink {
         }
     }
 
+    override fun clear() {
+        generation.incrementAndGet()
+        handler.post {
+            // What the old session left in the decoder is not drawn and not acknowledged to the new one.
+            releaseCodec()
+            needKey = true
+            reconfigure = false
+            shownLayer = Layer.none
+        }
+    }
+
     override fun frame(frame: DeskFrame, host: DeskSinkHost) {
         this.host = host
         if (released) return host.ack(frame.num, frame.data.size)
+        val g = generation.get()
         when (frame.kind) {
-            DeskFrame.PICTURE -> picture(frame, host)
-            DeskFrame.VIDEO -> handler.post { video(frame, host) }
+            DeskFrame.PICTURE -> picture(frame, host, g)
+            DeskFrame.VIDEO -> handler.post { if (g == generation.get()) video(frame, host) else host.ack(frame.num, frame.data.size) }
             else -> host.ack(frame.num, frame.data.size)
         }
     }
 
     // ------------------------------------------------------------ pictures
 
-    private fun picture(f: DeskFrame, host: DeskSinkHost) {
+    private fun picture(f: DeskFrame, host: DeskSinkHost, g: Int) {
         // Behind: this one is dropped, the next is newer anyway.
         if (jpegBacklog.get() >= 2) return host.ack(f.num, f.data.size)
         jpegBacklog.incrementAndGet()
         try {
             jpegs.execute {
                 try {
-                    val bmp = BitmapFactory.decodeByteArray(f.data, 0, f.data.size)
-                    if (bmp != null && !released) {
+                    // The size first: a picture past the cap is refused before memory is taken for it.
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(f.data, 0, f.data.size, bounds)
+                    val fits = DeskRules.pictureFits(bounds.outWidth, bounds.outHeight)
+                    if (!fits) Log.w(TAG, "a picture of ${bounds.outWidth}x${bounds.outHeight} was refused")
+                    val bmp = if (fits && g == generation.get()) BitmapFactory.decodeByteArray(f.data, 0, f.data.size) else null
+                    if (bmp != null && !released && g == generation.get()) {
                         val image = bmp.asImageBitmap()
                         main.post {
-                            if (released) return@post
+                            if (released || g != generation.get()) return@post
                             picture = image
                             layer = Layer.picture
                         }
@@ -181,7 +219,7 @@ class DesktopDecoder : DeskSink {
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, c.size.width, c.size.height)
             format.setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(c.csd0))
             format.setByteBuffer("csd-1", java.nio.ByteBuffer.wrap(c.csd1))
-            format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxOf(c.size.width * c.size.height, 1 shl 20))
+            format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, DeskRules.maxInputSize(c.size.width, c.size.height))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
             // Real time: decode as soon as a frame is in, not at a playback rate.
             format.setInteger(MediaFormat.KEY_PRIORITY, 0)

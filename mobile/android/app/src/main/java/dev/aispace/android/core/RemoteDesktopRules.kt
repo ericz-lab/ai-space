@@ -120,6 +120,22 @@ object DeskRules {
     const val SLOW_MS = 150.0
     const val SLOW_TICKS = 5
 
+    // ------------------------------------------------------------ picture sizes
+
+    /** The widest or tallest picture (a JPEG or a video's SPS) the viewer decodes. */
+    const val MAX_SIDE = 16_384
+
+    /** The most pixels a picture may have: 64 MP. */
+    const val MAX_PIXELS = 64_000_000L
+
+    /** A picture this size is decoded; one that is empty or past the caps is refused. */
+    fun pictureFits(width: Int, height: Int): Boolean =
+        width in 1..MAX_SIDE && height in 1..MAX_SIDE && width.toLong() * height <= MAX_PIXELS
+
+    /** The decoder's input buffer for a video of this size: a picture's worth, between 1 MiB and 16 MiB. */
+    fun maxInputSize(width: Int, height: Int): Int =
+        (width.coerceAtLeast(0).toLong() * height.coerceAtLeast(0)).coerceIn(1L shl 20, 16L shl 20).toInt()
+
     // ------------------------------------------------------------ recent sessions
 
     data class RecentRow(val machine: String, val record: DeskRecord)

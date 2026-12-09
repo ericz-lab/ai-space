@@ -72,4 +72,65 @@ class AnnexBTests {
         assertArrayEquals(hex("0000010000"), AnnexB.unescape(hex("000003010000")))
         assertArrayEquals(hex("00000300"), AnnexB.unescape(hex("0000030300")))
     }
+
+    /** A baseline SPS written bit by bit with the given coded counts ([ue] values as Long, up to 32 bits of code). */
+    private fun baselineSps(widthMbsMinus1: Long, heightUnitsMinus1: Long): ByteArray {
+        val bits = StringBuilder()
+        fun u(v: Long, n: Int) { for (i in n - 1 downTo 0) bits.append(if ((v ushr i) and 1L == 1L) '1' else '0') }
+        fun ue(v: Long) {
+            val code = v + 1
+            val len = 64 - java.lang.Long.numberOfLeadingZeros(code)
+            repeat(len - 1) { bits.append('0') }
+            u(code, len)
+        }
+        u(66, 8); u(0, 8); u(31, 8)
+        ue(0) // sps id
+        ue(0) // log2_max_frame_num_minus4
+        ue(2) // pic_order_cnt_type
+        ue(1) // max_num_ref_frames
+        u(0, 1) // gaps
+        ue(widthMbsMinus1)
+        ue(heightUnitsMinus1)
+        u(1, 1) // frame_mbs_only
+        u(1, 1) // direct_8x8
+        u(0, 1) // no cropping
+        u(1, 1) // rbsp stop bit
+        while (bits.length % 8 != 0) bits.append('0')
+        val raw = bits.chunked(8).map { it.toInt(2) }
+        // Emulation prevention, as an encoder writes it.
+        val out = arrayListOf(0x67)
+        var zeros = 0
+        for (b in raw) {
+            if (zeros >= 2 && b <= 3) { out.add(3); zeros = 0 }
+            out.add(b)
+            zeros = if (b == 0) zeros + 1 else 0
+        }
+        return out.map { it.toByte() }.toByteArray()
+    }
+
+    @Test fun anSpsPastTheSizeCapsOrWithAnOverflowingCodeIsRefused() {
+        assertEquals(Sps(66, 0, 31, 1024, 768), Sps.parse(baselineSps(63, 47)))
+        // 16384 a side is the cap; 16400 is past it.
+        assertEquals(16384, Sps.parse(baselineSps(1023, 1))!!.width)
+        assertNull(Sps.parse(baselineSps(1024, 1)))
+        // 8192 x 8192 is 67 MP, past 64 MP.
+        assertNull(Sps.parse(baselineSps(511, 511)))
+        // A count near Int.MAX_VALUE would overflow width * 16 into a small or negative size.
+        assertNull(Sps.parse(baselineSps(Int.MAX_VALUE - 1L, 1)))
+        assertNull(Sps.parse(baselineSps(268_435_456, 1)))
+        // A 32-bit code (2^32 - 2) does not fit an Int: refused, not wrapped.
+        assertNull(Sps.parse(baselineSps((1L shl 32) - 2, 1)))
+    }
+
+    @Test fun picturesAndTheDecodersBufferAreCapped() {
+        assertTrue(DeskRules.pictureFits(1920, 1080))
+        assertTrue(DeskRules.pictureFits(16384, 3906))
+        assertFalse(DeskRules.pictureFits(16385, 10))
+        assertFalse(DeskRules.pictureFits(8192, 8192))
+        assertFalse(DeskRules.pictureFits(0, 10))
+        assertFalse(DeskRules.pictureFits(-1, -1))
+        assertEquals(1 shl 20, DeskRules.maxInputSize(640, 400))
+        assertEquals(1920 * 1080, DeskRules.maxInputSize(1920, 1080))
+        assertEquals(16 shl 20, DeskRules.maxInputSize(16384, 16384))
+    }
 }

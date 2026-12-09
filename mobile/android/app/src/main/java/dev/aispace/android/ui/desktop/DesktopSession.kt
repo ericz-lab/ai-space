@@ -242,7 +242,12 @@ internal fun DesktopSessionView(store: DesktopStore, session: DeskSession) {
     val imeVisible = WindowInsets.isImeVisible
     var imeWasVisible by remember { mutableStateOf(false) }
     LaunchedEffect(imeVisible) {
-        if (imeWasVisible && !imeVisible) keyboard = false
+        if (imeWasVisible && !imeVisible) {
+            keyboard = false
+            // A key whose key-up the hidden keyboard will never deliver must not stay down on the machine.
+            keyInput?.releaseKeys()
+            store.releaseKeys()
+        }
         imeWasVisible = imeVisible
     }
 }
@@ -336,10 +341,16 @@ private fun Stage(store: DesktopStore, session: DeskSession, decoder: DesktopDec
                         override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {}
 
                         override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                            decoder.setSurface(null)
-                            surface?.release()
+                            // The decoder lets go of the surface on its own thread before it is freed
+                            // there, so it never renders to a released one; the texture is freed after it.
+                            val s = surface
                             surface = null
-                            return true
+                            if (s == null) return true
+                            decoder.surfaceGone(s) {
+                                s.release()
+                                st.release()
+                            }
+                            return false
                         }
 
                         override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}

@@ -41,6 +41,12 @@ interface DeskSink {
 
     /** The source or the mode changed: drop what is in flight and set the decoder up afresh at the next keyframe. */
     fun restart()
+
+    /**
+     * A new session takes over: a frame of an earlier one still queued is dropped, never drawn on
+     * the new one, and the decoder starts again at the new session's keyframe.
+     */
+    fun clear() {}
 }
 
 /** What a sink tells the session: a frame is done with, the decoder needs a keyframe, a picture was drawn. */
@@ -279,7 +285,9 @@ class DesktopStore(
                         val url = DesktopRoute.socket(m, t.ticket, api.base) ?: throw SpaceApiError.InvalidResponse
                         val l = DeskLink(g, m, t.id)
                         link = l
-                        l.socket = api.socket(url, l)
+                        // What an earlier session left queued in the decoder is not drawn on this one.
+                        sink?.clear()
+                        l.attach(api.socket(url, l))
                     }
                     is DeskTicket.Passphrase -> {
                         passes.remove(name)
@@ -388,9 +396,27 @@ class DesktopStore(
         if (usable) link?.send(DeskSend.wheel(dx, dy))
     }
 
+    /**
+     * Keys to the host. A key-up of a key the host holds goes even when input has just stopped
+     * (view only, the session no longer open), so nothing stays pressed on the machine.
+     */
     fun strokes(strokes: List<DeskKeys.Stroke>) {
-        if (!usable) return
-        for (k in strokes) link?.send(DeskSend.key(k.code, k.key, k.down))
+        val l = link ?: return
+        val on = usable
+        for (k in strokes) {
+            if (k.down) {
+                if (!on) continue
+                l.held[k.code] = k.key
+            } else if (l.held.remove(k.code) == null && !on) {
+                continue
+            }
+            l.send(DeskSend.key(k.code, k.key, k.down))
+        }
+    }
+
+    /** Lets go of every key the host holds (the keyboard put away, the view losing focus). */
+    fun releaseKeys() {
+        link?.releaseKeys()
     }
 
     /** Typed text: keys for what has a key, text for the rest; [held] the sticky modifiers. */
@@ -542,9 +568,22 @@ class DesktopStore(
      * the open and the close are handed to the main thread. A link whose [gen] is not the store's is old.
      */
     private inner class DeskLink(val gen: Int, val machine: DeskMachine, val id: String) : WebSocketListener(), DeskSinkHost {
-        @Volatile
-        var socket: WebSocket? = null
-        private val lastAck = AtomicLong(0)
+        /**
+         * The socket, set once by whichever comes first: [attach] when it is opened, or [onOpen] on
+         * OkHttp's reader thread, which can deliver frames (and so acks) before [attach] runs.
+         */
+        private val socketRef = java.util.concurrent.atomic.AtomicReference<WebSocket?>(null)
+        val socket: WebSocket? get() = socketRef.get()
+
+        fun attach(ws: WebSocket) {
+            socketRef.compareAndSet(null, ws)
+        }
+
+        /** Keys sent down and not yet up, by DOM code: let go before `bye` (main thread). */
+        val held = LinkedHashMap<String, String>()
+
+        private val ackLock = Any()
+        private var lastAck = 0L
         private val drawnCount = AtomicInteger(0)
         private val drawnSize = AtomicLong(-1)
         private var drawnSince = 0L
@@ -554,30 +593,41 @@ class DesktopStore(
         @Volatile
         private var closed = false
 
-        fun send(text: String) {
-            if (!closed) socket?.send(text)
+        /** Whether [text] was queued on the socket. */
+        fun send(text: String): Boolean = !closed && socket?.send(text) == true
+
+        fun releaseKeys() {
+            val keys = held.toList()
+            held.clear()
+            for ((code, key) in keys) send(DeskSend.key(code, key, false))
         }
 
-        /** Leave on purpose: `bye` first, then the socket closes. */
+        /**
+         * Leave on purpose: held keys let go, then `bye`, then the socket closes. OkHttp writes
+         * queued messages before the close frame, also on a socket still opening, so `bye` goes out
+         * even before the host's first message.
+         */
         fun close() {
             if (closed) return
+            releaseKeys()
             socket?.send(DeskSend.bye())
             closed = true
             info = info.copy(left = true)
             socket?.close(1000, "closed")
         }
 
-        // DeskSinkHost: any thread.
+        // DeskSinkHost: any thread. An ack counts only once it was sent: one that could not go is
+        // sent again with the next frame's number, which acknowledges everything up to it.
         override fun ack(num: Long, bytes: Int) {
-            while (true) {
-                val last = lastAck.get()
-                if (num <= last) return
-                if (lastAck.compareAndSet(last, num)) break
+            synchronized(ackLock) {
+                if (num <= lastAck) return
+                if (send(DeskSend.ack(num, bytes))) lastAck = num
             }
-            send(DeskSend.ack(num, bytes))
         }
 
-        override fun keyframe() = send(DeskSend.keyframe())
+        override fun keyframe() {
+            send(DeskSend.keyframe())
+        }
 
         override fun drawn(width: Int, height: Int) {
             drawnCount.incrementAndGet()
@@ -591,6 +641,7 @@ class DesktopStore(
         }
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            attach(webSocket)
             scope.launch {
                 if (socket !== webSocket) return@launch
                 info = info.copy(state = DeskInfo.State.open)

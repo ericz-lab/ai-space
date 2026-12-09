@@ -130,34 +130,38 @@ data class Sps(val profile: Int, val constraints: Int, val level: Int, val width
                     r.u(1)
                     r.se()
                     r.se()
-                    repeat(r.ue()) { r.se() }
+                    val cycle = r.ue()
+                    check(cycle <= 255) { "pic order count cycle too long" }
+                    repeat(cycle) { r.se() }
                 }
             }
             r.ue() // max_num_ref_frames
             r.u(1) // gaps_in_frame_num_value_allowed_flag
-            val widthMbs = r.ue() + 1
-            val heightMapUnits = r.ue() + 1
+            val widthMbs = r.ue() + 1L
+            val heightMapUnits = r.ue() + 1L
             val frameMbsOnly = r.u(1)
             if (frameMbsOnly == 0) r.u(1) // mb_adaptive_frame_field_flag
             r.u(1) // direct_8x8_inference_flag
-            var cropLeft = 0
-            var cropRight = 0
-            var cropTop = 0
-            var cropBottom = 0
+            var cropLeft = 0L
+            var cropRight = 0L
+            var cropTop = 0L
+            var cropBottom = 0L
             if (r.u(1) == 1) {
-                cropLeft = r.ue()
-                cropRight = r.ue()
-                cropTop = r.ue()
-                cropBottom = r.ue()
+                cropLeft = r.ue().toLong()
+                cropRight = r.ue().toLong()
+                cropTop = r.ue().toLong()
+                cropBottom = r.ue().toLong()
             }
             val subW = if (chroma == 1 || chroma == 2) 2 else 1
             val subH = if (chroma == 1) 2 else 1
             val cropUnitX = if (chroma == 0) 1 else subW
             val cropUnitY = (if (chroma == 0) 1 else subH) * (2 - frameMbsOnly)
+            // In Long: each count is read from the stream and can be as large as an Int holds.
             val width = widthMbs * 16 - (cropLeft + cropRight) * cropUnitX
             val height = (2 - frameMbsOnly) * heightMapUnits * 16 - (cropTop + cropBottom) * cropUnitY
-            if (width <= 0 || height <= 0) return null
-            return Sps(profile, constraints, level, width, height)
+            if (width !in 1L..DeskRules.MAX_SIDE || height !in 1L..DeskRules.MAX_SIDE) return null
+            if (!DeskRules.pictureFits(width.toInt(), height.toInt())) return null
+            return Sps(profile, constraints, level, width.toInt(), height.toInt())
         }
 
         private fun skipScalingList(r: Bits, size: Int) {
@@ -190,12 +194,15 @@ data class Sps(val profile: Int, val constraints: Int, val level: Int, val width
                 zeros++
                 check(zeros <= 31) { "bad exp-Golomb code" }
             }
-            return ((1L shl zeros) - 1 + u(zeros)).toInt()
+            // 32 bits do not fit an Int: a value past Int.MAX_VALUE is a broken (or hostile) stream.
+            val v = (1L shl zeros) - 1 + u(zeros)
+            check(v <= Int.MAX_VALUE) { "exp-Golomb value too large" }
+            return v.toInt()
         }
 
         fun se(): Int {
             val k = ue()
-            return if (k and 1 == 1) (k + 1) / 2 else -(k / 2)
+            return if (k and 1 == 1) k / 2 + 1 else -(k / 2)
         }
     }
 }
