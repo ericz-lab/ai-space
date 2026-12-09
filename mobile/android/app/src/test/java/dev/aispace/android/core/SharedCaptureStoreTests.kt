@@ -65,4 +65,17 @@ class SharedCaptureStoreTests {
         File(dir, "draft-${draft.id}.img").delete()
         assertTrue(s.drafts().isEmpty())
     }
+
+    @Test fun onlyAnotherAppsContentIsTakenFromTheShareSheet() {
+        val self = "dev.aispace.android"
+        assertTrue(SharedUris.accepts("content", "media", "com.android.providers.media.module", self))
+        assertTrue(SharedUris.accepts("CONTENT", "com.google.android.apps.photos.contentprovider", "com.google.android.apps.photos", self))
+        // This app's own provider, a file address, an unknown provider and other schemes are refused.
+        assertFalse(SharedUris.accepts("content", "dev.aispace.android.files", self, self))
+        assertFalse(SharedUris.accepts("file", null, null, self))
+        assertFalse(SharedUris.accepts("file", "", null, self))
+        assertFalse(SharedUris.accepts("content", "nobody.declares.this", null, self))
+        assertFalse(SharedUris.accepts("http", "example.com", null, self))
+        assertFalse(SharedUris.accepts(null, null, null, self))
+    }
 }

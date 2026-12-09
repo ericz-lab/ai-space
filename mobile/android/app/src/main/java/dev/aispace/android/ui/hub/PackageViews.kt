@@ -228,7 +228,8 @@ private fun read(context: Context, uri: Uri): PickedFile {
         }
     }
     if (size > Packages.MAX_BYTES) throw TooLarge()
-    val data = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException(uri.toString())
+    // The size may be unknown or wrong: read at most one byte past the limit, never the whole file.
+    val data = context.contentResolver.openInputStream(uri)?.use { Packages.readCapped(it) } ?: throw IllegalStateException(uri.toString())
     if (data.size > Packages.MAX_BYTES) throw TooLarge()
     return PickedFile(name, data)
 }

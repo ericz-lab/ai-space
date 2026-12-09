@@ -38,6 +38,18 @@ data class SharedCaptureDraft(
 /** A draft changed by another editor since it was read (iOS SharedCaptureConflict). */
 class SharedCaptureConflict : Exception("conflict")
 
+/** Which shared addresses the app reads. */
+object SharedUris {
+    /**
+     * A shared picture is read with this app's own permissions, so only another app's content is
+     * taken: a `content:` address whose provider ([owner], the package that declares [authority])
+     * is not this app ([self]). `file:` and anything else are refused: a `file:` address would read
+     * this app's private files for whoever sent it, as would this app's own provider.
+     */
+    fun accepts(scheme: String?, authority: String?, owner: String?, self: String): Boolean =
+        scheme.equals("content", ignoreCase = true) && !authority.isNullOrEmpty() && owner != null && owner != self
+}
+
 /** A picture that is not PNG or JPEG within the limit. */
 class SharedCaptureUnsendable : Exception("unsendable")
 

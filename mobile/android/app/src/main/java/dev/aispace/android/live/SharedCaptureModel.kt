@@ -16,9 +16,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 import java.util.UUID
@@ -69,9 +73,14 @@ class SharedCaptureModel(
     private var textDirty = false
     private var textSave: Job? = null
 
+    /** The drafts' files are read and written on [work], one step at a time and in the order asked. */
+    private val diskLock = Mutex()
+
+    private suspend fun <T> disk(step: () -> T): T = diskLock.withLock { withContext(work) { step() } }
+
     init {
         spaces = spacesOf()
-        drafts = guard { store.drafts() } ?: emptyList()
+        scope.launch { drafts = guard { disk { store.drafts() } } ?: emptyList() }
     }
 
     val canSave: Boolean
@@ -93,8 +102,10 @@ class SharedCaptureModel(
             spaces = spacesOf()
             val item = SharedCaptureDraft(connection = (spaces.firstOrNull { it.isDefault } ?: spaces.firstOrNull())?.id)
             guard {
-                withContext(work) { store.save(item, picture) }
-                drafts = store.drafts()
+                drafts = disk {
+                    store.save(item, picture)
+                    store.drafts()
+                }
             } ?: return@launch
             editNow(item)
         } finally {
@@ -107,10 +118,10 @@ class SharedCaptureModel(
     private suspend fun editNow(item: SharedCaptureDraft) {
         if (busy) return
         flushText()
-        val current = store.draft(item.id)
+        val current = guard { disk { store.draft(item.id) } }
         if (current == null) {
             error = HubText.get(R.string.share_conflict)
-            drafts = guard { store.drafts() } ?: emptyList()
+            drafts = guard { disk { store.drafts() } } ?: emptyList()
             return
         }
         draft = current
@@ -126,11 +137,11 @@ class SharedCaptureModel(
         return scope.launch { loadTargetsNow() }
     }
 
-    fun changeTarget(id: String) {
-        val item = draft ?: return
-        if (busy || item.attempted) return
+    fun changeTarget(id: String): Job? {
+        val item = draft ?: return null
+        if (busy || item.attempted) return null
         cancelTextSave()
-        persist(item.copy(target = id))
+        return persist(item.copy(target = id))
     }
 
     /** Shows the note at once and writes it when typing pauses; whatever writes the draft first writes it too. */
@@ -148,12 +159,12 @@ class SharedCaptureModel(
         }
     }
 
-    /** Writes a note still waiting for typing to pause. */
-    fun flushText() {
+    /** Writes a note still waiting for typing to pause; the write finishes even when the editor closes. */
+    fun flushText(): Job? {
         val dirty = textDirty
         cancelTextSave()
-        val item = draft ?: return
-        if (dirty && !item.attempted) persist(item)
+        val item = draft ?: return null
+        return if (dirty && !item.attempted) persist(item) else null
     }
 
     private fun cancelTextSave() {
@@ -162,11 +173,22 @@ class SharedCaptureModel(
         textDirty = false
     }
 
-    private fun persist(item: SharedCaptureDraft) {
-        guard {
-            store.update(item)
-            draft = item
-            drafts = store.drafts()
+    /**
+     * Shows [item] at once and writes it off the main thread. The write is started even when the
+     * scope is ending (the editor closed right after typing) and is not cancelled once started.
+     */
+    private fun persist(item: SharedCaptureDraft): Job {
+        draft = item
+        return scope.launch(start = CoroutineStart.ATOMIC) {
+            val list = withContext(NonCancellable) {
+                guard {
+                    disk {
+                        store.update(item)
+                        store.drafts()
+                    }
+                }
+            } ?: return@launch
+            drafts = list
             error = null
         }
     }
@@ -219,19 +241,22 @@ class SharedCaptureModel(
             try {
                 // The exact retry destination and payload are written before the first network write.
                 val item = start.copy(attempted = true)
-                store.update(item)
+                disk { store.update(item) }
                 draft = item
-                val picture = withContext(work) { store.picture(item.id) } ?: throw SharedCaptureConflict()
+                val picture = disk { store.picture(item.id) } ?: throw SharedCaptureConflict()
                 val answer = upload(space, item, picture, target)
-                store.remove(item.id)
+                val left = disk {
+                    store.remove(item.id)
+                    store.drafts()
+                }
                 draft = null
-                drafts = store.drafts()
+                drafts = left
                 receipt = ScreenshotRules.receipt(answer, target, HubText.get(R.string.capture_spark))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 error = message(e)
-                drafts = guard { store.drafts() } ?: drafts
+                drafts = guard { disk { store.drafts() } } ?: drafts
             } finally {
                 busy = false
             }
@@ -241,18 +266,23 @@ class SharedCaptureModel(
     /** A draft's picture, read from the phone (off the main thread). */
     fun picture(id: UUID): ByteArray? = store.picture(id)
 
-    fun discard(item: SharedCaptureDraft) {
-        if (busy) return
+    fun discard(item: SharedCaptureDraft): Job? {
+        if (busy) return null
         if (draft?.id == item.id) cancelTextSave()
-        guard {
-            store.remove(item.id)
-            if (draft?.id == item.id) {
-                draft = null
-                targets = emptyList()
-                generation = Any()
-                loading = false
+        return scope.launch {
+            guard {
+                val left = disk {
+                    store.remove(item.id)
+                    store.drafts()
+                }
+                if (draft?.id == item.id) {
+                    draft = null
+                    targets = emptyList()
+                    generation = Any()
+                    loading = false
+                }
+                drafts = left
             }
-            drafts = store.drafts()
         }
     }
 

@@ -72,7 +72,7 @@ class SharedCaptureModelTests {
         assertNotNull(m.error)
         assertEquals(true, s.drafts().first().attempted)
         m.changeText("Changed after timeout")
-        m.changeTarget("other/image")
+        m.changeTarget("other/image")?.join()
         m.changeSpace(UUID.randomUUID())?.join()
         m.save()!!.join()
         assertEquals(2, sent.size)
@@ -152,7 +152,7 @@ class SharedCaptureModelTests {
         // Shown at once, not yet written.
         assertEquals("Note", m.draft?.text)
         assertEquals("", s.drafts().first().text)
-        m.flushText()
+        m.flushText()?.join()
         assertEquals("Note", s.drafts().first().text)
         // Save sends the note typed last even before the pause wrote it.
         m.changeText("Note, final")
@@ -173,7 +173,7 @@ class SharedCaptureModelTests {
         s.save(draft, png)
         val a = model(this, s)
         val b = model(this, s)
-        b.discard(draft)
+        b.discard(draft)?.join()
         a.edit(draft).join()
         assertNull(a.draft)
         assertNotNull(a.error)

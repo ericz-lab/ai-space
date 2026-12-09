@@ -67,6 +67,7 @@ import dev.aispace.android.AISpaceApplication
 import dev.aispace.android.AppModel
 import dev.aispace.android.R
 import dev.aispace.android.core.SharedCaptureDraft
+import dev.aispace.android.core.SharedUris
 import dev.aispace.android.live.CapturePicture
 import dev.aispace.android.live.SharedCaptureModel
 import dev.aispace.android.ui.theme.AISpaceTheme
@@ -119,9 +120,24 @@ class ShareActivity : ComponentActivity() {
 
     private fun receive(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND) return
-        val uri = stream(intent)
+        val uri = stream(intent)?.takeIf { acceptable(it) }
         lifecycleScope.launch {
             shares.receive(uri?.let { withContext(Dispatchers.IO) { CapturePicture.read(contentResolver, it) } })
+        }
+    }
+
+    /** Only another app's content: never `file:`, never this app's own provider (see [SharedUris]). */
+    private fun acceptable(uri: Uri): Boolean {
+        val authority = uri.authority
+        val owner = authority?.let {
+            try {
+                packageManager.resolveContentProvider(it, 0)?.packageName
+            } catch (e: Exception) {
+                null
+            }
+        }
+        return SharedUris.accepts(uri.scheme, authority, owner, packageName).also { ok ->
+            if (!ok) android.util.Log.w("ai-space-share", "refused a shared address: ${uri.scheme}://$authority")
         }
     }
 

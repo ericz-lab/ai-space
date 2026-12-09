@@ -113,4 +113,20 @@ class PackagesTests {
         assertNull(Packages.find(PendingPackage("u", upgrade = false), ops, changes))
         assertTrue(changes[0].isMoving)
     }
+
+    @Test fun aPickedFileIsReadNoFurtherThanOneBytePastTheLimit() {
+        var served = 0L
+        // An endless file of unknown size: reading it whole would never end.
+        val endless = object : java.io.InputStream() {
+            override fun read(): Int = 0.also { served++ }
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                served += len
+                return len
+            }
+        }
+        assertEquals(1001, Packages.readCapped(endless, limit = 1000).size)
+        assertEquals(1001L, served)
+        assertEquals(10, Packages.readCapped(java.io.ByteArrayInputStream(ByteArray(10)), limit = 1000).size)
+        assertEquals(1000, Packages.readCapped(java.io.ByteArrayInputStream(ByteArray(1000)), limit = 1000).size)
+    }
 }

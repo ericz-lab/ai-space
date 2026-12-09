@@ -216,6 +216,23 @@ object Packages {
     /** The archive limit the Space takes (archive.ts `DEFAULT_ARCHIVE_LIMIT`). */
     const val MAX_BYTES: Long = 128L * 1024 * 1024
 
+    /**
+     * The stream's bytes, read up to one byte past [limit] and no further: a result longer than
+     * [limit] means the file is too large, and a file of unknown size is never read whole.
+     */
+    fun readCapped(input: java.io.InputStream, limit: Long = MAX_BYTES): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        var left = limit + 1
+        while (left > 0) {
+            val n = input.read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
+            if (n < 0) break
+            out.write(buffer, 0, n)
+            left -= n
+        }
+        return out.toByteArray()
+    }
+
     const val CATALOGUE = "/api/panel/package-catalogue"
     const val CONNECTIONS = "/api/panel/connections"
     const val OPERATIONS = "/api/panel/packages"
