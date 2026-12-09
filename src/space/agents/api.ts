@@ -626,10 +626,13 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
           // Which agent this turn is, for a command the agent runs that wants to return to this conversation later.
           SPACE_AGENT_ID: agent.id,
         };
-        // A turn of an agent that may delegate gets its run token (docs/orders.md#who-may-call); no other turn does.
+        // A turn of an agent that may delegate gets its run token (docs/orders.md#who-may-call), and a delegate's turn
+        // one for `space worktree` (docs/worktrees.md#who-may-call); no other turn does.
         delete env.SPACE_RUN_TOKEN;
+        // Set in process only (agents/delegations.ts): the delegation this turn works for.
+        const delegation = (req as { spaceDelegation?: number }).spaceDelegation;
         // A group's turn (orders/groups.ts) asks for none, in process only: in a group a member hands over with @.
-        const minted = (req as { spaceNoRunToken?: boolean }).spaceNoRunToken === true ? undefined : opts.runTokens?.mint(agent.id);
+        const minted = (req as { spaceNoRunToken?: boolean }).spaceNoRunToken === true ? undefined : opts.runTokens?.mint(agent.id, typeof delegation === "number" ? { delegation } : {});
         if (minted) {
           env.SPACE_RUN_TOKEN = minted.token;
           if (opts.apiUrl) env.SPACE_API_URL = opts.apiUrl;

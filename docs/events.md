@@ -187,6 +187,15 @@ Delegation ([orders.md](orders.md#delegation)). None carries the brief, an added
 
 A delegation interrupted by a restart publishes its `delegation.ended` at the next start.
 
+### worktree.created, worktree.removed
+
+Worktrees ([worktrees.md](worktrees.md#events)): the git worktree of a piece of work, made by `space worktree add` (an agent's turn or the person) and removed by `space worktree rm` or the panel.
+
+| event | when | data |
+| --- | --- | --- |
+| `space/worktree.created` | a worktree was made | `{ id, repo, path, branch, base, baseSha, topic?, delegation?, agent? }` |
+| `space/worktree.removed` | a worktree was removed; its branch stays | `{ id, repo, path, branch, topic?, delegation?, forced }` |
+
 ### peer.renamed
 
 `space/peer.renamed` `{ from, to, id }`: the operator renamed a peer of this hub (`space peer rename`, [peers.md](peers.md#renaming-a-peer)). By the time it is published, ai-space has already moved its own state (the `.env` line, snapshots, cursors, layout, ledgers); `id` is the peer's stable id (`/api/peers` shows it too), `null` when the peer is an older ai-space that sends none.

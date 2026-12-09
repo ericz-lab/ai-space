@@ -69,6 +69,8 @@ worktree of a piece of work. Contract the later parts build on:
 - The topic shows its worktrees (repository, branch, ahead/behind, dirty) as a chip row.
 - A sweep lists worktrees whose topic is archived or whose branch is merged, for removal by the
   person; nothing is removed by itself.
+- As built: [worktrees.md](../worktrees.md) (with its departures: `POST /api/worktrees`, `--name`
+  is also the branch, `space worktree sweep`, a delegate's turn gets a run token for these routes).
 
 **2. Session fork and search** (`src/space/agents/`, `docs/chat-cards.md` or a new
 `docs/sessions.md`). Fork a conversation from its latest point into a new session (Claude Code

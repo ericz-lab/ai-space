@@ -16,6 +16,8 @@ export const SPACE_PUBLISHES: EventPublication[] = [
   { name: "delegation.started", description: "An agent delegated work to a team member: { id, order?, topic?, from, to, role }; never the brief." },
   { name: "delegation.noted", description: "A message was added to a running delegation, or it was stopped: { id, kind: say | stop, taken? }." },
   { name: "delegation.ended", description: "A delegation ended: { id, state: done | error | stopped | timeout | interrupted, summary (at most 600 characters of the result) }." },
+  { name: "worktree.created", description: "A worktree was made for a piece of work: { id, repo, path, branch, base, baseSha, topic?, delegation?, agent? }." },
+  { name: "worktree.removed", description: "A worktree was removed (its branch stays): { id, repo, path, branch, topic?, delegation?, forced }." },
 ];
 
 /** The built-in capture target: an order for the Director (docs/orders.md#the-capture-target). */
