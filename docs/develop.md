@@ -217,3 +217,92 @@ Not verified:
   queue against a real model (no sign-in in the isolated Server); unread set by a finished turn
   while the page is elsewhere (covered by the service test only).
 - Pictures sent with a turn; Windows.
+
+## Transcript
+
+The conversation column (`src/web/DevelopConversation.tsx`, `src/web/develop-transcript/`, the turn
+model in `src/web/develop-turns.ts`). It replaces the seam table's `TextStep`, `ToolSteps`,
+`ApprovalView` and `SteerStep`; `PersonTurn`/`AgentTurn` are now `PersonMessage`/`AgentTurn` in
+`develop-transcript/Turn.tsx`.
+
+**One model for history and the live run.** `TurnBuilder` reads Claude Code's records and stream
+lines (and Codex's, as `codex-live.ts` maps them) into turns of steps: text, thinking, tools (a
+sub-agent's under its call, by `parent_tool_use_id`), approvals, steering, compaction. History
+comes from `GET /api/develop/sessions/:id/transcript`, which serves the session's Claude Code
+record trimmed (user, assistant and `compact_boundary` lines only, sub-agent side files left out,
+text clipped at 12k, a tool's input at 40k, the last 4,000 lines); another runtime's session falls
+back to the agent's transcript route, with one-line tool inputs. The live run is the raw run
+stream (`useDevelopRun`). The record has no `result` line, so a past turn has no tokens or cost; a
+turn that just ended keeps them while the page stays open.
+
+**The folded turn.** While running, the last 3 steps show and the earlier ones fold behind "N
+earlier steps". Once ended, the work folds behind one line: "Worked for 42s · read 3 files, changed
+2 files, ran 4 commands" (files counted by unique path; then searches, web, sub-agents, other
+tools), or "Interrupted after…" / "Failed after…". The closing text stays outside the fold. Opening
+or closing a fold (or a long diff or output) moves the scroll by however far the button moved, so
+the reader's place holds.
+
+**Renderers**, one file each, chosen by tool name (`Steps.tsx`), `GenericTool` otherwise: edits
+(Edit, MultiEdit, Write, NotebookEdit, Codex's file changes and `apply_patch`) as a diff built from
+the input, with the record's line numbers when it has a `structuredPatch`, +/− in the row, 24
+lines before "Show all", and "Open file"; Bash and Codex commands (command, the last 8 lines of
+output, exit status, time); Read, Grep, Glob and LS on one line with the count; WebFetch and
+WebSearch; TodoWrite and Codex's plan (`turn/plan/updated`, sent as an `update_plan` call) as a
+checklist; thinking as a quiet folded row; Task with its nested steps; `mcp__server__tool` (and
+Codex's MCP calls) as server and tool. Replies are Markdown with code blocks split out, each with
+its language and Copy; no syntax colouring.
+
+**Approvals.** An inline card: Deny, Allow, and "Allow for this session" when the request offers
+that scope (`scopes: ["session"]` on the approval request). Claude Code offers it when its
+`can_use_tool` request carries `permission_suggestions`; the answer sends those back as
+`updatedPermissions` with `destination: "session"`. Codex offers it on command, file and
+permission approvals (`acceptForSession`, or `scope: "session"`). DeepSeek and Antigravity offer
+none, so the button is left out. `POST /api/agents/:app/:agent/runs/:id/approvals/:rid` takes
+`scope: "session"` with `allow` only.
+
+**Turn furniture.** A compaction divider ("Context compacted on request · 84k tokens before"); a
+footer with duration and model, plus tokens and cost from a live run's `result`; a changes card
+under a turn that changed files (+/−, 5 files then "Show N more" past 7, Review); Copy on every
+message; "Fork from here" on the last reply only, because the runtimes fork only from the latest
+point ([sessions.md](sessions.md)). `POST /api/develop/sessions/:id/fork` (201 `{ session }`, 409
+without a conversation) makes a new session on the same directory and settings whose row keeps
+the conversation to copy (`fork_sid`); it shows that transcript until its first turn, which runs
+with `--resume <sid> --fork-session` (Codex: `thread/fork`; DeepSeek cannot fork and fails the
+turn).
+
+**For the shell.** `DevelopConversation` takes `onOpenFile(path: string, line?: number)` and
+`onReview(turnId: string)` (both no-op by default) and `onFork()`; `Develop.tsx` opens the Files or
+Changes tab for them. Exported for the space above the composer: `DevelopWaitingStrip({ live })`
+("Waiting for you: <what>", a click scrolls to the card) and `DevelopTodoBar({ turns, running })`
+("3 of 7" with the current item; a click lists them).
+
+**Taken from other projects** (read on GitHub, no code copied): Orca, folding only once a turn
+settles and keeping the answer outside the fold; t3code, counting files by unique path and holding
+the scroll by a row's offset; OpenChamber, the order of the summary's counts and leaving the to-do
+list out of them; Paradev, the last few steps while running and the changes card ("Edited N
+files", 5 then "Show N more"); Paseo, compaction rows that stay visible and a toggle that keeps
+the same screen position.
+
+### Verified / Not verified
+
+Verified:
+
+- `develop-turns.test.ts` (every pure function: turns from history and from live Claude Code and
+  Codex lines, counts, the fold, diffs, to-dos, waiting); `develop-transcript/render.test.tsx`
+  (each renderer, the turn, approvals with and without the session scope, the strip and bar, code
+  blocks, English and Chinese) on recorded lines; `src/space/develop/transcript.test.ts` (the
+  trimmed record, the route, fork from here through the chat route with the stand-in Claude Code);
+  `live.test.ts` (the session scope offered and answered, both runtimes).
+- The page on an isolated Server (verify-space) with a seeded session whose record holds edits,
+  commands (one failed), a search, a read, a fetch, an MCP call, to-dos, thinking, a sub-agent, a
+  compaction, an interrupted turn and a failed one: at 1440 and 375 px, English and Chinese,
+  light and dark; a fold opened in place; a changed file opening Files and Review opening Changes;
+  no console error.
+
+Not verified:
+
+- A live run against a real model (no sign-in on the isolated Server): the running turn, the
+  approval card and the strip are covered by the render tests only; "Allow for this session" and
+  fork from here against the real CLIs (covered by the stand-ins).
+- A past turn's tokens and cost (not in the record); a past sub-agent's nested steps; Codex
+  history beyond the agent transcript route's one-line inputs; Windows.
