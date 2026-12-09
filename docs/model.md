@@ -222,7 +222,8 @@ A daily budget caps what an app's model calls may spend in one day, in tokens, i
 | a call another Space forwarded here (`/api/peer/model/*`, recorded under `<space>/<app>`) | in the Space's budget | yes, by the Space's budget; the caller reads the refusal as a `quota` failure with the reset time, rests that cell until then and moves to its next fallback |
 | a scheduled agent task (`agent:` target) | yes | yes: the run fails with the budget's words before its runtime starts, and the task's failure notice says so |
 | a chat turn in an app's chat widget ([chat.md](chat.md)) | yes, under the app and tag `chat` | no: a person typed it and sees the answer; a budget never blocks the person's own turn, silently or otherwise |
-| the Space's own calls (`space`: the command box's interpretation, the orders desk's sorting and schedule proposals, app links) | yes, in the Space's budget | no: each runs because the person did something; a budget for the app `space` cannot be set |
+| the Space's own calls (`space`: the command box's interpretation, the orders desk's sorting and schedule proposals, app links; not the goal check, below) | yes, in the Space's budget | no: each runs because the person did something; a budget for the app `space` cannot be set |
+| the orders desk's goal check (`space`, tag `orders.goal`, [orders.md](orders.md#goals)) | yes, in the Space's budget | yes: it runs because a loop did, not the person; a refusal is a failed check, the topic waits for the person and no round starts |
 | agent chat in the panel, orders' topic turns and delegations | no | no |
 
 The last row is a finding, not a choice: those turns run on their runtime through `src/space/agents/` and write no ledger row, so their tokens and cost are not in the ledger and no budget can count them. When they are recorded, the table gains them as counted and not refused.

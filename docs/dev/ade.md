@@ -210,6 +210,8 @@ its turn ends `done`, an evaluator call (basic tier) reads the goal and the repl
 or not with a reason; not met starts one more turn with the reason, up to a cap (default 3, shown
 as "2 of 3"), then the topic is `needs-you`. Off unless a goal is set.
 
+As built: [orders.md](../orders.md#goals). A round is an order `via: "goal"` with a derived client id, so it keeps the topic's lead, mode and permission and is made once across a restart; groups take no goal; the check is tag `orders.goal` and is refused by the Space's budget; any failed check is `needs-you`, never a round.
+
 ### Wave 3
 
 **10. Race** (`src/space/agents/delegations.ts`, on 1 and 6). `space delegate race <role>
