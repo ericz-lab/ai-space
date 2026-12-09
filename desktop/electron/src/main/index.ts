@@ -10,7 +10,7 @@ import { app, BrowserWindow, Menu, type MenuItemConstructorOptions, nativeTheme,
 import { existsSync, readdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { origin, resolveUrl, sameOrigin } from "../core/url.ts";
 import { BRAND } from "../brand.ts";
 import { parseFlags, windowless } from "../shared/flags.ts";
@@ -34,6 +34,8 @@ import { driveBarTint } from "./bar-tint.ts";
 import { Connections } from "./connections.ts";
 import type { Command, Ctx, PanelCommand } from "./ctx.ts";
 import { FEATURES } from "./features/index.ts";
+import { previewViews } from "./features/preview.ts";
+import { drivePreview } from "./preview-drive.ts";
 import { JsonFile } from "./files.ts";
 import { driveFlicker } from "./flicker.ts";
 import { Ipc } from "./ipc.ts";
@@ -1095,6 +1097,9 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     return { ok: worst <= 100 && made === 0, detail: `${out.join("; ")}; new pages ${made}` };
   }
   if (name === "settings") return driveSettings(sp);
+  // The Develop page's Preview against a real Space and a local page (src/main/preview-drive.ts).
+  if (name === "preview" && previewViews)
+    return drivePreview({ win: win!, conn: sp.conn.id, views: previewViews, panelFrame, panelHash: (h) => panelHash(sp.conn.id, h), click: cdpClick, key: cdpKey, scale: screen.getDisplayMatching(win!.getBounds()).scaleFactor, out: dirname(flags.screenshot ?? ".") });
   if (name === "signin-builtin") {
     const before: string = sp.monitor.status.kind;
     const now = () => sp.monitor.status.kind as string;
