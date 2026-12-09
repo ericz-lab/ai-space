@@ -61,7 +61,7 @@ export function RailCard({ id, title, count, folded, onFold, children }: { id: s
   );
 }
 
-export default function OrdersRail({ topic, delegations, orders, picked, onPick, act, onChanged, err, onHide, onRename, renameAt, modelName, canFinish }: {
+export default function OrdersRail({ topic, delegations, orders, picked, onPick, act, onChanged, err, onHide, onRename, renameAt, modelName, canFinish, onForked }: {
   topic: TopicView;
   delegations: DelegationView[];
   orders: OrderView[] | null;
@@ -81,6 +81,8 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
   canFinish?: boolean;
   /** The topic's model by name ("haiku"), as the box's pill names it. */
   modelName?: string;
+  /** The topic was forked (docs/sessions.md#forking-a-topic): open the new one. */
+  onForked?: (topic: number) => void;
 }) {
   const { lang, t } = useLang();
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -152,6 +154,12 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
             <dd>{topic.effort ? t(EFFORT_KEY[topic.effort] ?? "orders.effort.default") : t("orders.effort.default")}</dd>
             <dt>{t("orders.permission")}</dt>
             <dd>{t(PERM_KEY[lead.permission])}</dd>
+            {topic.forkedFrom !== undefined && (
+              <>
+                <dt>{t("orders.fact.forkedFrom")}</dt>
+                <dd>#{topic.forkedFrom}{topic.forkPending ? <small className="orders-fork-note">{t("orders.forkPending")}</small> : null}</dd>
+              </>
+            )}
           </dl>
           <div className="orders-order-actions">
             {topic.sessionId && (
@@ -165,6 +173,11 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
               </button>
             ) : (
               <input className="field sm orders-rename" autoFocus value={renaming} aria-label={t("orders.rename")} onChange={(e) => setRenaming(e.target.value)} onBlur={rename} onKeyDown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setRenaming(null); } }} />
+            )}
+            {topic.sessionId && (
+              <button type="button" className="btn2 sm" title={t("orders.forkHint")} onClick={() => act(sendJson<{ topic: { id: number } }>("POST", `/api/orders/topics/${topic.id}/fork`).then((r) => onForked?.(r.topic.id)))}>
+                <Glyph name="fork" size={12} /> {t("orders.fork")}
+              </button>
             )}
             {canFinish && (
               <button type="button" className="btn2 sm" title={t("orders.markDoneHint")} onClick={() => act(sendJson("POST", `/api/orders/topics/${topic.id}/done`))}>
