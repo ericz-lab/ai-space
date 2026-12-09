@@ -126,3 +126,15 @@
 "%@, working" = "%@, working";
 "%@, waiting for you" = "%@, waiting for you";
 "All" = "All";
+
+/* Widget cards */
+"Out of date · %@" = "Out of date · %@";
+"Refresh now" = "Refresh now";
+"Refreshing…" = "Refreshing…";
+"Views" = "Views";
+"Page %lld of %lld" = "Page %lld of %lld";
+"Failed: %@" = "Failed: %@";
+"Copy" = "Copy";
+"Copied" = "Copied";
+"Send" = "Send";
+"Cancel" = "Cancel";

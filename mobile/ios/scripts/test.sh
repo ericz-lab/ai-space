@@ -21,7 +21,7 @@ xcrun --sdk macosx swiftc -parse-as-library -swift-version 5 -module-name AISpac
   -target "$(uname -m)-apple-macos14.0" \
   -F "$FW" -Xlinker -rpath -Xlinker "$FW" ${LIB:+-Xlinker -rpath -Xlinker "$LIB"} \
   ${PLUGINS:+-plugin-path "$PLUGINS"} \
-  $(find AISpace/Shared AISpace/Core -name '*.swift' | sort) AISpace/Live/CatalogueLoader.swift AISpace/Live/HubStores.swift AISpace/Live/ChatCardStore.swift AISpace/Live/OmniboxStore.swift AISpace/Live/DesktopSession.swift AISpace/Live/DesktopStore.swift AISpace/Live/AppStoreStore.swift AISpace/Live/ShortcutsStore.swift AISpace/Live/RunFollow.swift AISpace/Live/OrdersStore.swift AISpace/Live/GatewayStore.swift AISpace/Live/StatusStore.swift AISpace/Live/AccountStore.swift AISpace/Live/AgentRingStore.swift \
+  $(find AISpace/Shared AISpace/Core -name '*.swift' | sort) AISpace/Live/CatalogueLoader.swift AISpace/Live/HubStores.swift AISpace/Live/ChatCardStore.swift AISpace/Live/OmniboxStore.swift AISpace/Live/DesktopSession.swift AISpace/Live/DesktopStore.swift AISpace/Live/AppStoreStore.swift AISpace/Live/ShortcutsStore.swift AISpace/Live/RunFollow.swift AISpace/Live/OrdersStore.swift AISpace/Live/GatewayStore.swift AISpace/Live/StatusStore.swift AISpace/Live/AccountStore.swift AISpace/Live/AgentRingStore.swift AISpace/Live/WidgetCardStore.swift \
   $(find AISpaceTests -name '*.swift' | sort) scripts/TestMain.swift \
   -o "$OUT/AISpaceTests"
 exec "$OUT/AISpaceTests" "$@"

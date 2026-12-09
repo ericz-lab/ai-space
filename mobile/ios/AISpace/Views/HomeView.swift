@@ -239,7 +239,9 @@ struct HomeView: View {
 
     private func widgetCard(_ widget: CatalogWidget, on screen: String?) -> some View {
         let entry = Catalogue.entry(widget)
-        return WidgetCard(widget: widget, icons: icons, open: { url in open(url, widget: entry) })
+        let loader = self.loader
+        return WidgetCard(widget: widget, icons: icons, api: loader.api, open: { url in open(url, widget: entry) },
+                          update: { loader.replace($0) })
             .contextMenu { menu(entry, on: screen) }
     }
 

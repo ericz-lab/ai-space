@@ -1535,3 +1535,10 @@
 "Show" = "显示";
 "%@, working" = "%@，正在工作";
 "%@, waiting for you" = "%@，在等你";
+
+/* Widget cards */
+"Out of date · %@" = "数据已过期 · %@";
+"Refresh now" = "立即刷新";
+"Refreshing…" = "正在刷新…";
+"Page %lld of %lld" = "第 %1$lld 页，共 %2$lld 页";
+"Failed: %@" = "失败：%@";
