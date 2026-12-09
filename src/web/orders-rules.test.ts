@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import type { ChatStep } from "./chat-steps.ts";
-import { groupLine, insertMention, mentionOptions, mentionQuery, searchGroups, type GroupMemberView, type GroupView, plainWords, isInterruptMark, steeredOrders, parseBrief, missingSays, atMatches, delegateLabel, memberName, atQuery, boardCards, boardCounts, defaultTopic, elapsed, emptySeen, endedSplit, featuresOf, firstWords, isUnread, leadRuntime, liveKeys, markSeen, memberState, neighbourTopic, nextNeedsYou, orderDelegations, parseSeen, resolveSelection, resultLine, runningDelegations, searchTopics, SEEN_MAX, sendWhen, shortAgo, slashMatches, slashQuery, slashWithText, stepLine, topicGroups, topicLine, type TopicView } from "./orders-rules.ts";
+import { canFinish, groupLine, insertMention, mentionOptions, mentionQuery, searchGroups, type GroupMemberView, type GroupView, plainWords, isInterruptMark, steeredOrders, parseBrief, missingSays, atMatches, delegateLabel, memberName, atQuery, boardCards, boardCounts, defaultTopic, elapsed, emptySeen, endedSplit, featuresOf, firstWords, isUnread, leadRuntime, liveKeys, markSeen, memberState, neighbourTopic, nextNeedsYou, orderDelegations, parseSeen, resolveSelection, resultLine, runningDelegations, searchTopics, SEEN_MAX, sendWhen, shortAgo, slashMatches, slashQuery, slashWithText, stepLine, topicGroups, topicLine, type TopicView } from "./orders-rules.ts";
 
 let next = 0;
 const dlg = (over: Partial<DelegationView> = {}): DelegationView => ({
@@ -25,6 +25,18 @@ test("topics are grouped needs you, working, ended, most recently active first, 
   expect(groups.map((g) => [g.group, g.topics.map((tp) => tp.id)])).toEqual([["working", [4, 2]], ["ended", [3, 1]]]);
   expect(topicGroups([topic(5, "needs-you", "2026-12-01T08:00:00Z")])[0]!.group).toBe("needs");
   expect(topicGroups([])).toEqual([]);
+});
+
+test("Done is offered on a topic that waits for the person or failed, while nothing of it runs or asks", () => {
+  expect(canFinish(topic(1, "needs-you", "2026-12-01T10:00:00Z"), false)).toBe(true);
+  expect(canFinish(topic(1, "failed", "2026-12-01T10:00:00Z"), false)).toBe(true);
+  expect(canFinish(topic(1, "done", "2026-12-01T10:00:00Z"), false)).toBe(false);
+  expect(canFinish(topic(1, "working", "2026-12-01T10:00:00Z"), false)).toBe(false);
+  // The lead's turn still runs (an approval open), or the topic waits on an approval or a delegate.
+  expect(canFinish(topic(1, "needs-you", "2026-12-01T10:00:00Z"), true)).toBe(false);
+  expect(canFinish({ ...topic(1, "needs-you", "2026-12-01T10:00:00Z"), asking: ["Run rm"] }, false)).toBe(false);
+  expect(canFinish(topic(1, "needs-you", "2026-12-01T10:00:00Z", [dlg({ state: "waiting" })]), false)).toBe(false);
+  expect(canFinish(topic(1, "needs-you", "2026-12-01T10:00:00Z", [dlg({ state: "done" })]), false)).toBe(true);
 });
 
 test("a wide window opens the first topic that needs the person, else the first working one, else the most recent", () => {
@@ -177,6 +189,9 @@ test("the `/` commands depend on where the box is; `/cmd words` and `@` are read
   expect(slashMatches("/", where)).toEqual(["new", "plan", "model", "effort", "to", "queue", "schedule", "board", "settings", "help"]);
   expect(slashMatches("/", { inTopic: true, running: true, effort: false })).toEqual(["new", "plan", "model", "stop", "queue", "schedule", "rename", "archive", "board", "settings", "help"]);
   expect(slashMatches("/s", where)).toEqual(["schedule", "settings"]);
+  expect(slashMatches("/d", { inTopic: true, running: false, effort: false, canFinish: true })).toEqual(["done"]);
+  expect(slashMatches("/d", { inTopic: true, running: false, effort: false, canFinish: false })).toEqual([]);
+  expect(slashMatches("/d", { ...where, canFinish: true })).toEqual([]);
   expect(slashMatches("/zz", where)).toEqual([]);
   expect(slashQuery("/sch")).toBe("/sch");
   expect(slashQuery("/sch x")).toBeNull();

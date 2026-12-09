@@ -19,6 +19,7 @@ import { bodyFields, type Fields, fieldsOrNull } from "../decode.ts";
  *   PUT    /api/orders/settings            { topicDays?, notify? }
  *   GET    /api/orders/topics/:id          one topic with its orders (and an imported room's transcript)
  *   PATCH  /api/orders/topics/:id          { title?, archived?, model?, mode?, effort? } (null: back to the lead's setting)
+ *   POST   /api/orders/topics/:id/done     the person closes a topic that waits for them or failed → { topic } (409 while something runs)
  *   GET    /api/orders/:id                 one order and its topic (a deep link's target)
  *   DELETE /api/orders/:id                 the order and its screenshot's file
  *   POST   /api/orders/:id/move            { topic } or { title } (a new topic); nothing is started
@@ -269,6 +270,10 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
         const t = service.renameTopic(idOf(req), body);
         return json({ ok: true, topic: plain(t) });
       }),
+    },
+
+    "/api/orders/topics/:id/done": {
+      POST: owner((req) => json({ ok: true, topic: plain(service.finishTopic(idOf(req))) })),
     },
 
     "/api/orders/:id": {

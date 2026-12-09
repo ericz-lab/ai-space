@@ -578,6 +578,57 @@ describe("capture target and routes", () => {
   });
 });
 
+describe("the person marks a topic done", () => {
+  const route = (h: ReturnType<typeof harness>, id: number) => {
+    const routes = createOrdersRoutes({ service: h.service, store: h.store, team: h.team });
+    return routes["/api/orders/topics/:id/done"]!.POST!(Object.assign(new Request(`http://space.local/api/orders/topics/${id}/done`, { method: "POST" }), { params: { id: String(id) } }));
+  };
+
+  test("a needs-you topic becomes done without an answer, is published once, and a later order sets the state again", async () => {
+    const h = harness({ decide: () => '{"new": "Umbrella"}' });
+    await h.service.submit({ clientId: uuid(), text: "明天天气怎么样" });
+    await h.service.idle();
+    h.turns[0]!.end(`要带伞吗？\n${statusLine("needs-you")}`);
+    await h.service.idle();
+    expect(h.store.topic(1)!.state).toBe("needs-you");
+    expect(h.notes).toHaveLength(1);
+    const res = await route(h, 1);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { topic: { state: string; archived: boolean } }).topic).toMatchObject({ state: "done", archived: false });
+    expect(h.store.topic(1)).toMatchObject({ state: "done", archived: false, summary: "要带伞吗？" });
+    expect(h.events.map((e) => e.data.state).filter(Boolean)).toEqual(["working", "needs-you", "done"]);
+    // Again: nothing changes, nothing is published.
+    expect((await route(h, 1)).status).toBe(200);
+    expect(h.events.filter((e) => e.name === "order.state")).toHaveLength(3);
+    expect(h.store.topics().map((t) => t.id)).toEqual([1]);
+    // A later order in the topic works as usual and can make it wait again (notified again).
+    await h.service.submit({ clientId: uuid(), text: "还有后天呢", topicId: 1 });
+    await h.service.idle();
+    expect(h.store.topic(1)!.state).toBe("working");
+    h.turns[1]!.end(`后天也下雨，要提醒你吗？\n${statusLine("needs-you")}`);
+    await h.service.idle();
+    expect(h.store.topic(1)!.state).toBe("needs-you");
+    expect(h.notes).toHaveLength(2);
+  });
+
+  test("refused while the turn runs or waits on an approval; a failed topic can be closed; unknown is 404", async () => {
+    const h = harness({ decide: () => '{"new": "Clean up"}' });
+    await h.service.submit({ clientId: uuid(), text: "删掉旧的备份" });
+    await h.service.idle();
+    expect((await route(h, 1)).status).toBe(409);
+    h.turns[0]!.cb.onEvent(JSON.stringify({ type: "approval_request", id: "a1", tool: "Bash", title: "Run rm" }));
+    expect(h.store.topic(1)!.state).toBe("needs-you");
+    expect((await route(h, 1)).status).toBe(409);
+    expect(h.store.topic(1)!.state).toBe("needs-you");
+    h.turns[0]!.cb.onFinish("the CLI crashed");
+    await h.service.idle();
+    expect(h.store.topic(1)!.state).toBe("failed");
+    expect((await route(h, 1)).status).toBe(200);
+    expect(h.store.topic(1)!.state).toBe("done");
+    expect((await route(h, 99)).status).toBe(404);
+  });
+});
+
 describe("a topic's model", () => {
   const routesOf = (h: ReturnType<typeof harness>) => {
     const routes = createOrdersRoutes({ service: h.service, store: h.store, team: h.team, directorRuntime: () => "claude" });

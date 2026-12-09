@@ -432,6 +432,24 @@ export class OrdersService {
     void this.dispatch(order.topicId);
   }
 
+  /**
+   * The person closes a topic that waits for them (`needs-you`) or failed, without an answer: it
+   * becomes `done` (published as any change; nothing is archived or deleted). Refused (409) while the
+   * lead's turn runs or a delegation of it runs or waits, since their end decides the state. A topic
+   * already `done` answers as it is. A later order starts a turn and sets the state again as usual.
+   */
+  finishTopic(id: number): Topic {
+    const topic = this.store.topic(id);
+    if (!topic || topic.kind === "group") throw new OrdersError(404, `unknown topic ${id}`);
+    if (topic.state === "done") return topic;
+    if (topic.state === "working") throw new OrdersError(409, "the topic is working; stop it or wait for its turn to end");
+    const act = this.delegationActivity(topic);
+    if (this.running(topic) || act.running || act.waiting) throw new OrdersError(409, "something of this topic still runs or waits for an answer; answer or stop it first");
+    this.lastReportedNeedsYou.delete(id);
+    this.setState(id, "done");
+    return this.store.topic(id)!;
+  }
+
   /** The person renames, archives or sets the model, mode or effort of a topic; each applies to the next turn that starts. */
   renameTopic(id: number, patch: { title?: unknown; archived?: unknown; model?: unknown; mode?: unknown; effort?: unknown }): Topic {
     const topic = this.store.topic(id);

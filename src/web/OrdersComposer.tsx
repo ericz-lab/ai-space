@@ -63,7 +63,7 @@ const drafts = new Map<string, string>();
 
 const SLASH_KEY: Record<SlashCommand, Key> = {
   new: "orders.cmd.new", plan: "orders.cmd.plan", model: "orders.cmd.model", effort: "orders.cmd.effort", to: "orders.cmd.to", stop: "orders.cmd.stop", queue: "orders.cmd.queue",
-  schedule: "orders.cmd.schedule", rename: "orders.cmd.rename", archive: "orders.cmd.archive", board: "orders.cmd.board", settings: "orders.cmd.settings", help: "orders.cmd.help",
+  schedule: "orders.cmd.schedule", rename: "orders.cmd.rename", archive: "orders.cmd.archive", done: "orders.cmd.done", board: "orders.cmd.board", settings: "orders.cmd.settings", help: "orders.cmd.help",
 };
 const EFFORT_KEY: Record<string, Key> = { low: "orders.effort.low", medium: "orders.effort.medium", high: "orders.effort.high", xhigh: "orders.effort.xhigh", max: "orders.effort.max" };
 const PERM_KEY: Record<Permission, Key> = { ask: "orders.perm.ask", edit: "orders.perm.edit", full: "orders.perm.full" };
@@ -86,6 +86,8 @@ export type ComposerProps = {
   permission?: PermPick | null;
   /** The lead's turn runs: Enter adds to it unless it cannot take a message. */
   running?: { canSteer: boolean; onStop: () => void; stopping: boolean } | null;
+  /** The topic can be marked done (`canFinish`): `/done` is offered. */
+  canFinish?: boolean;
   /** The topic's queued orders, drawn as chips above the box. */
   queued?: OrderView[];
   /** A command the window carries out (`/new`, `/rename`, `/board`, …), with the words after it. */
@@ -139,7 +141,7 @@ export function Composer(p: ComposerProps) {
   const canSteer = p.running?.canSteer ?? true;
   const slash = dismissed === text ? null : slashQuery(text);
   const at = dismissed === text || inTopic || !p.to ? null : atQuery(text);
-  const commands = slash !== null ? slashMatches(slash, { inTopic, running, effort: !!p.effort }) : [];
+  const commands = slash !== null ? slashMatches(slash, { inTopic, running, effort: !!p.effort, canFinish: p.canFinish }) : [];
   const people = at !== null && p.to ? atMatches(p.to.options, at) : [];
   const listOpen = (slash !== null && commands.length > 0) || (at !== null && people.length > 0);
   const count = slash !== null ? commands.length : people.length;

@@ -236,6 +236,13 @@ test("the rail: folding cards for the agents, the orders and the topic's facts a
   expect(rail()).not.toContain(">Agents<");
 });
 
+test("the rail's topic card shows Done only when the window says the topic can be marked done, in both languages", () => {
+  expect(rail()).not.toContain(">Done<");
+  const html = rail({ canFinish: true });
+  expect(html).toMatch(/title="Close this topic without answering[^"]*">Done<\/button><button[^>]*>Archive</);
+  expect(rail({ canFinish: true }, "zh")).toMatch(/>完成<\/button><button[^>]*>归档</);
+});
+
 test("the frame shows the rail only for an open topic and says which pane a phone shows", () => {
   const frame = (rail: ReactNode) => render(h(OrdersLayout, { pane: "main", railHidden: false, railOver: false, side: h("p", null, "side"), main: h("p", null, "main"), rail }));
   expect(frame(null)).toContain(`class="orders-body pane-main"`);
