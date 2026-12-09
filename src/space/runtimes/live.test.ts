@@ -256,3 +256,18 @@ test("a turn's extra directories (its memory): Claude Code mounts them and may e
   expect(codexLivePolicy("acceptEdits", ["/w/memory"]).sandbox.policy).toMatchObject({ writableRoots: ["/w/memory"] });
   expect(codexLivePolicy(undefined, ["/w/memory"]).sandbox.mode).toBe("read-only");
 });
+
+test("Codex's token counts reach the turn's result line: each turn's own, and how full the context is", async () => {
+  const rt = make("codex");
+  const first = turn(rt, { message: "usage" });
+  await first.done;
+  expect(ofType(first, "result")[0]).toMatchObject({ is_error: false, usage: { input_tokens: 400, cache_read_input_tokens: 600, cache_creation_input_tokens: 0, output_tokens: 50 }, context: { tokens: 1050, window: 258000 } });
+  // The second turn on the same thread counts only what it spent, not the thread's total.
+  const second = turn(rt, { message: "usage", sessionId: first.sid! });
+  await second.done;
+  expect(ofType(second, "result")[0]).toMatchObject({ usage: { input_tokens: 400, cache_read_input_tokens: 600, output_tokens: 50 } });
+  // A turn Codex reports nothing for has the result line it always had.
+  const plain = turn(rt, { message: "hi", sessionId: first.sid! });
+  await plain.done;
+  expect(Object.keys(ofType(plain, "result")[0]!).sort()).toEqual(["is_error", "session_id", "type"]);
+});

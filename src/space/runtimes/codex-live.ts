@@ -42,7 +42,15 @@ type Turn = {
   ownPending: boolean;
   stopping: boolean;
   stopTimer?: ReturnType<typeof setTimeout>;
+  /** The thread's token totals when the turn began; undefined when they are not known (a resumed thread before its first report). */
+  base?: TokenBreakdown;
+  /** Codex reported token counts during the turn. */
+  reported?: boolean;
 };
+
+/** Codex's token counts (`thread/tokenUsage/updated`): `inputTokens` includes the cached ones. */
+type TokenBreakdown = { inputTokens: number; cachedInputTokens: number; cacheWriteInputTokens: number; outputTokens: number; totalTokens: number };
+const NO_TOKENS: TokenBreakdown = { inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, totalTokens: 0 };
 
 type Approval = { rpcId: number | string; kind: "command" | "file" | "permissions" | "question"; permissions?: unknown; questions?: AgentQuestion[] };
 
@@ -68,6 +76,8 @@ export class CodexLive implements LiveProcess {
   /** Why stdout could not be read further (an event line over the limit); the turn ends with it. */
   private readError: string | undefined;
   private imageDir: string | undefined;
+  /** The thread's token totals, its last request's and its model's context window, as Codex last reported them. */
+  private tokens: { total: TokenBreakdown; last?: TokenBreakdown; window?: number } | undefined;
 
   constructor(bin: string[], private readonly first: ChatTurn) {
     this.fingerprint = liveFingerprint(first);
@@ -92,7 +102,9 @@ export class CodexLive implements LiveProcess {
   }
 
   turn(turn: ChatTurn, cb: ChatCallbacks): ChatHandle {
-    const t: Turn = { cb, id: null, ownPending: true, stopping: false };
+    // A new thread starts from nothing; a resumed or forked one from what Codex reports, once it has.
+    const base = this.tokens?.total ?? (this.first.sessionId ? undefined : NO_TOKENS);
+    const t: Turn = { cb, id: null, ownPending: true, stopping: false, ...(base ? { base } : {}) };
     this.current = t;
     this.approvals = new PendingApprovals((event) => cb.onEvent(JSON.stringify(event)));
     void (async () => {
@@ -258,6 +270,7 @@ export class CodexLive implements LiveProcess {
   }
 
   private notification(method: string, p: Record<string, unknown>): void {
+    if (method === "thread/tokenUsage/updated") return this.tokenUsage(p);
     const t = this.current;
     if (!t || (this.sid && p.threadId !== undefined && p.threadId !== this.sid)) return;
     if (t.id && p.turnId !== undefined && p.turnId !== t.id) return;
@@ -272,7 +285,7 @@ export class CodexLive implements LiveProcess {
     if (method === "turn/completed") {
       const turn = (p.turn ?? {}) as { status?: string; error?: { message?: string } | null };
       if (turn.status === "completed" && !t.stopping) {
-        emit({ type: "result", session_id: this.sid, is_error: false });
+        emit({ type: "result", session_id: this.sid, is_error: false, ...this.turnUsage(t) });
         return this.endTurn(null);
       }
       return this.endTurn(t.stopping || turn.status === "interrupted" ? "stopped" : turn.error?.message ?? `Codex turn ${turn.status ?? "failed"}`);
@@ -298,6 +311,35 @@ export class CodexLive implements LiveProcess {
       const content = clipOutput(typeof output === "string" ? output : JSON.stringify(output), 12000);
       emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: item.id, is_error: failed, content }] } });
     }
+  }
+
+  /** Codex's running token totals for the thread (docs/develop.md#usage-and-status): kept for the turn's result line. */
+  private tokenUsage(p: Record<string, unknown>): void {
+    if (this.sid && p.threadId !== undefined && p.threadId !== this.sid) return;
+    const u = p.tokenUsage && typeof p.tokenUsage === "object" ? (p.tokenUsage as Record<string, unknown>) : null;
+    const total = breakdown(u?.total);
+    if (!total) return;
+    const last = breakdown(u?.last);
+    const window = typeof u?.modelContextWindow === "number" && u.modelContextWindow > 0 ? u.modelContextWindow : undefined;
+    this.tokens = { total, ...(last ? { last } : {}), ...(window ? { window } : {}) };
+    if (this.current) this.current.reported = true;
+  }
+
+  /**
+   * What the turn used, in the result line's Claude Code shape (`usage`, input without the cached
+   * tokens), and how full the context is (`context`); nothing when Codex reported nothing or the
+   * thread's totals before the turn are unknown. Added fields only: the line is the same otherwise.
+   */
+  private turnUsage(t: Turn): Record<string, unknown> {
+    const now = this.tokens;
+    if (!now || !t.reported) return {};
+    const out: Record<string, unknown> = {};
+    if (t.base) {
+      const d = (k: keyof TokenBreakdown) => Math.max(0, now.total[k] - t.base![k]);
+      out.usage = { input_tokens: Math.max(0, d("inputTokens") - d("cachedInputTokens") - d("cacheWriteInputTokens")), cache_read_input_tokens: d("cachedInputTokens"), cache_creation_input_tokens: d("cacheWriteInputTokens"), output_tokens: d("outputTokens") };
+    }
+    if (now.last) out.context = { tokens: now.last.totalTokens || now.last.inputTokens + now.last.outputTokens, ...(now.window ? { window: now.window } : {}) };
+    return out;
   }
 
   private endTurn(error: string | null): void {
@@ -338,4 +380,13 @@ export class CodexLive implements LiveProcess {
       /* already gone */
     }
   }
+}
+
+/** One of Codex's token breakdowns, or undefined for anything else. */
+function breakdown(raw: unknown): TokenBreakdown | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const n = (k: string) => (typeof r[k] === "number" && Number.isFinite(r[k]) && (r[k] as number) >= 0 ? (r[k] as number) : 0);
+  if (typeof r.inputTokens !== "number" && typeof r.outputTokens !== "number") return undefined;
+  return { inputTokens: n("inputTokens"), cachedInputTokens: n("cachedInputTokens"), cacheWriteInputTokens: n("cacheWriteInputTokens"), outputTokens: n("outputTokens"), totalTokens: n("totalTokens") };
 }

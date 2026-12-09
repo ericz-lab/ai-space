@@ -180,6 +180,8 @@ async function codex(args: string[]): Promise<void> {
   let thread = "";
   let serial = 0;
   let turn: { id: string; waiting: "approval" | "steer" | null } | null = null;
+  // The thread's token totals, as Codex reports them after each request (`usage` turns only).
+  let used = 0;
   const note = (method: string, params: Json) => out({ method, params: { threadId: thread, ...(turn ? { turnId: turn.id } : {}), ...params } });
   const say = (t: string) => note("item/completed", { item: { type: "agentMessage", id: `msg-${++serial}`, text: t } });
   const complete = (status: string) => {
@@ -213,6 +215,13 @@ async function codex(args: string[]): Promise<void> {
         note("item/started", { item: { type: "commandExecution", id: "cmd-1", command: "sleep", status: "inProgress" } });
       } else if (said === "huge") {
         process.stdout.write(HUGE_LINE);
+      } else if (said === "usage") {
+        // Each such turn spends 1000 input tokens (600 of them cached) and 50 output.
+        used++;
+        const last = { totalTokens: 1050, inputTokens: 1000, cachedInputTokens: 600, outputTokens: 50, reasoningOutputTokens: 0 };
+        note("thread/tokenUsage/updated", { tokenUsage: { total: { totalTokens: 1050 * used, inputTokens: 1000 * used, cachedInputTokens: 600 * used, outputTokens: 50 * used, reasoningOutputTokens: 0 }, last, modelContextWindow: 258000 } });
+        say("used");
+        complete("completed");
       } else {
         say(`echo: ${whole} [pid ${process.pid}] [model ${p.model ?? "default"}] [approval ${p.approvalPolicy}] [sandbox ${(p.sandboxPolicy as Json | undefined)?.type}]`);
         complete("completed");
