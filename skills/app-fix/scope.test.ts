@@ -73,6 +73,18 @@ describe("checkScope", () => {
     expect((await checkScope(dir, ws)).problems).toEqual([expect.stringContaining("looks like a credential")]);
   });
 
+  test("accepts a worktree of an app checkout next to it under app-src (the Engineer's, docs/orders.md)", async () => {
+    const dir = await app("tree-app");
+    const tree = join(ws, "app-src", "tree-app-fix");
+    await sh(dir, "git", "worktree", "add", "-q", "-b", "fix", tree, "origin/main");
+    await writeFile(join(tree, "page.tsx"), "export const b = 2;\n");
+    expect(await checkScope(tree, ws)).toEqual({ problems: [], files: ["page.tsx"] });
+    await writeFile(join(tree, ".env"), "A=1\n");
+    await sh(tree, "git", "add", "-f", ".env");
+    await sh(tree, "git", "commit", "-q", "-m", "oops");
+    expect((await checkScope(tree, ws)).problems.join("\n")).toContain(".env: secret, data or dependency files");
+  });
+
   test("refuses a directory that is not an app checkout of this workspace", async () => {
     const dir = await app("outer");
     await mkdir(join(dir, "sub"));

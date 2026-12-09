@@ -29,7 +29,9 @@
  * `--files` (`{ files: true }`): the app Files on an origin of its own, with each way a page can
  * start a download, a file on the Space's origin (`/files/<name>`), and a server as another site's
  * storage (dev/fake-files.ts).
- * `{ latency: <ms> }`: every answer waits that long, as a Space farther away than loopback. A theme's
+ * `{ latency: <ms> }`: every answer waits that long, as a Space farther away than loopback.
+ * `{ pace: <factor> }`: the scripted chat's pauses (below) times that factor, 1 by default; tests
+ * take a fraction, the same turn written faster. A theme's
  * wallpaper (`/backdrops/<name>.html`) is served from src/web/public, as the Space serves it.
  * `/api/pets/mood` answers the mood set with `--mood=` / `mood` (`space.mood = …` while it runs):
  * idle, working, waiting, error, done or sleep, each as src/space/panel/mood.ts words it.
@@ -258,10 +260,10 @@ function inbox(unread: number, extra: Thread[] = [], marks: Map<string, { read?:
 }
 
 const sse = (seq: number, ev: unknown) => `id: ${seq}\ndata: ${JSON.stringify(ev)}\n\n`;
-const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The scripted turn: what the fake agent "does" for a message (see the file's head). */
-async function script(run: FakeRun, push: (ev: unknown) => void): Promise<void> {
+async function script(run: FakeRun, push: (ev: unknown) => void, pace: number): Promise<void> {
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms * pace));
   const say = async (text: string, every: number) => {
     for (const word of text.split(/(?<= )/)) {
       if (run.stopped) return;
@@ -295,11 +297,34 @@ async function script(run: FakeRun, push: (ev: unknown) => void): Promise<void> 
   push({ type: "result", subtype: "success", session_id: run.sessionId, is_error: false });
 }
 
-const appPage = (title: string, url: string) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
-<style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:0;background:#fffdf7;color:#222}header{padding:18px 28px;border-bottom:1px solid #eee;font-weight:600;font-size:18px}main{padding:24px 28px}li{margin:6px 0}a{color:#6b4fd8}@media (prefers-color-scheme:dark){body{background:#1d1f27;color:#eee}header{border-color:#333}}</style></head>
+/**
+ * The colours of an app's page (the bar takes them, docs/electron-desktop.md#the-bar-follows-the-app):
+ * Ledger declares a warm `theme-color` per scheme, Habits a dark one in both; the others declare
+ * none, so the bar takes their background (Notes: a warm white, or a dark slate). Todo switches its
+ * own theme 1.5 s after load with no navigation, as the real Todo's light/dark button does
+ * (`data-theme` on `<html>`, its background a CSS variable with a short fade): the bar must follow.
+ */
+const APP_LOOKS: Record<string, { meta: string; css: string; script?: string }> = {
+  Ledger: {
+    meta: `<meta name="theme-color" content="#f6ead8" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#2b2118" media="(prefers-color-scheme: dark)">`,
+    css: `body{background:#fbf5ec}header{background:#f6ead8;border-color:#e9dcc6}@media (prefers-color-scheme:dark){body{background:#211a14}header{background:#2b2118;border-color:#3a2e22}}`,
+  },
+  Habits: {
+    meta: `<meta name="theme-color" content="#1f3a5f">`,
+    css: `body{background:#f3f6fa}header{background:#1f3a5f;color:#fff;border-color:#1f3a5f}@media (prefers-color-scheme:dark){body{background:#141c27}}`,
+  },
+  Todo: {
+    meta: "",
+    css: `:root{--canvas:#fbfaf7;--ink:#222;--line:#eee}:root[data-theme=dark]{--canvas:#17181c;--ink:#eee;--line:#2c2e35}body{background:var(--canvas);color:var(--ink);transition:background-color .4s,color .4s}header{border-color:var(--line)}`,
+    script: `<script>setTimeout(() => document.documentElement.setAttribute("data-theme", "dark"), 1500)</script>`,
+  },
+};
+
+const appPage = (title: string, url: string) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>${APP_LOOKS[title]?.meta ?? ""}
+<style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:0;background:#fffdf7;color:#222}header{padding:18px 28px;border-bottom:1px solid #eee;font-weight:600;font-size:18px}main{padding:24px 28px}li{margin:6px 0}a{color:#6b4fd8}@media (prefers-color-scheme:dark){body{background:#1d1f27;color:#eee}header{border-color:#333}}${APP_LOOKS[title]?.css ?? ""}</style></head>
 <body><header>${title}</header><main><p>An app of the fake Space, at <code>${url}</code>.</p>
 <ul><li>Groceries for the weekend</li><li>Ideas for the talk</li><li>Books to read</li></ul>
-<p><a href="page2">A page of the same app</a> · <a href="https://example.com/">A link to another site</a></p></main></body></html>`;
+<p><a href="page2">A page of the same app</a> · <a href="https://example.com/">A link to another site</a></p></main>${APP_LOOKS[title]?.script ?? ""}</body></html>`;
 
 /**
  * The slide app's pages: the deck (Present opens the presenter view in a new window of the same
@@ -338,7 +363,7 @@ const parseCookies = (h: string | null) => Object.fromEntries((h ?? "").split(/;
 
 const FORWARDED = ["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"];
 
-export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean; mood?: FakeMood; appOrigin?: boolean; files?: boolean; latency?: number } = {}): FakeSpace {
+export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean; mood?: FakeMood; appOrigin?: boolean; files?: boolean; latency?: number; pace?: number } = {}): FakeSpace {
   const files: FakeFiles | undefined = o.files ? startFiles(() => spaceUrl) : undefined;
   const filesApp = files && { id: "files", name: "files", title: "Files", description: "Each way to download a file", icon: "🗂️", url: files.url, status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] };
   // The package app Decks' own origin (`appOrigin`): a ticket from the Space's entry becomes its cookie.
@@ -435,7 +460,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
     };
     (run as FakeRun & { push: typeof push; end: typeof end }).push = push;
     (run as FakeRun & { push: typeof push; end: typeof end }).end = end;
-    void script(run, push).finally(() => !run.stopped && end());
+    void script(run, push, o.pace ?? 1).finally(() => !run.stopped && end());
     return run;
   };
   type Live = FakeRun & { push: (ev: unknown) => void; end: () => void };

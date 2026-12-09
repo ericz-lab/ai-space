@@ -27,6 +27,10 @@ import { HISTORY_WINDOW, type Attachment, type Message, type Role } from "./type
  * with the same role are merged; the history is the last HISTORY_WINDOW
  * messages, then trimmed further from the oldest pair until the whole prompt
  * fits the model service's limit, so a long thread never fails outright.
+ * When older turns are left out, a note between the context and the turns
+ * says so, so the model knows the thread began earlier:
+ *
+ *   (Earlier messages of this conversation are not shown.)
  */
 
 export type Turn = { role: Role; content: string };
@@ -81,6 +85,9 @@ function attachmentLine(list: Attachment[] | undefined, shipped: Set<number>, fi
   return parts.length ? `\n${parts.join("\n")}` : "";
 }
 
+/** The line that stands for turns the window or the length limit left out. */
+const EARLIER_NOTE = "(Earlier messages of this conversation are not shown.)";
+
 export function buildPrompt(input: PromptInput): string {
   const limit = input.limit ?? MAX_PROMPT_CHARS - 4_096;
   const head: string[] = [];
@@ -90,8 +97,9 @@ export function buildPrompt(input: PromptInput): string {
 
   // Each replayed user message carries its attachment line; assistant turns are plain.
   const withLines: Message[] = input.history.map((m) => (m.role === "user" ? { ...m, content: m.content + attachmentLine(input.attachments.get(m.id), input.shipped, input.fileName) } : m));
+  const whole = alternate(replayable(withLines)).length;
   let turns = alternate(replayable(withLines.slice(-HISTORY_WINDOW)));
-  const render = (ts: Turn[]) => [...head, ...ts.map((t) => `[${t.role}]\n${t.content}`), tail].join("\n\n");
+  const render = (ts: Turn[]) => [...head, ...(ts.length < whole ? [EARLIER_NOTE] : []), ...ts.map((t) => `[${t.role}]\n${t.content}`), tail].join("\n\n");
   let text = render(turns);
   while (text.length > limit && turns.length) {
     turns = turns.slice(turns[0]!.role === "user" && turns[1]?.role === "assistant" ? 2 : 1);

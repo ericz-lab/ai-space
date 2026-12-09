@@ -8,6 +8,7 @@ import { Systemctl } from "../services/systemd.ts";
 import { parsePackageManifest } from "./manifest.ts";
 import type { RuntimeApp } from "./runtime.ts";
 import { StandaloneServices } from "./standalone.ts";
+import { expectGolden } from "../testing-golden.ts";
 import { WINDOWS, removeTemp } from "../testing.ts";
 
 // systemd units and LaunchAgents exist only on Linux and macOS hosts; the paths they hold are built with
@@ -49,6 +50,9 @@ serviceTest("systemd: the unit is named after the app and the Space, written onc
   await host.start(app("/apps/notes/v1"), 4100, { SPACE_APP_TOKEN: "secret", SPACE_API_URL: "http://127.0.0.1:8700" });
   expect(calls).toEqual(["daemon-reload", "show -p LoadState,ActiveState,SubState,UnitFileState,FragmentPath,NRestarts,ActiveEnterTimestamp,MainPID space-notes-5a37e82a.service", "enable --now space-notes-5a37e82a.service"]);
   const unit = await Bun.file(join(d.units, "space-notes-5a37e82a.service")).text();
+  // The whole unit and env file systemd reads, in __golden__/ (SPACE_TEST_UPDATE_GOLDEN=1 writes them).
+  expectGolden(import.meta.dir, "space-notes.service", unit.split(d.root).join("<root>"));
+  expectGolden(import.meta.dir, "space-notes.service.env", (await Bun.file(join(d.envDir, "notes-5a37e82a.env")).text()).split(d.root).join("<root>"));
   expect(unit).toContain("Description=My Notes (ai-space app)");
   expect(unit).toContain("WorkingDirectory=/apps/notes/v1");
   expect(unit).toContain(`ExecStart=/bin/sh -c "/opt/bun /apps/notes/v1/dist/app.js --label 'it'\\\\''s here'"`);
@@ -106,6 +110,9 @@ serviceTest("launchd: the LaunchAgent carries the Space's identity in its label 
   expect(host.unit("notes")).toBe("space.notes-5a37e82a");
   await host.start(app("/apps/notes/v1"), 4100, { SPACE_APP_TOKEN: "it's" });
   const plist = await Bun.file(join(d.units, "space.notes-5a37e82a.plist")).text();
+  // The whole LaunchAgent and the env file its wrapper sources, in __golden__/.
+  expectGolden(import.meta.dir, "space.notes.plist", plist.split(d.root).join("<root>"));
+  expectGolden(import.meta.dir, "space.notes.plist.env", (await Bun.file(join(d.envDir, "notes-5a37e82a.env")).text()).split(d.root).join("<root>"));
   expect(plist).toContain("<key>Label</key><string>space.notes-5a37e82a</string>");
   expect(plist).toContain(`<string>${d.logDir}/notes/package.log</string>`);
   expect(plist).toContain("<key>RunAtLoad</key><true/>");

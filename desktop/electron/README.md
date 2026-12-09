@@ -18,6 +18,8 @@ bun dev/fake-space.ts --mode=access   # a stand-in Space on :8790 (modes: ready,
 bun dev/lifecycle.ts         # a visible self-test: window, tray, menus, links, second launch, quit
 bun run desktop-selftest     # (here) the floating ball and the note's key with real input (--wayland on Linux)
 bun run flicker              # (here, a desktop) every change of page recorded frame by frame; fails on a flash
+bun run bar-tint             # (here, a desktop) the bar and the page recorded while an app turns its theme; fails when the bar lags
+bun run ball-flicker         # (here, a desktop) the floating ball's dial opened and closed, recorded on the screen; fails on a stray ball
 bun run portal-check         # (here, Linux) the Wayland GlobalShortcuts module against the real xdg-desktop-portal
                              # (the self-tests take --packaged=<the app's executable> to run a package.ts --dir build)
 ```
@@ -55,9 +57,11 @@ src/renderer/panel/          the web panel's page as the client serves it (src/w
 src/renderer/overlay/        the desktop ornaments' pages (the floating ball, the desk pet)
 src/renderer/quick-chat/     Quick Chat's page: the panel's Chat.tsx on the Space's origin (preload/quick-chat.ts)
 src/renderer/voice/          the voice overlay (features/voice.ts with src/main/voice-*.ts)
+src/renderer/quick-order/    Quick Order's box: a screenshot and an order's words (features/quick-order.ts,
+                             preload/quick-order.ts, the rules shared/quick-order.ts)
 native/<os>/                 helpers run beside the client, copied by build.ts to dist/native and unpacked
                              from the asar (now only win32/foreground.ps1, a script: nothing prebuilt)
-dev/                         the fake Space (with fake-files.ts, each way to download a file), the screenshots, the voice drive (`bun run voice`), the desktop
+dev/                         the fake Space (with fake-files.ts, each way to download a file), the screenshots, the voice drive (`bun run voice`, Quick Order's with `--only=order`), the desktop
                              self-test and its input on each system (dev/input/), the stand-in portal,
                              a stub Server payload
 ```

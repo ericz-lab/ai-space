@@ -31,10 +31,10 @@ test("a delegation shows who, its state, the brief, each added message's fate, t
   expect(html).toContain("not taken: the delegate&#x27;s turn had ended");
   expect(html).toContain("<strong>both</strong>");
   expect(html).toContain(`href="/?page=chat&amp;agent=space%2Fengineer&amp;session=sess-2"`);
-  // Only a followed, running delegation offers Stop.
-  expect(html).not.toContain("Stop the delegation");
-  const running = render(h(DelegationStep, { delegation: view({ state: "waiting", permission: "edit", asking: ["Bash: rm -rf build"] }), follow: true }), "zh");
-  expect(running).toContain("停止委派");
+  // The step in a conversation offers no Stop: the Orders page's delegation view has it.
+  expect(html).not.toContain("orders-stop-pill");
+  const running = render(h(DelegationStep, { delegation: view({ state: "waiting", permission: "edit", asking: ["Bash: rm -rf build"] }) }), "zh");
+  expect(running).toContain("等你确认");
   expect(running).toContain("Bash: rm -rf build");
   expect(running).not.toContain("full-mark");
 });

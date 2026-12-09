@@ -1,4 +1,3 @@
-import { parseArgs } from "./args.ts";
 import type { Client } from "./client.ts";
 import { type Ctx, UsageError } from "./types.ts";
 
@@ -118,4 +117,3 @@ export function appOf(ctx: Ctx, flag: string | undefined, required = true): stri
   return app || undefined;
 }
 
-export { parseArgs };

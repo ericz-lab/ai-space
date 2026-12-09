@@ -70,7 +70,7 @@ export type CompleteInput = {
   timeoutMs: number;
   /** Output cap where the runtime has one (the API); a CLI has none. */
   maxTokens: number;
-  /** Cap on thinking tokens; 0 turns thinking off; absent = the runtime's default. */
+  /** Cap on thinking tokens, where the runtime and model take one (current Claude models do not; the API runtime ignores it); absent = the runtime's default. */
   thinking?: number;
   /** Explicit per-request speed tier; currently supported by local Codex streaming only. */
   serviceTier?: "priority" | "default";
@@ -116,10 +116,10 @@ export type OnDelta = (text: string) => void;
 /**
  * `model`: the concrete model, when another space resolved the tier (a peer runtime). `served`: what
  * an upstream gateway said answered the call (magpie's `X-Magpie-Model`, `provider/model`), recorded
- * in the call's trace.
+ * in the call's trace. `truncated`: the answer stopped at the output cap, so the text is cut short.
  */
 export type CompleteOutcome =
-  | { ok: true; text: string; usage?: Usage; costUsd?: number; priceBasis?: PriceBasis; backend: Backend; model?: string; served?: string }
+  | { ok: true; text: string; truncated?: boolean; usage?: Usage; costUsd?: number; priceBasis?: PriceBasis; backend: Backend; model?: string; served?: string }
   | { ok: false; error: string; usage?: Usage; costUsd?: number; priceBasis?: PriceBasis; backend: Backend; model?: string; served?: string };
 
 /** Write authorisation tiers a chat turn or an agent task may ask for; absent means read-only (the headless default). */
@@ -335,8 +335,8 @@ export type RuntimeAdapter = {
    * interactive turn on a runtime with live chat, to steer it and answer its approvals.
    */
   chat(turn: ChatTurn, cb: ChatCallbacks): ChatHandle;
-  /** Close the processes live chat keeps between turns (service shutdown). */
-  closeLive?(): void;
+  /** Close the processes live chat keeps between turns (service shutdown); settles when they have exited. */
+  closeLive?(): Promise<void>;
   /** Pictures from a prompt and optional input images; only a runtime whose capabilities say `image`. */
   image?(input: ImageInput, signal?: AbortSignal): Promise<ImageOutcome>;
   /** A past chat session from the runtime's own records; null when it has none. */

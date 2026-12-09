@@ -155,6 +155,25 @@ describe("Claude Code background work", () => {
   });
 });
 
+describe("a tool request no one can answer", () => {
+  test("is denied with why: the person stopped the turn, or nobody follows it", () => {
+    const live = new ClaudeLive(fakeLiveBin("claude"), base, []);
+    cleanup.push(() => live.close());
+    const sent: Ev[] = [];
+    const inner = live as unknown as { write: (m: Ev) => void; current: { stopping: boolean } | null; controlRequest: (ev: Ev) => void };
+    inner.write = (m) => sent.push(m);
+    const ask = () => inner.controlRequest({ request_id: "perm-9", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" } } });
+    const denial = () => ((sent.at(-1)!.response as Ev).response as Ev).message;
+    ask();
+    expect(sent.at(-1)).toMatchObject({ type: "control_response", response: { subtype: "success", request_id: "perm-9", response: { behavior: "deny" } } });
+    expect(denial()).toBe("Nobody is following this turn, so this action cannot be approved now. Go on without it, and say in your reply what waits for the person's approval.");
+    inner.current = { stopping: true };
+    ask();
+    expect(denial()).toBe("The person stopped this turn.");
+    inner.current = null;
+  });
+});
+
 describe("live pool and background work", () => {
   const fake = (over: Partial<LiveProcess> = {}) => {
     const p = { sid: "s1", fingerprint: "", alive: true, busy: false, background: false, lastActive: 0, closed: false, ...over } as LiveProcess & { closed: boolean; background: boolean; busy: boolean };
@@ -189,6 +208,26 @@ describe("live pool and background work", () => {
     await run(pool, p);
     await Bun.sleep(200);
     expect(p.closed).toBe(true);
+  });
+
+  test("closeAll settles once every process opened has exited, a dropped one too", async () => {
+    const pool = new LivePool({ idleMs: 10_000, maxIdle: 0 });
+    let exitA = () => {};
+    let exitB = () => {};
+    const a = fake({ sid: "a", whenExited: new Promise<void>((r) => (exitA = r)) });
+    const b = fake({ sid: "b", whenExited: new Promise<void>((r) => (exitB = r)) });
+    await run(pool, a); // maxIdle 0: closed and dropped as soon as its turn ends
+    await run(pool, b);
+    expect(a.closed).toBe(true);
+    let settled = false;
+    const closing = pool.closeAll().then(() => (settled = true));
+    expect(b.closed).toBe(true);
+    exitB();
+    await Bun.sleep(10);
+    expect(settled).toBe(false); // a has not exited yet
+    exitA();
+    await closing;
+    expect(settled).toBe(true);
   });
 
   test("the limit comes from SPACE_CHAT_BACKGROUND_MINUTES", () => {

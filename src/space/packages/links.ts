@@ -5,13 +5,19 @@ import { peerRouteOf } from "../peers/scopes.ts";
 import type { WsAttachment, WsData } from "../terminal/service.ts";
 import { CHANNEL_PROTOCOL, PackageChannel, type RequestOptions } from "./channel.ts";
 import { meshNode, type MeshPath, type MeshStatus } from "../mesh/status.ts";
-import { Connections, grantedScopes, loopbackHost, type Connection } from "./connections.ts";
-import { mapping } from "./contract.ts";
+import { Connections, grantedScopes, loopbackHost, type Connection, type OutgoingConnection } from "./connections.ts";
+import { decode, mapping, object, unknown } from "../decode.ts";
 
 /** `icon` is a short text icon (an emoji); `iconFile` says the `icon` operation returns an image. */
 export type SharedApp = { app: string; title: string; version: string; page?: boolean; icon?: string; iconFile?: boolean };
 export type LinkHandler = (connection: Connection, meta: unknown, body: ReadableStream<Uint8Array>, signal: AbortSignal) => Promise<Response>;
-type Live = { channel?: PackageChannel; close: () => void };
+/** Which of an outgoing connection's endpoints its channel is on: its `url`, or its `fallback` (docs/mesh.md#connections-over-the-mesh). */
+export type ConnectionVia = "endpoint" | "fallback";
+/**
+ * One dial and, once `hello` came, its channel. On the fallback: `probedAt`, when the endpoint was last tried;
+ * `back`, the endpoint answered while the channel was busy, so it moves back once idle or at the next probe.
+ */
+type Live = { channel?: PackageChannel; close: () => void; via?: ConnectionVia; probedAt?: number; probing?: boolean; back?: boolean };
 /** How a connection's channel rides the private network: the node its endpoint names and, when known, the path. */
 export type ConnectionMesh = { node: string; path?: MeshPath };
 /** What a link needs of the mesh: the local client's status, read (cached) or as last read. */
@@ -22,13 +28,22 @@ export const NOT_ON_MESH = "the endpoint is not on the mesh (the local mesh clie
 type DialSocket = WebSocket & { ping(data?: string): void; terminate(): void };
 /** The header a dialing Space names its channel protocol in (channel.ts `CHANNEL_PROTOCOL`). */
 export const PROTOCOL_HEADER = "x-space-channel-protocol";
+/** The acceptor's first text frame. Its fields stay unchecked here: the dialer compares them and names a mismatch. */
+const helloFrame = object({ kind: unknown, spaceId: unknown, protocol: unknown });
 /** What a dialing Space says itself; a connection's extra headers cannot replace these. */
 const OWN_HEADERS = new Set(["authorization", "x-space-id", PROTOCOL_HEADER, "host", "upgrade", "connection"]);
 /**
  * How a dialer watches its socket: `handshakeMs` to upgrade and say `hello`; then a ping every `heartbeatMs`,
- * and a channel nothing (a pong, a frame) has come back on for `deadMs` is dropped and dialed again.
+ * and a channel nothing (a pong, a frame) has come back on for `deadMs` is dropped and dialed again. A channel
+ * on its fallback endpoint tries the endpoint again every `endpointRetryMs`.
  */
-export const DIAL_TIMING = { handshakeMs: 10_000, heartbeatMs: 15_000, deadMs: 45_000 };
+export const DIAL_TIMING = { handshakeMs: 10_000, heartbeatMs: 15_000, deadMs: 45_000, endpointRetryMs: 5 * 60_000 };
+/**
+ * A WebSocket closed with this code before it opened got an HTTP answer other than the upgrade (Bun: "Expected
+ * 101 status code"): a refused handshake, which is an answer, so the fallback is not dialed after it. Every other
+ * close before the upgrade (1006 "Failed to connect", 1015 a TLS failure) is a failed connect.
+ */
+const ANSWERED_CLOSE = 1002;
 /**
  * How many bytes a channel's socket may hold unsent before a send fails (and the channel closes). The channel
  * bounds body bytes in flight toward one side to 10 MiB (channel.ts `STREAM_LIMITS`: 256 streams' first credits
@@ -89,6 +104,11 @@ export class PackageLinks {
       // A changed app list or scope set keeps the channel: only the streams that needed what was taken away
       // end, and every new request is checked against the grant as it arrives (`handle`). A new name changes nothing here.
       if (change.kind === "label") return;
+      // A new or cleared fallback moves only a channel on the old one: it reconnects, the endpoint first.
+      if (change.kind === "fallback") {
+        if (this.live.get(id)?.via === "fallback") { this.disconnect(id); this.refresh(); }
+        return;
+      }
       if (change.kind === "grants") {
         const kinds = [...change.revoked.map((a) => `app:${a}`), ...change.revokedScopes.map((s) => `scope:${s}`)];
         if (kinds.length) this.live.get(id)?.channel?.cancelKinds(kinds);
@@ -107,8 +127,10 @@ export class PackageLinks {
   status() {
     return this.connections.list().map((c) => {
       const peer = this.peerState?.(c.id);
-      const mesh = this.meshOf(c);
-      return { ...c, connected: !!this.live.get(c.id)?.channel, error: this.errors.get(c.id), ...(peer ? { peer } : {}), ...(mesh ? { mesh } : {}) };
+      const via = this.viaOf(c.id);
+      // A channel on its fallback does not ride the mesh, whatever the endpoint is.
+      const mesh = via === "fallback" ? undefined : this.meshOf(c);
+      return { ...c, connected: !!this.live.get(c.id)?.channel, error: this.errors.get(c.id), ...(via ? { via } : {}), ...(peer ? { peer } : {}), ...(mesh ? { mesh } : {}) };
     });
   }
 
@@ -125,6 +147,12 @@ export class PackageLinks {
     return node ? { node: node.name, ...(node.path ? { path: node.path } : {}) } : undefined;
   }
 
+  /** Which endpoint an outgoing connection's channel is on while it is up; undefined while down, or for an incoming one. */
+  viaOf(id: string): ConnectionVia | undefined {
+    const live = this.live.get(id);
+    return live?.channel ? live.via : undefined;
+  }
+
   async request(id: string, meta: unknown, body: ReadableStream<Uint8Array> | null = null, signal?: AbortSignal, opts?: RequestOptions): Promise<Response> {
     const connection = this.connections.get(id);
     const channel = this.live.get(id)?.channel;
@@ -135,6 +163,7 @@ export class PackageLinks {
   refresh(): void {
     if (this.closed) return;
     for (const c of this.connections.list()) if (c.direction === "outgoing" && c.enabled && !this.live.has(c.id) && !this.pending.has(c.id)) this.connect(c);
+    for (const [id, live] of [...this.live]) if (live.via === "fallback" && live.channel && !live.probing) this.retryEndpoint(id, live);
   }
 
   /** A dialing Space whose channel protocol is not this one's: refused before the upgrade, and said on the connection. */
@@ -172,52 +201,127 @@ export class PackageLinks {
    * checked now and not only at creation: the client may have stopped, or the node left the network, and plain
    * HTTP must then not go out over whatever else routes that address. Otherwise the connection says why and
    * `refresh` tries again on its schedule. HTTPS and loopback are dialed as before.
+   *
+   * The endpoint is always dialed first. When it fails to connect (not on the mesh, a network failure, a
+   * timeout before the upgrade) and the connection has a fallback, the fallback is dialed next; a refused
+   * handshake is an answer and is not followed by the fallback.
    */
-  private connect(c: Connection): void {
-    const host = new URL(c.url!).hostname;
-    if (!c.url!.startsWith("http:") || loopbackHost(host)) { this.dial(c); return; }
+  private connect(c: OutgoingConnection): void {
+    const failed = c.fallback ? () => this.onward(c) : undefined;
+    const host = new URL(c.url).hostname;
+    if (!c.url.startsWith("http:") || loopbackHost(host)) { this.dial(c, "endpoint", failed); return; }
     this.pending.add(c.id);
     void (this.options.mesh?.status() ?? Promise.resolve(undefined)).then((status) => {
       this.pending.delete(c.id);
       const now = this.connections.get(c.id);
-      if (this.closed || this.live.has(c.id) || !now?.enabled || now.url !== c.url) return;
-      if (!meshNode(status, host)) { this.errors.set(c.id, NOT_ON_MESH); return; }
-      this.dial(now);
+      if (this.closed || this.live.has(c.id) || now?.direction !== "outgoing" || !now.enabled || now.url !== c.url) return;
+      if (!meshNode(status, host)) { this.errors.set(c.id, NOT_ON_MESH); failed?.(); return; }
+      this.dial(now, "endpoint", failed);
     });
   }
 
-  private dial(c: Connection): void {
-    const token = c.tokenEnv ? this.options.env[c.tokenEnv] : undefined;
+  /**
+   * After the endpoint failed to connect: the fallback, while the connection is still the same one and nothing
+   * else dialed meanwhile. A fallback that fails too says both reasons.
+   */
+  private onward(c: OutgoingConnection): void {
+    const now = this.connections.get(c.id);
+    if (this.closed || this.live.has(c.id) || this.pending.has(c.id) || now?.direction !== "outgoing" || !now.enabled || now.url !== c.url || !now.fallback) return;
+    const first = this.errors.get(c.id);
+    this.errors.delete(c.id);
+    this.dial(now, "fallback", () => { this.errors.set(c.id, `fallback: ${this.errors.get(c.id) ?? "connection failed"}; endpoint: ${first ?? "connection failed"}`); });
+  }
+
+  /**
+   * A channel on its fallback tries the endpoint again at most every `endpointRetryMs` (and on each reconnect,
+   * `connect`). The probe is `GET /healthz` on the endpoint, not a second channel: the other Space keeps one
+   * channel per connection and would close the fallback's when another opens. When the endpoint answers, the
+   * channel moves back by a clean reconnect (endpoint first), at once when it carries no streams, else once it
+   * is idle or at the next probe that finds the endpoint up, so a long stream is not cut on the first answer.
+   */
+  private retryEndpoint(id: string, live: Live): void {
+    const { endpointRetryMs } = { ...DIAL_TIMING, ...this.options.timing };
+    const counts = live.channel!.counts();
+    const idle = counts.opened + counts.accepted === 0;
+    if (live.back && idle) { this.moveBack(id); return; }
+    if (Date.now() - (live.probedAt ?? 0) < endpointRetryMs) return;
+    const c = this.connections.get(id);
+    if (c?.direction !== "outgoing" || !c.enabled) return;
+    live.probing = true; live.probedAt = Date.now();
+    void this.endpointAnswers(c).then((ok) => {
+      live.probing = false;
+      if (this.closed || this.live.get(id) !== live || !live.channel) return;
+      if (!ok) { live.back = false; return; }
+      const now = live.channel.counts();
+      if (live.back || now.opened + now.accepted === 0) this.moveBack(id);
+      else live.back = true;
+    });
+  }
+
+  private moveBack(id: string): void {
+    this.disconnect(id);
+    const c = this.connections.get(id);
+    if (c?.direction === "outgoing" && c.enabled && !this.closed) this.connect(c);
+  }
+
+  /** Whether the endpoint answers `/healthz` now: on the mesh when it is plain HTTP beyond loopback, with the connection's headers. */
+  private async endpointAnswers(c: OutgoingConnection): Promise<boolean> {
+    const url = c.url, host = new URL(url).hostname;
+    if (url.startsWith("http:") && !loopbackHost(host) && !meshNode(await this.options.mesh?.status(), host)) return false;
+    const headers = this.extraHeaders(c);
+    if (typeof headers === "string") return false;
+    try {
+      const res = await fetch(`${url}/healthz`, { headers, redirect: "manual", signal: AbortSignal.timeout({ ...DIAL_TIMING, ...this.options.timing }.handshakeMs) });
+      await res.body?.cancel();
+      return res.ok;
+    } catch { return false; }
+  }
+
+  /** An access layer's credentials in front of the other Space (Cloudflare Access's service token), never ours to override; a string says what is wrong. */
+  private extraHeaders(c: OutgoingConnection): Record<string, string> | string {
+    if (!c.headersEnv) return {};
+    const raw = this.options.env[c.headersEnv];
+    if (!raw?.trim()) return `connection headers ${c.headersEnv} are not configured`;
+    let extra: Record<string, string>;
+    try { extra = parseHeaders(raw); } catch (e) { return `connection headers ${c.headersEnv}: ${(e as Error).message}`; }
+    for (const name of Object.keys(extra)) if (OWN_HEADERS.has(name.toLowerCase())) delete extra[name];
+    return extra;
+  }
+
+  /** Dial one of a connection's endpoints; `failed` runs after a failed connect (never after a refused handshake). */
+  private dial(c: OutgoingConnection, via: ConnectionVia = "endpoint", failed?: () => void): void {
+    const url = via === "fallback" ? c.fallback : c.url;
+    if (!url) { this.errors.set(c.id, "the connection has no fallback endpoint"); failed?.(); return; }
+    const token = this.options.env[c.tokenEnv];
     if (!token) { this.errors.set(c.id, "connection credential is not configured"); return; }
-    // An access layer's credentials in front of the other Space (Cloudflare Access's service token), never ours to override.
-    let extra: Record<string, string> = {};
-    if (c.headersEnv) {
-      const raw = this.options.env[c.headersEnv];
-      if (!raw?.trim()) { this.errors.set(c.id, `connection headers ${c.headersEnv} are not configured`); return; }
-      try { extra = parseHeaders(raw); } catch (e) { this.errors.set(c.id, `connection headers ${c.headersEnv}: ${(e as Error).message}`); return; }
-      for (const name of Object.keys(extra)) if (OWN_HEADERS.has(name.toLowerCase())) delete extra[name];
-    }
+    // The same headers go to either endpoint: the fallback is usually the one behind the access layer.
+    const extra = this.extraHeaders(c);
+    if (typeof extra === "string") { this.errors.set(c.id, extra); return; }
     const timing = { ...DIAL_TIMING, ...this.options.timing };
     let socket: DialSocket;
-    try { socket = new WebSocket(c.url!.replace(/^http/, "ws") + "/api/connections/channel", { headers: { ...extra, authorization: `Bearer ${token}`, "x-space-id": this.connections.spaceId, [PROTOCOL_HEADER]: String(CHANNEL_PROTOCOL) } } as unknown as string[]) as DialSocket; }
+    try { socket = new WebSocket(url.replace(/^http/, "ws") + "/api/connections/channel", { headers: { ...extra, authorization: `Bearer ${token}`, "x-space-id": this.connections.spaceId, [PROTOCOL_HEADER]: String(CHANNEL_PROTOCOL) } } as unknown as string[]) as DialSocket; }
     catch { this.errors.set(c.id, "could not open connection"); return; }
     let channel: PackageChannel | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
-    let heard = Date.now(), ended = false;
+    let heard = Date.now(), ended = false, opened = false;
     // Every way this socket ends comes through here. Bun fires no `close` event for a socket closed before its
     // upgrade finished, so a handshake that hangs (the other Space restarting behind its proxy) would otherwise
     // keep its entry in `live` for good and `refresh` would never dial again.
-    const drop = (code: number, reason: string) => {
+    // `unreached`: the socket never opened and no HTTP answer came (a failed connect), which `failed` follows.
+    const drop = (code: number, reason: string, unreached = false) => {
       if (ended) return;
       ended = true;
       clearTimeout(timeout); clearInterval(heartbeat); channel?.close();
-      if (this.live.get(c.id) === live) this.live.delete(c.id);
+      const ours = this.live.get(c.id) === live;
+      if (ours) this.live.delete(c.id);
       try { if (socket.readyState === WebSocket.OPEN) socket.close(code, reason); else socket.terminate(); } catch { /* already gone */ }
+      if (unreached && ours && !this.closed) failed?.();
     };
-    const live: Live = { close: () => drop(1000, "connection changed") };
+    const live: Live = { via, close: () => drop(1000, "connection changed"), ...(via === "fallback" ? { probedAt: Date.now() } : {}) };
     this.live.set(c.id, live);
-    const timeout = setTimeout(() => { if (!this.errors.has(c.id)) this.errors.set(c.id, "identity handshake timed out"); drop(4002, "identity handshake timed out"); }, timing.handshakeMs);
+    const timeout = setTimeout(() => { if (!this.errors.has(c.id)) this.errors.set(c.id, "identity handshake timed out"); drop(4002, "identity handshake timed out", !opened); }, timing.handshakeMs);
     socket.binaryType = "arraybuffer";
+    socket.addEventListener("open", () => { opened = true; });
     socket.addEventListener("pong", () => { heard = Date.now(); });
     socket.onmessage = (e) => {
       heard = Date.now();
@@ -225,7 +329,7 @@ export class PackageLinks {
       if (typeof e.data !== "string" && (!channel || !(e.data instanceof ArrayBuffer))) { drop(4002, "invalid channel data"); return; }
       if (!channel) {
         try {
-          const hello = JSON.parse(e.data as string) as { kind: string; spaceId: string; protocol: number };
+          const hello = decode(e.data as string, helloFrame, "remote Space hello");
           if (hello.kind !== "hello" || hello.spaceId !== c.remoteSpaceId) throw new Error("remote Space identity mismatch");
           if (hello.protocol !== CHANNEL_PROTOCOL) throw new Error(`remote Space speaks channel protocol ${String(hello.protocol).slice(0, 8)}, this one ${CHANNEL_PROTOCOL}: upgrade both Spaces to the same ai-space version`);
           clearTimeout(timeout);
@@ -241,7 +345,7 @@ export class PackageLinks {
         } catch (err) { this.errors.set(c.id, (err as Error).message); drop(4003, "handshake refused"); }
       } else channel.receive(typeof e.data === "string" ? e.data : new Uint8Array(e.data as ArrayBuffer));
     };
-    socket.onclose = () => drop(1000, "closed");
+    socket.onclose = (e) => drop(1000, "closed", !opened && e.code !== ANSWERED_CLOSE);
     // A refused upgrade (an acceptor of another protocol answers 426) reaches a WebSocket only as an error.
     socket.onerror = () => { if (!this.errors.has(c.id)) this.errors.set(c.id, "connection failed (an unreachable Space, a revoked credential, or one running another ai-space version)"); };
   }

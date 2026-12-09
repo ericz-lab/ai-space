@@ -16,6 +16,16 @@ import { RunRegistry } from "./runs.ts";
 import { SessionStore } from "./sessions.ts";
 import { skillContext } from "./skill-context.ts";
 
+/** The fake CLI's echo of what it was given (message on stdin, system prompt), out of the chat's event stream. */
+function echoed(stream: string): { message: string; system: string } {
+  for (const line of stream.split("\n")) {
+    if (!line.startsWith("data: ")) continue;
+    const ev = JSON.parse(line.slice(6));
+    if (ev.type === "assistant") return JSON.parse(ev.message.content[0].text);
+  }
+  throw new Error("no echo in the stream");
+}
+
 test("skill intent routing injects actual skill contents, preserves the sentence and streams the selected agent", async () => {
   const home = await mkdtemp(join(tmpdir(), "space-skill-intents-"));
   const ws = workspacePaths(home);
@@ -92,6 +102,12 @@ console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
     const res = await post("/api/agents/news/curator/chat", { message: "查今天金融新闻", intentId: config.id, timezone: "Asia/Seoul", permissionMode: "plan" });
     expect(res.headers.get("content-type")).toContain("text/event-stream");
     const text = await res.text();
+    // The request time travels with the message; the system prompt stays the same across turns.
+    const first = echoed(text);
+    expect(first.message).toMatch(/^〔Request time: \d{4}-\d\d-\d\dT[\d:.]+Z〕\n\n查今天金融新闻$/);
+    expect(first.system).toContain("User timezone: Asia/Seoul. Each message starts with its request time.");
+    expect(first.system).not.toContain("Request time");
+    expect(runs.list()[0]!.message).toBe("查今天金融新闻");
     expect(text).toContain("查今天金融新闻");
     expect(text).toContain("SKILL_CONTENT_SENTINEL");
     expect(text).toContain("Asia/Seoul");
@@ -99,7 +115,11 @@ console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
     const sid = sessions.list("news/curator")[0]!.sid;
     expect(sessions.intentContext("news/curator", sid)).toEqual({ id: config.id, timezone: "Asia/Seoul" });
     const followup = await post("/api/agents/news/curator/chat", { message: "展开第二条", sessionId: sid });
-    expect(await followup.text()).toContain("SKILL_CONTENT_SENTINEL");
+    const second = echoed(await followup.text());
+    expect(second.system).toContain("SKILL_CONTENT_SENTINEL");
+    expect(second.system).toBe(first.system);
+    expect(second.message).toMatch(/^〔Request time: [^〕]+〕\n\n展开第二条$/);
+    expect(runs.list().find((r) => r.message.startsWith("展开"))?.message).toBe("展开第二条");
     const nextSid = sessions.list("news/curator")[0]!.sid;
     expect(sessions.intentContext("news/curator", nextSid)?.id).toBe(config.id);
     expect(runs.list().every((r) => r.agent === "news/curator")).toBe(true);

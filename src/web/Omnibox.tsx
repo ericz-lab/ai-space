@@ -303,7 +303,7 @@ export default function Omnibox({ entries, onOpen, onAsk, focusSignal, onOpenSho
         )}
       </div>
       {agentError && <p className="omni-error" role="alert">{agentError}</p>}
-      {voiceError && <p className="omni-error">{voiceError}</p>}
+      {voiceError && <p className="omni-error" role="alert">{voiceError}</p>}
       {showList && ambiguous && <p className="sc-sub" role="status">{t("sc.pattern.choose")}</p>}
       {showList && (
         <ul className="omni-list" id="omni-list" role="listbox">
@@ -412,7 +412,7 @@ function IntentRow({ intent, on, copied, onHover, onPick }: { intent: Intent; on
     // The row outlives its arguments, so an answer for the previous ones must not be shown under the new ones.
     let live = true;
     const timer = setTimeout(() => {
-      sendJson<{ result: RunResult }>("POST", "/api/shortcuts/preview", { action: intent.action.id, args: intent.args, timezone: browserZone() })
+      void sendJson<{ result: RunResult }>("POST", "/api/shortcuts/preview", { action: intent.action.id, args: intent.args, timezone: browserZone() })
         .then((d) => d.result)
         .catch((e): { error: string } => ({ error: String((e as Error).message || e) }))
         .then((r) => {

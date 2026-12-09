@@ -8,6 +8,10 @@
  *
  * `--shots` instead saves the overlay in each of its states, light and dark, English and Chinese,
  * into dist/shots/voice (and Preferences › Voice through dev/screenshots.ts's own run).
+ *
+ * Quick Order's box (src/main/features/quick-order.ts `drive`) is driven here too, as it sends to
+ * the same capture routes: opened on the stand-in screen (never the real one), words typed, Send
+ * clicked on its page; each run checks what the fake Space's `space/order` got (`--only=order`).
  */
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -42,7 +46,8 @@ const wavFile = join(tmp, "speech.wav");
   await Bun.write(wavFile, file);
 }
 
-type Run = { mode?: FakeMode; speech?: "live" | "clip" | "none"; flow?: string; voice?: Record<string, unknown>; cookie?: string; lang?: string; theme?: string; shots?: string; captureFail?: number[]; noTargets?: boolean };
+type Note = { route: string; to: string; via: string; fileType?: string };
+type Run = { quickOrder?: string; expect?: Note[]; mode?: FakeMode; speech?: "live" | "clip" | "none"; flow?: string; voice?: Record<string, unknown>; cookie?: string; lang?: string; theme?: string; shots?: string; captureFail?: number[]; noTargets?: boolean };
 
 async function run(name: string, r: Run): Promise<boolean> {
   if (only && !new RegExp(only).test(name)) return true;
@@ -66,6 +71,7 @@ async function run(name: string, r: Run): Promise<boolean> {
         ...(r.flow ? [`--voice-drive=${r.flow}`, `--voice-wav=${wavFile}`] : []),
         ...(r.cookie ? [`--voice-cookie=${r.cookie}`] : []),
         ...(r.shots ? [`--voice-shots=${r.shots}`] : []),
+        ...(r.quickOrder ? [`--quick-order-drive=${r.quickOrder}`] : []),
       ],
       { stdout: "pipe", stderr: "pipe", env: { ...process.env, AI_SPACE_DEV_DRIVE: "1", AI_SPACE_LOGIN_DRY: "1" } },
     );
@@ -73,12 +79,18 @@ async function run(name: string, r: Run): Promise<boolean> {
     const [stdout, stderr, code] = [await new Response(p.stdout).text(), await new Response(p.stderr).text(), await p.exited];
     clearTimeout(timer);
     console.log(`\n=== ${name} (exit ${code})`);
-    for (const l of stdout.split("\n")) if (l.startsWith("[voice]")) console.log(`  ${l}`);
+    for (const l of stdout.split("\n")) if (l.startsWith("[voice]") || l.startsWith("[quick-order]")) console.log(`  ${l}`);
     if (code !== 0) console.log(stderr.slice(-1500));
     if (!r.shots) {
       for (const l of fake.voice.live) console.log(`  [fake] live socket: start ${JSON.stringify(l.start)}, ${l.audioBytes} bytes, stopped ${l.stopped}, Origin ${l.origin}, cookie ${l.cookie}, UA ${/AISpaceDesktop\/\S+/.exec(l.ua)?.[0] ?? l.ua}`);
       for (const c of fake.voice.clips) console.log(`  [fake] clip: ${c.bytes} bytes, language ${c.language}`);
       for (const n of fake.voice.notes) console.log(`  [fake] note ${n.route} to ${n.to}: "${n.text}" via ${n.via}${n.file ? `, ${n.file} bytes ${n.fileType}` : ""}`);
+    }
+    if (r.expect) {
+      const got = fake.voice.notes.map((n) => ({ route: n.route, to: n.to, via: n.via, ...(n.fileType ? { fileType: n.fileType } : {}) }));
+      const same = JSON.stringify(got) === JSON.stringify(r.expect);
+      console.log(`  [check] ${same ? "ok" : "fail"}: the fake Space got ${JSON.stringify(got)}${same ? "" : `, expected ${JSON.stringify(r.expect)}`}`);
+      return code === 0 && same;
     }
     return code === 0;
   } finally {
@@ -105,6 +117,10 @@ if (argv.includes("--shots")) {
   ok = (await run("no app takes notes", { flow: "note", noTargets: true })) && ok;
   ok = (await run("--dictate toggles", { flow: "toggle" })) && ok;
   ok = (await run("Try it", { flow: "try" })) && ok;
+  const order = (route: string, via: string, fileType?: string): Note[] => [{ route, to: "space/order", via, ...(fileType ? { fileType } : {}) }];
+  ok = (await run("screenshot order: picture and words", { quickOrder: "image", expect: order("image", "screenshot", "image/jpeg") })) && ok;
+  ok = (await run("screenshot order: the picture removed", { quickOrder: "text", expect: order("text", "type") })) && ok;
+  ok = (await run("screenshot order: the picture refused (413), the words alone", { quickOrder: "fallback", captureFail: [413], expect: order("text", "type") })) && ok;
 }
 await rm(tmp, { recursive: true, force: true });
 process.exit(ok ? 0 : 1);

@@ -17,6 +17,7 @@ import {
   ballCenter,
   ballWindow,
   checkPicture,
+  CLOSE_TICKS,
   DIAMETER,
   decodeImage,
   dialItems,
@@ -35,6 +36,7 @@ import {
   sectionRequest,
   slotChoices,
   slotValue,
+  ticksAway,
 } from "./floating-ball.ts";
 import { t } from "./i18n.ts";
 import { circleStrips, isOverlayChannel, overlaySupport, overlayUsable, overlayWindowKind, parseOrnamentShot, passThroughBy } from "./overlay.ts";
@@ -152,6 +154,18 @@ describe("the floating ball's settings and place", () => {
     expect(onShape({ x: 10, y: 10 }, true, d)).toBe(false);
     expect(outsideDial({ x: 500 + 88, y: 500 }, { x: 500, y: 500 })).toBe(false);
     expect(outsideDial({ x: 500 + 91, y: 500 }, { x: 500, y: 500 })).toBe(true);
+  });
+
+  test("the close delay counts only while the dial is on the screen: a page slow to hide the ball does not close it unseen", () => {
+    // Waiting for the page (longer than the close delay): the pointer away counts nothing.
+    let ticks = 0;
+    for (let i = 0; i < CLOSE_TICKS + 2; i++) ticks = ticksAway(ticks, true, false);
+    expect(ticks).toBe(0);
+    // Once shown, it closes after CLOSE_TICKS looks away; a look on the dial starts again.
+    for (let i = 0; i < CLOSE_TICKS - 1; i++) ticks = ticksAway(ticks, true, true);
+    expect(ticks).toBe(CLOSE_TICKS - 1);
+    expect(ticksAway(ticks, false, true)).toBe(0);
+    expect(ticksAway(ticks, true, true)).toBe(CLOSE_TICKS);
   });
 });
 

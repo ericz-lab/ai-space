@@ -20,6 +20,29 @@ input, textarea, select, .dk-tail { user-select: text; -webkit-user-select: text
   border-bottom: 1px solid var(--hairline);
   font-size: 13px; color: var(--text);
 }
+/* The app in front's colour (TopBar.tsx, src/shared/tint.ts): the bar takes it, and the tokens its
+   content reads are set for that ground, dark ink on a light one and light ink on a dark one. The
+   downloads notice sits in the bar on the panel's own card, so it keeps the panel's tokens. */
+:root { --dk-panel-text: var(--text); --dk-panel-muted: var(--muted); --dk-panel-faint: var(--faint); --dk-panel-hairline: var(--hairline); --dk-panel-solid: var(--solid); --dk-panel-shadow: var(--shadow-color); }
+/* No fade of its own: the bar turns in the same frame as the page under it (a tab shown, a page's
+   own light/dark switch). Only when the page fades its background does the bar fade with it, for
+   the time the page's fade has left and with its easing (--dk-tint-fade, --dk-tint-ease, set by
+   TopBar.tsx from the page's look). */
+.dk-bar[data-tint] { transition: background-color var(--dk-tint-fade, 0s) var(--dk-tint-ease, ease); }
+@media (prefers-reduced-motion: reduce) { .dk-bar[data-tint] { transition: none; } }
+.dk-bar[data-tint] { background: var(--dk-tint); }
+.dk-bar[data-tint="light"] {
+  --text: #14161a; --muted: rgba(20, 22, 26, 0.62); --faint: rgba(20, 22, 26, 0.4); --hairline: rgba(20, 22, 26, 0.12);
+  --solid: color-mix(in srgb, var(--dk-tint) 35%, #fff); --shadow-color: rgba(20, 22, 26, 0.1);
+}
+.dk-bar[data-tint="dark"] {
+  --text: #f4f5f7; --muted: rgba(244, 245, 247, 0.7); --faint: rgba(244, 245, 247, 0.45); --hairline: rgba(255, 255, 255, 0.16);
+  --solid: color-mix(in srgb, var(--dk-tint) 80%, #fff); --shadow-color: rgba(0, 0, 0, 0.3);
+}
+.dk-bar[data-tint] .dk-dl-toast {
+  --text: var(--dk-panel-text); --muted: var(--dk-panel-muted); --faint: var(--dk-panel-faint); --hairline: var(--dk-panel-hairline);
+  --solid: var(--dk-panel-solid); --shadow-color: var(--dk-panel-shadow);
+}
 .dk-bar.mac { height: calc(44px / var(--dk-zoom, 1)); padding-left: calc(84px / var(--dk-zoom, 1)); padding-right: 8px; }
 .dk-bar.mac.full { padding-left: 10px; }
 .dk-bar button, .dk-tab { -webkit-app-region: no-drag; app-region: no-drag; }
@@ -56,7 +79,7 @@ input, textarea, select, .dk-tail { user-select: text; -webkit-user-select: text
   display: inline-flex; align-items: center; justify-content: center; background: var(--accent); color: var(--on-accent);
 }
 .dk-tab-glyph.emoji { background: none; font-size: 14px; }
-.dk-tab.loading .dk-tab-glyph, .dk-tab.loading img { animation: dk-pulse 1s ease-in-out infinite; }
+.dk-tab-loading .dk-tab-glyph, .dk-tab-loading img { animation: dk-pulse 1s ease-in-out infinite; }
 .dk-tab-close { width: 20px; height: 20px; justify-content: center; margin-right: 5px; color: var(--muted); opacity: 0; }
 .dk-tab:hover .dk-tab-close, .dk-tab.on .dk-tab-close { opacity: 1; }
 .dk-tab-close:hover { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
@@ -93,13 +116,13 @@ input, textarea, select, .dk-tail { user-select: text; -webkit-user-select: text
   background: var(--glass-strong); border: 1px solid var(--glass-border); border-radius: 999px; box-shadow: var(--shadow);
   font-size: 13px; color: var(--text);
 }
-.dk-banner .btn2 { padding: 4px 14px; font-size: 13px; }
+.dk-banner .btn2 { height: var(--ctl-s); padding: 0 12px; font-size: 12px; }
 
 /* Clear: what was shown before stays visible until the tab's view has drawn and comes over it. */
 .dk-view.problem, .dk-signin .dk-view { background: var(--bg); }
 .dk-signin { display: flex; flex-direction: column; }
 .dk-signin-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px 8px 16px; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--hairline); }
-.dk-signin-head .btn2 { padding: 4px 14px; font-size: 13px; }
+.dk-signin-head .btn2 { height: var(--ctl-s); padding: 0 12px; font-size: 12px; }
 .dk-signin .dk-view { position: relative; inset: auto; flex: 1; }
 
 /* ---------------------------------------------------------------- the first launch */

@@ -32,6 +32,7 @@ beforeEach(async () => {
   service = new ChatService({ store, model, defaultModel: () => defaultModel, fileDir: (app) => join(dir, app, "chat"), log: () => {} });
   server = Bun.serve({
     port: 0,
+    hostname: "127.0.0.1",
     routes: createChatRoutes({ service, token: "op-token", appForToken: async (t) => TOKENS[t], widget: async () => ({ js: "window.SpaceChat={}", css: ".sc{}", etag: '"w1"' }) }),
     fetch: () => new Response("nf", { status: 404 }),
   });
@@ -54,6 +55,11 @@ const call = (method: string, path: string, body?: unknown, token = "sat_notes")
   });
 
 /** Events of a text/event-stream body: name and parsed data; comment lines are skipped. */
+/** Wait until `cond` holds (at most 5 s): a turn the test started is under way, however loaded the machine. */
+async function until(cond: () => boolean): Promise<void> {
+  for (const end = Date.now() + 5000; !cond() && Date.now() < end; ) await Bun.sleep(5);
+}
+
 function parseSse(text: string): { event: string; data: any }[] {
   return text.split("\n\n").map((b) => b.trim()).filter((b) => b && !b.startsWith(":")).map((b) => ({ event: b.match(/^event: (.*)$/m)?.[1] ?? "message", data: JSON.parse(b.match(/^data: (.*)$/m)?.[1] ?? "null") }));
 }
@@ -130,7 +136,7 @@ describe("turns", () => {
     const { thread } = (await (await call("POST", "/api/chat/threads", { scope: "s" })).json()) as any;
     process.env.FAKE_MODEL_MODE = "hang";
     const first = call("POST", `/api/chat/threads/${thread.id}/turn?stream=0`, { message: "slow", timeoutMs: 400 });
-    await Bun.sleep(80);
+    await until(() => service.isRunning(thread.id));
     expect((await call("POST", `/api/chat/threads/${thread.id}/turn?stream=0`, { message: "again" })).status).toBe(409);
     expect(((await (await call("GET", `/api/chat/threads/${thread.id}`)).json()) as any).running).toBe(true);
     expect((await first).status).toBe(502);
@@ -140,7 +146,7 @@ describe("turns", () => {
     const { thread } = (await (await call("POST", "/api/chat/threads", { scope: "s" })).json()) as any;
     process.env.FAKE_MODEL_MODE = "hang";
     const first = call("POST", `/api/chat/threads/${thread.id}/turn?stream=0`, { message: "slow", timeoutMs: 400 });
-    await Bun.sleep(80);
+    await until(() => service.isRunning(thread.id));
     expect((await call("DELETE", `/api/chat/threads/${thread.id}`)).status).toBe(409);
     expect((await call("DELETE", "/api/chat/threads?scope=s")).status).toBe(409);
     const done = (await (await first).json()) as any;
@@ -183,7 +189,7 @@ describe("durable turns", () => {
     const thread = await newThread();
     process.env.FAKE_MODEL_MODE = "slow";
     expect(await postAndLeave(thread.id, { message: "long", requestId: rid(1) })).toContain("event: start");
-    await Bun.sleep(100);
+    await until(() => store.runningTurns()[0]?.partial === "answer to:");
     const mid = (await (await call("GET", `/api/chat/threads/${thread.id}`)).json()) as any;
     expect(mid.running).toBe(true);
     expect(mid.turn).toMatchObject({ status: "running", requestId: rid(1), userMessageId: mid.messages[0].id, text: "answer to:" });
@@ -229,7 +235,7 @@ describe("durable turns", () => {
     process.env.FAKE_MODEL_MODE = "slow";
     const slow = { message: "twice", requestId: rid(3) };
     const p = call("POST", `/api/chat/threads/${thread.id}/turn?stream=0`, slow);
-    await Bun.sleep(150);
+    await until(() => service.isRunning(thread.id));
     const joining = call("POST", `/api/chat/threads/${thread.id}/turn`, slow);
     expect((await call("POST", `/api/chat/threads/${thread.id}/turn?stream=0`, { message: "other", requestId: rid(4) })).status).toBe(409);
     const joined = parseSse(await (await joining).text());
@@ -295,7 +301,7 @@ describe("durable turns", () => {
     const thread = await newThread();
     process.env.FAKE_MODEL_MODE = "slow";
     const p = call("POST", `/api/chat/threads/${thread.id}/turn?stream=0`, { message: "busy", requestId: rid(7) });
-    await Bun.sleep(150);
+    await until(() => store.runningTurns().length === 1);
     expect(service.settleInterrupted()).toBe(0);
     expect(((await (await p).json()) as any).ok).toBe(true);
     await call("DELETE", `/api/chat/threads/${thread.id}`);
@@ -379,7 +385,9 @@ describe("model choice", () => {
   test("models on other machines follow this machine's, each naming its machine, and can be chosen", () => {
     const { config } = parseRuntimesYaml("default: codex\nruntimes:\n  codex: { kind: codex-cli }\nmachines:\n  bare: { ssh: bare-alias }\n", {});
     const d = mkdtempSync(join(tmpdir(), "chat-machines-"));
-    const chat = new ChatService({ store: new ChatStore(join(d, "space.db")), model: new ModelService({ store: new ModelStore(join(d, "space.db")), runtimes: new RuntimeRegistry(config), maxConcurrency: 1, log: () => {} }), defaultModel: () => "codex/basic", fileDir: () => d, log: () => {} });
+    const chatStore = new ChatStore(join(d, "space.db"));
+    const callStore = new ModelStore(join(d, "space.db"));
+    const chat = new ChatService({ store: chatStore, model: new ModelService({ store: callStore, runtimes: new RuntimeRegistry(config), maxConcurrency: 1, log: () => {} }), defaultModel: () => "codex/basic", fileDir: () => d, log: () => {} });
     const options = chat.modelOptions();
     const machines = options.map((o) => o.machine ?? "");
     expect(machines).toContain("bare");
@@ -391,6 +399,8 @@ describe("model choice", () => {
     chat.setModelChoice("notes", there.value);
     expect(chat.effectiveModel("notes")).toMatchObject({ value: "bare:codex/basic", source: "choice", runtime: "codex", machine: "bare", model: there.model });
     expect(chat.effectiveModel("cal")).not.toHaveProperty("machine");
+    chatStore.close();
+    callStore.close();
     removeTempSync(d);
   });
   test("the picker lists runtime/tier options with concrete models; the choice is stored per app and validated", async () => {

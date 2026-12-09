@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { getJson, relTime, sendJson, type CliInfo, type GatewayTiers, type MachineInventory, type MagpieInfo, type MagpiePins, type MagpieTiers } from "./api.ts";
 import { useLang } from "./i18n.ts";
+import { Loading } from "./States.tsx";
 import type { Key } from "./messages.ts";
 
 /**
@@ -23,8 +24,6 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [added, setAdded] = useState("");
-  // Kinds added here and not running until ai-space restarts: their button goes.
-  const [pending, setPending] = useState<string[]>([]);
   type Inventory = { machines: MachineInventory[]; magpie?: MagpieInfo; gatewayRuntimes?: string[] };
   const show = (d: Inventory) => {
     setRows(d.machines);
@@ -51,7 +50,7 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
     try {
       const r = await sendJson<{ runtime: string }>("POST", "/api/model/runtimes", { kind });
       setAdded(r.runtime);
-      setPending((p) => [...p, kind]);
+      // The inventory now names it as waiting for a restart, and the button goes.
       load();
     } catch (e) {
       setError((e as Error).message);
@@ -66,7 +65,7 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
       <p className="sethead">{t("clis.title")}</p>
       <p className="setnote">{t("clis.help")}</p>
       {rows === null ? (
-        <p className="setnote">{t("common.loading")}</p>
+        <Loading small />
       ) : (
         <div className="cli-table-wrap">
           <table className="cli-table">
@@ -85,7 +84,7 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
                   </th>
                   {clis.map((name) => {
                     const c = r.clis.find((x) => x.cli === name);
-                    return <td key={name}>{r.old ? <span className="cli-dim">—</span> : <CliCell c={c} local={r.via === "local" && !pending.includes(c?.kind ?? "")} busy={busy} onAdd={(kind) => void add(kind)} t={t} />}</td>;
+                    return <td key={name}>{r.old ? <span className="cli-dim">—</span> : <CliCell c={c} local={r.via === "local"} busy={busy} onAdd={(kind) => void add(kind)} t={t} />}</td>;
                   })}
                 </tr>
               ))}
@@ -199,7 +198,7 @@ export function TierPickers({ list, start, heading, empty, stale, save, typed, i
           <label key={tier} className="magpie-tier">
             <span>{tier === "image" ? t("gateway.imageTier") : t(`modelTier.${tier}`)}</span>
             {typing[tier] ? (
-              <input className="setselect" value={value} placeholder="provider/model" aria-label={t("gateway.typeId")} disabled={busy} spellCheck={false} autoCapitalize="off" onChange={(e) => set(e.target.value)} />
+              <input className="field sm" value={value} placeholder="provider/model" aria-label={t("gateway.typeId")} disabled={busy} spellCheck={false} autoCapitalize="off" onChange={(e) => set(e.target.value)} />
             ) : (
               <select className="setselect" value={value} disabled={busy || down} onChange={(e) => (e.target.value === TYPE_ID ? setTyping((x) => ({ ...x, [tier]: true })) : set(e.target.value))}>
                 <option value="">{empty}</option>
@@ -268,6 +267,8 @@ export function CliCell({ c, local, busy, onAdd, t }: { c?: CliInfo; local: bool
       </span>
       {c.configured ? (
         <small>{t("clis.runtime", { names: c.runtimes.join(", ") })}</small>
+      ) : c.pending?.length ? (
+        <small>{t("clis.pending", { names: c.pending.join(", ") })}</small>
       ) : local ? (
         <button className="btn2" disabled={busy} onClick={() => onAdd(c.kind)}>{t("clis.add")}</button>
       ) : (

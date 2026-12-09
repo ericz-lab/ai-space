@@ -3,11 +3,14 @@
  * save a PNG of each page and state against the fake Space (dev/fake-space.ts): the first launch,
  * the panel's home screen, its second screen and the library (left of home), the bar in
  * full screen (`--full-screen-layout`: a hidden run cannot go full screen, so the bar is drawn as in
- * it, without the traffic lights) and at a zoom of 125 %, an app's tab, each built-in's tab, the access layer's sign-in, the Space's own
+ * it, without the traffic lights) and at a zoom of 125 %, an app's tab (and the bar in an app's colour), each built-in's tab, the access layer's sign-in, the Space's own
  * sign-in, an unreachable Space, the client's settings (each section in the Settings tab, in English
  * and Chinese, and as the window's own page with no Space); in light and dark, and with the Windows and Linux bars.
  * Quick Chat's window is drawn on its own (`--quick-chat-shot`): empty, with a draft, a streaming
- * reply, an approval card, a reply, and the agent list.
+ * reply, an approval card, a reply, and the agent list. Quick Order's box likewise
+ * (`--quick-order-shot`, the stand-in screen as its picture): with the picture and words, without a
+ * picture (Screen Recording not allowed), sending, kept, failed, and on a Space without Orders; in
+ * light, dark and Chinese.
  *
  * Every run is hidden (no window shown, no focus taken, no Dock icon: src/main/index.ts) and keeps
  * all its files in a throwaway `--user-data` folder; the first launch asks only an unused port
@@ -35,6 +38,8 @@ if (!packaged) await buildElectron({ minify: process.env.AI_SPACE_MINIFY !== "0"
 await mkdir(out, { recursive: true });
 
 const electron = packaged ?? String(require(join(HERE, "node_modules", "electron", "index.js")));
+/** Quick Order's box in each of its states (src/main/features/quick-order.ts `shot`). */
+const QUICK_ORDER_STATES = ["idle", "denied", "sending", "kept", "failed", "no-orders"];
 /** A port nothing listens on: the first launch finds no Space there. */
 const NO_SPACE = "1";
 
@@ -65,6 +70,8 @@ type Shot = {
   settings?: Record<string, unknown>;
   /** A picture of Quick Chat in this state instead of the window (src/main/features/quick-chat.ts `shot`). */
   quickChat?: string;
+  /** A picture of Quick Order's box in this state instead of the window (src/main/features/quick-order.ts `shot`). */
+  quickOrder?: string;
   /**
    * This computer's Space, from a stub payload (dev/stub-payload.ts): what its `space service info`
    * says, the payload's version, and whether the fake Space answers as the local one.
@@ -112,8 +119,9 @@ async function shot(name: string, s: Shot): Promise<void> {
         "--size=1280x800",
         ...(localFlags.some((f) => f.startsWith("--local-ports=")) ? [] : [`--local-ports=${NO_SPACE}`]),
         ...localFlags,
-        `--shot-wait=${s.quickChat ? 60_000 : (s.wait ?? 1200)}`,
+        `--shot-wait=${s.quickChat || s.quickOrder ? 60_000 : (s.wait ?? 1200)}`,
         ...(s.quickChat ? [`--quick-chat-shot=${s.quickChat}`] : []),
+        ...(s.quickOrder ? [`--quick-order-shot=${s.quickOrder}`] : []),
         ...(s.route ? [`--route=${s.route}`] : []),
         ...(s.page ? [`--page=${s.page}`] : []),
         ...(s.open ? [`--open=${s.open}`] : []),
@@ -148,13 +156,18 @@ for (const theme of ["light", "dark"] as const) {
   await shot(`screen-2-${theme}`, { theme, page: "2", wait: 2500 });
   await shot(`home-full-screen-${theme}`, { theme, extra: ["--full-screen-layout"] });
   await shot(`app-tab-${theme}`, { theme, open: "app:notes", wait: 2500 });
+  // The bar in an app's colour: a warm theme-color (Ledger), a dark one (Habits).
+  await shot(`app-tab-warm-${theme}`, { theme, open: "app:ledger", wait: 2500 });
+  await shot(`app-tab-dark-tint-${theme}`, { theme, open: "app:habits", wait: 2500 });
+  // An app that turns itself dark 1.5 s after load, with no navigation (Todo): the bar has followed it.
+  await shot(`app-tab-self-theme-${theme}`, { theme, open: "app:ai-todo", wait: 4500 });
   // Each built-in as its tab: the panel's page in page mode on the client's origin (`--open=builtin:<name>`).
   for (const b of ["settings", "inbox", "shortcuts", "terminal", "store", "orders"]) await shot(`builtin-${b}-${theme}`, { theme, open: `builtin:${b}`, wait: 3000 });
   await shot(`signin-access-${theme}`, { theme, mode: "access" });
   await shot(`signin-builtin-${theme}`, { theme, mode: "builtin" });
   // The client's own settings: each section in the Settings tab (its group under the Space's own), in both languages.
   for (const l of ["en", "zh"] as const) {
-    for (const id of ["connections", "local-space", "quick-chat", "voice", "floating-ball", "downloads", "notifications", "general", "desk-pet"])
+    for (const id of ["connections", "local-space", "quick-chat", "quick-order", "voice", "floating-ball", "downloads", "notifications", "general", "desk-pet"])
       await shot(`settings-${id}-${theme}-${l}`, { theme, lang: l, route: `/settings/${id}`, wait: 2500, two: id === "connections" || id === "notifications" });
     // With no Space to show them (none saved; one out of reach): the window's own Settings page.
     await shot(`settings-alone-none-${theme}-${l}`, { theme, lang: l, mode: "none", route: "/settings/connections", wait: 1500 });
@@ -164,6 +177,7 @@ for (const theme of ["light", "dark"] as const) {
 }
 await shot("home-zoom-125", { extra: ["--zoom=1.25"] });
 await shot("home-full-screen-zoom-125", { extra: ["--zoom=1.25", "--full-screen-layout"] });
+await shot("app-tab-warm-full-screen", { open: "app:ledger", wait: 2500, extra: ["--full-screen-layout"] });
 await shot("unreachable", { mode: "down" });
 await shot("signin-page", { mode: "access", route: "/signin", wait: 2500 });
 for (const platform of ["win32", "linux"] as const) {
@@ -172,6 +186,8 @@ for (const platform of ["win32", "linux"] as const) {
   await shot(`library-${platform}`, { platform, page: "library", wait: 2500 });
   await shot(`home-${platform}-maximized`, { platform, drive: "maximize" });
   await shot(`app-tab-${platform}`, { platform, open: "app:notes", wait: 2500 });
+  await shot(`app-tab-warm-${platform}`, { platform, open: "app:ledger", wait: 2500 });
+  await shot(`app-tab-dark-tint-${platform}`, { platform, open: "app:habits", wait: 2500 });
   await shot(`first-launch-${platform}`, { platform, mode: "none" });
   await shot(`settings-voice-${platform}`, { platform, route: "/settings/voice", wait: 2500, settings: { features: { voice: { dictation: true, notes: true } } } });
 }
@@ -180,6 +196,8 @@ for (const portal of ["bound", "unavailable"] as const)
   await shot(`settings-voice-wayland-${portal}`, { platform: "linux", route: "/settings/voice", wait: 2500, extra: ["--key-session=wayland", `--portal-shot=${portal}`], settings: { features: { voice: { dictation: true, notes: true } } } });
 for (const theme of ["light", "dark"] as const) {
   for (const state of ["empty", "draft", "streaming", "approval", "replied", "picker"]) await shot(`quick-chat-${state}-${theme}`, { theme, quickChat: state, two: state === "picker" });
+  for (const l of ["en", "zh"] as const)
+    for (const state of QUICK_ORDER_STATES) await shot(`quick-order-${state}-${theme}${l === "zh" ? "-zh" : ""}`, { theme, lang: l, quickOrder: state });
 }
 // Flows, driven as a person would, each ending in a picture of where it got to.
 await shot("drive-signin-builtin", { mode: "builtin", drive: "signin-builtin" });

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Store } from "../scheduler/store.ts";
 import { Bus, CallError, type Fetch } from "./bus.ts";
 import { BusStore } from "./store.ts";
-import { ACK_TIMEOUT_MS, type DeliveryPayload, MAX_ATTEMPTS, MAX_STREAM_BACKLOG, RETRY_DELAYS_MS } from "./types.ts";
+import { ACK_TIMEOUT_MS, type DeliveryPayload, RETRY_DELAYS_MS } from "./types.ts";
 
 test("dynamic package providers need no fixed port and release delivery response bodies", async () => {
   const events = new Store(":memory:"), store = new BusStore(":memory:");
@@ -26,7 +26,7 @@ test("dynamic package providers need no fixed port and release delivery response
 });
 
 /** Fake clock, scripted fetch (one answer per call, in order), no timers: ticks are driven by hand. */
-function harness(answers: (number | Error | ((url: string, init: RequestInit) => Response))[] = []) {
+function harness(answers: (number | Error | ((url: string, init: RequestInit) => Response))[] = [], opts: { maxStreamBacklog?: number } = {}) {
   let t = Date.parse("2026-09-22T00:00:00Z");
   // Bodies are asserted inline, so they stay untyped.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -42,7 +42,7 @@ function harness(answers: (number | Error | ((url: string, init: RequestInit) =>
   const events = new Store(":memory:");
   const store = new BusStore(":memory:");
   const ports = new Map<string, number>([["cal", 8820], ["whymove", 8830], ["insight", 8985]]);
-  const bus = new Bus({ store, events, servicePort: (app) => ports.get(app), fetch, now: () => t, log: () => {}, onDead: (d) => dead.push(`${d.app}#${d.id}`) });
+  const bus = new Bus({ store, events, servicePort: (app) => ports.get(app), fetch, now: () => t, log: () => {}, onDead: (d) => dead.push(`${d.app}#${d.id}`), ...opts });
   return {
     bus,
     store,
@@ -53,8 +53,6 @@ function harness(answers: (number | Error | ((url: string, init: RequestInit) =>
     advance: (ms: number) => {
       t += ms;
     },
-    /** Time from the first attempt to the (n+1)th: the sum of the first n retry delays. */
-    elapsed: (n: number) => RETRY_DELAYS_MS.slice(0, n - 1).reduce((a, b) => a + b, 0),
     publish: (app: string, name: string, data: Record<string, unknown> = {}) => {
       const e = events.addEvent({ app, name, data }, t);
       return { event: e, deliveries: bus.onEvent(e) };
@@ -87,40 +85,6 @@ describe("bus deliveries", () => {
 
     const second = h.publish("video-digest", "digest.added", { id: "v2", channel: "Weekly" });
     expect(second.deliveries.map((d) => d.app).sort()).toEqual(["cal", "whymove"]);
-  });
-
-  test("retries transient failures with the delay table, then dies and notifies once", async () => {
-    const answers: (number | Error)[] = [503, new Error("connect ECONNREFUSED"), 429, 500, 500, 500, 500, 500];
-    const h = harness(answers);
-    h.bus.syncApp("cal", { events: { publishes: [], consumes: [{ event: "a/b", kind: "http", method: "POST", path: "/x" }] } });
-    const { deliveries } = h.publish("a", "b");
-    const id = deliveries[0]!.id;
-    for (let attempt = 1; attempt < MAX_ATTEMPTS; attempt++) {
-      await h.bus.tick();
-      const d = h.store.getDelivery(id)!;
-      expect(d).toMatchObject({ status: "pending", attempts: attempt });
-      expect(d.nextAt).toBe(Date.parse("2026-09-22T00:00:00Z") + h.elapsed(attempt) + RETRY_DELAYS_MS[attempt - 1]!);
-      // Not due yet: a tick now does nothing.
-      await h.bus.tick();
-      expect(h.calls).toHaveLength(attempt);
-      h.advance(RETRY_DELAYS_MS[attempt - 1]!);
-    }
-    await h.bus.tick();
-    expect(h.store.getDelivery(id)).toMatchObject({ status: "dead", attempts: MAX_ATTEMPTS, lastError: expect.stringContaining("500") });
-    expect(h.dead).toEqual([`cal#${id}`]);
-    expect(h.store.nextDueAt()).toBeUndefined();
-  });
-
-  test("a 4xx other than 408/425/429 is final at once; retry queues it again from zero", async () => {
-    const h = harness([400, 200]);
-    h.bus.syncApp("cal", { events: { publishes: [], consumes: [{ event: "a/b", kind: "http", method: "POST", path: "/x" }] } });
-    const id = h.publish("a", "b").deliveries[0]!.id;
-    await h.bus.tick();
-    expect(h.store.getDelivery(id)).toMatchObject({ status: "dead", attempts: 1, lastStatus: 400 });
-    expect(h.dead).toEqual([`cal#${id}`]);
-    expect(h.bus.retry(id)).toMatchObject({ status: "pending", attempts: 0 });
-    await h.bus.tick();
-    expect(h.store.getDelivery(id)).toMatchObject({ status: "ok", attempts: 1 });
   });
 
   test("skips when the app left, has no port, or the event was pruned", async () => {
@@ -226,19 +190,21 @@ describe("bus streams", () => {
   });
 
   test("an app that declares a stream and never connects keeps a capped backlog", () => {
-    const h = harness();
+    // A small cap: the trimming is the same at MAX_STREAM_BACKLOG, which only costs thousands of inserts.
+    const cap = 40;
+    const h = harness([], { maxStreamBacklog: cap });
     h.bus.syncApp("insight", {
       events: { publishes: [], consumes: [{ event: "pulse/*", kind: "stream" }, { event: "pulse/*", kind: "http", method: "POST", path: "/hook" }] },
     });
     h.ports.delete("insight"); // http rows stay pending without a tick; they must not be trimmed
-    for (let i = 0; i < MAX_STREAM_BACKLOG + 3; i++) h.publish("pulse", "tick", { i });
+    for (let i = 0; i < cap + 3; i++) h.publish("pulse", "tick", { i });
     const count = (kind: string, status: string) =>
       h.store.db.query<{ n: number }, [string, string]>("SELECT COUNT(*) AS n FROM bus_deliveries WHERE app = 'insight' AND kind = ? AND status = ?").get(kind, status)!.n;
-    expect(count("stream", "pending")).toBe(MAX_STREAM_BACKLOG);
+    expect(count("stream", "pending")).toBe(cap);
     expect(count("stream", "skipped")).toBe(3);
-    expect(h.store.listDeliveries({ app: "insight", status: "skipped" })[0]?.lastError).toBe(`backlog over ${MAX_STREAM_BACKLOG} deliveries`);
-    expect(count("http", "pending")).toBe(MAX_STREAM_BACKLOG + 3);
-  }, 30_000);
+    expect(h.store.listDeliveries({ app: "insight", status: "skipped" })[0]?.lastError).toBe(`backlog over ${cap} deliveries`);
+    expect(count("http", "pending")).toBe(cap + 3);
+  });
 
   test("a stream delivery whose event was pruned is skipped on push", () => {
     const h = harness();

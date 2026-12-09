@@ -27,7 +27,7 @@ type WidgetResult = WidgetData | { ok: false; error: string };
 export type WidgetActResult = { ok: true; widget: WidgetView; message?: unknown } | { ok: false; status: number; error: string };
 
 /** The header ai-space sets on an action it forwards, so the app's source can tell it from a read. */
-export const ACTION_HEADER = "x-space-widget-action";
+const ACTION_HEADER = "x-space-widget-action";
 
 export type WidgetView = {
   /** `<app>/<name>`, or `<peer>/<app>/<name>` for a widget on a peer. */

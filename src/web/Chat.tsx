@@ -15,7 +15,8 @@ import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
 import { chatPermOfTeam, queuedChatTurn, teamMemberOf, teamPermOfChat, type QueuedChatTurn, type TeamPermissionMember } from "./chat-request.ts";
 import { localized, useLang } from "./i18n.ts";
 import { chatHref, withDraft } from "./panel-link.ts";
-import { usePage } from "./page-context.ts";
+import { IconButton, Window } from "./Window.tsx";
+import { EmptyState, Notice } from "./States.tsx";
 import { watchWhileVisible } from "./watch-stream.ts";
 
 // Chat window (a floating panel). The server streams the runtime's stream-json events over SSE.
@@ -107,8 +108,6 @@ export type Ask = { id: number; text: string; intentId?: string };
 export type Draft = { id: number; text: string };
 
 export default function Chat({ open, agent, agents = [], apps = [], onClose, onSwitch, newTab, session, ask, draft, onTurnSettled }: { open: boolean; agent: AgentInfo; agents?: AgentInfo[]; /** The panel's apps, for the icon and name heading a chat card. */ apps?: AppInfo[]; onClose: () => void; onSwitch?: (a: AgentInfo) => void; /** Shows the button that opens this chat as a page in a new tab. */ newTab?: boolean; /** A session of the agent to resume once shown (a chat page opened from a conversation). */ session?: string; ask?: Ask | null; draft?: Draft | null; onTurnSettled?: () => void }) {
-  // Shown as a page (a browser's tab of its own, or a host's page): no Escape, it is not a window over the launcher.
-  const shownAs = usePage();
   const { lang, t } = useLang();
   // Status lines are written into the message state while a turn streams, so they read `t` through a
   // ref: a language change mid-turn applies from the next status on.
@@ -284,9 +283,6 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   useEffect(() => {
     if (stick) bodyRef.current?.scrollTo(0, 1e9);
   }, [conv.msgs, stick]);
-  useEffect(() => {
-    if (open) inputRef.current?.focus();
-  }, [open]);
 
   const onScroll = () => {
     const el = bodyRef.current;
@@ -657,7 +653,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   const send = (text: string, intentId?: string, images?: ChatImage[]) => {
     patch(key, (v) => ({ ...v, agent: agent || v.agent, msgs: [...v.msgs, { role: "user", text, images }] }));
     runner(key).queue.push({ ...queuedChatTurn(agent, text, modelRef.current, baseChoice(key), turnPerm(agent), intentId ? { intentId, timezone: browserZone() } : undefined), images });
-    drain(key, base);
+    void drain(key, base);
   };
   // A question from the box starts a new conversation, unless the current one is still working:
   // then it waits in that conversation's queue rather than stopping what runs.
@@ -750,17 +746,6 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     setStopping((s) => (s[key] ? { ...s, [key]: false } : s));
     setStopFailed("");
   }, [conv.busy, key]);
-  // Escape closes the window, as it does the Inbox, Tasks and Settings; what is typed stays for next time.
-  useEffect(() => {
-    if (!open || shownAs.page) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
-      if (histRef.current) return setHist(null);
-      onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
   // Leaving a conversation (new one, a past session) stops its running turn and detaches; a turn
   // started elsewhere (an order's) is only detached from: it is not this window's to stop.
   const leave = (k: string) => {
@@ -872,9 +857,9 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   const member = teamMemberOf(team, agent);
 
   return (
-    // Always mounted so conversations survive closing; the overlay is hidden, not removed.
-    <div className={`overlay${open ? "" : " off"}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <aside className="chat" role="dialog" aria-label={shown.title}>
+    // Always mounted so conversations survive closing; the window is hidden, not removed. Escape
+    // closes the history list first; what is typed stays for next time.
+    <Window open={open} onClose={onClose} keepMounted size="l" head="none" as="aside" className="chat" title={shown.title} initialFocus={inputRef} onEscape={() => (histRef.current ? (setHist(null), true) : false)}>
       {/* Shown on a phone only (styles.css), and there always, a single conversation too: the agent's
           icon shows nowhere else on a phone. */}
       <div className="chat-tabs">
@@ -918,9 +903,9 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
         )}
         <p className="chat-side-head">{t("chat.recent")}</p>
         <div className="chat-side-sessions">
-          {recent?.length === 0 && <p className="hist-empty">{t(recentFailed ? "chat.sessionsFailed" : "chat.noSessions")}</p>}
+          {recent?.length === 0 && (recentFailed ? <Notice tone="danger" className="hist-empty">{t("chat.sessionsFailed")}</Notice> : <EmptyState small className="hist-empty" title={t("chat.noSessions")} />)}
           {recent?.map((s) => (
-            <button key={s.sid} className={`chat-side-item${s.sid === conv.sid ? " on" : ""}`} title={s.title || t("chat.untitled")} onClick={() => pickSession(s)}>
+            <button key={s.sid} type="button" className={`chat-side-item${s.sid === conv.sid ? " on" : ""}`} aria-current={s.sid === conv.sid ? "page" : undefined} title={s.title || t("chat.untitled")} onClick={() => pickSession(s)}>
               <span className="chat-side-title">{s.title || t("chat.untitled")}</span>
               <span className="hist-time">{relTime(s.ts, lang)}</span>
             </button>
@@ -939,38 +924,23 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
               <span className="chat-sub">{conv.busy ? `${t("chat.thinking")}${conv.queued ? t("chat.queued", { n: conv.queued }) : ""}` : conv.sid ? t("chat.inSession") : t("chat.newSession")}</span>
             </span>
             <JobsBadge jobs={conv.jobs ?? []} />
-            {conv.busy && (
-              <button className="chat-hbtn" title={t(stopping[key] ? "chat.stopping" : "chat.interrupt")} aria-label={t(stopping[key] ? "chat.stopping" : "chat.interrupt")} disabled={!!stopping[key]} aria-busy={!!stopping[key]} onClick={stop}>
-                <Glyph name="stop" size={15} />
-              </button>
-            )}
-            <button className={`chat-hbtn chat-narrow${hist ? " on" : ""}`} title={t("chat.history")} aria-label={t("chat.history")} aria-pressed={!!hist} onClick={toggleHist}>
-              <Glyph name="history" size={16} weight={1.3} />
-            </button>
-            <button className="chat-hbtn chat-narrow" title={t("chat.newConversation")} aria-label={t("chat.newConversation")} onClick={reset}>
-              <Glyph name="compose" size={16} weight={1.3} />
-            </button>
-            {newTab && (
-              // The chat as a page of its own (docs/panel.md#built-in-pages), on this conversation; the floating one closes.
-              <a className="chat-hbtn" href={chatHref(agent.id, conv.sid)} target="_blank" rel="noopener noreferrer" title={t("chat.openTab")} aria-label={t("chat.openTab")} onClick={onClose}>
-                <Glyph name="popout" size={15} weight={1.3} />
-              </a>
-            )}
-            <button className="chat-hbtn" title={t("common.close")} aria-label={t("common.close")} onClick={onClose}>
-              ✕
-            </button>
+            {conv.busy && <IconButton icon="stop" label={t(stopping[key] ? "chat.stopping" : "chat.interrupt")} disabled={!!stopping[key]} onClick={stop} />}
+            <IconButton icon="history" className="chat-narrow" label={t("chat.history")} pressed={!!hist} onClick={() => void toggleHist()} />
+            <IconButton icon="compose" className="chat-narrow" label={t("chat.newConversation")} onClick={reset} />
+            {/* The chat as a page of its own (docs/panel.md#built-in-pages), on this conversation; the floating one closes. */}
+            {newTab && <IconButton icon="popout" href={chatHref(agent.id, conv.sid)} label={t("chat.openTab")} onClick={onClose} />}
           </div>
           <div className="chat-opts">
             {machines.length > 1 && (
               <label className="chat-permission">{t("chat.machine")}
-              <select className="chat-model chat-machine" value={agent.peer ?? ""} onChange={(e) => pickMachine(e.target.value)} title={t("chat.machineTitle")} aria-label={t("chat.machineTitle")}>
+              <select className="setselect chat-model chat-machine" value={agent.peer ?? ""} onChange={(e) => pickMachine(e.target.value)} title={t("chat.machineTitle")} aria-label={t("chat.machineTitle")}>
                 {machines.map((m) => <option key={m.id} value={m.peer ?? ""} disabled={m.stale && m.id !== agent.id}>{machineLabel(m)}</option>)}
               </select></label>
             )}
             {/* The model menu is named on a phone only, where the menus stand in rows under their names. */}
             <label className="chat-permission"><span className="chat-opt-name">{t("chat.model")}</span>
             {agent.modelOptions ? (
-              <select className="chat-model" value={selectedBaseModel} disabled={conv.busy} onChange={(e) => pickBaseModel(e.target.value)} title={t("chat.runtimeModelTitle")} aria-label={t("chat.runtimeModelTitle")}>
+              <select className="setselect chat-model" value={selectedBaseModel} disabled={conv.busy} onChange={(e) => pickBaseModel(e.target.value)} title={t("chat.runtimeModelTitle")} aria-label={t("chat.runtimeModelTitle")}>
                 <option value="">{t("chat.modelDefault")} · {agent.runtime}</option>
                 {selectedBaseModel && !agent.modelOptions.some((o) => o.value === selectedBaseModel) && <SavedChoice value={selectedBaseModel} t={t} />}
                 {[...new Set(agent.modelOptions.map((o) => o.runtime))].map((runtime) => (
@@ -980,7 +950,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
                 ))}
               </select>
             ) : (
-              <select className="chat-model" value={model} onChange={pickModel} title={t("chat.modelTitle")} aria-label={t("chat.modelTitle")}>
+              <select className="setselect chat-model" value={model} onChange={pickModel} title={t("chat.modelTitle")} aria-label={t("chat.modelTitle")}>
                 <option value="">{t("chat.modelDefault")}</option>
                 <option value="haiku">{t("chat.modelHaiku")}</option>
                 <option value="sonnet">{t("chat.modelSonnet")}</option>
@@ -989,7 +959,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
               </select>
             )}</label>
             <label className="chat-permission">{t("chat.permTitle")}
-            <select className="chat-model" value={member ? chatPermOfTeam(member.permission) : perm} onChange={pickPerm} title={member ? t("chat.permTeam") : t("chat.permTitle")} aria-label={t("chat.permTitle")}>
+            <select className="setselect chat-model" value={member ? chatPermOfTeam(member.permission) : perm} onChange={pickPerm} title={member ? t("chat.permTeam") : t("chat.permTitle")} aria-label={t("chat.permTitle")}>
               <option value="">{t("chat.permRead")}</option>
               <option value="acceptEdits">{t("chat.permEdit")}</option>
               <option value="bypassPermissions">{t("chat.permAll")}</option>
@@ -999,7 +969,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
           {member && permError && <p className="chat-perm-warn">{permError}</p>}
           {hist && (
             <div className="chat-hist">
-              {hist.length === 0 && <p className="hist-empty">{t(histFailed ? "chat.sessionsFailed" : "chat.noSessions")}</p>}
+              {hist.length === 0 && (histFailed ? <Notice tone="danger" className="hist-empty">{t("chat.sessionsFailed")}</Notice> : <EmptyState small className="hist-empty" title={t("chat.noSessions")} />)}
               {hist.map((s) => (
                 <button key={s.sid} className="hist-item" onClick={() => pickSession(s)}>
                   <span className="hist-title">{s.title || t("chat.untitled")}</span>
@@ -1050,7 +1020,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
               {m.role === "ai" && m.denied.length > 0 && !m.steps?.some((step) => step.kind === "approval") && (
                 <span className="msg-denied">
                   {t("chat.denied", { tools: m.denied.join(", ") })}
-                  {!m.live && <button onClick={() => void retryWithPerm(m.denied)}>{t("chat.grantRetry")}</button>}
+                  {!m.live && <button type="button" className="btn2 sm" onClick={() => void retryWithPerm(m.denied)}>{t("chat.grantRetry")}</button>}
                 </span>
               )}
               {m.role === "ai" && m.live && m.status && <span className="msg-status">{m.status}</span>}
@@ -1072,6 +1042,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
         <div className="chat-input" onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }} onDrop={(e) => {
           if (e.dataTransfer.files.length) { e.preventDefault(); void addImages(Array.from(e.dataTransfer.files)); }
         }}>
+          <div className="composer chat-composer">
           <input ref={fileRef} type="file" hidden accept="image/png,image/jpeg,image/gif,image/webp" multiple onChange={(e) => { void addImages(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
           <button className="chat-attach" title={t("chat.addImages")} aria-label={t("chat.addImages")} disabled={readingImages || images.length >= 4} onClick={() => fileRef.current?.click()}><Glyph name="attach" size={18} weight={1.3} /></button>
           <textarea
@@ -1098,9 +1069,9 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
           <button className="chat-send" title={t("chat.send")} aria-label={t("chat.send")} disabled={readingImages || agent.stale || (!input.trim() && !images.length)} onClick={submit}>
             <Glyph name="send" size={17} weight={1.9} />
           </button>
+          </div>
         </div>
       </div>
-      </aside>
-    </div>
+    </Window>
   );
 }

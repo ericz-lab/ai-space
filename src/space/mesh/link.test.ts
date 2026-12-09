@@ -37,3 +37,11 @@ test("an idle or offline node, or no mesh client, claims nothing about the mesh"
   expect(linkOf("thinkbook", none)).toBeUndefined();
   expect(linkOf("hub", none)).toBe("hub");
 });
+
+test("a connection whose channel is on its fallback goes through the hub, not the mesh", () => {
+  const onFallback = { ...deps(), via: (id: string) => (id === "direct" ? "fallback" as const : "endpoint" as const) };
+  expect(linkOf("thinkbook", onFallback)).toBe("hub");
+  expect(linkOf("seoul", onFallback)).toBe("mesh-relay");
+  // Down (no channel): what the endpoint is, as before.
+  expect(linkOf("thinkbook", { ...deps(), via: () => undefined })).toBe("mesh-direct");
+});

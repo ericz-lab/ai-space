@@ -1,35 +1,10 @@
-Read [AGENTS.md](AGENTS.md) first: work style, repository map, commit format, and validation rules live there. This file only adds Bun-specific conventions.
+Read [AGENTS.md](AGENTS.md) first: work style, repository map, commit format, and validation rules live there. This file only adds the Bun conventions.
 
+Use Bun, not Node.js, for everything:
 
-Default to using Bun instead of Node.js.
-
-- Use `bun <file>` instead of `node <file>` or `ts-node <file>`
-- Use `bun test` instead of `jest` or `vitest`
-- Use `bun build <file.html|file.ts|file.css>` instead of `webpack` or `esbuild`
-- Use `bun install` instead of `npm install` or `yarn install` or `pnpm install`
-- Use `bun run <script>` instead of `npm run <script>` or `yarn run <script>` or `pnpm run <script>`
-- Bun automatically loads .env, so don't use dotenv.
-
-## APIs
-
-- `Bun.serve()` supports WebSockets, HTTPS, and routes. Don't use `express`.
-- `bun:sqlite` for SQLite. Don't use `better-sqlite3`.
-- `Bun.redis` for Redis. Don't use `ioredis`.
-- `Bun.sql` for Postgres. Don't use `pg` or `postgres.js`.
-- `WebSocket` is built-in. Don't use `ws`.
-- Prefer `Bun.file` over `node:fs`'s readFile/writeFile
-- Bun.$`ls` instead of execa.
-
-## Testing
-
-Use `bun test` to run tests.
-
-## Frontend
-
-Use HTML imports with `Bun.serve()`. Don't use `vite`. HTML imports fully support React, CSS, Tailwind.
-
-HTML files can import .tsx, .jsx or .js files directly and Bun's bundler will transpile & bundle automatically. `<link>` tags can point to stylesheets and Bun's CSS bundler will bundle.
-
-The entry point is `src/index.ts`; `bun run dev` serves it with hot reload.
-
-For more information, read the Bun API docs in `node_modules/bun-types/docs/**.md`.
+- `bun <file>`, `bun install`, `bun run <script>`, `bun test` (`bun:test`), `bun build`; never node, ts-node, npm, yarn, pnpm, jest, vitest, webpack, esbuild or vite.
+- Servers use `Bun.serve()` (routes, WebSockets, HTML imports that bundle React and CSS, as `src/web/routes.ts` does); not express or ws.
+- SQLite is `bun:sqlite`; Postgres is Bun's `SQL` (`src/space/storage/db.ts`); Redis is `Bun.redis`. Not better-sqlite3, pg, postgres.js or ioredis.
+- Files go through `Bun.file` / `Bun.write` rather than `node:fs` readFile/writeFile; shell commands through `Bun.$`, not execa.
+- Bun loads `.env` itself; do not add dotenv.
+- The Bun API docs are in `node_modules/bun-types/docs/`.

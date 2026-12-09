@@ -5,6 +5,8 @@ import { type Key, type Lang, localized, searchKeyText, searchText, useLang } fr
 import { pageHref } from "./panel-link.ts";
 import { BUILTINS, type Builtin, WIDGET_SIZES, type EntryKind, type Screen, entryKey, matches, parseKey } from "./screens.ts";
 import { Icon, Tile, Widget } from "./Tiles.tsx";
+import { SearchField, Toast } from "./Controls.tsx";
+import { EmptyState } from "./States.tsx";
 import { useAccentParam } from "./theme.ts";
 
 // The library: the screen left of home, with every app, agent and widget whether pinned or not.
@@ -24,6 +26,7 @@ const FILTERS: { value: Filter; label: Key }[] = [
 const BUILTIN_TEXT: Record<Builtin, { title: Key; blurb: Key; fallback: string }> = {
   store: { title: "store.title", blurb: "store.blurb", fallback: "🛍️" },
   orders: { title: "orders.title", blurb: "orders.blurb", fallback: "📜" },
+  pages: { title: "pages.title", blurb: "pages.blurb", fallback: "🌐" },
   inbox: { title: "inbox.title", blurb: "inbox.blurb", fallback: "📥" },
   shortcuts: { title: "sc.title", blurb: "sc.blurb", fallback: "⚡" },
   terminal: { title: "term.title", blurb: "term.blurb", fallback: "⌨️" },
@@ -269,24 +272,10 @@ export default function Library({
   return (
     <div className="library">
       <div className="lib-bar">
-        <label className="lib-search">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="11" cy="11" r="7" />
-            <path d="m20 20-3.5-3.5" />
-          </svg>
-          <input
-            ref={search}
-            type="search"
-            value={q}
-            placeholder={t("library.search")}
-            aria-label={t("library.search")}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={onSearchKey}
-          />
-        </label>
-        <div className="lib-filters" role="tablist">
+        <SearchField inputRef={search} value={q} label={t("library.search")} onChange={setQ} onKeyDown={onSearchKey} />
+        <div className="lib-filters" role="group" aria-label={t("library.filter")}>
           {FILTERS.map((f) => (
-            <button key={f.value} role="tab" aria-selected={filter === f.value} className={`lib-chip${filter === f.value ? " on" : ""}`} onClick={() => setFilter(f.value)}>
+            <button key={f.value} type="button" aria-pressed={filter === f.value} className={`chip lib-chip${filter === f.value ? " on" : ""}`} onClick={() => setFilter(f.value)}>
               {t(f.label)}
               <span>{counts[f.value]}</span>
             </button>
@@ -312,10 +301,10 @@ export default function Library({
               </select>
             </label>
           )}
-          <button className={`btn2${addMode ? " primary" : ""}`} aria-pressed={addMode} onClick={() => onAddMode(!addMode)}>
+          <button type="button" className={`btn2 sm${addMode ? " primary" : ""}`} aria-pressed={addMode} onClick={() => onAddMode(!addMode)}>
             {addMode ? `✓ ${t("library.doneAdding")}` : `＋ ${t("library.addMode")}`}
           </button>
-          <button className="btn2" onClick={onAddLink}>
+          <button type="button" className="btn2 sm" onClick={onAddLink}>
             ＋ {t("library.addLink")}
           </button>
         </div>
@@ -372,12 +361,11 @@ export default function Library({
           </div>
         </>
       )}
-      {!shown.length && q && <div className="empty">{t("library.none", { q })}</div>}
+      {!shown.length && q && <EmptyState title={t("library.none", { q })} />}
       {toast && (
-        <div className="lib-toast" role="status" key={toast.n}>
-          <span>{t("library.addedTo", { name: toast.name, screen: nameOf(toast.screen) })}</span>
-          <button onClick={() => onGoTo(toast.screen)}>{t("screens.goTo", { name: nameOf(toast.screen) })} →</button>
-        </div>
+        <Toast key={toast.n} action={{ label: `${t("screens.goTo", { name: nameOf(toast.screen) })} →`, onClick: () => onGoTo(toast.screen) }}>
+          {t("library.addedTo", { name: toast.name, screen: nameOf(toast.screen) })}
+        </Toast>
       )}
     </div>
   );

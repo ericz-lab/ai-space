@@ -30,6 +30,7 @@ import { type DownloadsView, EMPTY_DOWNLOADS } from "../shared/downloads.ts";
 import { AppTray } from "./tray.ts";
 import { trayModel } from "./tray-menu.ts";
 import type { ClientState } from "../shared/state.ts";
+import { driveBarTint } from "./bar-tint.ts";
 import { Connections } from "./connections.ts";
 import type { Command, Ctx, PanelCommand } from "./ctx.ts";
 import { FEATURES } from "./features/index.ts";
@@ -51,7 +52,7 @@ import { SocketBridge, trustSystemCertificates } from "./ws-bridge.ts";
 declare const __VERSION__: string;
 
 const flags = parseFlags(process.argv);
-// `--dictate` or `--quick-chat` alone starts as `--hidden` does: the window is made but not shown.
+// `--dictate`, `--quick-chat` or `--quick-order` alone starts as `--hidden` does: the window is made but not shown.
 if (windowless(process.argv)) flags.hidden = true;
 const platform = asPlatform(process.platform);
 const drawn = flags.platform ?? platform;
@@ -163,6 +164,7 @@ const hub = new StateHub({
   firstLaunch: { phase: "looking" },
   panelEpoch: {},
   covered: false,
+  onScreen: null,
   window: { fullScreen: flags.fullScreenLayout, maximized: false, zoom: flags.zoom ?? 1 },
   features: {},
 });
@@ -228,7 +230,7 @@ function publish(): void {
     status[sp.conn.id] = sp.monitor.status;
     live[sp.conn.id] = sp.monitor.live;
   }
-  hub.set({ lang: lang(), dark: nativeTheme.shouldUseDarkColors, settings, connections: conns, selected, status, live, tabs: views.list(selected), route: s.route, covered: views.covering });
+  hub.set({ lang: lang(), dark: nativeTheme.shouldUseDarkColors, settings, connections: conns, selected, status, live, tabs: views.list(selected), route: s.route, covered: views.covering, onScreen: views.onScreen });
   const n = totalUnread(spaces.all().map((sp) => (sp.monitor.status.kind === "ready" ? sp.monitor.live : undefined)));
   if (!quiet) app.setBadgeCount(n);
   rebuildMenu();
@@ -874,8 +876,9 @@ app.on("second-instance", (_e, argv) => {
     openKey(asked.open);
   }
   if (asked.quickChat) runCommand("quickChat.open");
+  if (asked.quickOrder) runCommand("quickOrder.open");
   // `--dictate` alone is voice's (features/voice.ts toggles a recording), `--quick-chat` alone opens
-  // only Quick Chat: the window stays as it is.
+  // only Quick Chat, `--quick-order` only Quick Order's box: the window stays as it is.
   if (!link && !asked.route && !asked.open && !windowless(argv)) showWindow();
   for (const l of secondListeners) l(argv);
 });
@@ -1095,7 +1098,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
   if (name === "signin-builtin") {
     const before: string = sp.monitor.status.kind;
     const now = () => sp.monitor.status.kind as string;
-    await panelFrame()?.executeJavaScript(`(() => { const i = document.querySelector('.auth-overlay input[type=password]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'fake'); i.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => document.querySelector('.auth-overlay button[type=submit]').click(), 100); })()`);
+    await panelFrame()?.executeJavaScript(`(() => { const i = document.querySelector('.auth-card input[type=password]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'fake'); i.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => document.querySelector('.auth-card button[type=submit]').click(), 100); })()`);
     await sleep(3000);
     const text = await panelText();
     return { ok: before === "signin" && now() === "ready" && text.includes("Notes"), detail: `status ${before} → ${sp.monitor.status.kind}; panel shows Notes: ${text.includes("Notes")}` };
@@ -1122,9 +1125,9 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     await views.tab(sp.conn.id, SIGNIN_TAB)?.view.webContents.executeJavaScript("document.getElementById('signin').click()");
     await sleep(3500);
     const ended = !views.tab(sp.conn.id, SIGNIN_TAB) && hub.get().route === "/";
-    const card = await panelFrame()?.executeJavaScript("!!document.querySelector('.auth-overlay input[type=password]')").catch(() => false);
+    const card = await panelFrame()?.executeJavaScript("!!document.querySelector('.auth-card input[type=password]')").catch(() => false);
     if (!ended || !card) return { ok: false, detail: `after the access layer: view ended ${ended}; route ${hub.get().route}; status ${JSON.stringify(sp.monitor.status)}; the panel's card ${card}` };
-    await panelFrame()?.executeJavaScript(`(() => { const i = document.querySelector('.auth-overlay input[type=password]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'fake'); i.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => document.querySelector('.auth-overlay button[type=submit]').click(), 100); })()`);
+    await panelFrame()?.executeJavaScript(`(() => { const i = document.querySelector('.auth-card input[type=password]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'fake'); i.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => document.querySelector('.auth-card button[type=submit]').click(), 100); })()`);
     await sleep(3000);
     const text = await panelText();
     return { ok: kind() === "ready" && hub.get().route === "/" && text.includes("Notes"), detail: `view ended, the panel's card asked; status ${kind()}; route ${hub.get().route}; panel shows Notes: ${text.includes("Notes")}` };
@@ -1164,7 +1167,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     await sleep(2000);
     const id = "builtin:terminal";
     const js = (code: string) => pageEval(id, code);
-    await js(`document.querySelector('.overlay:not(.off) .term .task-head .chat-hbtn')?.click()`);
+    await js(`document.querySelector('.overlay:not(.off) .term .term-new')?.click()`);
     await sleep(2000);
     const open = await js(`!!document.querySelector('.term-tab.open')`);
     const during = sockets.count;
@@ -1330,8 +1333,8 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     // never the Space's own panel in a tab. Clicks and keys are a person's (CDP input), not `.click()`.
     const js = (code: string) => within(Promise.resolve(panelFrame()?.executeJavaScript(code)), 4000);
     // A Space with its own sign-in (the owner's): signed in on the panel's card first.
-    if ((await js(`!!document.querySelector('.auth-overlay input[type=password]')`)) === true) {
-      await js(`(() => { const i = document.querySelector('.auth-overlay input[type=password]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'fake'); i.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => document.querySelector('.auth-overlay button[type=submit]').click(), 100); })()`);
+    if ((await js(`!!document.querySelector('.auth-card input[type=password]')`)) === true) {
+      await js(`(() => { const i = document.querySelector('.auth-card input[type=password]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'fake'); i.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => document.querySelector('.auth-card button[type=submit]').click(), 100); })()`);
       await sleep(3000);
     }
     // Settings opens on the section shown last: Account, the section that once left it blank (src/web/Auth.tsx).
@@ -1450,7 +1453,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     {
       perform(builtinPage("terminal"), sp.conn.id);
       await sleep(800);
-      const did = await pageClick(`document.querySelector('.overlay:not(.off) .term .task-head .chat-hbtn')`);
+      const did = await pageClick(`document.querySelector('.overlay:not(.off) .term .term-new')`);
       await sleep(2500);
       const open = await pageEval("builtin:terminal", `!!document.querySelector('.term-tab.open') && !!document.querySelector('.xterm')`);
       const fine = did === "clicked" && open === true && sockets.count >= 1;
@@ -1515,11 +1518,11 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     await check("floating chat's Open in a new tab", "chat", async () => {
       runPanel({ hash: "chat=notes%2Fwriter" });
       await sleep(1500);
-      const floating = String(await js(`!!document.querySelector('.overlay:not(.off) .chat-hbtn[aria-label=${JSON.stringify(pageWords(lang(), "chat.openTab"))}]')`));
+      const floating = String(await js(`!!document.querySelector('.overlay:not(.off) .chat .icon-btn[aria-label=${JSON.stringify(pageWords(lang(), "chat.openTab"))}]')`));
       if (floating !== "true") return "no floating chat";
       await js(`(() => { const r = [...document.querySelectorAll('.chat-row, .chat-sessions button, button')].find((e) => (e.innerText || '').includes('Tidy up last week')); r && r.click(); })()`);
       await sleep(800);
-      return click(`document.querySelector('.overlay:not(.off) .chat-hbtn[aria-label=${JSON.stringify(pageWords(lang(), "chat.openTab"))}]')`);
+      return click(`document.querySelector('.overlay:not(.off) .chat .icon-btn[aria-label=${JSON.stringify(pageWords(lang(), "chat.openTab"))}]')`);
     });
     // A package app's tab on the Space's own origin: its links to a built-in open that built-in's tab
     // (never the Space's panel in that tab or a window); its link to `/` shows the panel.
@@ -1560,7 +1563,7 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     {
       perform(builtinPage("settings"), sp.conn.id);
       await sleep(1000);
-      const did = await pageClick(`document.querySelector('.overlay:not(.off) .set-close')`);
+      const did = await pageClick(`document.querySelector('.overlay:not(.off) .settings .win-close')`);
       await sleep(1200);
       const unmounted = String(await panelFrame()?.executeJavaScript(`document.querySelectorAll('.panel.settings').length`));
       const fine = did === "clicked" && hub.get().route === "/" && !views.list(selected).some((x) => x.id === "builtin:settings") && unmounted === "0";
@@ -1594,8 +1597,8 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     // Unread threads read in the Inbox's tab, as a person does: back on the Panel, the Inbox tile's
     // badge, the bar's, the tray's title and the Dock's count are all 0 at once (not at the next 30 s look).
     const js = (code: string) => within(Promise.resolve(panelFrame()?.executeJavaScript(code)), 4000);
-    if ((await js(`!!document.querySelector('.auth-overlay input[type=password]')`)) === true) {
-      await js(`(() => { const i = document.querySelector('.auth-overlay input[type=password]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'fake'); i.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => document.querySelector('.auth-overlay button[type=submit]').click(), 100); })()`);
+    if ((await js(`!!document.querySelector('.auth-card input[type=password]')`)) === true) {
+      await js(`(() => { const i = document.querySelector('.auth-card input[type=password]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'fake'); i.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => document.querySelector('.auth-card button[type=submit]').click(), 100); })()`);
       await sleep(3000);
     }
     const tile = `(() => { const t = [...document.querySelectorAll('.page:not([inert]) .tile')].find((e) => e.innerText.split('\\n').some((l) => l.trim() === 'Inbox')); return t ? (t.querySelector('.badge, [class*=badge]')?.textContent ?? '').trim() : 'no tile'; })()`;
@@ -1760,6 +1763,26 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     );
     if (process.env.AI_SPACE_FLICKER_JSON) await writeFile(process.env.AI_SPACE_FLICKER_JSON, JSON.stringify(r.transitions.map((t) => ({ label: t.label, flashes: t.flashes, settledMs: t.settledMs, frames: t.frames.map((f) => `${Math.round(f.t)}:${f.verdict}:${f.dPrev.toFixed(1)}/${f.dFinal.toFixed(1)}/${f.flatness.toFixed(1)}`) }))));
     return { ok: r.ok, detail: r.detail };
+  }
+  if (name === "bar-tint") {
+    // How far the bar is behind an app that changes its own colours, frame by frame (src/main/bar-tint.ts).
+    const open = (ref: string) => {
+      const entry = sp.monitor.apps.find((a) => a.ref === ref);
+      if (entry) perform(openEntry(entry, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
+    };
+    return driveBarTint({
+      win: win!,
+      tabs: () => views.list(selected),
+      tabWc: (id) => views.tab(sp.conn.id, id)?.view.webContents,
+      openApp: open,
+      go,
+      appearance: async (mode) => {
+        // As the system's own theme turning would (a --theme flag holds the client's theme otherwise).
+        nativeTheme.themeSource = mode;
+        await ctx.settings.set({ appearance: mode });
+      },
+      log: say,
+    });
   }
   if (name === "screens") {
     // The Panel tab and the panel's row: the library left of home, then the screens. The menu's

@@ -2,7 +2,8 @@ import { manifestFromDocument, type Manifest } from "../scheduler/manifest.ts";
 import { parseStorageSpec } from "../storage/spec.ts";
 import { parseBackupSpec } from "../storage/backup/spec.ts";
 import { parseNotifySpec } from "../notify/spec.ts";
-import { choice, integer, mapping, packagePath, PACKAGE_API, releaseVersion, text } from "./contract.ts";
+import { choice, integer, mapping, text } from "../decode.ts";
+import { packagePath, PACKAGE_API, releaseVersion } from "./contract.ts";
 
 export type AppLaunch =
   | { kind: "static"; root: string; index: string }

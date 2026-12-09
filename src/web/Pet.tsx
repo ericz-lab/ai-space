@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useLang } from "./i18n.ts";
 import type { Key } from "./messages.ts";
+import { type SpaceMood, useSpaceMood } from "./space-mood.ts";
 
 // Desk pet: a sprite sheet the panel walks along the bottom edge. The pets bundled with the panel are
 // in BUILTIN; at present that is Claude alone, a 3D model rendered into a sheet by pets/claude.ts. It shows the Space's mood (/api/pets/mood, docs/app-spec.md#space-mood) as
@@ -13,16 +14,6 @@ export type PetAnimation = { row: number; frames: number; ms: number; pause?: nu
 
 /** A mood as the page draws it: the animation to rest in, one played once as it begins, and what a click does. */
 type ShownMood = { animation: string; move: "roam" | "stay"; say?: Record<string, string>; once?: string; open?: () => void };
-
-/** The Space's mood as GET /api/pets/mood answers it. */
-export type SpaceMood = {
-  ok: boolean;
-  state: "working" | "waiting" | "error" | "done" | "idle" | "sleep";
-  reason?: string;
-  move: "roam" | "stay";
-  say?: Record<string, string>;
-  open?: { kind: "chat"; agent: string } | { kind: "inbox" };
-};
 
 /** How to draw and move the sheet. */
 type Sprite = {
@@ -80,37 +71,8 @@ type Cell = { w: number; h: number };
 /** A pet bundled with the panel, by its name in BUILTIN; one with `moods` shows the Space's mood. */
 export default function Pet({ name }: { name: string }) {
   const sprite = BUILTIN[name]?.sprite;
-  const space = useSpaceMood(!!sprite?.moods);
+  const space = useSpaceMood(sprite?.moods ? 30_000 : null);
   return sprite ? <SpritePet sprite={sprite} mood={sprite.moods && space ? shownMood(sprite.moods, space) : null} /> : null;
-}
-
-/** The Space's mood, read every 30 seconds while the page is visible; null until read, or when it cannot be. */
-function useSpaceMood(on: boolean): SpaceMood | null {
-  const [mood, setMood] = useState<SpaceMood | null>(null);
-  useEffect(() => {
-    setMood(null);
-    if (!on) return;
-    let live = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = () => {
-      clearTimeout(timer);
-      if (document.visibilityState === "visible")
-        fetch("/api/pets/mood")
-          .then((r) => r.json())
-          .then((j: SpaceMood) => live && setMood(j.ok ? j : null))
-          .catch(() => live && setMood(null));
-      timer = setTimeout(read, 30_000);
-    };
-    const onVisible = () => document.visibilityState === "visible" && read();
-    read();
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [on]);
-  return mood;
 }
 
 /** A Space mood in a sprite's terms; null (rest as without a mood) for a state the sprite does not list. */

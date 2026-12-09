@@ -1,10 +1,27 @@
 import type { Database } from "bun:sqlite";
+import { array, decode, decodeValue, fields, fieldsOrNull, lenient, nullable, object, string, unknown } from "../decode.ts";
 import { finalText } from "../feedback/prompt.ts";
 import { PERMISSION_MODE, type TeamPermission, type TeamStore } from "../team/store.ts";
 import { DELEGATION_STATES, type DelegationNoteView, type DelegationState, type DelegationView, ENDED_STATES, type NoteKind, delegationLabel, resultHeader } from "./delegation-view.ts";
 import type { ChatImage } from "./images.ts";
 import { type RemoteMachines, peerAgentPath, readRunEvents, splitDelegate } from "./delegations-remote.ts";
-import { RunStateError, type RunInfo, type RunRegistry } from "./runs.ts";
+import { RunStateError, type RunRegistry } from "./runs.ts";
+
+/*
+ * What a delegate's run sends back, decoded where it arrives: another machine's answers and the run's
+ * event lines (from this machine's runtime or another's). Read leniently: a field of another shape
+ * reads as absent, as these come from other versions and other runtimes.
+ */
+/** An error answer's message. */
+const errorAnswer = object({ error: lenient(string) });
+/** A run's record as `/runs/:id` answers it, on this machine or another. */
+const runAnswer = object({ run: lenient(object({ status: lenient(string), error: lenient(nullable(string)), sid: lenient(nullable(string)), sessionId: lenient(nullable(string)) })) });
+/** The fields an event line that changes the record carries (`onLine`). */
+const recordLine = object({ id: unknown, title: unknown, tool: unknown, text: unknown, subtype: unknown, session_id: unknown, questions: lenient(array(lenient(object({ question: unknown })))) });
+/** The last line of a run's event stream. */
+const endLine = object({ type: lenient(string), status: lenient(string), error: lenient(string) });
+/** The fields `tailOf` reads of a step: an approval's title, an assistant message's blocks. */
+const stepLine = object({ type: lenient(string), title: unknown, tool: unknown, message: lenient(object({ content: lenient(array(lenient(object({ type: lenient(string), name: lenient(string), text: lenient(string), input: lenient(fields) })))) })) });
 
 /**
  * Delegation (docs/orders.md#delegation): an agent's run hands a piece of work to a member of the
@@ -329,9 +346,9 @@ export type DelegationServiceOptions = {
   chat: ChatHandler;
   /** Whether `<app>/<agent>` is an agent of this Space now. */
   agentExists: (id: string) => Promise<boolean> | boolean;
-  /** The orders behind a session (docs/orders.md#delegation): the newest order of its topic, its topic, and an order's screenshot when the order belongs to that session. */
+  /** The orders behind a session (docs/orders.md#delegation): the newest order of its topic, its topic, whether the topic is in plan mode, and an order's screenshot when the order belongs to that session. */
   orders?: {
-    of: (session: string) => { orderId: number | null; topicId: number | null };
+    of: (session: string) => { orderId: number | null; topicId: number | null; plan?: boolean };
     image: (orderId: number, session: string) => Promise<ChatImage | undefined>;
   };
   publish?: (name: string, data: Record<string, unknown>) => void;
@@ -346,6 +363,13 @@ export type DelegationServiceOptions = {
 export type StartInput = { to: string; brief: string; continue?: number; images?: number[] };
 
 export type SayOutcome = { ok: true } | { ok: false; reason: "ended" | "unsupported" | "unreachable"; error: string };
+
+/**
+ * The permission a delegate runs with (docs/orders.md#permission): Full when its delegator's turn
+ * runs with Full (its team row is Full and its topic is not in plan mode), else the member's own.
+ * Only Full is passed down; a delegator with Edit leaves the member's own row in force.
+ */
+export const delegatePermission = (delegator: TeamPermission | undefined, member: TeamPermission, plan: boolean): TeamPermission => (delegator === "full" && !plan ? "full" : member);
 
 /** The agent a delegation went to, with its machine: `<peer>/<app>/<agent>` or `<app>/<agent>`. */
 export const delegateOf = (d: Pick<Delegation, "toAgent" | "toMachine">) => (d.toMachine ? `${d.toMachine}/${d.toAgent}` : d.toAgent);
@@ -366,7 +390,7 @@ export class DelegationService {
    * steer is read (Codex answers in the same breath, a peer's route answers late) would otherwise
    * have its result recorded before the message it heard.
    */
-  private readonly saying = new Map<number, { n: number; then: (() => void)[] }>();
+  private readonly saying = new Map<number, { n: number; after: (() => void)[] }>();
   private readonly listeners = new Set<(d: DelegationView) => void>();
   private readonly heldListeners = new Set<(d: DelegationView) => void>();
   private unwatch: (() => void) | null = null;
@@ -568,10 +592,12 @@ export class DelegationService {
       images.push(img);
     }
     const context = this.opts.orders?.of(session) ?? { orderId: null, topicId: null };
-    const d = this.store.create({ fromAgent: caller.agent, fromSession: session, fromRun: caller.runId, toAgent: where.agent, toMachine: where.machine, toRole: member.role, toTitle: member.title, permission: member.permission, orderId: ids[0] ?? context.orderId, continued: earlier?.id ?? null }, brief);
+    // A delegator running with Full passes Full on; the record holds what the delegate runs with.
+    const permission = delegatePermission(this.opts.team.byAgent(caller.agent)?.permission, member.permission, context.plan === true);
+    const d = this.store.create({ fromAgent: caller.agent, fromSession: session, fromRun: caller.runId, toAgent: where.agent, toMachine: where.machine, toRole: member.role, toTitle: member.title, permission, orderId: ids[0] ?? context.orderId, continued: earlier?.id ?? null }, brief);
     const [app, agent] = where.agent.split("/") as [string, string];
     const toSession = earlier ? this.sessionOfDelegate(earlier) : null;
-    const permissionMode = PERMISSION_MODE[member.permission];
+    const permissionMode = PERMISSION_MODE[permission];
     const body = {
       message: `〔${delegationLabel(d.id)} · from ${caller.agent === "space/director" ? "the Director" : caller.agent}〕\n${brief}`,
       ...(images.length ? { images } : {}),
@@ -599,7 +625,7 @@ export class DelegationService {
     if (!res.ok || !runId) {
       let reason = await res.text().catch(() => "");
       try {
-        reason = (JSON.parse(reason) as { error?: string }).error ?? reason;
+        reason = decode(reason, errorAnswer, "the turn's refusal").error ?? reason;
       } catch { /* text */ }
       reason = clip(reason || `HTTP ${res.status}`, 600);
       this.store.note(d.id, "result", `The delegate's turn did not start: ${reason}`);
@@ -626,7 +652,7 @@ export class DelegationService {
     const running = (d.state === "running" || d.state === "waiting") && !!d.runId && (d.toMachine ? true : this.runs.get(d.runId)?.status === "running");
     // Taken before the message goes: the run may end, and stop being followed, while it is on its way.
     const followed = this.followed.get(id);
-    const held = this.saying.get(id) ?? { n: 0, then: [] };
+    const held = this.saying.get(id) ?? { n: 0, after: [] };
     held.n++;
     this.saying.set(id, held);
     try {
@@ -658,7 +684,7 @@ export class DelegationService {
       // The last message on its way recorded: a run that ended meanwhile is finished now, after it.
       if (--held.n === 0) {
         this.saying.delete(id);
-        for (const fn of held.then) fn();
+        for (const fn of held.after) fn();
       }
     }
     return outcome;
@@ -685,7 +711,7 @@ export class DelegationService {
     let status: string | undefined;
     try {
       const r = await m.request(d.toMachine, path, { signal: AbortSignal.timeout(8_000) });
-      status = ((await r.json()) as { run?: { status?: string } }).run?.status;
+      status = decodeValue(await r.json(), runAnswer, `run on ${d.toMachine}`).run?.status;
     } catch { /* unknown: read as ended below only when it says so */ }
     return status === "running"
       ? { ok: false, reason: "unsupported", error: `the delegate's runtime did not take the message now (${why})` }
@@ -723,7 +749,7 @@ export class DelegationService {
       this.stopping.delete(d.id);
       throw new DelegationError(502, `${d.toMachine} refused the stop: ${await errorText(res)}`, "unreachable");
     }
-    return ((await res.json().catch(() => ({}))) as { stopped?: boolean }).stopped === true;
+    return fieldsOrNull(await res.json().catch(() => null))?.stopped === true;
   }
 
   // ---------------------------------------------------------------- the delegate's run
@@ -764,9 +790,9 @@ export class DelegationService {
     entry.lines.push(line);
     const kind = /^\s*\{\s*"type"\s*:\s*"(approval_request|approval_resolved|steer|system)"/.exec(line)?.[1];
     if (!kind) return;
-    let p: { id?: unknown; title?: unknown; tool?: unknown; text?: unknown; subtype?: unknown; session_id?: unknown; questions?: { question?: unknown }[] };
+    let p: ReturnType<typeof recordLine>;
     try {
-      p = JSON.parse(line) as typeof p;
+      p = decode(line, recordLine, "run event");
     } catch {
       return;
     }
@@ -869,7 +895,7 @@ export class DelegationService {
           },
           onEnd: (line) => {
             try {
-              const ev = JSON.parse(line) as { type?: string; status?: string; error?: string };
+              const ev = decode(line, endLine, "run end");
               if (ev.type === "error") ended = { status: ev.status, error: ev.error };
             } catch { /* not JSON */ }
           },
@@ -879,7 +905,7 @@ export class DelegationService {
           let run: { status?: string; error?: string | null; sid?: string | null; sessionId?: string | null } | undefined;
           try {
             const r = await machines.request(d.toMachine, path, { signal: AbortSignal.timeout(8_000) });
-            if (r.ok) run = ((await r.json()) as { run?: typeof run }).run;
+            if (r.ok) run = decodeValue(await r.json(), runAnswer, `run on ${d.toMachine}`).run;
           } catch { /* the stream said enough */ }
           const status = run?.status ?? (ended as { status?: string } | null)?.status ?? "done";
           const sid = run?.sid ?? run?.sessionId;
@@ -929,7 +955,7 @@ export class DelegationService {
     if (!d || ENDED_STATES.includes(d.state)) return;
     // A message on its way is recorded first: it went before the run ended.
     const held = this.saying.get(id);
-    if (held) return void held.then.push(() => this.finish(id, state, error, reply));
+    if (held) return void held.after.push(() => this.finish(id, state, error, reply));
     const by = this.stopping.get(id);
     this.stopping.delete(id);
     const f = this.followed.get(id);
@@ -1075,8 +1101,8 @@ type Followed = { lines: string[]; asking: Map<string, string>; unread: string[]
 async function errorText(res: Response): Promise<string> {
   const text = await res.text().catch(() => "");
   try {
-    const e = (JSON.parse(text) as { error?: unknown }).error;
-    if (typeof e === "string") return clip(e, 300);
+    const e = decode(text, errorAnswer, "refusal").error;
+    if (e !== undefined) return clip(e, 300);
   } catch { /* text */ }
   return clip(text || `HTTP ${res.status}`, 300);
 }
@@ -1096,15 +1122,16 @@ function noteView(n: DelegationNote): DelegationNoteView {
 export function tailOf(lines: string[], max = 12): string[] {
   const out: string[] = [];
   for (const line of lines) {
-    let ev: { type?: string; message?: { content?: unknown } };
+    let ev: ReturnType<typeof stepLine>;
     try {
-      ev = JSON.parse(line) as typeof ev;
+      ev = decode(line, stepLine, "run step");
     } catch {
       continue;
     }
-    if (ev.type === "approval_request") out.push(`waiting for the person: ${clip(String((ev as { title?: unknown }).title ?? (ev as { tool?: unknown }).tool ?? "an approval"), 160)}`);
-    if (ev.type !== "assistant" || !Array.isArray(ev.message?.content)) continue;
-    for (const b of ev.message.content as { type?: string; name?: string; text?: string; input?: Record<string, unknown> }[]) {
+    if (ev.type === "approval_request") out.push(`waiting for the person: ${clip(String(ev.title ?? ev.tool ?? "an approval"), 160)}`);
+    if (ev.type !== "assistant" || !ev.message?.content) continue;
+    for (const b of ev.message.content) {
+      if (!b) continue;
       if (b.type === "tool_use") {
         const i = b.input ?? {};
         const hint = String(i.command ?? i.file_path ?? i.path ?? i.pattern ?? i.url ?? i.query ?? "").replace(/\s+/g, " ");
@@ -1115,4 +1142,3 @@ export function tailOf(lines: string[], max = 12): string[] {
   return out.slice(-max);
 }
 
-export type { RunInfo };

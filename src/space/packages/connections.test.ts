@@ -303,3 +303,18 @@ test("an open channel that stops answering pings is dropped and dialed again", a
   links.refresh();
   await until(() => accepted === 2, "a second dial");
 });
+
+test("a connection is incoming with no endpoint, or outgoing with one; a Space id is a UUID", () => {
+  const db = new Database(":memory:");
+  cleanups.push(() => db.close());
+  const hub = new Connections(db, crypto.randomUUID());
+  expect(() => new Connections(db, "seoul")).toThrow("this Space's id must be a lowercase UUID v4");
+  expect(() => hub.create({ remoteSpaceId: "seoul", direction: "incoming" })).toThrow("remoteSpaceId must be a lowercase UUID v4");
+  const incoming = hub.create({ remoteSpaceId: crypto.randomUUID(), direction: "incoming" }).connection;
+  expect(incoming).toMatchObject({ direction: "incoming", url: null, tokenEnv: null, headersEnv: null, fallback: null });
+  const outgoing = hub.create({ remoteSpaceId: crypto.randomUUID(), direction: "outgoing", url: "https://peer.example", tokenEnv: "PEER_TOKEN" }).connection;
+  expect(outgoing).toMatchObject({ direction: "outgoing", url: "https://peer.example", tokenEnv: "PEER_TOKEN" });
+  // A row that is neither, written by hand or by a bug, is refused when read rather than dialed as half of one.
+  db.query("UPDATE package_connections SET url=NULL WHERE id=?").run(outgoing.id);
+  expect(() => hub.get(outgoing.id)).toThrow(`connection ${outgoing.id} is stored without its direction, endpoint or token variable`);
+});

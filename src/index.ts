@@ -21,7 +21,8 @@ import { RuntimeRegistry, loadRuntimes } from "./space/runtimes/index.ts";
 import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
 import { chatFeatures } from "./space/runtimes/types.ts";
 import { Bus, BusStore, Consumers, SPACE_BUS_SPEC, capabilityCaller, createBusRoutes, isConsumerKey } from "./space/bus/index.ts";
-import { DIRECTOR_ID, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createOrdersRoutes } from "./space/orders/index.ts";
+import { Pages } from "./space/pages/index.ts";
+import { DIRECTOR_ID, GroupService, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createOrdersRoutes } from "./space/orders/index.ts";
 import { TeamStore } from "./space/team/store.ts";
 import { createTeamRoutes } from "./space/team/api.ts";
 import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
@@ -44,7 +45,7 @@ import { Launchctl, Supervisor, Systemctl, createServiceRoutes } from "./space/s
 import { createWebRoutes } from "./web/routes.ts";
 import { EDITION, createIdentityRoutes } from "./space/identity.ts";
 import { UptimeStore, createUptimeRoutes } from "./space/uptime.ts";
-import { readVersion } from "./space/version.ts";
+import { readRevision, readVersion } from "./space/version.ts";
 import { logsToFile } from "./space/service.ts";
 import { createPackageRoutes } from "./space/packages/api.ts";
 import { BUILTIN_PUBLISHERS } from "./space/packages/publishers.ts";
@@ -107,6 +108,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const packageInstaller = new PackageInstaller(ws, packageStore);
   await packageInstaller.recover();
   const version = await readVersion();
+  const revision = await readRevision();
   // Publishers ai-space ships with (packages/publishers.json), then the operator's own keys.
   const packageTrustKeys = [...BUILTIN_PUBLISHERS.map((p) => p.publicKey), ...await Promise.all(config.packageTrustKeys.map((path) => Bun.file(path).text()))];
   const storage = await openStorage(ws, config);
@@ -698,7 +700,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // of the Director (`space/director`) started in process through the chat route, as the Fix Engineer's are.
   const ordersStore = new OrdersStore(store.db, { dataDir: ws.data });
   // A session an order topic points at outlives the chat sessions' retention, for the agent that leads the topic.
-  sessions.exempt((agent) => ordersStore.pinnedSessions(agent));
+  // Pages (docs/pages.md): W-Pages built in; a page's conversation is reached through the agents' routes in process.
+  const pages = new Pages({ db: store.db, data: ws.data, serverPort: config.port, env, agentRoutes });
+  sessions.exempt((agent) => [...ordersStore.pinnedSessions(agent), ...pages.store.pinnedSessions(agent)]);
   const sessionRoute = (agentRoutes["/api/agents/:app/:agent/sessions/:sid"] as { GET: Parameters<typeof localFixer>[0] }).GET;
   /** An agent of this Space: a built-in one, or an app's (a delegate, a topic's lead). */
   const agentExists = (id: string) => {
@@ -720,7 +724,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     orders: {
       of: (session) => {
         const topic = ordersStore.topicOfSession(session);
-        return { topicId: topic?.id ?? null, orderId: topic ? (ordersStore.ofTopic(topic.id).pop()?.id ?? null) : null };
+        return { topicId: topic?.id ?? null, orderId: topic ? (ordersStore.ofTopic(topic.id).pop()?.id ?? null) : null, plan: topic?.mode === "plan" };
       },
       image: async (orderId, session) => {
         const o = ordersStore.get(orderId);
@@ -774,10 +778,25 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     panelBase: config.router.panelHost ? `https://${config.router.panelHost}` : "",
     channels: () => notify.channelViews().map((c) => c.name),
   });
+  // Groups in Orders (docs/orders.md#groups): the person and several team members in one chat, turns through the same chat route.
+  const orderGroups = new GroupService({
+    store: ordersStore,
+    team,
+    runs: agentRuns,
+    chat: chatRoute,
+    agentExists,
+    publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
+    notify: async (n) => {
+      await notify.send(SPACE_APP, { level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, windowMs: 1, ...(n.channel ? { channels: [n.channel] } : {}) }, { internal: true });
+    },
+    panelBase: config.router.panelHost ? `https://${config.router.panelHost}` : "",
+  });
   // ai-space's own entry in the bus (docs/events.md#events-of-ai-space-itself): its events and the order target.
   bus.syncBuiltin(SPACE_APP, SPACE_BUS_SPEC, { order: captureHandler(orders) });
   orders.start();
+  orderGroups.start();
   delegations.start();
+  pages.start();
   const feedbackScript = buildFeedbackScript({ dev: process.env.SPACE_DEV === "1" });
   const uiKit = loadUiKit({ dev: process.env.SPACE_DEV === "1" });
   packageGateway.uiKit = (req) => uiKitResponse(req, uiKit);
@@ -824,8 +843,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     peer: (name) => peers.get(name)?.config,
     connection: (id) => packageConnections.get(id),
     mesh: () => { void mesh.status(); return mesh.cached(); },
+    via: (id) => packageLinks.viaOf(id),
   });
-  const desktopRoutes = createDesktopRoutes({ service: desktop, name: config.name, hub: peers, link: peerLink });
+  // A panel on this very machine views its own screen (`here`): the local-open rule's test of the request, whether or not
+  // SPACE_LOCAL_OPEN hands out loopback addresses.
+  const desktopRoutes = createDesktopRoutes({ service: desktop, name: config.name, hub: peers, link: peerLink, localViewer: (req, server) => localViewer(req, server, { client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) }) });
 
   // This Space as a peer (docs/peers.md): the same /api/peer/* handlers behind SPACE_HUB_TOKEN over HTTPS and behind a
   // connection's scopes over its channel. Packages stay out of both: a connection shares them by its own app grant.
@@ -840,6 +862,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         store,
         runtimes,
         token: config.apiToken,
+        health: { version, ...revision },
         resolve,
         load: loadApp,
         onManifest: provision,
@@ -926,7 +949,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // The direct origin's probe (docs/router.md#the-direct-origin): through the router only, CORS for the panels allowed to ask.
       ["public", createDirectProbeRoutes({ spaceId: packageStore.spaceId, routerKey, allowed: directOriginRule({ connections: () => packageConnections.list(), panelHost: config.router.panelHost, extra: config.router.direct?.origins }) })],
       ["owner", feedbackRoutes],
-      ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_ID)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])) })],
+      ["owner", pages.routes],
+      ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_ID)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])), groups: orderGroups })],
       ["owner", createTeamRoutes({
         team,
         callerApp,
@@ -985,6 +1009,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       "/_space/feedback/config": "public",
       "/_space/feedback/recent": "public",
       "/_space/feedback": "public",
+      // The selection overlay of the pages' preview (docs/pages.md#serving-and-trust): static, loaded by a sandboxed frame that holds no session.
+      "/pages/overlay.js": "public",
       // Probed from another Space's panel before any sign-in and with no access layer in front; it only names this Space.
       "/_space/direct": "public",
       // Checked by the connection's own token and the remote space's id.
@@ -1087,6 +1113,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     scheduler.stop();
     orders.stop();
     delegations.stop();
+    pages.stop();
     bus.stop();
     notify.stop();
     peers.stop();
@@ -1102,7 +1129,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     const [runs, calls, chats] = await Promise.all([scheduler.drain(config.drainMs), model.drain(config.drainMs), agentRuns.shutdown(config.drainMs)]);
     console.log(`[space] drained in ${Date.now() - at}ms: ${runs.finished} run(s) finished, ${runs.aborted} aborted; ${calls.finished} model call(s) finished, ${calls.interrupted} interrupted; ${chats.finished} chat turn(s) finished, ${chats.interrupted} interrupted`);
     // Conversations' live processes waiting for their next turn (docs/runtimes.md#live-chat).
-    runtimes.closeLive();
+    void runtimes.closeLive(); // not awaited: the shutdown does not wait for them to exit
     server.stop();
     await packageInstaller.drain();
     await packageLifecycle.drain();

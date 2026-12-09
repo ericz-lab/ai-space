@@ -3,6 +3,7 @@ import { DEFAULT_ARCHIVE_LIMIT } from "./archive.ts";
 import type { PackageInstaller } from "./install.ts";
 import { RUNTIME_ACTIONS, RUNTIME_MODES, type PackageRuntime } from "./runtime.ts";
 import type { PackageLifecycle } from "./lifecycle.ts";
+import { bodyFields, fields } from "../decode.ts";
 
 type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 
@@ -63,7 +64,7 @@ export function createPackageRoutes(opts: { installer: PackageInstaller; token: 
         if (denied(req)) return json({ ok: false, error: "unauthorized" }, 401);
         try {
           if (!opts.lifecycle) throw new Error("package lifecycle is unavailable");
-          const body = await req.json() as { operationId?: unknown };
+          const body = fields(await req.json(), "the body");
           if (typeof body.operationId !== "string") throw new Error("operationId of the retained version is required");
           const change = await opts.lifecycle.rollback(req.params.app!, body.operationId, req.headers.get("idempotency-key") ?? undefined);
           return json({ ok: change.state === "done", change }, change.state === "done" ? 200 : 409);
@@ -100,7 +101,7 @@ export function createPackageRoutes(opts: { installer: PackageInstaller; token: 
         const current = opts.runtime?.status(app);
         if (!opts.runtime || !current) return json({ ok: false, error: "package runtime not found" }, 404);
         if (current.kind !== "process") return json({ ok: false, error: `${app} has no process to control` }, 400);
-        const body = await req.json().catch(() => ({})) as { action?: unknown; mode?: unknown };
+        const body = (await bodyFields(req)) ?? {};
         const action = RUNTIME_ACTIONS.find((a) => a === body.action);
         const mode = RUNTIME_MODES.find((m) => m === body.mode);
         if (body.action !== undefined && !action) return json({ ok: false, error: `action must be one of ${RUNTIME_ACTIONS.join(", ")}` }, 400);

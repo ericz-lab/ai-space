@@ -7,6 +7,9 @@ import { type Key, useLang } from "./i18n.ts";
 import { type Appearance, currentAppearance, luminance, onAppearance } from "./theme.ts";
 import { pollWhileVisible } from "./poll.ts";
 import TerminalKeyRow from "./TerminalKeyRow.tsx";
+import { IconButton, Window } from "./Window.tsx";
+import { ConfirmButton, onTabKeys } from "./Controls.tsx";
+import { EmptyState, Loading, Notice } from "./States.tsx";
 import { type Modifiers, NO_MODIFIERS, type TerminalKey, keySequence, typedSequence } from "./terminal-keys.ts";
 
 // Terminal window (a floating panel): shells on this machine and on peer machines, in xterm.js.
@@ -104,7 +107,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
 
   useEffect(() => {
     if (!open) return;
-    load();
+    void load();
     return pollWhileVisible(load, 30_000);
   }, [open]);
 
@@ -230,7 +233,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
     ws.onclose = (e) => {
       bump(tab, { state: "closed" });
       if (e.code !== 1000 && e.reason && !CLOSED_REASON[e.reason]) term.write(dim(e.reason));
-      load();
+      void load();
     };
     term.onData((d) => {
       // A Ctrl or Alt armed on the key row applies to the next character from the keyboard.
@@ -274,19 +277,8 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
     setErr("");
   };
 
-  // Closing a tab ends its shell and what runs in it: a live session asks once more, in place, and
-  // the question goes away by itself; a session already closed just leaves.
-  const [closing, setClosing] = useState<string | null>(null);
-  useEffect(() => {
-    if (!closing) return;
-    const timer = setTimeout(() => setClosing(null), 4000);
-    return () => clearTimeout(timer);
-  }, [closing]);
-  const askClose = (tab: Tab) => {
-    if (tab.state === "open" && closing !== tab.key) return setClosing(tab.key);
-    setClosing(null);
-    closeTab(tab);
-  };
+  // Closing a tab ends its shell and what runs in it: a live session asks once more, in place (the
+  // shared ConfirmButton); a session already closed just leaves.
   const closeTab = (tab: Tab) => {
     tab.gone = true;
     try {
@@ -300,7 +292,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
       if (curRef.current === tab.key) setCur(rest.at(-1)?.key ?? null);
       return rest;
     });
-    load();
+    void load();
   };
 
   const disarm = () => {
@@ -342,12 +334,21 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
   const localOff = status && !status.enabled && machines.every((m) => !m.enabled);
 
   return (
-    <div className={`overlay${open ? "" : " off"}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="term" role="dialog" aria-label={t("term.title")} ref={panelRef}>
-        <div className="task-head">
-          <b>{t("term.title")}</b>
-          <span className="chat-sub">{status ? `${t("term.openCount", { n: status.sessions.length + tabs.filter((x) => x.machine.peer && x.state === "open").length })}${status.idleMs ? ` · ${t("term.idleAfter", { idle: fmtDuration(status.idleMs, lang) })}` : ""}` : ""}</span>
-          <select className="chat-model" value={machine} onChange={(e) => setMachine(e.target.value)} title={t("term.machine")} aria-label={t("term.machine")} disabled={!machines.length}>
+    <Window
+      open={open}
+      onClose={onClose}
+      keepMounted
+      size="l"
+      className="term"
+      surfaceRef={panelRef}
+      title={t("term.title")}
+      subtitle={status ? `${t("term.openCount", { n: status.sessions.length + tabs.filter((x) => x.machine.peer && x.state === "open").length })}${status.idleMs ? ` · ${t("term.idleAfter", { idle: fmtDuration(status.idleMs, lang) })}` : ""}` : ""}
+      // Escape belongs to the shell while the terminal has the focus; elsewhere in the window it
+      // closes the session list, then the window.
+      onEscape={() => !!document.activeElement?.closest(".xterm") || (hist ? (setHist(false), true) : false)}
+      actions={
+        <>
+          <select className="setselect chat-model" value={machine} onChange={(e) => setMachine(e.target.value)} title={t("term.machine")} aria-label={t("term.machine")} disabled={!machines.length}>
             {machines.map((m) => (
               <option key={m.name} value={m.name} disabled={!m.enabled || m.health !== "ok"}>
                 {label(m)}
@@ -355,51 +356,48 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
               </option>
             ))}
           </select>
-          <button
-            className="chat-hbtn"
-            title={t("term.new")}
+          <IconButton
+            icon="plus"
+            className="term-new"
+            label={t("term.new")}
             // Focus moves to the new terminal; left on the button, a space or enter typed early would open another session.
             onClick={(e) => {
               e.currentTarget.blur();
               newTab();
             }}
             disabled={!machines.some((m) => m.enabled)}
-          >
-            ＋
-          </button>
-          <button className="chat-hbtn" title={t("term.history")} onClick={() => setHist((h) => !h)}>
-            🕘
-          </button>
-          <button className="chat-hbtn" title={t("common.close")} onClick={onClose}>
-            ✕
-          </button>
-        </div>
+          />
+          <IconButton icon="history" label={t("term.history")} pressed={hist} onClick={() => setHist((h) => !h)} />
+        </>
+      }
+    >
         {tabs.length > 0 && (
-          <div className="term-tabs">
+          <div className="seg term-tabs" role="tablist" aria-label={t("term.sessions")} onKeyDown={(e) => onTabKeys(e, (i) => tabs[i] && setCur(tabs[i]!.key))}>
             {tabs.map((tab) => (
-              <button key={tab.key} className={`term-tab ${tab.key === cur ? "on" : ""} ${tab.state}`} onClick={() => setCur(tab.key)} title={label(tab.machine)}>
+              <div
+                key={tab.key}
+                role="tab"
+                aria-selected={tab.key === cur}
+                tabIndex={tab.key === cur ? 0 : -1}
+                className={`term-tab ${tab.key === cur ? "on" : ""} ${tab.state}`}
+                onClick={() => setCur(tab.key)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+                  e.preventDefault();
+                  setCur(tab.key);
+                }}
+                title={label(tab.machine)}
+              >
                 <i />
                 {tab.machine.name} #{tab.n}
-                <span
-                  className={`term-tab-x${closing === tab.key ? " ask" : ""}`}
-                  role="button"
-                  tabIndex={0}
-                  title={t("term.closeTab")}
-                  aria-label={closing === tab.key ? t("term.closeConfirm") : t("term.closeTab")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    askClose(tab);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key !== "Enter" && e.key !== " ") return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    askClose(tab);
-                  }}
-                >
-                  {closing === tab.key ? t("term.closeConfirm") : "✕"}
-                </span>
-              </button>
+                {tab.state === "open" ? (
+                  <ConfirmButton className="term-tab-x" label="✕" title={t("term.closeTab")} ask={t("term.closeConfirm")} onConfirm={() => closeTab(tab)} />
+                ) : (
+                  <button type="button" className="term-tab-x" title={t("term.closeTab")} aria-label={t("term.closeTab")} onClick={(e) => { e.stopPropagation(); closeTab(tab); }}>
+                    ✕
+                  </button>
+                )}
+              </div>
             ))}
           </div>
         )}
@@ -413,8 +411,8 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
           >
             <span className="setnote">{needPass && needPass !== "passphrase required" ? needPass : t("term.passphraseHint")}</span>
             <div className="term-pass-row">
-              <input type="password" autoComplete="off" value={pass} placeholder={t("term.passphrase")} onChange={(e) => setPass(e.target.value)} />
-              <button type="submit" className="chat-send" disabled={!pass}>
+              <input className="field sm" type="password" autoComplete="off" value={pass} placeholder={t("term.passphrase")} aria-label={t("term.passphrase")} onChange={(e) => setPass(e.target.value)} />
+              <button type="submit" className="btn2 sm primary" disabled={!pass}>
                 {t("term.unlock")}
               </button>
             </div>
@@ -423,7 +421,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
         {hist && (
           <div className="term-hist">
             <p className="sethead">{t("term.history")}</p>
-            {!status?.recent.length && <p className="task-note">{t("term.noHistory")}</p>}
+            {!status?.recent.length && <EmptyState small title={t("term.noHistory")} />}
             {status?.recent.map((r) => (
               <div key={r.id} className="runrow" title={`${r.agent}\n${r.bytesIn} B in · ${r.bytesOut} B out`}>
                 <div className="run-line">
@@ -441,10 +439,10 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
           </div>
         )}
         <div className="term-body" ref={bodyRef}>
-          {err && <p className="task-note err">{err}</p>}
-          {!err && status === null && <p className="task-note">{t("common.loading")}</p>}
-          {!err && localOff && !tabs.length && <p className="task-note">{t("term.disabled", { name: machines[0]?.name ?? "" })}</p>}
-          {!err && status && !localOff && !tabs.length && <p className="task-note">{t("term.empty")}</p>}
+          {err && <Notice tone="danger" className="term-msg">{err}</Notice>}
+          {!err && status === null && <Loading className="term-msg" />}
+          {!err && localOff && !tabs.length && <EmptyState className="term-msg" title={t("term.disabled", { name: machines[0]?.name ?? "" })} />}
+          {!err && status && !localOff && !tabs.length && <EmptyState className="term-msg" title={t("term.empty")} />}
           {tabs.map((tab) => (
             <div key={tab.key} className={`term-pane ${tab.key === cur ? "" : "hidden"}`} ref={(el) => mount(tab, el)} />
           ))}
@@ -452,7 +450,6 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
         </div>
         <p className="term-note">{t("term.securityNote")}</p>
         {current && <TerminalKeyRow mods={mods} onKey={pressKey} t={t} />}
-      </div>
-    </div>
+    </Window>
   );
 }

@@ -1,0 +1,20 @@
+# Written by ai-space. Do not edit: it is regenerated on every app sync.
+[Unit]
+Description=My Notes (ai-space app)
+X-Space-App=notes
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/apps/notes/v1
+EnvironmentFile=<root>/ws/run/env/notes-5a37e82a.env
+ExecStart=/bin/sh -c "/opt/bun /apps/notes/v1/dist/app.js --label 'it'\\''s here'"
+StandardOutput=append:<root>/ws/logs/notes/package.log
+StandardError=append:<root>/ws/logs/notes/package.log
+Restart=always
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

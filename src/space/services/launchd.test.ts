@@ -8,6 +8,7 @@ import { Launchctl, parseLstart, parsePrint } from "./launchd.ts";
 import type { RunResult } from "./manager.ts";
 import { LAUNCH_SCRIPT, PLIST_HEAD, renderPlist, renderShellEnv } from "./plist.ts";
 import { Supervisor } from "./supervisor.ts";
+import { expectGolden } from "../testing-golden.ts";
 import { WINDOWS } from "../testing.ts";
 
 const UID = 501;
@@ -28,6 +29,8 @@ const mf = (app: string, extra: Partial<Manifest> = {}): Manifest => ({
 describe("plist", () => {
   test("the LaunchAgent: marker, label, the wrapper with env file and command, restart on failure, the log", () => {
     const text = renderPlist({ app: "demo", dir: "/ws/apps/demo", command: "bun a.ts && echo <done> 'x'", envFile: "/ws/run/env/demo.env", logFile: "/ws/logs/demo/service.log" });
+    // The whole file launchd reads, in __golden__/space.demo.plist (SPACE_TEST_UPDATE_GOLDEN=1 writes it).
+    expectGolden(import.meta.dir, "space.demo.plist", text);
     expect(text.startsWith(PLIST_HEAD)).toBe(true);
     expect(text).toContain("<key>Label</key><string>space.demo</string>");
     expect(text).toContain("<string>space-demo</string>\n    <string>/ws/run/env/demo.env</string>\n    <string>bun a.ts &amp;&amp; echo &lt;done&gt; 'x'</string>");

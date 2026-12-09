@@ -123,6 +123,10 @@ export class CodexLive implements LiveProcess {
     };
   }
 
+  get whenExited(): Promise<number> {
+    return this.proc.exited;
+  }
+
   close(): void {
     if (!this.alive) return;
     this.kill();

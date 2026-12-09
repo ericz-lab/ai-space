@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Written by ai-space (space service install). Removed by: space service remove. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>ai.space.server</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/u/.local/share/ai-space/current/runtime/bun</string>
+    <string>/Users/u/.local/share/ai-space/current/src/index.ts</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>SPACE_HOME</key><string>/Users/u/My Space &amp; co</string>
+    <key>PATH</key><string>/Users/u/.local/share/ai-space/current/runtime:/Users/u/.bun/bin:/Users/u/.local/bin:/Users/u/.claude/local:/Users/u/.npm-global/bin:/Users/u/.volta/bin:/Users/u/.cargo/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>WorkingDirectory</key><string>/Users/u/.local/share/ai-space/current</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>5</integer>
+  <key>ExitTimeOut</key><integer>360</integer>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardOutPath</key><string>/Users/u/My Space &amp; co/logs/space.log</string>
+  <key>StandardErrorPath</key><string>/Users/u/My Space &amp; co/logs/space.log</string>
+</dict>
+</plist>

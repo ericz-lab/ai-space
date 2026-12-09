@@ -1,14 +1,16 @@
-import type { Quality } from "../space/desktop/protocol.ts";
+import type { Quality, SourceDisplay, SourceRef, SourceWindow } from "../space/desktop/protocol.ts";
 import type { Key } from "./messages.ts";
 
 /**
  * The Desktop window's rules that need no DOM (docs/desktop.md#the-viewer): what a machine's card
  * says, an ended session's reason in words, the recent sessions of every machine as one list, the
- * keys a Mac sends to another system, the picture's size on the stage, and the choices remembered
- * per machine. Desktop.tsx and DesktopViews.tsx draw them; desktop-rules.test.ts pins them.
+ * keys a Mac sends to another system, the picture's size on the stage, the sources a host offers and
+ * a switch's reason in words, and the choices remembered per machine. Desktop.tsx and DesktopViews.tsx
+ * draw them; desktop-rules.test.ts pins them.
  */
 
-export type { Quality };
+export type { Quality, SourceDisplay, SourceRef, SourceWindow };
+export type SourceKind = "displays" | "windows";
 export type Link = "mesh-direct" | "mesh-relay" | "hub";
 export type Machine = { name: string; peer?: string; enabled: boolean; health: "ok" | "down"; link?: Link };
 export type DeskRecord = { id: string; startedAt: number; endedAt?: number; reason?: string; path: string; mode: string; agent: string; frames: number; bytes: number };
@@ -33,11 +35,17 @@ export type DeskStatus = {
   /** The host can lock its screen for the viewer (Linux); absent from an older host, which offered it on Linux only in effect. */
   lockable?: boolean;
   qualities?: Quality[];
+  /** The panel asking is on this very machine: its card is the screen being looked at. Absent from an older host. */
+  here?: boolean;
+  /** What a viewer may pick to watch besides the main display (macOS); absent where the host offers nothing or predates sources. */
+  sources?: SourceKind[];
+  /** macOS: the program the grants go to, as System Settings lists it; absent from an older host, whose program was bun. */
+  program?: string;
   machines: Machine[];
   recent?: DeskRecord[];
 };
 
-export const QUALITIES: Quality[] = ["auto", "sharp", "balanced", "smooth"];
+export const QUALITIES: Quality[] = ["auto", "full", "sharp", "balanced", "smooth"];
 export type Scale = "fit" | "fill" | "native";
 export const SCALES: Scale[] = ["fit", "fill", "native"];
 
@@ -106,10 +114,12 @@ export function reasonKey(reason?: string): { key: Key; detail?: string } {
     shutdown: "desk.why.shutdown",
     closed: "desk.why.closed",
     lost: "desk.why.lost",
+    dropped: "desk.why.dropped",
     "screen locked": "desk.why.locked",
     "screen locked: unlock failed": "desk.why.unlockFailed",
     "locked by the viewer": "desk.why.lockedByViewer",
     "passphrase wrong": "desk.why.passWrong",
+    "frames too large for the path": "desk.why.tooLarge",
   };
   const k = exact[r];
   if (k) return { key: k };
@@ -119,6 +129,27 @@ export function reasonKey(reason?: string): { key: Key; detail?: string } {
   if (r.startsWith("helper exited") || r.startsWith("helper:")) return { key: "desk.why.helper", detail: r };
   if (r.startsWith("desktop is not enabled")) return { key: "desk.why.off" };
   return { key: "desk.why.unknown", detail: r };
+}
+
+// ---------------------------------------------------------------- a dropped connection
+
+/** The waits before each attempt to reconnect after a drop, well inside the host's 30 s relock grace. */
+export const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000];
+
+/** Reasons that are the host's answer, not a broken path: connecting again would get the same answer. */
+const ANSWERS = new Set(["screen locked", "screen locked: unlock failed", "locked by the viewer", "idle", "killed", "shutdown", "closed", "frames too large for the path"]);
+
+/**
+ * Whether a session that closed by itself (the viewer did not leave) is tried again: not when the
+ * host said why (a `closed` or `error` message), nor for a reason that is an answer (above, a
+ * passphrase, the helper's own words); a socket that just dropped, or a bridge that failed on the way, is.
+ */
+export function reconnects(reason: string | undefined, hostSaid: boolean): boolean {
+  if (hostSaid) return false;
+  const r = (reason ?? "").trim();
+  if (ANSWERS.has(r) || r.startsWith("passphrase") || r.startsWith("helper") || r.startsWith("desktop is not enabled")) return false;
+  const k = reasonKey(r).key;
+  return k === "desk.why.unknown" || k === "desk.why.dropped";
 }
 
 // ---------------------------------------------------------------- recent sessions
@@ -193,6 +224,87 @@ export function pictureSize(stage: { w: number; h: number }, pic: { w: number; h
   return { w: Math.max(1, Math.floor(pic.w * k)), h: Math.max(1, Math.floor(pic.h * k)) };
 }
 
+// ---------------------------------------------------------------- the cursor
+
+/**
+ * The host's pointer as the viewer draws it (docs/desktop.md#the-cursor): a PNG of `imageWidth` by
+ * `imageHeight` pixels, shown `width` by `height` picture pixels with its hot spot at `hotX`, `hotY`.
+ */
+export type CursorShape = { url: string; imageWidth: number; imageHeight: number; width: number; height: number; hotX: number; hotY: number };
+
+/** The smallest and largest a drawn cursor gets, in CSS pixels (a browser ignores a CSS cursor over 128). */
+const CURSOR_MIN = 12;
+const CURSOR_MAX = 96;
+
+/**
+ * The cursor's CSS size and hot spot at `k` CSS pixels per picture pixel: the size it has in the picture,
+ * so it matches what the host shows in every scale, but never under CURSOR_MIN nor over CURSOR_MAX.
+ */
+export function cursorBox(shape: Pick<CursorShape, "width" | "height" | "hotX" | "hotY">, k: number): { w: number; h: number; hotX: number; hotY: number } {
+  const big = Math.max(shape.width, shape.height, 0.5);
+  const s = Math.min(Math.max(Number.isFinite(k) && k > 0 ? k : 1, CURSOR_MIN / big), CURSOR_MAX / big);
+  const w = shape.width * s;
+  const h = shape.height * s;
+  return { w, h, hotX: Math.min(Math.round(shape.hotX * s), Math.max(0, Math.ceil(w) - 1)), hotY: Math.min(Math.round(shape.hotY * s), Math.max(0, Math.ceil(h) - 1)) };
+}
+
+/**
+ * The CSS `cursor` that draws the host's shape at the viewer's own pointer, so it moves with the hand at
+ * once: the PNG at the resolution that makes it `cursorBox` wide (sharp on a HiDPI screen), its hot spot,
+ * and `fallback` for a browser that refuses the image.
+ */
+export function cursorCss(shape: CursorShape, k: number, fallback = "crosshair"): string {
+  const b = cursorBox(shape, k);
+  const res = Math.round((shape.imageWidth / Math.max(b.w, 0.5)) * 1000) / 1000;
+  return `-webkit-image-set(url("${shape.url}") ${res}x) ${b.hotX} ${b.hotY}, ${fallback}`;
+}
+
+// ---------------------------------------------------------------- sources
+
+/** The program a Mac host's grants go to: its status's, else `bun`, which an older host's helper ran under. */
+export const macProgram = (st?: { program?: string }): string => st?.program || "bun";
+
+/** The kinds of source a host offers the viewer (only these two names, in this order). */
+export const sourceKinds = (st?: { sources?: string[] }): SourceKind[] => (["displays", "windows"] as const).filter((k) => st?.sources?.includes(k));
+
+/** Whether `ref` is what the session captures now. */
+export const sameSource = (a: SourceRef | undefined, b: SourceRef): boolean => !!a && (b.window !== undefined ? a.window === b.window : a.window === undefined && a.display === b.display);
+
+/** A display's line in the menu: its name, and its pixels as a hint. */
+export const displayHint = (d: SourceDisplay): string => (d.pixelWidth && d.pixelHeight ? `${d.pixelWidth}×${d.pixelHeight}` : d.width && d.height ? `${d.width}×${d.height}` : "");
+
+/** The windows in the menu: those on screen first, then by app and title; the host's own order within. */
+export function sortWindows(ws: SourceWindow[]): SourceWindow[] {
+  return ws.map((w, i) => ({ w, i })).sort((a, b) => Number(b.w.onScreen) - Number(a.w.onScreen) || a.w.app.localeCompare(b.w.app) || a.i - b.i).map((x) => x.w);
+}
+
+/**
+ * A switch the host made by itself, or one that did not go as asked, in words for a passing chip; null
+ * when there is nothing to say (a switch as asked, a window that changed size). `detail` is the host's
+ * own words for a reason with no sentence of its own.
+ */
+export function sourceReasonKey(reason?: string): { key: Key; detail?: string } | null {
+  const r = (reason ?? "").trim();
+  if (!r || r === "resized") return null;
+  if (r === "window closed") return { key: "desk.src.windowClosed" };
+  if (/^no window /.test(r)) return { key: "desk.src.windowGone" };
+  if (/^no display /.test(r)) return { key: "desk.src.displayGone" };
+  return { key: "desk.src.fellBack", detail: r };
+}
+
+/**
+ * The body of a session's request. A new session asks for the display remembered for the machine (a
+ * window's id does not outlive the window, so windows are not remembered); a reconnection or a quality
+ * change keeps what the session showed. Only kinds the host offers; nothing for a host without sources.
+ */
+export function sessionBody(quality: Quality, st: { sources?: string[] } | undefined, prefs: { display?: number }, keep?: SourceRef): Record<string, unknown> {
+  const kinds = sourceKinds(st);
+  if (keep?.window !== undefined && kinds.includes("windows")) return { quality, window: keep.window };
+  if (keep?.display !== undefined && kinds.length) return { quality, display: keep.display };
+  if (prefs.display !== undefined && kinds.includes("displays")) return { quality, display: prefs.display };
+  return { quality };
+}
+
 // ---------------------------------------------------------------- numbers
 
 export const fmtRate = (kbps: number): string => (kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mbit/s` : `${Math.round(kbps)} kbit/s`);
@@ -201,7 +313,8 @@ export const encoderName = (e?: string | null): string => (e ? e.replace(/enc$/,
 
 // ---------------------------------------------------------------- remembered choices
 
-export type Prefs = { quality: Quality; viewOnly: boolean; scale: Scale; metaAsCtrl: boolean; stats: boolean };
+/** `display`: the display last picked on that machine (its host's id), asked for when a session opens. */
+export type Prefs = { quality: Quality; viewOnly: boolean; scale: Scale; metaAsCtrl: boolean; stats: boolean; display?: number };
 export const DEFAULT_PREFS: Prefs = { quality: "auto", viewOnly: false, scale: "fit", metaAsCtrl: true, stats: false };
 export const PREFS_KEY = "desktop-prefs";
 
@@ -218,6 +331,7 @@ export function loadPrefs(store: Store | undefined, machine: string): Prefs {
       scale: SCALES.includes(p.scale as Scale) ? (p.scale as Scale) : DEFAULT_PREFS.scale,
       metaAsCtrl: typeof p.metaAsCtrl === "boolean" ? p.metaAsCtrl : DEFAULT_PREFS.metaAsCtrl,
       stats: typeof p.stats === "boolean" ? p.stats : DEFAULT_PREFS.stats,
+      ...(typeof p.display === "number" && Number.isInteger(p.display) && p.display >= 0 ? { display: p.display } : {}),
     };
   } catch {
     return { ...DEFAULT_PREFS };

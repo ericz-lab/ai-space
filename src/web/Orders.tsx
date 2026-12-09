@@ -1,20 +1,23 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import { Glyph } from "./ChatToolRow.tsx";
-import { FullMark } from "./ChatWork.tsx";
+import { FullMark, isEnded } from "./ChatWork.tsx";
 import { type ModelChoice, getJson, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
-import { ConfirmButton, TeamContext } from "./OrdersBits.tsx";
+import { TeamContext } from "./OrdersBits.tsx";
+import { ConfirmButton } from "./Controls.tsx";
+import { Loading } from "./States.tsx";
 import OrdersBoard from "./OrdersBoard.tsx";
 import { Composer, type ComposerProps, type ModelPick, type ToOption, optionLabel } from "./OrdersComposer.tsx";
 import { DelegationCentre, NewCentre, OrdersHead, TopicCentre, type HeadActions, type ModelsView } from "./OrdersConversation.tsx";
+import { GroupCentre, GroupComposer, GroupRail, NewGroupCentre } from "./OrdersGroup.tsx";
 import OrdersList from "./OrdersList.tsx";
 import OrdersRail from "./OrdersRail.tsx";
 import OrdersSchedules from "./OrdersSchedules.tsx";
-import { type ChatFeatures, DIRECTOR_AGENT, type ImportedTranscript, type Member, type Message, type OrderView, type OrdersView, type Permission, SEEN_KEY, type SeenRecord, type Selection, type SlashCommand, type TopicView, defaultTopic, featuresOf, leadOf, leadRuntime, machineOf, markSeen, nameIn, neighbourTopic, nextNeedsYou, parseSeen, resolveSelection } from "./orders-rules.ts";
-import { usePage } from "./page-context.ts";
+import { type ChatFeatures, DIRECTOR_AGENT, type GroupMessageView, type GroupView, type ImportedTranscript, type Member, type Message, type OrderView, type OrdersView, type Permission, SEEN_KEY, type SeenRecord, type Selection, type SlashCommand, type TopicView, canFinish, defaultTopic, featuresOf, leadOf, leadRuntime, machineOf, markSeen, nameIn, neighbourTopic, nextNeedsYou, parseSeen, resolveSelection } from "./orders-rules.ts";
 import { pollWhileVisible } from "./poll.ts";
-import { agentPath, stopRunAt, useLiveRun } from "./run-follow.ts";
+import { IconButton, Window } from "./Window.tsx";
+import { type LiveRun, agentPath, stopRunAt, useLiveRun } from "./run-follow.ts";
 
 // Orders window (docs/orders.md#the-page and #the-command-desk-page-as-built): every order the person
 // gave, by topic, laid out as an agent command desk.
@@ -36,7 +39,7 @@ import { agentPath, stopRunAt, useLiveRun } from "./run-follow.ts";
 export { liveWords, personWords } from "./orders-rules.ts";
 
 type Settings = { topicDays: number; notify: string };
-type ListView = { topics: TopicView[]; sorting: number; settings: Settings; channels: string[]; full: boolean; director?: ModelsView["director"]; capabilities?: Record<string, ChatFeatures> };
+type ListView = { topics: TopicView[]; groups?: GroupView[]; sorting: number; settings: Settings; channels: string[]; full: boolean; director?: ModelsView["director"]; capabilities?: Record<string, ChatFeatures> };
 /** An agent a member may be; a peer's carries its machine, whether it answers, why it cannot be used, and its machine's models. */
 type TeamAgent = { id: string; title: string; description: string; builtin?: boolean; peer?: string; offline?: boolean; unavailable?: string; models?: ModelChoice[] };
 type TeamView = { members: Member[]; options: ModelChoice[]; permissions: Permission[]; agents: TeamAgent[] };
@@ -55,16 +58,14 @@ export type Pane = "list" | "main" | "rail";
  * show at a width is the stylesheet's (container queries on the window); `pane` is the one a
  * phone-width window shows, `railHidden` and `railOver` the rail's switch as a column and as an overlay.
  */
-export function OrdersLayout({ winRef, pane, railHidden, railOver, side, main, rail, overlay }: { winRef?: RefObject<HTMLDivElement | null>; pane: Pane; railHidden: boolean; railOver: boolean; side: ReactNode; main: ReactNode; rail: ReactNode; overlay?: ReactNode }) {
+export function OrdersLayout({ pane, railHidden, railOver, side, main, rail, overlay }: { pane: Pane; railHidden: boolean; railOver: boolean; side: ReactNode; main: ReactNode; rail: ReactNode; overlay?: ReactNode }) {
   const { t } = useLang();
   return (
-    <div ref={winRef} className="tasks orders" role="dialog" aria-label={t("orders.title")}>
-      <div className={`orders-body pane-${pane}${rail ? " has-rail" : ""}${railHidden ? " rail-hidden" : ""}${railOver ? " rail-over" : ""}`}>
-        <nav className="orders-side" aria-label={t("orders.title")}>{side}</nav>
-        <section className="orders-main">{main}</section>
-        {rail && <aside className="orders-rail" aria-label={t("orders.info")}>{rail}</aside>}
-        {overlay}
-      </div>
+    <div className={`orders-body pane-${pane}${rail ? " has-rail" : ""}${railHidden ? " rail-hidden" : ""}${railOver ? " rail-over" : ""}`}>
+      <nav className="orders-side" aria-label={t("orders.title")}>{side}</nav>
+      <section className="orders-main">{main}</section>
+      {rail && <aside className="orders-rail" aria-label={t("orders.info")}>{rail}</aside>}
+      {overlay}
     </div>
   );
 }
@@ -107,6 +108,58 @@ function useTopicData(topic: TopicView | null, onChanged: () => void) {
   return { orders, delegations, messages, imported, err, setErr, actErr, reload: load, act };
 }
 
+/**
+ * An open delegation's delegate conversation (docs/orders.md#the-page): the delegate's session, read
+ * from its agent's route (through the peer route on another machine) again when the delegation's
+ * state, run or session changes and when its followed run ends; its running turn, followed. Null
+ * messages while the first read is out; `unread` when the session could not be read.
+ */
+function useDelegateData(d: DelegationView | null, onChanged: () => void): { messages: Message[] | null; unread: boolean; run: LiveRun } {
+  const [messages, setMessages] = useState<Message[] | null>(null);
+  const [unread, setUnread] = useState(false);
+  const [ends, setEnds] = useState(0);
+  const base = d ? agentPath(d.to.agent, d.to.machine) : null;
+  const run = useLiveRun(base, d?.to.runId ?? null, !!d && !isEnded(d), () => { setEnds((n) => n + 1); onChanged(); });
+  useEffect(() => {
+    setMessages(null);
+    setUnread(false);
+  }, [d?.id]);
+  useEffect(() => {
+    if (!d || !base) return;
+    if (!d.to.session) { setMessages([]); return; }
+    let live = true;
+    getJson<{ messages: Message[] }>(`${base}/sessions/${encodeURIComponent(d.to.session)}`)
+      .then((j) => { if (live) { setMessages(j.messages ?? []); setUnread(false); } })
+      .catch(() => { if (live) { setMessages((m) => m ?? []); setUnread(true); } });
+    return () => { live = false; };
+  }, [d?.id, base, d?.to.session, d?.state, d?.to.runId, ends]);
+  return { messages, unread, run };
+}
+
+/** The open group's conversation, read again whenever the group changes (a turn started or ended, a message came in). */
+function useGroupData(group: GroupView | null) {
+  const [messages, setMessages] = useState<GroupMessageView[] | null>(null);
+  const [err, setErr] = useState("");
+  const [actErr, setActErr] = useState("");
+  const request = useRef(0);
+  const id = group?.id ?? null;
+  const load = () => {
+    if (!group) return;
+    const mine = ++request.current;
+    getJson<{ messages: GroupMessageView[] }>(`/api/orders/groups/${group.id}`)
+      .then((d) => { if (mine === request.current) { setMessages(d.messages); setErr(""); } })
+      .catch((e) => mine === request.current && setErr(String((e as Error).message || e)));
+  };
+  useEffect(() => {
+    setMessages(null);
+    setErr("");
+    setActErr("");
+  }, [id]);
+  const running = group?.members.find((m) => m.runId)?.runId ?? null;
+  useEffect(load, [id, group?.lastActiveAt, group?.state, running, group?.members.map((m) => m.status).join()]);
+  return { messages, err, setErr, actErr, setActErr, reload: load };
+}
+
 function readSeen(): SeenRecord {
   try {
     const raw = localStorage.getItem(SEEN_KEY);
@@ -135,9 +188,7 @@ function saveNewModel(v: string | null): void {
 /** Whether a key press happened while typing in a field. */
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 
-export default function Orders({ open, onClose, focus }: { open: boolean; onClose: () => void; focus?: { order: number; at: number } | null }) {
-  // Shown as a page (a browser's tab of its own, or a host's page): no Escape, it is not a window over the launcher.
-  const shownAs = usePage();
+export default function Orders({ open, onClose, focus }: { open: boolean; onClose: () => void; focus?: { order?: number; group?: number; at: number } | null }) {
   const { lang, t } = useLang();
   const [archived, setArchived] = useState(false);
   const [list, setList] = useState<ListView | null>(null);
@@ -192,7 +243,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
       return;
     }
     setList(null);
-    load();
+    void load();
     return pollWhileVisible(load, 5_000);
   }, [open, archived]);
   useEffect(() => {
@@ -240,9 +291,27 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
       })
       .catch((e) => setErr(String((e as Error).message || e)));
 
+  /** Open a group (a notification's link): in the archive when it is archived. */
+  const openGroup = (id: number, at = Date.now()) =>
+    getJson<{ group: GroupView }>(`/api/orders/groups/${id}`)
+      .then((d) => {
+        chosen.current = true;
+        setShowSettings(false);
+        setViewState("topics");
+        if (d.group.archived !== archived) {
+          setList(null);
+          setArchived(d.group.archived);
+        }
+        setSel({ kind: "group", group: d.group.id });
+        setRailOver(false);
+        setFocused({ topic: d.group.id, at });
+      })
+      .catch((e) => setErr(String((e as Error).message || e)));
+
   useEffect(() => {
     if (!open || !focus) return;
-    void openOrder(focus.order, focus.at);
+    if (focus.group) void openGroup(focus.group, focus.at);
+    else if (focus.order) void openOrder(focus.order, focus.at);
   }, [open, focus?.at]);
 
   // Once per opening a wide window opens the topic that most needs the person (with no topics at
@@ -256,15 +325,28 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
       else if (sel === null && first !== null && sizeOf(win.current?.clientWidth ?? 0) !== "phone") setSel({ kind: "topic", topic: first });
       return;
     }
-    const next = resolveSelection(sel, list.topics);
+    const next = resolveSelection(sel, list.topics, list.groups ?? []);
     if (next !== sel) setSel(next);
   }, [list]);
 
   const topics = list?.topics ?? [];
-  const topic = sel && sel.kind !== "new" ? topics.find((tp) => tp.id === sel.topic) ?? null : null;
+  const topic = sel && (sel.kind === "topic" || sel.kind === "delegation") ? topics.find((tp) => tp.id === sel.topic) ?? null : null;
+  const groups = list?.groups ?? [];
+  const group = sel?.kind === "group" ? groups.find((g) => g.id === sel.group) ?? null : null;
+  const gdata = useGroupData(group);
+  const groupRunner = group?.members.find((m) => m.runId) ?? null;
+  const groupRun = useLiveRun(groupRunner ? agentPath(groupRunner.agent) : null, groupRunner?.runId ?? null, !!groupRunner, () => { void load(); gdata.reload(); });
+  const [groupStopping, setGroupStopping] = useState(false);
+  useEffect(() => setGroupStopping(false), [groupRunner?.runId, group?.id]);
+  const stopGroup = () => {
+    if (!group) return;
+    setGroupStopping(true);
+    sendJson("POST", `/api/orders/groups/${group.id}/stop`).then(() => { void load(); gdata.reload(); }).catch((e) => { setGroupStopping(false); gdata.setErr(t("chat.stopFailed", { error: (e as Error).message })); });
+  };
   const data = useTopicData(topic, load);
   const shownDelegations = topic?.delegations ?? data.delegations ?? [];
   const delegation = sel?.kind === "delegation" ? shownDelegations.find((d) => d.id === sel.delegation) ?? null : null;
+  const delegate = useDelegateData(delegation, load);
   const lead = topic ? leadOf(topic) : null;
   const leadBase = lead ? agentPath(lead.agent) : null;
   // The lead's turn, followed while it runs; at its end the transcript holds it.
@@ -279,16 +361,17 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
 
   // An open topic is read: what it says now is seen (kept in the browser).
   useEffect(() => {
-    if (!topic || !seen || view !== "topics") return;
-    const next = markSeen(seen, topic);
+    const open = topic ?? group;
+    if (!open || !seen || view !== "topics") return;
+    const next = markSeen(seen, open);
     if (next === seen) return;
     setSeen(next);
     try {
       localStorage.setItem(SEEN_KEY, JSON.stringify(next));
     } catch { /* storage blocked */ }
-  }, [topic?.id, topic?.lastActiveAt, view, seen]);
+  }, [topic?.id, topic?.lastActiveAt, group?.id, group?.lastActiveAt, view, seen]);
 
-  const hasRail = view === "topics" && !!topic && !showSettings;
+  const hasRail = view === "topics" && (!!topic || !!group) && !showSettings;
   const railOn = size === "wide" ? !railHidden : railOver;
   const toggleRail = () => (size === "wide" ? setRailHidden((h) => !h) : setRailOver((o) => !o));
   const pane: Pane = showSettings || view !== "topics" ? "main" : railOver && hasRail ? "rail" : sel ? "main" : "list";
@@ -306,23 +389,17 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   };
 
   // Escape closes the shortcut sheet, then the rail where it lies over the centre, then goes back
-  // to the list where the centre replaced it, then closes the window.
-  const onEscape = useRef(() => {});
-  onEscape.current = () => {
+  // to the list where the centre replaced it; then the shell closes the window. A menu that closed
+  // on this Escape (a pill's, the box's command list) took it already.
+  const onEscape = () => {
     if (help) setHelp(false);
     else if (hasRail && railOver && size !== "wide") setRailOver(false);
     else if (size === "phone" && showSettings) setShowSettings(false);
     else if (size === "phone" && view !== "topics") setView("topics");
     else if (size === "phone" && sel) setSel(null);
-    else onClose();
+    else return false;
+    return true;
   };
-  useEffect(() => {
-    if (!open || shownAs.page) return;
-    // A menu that closed on this Escape (a pill's, the box's command list) took it already.
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && onEscape.current();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open]);
 
   // The window's keys. None fires while an IME composes, or (the bare ones) while typing in a field.
   const keys = useRef((_e: KeyboardEvent) => {});
@@ -332,7 +409,6 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
       e.preventDefault();
       e.stopPropagation();
     };
-    if (help && e.key === "Escape" && shownAs.page) return (stopIt(), setHelp(false));
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
       stopIt();
       setShowSettings(false);
@@ -394,16 +470,19 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
     if (c === "board") return setView("board");
     if (c === "settings") return setShowSettings(true);
     if (c === "help") return setHelp(true);
-    if (c === "rename" && topic) {
+    if (c === "rename" && (topic || group)) {
       if (size === "wide") setRailHidden(false);
       else setRailOver(true);
       return setRenameAt(Date.now());
     }
     if (c === "archive" && topic) return void data.act(sendJson("PATCH", `/api/orders/topics/${topic.id}`, { archived: !topic.archived }));
+    if (c === "done" && topic) return void data.act(sendJson("POST", `/api/orders/topics/${topic.id}/done`));
   };
 
   let composer: ReactNode = null;
-  if (topic && lead) {
+  if (group) {
+    composer = <GroupComposer key={`g${group.id}`} group={group} inputRef={box} running={groupRunner ? { onStop: stopGroup, stopping: groupStopping } : null} onSent={() => { void load(); gdata.reload(); }} />;
+  } else if (topic && lead) {
     const m = memberOf(lead.role);
     const name = nameIn(lang, lead) || lead.agent;
     const runtime = leadRuntime({ topicRuntime: topic.runtime, chosenModel: topic.model, memberModel: m?.model, director: lead.agent === DIRECTOR_AGENT, directorRuntime: list?.director?.runtime, agentRuntime: runtimes[lead.agent] });
@@ -428,6 +507,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
       effort: feats.effort ? { value: topic.effort ?? null, onChange: (v) => void patch({ effort: v }) } : null,
       permission: permPick(lead.role, lead.permission, name),
       running: run.live ? { canSteer: feats.steer, onStop: stop, stopping } : null,
+      canFinish: canFinish(topic, run.live),
       queued: data.orders ?? [],
       onCommand: command,
       onSent: () => { void load(); data.reload(); },
@@ -462,47 +542,46 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   }
 
   const head: HeadActions = { onBack: () => (view !== "topics" ? setView("topics") : setSel(null)), rail: hasRail ? { on: railOn, toggle: toggleRail } : undefined };
-  const warning = list?.full ? <p className="orders-warn">{t("orders.fullWarning")}</p> : null;
-  const focusAt = topic && focused?.topic === topic.id ? focused.at : null;
+  const focusAt = (topic ?? group) && focused?.topic === (topic ?? group)!.id ? focused.at : null;
   const quick = members.filter((m) => m.enabled && !machineOf(m.agent)).map((m) => ({ role: m.role, name: nameIn(lang, m), on: m.role === newTo }));
   const main = showSettings ? (
     <>
-      <OrdersHead onBack={() => setShowSettings(false)}>
+      <OrdersHead onBack={() => setShowSettings(false)} backAlways>
         <span className="orders-title">{t("orders.settings")}</span>
-        <button type="button" className="orders-iconbtn" title={t("common.close")} aria-label={t("common.close")} onClick={() => setShowSettings(false)}>
-          <Glyph name="close" size={14} weight={1.4} />
-        </button>
       </OrdersHead>
       <div className="orders-scroll">
-        <div className="orders-col">{list ? <OrdersSettings settings={list.settings} channels={list.channels} onSaved={() => { void load(); void loadTeam(); }} /> : <p className="orders-quiet">{t("common.loading")}</p>}</div>
+        <div className="orders-col">{list ? <OrdersSettings settings={list.settings} channels={list.channels} onSaved={() => { void load(); void loadTeam(); }} /> : <Loading />}</div>
       </div>
     </>
   ) : view === "board" ? (
     <OrdersBoard topics={list ? list.topics : null} members={members} head={head} onOpenTopic={(id) => select({ kind: "topic", topic: id })} onOpenDelegation={(tp, d) => select({ kind: "delegation", topic: tp, delegation: d })} onNewTo={newOrderTo} onChanged={() => void load()} />
   ) : view === "scheduled" ? (
     <OrdersSchedules members={members} options={team?.options ?? []} head={head} onOpenOrder={(id) => void openOrder(id)} prefill={schedulePrefill} />
+  ) : sel?.kind === "newGroup" ? (
+    <NewGroupCentre key="new-group" head={head} team={members} onCreated={(id) => { void load().then(() => select({ kind: "group", group: id })); }} />
+  ) : group ? (
+    <GroupCentre key={`g${group.id}`} group={group} messages={gdata.messages} run={groupRun} stopping={groupStopping} onStop={stopGroup} err={gdata.err} focusAt={focusAt} head={head} composer={composer} />
   ) : topic && delegation ? (
-    <DelegationCentre key={`d${delegation.id}`} topic={topic} d={delegation} focusAt={focusAt} onTopic={() => select({ kind: "topic", topic: topic.id })} onChanged={load} head={head} warning={warning} />
+    <DelegationCentre key={`d${delegation.id}`} topic={topic} d={delegation} messages={delegate.messages} unread={delegate.unread} run={delegate.run} focusAt={focusAt} onTopic={() => select({ kind: "topic", topic: topic.id })} onChanged={load} head={head} />
   ) : topic ? (
-    <TopicCentre key={`t${topic.id}`} topic={topic} messages={data.messages} imported={data.imported} orders={data.orders} known={shownDelegations} run={run} stopping={stopping} onStop={stop} err={data.err} focusAt={focusAt} head={head} warning={warning} composer={composer} />
+    <TopicCentre key={`t${topic.id}`} topic={topic} messages={data.messages} imported={data.imported} orders={data.orders} known={shownDelegations} run={run} stopping={stopping} onStop={stop} err={data.err} focusAt={focusAt} head={head} composer={composer} />
   ) : (
-    <NewCentre head={head} warning={warning} composer={composer} quick={quick} onQuick={setNewTo} onExample={(text) => setSeed({ text, at: Date.now() })} onSchedule={(text) => { setView("scheduled"); setSchedulePrefill({ text, at: Date.now() }); }} archivedEmpty={archived && !!list && !topics.length} />
+    <NewCentre head={head} composer={composer} quick={quick} onQuick={setNewTo} onExample={(text) => setSeed({ text, at: Date.now() })} onSchedule={(text) => { setView("scheduled"); setSchedulePrefill({ text, at: Date.now() }); }} archivedEmpty={archived && !!list && !topics.length} />
   );
 
   return (
     <TeamContext.Provider value={members}>
-    <div className={`overlay${open ? "" : " off"}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <Window open={open} onClose={onClose} keepMounted size="xl" head="none" className="tasks orders" title={t("orders.title")} surfaceRef={win} onEscape={onEscape}>
       <OrdersLayout
-        winRef={win}
         pane={pane}
         railHidden={railHidden}
         railOver={railOver}
-        side={<OrdersList topics={list?.topics ?? null} err={err} selection={sel} onSelect={select} archived={archived} onArchived={setArchived} sorting={list?.sorting ?? 0} settingsOn={showSettings} onSettings={() => setShowSettings((s) => !s)} onClose={onClose} view={view} onView={setView} seen={seen} query={query} onQuery={setQuery} searchRef={search} />}
+        side={<OrdersList topics={list?.topics ?? null} groups={groups} err={err} selection={sel} onSelect={select} archived={archived} onArchived={setArchived} sorting={list?.sorting ?? 0} settingsOn={showSettings} onSettings={() => setShowSettings((s) => !s)} view={view} onView={setView} seen={seen} query={query} onQuery={setQuery} searchRef={search} onRetry={() => void load()} />}
         main={main}
-        rail={hasRail && topic ? <OrdersRail topic={topic} delegations={shownDelegations} orders={data.orders} picked={delegation?.id ?? null} onPick={(id) => select({ kind: "delegation", topic: topic.id, delegation: id })} act={data.act} onChanged={load} err={data.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} modelName={team?.options.find((o) => o.value === topic.model)?.model} /> : null}
+        rail={hasRail && group ? <GroupRail group={group} team={members} act={(p) => void p.then(() => { gdata.setActErr(""); void load(); gdata.reload(); }).catch((e) => gdata.setActErr(String((e as Error).message || e)))} err={gdata.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} /> : hasRail && topic ? <OrdersRail topic={topic} delegations={shownDelegations} orders={data.orders} picked={delegation?.id ?? null} onPick={(id) => select({ kind: "delegation", topic: topic.id, delegation: id })} act={data.act} onChanged={load} err={data.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} modelName={team?.options.find((o) => o.value === topic.model)?.model} canFinish={canFinish(topic, run.live)} /> : null}
         overlay={help ? <ShortcutSheet onClose={() => setHelp(false)} /> : null}
       />
-    </div>
+    </Window>
     </TeamContext.Provider>
   );
 }
@@ -532,9 +611,7 @@ export function ShortcutSheet({ onClose }: { onClose: () => void }) {
         <div className="orders-sheet-head">
           <Glyph name="keyboard" size={16} />
           <b>{t("orders.keys.title")}</b>
-          <button type="button" className="orders-iconbtn" title={t("common.close")} aria-label={t("common.close")} onClick={onClose}>
-            <Glyph name="close" size={14} weight={1.4} />
-          </button>
+          <IconButton icon="close" label={t("common.close")} onClick={onClose} />
         </div>
         <dl className="orders-keys">
           {SHORTCUTS.map(([k, key]) => (
@@ -579,7 +656,7 @@ function OrdersSettings({ settings, channels, onSaved }: { settings: Settings; c
           <option value="off">{t("orders.notifyOff")}</option>
         </select>
       </label>
-      {err && <p className="orders-err">{err}</p>}
+      {err && <p className="orders-err" role="alert">{err}</p>}
       <TeamSection onSaved={onSaved} />
     </div>
   );
@@ -607,7 +684,7 @@ function TeamSection({ onSaved }: { onSaved: () => void }) {
     <section className="orders-team" aria-label={t("orders.team")}>
       <p className="orders-head">{t("orders.team")}</p>
       <p className="task-desc">{t("orders.team.blurb")}</p>
-      {team === null && !err && <p className="task-desc">{t("common.loading")}</p>}
+      {team === null && !err && <Loading small />}
       {team?.members.map((m) => <MemberRow key={`${m.role}:${m.updatedAt}`} member={m} team={team} put={put} />)}
       {team && <AddMember team={team} put={put} />}
       <p className="task-desc">{t("orders.team.rulesNote")}</p>
@@ -641,11 +718,11 @@ function MemberRow({ member: m, team, put }: { member: Member; team: TeamView; p
   return (
     <div className={`orders-member${m.enabled ? "" : " off"}${m.permission === "full" ? " full" : ""}`}>
       <div className="orders-member-head">
-        <input className="setselect orders-member-title" value={title} aria-label={t("orders.team.title")} onChange={(e) => setTitle(e.target.value)} onBlur={saveTitle} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
+        <input className="field sm orders-member-title" value={title} aria-label={t("orders.team.title")} onChange={(e) => setTitle(e.target.value)} onBlur={saveTitle} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
         <span className="task-badge" title={m.agent}>{m.role}</span>
         {m.builtin && <span className="task-badge">{t("orders.team.builtin")}</span>}
         {m.permission === "full" && <FullMark />}
-        {!m.builtin && <ConfirmButton className="inbox-pill orders-member-remove" label={t("orders.team.remove")} ask={t("orders.team.removeAsk")} onConfirm={() => void put({ remove: [m.role] })} />}
+        {!m.builtin && <ConfirmButton className="btn2 sm ghost orders-member-remove" label={t("orders.team.remove")} ask={t("orders.team.removeAsk")} onConfirm={() => void put({ remove: [m.role] })} />}
       </div>
       <small className="orders-member-agent">
         {agentTitle ? `${agentTitle} · ${m.agent}` : m.agent}
@@ -654,7 +731,7 @@ function MemberRow({ member: m, team, put }: { member: Member; team: TeamView; p
         {machine && !info && ` · ${t("orders.team.gone", { machine })}`}
       </small>
       {machine && info?.unavailable && <p className="orders-warn">{info.unavailable}</p>}
-      <textarea className="orders-member-summary" rows={2} value={summary} placeholder={t("orders.team.summaryHint")} aria-label={t("orders.team.summary")} onChange={(e) => setSummary(e.target.value)} onBlur={saveSummary} />
+      <textarea className="field sm orders-member-summary" rows={2} value={summary} placeholder={t("orders.team.summaryHint")} aria-label={t("orders.team.summary")} onChange={(e) => setSummary(e.target.value)} onBlur={saveSummary} />
       <div className="orders-member-opts">
         <label>
           <span>{t("orders.team.model")}</span>
@@ -745,20 +822,20 @@ function AddMember({ team, put }: { team: TeamView; put: (body: { members?: Memb
           <div className="orders-member-opts">
             <label>
               <span>{t("orders.team.role")}</span>
-              <input className="setselect orders-add-role" value={role} placeholder="designer" aria-describedby="orders-role-hint" onChange={(e) => setRole(e.target.value.toLowerCase())} />
+              <input className="field sm orders-add-role" value={role} placeholder="designer" aria-describedby="orders-role-hint" onChange={(e) => setRole(e.target.value.toLowerCase())} />
             </label>
             <label>
               <span>{t("orders.team.title")}</span>
-              <input className="setselect" value={title} onChange={(e) => setTitle(e.target.value)} />
+              <input className="field sm" value={title} onChange={(e) => setTitle(e.target.value)} />
             </label>
           </div>
           <small id="orders-role-hint" className="orders-member-agent">{t("orders.team.roleHint")}</small>
-          <textarea className="orders-member-summary" rows={2} value={summary} placeholder={t("orders.team.summaryHint")} aria-label={t("orders.team.summary")} onChange={(e) => setSummary(e.target.value)} />
+          <textarea className="field sm orders-member-summary" rows={2} value={summary} placeholder={t("orders.team.summaryHint")} aria-label={t("orders.team.summary")} onChange={(e) => setSummary(e.target.value)} />
           <div className="orders-order-actions">
-            <button className="inbox-pill on" disabled={busy || !role.trim() || !title.trim()} onClick={() => void add()}>
+            <button type="button" className="btn2 sm primary" disabled={busy || !role.trim() || !title.trim()} onClick={() => void add()}>
               {t("orders.team.addButton")}
             </button>
-            <button className="inbox-pill" onClick={() => pick("")}>
+            <button type="button" className="btn2 sm" onClick={() => pick("")}>
               {t("common.cancel")}
             </button>
           </div>

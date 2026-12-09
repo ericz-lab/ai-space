@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bloom</title>
+<link rel="stylesheet" href="film.css">
+<style>
+  .kettle { transform-box: view-box; transform-origin: 1180px 300px; animation: tilt 4.6s cubic-bezier(.4, 0, .2, 1) both; }
+  @keyframes tilt { 0% { transform: rotate(0); } 18% { transform: rotate(-24deg); } 62% { transform: rotate(-24deg); } 78%, 100% { transform: rotate(0); } }
+  .stream { transform-box: fill-box; transform-origin: 50% 0; animation: stream 4.6s linear both; }
+  @keyframes stream { 0%, 16% { transform: scaleY(0); } 24%, 58% { transform: scaleY(1); } 64%, 100% { transform: scaleY(0); transform-origin: 50% 100%; } }
+  .bed { transform-box: fill-box; transform-origin: 50% 100%; animation: swell 3.6s cubic-bezier(.3, .6, .3, 1) both; animation-delay: 1s; }
+  @keyframes swell { from { transform: scaleY(.8); } to { transform: scaleY(1.12); } }
+  .bubble { fill: #a06a46; animation: bubble 1.6s ease-out infinite both; animation-delay: calc(var(--d) * 1s); }
+  @keyframes bubble { from { opacity: 0; transform: scale(.2); } 30% { opacity: 1; } to { opacity: 0; transform: scale(1.2); } }
+  .bubble { transform-box: fill-box; transform-origin: center; }
+  .clock { position: absolute; left: 1500px; top: 690px; font: 500 64px/1 var(--sans); font-variant-numeric: tabular-nums; }
+  .clock small { display: block; margin-top: 10px; font-size: 24px; letter-spacing: .12em; text-transform: uppercase; color: var(--brown); }
+</style>
+</head>
+<body>
+<div class="stage">
+  <svg class="art" viewBox="0 0 1920 1080">
+    <path d="M0 858 H1920" stroke="#d8c7b0" stroke-width="4"/>
+    <!-- Dripper on a server -->
+    <path d="M1000 860 H1260 L1240 700 Q1130 680 1020 700 Z" fill="#e9f1f3" stroke="var(--ink)" stroke-width="7" stroke-linejoin="round"/>
+    <path d="M960 500 H1300 L1170 690 H1090 Z" fill="var(--paper)" stroke="var(--ink)" stroke-width="7" stroke-linejoin="round"/>
+    <clipPath id="cone"><path d="M960 500 H1300 L1170 690 H1090 Z"/></clipPath>
+    <g clip-path="url(#cone)">
+      <path class="bed" d="M990 690 L1000 590 Q1130 560 1260 590 L1270 690 Z" fill="var(--brown)"/>
+      <circle class="bubble" cx="1080" cy="590" r="10" style="--d:1.4"/>
+      <circle class="bubble" cx="1150" cy="580" r="12" style="--d:1.8"/>
+      <circle class="bubble" cx="1210" cy="592" r="9" style="--d:2.2"/>
+      <circle class="bubble" cx="1120" cy="600" r="8" style="--d:2.6"/>
+    </g>
+    <!-- Water -->
+    <rect class="stream" x="1124" y="330" width="12" height="250" rx="6" fill="var(--water)"/>
+    <!-- Kettle -->
+    <g class="kettle">
+      <path d="M1180 300 Q1200 210 1260 190" stroke="var(--ink)" stroke-width="12" fill="none" stroke-linecap="round"/>
+      <path d="M1250 170 H1460 Q1480 170 1480 190 V320 Q1480 340 1460 340 H1250 Q1230 340 1230 320 V190 Q1230 170 1250 170 Z" fill="var(--copper)" stroke="var(--ink)" stroke-width="7"/>
+      <path d="M1480 200 Q1560 200 1550 260 Q1540 310 1480 310" stroke="var(--ink)" stroke-width="12" fill="none"/>
+      <rect x="1320" y="150" width="70" height="22" rx="8" fill="var(--ink)"/>
+    </g>
+    <!-- The 30-second ring -->
+    <circle cx="1590" cy="560" r="80" fill="none" stroke="#e6d6bf" stroke-width="14"/>
+    <circle id="ring" cx="1590" cy="560" r="80" fill="none" stroke="var(--sage)" stroke-width="14" stroke-linecap="round" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1" transform="rotate(-90 1590 560)"/>
+  </svg>
+  <div class="step">
+    <div class="n"><span class="w" style="--d:.15">Step 2</span></div>
+    <h2><span class="w" style="--d:.3">Bloom</span></h2>
+    <p><span class="w" style="--d:.7">Pour 40 g of water just off the boil, enough to wet every grain. Then wait while the gas escapes.</span></p>
+  </div>
+  <div class="clock"><span id="secs">0:00</span><small>bloom</small></div>
+</div>
+<script>
+  const ring = document.getElementById("ring");
+  const secs = document.getElementById("secs");
+  film.on((t) => {
+    // Thirty seconds of waiting, told in 3.4 seconds of film.
+    const k = Math.min(1, Math.max(0, (t - 1.2) / 3.4));
+    ring.setAttribute("stroke-dashoffset", (1 - k).toFixed(4));
+    secs.textContent = `0:${String(Math.round(k * 30)).padStart(2, "0")}`;
+  });
+</script>
+</body>
+</html>

@@ -1,15 +1,14 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import { Glyph } from "./ChatToolRow.tsx";
-import { FullMark } from "./ChatWork.tsx";
 import { useLang } from "./i18n.ts";
 import { type Glyphish, type LeadView, type Member, delegateLabel, monogram, nameIn } from "./orders-rules.ts";
 
 /**
  * The Orders window's small shared pieces (docs/orders.md#the-command-desk-page-as-built): the one
- * status glyph set, a member's monogram, the lead's chip, the second-click button that replaces a
- * native confirm(), and the quiet pill with a menu that opens upward (the composer's To, Mode,
- * Model, Effort and Permission, the schedule form's pickers).
+ * status glyph set, a member's monogram, the lead's chip, and the quiet pill with a menu that opens
+ * upward (the composer's To, Mode, Model, Effort and Permission, the schedule form's pickers). The
+ * second-click button is the panel's shared one (Controls.tsx `ConfirmButton`).
  */
 
 /** The current team, for drawing members' names in the page's language (`delegateLabel`). */
@@ -24,11 +23,14 @@ export function useDelegateName(): (d: Pick<DelegationView, "to">) => string {
 
 const GLYPH_KEY = { working: "orders.working", needs: "orders.needsYou", done: "orders.done", failed: "orders.failed", idle: "orders.idle" } as const;
 
-/** A state as one glyph: a spinner (working), the amber question badge (needs you), a check (done), a red dot (failed), a grey dot (idle). */
-export function StatusGlyph({ kind, label }: { kind: Glyphish; label?: string }) {
+/**
+ * A state as one glyph: a spinner (working), the amber question badge (needs you), a check (done), a red dot (failed), a grey dot (idle).
+ * `still` draws working as a static half-filled dot instead of the spinner, for lists that hold many rows (the left column).
+ */
+export function StatusGlyph({ kind, label, still }: { kind: Glyphish; label?: string; still?: boolean }) {
   const { t } = useLang();
   return (
-    <span className={`orders-glyph ${kind}`} role="img" aria-label={label ?? t(GLYPH_KEY[kind])} title={label ?? t(GLYPH_KEY[kind])}>
+    <span className={`orders-glyph ${kind}${still ? " still" : ""}`} role="img" aria-label={label ?? t(GLYPH_KEY[kind])} title={label ?? t(GLYPH_KEY[kind])}>
       {kind === "needs" ? "?" : kind === "done" ? <Glyph name="check" size={10} weight={2} /> : null}
     </span>
   );
@@ -41,47 +43,15 @@ export const Avatar = ({ name, size = "md" }: { name: string; size?: "sm" | "md"
   </span>
 );
 
-/** Who leads a topic: monogram and name; Full marked. */
-export function LeadChip({ lead, showFull = true }: { lead: LeadView; showFull?: boolean }) {
+/** Who leads a topic: monogram and name. */
+export function LeadChip({ lead }: { lead: LeadView }) {
   const { lang, t } = useLang();
   const name = nameIn(lang, lead) || lead.agent;
   return (
     <span className="orders-lead" title={lead.role ? `${name} · ${lead.agent}` : t("orders.lead.removed", { agent: lead.agent })}>
       <Avatar name={name} size="sm" />
       <span className="orders-lead-name">{name}</span>
-      {showFull && lead.permission === "full" && <FullMark />}
     </span>
-  );
-}
-
-/**
- * A button that acts on its second click: the first turns it into the question ("Delete?") for 3 s.
- * Replaces the native confirm() on this page; nothing is undone, so the second click is the guard.
- */
-export function ConfirmButton({ label, ask, onConfirm, className = "inbox-pill", disabled, icon }: { label: string; ask: string; onConfirm: () => void; className?: string; disabled?: boolean; icon?: ReactNode }) {
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    if (!armed) return;
-    const timer = setTimeout(() => setArmed(false), 3000);
-    return () => clearTimeout(timer);
-  }, [armed]);
-  return (
-    <button
-      type="button"
-      className={`${className} orders-confirm${armed ? " armed" : ""}`}
-      disabled={disabled}
-      aria-live="polite"
-      onClick={(e) => {
-        e.stopPropagation();
-        if (armed) {
-          setArmed(false);
-          onConfirm();
-        } else setArmed(true);
-      }}
-    >
-      {icon}
-      {armed ? ask : label}
-    </button>
   );
 }
 
@@ -186,6 +156,11 @@ export function PillMenu({ name, icon, value, items, onPick, foot = [], open: he
                     <span className="orders-menu-label">{i.label}</span>
                     {i.hint && <small>{i.hint}</small>}
                     {num !== null && num <= 9 && <kbd aria-hidden="true">{num}</kbd>}
+                    {i.selected && (
+                      <span className="menu-check" aria-hidden="true">
+                        <Glyph name="check" size={13} weight={1.8} />
+                      </span>
+                    )}
                   </button>
                 );
               })}

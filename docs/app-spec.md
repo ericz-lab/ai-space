@@ -326,7 +326,7 @@ ai-space reads the sheet and the mood (`/api/pets`, `/api/pets/:app/:name/sheet`
 The pets that come with ai-space (the panel's Claude, and the same Claude in the desktop and iPhone clients) show the Space itself rather than one app. ai-space works the mood out from what it already holds, and the clients only read it: `GET /api/pets/mood` (the panel's session, like `/api/pets`; `src/space/panel/mood.ts`) returns
 
 ```json
-{ "ok": true, "state": "waiting", "reason": "approval", "move": "stay", "say": { "en": "Planner is waiting for you", "zh": "规划师 在等你" }, "open": { "kind": "chat", "agent": "ai-todo/planner" }, "counts": { "running": 2, "waiting": 1, "failed": 0, "unread": 3, "alerts": 0, "feedback": 0 }, "asOf": "2026-11-13T10:00:00.000Z" }
+{ "ok": true, "state": "waiting", "reason": "approval", "move": "stay", "say": { "en": "Planner is waiting for you", "zh": "规划师 在等你" }, "open": { "kind": "chat", "agent": "ai-todo/planner" }, "counts": { "running": 2, "waiting": 1, "failed": 0, "unread": 3, "alerts": 0, "feedback": 0 }, "agents": { "ai-todo/planner": "waiting", "space/director": "working" }, "asOf": "2026-11-13T10:00:00.000Z" }
 ```
 
 The first rule that holds sets it:
@@ -342,7 +342,7 @@ The first rule that holds sets it:
 | `sleep` | no turn started or ended for two hours | `stay` | none |
 | `idle` | otherwise | `roam` | none |
 
-Plain unread notifications (`info`, `success`, `report`) do not make the pet wait: an inbox fed by news and reports is rarely empty, and a pet that always waits says nothing. `counts.unread` still reports every unread thread. `say` names the agent by its title (in Chinese when the manifest translates it) or counts them ("2 agents are working"); `idle` and `sleep` say nothing. A read is served again for 3 seconds. The turns are this machine's: a hub's mood does not include work running on its peers. Each client maps the state onto its pet's animations; for Claude (12 × 5 sheet: walk, sleep, look, hop, jump) the table is the same everywhere (`src/web/Pet.tsx` `CLAUDE.moods`, `mobile/ios/AISpace/Shared/PetRules.swift`, `desktop/electron/src/core/pet.ts`):
+Plain unread notifications (`info`, `success`, `report`) do not make the pet wait: an inbox fed by news and reports is rarely empty, and a pet that always waits says nothing. `counts.unread` still reports every unread thread. `say` names the agent by its title (in Chinese when the manifest translates it) or counts them ("2 agents are working"); `idle` and `sleep` say nothing. A read is served again for 3 seconds, except `agents`: each agent with a turn running, by `<app>/<agent>`, `working`, or `waiting` when one of its turns waits on the person (waiting wins), read fresh on every request from memory; the panel draws it as a ring on the agent's tile ([panel.md](panel.md#agent-state)). It came later than the rest: a client that does not know it ignores it, and an older Space leaves it out. The turns are this machine's: a hub's mood does not include work running on its peers. Each client maps the state onto its pet's animations; for Claude (12 × 5 sheet: walk, sleep, look, hop, jump) the table is the same everywhere (`src/web/Pet.tsx` `CLAUDE.moods`, `mobile/ios/AISpace/Shared/PetRules.swift`, `desktop/electron/src/core/pet.ts`):
 
 | `state` | Claude rests in | played once as it begins |
 | --- | --- | --- |
@@ -732,6 +732,8 @@ The `<head>` part, before any stylesheet that paints (the rest, the dictionary a
 
 The built-in apps share one stylesheet, served at `/_space/ui.css`; a page that wants the same look links it as [ui-kit.md](ui-kit.md) describes.
 
+The desktop client's bar takes the colour of the app in front, as Safari's tab bar and Android Chrome do ([electron-desktop.md](electron-desktop.md#the-bar-follows-the-app)). Without anything declared it takes the page's background; to choose the colour, declare `<meta name="theme-color">`, one per scheme with `media`: `<meta name="theme-color" content="#f6ead8" media="(prefers-color-scheme: light)">` and `<meta name="theme-color" content="#2b2118" media="(prefers-color-scheme: dark)">`. A page whose theme button overrides the system scheme sets the meta's `content` to match when it switches; the bar follows the change. Use an opaque colour (one with transparency is ignored).
+
 Before shipping a page, look at it at 1440 px and 375 px wide, in both languages and both themes: nothing frames the app, every string switches, and the theme button cycles and survives a reload.
 
 `bun skills/app-fix/verify-app.ts <page url>` does the mechanical part: it screenshots the page at both widths in both languages and both themes and reports console errors, failed requests, horizontal overflow, an outer frame, and two input problems (a field under 16 px at phone width, Enter sending while an input method composes). In a workspace the script is at `.claude/skills/app-fix/verify-app.ts`. Its report lists under `notChecked` what a person still has to look at: every string switching, the theme button cycling and surviving a reload, no flash before the first paint.
@@ -818,7 +820,7 @@ notify:
 | Chat service, `/api/chat/*`, the widget | Implemented (`src/space/chat/`, `src/web/chat-widget/`) |
 | `widgets`, `/api/widgets` | Implemented (`src/space/panel/`); views, copy, actions and refresh on the web panel (`src/web/WidgetBlocks.tsx`, `src/web/Tiles.tsx`), which the desktop client shows; the iPhone client ports them (`mobile/ios/AISpace/Core/WidgetInteract.swift`) |
 | `pets`, `/api/pets` | Implemented (`src/space/panel/pet-spec.ts`, `src/space/panel/pets.ts`, `src/web/Pet.tsx`); this space only, not across peers; not in package manifests |
-| Space mood, `/api/pets/mood` | Implemented (`src/space/panel/mood.ts`); read by the panel's Claude pet, the desktop client's pet on the desktop and the iPhone client's pet; this machine's turns only |
+| Space mood, `/api/pets/mood` | Implemented (`src/space/panel/mood.ts`); read by the panel's Claude pet, the desktop client's pet on the desktop and the iPhone client's pet, and its `agents` by the panel's agent tiles (`src/space/panel/agent-states.ts`); this machine's turns only |
 | `checks`, `/api/checks` | Implemented (`src/space/checks/`, `src/space/panel/api.ts`); the inspection page is space-ops |
 | Panel (web UI, layout, manifest-only apps) | Implemented ([panel.md](panel.md)) |
 | `skills`, shared skills under `skills/` | Linked into `<workspace>/.claude/skills/` for sessions started by hand (`src/space/skills.ts`); an agent's own, shared and other apps' skills indexed in its chat prompt; scheduled agent tasks not yet |

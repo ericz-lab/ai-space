@@ -346,6 +346,7 @@ export class OrdersService {
     if (repeat) return { order: repeat, created: false };
     const filed = input.topicId === undefined ? undefined : this.store.topic(input.topicId);
     if (input.topicId !== undefined && !filed) throw new OrdersError(404, `unknown topic ${input.topicId}`);
+    if (filed?.kind === "group") throw new OrdersError(400, `${filed.id} is a group; write in it with POST /api/orders/groups/${filed.id}/messages`);
     const lead = await this.leadFor(input.to, filed);
     if (input.model !== undefined) this.checkModel(input.model, filed);
     // A member's order, or a scheduled one, opens its own topic: no sorting call.
@@ -411,7 +412,7 @@ export class OrdersService {
     let topic: Topic | undefined;
     if (to.topicId !== undefined) {
       topic = this.store.topic(to.topicId);
-      if (!topic) throw new OrdersError(404, `unknown topic ${to.topicId}`);
+      if (!topic || topic.kind === "group") throw new OrdersError(404, `unknown topic ${to.topicId}`);
     } else {
       const title = to.title?.trim() ?? "";
       if (!title) throw new OrdersError(400, "name the topic, or give the new topic's title");
@@ -429,6 +430,24 @@ export class OrdersService {
     if (order.topicId === null) throw new OrdersError(409, "the order is still being sorted");
     this.store.taken([order.id], null);
     void this.dispatch(order.topicId);
+  }
+
+  /**
+   * The person closes a topic that waits for them (`needs-you`) or failed, without an answer: it
+   * becomes `done` (published as any change; nothing is archived or deleted). Refused (409) while the
+   * lead's turn runs or a delegation of it runs or waits, since their end decides the state. A topic
+   * already `done` answers as it is. A later order starts a turn and sets the state again as usual.
+   */
+  finishTopic(id: number): Topic {
+    const topic = this.store.topic(id);
+    if (!topic || topic.kind === "group") throw new OrdersError(404, `unknown topic ${id}`);
+    if (topic.state === "done") return topic;
+    if (topic.state === "working") throw new OrdersError(409, "the topic is working; stop it or wait for its turn to end");
+    const act = this.delegationActivity(topic);
+    if (this.running(topic) || act.running || act.waiting) throw new OrdersError(409, "something of this topic still runs or waits for an answer; answer or stop it first");
+    this.lastReportedNeedsYou.delete(id);
+    this.setState(id, "done");
+    return this.store.topic(id)!;
   }
 
   /** The person renames, archives or sets the model, mode or effort of a topic; each applies to the next turn that starts. */

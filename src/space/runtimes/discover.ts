@@ -35,9 +35,9 @@ export function isHarnessAppCli(path: string): boolean {
  * The agent CLIs on this machine, searched on PATH and the user tool directories. `chosen` names a
  * path for one (it wins over the search when its version identifies the expected agent); null
  * means "do not use this one". DeepSeek Harness is also looked for in the desktop app's bundle,
- * where its CLI lives off PATH.
+ * where its CLI lives off PATH. `timeoutMs` bounds each probe (default 5 s for dsh, 3 s for the others).
  */
-export async function findRuntimes(env: Record<string, string | undefined> = process.env, home = homedir(), chosen: Partial<Runtimes> = {}): Promise<Runtimes> {
+export async function findRuntimes(env: Record<string, string | undefined> = process.env, home = homedir(), chosen: Partial<Runtimes> = {}, options: { timeoutMs?: number } = {}): Promise<Runtimes> {
   const PATH = withUserToolDirs(pathOf(env) ?? "/usr/bin:/bin", home);
   const candidatesFor = (name: AgentName): string[] => {
     const c = chosen[name];
@@ -55,7 +55,7 @@ export async function findRuntimes(env: Record<string, string | undefined> = pro
     for (const path of candidatesFor(name)) {
       if (!executableFile(path)) continue;
       try {
-        const timeoutMs = name === "dsh" ? 5000 : 3000;
+        const timeoutMs = options.timeoutMs ?? (name === "dsh" ? 5000 : 3000);
         const result = await spawnCollect([path, "--version"], { env: withPath({ ...env, HOME: home }, PATH), timeoutMs });
         const version = result.stdout.trim();
         if (result.code !== 0 || result.timedOut) continue;

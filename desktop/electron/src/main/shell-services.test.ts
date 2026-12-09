@@ -14,7 +14,9 @@ import { trayModel, trayTemplate } from "./tray-menu.ts";
 
 let fake: FakeSpace;
 beforeAll(() => {
-  fake = startFakeSpace();
+  // The chat written at a tenth of its pace: the slow reply still runs some 9 s, far past the steer
+  // and the stop sent right after its first word.
+  fake = startFakeSpace({ pace: 0.1 });
 });
 afterAll(() => fake.stop());
 
@@ -118,20 +120,20 @@ describe("inbox, notifications and tray against the fake Space", () => {
     expect(m.live.running).toEqual([{ id: "r1", agent: "notes/writer", message: "Tidy up last week's meeting notes", session: "sess-r1" }]);
   });
 
-  test("the tray: each Space with its state, running turns, unread threads, the Inbox; Quick Chat with its key", async () => {
+  test("the tray: each Space with its state, running turns, unread threads, the Inbox; Quick Chat and Screenshot Order with their keys", async () => {
     fake.unread = 3;
     const ready = { conn: { id: "A", name: "Studio", url: fake.url, isDefault: true }, monitor: new SpaceMonitor(new SpaceClient(fake.url, (u, i) => fetch(u, i))) };
     await ready.monitor.look();
     const signin = { conn: { id: "B", name: "Office", url: "https://office.invalid", isDefault: false }, monitor: { status: { kind: "signin", via: "access" }, live: { unread: 0, open: 0, running: [] } } };
     const offline = { conn: { id: "C", name: "Lab", url: "https://lab.invalid", isDefault: false }, monitor: { status: { kind: "unreachable", detail: "x" }, live: { unread: 9, open: 9, running: [] } } };
     const all = [ready, signin, offline] as never[];
-    const m = trayModel({ brand: "AI Space", i18n: { t: en }, connections: { all: () => all.map((s: { conn: { id: string } }) => s.conn) }, spaces: { selected: () => ready as never, get: (id) => all.find((s: { conn: { id: string } }) => s.conn.id === id) } }, { accelerator: "Option+Space" });
+    const m = trayModel({ brand: "AI Space", i18n: { t: en }, connections: { all: () => all.map((s: { conn: { id: string } }) => s.conn) }, spaces: { selected: () => ready as never, get: (id) => all.find((s: { conn: { id: string } }) => s.conn.id === id) } }, { accelerator: "Option+Space" }, undefined, { accelerator: "Command+Shift+A" });
     // Only reachable Spaces count: the offline one's last count is not added.
     expect(m.title).toBe(String(ready.monitor.live.unread));
     expect(m.working).toBe(true);
     expect(m.tooltip).toContain("unread");
     const noop = () => {};
-    const items = trayTemplate(m, { open: noop, select: noop, signIn: noop, run: noop, thread: noop, inbox: noop, quickChat: noop, startLocal: noop, localSettings: noop, preferences: noop, quit: noop });
+    const items = trayTemplate(m, { open: noop, select: noop, signIn: noop, run: noop, thread: noop, inbox: noop, quickChat: noop, quickOrder: noop, startLocal: noop, localSettings: noop, preferences: noop, quit: noop });
     const labels = items.map((i) => i.label ?? i.type);
     expect(labels[0]).toBe("Spaces");
     expect(labels).toContain("Studio");
@@ -141,8 +143,9 @@ describe("inbox, notifications and tray against the fake Space", () => {
     expect(labels).toContain(`    Inbox (${ready.monitor.live.unread} unread)`);
     expect(labels).toContain("    Sign In…");
     expect(labels).toContain("    Offline");
-    expect(labels.slice(-6)).toEqual(["Quick Chat", "Open AI Space", "separator", "Settings…", "separator", "Quit AI Space"]);
+    expect(labels.slice(-7)).toEqual(["Quick Chat", "Screenshot Order…", "Open AI Space", "separator", "Settings…", "separator", "Quit AI Space"]);
     expect(items.find((i) => i.label === "Quick Chat")).toMatchObject({ accelerator: "Option+Space", registerAccelerator: false });
+    expect(items.find((i) => i.label === "Screenshot Order…")).toMatchObject({ accelerator: "Command+Shift+A", registerAccelerator: false });
     // No Space on this computer: no line for it.
     expect(m.local).toBeUndefined();
   });
@@ -152,7 +155,7 @@ describe("inbox, notifications and tray against the fake Space", () => {
     const view = (o: Partial<LocalSpaceView>): LocalSpaceView => ({ kind: "managed", running: false, update: { state: "current" }, ...o });
     let started = 0;
     let opened = 0;
-    const acts = { open: () => {}, select: () => {}, signIn: () => {}, run: () => {}, thread: () => {}, inbox: () => {}, quickChat: () => {}, startLocal: () => void started++, localSettings: () => void opened++, preferences: () => {}, quit: () => {} };
+    const acts = { open: () => {}, select: () => {}, signIn: () => {}, run: () => {}, thread: () => {}, inbox: () => {}, quickChat: () => {}, quickOrder: () => {}, startLocal: () => void started++, localSettings: () => void opened++, preferences: () => {}, quit: () => {} };
     const stopped = trayTemplate(trayModel(ctx, null, view({})), acts);
     expect(stopped.slice(0, 3).map((i) => i.label ?? i.type)).toEqual(["This computer's Space: stopped", "Start This Computer's Space", "separator"]);
     (stopped[1]!.click as () => void)();

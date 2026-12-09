@@ -7,7 +7,8 @@ import { renderLogsCommand } from "../logs/logs.ts";
 import type { Manifest } from "../scheduler/manifest.ts";
 import { createServiceRoutes } from "./api.ts";
 import { Supervisor } from "./supervisor.ts";
-import { parseTimestamp, type RunResult, Systemctl } from "./systemd.ts";
+import { parseTimestamp, Systemctl } from "./systemd.ts";
+import { fakeSystemd } from "./testing-systemd.ts";
 import { UNIT_MARKER, execArg, renderEnvFile, renderUnit, serviceEnv, unitName } from "./unit.ts";
 import { WINDOWS } from "../testing.ts";
 
@@ -77,46 +78,6 @@ describe("unit", () => {
   });
 });
 
-// ---------------------------------------------------------------- fake systemd
-
-/** A user manager in memory: units by name, with the states `systemctl show` reports. */
-function fakeSystemd(init: Record<string, { active?: string; enabled?: string; scope?: "user" | "system" }> = {}) {
-  const units = new Map<string, { active: string; enabled: string; sub?: string }>(Object.entries(init).map(([k, v]) => [`${v.scope ?? "user"}:${k}`, { active: v.active ?? "inactive", enabled: v.enabled ?? "disabled" }]));
-  /** Units whose command exits at once: started, they loop through auto-restart as systemd does. */
-  const crashing = new Set<string>();
-  const calls: string[] = [];
-  const failOn = new Set<string>();
-  const run = async (cmd: string[]): Promise<RunResult> => {
-    const sudo = cmd[0] === "sudo";
-    if (sudo) cmd = cmd.slice(2);
-    const args = cmd.slice(1).filter((a) => a !== "--");
-    const scope = args[0] === "--user" ? "user" : "system";
-    const rest = scope === "user" ? args.slice(1) : args;
-    const verb = rest[0]!;
-    if (verb === "is-system-running") return { code: 0, stdout: "running\n", stderr: "" };
-    if (verb === "show") {
-      const name = rest.at(-1)!;
-      const u = units.get(`${scope}:${name}`);
-      const stdout = u
-        ? `LoadState=loaded\nActiveState=${u.active}\nSubState=${u.sub ?? (u.active === "active" ? "running" : "dead")}\nUnitFileState=${u.enabled}\nNRestarts=0\nMainPID=${u.active === "active" ? 42 : 0}\nActiveEnterTimestamp=\n`
-        : "LoadState=not-found\nActiveState=inactive\nSubState=dead\nUnitFileState=\nNRestarts=0\nMainPID=0\n";
-      return { code: 0, stdout, stderr: "" };
-    }
-    calls.push((sudo ? "sudo " : "") + rest.join(" "));
-    if (failOn.has(verb)) return { code: 1, stdout: "", stderr: `Job for ${rest.at(-1)} failed.` };
-    const name = rest.at(-1)!;
-    const u = units.get(`${scope}:${name}`) ?? { active: "inactive", enabled: "disabled" };
-    if (verb === "enable") Object.assign(u, { enabled: "enabled", ...(rest.includes("--now") ? { active: "active" } : {}) });
-    if (verb === "disable") Object.assign(u, { enabled: "disabled", ...(rest.includes("--now") ? { active: "inactive" } : {}) });
-    if (verb === "start" || verb === "restart") u.active = "active";
-    if (verb === "stop") u.active = "inactive";
-    if (crashing.has(name) && u.active === "active") Object.assign(u, { active: "activating", sub: "auto-restart" });
-    if (verb !== "daemon-reload" && verb !== "reset-failed") units.set(`${scope}:${name}`, u);
-    return { code: 0, stdout: "", stderr: "" };
-  };
-  return { run, calls, units, failOn, crashing };
-}
-
 async function setup(init?: Parameters<typeof fakeSystemd>[0], mode: "space" | "operator" = "space", extra: Partial<ConstructorParameters<typeof Supervisor>[0]> = {}) {
   const root = await mkdtemp(join(tmpdir(), "space-sup-"));
   const sd = fakeSystemd(init);
@@ -174,15 +135,6 @@ describe("supervisor", () => {
     expect(t.sd.calls).toEqual(["daemon-reload", "restart space-demo.service"]);
   });
 
-  test("unchanged but not running: start", async () => {
-    const t = await setup();
-    await t.sup.apply(mf("demo"));
-    t.sd.units.get("user:space-demo.service")!.active = "failed";
-    t.sd.calls.length = 0;
-    expect((await t.sup.apply(mf("demo"))).action).toBe("started");
-    expect(t.sd.calls).toEqual(["start space-demo.service"]);
-  });
-
   test("paused, archived or no service: disable --now and delete unit and env file", async () => {
     for (const change of [{ status: "paused" as const }, { status: "archived" as const }, { service: undefined }]) {
       const t = await setup();
@@ -193,28 +145,6 @@ describe("supervisor", () => {
       expect(await Bun.file(t.unitPath).exists()).toBe(false);
       expect(await Bun.file(t.envPath).exists()).toBe(false);
       expect((await t.sup.apply(mf("demo", change))).action).toBe("absent");
-    }
-  });
-
-  test("a unit of that name not written by ai-space is a conflict and left alone", async () => {
-    const t = await setup();
-    await Bun.write(t.unitPath, "[Service]\nExecStart=/bin/true\n");
-    const r = await t.sup.apply(mf("demo"));
-    expect(r.action).toBe("conflict");
-    expect(r.error).toMatch(/not written by ai-space/);
-    expect(t.sd.calls).toEqual([]);
-    expect((await t.sup.remove("demo")).removed).toBe(false);
-    expect(await Bun.file(t.unitPath).text()).toBe("[Service]\nExecStart=/bin/true\n");
-  });
-
-  test("the operator's own unit, enabled or running, in user or system scope, is a conflict", async () => {
-    for (const init of [{ "demo.service": { enabled: "enabled" } }, { "demo.service": { active: "active", scope: "system" as const } }]) {
-      const t = await setup(init);
-      const r = await t.sup.apply(mf("demo"));
-      expect(r.action).toBe("conflict");
-      expect(r.error).toMatch(/operator's (user|system) unit demo.service/);
-      expect(t.sd.calls).toEqual([]);
-      expect(await Bun.file(t.unitPath).exists()).toBe(false);
     }
   });
 

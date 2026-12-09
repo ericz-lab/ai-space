@@ -10,21 +10,30 @@ import {
   type Quality,
   type RecentRow,
   type Scale,
+  type SourceKind,
+  type SourceRef,
   QUALITIES,
   SCALES,
   SPECIAL_KEYS,
   connectable,
+  cursorCss,
+  displayHint,
   encoderName,
   fmtRate,
+  macProgram,
   offersLock,
   osOf,
   pictureSize,
   reasonKey,
+  sameSource,
+  sortWindows,
+  sourceKinds,
   stateKey,
   stateTone,
   whereKey,
 } from "./desktop-rules.ts";
 import { type Key, useLang } from "./i18n.ts";
+import { EmptyState, Loading, Notice, Spinner } from "./States.tsx";
 
 // The Desktop window's drawing, driven by props only (Desktop.tsx owns the data, the sockets and the
 // player; desktop-preview.tsx feeds the same components fixtures): the home with the machine cards
@@ -37,6 +46,7 @@ const ENABLE_LINE = "SPACE_DESKTOP_ENABLED=1";
 const UNLOCK_LINE = "SPACE_DESKTOP_UNLOCK=1";
 const QUALITY_KEY: Record<Quality, [Key, Key]> = {
   auto: ["desk.q.auto", "desk.qh.auto"],
+  full: ["desk.q.full", "desk.qh.full"],
   sharp: ["desk.q.sharp", "desk.qh.sharp"],
   balanced: ["desk.q.balanced", "desk.qh.balanced"],
   smooth: ["desk.q.smooth", "desk.qh.smooth"],
@@ -47,11 +57,12 @@ const SCALE_KEY: Record<Scale, Key> = { fit: "desk.scale.fit", fill: "desk.scale
 
 type ItemKind = "radio" | "check" | "action";
 
-function MenuItem({ kind, checked, label, hint, disabled, onSelect }: { kind: ItemKind; checked?: boolean; label: string; hint?: string; disabled?: boolean; onSelect: () => void }) {
+function MenuItem({ kind, checked, label, hint, disabled, title, onSelect }: { kind: ItemKind; checked?: boolean; label: string; hint?: string; disabled?: boolean; title?: string; onSelect: () => void }) {
   return (
     <button
       type="button"
       className="desk-mi"
+      title={title}
       role={kind === "radio" ? "menuitemradio" : kind === "check" ? "menuitemcheckbox" : "menuitem"}
       aria-checked={kind === "action" ? undefined : !!checked}
       disabled={disabled}
@@ -126,7 +137,6 @@ export type HomeProps = {
   onPrefs: (machine: string, p: Prefs) => void;
   onConnect: (machine: string) => void;
   onRetry: () => void;
-  onClose: () => void;
   /** The preview opens a card's options or its "how to turn it on" from the start. */
   initialOptions?: string;
   initialHowTo?: string;
@@ -139,35 +149,15 @@ export function DesktopHome(p: HomeProps) {
   const none = p.machines !== null && !ms.some((m) => connectable(m.state));
   return (
     <div className="desk-home">
-      <div className="task-head desk-head">
-        <b>{t("desk.title")}</b>
-        <button type="button" className="chat-hbtn desk-x" aria-label={t("common.close")} title={t("common.close")} onClick={p.onClose}>
-          <Icon name="close" size={16} />
-        </button>
-      </div>
       <div className="desk-scroll">
         {p.error ? (
-          <div className="desk-banner err" role="alert">
-            <p>{t("desk.loadFailed", { why: p.error })}</p>
-            <button type="button" className="btn2" onClick={p.onRetry}>
-              {t("desk.retry")}
-            </button>
-          </div>
+          <Notice tone="danger" action={{ label: t("desk.retry"), onClick: p.onRetry }}>
+            {t("desk.loadFailed", { why: p.error })}
+          </Notice>
         ) : p.machines === null ? (
-          <div className="desk-loading" aria-busy="true">
-            <span className="desk-spin" aria-hidden="true" />
-            {t("common.loading")}
-          </div>
+          <Loading label={t("common.loading")} />
         ) : null}
-        {none && !p.error && (
-          <div className="desk-banner">
-            <OsGlyph os="unknown" size={28} />
-            <div>
-              <p className="desk-banner-title">{t("desk.empty1")}</p>
-              <p>{t("desk.empty2")}</p>
-            </div>
-          </div>
-        )}
+        {none && !p.error && <EmptyState icon={<OsGlyph os="unknown" size={28} />} title={t("desk.empty1")} hint={t("desk.empty2")} />}
         {ms.length > 0 && (
           <section className="desk-sec" aria-labelledby="desk-machines">
             <h3 className="desk-h" id="desk-machines">
@@ -213,7 +203,7 @@ export function DesktopHome(p: HomeProps) {
                 })}
               </ul>
             ) : (
-              <p className="desk-quiet">{t("desk.noRecent")}</p>
+              <EmptyState small title={t("desk.noRecent")} />
             )}
           </section>
         )}
@@ -230,6 +220,9 @@ function MachineCard({ view, prefs, onPrefs, onConnect, initialOptions, initialH
   const [copied, setCopied] = useState<string | null>(null);
   const optsBtn = useRef<HTMLButtonElement>(null);
   const can = connectable(state);
+  // This machine, seen from a panel on it: connecting would show the screen inside itself. Still possible
+  // (a second monitor, a test), just not the obvious action.
+  const here = !m.peer && st?.here === true;
   const where = whereKey(m);
   const qualities = st?.qualities?.length ? QUALITIES.filter((q) => st.qualities!.includes(q)) : [];
   const hostViewOnly = st?.viewOnly === true;
@@ -244,11 +237,11 @@ function MachineCard({ view, prefs, onPrefs, onConnect, initialOptions, initialH
   };
   return (
     <li
-      className={`desk-card${can ? " can" : ""}`}
+      className={`desk-card${can && !here ? " can" : ""}${here ? " here" : ""}`}
       data-state={state}
       onClick={(e) => {
-        // The card is one big target for Connect; its own controls keep their clicks.
-        if (can && !(e.target as HTMLElement).closest("button, summary, details, a, input, .desk-menu")) onConnect();
+        // The card is one big target for Connect; its own controls keep their clicks. Not for the screen being looked at.
+        if (can && !here && !(e.target as HTMLElement).closest("button, summary, details, a, input, .desk-menu")) onConnect();
       }}
     >
       <div className="desk-card-top">
@@ -284,6 +277,11 @@ function MachineCard({ view, prefs, onPrefs, onConnect, initialOptions, initialH
         {t(stateKey[state])}
         {can && (prefs.viewOnly || hostViewOnly) && <span className="desk-tag">{t("desk.viewOnly")}</span>}
       </p>
+      {here && can && (
+        <p className="desk-card-note desk-here">
+          <b>{t("desk.here")}</b> {t("desk.hereHint")}
+        </p>
+      )}
       {state === "lockedManual" && <p className="desk-card-note">{t("desk.lockedHint")}</p>}
       {state === "unsupported" && <p className="desk-card-note">{t("desk.unsupportedText")}</p>}
       {state === "off" && (
@@ -303,7 +301,7 @@ function MachineCard({ view, prefs, onPrefs, onConnect, initialOptions, initialH
           ))}
           {st?.platform === "darwin" && (
             <>
-              <p>{t("desk.howToMacGrant")}</p>
+              <p>{t("desk.howToMacGrant", { program: macProgram(st) })}</p>
               <p>{t("desk.howToMacSwift")}</p>
             </>
           )}
@@ -321,8 +319,8 @@ function MachineCard({ view, prefs, onPrefs, onConnect, initialOptions, initialH
       )}
       {can && (
         <div className="desk-card-foot">
-          <button type="button" className="btn2 primary desk-connect" onClick={onConnect} aria-label={t("desk.connectTo", { name: m.name })}>
-            {t("desk.connect")}
+          <button type="button" className={`btn2${here ? "" : " primary"} desk-connect`} onClick={onConnect} aria-label={t("desk.connectTo", { name: m.name })}>
+            {here ? t("desk.connectAnyway") : t("desk.connect")}
           </button>
         </div>
       )}
@@ -334,6 +332,8 @@ function MachineCard({ view, prefs, onPrefs, onConnect, initialOptions, initialH
 
 export type Overlay = { kind: "connecting"; waiting: boolean; slow: boolean } | { kind: "closed"; reason?: string } | { kind: "pass"; error?: string } | null;
 export type MenuName = "display" | "keyboard";
+/** A view inside the Display menu: the list of the host's windows. */
+export type SubMenu = "windows";
 
 export type SessionProps = {
   machine: MachineView;
@@ -341,6 +341,8 @@ export type SessionProps = {
   /** The picture's size (kept through a reconnection), null before the first one. */
   picture: { w: number; h: number } | null;
   canvasRef: RefObject<HTMLCanvasElement | null>;
+  /** The image the player moves to the host's pointer (docs/desktop.md#the-cursor). */
+  cursorRef?: RefObject<HTMLImageElement | null>;
   rootRef?: RefObject<HTMLDivElement | null>;
   prefs: Prefs;
   onPrefs: (p: Prefs) => void;
@@ -356,17 +358,21 @@ export type SessionProps = {
   onPass: (pass: string) => void;
   onQuality: (q: Quality) => void;
   onMode: (m: "video" | "pictures") => void;
+  /** Ask the host for its displays and windows; pick one (hosts that offer sources only). */
+  onSources: () => void;
+  onSource: (ref: SourceRef) => void;
   onCombo: (codes: string[]) => void;
   onPaste: () => void;
   onLock: () => void;
   onFullscreen: () => void;
   onDisconnect: () => void;
-  /** The preview opens a menu, collapses the bar or shows the canvas focused from the start. */
+  /** The preview opens a menu (and the windows' list in it), collapses the bar or shows the canvas focused from the start. */
   initialMenu?: MenuName;
+  initialSub?: SubMenu;
   initialCollapsed?: boolean;
 };
 
-/** A cursor of a small ring: the host draws its own pointer into the picture, so ours only marks the spot. */
+/** A cursor of a small ring, for a host that draws its own pointer into the picture: ours only marks the spot. */
 const DOT_CURSOR = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><circle cx="6" cy="6" r="3.2" fill="#fff" stroke="#000" stroke-opacity=".55" stroke-width="1.4"/></svg>')}") 6 6, crosshair`;
 
 export function DesktopSession(p: SessionProps) {
@@ -428,20 +434,32 @@ export function DesktopSession(p: SessionProps) {
   const showPicture = !!pic && (!!info?.drawn || p.reconnecting || p.overlay?.kind === "closed");
   const name = p.machine.machine.name;
   const where = whereKey(p.machine.machine) ?? (info?.path === "channel" || p.machine.machine.peer ? "desk.where.hub" : undefined);
+  const frameW = info?.frameWidth ?? info?.width;
+  const frameH = info?.frameHeight ?? info?.height;
+  // The screen's own size, then what arrives when the host scaled it: "2880×1800 → 1920×1200".
+  const scaledFrom = info?.sourceWidth && info.sourceHeight && (info.sourceWidth !== frameW || info.sourceHeight !== frameH) ? `${info.sourceWidth}×${info.sourceHeight} → ` : "";
+  // What the viewer draws per second, measured here; the host's count of frames sent until the first measure.
+  const fps = info?.drawnFps ?? info?.fps;
   const chip =
     p.prefs.stats && open && info.mode
       ? [
-          (info.frameWidth ?? info.width) ? `${info.frameWidth ?? info.width}×${info.frameHeight ?? info.height}` : "",
+          frameW ? `${scaledFrom}${frameW}×${frameH}` : "",
+          info.quality ? t(QUALITY_KEY[info.quality][0]) : "",
           [info.mode === "video" ? t("desk.video") : t("desk.pictures"), info.mode === "video" ? encoderName(info.encoder) : "JPEG"].filter(Boolean).join(" "),
-          info.fps !== undefined ? `${info.fps} fps` : "",
+          fps !== undefined ? `${fps} fps` : "",
           info.kbps !== undefined ? fmtRate(info.kbps) : "",
           typeof info.delayMs === "number" ? t("desk.delay", { ms: info.delayMs }) : "",
           where ? t(where) : "",
+          // Which path the frames take, as the host said it; only where the host offered the UDP path.
+          info.via === "udp" ? t("desk.via.udp", { route: info.udpRoute ?? "" }).trim() : info.viaReason ? t("desk.via.wsWhy", { why: info.viaReason }) : "",
         ]
           .filter(Boolean)
           .join(" · ")
       : "";
   const hint = inputAllowed && !!info?.drawn && !focused && !p.overlay && !menu;
+  // The host's own pointer shape at the viewer's pointer, sized as the picture shows it; the ring until
+  // the first shape comes, and for a host that draws the pointer into the picture.
+  const cursor = inputAllowed ? (info.shape && info.width && size ? cursorCss(info.shape, size.w / info.width) : DOT_CURSOR) : undefined;
 
   return (
     <div ref={rootRef} className={`desk-session${p.fullscreen ? " fs" : ""}`} onPointerMove={onPointerMove}>
@@ -449,12 +467,13 @@ export function DesktopSession(p: SessionProps) {
         <canvas
           ref={p.canvasRef}
           className={`desk-canvas${showPicture ? "" : " hidden"}${inputAllowed ? " input" : ""}${focused ? " focused" : ""}`}
-          style={size ? { width: `${size.w}px`, height: `${size.h}px`, ...(inputAllowed ? { cursor: DOT_CURSOR } : {}) } : undefined}
+          style={size ? { width: `${size.w}px`, height: `${size.h}px`, ...(cursor ? { cursor } : {}) } : undefined}
           tabIndex={0}
           aria-label={t("desk.screenOf", { name })}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
         />
+        <img ref={p.cursorRef} className="desk-cursor" alt="" aria-hidden="true" draggable={false} />
       </div>
       {!p.overlay && (open || p.reconnecting) && (
         <DesktopToolbar
@@ -463,6 +482,8 @@ export function DesktopSession(p: SessionProps) {
           prefs={p.prefs}
           onPrefs={p.onPrefs}
           qualities={p.machine.status?.qualities}
+          sourceKinds={sourceKinds(p.machine.status)}
+          program={macProgram(p.machine.status)}
           offerMeta={p.offerMeta}
           menu={menu}
           setMenu={setMenu}
@@ -471,8 +492,11 @@ export function DesktopSession(p: SessionProps) {
           reconnecting={p.reconnecting}
           canLock={offersLock(p.machine.status)}
           initialCollapsed={p.initialCollapsed}
+          initialSub={p.initialSub}
           onQuality={p.onQuality}
           onMode={p.onMode}
+          onSources={p.onSources}
+          onSource={p.onSource}
           onCombo={p.onCombo}
           onPaste={p.onPaste}
           onLock={p.onLock}
@@ -486,7 +510,7 @@ export function DesktopSession(p: SessionProps) {
           {p.toast && <p className="desk-chip">{p.toast}</p>}
           {p.reconnecting && (
             <p className="desk-chip">
-              <span className="desk-spin sm" aria-hidden="true" />
+              <Spinner size="sm" />
               {t("desk.reconnecting")}
             </p>
           )}
@@ -505,7 +529,7 @@ function SessionCard({ overlay, name, onCancel, onReconnect, onBack, onPass }: {
     return (
       <div className="desk-card-wrap">
         <div className="desk-sheet" role="status" aria-live="polite">
-          <span className="desk-spin lg" aria-hidden="true" />
+          <Spinner size="lg" className="desk-spin" />
           <b className="desk-sheet-name">{name}</b>
           <p>{overlay.waiting ? t("desk.waiting") : t("desk.connecting")}</p>
           {overlay.slow && <p className="desk-sheet-hint">{t("desk.firstTime", { name })}</p>}
@@ -560,7 +584,7 @@ function SessionCard({ overlay, name, onCancel, onReconnect, onBack, onPass }: {
         </b>
         <p>{t("desk.passphraseHint", { name })}</p>
         {overlay.error && <p className="desk-sheet-err">{reasonKey(overlay.error).detail ?? t(reasonKey(overlay.error).key)}</p>}
-        <input className="desk-pass" type="password" autoComplete="off" autoFocus value={pass} placeholder={t("desk.passphrase")} aria-label={t("desk.passphrase")} onChange={(e) => setPass(e.target.value)} />
+        <input className="field desk-pass" type="password" autoComplete="off" autoFocus value={pass} placeholder={t("desk.passphrase")} aria-label={t("desk.passphrase")} onChange={(e) => setPass(e.target.value)} />
         <div className="desk-sheet-actions">
           <button type="button" className="btn2" onClick={onBack}>
             {t("desk.cancel")}
@@ -582,6 +606,10 @@ type ToolbarProps = {
   prefs: Prefs;
   onPrefs: (p: Prefs) => void;
   qualities?: Quality[];
+  /** The kinds of source the host offers; empty: no Source group. */
+  sourceKinds: SourceKind[];
+  /** The Mac's program that needs Screen Recording, for the windows' empty state. */
+  program: string;
   offerMeta: boolean;
   menu: MenuName | null;
   setMenu: (m: MenuName | null) => void;
@@ -591,8 +619,11 @@ type ToolbarProps = {
   /** The host can lock its screen (`offersLock`); without it the lock button is not shown. */
   canLock?: boolean;
   initialCollapsed?: boolean;
+  initialSub?: SubMenu;
   onQuality: (q: Quality) => void;
   onMode: (m: "video" | "pictures") => void;
+  onSources: () => void;
+  onSource: (ref: SourceRef) => void;
   onCombo: (codes: string[]) => void;
   onPaste: () => void;
   onLock: () => void;
@@ -632,6 +663,7 @@ export function DesktopToolbar(p: ToolbarProps) {
   const keysBtn = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const [sub, setSub] = useState<SubMenu | null>(p.initialSub ?? null);
   const info = p.info;
   // The host says whether it takes input in `ready` (which also sets the mode), not when the socket opens:
   // between the two (a reconnect, a screen being unlocked) nothing is known yet, so nothing is claimed.
@@ -640,6 +672,17 @@ export function DesktopToolbar(p: ToolbarProps) {
   const viewOnly = p.prefs.viewOnly || hostViewOnly;
   const inputAllowed = open && !viewOnly;
   const anchor = p.menu === "display" ? displayBtn : keysBtn;
+
+  // Opening the Display menu asks the host for its sources (the menu shows the last list meanwhile);
+  // a menu that closes leaves the windows' list.
+  useEffect(() => {
+    if (p.menu === "display" && p.sourceKinds.length) p.onSources();
+    if (p.menu !== "display") setSub(null);
+  }, [p.menu]);
+  // The windows' list and the way back take the focus as the main view did.
+  useEffect(() => {
+    if (p.menu) menuRef.current?.querySelector<HTMLElement>("[role^=menuitem]:not(:disabled)")?.focus({ preventScroll: true });
+  }, [sub]);
 
   // The menu hangs under its button, kept inside the window; it lives outside the pill, which may scroll sideways.
   useLayoutEffect(() => {
@@ -656,7 +699,7 @@ export function DesktopToolbar(p: ToolbarProps) {
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [p.menu]);
+  }, [p.menu, sub]);
 
   const toggle = (m: MenuName) => p.setMenu(p.menu === m ? null : m);
   const pick = (fn: () => void, close = true) => () => {
@@ -664,7 +707,13 @@ export function DesktopToolbar(p: ToolbarProps) {
     if (close) p.setMenu(null);
   };
   const modes = info?.modes ?? [];
-  const qualities = p.qualities?.length ? QUALITIES.filter((q) => p.qualities!.includes(q)) : [];
+  // The host's list, and the session's own quality where the host did not list it (a remembered `full`
+  // on a host that learns its screen's size from its first session).
+  const qualities = p.qualities?.length ? QUALITIES.filter((q) => p.qualities!.includes(q) || q === info?.quality) : [];
+  const list = info?.sources;
+  const windows = list?.windows ? sortWindows(list.windows) : undefined;
+  const curWindow = info?.source?.window !== undefined ? list?.windows?.find((w) => w.id === info.source!.window) : undefined;
+  const pickSource = (ref: SourceRef) => pick(() => !sameSource(info?.source, ref) && p.onSource(ref));
   const tone = p.reconnecting ? "warn" : open ? "ok" : "idle";
 
   if (collapsed)
@@ -707,8 +756,66 @@ export function DesktopToolbar(p: ToolbarProps) {
       </div>
       {p.menu && (
         <MenuPanel key={p.menu} label={p.menu === "display" ? t("desk.display") : t("desk.keyboard")} anchor={anchor} onClose={() => p.setMenu(null)} panelRef={menuRef} className="desk-bar-menu" style={pos ? { left: pos.left, top: pos.top } : { left: -9999, top: 0 }}>
-          {p.menu === "display" ? (
+          {p.menu === "display" && sub === "windows" ? (
+            <div className="desk-src">
+              <MenuItem kind="action" label={t("desk.src.back")} onSelect={() => setSub(null)} />
+              <div className="desk-msep" role="separator" />
+              <MenuGroup label={t("desk.src.windowsTitle")}>
+                {!windows ? (
+                  <p className="desk-src-note" role="status">
+                    <span className="desk-spin sm" aria-hidden="true" />
+                    {t("desk.src.loading")}
+                  </p>
+                ) : windows.length ? (
+                  <div className="desk-src-list">
+                    {windows.map((w) => (
+                      <MenuItem key={w.id} kind="radio" checked={sameSource(info?.source, { window: w.id })} label={w.app || t("desk.src.untitled")} hint={w.title || t("desk.src.untitled")} title={w.title ? `${w.app} — ${w.title}` : w.app} onSelect={pickSource({ window: w.id })} />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="desk-src-note">{list?.windowsNeed === "screen" ? t("desk.src.needScreen", { program: p.program }) : list?.windowsError ? t("desk.src.listFailed", { why: list.windowsError }) : t("desk.src.noWindows")}</p>
+                )}
+              </MenuGroup>
+            </div>
+          ) : p.menu === "display" ? (
             <>
+              {p.sourceKinds.length > 0 && (
+                <div className="desk-src">
+                  <MenuGroup label={t("desk.source")}>
+                    {list ? (
+                      list.displays.map((d) => (
+                        <MenuItem
+                          key={d.id}
+                          kind="radio"
+                          checked={sameSource(info?.source, { display: d.id })}
+                          label={d.name}
+                          title={d.name}
+                          hint={[displayHint(d), d.main ? t("desk.src.main") : ""].filter(Boolean).join(" · ")}
+                          onSelect={pickSource({ display: d.id })}
+                        />
+                      ))
+                    ) : (
+                      <p className="desk-src-note" role="status">
+                        <span className="desk-spin sm" aria-hidden="true" />
+                        {t("desk.src.loading")}
+                      </p>
+                    )}
+                    {p.sourceKinds.includes("windows") && (
+                      <MenuItem
+                        kind="radio"
+                        checked={info?.source?.window !== undefined}
+                        label={t("desk.src.windows")}
+                        hint={curWindow ? [curWindow.app, curWindow.title].filter(Boolean).join(" — ") : t("desk.src.windowsHint")}
+                        onSelect={() => {
+                          // Each time it opens: the list as it is now.
+                          p.onSources();
+                          setSub("windows");
+                        }}
+                      />
+                    )}
+                  </MenuGroup>
+                </div>
+              )}
               <MenuGroup label={t("desk.scale")}>
                 {SCALES.map((s) => (
                   <MenuItem key={s} kind="radio" checked={p.prefs.scale === s} label={t(SCALE_KEY[s])} onSelect={pick(() => p.onPrefs({ ...p.prefs, scale: s }))} />

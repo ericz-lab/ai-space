@@ -1,5 +1,6 @@
 import type { CallView, PeerLedger, PeerLedgerSource, UsageReport } from "../model/index.ts";
 import type { Window } from "../model/types.ts";
+import { fieldsOrNull } from "../decode.ts";
 import { httpError } from "./client.ts";
 import type { PeerHub } from "./hub.ts";
 
@@ -56,7 +57,7 @@ export class PeerLedgers implements PeerLedgerSource {
           if (r.status === 404) return fallback("this peer runs an older ai-space without the ledger route");
           if (r.status === 401 || r.status === 403) return fallback("token rejected");
           if (!r.ok) return fallback(await httpError(r));
-          const j = (await r.json()) as { ok?: boolean; name?: unknown; error?: unknown };
+          const j = fieldsOrNull(await r.json());
           if (j?.ok !== true) return fallback(typeof j?.error === "string" ? j.error : "not a ledger");
           const data = parse(j);
           if (data === undefined) return fallback("not a ledger");

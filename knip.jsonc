@@ -1,0 +1,53 @@
+{
+  // `bun run deadcode`: unused files, exports, types and dependencies (knip, run by Bun).
+  // An export kept on purpose with no caller in this repository (a shape apps or docs name) carries
+  // `/** @public ... */` with the reason; knip leaves those alone.
+  "$schema": "./node_modules/knip/schema-jsonc.json",
+  // An export its own file uses is not dead, only wider than it needs to be: not reported.
+  "ignoreExportsUsedInFile": true,
+  // System tools the package scripts call (the iPhone project generator).
+  "ignoreBinaries": ["xcodegen"],
+  "workspaces": {
+    ".": {
+      // src/index.ts, the package.json scripts (previews, pilot, prices, release, deploy, control-space)
+      // and the test files are found by knip itself; these are the entries it cannot see.
+      "entry": [
+        // Browser bundles: the panel (index.html's script) and the scripts Bun.build bundles at run time.
+        "src/web/main.tsx",
+        "src/web/chat-widget/widget.ts",
+        "src/web/feedback-widget/widget.ts",
+        "src/web/desktop-preview-client.tsx",
+        "src/web/widget-preview-client.tsx",
+        // W-Pages' page (src/web/pages/index.html's script) and its kinds' public pages, bundled at run time.
+        "src/web/pages/app.ts",
+        "src/web/pages/kinds/*/public.ts",
+        // Programs started by path: the Windows terminal helper, and the stand-ins tests spawn.
+        "src/space/terminal/conpty_helper.ts",
+        "src/space/desktop/fake_helper.ts",
+        "src/space/runtimes/testing-codex-stream.ts",
+        "scripts/fixtures/home-probe.ts",
+        "release/*.ts",
+        "scripts/*.ts",
+        "deploy/**/*.ts",
+        // Shared skills' scripts and the app templates, run or copied in an app's workspace.
+        "skills/**/*.ts",
+        ".claude/skills/**/*.ts"
+      ],
+      "project": ["**/*.{ts,tsx}", ".claude/skills/**/*.ts", "!mobile/**"]
+    },
+    // The desktop client imports the panel and the Server's shared modules: every one of its files is an
+    // entry, so what it uses counts here. Its own dead code is not checked yet.
+    "desktop/electron": {
+      "entry": ["**/*.{ts,tsx}"],
+      "project": ["**/*.{ts,tsx}"],
+      // build.ts resolves the panel's packages from this folder (they are bundled into the client).
+      // `marked` has no importer at all: left for a change to the client, which owns its lockfile.
+      // `electron` is the binary of the package of that name.
+      "ignoreDependencies": ["@xterm/addon-fit", "@xterm/xterm", "croner", "marked"],
+      "ignoreBinaries": ["electron"]
+    }
+  },
+  "ignoreIssues": {
+    "desktop/electron/**": ["duplicates"]
+  }
+}

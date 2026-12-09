@@ -1,4 +1,5 @@
 import type { RunRegistry } from "../agents/runs.ts";
+import { decode, decodeValue, lenient, nullable, object, string } from "../decode.ts";
 import { finalText } from "./prompt.ts";
 import type { FixerPort, RunEnd } from "./service.ts";
 import type { ModelChoice } from "./types.ts";
@@ -23,6 +24,11 @@ export function fixerModels(agents: readonly { id: string; modelOptions?: readon
   return fixer?.modelOptions?.filter((o) => !o.unavailable).map(({ value, runtime, tier, model }) => ({ value, runtime, tier, model }));
 }
 
+/** An error answer's message, when it has one. */
+const errorAnswer = object({ error: lenient(string) });
+/** A peer's run, polled for its end: a field of another shape reads as not there. */
+const runAnswer = object({ run: lenient(object({ status: lenient(string), error: lenient(nullable(string)) })) });
+
 type ChatHandler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 type PeerRequest = (path: string, init?: RequestInit & { headers?: Record<string, string> }) => Promise<Response>;
 
@@ -33,7 +39,7 @@ async function runIdOf(res: Response): Promise<string> {
     const text = await res.text().catch(() => "");
     let msg = text;
     try {
-      msg = (JSON.parse(text) as { error?: string }).error ?? text;
+      msg = decode(text, errorAnswer, "chat answer").error ?? text;
     } catch { /* plain text */ }
     throw new Error(msg.slice(0, 300) || `HTTP ${res.status}`);
   }
@@ -100,7 +106,7 @@ export function peerFixer(peer: (name: string) => PeerRequest | undefined, opts:
           const res = await req(machine)(`${base}/runs/${encodeURIComponent(runId)}`);
           if (res.status === 404) return { status: "error", error: "the peer no longer has the run", text: "" };
           if (!res.ok) continue;
-          const d = (await res.json()) as { run?: { status?: string; error?: string | null } };
+          const d = decodeValue(await res.json(), runAnswer, `run ${runId} on ${machine}`);
           status = d.run?.status ?? "running";
           error = d.run?.error ?? null;
         } catch {

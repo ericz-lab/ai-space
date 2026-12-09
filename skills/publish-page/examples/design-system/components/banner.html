@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Banner</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  .banner { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md);
+    background: var(--color-surface); box-shadow: inset 3px 0 0 var(--tone), 0 0 0 1px var(--color-border); font: var(--text-small); }
+  .banner b { font-weight: 600; }
+  .banner .ic { color: var(--tone); }
+  .banner .act { margin-left: auto; color: var(--color-accent); font-weight: 500; white-space: nowrap; }
+  .ok { --tone: var(--color-success); }
+  .warn { --tone: var(--color-warning); }
+  .bad { --tone: var(--color-danger); }
+</style>
+</head>
+<body>
+<div class="stack" style="gap: var(--space-3)">
+  <div class="banner ok"><svg class="ic" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg><span><b>Synced.</b> Everything is saved on 3 devices.</span></div>
+  <div class="banner warn"><svg class="ic" viewBox="0 0 24 24"><path d="M12 8v5M12 16.5v.5"/><circle cx="12" cy="12" r="9"/></svg><span><b>You're offline.</b> 2 changes will sync when you're back.</span><span class="act">Details</span></div>
+  <div class="banner bad"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg><span><b>保存失败。</b>这条笔记太大了，拆成两条再试。</span><span class="act">重试</span></div>
+</div>
+</body>
+</html>

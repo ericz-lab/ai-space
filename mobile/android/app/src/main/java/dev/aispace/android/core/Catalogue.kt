@@ -15,6 +15,8 @@ data class CatalogApp(
     val id: String,
     val name: String,
     val peer: String? = null,
+    /** Set for a package another Space shares over a connection: used here, managed only there. */
+    val connection: String? = null,
     val stale: Boolean? = null,
     val title: String,
     val description: String? = null,
@@ -38,6 +40,7 @@ data class CatalogApp(
                 id = o.str("id") ?: return null,
                 name = o.str("name") ?: return null,
                 peer = o.str("peer"),
+                connection = o.str("connection"),
                 stale = o.bool("stale"),
                 title = o.str("title") ?: return null,
                 description = o.str("description"),
@@ -73,7 +76,47 @@ data class CatalogWidget(
     val asOf: String? = null,
     val staleAfterMs: Double? = null,
     val error: String? = null,
+    /** Read-only switches between sets of blocks (2 to 4); see [cardViews]. */
+    val views: List<WidgetViewDef>? = null,
+    /** The card's own write-back controls; see [cardActions]. */
+    val actions: List<WidgetAction>? = null,
+    /** The stepless layout's frame the operator gave the card; absent = drawn from `size`. */
+    val frame: WidgetFrame? = null,
 ) {
+    /** The card's views when it has at least two usable ones (2 to 4, unique ids), else null. */
+    val cardViews: List<WidgetViewDef>?
+        get() {
+            if (ok == false) return null
+            val unique = views.orEmpty().distinctBy { it.id }.take(WidgetAction.MAX_VIEWS)
+            return if (unique.size >= 2) unique else null
+        }
+
+    /** The card's own controls (at most three, one `input`), for a widget of this Space only: a peer's has none. */
+    val cardActions: List<WidgetAction>
+        get() {
+            if (ok == false || peer != null) return emptyList()
+            val out = ArrayList<WidgetAction>()
+            var input = false
+            for (a in actions.orEmpty()) {
+                if (!a.kind.onCard || out.size >= WidgetAction.MAX_CARD_ACTIONS || out.any { it.id == a.id }) continue
+                if (a.kind == WidgetAction.Kind.input) {
+                    if (input) continue
+                    input = true
+                }
+                out.add(a)
+            }
+            return out
+        }
+
+    /** Every action id the payload declares, card and blocks, in every view: only these are sent. */
+    val declaredActions: Set<String>
+        get() {
+            if (peer != null) return emptySet()
+            val ids = cardActions.map { it.id }.toMutableSet()
+            for (b in blocks.orEmpty() + cardViews.orEmpty().flatMap { it.blocks }) b.action?.let { ids.add(it.id) }
+            return ids
+        }
+
     data class Item(val text: String, val url: String? = null, val time: String? = null) {
         companion object : JsonReader<Item> {
             override fun from(o: JSONObject): Item? {
@@ -104,6 +147,9 @@ data class CatalogWidget(
                 asOf = o.str("asOf"),
                 staleAfterMs = o.dbl("staleAfterMs"),
                 error = o.str("error"),
+                views = o.arr("views")?.let { Json.lossy(it, WidgetViewDef) },
+                actions = o.arr("actions")?.let { Json.lossy(it, WidgetAction) },
+                frame = o.obj("frame")?.let { WidgetFrame.from(it) },
             )
         }
     }
@@ -142,7 +188,10 @@ data class PeerStatus(
 
 /** What kind of thing a catalogue entry is; the name is the prefix of the panel's entry key. */
 enum class EntryKind {
-    app, agent, widget
+    app, agent, widget,
+
+    /** One of the panel's own tiles (`builtin:<id>`, [Builtins]): a page of the Space this client draws. */
+    builtin,
 }
 
 /** Whether an entry can be expected to answer. */
@@ -166,6 +215,24 @@ enum class Reach {
     paused,
 }
 
+/** What the chat needs of an agent: its app and name, the runtime a new chat starts on, the runtime/tier choices. */
+data class AgentFacts(
+    val app: String,
+    val name: String,
+    val runtime: String? = null,
+    /** null on an older peer's app agent: the chat offers the shared Claude models. */
+    val modelOptions: List<ModelChoice>? = null,
+)
+
+/** What an app's uninstall touches (src/web/AppForms.tsx `UninstallForm`). */
+data class AppFacts(
+    val name: String,
+    /** Set for a package another Space shares: this Space cannot uninstall it. */
+    val connection: String? = null,
+    val servicePort: Int? = null,
+    val manifestOnly: Boolean = false,
+)
+
 /**
  * One app, agent or widget, keyed the way the panel keys it (`app:<id>`, `agent:<id>`,
  * `widget:<id>`, peer prefix included), so a pin survives a title change.
@@ -185,6 +252,10 @@ data class CatalogueEntry(
     val reach: Reach,
     /** An agent's app icon (`appIcon`), which heads its chat cards; null for anything else. */
     val appIcon: String? = null,
+    /** An app's facts its uninstall dialog names: its name, service and how it is installed; null for anything else. */
+    val app: AppFacts? = null,
+    /** An agent's facts for its chat; null for anything else. */
+    val agent: AgentFacts? = null,
 ) {
     val id: String get() = key
     val key: String get() = "${kind.name}:$ref"
@@ -255,9 +326,11 @@ data class Catalogue(
     /** `SPACE_DOMAIN` when the Space routes app hostnames itself (docs/router.md). */
     val domain: String? = null,
     val fetchedAt: Instant = Times.distantPast,
+    /** The panel's own tiles this client draws ([Builtins]), with the Space's icons for them. */
+    val builtins: List<CatalogueEntry> = Builtins.entries(emptyMap()),
 ) {
     /** Every entry, each machine's variant of an agent included, for looking one up by its key. */
-    val entries: List<CatalogueEntry> get() = apps + agents + widgets.map { entry(it) }
+    val entries: List<CatalogueEntry> get() = apps + builtins + agents + widgets.map { entry(it) }
 
     /** The same agent on several machines, once ([AgentGroups]). */
     val agentGroups: List<AgentGroup> by lazy { AgentGroups.group(agents) }
@@ -317,6 +390,7 @@ data class Catalogue(
                 screens = screens,
                 domain = domain,
                 fetchedAt = payload.fetchedAt,
+                builtins = Builtins.entries(Builtins.icons(payload.apps)),
             )
         }
 
@@ -339,6 +413,7 @@ data class Catalogue(
             return CatalogueEntry(
                 kind = EntryKind.app, ref = a.id, title = a.title, detail = a.description, i18n = a.i18n,
                 icon = a.icon, peer = a.peer, link = a.url, reach = reach,
+                app = AppFacts(a.name, a.connection, a.service?.port, a.manifestOnly == true),
             )
         }
 
@@ -347,6 +422,7 @@ data class Catalogue(
             icon = a.avatar, peer = a.peer, link = null,
             reach = if (a.stale == true || (a.peer != null && a.peer in offlinePeers)) Reach.peerOffline else Reach.unknown,
             appIcon = a.appIcon,
+            agent = AgentFacts(a.app, a.name, a.runtime, a.modelOptions),
         )
 
         fun entry(w: CatalogWidget): CatalogueEntry = CatalogueEntry(

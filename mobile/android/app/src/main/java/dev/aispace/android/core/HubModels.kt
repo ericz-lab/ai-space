@@ -782,95 +782,6 @@ data class CapabilityApp(
     }
 }
 
-// Packages and connections (docs/app-packages.md)
-
-data class PackageApp(
-    val app: String,
-    val title: String? = null,
-    val version: String? = null,
-    val url: String? = null,
-    val page: Boolean? = null,
-    val state: String? = null,
-) {
-    val id: String get() = app
-
-    companion object : JsonReader<PackageApp> {
-        override fun from(o: JSONObject): PackageApp? {
-            return PackageApp(o.str("app") ?: return null, o.str("title"), o.str("version"), o.str("url"), o.bool("page"), o.str("state"))
-        }
-    }
-}
-
-data class PackageCatalogue(
-    val spaceId: String? = null,
-    val apps: List<PackageApp>? = null,
-    val remotes: List<Remote>? = null,
-) {
-    data class Remote(
-        val connectionId: String,
-        val spaceId: String? = null,
-        val available: Boolean? = null,
-        val apps: List<PackageApp>? = null,
-    ) {
-        val id: String get() = connectionId
-
-        companion object : JsonReader<Remote> {
-            override fun from(o: JSONObject): Remote? {
-                return Remote(
-                    o.str("connectionId") ?: return null, o.str("spaceId"), o.bool("available"),
-                    o.arr("apps")?.let { Json.lossy(it, PackageApp) },
-                )
-            }
-        }
-    }
-
-    companion object : JsonReader<PackageCatalogue> {
-        override fun from(o: JSONObject) = PackageCatalogue(
-            o.str("spaceId"), o.arr("apps")?.let { Json.lossy(it, PackageApp) }, o.arr("remotes")?.let { Json.lossy(it, Remote) },
-        )
-    }
-}
-
-/** A connection to another Space, and the apps this Space shares over it. */
-data class SpaceLink(
-    val id: String,
-    val remoteSpaceId: String? = null,
-    val direction: String? = null,
-    val url: String? = null,
-    val apps: List<String>? = null,
-    val enabled: Boolean? = null,
-    val connected: Boolean? = null,
-    /** The name this Space gives the other one, and the name the other one gives itself. */
-    val alias: String? = null,
-    val remoteName: String? = null,
-    val peer: Peer? = null,
-) {
-    /** How the other Space shows here as a peer. */
-    data class Peer(val name: String? = null, val state: String? = null)
-
-    /**
-     * What the other Space is called here, as the web panel names it: the alias, the name it
-     * gives itself, its peer name, or the start of its id.
-     */
-    val name: String
-        get() = listOf(alias, remoteName, peer?.name).firstNotNullOfOrNull { it?.trim()?.ifEmpty { null } }
-            ?: (remoteSpaceId ?: id).take(8)
-
-    companion object : JsonReader<SpaceLink> {
-        override fun from(o: JSONObject): SpaceLink? {
-            return SpaceLink(
-                o.str("id") ?: return null, o.str("remoteSpaceId"), o.str("direction"), o.str("url"),
-                o.strings("apps"), o.bool("enabled"), o.bool("connected"),
-                o.str("alias"), o.str("remoteName"), o.obj("peer")?.let { Peer(it.str("name"), it.str("state")) },
-            )
-        }
-
-        /** The name of the Space behind a catalogue's remote: its connection's, or the start of its id. */
-        fun name(remote: PackageCatalogue.Remote, links: List<SpaceLink>): String =
-            links.firstOrNull { it.id == remote.connectionId }?.name ?: (remote.spaceId ?: remote.connectionId).take(8)
-    }
-}
-
 // Inbox (docs/notify.md#inbox)
 
 data class InboxThread(
@@ -949,12 +860,14 @@ data class ChatSessionInfo(
     /** Milliseconds since 1970. */
     val ts: Double? = null,
     val model: String? = null,
+    /** The runtime the session ran on, when the Space says. */
+    val runtime: String? = null,
 ) {
     val id: String get() = sid
 
     companion object : JsonReader<ChatSessionInfo> {
         override fun from(o: JSONObject): ChatSessionInfo? {
-            return ChatSessionInfo(o.str("sid") ?: return null, o.str("title"), o.dbl("ts"), o.str("model"))
+            return ChatSessionInfo(o.str("sid") ?: return null, o.str("title"), o.dbl("ts"), o.str("model"), o.str("runtime"))
         }
     }
 }
@@ -1016,7 +929,7 @@ object HubFormat {
         if (n >= 1e9) return String.format(java.util.Locale.ROOT, "%.2fB", n / 1e9)
         if (n >= 1e6) return String.format(java.util.Locale.ROOT, if (n >= 1e7) "%.1fM" else "%.2fM", n / 1e6)
         if (n >= 1e3) return String.format(java.util.Locale.ROOT, if (n >= 1e4) "%.0fK" else "%.1fK", n / 1e3)
-        return n.toInt().toString()
+        return Nums.whole(n)?.toString() ?: "–"
     }
 
     fun cost(usd: Double?): String {
@@ -1028,15 +941,15 @@ object HubFormat {
 
     /** A whole number with the reader's grouping. */
     fun count(n: Double?, lang: String = Lang.current): String {
-        if (n == null) return "–"
-        return NumberFormat.getIntegerInstance(BlockFormat.locale(lang)).format(n.toLong())
+        val whole = Nums.whole(n) ?: return "–"
+        return NumberFormat.getIntegerInstance(BlockFormat.locale(lang)).format(whole)
     }
 
     /** A length of time in at most two units, in the reader's language; under a second in milliseconds. */
     fun duration(ms: Double?, lang: String = Lang.current): String {
-        if (ms == null) return "–"
-        if (ms < 1000) return "${roundHalfAway(Math.max(0.0, ms)).toLong()} ms"
-        var s = roundHalfAway(ms / 1000).toLong()
+        if (ms == null || !ms.isFinite()) return "–"
+        if (ms < 1000) return "${Nums.long(roundHalfAway(Math.max(0.0, ms)), 0)} ms"
+        var s = Nums.long(roundHalfAway(ms / 1000), 0)
         val d = s / 86400
         s %= 86400
         val h = s / 3600

@@ -1,7 +1,7 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import type { ChatStep } from "./chat-steps.ts";
-import { plainWords, isInterruptMark, steeredOrders, atMatches, delegateLabel, memberName, atQuery, boardCards, boardCounts, defaultTopic, elapsed, emptySeen, endedSplit, featuresOf, firstWords, isUnread, leadRuntime, liveKeys, markSeen, memberState, neighbourTopic, nextNeedsYou, orderDelegations, parseSeen, resolveSelection, resultLine, runningDelegations, searchTopics, SEEN_MAX, sendWhen, shortAgo, slashMatches, slashQuery, slashWithText, stepLine, topicGroups, topicLine, type TopicView } from "./orders-rules.ts";
+import { canFinish, groupLine, insertMention, mentionOptions, mentionQuery, searchGroups, type GroupMemberView, type GroupView, plainWords, isInterruptMark, steeredOrders, parseBrief, missingSays, atMatches, delegateLabel, memberName, atQuery, boardCards, boardCounts, defaultTopic, elapsed, emptySeen, endedSplit, featuresOf, firstWords, isUnread, leadRuntime, liveKeys, markSeen, memberState, neighbourTopic, nextNeedsYou, orderDelegations, parseSeen, resolveSelection, resultLine, runningDelegations, searchTopics, SEEN_MAX, sendWhen, shortAgo, slashMatches, slashQuery, slashWithText, stepLine, topicGroups, topicLine, type TopicView } from "./orders-rules.ts";
 
 let next = 0;
 const dlg = (over: Partial<DelegationView> = {}): DelegationView => ({
@@ -25,6 +25,18 @@ test("topics are grouped needs you, working, ended, most recently active first, 
   expect(groups.map((g) => [g.group, g.topics.map((tp) => tp.id)])).toEqual([["working", [4, 2]], ["ended", [3, 1]]]);
   expect(topicGroups([topic(5, "needs-you", "2026-12-01T08:00:00Z")])[0]!.group).toBe("needs");
   expect(topicGroups([])).toEqual([]);
+});
+
+test("Done is offered on a topic that waits for the person or failed, while nothing of it runs or asks", () => {
+  expect(canFinish(topic(1, "needs-you", "2026-12-01T10:00:00Z"), false)).toBe(true);
+  expect(canFinish(topic(1, "failed", "2026-12-01T10:00:00Z"), false)).toBe(true);
+  expect(canFinish(topic(1, "done", "2026-12-01T10:00:00Z"), false)).toBe(false);
+  expect(canFinish(topic(1, "working", "2026-12-01T10:00:00Z"), false)).toBe(false);
+  // The lead's turn still runs (an approval open), or the topic waits on an approval or a delegate.
+  expect(canFinish(topic(1, "needs-you", "2026-12-01T10:00:00Z"), true)).toBe(false);
+  expect(canFinish({ ...topic(1, "needs-you", "2026-12-01T10:00:00Z"), asking: ["Run rm"] }, false)).toBe(false);
+  expect(canFinish(topic(1, "needs-you", "2026-12-01T10:00:00Z", [dlg({ state: "waiting" })]), false)).toBe(false);
+  expect(canFinish(topic(1, "needs-you", "2026-12-01T10:00:00Z", [dlg({ state: "done" })]), false)).toBe(true);
 });
 
 test("a wide window opens the first topic that needs the person, else the first working one, else the most recent", () => {
@@ -177,6 +189,9 @@ test("the `/` commands depend on where the box is; `/cmd words` and `@` are read
   expect(slashMatches("/", where)).toEqual(["new", "plan", "model", "effort", "to", "queue", "schedule", "board", "settings", "help"]);
   expect(slashMatches("/", { inTopic: true, running: true, effort: false })).toEqual(["new", "plan", "model", "stop", "queue", "schedule", "rename", "archive", "board", "settings", "help"]);
   expect(slashMatches("/s", where)).toEqual(["schedule", "settings"]);
+  expect(slashMatches("/d", { inTopic: true, running: false, effort: false, canFinish: true })).toEqual(["done"]);
+  expect(slashMatches("/d", { inTopic: true, running: false, effort: false, canFinish: false })).toEqual([]);
+  expect(slashMatches("/d", { ...where, canFinish: true })).toEqual([]);
   expect(slashMatches("/zz", where)).toEqual([]);
   expect(slashQuery("/sch")).toBe("/sch");
   expect(slashQuery("/sch x")).toBeNull();
@@ -254,4 +269,64 @@ test("the runtime's stop marker is not the person's message", () => {
 test("a Markdown plan as a question reads as plain words", () => {
   expect(plainWords("# Plan: add a line\n\n## Context\nThe **request** is `x`.\n- one\n- two")).toBe("Plan: add a line Context The request is x. one two");
   expect(topicLine({ ...topic(1, "needs-you", "2026-12-01T10:00:00Z"), asking: ["# Plan ## Context more"] }, "en").text).toBe("Plan Context more");
+});
+
+test("a delegate's session: the brief under its header is the delegator's; a message without one is the person's", () => {
+  expect(parseBrief("〔Delegation #3 · from the Director〕\nGoal: fix the header.\nDone when: it shows.")).toEqual({ id: 3, from: "the Director", text: "Goal: fix the header.\nDone when: it shows." });
+  // A note the platform put first is left out.
+  expect(parseBrief("The page changed since your last turn.\n\n〔Delegation #12 · from space/director〕\nGo on")).toEqual({ id: 12, from: "space/director", text: "Go on" });
+  expect(parseBrief("please also fix the footer")).toBeUndefined();
+  expect(parseBrief("see 〔Delegation #3 · from the Director〕 above")).toBeUndefined();
+});
+
+test("added messages the transcript or the live run does not hold are drawn by the page", () => {
+  const notes = [
+    { kind: "brief", text: "Goal: fix the header." },
+    { kind: "say", text: "also the label" },
+    { kind: "say", text: "and  the\nfooter" },
+    { kind: "say", text: "  " },
+  ];
+  expect(missingSays(notes, ["〔Delegation #3 · from the Director〕\nGoal: fix the header."]).map((n) => n.text)).toEqual(["also the label", "and  the\nfooter"]);
+  // Held when a user message or a steer step carries it, whitespace aside.
+  expect(missingSays(notes, ["Note: also the label", "and the footer"])).toEqual([]);
+  expect(missingSays(notes, [])).toHaveLength(2);
+});
+
+describe("groups", () => {
+  const m = (role: string, title: string, over: Partial<GroupMemberView> = {}): GroupMemberView => ({ role, agent: `space/${role}`, title, permission: "ask", status: "idle", sessionId: null, lead: false, ...over });
+  const g = (over: Partial<GroupView> = {}): GroupView => ({ id: 3, kind: "group", title: "Launch", state: "done", summary: "Director: **Done**, shipped.", createdAt: "", lastActiveAt: "", archived: false, lead: "director", messages: 2, members: [m("director", "Director", { lead: true, i18n: { zh: { title: "总管" } } }), m("engineer", "Engineer")], ...over });
+
+  test("the @ at the caret: after a space or at the start, no space after it", () => {
+    expect(mentionQuery("@", 1)).toEqual({ start: 0, typed: "" });
+    expect(mentionQuery("hi @eng", 7)).toEqual({ start: 3, typed: "eng" });
+    expect(mentionQuery("hi @eng more", 12)).toBeNull();
+    expect(mentionQuery("mail a@b", 8)).toBeNull();
+    expect(mentionQuery("请（@工程", 5)).toEqual({ start: 2, typed: "工程" });
+  });
+
+  test("a picked member replaces what was typed, with a space after it and the caret there", () => {
+    expect(insertMention("hi @eng please", { start: 3, typed: "eng" }, "Engineer")).toEqual({ text: "hi @Engineer please", caret: 13 });
+    expect(insertMention("@", { start: 0, typed: "" }, "all")).toEqual({ text: "@all ", caret: 5 });
+  });
+
+  test("mention options: a name with a space is inserted as its role; everyone in the language", () => {
+    const opts = mentionOptions([m("designer", "Web Designer")], "", "zh");
+    expect(opts.map((o) => o.insert)).toEqual(["designer", "所有人"]);
+    expect(mentionOptions([m("designer", "Designer")], "zz", "en")).toEqual([]);
+  });
+
+  test("a group's row line: what it asks, who works, or its last words; search by members", () => {
+    expect(groupLine(g(), "en")).toEqual({ kind: "ended", text: "Director: Done, shipped." });
+    expect(groupLine(g({ state: "working", members: [m("director", "Director"), m("engineer", "Engineer", { status: "working" })] }), "zh")).toEqual({ kind: "working", text: "Engineer 正在处理" });
+    expect(groupLine(g({ state: "needs-you", asking: ["Engineer: **Approve** rm?"] }), "en")).toEqual({ kind: "asking", text: "Engineer: Approve rm?" });
+    expect(searchGroups([g()], "engineer").length).toBe(1);
+    expect(searchGroups([g()], "总管").length).toBe(1);
+    expect(searchGroups([g()], "zebra")).toEqual([]);
+  });
+
+  test("an open group stays open while the list has it", () => {
+    expect(resolveSelection({ kind: "group", group: 3 }, [], [g()])).toEqual({ kind: "group", group: 3 });
+    expect(resolveSelection({ kind: "group", group: 4 }, [], [g()])).toBeNull();
+    expect(resolveSelection({ kind: "newGroup" }, [], [])).toEqual({ kind: "newGroup" });
+  });
 });

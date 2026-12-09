@@ -15,9 +15,15 @@ import { CHAT_EFFORTS, Unsupported, type AgyCliSpec, type AgentOutcome, type Cha
  * repurposing the harness as a raw model proxy / inference backend.
  */
 
-const DEFAULT_SETTINGS_READONLY = JSON.stringify({ agentMode: "default" });
+/**
+ * Default Agent Mode (ask before edits and commands) as `--settings` spells it:
+ * the empty string, which `/config` also saves to settings.json. The CLI rejects
+ * `"default"` there ("unrecognized value"); only ACP's `session/set_mode` takes
+ * the id `default`.
+ */
+const DEFAULT_SETTINGS_READONLY = JSON.stringify({ agentMode: "" });
 
-/** Permission flags for headless `agy`: absent stays in `default` mode rather than `auto`. */
+/** Permission flags for headless `agy`: absent stays in Default mode rather than `auto`. */
 export function agyPermissionArgs(mode: string | undefined): string[] {
   if (mode === "bypassPermissions") return ["--dangerously-skip-permissions"];
   if (mode === "acceptEdits") return ["--mode", "accept-edits"];

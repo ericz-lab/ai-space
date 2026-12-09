@@ -1,0 +1,31 @@
+/* Shared by every scene of the film: the palette, the type and the entrances. Each scene is drawn
+   at 1920×1080 and timed from its own start: the player seeks every animation to the film's clock. */
+:root {
+  --ground: #f4ede2; --paper: #fffaf2; --ink: #2e1c13; --brown: #7a4a2e; --copper: #c9792f; --sage: #6f8a6a; --water: #8fb8c9;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --sans: "Avenir Next", "Helvetica Neue", "Segoe UI", system-ui, sans-serif;
+}
+html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: var(--ground); color: var(--ink); font-family: var(--sans); }
+.stage { position: absolute; inset: 0; }
+.art { position: absolute; inset: 0; width: 1920px; height: 1080px; overflow: visible; }
+
+/* A word or a line that rises into place; --d is its delay in seconds from the scene's start. */
+.w { display: inline-block; animation: rise .7s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--d, 0) * 1s); }
+@keyframes rise { from { opacity: 0; transform: translateY(30px); } to { opacity: 1; transform: none; } }
+/* A line drawn along its path (give the path pathLength="1"). */
+.draw { fill: none; stroke: var(--ink); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1;
+  animation: draw calc(var(--len, 1) * 1s) cubic-bezier(.45, 0, .2, 1) both; animation-delay: calc(var(--d, 0) * 1s); }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+.pop { transform-box: fill-box; transform-origin: 50% 100%; animation: pop .6s cubic-bezier(.3, 1.5, .5, 1) both; animation-delay: calc(var(--d, 0) * 1s); }
+@keyframes pop { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: none; } }
+.fade { animation: fadein .6s ease-out both; animation-delay: calc(var(--d, 0) * 1s); }
+@keyframes fadein { from { opacity: 0; } }
+
+/* The step's heading, top left. */
+.step { position: absolute; left: 150px; top: 130px; width: 760px; }
+.step .n { font: 600 30px/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--copper); }
+.step h2 { margin: 22px 0 0; font: 400 104px/1.02 var(--serif); letter-spacing: -.01em; }
+.step p { margin: 30px 0 0; font: 400 38px/1.35 var(--sans); color: var(--brown); max-width: 680px; }
+/* A big number that counts (written by the scene's film.on). */
+.readout { position: absolute; font: 500 120px/1 var(--sans); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.readout small { font-size: .38em; font-weight: 500; color: var(--brown); margin-left: .12em; }

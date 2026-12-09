@@ -4,6 +4,7 @@ import { type ChatService, Locked, Refused, type TurnResult } from "./service.ts
 import { parseScope, parseTitle, parseTurnInput } from "./spec.ts";
 import { MAX_ATTACHMENT_BYTES, type Attachment, type Message, type Thread, type TurnRecord } from "./types.ts";
 import { OPERATOR, Unauthorized, identify } from "../auth.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * HTTP surface of the chat service, a Bun.serve `routes` table merged with the
@@ -81,7 +82,7 @@ export function createChatRoutes(opts: ChatApiOptions): Routes {
   };
 
   const body = async (req: Request): Promise<Record<string, unknown>> => {
-    const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const b = await bodyFields(req);
     if (!b || typeof b !== "object" || Array.isArray(b)) throw new Error("body must be a JSON object");
     return b;
   };
@@ -248,7 +249,7 @@ export function createChatRoutes(opts: ChatApiOptions): Routes {
     "/api/chat/threads/:id/stop": {
       POST: (req) =>
         guard(async () => {
-          const app = await resolveApp(req, (await req.json().catch(() => null) as { app?: unknown } | null)?.app);
+          const app = await resolveApp(req, (await bodyFields(req))?.app);
           const t = threadOf(app, req);
           return json({ ok: true, stopped: service.stop(t.id) });
         }),

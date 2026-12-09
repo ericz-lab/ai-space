@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A better cup</title>
+<link rel="stylesheet" href="film.css">
+<style>
+  .kicker { position: absolute; left: 180px; top: 300px; font: 600 30px/1 var(--sans); letter-spacing: .16em; text-transform: uppercase; color: var(--copper); }
+  h1 { position: absolute; left: 172px; top: 360px; margin: 0; font: 400 136px/1.02 var(--serif); letter-spacing: -.015em; }
+  .sub { position: absolute; left: 180px; top: 720px; margin: 0; font: 400 38px/1.3 var(--sans); color: var(--brown); }
+  .sun { animation: drift 4.5s linear both; transform-box: fill-box; transform-origin: center; }
+  @keyframes drift { from { transform: translate(0, 18px); } to { transform: translate(-30px, -10px); } }
+  .coffee { fill: var(--brown); }
+  .steam { fill: none; stroke: var(--brown); stroke-width: 6; stroke-linecap: round; opacity: 0; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <svg class="art" viewBox="0 0 1920 1080">
+    <circle class="sun" cx="1420" cy="380" r="300" fill="#f9dfb9"/>
+    <path class="draw" pathLength="1" d="M0 858 H1920" style="--d:0;--len:1.6;stroke:#d8c7b0;stroke-width:4"/>
+    <g transform="translate(1380 500)">
+      <ellipse class="fade" cx="0" cy="352" rx="285" ry="22" fill="#e6d6bf" style="--d:.9"/>
+      <path class="draw" pathLength="1" d="M-270 340 Q0 372 270 340" style="--d:.7;--len:.9"/>
+      <path class="coffee fade" d="M-158 18 Q0 46 158 18 L156 40 Q0 64 -156 40 Z" style="--d:1.5"/>
+      <path class="draw" pathLength="1" d="M-175 0 H175 L148 268 Q140 318 92 318 H-92 Q-140 318 -148 268 Z" style="--d:.3;--len:1.3"/>
+      <path class="draw" pathLength="1" d="M168 70 Q262 64 256 150 Q248 232 150 236" style="--d:1.1;--len:.7"/>
+      <path class="steam" d="M-70 -30 q-26 -40 0 -80 q26 -40 0 -80"/>
+      <path class="steam" d="M0 -20 q-26 -40 0 -80 q26 -40 0 -80"/>
+      <path class="steam" d="M70 -30 q-26 -40 0 -80 q26 -40 0 -80"/>
+    </g>
+  </svg>
+  <p class="kicker"><span class="w" style="--d:.2">Brew guide</span></p>
+  <h1><span class="w" style="--d:.45">A</span> <span class="w" style="--d:.56">better</span> <span class="w" style="--d:.67">cup,</span><br><span class="w" style="--d:.9">in</span> <span class="w" style="--d:1.01">four</span> <span class="w" style="--d:1.12">minutes</span></h1>
+  <p class="sub"><span class="w" style="--d:1.6">Pour-over for one · 20 g coffee · 320 g water</span></p>
+</div>
+<script>
+  // Steam rises in a loop, worked out from t alone: the same t always draws the same wisps.
+  const steam = [...document.querySelectorAll(".steam")];
+  film.on((t) => {
+    const fadeIn = Math.min(1, Math.max(0, (t - 1.6) / 0.8));
+    steam.forEach((p, i) => {
+      const q = (t * 0.42 + i / 3) % 1;
+      p.style.transform = `translate(${Math.sin((t + i) * 2) * 6}px, ${-q * 110}px)`;
+      p.style.opacity = (Math.sin(q * Math.PI) * 0.75 * fadeIn).toFixed(3);
+    });
+  });
+</script>
+</body>
+</html>

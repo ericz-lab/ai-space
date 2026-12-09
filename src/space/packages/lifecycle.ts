@@ -3,7 +3,7 @@ import { lstat, mkdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { syncDirectory } from "../host-fs.ts";
 import { workspacePaths } from "../workspace.ts";
-import { installationKey } from "./contract.ts";
+import { appId, uuidV4 } from "./contract.ts";
 import { PackageInstaller, type InstallOptions } from "./install.ts";
 import { inspectPackage, sha256 } from "./pack.ts";
 import { PackageStore, type InstallOperation } from "./store.ts";
@@ -158,7 +158,8 @@ export class PackageLifecycle {
   }
 
   private reserve(id: string, app: string, kind: Change["kind"], next?: string): Change {
-    installationKey(id, app);
+    uuidV4(id, "operation ID");
+    appId(app, "app");
     return this.store.db.transaction(() => {
       const old = this.store.installed(app);
       if (!old) throw new Error(`no installed package: ${app}`);

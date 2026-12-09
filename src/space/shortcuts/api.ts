@@ -1,5 +1,6 @@
 import { type RunInput, ShortcutError, type Shortcuts } from "./service.ts";
 import type { Run } from "./types.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * HTTP surface of shortcuts (docs/shortcuts.md#api), the panel's like `/api/voice`: no token, and a
@@ -33,7 +34,7 @@ export function createShortcutRoutes(opts: { shortcuts: Shortcuts }): Routes {
       }
     };
   const body = async (req: Request): Promise<RunInput> => {
-    const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const b = await bodyFields(req);
     if (!b || typeof b !== "object" || typeof b.action !== "string") throw new ShortcutError(400, "body must be { action, args?, timezone?, requestId? }");
     if (b.peer !== undefined && typeof b.peer !== "string") throw new ShortcutError(400, "peer must be a peer name");
     if (b.args !== undefined && (typeof b.args !== "object" || b.args === null || Array.isArray(b.args))) throw new ShortcutError(400, "args must be an object");

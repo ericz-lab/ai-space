@@ -39,6 +39,17 @@ function flagValue(argv: string[], name: string): string | undefined {
   return i >= 0 ? argv[i + 1] : undefined;
 }
 
+/** Like agy 1.5: `agentMode` in `--settings` is "" (Default) or a mode name; anything else is refused. */
+function settingsMode(settings: string | undefined): string {
+  if (settings === undefined) return "auto";
+  const agentMode = (JSON.parse(settings) as { agentMode?: unknown }).agentMode;
+  if (agentMode === undefined) return "auto";
+  if (agentMode === "") return "default";
+  if (agentMode === "accept-edits" || agentMode === "auto" || agentMode === "plan") return agentMode;
+  console.error(`Error: --settings: invalid value for setting "agentMode": agentMode: unrecognized value ${JSON.stringify(agentMode)}`);
+  process.exit(1);
+}
+
 async function runHeadless(argv: string[]): Promise<void> {
   const stdin = await new Response(Bun.stdin.stream()).text();
   const lines = stdin.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -57,7 +68,7 @@ async function runHeadless(argv: string[]): Promise<void> {
   const effort = flagValue(argv, "--effort");
   const mode = argv.includes("--dangerously-skip-permissions")
     ? "always-proceed"
-    : flagValue(argv, "--mode") ?? (flagValue(argv, "--settings")?.includes('"default"') ? "default" : "auto");
+    : flagValue(argv, "--mode") ?? settingsMode(flagValue(argv, "--settings"));
 
   const emit = (ev: unknown) => console.log(JSON.stringify(ev));
   emit({ event: "init", conversation_id: sid, init: { cwd: process.cwd(), ...(model ? { model } : {}), permission_mode: mode } });

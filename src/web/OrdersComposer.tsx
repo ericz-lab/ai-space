@@ -63,7 +63,7 @@ const drafts = new Map<string, string>();
 
 const SLASH_KEY: Record<SlashCommand, Key> = {
   new: "orders.cmd.new", plan: "orders.cmd.plan", model: "orders.cmd.model", effort: "orders.cmd.effort", to: "orders.cmd.to", stop: "orders.cmd.stop", queue: "orders.cmd.queue",
-  schedule: "orders.cmd.schedule", rename: "orders.cmd.rename", archive: "orders.cmd.archive", board: "orders.cmd.board", settings: "orders.cmd.settings", help: "orders.cmd.help",
+  schedule: "orders.cmd.schedule", rename: "orders.cmd.rename", archive: "orders.cmd.archive", done: "orders.cmd.done", board: "orders.cmd.board", settings: "orders.cmd.settings", help: "orders.cmd.help",
 };
 const EFFORT_KEY: Record<string, Key> = { low: "orders.effort.low", medium: "orders.effort.medium", high: "orders.effort.high", xhigh: "orders.effort.xhigh", max: "orders.effort.max" };
 const PERM_KEY: Record<Permission, Key> = { ask: "orders.perm.ask", edit: "orders.perm.edit", full: "orders.perm.full" };
@@ -86,6 +86,8 @@ export type ComposerProps = {
   permission?: PermPick | null;
   /** The lead's turn runs: Enter adds to it unless it cannot take a message. */
   running?: { canSteer: boolean; onStop: () => void; stopping: boolean } | null;
+  /** The topic can be marked done (`canFinish`): `/done` is offered. */
+  canFinish?: boolean;
   /** The topic's queued orders, drawn as chips above the box. */
   queued?: OrderView[];
   /** A command the window carries out (`/new`, `/rename`, `/board`, …), with the words after it. */
@@ -139,7 +141,7 @@ export function Composer(p: ComposerProps) {
   const canSteer = p.running?.canSteer ?? true;
   const slash = dismissed === text ? null : slashQuery(text);
   const at = dismissed === text || inTopic || !p.to ? null : atQuery(text);
-  const commands = slash !== null ? slashMatches(slash, { inTopic, running, effort: !!p.effort }) : [];
+  const commands = slash !== null ? slashMatches(slash, { inTopic, running, effort: !!p.effort, canFinish: p.canFinish }) : [];
   const people = at !== null && p.to ? atMatches(p.to.options, at) : [];
   const listOpen = (slash !== null && commands.length > 0) || (at !== null && people.length > 0);
   const count = slash !== null ? commands.length : people.length;
@@ -295,7 +297,7 @@ export function Composer(p: ComposerProps) {
       name={t("orders.permission")}
       icon={<Glyph name="shield" size={13} />}
       value={t(PERM_KEY[p.permission.value])}
-      className={`orders-pill-perm${p.permission.value === "full" ? " full" : ""}`}
+      className="orders-pill-perm"
       disabled={p.permission.readOnly}
       items={(["ask", "edit", "full"] as Permission[]).map((v) => ({ key: v, label: t(PERM_KEY[v]), hint: t(PERM_HINT[v]), selected: p.permission!.value === v }))}
       onPick={(k) => k !== p.permission!.value && p.permission!.onChange(k as Permission)}
@@ -318,7 +320,7 @@ export function Composer(p: ComposerProps) {
         </ul>
       )}
       <div
-        className={`orders-composer${drag ? " drag" : ""}${running ? " running" : ""}`}
+        className={`composer orders-composer${drag ? " drag" : ""}${running ? " running" : ""}`}
         onDragOver={(e) => {
           if ([...e.dataTransfer.items].some((i) => i.kind === "file")) {
             e.preventDefault();
@@ -400,7 +402,7 @@ export function Composer(p: ComposerProps) {
           </div>
           <div className="orders-composer-send">
             {running && text.trim() && (
-              <button type="button" className="orders-queue-btn" title={t("orders.queue.hint", { alt })} disabled={busy} onClick={() => void send("queue")}>
+              <button type="button" className="btn2 sm ghost orders-queue-btn" title={t("orders.queue.hint", { alt })} disabled={busy} onClick={() => void send("queue")}>
                 <Glyph name="queue" size={13} />
                 <span>{t("orders.queue.button")}</span>
               </button>
@@ -479,7 +481,7 @@ export function SayBox({ base, runId }: { base: string; runId: string }) {
   };
   return (
     <div className="orders-compose">
-      <div className="orders-composer orders-composer-line">
+      <div className="composer orders-composer orders-composer-line">
         <input
           value={text}
           placeholder={t("orders.say")}

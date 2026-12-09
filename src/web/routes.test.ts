@@ -3,9 +3,9 @@ import { BUILTIN_ICONS } from "./api.ts";
 import { createWebRoutes } from "./routes.ts";
 
 test("backdrop documents revalidate while other public assets keep their cache lifetime", async () => {
-  const server = Bun.serve({ port: 0, routes: createWebRoutes() });
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, routes: createWebRoutes() });
   try {
-    for (const name of ["orbit", "northern", "papercut", "prism"]) {
+    for (const name of ["orbit", "northern", "papercut", "prism", "window", "contour", "ribbons"]) {
       for (const query of ["", "?v=2"]) {
         const response = await fetch(new URL(`/backdrops/${name}.html${query}`, server.url));
         expect(response.status).toBe(200);

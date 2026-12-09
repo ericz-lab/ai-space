@@ -9,10 +9,16 @@ type Row = {
   peer?: { name: string; state: string; reason?: string; granted: { scopes: string[]; fullTrust: boolean } };
   /** Set when an outgoing connection's endpoint is a node of the mesh (docs/mesh.md#connections-over-the-mesh). */
   mesh?: { node: string; path?: string };
+  /** An outgoing connection's fallback endpoint, and which of the two its channel is on while it is up. */
+  fallback?: string | null; via?: "endpoint" | "fallback";
 };
 
-/** How a channel travels: `mesh`, with `direct` or `relay` when the client says so; `-` otherwise or when not known. */
-export function viaText(c: Pick<Row, "mesh">): string {
+/**
+ * How a channel travels: `fallback (<host>)` while on its fallback endpoint; `mesh`, with `direct` or `relay`
+ * when the client says so; `-` otherwise or when not known.
+ */
+export function viaText(c: Pick<Row, "mesh" | "fallback" | "via">): string {
+  if (c.via === "fallback" && c.fallback) return `fallback (${new URL(c.fallback).host})`;
   if (!c.mesh) return "-";
   return c.mesh.path === "direct" || c.mesh.path === "relay" ? `mesh (${c.mesh.path})` : "mesh";
 }
@@ -37,13 +43,13 @@ const ls = async (ctx: Ctx, argv: string[]) => {
   return 0;
 };
 const create = async (ctx: Ctx, argv: string[]) => {
-  const { flags, positional } = parseArgs(argv, { endpoint: { kind: "value" }, "token-env": { kind: "value" }, "headers-env": { kind: "value" }, apps: { kind: "value" }, scopes: { kind: "value" }, "full-trust": { kind: "bool" }, alias: { kind: "value" }, yes: { kind: "bool", alias: "y" } });
+  const { flags, positional } = parseArgs(argv, { endpoint: { kind: "value" }, fallback: { kind: "value" }, "token-env": { kind: "value" }, "headers-env": { kind: "value" }, apps: { kind: "value" }, scopes: { kind: "value" }, "full-trust": { kind: "bool" }, alias: { kind: "value" }, yes: { kind: "bool", alias: "y" } });
   const direction = need(positional, 0, "incoming|outgoing"), remoteSpaceId = need(positional, 1, "REMOTE_SPACE_ID"); noMore(positional, 2);
   if (!["incoming", "outgoing"].includes(direction)) throw new UsageError("direction must be incoming or outgoing");
   if (flags["full-trust"] && !await confirm(ctx, !!flags.yes, fullTrustQuestion(remoteSpaceId))) return 1;
   const res = await (await ctx.client()).post<{ connection?: { id: string }; token?: string }>("/api/connections", {
     direction, remoteSpaceId, apps: names(flags.apps),
-    ...(flags.endpoint ? { url: flags.endpoint } : {}), ...(flags["token-env"] ? { tokenEnv: flags["token-env"] } : {}), ...(flags["headers-env"] ? { headersEnv: flags["headers-env"] } : {}),
+    ...(flags.endpoint ? { url: flags.endpoint } : {}), ...(flags.fallback ? { fallback: flags.fallback } : {}), ...(flags["token-env"] ? { tokenEnv: flags["token-env"] } : {}), ...(flags["headers-env"] ? { headersEnv: flags["headers-env"] } : {}),
     ...(flags.scopes !== undefined ? { scopes: names(flags.scopes) } : {}), ...(flags["full-trust"] ? { fullTrust: true } : {}), ...(flags.alias ? { alias: flags.alias } : {}),
   });
   if (ctx.flags.json) return ctx.print.data(res), 0;
@@ -78,6 +84,14 @@ const alias = async (ctx: Ctx, argv: string[]) => {
   noMore(positional, flags.clear ? 1 : 2);
   return change(ctx, id, { alias: name }, name === null ? `connection ${id} alias cleared` : `connection ${id} is now called ${name}`);
 };
+/** `fallback ID URL | --clear`: the HTTPS origin an outgoing connection dials when its endpoint fails to connect (docs/mesh.md#connections-over-the-mesh). */
+const fallback = async (ctx: Ctx, argv: string[]) => {
+  const { flags, positional } = parseArgs(argv, { clear: { kind: "bool" } });
+  const id = need(positional, 0, "CONNECTION_ID");
+  const url = flags.clear ? null : need(positional, 1, "URL");
+  noMore(positional, flags.clear ? 1 : 2);
+  return change(ctx, id, { fallback: url }, url === null ? `connection ${id} fallback cleared` : `connection ${id} falls back to ${url}`);
+};
 const enabled = (value: boolean) => async (ctx: Ctx, argv: string[]) => {
   const { positional } = parseArgs(argv, {}); const id = need(positional, 0, "CONNECTION_ID"); noMore(positional, 1);
   return change(ctx, id, { enabled: value }, `connection ${id} ${value ? "enabled" : "disabled"}`);
@@ -102,10 +116,11 @@ function names(raw: unknown): string[] { return String(raw ?? "").split(",").map
 function scopeText(g: { scopes: string[]; fullTrust: boolean }): string { return g.fullTrust ? "full trust" : g.scopes.join(",") || "-"; }
 export const connectionNoun: Noun = { name: "connection", summary: "package Hub connections, directional local-app grants and peer scopes", verbs: {
   ls: { usage: "", summary: "identity, grants, scopes and connection state; whether each is a peer here", run: ls },
-  create: { usage: "incoming|outgoing REMOTE_SPACE_ID [--endpoint URL --token-env NAME [--headers-env NAME]] [--apps APP,...] [--scopes SCOPE,...] [--full-trust [--yes]] [--alias NAME]", summary: "create a connection; incoming credentials are returned once", run: create },
+  create: { usage: "incoming|outgoing REMOTE_SPACE_ID [--endpoint URL [--fallback HTTPS_URL] --token-env NAME [--headers-env NAME]] [--apps APP,...] [--scopes SCOPE,...] [--full-trust [--yes]] [--alias NAME]", summary: "create a connection; incoming credentials are returned once", run: create },
   grant: { usage: "CONNECTION_ID --apps APP,...", summary: "replace this machine's shared-app list: packages, or spec-1 apps with a service (API only); empty revokes all", run: grant },
   scopes: { usage: "CONNECTION_ID [--scopes panel,agents,events,model,tasks,terminal,apps,manage] [--full-trust on|off [--yes]]",summary: "replace what the other Space may do through this one's peer API; empty grants none", run: scopes },
   alias: { usage: "CONNECTION_ID NAME | CONNECTION_ID --clear", summary: "the peer name the other Space goes by here (default: its SPACE_NAME)", run: alias },
+  fallback: { usage: "CONNECTION_ID HTTPS_URL | CONNECTION_ID --clear", summary: "an outgoing connection's public origin, dialed when its endpoint fails to connect", run: fallback },
   enable: { usage: "CONNECTION_ID", summary: "enable reconnection with existing grants", run: enabled(true) },
   disable: { usage: "CONNECTION_ID", summary: "disconnect and abort current remote work", run: enabled(false) },
   rm: { usage: "CONNECTION_ID [--yes]", summary: "disconnect and delete the connection, its grants and credential", run: rm },

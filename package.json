@@ -2,7 +2,7 @@
   "name": "ai-space",
   "module": "src/index.ts",
   "type": "module",
-  "version": "0.4.7",
+  "version": "0.4.10",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "bin": {
@@ -13,7 +13,9 @@
     "preview:widgets": "bun --hot src/web/widget-preview.tsx",
     "preview:desktop": "bun src/web/desktop-preview.tsx",
     "start": "bun src/index.ts",
-    "test": "bun test",
+    "test": "bun scripts/test.ts",
+    "test:serial": "bun test",
+    "test:golden": "SPACE_TEST_UPDATE_GOLDEN=1 bun test",
     "init": "bun src/index.ts init",
     "setup": "bun src/index.ts setup",
     "new-app": "bun src/index.ts app new",
@@ -24,6 +26,7 @@
     "set-version": "bun src/space/version.ts",
     "sync-prices": "bun scripts/sync-model-watch-prices.ts",
     "prices": "bun scripts/prices.ts",
+    "mutate": "bun scripts/mutate.ts",
     "release:server": "bun release/server.ts",
     "release:smoke": "bun release/smoke.ts",
     "release:electron": "bun release/electron.ts",
@@ -35,8 +38,13 @@
     "electron:shots": "cd desktop/electron && bun run shots",
     "control-space": "bun .claude/skills/verify-space/control-space.ts",
     "typecheck": "tsc --noEmit",
-    "check": "bun run typecheck && bun test",
+    "lint": "bunx --bun biome lint",
+    "boundaries": "bun scripts/boundaries.ts",
+    "boundary-casts": "bun scripts/boundary-casts.ts",
+    "deadcode": "bunx --bun knip --no-progress",
+    "check": "bun run typecheck && bun run lint && bun run boundaries && bun run boundary-casts && bun run deadcode && bun scripts/test.ts",
     "hooks": "git config core.hooksPath .githooks",
+    "deploy": "bun scripts/deploy.ts",
     "feishu:deploy": "bun deploy/feishu-oidc/deploy.ts deploy",
     "feishu:verify": "bun deploy/feishu-oidc/deploy.ts verify",
     "feishu:logs": "bun deploy/feishu-oidc/deploy.ts logs",
@@ -52,9 +60,11 @@
     "android:test": "cd mobile/android && ./gradlew :app:testDebugUnitTest"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@types/bun": "1.4.0",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
+    "knip": "6.53.0",
     "typescript": "5.9.3"
   },
   "dependencies": {
@@ -62,6 +72,7 @@
     "@xterm/xterm": "5.5.0",
     "croner": "^10.0.1",
     "react": "^19.2.8",
-    "react-dom": "^19.2.8"
+    "react-dom": "^19.2.8",
+    "werift": "0.29.3"
   }
 }

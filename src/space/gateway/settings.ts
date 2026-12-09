@@ -15,6 +15,7 @@ import { PRICES_FILE } from "../prices/price.ts";
 import { createGatewayMediaRoutes, type MediaOptions } from "./settings-media.ts";
 import { documentedIds, documentedKind, kindOf, servesOf } from "./kinds.ts";
 import { VENDORS, customList, fetchModelList, presetList, redact, testProvider } from "./vendors.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * Settings → Gateway (docs/model-gateway.md#settings): the built-in model gateway configured from
@@ -281,7 +282,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
   };
 
   async function addProvider(req: Request): Promise<Response> {
-    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const body = await bodyFields(req);
     const key = str(body?.key);
     if (!body) return json({ ok: false, error: "the body must be JSON" }, 400);
     const name = str(body.name) ?? "";
@@ -330,7 +331,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
 
   async function editProvider(req: Req): Promise<Response> {
     const name = req.params?.name ?? "";
-    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const body = await bodyFields(req);
     if (!body) return json({ ok: false, error: "the body must be JSON" }, 400);
     const f = await editable();
     if (f instanceof Response) return f;
@@ -378,7 +379,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
 
   async function replaceKey(req: Req): Promise<Response> {
     const name = req.params?.name ?? "";
-    const body = (await req.json().catch(() => null)) as { key?: unknown } | null;
+    const body = await bodyFields(req);
     const key = str(body?.key);
     if (!key) return json({ ok: false, error: "paste the new key" }, 400);
     const f = await editable();
@@ -434,7 +435,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
   }
 
   async function listModels(req: Request): Promise<Response> {
-    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const body = await bodyFields(req);
     if (!body) return json({ ok: false, error: "the body must be JSON" }, 400);
     let key = str(body.key) || undefined;
     let preset = str(body.preset) || undefined;
@@ -470,7 +471,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
 
   async function test(req: Req): Promise<Response> {
     const name = req.params?.name ?? "";
-    const body = (await req.json().catch(() => ({}))) as { model?: unknown };
+    const body = (await bodyFields(req)) ?? {};
     const text = await read();
     const p = text === undefined ? undefined : parseGatewayYaml(text, o.env).config.providers.find((x) => x.name === name);
     if (!p) return json({ ok: false, error: `no provider ${name}` }, 404);
@@ -481,7 +482,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
   }
 
   async function saveGroups(req: Request): Promise<Response> {
-    const body = (await req.json().catch(() => null)) as { groups?: unknown } | null;
+    const body = await bodyFields(req);
     const g = body?.groups;
     if (!g || typeof g !== "object" || Array.isArray(g)) return json({ ok: false, error: "groups must map a name to a list of provider/model" }, 400);
     const f = await editable();
@@ -508,7 +509,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
   }
 
   async function saveTiers(req: Request): Promise<Response> {
-    const body = (await req.json().catch(() => null)) as { tiers?: unknown } | null;
+    const body = await bodyFields(req);
     if (!body?.tiers || typeof body.tiers !== "object" || Array.isArray(body.tiers)) return json({ ok: false, error: "tiers must map basic, junior, intermediate and advanced to a model or a group" }, 400);
     const f = await editable();
     if (f instanceof Response) return f;
@@ -539,7 +540,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
   }
 
   async function addRuntime(req: Request): Promise<Response> {
-    const body = (await req.json().catch(() => null)) as { kind?: unknown } | null;
+    const body = await bodyFields(req);
     const kind = body?.kind;
     // An app calls the gateway's models directly now: the Messages API runtime is no longer offered (docs/runtimes.md#anthropic-api).
     if (kind === "anthropic-api") return json({ ok: false, error: "the Messages API runtime is no longer added here: an app names a gateway model (provider/model) and the call goes to the gateway directly" }, 400);

@@ -51,6 +51,12 @@ enum DeepLink: Equatable {
 
     static let scheme = "aispace"
 
+    /// A link's text added to what the field already holds, after a blank line, as the desktop
+    /// clients' Quick Chat and the panel do (src/web/panel-link.ts `withDraft`): a draft is never lost.
+    static func draft(_ current: String, adding text: String) -> String {
+        current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? text : "\(current)\n\n\(text)"
+    }
+
     init?(_ url: URL) {
         guard url.scheme?.lowercased() == Self.scheme else { return nil }
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []

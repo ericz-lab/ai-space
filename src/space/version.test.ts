@@ -3,7 +3,7 @@ import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SPACE_ROOT } from "./config.ts";
-import { VERSION_COPIES, readVersion, setVersion, versionsIn } from "./version.ts";
+import { VERSION_COPIES, readRevision, readVersion, setVersion, versionsIn } from "./version.ts";
 
 describe("the version", () => {
   test("package.json holds one", async () => {
@@ -51,5 +51,22 @@ describe("setVersion", () => {
 
   test("refuses something that is not a version", async () => {
     await expect(setVersion("v1", copyTree())).rejects.toThrow(/not a version/);
+  });
+});
+
+describe("readRevision", () => {
+  let dir = "";
+  afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
+
+  test("the git-push deploy's .deploy, else a release's commit, else nothing", async () => {
+    dir = mkdtempSync(join(tmpdir(), "space-revision-"));
+    expect(await readRevision(dir)).toEqual({});
+    await Bun.write(join(dir, "RELEASE.json"), JSON.stringify({ commit: "c0ffee12" }));
+    expect(await readRevision(dir)).toEqual({ commit: "c0ffee12" });
+    await Bun.write(join(dir, ".deploy"), "commit=abc123\ndeploy=1700000000-42-7\nother=ignored\n");
+    expect(await readRevision(dir)).toEqual({ commit: "abc123", deploy: "1700000000-42-7" });
+    // A value that is not a plain token is not passed on.
+    await Bun.write(join(dir, ".deploy"), "commit=<script>\n");
+    expect(await readRevision(dir)).toEqual({ commit: "c0ffee12" });
   });
 });

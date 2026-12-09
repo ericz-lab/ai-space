@@ -8,15 +8,16 @@ import { isSectionName } from "./settings-host.ts";
  * without a native copy of them. `#chat=<app>/<agent>&text=…` opens that agent's chat with the
  * text in its message field. The text is a draft: it is never sent, so a link from anywhere cannot
  * make an agent act. `#order=<id>` opens the Orders window on that order's topic (docs/orders.md):
- * the link a capture answers with. The panel clears the fragment once it is read.
+ * the link a capture answers with; `#group=<id>` opens it on that group (a group's notification). The
+ * panel clears the fragment once it is read.
  */
 export type PanelLink =
   | { open: "chat"; agent: string | null; text: string }
-  | { open: "orders"; order?: number }
+  | { open: "orders"; order?: number; group?: number }
   | { open: "settings"; section?: string }
-  | { open: "inbox" | "terminal" | "desktop" | "shortcuts" | "store" };
+  | { open: "inbox" | "terminal" | "desktop" | "shortcuts" | "store" | "pages" };
 
-const WINDOWS = ["inbox", "terminal", "desktop", "settings", "shortcuts", "store", "orders"] as const;
+const WINDOWS = ["inbox", "terminal", "desktop", "settings", "shortcuts", "store", "orders", "pages"] as const;
 
 /**
  * A built-in tile's own page (docs/panel.md#built-in-pages): `/?page=<name>` shows that window
@@ -61,9 +62,9 @@ export function parsePanelLink(hash: string): PanelLink | null {
     const agent = params.get("chat")?.trim() || null;
     return { open: "chat", agent, text: (params.get("text") ?? "").slice(0, MAX_DRAFT) };
   }
-  if (first === "order") {
-    const id = Number(params.get("order"));
-    return Number.isInteger(id) && id > 0 ? { open: "orders", order: id } : null;
+  if (first === "order" || first === "group") {
+    const id = Number(params.get(first));
+    return Number.isInteger(id) && id > 0 ? { open: "orders", ...(first === "order" ? { order: id } : { group: id }) } : null;
   }
   // `#settings=<section>` opens Settings on that section (a Space's, or a host's `client:voice`).
   if (first === "settings") {

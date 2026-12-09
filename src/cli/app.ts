@@ -279,7 +279,12 @@ const env = async (ctx: Ctx, argv: string[]) => {
   noMore(positional, 1);
   const { ws, config } = await ctx.workspace();
   const storage = await openStorage(ws, config, () => {});
-  const vars = await storage.envFor(name);
+  let vars: Record<string, string>;
+  try {
+    vars = await storage.envFor(name);
+  } finally {
+    await storage.close();
+  }
   if (ctx.flags.json) return ctx.print.data(vars), 0;
   for (const [k, v] of Object.entries(vars)) ctx.print.line(`export ${k}=${shellQuote(v)}`);
   return 0;

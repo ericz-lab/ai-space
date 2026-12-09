@@ -125,8 +125,7 @@
     <string name="hub_share">Share %1$s</string>
     <string name="hub_connection_to">Connection to %1$s</string>
     <string name="hub_connection_footer">Select which local apps this connection may access. Nothing is shared by default. Turning sharing off closes active remote requests.</string>
-    <string name="hub_web_panel_button">Install, remove or connect in the web panel</string>
-    <string name="hub_web_panel_footer">Installing a package file, rolling one back, removing one and making a new connection are done in the Space\'s web panel, under Settings.</string>
+    <string name="hub_web_panel_button">Open Web Panel</string>
     <string name="hub_unread">Unread</string>
     <string name="hub_to_handle">To handle</string>
     <string name="hub_done">Done</string>
@@ -162,6 +161,7 @@
     <string name="chat_deny">Deny</string>
     <string name="chat_you">You</string>
     <string name="chat_steer_pending">the agent reads it after its current step</string>
+    <string name="chat_steer_unsure">The message may not have reached the agent: %1$s</string>
     <string name="chat_answer_failed">The answer did not reach the agent: %1$s</string>
     <string name="chat_no_turn">The answer did not reach the agent: no turn is running</string>
     <string name="chat_step_running">Running</string>

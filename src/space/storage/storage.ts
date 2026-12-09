@@ -137,6 +137,11 @@ export class StorageService {
     return new StorageService(opts);
   }
 
+  /** Closes the database it was opened on: for a caller that opened it for this service alone (a CLI verb). */
+  close(): Promise<void> {
+    return this.db.close();
+  }
+
   appDataDir(app: string): string {
     return join(this.ws.data, app);
   }
