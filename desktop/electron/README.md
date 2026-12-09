@@ -56,9 +56,11 @@ src/renderer/panel/          the web panel's page as the client serves it (src/w
 src/renderer/overlay/        the desktop ornaments' pages (the floating ball, the desk pet)
 src/renderer/quick-chat/     Quick Chat's page: the panel's Chat.tsx on the Space's origin (preload/quick-chat.ts)
 src/renderer/voice/          the voice overlay (features/voice.ts with src/main/voice-*.ts)
+src/renderer/quick-order/    Quick Order's box: a screenshot and an order's words (features/quick-order.ts,
+                             preload/quick-order.ts, the rules shared/quick-order.ts)
 native/<os>/                 helpers run beside the client, copied by build.ts to dist/native and unpacked
                              from the asar (now only win32/foreground.ps1, a script: nothing prebuilt)
-dev/                         the fake Space (with fake-files.ts, each way to download a file), the screenshots, the voice drive (`bun run voice`), the desktop
+dev/                         the fake Space (with fake-files.ts, each way to download a file), the screenshots, the voice drive (`bun run voice`, Quick Order's with `--only=order`), the desktop
                              self-test and its input on each system (dev/input/), the stand-in portal,
                              a stub Server payload
 ```
