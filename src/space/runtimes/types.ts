@@ -218,6 +218,12 @@ export type ChatTurn = {
    * Only a runtime whose chat features say `fork`; the chat route refuses it for the others.
    */
   fork?: boolean;
+  /**
+   * With `fork`: the copy ends at this message of the conversation (an assistant message's id) instead
+   * of its latest point: Claude Code's `--resume-session-at` (docs/develop.md#checkpoints-and-rewind).
+   * Claude Code only; the chat route refuses it for the others.
+   */
+  resumeAt?: string;
 };
 
 /** A message the person adds to a running turn. */

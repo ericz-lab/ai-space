@@ -94,7 +94,7 @@ export class DevelopError extends Error {
 }
 
 /** A turn's directory for the chat route, or why there is none. */
-export type TurnDir = { ok: true; cwd: string; sid: string | null; forkOf?: string } | { ok: false; status: number; error: string };
+export type TurnDir = { ok: true; cwd: string; sid: string | null; forkOf?: string; /** C1 rewind: the message of `forkOf` the fork ends at (`--resume-session-at`). */ forkAt?: string } | { ok: false; status: number; error: string };
 
 const TITLE_MAX = 80;
 /** A title from a first message: its first line, cut at a word when it is long. */
@@ -134,6 +134,9 @@ export class DevelopService {
       // --- B3 panels: the snapshot before each turn (panels.ts, docs/develop.md#the-turn-snapshots)
       turns?: { before(s: DevelopSession): Promise<void>; started(id: number, runId: string): void };
       // --- end B3 panels
+      // --- C1 rewind (docs/develop.md#checkpoints-and-rewind): no turn while a rewind changes the files, where a rewound conversation resumes
+      rewind?: { busy(s: DevelopSession): string | null; forkAt(id: number): string | null; started(id: number): void; removed(s: DevelopSession): Promise<void> };
+      // --- end C1 rewind
     },
   ) {
     this.stopWatching = opts.runs.watch((news) => {
@@ -191,6 +194,8 @@ export class DevelopService {
   /** Forget a project and its sessions; its files, and any worktree made for it, stay on disk. */
   removeProject(id: number): { sessions: number } {
     this.project(id);
+    // C1 rewind: the sessions' snapshots go with them.
+    for (const s of this.store.sessions({ projectId: id })) void this.opts.rewind?.removed(s);
     return this.store.removeProject(id);
   }
 
@@ -292,7 +297,9 @@ export class DevelopService {
 
   /** Forget a session's row; its directory (a worktree too) and its transcript stay. */
   removeSession(id: number): void {
-    this.session(id);
+    const s = this.session(id);
+    // C1 rewind: its snapshots and undo points go with it.
+    void this.opts.rewind?.removed(s);
     this.store.removeSession(id);
   }
 
@@ -310,9 +317,13 @@ export class DevelopService {
     if (!(await isDir(s.cwd))) return { ok: false, status: 409, error: `the directory ${s.cwd} of develop session #${id} no longer exists` };
     const refused = this.opts.hooks?.gate(id);
     if (refused) return refused;
+    // C1 rewind: not while a rewind is changing the files.
+    const busy = this.opts.rewind?.busy(s);
+    if (busy) return { ok: false, status: 409, error: busy };
     // B3 panels: the files before the turn, kept once its run starts (`started`).
     await this.opts.turns?.before(s);
-    return { ok: true, cwd: s.cwd, sid: s.sid, ...(!s.sid && s.forkSid ? { forkOf: s.forkSid } : {}) };
+    const forkAt = !s.sid && s.forkSid ? this.opts.rewind?.forkAt(id) : null;
+    return { ok: true, cwd: s.cwd, sid: s.sid, ...(!s.sid && s.forkSid ? { forkOf: s.forkSid } : {}), ...(forkAt ? { forkAt } : {}) };
   }
 
   /** A turn of the person's started on session `id`: its run is the session's newest; the first one names it. */
@@ -322,6 +333,8 @@ export class DevelopService {
     this.store.updateSession(id, { runId: run.id, runtime: s.runtime ?? run.runtime, lastActiveAt: this.now(), unread: false, ...(s.title ? {} : { title: titleFrom(run.message) }) });
     // B3 panels: the snapshot taken before this turn is kept under the session's next ref.
     this.opts.turns?.started(id, run.id);
+    // C1 rewind: the last rewind's Undo strip closes.
+    this.opts.rewind?.started(id);
     this.opts.hooks?.started(id, run);
   }
 
