@@ -1,6 +1,6 @@
 /**
- * Quick Order's box (src/main/features/quick-order.ts): the screenshot, a field for the order's
- * words, Send. The client's own page, in the web panel's tokens and buttons (src/web/styles.css) and
+ * Quick Order's box (src/main/features/quick-order.ts): the screenshot (with Edit, back to the
+ * screenshot editor, and × to remove it), a field for the order's words, Send. The client's own page, in the web panel's tokens and buttons (src/web/styles.css) and
  * the client's words (src/shared/strings/quick-order.ts); it draws what the main process sends
  * (`QuickOrderView`) and keeps only the words typed. Enter sends, Shift+Enter is a new line,
  * nothing while an input method composes; Esc closes.
@@ -32,6 +32,11 @@ const OrderGlyph = () => (
       <path d="M4 8h3l1.6-2.4h6.8L17 8h3v11H4z" />
       <circle cx="12" cy="13.2" r="3.4" />
     </g>
+  </svg>
+);
+const Pencil = () => (
+  <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
+    <path d="M4 20l1-4.5L16 4.5a2.1 2.1 0 013 3L8 18.5z" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 const Check = () => (
@@ -127,6 +132,12 @@ function Box() {
       {v.picture && !kept && !blocked && (
         <div className="qo-shot">
           <img src={v.picture.src} alt="" style={{ aspectRatio: `${v.picture.width} / ${v.picture.height}` }} />
+          {!sending && v.editable && (
+            <button className="qo-edit" title={t("quickOrderEdit")} aria-label={t("quickOrderEdit")} onClick={() => bridge.edit()}>
+              <Pencil />
+              {t("quickOrderEditShort")}
+            </button>
+          )}
           {!sending && (
             <button className="qo-remove" title={t("quickOrderRemove")} aria-label={t("quickOrderRemove")} onClick={() => bridge.removePicture()}>
               <Close />

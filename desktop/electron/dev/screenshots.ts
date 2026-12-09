@@ -8,9 +8,10 @@
  * and Chinese, and as the window's own page with no Space); in light and dark, and with the Windows and Linux bars.
  * Quick Chat's window is drawn on its own (`--quick-chat-shot`): empty, with a draft, a streaming
  * reply, an approval card, a reply, and the agent list. Quick Order's box likewise
- * (`--quick-order-shot`, the stand-in screen as its picture): with the picture and words, without a
- * picture (Screen Recording not allowed), sending, kept, failed, and on a Space without Orders; in
- * light, dark and Chinese.
+ * (`--quick-order-shot`, the stand-in screen as its picture, sent on through the editor): with the
+ * picture and words, without a picture (Screen Recording not allowed), sending, kept, failed, and
+ * on a Space without Orders; and its screenshot editor with sample marks on a mock app; in light,
+ * dark and Chinese.
  *
  * Every run is hidden (no window shown, no focus taken, no Dock icon: src/main/index.ts) and keeps
  * all its files in a throwaway `--user-data` folder; the first launch asks only an unused port
@@ -38,8 +39,8 @@ if (!packaged) await buildElectron({ minify: process.env.AI_SPACE_MINIFY !== "0"
 await mkdir(out, { recursive: true });
 
 const electron = packaged ?? String(require(join(HERE, "node_modules", "electron", "index.js")));
-/** Quick Order's box in each of its states (src/main/features/quick-order.ts `shot`). */
-const QUICK_ORDER_STATES = ["idle", "denied", "sending", "kept", "failed", "no-orders"];
+/** Quick Order's box in each of its states, and its screenshot editor with sample marks (src/main/features/quick-order.ts `shot`). */
+const QUICK_ORDER_STATES = ["idle", "denied", "sending", "kept", "failed", "no-orders", "editor"];
 /** A port nothing listens on: the first launch finds no Space there. */
 const NO_SPACE = "1";
 

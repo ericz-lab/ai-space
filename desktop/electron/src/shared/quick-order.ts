@@ -1,10 +1,10 @@
 /**
- * Quick Order's rules (docs/electron-desktop.md#quick-order): a screenshot taken anywhere, then a
- * small box to write an order for the Space's Director with the picture attached, sent to the
- * Space's own capture target `space/order` (docs/orders.md#the-capture-target). The global
- * shortcut's choices, where the box goes, whether the Space takes orders, what each send asks of
- * the Space and what follows a failed try. Pure; the window is src/main/features/quick-order.ts,
- * its page src/renderer/quick-order/.
+ * Quick Order's rules (docs/electron-desktop.md#quick-order): a screenshot taken anywhere, marked
+ * up in the editor (its rules: src/shared/shot-editor.ts), then a small box to write an order for
+ * the Space's Director with the picture attached, sent to the Space's own capture target
+ * `space/order` (docs/orders.md#the-capture-target). The global shortcut's choices, where the box
+ * goes, whether the Space takes orders, what each send asks of the Space and what follows a failed
+ * try. Pure; the window is src/main/features/quick-order.ts, its page src/renderer/quick-order/.
  */
 import { SpaceError } from "../core/check.ts";
 import { answerLabel, type CaptureTarget, capturePath, kept, nextRoute, ORDERS_TARGET, type Route, takesImage, textTargets } from "./dictation.ts";
@@ -205,6 +205,8 @@ export type QuickOrderView = {
   screenDenied?: boolean;
   /** The screenshot could not be taken (another reason). */
   shotFailed?: boolean;
+  /** The picture came from the editor, which still holds its marks: Edit is offered beside ×. */
+  editable?: boolean;
   phase: OrderPhase;
   /** Kept: the answer's label; and whether it has a page to open. */
   label?: string;
@@ -222,6 +224,8 @@ export type QuickOrderBridge = {
   resize(height: number): void;
   send(text: string): void;
   removePicture(): void;
+  /** The editor again, its marks kept; Send to Orders there replaces the picture, the words kept. */
+  edit(): void;
   /** Esc or the close button: the box hides, the picture and the words dropped. */
   close(): void;
   /** Kept: the order's page in the main window. */
@@ -238,6 +242,7 @@ export const QO = {
   resize: "quick-order:resize",
   send: "quick-order:send",
   remove: "quick-order:remove",
+  edit: "quick-order:edit",
   close: "quick-order:close",
   open: "quick-order:open",
   screen: "quick-order:screen",

@@ -42,6 +42,16 @@ body { margin: 0; }
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
 }
 .qo-remove:hover { background: rgba(0, 0, 0, 0.75); }
+/* Edit: back to the screenshot editor, beside ×, in the same dark glass. */
+.qo-edit {
+  position: absolute; top: 6px; right: 36px;
+  height: 24px; display: flex; align-items: center; gap: 5px; padding: 0 10px 0 8px;
+  border: 0; border-radius: 12px; cursor: pointer;
+  font: inherit; font-size: 12px; font-weight: 600;
+  color: #fff; background: rgba(0, 0, 0, 0.55);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+.qo-edit:hover { background: rgba(0, 0, 0, 0.75); }
 
 .qo-notice {
   display: flex; flex-direction: column; align-items: flex-start; gap: 8px;

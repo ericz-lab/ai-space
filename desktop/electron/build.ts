@@ -22,6 +22,10 @@
  *   quick-order-preload.cjs, renderer/quick-order/
  *                             Quick Order's box: its bridge and page (src/preload/quick-order.ts,
  *                             src/renderer/quick-order/), loaded from disk in a session of its own
+ *   shot-editor-preload.cjs, renderer/shot-editor/
+ *                             Quick Order's screenshot editor: its bridge and page
+ *                             (src/preload/shot-editor.ts, src/renderer/shot-editor/), loaded from
+ *                             disk in the box's session
  *
  * The panel's files import react, react-dom, @xterm and croner from the repository's root; this folder has
  * its own node_modules, so those names resolve here (one React for the whole bundle). The version
@@ -83,6 +87,10 @@ export async function buildElectron(opts: { minify?: boolean } = {}): Promise<st
   await rename(DIST, "quick-order-preload.js", "quick-order-preload.cjs");
   await bundle(join(src, "renderer", "quick-order", "index.tsx"), join(DIST, "renderer", "quick-order"), "index", { ...o, target: "browser", format: "iife" });
   await cp(join(src, "renderer", "quick-order", "index.html"), join(DIST, "renderer", "quick-order", "index.html"));
+  await bundle(join(src, "preload", "shot-editor.ts"), DIST, "shot-editor-preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
+  await rename(DIST, "shot-editor-preload.js", "shot-editor-preload.cjs");
+  await bundle(join(src, "renderer", "shot-editor", "index.tsx"), join(DIST, "renderer", "shot-editor"), "index", { ...o, target: "browser", format: "iife" });
+  await cp(join(src, "renderer", "shot-editor", "index.html"), join(DIST, "renderer", "shot-editor", "index.html"));
   await bundle(join(src, "preload", "quick-chat.ts"), DIST, "quick-chat-preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
   await rename(DIST, "quick-chat-preload.js", "quick-chat-preload.cjs");
   await bundle(join(src, "renderer", "shell", "index.tsx"), shell, "shell", { ...o, target: "browser", format: "esm" });
