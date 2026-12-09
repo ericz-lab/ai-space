@@ -82,7 +82,7 @@ describe("import wpages", () => {
 
     const again = await importWpages({ store, config, from: dir });
     expect(again.added).toEqual({ sites: 0, versions: 0, objects: 0, threads: 0, messages: 0, bindings: 0 });
-    expect(again.already).toMatchObject({ sites: 2, versions: 3, threads: 1, messages: 2, bindings: 1 });
+    expect(again.already).toMatchObject({ sites: 2, versions: 3, objects: 1, threads: 1, messages: 2, bindings: 1 });
   });
 
   test("a page of the same name published here is kept and the app's is skipped", async () => {

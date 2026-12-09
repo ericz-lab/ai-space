@@ -99,10 +99,14 @@ export async function importWpages(opts: { store: Store; config: Config; from: s
       // Files first: content-addressed, so copying one twice is harmless, and the rows below only name them.
       const needed = new Set<string>();
       const versionHere = (site: string, num: number) => Boolean(db.query("SELECT 1 FROM pages_versions WHERE site = ? AND num = ?").get(site, num));
+      // The files of versions imported before count as already here, once each.
+      const present = new Set<string>();
       for (const v of versions) {
-        if (!wanted(v.site) || versionHere(String(v.site), Number(v.num))) continue;
-        for (const f of Object.values(parseFiles(v.files))) needed.add(f.sha);
+        if (!wanted(v.site)) continue;
+        const into = versionHere(String(v.site), Number(v.num)) ? present : needed;
+        for (const f of Object.values(parseFiles(v.files))) into.add(f.sha);
       }
+      for (const sha of present) if (!needed.has(sha)) report.already.objects++;
       const newObjects: { sha: string; size: number }[] = [];
       for (const sha of needed) {
         if (db.query("SELECT 1 FROM pages_objects WHERE sha = ?").get(sha) && (await store.objects.get(sha))) {
