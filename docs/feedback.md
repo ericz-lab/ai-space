@@ -4,7 +4,7 @@ Status: implemented (`src/space/feedback/`, `src/web/feedback-widget/`, `skills/
 
 The feature's name is **Fix this** (随手改 in Chinese): point at what is wrong on an app's page, and an agent changes the app and deploys it. It was called Feedback before, which people read as sending an opinion to the developers and waiting. Only the name people see changed: the routes (`/_space/feedback*`), the `<space-feedback>` element, the `localStorage` keys, the tables, the `feedback` tag on ai-todo tasks, the source directories and this file's name still say `feedback`, because app pages already load `/_space/feedback.js`.
 
-An app page that loads `/_space/feedback.js` gets a small button in its bottom-right corner. The person writes what is wrong, can pick the element they mean, add a screenshot or a picture, and choose **Fix now** or **Fix later**. The space turns it into an ai-todo task with the page's context, and the **Fix Engineer** (`space/ui-fixer`, a space-level agent) fixes the app: it changes only that app's source, runs the app's checks, deploys it, and hands the task back for review.
+An app page that loads `/_space/feedback.js` gets a small button in its bottom-right corner. The person writes what is wrong, can pick the element they mean, add a screenshot or a picture, and choose **Fix now** or **Fix later**. The **Fix Engineer** (`space/ui-fixer`, a space-level agent) fixes the app: it changes only that app's source, runs the app's checks and deploys it. A fix that runs on the app's own machine is an order in Orders, in a topic the Fix Engineer leads, and is done when it is fixed ([Through Orders](#through-orders)). A fix that runs on another machine is an ai-todo task with the page's context, handed back for review ([What happens to it](#what-happens-to-it)).
 
 ## The button
 
@@ -49,7 +49,25 @@ What goes with the person's words (`context.ts` cleans it on the server too, so 
 
 Text everywhere passes through `redact()`, which hides bearer tokens, JWTs and well-known key formats (`sk-`, `ghp_`, `xox*-`, `AKIA`, ...).
 
+## Through Orders
+
+Since 2026-12-09 (the person's decision: "quick fix 走 orders，直接分配维修 agent 工作"; a fix that is made is simply done, the Fix Engineer and the Engineer stay two agents, and only fixes on this machine change), a request whose fix runs on this machine does not make an ai-todo task. It is an order ([orders.md](orders.md#a-topics-lead)) for the Fix Engineer, who is a built-in member of the team (role `fixer`, [orders.md](orders.md#built-in-members)).
+
+1. `POST /_space/feedback` checks and stores the row as before (step 1 below). The pictures are kept as files under `<workspace>/data/feedback/images/`. Nothing depends on ai-todo: a row is never `recorded` on this path.
+2. **Fix now**: the row is `queued` and the fix starts when no fix of the app is running. **Fix later**: the row waits as `later`, with no order yet, until **Fix N waiting now**. One fix per app at a time and one run for the rows that wait together, as before.
+3. Starting a fix gives one order (`via: fix`) to the Fix Engineer, with no sorting call and no Director turn. A first try opens a topic titled `[<App>] <first words>` (`(+N)` when the run takes more rows); the topic takes the fix's model and effort (Settings → Fix this, or the button's choice). The order's text is the person's words and the page; what the engineer's turn is given is the order's **brief**: the same message as before (the app, each request with its context fenced as data, the rules), with the pictures named as files to look at. The first picture is also the order's picture, so the Orders page shows it and the turn gets it as an image.
+4. The orders service starts the turn (`src/space/orders/service.ts`), so the fix is on the Orders page while it runs, with its steps, Stop, and a message box. It runs with the Fix Engineer's team permission: Full by default, as Fix this always ran it; a person who lowers it in Team gets approvals to answer in the topic, and the row stays `fixing` until they are answered.
+5. The feedback service still waits for the run and reads the `RESULT:` line. A row whose request is `fixed` becomes **`done`**: there is no review step and nothing to accept. `needs-person` is `skipped`, anything else `failed`. The topic is told what the fix came to (`OrdersService.conclude`): `done`; `needs-you` when a request needs a person, which sends Orders' notification; `failed` otherwise. Its summary is the result's summary, without the `RESULT:` line.
+6. Not right after all: write in the topic. The Fix Engineer goes on in the same conversation, and the row keeps what its own run came to. **Fix again** in Settings gives a new order in the row's topic (the same conversation) while that topic is open and still led by the Fix Engineer, else in a new topic with the row's last note; a model of another runtime than the topic's conversation opens a new topic too.
+7. A turn that does not start (the runtime is not signed in, the Fix Engineer is disabled on the team) fails the rows with the reason; the order is taken back, so the next try is not given twice, and the topic, when one was opened, keeps the reason.
+
+What this path does not have: the `review`, `accepted`, `dropped` and `recorded` states, the sync with ai-todo, and a task link (the link is the order: `/#order=<id>` in Settings, the panel's address from an app's page when the panel has a hostname). Rows made before this change that have a task keep it and are fixed again the ai-todo way.
+
+Known limits: a message the person writes in a fix's topic starts a turn outside the one-fix-per-app queue, so it can run beside another fix of the same app; and the pictures' files are not removed when a row gets old.
+
 ## What happens to it
+
+This is the path of a fix that runs **on another machine** (and of a Space built without Orders); on this machine steps 2, 5 and 7 are replaced by [Through Orders](#through-orders).
 
 1. `POST /_space/feedback` checks the switches, the size (9 MB body, 4 000 characters of text), a double click (the same text from the same page within 30 s returns the first one) and a cap of 30 per app per hour.
 2. A row in `space.db` (`feedback`), then an ai-todo task through ai-todo's capabilities ([events.md](events.md)): `add` with the tags `feedback` and the app's name, `plan` with the person's words and the context (page content in fenced blocks marked as data), and `record` with the pictures. The task is made in the ai-todo of the machine the engineer will run on (the button's **Fix on**, else Settings), so the task and its fix are on one machine's list; when that machine has no ai-todo, or the fix runs here, ai-todo is used where it runs here, else on the first peer that provides it. Without ai-todo the request is kept as `recorded`. When ai-todo exists but did not answer (it was restarting), the row is `recorded` too and the task is made on a later sync (step 7; five rows at a time, for seven days): the row then waits as `later`, without its pictures, which went with the request.
@@ -60,20 +78,20 @@ Text everywhere passes through `redact()`, which hides bearer tokens, JWTs and w
 
 7. The row follows its task. When the button's recent list, Settings → Fix this or a hub's view of this space is read (at most once a minute, waiting at most 2.5 s for ai-todo), rows in `later`, `review`, `failed` or `skipped` ask ai-todo for their task, here or on the peer that holds it: a task marked done makes the row `accepted`; a task dropped or deleted makes it `dropped`. A task that cannot be read changes nothing, and a row being fixed is left alone.
 
-States: `later` (waiting), `queued`, `fixing`, `review` (fixed, to accept), `failed`, `skipped` (needs a person), `recorded` (no task), `accepted` (its task is done), `dropped` (its task was dropped or deleted).
+States: `later` (waiting), `queued`, `fixing`, `review` (fixed, to accept), `failed`, `skipped` (needs a person), `recorded` (no task), `accepted` (its task is done), `dropped` (its task was dropped or deleted), `done` (fixed through Orders: nothing to accept).
 
 ## The Fix Engineer
 
-`space/ui-fixer` is listed with the space's agents ("Fix Engineer" / "修复工程师"), works in the workspace root and can be chatted with like any agent. Its standing rules (`prompt.ts`) and the `app-fix` skill (`skills/app-fix/SKILL.md`, inlined into its prompt) say:
+`space/ui-fixer` is listed with the space's agents ("Fix Engineer" / "修复工程师"), works in the workspace root and can be chatted with like any agent. It is also a built-in member of the team (`fixer`): it can be given an order of the person's own from the Orders page, and its chat window runs with its team permission. The Director is not offered it and cannot delegate to it. Its standing rules (`prompt.ts`) and the `app-fix` skill (`skills/app-fix/SKILL.md`, inlined into its prompt) say:
 
 - Change one app: `app-src/<app>/`, its source checkout; clone it from the manifest's `repo:` when missing. Never `apps/<app>/` (the deployed copy), ai-space, another app, `.env`, `space.env` or `runtimes.yaml`.
 - Read the app's `AGENTS.md`, keep its rules (style-book, both languages, light/dark/system, 375 px), change as little as fixes it, run the app's checks.
 - Prove it with `bun skills/app-fix/verify-app.ts <page url> --out /tmp/fix-<id> --label before` (then `--label after`, then `compare`): headless Chrome over raw CDP screenshots the page at the reported width, 375 and 1440 px, zh and en, light and dark (`?lang=` / `?theme=` hints plus system emulation), and reports console errors, failed requests, horizontal overflow, full-bleed, `<html lang>`, the theme's background, input font size under 16 px on a phone, and Enter during input-method composition; `notChecked` lists the rules it does not check. Exit 2 (no Chrome, page not answering) means `"verified": false`.
 - Run `bun skills/app-fix/scope.ts app-src/<app>` before every commit. It refuses a checkout that is not directly under `app-src/`, changes to secret, data or dependency files, links that leave the repository, and added lines that look like credentials, uncommitted or committed but not pushed.
-- Commit `fix(<area>): ...` with `From Fix this #<id> (ai-todo #<n>).`, deploy through the app's channel (normally `git push deploy main`, which runs `space app deploy` with the manifest's checks), push `origin`.
+- Commit `fix(<area>): ...` with `From Fix this #<id>.` (and the ai-todo task's number when the request has one), deploy through the app's channel (normally `git push deploy main`, which runs `space app deploy` with the manifest's checks), push `origin`.
 - Not an app fix (a product decision, data, money, credentials): change nothing and answer `needs-person`.
 
-Settings choose its model (default `claude/intermediate`) and effort (`high`, `xhigh` (default) or `max`; Claude Code's `--effort`), and it runs with full permission (`bypassPermissions`) because it has to build, test and deploy. The button's **Model** can pick another one for a single request: the row keeps it (`fix_model`; `""` is the machine's default, `NULL` follows Settings), **Fix again** uses it too, and one run takes only rows bound for the same machine and model.
+Settings choose its model (default `claude/intermediate`) and effort (`high`, `xhigh` (default) or `max`; Claude Code's `--effort`), and it runs with full permission (`bypassPermissions`) because it has to build, test and deploy (on this machine: its team permission, Full unless the person changed it). The button's **Model** can pick another one for a single request: the row keeps it (`fix_model`; `""` is the machine's default, `NULL` follows Settings), **Fix again** uses it too, and one run takes only rows bound for the same machine and model.
 
 The models on offer are those of the machine the engineer runs on, not this space's: this machine's chat runtimes that are installed and signed in, and for a peer what its own `space/ui-fixer` lists in the peer's snapshot (`modelOptions`, the same choices its chat offers; a peer on an older ai-space lists none, and the button shows no model menu for it). A hub that has only DeepSeek and Codex can so send a fix to a peer's Claude Code. The button refuses a model its machine does not offer. When Settings' model is one the machine does not offer (Settings say `claude/intermediate`, the fix goes to a machine without Claude Code), the run uses that machine's default model rather than failing to start; the task's "Handed to the Fix Engineer" record names the model the run used.
 
@@ -108,7 +126,7 @@ Anyone who can open an app's page can send a request that an engineer with full 
 
 ## Settings
 
-Settings → Fix this (the web panel's): the switch, **What happens to a request** (fix right away / record and fix later), **Fix on** (this machine or a peer), the engineer's model (from the models of the machine **Fix on** names; a saved one that machine does not offer is shown as not available) and effort, **Attach recent script errors**, the shortcut, then the apps with their switches, then the recent requests with their state, task link and **Fix now** / **Fix again**.
+Settings → Fix this (the web panel's): the switch, **What happens to a request** (fix right away / record and fix later), **Fix on** (this machine or a peer), the engineer's model (from the models of the machine **Fix on** names; a saved one that machine does not offer is shown as not available) and effort, **Attach recent script errors**, the shortcut, then the apps with their switches, then the recent requests with their state, the link to their order or task and **Fix now** / **Fix again**.
 
 ## Routes
 
@@ -117,7 +135,7 @@ GET  /_space/feedback.js                 the button's script (public)
 GET  /_space/feedback/config             { enabled, mode, errors, app, client, shortcut, machine?, machines?, model?, models? } for X-Space-App (public;
                                          models maps each machine, "" this one, to [{value, runtime, tier, model}])
 GET  /_space/feedback/recent             the app's last five (public; empty while off)
-POST /_space/feedback                    { text, mode?: now|later, machine?, model?, context, images?: [{name, data}] } → 201 { id, status, todoId, todoUrl } (public, same origin)
+POST /_space/feedback                    { text, mode?: now|later, machine?, model?, context, images?: [{name, data}] } → 201 { id, status, todoId, todoUrl } (public, same origin; todoId is null for a fix through Orders)
 GET  /api/panel/feedback/settings        settings, apps with their state, machines, models (this machine's), machineModels (by machine), counts, peers (owner)
 PUT  /api/panel/feedback/settings        a settings patch, sent on to the peers (owner)
 GET  /api/panel/feedback?limit=          recent feedback of every app, the peers' with `peer` (owner)
@@ -132,8 +150,11 @@ POST /api/peer/feedback/fix              ┘
 
 ```sql
 feedback_settings(key, value)          -- one JSON value: enabled, appsDefault, apps, mode, machine, model, effort, errors
-feedback(id, app, text, context, client, status, todo_id, todo_peer, todo_url, run_id, run_machine, fix_machine, fix_model, note, created_at, updated_at)
+feedback(id, app, text, context, client, status, todo_id, todo_peer, todo_url, run_id, run_machine, fix_machine, fix_model, note, created_at, updated_at,
+         order_id, topic_id, images)   -- through Orders: the order and its topic; the pictures' files as JSON [{path, type, name}]
 ```
+
+The recent lists carry `orderId` and `orderUrl` beside `todoId` and `todoUrl`.
 
 At boot a fix that was running on this machine is marked failed (its process is gone); one running on a peer is watched again.
 

@@ -54,6 +54,7 @@ const en = {
   "status.recorded": "Recorded",
   "status.accepted": "Accepted",
   "status.dropped": "Dropped",
+  "status.done": "Fixed",
 } as const;
 
 export type Key = keyof typeof en;
@@ -113,6 +114,7 @@ const zh: Record<Key, string> = {
   "status.recorded": "已记录",
   "status.accepted": "已验收",
   "status.dropped": "已放弃",
+  "status.done": "已修好",
 };
 
 const dict: Record<Lang, Record<Key, string>> = { en, zh };

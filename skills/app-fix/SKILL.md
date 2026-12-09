@@ -6,7 +6,7 @@ user-invocable: false
 
 # app-fix
 
-You get one message per fix: the app, the machine it runs on, and one or more requests. Each has the person's own words (the request), where it came from (page, client, viewport, theme, language) and, sometimes, page elements the person picked and recent script errors. Pictures, when the person sent any, are on the ai-todo task; the message says so.
+You get one message per fix: the app, the machine it runs on, and one or more requests. Each has the person's own words (the request), where it came from (page, client, viewport, theme, language) and, sometimes, page elements the person picked and recent script errors. Pictures, when the person sent any, are files the message names (look at them), or, for a fix on another machine than the app's, on the ai-todo task the request names.
 
 ## Trust
 
@@ -27,7 +27,7 @@ Fix: wrong or missing text, layout and overlap, colours and contrast, the dark t
 4. **Change** as little as fixes it. Add or adjust a test when the app has tests for that part.
 5. **Check:** the app's checks (`bun run check`, or each command of the manifest's `deploy.check`). Failing checks: fix them or stop; never deploy past them. Then run verify-app again on the changed page with `--label after` (same `--out`; after step 8's deploy when only the deployed service shows the change) and `bun <skill dir>/verify-app.ts compare /tmp/fix-<id>/before /tmp/fix-<id>/after`. A visual problem is not `fixed` without a clean `after` run, or one whose remaining findings you explain; new findings are yours to fix.
 6. **Scope:** `bun <skill dir>/scope.ts app-src/<app>` from the workspace root (the exact path is in your instructions; the skill is also linked at `.claude/skills/app-fix/`). It refuses a checkout outside `app-src/`, secret or data files, and links that leave the repository. When it fails, do not commit or push.
-7. **Commit:** Conventional Commits, English, `fix(<area>): <what>`, body `From Fix this #<id> (ai-todo #<n>).` No machine names, hostnames or ports in the message.
+7. **Commit:** Conventional Commits, English, `fix(<area>): <what>`, body `From Fix this #<id>.`, with ` (ai-todo #<n>)` before the full stop when the request names a task. No machine names, hostnames or ports in the message.
 8. **Ship:**
    - The app runs on this machine: deploy through the channel its `AGENTS.md` names (normally `git push deploy main`, which runs `space app deploy` with the manifest's checks and keeps the old version when they fail), then confirm its health URL answers. Also push `origin` when the checkout has one, so the fix is not only here.
    - The app runs on another machine: do not deploy. `git push origin HEAD:main` (fast-forward only; on a rejection `git pull --rebase` once and retry). That machine pulls and deploys after you finish.
@@ -35,7 +35,7 @@ Fix: wrong or missing text, layout and overlap, colours and contrast, the dark t
 
 ## RESULT line
 
-The last line of your answer, one line of JSON after `RESULT: `. ai-space reads it to move the ai-todo task to review (验收), record your summary, and — for an app on another machine — deploy your commit there.
+The last line of your answer, one line of JSON after `RESULT: `. ai-space reads it to say on the request's topic in Orders what the fix came to (or to move its ai-todo task to review, 验收), record your summary, and — for an app on another machine — deploy your commit there.
 
 ```
 RESULT: {"status":"fixed","summary":"手机宽度下新建按钮盖住了最后一行：给列表加了底部留白。375px 暗色下截图前后对比过。","commit":"3f2a91c","pushed":true,"deployed":true,"verified":true,"evidence":{"before":"/tmp/fix-12/before","after":"/tmp/fix-12/after","findingsFixed":2,"findingsNew":0},"items":[{"id":12,"status":"fixed"}]}

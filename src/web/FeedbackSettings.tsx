@@ -13,7 +13,7 @@ import { pollWhileVisible } from "./poll.ts";
  * follow these settings too (the server sends them on), and their feedback shows here as well.
  */
 
-type Status = "later" | "queued" | "fixing" | "review" | "failed" | "skipped" | "recorded" | "accepted" | "dropped";
+type Status = "later" | "queued" | "fixing" | "review" | "failed" | "skipped" | "recorded" | "accepted" | "dropped" | "done";
 type AppRow = { app: string; title: string; zh?: string; status: string; enabled: boolean };
 export type PeerView = { name: string; ok: boolean; error?: string; synced: boolean; apps: AppRow[]; counts: Partial<Record<Status, number>> };
 type Model = { value: string; runtime: string; tier: string; model: string };
@@ -31,7 +31,7 @@ export type View = {
   counts: Record<Status, number>;
   shortcut: string;
 };
-type Item = { id: number; peer?: string; app: string; text: string; status: Status; path: string; todoId: number | null; todoPeer: string; todoUrl: string | null; runId: string | null; runMachine: string; note: string | null; createdAt: number };
+type Item = { id: number; peer?: string; app: string; text: string; status: Status; path: string; todoId: number | null; todoPeer: string; todoUrl: string | null; orderId?: number | null; orderUrl?: string | null; runId: string | null; runMachine: string; note: string | null; createdAt: number };
 
 /**
  * The view with a settings patch applied the way the server applies it (`mergeSettings`): an app
@@ -211,11 +211,12 @@ export default function FeedbackSettings() {
             <small className="setsub">
               {i.peer ? `${i.peer} · ` : ""}{t(`feedback.status.${i.status}` as Key)}
               {i.todoId ? <> · {i.todoUrl ? <a href={i.todoUrl} target="_blank" rel="noopener">{t("feedback.todo", { n: i.todoId })}</a> : t("feedback.todo", { n: i.todoId })}</> : null}
+              {i.orderId ? <> · {i.orderUrl && !i.peer ? <a href={i.orderUrl}>{t("feedback.order", { n: i.orderId })}</a> : t("feedback.order", { n: i.orderId })}</> : null}
               {i.runMachine ? ` · ${i.runMachine}` : ""} · {relTime(i.createdAt, lang)}
               {i.note && (i.status === "failed" || i.status === "skipped" || i.status === "recorded") ? <> · <span title={i.note}>{i.note.split("\n")[0]!.slice(0, 120)}</span></> : null}
             </small>
           </span>
-          {(i.status === "failed" || i.status === "skipped" || i.status === "review" || i.status === "later") && i.todoId !== null && (
+          {(i.status === "failed" || i.status === "skipped" || i.status === "review" || i.status === "later" || i.status === "done") && (
             <button className="btn2" disabled={busy} onClick={() => void fix({ ...(i.peer ? { peer: i.peer } : {}), ids: [i.id] })}>{i.status === "later" ? t("feedback.fixNow") : t("feedback.fixAgain")}</button>
           )}
         </div>

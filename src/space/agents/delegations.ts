@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { array, decode, decodeValue, fields, fieldsOrNull, lenient, nullable, object, string, unknown } from "../decode.ts";
 import { finalText } from "../feedback/prompt.ts";
-import { PERMISSION_MODE, type TeamPermission, type TeamStore } from "../team/store.ts";
+import { PERMISSION_MODE, type TeamPermission, type TeamStore, delegable } from "../team/store.ts";
 import { DELEGATION_STATES, type DelegationNoteView, type DelegationState, type DelegationView, ENDED_STATES, type NoteKind, delegationLabel, resultHeader } from "./delegation-view.ts";
 import type { ChatImage } from "./images.ts";
 import { type RemoteMachines, peerAgentPath, readRunEvents, splitDelegate } from "./delegations-remote.ts";
@@ -565,8 +565,9 @@ export class DelegationService {
     const parts = to.split("/");
     if (parts.length > 3) throw new DelegationError(400, `${to} is not a role or an agent (<app>/<agent>, <peer>/<app>/<agent>)`);
     const member = parts.length >= 2 ? this.opts.team.byAgent(to) : this.opts.team.get(to);
-    if (!member) throw new DelegationError(403, `${to} is not a member of the team; the team has ${this.opts.team.list().filter((m) => m.enabled && m.role !== "director").map((m) => m.role).join(", ") || "no one else"}`, "not-member");
+    if (!member) throw new DelegationError(403, `${to} is not a member of the team; the team has ${this.opts.team.list().filter((m) => m.enabled && m.role !== "director" && delegable(m)).map((m) => m.role).join(", ") || "no one else"}`, "not-member");
     if (member.agent === caller.agent) throw new DelegationError(400, "a delegator cannot delegate to itself", "self");
+    if (!delegable(member)) throw new DelegationError(403, `${member.role} takes Fix this requests and the person's own orders, not delegations; give app work to the engineer`, "not-member");
     if (!member.enabled) throw new DelegationError(403, `${member.role} is disabled on the team`, "disabled");
     const where = splitDelegate(member.agent);
     if (where.machine) {

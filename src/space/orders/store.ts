@@ -74,6 +74,7 @@ const ADDED: [table: string, column: string, decl: string][] = [
   ["orders", "topic_settings", "TEXT"],
   ["order_topics", "kind", "TEXT"],
   ["order_topics", "group_lead", "TEXT"],
+  ["orders", "brief", "TEXT"],
 ];
 
 /** The lead a topic without `agent` has. */
@@ -83,9 +84,9 @@ type TopicRow = { id: number; title: string; session_id: string | null; run_id: 
 
 /** The rows that are topics: every row but a group's (docs/orders.md#groups), whose `kind` is `group`. */
 const IS_TOPIC = "(kind IS NULL OR kind != 'group')";
-type OrderRow = { id: number; client_id: string; topic_id: number | null; text: string; via: string | null; image_path: string | null; image_mime: string | null; image_bytes: number | null; created_at: number; run_id: string | null; routed_by: string | null; model: string | null; queued: number | null; topic_settings: string | null };
+type OrderRow = { id: number; client_id: string; topic_id: number | null; text: string; via: string | null; image_path: string | null; image_mime: string | null; image_bytes: number | null; created_at: number; run_id: string | null; routed_by: string | null; model: string | null; queued: number | null; topic_settings: string | null; brief: string | null };
 
-export type NewOrder = { clientId: string; text: string; via?: OrderVia; image?: { bytes: Uint8Array; mime: string }; model?: string; queued?: boolean; topicSettings?: Order["topicSettings"] };
+export type NewOrder = { clientId: string; text: string; brief?: string; via?: OrderVia; image?: { bytes: Uint8Array; mime: string }; model?: string; queued?: boolean; topicSettings?: Order["topicSettings"] };
 
 export class OrdersStore {
   readonly imageDir: string;
@@ -130,10 +131,10 @@ export class OrdersStore {
     let row: OrderRow;
     try {
       row = this.db
-        .query<OrderRow, [string, string, string | null, string | null, string | null, number | null, number, string | null, number, string | null]>(
-          "INSERT INTO orders (client_id, text, via, image_path, image_mime, image_bytes, created_at, model, queued, topic_settings) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
+        .query<OrderRow, [string, string, string | null, string | null, string | null, number | null, number, string | null, number, string | null, string | null]>(
+          "INSERT INTO orders (client_id, text, via, image_path, image_mime, image_bytes, created_at, model, queued, topic_settings, brief) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
         )
-        .get(input.clientId, input.text, input.via ?? null, path, input.image?.mime ?? null, input.image?.bytes.byteLength ?? null, this.now(), input.model ?? null, input.queued ? 1 : 0, input.topicSettings ? JSON.stringify(input.topicSettings) : null)!;
+        .get(input.clientId, input.text, input.via ?? null, path, input.image?.mime ?? null, input.image?.bytes.byteLength ?? null, this.now(), input.model ?? null, input.queued ? 1 : 0, input.topicSettings ? JSON.stringify(input.topicSettings) : null, input.brief ?? null)!;
     } catch (e) {
       if (path) await rm(path, { force: true });
       // The same id arrived twice at once: the first one is the order.
@@ -408,6 +409,7 @@ function orderOf(r: OrderRow): Order {
     clientId: r.client_id,
     topicId: r.topic_id,
     text: r.text,
+    brief: r.brief ?? null,
     via: r.via as OrderVia | null,
     imagePath: r.image_path,
     imageMime: r.image_mime,
