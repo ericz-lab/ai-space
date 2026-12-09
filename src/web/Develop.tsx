@@ -16,6 +16,10 @@ import { useDevelopHistory, useDevelopRun, useTranscript } from "./develop-trans
 import { DevelopTodoBar } from "./develop-transcript/TodoTool.tsx";
 import { postAnswer, stopRunAt } from "./run-follow.ts";
 import { EmptyState } from "./States.tsx";
+// C1 rewind (docs/develop.md#checkpoints-and-rewind)
+import type { DevTurn } from "./develop-turns.ts";
+import { RestorePoints, RewindDialog, RewindStrip, useRewindState } from "./DevelopRewind.tsx";
+import { undoRewind, type RewindDone } from "./develop-rewind-api.ts";
 import { IconButton, Window, useConfirm } from "./Window.tsx";
 
 /**
@@ -46,6 +50,11 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   const [limits, setLimits] = useState<LimitView[]>([]);
   const [hit, setHit] = useState<{ id: number; seq: number } | null>(null);
   const confirm = useConfirm();
+  // C1 rewind: the dialog of a message, Restore points of a session, the strip's Undo, what the last one did
+  const [rewinding, setRewinding] = useState<DevTurn | null>(null);
+  const [pointsOf, setPointsOf] = useState<number | null>(null);
+  const [undoing, setUndoing] = useState(false);
+  const [rwNote, setRwNote] = useState("");
   const loads = useRef(0);
   // --- B3 panels: what the other regions may ask of the panels (openChanges, openFile, runInTerminal; DevelopPanels.tsx `PanelsApi`).
   const { api: panelsApi, request: panelRequest } = usePanelsApi((next) => {
@@ -95,6 +104,15 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
     return () => void (document.title = withCount(document.title, 0));
   }, [open, waiting]);
   const running = !!session && isRunning(session);
+  const rw = useRewindState(session);
+  const rewound = (d: RewindDone) => {
+    setRewinding(null);
+    setPointsOf(null);
+    setRwNote(d.exact ? "" : `${t("develop.rw.notExact")}: ${d.differ.slice(0, 5).join(", ")}`);
+    rw.reload();
+    void reload();
+  };
+  useEffect(() => setRwNote(""), [session?.id, session?.runId]);
   // The transcript (docs/develop.md#transcript): the history and the running turn as turns.
   const run = useDevelopRun(developerBase, session?.runId ?? null, open && running, () => void reload());
   const transcript = useTranscript(session, useDevelopHistory(session, running), run);
@@ -172,6 +190,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
           onAddProject={() => setPicking(true)}
           limits={limits}
           onOpenAt={(id, seq) => (openSession(id), setHit(seq === null ? null : { id, seq }))}
+          onRestorePoints={(id) => (openSession(id), setPointsOf(id))}
         />
         {drawer && <button type="button" className="develop-scrim" aria-label={t("develop.closeDrawer")} onClick={() => setDrawer(false)} />}
         <main className="develop-main">
@@ -200,13 +219,32 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 onAnswer={(rid, decision, answers, scope) => (session.runId ? postAnswer(developerBase, session.runId, rid, decision, answers, scope).then((e) => (e === null ? null : t("chat.approval.failed", { error: e }))) : Promise.resolve(null))}
                 onStop={() => session.runId && (setStopping(true), void stopRunAt(developerBase, session.runId).catch((e: Error) => (setStopping(false), setErr(e.message))))}
                 stopping={stopping}
-                // A transcript turn `turn:<i>` (from 0) is the session's snapshot i + 1; the running turn is the newest one.
-                onReview={(turnId) => panelsApi.openChanges("turn", /^turn:\d+$/.test(turnId) ? Number(turnId.slice(5)) + 1 : undefined)}
+                // C1 rewind: a turn's snapshot is the one the transcript route placed on its message (by time, per session);
+                // the running turn is the newest snapshot; a turn without one (before snapshots, a fork's copied history) shows the uncommitted changes.
+                onReview={(turnId) => {
+                  const snap = transcript.history?.find((x) => x.id === turnId)?.snapshot;
+                  if (turnId === "turn:live" || snap !== undefined) panelsApi.openChanges("turn", snap);
+                  else panelsApi.openChanges("uncommitted");
+                }}
+                rewinds={rw.state?.rewinds}
+                {...(running || session.missing ? {} : { onRewind: setRewinding })}
                 onOpenFile={(path, line) => panelsApi.openFile(path, line)}
                 onFork={() => void forkSession(session.id).then((d) => (openSession(d.session.id), reload()), (e: Error) => setErr(e.message))}
               />
               {/* Develop transcript: what waits for the person, and the pinned to-do list, above the box. */}
               <DevelopWaitingStrip live={transcript.live} />
+              {/* C1 rewind: Undo while no turn started since the last rewind. */}
+              {rw.state?.open && !running && (
+                <RewindStrip
+                  record={rw.state.open}
+                  busy={undoing}
+                  onUndo={() => {
+                    setUndoing(true);
+                    void undoRewind(session.id).then((d) => (setUndoing(false), rewound(d), setRwNote(d.exact ? t("develop.rw.undid") : `${t("develop.rw.notExact")}: ${d.differ.slice(0, 5).join(", ")}`)), (e: Error) => (setUndoing(false), setErr(e.message)));
+                  }}
+                />
+              )}
+              {rwNote && <p className="develop-rw-done" role="status">{rwNote}</p>}
               <DevelopTodoBar turns={[...(transcript.history ?? []), ...(transcript.live ? [transcript.live] : [])]} running={!!transcript.live} />
               <DevelopComposer
                 session={session}
@@ -238,6 +276,8 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
       {picking && <DirectoryPicker onCancel={() => setPicking(false)} onAdded={(p) => (setPicking(false), setMaking(p), void reload())} />}
       {making && <NewSession project={making} onCancel={() => setMaking(null)} onMade={(s) => (setMaking(null), openSession(s.id), void reload())} />}
       {confirm.dialog}
+      {session && rewinding && <RewindDialog session={session} turn={rewinding} onClose={() => setRewinding(null)} onDone={rewound} />}
+      {session && pointsOf === session.id && <RestorePoints session={session} onClose={() => setPointsOf(null)} onDone={rewound} />}
     </Window>
   );
 }

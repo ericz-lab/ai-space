@@ -3936,6 +3936,49 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   .develop-tool .chat-tool-title { max-width: 40%; }
 }
 @media (prefers-reduced-motion: reduce) { .develop-fold-chevron, .develop-actions { transition: none; } }
+/* ---- C1 rewind: the dialog, the strip, the marker, Restore points (docs/develop.md#checkpoints-and-rewind) ---- */
+.develop-rw-dialog { max-width: 520px; }
+.develop-rw-quote { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.develop-rw-choice { display: grid; gap: 6px; margin: 0 0 10px; padding: 0; border: 0; }
+.develop-rw-choice legend { margin-bottom: 6px; font-size: 12px; color: var(--muted); }
+.develop-rw-choice label { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: var(--radius-sm); font-size: 13.5px; cursor: pointer; }
+.develop-rw-choice label:hover { background: var(--fill-hover); }
+.develop-rw-choice label.off { color: var(--muted); cursor: default; }
+.develop-rw-choice label.off:hover { background: none; }
+.develop-rw-choice input { margin-top: 3px; }
+.develop-rw-why { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
+.develop-rw-plan { margin: 0 0 8px; }
+.develop-rw-counts { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 6px; font-size: 12.5px; }
+.develop-rw-count { padding: 1px 8px; border-radius: 999px; background: var(--fill-hover); }
+.develop-rw-count.remove { color: var(--tone-negative); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.develop-rw-count.restore { color: color-mix(in srgb, var(--success) 70%, var(--text)); background: color-mix(in srgb, var(--success) 12%, transparent); }
+.develop-rw-files { max-height: 200px; overflow: auto; margin: 0; padding: 4px 0; list-style: none; border: 1px solid var(--hairline); border-radius: var(--radius-sm); font-size: 12.5px; }
+.develop-rw-files li { display: flex; align-items: baseline; gap: 8px; padding: 2px 8px; }
+.develop-rw-act { flex: none; min-width: 56px; font-size: 11px; color: var(--muted); }
+.develop-rw-files li.remove .develop-rw-act { color: var(--tone-negative); }
+.develop-rw-files li.restore .develop-rw-act { color: color-mix(in srgb, var(--success) 70%, var(--text)); }
+.develop-rw-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono, ui-monospace, monospace); }
+.develop-rw-mode { flex: none; font-size: 11px; color: var(--muted); font-family: var(--mono, ui-monospace, monospace); }
+.develop-rw-keeps { margin: 0 0 8px; padding-left: 18px; font-size: 12.5px; color: var(--muted); }
+.develop-rw-keeps li { margin: 2px 0; }
+.develop-rw-note { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
+.develop-rw-strip { flex: none; display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: calc(100% - 48px); max-width: 712px; min-height: 34px; margin: 0 auto 6px; padding: 5px 8px 5px 12px; border-radius: 10px; font-size: 13px; background: color-mix(in srgb, var(--link) 12%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--link) 35%, transparent); }
+.develop-rw-strip-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.develop-rw-strip-text small { margin-left: 8px; font-weight: 400; color: var(--muted); }
+.develop-rw-done { flex: none; box-sizing: border-box; width: calc(100% - 48px); max-width: 712px; margin: 0 auto 6px; font-size: 12.5px; color: var(--muted); }
+.develop-rw-marker { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 4px 0; padding: 6px 12px; border-left: 3px solid var(--link); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; font-size: 12.5px; background: color-mix(in srgb, var(--link) 7%, transparent); }
+.develop-rw-marker span { font-weight: 600; }
+.develop-rw-marker small { color: var(--muted); }
+.develop-rw-points { max-height: 50vh; overflow: auto; margin: 0 0 8px; padding: 0; list-style: none; }
+.develop-rw-point { display: grid; grid-template-columns: auto 1fr; gap: 0 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.develop-rw-point:hover { background: var(--fill-hover); }
+.develop-rw-point span { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.develop-rw-point small { grid-column: 1 / -1; color: var(--muted); font-size: 11.5px; }
+.develop-rw-picked { margin: 0 0 8px; font-size: 13px; }
+@container develop (max-width: 700px) {
+  .develop-rw-strip, .develop-rw-done { width: calc(100% - 20px); }
+}
+/* ---- end C1 rewind ---- */
 /* ---------- Develop: composer ---------- */
 .develop-compose { flex: none; width: 100%; max-width: 760px; margin: 0 auto; padding: 0 24px max(12px, env(safe-area-inset-bottom)); box-sizing: border-box; }
 .develop-hint { margin: 6px 4px 0; font-size: 11px; color: var(--muted); }
