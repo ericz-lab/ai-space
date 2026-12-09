@@ -541,7 +541,7 @@ class MachineClisStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, sco
     /** Probes every runtime and CLI again now; the answer is the fresh list. */
     suspend fun recheck() {
         save {
-            val text = api.send("POST", Inventory.PROBE, JSONObject())
+            val text = api.send("POST", Inventory.PROBE, JSONObject(), slow = true)
             machines = Inventory.decode(text)
             through = Gateway.through(text)
         }

@@ -77,7 +77,7 @@ class StatusStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) {
         var ok = false
         try {
             save {
-                api.send("POST", ServiceControl.path(app), JSONObject().put("action", action.name))
+                api.send("POST", ServiceControl.path(app), JSONObject().put("action", action.name), slow = true)
                 ok = true
             }
             if (!ok) controlError = "$app: ${saveError ?: ""}"

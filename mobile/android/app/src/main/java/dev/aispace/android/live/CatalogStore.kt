@@ -289,7 +289,7 @@ class AppAdmin(val api: SpaceApi) {
      */
     suspend fun uninstall(name: String, peer: String?) {
         try {
-            api.send("DELETE", AppForms.uninstallPath(name, peer), JSONObject())
+            api.send("DELETE", AppForms.uninstallPath(name, peer), JSONObject(), slow = true)
         } catch (e: SpaceApiError.Http) {
             if (peer != null || !AppForms.isPackageRefusal(e.code, e.msg)) throw e
             val a = api.answer("DELETE", AppForms.packagePath(name), JSONObject(), slow = true)

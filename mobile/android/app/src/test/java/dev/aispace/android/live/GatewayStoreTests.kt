@@ -23,6 +23,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import java.util.Collections
@@ -179,6 +180,31 @@ class GatewayStoreTests {
         s.test(s.info!!.providers.single())
         assertEquals("no provider ds (HTTP 404)", s.tests["ds"]?.single()?.error)
         assertTrue(s.testing.isEmpty())
+        scope.cancel()
+    }
+
+    @Test fun testsAndModelListsWaitPastAnOrdinaryCallsSilence() = runBlocking {
+        // The Space answers a vendor's test, a model list and a picture only when they are done.
+        val late = java.util.concurrent.TimeUnit.MILLISECONDS
+        answers["POST /api/model/gateway/providers/ds/test"] = MockResponse().setHeadersDelay(600, late).setBody("""{"ok":true,"results":[{"base":"https://api.deepseek.com","ok":true,"ms":1}]}""")
+        answers["POST /api/model/gateway/models"] = MockResponse().setHeadersDelay(600, late).setBody("""{"ok":true,"source":"vendor","models":["a"]}""")
+        answers["POST /api/model/gateway/image/test"] = MockResponse().setHeadersDelay(600, late).setBody("""{"ok":true,"ms":900,"type":"image/png","image":"iVBORw0K"}""")
+        answers["GET /api/slow-probe"] = MockResponse().setHeadersDelay(600, late).setBody("{}")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = SpaceApi(server.url("/").toUri(), CookieSource.none, quietMs = 200)
+        // An ordinary read gives up after the silence it allows.
+        try {
+            api.text("/api/slow-probe")
+            fail("an ordinary read times out")
+        } catch (e: java.io.IOException) {
+        }
+        val s = GatewayStore(api, scope)
+        s.refresh()
+        s.test(s.info!!.providers.single())
+        assertEquals(true, s.tests["ds"]?.single()?.ok)
+        s.fetchModels(JSONObject().put("provider", "ds"))
+        s.testImage("oa/gpt-image-1")
+        assertEquals("iVBORw0K", s.picture?.image)
         scope.cancel()
     }
 

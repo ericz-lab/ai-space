@@ -78,11 +78,11 @@ class PackagesStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope)
     // Processes
 
     /** Start, stop or restart a package's process. */
-    suspend fun control(app: String, action: String) = change { api.send("POST", Packages.runtimePath(app), Packages.actionBody(action)) }
+    suspend fun control(app: String, action: String) = change { api.send("POST", Packages.runtimePath(app), Packages.actionBody(action), slow = true) }
 
     /** How the process runs; its own declared mode is saved as `default`. */
     suspend fun setMode(app: PackageApp, mode: String) =
-        change { api.send("POST", Packages.runtimePath(app.app), Packages.modeBody(mode, app.runtime?.declaredMode)) }
+        change { api.send("POST", Packages.runtimePath(app.app), Packages.modeBody(mode, app.runtime?.declaredMode), slow = true) }
 
     // Lifecycle
 

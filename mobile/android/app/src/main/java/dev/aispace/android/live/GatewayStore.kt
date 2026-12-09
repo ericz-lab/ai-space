@@ -170,7 +170,7 @@ class GatewayStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) 
         if (p.name in testing) return
         testing = testing + p.name
         try {
-            val answer = api.send("POST", Gateway.testPath(p.name), JSONObject())
+            val answer = api.send("POST", Gateway.testPath(p.name), JSONObject(), slow = true)
             tests = tests + (p.name to Json.lossy(Json.obj(answer)?.optJSONArray("results"), GatewayTest))
         } catch (e: CancellationException) {
             throw e
@@ -186,7 +186,7 @@ class GatewayStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) 
      * bases and, until it is added, the key typed there). Throws with the Space's refusal.
      */
     suspend fun fetchModels(body: JSONObject): GatewayModelList = try {
-        Hub.decode(api.send("POST", Gateway.MODELS, body), GatewayModelList)
+        Hub.decode(api.send("POST", Gateway.MODELS, body, slow = true), GatewayModelList)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -221,7 +221,7 @@ class GatewayStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) 
         pictureError = null
         picture = null
         try {
-            val r = Hub.decode(api.send("POST", Gateway.IMAGE_TEST, Gateway.imageTestBody(model)), MediaTest)
+            val r = Hub.decode(api.send("POST", Gateway.IMAGE_TEST, Gateway.imageTestBody(model), slow = true), MediaTest)
             if (r.failed || r.data == null) pictureError = r.error ?: "failed"
             else picture = Picture(r.data, r.type ?: "image/png", r.ms, r.served ?: model)
         } catch (e: CancellationException) {
@@ -289,7 +289,7 @@ class GatewayStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) 
         speechTestError = null
         if (role == SpeechRole.Tts) heard = null
         try {
-            val r = Hub.decode(api.send("POST", Gateway.SPEECH_TEST, body), MediaTest)
+            val r = Hub.decode(api.send("POST", Gateway.SPEECH_TEST, body, slow = true), MediaTest)
             when {
                 r.failed -> speechTestError = r.error ?: "failed"
                 role == SpeechRole.Tts && r.data == null -> speechTestError = r.error ?: "failed"

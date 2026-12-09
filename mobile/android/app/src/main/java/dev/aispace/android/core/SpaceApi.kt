@@ -120,6 +120,8 @@ class SpaceApi(
     client: OkHttpClient = sharedClient,
     /** Sent as `User-Agent` when set. */
     private val userAgent: String? = null,
+    /** The silence an ordinary call allows (tests shorten it). */
+    quietMs: Long = 30_000,
 ) {
     /** The Space's origin, `scheme://host[:port]/`. */
     val base: URI = ConnectionRules.origin(base) ?: base
@@ -131,7 +133,7 @@ class SpaceApi(
         .cache(null)
         .connectTimeout(30, TimeUnit.SECONDS)
         // The request timeout counts silence, as iOS's does.
-        .readTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(quietMs, TimeUnit.MILLISECONDS)
         .build()
 
     /** For event streams: a run may think for minutes between events. */
@@ -182,9 +184,13 @@ class SpaceApi(
         }
     }
 
-    /** A write; the answer's text. */
-    suspend fun send(method: String, path: String, json: JSONObject): String {
-        val r = fetch(client, request(method, path, json))
+    /**
+     * A write; the answer's text. [slow] for a route that answers only once its work is done (a
+     * vendor called, a model run, a service restarted): read with the slow client's patience, since
+     * the Space may take longer than the 30 s of silence the default client allows.
+     */
+    suspend fun send(method: String, path: String, json: JSONObject, slow: Boolean = false): String {
+        val r = fetch(if (slow) slowClient else client, request(method, path, json))
         check(r.status, r.finalUrl, r.body, base)
         return String(r.body, StandardCharsets.UTF_8)
     }
