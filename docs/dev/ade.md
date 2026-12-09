@@ -78,6 +78,14 @@ transcripts (an FTS5 index in SQLite fed from the transcripts the runtimes alrea
 `GET /api/sessions/search?q=` and `space chat search`, and a search box in the panel that opens
 the session at the hit. Retention stays; a session that is the parent of a kept fork is exempt.
 
+  As built (`docs/sessions.md`): the fork is a field of the chat turn (`fork: true` with the
+  `sessionId` to copy), not a route of its own, because a fork only exists once a turn runs on it
+  (Codex's `exec fork` and Claude Code's `--fork-session` both take the turn's prompt); the panel arms
+  it and the next message carries it. Claude Code and Codex fork; DeepSeek Harness and Antigravity
+  answer 501. A topic forks with `POST /api/orders/topics/:id/fork` and `space orders fork`, its first
+  order's turn being the fork. The index is FTS5 with the trigram tokenizer (Chinese without spaces),
+  words of one or two characters go through `LIKE`; the route also takes `agent` and `limit`.
+
 **3. A way back from the inbox** (`src/space/notify/`, `docs/notify.md`). The roadmap's
 "Notification centre" row: a notification can carry a reply target (a topic, a chat session) and
 declared actions; the inbox thread shows a reply box and the actions; a reply becomes an order in

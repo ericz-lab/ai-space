@@ -68,7 +68,7 @@ Tables in `space.db`, in a new `src/space/orders/store.ts`, following the existi
 
 | table | holds |
 | --- | --- |
-| `order_topics` | `id`, `title`, `session_id` (the lead's session), `created_at`, `last_active_at`, `state` (see below), `archived`, `model` (the topic's model for its next turn, null: the lead's setting; see [The model of a topic](#the-model-of-a-topic)), `agent` (the topic's lead, `<app>/<agent>` of a team member; null: the Director), `mode` (`plan` or null), `effort` (one of the chat's effort levels, or null); see [The command desk as built](#the-command-desk-as-built) |
+| `order_topics` | `id`, `title`, `session_id` (the lead's session), `created_at`, `last_active_at`, `state` (see below), `archived`, `model` (the topic's model for its next turn, null: the lead's setting; see [The model of a topic](#the-model-of-a-topic)), `agent` (the topic's lead, `<app>/<agent>` of a team member; null: the Director), `mode` (`plan` or null), `effort` (one of the chat's effort levels, or null); see [The command desk as built](#the-command-desk-as-built); `forked_from` (the topic it was forked from) and `fork_session` (the session its first turn copies), see [sessions.md](sessions.md#forking-a-topic) |
 | `orders` | `id`, `client_id` (the UUID, unique), `topic_id` (null until sorted), `text`, `via`, `image_path`, `image_mime`, `image_bytes`, `created_at`, `run_id` (the turn that took it), `routed_by` (`model`, `fallback`, `person`, `schedule`, `import`), `model` (the model chosen with a typed new order, else null), `queued` (1: given with `when: "queue"` and not taken yet), `topic_settings` (the `mode` and `effort` given with the order, JSON, for the topic it lands in) |
 | `order_schedules` | `id`, `title`, `text`, `to_role` (null: the Director), `model`, `schedule` (JSON, the scheduler's type), `into` (`new` or `same`), `topic_id` (for `same`), `enabled`, `created_at`, `last_at`, `next_at` (unix ms), `last_order_id`; see [Scheduled orders](#scheduled-orders) |
 
@@ -76,7 +76,7 @@ The screenshot is a file under `<workspace>/data/orders/images/`, never a blob i
 
 Two existing limits must make room:
 
-- `chat_sessions` keeps the last 10 sessions per agent (`sessions.ts`). A session that an unarchived topic points at is exempt.
+- `chat_sessions` keeps the last 10 sessions per agent (`sessions.ts`). A session that an unarchived topic points at is exempt (for a forked topic before its first turn, the session it will copy), and so is the parent of a kept fork ([sessions.md](sessions.md#retention)).
 - `agent_runs` keeps 200 finished rows. That is enough for the page (the transcript is read from the runtime's own store), so it is unchanged.
 
 ### Topics
