@@ -11,7 +11,8 @@ export { sameOrigin };
  * the one `websocket` handler the server needs.
  *
  *   GET    /api/terminal                       status, the machines a terminal can open on, open and recent sessions
- *   POST   /api/terminal/sessions              { cols, rows } → { id, ticket, expiresIn }; header x-terminal-passphrase when one is set
+ *   POST   /api/terminal/sessions              { cols, rows, develop? } → { id, ticket, expiresIn }; header x-terminal-passphrase when one is set;
+ *                                              `develop` (a Develop session's id) starts the shell in that session's directory
  *   DELETE /api/terminal/sessions/:id          end a session
  *   GET    /api/terminal/ws?ticket=            the session's socket: binary frames are keystrokes and output,
  *                                              text frames are JSON control ({type:"resize"}, {type:"exit"}, …)
@@ -34,6 +35,12 @@ export type TerminalApiOptions = {
   name: string;
   /** Peer machines whose terminals this panel can open. */
   hub?: PeerHub;
+  /**
+   * A Develop session's directory, resolved by the Develop service from the session's id
+   * (docs/develop.md#terminal); null for no such session or a directory that is gone. The one way a
+   * session starts somewhere other than the workspace root: the browser names a session, never a path.
+   */
+  developCwd?: (session: number) => Promise<string | null>;
 };
 
 type Req = Request & { params: Record<string, string> };
@@ -87,7 +94,15 @@ export function createTerminalRoutes(opts: TerminalApiOptions): Routes {
         if (pass === "wrong") return error(401, "passphrase wrong");
         if (pass === "locked") return error(429, "too many wrong passphrases; try again in a minute");
         const body = (await bodyFields(req)) ?? {};
+        let cwd: string | undefined;
+        if (body.develop !== undefined) {
+          if (typeof body.develop !== "number" || !Number.isSafeInteger(body.develop) || body.develop <= 0) return error(400, "develop must be a Develop session's id");
+          const dir = opts.developCwd ? await opts.developCwd(body.develop) : null;
+          if (!dir) return error(404, `no Develop session #${body.develop} with a directory on this machine`);
+          cwd = dir;
+        }
         const t = service.create({
+          ...(cwd ? { cwd } : {}),
           cols: typeof body.cols === "number" ? body.cols : undefined,
           rows: typeof body.rows === "number" ? body.rows : undefined,
           agent: req.headers.get("user-agent") ?? "",
