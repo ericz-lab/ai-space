@@ -97,6 +97,20 @@ export async function readDiff(w: Pick<Worktree, "id" | "repo" | "path" | "branc
     head = h.out;
     range = [w.baseSha, head];
   }
+  const read = await readRange(cwd, range, { untracked: present, ...(opts.only ? { only: opts.only } : {}) });
+  return { worktree: w.id, source: present ? "worktree" : "branch", base: { ref: w.baseRef, sha: w.baseSha }, head, ...read };
+}
+
+/** The files of a diff with their counts and hunks, as `readDiff` and the Develop page read them. */
+export type RangeDiff = Pick<WorktreeDiff, "files" | "totals" | "more" | "limits">;
+
+/**
+ * The diff of `range` in the repository at `cwd`, under `DIFF_LIMITS`: one commit or tree (against
+ * the working tree, index included) or two (against each other). `untracked` adds the files git
+ * does not know yet as added ones; it is meant for a range that ends at the working tree. `only`
+ * limits it to these paths.
+ */
+export async function readRange(cwd: string, range: string[], opts: { untracked: boolean; only?: string[] }): Promise<RangeDiff> {
   const spec = opts.only?.length ? ["--", ...opts.only.map(literal)] : ["--"];
   const [names, counts] = await Promise.all([git(cwd, ["diff", ...DIFF_OPTS, "--name-status", "-z", ...range, ...spec]), git(cwd, ["diff", ...DIFF_OPTS, "--numstat", "-z", ...range, ...spec])]);
   if (names.code !== 0) throw new WorktreeError(500, `git diff failed: ${gitError(names)}`, "git");
@@ -109,7 +123,7 @@ export async function readDiff(w: Pick<Worktree, "id" | "repo" | "path" | "branc
     else if (f.additions !== null && f.deletions !== null && f.additions + f.deletions > DIFF_LIMITS.fileLines) f.omitted = "large";
   }
   const untracked: DiffFile[] = [];
-  if (present) {
+  if (opts.untracked) {
     const r = await git(cwd, ["ls-files", "--others", "--exclude-standard", "-z", ...spec]);
     // A path ending in "/" is a repository nested in the tree: not a file to show.
     for (const p of r.out.split("\0").filter((p) => p && !p.endsWith("/"))) untracked.push({ path: p, status: "added", untracked: true, binary: false, additions: null, deletions: 0, hunks: [] });
@@ -124,7 +138,7 @@ export async function readDiff(w: Pick<Worktree, "id" | "repo" | "path" | "branc
     totals.additions += f.additions ?? 0;
     totals.deletions += f.deletions ?? 0;
   }
-  return { worktree: w.id, source: present ? "worktree" : "branch", base: { ref: w.baseRef, sha: w.baseSha }, head, files, totals, more: all.length - files.length, limits: DIFF_LIMITS };
+  return { files, totals, more: all.length - files.length, limits: DIFF_LIMITS };
 }
 
 /** The hunks of these files, from one `git diff -p`, in git's order; what the total cut off is `budget`. */

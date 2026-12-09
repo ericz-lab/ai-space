@@ -76,6 +76,8 @@ Read from git whenever a worktree is shown (`WorktreeService.status`), never sto
 
 `rm` (`WorktreeService.remove`) refuses a tree with changed or untracked files (409 `dirty`, naming up to five) unless `--force`; checks that git lists the path as a worktree of that repository (409 `not-listed` otherwise, and nothing is deleted); runs `git worktree remove [--force]`, then `git worktree prune`. A directory already deleted by hand is pruned and recorded as removed. **The branch stays**: its commits and its pull request outlive the directory. The row keeps `removed_at`; removing again is 409 `removed`. Publishes `space/worktree.removed`.
 
+`restore` (`WorktreeService.restore`, used by a Develop session whose worktree was removed: [develop.md](develop.md#a-removed-worktree)) makes a removed tree again: it refuses when the path exists or the branch is gone, prunes, runs `git worktree add <path> <branch>` and clears `removed_at`.
+
 ## The sweep
 
 `space worktree sweep` and `GET /api/worktrees/sweep` list the worktrees not removed that can go, each with why: `topic-archived` (its topic is archived), `merged` (by git, or its pull request's state is `merged`, which also covers a squash merge), `missing` (the directory is gone). Nothing is removed by itself; the person removes one with `space worktree rm` or Remove on its chip.
@@ -191,7 +193,7 @@ A timer every 30 s looks up the worktrees that are due, among those not removed 
 | `no-github` | 6 h |
 | `error` | 2 min, doubled per error in a row, at most 1 h |
 
-Lookups of one repository run one at a time; repositories run side by side. `gh-missing`, `signed-out` and `rate-limited` are about `gh`, not one repository, so they hold every lookup: 30 min (15 for a rate limit), doubled per hold in a row, at most 1 h. Lookups already running when the hold begins end, and do not lengthen it. A hold is logged once when it begins (`pull requests: <why>; looking again in N min`) and once when `gh` answers again; nothing else is logged. A refresh by the person or a turn (`POST /api/worktrees/:id/pr/refresh`, `space worktree pr <id>`, ↻ on the chip) goes through the repository's queue and past a hold.
+Lookups of one repository run one at a time; repositories run side by side. `gh-missing`, `signed-out` and `rate-limited` are about `gh`, not one repository, so they hold every lookup: 30 min (15 for a rate limit), doubled per hold in a row, at most 1 h. Lookups already running when the hold begins end, and do not lengthen it. A hold is logged once when it begins (`pull requests: <why>; looking again in N min`) and once when `gh` answers again; nothing else is logged. A refresh by the person or a turn (`POST /api/worktrees/:id/pr/refresh`, `space worktree pr <id>`, ↻ on the chip) goes through the repository's queue and past a hold. The Develop page's Pull request tab uses `refreshChecks(id)`: the same lookup, row and events as a refresh, which also hands back the checks one by one (name, workflow, bucket, conclusion, link, and the start and end times when GitHub has them); the row still keeps counts only ([develop.md](develop.md#files-terminal-pull-request)).
 
 ### Events and notifications
 
@@ -305,6 +307,18 @@ For later parts, in process: `readDiff(w, { only? })`, `excerptOf(file, side, st
 Each worktree chip has **Changes** (改动), which opens a sheet over the whole Orders window: its head names the repository, the branch and the base with its commit, the totals, **Send to agent (N)** with the drafts counted (disabled without drafts, and without a topic, said under the head), and Close (Escape closes it, after cancelling a selection). Below, the changed files (status letter, folder muted, name, comment count, counts), each a jump to its section; then each file with its hunks: both line numbers in a gutter, the sign, the text wrapped rather than scrolled, added and removed lines tinted from the window's green and red, a binary, large or cut-off file said in words. A tap on a line's number selects it and opens a box under it ("Line 12", "Removed line 4"); a tap on another number in the same hunk takes the lines between; Ctrl/⌘+Enter or Add comment saves the draft. Comments are drawn under the line their range ends on, with Draft or "Sent · order #N", Edit and Delete (asked once more); one whose lines are no longer in the diff is listed at the top of its file. After a send the head says which order carried them. From 760 px down the sheet fills the window, the head wraps, the file list folds into "Changed files · N", and the gutter narrows. No syntax colouring and no new dependency: the diff's own tints carry the reading, and one view does not justify a highlighter.
 
 The chip row lists the worktrees not removed, so a removed worktree's diff is reached with `space worktree diff` and the route, not the panel.
+
+### Shared with the Develop page
+
+The Develop page's panels ([develop.md](develop.md#panels)) reuse three pieces, each kept as it was
+for worktrees:
+
+- `readRange(cwd, range, { untracked, only? })` in `diff.ts` reads any range's diff with the same
+  limits and shape; `readDiff` is `readRange` against `base_sha`.
+- `reviewMessageOf({ what, where, ask }, comments)` in `comments.ts` writes the review message for
+  any subject; `reviewMessage` is it with the worktree's words.
+- `PrSubject.worktreeId` in `pr.ts` may be `null`, for a checkout: the pull request messages then
+  say "checked out in <directory>" and "that directory"; a worktree's text is unchanged.
 
 ### Where the ideas came from
 

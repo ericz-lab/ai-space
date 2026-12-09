@@ -44,7 +44,17 @@ export const FIXER_AGENT = "space/ui-fixer";
  * rules are written for a request from an app's page, it runs with full permission by default, and
  * app work the Director hands out is the Engineer's (docs/orders.md#built-in-members).
  */
-export const delegable = (m: Pick<TeamMember, "agent">): boolean => m.agent !== FIXER_AGENT;
+export const delegable = (m: Pick<TeamMember, "agent">): boolean => m.agent !== FIXER_AGENT && memberable(m.agent);
+
+/** The Developer: the Develop page's coding agent (docs/develop.md), whose turns need a Develop session. */
+export const DEVELOPER_AGENT = "space/developer";
+
+/**
+ * Whether an agent may be a member of the team: not the Developer, of this Space or a peer's, which
+ * works only in a Develop session the person opened (docs/develop.md#usage-and-status), so a turn the
+ * Director or a group starts would be refused.
+ */
+export const memberable = (agent: string): boolean => agent !== DEVELOPER_AGENT && !agent.endsWith(`/${DEVELOPER_AGENT}`);
 
 /** A role: a short lowercase name the Director writes (`designer`), unique. */
 export const ROLE_RE = /^[a-z][a-z0-9-]{0,31}$/;

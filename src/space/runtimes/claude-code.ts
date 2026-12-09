@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { ClaudeLive, addDirArgs, claudeLiveFingerprint } from "./claude-live.ts";
+import { claudeCliArgs, claudeConversation } from "./cli-handoff.ts";
 import { LivePool } from "./live.ts";
 import type { GatewayLink } from "../gateway/types.ts";
 import { gatewayFigures } from "../gateway/trace.ts";
@@ -147,6 +148,21 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
     closeLive: () => live.closeAll(),
 
     transcript: (cwd, sid) => readClaudeTranscript(cwd, sid, spec.transcriptHome),
+
+    // ---- Develop: chat or CLI (docs/develop.md#chat-or-cli): the same binary, gateway and environment as a chat turn's
+    interactiveCli(s) {
+      // Local whatever `ssh` says, as chat is.
+      const r = route();
+      if ("error" in r) return { error: r.error };
+      const sid = s.sessionId ?? s.newSessionId;
+      return {
+        argv: [...r.bin, ...claudeCliArgs(s)],
+        env: (spec.magpie || space ? r.env(s.env) : s.env) ?? s.env,
+        conversation: (since, exclude) => claudeConversation(s.cwd, sid, since, exclude, spec.transcriptHome),
+      };
+    },
+    closeLiveSession: (sid) => live.closeSession(sid),
+    // ---- end Develop: chat or CLI
   };
 }
 
@@ -364,7 +380,7 @@ export function agentArgs(run: Pick<AgentRun, "model" | "permissionMode" | "allo
 export function chatArgs(t: ChatTurn, extra: string[] = []): string[] {
   const args = ["-p", ...(t.images?.length ? ["--input-format", "stream-json"] : []), "--output-format", "stream-json", "--verbose", "--include-partial-messages"];
   if (t.model) args.push("--model", t.model);
-  if (t.sessionId) args.push("--resume", t.sessionId, ...(t.fork ? ["--fork-session"] : []));
+  if (t.sessionId) args.push("--resume", t.sessionId, ...(t.fork ? ["--fork-session"] : []), ...(t.fork && t.resumeAt ? ["--resume-session-at", t.resumeAt] : []));
   if ((PERMISSION_MODES as readonly string[]).includes(t.permissionMode ?? "")) args.push("--permission-mode", t.permissionMode!);
   if (t.effort && (CHAT_EFFORTS as readonly string[]).includes(t.effort)) args.push("--effort", t.effort);
   if (t.systemPrompt) args.push("--append-system-prompt", t.systemPrompt);

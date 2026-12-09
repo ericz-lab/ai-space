@@ -205,13 +205,24 @@ const rangeWords = (side: DiffSide, start: number, end: number) => `${side === "
  * the commented lines when the whole would pass `MAX_MESSAGE`; 413 when even that is too long.
  */
 export function reviewMessage(w: Pick<Worktree, "id" | "repo" | "path" | "branch" | "baseRef" | "baseSha">, comments: Pick<WorktreeComment, "path" | "oldPath" | "side" | "startLine" | "endLine" | "body" | "hunk">[], delegation?: { id: number; label: string; agent: string }): string {
+  return reviewMessageOf(
+    {
+      what: `worktree #${w.id}`,
+      where: `Worktree: ${w.path} (branch ${w.branch}, against ${w.baseRef} at ${w.baseSha.slice(0, 7)}).`,
+      ask: delegation ? `${delegation.label} (${delegation.agent}) made this worktree and is still running: pass these comments on to it with \`space delegate say ${delegation.id}\` rather than changing the files yourself.` : "Change the code there as the comments ask, check it, commit, and say in your reply what you did about each.",
+    },
+    comments,
+  );
+}
+
+/**
+ * `reviewMessage` for any diff (the Develop page's sessions too): `what` names it ("worktree #3"),
+ * `where` is the line that says where and against what, `ask` what the agent is asked to do.
+ */
+export function reviewMessageOf(subject: { what: string; where: string; ask: string }, comments: Pick<WorktreeComment, "path" | "oldPath" | "side" | "startLine" | "endLine" | "body" | "hunk">[]): string {
   const build = (short: boolean) => {
     const n = comments.length;
-    const head = [
-      `Review of worktree #${w.id}: ${n} comment${n === 1 ? "" : "s"} from the person on its diff.`,
-      `Worktree: ${w.path} (branch ${w.branch}, against ${w.baseRef} at ${w.baseSha.slice(0, 7)}).`,
-      delegation ? `${delegation.label} (${delegation.agent}) made this worktree and is still running: pass these comments on to it with \`space delegate say ${delegation.id}\` rather than changing the files yourself.` : "Change the code there as the comments ask, check it, commit, and say in your reply what you did about each.",
-    ];
+    const head = [`Review of ${subject.what}: ${n} comment${n === 1 ? "" : "s"} from the person on its diff.`, subject.where, subject.ask];
     const parts = comments.map((c, i) => {
       const where = `${i + 1}. ${c.path}${c.oldPath && c.oldPath !== c.path ? ` (was ${c.oldPath})` : ""}, ${rangeWords(c.side, c.startLine, c.endLine)}`;
       const hunk = short ? shorten(c.hunk) : c.hunk;

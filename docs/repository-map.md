@@ -291,6 +291,23 @@ Another machine's screen in the panel (docs/desktop.md):
 - `api.ts` (routes and the bridge to a peer's desktop; the socket uses the terminal's `websocket` handler)
 - `desktop.test.ts` (the service and routes, with `fake_helper.ts`, the helper's stand-in, and a fake screen lock).
 
+### src/space/develop/
+
+The Develop page's server side (docs/develop.md):
+
+- `index.ts` (what the rest of ai-space imports)
+- `store.ts` (`develop_projects`, `develop_sessions` in `space.db`)
+- `service.ts` (projects, sessions on the checkout or a new worktree, a Developer turn's directory for the chat route, each session's state and unread from the Developer's runs)
+- `paths.ts` (the project-limited path check `inside` for the parts that read files, and the directory picker's `listDirs`, the one place the page looks outside its projects)
+- `prompt.ts` (the Developer's prompt, `space/developer`)
+- `api.ts` (routes under `/api/develop/*`, the owner's only)
+- `develop.test.ts` (real directories and git repositories, the chat route with a stand-in Claude Code)
+- `cli.ts` (chat or CLI: a session opened in its runtime's own CLI through the terminal and back, `develop_cli`), `cli-launch.ts` (the 0600 launcher that carries the runtime's environment), `cli-api.ts` (Back to chat), `testing-cli.ts` (a stand-in interactive CLI), `cli.test.ts`
+- `rewind.ts` (restore points under `refs/space/develop/<session>/…`: listing, the plan, the restore, undo points, caps; which snapshot each person message started)
+- `rewind-service.ts` (`develop_rewinds`, the conversation's fork point, rewind, undo and restore for a session, refused while a turn runs)
+- `rewind-api.ts` (`/api/develop/sessions/:id/rewind*`, `/restore`, `/snapshots/prune`)
+- `rewind.test.ts` (real temporary repositories: every kind of file, undo byte for byte, the refusals, the caps, the routes)
+
 ### src/space/feedback/
 
 The Fix this (随手改) button on app pages and the Fix Engineer (docs/feedback.md; the code keeps the earlier name, feedback):
@@ -828,6 +845,15 @@ The web UI, bundled by Bun's HTML import:
 `bun run dev` serves it with hot reload.
 
 Every user-visible string goes through `t()`; add the key to both dictionaries in `messages.ts` (design in `docs/i18n.md`).
+
+### src/web/develop-transcript/
+
+The Develop page's conversation (docs/develop.md#transcript); the turn model itself is `src/web/develop-turns.ts`, without React:
+- `live.ts` (the session's history and its live run as raw events, `useTranscript`)
+- `context.ts` (the shell's callbacks, keeping the reader's place when a fold opens)
+- `Turn.tsx` (a turn: its summary line, changes card, footer, actions), `Steps.tsx` (the renderer for each tool by name)
+- `EditTool.tsx`, `BashTool.tsx`, `LookTool.tsx`, `WebTool.tsx`, `TodoTool.tsx`, `ThinkingRow.tsx`, `AgentTool.tsx`, `McpTool.tsx`, `ApprovalCard.tsx`, `Markdown.tsx`, `Row.tsx`
+- `testing-streams.ts` (recorded Claude Code and Codex lines for the tests), `render.test.tsx`
 
 ### src/web/ui-kit/kit.css
 

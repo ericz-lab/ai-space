@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { type ChecksState, type GhRunner, type PrChecks, type PrFound, type PrLookup, type PrState, type PrSubject, checksState, failingChecks, failingChecksMessage, lookupPr, reviewComments, reviewCommentsMessage, runGh, summarize } from "./pr.ts";
+import { type ChecksState, type GhRunner, type PrCheck, type PrChecks, type PrFound, type PrLookup, type PrState, type PrSubject, checksState, failingChecks, failingChecksMessage, lookupPr, reviewComments, reviewCommentsMessage, runGh, summarize } from "./pr.ts";
 import { WorktreeError } from "./service.ts";
 import type { Worktree } from "./store.ts";
 
@@ -129,6 +129,18 @@ export class WorktreePrs {
     if (!w) throw new WorktreeError(404, `unknown worktree ${id}`);
     await this.serial(w.repo, () => this.lookup(w));
     return this.view(id)!;
+  }
+
+  /**
+   * develop/fix-ui: `refresh`, also answering the head commit's checks one by one, which the row does
+   * not keep (it keeps the counts). For a page that lists them on demand: the timer never reads the list.
+   * `checks` is null when the lookup found no pull request or could not look.
+   */
+  async refreshChecks(id: number): Promise<{ view: PrView; checks: PrCheck[] | null }> {
+    const w = this.opts.worktree(id);
+    if (!w) throw new WorktreeError(404, `unknown worktree ${id}`);
+    const r = await this.serial(w.repo, () => this.lookup(w));
+    return { view: this.view(id)!, checks: r.lookup === "found" ? r.pr.checks : null };
   }
 
   /** Read the failing checks with their logs' ends and write them into the topic as one message. */

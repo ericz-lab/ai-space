@@ -222,11 +222,14 @@ POST   /api/notify/channels/:name/test   send a test message to one channel; ope
 GET    /api/notifications?app&limit      history, newest first, with deliveries
 GET    /api/notifications/:id            one notification and its deliveries
 GET    /api/inbox?app&filter&action&limit  every app's notifications as threads, with read and done state (see Inbox)
+GET    /api/inbox/watch                  server-sent events: {"type":"inbox"} after each notification stored (a repeat inside
+                                         its window too) and each change of read, done or quiet; the open inbox window reads
+                                         its list again on each, and still every 30 s for a stream cut without a word
 POST   /api/inbox/mark                   { threads, read?, done? }
 POST   /api/inbox/read-all               { app? }
 GET    /api/inbox/thread?thread          one thread, its reply target now and what was sent from it
 POST   /api/inbox/reply                  { thread, text }
-POST   /api/inbox/answer                 { thread, run, request, decision, answers? }
+POST   /api/inbox/answer                 { thread, run, request, decision, answers?, scope? }
 POST   /api/inbox/action                 { thread, action }
 POST   /api/inbox/quiet                  { app, quiet }: an app to alerts only, or back
 ```
@@ -256,6 +259,7 @@ Two fields of the notification ([Notification](#notification)), checked when it 
 | --- | --- | --- |
 | `reply` | `{ "topic": <id> }` | An Orders topic. A reply becomes an order in it (`via: inbox`), steered into its running turn or starting the next, as an order typed in the topic's box ([orders.md](orders.md#notification)). |
 | | `{ "agent": "<app>/<agent>", "session": "<id>" }` | A chat session. A reply is a message in it: added to the running turn there, or the next turn on that session through the agents' chat route, interactive. An app names only its own agents (`agent` starts with `<app>/`; 400 otherwise); ai-space's own messages name any. |
+| | `{ "develop": <id> }` | A Develop session ([develop.md](develop.md#notifications)), from ai-space's own messages only (app `space`; 400 for any other app). Kept as `{ kind: "develop", session }`. A reply steers its running turn or starts the next one, interactive, on the session's model, permission and effort; `waiting` lists the approval or question of its running turn. |
 | `actions` | `[{ "id", "label", "zh"?, "reply"? }]`, 1 to 3 | Buttons. `id` is `[a-z0-9-]`, at most 40; `label` (and `zh`, its Chinese, shown when the panel is in Chinese) at most 40 characters. With `reply` (text, at most 4000 characters; the notification needs a `reply` target) the button sends that text as a reply. Without, the press is published on the bus as `space/inbox.action` `{ app, action, thread, notification, key? }` ([events.md](events.md#inboxaction)); the sender consumes it with `filter: { app: <its name> }` and does what the button says. |
 
 Stored in the notification's row; the thread shows the latest notification's target and actions. A stored value a later version wrote differently reads as none.
@@ -273,7 +277,7 @@ Orders' `needs-you` notification carries its topic as the target (`{ "topic": <i
 
 - **Read.** Opening a thread with a target or actions reads `GET /api/inbox/thread?thread=<id>`: the item, the target now (`title`, `state`, `url` in the panel, `waiting`), `canReply`, and `replies`. `waiting` lists the approvals and questions the target waits on now, each with its run and request id: for a topic, its lead's running turn and its delegates' runs on this Space (named: "Engineer asks"); for a session, the turn running there. A target that no longer exists is `null` with `targetError: "gone"`, and the thread says so and takes no reply. The panel reads it again every 10 s while the thread is open.
 - **Reply.** `POST /api/inbox/reply { thread, text }` sends the text to the target. The answer is the reply as kept (`how`: `order` with the order's number, `steer`, `turn`) or the target's refusal with its status (a group as a topic: 400; a busy session that took no message: 409).
-- **Answer.** `POST /api/inbox/answer { thread, run, request, decision, answers? }` answers one of `waiting` as the agents' approval route does (`allow` or `deny`; a question's `answers` by question id). A request that is not the target's, or no longer waits, is 409.
+- **Answer.** `POST /api/inbox/answer { thread, run, request, decision, answers?, scope? }` answers one of `waiting` as the agents' approval route does (`allow` or `deny`; a question's `answers` by question id). A request that is not the target's, or no longer waits, is 409. `scope: "session"` (with `allow` only) is "Allow for this session": a chat session's and a Develop session's waiting requests list the scopes the runtime offers (`scopes: ["session"]`), and the answer passes it to the run as the approval route does; it is kept as `allow:session`. A topic does not pass a scope on, so its waiting requests carry none and a scope sent to it is 400; an answer without `scope` is the one-time allow as before.
 - **Act.** `POST /api/inbox/action { thread, action }` presses a declared button: a reply, or the bus event.
 - **Record.** Each of the three is kept in `inbox_replies` with what was sent and its result, also when it failed, and a success marks the thread done (the person answered it). A newer notification in the thread opens it again, as for any done thread. The thread lists them as "You: … · sent as order #12".
 

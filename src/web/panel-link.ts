@@ -1,6 +1,7 @@
 import type { AgentInfo } from "./api.ts";
 import { groupKeyOf } from "./agent-groups.ts";
 import { isSectionName } from "./settings-host.ts";
+import { linkedSession } from "./develop-rules.ts";
 
 /**
  * Links into the panel (docs/panel.md#panel-links): the address's fragment names a window to open
@@ -8,16 +9,18 @@ import { isSectionName } from "./settings-host.ts";
  * without a native copy of them. `#chat=<app>/<agent>&text=…` opens that agent's chat with the
  * text in its message field. The text is a draft: it is never sent, so a link from anywhere cannot
  * make an agent act. `#order=<id>` opens the Orders window on that order's topic (docs/orders.md):
- * the link a capture answers with; `#group=<id>` opens it on that group (a group's notification). The
- * panel clears the fragment once it is read.
+ * the link a capture answers with; `#group=<id>` opens it on that group (a group's notification).
+ * `#develop=<id>` opens the Develop page on that session (docs/develop.md). The panel clears the
+ * fragment once it is read.
  */
 export type PanelLink =
   | { open: "chat"; agent: string | null; text: string }
   | { open: "orders"; order?: number; group?: number }
+  | { open: "develop"; session?: number }
   | { open: "settings"; section?: string }
   | { open: "inbox" | "terminal" | "desktop" | "shortcuts" | "store" | "pages" };
 
-const WINDOWS = ["inbox", "terminal", "desktop", "settings", "shortcuts", "store", "orders", "pages"] as const;
+const WINDOWS = ["inbox", "terminal", "desktop", "settings", "shortcuts", "store", "orders", "develop", "pages"] as const;
 
 /**
  * A built-in tile's own page (docs/panel.md#built-in-pages): `/?page=<name>` shows that window
@@ -65,6 +68,12 @@ export function parsePanelLink(hash: string): PanelLink | null {
   if (first === "order" || first === "group") {
     const id = Number(params.get(first));
     return Number.isInteger(id) && id > 0 ? { open: "orders", ...(first === "order" ? { order: id } : { group: id }) } : null;
+  }
+  if (first === "develop") {
+    const raw = params.get("develop");
+    if (!raw) return { open: "develop" };
+    const id = linkedSession(raw);
+    return id ? { open: "develop", session: id } : null;
   }
   // `#settings=<section>` opens Settings on that section (a Space's, or a host's `client:voice`).
   if (first === "settings") {

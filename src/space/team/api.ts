@@ -1,4 +1,4 @@
-import { DIRECTOR_ROLE, MAX_MEMBER_TITLE, MAX_MEMBERS, MAX_SUMMARY, type MemberPatch, ROLE_RE, TEAM_PERMISSIONS, type TeamMember, type TeamPermission, type TeamStore } from "./store.ts";
+import { DIRECTOR_ROLE, MAX_MEMBER_TITLE, MAX_MEMBERS, MAX_SUMMARY, type MemberPatch, ROLE_RE, TEAM_PERMISSIONS, type TeamMember, type TeamPermission, type TeamStore, memberable } from "./store.ts";
 
 /**
  * GET /api/team    { ok, members, options, permissions, agents }: every member, the model values a
@@ -45,8 +45,10 @@ export function createTeamRoutes(opts: TeamApiOptions): Record<string, Partial<R
     if (opts.callerApp && (await opts.callerApp(req)) !== null) return error(403, "the team is the owner's");
     return h(req);
   };
+  // The agents a member may be: the Developer is never one (store.ts `memberable`).
+  const choices = async () => (await opts.agents()).filter((a) => memberable(a.id));
   const view = async () => {
-    const agents = await opts.agents();
+    const agents = await choices();
     return { ok: true, members: opts.team.list().map(memberView), options: opts.modelOptions(), permissions: TEAM_PERMISSIONS, agents: agents.filter((a) => !(a.peer && a.id === `${a.peer}/space/director`)) };
   };
   return {
@@ -56,7 +58,7 @@ export function createTeamRoutes(opts: TeamApiOptions): Record<string, Partial<R
         const body = (await req.json().catch(() => null)) as unknown;
         let changes: TeamChange[];
         try {
-          changes = parseTeamUpdate(body, opts.team, opts.modelOptions().map((o) => o.value), await opts.agents());
+          changes = parseTeamUpdate(body, opts.team, opts.modelOptions().map((o) => o.value), await choices());
         } catch (e) {
           return error(400, (e as Error).message);
         }

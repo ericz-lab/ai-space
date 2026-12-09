@@ -100,6 +100,18 @@ for (const which of ["claude", "codex"] as const) {
       expect(texts(denied).at(-1)).toBe(which === "claude" ? "done deny" : "done decline");
     });
 
+    test("an approval offers the session as its scope; allow for this session reaches the runtime as such", async () => {
+      const rt = make(which);
+      const t = turn(rt, { message: "approve:bun test" }, (ev, h) => {
+        if (ev.type === "approval_request") expect(h.respond!(String(ev.id), "allow", undefined, "session")).toBe(true);
+      });
+      await t.done;
+      expect(t.error).toBeNull();
+      expect(ofType(t, "approval_request")).toMatchObject([{ tool: "Bash", scopes: ["session"] }]);
+      // Claude Code: its suggested rules, kept to the session; Codex: acceptForSession.
+      expect(texts(t).at(-1)).toBe(which === "claude" ? "done allow for session" : "done acceptForSession");
+    });
+
     test("an event line over the limit ends the turn at once with why, not at the timeout", async () => {
       const rt = make(which);
       const started = Date.now();
@@ -255,4 +267,41 @@ test("a turn's extra directories (its memory): Claude Code mounts them and may e
   expect(odd).not.toContain("--allowedTools");
   expect(codexLivePolicy("acceptEdits", ["/w/memory"]).sandbox.policy).toMatchObject({ writableRoots: ["/w/memory"] });
   expect(codexLivePolicy(undefined, ["/w/memory"]).sandbox.mode).toBe("read-only");
+});
+
+test("Codex's token counts reach the turn's result line: each turn's own, and how full the context is", async () => {
+  const rt = make("codex");
+  const first = turn(rt, { message: "usage" });
+  await first.done;
+  expect(ofType(first, "result")[0]).toMatchObject({ is_error: false, usage: { input_tokens: 400, cache_read_input_tokens: 600, cache_creation_input_tokens: 0, output_tokens: 50 }, context: { tokens: 1050, window: 258000 } });
+  // The second turn on the same thread counts only what it spent, not the thread's total.
+  const second = turn(rt, { message: "usage", sessionId: first.sid! });
+  await second.done;
+  expect(ofType(second, "result")[0]).toMatchObject({ usage: { input_tokens: 400, cache_read_input_tokens: 600, output_tokens: 50 } });
+  // A turn Codex reports nothing for has the result line it always had.
+  const plain = turn(rt, { message: "hi", sessionId: first.sid! });
+  await plain.done;
+  expect(Object.keys(ofType(plain, "result")[0]!).sort()).toEqual(["is_error", "session_id", "type"]);
+});
+
+test("Codex: each turn names its id, the context while it runs, and a fork through an earlier turn asks for it", async () => {
+  const rt = make("codex");
+  const first = turn(rt, { message: "usage" });
+  await first.done;
+  const ids = ofType(first, "system").filter((e) => e.subtype === "runtime_turn");
+  expect(ids).toEqual([{ type: "system", subtype: "runtime_turn", turn_id: "turn-1" }]);
+  // What the composer's ring reads while the turn runs: the newest request's tokens and the window Codex named.
+  expect(ofType(first, "system").filter((e) => e.subtype === "context_usage")).toEqual([{ type: "system", subtype: "context_usage", tokens: 1050, window: 258000 }]);
+  const second = turn(rt, { message: "two", sessionId: first.sid! });
+  await second.done;
+  // The page's conversation rewind: a copy of the thread through the first turn (`thread/fork` with `lastTurnId`).
+  const rewound = turn(rt, { message: "three", sessionId: first.sid!, fork: true, resumeAt: "turn-1" });
+  await rewound.done;
+  expect(rewound.error).toBeNull();
+  expect(rewound.sid).toBe(`${first.sid}-fork`);
+  expect(JSON.stringify(ofType(rewound, "assistant"))).toContain("[through turn-1]");
+  // A plain fork copies the whole thread.
+  const fork = turn(rt, { message: "four", sessionId: first.sid!, fork: true });
+  await fork.done;
+  expect(JSON.stringify(ofType(fork, "assistant"))).not.toContain("[through");
 });

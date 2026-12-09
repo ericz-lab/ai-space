@@ -1,4 +1,7 @@
 import { Database } from "bun:sqlite";
+import { mkdtemp, realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { PeerHub } from "../peers/hub.ts";
 import { createPeerServeRoutes } from "../peers/serve.ts";
@@ -7,7 +10,7 @@ import { type TerminalConfig, loadTerminalConfig, parseIdle, parseShell, session
 import { PASSPHRASE_TRIES, TerminalService } from "./service.ts";
 import { TerminalStore } from "./store.ts";
 import { hostShell, windowsShell } from "../host-tools.ts";
-import { WINDOWS } from "../testing.ts";
+import { WINDOWS, removeTemp } from "../testing.ts";
 
 // Real shells in real pseudo-terminals, through the routes a browser uses, then through a hub.
 
@@ -405,3 +408,35 @@ describe("through a hub", () => {
     expect((await fetch(`${hub}/api/peers/david/terminal/ws`)).status).toBe(401);
   });
 });
+
+// --- B3 panels: a Develop session's terminal (docs/terminal.md#working-directory)
+describe("a Develop session's working directory", () => {
+  test("named by the session's id, resolved by the Space; a path or an unknown session is refused", async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "space-term-develop-")));
+    const asked: number[] = [];
+    const service = new TerminalService({ config: CONFIG, cwd: "/", log: quiet, env: { PATH: process.env.PATH, HOME: process.env.HOME } });
+    const developCwd = async (id: number) => (asked.push(id), id === 7 ? dir : null);
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createTerminalRoutes({ service, name: "box", developCwd }), websocket: terminalWebSocket, fetch: () => new Response("404", { status: 404 }) });
+    const base = `http://127.0.0.1:${server.port}`;
+    try {
+      expect((await post(base, "/api/terminal/sessions", { develop: "/etc" }, { origin: base })).status).toBe(400);
+      expect((await post(base, "/api/terminal/sessions", { develop: 8 }, { origin: base })).status).toBe(404);
+      expect((await post(base, "/api/terminal/sessions", { develop: 7 }, { origin: "https://evil.example.com" })).status).toBe(403);
+      expect(asked).toEqual([8]);
+      const t = await j(await post(base, "/api/terminal/sessions", { develop: 7 }, { origin: base }));
+      expect(t.ok).toBe(true);
+      const c = connect(wsUrl(base, "/api/terminal/ws", t.ticket!));
+      await c.waitControl("ready");
+      c.send("pwd -P; echo end-$((6*7))\n");
+      await c.waitFor(/end-42/);
+      if (!WINDOWS) expect(c.out()).toContain(dir);
+      c.send("exit\n");
+      await c.closed;
+    } finally {
+      service.stop();
+      server.stop(true);
+      await removeTemp(dir);
+    }
+  });
+});
+// --- end B3 panels

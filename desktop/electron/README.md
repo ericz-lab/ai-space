@@ -61,6 +61,8 @@ src/renderer/quick-order/    Quick Order's box: a screenshot and an order's word
                              preload/quick-order.ts, the rules shared/quick-order.ts)
 src/renderer/shot-editor/    Quick Order's screenshot editor: marks on the picture before the box (main/shot-editor.ts,
                              preload/shot-editor.ts, the rules shared/shot-editor.ts; paint.ts draws view and output)
+src/renderer/preview-pick/   the Develop preview's picker, run in an isolated world of the previewed page (bundled to
+                             dist/preview-pick.js; main/preview-views.ts, the rules shared/preview.ts)
 native/<os>/                 helpers run beside the client, copied by build.ts to dist/native and unpacked
                              from the asar (now only win32/foreground.ps1, a script: nothing prebuilt)
 dev/                         the fake Space (with fake-files.ts, each way to download a file), the screenshots, the voice drive (`bun run voice`, Quick Order's with `--only=order`), the desktop

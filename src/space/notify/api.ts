@@ -18,11 +18,12 @@ import { bodyFields } from "../decode.ts";
  *   GET  /api/notifications/:id             one notification and its deliveries
  *   GET  /api/inbox?app&filter&action&limit every app's notifications as threads, with read and done state,
  *                                           the summary and the quiet apps; filter: all, unread, open, done, focus
+ *   GET  /api/inbox/watch                   server-sent events: `{"type":"inbox"}` after each notification stored and each change of read, done or quiet
  *   POST /api/inbox/mark                    { threads, read?, done? }: set or clear read and done
  *   POST /api/inbox/read-all                { app? }: mark every unread thread read
  *   GET  /api/inbox/thread?thread           one thread with its reply target now (what waits on the person) and its replies
  *   POST /api/inbox/reply                   { thread, text }: the text goes to the thread's reply target
- *   POST /api/inbox/answer                  { thread, run, request, decision, answers? }: answer what the target waits on
+ *   POST /api/inbox/answer                  { thread, run, request, decision, answers?, scope? }: answer what the target waits on (`scope: "session"` with allow, where the target takes it)
  *   POST /api/inbox/action                  { thread, action }: one of the thread's declared actions
  *   POST /api/inbox/quiet                   { app, quiet }: set an app to alerts only, or back to everything
  *
@@ -46,6 +47,8 @@ export type NotifyApiOptions = {
   /** Publish a `space/<name>` event: an action without reply text goes to its sender as `space/inbox.action`. */
   publish?: (name: string, data: Record<string, unknown>) => void;
   now?: () => number;
+  /** How often the inbox's watch stream says it is alive; for tests. */
+  heartbeatMs?: number;
 };
 
 type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
@@ -70,7 +73,7 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
   const record = (item: InboxItem, r: Pick<InboxReply, "kind" | "text" | "ok" | "result" | "how" | "order" | "url">): InboxReply => {
     const at = now();
     const kept = inbox.addReply({ thread: item.thread, notificationId: item.notificationId, at, ...r });
-    if (r.ok) inbox.mark([item.thread], { done: true }, at);
+    if (r.ok && inbox.mark([item.thread], { done: true }, at)) store.changed();
     return kept;
   };
   const outcome = (item: InboxItem, kind: InboxReply["kind"], text: string, o: ReplyOutcome | { text: string; how: "event" | "answer" }) =>
@@ -171,6 +174,10 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
       },
     },
 
+    "/api/inbox/watch": {
+      GET: () => inboxWatch(store, opts.heartbeatMs),
+    },
+
     "/api/inbox/mark": {
       POST: async (req) => {
         const body = await bodyFields(req);
@@ -182,6 +189,7 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
         if (done !== undefined && typeof done !== "boolean") return error(400, "done must be a boolean");
         if (read === undefined && done === undefined) return error(400, "set read or done");
         const changed = inbox.mark(threads as string[], { read, done }, now());
+        if (changed) store.changed();
         return json({ ok: true, changed, summary: inbox.summary() });
       },
     },
@@ -192,6 +200,7 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
         const app = body.app;
         if (app !== undefined && (typeof app !== "string" || !APP_PATTERN.test(app))) return error(400, "invalid app");
         const changed = inbox.readAll(now(), app as string | undefined);
+        if (changed) store.changed();
         return json({ ok: true, changed, summary: inbox.summary() });
       },
     },
@@ -207,7 +216,9 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
         let targetError: string | undefined;
         if (item.reply && port) {
           try {
-            target = (await port.view(item.reply)) ?? null;
+            const view = (await port.view(item.reply)) ?? null;
+            // develop/fix-ui: an approval's scopes only from a port that passes them on.
+            target = view && !port.scoped ? { ...view, waiting: view.waiting.map(({ scopes: _, ...p }) => p) } : view;
             if (!target) targetError = "gone";
           } catch (e) {
             targetError = (e as Error).message ?? String(e);
@@ -248,13 +259,16 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
         } catch (e) {
           return error(400, (e as Error).message);
         }
-        const shown = answer.answers && Object.keys(answer.answers).length ? Object.values(answer.answers).flat().join(", ") : answer.decision;
+        // develop/fix-ui: "Allow for this session" where the target passes the scope on; kept as `allow:session`.
+        if (answer.scope && !port.scoped) return error(400, "this target answers an approval once: scope is not taken");
+        const shown = answer.answers && Object.keys(answer.answers).length ? Object.values(answer.answers).flat().join(", ") : answer.scope ? `${answer.decision}:${answer.scope}` : answer.decision;
         try {
-          if (!(await port.answer(item.reply, run, request, answer.decision, answer.answers))) return refused(item, "answer", shown, new Error("this request is no longer waiting for an answer"));
+          const answered = answer.scope ? await port.answer(item.reply, run, request, answer.decision, answer.answers, answer.scope) : await port.answer(item.reply, run, request, answer.decision, answer.answers);
+          if (!answered) return refused(item, "answer", shown, new Error("this request is no longer waiting for an answer"));
         } catch (e) {
           return refused(item, "answer", shown, e);
         }
-        return outcome(item, "answer", shown, { text: answer.decision, how: "answer" });
+        return outcome(item, "answer", shown, { text: answer.scope ? shown : answer.decision, how: "answer" });
       },
     },
 
@@ -285,7 +299,9 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
         const { app, quiet } = body;
         if (typeof app !== "string" || !APP_PATTERN.test(app)) return error(400, "invalid app");
         if (typeof quiet !== "boolean") return error(400, "quiet must be a boolean");
-        return json({ ok: true, quiet: inbox.setQuiet(app, quiet, now()), summary: inbox.summary() });
+        const quietNow = inbox.setQuiet(app, quiet, now());
+        store.changed();
+        return json({ ok: true, quiet: quietNow, summary: inbox.summary() });
       },
     },
 
@@ -299,6 +315,35 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
   };
 }
 
+
+/** The inbox's news as server-sent events: nothing but "it changed"; the page reads the list again. */
+function inboxWatch(store: NotifyStore, heartbeatMs = 20_000): Response {
+  const enc = new TextEncoder();
+  let unwatch: (() => void) | null = null;
+  let beat: ReturnType<typeof setInterval> | undefined;
+  const stop = () => {
+    clearInterval(beat);
+    unwatch?.();
+  };
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const write = (chunk: string) => {
+        try {
+          controller.enqueue(enc.encode(chunk));
+        } catch {
+          stop();
+        }
+      };
+      beat = setInterval(() => write(": keepalive\n\n"), heartbeatMs);
+      write(": watching\n\n"); // the headers go out with the first bytes
+      unwatch = store.watch(() => write('data: {"type":"inbox"}\n\n'));
+    },
+    cancel: stop,
+  });
+  return new Response(stream, {
+    headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" },
+  });
+}
 
 export function view(n: Notification, deliveries: Delivery[]) {
   return {

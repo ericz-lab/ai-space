@@ -103,15 +103,21 @@ export async function followRun(base: string, runId: string, onEvent: (ev: Recor
 /** Stop a running turn; rejects when the stop did not reach the Space. */
 export async function stopRunAt(base: string, runId: string): Promise<void> {
   const r = await fetch(`${base}/runs/${encodeURIComponent(runId)}/stop`, { method: "POST" });
+  // Read the answer to its end, so the request is finished for the browser and its tools.
+  await r.arrayBuffer().catch(() => undefined);
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
 }
 
-/** Answer a run's approval or question; null when it went through, else why not. */
-export async function postAnswer(base: string, runId: string, requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>): Promise<string | null> {
+/**
+ * Answer a run's approval or question; null when it went through, else why not. `scope: "session"`
+ * allows for the rest of the session, when the request offered it (docs/develop.md#transcript).
+ */
+export async function postAnswer(base: string, runId: string, requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: "session"): Promise<string | null> {
   try {
-    const r = await fetch(`${base}/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(requestId)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision, ...(answers ? { answers } : {}) }) });
-    if (r.ok) return null;
+    const r = await fetch(`${base}/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(requestId)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision, ...(answers ? { answers } : {}), ...(scope ? { scope } : {}) }) });
+    // The body is read either way: an answer left unread keeps the request open for the browser and its tools.
     const j = (await r.json().catch(() => ({}))) as { error?: string };
+    if (r.ok) return null;
     return j.error || `HTTP ${r.status}`;
   } catch (e) {
     return (e as Error).message;

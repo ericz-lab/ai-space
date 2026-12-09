@@ -62,6 +62,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/space/checks/` - the `checks:` manifest section; docs/app-spec.md
 - `src/space/deploy/` - the `deploy:` manifest section and `space app deploy`; docs/app-spec.md
 - `src/space/desktop/` - another machine's screen in the panel; docs/desktop.md
+- `src/space/develop/` - the Develop page's projects and sessions; docs/develop.md
 - `src/space/feedback/` - the Fix this button and the Fix Engineer; docs/feedback.md
 - `src/space/gateway/` - the built-in model gateway; docs/model-gateway.md
 - `src/space/logs/` - an app's log; docs/cli.md
@@ -87,7 +88,10 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/space/worktrees/` - the git worktree of a piece of work; docs/worktrees.md
 - `src/web/` - the web panel (React); docs/panel.md, docs/i18n.md
 - `src/web/chat-widget/` - the chat widget apps embed; docs/chat.md
+- `src/web/develop-composer/` - the Develop page's message box; docs/develop.md
+- `src/web/develop-panels/` - the Develop page's panels (changes, files, terminal, pull request, preview); docs/develop.md
 - `src/web/feedback-widget/` - the Fix this button on app pages; docs/feedback.md
+- `src/web/develop-transcript/` - the Develop page's transcript renderers; docs/develop.md
 - `src/web/pages/` - W-Pages' view and its kinds' viewers; docs/pages.md
 - `src/web/pets/` - the desk pet's sprite build
 - `src/web/public/` - PWA shell, icons, backdrops

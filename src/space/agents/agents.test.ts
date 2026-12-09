@@ -88,7 +88,10 @@ describe("agents api", () => {
 
   test("lists the space agent and the apps' agents", async () => {
     const r = (await (await fetch(`${base}/api/agents`)).json()) as { agents: { id: string }[] };
+    // The Developer works on the Develop page only (docs/develop.md#usage-and-status): listed when the page asks.
     expect(r.agents.map((a) => a.id)).toEqual(["notes/coder", "notes/librarian", "space/assistant", "space/director", "space/engineer", "space/page-editor", "space/ui-fixer"]);
+    const page = (await (await fetch(`${base}/api/agents?develop=1`)).json()) as { agents: { id: string }[] };
+    expect(page.agents.map((a) => a.id)).toContain("space/developer");
     expect(r.agents.find((a) => a.id === "space/assistant")).toMatchObject({
       title: "Space Assistant",
       i18n: { zh: { title: "空间助手" } },

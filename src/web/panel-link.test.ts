@@ -29,6 +29,14 @@ test("a Settings page's address may name its section", () => {
   expect(pageSection("?page=settings&section=javascript:alert(1)")).toBeNull();
 });
 
+test("a Develop link opens the page, on a session when it names one; a bad id is left alone", () => {
+  expect(parsePanelLink("#develop")).toEqual({ open: "develop" });
+  expect(parsePanelLink("#develop=7")).toEqual({ open: "develop", session: 7 });
+  expect(parsePanelLink("#develop=0")).toBeNull();
+  expect(parsePanelLink("#develop=../x")).toBeNull();
+  expect(parsePanelPage("?page=develop")).toBe("develop");
+});
+
 test("an order's link opens the Orders window on that order; a bad id is left alone", () => {
   expect(parsePanelLink("#order=12")).toEqual({ open: "orders", order: 12 });
   expect(parsePanelLink("#order=0")).toBeNull();
@@ -75,7 +83,7 @@ test("a draft joins what the field holds", () => {
 });
 
 test("a page address names one built-in window, and nothing else", () => {
-  for (const name of ["inbox", "terminal", "settings", "shortcuts", "store", "orders"] as const) expect(parsePanelPage(pageHref(name).slice(1))).toBe(name);
+  for (const name of ["inbox", "terminal", "settings", "shortcuts", "store", "orders", "develop"] as const) expect(parsePanelPage(pageHref(name).slice(1))).toBe(name);
   expect(parsePanelPage("?lang=zh&page=terminal")).toBe("terminal");
   expect(parsePanelPage("")).toBeNull();
   expect(parsePanelPage("?page=tasks")).toBeNull();

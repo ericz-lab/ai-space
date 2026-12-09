@@ -275,6 +275,37 @@ export async function readCodexTranscript(cwd: string, sid: string, home = proce
   return null;
 }
 
+/** A Codex turn id as its rollouts and app-server name it (a UUIDv7 in 0.164 and 0.167). */
+export const CODEX_TURN_RE = /^[A-Za-z0-9._:-]{1,100}$/;
+
+/**
+ * The turns of a Codex conversation in order, each with the first message the person wrote in it
+ * (empty for a turn the agent started by itself): what a conversation rewind names and forks
+ * through (docs/develop.md#checkpoints-and-rewind). Null when there is no rollout of it here.
+ */
+export async function readCodexTurns(cwd: string, sid: string, home = process.env.CODEX_HOME || join(homedir(), ".codex")): Promise<{ id: string; text: string }[] | null> {
+  if (!SESSION_ID_RE.test(sid)) return null;
+  if (!existsSync(join(home, "sessions"))) return null;
+  for await (const path of new Bun.Glob(`sessions/**/rollout-*-${sid}.jsonl`).scan({ cwd: home, absolute: true, onlyFiles: true })) {
+    const jsonl = await Bun.file(path).text();
+    const messages = parseCodexTranscript(jsonl, cwd, sid);
+    if (!messages) continue;
+    const turns: { id: string; text: string }[] = [];
+    for (const line of jsonl.split("\n")) {
+      let ev: { type?: string; payload?: Record<string, unknown> };
+      try { ev = JSON.parse(line); } catch { continue; }
+      const id = ev?.payload?.turn_id;
+      if (ev?.type === "event_msg" && ev.payload?.type === "task_started" && typeof id === "string" && CODEX_TURN_RE.test(id) && !turns.some((t) => t.id === id)) turns.push({ id, text: "" });
+    }
+    for (const m of messages) {
+      const t = m.role === "user" && m.turnId ? turns.find((x) => x.id === m.turnId) : undefined;
+      if (t && !t.text) t.text = m.text;
+    }
+    return turns;
+  }
+  return null;
+}
+
 /** One rollout as a transcript; null when it belongs to another session or directory. */
 export function parseCodexTranscript(jsonl: string, cwd: string, sid: string): TranscriptMessage[] | null {
   const events: { type?: string; payload?: Record<string, any> }[] = [];
@@ -286,6 +317,9 @@ export function parseCodexTranscript(jsonl: string, cwd: string, sid: string): T
   const calls = new Map<string, ToolStep>();
   let matches = false;
   let previousUser: { source: string; text: string } | undefined;
+  // The turn the lines belong to (`task_started` and `turn_context` name it): a message carries its id
+  // (docs/develop.md#transcript), and a second message in one turn is one added to it while it ran.
+  let turnId: string | undefined;
   const user = (text: string, source: string) => {
     if (!text.trim()) return;
     // Some CLI versions persist both forms for the same input, in either order.
@@ -293,13 +327,14 @@ export function parseCodexTranscript(jsonl: string, cwd: string, sid: string): T
       previousUser = undefined;
       return;
     }
-    messages.push({ role: "user", text });
+    messages.push({ role: "user", text, ...(turnId ? { turnId } : {}) });
     previousUser = { source, text };
   };
   for (const event of events) {
     const data = event?.payload;
     if (!data) continue;
     if (event.type === "session_meta") matches = data.id === sid && data.cwd === cwd;
+    if ((event.type === "turn_context" || (event.type === "event_msg" && data.type === "task_started")) && typeof data.turn_id === "string" && CODEX_TURN_RE.test(data.turn_id)) turnId = data.turn_id;
     // event_msg contains the actual user input, without injected environment instructions.
     if (event.type === "event_msg" && data.type === "user_message" && typeof data.message === "string") user(data.message, "event_msg");
     if (event.type === "event_msg" && data.type === "task_started") previousUser = undefined;

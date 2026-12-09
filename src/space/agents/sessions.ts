@@ -36,7 +36,8 @@ export class SessionStore {
   ) {
     db.exec(SCHEMA);
     const columns = db.query<{ name: string }, []>("PRAGMA table_info(chat_sessions)").all();
-    for (const name of ["runtime", "model", "intent_id", "intent_timezone", "parent_sid"]) {
+    // `cwd`: the directory a session runs in when it is not its agent's own (a Develop session, docs/develop.md).
+    for (const name of ["runtime", "model", "intent_id", "intent_timezone", "parent_sid", "cwd"]) {
       if (!columns.some((c) => c.name === name)) db.exec(`ALTER TABLE chat_sessions ADD COLUMN ${name} TEXT`);
     }
   }
@@ -65,6 +66,11 @@ export class SessionStore {
     return this.db.query<ChatSession, [string, string]>(`SELECT ${COLUMNS} FROM chat_sessions WHERE agent = ? AND sid = ?`).get(agent, sid);
   }
 
+  /** The directory the session runs in when it is not its agent's own (docs/develop.md); null for every other session. */
+  cwdOf(agent: string, sid: string): string | null {
+    return this.db.query<{ cwd: string | null }, [string, string]>("SELECT cwd FROM chat_sessions WHERE agent = ? AND sid = ?").get(agent, sid)?.cwd ?? null;
+  }
+
   intentContext(agent: string, sid: string): { id: string; timezone: string } | null {
     const row = this.db.query<{ intent_id: string | null; intent_timezone: string | null }, [string, string]>("SELECT intent_id, intent_timezone FROM chat_sessions WHERE agent = ? AND sid = ?").get(agent, sid);
     return row?.intent_id && row.intent_timezone ? { id: row.intent_id, timezone: row.intent_timezone } : null;
@@ -72,22 +78,23 @@ export class SessionStore {
 
   /**
    * Record `sid` for `agent`; when `prevSid` is known, that row is renamed instead of adding one. `parent`
-   * names the session a fork was copied from: a new row, never a rename of the parent's.
+   * names the session a fork was copied from: a new row, never a rename of the parent's. `cwd` is the
+   * session's own directory (a Develop session's); a rename or a later turn without one keeps the row's.
    */
-  record(agent: string, sid: string, prevSid: string | undefined, title: string, runtime?: string, model?: string, intent?: { id: string; timezone: string }, parent?: string): void {
+  record(agent: string, sid: string, prevSid: string | undefined, title: string, runtime?: string, model?: string, intent?: { id: string; timezone: string }, parent?: string, cwd?: string): void {
     const now = this.now();
     const tx = this.db.transaction(() => {
       const from = parent ?? prevSid;
       const context = intent ?? (from ? this.intentContext(agent, from) : null);
-      const prev = prevSid && !parent ? this.db.query<{ title: string; parent_sid: string | null }, [string, string]>("SELECT title, parent_sid FROM chat_sessions WHERE agent = ? AND sid = ?").get(agent, prevSid) : null;
+      const prev = prevSid && !parent ? this.db.query<{ title: string; parent_sid: string | null; cwd: string | null }, [string, string]>("SELECT title, parent_sid, cwd FROM chat_sessions WHERE agent = ? AND sid = ?").get(agent, prevSid) : null;
       if (prev && prevSid && prevSid !== sid) {
         this.db.query("DELETE FROM chat_sessions WHERE agent = ? AND sid = ?").run(agent, prevSid);
         // Its forks follow it to its new id.
         this.db.query("UPDATE chat_sessions SET parent_sid = ? WHERE agent = ? AND parent_sid = ?").run(sid, agent, prevSid);
       }
       this.db
-        .query("INSERT INTO chat_sessions (agent, sid, title, ts, runtime, model, intent_id, intent_timezone, parent_sid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent, sid) DO UPDATE SET ts = excluded.ts, runtime = excluded.runtime, model = excluded.model, intent_id = excluded.intent_id, intent_timezone = excluded.intent_timezone, parent_sid = COALESCE(excluded.parent_sid, parent_sid)")
-        .run(agent, sid, prev?.title || title.slice(0, 80), now, runtime ?? null, model ?? null, context?.id ?? null, context?.timezone ?? null, (parent && parent !== sid ? parent : prev?.parent_sid) ?? null);
+        .query("INSERT INTO chat_sessions (agent, sid, title, ts, runtime, model, intent_id, intent_timezone, parent_sid, cwd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent, sid) DO UPDATE SET ts = excluded.ts, runtime = excluded.runtime, model = excluded.model, intent_id = excluded.intent_id, intent_timezone = excluded.intent_timezone, parent_sid = COALESCE(excluded.parent_sid, parent_sid), cwd = COALESCE(excluded.cwd, cwd)")
+        .run(agent, sid, prev?.title || title.slice(0, 80), now, runtime ?? null, model ?? null, context?.id ?? null, context?.timezone ?? null, (parent && parent !== sid ? parent : prev?.parent_sid) ?? null, cwd ?? prev?.cwd ?? null);
       const exempt = this.exemptSids(agent);
       const keepAlso = exempt.length ? ` AND sid NOT IN (${exempt.map(() => "?").join(", ")})` : "";
       this.db.query(`DELETE FROM chat_sessions WHERE agent = ? AND sid NOT IN (SELECT sid FROM chat_sessions WHERE agent = ? ORDER BY ts DESC LIMIT ?)${keepAlso}`).run(agent, agent, this.keep, ...exempt);

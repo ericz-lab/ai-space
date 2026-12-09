@@ -45,6 +45,31 @@ A session ends when:
 
 A ticket that is never redeemed expires with its 30 seconds and the reservation is dropped by the next sweep. Reservations count against `SPACE_TERMINAL_MAX_SESSIONS` (default 4) together with open sessions, so a page cannot pile up tickets.
 
+## Working directory
+
+A shell starts in the workspace root, unless the session request names a Develop session:
+`POST /api/terminal/sessions { cols, rows, develop: <session id> }`. The Server resolves that
+session's directory itself (`developCwd` given to `createTerminalRoutes`, from `DevelopService`),
+so the browser never sends a path: a `develop` that is not a number is a 400, an unknown session or
+one whose directory is missing a 404. The gate is the same as for any session (enabled, same
+origin, passphrase, cap). The Develop page's Terminal tab is its one caller ([develop.md](develop.md#panels)).
+Only this machine's terminal takes it; the peer routes do not.
+
+### A Develop session's CLI
+
+`POST /api/terminal/sessions { cols, rows, develop: <id>, cli: true }` starts the session's runtime
+CLI on its conversation instead of a shell ([develop.md](develop.md#chat-or-cli)). The gate is the
+same (enabled, same origin, passphrase, cap) and is checked first; the hub's mirror
+(`/api/peer/terminal/sessions`) refuses `cli` with a 404. The Develop side makes it ready (no turn
+running, the chat's live process closed, a snapshot) and gives the service a command,
+`/bin/sh <launcher>`: a 0600 script in `<workspace>/data/develop-cli/` that carries the runtime's
+environment (the credentials the shell's environment strips, a gateway's address and token) so they
+reach the CLI without passing through the terminal's text, and removes itself first. Nothing in the
+request becomes a command or a path. The service tells the Develop side once when the session ends,
+however it ends (`onEnd`), which then ends the CLI's stretch and catches the chat up; Back to chat
+types Ctrl-C twice into the session (`write`), then signals the process group the launcher leads,
+then hangs it up as for any session. The audit row is the same as a shell's.
+
 ## The pseudo-terminal
 
 Three backends behind one interface (`pty.ts`), chosen at boot:
@@ -131,7 +156,7 @@ The Android client (mobile/android/README.md) does the same with Termux's emulat
 | Route | Purpose |
 | --- | --- |
 | `GET /api/terminal` | status (enabled, backend, shell, whether a passphrase is set, limits), the machines (this one and the peers with their `enabled` and health), open sessions, recent audit rows |
-| `POST /api/terminal/sessions` | `{ cols, rows }` → `{ id, ticket, expiresIn }`; `x-terminal-passphrase` when one is set; same-origin |
+| `POST /api/terminal/sessions` | `{ cols, rows, develop?, cli? }` → `{ id, ticket, expiresIn }`; `x-terminal-passphrase` when one is set; same-origin; `develop`: [Working directory](#working-directory); `cli`: [A Develop session's CLI](#a-develop-sessions-cli) |
 | `DELETE /api/terminal/sessions/:id` | end a session; same-origin |
 | `GET /api/terminal/ws?ticket=` | the session's socket; same-origin, ticket redeemed once |
 | `GET /api/peers/:peer/terminal`, `POST …/sessions`, `DELETE …/sessions/:id`, `GET …/ws` | the same on a peer, forwarded and bridged by the hub |

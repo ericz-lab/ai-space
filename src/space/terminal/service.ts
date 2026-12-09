@@ -68,6 +68,14 @@ type Session = {
   pty?: PtyHandle;
   ws?: ServerWebSocket<WsData>;
   lastInputAt: number;
+  /** Where the shell starts when it is not the workspace root: a Develop session's directory, as the Space resolved it. */
+  cwd?: string;
+  // ---- Develop: chat or CLI (docs/develop.md#chat-or-cli)
+  /** The command instead of the shell: a Develop session's CLI launcher, made by the Space. */
+  cmd?: string[];
+  /** Told once when the session ends or is dropped, with how and the exit code. */
+  onEnd?: (reason: string, code: number | null) => void;
+  // ---- end Develop: chat or CLI
   bytesIn: number;
   bytesOut: number;
   ended: boolean;
@@ -161,8 +169,12 @@ export class TerminalService {
     return "wrong";
   }
 
-  /** Reserve a session and issue its ticket. Throws `TooManySessions` at the cap. */
-  create(input: { cols?: number; rows?: number; agent?: string }): { id: string; ticket: string; expiresIn: number } {
+  /**
+   * Reserve a session and issue its ticket. Throws `TooManySessions` at the cap. `cwd` is for the
+   * Space's own callers only (the route passes a Develop session's directory it resolved itself);
+   * nothing a browser sends becomes a path.
+   */
+  create(input: { cols?: number; rows?: number; agent?: string; cwd?: string; cmd?: string[]; onEnd?: (reason: string, code: number | null) => void }): { id: string; ticket: string; expiresIn: number } {
     if (!this.enabled) throw new Error("terminal is not enabled");
     this.sweep();
     if (this.sessions.size >= this.opts.config.maxSessions) throw new TooManySessions(this.opts.config.maxSessions);
@@ -179,6 +191,9 @@ export class TerminalService {
       ticket,
       ticketExpiresAt: now + ttl,
       lastInputAt: now,
+      ...(input.cwd ? { cwd: input.cwd } : {}),
+      ...(input.cmd?.length ? { cmd: input.cmd } : {}),
+      ...(input.onEnd ? { onEnd: input.onEnd } : {}),
       bytesIn: 0,
       bytesOut: 0,
       ended: false,
@@ -224,6 +239,16 @@ export class TerminalService {
     return true;
   }
 
+  // ---- Develop: chat or CLI (docs/develop.md#chat-or-cli)
+  /** Type into an open session as the browser would (the CLI's own exit keys); false when it is not open. */
+  write(id: string, data: Uint8Array): boolean {
+    const s = this.sessions.get(id);
+    if (!s?.pty || s.ended) return false;
+    s.pty.write(data);
+    return true;
+  }
+  // ---- end Develop: chat or CLI
+
   list(): SessionView[] {
     return [...this.sessions.values()].map((s) => ({
       id: s.id,
@@ -261,8 +286,8 @@ export class TerminalService {
     const env = sessionEnv(this.opts.env ?? process.env, { ...(this.opts.extraEnv ?? {}), SPACE_TERMINAL_SESSION: s.id });
     try {
       s.pty = spawnPty(this.backend!, {
-        cmd: this.opts.config.shell,
-        cwd: this.opts.cwd,
+        cmd: s.cmd ?? this.opts.config.shell,
+        cwd: s.cwd ?? this.opts.cwd,
         env,
         cols: s.cols,
         rows: s.rows,
@@ -275,7 +300,7 @@ export class TerminalService {
         onExit: (code, detail) => this.exited(s, code, detail),
       });
     } catch (e) {
-      const msg = `cannot start ${this.opts.config.shell[0]}: ${(e as Error).message}`;
+      const msg = `cannot start ${(s.cmd ?? this.opts.config.shell)[0]}: ${(e as Error).message}`;
       this.log(msg);
       send(ws, { type: "error", error: msg });
       this.end(s, "failed");
@@ -283,7 +308,7 @@ export class TerminalService {
     }
     this.opts.store?.open({ id: s.id, startedAt: now, agent: s.agent, cols: s.cols, rows: s.rows });
     this.log(`session ${s.id} opened (pid ${s.pty.pid}, ${s.cols}x${s.rows})`);
-    send(ws, { type: "ready", id: s.id, backend: this.backend, shell: this.opts.config.shell[0], idleMs: this.opts.config.idleMs });
+    send(ws, { type: "ready", id: s.id, backend: this.backend, shell: (s.cmd ?? this.opts.config.shell)[0], idleMs: this.opts.config.idleMs });
   }
 
   private message(s: Session, ws: ServerWebSocket<WsData>, m: string | Buffer): void {
@@ -338,6 +363,18 @@ export class TerminalService {
       this.opts.store?.close({ id: s.id, endedAt: this.now(), exitCode: code, reason, bytesIn: s.bytesIn, bytesOut: s.bytesOut });
       this.log(`session ${s.id} ended: ${reason}${code !== null ? ` (exit ${code})` : ""}`);
     }
+    this.told(s, reason, code);
+  }
+
+  /** Tell a session's owner (a Develop CLI) once that it ended. */
+  private told(s: Session, reason: string, code: number | null): void {
+    const f = s.onEnd;
+    s.onEnd = undefined;
+    try {
+      f?.(reason, code);
+    } catch (e) {
+      this.log(`session ${s.id}: its end was not handled: ${(e as Error).message}`);
+    }
   }
 
   /** Forget a session that never got its socket. */
@@ -346,6 +383,7 @@ export class TerminalService {
     this.sessions.delete(s.id);
     if (s.ticket) this.byTicket.delete(s.ticket);
     if (reason !== "expired") this.log(`session ${s.id} dropped: ${reason}`);
+    this.told(s, reason, null);
   }
 
   private sweep(): void {

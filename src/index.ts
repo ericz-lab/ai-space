@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, relative } from "node:path";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
 import { BUILTIN_MEMORY, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, builtinAgentViews, callerAppOf, createAgentRoutes, createDelegationRoutes, createMemoryRoutes, sessionReplyPort } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
@@ -8,7 +8,7 @@ import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, W
 import { ConnectionPeers, PeerHub, PeerLedgers, PeerStore, createAdoptHandler, createConnectionPeerServe, createMigrateRoutes, createPeerRoutes, createPeerServeHandlers, createPeerServeRoutes, loadPeers, peerMachines, peerRuntimes, renamePeer } from "./space/peers/index.ts";
 import { ModelBudgets, ModelService, ModelStore, RuntimeHealth, createBudgetRoutes, createModelRoutes, createPeerModelRoutes, createPeerUsageRoutes, recordAgentRun, refuseAgentTask } from "./space/model/index.ts";
 import { probeTargets, statusTable } from "./space/model/machines.ts";
-import { setActivePrices } from "./space/prices/index.ts";
+import { activePrices, setActivePrices } from "./space/prices/index.ts";
 import { availabilityOf, probeRuntime } from "./space/model/health.ts";
 import { ModelGateway, PriceBook, createGatewayRoutes, gatewayBase, loadGateway } from "./space/gateway/index.ts";
 import { createInventoryRoutes, machineRow, peerRow } from "./space/model/inventory.ts";
@@ -35,6 +35,20 @@ import { applyEnvOverrides, loopbackUrl } from "./space/defaults.ts";
 import { localMachine, syncGuide } from "./space/guide.ts";
 import { TerminalService, TerminalStore, createTerminalRoutes, terminalWebSocket } from "./space/terminal/index.ts";
 import { DesktopService, DesktopStore, createDesktopRoutes } from "./space/desktop/index.ts";
+import { DEVELOP_TITLE_TAG, DevelopService, DevelopStatus, DevelopStatusStore, DevelopStore, TurnLog, createDevelopRoutes, developReplyPort } from "./space/develop/index.ts";
+import { PanelService } from "./space/develop/panels.ts";
+import { createDevelopPanelRoutes } from "./space/develop/panels-api.ts";
+import { DevelopCli, chatTarget } from "./space/develop/cli.ts";
+import { createDevelopCliRoutes } from "./space/develop/cli-api.ts";
+import { developerSystemPrompt } from "./space/develop/prompt.ts";
+import { sessionEnv } from "./space/terminal/config.ts";
+// --- C3 preview (docs/develop.md#preview)
+import { PreviewService } from "./space/develop/preview.ts";
+import { createDevelopPreviewRoutes, createPreviewCheckRoutes } from "./space/develop/preview-api.ts";
+import { manifestFor } from "./space/panel/registry.ts";
+// --- end C3 preview
+import { createDevelopRewindRoutes } from "./space/develop/rewind-api.ts";
+import { RewindService, RewindStore } from "./space/develop/rewind-service.ts";
 import { CommentService, CommentStore, WorktreePrs, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreePrRoutes, createWorktreeRoutes, raceWorktrees } from "./space/worktrees/index.ts";
 import { Router, createDirectProbeRoutes, createRouterRoutes, directOriginRule } from "./space/router/index.ts";
 import { createLogsRoutes } from "./space/logs/index.ts";
@@ -662,7 +676,15 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     if (refused) return refused;
     return (await callerApp(req)) === null ? undefined : new Response(JSON.stringify({ ok: false, error: refusal }), { status: 403, headers: { "content-type": "application/json" } });
   };
-  const agentRoutes = createAgentRoutes({ actionCatalogue: () => shortcuts.catalogue(),
+  // The Develop page (docs/develop.md): made once the worktrees service exists, below; the chat route asks it for a Developer turn's directory.
+  let develop: DevelopService | undefined;
+  const developTurns = {
+    turn: (id: number) => (develop ? develop.turn(id) : Promise.resolve({ ok: false as const, status: 503, error: "the Develop page is starting" })),
+    started: (id: number, run: { id: string; message: string; runtime: string }) => develop?.started(id, run),
+    sessionStarted: (id: number, sid: string) => develop?.sessionStarted(id, sid),
+  };
+  const sessionIndex = new SessionIndex(store.db);
+  const agentRoutes = createAgentRoutes({ actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
     interpret: async (prompt, system, signal) => {
       const r = await model.run("space", { prompt, system, model: "basic", mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, signal).catch(() => undefined);
@@ -672,7 +694,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     callerApp, agentCallers: config.agentCallers, localViewer: isLocalViewer, teamModel: (agent) => team.byAgent(agent)?.model,
     runTokens, apiUrl: `http://${config.host === "0.0.0.0" || config.host === "::" ? "127.0.0.1" : config.host}:${config.port}`, teamRoster: () => team.list(),
     // Search over every agent's sessions (docs/sessions.md#search).
-    index: new SessionIndex(store.db),
+    index: sessionIndex,
     // Chat cards read and act on their app as the operator (docs/chat-cards.md).
     cardCall: async (app, capability, body) => {
       const r = await bus.call(SPACE_APP, app, capability, { body, contentType: "application/json", accept: "application/json" });
@@ -722,7 +744,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // A session an order topic points at outlives the chat sessions' retention, for the agent that leads the topic.
   // Pages (docs/pages.md): W-Pages built in; a page's conversation is reached through the agents' routes in process.
   const pages = new Pages({ db: store.db, data: ws.data, serverPort: config.port, env, agentRoutes });
-  sessions.exempt((agent) => [...ordersStore.pinnedSessions(agent), ...pages.store.pinnedSessions(agent)]);
+  sessions.exempt((agent) => [...ordersStore.pinnedSessions(agent), ...pages.store.pinnedSessions(agent), ...(develop?.pinnedSessions(agent) ?? [])]);
   const sessionRoute = (agentRoutes["/api/agents/:app/:agent/sessions/:sid"] as { GET: Parameters<typeof localFixer>[0] }).GET;
   /** An agent of this Space: a built-in one, or an app's (a delegate, a topic's lead). */
   const agentExists = (id: string) => {
@@ -834,6 +856,95 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
     pr: (id) => worktreePrs.view(id),
   });
+  // Usage and status of the Develop page (docs/develop.md#usage-and-status): a ledger row per Developer turn, the
+  // Space's budget before one starts, the limit windows, notifications with the session as reply target, a model title.
+  const developStore = new DevelopStore(store.db);
+  // Each Developer turn's run and figures, for the transcript's past turns (docs/develop.md#transcript).
+  const developTurnLog = new TurnLog(store.db);
+  const PRICE_VENDOR: Record<string, string> = { "claude-code": "anthropic", "codex-cli": "openai", "deepseek-harness": "deepseek" };
+  const developStatus = new DevelopStatus({
+    store: developStore,
+    status: new DevelopStatusStore(store.db),
+    runs: agentRuns,
+    ledger: (row) => void modelStore.add(row),
+    budget: () => {
+      const refused = model.overBudget(SPACE_APP);
+      return refused ? { message: refused.message, resetsAt: refused.budget.resetsAt } : undefined;
+    },
+    price: (runtime, name) => {
+      const vendor = PRICE_VENDOR[runtimes.get(runtime)?.kind ?? ""];
+      return vendor ? activePrices().forVendor(vendor, name)?.price : undefined;
+    },
+    rest: (runtime) => runtimeHealth.resting("", runtime),
+    notify: async (n) => {
+      await notify.send(SPACE_APP, { level: n.level, title: n.title, text: n.text, url: n.url, key: n.key, windowMs: 1, reply: { kind: "develop", session: n.session } }, { internal: true });
+    },
+    // A basic-tier call, slim: the Space's budget refuses it like any call of the Space's that runs on its own.
+    title: async (message) => {
+      const system = "You name a coding session from its first message. Answer with the title only: at most 8 words, in the message's language, no quotes, no period.";
+      const call = { prompt: message.slice(0, 4000), system, model: "basic", mode: "slim" as const, tag: DEVELOP_TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 };
+      const refused = model.overBudget(SPACE_APP);
+      if (refused) {
+        model.recordRefused(SPACE_APP, { tag: call.tag, model: call.model, mode: call.mode, promptChars: call.prompt.length }, refused);
+        return undefined;
+      }
+      const r = await model.run(SPACE_APP, call).catch(() => undefined);
+      return r?.outcome.ok ? r.outcome.text : undefined;
+    },
+    panelBase: config.router.panelHost ? `https://${config.router.panelHost}` : "",
+    turns: developTurnLog,
+  });
+  // A session made on a new worktree works in the worktree's copy of the project's directory (a project may be a sub-directory of its repository).
+  // --- B3 panels: changes, files and the pull request of a Develop session, and the snapshot before each turn (docs/develop.md#panels).
+  const developPanels = new PanelService({ db: store.db, session: (id) => develop!.session(id), worktree: (id) => worktrees.get(id), prs: { view: (id) => worktreePrs.view(id), refresh: (id) => worktreePrs.refresh(id), /* develop/fix-ui: the checks by name */ refreshChecks: (id) => worktreePrs.refreshChecks(id) } });
+  // --- C3 preview (docs/develop.md#preview): what the Preview tab shows; it carries no page's traffic.
+  const developPreview = new PreviewService({
+    db: store.db,
+    session: (id) => develop!.session(id),
+    home: ws.home,
+    apps: (local) => registry.list().map((e) => { const m = manifestFor(e, local); return { name: m.app, title: m.title ?? m.app, url: m.url }; }),
+    spacePorts: () => [config.port],
+  });
+  // --- end C3 preview
+  // --- end B3 panels
+  // ---- chat or CLI (docs/develop.md#chat-or-cli): a session opened as its runtime's own CLI in the terminal, and back.
+  const developCli = new DevelopCli({
+    db: store.db,
+    store: developStore,
+    dataDir: ws.data,
+    target: (s) => chatTarget(runtimes, builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === "space/developer")?.runtime ?? "claude", s),
+    running: (s) => !!s.runId && agentRuns.get(s.runId)?.status === "running",
+    chatEnv: () => ({ ...process.env }),
+    terminalEnv: () => sessionEnv(env, { SPACE_HOME: ws.home }),
+    terminalEnabled: () => terminal.enabled,
+    terminal: { write: (id, data) => terminal.write(id, data), kill: (id, reason) => terminal.kill(id, reason) },
+    systemPrompt: developerSystemPrompt,
+    snapshot: { before: (s) => developPanels.beforeTurn(s), started: (id, runId) => void developPanels.turnStarted(id, runId) },
+    record: (sid, prev, title, runtime, model, cwd) => sessions.record("space/developer", sid, prev, title, runtime, model, undefined, undefined, cwd),
+    index: (sid, messages) => sessionIndex.available && sessionIndex.put("space/developer", sid, messages),
+    changed: (id) => developStatus.changed(id, {}),
+  });
+  // ---- end chat or CLI
+  // --- C1 rewind: going back to before a turn, in the files and the conversation, and its undo (docs/develop.md#checkpoints-and-rewind).
+  const developRewind = new RewindService({ store: developStore, rewinds: new RewindStore(store.db), runs: agentRuns, runtimeKind: (name) => runtimes.get(name)?.kind, turns: developTurnLog });
+  // --- end C1 rewind
+  develop = new DevelopService({
+    store: developStore,
+    hooks: developStatus,
+    cli: developCli,
+    runs: agentRuns,
+    turns: { before: (s) => developPanels.beforeTurn(s), started: (id, runId) => void developPanels.turnStarted(id, runId) },
+    rewind: developRewind,
+    worktrees: {
+      add: async (repo, name) => {
+        const main = await worktrees.mainCheckout(repo);
+        const { worktree } = await worktrees.add({ repo, ...(name ? { name } : {}) }, { topicId: null, delegationId: null, agent: null });
+        return { id: worktree.id, path: join(worktree.path, relative(main, repo)), branch: worktree.branch };
+      },
+      get: (id) => worktrees.get(id),
+      restore: (id) => worktrees.restore(id),
+    },
+  });
   // Their pull requests (docs/worktrees.md#pull-requests): gh on a timer; failing checks and review comments sent to the topic on request.
   const worktreePrs: WorktreePrs = new WorktreePrs({
     db: store.db,
@@ -917,7 +1028,10 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // A shell in the workspace root, opt-in; on a peer it is offered to the hub only while enabled here.
   const terminal = new TerminalService({ config: config.terminal, cwd: ws.home, store: new TerminalStore(store.db), env, extraEnv: { SPACE_HOME: ws.home } });
   if (config.terminal.enabled && !terminal.backend) console.error("[terminal] enabled, but this runtime has no Bun.Terminal and no python3 on PATH; sessions cannot open");
-  const terminalRoutes = createTerminalRoutes({ service: terminal, name: config.name, hub: peers });
+  // A Develop session's terminal starts in the session's directory, resolved here from its id (docs/terminal.md#working-directory).
+  const terminalRoutes = createTerminalRoutes({ service: terminal, name: config.name, hub: peers, developCwd: async (id) => { try { const s = develop!.session(id); return (await develop!.view(s)).missing ? null : s.cwd; } catch { return null; } },
+    // ---- chat or CLI: the session's runtime CLI instead of a shell, made ready by the Develop side
+    developCli: async (id) => { try { const s = develop!.session(id); return (await develop!.view(s)).missing ? { ok: false, status: 404, error: `no Develop session #${id} with a directory on this machine` } : await developCli.start(s); } catch (e) { return { ok: false, status: (e as { status?: number }).status ?? 404, error: (e as Error).message }; } } });
   // This machine's screen, opt-in like the terminal (docs/desktop.md); offered to a hub while enabled here.
   const desktop = new DesktopService({ config: config.desktop, dataDir: ws.data, store: new DesktopStore(store.db), env });
   // A peer's link (mesh direct or relayed, or through the hub) from the mesh status as last read; reading it here
@@ -976,7 +1090,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         runNow: (id) => scheduler.runNow(id),
         apps: () => scheduler.apps().filter((app) => store.findTask(app, BACKUP_TASK)?.orphaned === false),
       })],
-      ["app", createNotifyRoutes({ notify, store: notifyStore, token: config.apiToken, appForToken: (t) => storage.appForToken(t), replies: { topic: topicReplyPort(orders, ordersStore), session: sessionReplyPort({ chat: chatRoute, runs: agentRuns }) }, publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }) })],
+      ["app", createNotifyRoutes({ notify, store: notifyStore, token: config.apiToken, appForToken: (t) => storage.appForToken(t), replies: { topic: topicReplyPort(orders, ordersStore), session: sessionReplyPort({ chat: chatRoute, runs: agentRuns }), develop: developReplyPort({ chat: chatRoute, runs: agentRuns, service: develop! }) }, publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }) })],
       ["owner", createInventoryRoutes({
         health: runtimeHealth,
         runtimes,
@@ -1093,6 +1207,17 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: `tail -n {lines} {follow} '${join(ws.logs, "space.log").replace(/'/g, `'\\''`)}'` } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
       ["owner", createServiceRoutes({ supervisor, hasService: (app) => { const e = registry.get(app); return e ? Boolean(e.manifest.service) : undefined; }, manifest: (app) => registry.get(app)?.manifest })],
       ["owner", agentRoutes],
+      ["owner", createDevelopRoutes({ service: develop!, callerApp, /* composer (part B2): */ runtimes: () => Object.fromEntries(runtimes.list().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])), status: developStatus,
+        // Search in the Developer's sessions only (docs/sessions.md#search), through the agents' route in process.
+        search: async (q, limit) => (sessionIndex.available ? sessionIndex.search(q, { agent: "space/developer", limit }) : []), rewind: developRewind })],
+      ["owner", createDevelopPanelRoutes({ panels: developPanels, callerApp })],
+      ["owner", createDevelopCliRoutes({ cli: developCli, service: develop!, callerApp })],
+      // --- C3 preview: the Preview tab's address, the app the session is the source of, the frame's token and a look at a page's headers;
+      // and the token check a page in the frame makes, public (docs/develop.md#preview).
+      ["owner", createDevelopPreviewRoutes({ preview: developPreview, callerApp, localViewer: isLocalViewer })],
+      ["public", createPreviewCheckRoutes(developPreview)],
+      // --- end C3 preview
+      ["owner", createDevelopRewindRoutes({ rewind: developRewind, callerApp })],
       // The agents' memory, for Settings › Memory and `space memory` (docs/app-spec.md#memory).
       ["owner", createMemoryRoutes({ ws, registry, builtinShared: Object.entries(BUILTIN_MEMORY).filter(([, m]) => m === "shared").map(([name]) => `${SPACE_APP}/${name}`) })],
       // A rename moves what this hub keeps under the peer's name and tells the apps (docs/peers.md#renaming-a-peer).
@@ -1129,6 +1254,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       "/pages/overlay.js": "public",
       // Probed from another Space's panel before any sign-in and with no access layer in front; it only names this Space.
       "/_space/direct": "public",
+      // C3 preview: a page in the Develop page's frame checks the panel's token; it answers only the origin the token was made for.
+      "/_space/preview/check": "public",
       // Checked by the connection's own token and the remote space's id.
       "/api/connections/channel": "self",
       // What apps read about the space today (space-ops, ai-usage, ai-spark, voice-chat), with their app token.

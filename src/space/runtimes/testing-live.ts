@@ -1,3 +1,8 @@
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { claudeProjectDir, claudeTranscriptPath } from "./transcripts.ts";
+
 /**
  * Stand-ins for the two live chat protocols (docs/runtimes.md#live-chat), for tests:
  * `claude -p --input-format stream-json … --permission-prompt-tool stdio` and `codex app-server`.
@@ -19,6 +24,30 @@
  *                        the turn; then, by itself, an empty turn and `n` turns answering reports
  *                        (`woke <i>`), the last one after the job ended
  *   `fixture:<path>`     plays a recorded stdout (one event per line) instead of answering
+ *
+ * Claude only, for the Develop page's checkpoints and rewind (docs/develop.md#checkpoints-and-rewind):
+ *   `write:<path>=<text>` writes the file (relative to the working directory) as a Write tool call
+ *   `rm:<path>`           removes it, as a Bash call
+ *   with FAKE_LIVE_TRANSCRIPT=1 it keeps a transcript as Claude Code does (`~/.claude/projects/…`,
+ *   a uuid and a timestamp per line); a fork copies the original's, up to `--resume-session-at`
+ *   when given, so a rewound conversation goes on from the earlier message
+ *   `work` / `work:<file>` a developer's turn, a step every FAKE_LIVE_PACE ms (default 1200): a to-do
+ *                        list, a Read, a Bash, then an edit of the file (README.md by default) that
+ *                        really changes it in the working directory, asked for first in the default
+ *                        permission mode (with a rule to keep for the session), the to-dos done, a
+ *                        rate limit warning and a result line with usage, cost and the context
+ *                        window; a message sent meanwhile is heard (`heard: <text>`) and the work goes on
+ *
+ * For a manual look at a Server (docs/develop.md#integration-pass), opt-in through the environment:
+ *   FAKE_LIVE_SESSION=unique  each new conversation gets an id of its own (a UUID); Codex's turns too
+ *   FAKE_LIVE_RECORD=1        the conversation is also written where Claude Code keeps it
+ *                             (~/.claude/projects/<dir>/<id>.jsonl), so its transcript reads back (a
+ *                             message added to a `work` turn as a `queued_command` attachment);
+ *                             for Codex, a rollout under $CODEX_HOME/sessions/ in 0.167's shape
+ *                             (`session_meta`, `task_started` and `turn_context` with the turn id, the
+ *                             messages, `task_complete`), a fork's a copy through `lastTurnId`
+ *
+ * Codex: `thread/fork` with `lastTurnId` answers the fork's first turn with `[through <id>]`.
  */
 
 export function fakeLiveBin(which: "claude" | "codex"): string[] {
@@ -30,7 +59,22 @@ type Json = Record<string, unknown>;
 const HUGE_LINE = `{"type":"assistant","padding":"${"x".repeat(8_500_000)}`;
 /** Lines held for one write, while set. */
 let batch: string[] | null = null;
-const out = (m: unknown) => (batch ? batch.push(JSON.stringify(m) + "\n") : process.stdout.write(JSON.stringify(m) + "\n"));
+/** Where the conversation is recorded (FAKE_LIVE_RECORD), once its id is known. */
+let recordPath: string | null = null;
+const record = (m: unknown) => {
+  const ev = m as Json;
+  if (!recordPath || (ev.type !== "user" && ev.type !== "assistant")) return;
+  const { isReplay: _replay, ...line } = ev;
+  appendFileSync(recordPath, JSON.stringify({ ...line, uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), cwd: process.cwd() }) + "\n");
+};
+/** A message added to a running turn, recorded as Claude Code 2.1.340 records one: a `queued_command` attachment after the call's result. */
+const recordQueued = (prompt: string) => {
+  if (recordPath) appendFileSync(recordPath, JSON.stringify({ type: "attachment", attachment: { type: "queued_command", prompt, commandMode: "prompt" }, uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), cwd: process.cwd() }) + "\n");
+};
+const out = (m: unknown, recorded = true) => {
+  if (recorded) record(m);
+  return batch ? batch.push(JSON.stringify(m) + "\n") : process.stdout.write(JSON.stringify(m) + "\n");
+};
 
 async function* lines(): AsyncGenerator<Json> {
   const reader = Bun.stdin.stream().getReader();
@@ -53,37 +97,171 @@ async function claude(args: string[]): Promise<void> {
   // A new conversation's id: `live-session`, or FAKE_LIVE_SESSION for a manual look with several conversations.
   // A fork (`--fork-session`) runs under a new id: the copied one's with `-fork`.
   const resumed = args.includes("--resume") ? args[args.indexOf("--resume") + 1]! : undefined;
-  const sid = resumed ? (args.includes("--fork-session") ? `${resumed}-fork` : resumed) : process.env.FAKE_LIVE_SESSION || "live-session";
+  const fresh = process.env.FAKE_LIVE_SESSION === "unique" ? crypto.randomUUID() : process.env.FAKE_LIVE_SESSION || "live-session";
+  const sid = resumed ? (args.includes("--fork-session") ? `${resumed}-fork` : resumed) : fresh;
+  if (process.env.FAKE_LIVE_RECORD === "1") {
+    const dir = join(homedir(), ".claude", "projects", claudeProjectDir(realpathSync(process.cwd())));
+    mkdirSync(dir, { recursive: true });
+    recordPath = join(dir, `${sid}.jsonl`);
+  }
   let model = args.includes("--model") ? args[args.indexOf("--model") + 1]! : "default";
   let mode = args[args.indexOf("--permission-mode") + 1]!;
   const effort = args.includes("--effort") ? args[args.indexOf("--effort") + 1]! : "default";
+  // A transcript as Claude Code keeps one, when asked; a fork starts from a copy of the original's.
+  const keep = process.env.FAKE_LIVE_TRANSCRIPT === "1";
+  const file = keep ? claudeTranscriptPath(process.cwd(), sid, homedir()) : "";
+  let lastUuid: string | null = null;
+  if (keep && resumed && sid !== resumed && !existsSync(file)) {
+    const at = args.includes("--resume-session-at") ? args[args.indexOf("--resume-session-at") + 1]! : null;
+    const from = claudeTranscriptPath(process.cwd(), resumed, homedir());
+    const lines = existsSync(from) ? readFileSync(from, "utf8").split("\n").filter(Boolean) : [];
+    const end = at ? lines.findIndex((l) => (JSON.parse(l) as Json).uuid === at) : lines.length - 1;
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, lines.slice(0, end + 1).map((l) => `${l}\n`).join(""));
+  }
+  const log = (line: Json) => {
+    if (!keep) return;
+    const uuid = crypto.randomUUID();
+    mkdirSync(dirname(file), { recursive: true });
+    appendFileSync(file, `${JSON.stringify({ ...line, uuid, parentUuid: lastUuid, sessionId: sid, timestamp: new Date().toISOString(), isSidechain: false })}\n`);
+    lastUuid = uuid;
+  };
   // The running turn: what it waits for next.
-  let turn: { waiting: "approval" | "question" | "steer" | null; command?: string } | null = null;
+  let turn: { waiting: "approval" | "question" | "steer" | "work" | null; command?: string } | null = null;
+  // A `work` turn's pending approval: the answer it waits for.
+  const pending: { answer: ((r: { behavior: string; updatedPermissions?: unknown[] }) => void) | null } = { answer: null };
+  // The process's running cost, as the CLI's `total_cost_usd` is.
+  let spent = 0;
   // The result carries the turn's last words, as the CLI's does.
   let lastSaid = "";
   const text = (t: string) => {
     lastSaid = t;
     out({ type: "assistant", message: { content: [{ type: "text", text: t }] }, session_id: sid });
+    log({ type: "assistant", message: { role: "assistant", model: model === "default" ? "stand-in" : model, content: [{ type: "text", text: t }] } });
   };
   const result = (isError = false) => {
     out({ type: "result", subtype: isError ? "error_during_execution" : "success", is_error: isError, result: isError ? "" : lastSaid || "ok", session_id: sid });
     lastSaid = "";
     turn = null;
   };
+  /** A developer's turn (`work`), a step at a time; it stops when the turn is interrupted. */
+  const work = async (mine: { waiting: "work" }, file: string) => {
+    const pace = Number(process.env.FAKE_LIVE_PACE ?? 1200);
+    calls = 0;
+    began = Date.now();
+    const live = () => turn === mine;
+    const step = async () => {
+      await Bun.sleep(pace);
+      hear();
+      return live();
+    };
+    const usage = () => ({ input_tokens: 6, cache_read_input_tokens: 12_000 + 1500 * ++calls, cache_creation_input_tokens: 800, output_tokens: 120 });
+    const call = (id: string, name: string, input: Json) => out({ type: "assistant", message: { model: "claude-sonnet-5-5", content: [{ type: "tool_use", id, name, input }], usage: usage() }, session_id: sid });
+    const done = (id: string, content: string, extra?: Json, isError = false) => out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content, ...(isError ? { is_error: true } : {}) }] }, ...(extra ? { tool_use_result: extra, toolUseResult: extra } : {}), session_id: sid });
+    const asked = (id: string, tool: string, input: Json, rule: string) =>
+      new Promise<{ behavior: string; updatedPermissions?: unknown[] }>((resolve) => {
+        pending.answer = resolve;
+        out({ type: "control_request", request_id: `perm-${id}`, request: { subtype: "can_use_tool", tool_name: tool, input, tool_use_id: id, description: `${tool} ${rule}`, permission_suggestions: [{ type: "addRules", rules: [{ toolName: tool, ruleContent: rule }], behavior: "allow", destination: "session" }] } });
+      });
+    const n = Date.now().toString(36);
+    const todos = (k: number) => ["Read the project", "Look at the files", `Change ${file}`].map((content, i) => ({ content, activeForm: content, status: i < k ? "completed" : i === k ? "in_progress" : "pending" }));
+    out({ type: "assistant", message: { model: "claude-sonnet-5-5", content: [{ type: "thinking", thinking: "Plan the change, then make it." }], usage: usage() }, session_id: sid });
+    if (!(await step())) return;
+    call(`todo-${n}`, "TodoWrite", { todos: todos(0) });
+    done(`todo-${n}`, "Todos have been modified successfully.");
+    if (!(await step())) return;
+    const path = join(process.cwd(), file);
+    const before = (await Bun.file(path).exists()) ? await Bun.file(path).text() : null;
+    call(`read-${n}`, "Read", { file_path: path });
+    done(`read-${n}`, before ?? "File does not exist.", before === null ? undefined : { type: "text", file: { numLines: before.split("\n").length, startLine: 1, totalLines: before.split("\n").length } }, before === null);
+    if (!(await step())) return;
+    call(`todo2-${n}`, "TodoWrite", { todos: todos(1) });
+    done(`todo2-${n}`, "Todos have been modified successfully.");
+    call(`ls-${n}`, "Bash", { command: "ls", description: "List the files" });
+    if (!(await step())) return;
+    done(`ls-${n}`, (await Array.fromAsync(new Bun.Glob("*").scan({ cwd: process.cwd(), onlyFiles: false }))).sort().join("\n"));
+    call(`todo3-${n}`, "TodoWrite", { todos: todos(2) });
+    done(`todo3-${n}`, "Todos have been modified successfully.");
+    const stamp = `Changed by the stand-in, turn ${n}.`;
+    const lines = (before ?? "").replace(/\n$/, "").split("\n");
+    const last = lines.filter((l) => l.trim()).at(-1);
+    const edit = before !== null && last !== undefined;
+    const input: Json = edit ? { file_path: path, old_string: last, new_string: `${last}\n${stamp}` } : { file_path: path, content: `${stamp}\n` };
+    const tool = edit ? "Edit" : "Write";
+    call(`edit-${n}`, tool, input);
+    if (mode === "plan") {
+      done(`edit-${n}`, "Plan mode: not changed.", undefined, true);
+      text(`Plan: change ${file} (plan mode, nothing written).`);
+    } else {
+      if (mode === "default") {
+        const r = await asked(`edit-${n}`, tool, input, file);
+        if (!live()) return;
+        if (r.behavior !== "allow") {
+          done(`edit-${n}`, "The person denied it.", undefined, true);
+          text("Not changed: denied.");
+          return finish();
+        }
+      } else if (!(await step())) return;
+      const after = edit ? before!.replace(last!, `${last}\n${stamp}`) : `${stamp}\n`;
+      await Bun.write(path, after);
+      const at = edit ? lines.lastIndexOf(last!) + 1 : 1;
+      const patch = edit ? [{ oldStart: at, oldLines: 1, newStart: at, newLines: 2, lines: [` ${last}`, `+${stamp}`] }] : [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, lines: [`+${stamp}`] }];
+      done(`edit-${n}`, `The file ${path} has been updated.`, { type: edit ? "update" : "create", filePath: path, structuredPatch: patch });
+      call(`todo4-${n}`, "TodoWrite", { todos: todos(3) });
+      done(`todo4-${n}`, "Todos have been modified successfully.");
+      text(`Changed ${file}: added one line. Not verified: nothing was run.`);
+    }
+    finish();
+  };
+  /** The messages added to a `work` turn, read at its next step. */
+  const held: { m: Json; said: string }[] = [];
+  const hear = () => {
+    for (const { m, said } of held.splice(0)) {
+      recordQueued(said);
+      out({ ...m, session_id: sid, isReplay: true }, false);
+      text(`heard: ${said}`);
+    }
+  };
+  const finish = () => {
+    hear();
+    const u = { input_tokens: 6 * calls, cache_read_input_tokens: 12_000 * calls, cache_creation_input_tokens: 800, output_tokens: 120 * calls };
+    // As the CLI's: the cost and `modelUsage` are the process's running totals, `usage` the turn's own.
+    spent += 0.0123 * calls;
+    sums.in += u.input_tokens;
+    sums.out += u.output_tokens;
+    out({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", resetsAt: Math.floor(Date.now() / 1000) + 3 * 3600, rateLimitType: "five_hour", utilization: 0.82 }, session_id: sid });
+    out({ type: "result", subtype: "success", is_error: false, duration_ms: Date.now() - began, num_turns: calls, result: lastSaid || "ok", session_id: sid, usage: u, total_cost_usd: spent, modelUsage: { "claude-sonnet-5-5": { inputTokens: sums.in, outputTokens: sums.out, cacheReadInputTokens: u.cache_read_input_tokens, cacheCreationInputTokens: 800, costUSD: spent, contextWindow: 200_000 } } });
+    lastSaid = "";
+    turn = null;
+  };
+  let calls = 0;
+  let began = 0;
+  const sums = { in: 0, out: 0 };
   for await (const m of lines()) {
     if (m.type === "control_request") {
       const req = m.request as Json;
       if (req.subtype === "set_model") model = String(req.model);
       if (req.subtype === "set_permission_mode") mode = String(req.mode);
-      out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: {} } });
+      // `initialize` names the slash commands and skills, as the CLI's answer does (and more the adapter leaves out).
+      const response = req.subtype === "initialize" ? { commands: [{ name: "compact", description: "Clear conversation history but keep a summary in context", argumentHint: "<optional custom summarization instructions>" }, { name: "review", description: "Review a pull request", argumentHint: "" }, { name: "__hidden", description: "", argumentHint: "" }], account: { email: "someone@example.com" } } : {};
+      out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response } });
       if (req.subtype === "interrupt" && turn) {
+        hear();
+        pending.answer?.({ behavior: "deny" });
+        pending.answer = null;
         out({ type: "user", message: { content: [{ type: "text", text: "[Request interrupted by user]" }] }, session_id: sid });
         result(true);
       }
       continue;
     }
+    if (m.type === "control_response" && pending.answer) {
+      const settle = pending.answer;
+      pending.answer = null;
+      settle((m.response as Json).response as { behavior: string });
+      continue;
+    }
     if (m.type === "control_response") {
-      const r = (m.response as Json).response as { behavior: string; updatedInput?: { command?: string; answers?: unknown }; message?: string };
+      const r = (m.response as Json).response as { behavior: string; updatedInput?: { command?: string; answers?: unknown }; message?: string; updatedPermissions?: { destination?: string }[] };
       if (turn?.waiting === "question") {
         text(r.behavior === "allow" ? `answered ${JSON.stringify(r.updatedInput?.answers)}` : "skipped");
         result();
@@ -91,7 +269,8 @@ async function claude(args: string[]): Promise<void> {
       }
       if (!turn || turn.waiting !== "approval") continue;
       out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "tool-1", is_error: r.behavior !== "allow", content: r.behavior === "allow" ? `ran ${r.updatedInput?.command}` : String(r.message) }] }, session_id: sid });
-      text(`done ${r.behavior}`);
+      // "Allow for this session": the suggested rules come back, each kept to the session.
+      text(`done ${r.behavior}${r.updatedPermissions ? ` for ${r.updatedPermissions.map((p) => p.destination).join(",")}` : ""}`);
       result();
       continue;
     }
@@ -108,6 +287,11 @@ async function claude(args: string[]): Promise<void> {
       }
       continue;
     }
+    if (turn?.waiting === "work") {
+      // As the CLI does: read once the running call ends, then replayed and recorded.
+      held.push({ m, said });
+      continue;
+    }
     out({ ...m, session_id: sid, isReplay: true });
     if (turn?.waiting === "steer") {
       text(`heard: ${said}`);
@@ -116,19 +300,44 @@ async function claude(args: string[]): Promise<void> {
       continue;
     }
     out({ type: "system", subtype: "init", session_id: sid, model, permissionMode: mode });
+    log({ type: "user", message: { role: "user", content: said } });
     // What the message asks for is its last line: a message under a header line (an order's) asks too.
     const asks = said.slice(said.lastIndexOf("\n") + 1).replace(/( \[image\])+$/, "");
-    if (asks.startsWith("approve:")) {
+    if (asks.startsWith("write:") || asks.startsWith("rm:")) {
+      // A file written or removed in the working directory, as the agent's tools would.
+      turn = { waiting: null };
+      const write = asks.startsWith("write:");
+      const spec = asks.slice(write ? "write:".length : "rm:".length);
+      const [path, body] = write ? [spec.slice(0, spec.indexOf("=")), spec.slice(spec.indexOf("=") + 1)] : [spec, ""];
+      const input = write ? { file_path: join(process.cwd(), path), content: `${body}\n` } : { command: `rm ${path}` };
+      const id = `tool-${crypto.randomUUID().slice(0, 8)}`;
+      const use = { type: "assistant", message: { content: [{ type: "tool_use", id, name: write ? "Write" : "Bash", input }] }, session_id: sid };
+      out(use);
+      log({ ...use, message: { role: "assistant", model: "stand-in", ...use.message } });
+      if (write) {
+        mkdirSync(dirname(join(process.cwd(), path)), { recursive: true });
+        writeFileSync(join(process.cwd(), path), `${body}\n`);
+      } else rmSync(join(process.cwd(), path), { force: true });
+      const done = { type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: write ? `wrote ${path}` : "" }] }, session_id: sid };
+      out(done);
+      log({ ...done, message: { role: "user", ...done.message } });
+      text(write ? `wrote ${path}` : `removed ${path}`);
+      result();
+    } else if (asks.startsWith("approve:")) {
       const command = asks.slice("approve:".length);
       turn = { waiting: "approval", command };
       out({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool-1", name: "Bash", input: { command } }] }, session_id: sid });
-      out({ type: "control_request", request_id: "perm-1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command }, description: "Run it" } });
+      out({ type: "control_request", request_id: "perm-1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command }, description: "Run it", permission_suggestions: [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: command }], behavior: "allow", destination: "localSettings" }] } });
     } else if (asks.startsWith("ask:")) {
       turn = { waiting: "question" };
       const input = { questions: [{ question: asks.slice("ask:".length), header: "Pick", options: [{ label: "A", description: "the first" }, { label: "B", description: "" }], multiSelect: false }] };
       out({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool-1", name: "AskUserQuestion", input }] }, session_id: sid });
       // The CLI asks the host for this tool in every permission mode.
       out({ type: "control_request", request_id: "perm-1", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", input, requires_user_interaction: true } });
+    } else if (asks === "work" || asks.startsWith("work:")) {
+      const mine = { waiting: "work" as const };
+      turn = mine;
+      void work(mine, asks.startsWith("work:") ? asks.slice("work:".length) : "README.md");
     } else if (asks === "wait") {
       turn = { waiting: "steer" };
       out({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool-1", name: "Bash", input: { command: "sleep" } }] }, session_id: sid });
@@ -180,25 +389,73 @@ async function codex(args: string[]): Promise<void> {
   let thread = "";
   let serial = 0;
   let turn: { id: string; waiting: "approval" | "steer" | null } | null = null;
+  const unique = process.env.FAKE_LIVE_SESSION === "unique";
+  // FAKE_LIVE_RECORD: a rollout as Codex 0.167 writes one, so the agent's transcript route reads it back.
+  const codexHome = process.env.CODEX_HOME || join(homedir(), ".codex");
+  const rolloutOf = (id: string) => join(codexHome, "sessions", "2026", "12", "09", `rollout-2026-12-09T00-00-00-${id}.jsonl`);
+  let rollout: string | null = null;
+  const roll = (type: string, payload: Json) => {
+    if (rollout) appendFileSync(rollout, `${JSON.stringify({ timestamp: new Date().toISOString(), type, payload })}\n`);
+  };
+  const openRollout = (id: string, copyOf?: string, through?: string) => {
+    if (process.env.FAKE_LIVE_RECORD !== "1") return;
+    rollout = rolloutOf(id);
+    if (existsSync(rollout)) return;
+    mkdirSync(dirname(rollout), { recursive: true });
+    let lines: string[] = [];
+    if (copyOf && existsSync(rolloutOf(copyOf))) {
+      lines = readFileSync(rolloutOf(copyOf), "utf8").split("\n").filter(Boolean).slice(1);
+      if (through) {
+        const end = lines.findIndex((l) => { const e = JSON.parse(l) as Json; return e.type === "event_msg" && (e.payload as Json).type === "task_complete" && (e.payload as Json).turn_id === through; });
+        if (end >= 0) lines = lines.slice(0, end + 1);
+      }
+    }
+    writeFileSync(rollout, [JSON.stringify({ timestamp: new Date().toISOString(), type: "session_meta", payload: { id, cwd: process.cwd(), cli_version: "0.167.0", source: "app-server" } }), ...lines].map((l) => `${l}\n`).join(""));
+  };
+  /** The fork's first turn says which turn it was copied through. */
+  let forkedThrough: string | null = null;
+  // The thread's token totals, as Codex reports them after each request (`usage` turns only).
+  let used = 0;
   const note = (method: string, params: Json) => out({ method, params: { threadId: thread, ...(turn ? { turnId: turn.id } : {}), ...params } });
-  const say = (t: string) => note("item/completed", { item: { type: "agentMessage", id: `msg-${++serial}`, text: t } });
+  const say = (t: string) => {
+    roll("response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text: t }] });
+    note("item/completed", { item: { type: "agentMessage", id: `msg-${++serial}`, text: t } });
+  };
   const complete = (status: string) => {
+    roll("event_msg", { type: "task_complete", turn_id: turn!.id });
     note("turn/completed", { turn: { id: turn!.id, status, error: null } });
     turn = null;
   };
   for await (const m of lines()) {
     const p = (m.params ?? {}) as Json;
     if (m.method === "initialize") out({ id: m.id, result: { userAgent: "fake" } });
-    else if (m.method === "thread/start") out({ id: m.id, result: { thread: { id: (thread = "thread-new") } } });
-    else if (m.method === "thread/resume") out({ id: m.id, result: { thread: { id: (thread = String(p.threadId)) } } });
-    else if (m.method === "thread/fork") out({ id: m.id, result: { thread: { id: (thread = `${String(p.threadId)}-fork`) } } });
-    else if (m.method === "turn/start") {
+    else if (m.method === "thread/start") {
+      thread = unique ? crypto.randomUUID() : "thread-new";
+      openRollout(thread);
+      out({ id: m.id, result: { thread: { id: thread } } });
+    } else if (m.method === "thread/resume") {
+      thread = String(p.threadId);
+      openRollout(thread);
+      out({ id: m.id, result: { thread: { id: thread } } });
+    } else if (m.method === "thread/fork") {
+      thread = unique ? crypto.randomUUID() : `${String(p.threadId)}-fork`;
+      forkedThrough = typeof p.lastTurnId === "string" ? p.lastTurnId : null;
+      openRollout(thread, String(p.threadId), forkedThrough ?? undefined);
+      out({ id: m.id, result: { thread: { id: thread } } });
+    } else if (m.method === "turn/start") {
       const input = p.input as { type: string; text?: string }[];
       const whole = input.map((i) => (i.type === "text" ? i.text : `[${i.type}]`)).join(" ");
       // As for Claude: what the message asks for is its last line.
       const said = whole.slice(whole.lastIndexOf("\n") + 1);
-      turn = { id: `turn-${++serial}`, waiting: null };
+      turn = { id: unique ? crypto.randomUUID() : `turn-${++serial}`, waiting: null };
       out({ id: m.id, result: { turn: { id: turn.id, status: "inProgress" } } });
+      roll("event_msg", { type: "task_started", turn_id: turn.id, model_context_window: 258000 });
+      roll("turn_context", { turn_id: turn.id, cwd: process.cwd() });
+      roll("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: whole }] });
+      if (forkedThrough) {
+        say(`[through ${forkedThrough}]`);
+        forkedThrough = null;
+      }
       note("item/started", { item: { type: "userMessage", id: `u-${serial}`, content: input } });
       if (said.startsWith("approve:")) {
         turn.waiting = "approval";
@@ -213,6 +470,13 @@ async function codex(args: string[]): Promise<void> {
         note("item/started", { item: { type: "commandExecution", id: "cmd-1", command: "sleep", status: "inProgress" } });
       } else if (said === "huge") {
         process.stdout.write(HUGE_LINE);
+      } else if (said === "usage") {
+        // Each such turn spends 1000 input tokens (600 of them cached) and 50 output.
+        used++;
+        const last = { totalTokens: 1050, inputTokens: 1000, cachedInputTokens: 600, outputTokens: 50, reasoningOutputTokens: 0 };
+        note("thread/tokenUsage/updated", { tokenUsage: { total: { totalTokens: 1050 * used, inputTokens: 1000 * used, cachedInputTokens: 600 * used, outputTokens: 50 * used, reasoningOutputTokens: 0 }, last, modelContextWindow: 258000 } });
+        say("used");
+        complete("completed");
       } else {
         say(`echo: ${whole} [pid ${process.pid}] [model ${p.model ?? "default"}] [approval ${p.approvalPolicy}] [sandbox ${(p.sandboxPolicy as Json | undefined)?.type}]`);
         complete("completed");
@@ -227,6 +491,7 @@ async function codex(args: string[]): Promise<void> {
       batch = [];
       out({ id: m.id, result: { turnId: turn.id } });
       const input = p.input as { text?: string }[];
+      roll("response_item", { type: "message", role: "user", content: input.map((i) => ({ type: "input_text", text: i.text ?? "" })) });
       note("item/started", { item: { type: "userMessage", id: `u-${++serial}`, content: input } });
       note("item/completed", { item: { type: "commandExecution", id: "cmd-1", command: "sleep", status: "completed", exitCode: 0, aggregatedOutput: "" } });
       say(`heard: ${input.map((i) => i.text).join(" ")}`);

@@ -1,6 +1,18 @@
 import { base64Of, clampPosition, describe, pageTheme, type Picked } from "./capture.ts";
+import { startFramed } from "./frame.ts";
 import { type Key, type Lang, pageLang, tr } from "./i18n.ts";
+import { createPicker } from "./picker.ts";
 import css from "./widget.css";
+
+/** Where this script came from, read while it runs for the first time: in a frame it asks that Space about the parent (frame.ts). */
+const SCRIPT_ORIGIN = (() => {
+  try {
+    const src = (document.currentScript as HTMLScriptElement | null)?.src;
+    return src ? new URL(src).origin : location.origin;
+  } catch {
+    return location.origin;
+  }
+})();
 
 /**
  * The feedback button an app page loads with `/_space/feedback.js` (docs/feedback.md#the-button).
@@ -61,8 +73,10 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string,
 
 function start(): void {
   const w = window as Window & { __spaceFeedback?: boolean };
-  if (w.__spaceFeedback || window.top !== window) return;
+  if (w.__spaceFeedback) return;
   w.__spaceFeedback = true;
+  // In a frame there is no button: only picking for the Develop page's Preview tab, once it proves itself.
+  if (window.top !== window) return startFramed(SCRIPT_ORIGIN);
 
   // Script errors from now on, kept until the person sends (only when Settings lets them go).
   const errors: string[] = [];
@@ -120,7 +134,6 @@ function mount(cfg: Config, errors: string[]): void {
 
   // ---- state
   let open = false;
-  let picking = false;
   let sending = false;
   let mode: "now" | "later" = cfg.mode === "later" ? "later" : "now";
   let picked: Picked[] = [];
@@ -260,12 +273,12 @@ function mount(cfg: Config, errors: string[]): void {
     fab.title = t("button");
     fab.setAttribute("aria-expanded", String(open));
     fab.classList.toggle("open", open);
-    fab.hidden = (hidden && !open) || picking || !!document.fullscreenElement;
-    card.hidden = !open || picking;
+    fab.hidden = (hidden && !open) || picker.active || !!document.fullscreenElement;
+    card.hidden = !open || picker.active;
     card.setAttribute("aria-label", t("title"));
     card.replaceChildren();
-    renderPick();
-    if (!open || picking) return;
+    picker.draw();
+    if (!open || picker.active) return;
     textarea.placeholder = t("placeholder");
     textarea.setAttribute("aria-label", t("placeholder"));
     const head = el("div", { class: "head" }, el("b", {}, t("title")), el("button", { class: "icon-btn", type: "button", "aria-label": t("close"), title: t("close"), html: ICONS.close, onclick: () => close() }));
@@ -359,62 +372,24 @@ function mount(cfg: Config, errors: string[]): void {
     into.append(el("p", { class: "recent-h" }, t("recent")), list);
   };
 
-  // ---- picking
-  const bar = el("div", { class: "pickbar", role: "status" });
-  const outline = el("div", { class: "outline" });
-  const tag = el("div", { class: "tag" });
-  root.append(bar, outline, tag);
-  let hover: Element | null = null;
-  const renderPick = () => {
-    bar.hidden = outline.hidden = tag.hidden = !picking;
-    if (!picking) return;
-    bar.replaceChildren(
-      el("span", {}, coarse() ? t("pickTap") : t("pickClick")),
-      coarse() ? el("button", { type: "button", onclick: () => stopPick() }, t("cancel")) : el("span", {}, el("kbd", {}, "Esc"), t("toCancel")),
-    );
-    if (!hover) { outline.hidden = tag.hidden = true; return; }
-    const r = hover.getBoundingClientRect();
-    outline.style.cssText = `left:${r.left - 2}px; top:${r.top - 2}px; width:${r.width + 4}px; height:${r.height + 4}px;`;
-    const d = describe(hover);
-    tag.textContent = d.selector;
-    tag.style.cssText = `left:${Math.max(4, r.left)}px; top:${r.top > 64 ? r.top - 28 : r.bottom + 6}px;`;
-  };
-  const target = (x: number, y: number): Element | null => {
-    const e = document.elementFromPoint(x, y);
-    return e && e !== host && !host.contains(e) && e !== document.documentElement && e !== document.body ? e : null;
-  };
-  const onMove = (e: PointerEvent) => { hover = target(e.clientX, e.clientY); renderPick(); };
-  const block = (e: Event) => {
-    if (e.composedPath().includes(host)) return;
-    e.preventDefault();
-    e.stopPropagation();
-  };
-  const onClick = (e: MouseEvent) => {
-    if (e.composedPath().includes(host)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const hit = target(e.clientX, e.clientY);
-    if (!hit) return;
-    if (picked.length >= 5) message = { text: t("maxElements") };
-    else picked.push(describe(hit));
-    stopPick();
-  };
+  // ---- picking (picker.ts, shared with the framed mode in frame.ts)
+  const picker = createPicker({
+    root,
+    host,
+    words: () => ({ click: t("pickClick"), tap: t("pickTap"), toCancel: t("toCancel"), cancel: t("cancel") }),
+    coarse,
+    onPick: (hit) => {
+      if (picked.length >= 5) message = { text: t("maxElements") };
+      else picked.push(describe(hit));
+    },
+    onStop: () => {
+      render();
+      textarea.focus();
+    },
+  });
   const startPick = () => {
-    picking = true;
-    hover = null;
-    document.addEventListener("pointermove", onMove, true);
-    document.addEventListener("click", onClick, true);
-    for (const ev of ["pointerdown", "mousedown", "mouseup", "pointerup", "touchstart", "touchend", "submit"]) document.addEventListener(ev, block, true);
+    picker.start();
     render();
-  };
-  const stopPick = () => {
-    picking = false;
-    hover = null;
-    document.removeEventListener("pointermove", onMove, true);
-    document.removeEventListener("click", onClick, true);
-    for (const ev of ["pointerdown", "mousedown", "mouseup", "pointerup", "touchstart", "touchend", "submit"]) document.removeEventListener(ev, block, true);
-    render();
-    textarea.focus();
   };
 
   // ---- pictures
@@ -488,7 +463,7 @@ function mount(cfg: Config, errors: string[]): void {
   };
   const close = () => {
     open = false;
-    if (picking) stopPick();
+    if (picker.active) picker.stop();
     render();
     fab.focus();
   };
@@ -557,9 +532,9 @@ function mount(cfg: Config, errors: string[]): void {
       toggle();
       return;
     }
-    if (e.key === "Escape" && (open || picking) && !e.isComposing) {
+    if (e.key === "Escape" && (open || picker.active) && !e.isComposing) {
       e.preventDefault();
-      if (picking) stopPick();
+      if (picker.active) picker.stop();
       else close();
     }
   }, true);
