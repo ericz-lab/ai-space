@@ -38,6 +38,11 @@ import { DesktopService, DesktopStore, createDesktopRoutes } from "./space/deskt
 import { DEVELOP_TITLE_TAG, DevelopService, DevelopStatus, DevelopStatusStore, DevelopStore, createDevelopRoutes, developReplyPort } from "./space/develop/index.ts";
 import { PanelService } from "./space/develop/panels.ts";
 import { createDevelopPanelRoutes } from "./space/develop/panels-api.ts";
+// --- C3 preview (docs/develop.md#preview)
+import { PreviewService } from "./space/develop/preview.ts";
+import { createDevelopPreviewRoutes, createPreviewCheckRoutes } from "./space/develop/preview-api.ts";
+import { manifestFor } from "./space/panel/registry.ts";
+// --- end C3 preview
 import { CommentService, CommentStore, WorktreePrs, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreePrRoutes, createWorktreeRoutes, raceWorktrees } from "./space/worktrees/index.ts";
 import { Router, createDirectProbeRoutes, createRouterRoutes, directOriginRule } from "./space/router/index.ts";
 import { createLogsRoutes } from "./space/logs/index.ts";
@@ -883,6 +888,15 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // A session made on a new worktree works in the worktree's copy of the project's directory (a project may be a sub-directory of its repository).
   // --- B3 panels: changes, files and the pull request of a Develop session, and the snapshot before each turn (docs/develop.md#panels).
   const developPanels = new PanelService({ db: store.db, session: (id) => develop!.session(id), worktree: (id) => worktrees.get(id), prs: { view: (id) => worktreePrs.view(id), refresh: (id) => worktreePrs.refresh(id) } });
+  // --- C3 preview (docs/develop.md#preview): what the Preview tab shows; it carries no page's traffic.
+  const developPreview = new PreviewService({
+    db: store.db,
+    session: (id) => develop!.session(id),
+    home: ws.home,
+    apps: (local) => registry.list().map((e) => { const m = manifestFor(e, local); return { name: m.app, title: m.title ?? m.app, url: m.url }; }),
+    spacePorts: () => [config.port],
+  });
+  // --- end C3 preview
   // --- end B3 panels
   develop = new DevelopService({
     store: developStore,
@@ -1163,6 +1177,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         // Search in the Developer's sessions only (docs/sessions.md#search), through the agents' route in process.
         search: async (q, limit) => (sessionIndex.available ? sessionIndex.search(q, { agent: "space/developer", limit }) : []) })],
       ["owner", createDevelopPanelRoutes({ panels: developPanels, callerApp })],
+      // --- C3 preview: the Preview tab's address, the app the session is the source of, the frame's token and a look at a page's headers;
+      // and the token check a page in the frame makes, public (docs/develop.md#preview).
+      ["owner", createDevelopPreviewRoutes({ preview: developPreview, callerApp, localViewer: isLocalViewer })],
+      ["public", createPreviewCheckRoutes(developPreview)],
+      // --- end C3 preview
       // The agents' memory, for Settings › Memory and `space memory` (docs/app-spec.md#memory).
       ["owner", createMemoryRoutes({ ws, registry, builtinShared: Object.entries(BUILTIN_MEMORY).filter(([, m]) => m === "shared").map(([name]) => `${SPACE_APP}/${name}`) })],
       // A rename moves what this hub keeps under the peer's name and tells the apps (docs/peers.md#renaming-a-peer).
@@ -1199,6 +1218,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       "/pages/overlay.js": "public",
       // Probed from another Space's panel before any sign-in and with no access layer in front; it only names this Space.
       "/_space/direct": "public",
+      // C3 preview: a page in the Develop page's frame checks the panel's token; it answers only the origin the token was made for.
+      "/_space/preview/check": "public",
       // Checked by the connection's own token and the remote space's id.
       "/api/connections/channel": "self",
       // What apps read about the space today (space-ops, ai-usage, ai-spark, voice-chat), with their app token.
