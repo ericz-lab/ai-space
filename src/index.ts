@@ -21,7 +21,7 @@ import { RuntimeRegistry, loadRuntimes } from "./space/runtimes/index.ts";
 import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
 import { chatFeatures } from "./space/runtimes/types.ts";
 import { Bus, BusStore, Consumers, SPACE_BUS_SPEC, capabilityCaller, createBusRoutes, isConsumerKey } from "./space/bus/index.ts";
-import { DIRECTOR_ID, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createOrdersRoutes } from "./space/orders/index.ts";
+import { DIRECTOR_ID, GroupService, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createOrdersRoutes } from "./space/orders/index.ts";
 import { TeamStore } from "./space/team/store.ts";
 import { createTeamRoutes } from "./space/team/api.ts";
 import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
@@ -775,9 +775,23 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     panelBase: config.router.panelHost ? `https://${config.router.panelHost}` : "",
     channels: () => notify.channelViews().map((c) => c.name),
   });
+  // Groups in Orders (docs/orders.md#groups): the person and several team members in one chat, turns through the same chat route.
+  const orderGroups = new GroupService({
+    store: ordersStore,
+    team,
+    runs: agentRuns,
+    chat: chatRoute,
+    agentExists,
+    publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
+    notify: async (n) => {
+      await notify.send(SPACE_APP, { level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, windowMs: 1, ...(n.channel ? { channels: [n.channel] } : {}) }, { internal: true });
+    },
+    panelBase: config.router.panelHost ? `https://${config.router.panelHost}` : "",
+  });
   // ai-space's own entry in the bus (docs/events.md#events-of-ai-space-itself): its events and the order target.
   bus.syncBuiltin(SPACE_APP, SPACE_BUS_SPEC, { order: captureHandler(orders) });
   orders.start();
+  orderGroups.start();
   delegations.start();
   const feedbackScript = buildFeedbackScript({ dev: process.env.SPACE_DEV === "1" });
   const uiKit = loadUiKit({ dev: process.env.SPACE_DEV === "1" });
@@ -931,7 +945,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // The direct origin's probe (docs/router.md#the-direct-origin): through the router only, CORS for the panels allowed to ask.
       ["public", createDirectProbeRoutes({ spaceId: packageStore.spaceId, routerKey, allowed: directOriginRule({ connections: () => packageConnections.list(), panelHost: config.router.panelHost, extra: config.router.direct?.origins }) })],
       ["owner", feedbackRoutes],
-      ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_ID)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])) })],
+      ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_ID)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])), groups: orderGroups })],
       ["owner", createTeamRoutes({
         team,
         callerApp,

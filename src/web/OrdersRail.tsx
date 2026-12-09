@@ -34,8 +34,21 @@ function readFolded(): string[] {
   }
 }
 
+/** Which of the rail's cards are folded, remembered in the browser, and the switch of one. */
+export function useFolded(): [string[], (id: string) => void] {
+  const [folded, setFolded] = useState<string[]>(readFolded);
+  const fold = (id: string) => {
+    const next = folded.includes(id) ? folded.filter((x) => x !== id) : [...folded, id];
+    setFolded(next);
+    try {
+      localStorage.setItem(FOLD_KEY, JSON.stringify(next));
+    } catch { /* storage blocked */ }
+  };
+  return [folded, fold];
+}
+
 /** One of the rail's cards: a heading that folds it, its count, its body. */
-function RailCard({ id, title, count, folded, onFold, children }: { id: string; title: string; count?: number; folded: boolean; onFold: () => void; children: ReactNode }) {
+export function RailCard({ id, title, count, folded, onFold, children }: { id: string; title: string; count?: number; folded: boolean; onFold: () => void; children: ReactNode }) {
   return (
     <section className={`orders-rail-card${folded ? " folded" : ""}`} aria-label={title}>
       <button type="button" className="orders-rail-card-head" aria-expanded={!folded} aria-controls={`orders-rail-${id}`} onClick={onFold}>
@@ -69,19 +82,12 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
 }) {
   const { lang, t } = useLang();
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [folded, setFolded] = useState<string[]>(readFolded);
+  const [folded, fold] = useFolded();
   const [lastRename, setLastRename] = useState(renameAt);
   if (renameAt !== lastRename) {
     setLastRename(renameAt);
     if (renameAt) setRenaming(topic.title);
   }
-  const fold = (id: string) => {
-    const next = folded.includes(id) ? folded.filter((x) => x !== id) : [...folded, id];
-    setFolded(next);
-    try {
-      localStorage.setItem(FOLD_KEY, JSON.stringify(next));
-    } catch { /* storage blocked */ }
-  };
   const rename = () => {
     if (renaming?.trim() && renaming.trim() !== topic.title) act(sendJson("PATCH", `/api/orders/topics/${topic.id}`, { title: renaming.trim() }));
     setRenaming(null);

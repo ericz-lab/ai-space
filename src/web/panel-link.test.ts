@@ -33,6 +33,8 @@ test("an order's link opens the Orders window on that order; a bad id is left al
   expect(parsePanelLink("#order=12")).toEqual({ open: "orders", order: 12 });
   expect(parsePanelLink("#order=0")).toBeNull();
   expect(parsePanelLink("#order=abc")).toBeNull();
+  expect(parsePanelLink("#group=4")).toEqual({ open: "orders", group: 4 });
+  expect(parsePanelLink("#group=x")).toBeNull();
   expect(parsePanelLink("#order=")).toBeNull();
 });
 

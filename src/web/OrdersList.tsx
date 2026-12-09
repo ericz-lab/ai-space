@@ -5,7 +5,7 @@ import { type Key, useLang } from "./i18n.ts";
 import { Avatar, StatusGlyph, TeamContext } from "./OrdersBits.tsx";
 import { SearchField, Segmented } from "./Controls.tsx";
 import { EmptyState, Loading, Notice } from "./States.tsx";
-import { DELEGATION_GLYPH, delegateLabel, DIRECTOR_AGENT, EARLIER_FOLD, TOPIC_GLYPH, type OrdersView, type SeenRecord, type Selection, type TopicView, endedSplit, isUnread, leadOf, nameIn, runningDelegations, searchTopics, shortAgo, topicGroups, topicLine } from "./orders-rules.ts";
+import { DELEGATION_GLYPH, delegateLabel, DIRECTOR_AGENT, EARLIER_FOLD, TOPIC_GLYPH, type GroupView, type OrdersView, type SeenRecord, type Selection, type TopicView, endedSplit, groupLine, groupMemberName, isUnread, leadOf, nameIn, runningDelegations, searchGroups, searchTopics, shortAgo, topicGroups, topicLine } from "./orders-rules.ts";
 
 /**
  * The Orders window's left column (docs/orders.md#the-command-desk-page-as-built): the title, the
@@ -13,6 +13,7 @@ import { DELEGATION_GLYPH, delegateLabel, DIRECTOR_AGENT, EARLIER_FOLD, TOPIC_GL
  * working and ended (today, then earlier, folded when long), each with its glyph, title (bold when
  * unread), time and a second line, and the delegations of it that have not ended nested under it;
  * the Open / Archived switch, the sorting count and Settings at the bottom. Only the topics scroll.
+ * Groups (docs/orders.md#groups) have their own section above the topics, with New group in its head.
  * Data in, choices out: the window owns what is open.
  */
 
@@ -22,8 +23,10 @@ const VIEWS: { view: OrdersView; key: Key; glyph: "topics" | "board" | "calendar
   { view: "scheduled", key: "orders.view.scheduled", glyph: "calendar" },
 ];
 
-export default function OrdersList({ topics, err, selection, onSelect, archived, onArchived, sorting, settingsOn, onSettings, view = "topics", onView = () => {}, seen = null, query = "", onQuery = () => {}, searchRef, onRetry }: {
+export default function OrdersList({ topics, groups = [], err, selection, onSelect, archived, onArchived, sorting, settingsOn, onSettings, view = "topics", onView = () => {}, seen = null, query = "", onQuery = () => {}, searchRef, onRetry }: {
   topics: TopicView[] | null;
+  /** The groups (open or archived, as the switch says). */
+  groups?: GroupView[];
   err: string;
   selection: Selection;
   onSelect: (s: Selection) => void;
@@ -88,7 +91,34 @@ export default function OrdersList({ topics, err, selection, onSelect, archived,
       </div>
     );
   };
-  const groups = topicGroups(shown);
+  const groupRow = (g: GroupView) => {
+    const on = topicsOn && selection?.kind === "group" && selection.group === g.id;
+    const unread = !!seen && isUnread(seen, g) && !on;
+    const line = groupLine(g, lang);
+    return (
+      <div key={`g${g.id}`} className="orders-group-item">
+        <button type="button" className={`orders-nav orders-topic orders-grouprow ${g.state}${on ? " on" : ""}${unread ? " unread" : ""}`} aria-current={current(on)} title={g.title} onClick={() => onSelect({ kind: "group", group: g.id })}>
+          <StatusGlyph kind={g.state === "done" ? "idle" : TOPIC_GLYPH[g.state]} label={t(g.state === "needs-you" ? "orders.needsYou" : g.state === "working" ? "orders.working" : g.state === "failed" ? "orders.failed" : "orders.done")} still />
+          <span className="orders-row">
+            <span className="orders-row-top">
+              <span className="orders-nav-name">{g.title}</span>
+              {unread && <span className="orders-unread-dot" aria-label={t("orders.unread")} />}
+              <time className="orders-row-time" dateTime={g.lastActiveAt} title={dateTime(g.lastActiveAt, lang)}>{shortAgo(g.lastActiveAt, lang)}</time>
+            </span>
+            <span className={`orders-row-sub ${line.kind}`}>
+              <span className="orders-ava-stack" aria-label={g.members.map((m) => groupMemberName(lang, m)).join(", ")}>
+                {g.members.slice(0, 4).map((m) => <Avatar key={m.role} name={groupMemberName(lang, m)} size="sm" />)}
+              </span>
+              <span className="orders-row-line">{line.text || t("orders.group.count", { n: g.members.length })}</span>
+            </span>
+          </span>
+        </button>
+      </div>
+    );
+  };
+  const shownGroups = searchGroups(groups, query);
+  const groups_ = topicGroups(shown);
+  const newGroupOn = topicsOn && selection?.kind === "newGroup";
   return (
     <>
       <div className="orders-side-head">
@@ -112,7 +142,18 @@ export default function OrdersList({ topics, err, selection, onSelect, archived,
         {topics === null && !err && <Loading small />}
         {topics !== null && !topics.length && <EmptyState small title={t(archived ? "orders.emptyArchived" : "orders.empty")} />}
         {topics !== null && topics.length > 0 && !shown.length && <EmptyState small title={t("orders.searchNone")} />}
-        {groups.map(({ group, topics: inGroup }) => {
+        {(shownGroups.length > 0 || !query) && (
+          <section className="orders-group groups" aria-label={t("orders.groups")}>
+            <p className="orders-group-head">
+              {t("orders.groups")}<span>{shownGroups.length || ""}</span>
+              <button type="button" className={`linkbtn orders-new-group${newGroupOn ? " on" : ""}`} aria-current={current(newGroupOn)} onClick={() => onSelect({ kind: "newGroup" })}>
+                <Glyph name="plus" size={11} weight={1.6} /> {t("orders.newGroup")}
+              </button>
+            </p>
+            {shownGroups.map(groupRow)}
+          </section>
+        )}
+        {groups_.map(({ group, topics: inGroup }) => {
           if (group !== "ended")
             return (
               <section key={group} className={`orders-group ${group}`} aria-label={t(group === "needs" ? "orders.group.needsYou" : "orders.working")}>

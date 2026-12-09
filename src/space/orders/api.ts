@@ -3,6 +3,7 @@ import type { ChatFeatures } from "../runtimes/types.ts";
 import type { TeamStore } from "../team/store.ts";
 import { ImportError, importOrders } from "./import.ts";
 import { scheduleView } from "./schedules.ts";
+import { type GroupService, groupMessageView } from "./groups.ts";
 import type { LeadView, OrdersService } from "./service.ts";
 import type { OrdersStore } from "./store.ts";
 import { MAX_IMAGE_BYTES, type Order, OrdersError, type Topic, orderLabel, orderUrl } from "./types.ts";
@@ -31,6 +32,12 @@ import { bodyFields, type Fields, fieldsOrNull } from "../decode.ts";
  *   PATCH  /api/orders/schedules/:id       any of the fields above → { schedule }
  *   DELETE /api/orders/schedules/:id
  *   POST   /api/orders/schedules/:id/run   its order now, whatever its time → { order }
+ *   GET    /api/orders/groups?archived=1   { groups } (groups.ts, docs/orders.md#groups); GET /api/orders carries them too
+ *   POST   /api/orders/groups              { title, members: [role], lead? } → 201 { group }
+ *   GET    /api/orders/groups/:id          { group, messages }
+ *   PATCH  /api/orders/groups/:id          { title?, archived?, lead?, add?: [role], remove?: [role] } → { group }
+ *   POST   /api/orders/groups/:id/messages { text, id? } → 201 { message, turns }: the members it addresses, in order
+ *   POST   /api/orders/groups/:id/stop     the running turn stopped, the queued ones dropped → { stopped, cancelled }
  *
  * The capture target `space/order` is not a route here: it is the bus's built-in capability
  * (`captureHandler`), reached through `POST /api/capture/text|image?to=space/order` like any target.
@@ -56,6 +63,8 @@ export type OrdersApiOptions = {
   directorRuntime?: () => string;
   /** What each runtime's chat does with plan mode, effort and an added message, by runtime name (`chatFeatures`). */
   capabilities?: () => Record<string, ChatFeatures>;
+  /** Groups (docs/orders.md#groups); absent: the group routes answer 404 and the list carries none. */
+  groups?: GroupService;
 };
 
 /** The page's typed order: words, and a pasted picture as base64 (about 4/3 of the picture's cap). */
@@ -85,6 +94,25 @@ export function topicView(t: Topic, extra: { lead: LeadView; queued?: number; or
     ...(extra.asking?.length ? { asking: extra.asking } : {}),
     ...(extra.delegations?.length ? { delegations: extra.delegations } : {}),
     ...(extra.full ? { full: true } : {}),
+  };
+}
+
+/** A group as the page lists it: its members with their status, what it waits on, its last words. */
+export function groupView(t: Topic, groups: GroupService, store: OrdersStore) {
+  const asking = groups.asking(t);
+  return {
+    id: t.id,
+    kind: "group" as const,
+    title: t.title,
+    state: t.state,
+    summary: t.summary,
+    createdAt: new Date(t.createdAt).toISOString(),
+    lastActiveAt: new Date(t.lastActiveAt).toISOString(),
+    archived: t.archived,
+    lead: t.groupLead ?? "",
+    members: groups.memberViews(t),
+    messages: store.groups.count(t.id),
+    ...(asking.length ? { asking } : {}),
   };
 }
 
@@ -136,6 +164,10 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
     if (!b || typeof b !== "object" || Array.isArray(b)) throw new OrdersError(400, "the body must be a JSON object");
     return b as Record<string, unknown>;
   };
+  const needGroups = () => {
+    if (!opts.groups) throw new OrdersError(404, "groups are not available here");
+    return opts.groups;
+  };
   /** The Director's setting, which a topic without a model of its own follows: its team model, or the runtime it starts on. */
   const director = () => {
     const model = opts.team.director().model;
@@ -147,7 +179,8 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
       GET: owner((req) => {
         const archived = new URL(req.url).searchParams.get("archived") === "1";
         const topics = store.topics({ archived }).map((t) => listed(t, store.ofTopic(t.id).length));
-        return json({ ...settingsView(), topics, sorting: service.sortingCount(), full: opts.team.director().permission === "full", director: director(), capabilities: opts.capabilities?.() ?? {} });
+        const groups = opts.groups ? store.groupTopics({ archived }).map((t) => groupView(t, opts.groups!, store)) : [];
+        return json({ ...settingsView(), topics, groups, sorting: service.sortingCount(), full: opts.team.director().permission === "full", director: director(), capabilities: opts.capabilities?.() ?? {} });
       }),
       POST: owner(async (req) => {
         if (Number(req.headers.get("content-length") ?? 0) > MAX_TYPED_BODY) return error(413, "the order is too large");
@@ -225,7 +258,7 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
     "/api/orders/topics/:id": {
       GET: owner((req) => {
         const t = store.topic(idOf(req));
-        if (!t) return error(404, `unknown topic ${req.params.id}`);
+        if (!t || t.kind === "group") return error(404, `unknown topic ${req.params.id}`);
         const orders = store.ofTopic(t.id);
         const transcript = store.transcript(t.id);
         return json({ ok: true, topic: listed(t, orders.length), orders: orders.map(orderView), delegations: t.sessionId && opts.delegations ? opts.delegations(t.sessionId) : [], full: service.full(t), ...(transcript ? { transcript: { source: transcript.source, given: transcript.givenAt !== null, lines: transcript.lines.map((l) => ({ at: new Date(l.at).toISOString(), who: l.who, text: l.text })) } } : {}) });
@@ -296,6 +329,45 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
     },
     "/api/orders/schedules/:id/run": {
       POST: owner(async (req) => json({ ok: true, order: orderView(await service.runSchedule(idOf(req))) })),
+    },
+
+    // Groups (docs/orders.md#groups). Literal `groups`, so it never reads as an order's id.
+    "/api/orders/groups": {
+      GET: owner((req) => {
+        const g = needGroups();
+        const archived = new URL(req.url).searchParams.get("archived") === "1";
+        return json({ ok: true, groups: store.groupTopics({ archived }).map((t) => groupView(t, g, store)) });
+      }),
+      POST: owner(async (req) => {
+        const g = needGroups();
+        const t = await g.create(await body(req));
+        return json({ ok: true, group: groupView(t, g, store) }, 201);
+      }),
+    },
+    "/api/orders/groups/:id": {
+      GET: owner((req) => {
+        const g = needGroups();
+        const t = g.group(idOf(req));
+        return json({ ok: true, group: groupView(t, g, store), messages: store.groups.messages(t.id).filter((m) => m.status !== "cancelled").map(groupMessageView) });
+      }),
+      PATCH: owner(async (req) => {
+        const g = needGroups();
+        const t = await g.patch(idOf(req), await body(req));
+        return json({ ok: true, group: groupView(t, g, store) });
+      }),
+    },
+    "/api/orders/groups/:id/messages": {
+      POST: owner(async (req) => {
+        const g = needGroups();
+        const b = await body(req);
+        const extra = Object.keys(b).filter((k) => k !== "text" && k !== "id");
+        if (extra.length) return error(400, `unknown field ${extra.join(", ")}`);
+        const r = g.post(idOf(req), { text: b.text, ...(b.id !== undefined ? { clientId: b.id } : {}) });
+        return json({ ok: true, message: groupMessageView(r.message), turns: r.turns, created: r.created }, r.created ? 201 : 200);
+      }),
+    },
+    "/api/orders/groups/:id/stop": {
+      POST: owner((req) => json({ ok: true, ...needGroups().stop(idOf(req)) })),
     },
 
     "/api/orders/:id/image": {

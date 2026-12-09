@@ -278,7 +278,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   const openShortcuts = () => setPanel("shortcuts");
   const openOrders = () => setPanel("orders");
   // The order a link (`#order=<id>`) names, for the Orders window to open its topic.
-  const [orderFocus, setOrderFocus] = useState<{ order: number; at: number } | null>(null);
+  const [orderFocus, setOrderFocus] = useState<{ order?: number; group?: number; at: number } | null>(null);
   const openStore = () => setPanel("store");
   /** The App Store as a tile opens it: a page in a new tab, over the page in the phone app. */
   const showStore = () => {
@@ -441,7 +441,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     if (!link) return;
     if (link.open !== "chat") {
       setLink(null);
-      if (link.open === "orders" && link.order) setOrderFocus({ order: link.order, at: Date.now() });
+      if (link.open === "orders" && (link.order || link.group)) setOrderFocus({ ...(link.order ? { order: link.order } : { group: link.group }), at: Date.now() });
       if (link.open === "settings" && link.section) pickSection(link.section);
       setPanel(link.open);
       return;
