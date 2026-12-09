@@ -67,5 +67,13 @@ test("a size cap, a timeout, and the bytes must be an image", async () => {
   expect(await fetchVendorImage("https://cdn.vendor.test/a.png", { lookup, fetch: html.fetch })).toEqual({ ok: false, error: expect.stringMatching(/did not answer a png/) });
   const slow = (async (_u: string, init: RequestInit) =>
     new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(Object.assign(new Error("timeout"), { name: "TimeoutError" }))))) as unknown as typeof fetch;
-  expect(await fetchVendorImage("https://cdn.vendor.test/a.png", { lookup, fetch: slow, timeoutMs: 20 })).toEqual({ ok: false, error: expect.stringMatching(/timed out/) });
+  // Something that keeps the event loop alive while the timeout runs. Alone in its process (the parallel
+  // runner) on Windows, Bun 1.3.0 never fired AbortSignal.timeout's timer when nothing else was pending,
+  // and the file hung; in a Server there is always something.
+  const alive = setInterval(() => {}, 1000);
+  try {
+    expect(await fetchVendorImage("https://cdn.vendor.test/a.png", { lookup, fetch: slow, timeoutMs: 20 })).toEqual({ ok: false, error: expect.stringMatching(/timed out/) });
+  } finally {
+    clearInterval(alive);
+  }
 });

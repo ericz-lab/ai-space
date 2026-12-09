@@ -88,8 +88,8 @@ test("a layer this space cannot run falls through to the next, and the trace is 
 
 test("the run route records which layer chose the model; an explicit model is the request's", async () => {
   const { service, appModels, store, close } = setup({ feed: { default: "junior", tags: { translate: "basic" } } });
-  const server = Bun.serve({ port: 0, routes: createModelRoutes({ service, resolveModel: (app, tag) => appModels.resolve(app, tag) }) });
-  const run = async (body: Record<string, unknown>) => (await (await fetch(`http://localhost:${server.port}/api/model/run`, { method: "POST", body: JSON.stringify({ app: "feed", prompt: "hi", ...body }) })).json()) as { call: Record<string, unknown> };
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createModelRoutes({ service, resolveModel: (app, tag) => appModels.resolve(app, tag) }) });
+  const run = async (body: Record<string, unknown>) => (await (await fetch(`http://127.0.0.1:${server.port}/api/model/run`, { method: "POST", body: JSON.stringify({ app: "feed", prompt: "hi", ...body }) })).json()) as { call: Record<string, unknown> };
   try {
     expect((await run({ tag: "translate" })).call).toMatchObject({ runtime: "codex", model: "gpt-6-luna", modelSource: "manifest-tag" });
     expect((await run({ tag: "digest" })).call).toMatchObject({ runtime: "codex", modelSource: "manifest-default" });

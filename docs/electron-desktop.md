@@ -1012,6 +1012,14 @@ Quick Chat requests.
 - **The dial.** Resting the pointer on the ball for 120 ms opens the dial (the window grows to
   232 px around the dial's centre, moved in to stay whole on the screen). It closes once the
   pointer has been past its rim for three looks 100 ms apart (the main process reads the cursor).
+  The window changes between the ball's and the dial's bounds with nothing drawn in it: the page
+  draws at places in its window, and the system shows new bounds and the page's next picture in no
+  fixed order, so a picture drawn for one window landed at the other's corner for a frame or two (a
+  stray ball beside the opening or closing dial). The page hides what it draws (the open dial first
+  shrinks away in 0.12 s, its opening backwards) and answers `ball.hidden` once that is on the
+  screen; then the main process changes the bounds, and the page draws again once its window has the
+  new size (the dial growing from its centre, or the ball fading in). `bun run ball-flicker` (in
+  `desktop/electron`) records both on the screen, frame by frame, and fails on a stray ball.
   The sections are Keep, Space Assistant, Todo and Design Studio unless Settings sets an app,
   an agent or None for the selected Space; the catalogue is read again when older than a minute.
   An empty section is a dashed circle with a plus; the hub names the section under the pointer.

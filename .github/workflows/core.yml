@@ -22,7 +22,14 @@ jobs:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
-      - run: bun test
+      # The static checks (AGENTS.md#validation): Biome's lint, the import boundaries, the casts of
+      # parsed data, unused code.
+      - run: bun run lint
+      - run: bun run boundaries
+      - run: bun run boundary-casts
+      - run: bun run deadcode
+      # The files across worker processes, one per core (scripts/test.ts, docs/testing.md).
+      - run: bun run test
 
   # The Server on Windows itself (docs/install.md#windows): the same suite. A test of something Windows
   # does not have (POSIX file modes and signals, systemd and launchd units, the sh installers) skips
@@ -40,7 +47,8 @@ jobs:
       - run: bun run typecheck
       # The Windows runner now and then stalls for seconds, in any test: one that takes 0.25 s has taken
       # 4.9 s. Bun's 5 s limit then fails a test that works, so it is 20 s here (a test's own limit wins).
-      - run: bun test --timeout 20000
+      # The runner passes the flag to every file's `bun test`.
+      - run: bun run test --timeout 20000
 
   # The Electron desktop client (desktop/electron, docs/electron-desktop.md): its own node_modules,
   # typecheck and tests (the root tsconfig leaves the folder out), and its bundle.

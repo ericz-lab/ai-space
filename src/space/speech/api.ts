@@ -4,6 +4,7 @@ import { type Connect, liveAttachment } from "./live.ts";
 import { MAX_SPEAK_CHARS, type SpeechService } from "./service.ts";
 import { SPEECH_WINDOWS, type SpeechWindow } from "./store.ts";
 import { languageHint, MAX_CONTEXT_CHARS, PROVIDER_NAME_PATTERN, SpeechError, speechContext, TAG_PATTERN, VOICE_PATTERN, type SpeechCaller } from "./types.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * HTTP surface of the speech layer (docs/speech.md#contract):
@@ -119,7 +120,7 @@ export function createSpeechRoutes(opts: SpeechApiOptions): Routes {
       POST: async (req) => {
         const app = await callerOf(req);
         if (!app) return fail(401, "unauthorized");
-        const body = (await req.json().catch(() => null)) as { text?: unknown; voice?: unknown; voices?: unknown; tag?: unknown; provider?: unknown } | null;
+        const body = await bodyFields(req);
         if (!body || typeof body !== "object") return fail(400, "send JSON with text");
         if (typeof body.text !== "string" || !body.text.trim()) return fail(400, "text is required");
         if ([...body.text].length > MAX_SPEAK_CHARS) return fail(413, `text is at most ${MAX_SPEAK_CHARS} characters`);

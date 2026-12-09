@@ -28,6 +28,7 @@ import {
 } from "./service.ts";
 import { PLIST_HEAD, plistString } from "./services/plist.ts";
 import type { RunResult } from "./services/manager.ts";
+import { expectGolden } from "./testing-golden.ts";
 import { CAN_SYMLINK, WINDOWS } from "./testing.ts";
 
 /**
@@ -79,6 +80,11 @@ async function deps(platform: "linux" | "darwin", answer: (cmd: string[]) => Run
 }
 
 describe("the systemd unit", () => {
+  // The whole file systemd reads, in __golden__/ai-space.service (SPACE_TEST_UPDATE_GOLDEN=1 writes it).
+  test.skipIf(WINDOWS)("is the golden copy, whole", () => {
+    expectGolden(import.meta.dir, "ai-space.service", renderServerUnit(template, { root: "/p/current", bun: "/p/current/runtime/bun", workspace: "/data/My Space", home: "/home/u" }));
+  });
+
   test("is deploy/ai-space.service with this machine's checkout, workspace and Bun", () => {
     const text = renderServerUnit(template, { root: "/home/u/.ai-space/core", bun: "/home/u/.bun/bin/bun", workspace: "/home/u/.ai-space", home: "/home/u" });
     expect(text).toContain("WorkingDirectory=/home/u/.ai-space/core\n");
@@ -106,6 +112,11 @@ describe("the systemd unit", () => {
 
 describe("the LaunchAgent", () => {
   const u = { root: "/Users/u/.local/share/ai-space/current", bun: "/Users/u/.local/share/ai-space/current/runtime/bun", workspace: "/Users/u/My Space & co", home: "/Users/u" };
+
+  // The whole file launchd reads, in __golden__/ai.space.server.plist.
+  test.skipIf(WINDOWS)("is the golden copy, whole", () => {
+    expectGolden(import.meta.dir, "ai.space.server.plist", renderServerPlist(u));
+  });
 
   test("runs the code's entry point with the workspace, a PATH and a log file", () => {
     const text = renderServerPlist(u);

@@ -1,0 +1,788 @@
+## ls: every app
+$ space app ls
+> GET /api/apps?all=1
+stdout:
+  NAME   TITLE  STATUS    SERVICE   URL                             HIDDEN
+  notes  Notes  active    :4101 ok  https://notes.ai-space.example
+  board  Board  manifest                                            hidden
+exit 0
+
+## ls --panel: what the panel shows
+$ space app ls --panel
+> GET /api/apps
+stderr:
+  nothing to show
+exit 0
+
+## ls --json
+$ space app ls --json
+> GET /api/apps?all=1
+stdout:
+  {
+    "apps": []
+  }
+exit 0
+
+## show: manifest, storage, backups and tasks
+$ space app show notes
+> GET /api/apps/notes
+> GET /api/apps/notes/storage
+> GET /api/apps/notes/backups
+> GET /api/tasks
+stdout:
+  name         notes
+  title        Notes
+  description  plain notes
+  status       active
+  url          https://notes.ai-space.example
+  repo         https://github.com/someone/notes
+  service      :4101 ok
+  agents       editor, filer
+  widgets      today (list)
+  databases    main sqlite → DATABASE_URL; old postgres (orphaned) → DATABASE_URL_OLD
+  blobs        s3 → BLOB_URL
+  last backup  2h ago ok 50.8 KB verified
+  next backup  in 1h
+
+  TASK          SCHEDULE  ENABLED  LAST RUN    NEXT
+  notes/digest  every 1h  yes      10m ago ok  in 50m
+  notes/never   every 1h  yes
+exit 0
+
+## show: nothing beside the manifest answers
+$ space app show board
+> GET /api/apps/board
+> GET /api/apps/board/storage
+> GET /api/apps/board/backups
+> GET /api/tasks
+stdout:
+  name           board
+  title          Notes
+  status         active
+  hidden         yes
+  manifest only  yes
+exit 0
+
+## show: blobs without an env, an unverified backup
+$ space app show notes
+> GET /api/apps/notes
+> GET /api/apps/notes/storage
+> GET /api/apps/notes/backups
+> GET /api/tasks
+stdout:
+  name         notes
+  title        Notes
+  description  plain notes
+  status       active
+  url          https://notes.ai-space.example
+  repo         https://github.com/someone/notes
+  service      :4101 ok
+  agents       editor, filer
+  widgets      today (list)
+  blobs        file
+  last backup  1m ago error 0 B
+exit 0
+
+## show --json
+$ space app show notes --json
+> GET /api/apps/notes
+> GET /api/apps/notes/storage
+> GET /api/apps/notes/backups
+> GET /api/tasks
+stdout:
+  {
+    "app": {
+      "id": "notes"
+    },
+    "tasks": []
+  }
+exit 0
+
+## show: APP is required
+$ space app show
+stderr:
+  space: APP is required
+  usage: space app show APP
+exit 2
+
+## show: an unknown app
+$ space app show nope
+> GET /api/apps/nope
+stderr:
+  space: app show: 404: no app nope
+exit 1
+
+## sync APP: changes and the unit restarted
+$ space app sync notes
+> POST /api/apps/notes/sync {}
+> GET /api/apps/notes/service
+stdout:
+  notes: 1 created, 2 updated, 1 orphaned · service restarted
+exit 0
+
+## sync APP: unchanged, no unit to speak of
+$ space app sync notes
+> POST /api/apps/notes/sync {}
+> GET /api/apps/notes/service
+stdout:
+  notes: unchanged
+exit 0
+
+## sync APP: the unit failed exits 1
+$ space app sync notes
+> POST /api/apps/notes/sync {}
+> GET /api/apps/notes/service
+stdout:
+  notes: unchanged · service failed: exit 1
+exit 1
+
+## sync APP: a conflict exits 1
+$ space app sync notes
+> POST /api/apps/notes/sync {}
+> GET /api/apps/notes/service
+stdout:
+  notes: unchanged · service conflict: the operator's unit runs it
+exit 1
+
+## sync APP: run by the operator
+$ space app sync notes
+> POST /api/apps/notes/sync {}
+> GET /api/apps/notes/service
+stdout:
+  notes: unchanged
+exit 0
+
+## sync APP: no service
+$ space app sync notes
+> POST /api/apps/notes/sync {}
+> GET /api/apps/notes/service
+stdout:
+  notes: unchanged
+exit 0
+
+## sync APP --json
+$ space app sync notes --json
+> POST /api/apps/notes/sync {}
+stdout:
+  {
+    "sync": {
+      "app": "notes",
+      "created": [],
+      "updated": [],
+      "orphaned": []
+    }
+  }
+exit 0
+
+## sync: every app
+$ space app sync
+> POST /api/apps/sync {}
+stdout:
+  notes: 1 created
+  board: unchanged
+  old: gone, deregistered
+exit 0
+
+## sync: a directory skipped exits 1
+$ space app sync
+> POST /api/apps/sync {}
+stderr:
+  skipped /srv/apps/broken: space.yaml: bad indent
+exit 1
+
+## sync --json
+$ space app sync --json
+> POST /api/apps/sync {}
+stdout:
+  {
+    "synced": [],
+    "skipped": [],
+    "gone": []
+  }
+exit 0
+
+## sync: one APP at most
+$ space app sync a b
+stderr:
+  space: unexpected argument: b
+  usage: space app sync [APP]
+exit 2
+
+## hide
+$ space app hide notes
+> PATCH /api/apps/notes {"hidden":true}
+stdout:
+  notes: hidden
+exit 0
+
+## unhide
+$ space app unhide notes
+> PATCH /api/apps/notes {"hidden":false}
+stdout:
+  notes: shown
+exit 0
+
+## hide --json
+$ space app hide notes --json
+> PATCH /api/apps/notes {"hidden":true}
+stdout:
+  {
+    "app": {
+      "id": "notes",
+      "hidden": true
+    }
+  }
+exit 0
+
+## hide: APP is required
+$ space app hide
+stderr:
+  space: APP is required
+  usage: space app hide APP
+exit 2
+
+## uninstall --yes: directory moved
+$ space app uninstall notes --yes
+> DELETE /api/apps/notes
+stdout:
+  notes: service stopped; directory moved to /srv/space/trash/notes; data kept at /srv/space/data/notes
+stderr:
+  uninstalling notes...
+exit 0
+
+## uninstall --force: directory kept, with the reason
+$ space app uninstall notes -y --force
+> DELETE /api/apps/notes?force=1
+stdout:
+  notes: service stopped; directory kept (outside the workspace); data kept at /srv/space/data/notes
+stderr:
+  uninstalling notes...
+exit 0
+
+## uninstall: directory left
+$ space app uninstall notes -y
+> DELETE /api/apps/notes
+stdout:
+  notes: service stopped; directory none; data kept at /srv/space/data/notes
+stderr:
+  uninstalling notes...
+exit 0
+
+## uninstall: confirmed on the terminal
+$ space app uninstall notes
+> DELETE /api/apps/notes
+stdout:
+  notes: service stopped; directory moved to /t; data kept at /srv/space/data/notes
+stderr:
+  Uninstall notes: stop its service, take its directory out of the workspace and forget it (data is kept)? [y/N] y
+  uninstalling notes...
+exit 0
+
+## uninstall: refused on the terminal
+$ space app uninstall notes
+stderr:
+  Uninstall notes: stop its service, take its directory out of the workspace and forget it (data is kept)? [y/N] n
+  nothing done
+exit 1
+
+## uninstall: without a terminal, --yes is needed
+$ space app uninstall notes
+stderr:
+  space: Uninstall notes: stop its service, take its directory out of the workspace and forget it (data is kept)? --yes to proceed without a terminal
+  usage: space app uninstall APP [--yes] [--force]
+exit 2
+
+## uninstall: APP is required
+$ space app uninstall
+stderr:
+  space: APP is required
+  usage: space app uninstall APP [--yes] [--force]
+exit 2
+
+## uninstall: a task is running
+$ space app uninstall notes -y
+> DELETE /api/apps/notes
+stderr:
+  uninstalling notes...
+  space: app uninstall: 409: notes/digest is running; --force to uninstall anyway
+exit 1
+
+## uninstall --json
+$ space app uninstall notes -y --json
+> DELETE /api/apps/notes
+stdout:
+  {
+    "app": "notes",
+    "stopped": "stopped",
+    "dir": {
+      "kind": "none"
+    },
+    "data": "/srv/space/data/notes"
+  }
+stderr:
+  uninstalling notes...
+exit 0
+
+## service: a package app run by the space
+$ space app service notes
+> GET /api/packages/apps/notes/runtime
+stdout:
+  app     notes
+  run by  the space (package)
+  state   running pid 77 port 4101
+  since   2m ago
+  mode    background (chosen here; the app declares on-demand)
+  in use  2
+exit 0
+
+## service: a standalone package app
+$ space app service notes
+> GET /api/packages/apps/notes/runtime
+stdout:
+  app     notes
+  run by  the system, on its own: space-notes.service
+  state   running
+  mode    standalone
+exit 0
+
+## service: a static package
+$ space app service notes
+> GET /api/packages/apps/notes/runtime
+stdout:
+  app     notes
+  run by  the space (package)
+  state   idle
+  mode    static files, no process
+  error   no index.html
+exit 0
+
+## service --json: a package app
+$ space app service notes --json
+> GET /api/packages/apps/notes/runtime
+stdout:
+  {
+    "ok": true,
+    "runtime": {
+      "app": "notes",
+      "state": "idle",
+      "leases": 0,
+      "kind": "process",
+      "mode": "on-demand",
+      "declaredMode": "on-demand"
+    }
+  }
+exit 0
+
+## service: a spec-1 app's unit
+$ space app service notes
+> GET /api/packages/apps/notes/runtime
+> GET /api/apps/notes/service
+stdout:
+  app           notes
+  supervisor    space
+  unit          space-notes.service
+  state         active (running) pid 4242
+  since         1h ago
+  restarts      2
+  enabled       enabled
+  last sync     restarted 30s ago · health ok
+  env left out  SECRET, TOKEN
+exit 0
+
+## service: a system unit not written yet
+$ space app service notes
+> GET /api/packages/apps/notes/runtime
+> GET /api/apps/notes/service
+stdout:
+  app         notes
+  supervisor  space
+  unit        space-notes.service (system) (not written)
+  state       no such unit
+  since       1h ago
+  enabled     enabled
+  last sync   failed 30s ago
+  error       permission denied
+exit 0
+
+## service: no state at all
+$ space app service notes
+> GET /api/packages/apps/notes/runtime
+> GET /api/apps/notes/service
+stdout:
+  app         notes
+  supervisor  operator
+  unit        space-notes.service
+  state       no such unit
+exit 0
+
+## service: a unit without a pid
+$ space app service notes
+> GET /api/packages/apps/notes/runtime
+> GET /api/apps/notes/service
+stdout:
+  app         notes
+  supervisor  space
+  unit        space-notes.service
+  state       inactive (dead)
+  restarts    2
+  enabled     enabled
+exit 0
+
+## service --json: a unit
+$ space app service notes --json
+> GET /api/packages/apps/notes/runtime
+> GET /api/apps/notes/service
+stdout:
+  {
+    "service": {
+      "app": "notes",
+      "supervisor": "space",
+      "unit": "space-notes.service",
+      "scope": "user",
+      "managed": true
+    }
+  }
+exit 0
+
+## service: the runtime lookup fails otherwise
+$ space app service notes
+> GET /api/packages/apps/notes/runtime
+stderr:
+  space: app service: 500: boom
+exit 1
+
+## start: a package app
+$ space app start notes
+> GET /api/packages/apps/notes/runtime
+> POST /api/packages/apps/notes/runtime {"action":"start"}
+stdout:
+  app     notes
+  run by  the space (package)
+  state   running pid 7 port 4100
+  mode    on-demand
+stderr:
+  starting notes...
+exit 0
+
+## restart: refused, with the runtime
+$ space app restart notes
+> GET /api/packages/apps/notes/runtime
+> POST /api/packages/apps/notes/runtime {"action":"restart"}
+stdout:
+  app     notes
+  run by  the space (package)
+  state   idle
+  mode    on-demand
+stderr:
+  restarting notes...
+  notes: notes is changing version
+exit 1
+
+## stop: refused without a runtime
+$ space app stop notes
+> GET /api/packages/apps/notes/runtime
+> POST /api/packages/apps/notes/runtime {"action":"stop"}
+stderr:
+  stopping notes...
+  space: app stop: 500: stuck
+exit 1
+
+## stop --json: a package app
+$ space app stop notes --json
+> GET /api/packages/apps/notes/runtime
+> POST /api/packages/apps/notes/runtime {"action":"stop"}
+stdout:
+  {
+    "ok": true,
+    "runtime": {
+      "app": "notes",
+      "state": "stopped",
+      "leases": 0,
+      "kind": "process",
+      "mode": "on-demand",
+      "declaredMode": "on-demand"
+    }
+  }
+stderr:
+  stopping notes...
+exit 0
+
+## stop: a spec-1 app's unit
+$ space app stop notes
+> GET /api/packages/apps/notes/runtime
+> POST /api/apps/notes/service {"action":"stop"}
+stdout:
+  app         notes
+  supervisor  space
+  unit        space-notes.service
+  state       inactive (dead)
+  since       1h ago
+  restarts    2
+  enabled     enabled
+stderr:
+  stopping notes...
+exit 0
+
+## restart --json: a spec-1 app's unit
+$ space app restart notes --json
+> GET /api/packages/apps/notes/runtime
+> POST /api/apps/notes/service {"action":"restart"}
+stdout:
+  {
+    "service": {
+      "app": "notes",
+      "supervisor": "space",
+      "unit": "space-notes.service",
+      "scope": "user",
+      "managed": true
+    }
+  }
+stderr:
+  restarting notes...
+exit 0
+
+## start: APP is required
+$ space app start
+stderr:
+  space: APP is required
+  usage: space app start APP
+exit 2
+
+## mode: background
+$ space app mode notes background
+> POST /api/packages/apps/notes/runtime {"mode":"background"}
+stdout:
+  app     notes
+  run by  the space (package)
+  state   running
+  mode    background (chosen here; the app declares on-demand)
+stderr:
+  setting notes's mode to background...
+exit 0
+
+## mode: default
+$ space app mode notes default -q
+> POST /api/packages/apps/notes/runtime {"mode":"default"}
+stdout:
+  app     notes
+  run by  the space (package)
+  state   idle
+  mode    on-demand
+exit 0
+
+## mode --json: refused
+$ space app mode notes standalone --json
+> POST /api/packages/apps/notes/runtime {"mode":"standalone"}
+stdout:
+  {
+    "ok": false,
+    "error": "no unit support here",
+    "runtime": {
+      "app": "notes",
+      "state": "idle",
+      "leases": 0,
+      "kind": "process",
+      "mode": "on-demand",
+      "declaredMode": "on-demand"
+    }
+  }
+stderr:
+  setting notes's mode to standalone...
+exit 1
+
+## mode --json: ok
+$ space app mode notes on-demand --json
+> POST /api/packages/apps/notes/runtime {"mode":"on-demand"}
+stdout:
+  {
+    "ok": true,
+    "runtime": {
+      "app": "notes",
+      "state": "idle",
+      "leases": 0,
+      "kind": "process",
+      "mode": "on-demand",
+      "declaredMode": "on-demand"
+    }
+  }
+stderr:
+  setting notes's mode to on-demand...
+exit 0
+
+## mode: APP is required
+$ space app mode
+stderr:
+  space: APP is required
+  usage: space app mode APP on-demand|background|standalone|default
+exit 2
+
+## mode: one mode only
+$ space app mode notes background now
+stderr:
+  space: unexpected argument: now
+  usage: space app mode APP on-demand|background|standalone|default
+exit 2
+
+## mode: an unknown mode
+$ space app mode notes forever
+stderr:
+  space: the mode is on-demand, background, standalone or default (what the app declares)
+  usage: space app mode APP on-demand|background|standalone|default
+exit 2
+
+## mode: the mode is required
+$ space app mode notes
+stderr:
+  space: on-demand|background|standalone|default is required
+  usage: space app mode APP on-demand|background|standalone|default
+exit 2
+
+## supervise: handed to the space
+$ space app supervise notes
+> POST /api/apps/notes/service {"action":"supervise","to":"space"}
+stdout:
+    disabled the user unit notes.service
+    installed space-notes.service
+    healthy
+  notes: now run by the space
+stderr:
+  handing notes over to space; this waits for its health (up to 30 s)...
+exit 0
+
+## supervise operator: handed back
+$ space app supervise notes operator
+> POST /api/apps/notes/service {"action":"supervise","to":"operator"}
+stdout:
+    removed space-notes.service
+  notes: now run by the operator's unit
+stderr:
+  handing notes over to operator; this waits for its health (up to 30 s)...
+exit 0
+
+## supervise: rolled back
+$ space app supervise notes
+> POST /api/apps/notes/service {"action":"supervise","to":"space"}
+stdout:
+    installed space-notes.service
+stderr:
+  handing notes over to space; this waits for its health (up to 30 s)...
+  notes: hand-over failed: not healthy in 30 s (rolled back)
+exit 1
+
+## supervise: not rolled back
+$ space app supervise notes
+> POST /api/apps/notes/service {"action":"supervise","to":"space"}
+stderr:
+  handing notes over to space; this waits for its health (up to 30 s)...
+  notes: hand-over failed: systemctl failed (NOT rolled back: check the units by hand)
+exit 1
+
+## supervise: failed, nothing said about a rollback
+$ space app supervise notes
+> POST /api/apps/notes/service {"action":"supervise","to":"space"}
+stderr:
+  handing notes over to space; this waits for its health (up to 30 s)...
+  notes: hand-over failed: busy
+exit 1
+
+## supervise --json: failed exits 1
+$ space app supervise notes --json
+> POST /api/apps/notes/service {"action":"supervise","to":"space"}
+stdout:
+  {
+    "ok": false,
+    "handover": {
+      "ok": false,
+      "steps": []
+    }
+  }
+stderr:
+  handing notes over to space; this waits for its health (up to 30 s)...
+exit 1
+
+## supervise: refused without a hand-over
+$ space app supervise notes
+> POST /api/apps/notes/service {"action":"supervise","to":"space"}
+stderr:
+  handing notes over to space; this waits for its health (up to 30 s)...
+  space: app supervise: 409: SPACE_SUPERVISOR=operator
+exit 1
+
+## help: the verbs
+$ space app help
+stdout:
+  usage: space app <verb> [args]
+
+    the apps of the workspace: list, show, sync, deploy, service, start/stop/restart, mode, supervise, hide, uninstall, env, new; the app catalog: catalog, install, upgrade
+
+    create NAME [--title T] [--description D]                 make a new app inside the Space: source in app-src/NAME from the template, packed and installed (no GitHub)
+    build NAME                                                pack app-src/NAME and install it, or upgrade the installed app (patch version +1)
+    catalog [--refresh]                                       apps of the app catalog: release, what is installed, whether an update waits, what each needs
+    install NAME [--source [--ref REF]] [--no-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+                                                              install an app of the catalog (signed package, or --source: cloned to app-src and built here), or a package file
+    upgrade NAME [--source|--package] [--replace-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+                                                              bring a catalog app to its new release (or its checkout forward), or replace a package from a file; code and data are retained
+    packages                                                  Space identity and package installation history
+    open APP [--space-id UUID --connection UUID]              print a one-use URL for a local or authorized remote package app
+    rollback APP RETAINED_OPERATION_ID [--yes] [--operation-id UUID]
+                                                              restore retained package code without restoring data
+    remove-package APP [--yes] [--operation-id UUID]          unregister a package and retain code and data
+    pack DIR --output FILE [--include PATH,...] [--manifest FILE] [--target OS/ARCH] [--source-included] [--sign-key FILE]
+                                                              create an offline application package from explicitly selected prepared files
+    inspect-package FILE [--trusted-key FILE] [--check-host]  verify package contents and inspect its signature without executing code
+    release [DIR] [--output-dir D] [--variant bundle|source|both] [--sign-key FILE]
+                                                              build a checkout (space.release.yaml or space.yaml, its build: section) into packages to publish
+    keygen --out FILE                                         a publisher's Ed25519 signing key: FILE (private, mode 600) and FILE.pub, with its key ID
+    ls [--panel]                                              every app (--panel: only what the panel shows)
+    show APP                                                  manifest, storage, backups and tasks of one app
+    sync [APP]                                                re-read one space.yaml, or every app directory
+    deploy APP [--rev REV] [--git-dir DIR] [--no-restart]     on the host: check out, install, check and build, then sync and restart; a failure restores the previous tree
+    service APP                                               who runs the app's process, its state, pid, mode, since when; for a spec-1 app its unit and the last sync's outcome
+    start APP                                                 start the app's process (a package app, or the space's unit under SPACE_SUPERVISOR=space)
+    stop APP                                                  stop the app's process: a package app stays off until start; a unit until its next sync
+    restart APP                                               restart the app's process
+    mode APP on-demand|background|standalone|default          how this Space runs a package app: started when used and stopped when idle, kept running, as a system service of its own that outlives a restart of the Space, or as the app declares
+    supervise APP [space|operator]                            hand the app from the operator's unit to the space's (or back), rolled back unless healthy
+    hide APP                                                  hide the app on the panel
+    unhide APP                                                show the app on the panel again
+    uninstall APP [--yes] [--force]                           stop, take out of the workspace, forget (data kept; --force: even with a task running)
+    env APP                                                   the variables storage provisioned, as export lines (eval "$(space app env APP)")
+    new NAME [--dir DIR] [--title T] [--port N] [--no-github]
+                                                              a new app from the template: git init, first commit, private GitHub repository when GitHub is set up
+exit 0
+
+## supervise: space or operator only
+$ space app supervise notes nobody
+stderr:
+  space: the second argument is space or operator
+  usage: space app supervise APP [space|operator]
+exit 2
+
+## env: an app without storage
+$ space app env notes
+stdout:
+  export SPACE_APP='notes'
+  export SPACE_APP_DATA_DIR='<home>/space/data/notes'
+  export SPACE_APP_TOKEN='<app token>'
+  export SPACE_API_URL='http://127.0.0.1:8700'
+  export SPACE_NAME='<machine>'
+exit 0
+
+## env --json
+$ space app env notes --json
+stdout:
+  {
+    "SPACE_APP": "notes",
+    "SPACE_APP_DATA_DIR": "<home>/space/data/notes",
+    "SPACE_APP_TOKEN": "<app token>",
+    "SPACE_API_URL": "http://127.0.0.1:8700",
+    "SPACE_NAME": "<machine>"
+  }
+exit 0
+
+## env: APP is required
+$ space app env
+stderr:
+  space: APP is required
+  usage: space app env APP
+exit 2

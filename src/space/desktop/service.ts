@@ -9,6 +9,7 @@ import { HIDDEN_FPS, PICTURES_MAX_WIDTH, RATE_FLOOR_KBPS, type RatePlan, type Ra
 import { HELPER_APP_NAME } from "./macos.ts";
 import { type ScreenLock, screenLockFor } from "./screen-lock.ts";
 import type { DesktopRecord, DesktopStore } from "./store.ts";
+import { type Fields, fieldsOrNull } from "../decode.ts";
 
 /**
  * Desktop sessions on this machine (docs/desktop.md).
@@ -139,6 +140,8 @@ export type DesktopServiceOptions = {
   platform?: string;
   ticketTtlMs?: number;
   sweepMs?: number;
+  /** How often a session's stats go to the viewer and its bitrate adapts; default STATS_MS. */
+  statsMs?: number;
   log?: (m: string) => void;
 };
 
@@ -503,7 +506,7 @@ export class DesktopService {
       return;
     }
     this.log(`session ${s.id} opening (${s.path}, ${s.quality}, ${s.mode}, helper pid ${s.helper.pid})`);
-    s.stats = setInterval(() => this.stats(s), STATS_MS);
+    s.stats = setInterval(() => this.stats(s), this.opts.statsMs ?? STATS_MS);
   }
 
   private helperEvent(s: Session, e: Record<string, unknown>): void {
@@ -599,14 +602,19 @@ export class DesktopService {
 
   private message(s: Session, m: string | Buffer): void {
     if (s.ended || typeof m !== "string") return;
-    let msg: ViewerMessage;
+    let raw: Fields | null;
     try {
-      msg = JSON.parse(m) as ViewerMessage;
+      raw = fieldsOrNull(JSON.parse(m));
     } catch {
       return;
     }
+    if (!raw || typeof raw.type !== "string") return;
+    // Every field a case reads is checked or sanitised where it is read (sanitizeInput, sourceOf, cleanText).
+    const msg = raw as ViewerMessage;
     switch (msg.type) {
       case "ack": {
+        // A number that is not one would read as an ack of every frame in flight.
+        if (typeof msg.num !== "number" || !Number.isFinite(msg.num)) return;
         const now = this.now();
         // Cumulative: every frame up to this one has arrived (the socket keeps order).
         for (const [n, [bytes, sentAt]] of s.inflight) {
@@ -752,7 +760,7 @@ export class DesktopService {
     if (s.ended || !s.ws) return;
     this.pace(s);
     const now = this.now();
-    const held = Math.min(1, (s.heldMs + (s.held ? now - (s.heldSince ?? now) : 0)) / STATS_MS);
+    const held = Math.min(1, (s.heldMs + (s.held ? now - (s.heldSince ?? now) : 0)) / (this.opts.statsMs ?? STATS_MS));
     // Video only: pictures are skipped while the path is full and have no encoder bitrate to move. A tick
     // with the page hidden says nothing about the path (two frames a second fill nothing).
     const hiddenTick = s.hidden || s.hiddenInTick;

@@ -6,6 +6,7 @@ import { cfCommands, parseWhoami, renderCfScript } from "./cloudflare.ts";
 import { TRANSPORTS, parseChannelUrl } from "./notify/index.ts";
 import type { Channel, ChannelKind } from "./notify/types.ts";
 import { PEER_NAME_RE } from "./peers/config.ts";
+import { array, decodeValue, lenient, number, object, string, unknown } from "./decode.ts";
 import { addMagpieRuntimeText, usesGateway } from "./model/inventory.ts";
 import { RUNTIMES_FILE, parseRuntimesYaml } from "./runtimes/config.ts";
 import { type MagpieInfo, findMagpie, suggestMagpieTiers } from "./runtimes/magpie.ts";
@@ -875,14 +876,23 @@ async function askChannel(d: SetupDeps): Promise<string | undefined> {
   return url;
 }
 
+/** Telegram's getUpdates, as far as setup reads it: each update's chat, an update without one skipped. */
+const telegramUpdates = object({
+  ok: unknown,
+  result: lenient(array(lenient(object({ message: lenient(object({ chat: lenient(object({ id: number, title: lenient(string), username: lenient(string), first_name: lenient(string) })) })) })))),
+});
+
+/** What setup prints of a peer's snapshot: its name and how many apps. */
+const peerSnapshotSummary = object({ name: lenient(string), apps: lenient(array(unknown)) });
+
 async function telegramChats(d: SetupDeps, token: string): Promise<{ id: string; title: string }[]> {
   try {
     const res = await d.fetch(`https://api.telegram.org/bot${token}/getUpdates`, { signal: AbortSignal.timeout(10_000) });
-    const body = (await res.json()) as { ok?: boolean; result?: { message?: { chat?: { id: number; title?: string; username?: string; first_name?: string } } }[] };
+    const body = decodeValue(await res.json(), telegramUpdates, "Telegram getUpdates");
     if (!body.ok) return [];
     const seen = new Map<string, string>();
     for (const u of body.result ?? []) {
-      const c = u.message?.chat;
+      const c = u?.message?.chat;
       if (c) seen.set(String(c.id), c.title ?? c.username ?? c.first_name ?? "");
     }
     return [...seen].map(([id, title]) => ({ id, title }));
@@ -946,7 +956,7 @@ async function askPeer(d: SetupDeps): Promise<Record<string, string> | undefined
       signal: AbortSignal.timeout(10_000),
     });
     if (res.ok) {
-      const snap = (await res.json()) as { name?: string; apps?: unknown[] };
+      const snap = decodeValue(await res.json(), peerSnapshotSummary, "the peer's snapshot");
       io.say(`  reachable: ${snap.name ?? "?"} with ${snap.apps?.length ?? 0} apps.`);
     } else {
       io.say(`  ${res.status} from the peer${res.status === 401 ? " (token rejected)" : res.status === 302 ? " (an access layer answered; add its service token)" : ""}`);

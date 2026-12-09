@@ -1,12 +1,13 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import { claudeOnly } from "../runtimes/registry.ts";
 import { fakeLiveBin } from "../runtimes/testing-live.ts";
+import { fakeChatBin } from "./testing-chat.ts";
 import type { ChatCallbacks, RuntimeAdapter } from "../runtimes/types.ts";
 import { workspacePaths } from "../workspace.ts";
 import { createAgentRoutes } from "./api.ts";
@@ -203,21 +204,7 @@ describe("run registry", () => {
   });
 });
 
-// The HTTP surface with a real child process: a stand-in claude CLI.
-const FAKE_CLI = `
-const args = process.argv.slice(2);
-const msg = await new Response(Bun.stdin.stream()).text();
-const out = (o) => console.log(JSON.stringify(o));
-const [verb, file, count] = msg.split(" ");
-out({ type: "system", subtype: "init", session_id: "cafe0003-0000-4000-8000-000000000000", model: "fake" });
-if (verb === "hang") { await Bun.write(file, String(process.pid)); await new Promise(() => {}); }
-for (let i = 1; i <= Number(count ?? 3); i++) {
-  await new Promise((r) => setTimeout(r, 60));
-  out({ type: "assistant", message: { content: [{ type: "text", text: "part " + i }] } });
-}
-if (verb === "ticks") await Bun.write(file, "finished");
-out({ type: "result", session_id: "cafe0003-0000-4000-8000-000000000000", is_error: false });
-`;
+// The HTTP surface with a real child process: a stand-in claude CLI (testing-chat.ts, `parts`).
 
 let server: ReturnType<typeof Bun.serve>;
 let base = "";
@@ -227,11 +214,10 @@ const runs = new RunRegistry(new Database(":memory:"));
 beforeAll(async () => {
   home = await realpath(await mkdtemp(join(tmpdir(), "space-runs-")));
   await mkdir(workspacePaths(home).apps, { recursive: true });
-  await writeFile(join(home, "fake-claude.js"), FAKE_CLI);
   server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
-    routes: createAgentRoutes({ ws: workspacePaths(home), registry: new AppRegistry(), layout: new LayoutStore(new Database(":memory:")), sessions: new SessionStore(new Database(":memory:")), runtimes: claudeOnly(["bun", join(home, "fake-claude.js")]), runs }),
+    routes: createAgentRoutes({ ws: workspacePaths(home), registry: new AppRegistry(), layout: new LayoutStore(new Database(":memory:")), sessions: new SessionStore(new Database(":memory:")), runtimes: claudeOnly(fakeChatBin("parts")), runs }),
   });
   base = `http://127.0.0.1:${server.port}/api/agents`;
 });

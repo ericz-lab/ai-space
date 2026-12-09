@@ -16,6 +16,7 @@ import { retireAppDir } from "./uninstall.ts";
 import { EMBED_HEADERS, type WidgetActResult, type WidgetFeed, sourceUrl } from "./widgets.ts";
 import { NoPet, type PetFeed } from "./pets.ts";
 import type { SpaceMood } from "./mood.ts";
+import { bodyFields } from "../decode.ts";
 
 
 /**
@@ -236,7 +237,7 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
         return json({ ok: true, apps: (await listApps(all, isLocal(req, server))).map((v) => applyToApp(o, v)), builtins: builtinIcons(o), asOf: new Date().toISOString() });
       }),
       POST: wrap(async (req, server) => {
-        let body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+        let body = (await bodyFields(req)) ?? {};
         if (typeof body.link === "string" && body.link.trim() && !body.name) {
           const link = body.link.trim();
           if (!/^https?:\/\//.test(link)) return error(400, "link must start with http:// or https://");
@@ -261,7 +262,7 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
       PATCH: wrap(async (req, server) => {
         const n = name(req.params.app);
         entryOf(n);
-        const body = (await req.json().catch(() => ({}))) as { hidden?: unknown };
+        const body = (await bodyFields(req)) ?? {};
         if (typeof body.hidden !== "boolean") return error(400, "hidden must be a boolean");
         const lay = layout.hide(n, body.hidden);
         return json({ ok: true, app: viewOf(n, new Set(lay.hidden), isLocal(req, server)) });
@@ -351,7 +352,7 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
 
     "/api/widgets/:app/:name/action": {
       POST: wrap(async (req, server) => {
-        const body = (await req.json().catch(() => null)) as { action?: unknown; value?: unknown } | null;
+        const body = await bodyFields(req);
         if (!body || typeof body !== "object") return error(400, "body must be { action, value? }");
         return widgetAnswer(req, await widgets.act(name(req.params.app), name(req.params.name), body, isLocal(req, server)));
       }),
@@ -418,7 +419,7 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
     "/api/panel/layout": {
       GET: () => json({ ok: true, layout: layout.read() }),
       PUT: wrap(async (req) => {
-        const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+        const body = await bodyFields(req);
         if (!body || typeof body !== "object") return error(400, "body must be a JSON object");
         return json({ ok: true, layout: layout.update(body) });
       }),
@@ -463,7 +464,7 @@ function iconRoutes(icons: IconPacks, wrap: (h: Handler) => Handler): Routes {
     "/api/panel/icons": {
       GET: wrap(async () => json({ ok: true, active: icons.active(), packs: await icons.packs() })),
       PUT: wrap(async (req) => {
-        const body = (await req.json().catch(() => null)) as { active?: unknown } | null;
+        const body = await bodyFields(req);
         if (!body || (body.active !== null && typeof body.active !== "string")) return error(400, "body must be { active: <pack> | null }");
         await icons.setActive(body.active || null);
         return json({ ok: true, active: icons.active() });

@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { copyFile, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { DecodeError, decodeValue, fieldsOrNull, int, lenient, nullable, object, string, unknown } from "../decode.ts";
 import { type OrdersStore, type TranscriptLine } from "./store.ts";
 import { MAX_ORDER_TEXT, MAX_SUMMARY, MAX_TITLE, type OrderVia } from "./types.ts";
 
@@ -116,26 +117,40 @@ function decreeFromDb(db: Database, machine: string, images: string, report: Imp
   });
 }
 
+/** One decree as its `/api/decrees` lists it; `createdAt` that is not a string reads as no time (the item is skipped for it). */
+const decreeEntry = object({ id: int(0), text: nullable(string), source: lenient(nullable(string)), createdAt: lenient(string), image: unknown });
+/** decree's answer to the picture of one decree. */
+const pictureAnswer = object({ ok: unknown, mime: lenient(string), data: lenient(string), error: lenient(string) });
+
 async function decreeFromUrl(url: string, machine: string, f: typeof fetch, report: ImportReport): Promise<Item[]> {
   const base = url.replace(/\/+$/, "");
   const res = await f(`${base}/api/decrees?limit=${DECREE_API_LIMIT}`, { signal: AbortSignal.timeout(30_000) }).catch((e: Error) => {
     throw new ImportError(`decree at ${base} did not answer: ${e.message}`);
   });
   if (!res.ok) throw new ImportError(`decree at ${base} answered HTTP ${res.status}`);
-  const body = (await res.json().catch(() => ({}))) as { decrees?: { id: number; text: string; source?: string; createdAt: string; image?: { mime: string } | null }[] };
-  if (!Array.isArray(body.decrees)) throw new ImportError(`${base}/api/decrees did not list decrees`);
-  if (body.decrees.length >= DECREE_API_LIMIT) report.skipped.push({ item: "decrees older than the newest 500", reason: "decree's API lists 500 at most; import its db file for the rest" });
-  return body.decrees
-    .slice()
+  const listed = fieldsOrNull(await res.json().catch(() => null))?.decrees;
+  if (!Array.isArray(listed)) throw new ImportError(`${base}/api/decrees did not list decrees`);
+  if (listed.length >= DECREE_API_LIMIT) report.skipped.push({ item: "decrees older than the newest 500", reason: "decree's API lists 500 at most; import its db file for the rest" });
+  // An entry of another shape is skipped with the reason, the others imported.
+  const decrees = listed.flatMap((raw: unknown, i) => {
+    try {
+      return [decodeValue(raw, decreeEntry, `${base}/api/decrees`, `decrees[${i}]`)];
+    } catch (e) {
+      if (!(e instanceof DecodeError)) throw e;
+      report.skipped.push({ item: `decree entry ${i}`, reason: e.message });
+      return [];
+    }
+  });
+  return decrees
     .sort((a, b) => a.id - b.id)
     .flatMap((d) => {
-      const item = decreeItem(machine, d.id, d.text, d.source ?? null, Date.parse(d.createdAt), report);
+      const item = decreeItem(machine, d.id, d.text, d.source ?? null, Date.parse(d.createdAt ?? ""), report);
       if (!item) return [];
       item.picture = async () => {
         if (!d.image) return undefined;
         try {
           const r = await f(`${base}/api/decrees/image`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: d.id }), signal: AbortSignal.timeout(30_000) });
-          const j = (await r.json()) as { ok?: boolean; mime?: string; data?: string; error?: string };
+          const j = decodeValue(await r.json(), pictureAnswer, "decree picture");
           if (!r.ok || !j.ok || !j.data || !j.mime) return { missing: `decree did not give the picture (${j.error ?? `HTTP ${r.status}`})` };
           return { bytes: new Uint8Array(Buffer.from(j.data, "base64")), mime: j.mime };
         } catch (e) {

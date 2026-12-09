@@ -9,6 +9,7 @@ import { APP_PATTERN, type ModelCall, type Origin, TAG_PATTERN, type Window } fr
 import { splitMachine } from "../runtimes/registry.ts";
 import type { HealthCell } from "./health.ts";
 import { OPERATOR, Unauthorized, identify } from "../auth.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * HTTP surface for the model service, shaped as a Bun.serve `routes` table
@@ -107,7 +108,7 @@ export function createModelRoutes(opts: ModelApiOptions): Routes {
         let fallback: string | undefined;
         let source: CallChoice | undefined;
         try {
-          const parsed = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          const parsed = await bodyFields(req);
           if (!parsed || typeof parsed !== "object") return error(400, "body must be a JSON object");
           body = parsed;
           if (body.stream !== undefined && typeof body.stream !== "boolean") return error(400, "stream must be a boolean");
@@ -147,7 +148,7 @@ export function createModelRoutes(opts: ModelApiOptions): Routes {
         let images: RunImage[];
         let source: ResolvedModel["source"] | undefined;
         try {
-          const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          const body = await bodyFields(req);
           if (!body || typeof body !== "object") return error(400, "body must be a JSON object");
           app = await resolveApp(req, body);
           let fallback: string | undefined;
@@ -305,7 +306,7 @@ export function createPeerModelRoutes(opts: { service: ModelService; allow: stri
         let images: RunImage[];
         let body: Record<string, unknown> | null;
         try {
-          body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          body = await bodyFields(req);
           ({ caller } = prepare(req, body));
           if (body!.stream !== undefined && typeof body!.stream !== "boolean") throw new Error("stream must be a boolean");
           if (body!.ref !== undefined && (typeof body!.ref !== "string" || !REF_PATTERN.test(body!.ref))) throw new Error("ref must be 8 to 80 letters, digits, - or _");
@@ -358,7 +359,7 @@ export function createPeerModelRoutes(opts: { service: ModelService; allow: stri
         let input: ReturnType<typeof parseImageInput>;
         let images: RunImage[];
         try {
-          const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          const body = await bodyFields(req);
           ({ caller } = prepare(req, body));
           input = parseImageInput(body!);
           images = parseImages(body!.images, { named: true });

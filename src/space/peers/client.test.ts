@@ -94,3 +94,22 @@ describe("what the hub asks a peer for", () => {
     expect(r.seen.map((s) => s.accept)).toEqual(["application/json", "text/event-stream", "text/event-stream"]);
   });
 });
+
+describe("a peer's event page", () => {
+  test("a malformed event is skipped, the rest are mirrored", async () => {
+    const got: { app: string; name: string; data: unknown; at: number }[] = [];
+    const events = [null, { id: 1, app: "a", name: "a.x" }, { id: "2", app: "a", name: "a.y" }, { id: 3, app: "a", name: "a.z", at: "2026-01-01T00:00:00Z", data: { k: 1 } }];
+    const f = async () => Response.json({ ok: true, events, latestId: 3 });
+    const c = new PeerClient(config, { fetch: f as unknown as typeof fetch, now: () => 5, onEvents: (_peer, list) => got.push(...list.map((e) => ({ app: e.app, name: e.name, data: e.data, at: e.at! }))) });
+    expect(await c.pullEvents()).toBe(2);
+    expect(got).toEqual([
+      { app: "a", name: "x", data: {}, at: 5 },
+      { app: "a", name: "z", data: { k: 1 }, at: Date.parse("2026-01-01T00:00:00Z") },
+    ]);
+  });
+
+  test("an answer that is not an event list fails the pull", async () => {
+    const c = new PeerClient(config, { fetch: (async () => Response.json(null)) as unknown as typeof fetch });
+    await expect(c.pullEvents()).rejects.toThrow("events: not an event list");
+  });
+});

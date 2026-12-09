@@ -1,5 +1,6 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
+import { decodeValue, object, unknown } from "../decode.ts";
 import { ICON_TYPES, MAX_ICON_BYTES } from "../panel/icons.ts";
 import type { AppView } from "../panel/view.ts";
 import type { Manifest } from "../scheduler/manifest.ts";
@@ -7,6 +8,9 @@ import { PEER_SCOPES, type PeerScope } from "../peers/scopes.ts";
 import { peerLabel } from "./connections.ts";
 import type { PackageLinks, SharedApp } from "./links.ts";
 import type { RuntimeApp } from "./runtime.ts";
+
+/** Another Space's `catalogue` answer: an object; each field is checked where it is read, an app at a time. */
+const catalogueAnswer = object({ spaceId: unknown, name: unknown, apps: unknown, peer: unknown });
 
 type Icon = { version: string; type: string; bytes: Uint8Array };
 /** What the other Space lets this one do through its `/api/peer/*` (connections.ts `grantedScopes`), from its catalogue. */
@@ -143,7 +147,7 @@ export class RemoteCatalogue {
         const response = await this.links.request(c.id, { operation: "catalogue" }, null, AbortSignal.timeout(this.timeoutMs));
         // An answer not read holds its stream on both sides: an error's body is let go at once.
         if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error("catalogue unavailable"); }
-        const data = await response.json() as { spaceId?: unknown; name?: unknown; apps?: unknown; peer?: unknown };
+        const data = decodeValue(await response.json(), catalogueAnswer, "catalogue");
         // The connection is bound to one Space identity; an answer from another is not its catalogue.
         if (data.spaceId !== c.remoteSpaceId || !Array.isArray(data.apps)) throw new Error("catalogue does not match the connection");
         const apps = data.apps.filter(isSharedApp).slice(0, 1000);

@@ -107,12 +107,12 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${server.port}`;
 });
 
-afterAll(() => {
+afterAll(async () => {
   orders.stop();
   service.stop();
   server.stop(true);
   runtimes.closeLive();
-  removeTemp(home);
+  await removeTemp(home);
 });
 
 const until = async (cond: () => boolean, ms = 8000) => {

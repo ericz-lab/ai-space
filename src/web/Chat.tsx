@@ -653,7 +653,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   const send = (text: string, intentId?: string, images?: ChatImage[]) => {
     patch(key, (v) => ({ ...v, agent: agent || v.agent, msgs: [...v.msgs, { role: "user", text, images }] }));
     runner(key).queue.push({ ...queuedChatTurn(agent, text, modelRef.current, baseChoice(key), turnPerm(agent), intentId ? { intentId, timezone: browserZone() } : undefined), images });
-    drain(key, base);
+    void drain(key, base);
   };
   // A question from the box starts a new conversation, unless the current one is still working:
   // then it waits in that conversation's queue rather than stopping what runs.

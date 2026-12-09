@@ -6,6 +6,7 @@ import { scheduleView } from "./schedules.ts";
 import type { LeadView, OrdersService } from "./service.ts";
 import type { OrdersStore } from "./store.ts";
 import { MAX_IMAGE_BYTES, type Order, OrdersError, type Topic, orderLabel, orderUrl } from "./types.ts";
+import { bodyFields, type Fields, fieldsOrNull } from "../decode.ts";
 
 /**
  * HTTP surface of the orders (docs/orders.md), the owner's only: an app's token or any other
@@ -152,13 +153,13 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
         if (Number(req.headers.get("content-length") ?? 0) > MAX_TYPED_BODY) return error(413, "the order is too large");
         const raw = await req.arrayBuffer();
         if (raw.byteLength > MAX_TYPED_BODY) return error(413, "the order is too large");
-        let body: Record<string, unknown>;
+        let body: Fields | null;
         try {
-          body = JSON.parse(new TextDecoder().decode(raw)) as Record<string, unknown>;
+          body = fieldsOrNull(JSON.parse(new TextDecoder().decode(raw)));
         } catch {
-          return error(400, "the body must be JSON { text, id?, via?, topic?, image? }");
+          body = null;
         }
-        if (!body || typeof body !== "object" || Array.isArray(body)) return error(400, "the body must be JSON { text, id?, via?, topic?, image? }");
+        if (!body) return error(400, "the body must be JSON { text, id?, via?, topic?, image? }");
         let image: { bytes: Uint8Array } | undefined;
         if (body.image !== undefined) {
           const img = body.image as { data?: unknown } | null;
@@ -189,7 +190,7 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
     "/api/orders/import": {
       POST: owner(async (req) => {
         if (!opts.imports) return error(404, "imports are not available here");
-        const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+        const body = await bodyFields(req);
         if (!body || typeof body !== "object") return error(400, "the body must be JSON { kind: decree | hive, from?, images?, machine?, hiveMachine?, dryRun? }");
         const str = (k: string) => (typeof body[k] === "string" && (body[k] as string).trim() ? (body[k] as string).trim() : undefined);
         if (body.kind !== "decree" && body.kind !== "hive") return error(400, "kind must be decree or hive");
@@ -230,7 +231,7 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
         return json({ ok: true, topic: listed(t, orders.length), orders: orders.map(orderView), delegations: t.sessionId && opts.delegations ? opts.delegations(t.sessionId) : [], full: service.full(t), ...(transcript ? { transcript: { source: transcript.source, given: transcript.givenAt !== null, lines: transcript.lines.map((l) => ({ at: new Date(l.at).toISOString(), who: l.who, text: l.text })) } } : {}) });
       }),
       PATCH: owner(async (req) => {
-        const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+        const body = await bodyFields(req);
         if (!body || typeof body !== "object") return error(400, "the body must be JSON { title?, archived?, model? }");
         const t = service.renameTopic(idOf(req), body);
         return json({ ok: true, topic: plain(t) });
@@ -252,7 +253,7 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
 
     "/api/orders/:id/move": {
       POST: owner(async (req) => {
-        const body = (await req.json().catch(() => null)) as { topic?: unknown; title?: unknown } | null;
+        const body = await bodyFields(req);
         const topic = body?.topic === undefined || body.topic === null ? undefined : Number(body.topic);
         if (topic !== undefined && !Number.isInteger(topic)) return error(400, "topic must be a topic id");
         const order = service.move(idOf(req), { ...(topic !== undefined ? { topicId: topic } : {}), ...(typeof body?.title === "string" ? { title: body.title } : {}) });
@@ -338,7 +339,7 @@ export function captureHandler(service: OrdersService): (req: Request) => Promis
         if (typeof id !== "string") return error(400, "id must be a UUID, the same on every retry");
         input = { clientId: id, text, ...(typeof via === "string" && via ? { via } : {}), image: { bytes: new Uint8Array(await file.arrayBuffer()) } };
       } else if (type === "application/json") {
-        const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+        const body = await bodyFields(req);
         if (!body || typeof body !== "object" || Array.isArray(body)) return error(400, "the body must be JSON { text, via?, id }");
         if (typeof body.id !== "string") return error(400, "id must be a UUID, the same on every retry");
         input = { clientId: body.id, text: typeof body.text === "string" ? body.text : "", ...(typeof body.via === "string" ? { via: body.via } : {}) };

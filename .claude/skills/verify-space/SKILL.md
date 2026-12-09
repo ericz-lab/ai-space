@@ -97,7 +97,7 @@ bun run control-space down                 # add --session <name> for others
 
 - `control-space.ts` - the CLI (`bun run control-space`, or `bun .claude/skills/verify-space/control-space.ts`). `__keeper` is internal: the background process that stays attached to the page, records console and network to the evidence folder, and holds the viewport emulation (DevTools drops an emulation when its session detaches).
 - `../../../skills/app-fix/cdp.ts` - the DevTools client, shared with `verify-app` (it stays standalone there; control-space wraps it for one page target).
-- `control-space.test.ts` - `HOME=$(mktemp -d) bun test ./.claude/skills/verify-space/`; add `CONTROL_SPACE_E2E=1` for the real up/doctor/type/down run.
+- `control-space.test.ts` - `bun test ./.claude/skills/verify-space/` (the test preload gives it a temporary home); add `CONTROL_SPACE_E2E=1` for the real up/doctor/type/down run.
 - State lives in `<tmp>/control-space/<session>.json` (`CONTROL_SPACE_DIR` moves it).
 
 ## Feature map

@@ -106,7 +106,10 @@ function space(name: string, srv: ReturnType<typeof server>, opts: SpaceOpts = {
   hub.start();
   const migrate = async (peer: string, body: Record<string, unknown> = {}) => {
     const r = await fetch(`${srv.url.origin}/api/peers/${peer}/migrate`, { method: "POST", headers: { authorization: "Bearer op", "content-type": "application/json" }, body: JSON.stringify(body) });
-    return { status: r.status, body: (await r.json()) as MigrateResult };
+    const answer = { status: r.status, body: (await r.json()) as MigrateResult };
+    // No case expects a server error: when one comes, its reason is in the output whatever the case then checks.
+    if (answer.status >= 500) console.error(`migrate ${peer}: ${answer.status} ${JSON.stringify(answer.body)}`);
+    return answer;
   };
   return { name, srv, origin: srv.url.origin, connections, links, hub, store, layout, catalogue, connectionPeers, env, envFile, seen, deps, migrate, envText: () => readFileSync(envFile, "utf8") };
 }
@@ -128,7 +131,8 @@ test("a legacy peer moves onto a connection under its name, keeping its stored r
   hub.layout.hide("box/media", true);
   expect(hub.hub.get("box")!.via).toBe("http");
   const { status, body } = await hub.migrate("box");
-  expect(status).toBe(200);
+  // The error with the status, so a failure says why.
+  expect({ status, error: body.error }).toEqual({ status: 200, error: undefined });
   expect(body).toMatchObject({ ok: true, state: "migrated", peer: "box", peerSpaceId: peer.connections.spaceId });
   expect(body.steps.map((s) => [s.step, s.status])).toEqual([["connection", "done"], ["peer", "done"], ["verify", "done"], ["legacy", "done"]]);
   // What changed for the owner is said: the peer's access-layer headers, the refresh, the hub's own address.

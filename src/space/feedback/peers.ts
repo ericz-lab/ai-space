@@ -1,3 +1,4 @@
+import { array, boolean, type Decoder, DecodeError, decodeValue, type Fields, fields, fieldsOrNull, number, object, optional, record, string, unknown, withDefault } from "../decode.ts";
 import type { FeedbackSettings } from "./types.ts";
 
 /**
@@ -18,12 +19,31 @@ export type PeerApp = { app: string; title: string; zh?: string; status: string;
 
 /** What a peer's `/api/peer/feedback/settings` answers (its own settings view, without its peers). */
 export type PeerSettingsView = {
-  settings: FeedbackSettings;
+  settings: PeerSettings;
   apps: PeerApp[];
   machines: { value: string; label: string }[];
   models: { value: string }[];
   counts: Record<string, number>;
 };
+
+/**
+ * A peer's settings as the hub reads them: compared with the patch key by key (`holds`), never used as
+ * this Space's own, so its values are not narrowed here; a newer peer's mode or effort still compares.
+ */
+type PeerSettings = Fields & { apps: Record<string, unknown> };
+const peerSettings: Decoder<PeerSettings> = (raw, path) => {
+  const f = fields(raw, path);
+  return { ...f, apps: record(unknown)(f.apps, `${path}.apps`) };
+};
+const peerSettingsView = object({
+  settings: peerSettings,
+  apps: array(object({ app: string, title: string, zh: optional(string), status: string, enabled: boolean })),
+  machines: array(object({ value: string, label: string })),
+  models: array(object({ value: string })),
+  counts: withDefault(record(number), {}),
+});
+const recentAnswer = object({ items: optional(array(fields)) });
+const fixAnswer = object({ queued: unknown });
 
 /** One peer on the hub's Settings page. */
 export type PeerFeedback = {
@@ -62,10 +82,10 @@ export function patchForPeer(hub: FeedbackSettings, hubName: string, peer: { nam
 }
 
 /** Whether the peer already holds everything the patch would set. */
-export function holds(s: FeedbackSettings, patch: SettingsPatch): boolean {
+export function holds(s: PeerSettings, patch: SettingsPatch): boolean {
   for (const [k, v] of Object.entries(patch)) {
     if (k === "apps") continue;
-    if (s[k as keyof FeedbackSettings] !== v) return false;
+    if (s[k] !== v) return false;
   }
   for (const [app, v] of Object.entries(patch.apps)) if ((s.apps[app] ?? "default") !== v) return false;
   return true;
@@ -86,7 +106,7 @@ export class PeerFeedbackSync {
     const lists = await Promise.all(
       this.opts.peers().map(async (p) => {
         try {
-          const j = await this.call<{ items?: Record<string, unknown>[] }>(p, `/api/peer/feedback?limit=${limit}`);
+          const j = await this.call(p, `/api/peer/feedback?limit=${limit}`, recentAnswer);
           return (j.items ?? []).map((i) => ({ ...i, peer: p.name }));
         } catch {
           return [];
@@ -100,7 +120,7 @@ export class PeerFeedbackSync {
   async fix(peer: string, body: { app?: string; ids?: number[] }): Promise<{ queued: number }> {
     const p = this.opts.peers().find((x) => x.name === peer);
     if (!p) throw new PeerError(404, `unknown peer: ${peer}`);
-    const j = await this.call<{ queued?: number }>(p, "/api/peer/feedback/fix", { method: "POST", body: JSON.stringify(body) });
+    const j = await this.call(p, "/api/peer/feedback/fix", fixAnswer, { method: "POST", body: JSON.stringify(body) });
     return { queued: Number(j.queued ?? 0) };
   }
 
@@ -108,14 +128,14 @@ export class PeerFeedbackSync {
     const failed = (error: string): PeerFeedback => ({ name: p.name, ok: false, error, synced: false, apps: [], counts: {} });
     let view: PeerSettingsView;
     try {
-      view = await this.call<PeerSettingsView>(p, "/api/peer/feedback/settings");
+      view = await this.call(p, "/api/peer/feedback/settings", peerSettingsView);
     } catch (e) {
       return failed((e as Error).message);
     }
     const patch = patchForPeer(hub, this.opts.hubName, { name: p.name, view });
     if (!holds(view.settings, patch)) {
       try {
-        view = await this.call<PeerSettingsView>(p, "/api/peer/feedback/settings", { method: "PUT", body: JSON.stringify(patch) });
+        view = await this.call(p, "/api/peer/feedback/settings", peerSettingsView, { method: "PUT", body: JSON.stringify(patch) });
       } catch (e) {
         this.opts.log?.(`[feedback] ${p.name}: settings not sent: ${(e as Error).message}`);
         return { name: p.name, ok: true, error: (e as Error).message, synced: false, apps: view.apps, counts: view.counts ?? {} };
@@ -124,7 +144,8 @@ export class PeerFeedbackSync {
     return { name: p.name, ok: true, synced: holds(view.settings, patch), apps: view.apps, counts: view.counts ?? {} };
   }
 
-  private async call<T>(p: PeerLink, path: string, init: RequestInit = {}): Promise<T> {
+  /** A peer route's answer, decoded; an answer of another shape is a 502 naming the field. */
+  private async call<T>(p: PeerLink, path: string, decoder: Decoder<T>, init: RequestInit = {}): Promise<T> {
     let res: Response;
     try {
       res = await p.request(path, { ...init, headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(this.opts.timeoutMs ?? TIMEOUT_MS) });
@@ -133,9 +154,13 @@ export class PeerFeedbackSync {
     }
     // A peer on an ai-space without these routes answers 404: say so plainly.
     if (res.status === 404) throw new PeerError(502, "its ai-space has no Fix this for a hub yet (upgrade it)");
-    const j = (await res.json().catch(() => null)) as (T & { ok?: boolean; error?: string }) | null;
-    if (!res.ok || !j || j.ok === false) throw new PeerError(res.status >= 400 && res.status < 500 ? res.status : 502, j?.error ?? `HTTP ${res.status}`);
-    return j;
+    const j = fieldsOrNull(await res.json().catch(() => null));
+    if (!res.ok || !j || j.ok === false) throw new PeerError(res.status >= 400 && res.status < 500 ? res.status : 502, typeof j?.error === "string" ? j.error : `HTTP ${res.status}`);
+    try {
+      return decodeValue(j, decoder, `peer ${p.name}`);
+    } catch (e) {
+      throw e instanceof DecodeError ? new PeerError(502, e.message) : e;
+    }
   }
 }
 
