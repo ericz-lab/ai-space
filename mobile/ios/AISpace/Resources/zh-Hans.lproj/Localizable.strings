@@ -470,6 +470,7 @@
 "Deny" = "拒绝";
 "The answer did not reach the agent: %@" = "答复没有送到智能体：%@";
 "The answer did not reach the agent: no turn is running" = "答复没有送到智能体：没有正在进行的回合";
+"The message may not have reached the agent: %@" = "消息可能没有送到智能体：%@";
 "You" = "你";
 "the agent reads it after its current step" = "智能体做完当前这一步后会看到";
 

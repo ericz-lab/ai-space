@@ -161,14 +161,7 @@ final class OrdersStore: HubStore {
     /// One change; its answer, or why it was refused (the route's `error`).
     @discardableResult
     func call(_ method: String, _ path: String, _ body: [String: Any] = [:]) async throws -> Data {
-        let (status, data) = try await send(method, path, body)
-        switch status {
-        case 200..<300: return data
-        case 300..<400, 401: throw SpaceAPIError.authenticationRequired
-        default:
-            let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-            throw SpaceAPIError.http(status, message ?? HTTPURLResponse.localizedString(forStatusCode: status))
-        }
+        try HubStore.checked(try await send(method, path, body))
     }
 
     private func why(_ error: Error) -> String { HubStore.message(error) }

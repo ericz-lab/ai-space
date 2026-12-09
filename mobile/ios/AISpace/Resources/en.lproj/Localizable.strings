@@ -82,6 +82,7 @@
 "Deny" = "Deny";
 "The answer did not reach the agent: %@" = "The answer did not reach the agent: %@";
 "The answer did not reach the agent: no turn is running" = "The answer did not reach the agent: no turn is running";
+"The message may not have reached the agent: %@" = "The message may not have reached the agent: %@";
 "You" = "You";
 "the agent reads it after its current step" = "the agent reads it after its current step";
 

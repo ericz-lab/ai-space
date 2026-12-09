@@ -56,6 +56,27 @@ enum RunEvents {
             }
         }
     }
+
+    /// As `read`, with the first stream opened through `open(0)` on the same terms as a reopen: a
+    /// first open that fails is one of the tries, not the end of following.
+    @MainActor
+    static func read(opening open: (Int) async throws -> AsyncThrowingStream<SSEMessage, Error>?,
+                     sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+                     reconnecting: () -> Void = {},
+                     apply: (String) -> Bool) async throws -> End {
+        let first: AsyncThrowingStream<SSEMessage, Error>
+        do {
+            guard let opened = try await open(0) else { return .lost }
+            first = opened
+        } catch SpaceAPIError.authenticationRequired {
+            throw SpaceAPIError.authenticationRequired
+        } catch {
+            if Task.isCancelled { return .cancelled }
+            // An ended stream: `read` counts it as a failure and opens it again after its pause.
+            first = AsyncThrowingStream { $0.finish() }
+        }
+        return try await read(first, reopen: open, sleep: sleep, reconnecting: reconnecting, apply: apply)
+    }
 }
 
 /// One run followed from outside its chat (src/web/run-follow.ts `useLiveRun`): the Orders page
@@ -77,6 +98,8 @@ final class RunFollower: ObservableObject {
     /// The run being followed, if any.
     @Published private(set) var runID: String?
     private(set) var base: String?
+    /// The follow that may write: a newer `follow` or `clear` ends an older one's say.
+    private var token = 0
 
     private let get: (String) async throws -> Data
     private let events: (String) async throws -> AsyncThrowingStream<SSEMessage, Error>
@@ -106,6 +129,8 @@ final class RunFollower: ObservableObject {
     /// Follows `runID` under `base` while it runs. Returns when it ended (then `onEnd`), when it
     /// was not running, or when the caller's task is cancelled.
     func follow(base: String, runID: String, onEnd: () -> Void = {}) async {
+        token += 1
+        let mine = token
         self.base = base
         self.runID = runID
         steps = []
@@ -117,22 +142,23 @@ final class RunFollower: ObservableObject {
         let runPath = "\(base)/runs/\(SpacePath.escape(runID))"
         do {
             let body = try JSONDecoder().decode(RunBody.self, from: try await get(runPath))
-            guard !Task.isCancelled, body.run?.status == "running" else { return }
+            guard mine == token, !Task.isCancelled, body.run?.status == "running" else { return }
             message = body.run?.message
             startedAt = body.run?.startedAt
             live = true
             var reply = ChatReply()
             var asks: [String: ChatAsk] = [:]
-            let first = try await events("\(runPath)/events?after=0")
-            let end = try await RunEvents.read(first, reopen: { after in
+            let end = try await RunEvents.read(opening: { after in
                 try await self.events("\(runPath)/events?after=\(after)")
             }, sleep: sleep) { line in
                 reply.apply(line)
                 ChatRows.track(line, in: &asks)
+                guard mine == self.token else { return true }
                 self.steps = reply.steps
                 self.asks = asks
                 return reply.finished
             }
+            guard mine == token else { return }
             reply.endSteps()
             steps = reply.steps
             live = false
@@ -142,6 +168,7 @@ final class RunFollower: ObservableObject {
             case .cancelled: break
             }
         } catch {
+            guard mine == token else { return }
             live = false
             if !Task.isCancelled && (error as? URLError)?.code != .cancelled { self.error = HubStore.message(error) }
         }
@@ -149,6 +176,7 @@ final class RunFollower: ObservableObject {
 
     /// Forgets the run, as when the page shows another one.
     func clear() {
+        token += 1
         runID = nil
         base = nil
         steps = []

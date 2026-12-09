@@ -16,15 +16,23 @@ private final class ChatScript {
     var events: [String: [String]] = [:]
     /// The watch stream's frames, handed out once.
     var watch: [String] = []
+    /// Runs before a read answers, for a test that acts while one is on its way.
+    var onRead: ((String) async -> Void)?
+    /// A call's error by path, in place of the 409 of `failCalls`.
+    var callErrors: [String: Error] = [:]
+    /// Stream opens that fail, by path, counted down.
+    var failOpens: [String: Int] = [:]
 
     func store(base: String = "/api/agents/notes/writer", defaults: UserDefaults) -> ChatStore {
         ChatStore(api: SpaceAPI(base: URL(string: "http://127.0.0.1:9")!, cookies: { [] }), base: base, space: "S", defaults: defaults,
                   fetch: { path in
+                      await self.onRead?(path)
                       guard let text = self.reads[path] else { throw URLError(.fileDoesNotExist) }
                       return Data(text.utf8)
                   },
                   call: { method, path, body in
                       self.calls.append((method, path, body))
+                      if let e = self.callErrors[path] { throw e }
                       if self.failCalls.contains(path) { throw SpaceAPIError.http(409, "refused") }
                       return Data((self.callAnswer[path] ?? "{}").utf8)
                   },
@@ -34,6 +42,10 @@ private final class ChatScript {
                           let frames = self.watch
                           self.watch = []
                           return (nil, Self.lines(frames, numbered: false))
+                      }
+                      if let n = self.failOpens[path], n > 0 {
+                          self.failOpens[path] = n - 1
+                          throw URLError(.timedOut)
                       }
                       let key = method == "POST" ? path : path
                       return (method == "POST" ? "new" : nil, Self.lines(self.events[key] ?? [], numbered: true))
@@ -196,6 +208,130 @@ struct ChatStoreFollowTests {
         #expect(sent == ["/api/delegations/7/stop"] && !d.stopping)
         await d.watch()
         #expect(d.delegation?.ended == true)
+    }
+}
+
+@MainActor
+struct ChatStoreReviewTests {
+    private func defaults() -> UserDefaults { UserDefaults(suiteName: "chat-review-\(UUID().uuidString)")! }
+    private func settle(_ chat: ChatStore) async {
+        for _ in 0..<200 where chat.isRunning { try? await Task.sleep(nanoseconds: 10_000_000) }
+        for _ in 0..<5 { await Task.yield() }
+    }
+
+    @Test func restoreLeavesAnEarlierChatOpenedDuringTheWaitAlone() async {
+        let s = ChatScript()
+        s.reads["/api/agents/runs?recent=1800"] = #"{"runs":[{"id":"r9","agent":"notes/writer","message":"draft it","status":"running","startedAt":5,"lastSeq":2,"sessionId":"s1","sid":"s1"}]}"#
+        s.reads["/api/agents/notes/writer/sessions/s1"] = #"{"messages":[{"role":"user","text":"draft it"}]}"#
+        // An earlier chat with nothing to show: the page is as empty as before.
+        s.reads["/api/agents/notes/writer/sessions/s2"] = #"{"messages":[]}"#
+        s.reads["/api/agents/notes/writer/runs?recent=0"] = #"{"runs":[]}"#
+        let chat = s.store(defaults: defaults())
+        var opened = false
+        s.onRead = { path in
+            // While restore waits for the runs, the person opens an earlier chat.
+            guard path.hasSuffix("recent=1800"), !opened else { return }
+            opened = true
+            await chat.open(ChatSessionInfo(sid: "s2"))
+        }
+        await chat.restore()
+        await settle(chat)
+        #expect(chat.sessionID == "s2" && chat.bubbles.isEmpty && !chat.isRunning)
+        #expect(!s.opened.contains { $0.path.contains("/runs/r9/") })
+    }
+
+    @Test func theFirstOpenOfAnAttachedRunIsTriedAgain() async {
+        let s = ChatScript()
+        s.reads["/api/agents/runs?recent=1800"] = #"{"runs":[{"id":"r9","agent":"notes/writer","message":"go","status":"running","startedAt":5,"lastSeq":0}]}"#
+        s.events["/api/agents/notes/writer/runs/r9/events?after=0"] = [say("back"), done]
+        s.failOpens["/api/agents/notes/writer/runs/r9/events?after=0"] = 1
+        let chat = s.store(defaults: defaults())
+        await chat.restore()
+        await settle(chat)
+        #expect(s.opened.filter { $0.path.hasSuffix("/runs/r9/events?after=0") }.count == 2)
+        #expect(chat.bubbles.last?.text == "back" && chat.bubbles.last?.note == nil)
+    }
+
+    @Test func watchNewsDroppedOnTheWayIsTakenTheNextTime() async {
+        let s = ChatScript()
+        s.reads["/api/agents/notes/writer/sessions/s3"] = #"{"messages":[{"role":"user","text":"hi"}]}"#
+        s.reads["/api/agents/notes/writer/runs?recent=0"] = #"{"runs":[]}"#
+        s.events["/api/agents/notes/writer/runs/o1/events?after=0"] = [say("from the order"), done]
+        let chat = s.store(defaults: defaults())
+        await chat.open(ChatSessionInfo(sid: "s3"))
+        let news = ChatRun(id: "o1", agent: "notes/writer", message: "order", status: "running", startedAt: 2, lastSeq: 0, sessionId: "s3", trigger: "user")
+        var reopened = false
+        s.onRead = { path in
+            // The transcript read for the news meets the same chat opened again: the news is dropped.
+            guard path.hasSuffix("/sessions/s3"), !reopened else { return }
+            reopened = true
+            await chat.open(ChatSessionInfo(sid: "s3"))
+        }
+        await chat.take(.run(news))
+        #expect(!chat.isRunning)
+        await chat.take(.run(news))
+        await settle(chat)
+        #expect(chat.bubbles.last?.text == "from the order")
+    }
+
+    @Test func aSteerIsSentAgainOnlyWhenTheSpaceRefusedIt() async {
+        #expect(ChatSteer.refused(SpaceAPIError.http(409, "ended")) && ChatSteer.refused(SpaceAPIError.http(400, "bad")))
+        #expect(!ChatSteer.refused(URLError(.timedOut)) && !ChatSteer.refused(SpaceAPIError.http(502, "gateway")))
+        let s = ChatScript()
+        s.reads["/api/agents/runs?recent=1800"] = #"{"runs":[{"id":"r9","agent":"notes/writer","message":"go","status":"running","startedAt":5,"lastSeq":0}]}"#
+        s.callErrors["/api/agents/notes/writer/runs/r9/steer"] = URLError(.timedOut)
+        // A stream that never ends: the turn runs on.
+        let chat = s.store(defaults: defaults())
+        await chat.restore()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(chat.isRunning)
+        chat.send(text: "and this")
+        for _ in 0..<50 where chat.error == nil { try? await Task.sleep(nanoseconds: 10_000_000) }
+        // Not queued as a turn of its own: the agent may have it.
+        #expect(chat.error?.hasPrefix("The message may not have reached the agent") == true)
+        #expect(!chat.bubbles.contains { $0.isUser && $0.text == "and this" })
+    }
+
+    @Test func aRefusalIsTheSpacesOwnWords() throws {
+        #expect(throws: SpaceAPIError.http(403, "only the owner may change the team")) {
+            try HubStore.checked((403, Data(#"{"error":"only the owner may change the team"}"#.utf8)))
+        }
+        #expect(throws: SpaceAPIError.authenticationRequired) { try HubStore.checked((302, Data())) }
+        #expect(try HubStore.checked((200, Data("{}".utf8))) == Data("{}".utf8))
+    }
+}
+
+@MainActor
+struct RunFollowerTokenTests {
+    @Test func aFollowLetGoOfWritesNothingMore() async {
+        var feed: AsyncThrowingStream<SSEMessage, Error>.Continuation?
+        let f = RunFollower(api: SpaceAPI(base: URL(string: "http://127.0.0.1:9")!, cookies: { [] }),
+                            get: { _ in Data(#"{"run":{"status":"running","message":"m"}}"#.utf8) },
+                            events: { _ in AsyncThrowingStream { feed = $0 } },
+                            send: { _, _ in }, sleep: { _ in })
+        let first = Task { await f.follow(base: "/api/agents/a/b", runID: "one") }
+        for _ in 0..<50 where feed == nil { await Task.yield() }
+        #expect(f.live)
+        f.clear()
+        feed?.yield(SSEMessage(id: 1, data: say("late")))
+        feed?.finish()
+        await first.value
+        #expect(f.steps.isEmpty && f.runID == nil && !f.live && f.error == nil)
+    }
+
+    @Test func aFirstOpenThatFailsIsTriedAgain() async {
+        var opens = 0
+        let f = RunFollower(api: SpaceAPI(base: URL(string: "http://127.0.0.1:9")!, cookies: { [] }),
+                            get: { _ in Data(#"{"run":{"status":"running"}}"#.utf8) },
+                            events: { _ in
+                                opens += 1
+                                if opens == 1 { throw URLError(.timedOut) }
+                                return AsyncThrowingStream { c in c.yield(SSEMessage(id: 1, data: say("ok"))); c.yield(SSEMessage(id: 2, data: done)); c.finish() }
+                            },
+                            send: { _, _ in }, sleep: { _ in })
+        var ended = false
+        await f.follow(base: "/api/agents/a/b", runID: "one") { ended = true }
+        #expect(opens == 2 && ended && f.error == nil)
     }
 }
 

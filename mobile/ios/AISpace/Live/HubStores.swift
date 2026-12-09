@@ -57,6 +57,18 @@ class HubStore: ObservableObject {
         isSaving = false
     }
 
+    /// A write's bare answer as data, or the error it is: a redirect or 401 means sign in, any other
+    /// refusal (403 included: the Space's own answer, not the access layer's) carries the route's `error`.
+    nonisolated static func checked(_ answer: (status: Int, data: Data)) throws -> Data {
+        switch answer.status {
+        case 200..<300: return answer.data
+        case 300..<400, 401: throw SpaceAPIError.authenticationRequired
+        default:
+            let message = (try? JSONSerialization.jsonObject(with: answer.data) as? [String: Any])?["error"] as? String
+            throw SpaceAPIError.http(answer.status, message ?? HTTPURLResponse.localizedString(forStatusCode: answer.status))
+        }
+    }
+
     static func message(_ error: Error) -> String {
         switch error as? SpaceAPIError {
         case .authenticationRequired: return String(localized: "Sign in to this Space first.")

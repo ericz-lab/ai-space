@@ -1,5 +1,15 @@
 import Foundation
 
+/// What a failed steer means: the Space answered that the turn cannot take the message (a 4xx:
+/// 409 the turn just ended or has no live chat, 400 the message, 404 the run is gone), so it is
+/// sent as the next turn; anything else (no answer, a 5xx) may have reached the turn.
+enum ChatSteer {
+    static func refused(_ error: Error) -> Bool {
+        if case SpaceAPIError.http(let status, _) = error { return (400..<500).contains(status) }
+        return false
+    }
+}
+
 /// A delegation the chat opens, by id.
 struct ChatDelegationRef: Identifiable, Equatable {
     let id: Int
@@ -141,7 +151,9 @@ final class ChatStore: ObservableObject {
         sharedModel = prefs.model
         baseModel = prefs.baseModel(agentID)
         self.fetch = fetch ?? { try await api.data($0) }
-        self.call = call ?? { try await api.send($0, $1, json: $2) }
+        // A refusal (a 403 from the team route, a 409 from steer) is the Space's answer in its own
+        // words, as on the Orders desk, not a sign-in.
+        self.call = call ?? { try HubStore.checked(try await api.answer($0, $1, json: $2)) }
         self.stream = stream ?? { try await api.events($0, $1, json: $2) }
         self.sleep = sleep ?? { try await Task.sleep(for: $0) }
         cardStores = ChatCardStores(api: api, base: base)
@@ -336,19 +348,28 @@ final class ChatStore: ObservableObject {
         guard !restored else { return }
         restored = true
         guard bubbles.isEmpty, !isRunning else { return }
+        // The conversation on show when the wait began: the person may open an earlier chat or
+        // start a new one meanwhile, and the run then belongs to none of what is on show.
+        let thread = conversation
+        func still() -> Bool { thread == conversation && bubbles.isEmpty && !isRunning }
         guard let data = try? await fetch("\(root)/runs?recent=\(ChatRestore.recentSeconds)"),
               let runs = try? JSONDecoder().decode(RunsResponse.self, from: data).runs,
-              let run = ChatRestore.latest(runs, agent: agentID), !attached.contains(run.id) else { return }
+              let run = ChatRestore.latest(runs, agent: agentID), !attached.contains(run.id), still() else { return }
         var history: [Bubble] = []
         if let sid = run.sessionId, let read = try? await transcript(sid) { history = Self.cut(read, at: run.message) }
-        guard bubbles.isEmpty, !isRunning else { return }
-        sessionID = run.sid ?? run.sessionId
+        guard still(), !attached.contains(run.id) else { return }
+        let sid = run.sid ?? run.sessionId
         if run.trigger == "background" {
             // A turn the agent started by itself has no message of the person's; one that ended is in the transcript.
-            bubbles = run.status == "running" ? history : (try? await transcript(sessionID ?? "")) ?? history
+            var shown = history
+            if run.status != "running", let read = try? await transcript(sid ?? "") { shown = read }
+            guard still(), !attached.contains(run.id) else { return }
+            sessionID = sid
+            bubbles = shown
             if run.status == "running" { attachRun(run.id, background: true, elsewhere: false) } else { attached.insert(run.id) }
             return
         }
+        sessionID = sid
         bubbles = history + [Bubble(isUser: true, text: run.message)]
         attachRun(run.id, background: false, elsewhere: false)
     }
@@ -398,17 +419,19 @@ final class ChatStore: ObservableObject {
             }
             // A turn of the person's while one is followed here is this phone's own.
             if run.trigger != "background" && run.trigger != "delegation" && isRunning { return }
-            attached.insert(run.id)
             let background = run.trigger == "background"
             let source = Source.attach(runID: run.id, background: background, elsewhere: !background)
             let own = background ? [] : [Bubble(isUser: true, text: run.message)]
             if !isRunning, !background, let history = try? await transcript(sid) {
-                guard thread == conversation, sessionID == sid, !isRunning else { return }
+                // Marked attached only here, once it is begun or queued: a run dropped on the way
+                // (another thread opened meanwhile) stays news for the next time it is told.
+                guard thread == conversation, sessionID == sid, !isRunning, !attached.contains(run.id) else { return }
                 bubbles = Self.cut(history, at: run.message) + own
             } else {
-                guard thread == conversation else { return }
+                guard thread == conversation, !attached.contains(run.id) else { return }
                 bubbles += own
             }
+            attached.insert(run.id)
             if isRunning { attachQueue.append(source) } else { begin(source) }
         }
     }
@@ -489,6 +512,12 @@ final class ChatStore: ObservableObject {
                 // The person moved to another thread while the answer was on its way: the message
                 // belongs to the one that is gone, not to the new one.
                 guard self.conversation == conversation else { return }
+                guard ChatSteer.refused(error) else {
+                    // No answer (a timeout, a dropped link): the turn may have taken it, so it is
+                    // not sent again; it stays waiting in the reply and the person is told.
+                    self.error = String(format: String(localized: "The message may not have reached the agent: %@"), HubStore.message(error))
+                    return
+                }
                 markPending(label, add: false)
                 enqueue(text: text, images: images, intentID: intentID, timezone: timezone)
                 drain()
@@ -580,7 +609,7 @@ final class ChatStore: ObservableObject {
             if final { bubbles[i].live = false }
         }
         do {
-            let first: AsyncThrowingStream<SSEMessage, Error>
+            var first: AsyncThrowingStream<SSEMessage, Error>?
             switch source {
             case .new(let turn):
                 var body = ChatTurnRequest(message: turn.text, permission: turn.permission, images: turn.images, model: turn.model).body(sessionID: sessionID)
@@ -593,12 +622,16 @@ final class ChatStore: ObservableObject {
                 runID = id
                 first = opened
             case .attach(let id, _, _):
+                // Opened below, through the same tries as a reopen.
                 runID = id
-                first = try await stream("GET", "\(base)/runs/\(SpacePath.escape(id))/events?after=0", nil).stream
             }
             // Stop was pressed before the Space named the run: send it now that it has.
             if stopRequested, let id = runID { sendStop(id) }
-            let end = try await RunEvents.read(first, reopen: { after in
+            let end = try await RunEvents.read(opening: { after in
+                if after == 0, let opened = first {
+                    first = nil
+                    return opened
+                }
                 // The stream ended without the run saying it was done: follow the run again.
                 guard let run = self.runID else { return nil }
                 return try await self.stream("GET", "\(self.base)/runs/\(SpacePath.escape(run))/events?after=\(after)", nil).stream
