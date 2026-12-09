@@ -148,6 +148,20 @@ stdout:
   deepseek  api        magpie
 exit 0
 
+## status: each runtime's rest and last limit
+$ space model status
+> GET /api/model/status
+stdout:
+  0 running, 0 waiting, cap 4
+
+  RUNTIME  KIND       BACKEND  CAN
+  codex *  codex-cli  local    complete
+
+  RUNTIME    NOW                                          LAST LIMIT    RESTED UNTIL
+  codex      resting in 40m (quota, as the runtime said)  quota 5m ago  2026-03-01 12:40:00Z (as the runtime said)
+  box:codex  ready                                        rate 3h ago   2026-03-01 09:01:00Z
+exit 0
+
 ## status --json
 $ space model status --json
 > GET /api/model/status
@@ -219,17 +233,124 @@ stdout:
   }
 exit 1
 
+## budget: today's figures
+$ space model budget
+> GET /api/model/budgets
+stdout:
+  BUDGET                  TOKENS                  COST  CALLS  DAY                    RESETS  STATE
+  (space)                  3.00M  $1.20 of $5.00 (24%)     52  2026-03-01 Asia/Seoul  in 3h
+  notes    2.10M of 2.00M (105%)                 $1.20     40  2026-03-01 Asia/Seoul  in 3h   used up: calls refused
+exit 0
+
+## budget: none
+$ space model budget ls
+> GET /api/model/budgets
+stderr:
+  no budgets: apps' calls are not capped (space model budget set APP --tokens 2M --tz ZONE)
+exit 0
+
+## budget set: an app's tokens in its zone
+$ space model budget set notes --tokens 2M --tz Asia/Seoul
+> PUT /api/model/budgets/apps/notes {"tokens":2000000,"costUsd":null,"timezone":"Asia/Seoul"}
+stdout:
+  notes: at most 2.00M tokens a day (Asia/Seoul); today 2026-03-01: 2.10M tokens, $1.20, used up: calls are refused until 2026-03-01 15:00:00Z
+exit 0
+
+## budget set: the Space's, keeping its zone
+$ space model budget set --space --usd "$5"
+> GET /api/model/budgets
+> PUT /api/model/budgets/space {"tokens":null,"costUsd":5,"timezone":"Asia/Seoul"}
+stdout:
+  the Space: at most $5.00 a day (Asia/Seoul); today 2026-03-01: 3.00M tokens, $1.20
+exit 0
+
+## budget set: a new budget needs its zone
+$ space model budget set notes --usd 1
+> GET /api/model/budgets
+stderr:
+  space: --tz ZONE is required for a new budget: its day is a day in that zone (Asia/Seoul, America/New_York, UTC)
+  usage: space model budget [ls] | set APP|--space [--tokens N] [--usd X] [--tz ZONE] | clear APP|--space
+exit 2
+
+## budget set: limits are required
+$ space model budget set notes --tz UTC
+stderr:
+  space: set takes --tokens, --usd or both
+  usage: space model budget [ls] | set APP|--space [--tokens N] [--usd X] [--tz ZONE] | clear APP|--space
+exit 2
+
+## budget set: --tokens must be a count
+$ space model budget set notes --tokens lots --tz UTC
+stderr:
+  space: --tokens takes a count such as 500k, 2M or 2000000, not lots
+  usage: space model budget [ls] | set APP|--space [--tokens N] [--usd X] [--tz ZONE] | clear APP|--space
+exit 2
+
+## budget set: an app or --space, not both
+$ space model budget set notes --space --tokens 1k --tz UTC
+stderr:
+  space: name an APP or --space (the budget over every app)
+  usage: space model budget [ls] | set APP|--space [--tokens N] [--usd X] [--tz ZONE] | clear APP|--space
+exit 2
+
+## budget set: refused by the Server
+$ space model budget set nope --tokens 1k --tz UTC
+> PUT /api/model/budgets/apps/nope {"tokens":1000,"costUsd":null,"timezone":"UTC"}
+stderr:
+  space: model budget: 404: unknown app: nope
+exit 1
+
+## budget clear
+$ space model budget clear notes
+> DELETE /api/model/budgets/apps/notes
+stdout:
+  notes: budget removed
+exit 0
+
+## budget clear: the Space had none
+$ space model budget clear --space
+> DELETE /api/model/budgets/space
+stdout:
+  the Space had no budget
+exit 0
+
+## budget: an unknown action
+$ space model budget raise
+stderr:
+  space: budget ls, set or clear, not raise
+  usage: space model budget [ls] | set APP|--space [--tokens N] [--usd X] [--tz ZONE] | clear APP|--space
+exit 2
+
+## run --json: a call past its budget exits 1
+$ space model run --app notes --json hi
+> POST /api/model/run {"prompt":"hi","app":"notes"}
+stdout:
+  {
+    "ok": false,
+    "error": "budget exceeded: the daily budget of notes is used up for 2026-03-01 (Asia/Seoul): 2100000 of 2000000 tokens; it resets at 2026-03-01T15:00:00.000Z"
+  }
+exit 1
+
+## run: a call past its budget is refused before the stream
+$ space model run --app notes hi
+> POST /api/model/run {"prompt":"hi","app":"notes","stream":true}
+stderr:
+  space: model run: 429: budget exceeded: the daily budget of notes is used up for 2026-03-01 (Asia/Seoul): 2100000 of 2000000 tokens; it resets at 2026-03-01T15:00:00.000Z
+exit 1
+
 ## help: the verbs
 $ space model help
 stdout:
   usage: space model <verb> [args]
 
-    model calls: usage by app and model, recent calls, runtimes, one call, import
+    model calls: usage by app and model, recent calls, runtimes, budgets, one call, import
 
     usage [--window 5h|24h|7d|30d] [--app APP] [--by app|tag|model|runtime]
                                                               the ledger's sums, the panel's Model usage numbers
     calls [--app APP] [--tag TAG] [-n 30]                     recent calls, newest first
-    status                                                    runtimes, concurrency, calls in flight
+    status                                                    runtimes, concurrency, calls in flight, each runtime's rest and last limit
+    budget [ls] | set APP|--space [--tokens N] [--usd X] [--tz ZONE] | clear APP|--space
+                                                              daily budgets per app and for the Space: what is used today, set one, remove one
     run [--app APP] [--model M] [--tag T] [--mode slim|full] [--system S] [--timeout 10m] PROMPT…|-
                                                               one call, the answer streamed to stdout (PROMPT - reads stdin)
     import APP FILE.jsonl                                     add an app's own call history to the ledger (offline, on this machine)

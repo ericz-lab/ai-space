@@ -16,7 +16,7 @@ Goals:
 - Images in a message that the model actually looks at, whichever machine it runs on.
 - The answer shown as it is written.
 - One widget, styled by the app through CSS tokens and extended through presets, actions and a custom renderer, never forked.
-- Every turn in the model ledger under the app, tagged `chat`.
+- Every turn in the model ledger under the app, tagged `chat`. It counts toward the app's daily budget but is never refused by it: the person typed it ([model.md](model.md#budgets)).
 
 Non-goals, for now:
 

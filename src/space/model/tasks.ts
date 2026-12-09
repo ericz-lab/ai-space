@@ -38,3 +38,17 @@ export function recordAgentRun(service: ModelService, log: (m: string) => void =
     }
   };
 }
+
+/**
+ * A scheduled agent task whose app, or the Space, has used up its daily budget (docs/model.md#budgets):
+ * the run's result, an error with the budget's words, and its ledger row (`backend: budget`, no
+ * runtime), written here because the recorder above would hand the error to the status table as a
+ * quota and rest a runtime that did nothing. Undefined when the task may run.
+ */
+export function refuseAgentTask(service: ModelService, task: Task): RunResult | undefined {
+  if (task.target.kind !== "agent") return undefined;
+  const refusal = service.overBudget(task.app);
+  if (!refusal) return undefined;
+  service.recordRefused(task.app, { tag: task.name, model: task.target.model ?? task.target.runtime, promptChars: 0 }, refusal, { origin: "task" });
+  return { status: "error", error: refusal.message };
+}

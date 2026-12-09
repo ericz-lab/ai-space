@@ -13,7 +13,7 @@ export type CallTrace = {
   skippedLayers?: { source: string; model: string }[];
   candidates?: { model: string; later?: "resting" | "signed-out" | "unreachable" | "not-installed"; restKind?: FailureKind; until?: string; skipped?: string }[];
   tries: { runtime?: string; machine?: string; model: string; ok: boolean; error?: string; kind?: FailureKind; ms: number; streamed?: boolean; served?: string }[];
-  stop?: "answered" | "not-switched" | "streamed" | "no-time" | "exhausted" | "aborted";
+  stop?: "answered" | "not-switched" | "streamed" | "no-time" | "exhausted" | "aborted" | "budget";
 };
 
 const KINDS: ReadonlySet<string> = new Set(["credit", "quota", "rate", "auth", "transport", "other"]);

@@ -92,6 +92,18 @@ call into `429 budget exceeded`, set in Settings and `space model budget`; the r
 shows, per runtime, when it last hit `quota`/`rate` and until when it rests (the data the
 fallback already keeps), in the usage window and as a line on a topic whose turn fell back.
 
+*As built* ([model.md](../model.md#budgets)): table `model_budgets` (an app's, or the Space's
+with no app; tokens and/or USD; the IANA zone its day is counted in), `GET /api/model/budgets`,
+`PUT|DELETE /api/model/budgets/space` and `…/apps/:app` (owner only), `space model budget
+ls|set|clear`, and the form and bars at the top of Model usage. Refused: an app's `run` and
+`image` calls, calls forwarded from another Space (by the Space's budget) and scheduled agent
+tasks; counted and never refused: chat-widget turns and the Space's own calls. The runtime
+status adds `lastLimit` per cell (kept after a success, seeded from the ledger at boot) to the
+cells the fallback already keeps, shown in Model usage and `space model status`. Changed from
+the plan: no line on a topic whose turn fell back, because topic and agent-chat turns run
+through `src/space/agents/` without the model service's fallback and write no ledger row;
+for the same reason no budget can count them yet.
+
 **5. Agent memory** (`src/space/agents/`, `docs/app-spec.md`). `memory:` is parsed and not applied.
 Apply it: `shared` is `<workspace>/memory/`, `app` is the app's own directory, `none` is nothing;
 the mounted directory holds a `MEMORY.md` index and one Markdown file per fact, the agent is told

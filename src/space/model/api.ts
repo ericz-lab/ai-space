@@ -10,6 +10,8 @@ import { splitMachine } from "../runtimes/registry.ts";
 import type { HealthCell } from "./health.ts";
 import { OPERATOR, Unauthorized, identify } from "../auth.ts";
 import { bodyFields } from "../decode.ts";
+import type { BudgetRefusal } from "./budgets.ts";
+import { budgetView } from "./budgets-api.ts";
 
 /**
  * HTTP surface for the model service, shaped as a Bun.serve `routes` table
@@ -128,6 +130,9 @@ export function createModelRoutes(opts: ModelApiOptions): Routes {
           if (e instanceof Unauthorized) return error(401, "unauthorized");
           return error(400, (e as Error).message ?? String(e));
         }
+        // A daily budget used up: refused here, before a runtime or a stream starts (docs/model.md#budgets).
+        const refused = service.overBudget(app);
+        if (refused) return refuse(service, app, { tag: input.tag, model: input.model, mode: input.mode ?? (input.tools.length || images.length ? undefined : "slim"), promptChars: input.prompt.length }, refused, { source });
         const { files, cleanup } = await spoolImages(images);
         if (files.length) input = { ...input, files };
         if (body.stream === true) return streamRun(service, app, input, req.signal, source, cleanup);
@@ -166,6 +171,8 @@ export function createModelRoutes(opts: ModelApiOptions): Routes {
           if (e instanceof Unauthorized) return error(401, "unauthorized");
           return error(400, (e as Error).message ?? String(e));
         }
+        const refused = service.overBudget(app);
+        if (refused) return refuse(service, app, { tag: input.tag, model: input.model, promptChars: input.prompt.length }, refused, { source });
         const { files, cleanup } = await spoolImages(images);
         try {
           const { outcome, call } = await service.image(app, { ...input, files }, req.signal, source);
@@ -320,6 +327,9 @@ export function createPeerModelRoutes(opts: { service: ModelService; allow: stri
         } catch (e) {
           return error(400, (e as Error).message ?? String(e));
         }
+        // This Space's own budget covers the calls it answers for others too; the caller reads the refusal as a quota.
+        const refused = service.overBudget(caller);
+        if (refused) return refuse(service, caller, { tag: input.tag, model: input.model, mode: input.mode ?? (input.tools.length || images.length ? undefined : "slim"), promptChars: input.prompt.length }, refused, { origin: "peer" });
         if (typeof body!.ref === "string") {
           const ready = input;
           const { run, fresh } = runs.open(caller, body!.ref, async (signal, onDelta) => {
@@ -368,6 +378,8 @@ export function createPeerModelRoutes(opts: { service: ModelService; allow: stri
         } catch (e) {
           return error(400, (e as Error).message ?? String(e));
         }
+        const refused = service.overBudget(caller);
+        if (refused) return refuse(service, caller, { tag: input.tag, model: input.model, promptChars: input.prompt.length }, refused, { origin: "peer" });
         const { files, cleanup } = await spoolImages(images);
         try {
           const { outcome, call } = await service.image(caller, { ...input, files }, req.signal, undefined, "peer");
@@ -471,6 +483,20 @@ function streamRun(service: ModelService, app: string, input: ReturnType<typeof 
     },
   });
   return new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", connection: "keep-alive" } });
+}
+
+/**
+ * A call a daily budget refused (docs/model.md#budgets): its ledger row, then `429` with the budget's
+ * figures and `Retry-After`, the seconds until the budget's day ends. Never an event stream: the call
+ * is refused before one starts.
+ */
+function refuse(service: ModelService, app: string, call: Parameters<ModelService["recordRefused"]>[1], refusal: BudgetRefusal, opts: { origin?: Origin; source?: CallChoice } = {}): Response {
+  const row = service.recordRefused(app, call, refusal, opts);
+  const retry = Math.max(1, Math.ceil((refusal.budget.resetsAt - Date.now()) / 1000));
+  return new Response(JSON.stringify({ ok: false, error: refusal.message, budget: budgetView(refusal.budget), call: view(row) }, null, 2), {
+    status: 429,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "retry-after": String(retry) },
+  });
 }
 
 export function view(c: ModelCall) {

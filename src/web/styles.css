@@ -710,6 +710,29 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 .usage-trace summary { cursor: pointer; width: fit-content; }
 .usage-trace ol { margin: 4px 0 0; padding-left: 16px; list-style: none; }
 .usage-trace li { word-break: break-word; }
+/* Daily budgets and runtime limits at the top of Model usage (UsageBudgets.tsx). */
+.budgets-add { margin-left: auto; }
+.budget-row { display: flex; flex-direction: column; gap: 6px; margin: 4px 8px 8px; padding: 10px 12px; border-radius: 12px; background: var(--glass-strong); border: 1px solid var(--glass-border); }
+.budget-row.exceeded { border-color: color-mix(in srgb, var(--danger) 50%, var(--glass-border)); }
+.budget-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+.budget-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.budget-when { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.budget-actions { margin-left: auto; display: flex; gap: 10px; }
+.budget-meter { display: flex; flex-direction: column; gap: 3px; }
+.budget-meter-text { font-size: 12px; font-variant-numeric: tabular-nums; }
+.budget-bar { display: block; height: 6px; border-radius: 999px; overflow: hidden; background: var(--hairline); }
+.budget-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.budget-bar.near > i { background: var(--warning); }
+.budget-bar.over > i { background: var(--danger); }
+.budget-state { margin: 0; font-size: 12px; color: var(--tone-negative); }
+.budget-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 10px; margin: 4px 8px 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--glass-border); }
+.budget-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
+.budget-form .budget-zone, .budget-form .run-err, .budget-form-btns { grid-column: 1 / -1; margin: 0; }
+.budget-form-btns { display: flex; justify-content: flex-end; gap: 8px; }
+.limit-last { font-size: 12px; color: var(--muted); padding-left: 2px; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .budget-form { grid-template-columns: minmax(0, 1fr); }
+}
 .usage-grid { display: grid; grid-auto-rows: 11px; gap: 2px; padding: 6px 8px 4px; width: max-content; }
 .usage-month { grid-row: 1; font-size: 10px; color: var(--muted); line-height: 11px; white-space: nowrap; }
 .usage-day { display: block; width: 11px; height: 11px; border-radius: 2px; background: var(--glass-strong); }

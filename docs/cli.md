@@ -23,7 +23,7 @@ space app     ls | show | sync | deploy | service | start | stop | restart | sup
               create | build | catalog | release | keygen | pack | inspect-package | install | upgrade | packages | open | rollback | remove-package
 space task    ls | show | run | runs | enable | disable | create | rm
 space logs    <app> [-n 100] [-f]     an app's log, or `space logs space` for ai-space itself
-space model   usage | calls | status | run | import
+space model   usage | calls | status | budget | run | import
 space usage   [--window 30d] [--kind app|agent|builtin]
 space notify  send | ls | channels | test
 space backup  run | ls | verify | restore
@@ -100,8 +100,9 @@ Rules:
 | `space logs APP [-n N] [-f]` | the app's log, tail or follow; `space logs space` for ai-space | `GET /api/apps/:app/logs` (new, below) |
 | `space model usage [--window 5h\|24h\|7d\|30d] [--app APP] [--by app\|tag\|model\|runtime]` | sums by app, tag, model, runtime; the same numbers as the panel's Model usage | `GET /api/model/usage` |
 | `space model calls [--app] [--tag] [-n]` | recent calls | `GET /api/model/calls` |
-| `space model status` | runtimes, concurrency, in flight | `GET /api/model/status` |
-| `space model run [--app] [--model\|-m] [--tag] [--mode slim\|full] [--system] [--timeout D] PROMPT\|-` | one call, the answer streamed to stdout (`stream: true`); `--timeout` takes `90s`, `10m`, `1h` or plain milliseconds; `--json` for the whole answer with the ledger row | `POST /api/model/run` |
+| `space model status` | runtimes, concurrency, in flight; then each runtime that met a credit, quota or rate limit: resting now or ready, the last limit and until when it rested | `GET /api/model/status` |
+| `space model budget [ls]` / `set APP\|--space [--tokens N] [--usd X] [--tz ZONE]` / `clear APP\|--space` | daily budgets with today's use; set one (`--tokens` takes `500k`, `2M`; a new budget needs `--tz`, its day's zone, a changed one keeps its own; `set` replaces both limits); remove one ([model.md](model.md#budgets)) | `/api/model/budgets*` |
+| `space model run [--app] [--model\|-m] [--tag] [--mode slim\|full] [--system] [--timeout D] PROMPT\|-` | one call, the answer streamed to stdout (`stream: true`); `--timeout` takes `90s`, `10m`, `1h` or plain milliseconds; `--json` for the whole answer with the ledger row; a call past a daily budget exits 1 with the refusal | `POST /api/model/run` |
 | `space model import APP FILE` | today's `model-import` | disk |
 | `space usage [--window 7d\|30d\|90d\|all] [--kind app\|agent\|builtin]` | opens and time in use per app, agent and built-in, by time and then opens; the panel's App usage ([usage.md](usage.md)) | `GET /api/usage` |
 | `space notify send [--app] [--level] [--title] [--url LINK] [--channel C] [--key K [--window D]] [--wait] TEXT` | today's `notify`, same flags; `--channel` sends to one channel only, `--key` dedups within `--window` (default from the manifest's `notify.window`) | `POST /api/notify` |
