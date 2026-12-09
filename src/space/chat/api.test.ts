@@ -385,7 +385,9 @@ describe("model choice", () => {
   test("models on other machines follow this machine's, each naming its machine, and can be chosen", () => {
     const { config } = parseRuntimesYaml("default: codex\nruntimes:\n  codex: { kind: codex-cli }\nmachines:\n  bare: { ssh: bare-alias }\n", {});
     const d = mkdtempSync(join(tmpdir(), "chat-machines-"));
-    const chat = new ChatService({ store: new ChatStore(join(d, "space.db")), model: new ModelService({ store: new ModelStore(join(d, "space.db")), runtimes: new RuntimeRegistry(config), maxConcurrency: 1, log: () => {} }), defaultModel: () => "codex/basic", fileDir: () => d, log: () => {} });
+    const chatStore = new ChatStore(join(d, "space.db"));
+    const callStore = new ModelStore(join(d, "space.db"));
+    const chat = new ChatService({ store: chatStore, model: new ModelService({ store: callStore, runtimes: new RuntimeRegistry(config), maxConcurrency: 1, log: () => {} }), defaultModel: () => "codex/basic", fileDir: () => d, log: () => {} });
     const options = chat.modelOptions();
     const machines = options.map((o) => o.machine ?? "");
     expect(machines).toContain("bare");
@@ -397,6 +399,8 @@ describe("model choice", () => {
     chat.setModelChoice("notes", there.value);
     expect(chat.effectiveModel("notes")).toMatchObject({ value: "bare:codex/basic", source: "choice", runtime: "codex", machine: "bare", model: there.model });
     expect(chat.effectiveModel("cal")).not.toHaveProperty("machine");
+    chatStore.close();
+    callStore.close();
     removeTempSync(d);
   });
   test("the picker lists runtime/tier options with concrete models; the choice is stored per app and validated", async () => {

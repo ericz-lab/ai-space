@@ -50,6 +50,8 @@ export interface LiveProcess {
   /** Run one turn. Only called on an idle, live process. */
   turn(turn: ChatTurn, cb: ChatCallbacks): ChatHandle;
   close(): void;
+  /** Settles when the process has exited. */
+  readonly whenExited?: Promise<unknown>;
 }
 
 /** What a turn must match to go to an existing process. */
@@ -61,6 +63,8 @@ export function liveFingerprint(turn: ChatTurn): string {
 /** One runtime's live processes: reuse by conversation, close when idle, close all on shutdown. */
 export class LivePool {
   private readonly procs = new Map<LiveProcess, { timer?: ReturnType<typeof setTimeout>; idleSince: number }>();
+  /** Every process opened here that has not exited yet, kept or not: what `closeAll` waits for. */
+  private readonly exiting = new Set<Promise<unknown>>();
 
   /** `fingerprint`: what a turn must match to reuse a process, `liveFingerprint` unless the runtime fixes more at spawn. */
   constructor(private readonly opts: { idleMs?: number; maxIdle?: number; backgroundMs?: number; fingerprint?: (turn: ChatTurn) => string } = {}) {}
@@ -85,6 +89,11 @@ export class LivePool {
     else {
       proc = open();
       this.procs.set(proc, { idleSince: 0 });
+      const exited = proc.whenExited?.catch(() => {});
+      if (exited) {
+        this.exiting.add(exited);
+        void exited.finally(() => this.exiting.delete(exited));
+      }
     }
     const p = proc;
     return p.turn(turn, {
@@ -141,8 +150,10 @@ export class LivePool {
     return [...this.procs.keys()].filter((p) => p.alive).length;
   }
 
-  closeAll(): void {
+  /** Close every process; settles when every process opened here has exited, so nothing of theirs (a working directory) is held after. */
+  closeAll(): Promise<void> {
     for (const p of [...this.procs.keys()]) this.drop(p, true);
+    return Promise.all(this.exiting).then(() => {});
   }
 }
 

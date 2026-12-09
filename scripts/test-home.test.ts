@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -15,6 +16,36 @@ describe("the test preload", () => {
     expect(process.env.HOME).toBe(homedir());
     expect(process.env[MARK]).toBe(process.env.HOME!);
     expect(isHermetic(process.env)).toBe(true);
+  });
+
+  // Windows waits 4.5 ms for the disk on every commit at the default FULL; a test's data is thrown away.
+  test("a database a test opens commits without waiting for the disk", () => {
+    const dir = mkdtempSync(join(tmpdir(), "sync-probe-"));
+    try {
+      const db = new Database(join(dir, "probe.db"));
+      db.exec("PRAGMA journal_mode = WAL");
+      expect(db.query("PRAGMA synchronous").get()).toEqual({ synchronous: 0 });
+      // Every instance, whichever call comes first.
+      const again = new Database(join(dir, "probe.db"));
+      expect(again.prepare("PRAGMA synchronous").get()).toEqual({ synchronous: 0 });
+      again.close();
+      db.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Bun 1.3's close() leaves the statements transaction() prepared, and with them the file, open; Windows
+  // then refuses to remove the folder (POSIX removes an open file, so this proves it on Windows only).
+  test("a closed database holds none of its files, after a transaction too", () => {
+    const dir = mkdtempSync(join(tmpdir(), "close-probe-"));
+    const db = new Database(join(dir, "probe.db"));
+    db.exec("PRAGMA journal_mode = WAL");
+    db.exec("CREATE TABLE t (x)");
+    db.transaction(() => db.prepare("INSERT INTO t VALUES (1)").run())();
+    db.close();
+    rmSync(dir, { recursive: true });
+    expect(existsSync(dir)).toBe(false);
   });
 
   test.skipIf(!POSIX)("children see the same home", () => {
@@ -43,6 +74,7 @@ describe("the test preload", () => {
       expect(seen.childHome).toBe(seen.homedir!);
       expect([seen.xdg, seen.space, seen.childXdg, seen.childSpace]).toEqual(["", "", "", ""]);
       expect(seen.keep).toBe("kept");
+      expect(seen.sync).toBe(0 as unknown as string);
       expect(existsSync(seen.tmp!)).toBe(false);
     } finally {
       rmSync(scratch, { recursive: true, force: true });

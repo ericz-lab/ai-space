@@ -81,7 +81,7 @@ beforeAll(async () => {
 afterAll(async () => {
   service.stop();
   server.stop(true);
-  runtimes.closeLive();
+  await runtimes.closeLive();
   await removeTemp(home);
 });
 

@@ -265,9 +265,9 @@ export class RuntimeRegistry {
   }
 
   /** Close every runtime's live chat processes (service shutdown; docs/runtimes.md#live-chat). */
-  closeLive(): void {
-    for (const r of this.byName.values()) r.closeLive?.();
-    for (const r of this.machineAdapters.values()) r.closeLive?.();
+  closeLive(): Promise<void> {
+    const closing = [...this.byName.values(), ...this.machineAdapters.values()].map((r) => r.closeLive?.());
+    return Promise.all(closing).then(() => {});
   }
 
   /** Choices on other machines: every `machines:` login × runtime that runs over ssh, and what the peers offer. A CLI missing there is left out. */

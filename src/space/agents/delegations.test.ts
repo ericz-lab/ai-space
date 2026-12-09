@@ -111,7 +111,7 @@ afterAll(async () => {
   orders.stop();
   service.stop();
   server.stop(true);
-  runtimes.closeLive();
+  await runtimes.closeLive();
   await removeTemp(home);
 });
 

@@ -168,6 +168,10 @@ export class ClaudeLive implements LiveProcess {
     return this.handleOf(t);
   }
 
+  get whenExited(): Promise<number> {
+    return this.proc.exited;
+  }
+
   close(): void {
     if (!this.alive) return;
     this.alive = false;

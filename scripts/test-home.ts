@@ -97,4 +97,70 @@ async function guard(): Promise<void> {
   process.on("exit", () => rmSync(home, { recursive: true, force: true }));
 }
 
+/**
+ * Two changes to `bun:sqlite` in test processes only; production keeps Bun's behaviour.
+ *
+ * Every database a test opens commits without waiting for the disk (`PRAGMA synchronous = OFF`). The
+ * stores open in WAL mode with the default FULL, so each commit is a flush: 4.5 ms on a Windows runner
+ * against 0.6 ms on Linux, which made SQLite-heavy files several times slower there (the whole suite went
+ * from 113 s to 79 s on Windows CI). A test's data is thrown away with its folder, so durability buys
+ * nothing. The pragma is per connection and `Database` has no hook for opening, so the first statement
+ * each instance runs goes through it first.
+ *
+ * `close()` also finalizes every statement the instance prepared. Bun 1.3's `close()` finalizes only the
+ * `query()` cache; the statements `transaction()` prepares (BEGIN, COMMIT, ...; kept per database) and
+ * any `prepare()`d one still alive keep the connection, and so its files, open until the Database object
+ * is collected. POSIX removes an open file; Windows refuses, so a test's `removeTemp` right after a
+ * store's `close()` retried for about 0.6 s and then left the folder behind (docs/testing.md#closing-before-removing).
+ */
+function testSqlite(): void {
+  const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
+  type Db = InstanceType<typeof Database>;
+  type Method = (this: Db, ...args: unknown[]) => unknown;
+  const proto = Database.prototype as unknown as Record<string, Method>;
+  const exec = proto.exec!;
+  const close = proto.close!;
+  const prepare = proto.prepare!;
+  const synced = new WeakSet<Db>();
+  const prepared = new WeakMap<Db, Set<WeakRef<{ finalize(): void }>>>();
+  const first = (db: Db) => {
+    if (synced.has(db)) return;
+    synced.add(db);
+    try {
+      exec.call(db, "PRAGMA synchronous = OFF");
+    } catch {
+      // A closed or read-only handle: the statement itself reports what is wrong.
+    }
+  };
+  // `exec` is `run` under Bun 1.3; both names are patched in case that changes.
+  for (const name of ["exec", "run", "query", "transaction"]) {
+    const original = proto[name];
+    if (!original) continue;
+    proto[name] = function (this: Db, ...args: unknown[]) {
+      first(this);
+      return original.apply(this, args);
+    };
+  }
+  proto.prepare = function (this: Db, ...args: unknown[]) {
+    first(this);
+    const statement = prepare.apply(this, args) as { finalize(): void };
+    let refs = prepared.get(this);
+    if (!refs) prepared.set(this, (refs = new Set()));
+    refs.add(new WeakRef(statement));
+    return statement;
+  };
+  proto.close = function (this: Db, ...args: unknown[]) {
+    for (const ref of prepared.get(this) ?? []) {
+      try {
+        ref.deref()?.finalize();
+      } catch {
+        // Already finalized.
+      }
+    }
+    prepared.delete(this);
+    return close.apply(this, args);
+  };
+}
+
 await guard();
+testSqlite();
