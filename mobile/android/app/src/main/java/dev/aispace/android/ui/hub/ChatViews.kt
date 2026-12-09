@@ -84,6 +84,7 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Terminal
@@ -181,6 +182,25 @@ internal fun AgentChat(
 ): Boolean {
     val agent = catalogue?.agents?.firstOrNull { it.key == key } ?: return false
     val base = ChatRoute.base(agent.ref, agent.peer) ?: return false
+    val store = model.chat(connection, base)
+    // The picks belong to this agent; a team member's permission is the team's.
+    store.bind(agent.agent, agent.ref, agent.peer)
+    val inFront = dev.aispace.android.ui.orders.rememberInFront()
+    LaunchedEffect(store) {
+        store.loadTeam()
+        store.restore()
+    }
+    // Turns started elsewhere and the background jobs, while the chat is on show and the app in front.
+    LaunchedEffect(store, inFront) { if (inFront) store.watch() }
+    val nav = LocalHubNav.current
+    (nav.top as? HubDest.Delegation)?.takeIf { it.agentKey == key }?.let { opened ->
+        val facts = agent.agent
+        ChatDelegationPage(
+            store.api, opened.id, facts?.let { (agent.peer?.let { p -> "$p/" } ?: "") + "${it.app}/${it.name}" } ?: agent.ref,
+            agent.displayTitle(), store.team ?: emptyList(),
+        )
+        return true
+    }
     val group = catalogue.agentGroup(agent.key)
     val machines = group?.machines ?: listOf(agent)
     // Which agent CLIs each machine has, for the machine menu; read when there is a choice.
@@ -197,7 +217,7 @@ internal fun AgentChat(
         }
     }
     ChatPage(
-        agent, model.chat(connection, base), icons,
+        agent, store, icons,
         cardApp = CardApp.of(agent, catalogue.apps),
         // An item's link opens as any link on the Space's pages: an app page in the app, else the browser.
         openLink = { url, title -> Urls.resolve(connection.url, url)?.let { model.openFromHub(it, title, connection) } },
@@ -210,6 +230,7 @@ internal fun AgentChat(
             }
         },
         voiceLanguage = { model.voiceLanguageCode },
+        openDelegation = { d -> nav.push(HubDest.Delegation(key, d.id)) },
     )
     return true
 }
@@ -221,8 +242,9 @@ internal fun AgentsPage(model: AppModel, connection: Connection, loader: Catalog
     val catalogue by loader.catalogue.collectAsState()
     val listState = rememberLazyListState()
     val top = nav.top
-    if (top is HubDest.Agent) {
-        if (AgentChat(model, connection, catalogue, top.key, icons) { nav.replace(HubDest.Agent(it.key)) }) return
+    val agentKey = (top as? HubDest.Agent)?.key ?: (top as? HubDest.Delegation)?.agentKey
+    if (agentKey != null) {
+        if (AgentChat(model, connection, catalogue, agentKey, icons) { nav.replace(HubDest.Agent(it.key)) }) return
     }
     HubScaffold(stringResource(R.string.hub_chat)) { padding ->
         val groups = catalogue?.agentGroups ?: emptyList()
@@ -265,8 +287,8 @@ private fun machineNames(machines: List<CatalogueEntry>): String {
  * One agent's conversation, as the panel's chat on a phone (src/web/Chat.tsx, styles.css `.chat`): a
  * head with the agent, whether the conversation is new, in a session or thinking, and Stop, History and
  * New conversation; the messages, the reply as it streams in, and the field to write in, on the
- * translucent sheet. The model and the permission mode are the agent's defaults; the web panel's chat
- * can pick them.
+ * translucent sheet. The head picks the model and the permission each message goes with, as the
+ * panel's does, and shows the conversation's background jobs.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -281,6 +303,8 @@ internal fun ChatPage(
     onMachine: (CatalogueEntry) -> Unit = {},
     /** The code voice input sends (VoiceLanguage), read when a recording starts. */
     voiceLanguage: () -> String = { "" },
+    /** A delegation of a reply opened as the delegate's conversation. */
+    openDelegation: ((dev.aispace.android.core.DelegationView) -> Unit)? = null,
 ) {
     // A machine that does not answer is shown, and nothing is sent there.
     val offline = AgentGroups.isOffline(agent)
@@ -361,6 +385,8 @@ internal fun ChatPage(
                     it, answer = if (it.live) { id, allow, answers -> store.answer(id, allow, answers) } else null,
                     cards = cardContext, actionable = CardRules.actionable(isUser, i),
                     fetchDelegation = { id -> store.api.delegation(id) },
+                    openDelegation = openDelegation,
+                    onRetry = { denied -> scope.launch { store.grantAndRetry(denied) } },
                 )
             }
             item(key = "end") { Spacer(Modifier.height(1.dp)) }
@@ -507,10 +533,11 @@ private fun ChatHead(
                         store.sessionID != null -> R.string.chat_in_session
                         else -> R.string.chat_new_session
                     },
-                ),
+                ) + if (running && store.queued > 0) stringResource(R.string.chat_queued, store.queued) else "",
                 style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Normal, color = t.secondaryText, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
+            JobsBadge(store.jobs)
             if (running && store.stopping) {
                 // Stop was sent: a spinner until the turn ends, or until a failed stop gives it back.
                 val stopping = stringResource(R.string.chat_stopping)
@@ -525,6 +552,8 @@ private fun ChatHead(
         }
         // The same agent on several machines: the machine it runs on, switched here (`.chat-machine`).
         if (machines.size > 1) MachineMenu(agent, machines, machineClis, onMachine)
+        // The model and the permission the next message goes with (`.chat-opts`).
+        ChatOptions(store, running)
         // The history button opens the past sessions under the head (`.chat-hist`).
         if (history) {
             val sessions = store.sessions
@@ -640,8 +669,10 @@ private fun ChatBubble(
     cards: CardContext? = null,
     actionable: Boolean = false,
     fetchDelegation: (suspend (Long) -> dev.aispace.android.core.DelegationView?)? = null,
+    openDelegation: ((dev.aispace.android.core.DelegationView) -> Unit)? = null,
+    onRetry: (List<String>) -> Unit = {},
 ) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) { BubbleRow(bubble, answer, widest = maxWidth * 0.88f, cards, actionable, fetchDelegation) }
+    BoxWithConstraints(Modifier.fillMaxWidth()) { BubbleRow(bubble, answer, widest = maxWidth * 0.88f, cards, actionable, fetchDelegation, openDelegation, onRetry) }
 }
 
 /**
@@ -657,8 +688,15 @@ private fun BubbleRow(
     cards: CardContext?,
     actionable: Boolean,
     fetchDelegation: (suspend (Long) -> dev.aispace.android.core.DelegationView?)?,
+    openDelegation: ((dev.aispace.android.core.DelegationView) -> Unit)?,
+    onRetry: (List<String>) -> Unit,
 ) {
     val t = AiTheme.tokens
+    // A delegation's result delivered into this conversation is not a message of the person's.
+    if (bubble.isUser && dev.aispace.android.core.DelegationRules.parseResultHeader(bubble.text) != null) {
+        Box(Modifier.width(widest)) { DelegationResultCard(bubble.text) }
+        return
+    }
     val r = t.radiusSmall
     val shape = RoundedCornerShape(topStart = r, topEnd = r, bottomEnd = 4.dp, bottomStart = r)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (bubble.isUser) Arrangement.End else Arrangement.Start) {
@@ -685,9 +723,15 @@ private fun BubbleRow(
                 // The reply's work in the order it happened: text, runs of tool calls, approvals and
                 // questions, messages added while it ran (src/web/Chat.tsx).
                 val steps = bubble.steps
+                if (bubble.background) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Outlined.NotificationsNone, contentDescription = null, tint = t.secondaryText, modifier = Modifier.size(12.dp))
+                        Text(stringResource(R.string.chat_background_run), fontSize = 11.sp, color = t.secondaryText)
+                    }
+                }
                 StepList(
                     steps, historic = bubble.historic, answer = if (bubble.live) answer else null,
-                    fetchDelegation = fetchDelegation,
+                    fetchDelegation = fetchDelegation, openDelegation = openDelegation,
                 )
                 // Without text among the steps (a reply restored without them, or none yet), the
                 // words follow the work; with it, only how the turn ended does.
@@ -695,11 +739,18 @@ private fun BubbleRow(
                 if (steps.any { it.kind == ChatStepKind.Text }) {
                     bubble.note?.takeIf { it.isNotEmpty() }?.let { RichText(it, t.secondaryText, ThemeTokens.link) }
                 } else if (bubble.text.isNotEmpty()) {
-                    RichText(bubble.text, t.text, ThemeTokens.link)
+                    MarkdownText(bubble.text, t.text)
                 }
                 // What the turn's tools did, under the reply, with Undo while it is the latest.
                 if (cards != null && bubble.cards.isNotEmpty()) ChatCards(bubble.id.toString(), bubble.cards, actionable, cards)
                 for (text in bubble.pending) SteerLine(text, pending = true)
+                // A call refused for want of permission with no approval asked: raise it and ask again.
+                if (bubble.denied.isNotEmpty() && steps.none { it.kind == ChatStepKind.Approval }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(stringResource(R.string.chat_refused, bubble.denied.joinToString(", ")), fontSize = 13.sp, color = ThemeTokens.danger)
+                        if (!bubble.live) OutlinedButton(onClick = { onRetry(bubble.denied) }) { Text(stringResource(R.string.chat_grant_retry)) }
+                    }
+                }
                 val waiting = steps.filter { it.kind == ChatStepKind.Approval && it.state == ChatStepState.Waiting }
                 if (bubble.live && waiting.isNotEmpty()) {
                     Text(

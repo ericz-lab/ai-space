@@ -92,6 +92,8 @@ data class AgentInfo(
     val runtime: String? = null,
     /** Set on a peer's agent while that machine does not answer. */
     val stale: Boolean? = null,
+    /** Runtime/tier values the chat may pick; null on an older peer's app agents. */
+    val modelOptions: List<ModelChoice>? = null,
 ) {
     fun displayTitle(lang: String = Lang.current): String = Lang.pick(title, i18n, Lang.title, lang)
 
@@ -116,6 +118,7 @@ data class AgentInfo(
                 appIcon = o.str("appIcon"),
                 runtime = o.str("runtime"),
                 stale = o.bool("stale"),
+                modelOptions = o.arr("modelOptions")?.let { Json.lossy(it, ModelChoice) },
             )
         }
     }
@@ -228,32 +231,3 @@ data class InboxResponse(val items: List<InboxItem>, val summary: InboxSummary) 
     }
 }
 
-data class ChatRun(
-    val id: String,
-    val agent: String,
-    val message: String,
-    val status: String,
-    val startedAt: Double,
-    val lastSeq: Int,
-) {
-    companion object : JsonReader<ChatRun> {
-        override fun from(o: JSONObject): ChatRun? {
-            return ChatRun(
-                id = o.str("id") ?: return null,
-                agent = o.str("agent") ?: return null,
-                message = o.str("message") ?: return null,
-                status = o.str("status") ?: return null,
-                startedAt = o.dbl("startedAt") ?: return null,
-                lastSeq = o.int("lastSeq") ?: return null,
-            )
-        }
-    }
-}
-
-data class RunsResponse(val runs: List<ChatRun>) {
-    companion object : JsonReader<RunsResponse> {
-        override fun from(o: JSONObject): RunsResponse? {
-            return RunsResponse(Json.lossy(o.arr("runs") ?: return null, ChatRun))
-        }
-    }
-}

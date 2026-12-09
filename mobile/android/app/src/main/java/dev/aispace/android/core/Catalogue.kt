@@ -172,6 +172,15 @@ enum class Reach {
     paused,
 }
 
+/** What the chat needs of an agent: its app and name, the runtime a new chat starts on, the runtime/tier choices. */
+data class AgentFacts(
+    val app: String,
+    val name: String,
+    val runtime: String? = null,
+    /** null on an older peer's app agent: the chat offers the shared Claude models. */
+    val modelOptions: List<ModelChoice>? = null,
+)
+
 /** What an app's uninstall touches (src/web/AppForms.tsx `UninstallForm`). */
 data class AppFacts(
     val name: String,
@@ -202,6 +211,8 @@ data class CatalogueEntry(
     val appIcon: String? = null,
     /** An app's facts its uninstall dialog names: its name, service and how it is installed; null for anything else. */
     val app: AppFacts? = null,
+    /** An agent's facts for its chat; null for anything else. */
+    val agent: AgentFacts? = null,
 ) {
     val id: String get() = key
     val key: String get() = "${kind.name}:$ref"
@@ -368,6 +379,7 @@ data class Catalogue(
             icon = a.avatar, peer = a.peer, link = null,
             reach = if (a.stale == true || (a.peer != null && a.peer in offlinePeers)) Reach.peerOffline else Reach.unknown,
             appIcon = a.appIcon,
+            agent = AgentFacts(a.app, a.name, a.runtime, a.modelOptions),
         )
 
         fun entry(w: CatalogWidget): CatalogueEntry = CatalogueEntry(

@@ -472,7 +472,12 @@ class AppModel(private val context: Context) {
     fun chat(connection: Connection, base: String): ChatStore =
         chats.getOrPut("${connection.id}|$base") {
             // A settled turn may have installed or changed an app: the library catches up without a pull.
-            ChatStore(loader(connection).api, base, scope) { loaders[connection.id]?.let { l -> scope.launch { l.refresh() } } }
+            // The model and permission picks are kept per Space, as the panel keeps them per origin.
+            val picks = object : dev.aispace.android.live.ChatPrefs {
+                override fun get(key: String): String? = prefs.getString("chat:${connection.id}:$key", null)
+                override fun set(key: String, value: String) = prefs.edit().putString("chat:${connection.id}:$key", value).apply()
+            }
+            ChatStore(loader(connection).api, base, scope, picks) { loaders[connection.id]?.let { l -> scope.launch { l.refresh() } } }
         }
 
     /**

@@ -860,12 +860,14 @@ data class ChatSessionInfo(
     /** Milliseconds since 1970. */
     val ts: Double? = null,
     val model: String? = null,
+    /** The runtime the session ran on, when the Space says. */
+    val runtime: String? = null,
 ) {
     val id: String get() = sid
 
     companion object : JsonReader<ChatSessionInfo> {
         override fun from(o: JSONObject): ChatSessionInfo? {
-            return ChatSessionInfo(o.str("sid") ?: return null, o.str("title"), o.dbl("ts"), o.str("model"))
+            return ChatSessionInfo(o.str("sid") ?: return null, o.str("title"), o.dbl("ts"), o.str("model"), o.str("runtime"))
         }
     }
 }

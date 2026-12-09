@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_model">模型</string>
+    <string name="chat_model_default">默认模型</string>
+    <string name="chat_model_haiku">haiku · 快</string>
+    <string name="chat_model_sonnet">sonnet</string>
+    <string name="chat_model_opus">opus · 强</string>
+    <string name="chat_model_fable">fable · 最强</string>
+    <string name="chat_runtime_model_title">运行时与模型级别（完整上下文）</string>
+    <string name="chat_model_title">模型（下一条消息生效）</string>
+    <string name="chat_perm_title">权限</string>
+    <string name="chat_perm_read">🔒 改动前询问</string>
+    <string name="chat_perm_edit">✏️ 可改文件</string>
+    <string name="chat_perm_all">⚡ 全部权限</string>
+    <string name="chat_perm_team">团队里这位成员的权限（口谕 › 设置 › 团队）：口谕和委派也用它</string>
+    <string name="chat_perm_team_failed">团队权限没有改成：%1$s</string>
+    <string name="model_tier_basic">基础</string>
+    <string name="model_tier_junior">初级</string>
+    <string name="model_tier_intermediate">中级</string>
+    <string name="model_tier_advanced">高级</string>
+    <string name="chat_queued">（+%1$d 条排队）</string>
+    <string name="chat_background_run">由后台事件触发</string>
+    <string name="chat_background_reply">后台任务有了新消息，agent 正在回复…</string>
+    <string name="chat_jobs">后台任务</string>
+    <string name="chat_jobs_count">后台 %1$d 个</string>
+    <string name="chat_jobs_kind_bash">命令</string>
+    <string name="chat_jobs_kind_monitor">监控</string>
+    <string name="chat_jobs_kind_agent">子代理</string>
+    <string name="chat_jobs_kind_other">任务</string>
+    <string name="chat_jobs_status_running">运行中</string>
+    <string name="chat_jobs_status_completed">已结束</string>
+    <string name="chat_jobs_status_failed">失败</string>
+    <string name="chat_jobs_status_stopped">已停止</string>
+    <string name="chat_step_background">后台运行中</string>
+    <string name="chat_step_stopped">已停止</string>
+    <string name="chat_tool_monitor">监控</string>
+    <string name="chat_refused">⛔ %1$s 因权限不足被拒绝</string>
+    <string name="chat_grant_retry">授权并重试</string>
+    <string name="chat_retry_message">我已授予更多权限，请完成刚才因权限不足被拒绝的步骤。</string>
+</resources>

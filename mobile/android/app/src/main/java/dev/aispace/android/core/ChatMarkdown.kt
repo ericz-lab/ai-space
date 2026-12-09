@@ -1,0 +1,321 @@
+package dev.aispace.android.core
+
+/**
+ * The block structure of an agent's Markdown reply, as the web chat lays it out
+ * (src/web/chat-markdown.ts `mdHtml`) and the iPhone client draws it (ChatMarkdownText.swift):
+ * headings, paragraphs, ordered and unordered lists (nested by indent), block quotes, fenced code,
+ * tables and rules. Inline styles stay in the text of each block; the view draws them.
+ *
+ * A reply is parsed again on every streamed piece, so a half-written one must read as what it
+ * will become: an unclosed fence is a code block to the end (marked [MdBlock.Code.open]), and a
+ * table whose separator row is still being written is a table with its header only, not a
+ * paragraph that turns into a table a moment later. Nothing here throws on any input.
+ */
+sealed class MdBlock {
+    data class Paragraph(val text: String) : MdBlock()
+    data class Heading(val level: Int, val text: String) : MdBlock()
+
+    /** A fenced block: [language] is the fence's info word; [open] while its closing fence has not come. */
+    data class Code(val text: String, val language: String = "", val open: Boolean = false) : MdBlock()
+    data class Quote(val blocks: List<MdBlock>) : MdBlock()
+
+    /** A list: [start] is the first number of an ordered one. */
+    data class ListBlock(val ordered: Boolean, val start: Int, val items: List<Item>) : MdBlock()
+
+    /** A list item: its first paragraph's text and what is nested under it (lists, code, more paragraphs). */
+    data class Item(val text: String, val blocks: List<MdBlock> = emptyList())
+
+    enum class Align { Start, Center, End }
+
+    /** A table: every row has as many cells as [header]. */
+    data class Table(val header: List<String>, val align: List<Align>, val rows: List<List<String>>) : MdBlock()
+    data object Rule : MdBlock()
+}
+
+object ChatMarkdown {
+    private val fence = Regex("^(`{3,}|~{3,})\\s*([^`\\s]*).*$")
+    private val heading = Regex("^(#{1,6})\\s+(.*?)\\s*#*\\s*$")
+    private val rule = Regex("^(?:-[ \\t]*){3,}$|^(?:\\*[ \\t]*){3,}$|^(?:_[ \\t]*){3,}$")
+    private val listItem = Regex("^(\\s*)([-+*]|\\d{1,9}[.)])\\s+(.*)$")
+    /** An empty list item (`-` or `1.` alone on its line), the way one is written before its words come. */
+    private val emptyItem = Regex("^(\\s*)([-+*]|\\d{1,9}[.)])\\s*$")
+    private val separatorCell = Regex("^:?-+:?$")
+    /** A separator row still being written: only pipes, colons, dashes and spaces, with a pipe and a dash. */
+    private val partialSeparator = Regex("^[\\s|:\\-]*$")
+
+    fun parse(source: String): List<MdBlock> = try {
+        blocks(source.replace("\r\n", "\n").replace('\r', '\n').split("\n"), atEnd = true)
+    } catch (e: RuntimeException) {
+        // Never lose a reply to a parsing slip: it shows as written.
+        listOf(MdBlock.Paragraph(source))
+    }
+
+    private fun indentOf(line: String): Int {
+        var n = 0
+        for (c in line) {
+            when (c) {
+                ' ' -> n += 1
+                '\t' -> n += 4
+                else -> return n
+            }
+        }
+        return n
+    }
+
+    /** The table's cells of one row: outer pipes dropped, escaped pipes kept as text. */
+    fun cells(line: String): List<String> {
+        var s = line.trim()
+        if (s.startsWith("|")) s = s.substring(1)
+        if (s.endsWith("|") && !s.endsWith("\\|")) s = s.substring(0, s.length - 1)
+        val out = ArrayList<String>()
+        val cell = StringBuilder()
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c == '\\' && i + 1 < s.length && s[i + 1] == '|') {
+                cell.append('|')
+                i += 2
+                continue
+            }
+            if (c == '|') {
+                out.add(cell.toString().trim())
+                cell.setLength(0)
+            } else {
+                cell.append(c)
+            }
+            i += 1
+        }
+        out.add(cell.toString().trim())
+        return out
+    }
+
+    private fun align(cell: String): MdBlock.Align = when {
+        cell.startsWith(":") && cell.endsWith(":") -> MdBlock.Align.Center
+        cell.endsWith(":") -> MdBlock.Align.End
+        else -> MdBlock.Align.Start
+    }
+
+    private fun isSeparator(line: String): Boolean {
+        if (!line.contains('-')) return false
+        val c = cells(line)
+        return c.isNotEmpty() && c.all { separatorCell.matches(it) }
+    }
+
+    /**
+     * Whether [lines] from [at] start a block other than a paragraph, so a paragraph ends before it.
+     * [last] says the source ends at the line after [at] (a streamed reply's last line).
+     */
+    private fun startsBlock(lines: List<String>, at: Int, atEnd: Boolean): Boolean {
+        val line = lines[at]
+        val t = line.trim()
+        if (t.isEmpty()) return true
+        if (fence.matches(t) || heading.matches(t) || rule.matches(t) || t.startsWith(">")) return true
+        if (listItem.matches(line)) return true
+        return tableAt(lines, at, atEnd) != null
+    }
+
+    /** The table that starts at [at]: its header, its separator, and whether the separator is still being written. */
+    private fun tableAt(lines: List<String>, at: Int, atEnd: Boolean): Pair<List<String>, List<MdBlock.Align>>? {
+        val line = lines[at]
+        if (!line.contains('|')) return null
+        val next = lines.getOrNull(at + 1) ?: return null
+        val header = cells(line)
+        if (isSeparator(next)) {
+            val sep = cells(next)
+            if (sep.size == header.size) return header to sep.map { align(it) }
+            // Fewer cells on the source's last line: the separator is still being written.
+            if (!(atEnd && at + 2 == lines.size && sep.size < header.size && header.size > 1)) return null
+        }
+        // The separator is the source's last line and still coming: the header shows as the table it starts.
+        val streaming = atEnd && at + 2 == lines.size && next.trim().isNotEmpty() && next.contains('|') &&
+            next.contains('-') && partialSeparator.matches(next)
+        if (streaming && header.size > 1) return header to header.map { MdBlock.Align.Start }
+        return null
+    }
+
+    private fun blocks(lines: List<String>, atEnd: Boolean): List<MdBlock> {
+        val out = ArrayList<MdBlock>()
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i]
+            val t = line.trim()
+            if (t.isEmpty()) {
+                i += 1
+                continue
+            }
+            // Fenced code: everything up to a closing fence of the same mark, at least as long.
+            fence.matchEntire(t)?.let { m ->
+                val mark = m.groupValues[1]
+                val code = ArrayList<String>()
+                val indent = indentOf(line)
+                var j = i + 1
+                var closed = false
+                while (j < lines.size) {
+                    val c = lines[j].trim()
+                    if (c.length >= mark.length && c.all { it == mark[0] }) {
+                        closed = true
+                        break
+                    }
+                    // A fence inside a list keeps its lines' own indent past the fence's.
+                    val raw = lines[j]
+                    code.add(if (indent > 0 && indentOf(raw) >= indent) raw.drop(dropFor(raw, indent)) else raw)
+                    j += 1
+                }
+                out.add(MdBlock.Code(code.joinToString("\n"), m.groupValues[2], open = !closed))
+                i = if (closed) j + 1 else lines.size
+                return@let
+            } ?: run {
+                heading.matchEntire(t)?.let { m ->
+                    out.add(MdBlock.Heading(m.groupValues[1].length, m.groupValues[2]))
+                    i += 1
+                    return@run
+                }
+                if (rule.matches(t)) {
+                    out.add(MdBlock.Rule)
+                    i += 1
+                    return@run
+                }
+                tableAt(lines, i, atEnd)?.let { (header, align) ->
+                    val rows = ArrayList<List<String>>()
+                    var j = i + 2
+                    while (j < lines.size && lines[j].contains('|') && lines[j].trim().isNotEmpty()) {
+                        val row = cells(lines[j])
+                        rows.add(header.indices.map { row.getOrNull(it) ?: "" })
+                        j += 1
+                    }
+                    out.add(MdBlock.Table(header, align, rows))
+                    i = j
+                    return@run
+                }
+                if (t.startsWith(">")) {
+                    val quoted = ArrayList<String>()
+                    var j = i
+                    while (j < lines.size && lines[j].trim().startsWith(">")) {
+                        val q = lines[j].trim().removePrefix(">")
+                        quoted.add(if (q.startsWith(" ")) q.substring(1) else q)
+                        j += 1
+                    }
+                    out.add(MdBlock.Quote(blocks(quoted, atEnd && j == lines.size)))
+                    i = j
+                    return@run
+                }
+                if (listItem.matches(line) || (emptyItem.matches(line) && i == lines.size - 1 && atEnd)) {
+                    i = list(lines, i, atEnd, out)
+                    return@run
+                }
+                // A paragraph: the lines up to a blank one or the start of another block, breaks kept.
+                val para = ArrayList<String>()
+                var j = i
+                while (j < lines.size && (j == i || !startsBlock(lines, j, atEnd))) {
+                    para.add(lines[j].trim())
+                    j += 1
+                }
+                out.add(MdBlock.Paragraph(para.joinToString("\n")))
+                i = j
+            }
+        }
+        return out
+    }
+
+    /** How many characters of [line] make [indent] columns of its leading space. */
+    private fun dropFor(line: String, indent: Int): Int {
+        var cols = 0
+        var n = 0
+        while (n < line.length && cols < indent) {
+            cols += if (line[n] == '\t') 4 else 1
+            n += 1
+        }
+        return n
+    }
+
+    /**
+     * One list from [start]: items at its indent, each with the lines indented deeper (or a lazy
+     * continuation of its text) parsed as its own blocks. Returns the line after the list.
+     */
+    private fun list(lines: List<String>, start: Int, atEnd: Boolean, out: MutableList<MdBlock>): Int {
+        val first = listItem.matchEntire(lines[start]) ?: emptyItem.matchEntire(lines[start])!!
+        val base = indentOf(lines[start])
+        val ordered = first.groupValues[2][0].isDigit()
+        val number = if (ordered) first.groupValues[2].dropLast(1).toIntOrNull() ?: 1 else 1
+        val items = ArrayList<MdBlock.Item>()
+        var i = start
+        while (i < lines.size) {
+            val m = listItem.matchEntire(lines[i]) ?: (if (atEnd && i == lines.size - 1) emptyItem.matchEntire(lines[i]) else null) ?: break
+            val indent = indentOf(lines[i])
+            if (indent < base || indent > base + 1) break
+            // A switch between numbers and bullets at the same indent starts another list.
+            if (m.groupValues[2][0].isDigit() != ordered) break
+            val text = if (m.groupValues.size > 3) m.groupValues[3] else ""
+            val body = ArrayList<String>()
+            body.add(text)
+            // What belongs to this item: deeper lines, and blank lines followed by a deeper one.
+            val inner = indent + 2
+            var j = i + 1
+            var openFence: Char? = null
+            var deepSeen = false
+            while (j < lines.size) {
+                val l = lines[j]
+                val lt = l.trim()
+                if (openFence != null) {
+                    body.add(l.drop(dropFor(l, inner)))
+                    if (lt.length >= 3 && lt.all { it == openFence }) openFence = null
+                    j += 1
+                    continue
+                }
+                if (lt.isEmpty()) {
+                    val next = (j + 1 until lines.size).firstOrNull { lines[it].trim().isNotEmpty() }
+                    if (next != null && indentOf(lines[next]) >= inner) {
+                        body.add("")
+                        deepSeen = true
+                        j += 1
+                        continue
+                    }
+                    break
+                }
+                val deeper = indentOf(l) >= inner
+                // A line under the item's text that starts nothing new continues it.
+                val lazy = !deeper && !deepSeen && !startsBlock(lines, j, atEnd)
+                if (!deeper && !lazy) break
+                if (deeper) deepSeen = true
+                fence.matchEntire(lt)?.let { openFence = it.groupValues[1][0] }
+                body.add(if (deeper) l.drop(dropFor(l, inner)) else lt)
+                j += 1
+            }
+            val nested = blocks(body, atEnd && j == lines.size)
+            val lead = nested.firstOrNull() as? MdBlock.Paragraph
+            items.add(
+                if (lead != null && text.isNotBlank()) MdBlock.Item(lead.text, nested.drop(1))
+                else MdBlock.Item("", nested),
+            )
+            i = j
+            // Blank lines between two items of this list keep it one list.
+            if (i < lines.size && lines[i].trim().isEmpty()) {
+                val next = (i until lines.size).firstOrNull { lines[it].trim().isNotEmpty() } ?: break
+                val nm = listItem.matchEntire(lines[next]) ?: break
+                if (indentOf(lines[next]) !in base..base + 1 || nm.groupValues[2][0].isDigit() != ordered) break
+                i = next
+            }
+        }
+        out.add(MdBlock.ListBlock(ordered, number, items))
+        return i
+    }
+
+    /**
+     * How wide each column wants to be, in characters on one line: its longest cell, a CJK
+     * character or an emoji counting as two (ChatMarkdown.swift `tableColumnWidths`).
+     */
+    fun columnWidths(table: MdBlock.Table): List<Int> = table.header.indices.map { index ->
+        (listOf(table.header) + table.rows).maxOf { row -> width(row.getOrNull(index) ?: "") }
+    }
+
+    fun width(text: String): Int {
+        var n = 0
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            n += if (cp >= 0x2E80) 2 else 1
+            i += Character.charCount(cp)
+        }
+        return n
+    }
+}

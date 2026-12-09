@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The agent chat's model and permission, background work and delegations; the web panel's words (src/web/messages.ts chat.*). -->
+<resources>
+    <string name="chat_model">Model</string>
+    <string name="chat_model_default">default model</string>
+    <string name="chat_model_haiku">haiku · fast</string>
+    <string name="chat_model_sonnet">sonnet</string>
+    <string name="chat_model_opus">opus · strong</string>
+    <string name="chat_model_fable">fable · strongest</string>
+    <string name="chat_runtime_model_title">Runtime and model tier (full context)</string>
+    <string name="chat_model_title">Model (next message)</string>
+    <string name="chat_perm_title">Permission</string>
+    <string name="chat_perm_read">🔒 ask before changes</string>
+    <string name="chat_perm_edit">✏️ edit files</string>
+    <string name="chat_perm_all">⚡ all permissions</string>
+    <string name="chat_perm_team">The team\'s permission for this member (Orders › Settings › Team): orders and delegations use it too</string>
+    <string name="chat_perm_team_failed">The team\'s permission was not changed: %1$s</string>
+    <string name="model_tier_basic">Basic</string>
+    <string name="model_tier_junior">Junior</string>
+    <string name="model_tier_intermediate">Intermediate</string>
+    <string name="model_tier_advanced">Advanced</string>
+    <string name="chat_queued"> (+%1$d queued)</string>
+    <string name="chat_background_run">Started by a background event</string>
+    <string name="chat_background_reply">A background job reported back; the agent is replying…</string>
+    <string name="chat_jobs">Background jobs</string>
+    <string name="chat_jobs_count">%1$d in background</string>
+    <string name="chat_jobs_kind_bash">Command</string>
+    <string name="chat_jobs_kind_monitor">Monitor</string>
+    <string name="chat_jobs_kind_agent">Agent</string>
+    <string name="chat_jobs_kind_other">Job</string>
+    <string name="chat_jobs_status_running">Running</string>
+    <string name="chat_jobs_status_completed">Finished</string>
+    <string name="chat_jobs_status_failed">Failed</string>
+    <string name="chat_jobs_status_stopped">Stopped</string>
+    <string name="chat_step_background">Running in background</string>
+    <string name="chat_step_stopped">Stopped</string>
+    <string name="chat_tool_monitor">Monitor</string>
+    <string name="chat_refused">⛔ %1$s was refused for lack of permission</string>
+    <string name="chat_grant_retry">Grant and retry</string>
+    <string name="chat_retry_message">I have granted more permissions. Please finish the step that was refused for lack of permission.</string>
+</resources>

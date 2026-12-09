@@ -162,6 +162,8 @@ internal sealed class HubDest {
     data object Capabilities : HubDest()
     data class Inbox(val item: InboxThread) : HubDest()
     data class Agent(val key: String) : HubDest()
+    /** A delegation opened from the chat of the agent [agentKey]. */
+    data class Delegation(val agentKey: String, val id: Long) : HubDest()
     /** An app's details in the App Store. */
     data class StoreApp(val name: String) : HubDest()
     /** A page of Settings → Gateway. */

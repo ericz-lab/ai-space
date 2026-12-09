@@ -79,6 +79,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Description
@@ -298,6 +299,8 @@ internal fun ToolRow(step: ChatStep) {
         ChatStepState.Failed -> stringResource(R.string.chat_step_failed)
         ChatStepState.Incomplete -> stringResource(R.string.chat_step_incomplete)
         ChatStepState.Running -> stringResource(R.string.chat_step_running)
+        ChatStepState.Background -> stringResource(R.string.chat_step_background)
+        ChatStepState.Stopped -> stringResource(R.string.chat_step_stopped)
         else -> null
     }
     // `.chat-tool-row`: a 26 px line, glyph, title, dot and the call's first line; an open call's
@@ -322,6 +325,7 @@ internal fun ToolRow(step: ChatStep) {
                 val dot = when (step.state) {
                     ChatStepState.Failed -> ThemeTokens.danger
                     ChatStepState.Succeeded -> ThemeTokens.success
+                    ChatStepState.Background -> ThemeTokens.link
                     else -> lead.copy(alpha = lead.alpha * 0.6f)
                 }
                 Box(Modifier.padding(horizontal = 8.dp).size(3.dp).clip(CircleShape).background(dot))
@@ -336,6 +340,7 @@ internal fun ToolRow(step: ChatStep) {
                     color = when {
                         failed -> ThemeTokens.danger
                         step.state == ChatStepState.Incomplete -> lead.copy(alpha = lead.alpha * 0.8f)
+                        step.state == ChatStepState.Background -> ThemeTokens.link
                         else -> lead
                     },
                 )
@@ -389,6 +394,7 @@ internal fun toolTitle(variant: ToolVariant, name: String): String = when (varia
     ToolVariant.Code -> stringResource(R.string.chat_tool_code)
     ToolVariant.Task -> stringResource(R.string.chat_tool_task)
     ToolVariant.Plan -> stringResource(R.string.chat_tool_plan)
+    ToolVariant.Monitor -> stringResource(R.string.chat_tool_monitor)
     ToolVariant.Other -> ChatTools.title(name)
 }
 
@@ -401,6 +407,7 @@ internal fun toolIcon(variant: ToolVariant): ImageVector = when (variant) {
     ToolVariant.Code -> Icons.Outlined.Code
     ToolVariant.Task -> Icons.Outlined.AutoAwesome
     ToolVariant.Plan -> Icons.Outlined.Checklist
+    ToolVariant.Monitor -> Icons.Outlined.MonitorHeart
     ToolVariant.Other -> Icons.Outlined.Settings
 }
 
@@ -628,6 +635,7 @@ internal fun SteerLine(text: String, pending: Boolean = false, who: String? = nu
 internal fun activityText(activity: ChatActivity): String = when (activity) {
     is ChatActivity.Starting -> stringResource(R.string.chat_starting)
     is ChatActivity.Reconnecting -> stringResource(R.string.chat_reconnecting)
+    is ChatActivity.Background -> stringResource(R.string.chat_background_reply)
     is ChatActivity.Thinking ->
         if (activity.model.isEmpty()) stringResource(R.string.chat_thinking) else stringResource(R.string.chat_thinking_model, activity.model)
     is ChatActivity.Running -> stringResource(R.string.chat_running, activity.tool)
@@ -660,7 +668,7 @@ internal fun StepList(
                 val words = text(step.text)
                 if (words.isNotBlank()) {
                     if (DelegationRules.parseResultHeader(words) != null) DelegationResultCard(words)
-                    else RichText(words, t.text, ThemeTokens.link)
+                    else MarkdownText(words, t.text)
                 }
             }
             ChatStepKind.Approval -> {
@@ -710,7 +718,7 @@ internal fun Fold(label: String, text: String, markdown: Boolean = false, initia
             if (!open && first.isNotEmpty()) Text(first, fontSize = 12.sp, color = t.secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         }
         if (open) {
-            if (markdown) RichText(text, t.text, ThemeTokens.link)
+            if (markdown) MarkdownText(text, t.text)
             else Text(text, fontSize = 12.sp, lineHeight = 17.sp, color = t.text)
         }
     }
@@ -852,6 +860,6 @@ internal fun DelegationResultCard(text: String) {
                 head?.third?.let { delegationStateText(it) } ?: "", head?.third?.let { delegationStateColor(it) } ?: t.secondaryText,
             )
         }
-        if (open) RichText(body, t.text, ThemeTokens.link)
+        if (open) MarkdownText(body, t.text)
     }
 }

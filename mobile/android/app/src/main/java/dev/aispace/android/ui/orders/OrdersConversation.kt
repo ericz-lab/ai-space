@@ -356,7 +356,7 @@ private fun HistoryMessage(m: ChatStored, known: List<DelegationView>, fetch: su
     if (m.role == "user") return UserLine(m.text ?: "")
     if (m.steps.isEmpty()) {
         val words = OrdersStatus.strip(m.text ?: "")
-        if (words.isNotBlank()) RichText(words, t.text, ThemeTokens.link)
+        if (words.isNotBlank()) dev.aispace.android.ui.hub.MarkdownText(words, t.text)
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -463,20 +463,6 @@ internal fun DelegationScreen(desk: OrdersDesk, topicId: Long, id: Long) {
             }
         }
     }
-    val all = d.notes.filter { it.kind == "say" }
-    val brief = d.notes.firstOrNull { it.kind == "brief" }
-    val stop = d.notes.firstOrNull { it.kind == "stop" }
-    val result = d.notes.lastOrNull { it.kind == "result" }
-    val messages = conv.messages
-    val history = if (run.live) OrdersRules.historyBeforeRun(messages ?: emptyList(), run.message) else messages ?: emptyList()
-    val steers = if (run.live) run.steps.filter { it.kind == ChatStepKind.Steer }.map { it.text } else emptyList()
-    val says = OrdersRules.missingSays(all, history.filter { it.role == "user" }.map { it.text ?: "" } + steers + listOfNotNull(if (run.live) run.message else null))
-    val fallback = messages != null && history.isEmpty() && !run.live
-    val sayAt = if (run.live) -1 else if (history.lastOrNull()?.role == "ai") history.size - 1 else history.size
-    val waits = run.steps.any { it.kind == ChatStepKind.Approval && it.state == ChatStepState.Waiting }
-    val addedBy = stringResource(R.string.orders_dlg_addedBy, delegator).trimEnd(' ', '·')
-    val you = stringResource(R.string.chat_you)
-    val briefFrom = stringResource(R.string.orders_dlg_briefFrom, delegator)
     Column(Modifier.fillMaxSize()) {
         OrdersHead(onBack = { desk.back() }, actions = {
             Text(
@@ -494,6 +480,52 @@ internal fun DelegationScreen(desk: OrdersDesk, topicId: Long, id: Long) {
                 }
             }
         }
+        DelegateThread(store.api, d, conv, name, delegator, stopping, stopIt, err) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.orders_delegationEnded), fontSize = 13.sp, color = t.secondaryText)
+                Text(
+                    stringResource(R.string.orders_backToTopic), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = ThemeTokens.link,
+                    modifier = Modifier.clickable { desk.replace(OrdersScreen.Topic(topic.id)) },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * A delegation's conversation under its head, shared by Orders and the agent chat: the delegate's
+ * transcript with the brief as the delegator's message, its running turn followed (approvals answered
+ * on the delegate's run, Stop stopping the delegation), the added messages and how they fared, the
+ * stop, the held result; while it runs a line can be added. [ended] is drawn once it has ended.
+ */
+@Composable
+internal fun ColumnScope.DelegateThread(
+    api: dev.aispace.android.core.SpaceApi,
+    d: DelegationView,
+    conv: DelegateConversation,
+    name: String,
+    delegator: String,
+    stopping: Boolean,
+    stopIt: () -> Unit,
+    err: String?,
+    ended: @Composable () -> Unit,
+) {
+    val t = AiTheme.tokens
+    val run = conv.run
+    val all = d.notes.filter { it.kind == "say" }
+    val brief = d.notes.firstOrNull { it.kind == "brief" }
+    val stop = d.notes.firstOrNull { it.kind == "stop" }
+    val result = d.notes.lastOrNull { it.kind == "result" }
+    val messages = conv.messages
+    val history = if (run.live) OrdersRules.historyBeforeRun(messages ?: emptyList(), run.message) else messages ?: emptyList()
+    val steers = if (run.live) run.steps.filter { it.kind == ChatStepKind.Steer }.map { it.text } else emptyList()
+    val says = OrdersRules.missingSays(all, history.filter { it.role == "user" }.map { it.text ?: "" } + steers + listOfNotNull(if (run.live) run.message else null))
+    val fallback = messages != null && history.isEmpty() && !run.live
+    val sayAt = if (run.live) -1 else if (history.lastOrNull()?.role == "ai") history.size - 1 else history.size
+    val waits = run.steps.any { it.kind == ChatStepKind.Approval && it.state == ChatStepState.Waiting }
+    val addedBy = stringResource(R.string.orders_dlg_addedBy, delegator).trimEnd(' ', '·')
+    val you = stringResource(R.string.chat_you)
+    val briefFrom = stringResource(R.string.orders_dlg_briefFrom, delegator)
         @Composable
         fun Added() {
             for (n in says) PersonBubble(n.text, note = addedBy, fate = sayFate(n))
@@ -516,14 +548,14 @@ internal fun DelegationScreen(desk: OrdersDesk, topicId: Long, id: Long) {
                     if (m.role == "user") {
                         val b = OrdersRules.parseBrief(m.text ?: "")
                         if (b != null) PersonBubble(b.text, from = briefFrom) else UserLine(m.text ?: "")
-                    } else HistoryMessage(m, emptyList(), { did -> store.api.delegation(did) }, {})
+                    } else HistoryMessage(m, emptyList(), { did -> api.delegation(did) }, {})
                 }
             }
             if (messages != null && !fallback && sayAt == history.size) item(key = "say-end") { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { Added() } }
             if (fallback) {
                 brief?.let { b -> item { PersonBubble(b.text, from = briefFrom) } }
                 item { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { Added() } }
-                result?.let { r -> item { RichText(r.text, t.text, ThemeTokens.link) } }
+                result?.let { r -> item { dev.aispace.android.ui.hub.MarkdownText(r.text, t.text) } }
                 if (conv.unread) item { Quiet(stringResource(R.string.orders_dlg_noTranscript)) }
             }
             if (run.live) {
@@ -555,18 +587,12 @@ internal fun DelegationScreen(desk: OrdersDesk, topicId: Long, id: Long) {
             if (d.delivered == "held") item { Quiet(stringResource(R.string.dlg_held)) }
         }
         if (d.ended) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.orders_delegationEnded), fontSize = 13.sp, color = t.secondaryText)
-                Text(
-                    stringResource(R.string.orders_backToTopic), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = ThemeTokens.link,
-                    modifier = Modifier.clickable { desk.replace(OrdersScreen.Topic(topic.id)) },
-                )
-            }
+            ended()
         } else if (d.to.runId != null) {
             SayBox(run, d.id)
         }
-    }
 }
+
 
 /** One line for the delegate, added to its running turn through the run's own steer route. */
 @Composable
