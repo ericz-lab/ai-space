@@ -491,7 +491,8 @@ Four other tools were read for the shape, no code taken:
   the session works in the same sub-directory of it.
 - **The real Claude CLI and `.env`**: the Server no longer adds a project's `.env` to the agent's
   environment. A runtime that reads a `.env` in its own working directory by itself (a Bun program
-  does) would still see it; the tests run the stand-in with `--no-env-file` for that reason.
+  does) would still see it; the tests run the stand-in with an empty `--env-file` for that reason
+  (`withoutDotenv` in `src/space/agents/testing-chat.ts`; Bun 1.3.0 ignores `--no-env-file`).
 
 ## For the parts that follow
 

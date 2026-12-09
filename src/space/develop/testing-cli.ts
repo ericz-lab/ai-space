@@ -2,6 +2,7 @@ import { mkdirSync, realpathSync } from "node:fs";
 import { appendFile, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { NO_DOTENV } from "../agents/testing-chat.ts";
 import { claudeProjectDir } from "../runtimes/transcripts.ts";
 
 /**
@@ -21,7 +22,7 @@ import { claudeProjectDir } from "../runtimes/transcripts.ts";
 
 /** The stand-in's command line, for a runtime's `bin` (Bun without reading a `.env`, as the real CLI would not). */
 export function standinCliBin(which: "claude" | "codex"): string[] {
-  return [process.execPath, "--no-env-file", import.meta.path, which];
+  return [process.execPath, NO_DOTENV, import.meta.path, which];
 }
 
 async function main(): Promise<void> {

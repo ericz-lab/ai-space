@@ -7,7 +7,7 @@ import { claudeHistory } from "../../web/develop-transcript/testing-streams.ts";
 import { createAgentRoutes } from "../agents/api.ts";
 import { RunRegistry } from "../agents/runs.ts";
 import { SessionStore } from "../agents/sessions.ts";
-import { fakeChatBin } from "../agents/testing-chat.ts";
+import { fakeChatBin, withoutDotenv } from "../agents/testing-chat.ts";
 import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import { RuntimeRegistry } from "../runtimes/registry.ts";
@@ -76,7 +76,7 @@ describe("routes", () => {
     const ws = workspacePaths(home);
     project = join(root, "code", "notes");
     await mkdir(project, { recursive: true });
-    const runtimes = new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: (([bun, ...rest]) => [bun!, "--no-env-file", ...rest])(fakeChatBin("echo")), chatArgs: [] }] });
+    const runtimes = new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: withoutDotenv(fakeChatBin("echo")), chatArgs: [] }] });
     develop = new DevelopService({ store: new DevelopStore(db), runs, worktrees: { add: async () => { throw new Error("no worktrees here"); }, get: () => undefined } });
     const routes = { ...createAgentRoutes({ ws, registry: new AppRegistry(), layout: new LayoutStore(db), sessions, runtimes, runs, defaultModel: "sonnet", home, develop }), ...createDevelopRoutes({ service: develop, claudeHome: home }) };
     server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes });

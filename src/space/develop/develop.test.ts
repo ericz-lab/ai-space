@@ -6,7 +6,7 @@ import { join, relative } from "node:path";
 import { createAgentRoutes } from "../agents/api.ts";
 import { RunRegistry } from "../agents/runs.ts";
 import { SessionStore } from "../agents/sessions.ts";
-import { fakeChatBin } from "../agents/testing-chat.ts";
+import { fakeChatBin, withoutDotenv } from "../agents/testing-chat.ts";
 import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import { RuntimeRegistry } from "../runtimes/registry.ts";
@@ -37,10 +37,13 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
 }
 
 /**
- * The stand-in is a Bun script, and Bun reads a `.env` in the directory it starts in by itself; the
- * real CLI is not asked to. Without that the stand-in shows only what the Server gave it.
+ * What the stand-in said in a chat stream: its assistant text, read out of the stream's JSON (where a
+ * Windows path's backslashes are escaped).
  */
-const noDotenv = ([bun, ...rest]: string[]) => [bun!, "--no-env-file", ...rest];
+function said(stream: string): string {
+  const events = stream.split("\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)) as { type: string; message?: { content: { text?: string }[] } });
+  return events.flatMap((e) => (e.type === "assistant" ? (e.message?.content ?? []).map((c) => c.text ?? "") : [])).join("\n");
+}
 
 describe("rules", () => {
   test("a session's state: its running run, else how its last turn ended; done only while unread", () => {
@@ -132,7 +135,7 @@ describe("projects, sessions and the Developer's turns", () => {
     const registry = new AppRegistry();
     const { loadManifest } = await import("../scheduler/manifest.ts");
     await registry.set(await loadManifest(appDir));
-    const runtimes = new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: noDotenv(fakeChatBin("echo")), chatArgs: [] }] });
+    const runtimes = new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: withoutDotenv(fakeChatBin("echo")), chatArgs: [] }] });
     worktrees = new WorktreeService({ store: new WorktreeStore(db), home: ws.home });
     develop = new DevelopService({
       store: new DevelopStore(db),
@@ -219,9 +222,9 @@ describe("projects, sessions and the Developer's turns", () => {
     expect((await chat("space/developer", { message: "hello", develop: 999 })).status).toBe(404);
     const first = await chat("space/developer", { message: "env DEV_PROJECT_SECRET", develop: checkout.id });
     expect(first.status).toBe(200);
-    expect(first.text).toContain("DEV_PROJECT_SECRET=<unset>");
-    expect(first.text).toContain(`cwd=${project}`);
-    expect(first.text).toContain("prompt=You are the Developer of an ai-space");
+    expect(said(first.text)).toContain("DEV_PROJECT_SECRET=<unset>");
+    expect(said(first.text)).toContain(`cwd=${project}`);
+    expect(said(first.text)).toContain("prompt=You are the Developer of an ai-space");
     const s = await settled(checkout.id);
     expect(s).toMatchObject({ sid: "cafe0001-0000-4000-8000-000000000000", title: "env DEV_PROJECT_SECRET", runtime: "claude", state: "done", unread: true });
     // The chat session row carries the directory, so the transcript and the index read it there.
@@ -230,8 +233,8 @@ describe("projects, sessions and the Developer's turns", () => {
     expect((await call<{ session: SessionView }>("PATCH", `/api/develop/sessions/${checkout.id}`, { read: true })).body.session).toMatchObject({ unread: false, state: "idle" });
     // The next turn continues the session's conversation, in the same directory, whatever the body says.
     const next = await chat("space/developer", { message: "again", develop: checkout.id });
-    expect(next.text).toContain("--resume");
-    expect(next.text).toContain(`cwd=${project}`);
+    expect(said(next.text)).toContain("--resume");
+    expect(said(next.text)).toContain(`cwd=${project}`);
     expect((await chat("space/developer", { message: "x", develop: checkout.id, sessionId: "deadbeef-0000-4000-8000-000000000000" })).status).toBe(400);
     const after = await settled(checkout.id);
     expect(after.sid).toBe("cafe0002-0000-4000-8000-000000000000");
@@ -239,7 +242,7 @@ describe("projects, sessions and the Developer's turns", () => {
     expect(sessions.cwdOf(DEVELOPER_ID, after.sid!)).toBe(project);
     // The worktree session runs in the worktree.
     const wt = await chat("space/developer", { message: "where", develop: worktree.id });
-    expect(wt.text).toContain(`cwd=${worktree.cwd}`);
+    expect(said(wt.text)).toContain(`cwd=${worktree.cwd}`);
     await settled(worktree.id);
   });
 
@@ -256,9 +259,9 @@ describe("projects, sessions and the Developer's turns", () => {
   test("every other agent runs as before: its own directory, its own .env, no directory on its session", async () => {
     const r = await chat("notes/librarian", { message: "env APP_OWN_SETTING", develop: checkout.id });
     expect(r.status).toBe(200);
-    expect(r.text).toContain("APP_OWN_SETTING=kept");
-    expect(r.text).toContain(`cwd=${await realpath(appDir)}`);
-    expect(r.text).not.toContain("You are the Developer");
+    expect(said(r.text)).toContain("APP_OWN_SETTING=kept");
+    expect(said(r.text)).toContain(`cwd=${await realpath(appDir)}`);
+    expect(said(r.text)).not.toContain("You are the Developer");
     const sid = /"session_id":"([^"]+)"/.exec(r.text)?.[1] ?? "cafe0001-0000-4000-8000-000000000000";
     for (let i = 0; i < 50 && !sessions.get("notes/librarian", sid); i++) await Bun.sleep(20);
     expect(sessions.get("notes/librarian", sid)).toMatchObject({ title: "env APP_OWN_SETTING" });

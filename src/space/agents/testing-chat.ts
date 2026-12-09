@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 /**
  * Stand-ins for the claude CLI (`-p --output-format stream-json`) in the agents tests, kept in the
  * repository rather than written into each test's scratch directory.
@@ -10,6 +12,16 @@
  *            `finished` to `file` once the parts are out
  */
 export const fakeChatBin = (which: "echo" | "parts"): string[] => [process.execPath, import.meta.path, which];
+
+/**
+ * Bun's flag that keeps a stand-in from reading the `.env` of the directory it starts in, as the real
+ * CLI (not a Bun program) would not: a file given with `--env-file` replaces the default ones, and
+ * this one is empty. Not `--no-env-file`, which Bun 1.3.0 (the version CI runs) ignores.
+ */
+export const NO_DOTENV = `--env-file=${join(import.meta.dir, "testing-no.env")}`;
+
+/** A stand-in's command line (`fakeChatBin`, `standinCliBin`) that does not read a `.env`. */
+export const withoutDotenv = ([bun, ...rest]: string[]): string[] => [bun!, NO_DOTENV, ...rest];
 
 const out = (o: unknown) => console.log(JSON.stringify(o));
 

@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { createAgentRoutes } from "../agents/api.ts";
 import { RunRegistry } from "../agents/runs.ts";
 import { SessionStore } from "../agents/sessions.ts";
-import { fakeChatBin } from "../agents/testing-chat.ts";
+import { fakeChatBin, withoutDotenv } from "../agents/testing-chat.ts";
 import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import { chatArgs } from "../runtimes/claude-code.ts";
@@ -391,7 +391,7 @@ describe("the routes", () => {
     home = join(root, "home");
     project = await repo("routes");
     const ws = workspacePaths(home);
-    const runtimes = new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: (([bun, ...rest]) => [bun!, "--no-env-file", ...rest])(fakeChatBin("echo")), chatArgs: [] }] });
+    const runtimes = new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: withoutDotenv(fakeChatBin("echo")), chatArgs: [] }] });
     // A run named in `running` reads as running, as the registry's would while a turn goes on.
     const runsPort = { get: (id: string) => (running.has(id) ? { status: "running" as const } : runs.get(id)) } as unknown as RunRegistry;
     rewind = new RewindService({ store, rewinds: new RewindStore(db), runs: runsPort, runtimeKind: (n) => runtimes.get(n)?.kind, claudeHome: home });
