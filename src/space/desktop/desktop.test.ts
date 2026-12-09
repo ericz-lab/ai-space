@@ -17,7 +17,7 @@ import { DesktopStore } from "./store.ts";
 
 const FAKE = [process.execPath, join(import.meta.dir, "fake_helper.ts")];
 // No relock grace here: a socket closed without `bye` locks at once, as every close did before the grace; the grace has its own tests.
-const CONFIG: DesktopConfig = { enabled: true, modes: ["video", "pictures"], maxWidth: 1920, widthCap: null, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 0, maxSessions: 2, unlock: false, relockGraceMs: 0, sources: ["displays", "windows"], udp: false, stun: [] };
+const CONFIG: DesktopConfig = { enabled: true, modes: ["video", "pictures"], maxWidth: 1920, widthCap: null, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 0, maxSessions: 2, unlock: false, relockGraceMs: 0, sources: ["displays", "windows"], udp: false, stun: [], virtual: false, virtualSize: { width: 1920, height: 1080 } };
 const PROBE = { capture: true, source: "portal" as const, encoder: "x264enc", missing: [] };
 /** A Mac's helper: it lists and switches sources. */
 const MAC_PROBE = { capture: true, source: "screencapturekit" as const, encoder: "videotoolbox", missing: [], sources: true, program: "AI Space Screen" };
@@ -121,7 +121,7 @@ const wsUrl = (base: string, path: string, ticket: string) => `${base.replace(/^
 describe("config and protocol", () => {
   test("off by default, with safe defaults", () => {
     const { config, warnings } = loadDesktopConfig({});
-    expect(config).toEqual({ enabled: false, modes: ["video", "pictures"], maxWidth: 1920, widthCap: null, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 30 * 60_000, maxSessions: 2, unlock: false, relockGraceMs: 30_000, sources: ["displays", "windows"], udp: false, stun: [] });
+    expect(config).toEqual({ enabled: false, modes: ["video", "pictures"], maxWidth: 1920, widthCap: null, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 30 * 60_000, maxSessions: 2, unlock: false, relockGraceMs: 30_000, sources: ["displays", "windows"], udp: false, stun: [], virtual: false, virtualSize: { width: 1920, height: 1080 } });
     expect(loadDesktopConfig({ SPACE_DESKTOP_UNLOCK: "1" }).config.unlock).toBe(true);
     expect(warnings).toEqual([]);
   });
@@ -152,6 +152,22 @@ describe("config and protocol", () => {
     expect(bad.config.stun).toEqual([]);
     expect(bad.warnings.join()).toContain("SPACE_DESKTOP_STUN");
     expect(loadDesktopConfig({ SPACE_DESKTOP_STUN: "stun:a,stun:b,stun:c,stun:d,stun:e" }).config.stun).toEqual([]);
+  });
+
+  test("the virtual screen: Linux only, its size bounded, unlocking ignored with it", () => {
+    expect(loadDesktopConfig({ SPACE_DESKTOP_VIRTUAL: "1", SPACE_DESKTOP_VIRTUAL_SIZE: "2560x1440" }, "linux")).toMatchObject({ config: { virtual: true, virtualSize: { width: 2560, height: 1440 } }, warnings: [] });
+    const mac = loadDesktopConfig({ SPACE_DESKTOP_VIRTUAL: "1" }, "darwin");
+    expect(mac.config.virtual).toBe(false);
+    expect(mac.warnings.join()).toContain("SPACE_DESKTOP_VIRTUAL is Linux only");
+    for (const bad of ["big", "1920", "100x100", "9000x1080", "1921x1080"]) {
+      const r = loadDesktopConfig({ SPACE_DESKTOP_VIRTUAL: "1", SPACE_DESKTOP_VIRTUAL_SIZE: bad }, "linux");
+      expect(r.config.virtualSize).toEqual({ width: 1920, height: 1080 });
+      expect(r.warnings.join()).toContain("SPACE_DESKTOP_VIRTUAL_SIZE");
+    }
+    expect(loadDesktopConfig({ SPACE_DESKTOP_VIRTUAL_SIZE: "1280 × 800" }, "linux").config.virtualSize).toEqual({ width: 1280, height: 800 });
+    const unlock = loadDesktopConfig({ SPACE_DESKTOP_VIRTUAL: "1", SPACE_DESKTOP_UNLOCK: "1" }, "linux");
+    expect(unlock.config.unlock).toBe(false);
+    expect(unlock.warnings.join()).toContain("SPACE_DESKTOP_UNLOCK is ignored");
   });
 
   test("the sources a viewer may pick", () => {
@@ -624,6 +640,49 @@ describe("a locked screen, paste and the bitrate", () => {
       expect(linux.service.status().lockable).toBe(true);
     } finally {
       linux.stop();
+    }
+  });
+
+  test("a virtual screen: brought up before the helper, which captures it through Mutter; no lock read, unlocked or locked", async () => {
+    writeFileSync(logFile, "");
+    // A screen lock that would refuse (locked, unlocking on): a virtual screen never asks it.
+    const fake = fakeScreen({ locked: true });
+    let ensured = 0;
+    const virtual = { ensure: async () => (ensured++, { ok: true as const, started: ensured === 1 }) };
+    const h = host(logFile, dir, { screen: fake.screen, virtual, probe: { capture: true, source: "virtual", encoder: "x264enc", missing: [] }, config: { virtual: true, unlock: true } });
+    try {
+      expect(await j(await fetch(`${h.base}/api/desktop`))).toMatchObject({ enabled: true, source: "virtual", locked: null, unlock: false, lockable: false });
+      const { v } = await h.open();
+      expect(await v.until(() => v.controls.find((c) => c.type === "ready"), "ready")).toMatchObject({ unlocked: false, input: true });
+      expect(ensured).toBe(1);
+      const args = logLines(logFile).find((l) => l.type === "args")!.args as string[];
+      expect(args.slice(args.indexOf("--source"), args.indexOf("--source") + 2)).toEqual(["--source", "mutter"]);
+      // Nothing to lock: the viewer's lock is ignored and the session goes on.
+      v.send({ type: "lock" });
+      await Bun.sleep(100);
+      expect(h.service.list()).toHaveLength(1);
+      v.send({ type: "bye" });
+      v.ws.close();
+      await v.closed;
+      await Bun.sleep(50);
+      expect(fake.calls).toEqual([]);
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a virtual screen that cannot come up ends the session with its reason, and no helper starts", async () => {
+    writeFileSync(logFile, "");
+    const error = "this machine has a real GNOME session for this user; turn SPACE_DESKTOP_VIRTUAL off";
+    const virtual = { ensure: async () => ({ ok: false as const, error }) };
+    const h = host(logFile, dir, { virtual, probe: { capture: true, source: "virtual", encoder: "x264enc", missing: [] }, config: { virtual: true } });
+    try {
+      const { v } = await h.open();
+      expect((await v.closed).reason).toBe(error.slice(0, 120));
+      expect(v.controls).toContainEqual({ type: "error", error });
+      expect(helperStarted()).toBe(false);
+    } finally {
+      h.stop();
     }
   });
 

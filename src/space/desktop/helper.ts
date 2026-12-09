@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { resolveHome } from "../workspace.ts";
 import { macHelperPath, probeMac } from "./macos.ts";
+import { GNOME_SHELL } from "./virtual.ts";
 
 /**
  * The host helper (docs/desktop.md#shape): one process per session that owns the capture, the
@@ -23,8 +24,11 @@ export type HostProbe = {
   capture: boolean;
   /** The first H.264 encoder found; undefined = pictures only. */
   encoder?: string;
-  /** Wayland's portal, X11 or macOS's ScreenCaptureKit; undefined when capture is impossible. */
-  source?: "portal" | "x11" | "screencapturekit";
+  /**
+   * Wayland's portal, X11, macOS's ScreenCaptureKit, or a headless GNOME Shell's virtual screen through
+   * Mutter's own API (SPACE_DESKTOP_VIRTUAL, virtual.ts); undefined when capture is impossible.
+   */
+  source?: "portal" | "x11" | "screencapturekit" | "virtual";
   /** What to install or change, in words for the status. */
   missing: string[];
   /** macOS: whose Screen Recording and Accessibility grants count, the helper's own ("helper") or the Server's `bun` ("parent"). */
@@ -44,8 +48,10 @@ export type HostProbe = {
 
 export const ENCODERS = ["vah264enc", "x264enc", "openh264enc"] as const;
 
+// With "virtual" as its argument the portal is not asked: a virtual screen does not need it, and asking
+// could start it.
 const PROBE_PY = `
-import json, os
+import json, os, sys
 out = {"gi": False, "elements": {}, "portal": False}
 try:
     import gi
@@ -55,18 +61,22 @@ try:
     out["gi"] = True
     for n in ["pipewiresrc", "ximagesrc", "videoconvert", "videoscale", "identity", "valve", "jpegenc", "appsink", "vah264enc", "x264enc", "openh264enc"]:
         out["elements"][n] = Gst.ElementFactory.find(n) is not None
-    try:
-        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-        v = bus.call_sync("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.DBus.Properties", "Get",
-            GLib.Variant("(ss)", ("org.freedesktop.portal.RemoteDesktop", "version")), None, Gio.DBusCallFlags.NONE, 3000, None)
-        out["portal"] = v.unpack()[0] >= 2
-    except Exception:
-        pass
+    if "virtual" not in sys.argv[1:]:
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            v = bus.call_sync("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.DBus.Properties", "Get",
+                GLib.Variant("(ss)", ("org.freedesktop.portal.RemoteDesktop", "version")), None, Gio.DBusCallFlags.NONE, 3000, None)
+            out["portal"] = v.unpack()[0] >= 2
+        except Exception:
+            pass
 except Exception as e:
     out["error"] = str(e)
 out["display"] = bool(os.environ.get("DISPLAY"))
 print(json.dumps(out))
 `;
+
+/** The Python probe's answer (PROBE_PY). */
+export type LinuxProbeAnswer = { gi: boolean; elements: Record<string, boolean>; portal: boolean; display: boolean; error?: string };
 
 /** The systems with a desktop host (a helper): Linux and macOS. Windows has none yet. */
 export function hostSupported(platform: string): boolean {
@@ -81,15 +91,17 @@ export async function probeHost(
    * permission is asked for, and the signing identity (default `SPACE_DESKTOP_SIGN_IDENTITY`, else ad hoc).
    */
   mac: { cacheDir?: string; requestPermissions?: boolean; signIdentity?: string } = {},
+  /** Linux: share a headless GNOME Shell's virtual screen (SPACE_DESKTOP_VIRTUAL) rather than the portal's or X11's. */
+  linux: { virtual?: boolean } = {},
 ): Promise<HostProbe> {
   if (platform === "darwin") {
     return probeMac(mac.cacheDir ?? join(resolveHome(env), "run", "desktop"), { ...mac, signIdentity: mac.signIdentity ?? env.SPACE_DESKTOP_SIGN_IDENTITY });
   }
   if (!hostSupported(platform)) return { capture: false, missing: [`no desktop host for ${platform} yet (Linux and macOS, docs/desktop.md#rollout)`] };
   if (!existsSync(SYSTEM_PYTHON)) return { capture: false, missing: ["/usr/bin/python3"] };
-  let r: { gi: boolean; elements: Record<string, boolean>; portal: boolean; display: boolean; error?: string };
+  let r: LinuxProbeAnswer;
   try {
-    const p = Bun.spawn([SYSTEM_PYTHON, "-c", PROBE_PY], { stdout: "pipe", stderr: "pipe", env: env as Record<string, string> });
+    const p = Bun.spawn([SYSTEM_PYTHON, "-c", PROBE_PY, ...(linux.virtual ? ["virtual"] : [])], { stdout: "pipe", stderr: "pipe", env: env as Record<string, string> });
     const timer = setTimeout(() => p.kill(), 10_000);
     const text = await new Response(p.stdout).text();
     clearTimeout(timer);
@@ -97,15 +109,36 @@ export async function probeHost(
   } catch (e) {
     return { capture: false, missing: [`the probe failed: ${(e as Error).message}`] };
   }
+  const virtual = linux.virtual ? { gnomeShell: existsSync(GNOME_SHELL), systemdRun: Boolean(Bun.which("systemd-run")) } : undefined;
+  return linuxProbe(r, virtual);
+}
+
+/**
+ * What a Linux host can do, from the Python probe's answer. `virtual` (SPACE_DESKTOP_VIRTUAL): whether
+ * GNOME Shell and `systemd-run` are installed; the source is then the virtual screen, which needs
+ * `pipewiresrc` but no portal and no X11.
+ */
+export function linuxProbe(r: LinuxProbeAnswer, virtual?: { gnomeShell: boolean; systemdRun: boolean }): HostProbe {
   if (!r.gi) return { capture: false, missing: ["PyGObject and GStreamer for the system Python (python3-gi, gir1.2-gstreamer-1.0)"] };
   const el = r.elements ?? {};
   const missing: string[] = [];
   for (const n of ["videoconvert", "videoscale", "identity", "valve", "jpegenc", "appsink"]) if (!el[n]) missing.push(n);
   if (missing.length) return { capture: false, missing: [`GStreamer elements ${missing.join(", ")} (gstreamer1.0-plugins-base, -good)`] };
-  const source = r.portal && el.pipewiresrc ? "portal" : r.display && el.ximagesrc ? "x11" : undefined;
-  if (!source) {
-    const why = !r.portal ? "no xdg-desktop-portal RemoteDesktop on the session bus (is ai-space running in the desktop session?)" : "pipewiresrc (gstreamer1.0-pipewire)";
-    return { capture: false, missing: [why] };
+  let source: HostProbe["source"];
+  if (virtual) {
+    const lack = [
+      ...(el.pipewiresrc ? [] : ["pipewiresrc (gstreamer1.0-pipewire)"]),
+      ...(virtual.gnomeShell ? [] : [`${GNOME_SHELL} for the virtual screen (gnome-shell)`]),
+      ...(virtual.systemdRun ? [] : ["systemd-run, which starts the virtual screen (systemd)"]),
+    ];
+    if (lack.length) return { capture: false, missing: lack };
+    source = "virtual";
+  } else {
+    source = r.portal && el.pipewiresrc ? "portal" : r.display && el.ximagesrc ? "x11" : undefined;
+    if (!source) {
+      const why = !r.portal ? "no xdg-desktop-portal RemoteDesktop on the session bus (is ai-space running in the desktop session?)" : "pipewiresrc (gstreamer1.0-pipewire)";
+      return { capture: false, missing: [why] };
+    }
   }
   const encoder = ENCODERS.find((e) => el[e]);
   return { capture: true, source, ...(encoder ? { encoder } : {}), missing: encoder ? [] : ["an H.264 encoder for video (gstreamer1.0-plugins-ugly for x264enc); pictures only until then"] };
@@ -125,6 +158,8 @@ export type HelperOptions = {
   viewOnly: boolean;
   /** macOS: what to capture first (`sources` lists the ids); default the main display. */
   capture?: { display: number } | { window: number };
+  /** Linux: capture the virtual screen through Mutter's own API (`--source mutter`) instead of the portal or X11. */
+  virtual?: boolean;
   env?: Record<string, string | undefined>;
   onFrame: (branch: number, key: boolean, time: number, data: Uint8Array) => void;
   onEvent: (e: Record<string, unknown>) => void;
@@ -155,6 +190,7 @@ export function startHelper(o: HelperOptions): HelperHandle {
     String(o.bitrateKbps),
     ...(o.viewOnly ? ["--view-only"] : []),
     ...(o.capture ? ("window" in o.capture ? ["--window", String(o.capture.window)] : ["--display", String(o.capture.display)]) : []),
+    ...(o.virtual ? ["--source", "mutter"] : []),
   ];
   const proc = Bun.spawn(argv, { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: (o.env ?? process.env) as Record<string, string> });
   let lastErr = "";

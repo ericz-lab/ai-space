@@ -276,11 +276,11 @@ Another machine's screen in the panel (docs/desktop.md):
 - `index.ts` (what the rest of ai-space imports)
 - `config.ts` (`SPACE_DESKTOP_*`)
 - `helper.ts` (the host probe and the host helper's record stream)
-- `linux_helper.py` (the system Python's helper on Linux: the xdg-desktop-portal RemoteDesktop session, a GStreamer pipeline with H.264 and JPEG branches and a hold valve, input through the portal)
+- `linux_helper.py` (the system Python's helper on Linux: the xdg-desktop-portal RemoteDesktop session, or with `--source mutter` Mutter's own session on the virtual screen, a GStreamer pipeline with H.264 and JPEG branches and a hold valve, input through the same session)
 - `macos_helper.swift` (the helper on macOS: ScreenCaptureKit, VideoToolbox H.264 as Annex B, JPEG, CGEvent input, its own permissions by disclaiming its parent, displays and windows as sources, `--probe`, `--test-pattern`) with `macos.ts` (compiled with `swiftc` on first use into the signed app bundle `<workspace>/run/desktop/AI Space Screen.app`, the permission probe)
 - `macos.test.ts`, `protocol.ts` (the socket's frame header and messages, shared with the viewer)
 - `service.ts` (tickets, sessions, cap, idle, passphrase, pacing by the viewer's acknowledgements, the screen unlocked for a session and locked again after, the sources a viewer may pick)
-- `rate.ts` (the viewer's quality presets under the host's limits, the bitrate adapted to the path) with `rate.test.ts`, `screen-lock.ts` (the host's screen lock through `loginctl`) with `screen-lock.test.ts`, `store.ts` (audit rows in `space.db`)
+- `rate.ts` (the viewer's quality presets under the host's limits, the bitrate adapted to the path) with `rate.test.ts`, `screen-lock.ts` (the host's screen lock through `loginctl`) with `screen-lock.test.ts`, `virtual.ts` (the headless GNOME Shell unit behind `SPACE_DESKTOP_VIRTUAL`, started on demand) with `virtual.test.ts`, `store.ts` (audit rows in `space.db`)
 - `api.ts` (routes and the bridge to a peer's desktop; the socket uses the terminal's `websocket` handler)
 - `desktop.test.ts` (the service and routes, with `fake_helper.ts`, the helper's stand-in, and a fake screen lock).
 

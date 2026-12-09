@@ -96,6 +96,9 @@ export function whereKey(m: Machine): Key | undefined {
   return undefined;
 }
 
+/** The host shows a virtual screen of its own (SPACE_DESKTOP_VIRTUAL), not the screen at the machine. */
+export const isVirtual = (st?: { source?: string } | null): boolean => st?.source === "virtual";
+
 export type Os = "linux" | "mac" | "windows" | "unknown";
 export const osOf = (platform?: string): Os => (platform === "linux" ? "linux" : platform === "darwin" ? "mac" : platform === "win32" ? "windows" : "unknown");
 
