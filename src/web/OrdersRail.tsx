@@ -20,7 +20,7 @@ import { agentPath, useLiveRun } from "./run-follow.ts";
  * Done (when it waits for the person or failed), Archive. It stays on the topic while one of its delegations is open.
  */
 
-const VIA_KEY: Record<string, Key> = { voice: "orders.viaVoice", type: "orders.viaType", screenshot: "orders.viaScreenshot", share: "orders.viaShare", pick: "orders.viaPick", paste: "orders.viaPaste", schedule: "orders.viaSchedule", inbox: "orders.viaInbox" };
+const VIA_KEY: Record<string, Key> = { voice: "orders.viaVoice", type: "orders.viaType", screenshot: "orders.viaScreenshot", share: "orders.viaShare", pick: "orders.viaPick", paste: "orders.viaPaste", schedule: "orders.viaSchedule", inbox: "orders.viaInbox", pr: "orders.viaPr" };
 const PERM_KEY = { ask: "orders.perm.ask", edit: "orders.perm.edit", full: "orders.perm.full" } as const;
 const EFFORT_KEY: Record<string, Key> = { low: "orders.effort.low", medium: "orders.effort.medium", high: "orders.effort.high", xhigh: "orders.effort.xhigh", max: "orders.effort.max" };
 const FOLD_KEY = "orders-rail-folded";
