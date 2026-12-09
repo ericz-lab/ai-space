@@ -89,7 +89,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/web/` - the web panel (React); docs/panel.md, docs/i18n.md
 - `src/web/chat-widget/` - the chat widget apps embed; docs/chat.md
 - `src/web/develop-composer/` - the Develop page's message box; docs/develop.md
-- `src/web/develop-panels/` - the Develop page's panels (changes, files, terminal, pull request); docs/develop.md
+- `src/web/develop-panels/` - the Develop page's panels (changes, files, terminal, pull request, preview); docs/develop.md
 - `src/web/feedback-widget/` - the Fix this button on app pages; docs/feedback.md
 - `src/web/develop-transcript/` - the Develop page's transcript renderers; docs/develop.md
 - `src/web/pages/` - W-Pages' view and its kinds' viewers; docs/pages.md

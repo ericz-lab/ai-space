@@ -14,6 +14,10 @@ import { type Key, useLang } from "./i18n.ts";
 import { type MenuItem, PillMenu } from "./OrdersBits.tsx";
 import { EFFORTS, sendWhen } from "./orders-rules.ts";
 import { reasonKey } from "./model-choices.tsx";
+// --- C3 preview: elements picked in the Preview tab ride with the next message (docs/develop.md#preview)
+import { setPicks, usePicks } from "./develop-panels/picks.ts";
+import { pickLabel, withPicks } from "../space/develop/preview-rules.ts";
+// --- end C3 preview
 
 /**
  * The Develop page's message box (docs/develop.md#composer): words, pasted or attached pictures,
@@ -125,6 +129,7 @@ export default function DevelopComposer({
   const pick = useRef<HTMLInputElement>(null);
   const running = isRunning(session);
   const report = useSessionReport(session.id, session.runId);
+  const picks = usePicks(session.id); // C3 preview
 
   // The draft and the prompts sent from here: read when the session opens, written as they change.
   useEffect(() => {
@@ -252,8 +257,8 @@ export default function DevelopComposer({
   };
   const submit = async (alt: boolean) => {
     const message = text.trim();
-    if ((!message && !images.length) || busy || session.missing) return;
-    const turn = { message, images };
+    if ((!message && !images.length && !picks.length) || busy || session.missing) return;
+    const turn = { message: withPicks(message, picks), images }; // C3 preview: the picked elements' block after the words
     setErr("");
     if (sendWhen(running, canSteer, alt) === "queue") {
       onQueue(turn);
@@ -266,6 +271,7 @@ export default function DevelopComposer({
     remember(message);
     setText("");
     setImages([]);
+    setPicks(session.id, []); // C3 preview
     setLostImages(0);
     setCaret(0);
     setWalk({ index: -1, draft: "" });
@@ -353,6 +359,23 @@ export default function DevelopComposer({
             {menu === "/" ? <CommandList items={commands} active={active} onPick={pickCommand} t={t} /> : <FileList hits={fileHits} active={active} onPick={pickFile} loading={!files || files.q !== atQuery} error={files?.error ?? ""} partial={!!files?.partial} t={t} />}
           </div>
         )}
+        {/* C3 preview: a chip per picked element, removable */}
+        {picks.length > 0 && (
+          <div className="orders-chips develop-pick-chips">
+            {picks.map((p, i) => {
+              const l = pickLabel(p);
+              const label = t("develop.preview.chip", { name: l.name, path: l.path });
+              return (
+                <span key={`${p.url}#${p.selector}`} className="develop-pick-chip" title={`${p.selector}\n${p.url}`}>
+                  <span>{label}</span>
+                  <button type="button" className="orders-chip-x" title={t("develop.preview.remove", { name: l.name })} aria-label={t("develop.preview.remove", { name: l.name })} onClick={() => setPicks(session.id, picks.filter((_, j) => j !== i))}>
+                    <Glyph name="close" size={10} weight={1.6} />
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+        )}
         {images.length > 0 && (
           <div className="orders-chips">
             {images.map((im, i) => (
@@ -410,7 +433,7 @@ export default function DevelopComposer({
                 <Glyph name="stop" size={14} weight={1.6} />
               </button>
             )}
-            <button type="button" className="chat-send" title={t(running ? (canSteer ? "develop.add" : "develop.queued") : "develop.send")} aria-label={t(running ? (canSteer ? "develop.add" : "develop.queued") : "develop.send")} disabled={(!text.trim() && !images.length) || busy || session.missing} onClick={() => void submit(false)}>
+            <button type="button" className="chat-send" title={t(running ? (canSteer ? "develop.add" : "develop.queued") : "develop.send")} aria-label={t(running ? (canSteer ? "develop.add" : "develop.queued") : "develop.send")} disabled={(!text.trim() && !images.length && !picks.length) || busy || session.missing} onClick={() => void submit(false)}>
               <Glyph name="send" size={16} weight={1.6} />
             </button>
           </div>
