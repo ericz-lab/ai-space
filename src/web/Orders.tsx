@@ -10,6 +10,7 @@ import { Loading } from "./States.tsx";
 import OrdersBoard from "./OrdersBoard.tsx";
 import { Composer, type ComposerProps, type ModelPick, type ToOption, optionLabel } from "./OrdersComposer.tsx";
 import { DelegationCentre, NewCentre, OrdersHead, TopicCentre, type HeadActions, type ModelsView } from "./OrdersConversation.tsx";
+import { FromIssue, IssueWatchSection } from "./OrdersIssues.tsx";
 import { GroupCentre, GroupComposer, GroupRail, NewGroupCentre } from "./OrdersGroup.tsx";
 import OrdersList from "./OrdersList.tsx";
 import OrdersRail from "./OrdersRail.tsx";
@@ -566,7 +567,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   ) : topic ? (
     <TopicCentre key={`t${topic.id}`} topic={topic} messages={data.messages} imported={data.imported} orders={data.orders} known={shownDelegations} run={run} stopping={stopping} onStop={stop} err={data.err} focusAt={focusAt} head={head} composer={composer} />
   ) : (
-    <NewCentre head={head} composer={composer} quick={quick} onQuick={setNewTo} onExample={(text) => setSeed({ text, at: Date.now() })} onSchedule={(text) => { setView("scheduled"); setSchedulePrefill({ text, at: Date.now() }); }} archivedEmpty={archived && !!list && !topics.length} />
+    <NewCentre head={head} composer={composer} quick={quick} onQuick={setNewTo} onExample={(text) => setSeed({ text, at: Date.now() })} onSchedule={(text) => { setView("scheduled"); setSchedulePrefill({ text, at: Date.now() }); }} archivedEmpty={archived && !!list && !topics.length} extra={<FromIssue onOpened={(id) => void load().then(() => select({ kind: "topic", topic: id }))} />} />
   );
 
   return (
@@ -658,6 +659,7 @@ function OrdersSettings({ settings, channels, onSaved }: { settings: Settings; c
       </label>
       {err && <p className="orders-err" role="alert">{err}</p>}
       <TeamSection onSaved={onSaved} />
+      <IssueWatchSection />
     </div>
   );
 }

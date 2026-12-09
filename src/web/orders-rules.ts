@@ -27,7 +27,11 @@ export type TopicView = { id: number; title: string; sessionId: string | null; r
   /** The effort its next turns run with; null: the runtime's default. */
   effort?: string | null;
   /** How many of its waiting orders were queued for the next turn. */
-  queued?: number };
+  queued?: number;
+  /** The GitHub issue it was opened from (docs/orders.md#issues). */
+  issue?: TopicIssue };
+/** A topic's GitHub issue: its link, `owner/name` and number. */
+export type TopicIssue = { url: string; repo: string; number: number };
 export type OrderView = { id: number; label: string; topic: number | null; text: string; via: string | null; image?: { mime: string; bytes: number; url: string }; createdAt: string; routedBy: string | null; waiting: boolean; queued?: boolean; runId?: string | null };
 export type Message = { role: "user"; text: string } | { role: "ai"; text: string; steps?: HistoryStep[] };
 /** An imported room's conversation (hive): read-only; the first new turn in the topic was given it. */

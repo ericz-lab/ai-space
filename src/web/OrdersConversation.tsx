@@ -14,6 +14,7 @@ import { SayBox } from "./OrdersComposer.tsx";
 import { type ImportedTranscript, type Message, type OrderView, type TopicState, type TopicView, DIRECTOR_AGENT, TOPIC_GLYPH, elapsed, leadOf, liveWords, missingSays, nameIn, parseBrief, personWords, stepLine, steeredOrders, isInterruptMark } from "./orders-rules.ts";
 import { type LiveRun, agentPath, historyBeforeRun, postAnswer } from "./run-follow.ts";
 import { WorktreeChips } from "./OrdersWorktrees.tsx";
+import { IssueLink } from "./OrdersIssues.tsx";
 
 /**
  * The Orders window's centre (docs/orders.md#the-page): one conversation under a title bar, its
@@ -169,6 +170,7 @@ export function TopicFacts({ topic, run }: { topic: TopicView; run?: LiveRun }) 
       <span className="orders-head-facts">
         <LeadChip lead={leadOf(topic)} />
         {topic.mode === "plan" && <span className="orders-chip-mode"><Glyph name="plan" size={12} /> {t("orders.mode.plan")}</span>}
+        {topic.issue && <IssueLink issue={topic.issue} />}
         {run?.live && run.startedAt ? <Elapsed since={run.startedAt} /> : null}
       </span>
     </>
@@ -436,7 +438,7 @@ const EXAMPLES: Key[] = ["orders.hero.ex1", "orders.hero.ex2", "orders.hero.ex3"
  * New order: a centred hero (headline, one sentence, the composer at a readable width), the team as
  * quick To chips and example orders under it. The page opens on it when there are no topics.
  */
-export function NewCentre({ head, composer, quick, onQuick, onExample, onSchedule, archivedEmpty }: { head: HeadActions; composer: ReactNode; quick: QuickTo[]; onQuick: (role: string) => void; onExample: (text: string) => void; onSchedule: (text: string) => void; archivedEmpty?: boolean }) {
+export function NewCentre({ head, composer, quick, onQuick, onExample, onSchedule, archivedEmpty, extra }: { head: HeadActions; composer: ReactNode; quick: QuickTo[]; onQuick: (role: string) => void; onExample: (text: string) => void; onSchedule: (text: string) => void; archivedEmpty?: boolean; extra?: ReactNode }) {
   const { t } = useLang();
   return (
     <>
@@ -467,6 +469,7 @@ export function NewCentre({ head, composer, quick, onQuick, onExample, onSchedul
               </button>
             ))}
           </div>
+          {extra}
         </div>
       </div>
     </>
