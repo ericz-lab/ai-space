@@ -51,6 +51,18 @@ g.case("status: runtimes and the queue", ["model", "status"], reply({
     { name: "deepseek", kind: "api", backend: "magpie", capabilities: { tools: false }, default: false },
   ],
 }));
+g.case("status: each runtime's rest and last limit", ["model", "status"], reply({
+  backend: "space",
+  maxConcurrency: 4,
+  running: 0,
+  waiting: 0,
+  runtimes: [{ name: "codex", kind: "codex-cli", backend: "local", capabilities: { complete: true }, default: true }],
+  machines: [
+    { machine: "", runtime: "codex", limitedUntil: before(-40 * 60_000), restKind: "quota", restSaid: true, lastLimit: { kind: "quota", at: before(5 * 60_000), until: before(-40 * 60_000), said: true } },
+    { machine: "box", runtime: "codex", lastLimit: { kind: "rate", at: before(3 * 3_600_000), until: before(3 * 3_600_000 - 60_000) } },
+    { machine: "", runtime: "claude" },
+  ],
+}));
 g.case("status --json", ["model", "status", "--json"], reply({ running: 0 }));
 g.case("status takes no argument", ["model", "status", "now"]);
 
@@ -72,6 +84,24 @@ g.case("run outside a task names the app from SPACE_APP", ["model", "run", "hell
 });
 g.case("run --json: ok", ["model", "run", "--app", "notes", "--json", "--mode", "full", "hi"], reply({ ok: true, text: "hello" }));
 g.case("run --json: a failed call exits 1", ["model", "run", "--app", "notes", "--json", "hi"], (t) => t.scripted.reply({ status: 502, body: { ok: false, error: "runtime exited 1" } }));
+const budget = (over: Record<string, unknown> = {}) => ({ timezone: "Asia/Seoul", day: "2026-03-01", since: "2026-02-28T15:00:00.000Z", resetsAt: "2026-03-01T15:00:00.000Z", used: { tokens: 2_100_000, costUsd: 1.2, calls: 40 }, updatedAt: before(86400_000), ...over });
+g.case("budget: today's figures", ["model", "budget"], reply({ budgets: [budget({ costUsd: 5, used: { tokens: 3_000_000, costUsd: 1.2, calls: 52 } }), budget({ app: "notes", tokens: 2_000_000, exceeded: "tokens" })] }));
+g.case("budget: none", ["model", "budget", "ls"], reply({ budgets: [] }));
+g.case("budget set: an app's tokens in its zone", ["model", "budget", "set", "notes", "--tokens", "2M", "--tz", "Asia/Seoul"], reply({ budget: budget({ app: "notes", tokens: 2_000_000, exceeded: "tokens" }) }));
+g.case("budget set: the Space's, keeping its zone", ["model", "budget", "set", "--space", "--usd", "$5"], (t) => {
+  t.scripted.reply({ status: 200, body: { budgets: [budget({ tokens: 9_000_000 })] } });
+  t.scripted.reply({ status: 200, body: { budget: budget({ costUsd: 5, used: { tokens: 3_000_000, costUsd: 1.2, calls: 52 } }) } });
+});
+g.case("budget set: a new budget needs its zone", ["model", "budget", "set", "notes", "--usd", "1"], reply({ budgets: [] }));
+g.case("budget set: limits are required", ["model", "budget", "set", "notes", "--tz", "UTC"]);
+g.case("budget set: --tokens must be a count", ["model", "budget", "set", "notes", "--tokens", "lots", "--tz", "UTC"]);
+g.case("budget set: an app or --space, not both", ["model", "budget", "set", "notes", "--space", "--tokens", "1k", "--tz", "UTC"]);
+g.case("budget set: refused by the Server", ["model", "budget", "set", "nope", "--tokens", "1k", "--tz", "UTC"], (t) => t.scripted.reply({ status: 404, body: { ok: false, error: "unknown app: nope" } }));
+g.case("budget clear", ["model", "budget", "clear", "notes"], reply({ ok: true, removed: true }));
+g.case("budget clear: the Space had none", ["model", "budget", "clear", "--space"], reply({ ok: true, removed: false }));
+g.case("budget: an unknown action", ["model", "budget", "raise"]);
+g.case("run --json: a call past its budget exits 1", ["model", "run", "--app", "notes", "--json", "hi"], (t) => t.scripted.reply({ status: 429, body: { ok: false, error: "budget exceeded: the daily budget of notes is used up for 2026-03-01 (Asia/Seoul): 2100000 of 2000000 tokens; it resets at 2026-03-01T15:00:00.000Z" } }));
+g.case("run: a call past its budget is refused before the stream", ["model", "run", "--app", "notes", "hi"], (t) => t.scripted.reply({ status: 429, body: { ok: false, error: "budget exceeded: the daily budget of notes is used up for 2026-03-01 (Asia/Seoul): 2100000 of 2000000 tokens; it resets at 2026-03-01T15:00:00.000Z" } }));
 g.case("help: the verbs", ["model", "help"]);
 g.case("run: a prompt is required", ["model", "run", "--app", "notes", "  "]);
 g.case("run: an app is required outside a task", ["model", "run", "hello"]);
