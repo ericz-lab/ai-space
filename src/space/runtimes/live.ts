@@ -57,7 +57,7 @@ export interface LiveProcess {
 /** What a turn must match to go to an existing process. */
 export function liveFingerprint(turn: ChatTurn): string {
   const env = Object.entries(turn.env ?? {}).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1));
-  return String(Bun.hash(JSON.stringify([turn.cwd, turn.systemPrompt ?? "", turn.allowedTools ?? [], env])));
+  return String(Bun.hash(JSON.stringify([turn.cwd, turn.systemPrompt ?? "", turn.allowedTools ?? [], env, ...(turn.addDirs?.length ? [turn.addDirs] : [])])));
 }
 
 /** One runtime's live processes: reuse by conversation, close when idle, close all on shutdown. */

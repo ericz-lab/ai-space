@@ -329,6 +329,8 @@ export function parseCodexOutput(raw: string): { text?: string; error?: string; 
 export function codexChatArgs(turn: ChatTurn, images: string[] = []): string[] {
   const sandbox = turn.permissionMode === "bypassPermissions" ? "danger-full-access" : turn.permissionMode === "acceptEdits" ? "workspace-write" : "read-only";
   return ["exec", "--skip-git-repo-check", "--json", "--sandbox", sandbox, "-c", 'approval_policy="never"', "-c", 'web_search="live"',
+    // The turn's extra directories (its memory) are writable where the sandbox writes at all.
+    ...(sandbox === "workspace-write" ? (turn.addDirs ?? []).flatMap((d) => ["--add-dir", d]) : []),
     ...(turn.model ? ["--model", turn.model] : []),
     ...(turn.systemPrompt ? ["-c", `developer_instructions=${JSON.stringify(turn.systemPrompt)}`] : []),
     ...(turn.sessionId ? ["resume", turn.sessionId] : []), ...images.flatMap((path) => ["--image", path]), "-"];
