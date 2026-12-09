@@ -143,7 +143,7 @@ describe("director prompt", () => {
     const p = engineerSystemPrompt("/ws", "/skills/app-fix/scope.ts");
     for (const words of ["app-src/<app>/", "apps/<app>/ is the deployed copy", "its own AGENTS.md", "deploy channel it names", "A message from the Director can arrive while you work"]) expect(p).toContain(words);
     // A worktree per piece of work, next to the checkout, which stays as it was.
-    for (const words of ["A new worktree for every piece of work", "never work in a main checkout's tree", "`git worktree add -b <branch> <path> origin/<default branch>`", "app-src/<app>-<name>/", "leave the main checkout's branch, tree and any uncommitted changes in it as they were", "Remove the worktree"]) expect(p).toContain(words);
+    for (const words of ["A new worktree for every piece of work", "never work in a main checkout's tree", "`space worktree add <repo> --name <name>`", "app-src/<app>-<name>/", "leave the main checkout's branch, tree and any uncommitted changes in it as they were", "`space worktree rm <id>`"]) expect(p).toContain(words);
     // The scope check runs on the worktree; the checks and the running thing come before the pull request.
     for (const words of ["bun /skills/app-fix/scope.ts app-src/<app>-<name>", "see the change working in the running thing", "fails the same way on the untouched base"]) expect(p).toContain(words);
     // A pull request without asking, none without a GitHub remote, and never a deploy unless briefed.

@@ -84,6 +84,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/space/team/` - the team of agents; docs/orders.md
 - `src/space/terminal/` - the web terminal; docs/terminal.md
 - `src/space/usage/` - opens and time in use; docs/usage.md
+- `src/space/worktrees/` - the git worktree of a piece of work; docs/worktrees.md
 - `src/web/` - the web panel (React); docs/panel.md, docs/i18n.md
 - `src/web/chat-widget/` - the chat widget apps embed; docs/chat.md
 - `src/web/feedback-widget/` - the Fix this button on app pages; docs/feedback.md

@@ -173,7 +173,7 @@ Tests sit next to the code they test and are named `*.test.ts`.
 - `args.ts` (hand-written flag parser)
 - `client.ts` (URL and token resolution, fetch, JSON and SSE readers)
 - `output.ts` (tables, relative times, formatters)
-- `common.ts` (task lookup, schedule text, JSON bodies, confirmations), one file per noun (`status.ts`, `app.ts` with `newapp.ts` and `deploy.ts`, `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `peer.ts`, `delegate.ts` (`space delegate`, from a Director turn), `orders.ts` (`space orders import`, `space orders schedule`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults`, `service.ts` for `service` (ai-space's own background service), `upgrade`, `uninstall` and `open`, `completion.ts`)
+- `common.ts` (task lookup, schedule text, JSON bodies, confirmations), one file per noun (`status.ts`, `app.ts` with `newapp.ts` and `deploy.ts`, `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `peer.ts`, `delegate.ts` (`space delegate`, from a Director turn), `worktree.ts` (`space worktree`, docs/worktrees.md), `orders.ts` (`space orders import`, `space orders schedule`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults`, `service.ts` for `service` (ai-space's own background service), `upgrade`, `uninstall` and `open`, `completion.ts`)
 - `testing.ts` (the scripted-fetch runner the tests use); `testing-golden.ts` (golden transcripts: a verb's whole body run against a scripted Server, compared with `__golden__/<noun>.txt`, docs/testing.md#golden-files).
 - `__golden__/` holds those transcripts, one file per noun's test (`router.txt`, `catalog.txt`, `backup.txt`, `model.txt`, `task.txt`, `app.txt`), and the files `app new` writes (`newapp-space.yaml`, `newapp-files.txt`).
 
@@ -652,6 +652,15 @@ How often apps, agents and the panel's windows are opened and for how long (docs
 - `api.ts` (`/api/panel/usage/open`, `/api/usage`, `/api/panel/usage/device`, `/api/panel/usage/device/open`, `/api/usage/devices`, `/_space/usage.js`, `/_space/usage/beat` with the router's `X-Space-App`)
 - `script.ts` (the page's heartbeat script).
 
+### src/space/worktrees/
+
+The git worktree of a piece of work, made and recorded by the platform (docs/worktrees.md):
+
+- `store.ts` (bun:sqlite: `worktrees`, one row per worktree made, kept after it is removed)
+- `git.ts` (git run without a shell or a prompt, with a time limit)
+- `service.ts` (the main checkout, the fetched base, the name and path, `git worktree add`, status: ahead, behind, dirty, merged; remove with the dirty check; the sweep)
+- `api.ts` (`/api/worktrees*`: the owner, or a turn's run token bound to its topic and delegation).
+
 ## src/space/: single files
 
 ### src/space/auth.ts
@@ -776,6 +785,7 @@ The web UI, bundled by Bun's HTML import:
 - `OrdersBoard.tsx` (the board: team strip and Needs you / Working / Done columns)
 - `OrdersSchedules.tsx` (scheduled orders: proposal, form, list)
 - `OrdersRail.tsx` (its right rail: folding cards for the delegations, the orders and the topic)
+- `OrdersWorktrees.tsx` (a topic's worktrees as a chip row under its title bar)
 - `orders-rules.ts` (its rules without React: grouping, unread, search, row lines, the lead's runtime, the commands, the board's cards, what opens first)
 - `orders-schedule.ts` (a schedule's presets, zones and words)
 - `Desktop.tsx` (the Remote Desktop window: another machine's screen; its data, requests and player) with `DesktopViews.tsx` (what it draws, props only: the home's machine cards and recent sessions, a session's stage, toolbar, menus and cards)

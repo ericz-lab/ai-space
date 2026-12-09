@@ -3065,6 +3065,23 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-elapsed { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .orders-board-count { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .orders-to-topic { flex: none; }
+/* A topic's worktrees (OrdersWorktrees.tsx): a chip row under the title bar. */
+.orders-worktrees { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 12px 6px 18px; border-bottom: 1px solid var(--hairline); font-size: 12px; }
+.orders-worktrees-label { flex: none; color: var(--muted); font-size: 11px; font-weight: 600; }
+.orders-worktrees-label:lang(en) { letter-spacing: 0.04em; text-transform: uppercase; }
+.orders-worktrees-list { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.orders-wt { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 4px 2px 8px; min-height: 24px; box-sizing: border-box; border: 1px solid var(--hairline); border-radius: 999px; background: var(--solid); color: var(--text); white-space: nowrap; }
+.orders-wt-glyph { flex: none; color: var(--muted); }
+.orders-wt-repo { font-weight: 600; }
+.orders-wt-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; }
+.orders-wt-ab { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.orders-wt-flag { flex: none; padding: 0 6px; border-radius: 999px; font-size: 11px; color: var(--muted); background: color-mix(in srgb, var(--muted) 12%, transparent); }
+.orders-wt-flag.dirty { color: var(--tone-warning); background: color-mix(in srgb, var(--tone-warning) 12%, transparent); }
+.orders-wt-flag.merged { color: var(--success-text); background: color-mix(in srgb, var(--success-text) 12%, transparent); }
+.orders-wt:not(:has(.orders-wt-remove)) { padding-right: 8px; }
+.orders-wt-remove { flex: none; border: 0; background: none; padding: 1px 6px; border-radius: 999px; font: inherit; font-size: 11px; font-weight: 600; color: var(--link); cursor: pointer; }
+.orders-wt-remove:hover, .orders-wt-remove.armed { background: color-mix(in srgb, var(--link) 12%, transparent); }
+.orders-worktrees-err { flex: none; color: var(--tone-negative); }
 .orders-scrollwrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .orders-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .orders-col { display: flex; flex-direction: column; gap: 14px; max-width: 760px; margin: 0 auto; padding: 20px 24px 28px; box-sizing: border-box; }

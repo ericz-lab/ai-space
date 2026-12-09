@@ -35,6 +35,7 @@ import { applyEnvOverrides, loopbackUrl } from "./space/defaults.ts";
 import { localMachine, syncGuide } from "./space/guide.ts";
 import { TerminalService, TerminalStore, createTerminalRoutes, terminalWebSocket } from "./space/terminal/index.ts";
 import { DesktopService, DesktopStore, createDesktopRoutes } from "./space/desktop/index.ts";
+import { WorktreeService, WorktreeStore, createWorktreeRoutes } from "./space/worktrees/index.ts";
 import { Router, createDirectProbeRoutes, createRouterRoutes, directOriginRule } from "./space/router/index.ts";
 import { createLogsRoutes } from "./space/logs/index.ts";
 import { APP_HEADER, ROUTER_KEY_HEADER, UsageService, UsageStore, createUsageRoutes } from "./space/usage/index.ts";
@@ -655,6 +656,12 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Run tokens: a Director turn's SPACE_RUN_TOKEN, the only credential the delegation routes take from an agent.
   const runTokens = new RunTokens(agentRuns);
   const callerApp = (req: Request) => callerAppOf(req, { operatorToken: config.apiToken, hubToken: config.hubToken, isDevice: (t) => Boolean(auth.verifyDevice(t)), appForToken: (t) => storage.appForToken(t) });
+  /** For routes under the gate's `self` policy that also take a run token: undefined for the owner, else the refusal. */
+  const selfOwner = (refusal: string) => async (req: Request): Promise<Response | undefined> => {
+    const refused = config.auth === "builtin" ? await gateCheck(req, "owner", { mode: config.auth, auth, operatorToken: config.apiToken, isAppCredential: async () => false }) : undefined;
+    if (refused) return refused;
+    return (await callerApp(req)) === null ? undefined : new Response(JSON.stringify({ ok: false, error: refusal }), { status: 403, headers: { "content-type": "application/json" } });
+  };
   const agentRoutes = createAgentRoutes({ actionCatalogue: () => shortcuts.catalogue(),
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
     interpret: async (prompt, system, signal) => {
@@ -798,6 +805,13 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       await notify.send(SPACE_APP, { level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, windowMs: 1, ...(n.channel ? { channels: [n.channel] } : {}) }, { internal: true });
     },
     panelBase: config.router.panelHost ? `https://${config.router.panelHost}` : "",
+  });
+  // Worktrees (docs/worktrees.md): the platform makes and records the git worktree of a piece of work.
+  const worktrees = new WorktreeService({
+    store: new WorktreeStore(store.db),
+    home: ws.home,
+    topicArchived: (id) => ordersStore.topic(id)?.archived,
+    publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
   });
   // ai-space's own entry in the bus (docs/events.md#events-of-ai-space-itself): its events and the order target.
   bus.syncBuiltin(SPACE_APP, SPACE_BUS_SPEC, { order: captureHandler(orders) });
@@ -980,11 +994,17 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["self", createDelegationRoutes({
         service: delegations,
         tokens: runTokens,
-        owner: async (req) => {
-          const refused = config.auth === "builtin" ? await gateCheck(req, "owner", { mode: config.auth, auth, operatorToken: config.apiToken, isAppCredential: async () => false }) : undefined;
-          if (refused) return refused;
-          return (await callerApp(req)) === null ? undefined : new Response(JSON.stringify({ ok: false, error: "delegations are read by the owner or the delegating turn" }), { status: 403, headers: { "content-type": "application/json" } });
+        owner: selfOwner("delegations are read by the owner or the delegating turn"),
+      })],
+      // Worktree routes, the same way: a turn's run token bound to its topic and delegation, or the owner (docs/worktrees.md#who-may-call).
+      ["self", createWorktreeRoutes({
+        service: worktrees,
+        runCaller: (t) => {
+          const run = runTokens.resolve(t);
+          if (run) return delegations.bindingOf(run);
+          return t.startsWith("srt_") ? "stale" : undefined;
         },
+        owner: selfOwner("worktrees are the owner's or the turn's that works in them"),
       })],
       ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: `tail -n {lines} {follow} '${join(ws.logs, "space.log").replace(/'/g, `'\\''`)}'` } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
       ["owner", createServiceRoutes({ supervisor, hasService: (app) => { const e = registry.get(app); return e ? Boolean(e.manifest.service) : undefined; }, manifest: (app) => registry.get(app)?.manifest })],

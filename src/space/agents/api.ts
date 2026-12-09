@@ -143,6 +143,12 @@ export type AgentsApiOptions = {
  */
 export const DIRECTOR_TOOLS = ["Bash(space delegate:*)"] as const;
 
+/**
+ * What the Engineer may run without an approval besides reading: making, listing and reading its
+ * worktrees (docs/worktrees.md). Removing one stays under its permission setting.
+ */
+export const ENGINEER_TOOLS = ["Bash(space worktree add:*)", "Bash(space worktree ls:*)", "Bash(space worktree show:*)"] as const;
+
 /** The space's own agent: the default chat identity, working in the workspace root. */
 export const SPACE_APP = "space";
 export const SPACE_AGENT = "assistant";
@@ -461,7 +467,7 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
       const skillDir = opts.sharedSkills ? join(opts.sharedSkills, "app-fix") : undefined;
       const skill = skillDir ? await Bun.file(join(skillDir, "SKILL.md")).text().catch(() => "") : "";
       const prompt = [engineerSystemPrompt(opts.ws.home, skillDir ? join(skillDir, "scope.ts") : undefined), skill ? `--- The app-fix skill (how the Fix Engineer changes an app; a brief from the Director replaces the Fix this request, your rules above replace its Source, Scope, Commit and Ship steps where they differ, and the RESULT line is optional) ---\n${skill.slice(0, MAX_CONTEXT)}` : ""].filter(Boolean).join("\n\n");
-      return { id: `${SPACE_APP}/${ENGINEER_AGENT}`, runtime: model?.includes("/") ? model.slice(0, model.indexOf("/")) : baseRuntime(opts.runtimes, baseDefault()), ...(model ? { model } : {}), cwd: opts.ws.home, systemPrompt: withCatalogue(prompt, SPACE_APP), tools: [], app: SPACE_APP };
+      return { id: `${SPACE_APP}/${ENGINEER_AGENT}`, runtime: model?.includes("/") ? model.slice(0, model.indexOf("/")) : baseRuntime(opts.runtimes, baseDefault()), ...(model ? { model } : {}), cwd: opts.ws.home, systemPrompt: withCatalogue(prompt, SPACE_APP), tools: opts.runTokens ? [...ENGINEER_TOOLS] : [], app: SPACE_APP };
     }
     if (app === SPACE_APP && name === PAGE_EDITOR_AGENT) {
       // Its prompt, then the publish-page skill it publishes with; it works in the pages' work directory.
@@ -645,10 +651,13 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
           // Which agent this turn is, for a command the agent runs that wants to return to this conversation later.
           SPACE_AGENT_ID: agent.id,
         };
-        // A turn of an agent that may delegate gets its run token (docs/orders.md#who-may-call); no other turn does.
+        // A turn of an agent that may delegate gets its run token (docs/orders.md#who-may-call), and a delegate's turn
+        // one for `space worktree` (docs/worktrees.md#who-may-call); no other turn does.
         delete env.SPACE_RUN_TOKEN;
+        // Set in process only (agents/delegations.ts): the delegation this turn works for.
+        const delegation = (req as { spaceDelegation?: number }).spaceDelegation;
         // A group's turn (orders/groups.ts) asks for none, in process only: in a group a member hands over with @.
-        const minted = (req as { spaceNoRunToken?: boolean }).spaceNoRunToken === true ? undefined : opts.runTokens?.mint(agent.id);
+        const minted = (req as { spaceNoRunToken?: boolean }).spaceNoRunToken === true ? undefined : opts.runTokens?.mint(agent.id, typeof delegation === "number" ? { delegation } : {});
         if (minted) {
           env.SPACE_RUN_TOKEN = minted.token;
           if (opts.apiUrl) env.SPACE_API_URL = opts.apiUrl;

@@ -34,7 +34,8 @@ const stepLine = object({ type: lenient(string), title: unknown, tool: unknown, 
  *   a note is `read_at`, when the delegate's run reports it read the message (its `steer` event).
  * - **Run token**: `SPACE_RUN_TOKEN` in the environment of a turn of an agent that may delegate
  *   (today only `space/director`), tied to that run and so to its agent and session; it lives as
- *   long as the run. A delegated run gets none.
+ *   long as the run. A delegated run on this machine gets one tied to its delegation, which the
+ *   delegation routes refuse: it reaches only the worktree routes (docs/worktrees.md#who-may-call).
  * - **Result**: when the delegated run ends, its result goes to the delegator's session: added to
  *   the running turn there (`steer`), else a new turn with the trigger `delegation`. At most
  *   `MAX_RESULT_TURNS` such turns in a row without a turn of the person's; past that the result is
@@ -278,8 +279,8 @@ function noteOf(r: NoteRow): DelegationNote {
 
 // ---------------------------------------------------------------------------- run tokens
 
-/** Who a run token belongs to: the run of an agent that may delegate. */
-export type RunCaller = { agent: string; runId: string };
+/** Who a run token belongs to: the run of an agent that may delegate, or a delegate's run (`delegation`). */
+export type RunCaller = { agent: string; runId: string; delegation?: number };
 
 /**
  * The run tokens (docs/orders.md#who-may-call): a random secret per turn of a delegating agent,
@@ -287,15 +288,19 @@ export type RunCaller = { agent: string; runId: string };
  * the run ends. Kept in memory only: a restart ends every run.
  */
 export class RunTokens {
-  private readonly byToken = new Map<string, { agent: string; runId: string | null }>();
+  private readonly byToken = new Map<string, { agent: string; runId: string | null; delegation?: number }>();
 
   constructor(private readonly runs: RunRegistry) {}
 
-  /** A token for a turn of `agent`, or undefined when the agent may not delegate. */
-  mint(agent: string): { token: string; bind: (runId: string) => void; drop: () => void } | undefined {
-    if (!(DELEGATORS as readonly string[]).includes(agent)) return undefined;
+  /**
+   * A token for a turn of `agent`: a delegator's, or, for the turn a delegation starts
+   * (`delegation`), a delegate's that only the worktree routes take. Undefined for any other turn.
+   */
+  mint(agent: string, opts: { delegation?: number } = {}): { token: string; bind: (runId: string) => void; drop: () => void } | undefined {
+    const delegator = (DELEGATORS as readonly string[]).includes(agent);
+    if (!delegator && opts.delegation === undefined) return undefined;
     const token = `srt_${Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("hex")}`;
-    const entry = { agent, runId: null as string | null };
+    const entry = { agent, runId: null as string | null, ...(!delegator && opts.delegation !== undefined ? { delegation: opts.delegation } : {}) };
     this.byToken.set(token, entry);
     return {
       token,
@@ -315,7 +320,7 @@ export class RunTokens {
       this.byToken.delete(token);
       return undefined;
     }
-    return { agent: e.agent, runId: e.runId };
+    return { agent: e.agent, runId: e.runId, ...(e.delegation !== undefined ? { delegation: e.delegation } : {}) };
   }
 
   /** Whether the string is a run token at all (for the host guard). */
@@ -550,6 +555,24 @@ export class DelegationService {
     return d;
   }
 
+  /**
+   * The topic and delegation a run token's turn works for (docs/worktrees.md#who-may-call): a
+   * delegate's, its delegation and the topic of the session that delegated; a delegator's, the topic
+   * of its own session.
+   */
+  bindingOf(caller: RunCaller): { topicId: number | null; delegationId: number | null; agent: string } {
+    if (caller.delegation !== undefined) {
+      const d = this.store.get(caller.delegation);
+      const topicId = d?.fromSession ? (this.opts.orders?.of(d.fromSession).topicId ?? null) : null;
+      return { topicId, delegationId: d ? d.id : null, agent: caller.agent };
+    }
+    for (const sid of this.sessionsOf(caller)) {
+      const topicId = this.opts.orders?.of(sid).topicId ?? null;
+      if (topicId !== null) return { topicId, delegationId: null, agent: caller.agent };
+    }
+    return { topicId: null, delegationId: null, agent: caller.agent };
+  }
+
   /** Read a delegation: the caller's own, or any for the owner (`caller` null). */
   read(caller: RunCaller | null, id: number): DelegationView {
     return this.viewOf(this.own(caller, id));
@@ -630,7 +653,8 @@ export class DelegationService {
         throw new DelegationError(502, `${member.role}'s turn did not start: ${where.machine} did not answer (${reason})`, "machine-offline");
       }
     } else {
-      const req = Object.assign(new Request(`http://space.local/api/agents/${app}/${agent}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: { app, agent } });
+      // The delegate's turn gets a run token tied to this delegation, for `space worktree` (docs/worktrees.md).
+      const req = Object.assign(new Request(`http://space.local/api/agents/${app}/${agent}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: { app, agent }, spaceDelegation: d.id });
       res = await this.opts.chat(req);
     }
     const runId = res.headers.get("x-run-id");
