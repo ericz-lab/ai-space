@@ -26,7 +26,7 @@ const tempDir = () => {
   dirs.push(d);
   return d;
 };
-afterAll(() => dirs.forEach(removeTemp));
+afterAll(() => Promise.all(dirs.map(removeTemp)));
 
 const uuid = () => crypto.randomUUID();
 const text = (t: string) => JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: t }] } });

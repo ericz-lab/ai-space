@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { assertTarget, installationKey, MAX_UNPACKED_BYTES, packagePath, parsePackageIndex, releaseVersion } from "./contract.ts";
+import { assertTarget, installationKey, MAX_UNPACKED_BYTES, packagePath, parsePackageIndex, releaseVersion, spaceId } from "./contract.ts";
 import { assertPackageCompatibility, parsePackageManifest } from "./manifest.ts";
 import { parseManifest } from "../scheduler/manifest.ts";
 
@@ -110,10 +110,11 @@ describe("application contract", () => {
 });
 
 test("installation identity is stable across peer alias changes and distinguishes machines", () => {
-  const first = "a12f6650-1111-4444-8888-111111111111";
-  const second = "a12f6650-1111-4444-8888-222222222222";
+  const first = spaceId("a12f6650-1111-4444-8888-111111111111", "first");
+  const second = spaceId("a12f6650-1111-4444-8888-222222222222", "second");
   expect(installationKey(first, "notes")).not.toBe(installationKey(second, "notes"));
-  expect(() => installationKey("seoul", "notes")).toThrow();
+  // A peer name is not a Space id: only spaceId makes one, and it refuses this.
+  expect(() => spaceId("seoul", "spaceId")).toThrow("spaceId must be a lowercase UUID v4");
   expect(() => installationKey(first, "../notes")).toThrow();
   for (const version of ["1.2", "01.2.3", "1.2.3-beta", ">=1.2.3", "9007199254740992.0.0"]) expect(() => releaseVersion(version)).toThrow();
 });

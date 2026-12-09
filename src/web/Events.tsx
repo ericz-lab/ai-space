@@ -121,7 +121,7 @@ export default function Events() {
           setErr("");
         })
         .catch((e) => setErr(String((e as Error).message || e)));
-    load();
+    void load();
     getJson<{ apps: CapabilityApp[] }>("/api/capabilities")
       .then((d) => setApps(d.apps || []))
       .catch(() => {});

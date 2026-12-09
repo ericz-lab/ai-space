@@ -1,4 +1,4 @@
-import type { Backend, CompleteInput, CompleteOutcome, CompletionMode, ImageInput, ImageOutcome, PriceBasis, Usage } from "../runtimes/types.ts";
+import type { CompleteInput, CompleteOutcome, CompletionMode, ImageInput, ImageOutcome, PriceBasis, Usage } from "../runtimes/types.ts";
 import type { FailureKind } from "./failure.ts";
 
 /**
@@ -8,7 +8,7 @@ import type { FailureKind } from "./failure.ts";
  * service adds the ledger.
  */
 
-export type { Backend, Usage };
+export type { Usage };
 /** What a call asks for, after validation; `model` may carry a `runtime/` prefix until the service resolves it. */
 export type RunInput = CompleteInput;
 export type RunOutcome = CompleteOutcome;

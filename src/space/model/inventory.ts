@@ -7,6 +7,7 @@ import { MAGPIE_CALLER_KEY, MAGPIE_MODEL_PATTERN, type MagpieInfo, findMagpie, s
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
 import { MODEL_TIERS, RUNTIME_NAME_PATTERN, type RuntimeSpec, type RuntimesConfig, type TierModels } from "../runtimes/types.ts";
 import { AGENT_CLIS, type HealthCell, type RuntimeHealth } from "./health.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * Which agent CLIs each machine has (docs/model-machines.md#inventory): this space, every
@@ -28,6 +29,8 @@ import { AGENT_CLIS, type HealthCell, type RuntimeHealth } from "./health.ts";
  *                                      `models:` in runtimes.yaml and applied at once when the runtime runs;
  *                                      "" clears a tier. A new pin must be one magpie offers now; a saved one
  *                                      it no longer lists may stay
+ * On this space's own row a CLI's `pending` names the runtimes of its kind runtimes.yaml has and
+ * this space does not run yet (added, waiting for a restart).
  * The inventory's `magpie` says whether magpie is on this machine, what it offers (its routing
  * groups marked), and each runtime through it with its tier pins as runtimes.yaml has them.
  */
@@ -47,6 +50,8 @@ export type CliEntry = {
   configured: boolean;
   /** Those runtimes, by name. */
   runtimes: string[];
+  /** Runtimes of this kind runtimes.yaml has and this space does not run yet: added, waiting for a restart. Only on this space's own row. */
+  pending?: string[];
 };
 
 export type MachineInventory = {
@@ -91,6 +96,19 @@ export function machineRow(health: RuntimeHealth, runtimes: RuntimeRegistry, mac
 export function peerRow(health: RuntimeHealth, runtimes: RuntimeRegistry): MachineInventory {
   const row = machineRow(health, runtimes, "", "local");
   return { ...row, clis: row.clis.map(({ path: _, ...c }) => c) };
+}
+
+/** This space's own row with each CLI's runtimes that runtimes.yaml (`file`) has and the registry does not run yet. */
+export function withPending(row: MachineInventory, runtimes: RuntimeRegistry, file: RuntimesConfig | undefined): MachineInventory {
+  if (!file) return row;
+  const running = new Set(runtimes.list().map((r) => r.name));
+  return {
+    ...row,
+    clis: row.clis.map((c) => {
+      const pending = file.runtimes.filter((r) => r.kind === c.kind && !running.has(r.name)).map((r) => r.name);
+      return pending.length ? { ...c, pending } : c;
+    }),
+  };
 }
 
 export type InventoryOptions = {
@@ -387,7 +405,12 @@ export function createInventoryRoutes(opts: InventoryOptions) {
     const spec = opts.runtimes.spec(r.name);
     return spec && (spec.kind === "claude-code" || spec.kind === "anthropic-api") && spec.gateway === "space";
   }).map((r) => r.name);
-  const list = async () => json({ ok: true, machines: inventory(opts), magpie: magpieView(await findMagpieHere(), opts.runtimes, localClaude(), await fileConfig()), gatewayRuntimes: gatewayRuntimes() });
+  const list = async () => {
+    const file = await fileConfig();
+    // The first row is this space's own: there a runtime added to the file shows as waiting for a restart.
+    const [local, ...rest] = inventory(opts);
+    return json({ ok: true, machines: [withPending(local!, opts.runtimes, file), ...rest], magpie: magpieView(await findMagpieHere(), opts.runtimes, localClaude(), file), gatewayRuntimes: gatewayRuntimes() });
+  };
   return {
     "/api/model/inventory": { GET: list },
     "/api/model/status/probe": {
@@ -400,7 +423,7 @@ export function createInventoryRoutes(opts: InventoryOptions) {
     "/api/model/runtimes": {
       POST: async (req: Request) => {
         if (!isOperator(req, opts.token)) return json({ ok: false, error: "unauthorized" }, 401);
-        const body = (await req.json().catch(() => null)) as { kind?: unknown; model?: unknown; models?: unknown } | null;
+        const body = await bodyFields(req);
         if (body?.kind === "magpie") return addMagpie(body);
         const known = AGENT_CLIS.find((c) => c.kind === body?.kind);
         if (!known) return json({ ok: false, error: `kind must be one of ${AGENT_CLIS.map((c) => c.kind).join(", ")}` }, 400);
@@ -425,7 +448,7 @@ export function createInventoryRoutes(opts: InventoryOptions) {
     "/api/model/runtimes/models": {
       PUT: async (req: Request) => {
         if (!isOperator(req, opts.token)) return json({ ok: false, error: "unauthorized" }, 401);
-        const body = (await req.json().catch(() => null)) as { runtime?: unknown; models?: unknown } | null;
+        const body = await bodyFields(req);
         if (typeof body?.runtime !== "string" || !RUNTIME_NAME_PATTERN.test(body.runtime)) return json({ ok: false, error: "runtime must name a runtime" }, 400);
         if (!body.models || typeof body.models !== "object" || Array.isArray(body.models)) return json({ ok: false, error: "models must map tiers to magpie's model ids" }, 400);
         return saveTierPins(body.runtime, body.models as Record<string, unknown>);

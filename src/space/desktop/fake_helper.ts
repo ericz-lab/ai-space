@@ -4,7 +4,8 @@
  * keyframe first, then deltas; or a "JPEG"), honours hold/go/mode/keyframe and the `fps` cap, takes
  * `bitrate` and `text` as the real one does (nothing to encode or type here), and writes every stdin line
  * to FAKE_HELPER_LOG so a test can see what reached it. FAKE_HELPER_FAIL makes it exit with an error;
- * FAKE_HELPER_SOURCE ("2880x1800") is the screen's own size it reports, 1280x720 by default.
+ * FAKE_HELPER_SOURCE ("2880x1800") is the screen's own size it reports, 1280x720 by default;
+ * FAKE_HELPER_WAIT_FPS makes it send no frame before its first `fps` line.
  *
  * Sources, as the macOS helper's contract has them (docs/desktop.md#sources): two displays (1, the main
  * one, at FAKE_HELPER_SOURCE; 2 at 2880x1800 pixels) and two windows (101 "Notes", 102 "Preview", which
@@ -85,11 +86,13 @@ event({ type: "ready", mode, width: firstW, height: firstH, encoder: encoder ?? 
 
 let held = false;
 let key = true;
+/** FAKE_HELPER_WAIT_FPS: no frame until the first `fps` line. */
+let waiting = Boolean(process.env.FAKE_HELPER_WAIT_FPS);
 /** The `fps` cap: at most one frame per 1000/fps ms (0 = the fake's own pace). */
 let gapMs = 0;
 let last = 0;
 setInterval(() => {
-  if (held) return;
+  if (held || waiting) return;
   const now = Date.now();
   if (gapMs && now - last < gapMs * 0.9) return;
   last = now;
@@ -119,7 +122,10 @@ process.stdin.on("data", (d) => {
     if (m.type === "hold") held = true;
     else if (m.type === "go") held = false;
     else if (m.type === "keyframe") key = true;
-    else if (m.type === "fps" && typeof m.fps === "number" && m.fps > 0) gapMs = 1000 / m.fps;
+    else if (m.type === "fps" && typeof m.fps === "number" && m.fps > 0) {
+      gapMs = 1000 / m.fps;
+      waiting = false;
+    }
     else if (m.type === "mode" && m.mode) {
       mode = m.mode;
       key = true;

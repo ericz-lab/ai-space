@@ -218,7 +218,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
       return;
     }
     setList(null);
-    load();
+    void load();
     return pollWhileVisible(load, 5_000);
   }, [open, archived]);
   useEffect(() => {

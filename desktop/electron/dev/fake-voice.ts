@@ -34,7 +34,7 @@ export type VoiceState = {
 };
 
 /** A live socket's data; `kind` lets dev/fake-space.ts tell it from its own sockets in one handler. */
-export type WsData = { kind: "realtime"; i: number; lang: "zh" | "en"; frames: number; seg: number; text: string };
+export type WsData = { kind: "realtime"; i: number; rec: LiveRec; lang: "zh" | "en"; frames: number; seg: number; text: string };
 
 export const newVoiceState = (): VoiceState => ({ speech: "live", live: [], clips: [], notes: [], captureFail: [], noTargets: false, framesPerPartial: 4 });
 
@@ -63,8 +63,9 @@ export async function voiceRoute(req: Request, srv: VoiceServer, st: VoiceState,
     const origin = req.headers.get("origin");
     if (origin && origin !== spaceUrl) return json({ ok: false, error: "forbidden origin" }, 403);
     if (st.speech !== "live") return json({ ok: false, error: "no live transcription", code: "unavailable" }, 503);
-    st.live.push({ start: null, audioBytes: 0, stopped: false, cancelled: false, origin, cookie, ua: req.headers.get("user-agent") ?? "" });
-    if (srv.upgrade(req, { data: { kind: "realtime", i: st.live.length - 1, lang: "en", frames: 0, seg: 0, text: "" } })) return "upgraded";
+    const rec: LiveRec = { start: null, audioBytes: 0, stopped: false, cancelled: false, origin, cookie, ua: req.headers.get("user-agent") ?? "" };
+    st.live.push(rec);
+    if (srv.upgrade(req, { data: { kind: "realtime", i: st.live.length - 1, rec, lang: "en", frames: 0, seg: 0, text: "" } })) return "upgraded";
     return json({ ok: false, error: "upgrade failed" }, 400);
   }
   if (path === "/api/voice/transcribe" && req.method === "POST") {
@@ -119,7 +120,8 @@ export function voiceSocket(st: VoiceState) {
   return {
     message(ws: ServerWebSocket<WsData>, msg: string | Buffer) {
       const d = ws.data;
-      const rec = st.live[d.i]!;
+      // Its own record, not st.live[d.i]: a test that resets the state may still have a socket of the last one open.
+      const rec = d.rec;
       if (typeof msg === "string") {
         const m = JSON.parse(msg) as { type?: string; language?: string };
         if (m.type === "start") {

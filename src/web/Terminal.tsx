@@ -107,7 +107,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
 
   useEffect(() => {
     if (!open) return;
-    load();
+    void load();
     return pollWhileVisible(load, 30_000);
   }, [open]);
 
@@ -233,7 +233,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
     ws.onclose = (e) => {
       bump(tab, { state: "closed" });
       if (e.code !== 1000 && e.reason && !CLOSED_REASON[e.reason]) term.write(dim(e.reason));
-      load();
+      void load();
     };
     term.onData((d) => {
       // A Ctrl or Alt armed on the key row applies to the next character from the keyboard.
@@ -292,7 +292,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
       if (curRef.current === tab.key) setCur(rest.at(-1)?.key ?? null);
       return rest;
     });
-    load();
+    void load();
   };
 
   const disarm = () => {

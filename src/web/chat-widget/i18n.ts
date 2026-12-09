@@ -1,6 +1,4 @@
 /** The widget's own words; the app's language comes from `opts.lang` or `<html lang>`. */
-export type Lang = "zh" | "en";
-
 const T = {
   zh: {
     send: "发送", stop: "停止", newThread: "新对话", deleteThread: "删除对话", threads: "对话", attach: "添加图片", remove: "移除",

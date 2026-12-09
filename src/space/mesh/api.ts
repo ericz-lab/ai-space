@@ -1,5 +1,5 @@
 import { isOperator } from "../auth.ts";
-import { type Connection, peerLabel } from "../packages/connections.ts";
+import { type Connection, type OutgoingConnection, peerLabel } from "../packages/connections.ts";
 import { meshNode, type MeshPath, type MeshStatus } from "./status.ts";
 
 /** An outgoing connection and whether its endpoint is a node of the mesh, by the client's status. */
@@ -10,8 +10,8 @@ export type MeshConnection = { id: string; name: string; host: string; onMesh: b
  * connections are left out: this Space does not know the address the other one dialed from.
  */
 export function meshConnections(status: MeshStatus | undefined, connections: Connection[]): MeshConnection[] {
-  return connections.filter((c) => c.direction === "outgoing" && c.url).map((c) => {
-    const host = new URL(c.url!).hostname;
+  return connections.filter((c): c is OutgoingConnection => c.direction === "outgoing").map((c) => {
+    const host = new URL(c.url).hostname;
     const node = meshNode(status, host);
     return { id: c.id, name: peerLabel(c), host, onMesh: !!node, ...(node ? { node: node.name, ...(node.path ? { path: node.path } : {}) } : {}) };
   });

@@ -6,6 +6,8 @@
 # Idempotent: creates the workspace, writes the unit, restarts, waits for the health check.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
+# Where it was started: a git-push deploy hook starts it in its bare repository (see below).
+STARTED_IN="$PWD"
 BUN="${BUN:-$HOME/.bun/bin/bun}"
 [ -x "$BUN" ] || { echo "bun not found at $BUN (curl -fsSL https://bun.sh/install | bash)"; exit 1; }
 export BUN
@@ -25,6 +27,11 @@ export SPACE_HOME
 if grep -q '"managedBy": *"ai-space-local"' "$SPACE_HOME/installation.json" 2>/dev/null; then
   echo "$SPACE_HOME belongs to the AI Space app (the Local edition), which runs its own background service; nothing was changed. Use the app to run, update or remove it." >&2
   exit 1
+fi
+# A checkout deployed by git push: keep the push's hook in step with this checkout's
+# deploy/post-receive (it is a copy made once at setup). Never fatal.
+if [ ! -f "$HERE/RELEASE.json" ]; then
+  bash "$HERE/deploy/update-hook.sh" "$SPACE_HOME" "$STARTED_IN" || echo "deploy hook: not updated (see above); the next deploy tries again" >&2
 fi
 # The health check below asks the port the service listens on, which `setup` keeps in the workspace's .env.
 if [ -z "${SPACE_PORT:-}" ] && [ -f "$SPACE_HOME/.env" ]; then

@@ -2,6 +2,7 @@ import { parseBackend, parseName } from "./spec.ts";
 import type { StorageService } from "./storage.ts";
 import { databaseEnvName } from "./types.ts";
 import { isOperator } from "../auth.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * HTTP surface for storage, shaped as a Bun.serve `routes` table and merged
@@ -48,7 +49,7 @@ export function createStorageRoutes(opts: StorageApiOptions): Routes {
     },
     "/api/apps/:app/databases": {
       POST: guard(async (req) => {
-        const body = (await req.json().catch(() => ({}))) as { name?: unknown; backend?: unknown };
+        const body = (await bodyFields(req)) ?? {};
         const name = parseName(body.name, "name");
         const backend = body.backend === undefined ? "sqlite" : parseBackend(body.backend, "backend");
         const d = await storage.addDatabase(parseName(req.params.app, "app"), name, backend);

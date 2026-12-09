@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { MODEL_TIERS } from "../runtimes/types.ts";
 import { sameOrigin } from "../auth.ts";
 import { APP_PATTERN, MODEL_PATTERN, TAG_PATTERN } from "./types.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * Which model an app's call runs on when the request names none (docs/model.md#app-models).
@@ -212,7 +213,7 @@ async function patchOverride(opts: AppModelRoutesOptions, req: Request & { param
   const app = req.params.app!;
   if (!opts.apps().includes(app)) return error(404, "unknown app");
   try {
-    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const body = await bodyFields(req);
     if (!isRecord(body) || !("model" in body) || Object.keys(body).some((k) => k !== "model" && k !== "tag")) throw new Error("body must be {tag?, model}");
     const tag = body.tag === undefined || body.tag === null ? null : body.tag;
     if (tag !== null && typeof tag !== "string") throw new Error("tag must be a string");

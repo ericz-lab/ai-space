@@ -73,9 +73,6 @@ const GROUPS: TopicGroup[] = ["needs", "working", "ended"];
 export type Glyphish = "working" | "needs" | "done" | "failed" | "idle";
 export const TOPIC_GLYPH: Record<TopicState, Glyphish> = { working: "working", "needs-you": "needs", done: "done", failed: "failed" };
 export const DELEGATION_GLYPH: Record<DelegationView["state"], Glyphish> = { running: "working", waiting: "needs", done: "done", stopped: "idle", error: "failed", timeout: "failed", interrupted: "failed" };
-/** The `status` dot's class for a topic's and a delegation's state (kept for the chat's own steps). */
-export const TOPIC_DOT: Record<TopicState, string> = { working: "ok", "needs-you": "paused", done: "", failed: "down" };
-export const DELEGATION_DOT: Record<DelegationView["state"], string> = { running: "ok", waiting: "paused", done: "", stopped: "", error: "down", timeout: "down", interrupted: "down" };
 
 const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0);
 const ended = (d: DelegationView) => (ENDED_STATES as readonly string[]).includes(d.state);

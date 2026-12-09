@@ -1,7 +1,7 @@
 import type { Action, ActionInput, RunResult } from "../space/shortcuts/types.ts";
 import type { Lang } from "./i18n.ts";
 import type { Intent } from "../space/shortcuts/resolve.ts";
-export { actionKey, intents, complete, fill, extractWhen, parseConversion, captureInput, type Intent } from "../space/shortcuts/resolve.ts";
+export { actionKey, intents, complete, type Intent } from "../space/shortcuts/resolve.ts";
 
 export type { Action, ActionInput, RunResult };
 

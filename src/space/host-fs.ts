@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { realpathSync, renameSync } from "node:fs";
 import { mkdir, open, rename, rmdir } from "node:fs/promises";
 
 /**
@@ -23,6 +23,34 @@ export async function renameToAbsent(from: string, to: string, mode = 0o700): Pr
   } catch (e) {
     await rmdir(to).catch(() => {}); // only ever the empty reservation
     throw e;
+  }
+}
+
+/** How long a replace waits on Windows for another handle on either file to close. */
+const REPLACE_WAIT_MS = 2000;
+
+/**
+ * Renames the file `from` over the file `to`, replacing it. POSIX does this whatever else has the
+ * files open. Windows refuses (EPERM, EACCES or EBUSY) while another handle is open on either one
+ * without delete sharing: a reader of `to`, or a scanner looking at the just-written `from`. Such
+ * a handle closes within milliseconds, so there the rename is tried again for a short time.
+ */
+export function replaceFileSync(
+  from: string,
+  to: string,
+  o: { waitMs?: number; platform?: string; rename?: (from: string, to: string) => void } = {},
+): void {
+  const rename = o.rename ?? renameSync;
+  if ((o.platform ?? process.platform) !== "win32") return rename(from, to);
+  const until = Date.now() + (o.waitMs ?? REPLACE_WAIT_MS);
+  for (let pause = 5; ; pause = Math.min(pause * 2, 100)) {
+    try {
+      return rename(from, to);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if ((code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") || Date.now() >= until) throw e;
+      Bun.sleepSync(pause);
+    }
   }
 }
 

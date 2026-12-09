@@ -1,6 +1,6 @@
 {
   "name": "ai-space-desktop",
-  "version": "0.4.7",
+  "version": "0.4.8",
   "description": "The AI Space desktop client for macOS, Windows and Linux (docs/electron-desktop.md)",
   "private": true,
   "type": "module",
@@ -19,6 +19,7 @@
     "voice": "bun dev/voice-drive.ts",
     "desktop-selftest": "bun dev/desktop-selftest.ts",
     "flicker": "bun dev/flicker.ts",
+    "ball-flicker": "bun dev/ball-flicker.ts",
     "portal-check": "bun dev/portal-check.ts"
   },
   "devDependencies": {

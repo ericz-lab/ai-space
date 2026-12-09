@@ -4,6 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { spawnSyncSteady } from "../src/space/testing.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 /** The hard limit on AGENTS.md; the aim is 8 KB. Move detail into docs/ rather than raising it. */
@@ -14,7 +15,7 @@ const repoMap = await Bun.file(join(ROOT, "docs/repository-map.md")).text();
 
 /** Committed files, or null outside a git checkout (an exported tree). */
 function trackedFiles(): string[] | null {
-  const r = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: ROOT, stdout: "pipe", stderr: "pipe" });
+  const r = spawnSyncSteady(["git", "ls-files", "-z"], { cwd: ROOT });
   if (r.exitCode !== 0) return null;
   return r.stdout.toString().split("\0").filter(Boolean);
 }

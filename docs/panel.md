@@ -440,7 +440,7 @@ src/space/peers/    other machines' panels merged into this one, and this one se
 src/space/terminal/ the web terminal: PTY backends, tickets and sessions, audit rows, routes and the socket bridge to a peer (terminal.md)
 src/space/usage/    store.ts (usage_opens, usage_sessions), service.ts, api.ts, script.ts (the heartbeat script) (usage.md)
 src/space/agents/   runtime.ts (a run as SSE), runs.ts (background runs, agent_runs), sessions.ts (chat_sessions),
-                    transcript.ts, api.ts (routes, space agent)
+                    api.ts (routes, space agent)
 src/web/            index.html, main.tsx (language root), App.tsx, screens.ts (screen operations), panel-link.ts (links into the panel), Library.tsx, ScreenNav.tsx (edges, dock, phone row, hint), Pager.tsx and pager-rules.ts (the row in the desktop client), Activity.tsx (App usage), Chat.tsx, Tasks.tsx, Inbox.tsx, Orders.tsx, Terminal.tsx, Pet.tsx, petdex.ts (pet lookup),
                     theme.ts (appearance: presets, resolution, storage), ThemeSettings.tsx (its settings rows),
                     direct.ts (the direct origin's probe and link rewrite, router.md#the-direct-origin),

@@ -2,7 +2,8 @@ import { createHash, createPrivateKey, createPublicKey, sign, verify, type KeyOb
 import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { DEFAULT_ARCHIVE_LIMIT, readArchive, writeArchive, type ArchiveEntry } from "./archive.ts";
-import { mapping, MAX_FILES, MAX_METADATA_BYTES, packagePath, parsePackageIndex, type PackageIndex, type PackageTarget } from "./contract.ts";
+import { mapping } from "../decode.ts";
+import { MAX_FILES, MAX_METADATA_BYTES, packagePath, parsePackageIndex, type PackageIndex, type PackageTarget } from "./contract.ts";
 import { parsePackageManifest, type PackageManifest } from "./manifest.ts";
 
 export type InspectedPackage = {
