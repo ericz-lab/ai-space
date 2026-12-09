@@ -3,7 +3,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { GroupStore } from "./group-store.ts";
 import { ScheduleStore } from "./schedules.ts";
-import { DEFAULT_SETTINGS, EXT, MAX_TOPIC_DAYS, MIN_TOPIC_DAYS, type Order, type OrderVia, type OrdersSettings, type RoutedBy, type Topic, type TopicMode, type TopicState } from "./types.ts";
+import { DEFAULT_SETTINGS, EXT, MAX_TOPIC_DAYS, MIN_TOPIC_DAYS, type Order, type OrderVia, type OrdersSettings, type RoutedBy, type Topic, type TopicIssue, type TopicMode, type TopicState } from "./types.ts";
 
 /**
  * The orders and their topics, in `space.db` (docs/orders.md#data): the shared handle,
@@ -77,12 +77,15 @@ const ADDED: [table: string, column: string, decl: string][] = [
   ["order_topics", "forked_from", "INTEGER"],
   ["order_topics", "fork_session", "TEXT"],
   ["orders", "brief", "TEXT"],
+  ["order_topics", "issue_url", "TEXT"],
+  ["order_topics", "issue_repo", "TEXT"],
+  ["order_topics", "issue_number", "INTEGER"],
 ];
 
 /** The lead a topic without `agent` has. */
 const DIRECTOR = "space/director";
 
-type TopicRow = { id: number; title: string; session_id: string | null; run_id: string | null; created_at: number; last_active_at: number; state: string; summary: string; archived: number; model: string | null; agent: string | null; mode: string | null; effort: string | null; kind: string | null; group_lead: string | null; forked_from: number | null; fork_session: string | null };
+type TopicRow = { id: number; title: string; session_id: string | null; run_id: string | null; created_at: number; last_active_at: number; state: string; summary: string; archived: number; model: string | null; agent: string | null; mode: string | null; effort: string | null; kind: string | null; group_lead: string | null; forked_from: number | null; fork_session: string | null; issue_url: string | null; issue_repo: string | null; issue_number: number | null };
 
 /** The rows that are topics: every row but a group's (docs/orders.md#groups), whose `kind` is `group`. */
 const IS_TOPIC = "(kind IS NULL OR kind != 'group')";
@@ -297,6 +300,22 @@ export class OrdersStore {
     return this.topic(id);
   }
 
+  /** Keep the GitHub issue a topic was opened from (orders/issues.ts). */
+  setTopicIssue(id: number, issue: TopicIssue): void {
+    this.db.query("UPDATE order_topics SET issue_url = ?, issue_repo = ?, issue_number = ? WHERE id = ?").run(issue.url, issue.repo, issue.number, id);
+  }
+
+  /** The newest topic opened from an issue (`owner/name` in any case, and its number); with `open`, an unarchived one only. */
+  topicByIssue(repo: string, number: number, opts: { open?: boolean } = {}): Topic | undefined {
+    const row = this.db.query<TopicRow, [string, number]>(`SELECT * FROM order_topics WHERE ${IS_TOPIC} AND lower(issue_repo) = lower(?) AND issue_number = ?${opts.open ? " AND archived = 0" : ""} ORDER BY id DESC LIMIT 1`).get(repo, number);
+    return row ? topicOf(row) : undefined;
+  }
+
+  /** How many topics were ever opened from an issue (archived ones too). */
+  issueTopicCount(repo: string, number: number): number {
+    return this.db.query<{ n: number }, [string, number]>(`SELECT COUNT(*) AS n FROM order_topics WHERE ${IS_TOPIC} AND lower(issue_repo) = lower(?) AND issue_number = ?`).get(repo, number)?.n ?? 0;
+  }
+
   touch(id: number): void {
     this.db.query("UPDATE order_topics SET last_active_at = ? WHERE id = ?").run(this.now(), id);
   }
@@ -409,6 +428,7 @@ function topicOf(r: TopicRow): Topic {
     forkedFrom: r.forked_from ?? null,
     forkSession: r.fork_session ?? null,
     ...(r.kind === "group" ? { groupLead: r.group_lead ?? "" } : {}),
+    issue: r.issue_url && r.issue_repo && r.issue_number ? { url: r.issue_url, repo: r.issue_repo, number: r.issue_number } : null,
   };
 }
 

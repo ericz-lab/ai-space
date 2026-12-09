@@ -219,6 +219,14 @@ following), and a send is an order `via: pr`.
 open a topic from a GitHub issue (title, body, comments, link kept on the topic); a scheduler
 task kind polls a repository for a label (default `space`) and opens topics for new ones, in plan
 mode unless told otherwise; the pull request of the topic's worktree names the issue.
+*As built* ([orders.md](../orders.md#issues)): `POST /api/orders/from-issue`, `space orders from-issue` and New
+order's "From a GitHub issue" line; `order_topics.issue_url|issue_repo|issue_number`, shown as a link; the
+issue fenced in the order as quoted material, with rule 8 of the Director's prompt and rule 11 of the
+Engineer's (`Closes #n` only in the same repository). Changed from the plan: the watcher is the orders'
+own ticker (`order_issue_watches`, `order_issue_seen`), not a scheduler task kind, because the
+scheduler's targets are an app's endpoint, command or prompt file and this needs the orders service in
+process; it is configured in Orders › Settings and `space orders issues`. The orders doc says which
+ideas came from emdash, Orca, Warp and OpenHands and which were left out.
 
 **9. Goals** (`src/space/orders/`). A topic can carry a goal (one sentence and a "done when"). When
 its turn ends `done`, an evaluator call (basic tier) reads the goal and the reply and answers met

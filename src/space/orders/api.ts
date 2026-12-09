@@ -98,6 +98,8 @@ export function topicView(t: Topic, extra: { lead: LeadView; queued?: number; or
     ...(extra.full ? { full: true } : {}),
     // The topic it was forked from, and whether its first turn still has to copy that conversation.
     ...(t.forkedFrom !== null ? { forkedFrom: t.forkedFrom, ...(t.sessionId ? {} : { forkPending: true }) } : {}),
+    // The GitHub issue it was opened from (orders/issues.ts).
+    ...(t.issue ? { issue: t.issue } : {}),
   };
 }
 

@@ -6,6 +6,7 @@ import { isEnded } from "./ChatWork.tsx";
 import { dateTime, relTime, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { Avatar, LeadChip, StatusGlyph, useDelegateName } from "./OrdersBits.tsx";
+import { IssueLink } from "./OrdersIssues.tsx";
 import { ConfirmButton } from "./Controls.tsx";
 import { Loading } from "./States.tsx";
 import { DELEGATION_GLYPH, type OrderView, type TopicView, leadOf, orderDelegations, resultLine, stepLine } from "./orders-rules.ts";
@@ -20,7 +21,7 @@ import { agentPath, useLiveRun } from "./run-follow.ts";
  * Done (when it waits for the person or failed), Archive. It stays on the topic while one of its delegations is open.
  */
 
-const VIA_KEY: Record<string, Key> = { voice: "orders.viaVoice", type: "orders.viaType", screenshot: "orders.viaScreenshot", share: "orders.viaShare", pick: "orders.viaPick", paste: "orders.viaPaste", schedule: "orders.viaSchedule", fix: "orders.viaFix", inbox: "orders.viaInbox", pr: "orders.viaPr" };
+const VIA_KEY: Record<string, Key> = { voice: "orders.viaVoice", type: "orders.viaType", screenshot: "orders.viaScreenshot", share: "orders.viaShare", pick: "orders.viaPick", paste: "orders.viaPaste", schedule: "orders.viaSchedule", fix: "orders.viaFix", inbox: "orders.viaInbox", pr: "orders.viaPr", issue: "orders.viaIssue" };
 const PERM_KEY = { ask: "orders.perm.ask", edit: "orders.perm.edit", full: "orders.perm.full" } as const;
 const EFFORT_KEY: Record<string, Key> = { low: "orders.effort.low", medium: "orders.effort.medium", high: "orders.effort.high", xhigh: "orders.effort.xhigh", max: "orders.effort.max" };
 const FOLD_KEY = "orders-rail-folded";
@@ -146,6 +147,12 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
           <dl className="orders-facts">
             <dt>{t("orders.fact.lead")}</dt>
             <dd><LeadChip lead={lead} /></dd>
+            {topic.issue && (
+              <>
+                <dt>{t("orders.fact.issue")}</dt>
+                <dd><IssueLink issue={topic.issue} /></dd>
+              </>
+            )}
             <dt>{t("orders.team.model")}</dt>
             <dd>{topic.model ? modelName ?? topic.model : t("orders.model.default")}{topic.runtime ? <small> · {topic.runtime}</small> : null}</dd>
             <dt>{t("orders.mode")}</dt>
