@@ -162,6 +162,7 @@ struct AppStoreStoreTests {
             await withCheckedContinuation { release = $0 }
             return (200, Data(#"{"ok":true}"#.utf8))
         }, sleep: { _ in await Task.yield() })
+        store.page(shown: true)
         let install = Task { await store.install("notes") }
         while store.progress("notes") == nil { await Task.yield() }
         #expect(store.progress("notes")?.fraction == 0.25 && store.progress("other") == nil)
@@ -169,6 +170,80 @@ struct AppStoreStoreTests {
         release?.resume()
         await install.value
         #expect(store.progress == nil && store.working == nil)
+    }
+
+    @Test func theStepIsNotReadWhileNoStorePageIsOnShow() async {
+        let s = Script()
+        var release: CheckedContinuation<Void, Never>?
+        let store = AppStoreStore(api: api, fetch: { path in
+            s.reads.append(path)
+            return path == "/api/app-catalog/progress" ? Data(s.progress.utf8) : AppStoreModelsTests.three
+        }, send: { _, _, _ in
+            await withCheckedContinuation { release = $0 }
+            return (200, Data(#"{"ok":true}"#.utf8))
+        }, sleep: { _ in await Task.yield() })
+        let install = Task { await store.install("notes") }
+        while release == nil { await Task.yield() }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(!s.reads.contains("/api/app-catalog/progress"))
+        // On show: read; the app to the background: no longer.
+        store.page(shown: true)
+        while !s.reads.contains("/api/app-catalog/progress") { await Task.yield() }
+        store.scene(active: false)
+        for _ in 0..<5 { await Task.yield() }
+        let n = s.reads.count
+        for _ in 0..<20 { await Task.yield() }
+        #expect(s.reads.count == n)
+        // The install still ends and reads the catalog.
+        release?.resume()
+        await install.value
+        #expect(s.reads.last == "/api/app-catalog" && store.done == ["notes"])
+    }
+
+    @Test func anAnswerLostOnTheWayIsJudgedByTheCatalogOnceTheSpaceIsDone() async {
+        var inFlight = 2
+        var installed = false
+        var sent: [String] = []
+        let store = AppStoreStore(api: api, fetch: { path in
+            if path == "/api/app-catalog/progress" {
+                inFlight -= 1
+                if inFlight == 1 { throw URLError(.notConnectedToInternet) }
+                return Data((inFlight > 0 ? #"{"progress":[{"app":"notes","kind":"install","stage":"install"}]}"# : #"{"progress":[]}"#).utf8)
+            }
+            if inFlight <= 0 { installed = true }
+            return AppStoreModelsTests.view([AppStoreModelsTests.app("notes", state: installed ? "installed" : "available", installed: installed ? "1.2.0" : nil)])
+        }, send: { _, path, _ in
+            sent.append(path)
+            throw URLError(.networkConnectionLost)
+        }, sleep: { _ in await Task.yield() })
+        var changes: [StoreChange] = []
+        store.onChange = { changes.append($0) }
+        await store.refresh()
+        await store.install("notes")
+        #expect(changes == [StoreChange(app: "notes", action: .installed)] && store.failure.isEmpty && inFlight <= 0)
+    }
+
+    @Test func updateAllWaitsForAnUpgradeWhoseAnswerWasLost() async {
+        var log: [String] = []
+        var aDone = false
+        let store = AppStoreStore(api: api, fetch: { path in
+            if path == "/api/app-catalog/progress" {
+                log.append("progress")
+                if log.filter({ $0 == "progress" }).count >= 3 { aDone = true }
+                return Data((aDone ? #"{"progress":[]}"# : #"{"progress":[{"app":"a","kind":"upgrade","stage":"download"}]}"#).utf8)
+            }
+            // a stayed behind: its upgrade did not land.
+            return AppStoreModelsTests.view([AppStoreModelsTests.app("a", state: "update", installed: "1.0.0"), AppStoreModelsTests.app("b", state: "update", installed: "1.0.0")])
+        }, send: { _, path, _ in
+            log.append(path)
+            if path.contains("/a/") { throw URLError(.timedOut) }
+            return (200, Data(#"{"ok":true}"#.utf8))
+        }, sleep: { _ in await Task.yield() })
+        await store.refresh()
+        await store.updateAll()
+        let b = log.firstIndex(of: "/api/app-catalog/b/upgrade")
+        #expect(b != nil && log.prefix(b ?? 0).filter { $0 == "progress" }.count == 3)
+        #expect(store.failure.hasPrefix("a: ") && store.done == ["b"])
     }
 
     @Test func theTilesBadgeCountsUpdates() async {

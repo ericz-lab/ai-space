@@ -53,6 +53,8 @@ final class AppStoreStore: HubStore {
     private var refreshNext = false
     private var pending: CheckedContinuation<Bool, Never>?
     private var poller: Task<Void, Never>?
+    /// The page is on show and the app in front: only then is a change's step read.
+    private(set) var onShow = false
 
     init(api: SpaceAPI, fetch: ((String) async throws -> Data)? = nil,
          send: ((String, String, [String: Any]) async throws -> (status: Int, data: Data))? = nil,
@@ -165,8 +167,37 @@ final class AppStoreStore: HubStore {
         }
     }
 
+    private var pagesOnShow = 0
+    private var inFront = true
+
+    /// A Store page (the list, an app's details) came on show or went.
+    func page(shown: Bool) {
+        pagesOnShow = max(0, pagesOnShow + (shown ? 1 : -1))
+        setOnShow(pagesOnShow > 0 && inFront)
+    }
+
+    /// The app came to the front or left it.
+    func scene(active: Bool) {
+        inFront = active
+        setOnShow(pagesOnShow > 0 && inFront)
+    }
+
+    /// The page came on show or went (closed, covered, the app in the background). A change goes on
+    /// either way and reads the catalog when it ends; only its step stops being read meanwhile.
+    func setOnShow(_ on: Bool) {
+        guard on != onShow else { return }
+        onShow = on
+        if on {
+            if let w = working, w.how != .remove, poller == nil { startPoller(w) }
+        } else {
+            poller?.cancel()
+            poller = nil
+        }
+    }
+
     /// One install or upgrade, asking about an untrusted publisher and changed source on the way.
     func change(_ app: String, kind: String, _ request: StoreRequest) async -> Bool {
+        let before = view?.app(app)?.installed?.version
         var req = request
         begin(Working(app: app, how: req.from == "source" ? .source : (kind == "install" ? .install : .upgrade)))
         defer { end() }
@@ -190,8 +221,33 @@ final class AppStoreStore: HubStore {
             report(StoreChange(app: app, action: kind == "install" ? .installed : .upgraded))
             return true
         } catch {
+            // The answer was lost, not refused: wait until the Space is done with the app (so Update
+            // all does not start the next one meanwhile) and judge by what the catalog says then.
+            if StoreRules.answerLost(error) {
+                await waitWhileWorking(app)
+                await refresh()
+                if StoreRules.landed(kind: kind, before: before, after: view?.app(app)) {
+                    report(StoreChange(app: app, action: kind == "install" ? .installed : .upgraded))
+                    return true
+                }
+            }
             fail("\(app): \(Self.message(error))")
             return false
+        }
+    }
+
+    /// Reads the Space's changes in flight until `app` is no longer among them; a Space without the
+    /// route, or one that cannot be reached for the length of an install, ends the wait.
+    private func waitWhileWorking(_ app: String) async {
+        for _ in 0..<1800 {
+            if Task.isCancelled { return }
+            do {
+                let rows = try Hub.rows(StoreProgress.self, "progress", from: try await fetch("/api/app-catalog/progress"))
+                if !rows.contains(where: { $0.app == app }) { return }
+            } catch {
+                if !StoreRules.answerLost(error) { return }
+            }
+            await sleep(1)
         }
     }
 
@@ -217,7 +273,12 @@ final class AppStoreStore: HubStore {
         working = w
         progress = nil
         poller?.cancel()
-        guard w.how != .remove else { return }
+        poller = nil
+        guard w.how != .remove, onShow else { return }
+        startPoller(w)
+    }
+
+    private func startPoller(_ w: Working) {
         poller = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }

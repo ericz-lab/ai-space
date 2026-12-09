@@ -6,6 +6,18 @@ import Foundation
 /// Keys never travel back: the Space sends whether one is set, where from, and its last four characters.
 
 /// What a gateway model is for (docs/model-gateway.md#kinds).
+/// How long the phone waits for a gateway route. A test (a provider's bases, a picture, speech)
+/// calls the vendor and may take the Space up to 120 s (src/space/gateway/settings-media.ts), past
+/// the session's 30 s of silence; the rest answer at once.
+enum GatewayTimeouts {
+    static let test: TimeInterval = 150
+
+    static func of(_ path: String) -> TimeInterval? {
+        let bare = path.split(separator: "?").first.map(String.init) ?? path
+        return bare.hasSuffix("/test") ? test : nil
+    }
+}
+
 enum GatewayKind: String, CaseIterable, Codable, Hashable {
     case text, asr, tts, image
 

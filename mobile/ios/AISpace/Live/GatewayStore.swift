@@ -44,7 +44,7 @@ final class GatewayStore: HubStore {
     init(api: SpaceAPI, fetch: ((String) async throws -> Data)? = nil,
          send: ((String, String, [String: Any]) async throws -> (status: Int, data: Data))? = nil) {
         self.fetch = fetch ?? { try await api.data($0) }
-        self.send = send ?? { try await api.answer($0, $1, json: $2) }
+        self.send = send ?? { try await api.answer($0, $1, json: $2, timeout: GatewayTimeouts.of($1)) }
         super.init(api: api)
     }
 
@@ -229,7 +229,7 @@ final class GatewaySpeechStore: HubStore {
          send: ((String, String, [String: Any]) async throws -> (status: Int, data: Data))? = nil,
          sleep: ((Double) async throws -> Void)? = nil) {
         self.fetch = fetch ?? { try await api.data($0) }
-        self.send = send ?? { try await api.answer($0, $1, json: $2) }
+        self.send = send ?? { try await api.answer($0, $1, json: $2, timeout: GatewayTimeouts.of($1)) }
         self.sleep = sleep ?? { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
         super.init(api: api)
     }
@@ -329,7 +329,7 @@ final class MagpieStore: HubStore {
     init(api: SpaceAPI, fetch: ((String) async throws -> Data)? = nil,
          send: ((String, String, [String: Any]) async throws -> (status: Int, data: Data))? = nil) {
         self.fetch = fetch ?? { try await api.data($0) }
-        self.send = send ?? { try await api.answer($0, $1, json: $2) }
+        self.send = send ?? { try await api.answer($0, $1, json: $2, timeout: GatewayTimeouts.of($1)) }
         super.init(api: api)
     }
 

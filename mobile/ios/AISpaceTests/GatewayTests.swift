@@ -33,6 +33,14 @@ struct GatewayTests {
      "pricing":{"modelWatch":{"syncedAt":"2026-12-01T08:30:00Z","needsRate":true}}}
     """#
 
+    @Test func testsWaitLongerThanTheSessionsSilence() {
+        #expect(GatewayTimeouts.of("/api/model/gateway/image/test") == 150)
+        #expect(GatewayTimeouts.of("/api/model/gateway/speech/test") == 150)
+        #expect(GatewayTimeouts.of("/api/model/gateway/providers/ds/test") == 150)
+        #expect(GatewayTimeouts.of("/api/model/gateway/providers/ds?key=keep") == nil)
+        #expect(GatewayTimeouts.of("/api/model/gateway/tiers") == nil)
+    }
+
     @Test func decodesTheSectionAndSkipsABrokenProvider() throws {
         let g = try Hub.decode(GatewayInfo.self, from: Data(Self.gateway.utf8))
         #expect(g.providers.map(\.name) == ["ds", "zp"])

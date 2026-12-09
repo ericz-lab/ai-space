@@ -62,8 +62,10 @@ final class SpaceAPI {
     }
 
     @discardableResult
-    func send(_ method: String, _ path: String, json: [String: Any]) async throws -> Data {
-        let (data, response) = try await session.data(for: await request(method, path, json: json))
+    func send(_ method: String, _ path: String, json: [String: Any], timeout: TimeInterval? = nil) async throws -> Data {
+        var r = await request(method, path, json: json)
+        if let timeout { r.timeoutInterval = timeout }
+        let (data, response) = try await session.data(for: r)
         try Self.check(response, data: data, expected: base)
         return data
     }

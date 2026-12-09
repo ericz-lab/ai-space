@@ -64,7 +64,9 @@ struct StorePage: View {
                 StoreDetail(model: model, connection: connection, store: store, loader: loader, icons: icons, name: name)
             }
         }
-        .modifier(StoreAsks(store: store))
+        // The questions present from the page on top: this one, or the details pushed over it.
+        .modifier(StoreAsks(store: store, active: store.detail == nil))
+        .modifier(StoreOnShow(store: store))
     }
 
     @ViewBuilder private func content(_ v: StoreView) -> some View {
@@ -138,19 +140,35 @@ struct StorePage: View {
     }
 }
 
-/// The owner's yes, asked over the page: a publisher this Space does not trust yet, or source they changed.
-private struct StoreAsks: ViewModifier {
+/// While a Store page is on show and the app in front, the step of a change is read.
+private struct StoreOnShow: ViewModifier {
     @ObservedObject var store: AppStoreStore
+    @Environment(\.scenePhase) private var phase
 
     func body(content: Content) -> some View {
         content
-            .alert(Text("Trust this publisher?"), isPresented: Binding(get: { store.askTrust != nil }, set: { if !$0, store.askTrust != nil { store.answer(false) } }), presenting: store.askTrust) { _ in
+            .onAppear { store.page(shown: true) }
+            .onDisappear { store.page(shown: false) }
+            .onChange(of: phase) { _, p in store.scene(active: p == .active) }
+    }
+}
+
+/// The owner's yes, asked over the page: a publisher this Space does not trust yet, or source they
+/// changed. Attached to the list and to the details pushed over it; only the one on top (`active`)
+/// presents, as a question from a page under another may not show.
+private struct StoreAsks: ViewModifier {
+    @ObservedObject var store: AppStoreStore
+    var active = true
+
+    func body(content: Content) -> some View {
+        content
+            .alert(Text("Trust this publisher?"), isPresented: Binding(get: { active && store.askTrust != nil }, set: { if !$0, active, store.askTrust != nil { store.answer(false) } }), presenting: store.askTrust) { _ in
                 Button("Trust and go on") { store.answer(true) }
                 Button("Cancel", role: .cancel) { store.answer(false) }
             } message: { ask in
                 Text("\(ask.publisher.name) (key \(String(ask.publisher.keyId.prefix(16)))…) is not trusted by this Space yet. Trust this publisher and go on?")
             }
-            .alert(Text("Update over your changes to \(store.askSource ?? "")?"), isPresented: Binding(get: { store.askSource != nil }, set: { if !$0, store.askSource != nil { store.answer(false) } }), presenting: store.askSource) { _ in
+            .alert(Text("Update over your changes to \(store.askSource ?? "")?"), isPresented: Binding(get: { active && store.askSource != nil }, set: { if !$0, active, store.askSource != nil { store.answer(false) } }), presenting: store.askSource) { _ in
                 Button("Take the update", role: .destructive) { store.answer(true) }
                 Button("Keep mine", role: .cancel) { store.answer(false) }
             } message: { app in
@@ -361,6 +379,8 @@ struct StoreDetail: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { store.withSource = true }
         .refreshable { await store.reread() }
+        .modifier(StoreAsks(store: store))
+        .modifier(StoreOnShow(store: store))
         .confirmationDialog(Text("Uninstall \(store.view?.app(name)?.shownTitle ?? name)?"),
                             isPresented: Binding(get: { store.confirmingRemove == name }, set: { if !$0 { store.confirmingRemove = nil } }),
                             titleVisibility: .visible) {

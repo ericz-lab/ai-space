@@ -378,7 +378,8 @@ final class MachineClisStore: HubStore {
     /// Probes every runtime and CLI again now; the answer is the fresh list.
     func recheck() async {
         await save {
-            let data = try await api.send("POST", "/api/model/status/probe", json: [:])
+            // Each CLI has 30 s to answer the probe: the whole may take longer than the session's 30 s.
+            let data = try await api.send("POST", "/api/model/status/probe", json: [:], timeout: 120)
             _ = try MachineInventory.decode(data)
             show(data)
         }
@@ -501,7 +502,8 @@ final class PackagesStore: HubStore {
          send: ((String, String, [String: Any]) async throws -> (status: Int, data: Data))? = nil,
          upload: ((Data, [String: String]) async throws -> (status: Int, data: Data))? = nil) {
         self.fetch = fetch ?? { try await api.data($0) }
-        self.send = send ?? { try await api.answer($0, $1, json: $2) }
+        // A start, restart, rollback or uninstall answers once the app's service has done it.
+        self.send = send ?? { try await api.answer($0, $1, json: $2, timeout: 600) }
         self.upload = upload ?? { try await api.sendBytes("POST", "/api/panel/packages", body: $0, headers: $1) }
         self.defaults = defaults
         self.pendingKey = pendingKey

@@ -181,6 +181,21 @@ enum StoreCardButton: Equatable {
 }
 
 enum StoreRules {
+    /// A change's answer that never came (the link dropped, the app went to the background): the
+    /// Space may still be making it, so the outcome is read from it rather than taken as a refusal.
+    static func answerLost(_ error: Error) -> Bool {
+        guard let e = error as? URLError else { return false }
+        return e.code != .cancelled
+    }
+
+    /// Whether an install or upgrade whose answer was lost went through, judged from the catalog
+    /// read after it: installed, and for an upgrade no longer behind (or on another version than before).
+    static func landed(kind: String, before: String?, after: StoreApp?) -> Bool {
+        guard let after, let now = after.installed else { return false }
+        if kind == "install" { return true }
+        return after.state != .update || now.version != before
+    }
+
     /// Recommended apps first, otherwise the catalog's order.
     static func discoverOrder(_ apps: [StoreApp]) -> [StoreApp] {
         apps.enumerated().sorted { a, b in
