@@ -4,7 +4,7 @@ For the operator guide to capability tiers, request modes, and custom system pro
 
 The model service is the Space-layer answer to "run this prompt through a model". An app hands ai-space a prompt and a purpose; ai-space runs it on the backend the workspace is configured for, returns the answer with the usage the runtime reported, and writes one row to a ledger. Agent tasks the scheduler runs land in the same ledger. The panel shows the ledger by app, purpose, model and backend over a rolling window.
 
-Status: implemented in `src/space/model/` (runner with three backends, ledger, service, API, scheduler hook, panel view).
+Status: implemented in `src/space/model/` (runner with three backends, ledger, service, API, scheduler hook, daily budgets, panel view).
 
 ## Why a Space service
 
@@ -29,7 +29,7 @@ Non-goals, for now:
 - Prompt design and batching. Whether to translate one headline per call or twenty is the app's decision; the ledger makes the cost of that decision visible.
 - Conversations. One call is one prompt and one answer; there is no session or history.
 - Files other than images over `/api/model/run`, and images by URL. A call's images come inside the request (`images`, below); ai-space never fetches what a request names, since it sits on loopback next to every app. The one fetch is of a picture a model vendor answered as a link to ai-space's own request through the built-in gateway, under the rules in [model-gateway.md](model-gateway.md#images).
-- Switches and budgets (turning an app's calls off from the panel, refusing calls past a daily budget). The ledger is the prerequisite; the controls come after there is data to set them from.
+- Switches (turning an app's calls off from the panel). Daily budgets are built ([Budgets](#budgets)); a switch that stops an app at once is not.
 - Copying peers' rows into the hub's ledger. A hub reads its peers' ledgers when its usage page asks and adds them to the answer ([model-machines.md](model-machines.md#ledger)); each row stays on the machine that wrote it.
 
 ## Models
@@ -130,7 +130,7 @@ A comment line (`: keepalive`) goes out every 15 s while nothing else does, so a
 | --- | --- |
 | `app`, `tag`, `model` | Who, why, what was asked for. |
 | `modelSource` | Which layer chose the model: `choice` (the chat widget's picker), `request`, `override-tag`, `override-app`, `manifest-tag`, `manifest-default` or `default` ([App models](#app-models)). Absent on older rows, imports and agent tasks. |
-| `backend` | `local`, `ssh:<host>`, `api`, `peer:<name>` for a call forwarded to another space ([model-machines.md](model-machines.md)), `gateway` for a call that named a model gateway model (no runtime; [Models](#models)), or `agent:<runtime>` for scheduler tasks. |
+| `backend` | `local`, `ssh:<host>`, `api`, `peer:<name>` for a call forwarded to another space ([model-machines.md](model-machines.md)), `gateway` for a call that named a model gateway model (no runtime; [Models](#models)), `budget` for a call a daily budget refused before any runtime ([Budgets](#budgets)), or `agent:<runtime>` for scheduler tasks. |
 | `machine` | The machine that ran it when not this one: a peer, a `machines:` login or a runtime's own ssh host; absent for this machine. |
 | `origin` | `run` (an app's request), `task` (an agent task the scheduler ran) or `peer` (a call another space forwarded here, recorded under `<space>/<app>`). |
 | `status`, `error` | `ok` or `error` with the reason. |
@@ -149,7 +149,7 @@ A row says which runtime, machine and model answered and which [layer](#app-mode
 - `skippedLayers`: layers above the one that chose, which named a model this space cannot run (`{ source, model }`).
 - `candidates`: the first choice and its fallback list, in the order they were considered. An entry that could not take the call is `skipped` with the reason (full mode on another machine, tools or files the runtime refuses, a runtime this space lacks). An entry put after the others says why (`later`: `resting` with `restKind` and `until`, `signed-out`, `unreachable`, `not-installed`).
 - `tries`: each runtime tried, with `runtime` (absent for a call to a model gateway model, which has none), `machine`, `model`, `ok`, `ms`, and for a failure the error (cut to 200 characters), its `kind` (`credit`, `quota`, `rate`, `auth`, `transport`, `other`; [model-machines.md](model-machines.md#status)) and `streamed` when output had already reached the caller. `served` is what a model gateway said answered it: magpie's `X-Magpie-Model`, or the built-in model gateway's trace, for a call to one of its models or a runtime with `gateway: space` ([model-gateway.md](model-gateway.md#trace-not-a-second-ledger)).
-- `stop`: why the chain stopped: `answered`, `not-switched` (a failure a call does not move on for), `streamed`, `no-time` (the request's timeout was spent), `exhausted` (every candidate failed) or `aborted`.
+- `stop`: why the chain stopped: `answered`, `not-switched` (a failure a call does not move on for), `streamed`, `no-time` (the request's timeout was spent), `exhausted` (every candidate failed), `aborted`, or `budget` (a daily budget refused it before anything was tried; `tries` is empty).
 
 A call with one candidate, one try and nothing skipped stores no trace: its row is the whole story. Settings → Scheduler → Model usage shows `fallback from …` and the number of tries on the call's line, and the trace under it.
 
@@ -206,6 +206,65 @@ An app that kept its own call table before the service existed can bring it alon
 
 A task with an `agent` target (`docs/scheduler.md`) runs on the runtime the target names, from the scheduler, inside the app directory with the prompt file on stdin. The adapter reads the runtime's own envelope: the answer becomes the run's output, a reported error fails the run, and the usage and cost travel on the run result to a scheduler hook that writes the ledger row with `tag` = the task name, the runtime's name and `origin: task`. The row exists even when no usage came back (a timeout, an older CLI), so the count of calls stays honest.
 
+## Budgets
+
+A daily budget caps what an app's model calls may spend in one day, in tokens, in money or both; a budget without an app caps the whole Space. A call an app sends while its own budget or the Space's is used up is refused before it reaches a runtime, answered `429 budget exceeded`, and recorded in the ledger as refused. Budgets live in `space.db` (`model_budgets`) and are set in Settings → Scheduler → Model usage or with `space model budget`.
+
+**What counts.** The ledger, read when a call starts: the rows of the budget's day for that app (for the Space's budget, every app's), all four token kinds added up as the usage window counts them, and the cost as the window shows it (a reported figure, or the price estimate of [GPT cost estimates](#gpt-cost-estimates)). Imported history is not counted. A call the built-in gateway could not price counts its tokens and no cost, so a money budget does not see it: give such an app a token budget. Calls already running are not counted until they end, and the call that crosses the cap runs to its end: a budget stops the next call, it does not cut one off, so a day can end a little over its cap.
+
+**The day.** A calendar day in the zone stored with the budget ([time.md](time.md#aggregation-and-clocks)): `[start of the local date, start of the next)`, so a day around a daylight-saving change has 23 or 25 hours, and a zone whose clocks skip midnight starts its day at the first instant it has. The zone is given when the budget is set: the panel sends the browser's zone and shows it in the form, the command needs `--tz` for a new budget and keeps a budget's zone when it changes the limits. The Server's own zone is never assumed. A budget's figures name their `day` and `resetsAt`, the instant the next day starts.
+
+**Which calls it covers.**
+
+| call | counted | refused past the budget |
+| --- | --- | --- |
+| an app's `POST /api/model/run` and `/api/model/image` (with its token, or the operator's with `app`) | yes | yes, `429` |
+| a call another Space forwarded here (`/api/peer/model/*`, recorded under `<space>/<app>`) | in the Space's budget | yes, by the Space's budget; the caller reads the refusal as a `quota` failure with the reset time, rests that cell until then and moves to its next fallback |
+| a scheduled agent task (`agent:` target) | yes | yes: the run fails with the budget's words before its runtime starts, and the task's failure notice says so |
+| a chat turn in an app's chat widget ([chat.md](chat.md)) | yes, under the app and tag `chat` | no: a person typed it and sees the answer; a budget never blocks the person's own turn, silently or otherwise |
+| the Space's own calls (`space`: the command box's interpretation, the orders desk's sorting and schedule proposals, app links) | yes, in the Space's budget | no: each runs because the person did something; a budget for the app `space` cannot be set |
+| agent chat in the panel, orders' topic turns and delegations | no | no |
+
+The last row is a finding, not a choice: those turns run on their runtime through `src/space/agents/` and write no ledger row, so their tokens and cost are not in the ledger and no budget can count them. When they are recorded, the table gains them as counted and not refused.
+
+**The refusal.** Before the request reaches a runtime, and before an event stream starts (so `stream: true` gets JSON too):
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 18342
+content-type: application/json
+
+{ "ok": false,
+  "error": "budget exceeded: the daily budget of notes is used up for 2026-12-09 (Asia/Tokyo): 2104000 of 2000000 tokens; it resets at 2026-12-09T15:00:00.000Z",
+  "budget": { "app": "notes", "tokens": 2000000, "timezone": "Asia/Tokyo", "day": "2026-12-09", "since": "2026-12-08T15:00:00.000Z",
+              "resetsAt": "2026-12-09T15:00:00.000Z", "used": { "tokens": 2104000, "costUsd": 1.92, "calls": 311 }, "exceeded": "tokens", "updatedAt": "…" },
+  "call": { "id": 9120, "backend": "budget", "status": "error", "durationMs": 0, "trace": { "tries": [], "stop": "budget" }, … } }
+```
+
+The ledger row has the app, tag, model and layer as asked, no runtime, machine or usage, `backend: budget`, the message as its error and a trace that stops at `budget`; the status table is not told, since no runtime did anything. `Retry-After` is the seconds until `resetsAt`.
+
+**What an app does with it.** Treat `429` with `budget` as *skipped for today*: keep the item for later and stop calling until `resetsAt` (or `Retry-After`); do not retry sooner, and do not fall back to a runner of its own, which would spend the same account outside the ledger. Work that must not wait goes to the person (a notification) rather than around the cap. An app that wants to know its room before a batch reads `GET /api/model/budgets` with its token.
+
+**API.**
+
+```
+GET    /api/model/budgets                every budget with today's figures (`budgets`, the Space's first); an app's token may read
+PUT    /api/model/budgets/space          { tokens?, costUsd?, timezone } set or replace the Space's budget; null or absent = no such limit
+PUT    /api/model/budgets/apps/:app      the same for one of this Space's apps (404 for an unknown one)
+DELETE /api/model/budgets/space          remove it: { ok, removed }
+DELETE /api/model/budgets/apps/:app
+```
+
+The writes are the owner's (the panel, the operator token, the signed-in owner); an app's token gets `403`, so an app cannot raise its own cap. `tokens` is a whole number from 1 to 10^12, `costUsd` above 0 and at most 10^6, `timezone` an IANA zone (`CST` or `UTC+9` are refused); at least one limit; unknown keys are refused.
+
+**Where it was compared.** Orca (`stablyai/orca`, MIT) and OpenChamber (`openchamber/openchamber`, MIT) were read for how they show limits; no code was copied. Both show the vendor's own windows (Claude's 5 h and 7 d, Codex's, a dozen others) as a used percentage with a reset time, read from the vendor's usage endpoints with the signed-in account's credentials, with colour as the window fills and the last known figure when a read fails. Taken from them: a bar per limit that turns amber near the cap and red past it, "resets in …" next to the figure, the reset instant carried as data (Orca's `resetsAt`, OpenChamber's `resetAfterSeconds`, here `resetsAt` and `Retry-After`), and the runtime's own reset time when the error names one. Left out: polling vendors' private usage endpoints with the person's OAuth tokens (another credential path and an API that changes under them; the status table reads limits from the calls' own errors instead), switching to another account when one is limited (Orca's managed accounts; the fallback list is the explicit form of that here), redeeming reset credits, and a used/remaining toggle. Neither has a cap of its own on what an app may spend: that is this Space's addition, because here unattended apps make the calls.
+
+### Verified / Not verified
+
+Verified: the budget table, the local day (Tokyo, UTC, Los Angeles across both daylight-saving changes, Santiago where midnight does not exist, month and year ends, the same answer under `TZ=UTC` and `TZ=Asia/Tokyo`), today's use with imports and other days left out, the app's budget refusing before the Space's, a new day starting with room, the `429` with its budget, `Retry-After` and ledger row for `run` with and without `stream`, a forwarded call meeting the Space's budget, a scheduled agent task refused without resting its runtime, a direct service call (the chat widget's path) counted and not refused, the routes with an app's token refused (`src/space/model/budgets.test.ts`); the command's transcripts (`src/cli/__golden__/model.txt`); the panel's budgets and runtime limits in an isolated Server in both languages, both themes, at 1440 and 375 (`verify-space`).
+
+Not verified: a refusal read by a real hub forwarding to a real peer (the classification of the message as a quota with its reset time is tested; the two-machine round trip is not); budgets under load, where calls in flight make a day end over its cap by up to the concurrency cap's worth of calls.
+
 ## API
 
 ```
@@ -217,6 +276,7 @@ GET  /api/model/calls?app&tag&limit       recent calls, newest first, with `fall
 GET  /api/model/apps                      every app's model per tag and the layer that chose it
 GET  /api/apps/:app/model                 the same for one app
 PATCH /api/panel/apps/:app/model          set or clear a panel override (same-origin browser only)
+GET  /api/model/budgets                   daily budgets with today's figures; PUT/DELETE …/budgets/space and …/budgets/apps/:app (owner) ([Budgets](#budgets))
 ```
 
 The read routes carry no token, like the scheduler's: the panel runs in a browser that never holds the operator token (`docs/panel.md`).
@@ -225,7 +285,7 @@ The read routes carry no token, like the scheduler's: the panel runs in a browse
 
 Settings → Models lists every app on one line under the default model, sorted by title: the model its calls run on now, the layer that chose it, and how many of its tags run on another model. A click opens the app's page, with a row for the app and one per tag: the model it runs on now, the layer that chose it and the `space.yaml` value, with a select that sets or clears the override (saved at once, used by the next call); back returns to the list.
 
-Settings → Scheduler → Model usage opens a floating window. It reads the open Space's own ledger, and its header names that Space: the calls of the apps that run there, including those it sent to another machine (`machine` and `peer:<name>` in the backend rows). On a hub it also shows its peers' calls, read from their ledgers ([model-machines.md](model-machines.md#the-hubs-usage-page)). Then: the window selector (5 h matches a subscription's rolling quota), four cards (calls, tokens, cost, model time), a table by app, purpose and model with the four token kinds side by side, a table by model and backend, and the last thirty calls with their outcome (a fallback and the [trace](#trace) included). Below the window comes the history: days recorded, lifetime calls, tokens and cost with the daily average, a day grid over the last year (one square per day, shade by that day's tokens, cost or calls) and weekly bars. The panel refreshes every 30 s while open.
+Settings → Scheduler → Model usage opens a floating window. It reads the open Space's own ledger, and its header names that Space: the calls of the apps that run there, including those it sent to another machine (`machine` and `peer:<name>` in the backend rows). On a hub it also shows its peers' calls, read from their ledgers ([model-machines.md](model-machines.md#the-hubs-usage-page)). It starts with the daily budgets: each with a bar per limit (amber from 80 %, red when used up), the day and its zone, when it resets, edit and remove, and a form that adds one for the Space or one of its apps ([Budgets](#budgets)); then the runtime limits: each runtime that met its account's credit, quota or rate limit, whether it rests now and until when, and the last limit it met and how long it rested ([model-machines.md](model-machines.md#status)). Then: the window selector (5 h matches a subscription's rolling quota), four cards (calls, tokens, cost, model time), a table by app, purpose and model with the four token kinds side by side, a table by model and backend, and the last thirty calls with their outcome (a fallback and the [trace](#trace) included). Below the window comes the history: days recorded, lifetime calls, tokens and cost with the daily average, a day grid over the last year (one square per day, shade by that day's tokens, cost or calls) and weekly bars. The panel refreshes every 30 s while open.
 
 ## Adopting it in an app
 
@@ -239,6 +299,7 @@ const res = await fetch(`${process.env.SPACE_API_URL}/api/model/run`, {
   signal: AbortSignal.timeout(130_000),
 });
 const body = await res.json();
+if (res.status === 429) return SKIP_TODAY;   // a daily budget is used up: keep the item, call again after body.budget.resetsAt
 if (!body.ok) return null;   // body.error says why; the call is already in the ledger
 return body.text;
 ```
@@ -253,6 +314,7 @@ An app that shows the answer while it is written adds `stream: true` and reads t
 | --- | --- |
 | The runtime is not installed or not logged in | Every call fails with the runtime's message; each failure is a ledger row, so the panel shows a column of errors rather than silence. A fallback list does not move on for a refused sign-in. |
 | Out of credit, quota used up, rate limited | The cell rests for a time set by the cause or named by the runtime ([model-machines.md](model-machines.md#status)); a call with a fallback list moves to its next entry. |
+| An app's daily budget, or the Space's, is used up | `429 budget exceeded` before any runtime, with the budget and `Retry-After`; one ledger row with `backend: budget` ([Budgets](#budgets)). |
 | ssh host unreachable | Same: `ssh` exits non-zero, the call fails with its stderr. |
 | Call longer than `timeoutMs` | The process is killed; the call fails with `timed out`. |
 | More calls than the cap | They wait in order; `GET /api/model/status` shows how many. A waiting call's `durationMs` includes the wait. |
@@ -263,7 +325,7 @@ An app that shows the answer while it is written adds `stream: true` and reads t
 ## Follow-ups
 
 - Per-app and per-tag switches, with the panel able to flip them once it holds a credential for mutating routes.
-- Daily budgets that turn a call into `429 budget exceeded`, which an app treats as skipped.
+- Budgets over other periods (a week, a rolling 5 h like a subscription's), per tag, and a warning before a budget is used up.
 - Lanes: a concurrency cap per runtime or machine, so a slow runtime does not hold the slots another one could answer with. The cap is still one for the whole service, and a fallback keeps its slot.
 - Fallback for image calls: `/api/model/image` runs its one runtime, as before.
 - Batch hints: the service could tell an app, from its own ledger, that its calls are mostly fixed overhead.

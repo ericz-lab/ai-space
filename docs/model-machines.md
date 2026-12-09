@@ -1,6 +1,6 @@
 # Model calls by machine
 
-Status: implemented, except per-caller budgets, which stay a proposal. It builds on [runtimes.md](runtimes.md) (the adapters and `runtimes.yaml`), [model.md](model.md) (the model service and its ledger) and [peers.md](peers.md) (one panel over several machines). Code: `src/space/runtimes/registry.ts` (the machine prefix, `machines:`), `src/space/peers/model.ts` (the peer runtime), `src/space/model/api.ts` (`createPeerModelRoutes`), `src/space/model/health.ts` and `machines.ts` (the status table), `src/space/model/failure.ts` (failure causes and rests), `src/space/model/service.ts` (the fallback chain), `src/web/SettingsStatus.tsx` (its rows in Settings → Status). The [migration](#migration) at the end says what an operator does on an existing space.
+Status: implemented, except budgets per calling Space, which stay a proposal (a Space's own daily budget covers the calls it answers for others: [model.md](model.md#budgets)). It builds on [runtimes.md](runtimes.md) (the adapters and `runtimes.yaml`), [model.md](model.md) (the model service and its ledger) and [peers.md](peers.md) (one panel over several machines). Code: `src/space/runtimes/registry.ts` (the machine prefix, `machines:`), `src/space/peers/model.ts` (the peer runtime), `src/space/model/api.ts` (`createPeerModelRoutes`), `src/space/model/health.ts` and `machines.ts` (the status table), `src/space/model/failure.ts` (failure causes and rests), `src/space/model/service.ts` (the fallback chain), `src/web/SettingsStatus.tsx` (its rows in Settings → Status). The [migration](#migration) at the end says what an operator does on an existing space.
 
 ## Problem
 
@@ -177,13 +177,14 @@ Recent calls from a peer carry `peer` and `peerId` (the peer's own id); their `i
   | `other` | anything else: a bad request, a timeout, an aborted call | none |
 
   When the message names when the limit resets, that time is the rest instead (`restSaid`): Claude's `limit reached|<unix time>` and `resets 3pm (America/Los_Angeles)`, Codex's `try again at 3:05 PM` (in this machine's zone) and `resets_in_seconds`, an API's `Retry-After`, `try again in 2h 5m`, or an ISO time. A time already past or more than eight days off is not trusted. A rest never shortens a longer one already set; a run of rate or transport failures starts over when the next one comes 30 min after the last rest ended. The next successful call clears the rest, the cause and the run.
+- **last limit** (`lastLimit`): the last time a call met the account's or plan's limit here, `{ kind: credit | quota | rate, at, until, said? }`, `until` being the end of the rest it caused (the longer one when a rest was already running) and `said` when the runtime named that time. A success does not clear it: it is what the usage window's runtime limits and `space model status` show, so a limit met in the night is still visible in the morning. At boot each cell's last limit is read again from the ledger's last eight days, by the same reading of the same errors (each failed try of a trace, or a row's own error), so a restart does not forget it; when the rest it caused has not ended yet, the cell rests again until then, so a restart does not send calls back to an account that said when it is back. A hub keeps the later of a peer's own and what it saw of the calls it forwarded there. A call a [daily budget](model.md#budgets) refused never reached a runtime and is not a limit of one.
 - **last error**: the last failure's message and cause (`lastErrorKind`), also for causes that do not rest.
 - **last success**: the time of the last call that succeeded.
 - **version**: the CLI's `--version`, read in the same probe (over ssh, in the same round trip).
 
 For a runtime with its own `ssh:`, both machines get a cell: this one, where its chats and agent tasks run, and the ssh host, where its answers go. On the deployment above, that is exactly the pair that differed.
 
-Settings → Status shows the table; a resting cell names its cause (quota used up, rate limited, …) and its tooltip says until when, and the fallback lists are listed under it. A cell is **used** when a default (the space's, `SPACE_MODEL_DEFAULT`, the runtimes.yaml default), an app override, a manifest's `model:` or an agent's declared runtime points at it. A used cell that is unreachable, not installed, not signed in or limited is a problem: red (limited is amber) and counted in the section's issues. An unused one with the same state is grey. `GET /api/model/status` returns the cells as `machines`, each with `used`, `problem`, `restKind`, `restSaid` and `lastErrorKind`, `servesPeers`, the runtimes this space offers, and `fallback`, the lists below. `GET /api/model/usage` adds `byMachine`.
+Settings → Status shows the table; a resting cell names its cause (quota used up, rate limited, …) and its tooltip says until when, and the fallback lists are listed under it. A cell is **used** when a default (the space's, `SPACE_MODEL_DEFAULT`, the runtimes.yaml default), an app override, a manifest's `model:` or an agent's declared runtime points at it. A used cell that is unreachable, not installed, not signed in or limited is a problem: red (limited is amber) and counted in the section's issues. An unused one with the same state is grey. `GET /api/model/status` returns the cells as `machines`, each with `used`, `problem`, `restKind`, `restSaid`, `lastErrorKind` and `lastLimit`, `servesPeers`, the runtimes this space offers, and `fallback`, the lists below. `GET /api/model/usage` adds `byMachine`.
 
 ## Inventory
 
@@ -236,7 +237,7 @@ What an operator does on a space that borrows another space's login over a runti
 3. **Move overrides.** On this space, set the default and the app overrides to `<peer>:codex/...`, check that calls arrive (the ledger's `machine` column, the peer's own rows), then remove `ssh:` from the runtime so that a bare `codex/...` means this machine.
 4. **Machines without ai-space** move from a runtime's `ssh:` to `machines:`.
 
-Not built: per-caller budgets ([open questions](#open-questions)).
+Not built: budgets per calling Space ([open questions](#open-questions)); a Space's own daily budget is built ([model.md](model.md#budgets)).
 
 ### Apps
 
@@ -254,6 +255,6 @@ The goal for app code: call `/api/model/run` and `/api/model/image` only, start 
 
 ## Open questions
 
-- Should a peer be able to set a budget per calling space (calls or cost per day), or do its own cap and the `SPACE_PEER_MODEL` list suffice? Deferred: the list and the cap for now.
+- Should a peer be able to set a budget per calling space (calls or cost per day), or do its own Space-wide daily budget, the cap and the `SPACE_PEER_MODEL` list suffice? Deferred: those three for now; a forwarded call meets the peer's Space-wide budget ([model.md](model.md#budgets)).
 - Should fallback lists be per app or tag, not only per model? One list per model for now: the same model fails the same way whoever calls it.
 - Lanes: one concurrency cap per runtime or machine instead of one for the service, so a runtime that is slow or resting does not hold the slots of the others.

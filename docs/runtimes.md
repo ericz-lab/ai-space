@@ -132,7 +132,7 @@ A runtime can answer through a model gateway instead of the vendor its CLI was m
 - Further kinds: another coding agent's CLI (its one-shot mode for answers and agent runs, its event stream for chat, usage read from where it records it), model APIs of other vendors.
 - Chat events normalised across runtimes, with ai-space keeping its own transcripts; today the browser reads Claude Code's `stream-json` (other runtimes' adapters translate into it) and past sessions are read from each runtime's own files.
 - DeepSeek off-peak pricing in the ledger (the price table takes the peak rate). A model no source prices is priced in `gateway-prices.yaml` ([prices.md](prices.md#the-owners-file)).
-- Routing by tag, budgets. Every agent already offers a runtime and model-tier picker, and an app's override sets its agents' default. Fallback lists between machines and runtimes are built ([model-machines.md](model-machines.md#fallback)).
+- Routing by tag. Daily budgets per app and for the Space are built ([model.md](model.md#budgets)); they cover the model service's calls and agent tasks, not agent chat, which writes no ledger row. Every agent already offers a runtime and model-tier picker, and an app's override sets its agents' default. Fallback lists between machines and runtimes are built ([model-machines.md](model-machines.md#fallback)).
 - The Codex CLI through [magpie](model-gateway.md#magpie), as Claude Code does now. The built-in model gateway cannot serve Codex: it does not translate to OpenAI Responses.
 
 ## Capability tiers
