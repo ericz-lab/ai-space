@@ -29,7 +29,7 @@ type Config = {
   model?: string;
   models?: Record<string, ModelOption[]>;
 };
-type Recent = { id: number; text: string; status: string; todoId: number | null; todoUrl: string | null };
+type Recent = { id: number; text: string; status: string; todoId: number | null; todoUrl: string | null; orderUrl?: string | null };
 type Image = { name: string; type: string; data: string; bytes: number };
 
 const BASE = "/_space/feedback";
@@ -352,7 +352,9 @@ function mount(cfg: Config, errors: string[]): void {
     const list = el("ul", { class: "recent" });
     for (const r of items) {
       const kids = [el("span", { class: "recent-id" }, r.todoId ? `#${r.todoId}` : "·"), el("span", { class: "recent-t", title: r.text }, r.text), el("span", { class: "badge", "data-s": r.status }, t(`status.${r.status}` as Key))];
-      list.append(el("li", {}, r.todoUrl ? el("a", { class: "recent-row", href: r.todoUrl, target: "_blank", rel: "noopener" }, ...kids) : el("div", { class: "recent-row" }, ...kids)));
+      // A fix on a peer has an ai-todo task; one on the app's own machine is an order in the panel.
+      const href = r.todoUrl ?? r.orderUrl;
+      list.append(el("li", {}, href ? el("a", { class: "recent-row", href, target: "_blank", rel: "noopener" }, ...kids) : el("div", { class: "recent-row" }, ...kids)));
     }
     into.append(el("p", { class: "recent-h" }, t("recent")), list);
   };
