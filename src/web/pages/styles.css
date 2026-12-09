@@ -1,7 +1,6 @@
-/* W-Pages on Space Tiles (ai-space docs/ui-kit.md): the kit's copy in layer kit, the space's current
-   version in layer space (added by the head script), this app's rules in layer app. Use the kit's
-   tokens; no fixed colors except the page frame's white, which is the page's own ground. */
-@import "./kit.css" layer(kit);
+/* W-Pages on Space Tiles (docs/ui-kit.md): the Space's kit in layer space (added by the head script,
+   from /_space/ui.css), these rules in layer app. Use the kit's tokens; no fixed colors except the
+   page frame's white, which is the page's own ground. */
 
 @layer app {
   .ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
@@ -9,6 +8,8 @@
   a:not([class]) { color: inherit; }
   :where(main, section, article, div, li, form) { min-width: 0; }
   [hidden] { display: none !important; }
+  /* Inside the panel's window the panel sets the language and the theme (Pages.tsx). */
+  :root[data-embed] .prefs { display: none !important; }
   .screen { min-height: 100dvh; display: flex; flex-direction: column; }
 
   /* the top bar of home and new page */

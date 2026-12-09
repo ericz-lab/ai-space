@@ -130,7 +130,7 @@ function renderHome() {
 
 function card(s: Site, key: string): HTMLElement {
   const thumb = el("div", { class: "thumb" });
-  const frame = el("iframe", { src: `/preview/${s.name}@${s.current}/`, loading: "lazy", tabIndex: -1, title: "" });
+  const frame = el("iframe", { src: `/pages/preview/${s.name}@${s.current}/`, loading: "lazy", tabIndex: -1, title: "" });
   frame.setAttribute("sandbox", "allow-scripts");
   frame.setAttribute("aria-hidden", "true");
   thumb.append(frame);
@@ -164,8 +164,8 @@ function card(s: Site, key: string): HTMLElement {
 async function openPage(name: string) {
   try {
     const [v, c] = await Promise.all([
-      api<{ versions: Version[] }>(`/api/sites/${name}/versions`),
-      api<ChatState>(`/api/sites/${name}/chat`),
+      api<{ versions: Version[] }>(`/api/pages/sites/${name}/versions`),
+      api<ChatState>(`/api/pages/sites/${name}/chat`),
     ]);
     if (S.route.view !== "page" || S.route.name !== name) return;
     S.versions = v.versions;
@@ -184,7 +184,7 @@ async function openPage(name: string) {
 
 function openLive(name: string) {
   closeLive();
-  live = new EventSource(`/api/sites/${name}/live`);
+  live = new EventSource(`/api/pages/sites/${name}/live`);
   live.onmessage = (e) => {
     let ev: { type: string; message?: Message; site?: Site; name?: string; thread?: Thread; id?: number };
     try { ev = JSON.parse(e.data); } catch { return; }
@@ -210,8 +210,8 @@ async function siteChanged(next: Site) {
   if (i >= 0) S.sites[i] = next;
   else S.sites.unshift(next);
   try {
-    S.versions = (await api<{ versions: Version[] }>(`/api/sites/${next.name}/versions`)).versions;
-    S.conversation = (await api<{ conversation: Conversation }>(`/api/sites/${next.name}/chat`)).conversation;
+    S.versions = (await api<{ versions: Version[] }>(`/api/pages/sites/${next.name}/versions`)).versions;
+    S.conversation = (await api<{ conversation: Conversation }>(`/api/pages/sites/${next.name}/chat`)).conversation;
   } catch {
     // shown on the next change
   }
@@ -260,7 +260,7 @@ async function mountView(s: Site, v: number) {
   let data: unknown = null;
   if (kindId !== "page") {
     try {
-      const r = await api<{ kind: string; data: unknown }>(`/api/sites/${s.name}/view?v=${v}`);
+      const r = await api<{ kind: string; data: unknown }>(`/api/pages/sites/${s.name}/view?v=${v}`);
       kindId = r.kind;
       data = r.data;
     } catch (e) {
@@ -284,8 +284,8 @@ async function mountView(s: Site, v: number) {
     old,
     data,
     previous,
-    previewUrl: (f) => `/preview/${s.name}@${v}/${file(f)}`,
-    publicUrl: (f) => (old ? `/preview/${s.name}@${v}/${file(f)}` : `${s.url}${file(f)}`),
+    previewUrl: (f) => `/pages/preview/${s.name}@${v}/${file(f)}`,
+    publicUrl: (f) => (old ? `/pages/preview/${s.name}@${v}/${file(f)}` : `${s.url}${file(f)}`),
     sandbox: "allow-scripts allow-forms allow-popups allow-modals",
     t,
     events: surfaceEvents,
@@ -342,7 +342,7 @@ function renderVersions(s: Site) {
 
 async function rollback(s: Site, v: number) {
   try {
-    await api(`/api/sites/${s.name}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ current: v }) });
+    await api(`/api/pages/sites/${s.name}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ current: v }) });
     toast(t("toast.rolledBack", { name: s.name, v }));
     S.previewVersion = null;
   } catch (e) {
@@ -354,7 +354,7 @@ async function removeSite(s: Site) {
   if (!(await confirmDialog(t("confirm.deleteTitle", { name: s.name }), t("confirm.delete")))) return;
   try {
     closeLive();
-    await api(`/api/sites/${s.name}`, { method: "DELETE" });
+    await api(`/api/pages/sites/${s.name}`, { method: "DELETE" });
     toast(t("toast.deleted", { name: s.name }));
     await loadSites();
     go("#/");
@@ -454,10 +454,10 @@ async function publish(ev: SubmitEvent) {
       form.append("path", f.path);
     }
     form.append("spa", $<HTMLInputElement>("spa").checked ? "1" : "0");
-    let path = "/api/sites";
+    let path = "/api/pages/sites";
     let method = "POST";
     if (draft.target) {
-      path = `/api/sites/${draft.target}`;
+      path = `/api/pages/sites/${draft.target}`;
       method = "PUT";
     } else {
       const unlisted = $<HTMLInputElement>("unlisted").checked;
@@ -485,7 +485,7 @@ async function publish(ev: SubmitEvent) {
 // ---------------------------------------------------------------- loading and wiring
 
 async function loadSites() {
-  const r = await api<{ sites: Site[] }>("/api/sites");
+  const r = await api<{ sites: Site[] }>("/api/pages/sites");
   S.sites = r.sites;
 }
 
@@ -621,7 +621,7 @@ hooks.rerender = () => {
 
 paintStatic();
 try {
-  const [c] = await Promise.all([api<Config & { ok: true }>("/api/config"), loadSites()]);
+  const [c] = await Promise.all([api<Config & { ok: true }>("/api/pages/config"), loadSites()]);
   S.config = c;
 } catch (e) {
   toast(t("toast.failed", { error: errorText(e) }), true);

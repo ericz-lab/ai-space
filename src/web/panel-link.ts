@@ -14,9 +14,9 @@ export type PanelLink =
   | { open: "chat"; agent: string | null; text: string }
   | { open: "orders"; order?: number }
   | { open: "settings"; section?: string }
-  | { open: "inbox" | "terminal" | "desktop" | "shortcuts" | "store" };
+  | { open: "inbox" | "terminal" | "desktop" | "shortcuts" | "store" | "pages" };
 
-const WINDOWS = ["inbox", "terminal", "desktop", "settings", "shortcuts", "store", "orders"] as const;
+const WINDOWS = ["inbox", "terminal", "desktop", "settings", "shortcuts", "store", "orders", "pages"] as const;
 
 /**
  * A built-in tile's own page (docs/panel.md#built-in-pages): `/?page=<name>` shows that window

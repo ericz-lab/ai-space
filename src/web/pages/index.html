@@ -4,19 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>W-Pages</title>
-<link rel="icon" type="image/svg+xml" href="/icon.svg">
-<!-- Theme and language before the first paint (ai-space docs/app-spec.md, App pages): ?theme= / ?lang=, then the saved
-     choice, then the system and the browser. A ?lang= from the panel is kept for the next visit. -->
-<script>(function(){var d=document.documentElement,q=new URLSearchParams(location.search);var get=function(k){try{return localStorage.getItem(k)}catch(e){return null}};var t=q.get("theme")||get("wpages.theme");if(t==="light"||t==="dark")d.dataset.theme=t;var l=q.get("lang");if(l&&/^(zh|en)/i.test(l)){try{localStorage.setItem("wpages.lang",/^zh/i.test(l)?"zh":"en")}catch(e){}}else l=get("wpages.lang")||((navigator.languages||[navigator.language]).find(function(x){return /^(zh|en)/i.test(x)})||"en");d.lang=/^zh/i.test(l)?"zh-CN":"en";})();</script>
-<!-- The panel's accent (ai-space docs/ui-kit.md#accent): ?accent=<light>.<dark>, kept under space.accent. -->
+<link rel="icon" type="image/svg+xml" href="/pages.svg">
+<!-- Theme and language before the first paint (docs/app-spec.md, App pages): ?theme= / ?lang=, then the saved
+     choice, then the system and the browser. A ?lang= from the panel is kept for the next visit. ?embed=1: inside the
+     panel's window (src/web/Pages.tsx), which sets both, so the page's own switches are hidden. -->
+<script>(function(){var d=document.documentElement,q=new URLSearchParams(location.search);var get=function(k){try{return localStorage.getItem(k)}catch(e){return null}};var t=q.get("theme")||get("wpages.theme");if(t==="light"||t==="dark")d.dataset.theme=t;var l=q.get("lang");if(l&&/^(zh|en)/i.test(l)){try{localStorage.setItem("wpages.lang",/^zh/i.test(l)?"zh":"en")}catch(e){}}else l=get("wpages.lang")||((navigator.languages||[navigator.language]).find(function(x){return /^(zh|en)/i.test(x)})||"en");d.lang=/^zh/i.test(l)?"zh-CN":"en";if(q.get("embed")==="1")d.dataset.embed="";})();</script>
+<!-- The panel's accent (docs/ui-kit.md#accent): ?accent=<light>.<dark>, kept under space.accent. -->
 <script>(function(){var re=/^[0-9a-f]{6}\.[0-9a-f]{6}$/i,a=new URLSearchParams(location.search).get("accent");if(a&&re.test(a)){try{localStorage.setItem("space.accent",a)}catch(e){}}else{try{a=localStorage.getItem("space.accent")}catch(e){a=null}}if(!a||!re.test(a))return;var c=a.split("."),s=document.createElement("style");s.textContent=':root{--accent:#'+c[0]+'}@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--accent:#'+c[1]+'}}:root[data-theme="dark"]{--accent:#'+c[1]+'}';document.head.appendChild(s)})()</script>
-<!-- Space Tiles (ai-space docs/ui-kit.md): this app's copy of the kit (layer kit), the space's current one (layer space,
-     added at runtime so the bundler leaves the path alone; a 404 on the app's own port is ignored), then this app's rules. -->
+<!-- Space Tiles (docs/ui-kit.md): the Space's kit (layer space, added at runtime so the bundler leaves the path alone),
+     then this page's rules (layer app). -->
 <script>(function(){var s=document.createElement("style");s.textContent='@layer kit, space, app;@import url("/_space/ui.css") layer(space);';document.head.appendChild(s)})()</script>
 <link rel="stylesheet" href="./styles.css">
-<!-- ai-space usage heartbeat and Fix this button (docs/usage.md, docs/feedback.md); 404s outside a Space are harmless -->
-<script>(function(){var s=document.createElement("script");s.src="/_space/usage.js";s.defer=true;document.head.appendChild(s)})()</script>
-<script>(function(){var s=document.createElement("script");s.src="/_space/feedback.js";s.defer=true;document.head.appendChild(s)})()</script>
 </head>
 <body>
 
@@ -24,7 +22,7 @@
 <div class="screen" id="home" hidden>
   <header class="topbar">
     <div class="brand">
-      <span class="logo" aria-hidden="true"><img src="/icon.svg" alt="" width="32" height="32"></span>
+      <span class="logo" aria-hidden="true"><img src="/pages.svg" alt="" width="32" height="32"></span>
       <div class="brand-txt"><strong data-i18n="app.title"></strong><span class="brand-sub" id="mode-sub"></span></div>
     </div>
     <span class="grow"></span>
@@ -97,7 +95,7 @@
     <div class="sp-tile pad cli">
       <h2 class="sp-tt"><span class="sp-sq"></span><span data-i18n="cli.title"></span></h2>
       <p class="sp-hint" data-i18n="cli.help"></p>
-      <code class="sp-code">bun src/cli.ts publish ./report.html</code>
+      <code class="sp-code">space pages publish ./report.html</code>
     </div>
   </main>
 </div>

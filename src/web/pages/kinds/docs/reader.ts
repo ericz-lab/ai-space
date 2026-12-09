@@ -212,7 +212,7 @@ export class Reader {
       b.addEventListener("click", (e) => {
         e.stopPropagation();
         const code = bar.parentElement!.querySelector("pre")!.textContent ?? "";
-        copy(code).then((ok) => {
+        void copy(code).then((ok) => {
           if (!ok) return;
           b.classList.add("done");
           b.querySelector("span")!.textContent = t("docs.copied");
@@ -231,7 +231,7 @@ export class Reader {
         const hash = `#${tab}/${hd.dataset.slug}`;
         this.go(hash);
         const url = this.o.linkUrl(hash);
-        copy(url).then((ok) => this.toast(ok ? t("docs.linkCopied") : url));
+        void copy(url).then((ok) => this.toast(ok ? t("docs.linkCopied") : url));
       });
       hd.append(b);
     }

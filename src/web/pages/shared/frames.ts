@@ -18,9 +18,9 @@ export type FrameSource = {
   events: SurfaceEvents;
 };
 
-/** A path inside the page: `/preview/<name>@<v>/a.html` -> `/a.html`; the index is `/`. */
+/** A path inside the page: `/pages/preview/<name>@<v>/a.html` -> `/a.html`; the index is `/`. */
 export function pagePath(p: string | undefined): string {
-  const x = String(p ?? "/").replace(/^\/preview\/[^/]+@\d+/, "") || "/";
+  const x = String(p ?? "/").replace(/^\/pages\/preview\/[^/]+@\d+/, "") || "/";
   return x === "/index.html" ? "/" : x;
 }
 

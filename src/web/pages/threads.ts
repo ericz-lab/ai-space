@@ -139,7 +139,7 @@ function outsidePress() {
 
 export async function refreshChat(name: string) {
   try {
-    const c = await api<{ messages: Message[]; threads: Thread[]; conversation: typeof S.conversation }>(`/api/sites/${name}/chat`);
+    const c = await api<{ messages: Message[]; threads: Thread[]; conversation: typeof S.conversation }>(`/api/pages/sites/${name}/chat`);
     if (S.route.view !== "page" || S.route.name !== name) return;
     S.messages = c.messages;
     S.threads = c.threads;
@@ -602,7 +602,7 @@ function threadEntry(m: Message): HTMLElement[] {
     const now = m.steps.length ? m.steps[m.steps.length - 1]! : t("msg.waiting");
     const row = el("div", { class: "tm-progress" }, el("span", { class: "sp-hint step-now", textContent: now }));
     const stop = el("button", { class: "sp-btn ghost sm", type: "button", textContent: t("chat.stop") });
-    stop.addEventListener("click", () => void api(`/api/sites/${m.site}/chat/stop`, { method: "POST" }).catch((e) => toast(t("toast.failed", { error: errorText(e) }), true)));
+    stop.addEventListener("click", () => void api(`/api/pages/sites/${m.site}/chat/stop`, { method: "POST" }).catch((e) => toast(t("toast.failed", { error: errorText(e) }), true)));
     row.append(stop);
     ai.append(row);
   } else if (m.steps.length) {
@@ -687,7 +687,7 @@ async function sendPop() {
   sending = true;
   paintPopSend();
   try {
-    const r = await api<{ message: Message }>(`/api/sites/${s.name}/chat`, {
+    const r = await api<{ message: Message }>(`/api/pages/sites/${s.name}/chat`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -711,7 +711,7 @@ async function sendPop() {
 
 async function resolveThread(th: Thread, resolved: boolean, quiet = false) {
   try {
-    const r = await api<{ thread: Thread }>(`/api/sites/${th.site}/threads/${th.id}`, {
+    const r = await api<{ thread: Thread }>(`/api/pages/sites/${th.site}/threads/${th.id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ resolved }),
@@ -733,7 +733,7 @@ async function deleteThread(th: Thread) {
     return;
   }
   try {
-    await api(`/api/sites/${th.site}/threads/${th.id}`, { method: "DELETE" });
+    await api(`/api/pages/sites/${th.site}/threads/${th.id}`, { method: "DELETE" });
     dropThread(th.id);
     toast(t("thread.deleted"));
   } catch (e) {

@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import index from "./index.html";
+import pagesView from "./pages/index.html";
 
 /**
  * Routes for the web UI: the bundled page at `/` (Bun's HTML import bundles
@@ -13,6 +14,7 @@ const PUBLIC: Record<string, string> = {
   "/terminal.svg": "terminal.svg",
   "/desktop.svg": "desktop.svg",
   "/orders.svg": "orders.svg",
+  "/pages.svg": "pages.svg",
   "/inbox.svg": "inbox.svg",
   "/store.svg": "store.svg",
   "/shortcuts.svg": "shortcuts.svg",
@@ -34,7 +36,8 @@ const PUBLIC: Record<string, string> = {
 type WebRoutes = Record<string, typeof index | (() => Response)>;
 
 export function createWebRoutes(): WebRoutes {
-  const routes: WebRoutes = { "/": index };
+  // W-Pages' own page (docs/pages.md#the-page), framed by the panel's window (Pages.tsx).
+  const routes: WebRoutes = { "/": index, "/pages/": pagesView };
   for (const [path, file] of Object.entries(PUBLIC)) {
     // Backdrop URLs stay stable across artwork edits, so revalidate on every load.
     const cacheControl = path.startsWith("/backdrops/") ? "no-cache" : "public, max-age=86400";

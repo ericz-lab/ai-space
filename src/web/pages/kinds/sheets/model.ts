@@ -4,7 +4,7 @@
  * column and row labels, and where a comment's cell is on another version. Used by grid.ts and
  * tested on its own.
  */
-import { type Box, boxName, cellName, colName } from "../../../../space/pages/kinds/sheets/a1.ts";
+import { type Box, boxName, cellName } from "../../../../space/pages/kinds/sheets/a1.ts";
 import { criterion } from "../../../../space/pages/kinds/sheets/formula.ts";
 import { cellValue, type Color, type Look, type SheetData } from "../../../../space/pages/kinds/sheets/format.ts";
 import { displayValue, general } from "../../../../space/pages/kinds/sheets/numfmt.ts";
@@ -386,4 +386,3 @@ function strip(s: Look & { box: Box }): Look {
   return rest;
 }
 
-export { colName };

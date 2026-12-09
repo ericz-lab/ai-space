@@ -86,7 +86,6 @@ export function icon(path: string): SVGSVGElement {
 
 export const ICON_OPEN = '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>';
 export const ICON_X = '<path d="M6 6l12 12M18 6 6 18"/>';
-export const ICON_COMMENT = '<path d="M5.5 4.5h13A2.5 2.5 0 0 1 21 7v8a2.5 2.5 0 0 1-2.5 2.5H13L8.5 21v-3.5h-3A2.5 2.5 0 0 1 3 15V7a2.5 2.5 0 0 1 2.5-2.5Z"/>';
 
 let toastTimer = 0;
 export function toast(text: string, err = false, action?: { label: string; run: () => void }) {
@@ -132,6 +131,7 @@ export function confirmDialog(title: string, text: string): Promise<boolean> {
 
 export function agentName(id: string | null): string {
   if (!id) return "";
+  if (id === "space/page-editor") return ui.lang === "zh" ? "网页编辑" : "Page Editor";
   if (id === "wpages/editor") return ui.lang === "zh" ? "W-Pages 网页编辑" : "W-Pages Editor";
   return id;
 }
