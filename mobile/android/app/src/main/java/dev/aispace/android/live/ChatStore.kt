@@ -264,10 +264,10 @@ class ChatStore(
      * After a refusal: raise the tier the refused tool needs and ask the agent to redo the refused
      * step in the same session (Chat.tsx `retryWithPerm`).
      */
-    suspend fun grantAndRetry(denied: List<String>) {
+    suspend fun grantAndRetry(denied: List<String>, message: String = HubText.get(R.string.chat_retry_message)) {
         val next = ChatTurns.retryPermission(denied, turnPermission)
         if (!pickPermission(next)) return
-        send(HubText.get(R.string.chat_retry_message))
+        send(message)
     }
 
     /** Adds an image to the next message, or says why it cannot go: four at most, 5 MB each, 10 MB together. */

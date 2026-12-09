@@ -169,4 +169,16 @@ class ChatStepsTests {
         r = r.applying(result("b", "no such file", error = true))
         assertEquals(listOf("Bash"), r.denied)
     }
+
+    @Test fun aMonitorCallShowsItsDescriptionAndWhatItWatches() {
+        val command = org.json.JSONObject("""{"description":" Watch the deploy ","command":"tail -f deploy.log"}""")
+        assertEquals("Watch the deploy\ntail -f deploy.log", ChatTools.monitorInput("Monitor", command))
+        val socket = org.json.JSONObject("""{"description":"Prices","ws":{"url":"wss://example.com/feed"}}""")
+        assertEquals("Prices\nwss://example.com/feed", ChatTools.monitorInput("mcp__claude__monitor", socket))
+        assertEquals("Only words", ChatTools.monitorInput("Monitor", org.json.JSONObject("""{"description":"Only words"}""")))
+        // No description, another tool or no input: drawn as any other call.
+        assertNull(ChatTools.monitorInput("Monitor", org.json.JSONObject("""{"command":"ls"}""")))
+        assertNull(ChatTools.monitorInput("Bash", command))
+        assertNull(ChatTools.monitorInput("Monitor", null))
+    }
 }

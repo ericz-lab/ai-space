@@ -138,6 +138,55 @@ class ChatStoreRunsTests {
         assertEquals("", store.turnPermission)
     }
 
+    @Test fun grantAndRetryWritesATeamMembersPermissionToTheTeamThenRetries() = runBlocking {
+        routes["GET /api/team"] = { json("""{"ok":true,"members":[{"role":"coder","title":"Coder","agent":"todo/coder","permission":"ask"}]}""") }
+        routes["PUT /api/team"] = { json("""{"ok":true,"members":[{"role":"coder","title":"Coder","agent":"todo/coder","permission":"full"}]}""") }
+        routes["POST /api/agents/todo/coder/chat"] = { events("""{"type":"done"}""") }
+        val prefs = ChatPrefs.Memory()
+        val store = store(this, prefs)
+        store.bind(AgentFacts("todo", "coder", null, null), "todo/coder", null)
+        store.loadTeam()
+        // Bash was refused: Full is asked of the team, then the turn is tried again with it.
+        store.grantAndRetry(listOf("Bash"), "retry please")
+        until { !store.isRunning }
+        assertTrue(body("PUT", "/api/team").contains("\"permission\":\"full\""))
+        val retried = body("POST", "/api/agents/todo/coder/chat")
+        assertTrue(retried, retried.contains("\"permissionMode\":\"bypassPermissions\""))
+        assertTrue(retried.contains("retry please"))
+        // The phone's own pick is not touched for a member.
+        assertNull(prefs.get("chat-perm"))
+        assertTrue(seen.indexOfFirst { it.method == "PUT" } < seen.indexOfFirst { it.method == "POST" })
+    }
+
+    @Test fun grantAndRetryRefusedByTheTeamDoesNotRetry() = runBlocking {
+        routes["GET /api/team"] = { json("""{"ok":true,"members":[{"role":"coder","title":"Coder","agent":"todo/coder","permission":"ask"}]}""") }
+        routes["PUT /api/team"] = { MockResponse().setResponseCode(403).setBody("""{"ok":false,"error":"owner only"}""") }
+        val store = store(this)
+        store.bind(AgentFacts("todo", "coder", null, null), "todo/coder", null)
+        store.loadTeam()
+        store.grantAndRetry(listOf("Write"), "retry please")
+        assertNotNull(store.permError)
+        assertTrue(seen.none { it.method == "POST" })
+    }
+
+    @Test fun grantAndRetryForAnAgentOutsideTheTeamPicksOnThePhone() = runBlocking {
+        routes["GET /api/team"] = { json("""{"ok":true,"members":[]}""") }
+        routes["POST /api/agents/todo/coder/chat"] = { events("""{"type":"done"}""") }
+        val prefs = ChatPrefs.Memory()
+        val store = store(this, prefs)
+        store.bind(AgentFacts("todo", "coder", null, null), "todo/coder", null)
+        store.loadTeam()
+        store.grantAndRetry(listOf("Write"), "retry please")
+        until { !store.isRunning }
+        assertEquals("acceptEdits", prefs.get("chat-perm"))
+        assertTrue(body("POST", "/api/agents/todo/coder/chat").contains("\"permissionMode\":\"acceptEdits\""))
+        // A second refusal goes on to Full.
+        store.grantAndRetry(listOf("Write"), "retry again")
+        until { !store.isRunning }
+        assertEquals("bypassPermissions", prefs.get("chat-perm"))
+        assertTrue(seen.none { it.method == "PUT" })
+    }
+
     @Test fun aRunningRunComesBackWhenTheChatOpens() = runBlocking {
         routes["GET /api/agents/todo/coder/runs?recent=1800"] = {
             json("""{"ok":true,"runs":[{"id":"r9","agent":"todo/coder","sessionId":"s9","sid":"s9","message":"build it","status":"running"}]}""")
