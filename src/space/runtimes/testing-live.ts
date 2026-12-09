@@ -41,7 +41,8 @@ import { claudeProjectDir, claudeTranscriptPath } from "./transcripts.ts";
  * For a manual look at a Server (docs/develop.md#integration-pass), opt-in through the environment:
  *   FAKE_LIVE_SESSION=unique  each new conversation gets an id of its own (a UUID); Codex's turns too
  *   FAKE_LIVE_RECORD=1        the conversation is also written where Claude Code keeps it
- *                             (~/.claude/projects/<dir>/<id>.jsonl), so its transcript reads back;
+ *                             (~/.claude/projects/<dir>/<id>.jsonl), so its transcript reads back (a
+ *                             message added to a `work` turn as a `queued_command` attachment);
  *                             for Codex, a rollout under $CODEX_HOME/sessions/ in 0.167's shape
  *                             (`session_meta`, `task_started` and `turn_context` with the turn id, the
  *                             messages, `task_complete`), a fork's a copy through `lastTurnId`
@@ -66,8 +67,12 @@ const record = (m: unknown) => {
   const { isReplay: _replay, ...line } = ev;
   appendFileSync(recordPath, JSON.stringify({ ...line, uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), cwd: process.cwd() }) + "\n");
 };
-const out = (m: unknown) => {
-  record(m);
+/** A message added to a running turn, recorded as Claude Code 2.1.340 records one: a `queued_command` attachment after the call's result. */
+const recordQueued = (prompt: string) => {
+  if (recordPath) appendFileSync(recordPath, JSON.stringify({ type: "attachment", attachment: { type: "queued_command", prompt, commandMode: "prompt" }, uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), cwd: process.cwd() }) + "\n");
+};
+const out = (m: unknown, recorded = true) => {
+  if (recorded) record(m);
   return batch ? batch.push(JSON.stringify(m) + "\n") : process.stdout.write(JSON.stringify(m) + "\n");
 };
 
@@ -212,7 +217,8 @@ async function claude(args: string[]): Promise<void> {
   const held: { m: Json; said: string }[] = [];
   const hear = () => {
     for (const { m, said } of held.splice(0)) {
-      out({ ...m, session_id: sid, isReplay: true });
+      recordQueued(said);
+      out({ ...m, session_id: sid, isReplay: true }, false);
       text(`heard: ${said}`);
     }
   };

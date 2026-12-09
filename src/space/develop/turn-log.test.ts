@@ -307,6 +307,8 @@ describe("Codex's turn ids", () => {
       expect(before.turns.map((t) => t.uuid)).toEqual(logged.map((t) => t.runtimeTurn));
       expect(before.turns.map((t) => t.snapshot)).toEqual([1, 2, 3]);
       expect(before.turns[0]).toMatchObject({ usage: { input: 400, output: 50, cacheRead: 600 }, durationMs: logged[0]!.durationMs });
+      // The run's start is the turn's time (a rewind's marker is placed by it).
+      expect(before.turns.map((t) => t.startedAt)).toEqual(logged.map((t) => t.startedAt));
 
       // Rewind the conversation to before the third turn: offered, a fork through the second.
       const third = before.turns[2]!.uuid!;

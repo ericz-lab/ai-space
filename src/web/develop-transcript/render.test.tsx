@@ -180,3 +180,23 @@ describe("replies", () => {
     expect(text(render(h(Markdown, { text: "```\nx\n```" }), "zh"))).toBe("代码 复制 x");
   });
 });
+
+describe("a past turn's footer", () => {
+  const lines = (turn?: Record<string, unknown>) => [
+    { type: "user", uuid: "u1", timestamp: "2026-12-09T10:00:00.000Z", message: { content: "Fix it" }, ...(turn ? { turn } : {}) },
+    { type: "assistant", uuid: "a1", timestamp: "2026-12-09T10:00:04.000Z", message: { model: "claude-sonnet-5-5", content: [{ type: "text", text: "Fixed." }] } },
+  ];
+  test("the figures its run logged: duration, tokens, cost, the same footer as a live turn's", () => {
+    const [turn] = buildTurns(lines({ durationMs: 8_000, status: "done", usage: { inputTokens: 10, outputTokens: 200, cacheReadTokens: 30_000, cacheWriteTokens: 1_000 }, costUsd: 0.0421 }));
+    const foot = text(render(h(AgentTurn, { turn: turn!, last: true })));
+    expect(foot).toContain("8s · claude-sonnet-5-5");
+    expect(foot).toMatch(/31k in · 200 out/);
+    expect(foot).toContain("$0.04");
+  });
+  test("nothing logged: the duration its lines give and no numbers, never an estimate", () => {
+    const [turn] = buildTurns(lines());
+    const foot = text(render(h(AgentTurn, { turn: turn!, last: true }), "zh"));
+    expect(foot).not.toMatch(/\$|tokens|输入|in ·/);
+    expect(foot).toContain("claude-sonnet-5-5");
+  });
+});

@@ -486,7 +486,7 @@ export type HistoryMessageLike = { role: "user"; text: string; turnId?: string }
 /**
  * Codex's messages name their turn (`turnId`): a turn's first message carries the id as the turn's
  * `uuid` (what a rewind names) with the marks the develop transcript route gave for it (`marks`, its
- * snapshot and its run's figures); a second message of the same turn was added while it ran. With
+ * snapshot, its run's start as the turn's time, and its figures); a second message of the same turn was added while it ran. With
  * `cutAfter` (a pending conversation rewind) the history stops after that turn.
  */
 export function messagesToEvents(messages: HistoryMessageLike[], marks?: Record<string, unknown>, cutAfter?: string): unknown[] {
@@ -504,7 +504,8 @@ export function messagesToEvents(messages: HistoryMessageLike[], marks?: Record<
       }
       turnId = m.turnId;
       const mark = m.turnId ? rec(marks?.[m.turnId]) : undefined;
-      out.push({ type: "user", message: { content: m.text }, ...(m.turnId ? { uuid: m.turnId } : {}), ...(mark && num(mark.snapshot) !== undefined ? { snapshot: mark.snapshot } : {}), ...(mark && rec(mark.turn) ? { turn: mark.turn } : {}) });
+      const at = mark ? num(mark.at) : undefined;
+      out.push({ type: "user", message: { content: m.text }, ...(m.turnId ? { uuid: m.turnId } : {}), ...(at !== undefined ? { timestamp: new Date(at).toISOString() } : {}), ...(mark && num(mark.snapshot) !== undefined ? { snapshot: mark.snapshot } : {}), ...(mark && rec(mark.turn) ? { turn: mark.turn } : {}) });
       continue;
     }
     const steps = m.steps?.length ? m.steps : [{ kind: "text" as const, text: m.text }];

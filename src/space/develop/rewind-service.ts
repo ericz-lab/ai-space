@@ -187,7 +187,7 @@ export type RewindServiceOptions = {
 };
 
 /** What the transcript route says of a turn of a runtime whose record it does not serve (Codex), by the runtime's turn id. */
-export type RuntimeMarks = { marks: Record<string, { snapshot?: number; turn: TurnFigures }>; cutAfter?: string };
+export type RuntimeMarks = { marks: Record<string, { snapshot?: number; /** When its run started (ms): the turn's time, which Codex's messages lack. */ at: number; turn: TurnFigures }>; cutAfter?: string };
 
 export class RewindService {
   /** Directories (repository tops) a restore is changing now: no turn starts in them meanwhile. */
@@ -312,7 +312,7 @@ export class RewindService {
     const marks: RuntimeMarks["marks"] = {};
     for (const t of logged) {
       const snap = snaps.find((p) => p.runId === t.runId);
-      marks[t.runtimeTurn!] = { ...(snap ? { snapshot: snap.n } : {}), turn: figuresOf(t) };
+      marks[t.runtimeTurn!] = { ...(snap ? { snapshot: snap.n } : {}), at: t.startedAt, turn: figuresOf(t) };
     }
     return { marks, ...(cutAfter ? { cutAfter } : {}) };
   }
