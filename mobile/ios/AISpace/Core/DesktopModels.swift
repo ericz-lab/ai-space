@@ -321,7 +321,7 @@ enum DesktopRules {
     }
 
     static func rate(_ kbps: Double) -> String {
-        kbps >= 1000 ? String(format: "%.1f Mbit/s", kbps / 1000) : "\(Int(kbps.rounded())) kbit/s"
+        kbps >= 1000 ? String(format: "%.1f Mbit/s", kbps / 1000) : "\(Int(host: kbps)) kbit/s"
     }
 
     /// An encoder element's name as people know it: `x264enc` is x264.
@@ -595,9 +595,9 @@ struct DesktopInfo: Equatable {
         var parts: [String] = []
         if let path { parts.append(path == "channel" ? String(localized: "through the hub") : String(localized: "local")) }
         if let mode { parts.append(mode == .video ? "H.264" : "JPEG") }
-        if let f = drawnFps ?? fps { parts.append("\(Int(f.rounded())) fps") }
+        if let f = drawnFps ?? fps { parts.append("\(Int(host: f)) fps") }
         if let kbps { parts.append(DesktopRules.rate(kbps)) }
-        if let delayMs { parts.append("\(Int(delayMs.rounded())) ms") }
+        if let delayMs { parts.append("\(Int(host: delayMs)) ms") }
         return parts.joined(separator: " · ")
     }
 

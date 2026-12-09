@@ -417,6 +417,12 @@ final class WebSocketTaskSocket: DesktopSocket {
 
     func send(_ text: String) { task.send(.string(text)) { _ in } }
 
+    func send(_ text: String, sent: @escaping @MainActor () -> Void) {
+        task.send(.string(text)) { _ in DispatchQueue.main.async { MainActor.assumeIsolated { sent() } } }
+    }
+
+    var canSend: Bool { task.state == .running && task.closeCode == .invalid }
+
     func receive() async throws -> DesktopSocketMessage {
         switch try await task.receive() {
         case .string(let s): return .text(s)

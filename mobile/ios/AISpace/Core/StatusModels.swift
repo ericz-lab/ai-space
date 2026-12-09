@@ -284,7 +284,7 @@ struct SpeechStatus: Decodable, Hashable {
     var usageLine: String? {
         guard let u = usage24h, u.calls > 0 else { return nil }
         let minutes = String(format: "%.1f", u.audioSeconds / 60)
-        return String(localized: "Last 24 h: \(Int(u.calls)) calls · \(minutes) min of audio · \(Int(u.chars)) characters · \(HubFormat.cost(u.costUsd))")
+        return String(localized: "Last 24 h: \(Int(host: u.calls, .towardZero)) calls · \(minutes) min of audio · \(Int(host: u.chars, .towardZero)) characters · \(HubFormat.cost(u.costUsd))")
     }
 }
 

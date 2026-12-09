@@ -11,6 +11,10 @@ enum DesktopSocketMessage: Equatable {
 protocol DesktopSocket: AnyObject {
     func resume()
     func send(_ text: String)
+    /// Sends and calls `sent` once the message went out, or could not.
+    func send(_ text: String, sent: @escaping @MainActor () -> Void)
+    /// The socket is up (or still being opened) and not closed: a message sent now goes out once it is open.
+    var canSend: Bool { get }
     func receive() async throws -> DesktopSocketMessage
     func close()
     /// The close reason the far end gave, when it gave one.
@@ -20,6 +24,9 @@ protocol DesktopSocket: AnyObject {
 /// How a frame came out of the decoder.
 enum DesktopDecodeResult: Equatable {
     case drawn(width: Int, height: Int)
+    /// Nothing to show and nothing wrong: the decoder holds no picture yet for this frame, or the
+    /// frame belongs to a session the decoder was cleared of. Acknowledged, never a reason to reset.
+    case skipped
     case failed
 }
 
@@ -64,6 +71,10 @@ final class DesktopSession: ObservableObject {
     private(set) var viewOnly: Bool
     /// Generation of the decoder: a result from before a reset is stale.
     private var epoch = 0
+    /// Keys sent down and not yet up: released before the session ends.
+    private var heldKeys: [String] = []
+    /// How long a closing session waits for its `bye` to go out before the socket is cancelled.
+    static let byeWait: Double = 0.3
 
     init(id: String, socket: DesktopSocket, sink: DesktopFrameSink, viewOnly: Bool, clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.id = id
@@ -109,6 +120,10 @@ final class DesktopSession: ObservableObject {
     func send(_ m: DesktopViewerMessage) {
         guard info.state == .open else { return }
         if m.isInput, !usable { return }
+        if case .key(let code, _, let down) = m {
+            heldKeys.removeAll { $0 == code }
+            if down { heldKeys.append(code) }
+        }
         socket.send(m.json)
     }
 
@@ -129,13 +144,29 @@ final class DesktopSession: ObservableObject {
         return (true, c.cut)
     }
 
-    /// Leave on purpose: `bye` first, so the host locks a screen it unlocked at once.
+    /// Leave on purpose: the keys still held are let go, then `bye`, so the host locks a screen it
+    /// unlocked at once. `bye` goes also before the host's first message when the socket is up, and
+    /// the socket is cancelled once it went out (at most `byeWait` later), not before.
     func close() {
-        if info.state == .open { socket.send(DesktopViewerMessage.bye.json) }
+        let socket = self.socket
+        let say = info.state == .open || (info.state == .connecting && socket.canSend)
+        if info.state == .open { for code in heldKeys { socket.send(DesktopViewerMessage.key(code: code, key: "", down: false).json) } }
+        heldKeys = []
         info.left = true
-        socket.close()
         reader?.cancel()
         if info.state != .closed { update { $0.state = .closed } }
+        guard say else { return socket.close() }
+        var done = false
+        let finish: @MainActor () -> Void = {
+            guard !done else { return }
+            done = true
+            socket.close()
+        }
+        socket.send(DesktopViewerMessage.bye.json, sent: finish)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(Self.byeWait * 1_000_000_000))
+            finish()
+        }
     }
 
     // MARK: In
@@ -242,6 +273,7 @@ final class DesktopSession: ObservableObject {
             self.pending = max(0, self.pending - 1)
             switch result {
             case .drawn(let w, let h): self.didDraw(w, h)
+            case .skipped: break
             case .failed: if at == self.epoch { self.reset() }
             }
             self.ack(f.num, bytes)

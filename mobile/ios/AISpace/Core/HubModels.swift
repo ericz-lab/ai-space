@@ -1123,7 +1123,7 @@ enum HubFormat {
         if n >= 1e9 { return String(format: "%.2fB", n / 1e9) }
         if n >= 1e6 { return String(format: n >= 1e7 ? "%.1fM" : "%.2fM", n / 1e6) }
         if n >= 1e3 { return String(format: n >= 1e4 ? "%.0fK" : "%.1fK", n / 1e3) }
-        return String(Int(n))
+        return String(Int(host: n, .towardZero))
     }
 
     static func cost(_ usd: Double?) -> String {
@@ -1135,18 +1135,18 @@ enum HubFormat {
 
     static func count(_ n: Double?) -> String {
         guard let n else { return "–" }
-        return Int(n).formatted()
+        return Int(host: n, .towardZero).formatted()
     }
 
     /// A length of time in at most two units, in the reader's language; under a second in milliseconds.
     static func duration(ms: Double?) -> String {
         guard let ms else { return "–" }
-        if ms < 1000 { return "\(Int(max(0, ms.rounded()))) ms" }
+        if ms < 1000 { return "\(Int(host: max(0, ms))) ms" }
         let f = DateComponentsFormatter()
         f.unitsStyle = .abbreviated
         f.allowedUnits = [.day, .hour, .minute, .second]
         f.maximumUnitCount = 2
-        return f.string(from: (ms / 1000).rounded()) ?? "\(Int(ms / 1000)) s"
+        return f.string(from: (ms / 1000).rounded()) ?? "\(Int(host: ms / 1000, .towardZero)) s"
     }
 
     /// "in 5 min" or "2 hr ago".

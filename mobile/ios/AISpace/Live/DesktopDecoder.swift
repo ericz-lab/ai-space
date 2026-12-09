@@ -22,6 +22,8 @@ final class DesktopDecoder: DesktopFrameSink {
     var onSize: (CGSize) -> Void = { _ in }
     private(set) var size: CGSize = .zero
     private let worker = Worker()
+    /// Bumped by `clear()`: a result decoded before it is not drawn.
+    private var generation = 0
 
     init() {
         videoLayer.videoGravity = .resize
@@ -32,29 +34,36 @@ final class DesktopDecoder: DesktopFrameSink {
     }
 
     func video(_ unit: H264AccessUnit, newFormat: Bool, done: @escaping @MainActor (DesktopDecodeResult) -> Void) {
+        let at = generation
         worker.queue.async { [weak self, worker] in
             let out = worker.decode(unit, newFormat: newFormat)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self else { return done(.failed) }
-                    guard let sample = out else { return done(.failed) }
-                    let renderer = self.videoLayer.sampleBufferRenderer
-                    if renderer.status == .failed { renderer.flush() }
-                    renderer.enqueue(sample.buffer)
-                    self.show(video: true, width: sample.width, height: sample.height)
-                    done(.drawn(width: sample.width, height: sample.height))
+                    // A frame of a session the decoder was cleared of draws nothing and sets no size.
+                    guard let self, at == self.generation else { return done(.skipped) }
+                    switch out {
+                    case .failed: done(.failed)
+                    case .noPicture: done(.skipped)
+                    case .picture(let sample):
+                        let renderer = self.videoLayer.sampleBufferRenderer
+                        if renderer.status == .failed { renderer.flush() }
+                        renderer.enqueue(sample.buffer)
+                        self.show(video: true, width: sample.width, height: sample.height)
+                        done(.drawn(width: sample.width, height: sample.height))
+                    }
                 }
             }
         }
     }
 
     func picture(_ jpeg: Data, done: @escaping @MainActor (DesktopDecodeResult) -> Void) {
+        let at = generation
         worker.queue.async { [weak self] in
-            let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-            let image = CGImageSourceCreateWithData(jpeg as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, options) }
+            let image = Self.jpeg(jpeg)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self, let image else { return done(.failed) }
+                    guard let self, at == self.generation else { return done(.skipped) }
+                    guard let image else { return done(.failed) }
                     CATransaction.begin()
                     CATransaction.setDisableActions(true)
                     self.pictureLayer.contents = image
@@ -66,11 +75,25 @@ final class DesktopDecoder: DesktopFrameSink {
         }
     }
 
+    /// A JPEG decoded only when its header gives a size within the limit, so a host cannot make the
+    /// phone allocate an enormous bitmap.
+    nonisolated private static func jpeg(_ data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              DesktopPictureLimit.allows(width: w, height: h) else { return nil }
+        let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        return CGImageSourceCreateImageAtIndex(source, 0, options)
+    }
+
     func resetDecoder() {
         worker.queue.async { [worker] in worker.invalidate() }
     }
 
     func clear() {
+        // What is still being decoded for the session before is dropped when it comes back.
+        generation += 1
         resetDecoder()
         videoLayer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
         pictureLayer.contents = nil
@@ -100,6 +123,14 @@ final class DesktopDecoder: DesktopFrameSink {
         let height: Int
     }
 
+    /// What one access unit gave.
+    enum Outcome: @unchecked Sendable {
+        case picture(Decoded)
+        /// Decoded without error but no picture came back yet: not a failure.
+        case noPicture
+        case failed
+    }
+
     /// VideoToolbox's side, used on its queue only.
     private final class Worker: @unchecked Sendable {
         let queue = DispatchQueue(label: "dev.ai-space.desktop.decode", qos: .userInteractive)
@@ -112,23 +143,25 @@ final class DesktopDecoder: DesktopFrameSink {
             format = nil
         }
 
-        func decode(_ unit: H264AccessUnit, newFormat: Bool) -> Decoded? {
+        func decode(_ unit: H264AccessUnit, newFormat: Bool) -> Outcome {
             if newFormat || session == nil, let sps = unit.sps, let pps = unit.pps {
                 invalidate()
-                guard let f = Self.format(sps: sps, pps: pps), let s = Self.session(f) else { return nil }
+                guard let f = Self.format(sps: sps, pps: pps), let s = Self.session(f) else { return .failed }
                 format = f
                 session = s
             }
-            guard let session, let format, !unit.avcc.isEmpty, let sample = Self.sample(unit.avcc, format: format) else { return nil }
+            guard let session, let format, !unit.avcc.isEmpty, let sample = Self.sample(unit.avcc, format: format) else { return .failed }
             let out = Output()
             // Synchronous: the output handler runs before this returns, so its picture is this frame's.
             let status = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [], infoFlagsOut: nil) { status, _, image, _, _ in
                 if status != noErr { out.failed = true }
                 out.image = image
             }
-            guard status == noErr, !out.failed, let picture = out.image else { return nil }
-            guard let shown = Self.displayable(picture) else { return nil }
-            return Decoded(buffer: shown, width: CVPixelBufferGetWidth(picture), height: CVPixelBufferGetHeight(picture))
+            guard status == noErr, !out.failed else { return .failed }
+            // noErr with no image: the decoder has nothing to show for this frame yet.
+            guard let picture = out.image else { return .noPicture }
+            guard let shown = Self.displayable(picture) else { return .failed }
+            return .picture(Decoded(buffer: shown, width: CVPixelBufferGetWidth(picture), height: CVPixelBufferGetHeight(picture)))
         }
 
         /// What the output handler gave back.
@@ -148,7 +181,10 @@ final class DesktopDecoder: DesktopFrameSink {
                                                                                nalUnitHeaderLength: 4, formatDescriptionOut: &f)
                 }
             }
-            return status == noErr ? f : nil
+            guard status == noErr, let f else { return nil }
+            // The size the SPS sets up, refused past the limit before a decoder of that size is made.
+            let d = CMVideoFormatDescriptionGetDimensions(f)
+            return DesktopPictureLimit.allows(width: Int(d.width), height: Int(d.height)) ? f : nil
         }
 
         private static func session(_ format: CMVideoFormatDescription) -> VTDecompressionSession? {

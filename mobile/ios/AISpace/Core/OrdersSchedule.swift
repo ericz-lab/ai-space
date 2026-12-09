@@ -112,7 +112,7 @@ enum OrdersSchedules {
         switch s {
         case .every(let ms, _):
             let hours = ms / hourMs
-            return ms >= hourMs && hours == hours.rounded() ? .hours(Int(hours)) : nil
+            return ms >= hourMs && hours == hours.rounded() ? .hours(Int(host: hours)) : nil
         case .at(let at):
             return .once(local: instantToLocal(at, zone: zone))
         case .cron(let expr, _):
@@ -154,9 +154,9 @@ enum OrdersSchedules {
         switch s {
         case .every(let ms, _):
             if ms.truncatingRemainder(dividingBy: hourMs) == 0 {
-                return ms == hourMs ? OrdersWords.t("sched.everyHour", lang) : OrdersWords.t("sched.everyHours", lang, ["n": "\(Int(ms / hourMs))"])
+                return ms == hourMs ? OrdersWords.t("sched.everyHour", lang) : OrdersWords.t("sched.everyHours", lang, ["n": "\(Int(host: ms / hourMs, .towardZero))"])
             }
-            return OrdersWords.t("sched.everyMinutes", lang, ["n": "\(Int((ms / 60_000).rounded()))"])
+            return OrdersWords.t("sched.everyMinutes", lang, ["n": "\(Int(host: ms / 60_000))"])
         case .at(let at):
             return withZone(OrdersWords.t("sched.onceOn", lang, ["when": zonedDateTime(at, lang: lang, zone: zone)]), zone)
         case .cron(let expr, let tz):

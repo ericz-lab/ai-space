@@ -428,7 +428,7 @@ private struct DesktopToolbar: View {
                     HStack(spacing: 6) {
                         Dot(color: dot, size: 8)
                         Text(verbatim: name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        if let d = store.info?.delayMs { Text(verbatim: "\(Int(d.rounded())) ms").font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7)) }
+                        if let d = store.info?.delayMs { Text(verbatim: "\(Int(host: d)) ms").font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7)) }
                     }
                     .padding(.horizontal, 10).frame(height: 40)
                 }

@@ -482,6 +482,12 @@ final class DesktopKeyInput: UIView, UITextInput {
         if !rest.isEmpty { super.pressesEnded(rest, with: event) }
     }
 
+    /// A press the system took away (an app switch, a system shortcut) is a key let go.
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let rest = hardware(presses, false)
+        if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
+    }
+
     // MARK: Marked text
 
     private var document: String { composer.marked ?? "" }

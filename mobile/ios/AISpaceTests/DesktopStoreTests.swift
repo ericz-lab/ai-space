@@ -15,6 +15,13 @@ final class ScriptedDesktopSocket: DesktopSocket {
 
     func resume() {}
     func send(_ text: String) { sent.append(text) }
+    var holdSends = false
+    var pendingSent: [() -> Void] = []
+    func send(_ text: String, sent done: @escaping @MainActor () -> Void) {
+        sent.append(text)
+        if holdSends { pendingSent.append(done) } else { done() }
+    }
+    var canSend: Bool { !closed }
     func close() {
         closed = true
         fail(URLError(.cancelled))
@@ -54,13 +61,15 @@ final class ScriptedSink: DesktopFrameSink {
     var resets = 0
     var clears = 0
     var failNext = false
+    var skipNext = false
     var hold = false
     var held: [() -> Void] = []
 
     func video(_ unit: H264AccessUnit, newFormat: Bool, done: @escaping @MainActor (DesktopDecodeResult) -> Void) {
         units.append((unit, newFormat))
-        let result: DesktopDecodeResult = failNext ? .failed : .drawn(width: 1280, height: 800)
+        let result: DesktopDecodeResult = failNext ? .failed : skipNext ? .skipped : .drawn(width: 1280, height: 800)
         failNext = false
+        skipNext = false
         if hold { held.append { done(result) } } else { done(result) }
     }
 
@@ -291,5 +300,56 @@ struct DesktopStoreTests {
         sock.host(#"{"type":"source","display":1,"width":1920,"height":1080,"sourceWidth":1920,"sourceHeight":1080,"reason":"window closed"}"#)
         await settle()
         #expect(s.info?.source == .display(1) && s.info?.notice?.reason == "window closed")
+    }
+
+    @Test func aFrameWithNoPictureYetIsAcknowledgedWithoutAReset() async throws {
+        let log = Log(), sink = ScriptedSink()
+        let s = store(log, sink: sink)
+        await s.refresh()
+        await s.connect("seoul")
+        let sock = try #require(log.sockets.first)
+        sock.host(Self.ready)
+        sock.host(.data(DesktopFrame(kind: 1, key: true, num: 1, time: 0, payload: Self.keyframe).encoded()))
+        await settle()
+        sink.skipNext = true
+        sock.host(.data(DesktopFrame(kind: 1, key: false, num: 2, time: 0, payload: Self.delta).encoded()))
+        sock.host(.data(DesktopFrame(kind: 1, key: false, num: 3, time: 0, payload: Self.delta).encoded()))
+        await settle()
+        // Both deltas were decoded and acknowledged; no keyframe was asked for.
+        #expect(sink.units.count == 3 && sink.resets == 0 && sock.messages("keyframe").isEmpty)
+        #expect(sock.messages("ack").map { $0["num"] as? Int } == [1, 2, 3])
+    }
+
+    @Test func leavingLetsGoOfHeldKeysThenSaysByeBeforeClosing() async throws {
+        let log = Log(), sink = ScriptedSink()
+        let s = store(log, sink: sink)
+        await s.refresh()
+        await s.connect("seoul")
+        let sock = try #require(log.sockets.first)
+        sock.host(Self.ready)
+        await settle()
+        s.send(.key(code: "ShiftLeft", key: "", down: true))
+        s.send(.key(code: "KeyA", key: "a", down: true))
+        s.send(.key(code: "KeyA", key: "a", down: false))
+        sock.holdSends = true
+        s.leave()
+        let ups = sock.messages("key").filter { $0["down"] as? Bool == false }.map { $0["code"] as? String }
+        #expect(ups == ["KeyA", "ShiftLeft"])
+        #expect(sock.sent.last.map { $0.contains("bye") } == true)
+        // The socket waits for the bye to go out.
+        #expect(!sock.closed)
+        sock.pendingSent.forEach { $0() }
+        #expect(sock.closed)
+    }
+
+    @Test func byeGoesBeforeTheHostsFirstMessage() async throws {
+        let log = Log(), sink = ScriptedSink()
+        let s = store(log, sink: sink)
+        await s.refresh()
+        await s.connect("seoul")
+        let sock = try #require(log.sockets.first)
+        s.leave()
+        await settle()
+        #expect(sock.messages("bye").count == 1 && sock.closed)
     }
 }

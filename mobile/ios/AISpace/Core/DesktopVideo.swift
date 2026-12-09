@@ -104,3 +104,14 @@ struct H264FormatTracker: Equatable {
         pps = nil
     }
 }
+
+/// The largest picture the viewer takes from a host: a JPEG whose header says more, or an SPS
+/// that sets up a larger video, is refused before anything that size is decoded. 8K is 33 MP.
+enum DesktopPictureLimit {
+    static let maxSide = 16_384
+    static let maxPixels = 64 << 20
+
+    static func allows(width: Int, height: Int) -> Bool {
+        width > 0 && height > 0 && width <= maxSide && height <= maxSide && width * height <= maxPixels
+    }
+}

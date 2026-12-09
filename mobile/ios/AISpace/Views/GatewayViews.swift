@@ -299,7 +299,7 @@ private struct ProviderRow: View {
             actions
             if let tests = store.tests[p.name] {
                 ForEach(tests) { r in
-                    (Text(verbatim: r.base).bold() + Text(verbatim: " ") + Text(r.ok ? String(localized: "OK in \(Int(r.ms)) ms (\(r.detail ?? ""))") : String(localized: "Failed after \(Int(r.ms)) ms: \(r.error ?? "")")))
+                    (Text(verbatim: r.base).bold() + Text(verbatim: " ") + Text(r.ok ? String(localized: "OK in \(Int(host: r.ms, .towardZero)) ms (\(r.detail ?? ""))") : String(localized: "Failed after \(Int(host: r.ms, .towardZero)) ms: \(r.error ?? "")")))
                         .font(.caption).foregroundStyle(r.ok ? Theme.success : Theme.danger)
                 }
             } else if p.messages != nil {
@@ -958,7 +958,7 @@ private struct SpeechCard: View {
         if let clip = store.clip {
             HStack(spacing: 8) {
                 Button { player.play(base64: clip.audio) } label: { Label("Play", systemImage: "play.circle") }.font(.caption)
-                Text("Spoken by \(clip.by) in \(Int(clip.ms)) ms.").font(.caption2).foregroundStyle(.secondary)
+                Text("Spoken by \(clip.by) in \(Int(host: clip.ms, .towardZero)) ms.").font(.caption2).foregroundStyle(.secondary)
             }
         }
         if let h = store.heard { Text(verbatim: h).font(.footnote) }
@@ -1169,7 +1169,7 @@ private struct ImageCard: View {
                     Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 180)
                         .clipShape(RoundedRectangle(cornerRadius: Theme.radiusSmall))
                         .accessibilityLabel(Text("Test picture"))
-                    Text("Made by \(pic.served ?? model) in \(Int(pic.ms)) ms.").font(.caption2).foregroundStyle(.secondary)
+                    Text("Made by \(pic.served ?? model) in \(Int(host: pic.ms, .towardZero)) ms.").font(.caption2).foregroundStyle(.secondary)
                 }
                 if let e = store.pictureError { Text(verbatim: e).font(.footnote).foregroundStyle(Theme.danger) }
                 Text("A vendor that answers with a link instead of the picture: ai-space fetches it only over https from a public address, at most 20 MB within 30 s, and only if it is an image.")

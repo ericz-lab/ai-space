@@ -108,8 +108,8 @@ enum DesktopHostMessage: Equatable {
 
     static func read(_ text: String) -> DesktopHostMessage? {
         guard let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return nil }
-        func int(_ k: String) -> Int? { (o[k] as? NSNumber).map { $0.intValue } }
-        func num(_ k: String) -> Double? { (o[k] as? NSNumber).map { $0.doubleValue } }
+        func int(_ k: String) -> Int? { num(k).map { Int(host: $0, .towardZero) } }
+        func num(_ k: String) -> Double? { (o[k] as? NSNumber).flatMap { $0.doubleValue.finite } }
         func str(_ k: String) -> String? { (o[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
         func ref() -> DesktopSourceRef? {
             if let w = int("window") { return .window(w) }
@@ -132,14 +132,14 @@ enum DesktopHostMessage: Equatable {
             return .mode(mode, reason: str("reason"))
         case "sources":
             let displays = (o["displays"] as? [[String: Any]] ?? []).compactMap { d -> DesktopSourceDisplay? in
-                guard let id = (d["id"] as? NSNumber)?.intValue else { return nil }
-                func i(_ k: String) -> Int { (d[k] as? NSNumber)?.intValue ?? 0 }
+                guard let id = (d["id"] as? NSNumber).map({ Int(host: $0.doubleValue, .towardZero) }) else { return nil }
+                func i(_ k: String) -> Int { (d[k] as? NSNumber).map { Int(host: $0.doubleValue, .towardZero) } ?? 0 }
                 return DesktopSourceDisplay(id: id, name: d["name"] as? String ?? "", width: i("width"), height: i("height"),
                                             pixelWidth: i("pixelWidth"), pixelHeight: i("pixelHeight"), main: d["main"] as? Bool ?? false)
             }
             let windows = (o["windows"] as? [[String: Any]])?.compactMap { w -> DesktopSourceWindow? in
-                guard let id = (w["id"] as? NSNumber)?.intValue else { return nil }
-                func i(_ k: String) -> Int { (w[k] as? NSNumber)?.intValue ?? 0 }
+                guard let id = (w["id"] as? NSNumber).map({ Int(host: $0.doubleValue, .towardZero) }) else { return nil }
+                func i(_ k: String) -> Int { (w[k] as? NSNumber).map { Int(host: $0.doubleValue, .towardZero) } ?? 0 }
                 return DesktopSourceWindow(id: id, app: w["app"] as? String ?? "", title: w["title"] as? String ?? "",
                                            width: i("width"), height: i("height"), onScreen: w["onScreen"] as? Bool ?? false)
             }

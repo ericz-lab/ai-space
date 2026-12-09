@@ -350,7 +350,7 @@ enum OrdersRules {
         let t = time(iso)
         guard t > 0 else { return "" }
         let ms = now.timeIntervalSince1970 * 1000 - t
-        let m = Int((ms / 60_000).rounded(.down))
+        let m = Int(host: ms / 60_000, .down)
         if m < 1 { return OrdersWords.t("ago.now", lang) }
         if m < 60 { return OrdersWords.t("ago.m", lang, ["n": "\(m)"]) }
         let h = m / 60
@@ -365,7 +365,7 @@ enum OrdersRules {
 
     /// A running turn's elapsed time as m:ss, or h:mm:ss past an hour.
     static func elapsed(since startMs: Double, now: Date = Date()) -> String {
-        let s = max(0, Int(((now.timeIntervalSince1970 * 1000 - startMs) / 1000).rounded(.down)))
+        let s = max(0, Int(host: (now.timeIntervalSince1970 * 1000 - startMs) / 1000, .down))
         let h = s / 3600, mm = (s % 3600) / 60, ss = s % 60
         return h > 0 ? String(format: "%d:%02d:%02d", h, mm, ss) : String(format: "%d:%02d", mm, ss)
     }

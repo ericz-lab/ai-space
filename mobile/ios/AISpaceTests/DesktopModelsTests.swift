@@ -192,6 +192,29 @@ struct DesktopModelsTests {
         #expect(DesktopRules.encoderName("x264enc") == "x264" && DesktopRules.encoderName(nil) == "")
     }
 
+    @Test func numbersOutOfRangeNeverTrap() {
+        #expect(Int(host: .nan) == 0 && Int(host: .infinity) == .max && Int(host: -.infinity) == .min)
+        #expect(Int(host: 1e300) == .max && Int(host: -1e300) == .min && Int(host: 81.6) == 82 && Int(host: 81.6, .down) == 81)
+        #expect(Int(host: 9_223_372_036_854_775_807.0) == .max)
+        // A host's absurd stats read and print.
+        guard case .stats(let fps, let kbps, let delay, _, _)? = DesktopHostMessage.read(#"{"type":"stats","fps":1e300,"kbps":-1e300,"delayMs":1e308,"held":0}"#) else {
+            Issue.record("stats not read")
+            return
+        }
+        var i = DesktopInfo()
+        i.fps = fps; i.kbps = kbps; i.delayMs = delay
+        #expect(!i.statsLine.isEmpty && !DesktopRules.rate(.infinity).isEmpty && !DesktopRules.rate(.nan).isEmpty)
+        if case .source(_, let w, _, _, _, _)? = DesktopHostMessage.read(#"{"type":"source","display":1,"width":1e300,"height":2}"#) { #expect(w == .max) }
+        #expect(HubFormat.count(1e300) != "" && HubFormat.tokens(-1e300) != "" && HubFormat.duration(ms: -1e300) == "0 ms")
+        #expect(OrdersRules.elapsed(since: -1e300) != "")
+    }
+
+    @Test func picturesPastTheLimitAreRefused() {
+        #expect(DesktopPictureLimit.allows(width: 7680, height: 4320))
+        #expect(!DesktopPictureLimit.allows(width: 0, height: 10) && !DesktopPictureLimit.allows(width: 100_000, height: 1))
+        #expect(!DesktopPictureLimit.allows(width: 16_384, height: 16_384) && !DesktopPictureLimit.allows(width: .max, height: .max))
+    }
+
     @Test func aSlowPathSwitchesToPicturesOnce() {
         var s = DesktopSlowPath()
         var seen: [Bool] = []

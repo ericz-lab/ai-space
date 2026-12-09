@@ -267,7 +267,7 @@ struct StatusCards: View {
         var parts: [String] = []
         if let count = backup.count { parts.append(String(localized: "\(count) snapshots")) }
         if let date = backup.lastOk { parts.append(Times.ago(date)) }
-        if let bytes = backup.lastOkBytes { parts.append(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) }
+        if let bytes = backup.lastOkBytes { parts.append(ByteCountFormatter.string(fromByteCount: Int64(Int(host: bytes, .towardZero)), countStyle: .file)) }
         if backup.state == .failed, let error = backup.lastError { parts.append(error) }
         return parts.joined(separator: " · ")
     }
