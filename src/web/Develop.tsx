@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { type AgentInfo, getJson } from "./api.ts";
 import { Glyph } from "./ChatToolRow.tsx";
 import { DEVELOPER, type LimitView, type ProjectView, recreateWorktree, watchUrl, type SessionView, type Turn, developerBase, forkSession, loadDevelop, loadRun, patchProject, patchSession, removeProject, startTurn, steerTurn } from "./develop-api.ts";
-import { isRunning, whereOf } from "./develop-rules.ts";
+import { isRunning, sessionPath, whereOf } from "./develop-rules.ts";
 import DevelopComposer from "./DevelopComposer.tsx";
 import DevelopConversation from "./DevelopConversation.tsx";
 import DevelopPanels, { type PanelTab, usePanelsApi } from "./DevelopPanels.tsx";
@@ -202,7 +202,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 stopping={stopping}
                 // A transcript turn `turn:<i>` (from 0) is the session's snapshot i + 1; the running turn is the newest one.
                 onReview={(turnId) => panelsApi.openChanges("turn", /^turn:\d+$/.test(turnId) ? Number(turnId.slice(5)) + 1 : undefined)}
-                onOpenFile={(path, line) => panelsApi.openFile(path, line)}
+                onOpenFile={(path, line) => panelsApi.openFile(sessionPath(session.cwd, path), line)}
                 onFork={() => void forkSession(session.id).then((d) => (openSession(d.session.id), reload()), (e: Error) => setErr(e.message))}
               />
               {/* Develop transcript: what waits for the person, and the pinned to-do list, above the box. */}

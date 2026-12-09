@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { type ProjectView, type SessionView, permissionMode } from "./develop-api.ts";
-import { crumbs, isRunning, linkedSession, showsUnread, sidebarGroups, STATE_GLYPH, whereOf } from "./develop-rules.ts";
+import { crumbs, isRunning, linkedSession, sessionPath, showsUnread, sidebarGroups, STATE_GLYPH, whereOf } from "./develop-rules.ts";
 
 const project = (id: number, name: string, pinned = false): ProjectView => ({ id, path: `/code/${name}`, name, pinned, createdAt: "2026-12-01T00:00:00.000Z", missing: false, sessions: 0 });
 const session = (id: number, projectId: number, at: string, over: Partial<SessionView> = {}): SessionView => ({
@@ -49,4 +49,14 @@ test("the picker's crumbs, POSIX and Windows", () => {
   expect(crumbs("/home/u/code")).toEqual([{ name: "/", path: "/" }, { name: "home", path: "/home" }, { name: "u", path: "/home/u" }, { name: "code", path: "/home/u/code" }]);
   expect(crumbs("/")).toEqual([{ name: "/", path: "/" }]);
   expect(crumbs("C:\\Users\\u")).toEqual([{ name: "C:", path: "C:\\" }, { name: "Users", path: "C:\\Users" }, { name: "u", path: "C:\\Users\\u" }]);
+});
+
+test("a tool's file path opens in Files relative to the session's directory", () => {
+  expect(sessionPath("/code/app", "/code/app/src/a.ts")).toBe("src/a.ts");
+  expect(sessionPath("/code/app/", "/code/app/README.md")).toBe("README.md");
+  expect(sessionPath("C:\\code\\app", "C:\\code\\app\\src\\a.ts")).toBe("src/a.ts");
+  expect(sessionPath("/code/app", "src/a.ts")).toBe("src/a.ts");
+  // Not inside: passed on unchanged, for the panel to refuse.
+  expect(sessionPath("/code/app", "/code/apple/a.ts")).toBe("/code/apple/a.ts");
+  expect(sessionPath("/code/app", "/code/app")).toBe("");
 });

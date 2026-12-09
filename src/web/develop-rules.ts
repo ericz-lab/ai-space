@@ -36,6 +36,19 @@ export const showsUnread = (s: Pick<SessionView, "id" | "unread">, openId: numbe
 export const whereOf = (s: Pick<SessionView, "kind" | "branch">): { kind: "branch"; branch: string } | { kind: "checkout" } =>
   s.kind === "worktree" && s.branch ? { kind: "branch", branch: s.branch } : { kind: "checkout" };
 
+/**
+ * A path a tool named, as the Files panel takes it: relative to the session's directory. The
+ * runtimes name files by absolute path (Claude Code's `file_path`); a relative one is kept; one
+ * outside the directory is passed on as it is, for the panel to refuse.
+ */
+export function sessionPath(cwd: string, path: string): string {
+  const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+  const root = norm(cwd);
+  const p = norm(path);
+  if (p === root) return "";
+  return root && p.startsWith(`${root}/`) ? p.slice(root.length + 1) : path;
+}
+
 /** The session a link opens: `#develop=<id>`'s id; null for `#develop` alone or anything else. */
 export function linkedSession(value: string | null | undefined): number | null {
   if (!value || !/^[1-9]\d{0,9}$/.test(value)) return null;
