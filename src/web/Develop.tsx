@@ -5,7 +5,7 @@ import { DEVELOPER, type HistoryMessage, type ProjectView, type SessionView, typ
 import { isRunning, whereOf } from "./develop-rules.ts";
 import DevelopComposer from "./DevelopComposer.tsx";
 import DevelopConversation from "./DevelopConversation.tsx";
-import DevelopPanels, { type PanelTab } from "./DevelopPanels.tsx";
+import DevelopPanels, { type PanelTab, usePanelsApi } from "./DevelopPanels.tsx";
 import DevelopSidebar, { DirectoryPicker, NewSession } from "./DevelopSidebar.tsx";
 import { useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
@@ -43,6 +43,12 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   const [developer, setDeveloper] = useState<AgentInfo | null>(null);
   const confirm = useConfirm();
   const loads = useRef(0);
+  // --- B3 panels: what the other regions may ask of the panels (openChanges, openFile, runInTerminal; DevelopPanels.tsx `PanelsApi`).
+  const { api: panelsApi, request: panelRequest } = usePanelsApi((next) => {
+    setPanels(true);
+    setTab(next);
+  });
+  // --- end B3 panels
 
   const reload = async () => {
     const n = ++loads.current;
@@ -197,7 +203,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
             <EmptyState className="develop-empty" title={t(projects?.length ? "develop.pick" : "develop.welcome")} hint={t(projects?.length ? "develop.pickHint" : "develop.welcomeHint")} action={projects?.length ? undefined : { label: t("develop.addProject"), onClick: () => setPicking(true) }} />
           )}
         </main>
-        {panels && <DevelopPanels session={session} tab={tab} onTab={setTab} onClose={() => setPanels(false)} />}
+        {panels && <DevelopPanels session={session} tab={tab} onTab={setTab} onClose={() => setPanels(false)} request={panelRequest} api={panelsApi} onSend={(message) => send({ message, images: [] })} />}
       </div>
       {picking && <DirectoryPicker onCancel={() => setPicking(false)} onAdded={(p) => (setPicking(false), setMaking(p), void reload())} />}
       {making && <NewSession project={making} onCancel={() => setMaking(null)} onMade={(s) => (setMaking(null), openSession(s.id), void reload())} />}
