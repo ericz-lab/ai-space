@@ -1,16 +1,18 @@
-/** Environment. Real values come from `.env` (ignored), `space.yaml`'s `service.env` or the `space.env` ai-space generates. */
+/**
+ * Pages' settings (docs/pages.md#configuration): where the files live in the workspace, the second
+ * listener that serves the published pages, the addresses pages are given and the limits of an
+ * upload. Read from the Space's environment (`SPACE_PAGES_*`).
+ */
 import { join } from "node:path";
 
 export type Config = {
-  /** The app page, its API and the sandboxed preview. Bound to 127.0.0.1. */
-  port: number;
-  /** The pages, read only. Nothing else answers on it. */
-  sitePort: number;
+  /** The pages listener's port on 127.0.0.1; null: no listener (`SPACE_PAGES_PORT=off`). */
+  sitePort: number | null;
+  /** `<workspace>/data/pages`. */
   dataDir: string;
-  dbPath: string;
   /** Content-addressed page files: `<objectsDir>/<sha256>`. */
   objectsDir: string;
-  /** Where a page's files are exported for the editor agent: `<workDir>/<name>/`. */
+  /** Where a page's files are exported for an agent: `<workDir>/<name>/`. */
   workDir: string;
   /** Subdomain mode: pages also answer on `<name>.<domain>`. Empty = path mode only. */
   domain: string;
@@ -23,47 +25,34 @@ export type Config = {
   maxFiles: number;
   /** Versions kept per page, the current one included. */
   keepVersions: number;
-  /** The Space's API, when the app runs inside ai-space: the agents' chat routes. */
-  spaceApiUrl: string;
-  spaceAppToken: string;
-  /** This app's name in the Space and its own agent, for a conversation it starts itself. */
-  app: string;
-  editorAgent: string;
-  /** The app directory, so the editor is told where the CLI is. */
-  appDir: string;
 };
 
-function sqlitePath(url: string | undefined): string | undefined {
-  if (!url) return undefined;
-  if (url.startsWith("sqlite://")) return url.slice("sqlite://".length);
-  if (url.startsWith("file:")) return Bun.fileURLToPath(url);
-  throw new Error(`unsupported DATABASE_URL (sqlite only): ${url.split(":")[0]}:`);
-}
+/** The pages listener's default: the Server's port + 3 (8703), beside the package gateway's + 2. */
+export const PAGES_PORT_OFFSET = 3;
 
-export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
-  const dataDir = env.SPACE_APP_DATA_DIR || join(import.meta.dir, "..", "data");
-  const mb = (v: string | undefined, d: number) => (v ? Number(v) : d) * 1024 * 1024;
-  const port = Number(env.PORT || 9190);
-  const sitePort = Number(env.WPAGES_SITE_PORT || port + 1);
+export function loadConfig(data: string, serverPort: number, env: Record<string, string | undefined> = process.env): Config {
+  const dataDir = join(data, "pages");
+  const mb = (v: string | undefined, d: number) => (v?.trim() ? Number(v) : d) * 1024 * 1024;
+  const raw = env.SPACE_PAGES_PORT?.trim() ?? "";
+  let sitePort: number | null = serverPort + PAGES_PORT_OFFSET;
+  if (/^(off|0|false|no)$/i.test(raw)) sitePort = null;
+  else if (raw) {
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1 || n > 65535) throw new Error("SPACE_PAGES_PORT must be an integer from 1 to 65535, or off");
+    sitePort = n;
+  }
   return {
-    port,
     sitePort,
     dataDir,
-    dbPath: env.WPAGES_DB || sqlitePath(env.DATABASE_URL) || join(dataDir, "wpages.db"),
-    objectsDir: env.WPAGES_OBJECTS_DIR || join(dataDir, "objects"),
-    workDir: env.WPAGES_WORK_DIR || join(dataDir, "work"),
-    domain: (env.WPAGES_DOMAIN ?? "").toLowerCase().replace(/^\.+|\.+$/g, ""),
-    publicScheme: env.WPAGES_PUBLIC_SCHEME || "http",
-    publicPort: env.WPAGES_PUBLIC_PORT ?? "",
-    publicUrl: (env.WPAGES_PUBLIC_URL || `http://127.0.0.1:${sitePort}`).replace(/\/+$/, ""),
-    maxSiteBytes: mb(env.WPAGES_MAX_SITE_MB, 50),
-    maxFiles: Number(env.WPAGES_MAX_FILES || 2000),
-    keepVersions: Number(env.WPAGES_KEEP_VERSIONS || 30),
-    spaceApiUrl: (env.SPACE_API_URL ?? "").replace(/\/+$/, ""),
-    spaceAppToken: env.SPACE_APP_TOKEN ?? "",
-    app: env.SPACE_APP || "wpages",
-    editorAgent: env.WPAGES_EDITOR_AGENT || "editor",
-    appDir: env.SPACE_APP_DIR || join(import.meta.dir, ".."),
+    objectsDir: join(dataDir, "objects"),
+    workDir: join(dataDir, "work"),
+    domain: (env.SPACE_PAGES_DOMAIN ?? "").trim().toLowerCase().replace(/^\.+|\.+$/g, ""),
+    publicScheme: env.SPACE_PAGES_PUBLIC_SCHEME?.trim() || "http",
+    publicPort: env.SPACE_PAGES_PUBLIC_PORT?.trim() ?? "",
+    publicUrl: (env.SPACE_PAGES_PUBLIC_URL?.trim() || `http://127.0.0.1:${sitePort ?? serverPort + PAGES_PORT_OFFSET}`).replace(/\/+$/, ""),
+    maxSiteBytes: mb(env.SPACE_PAGES_MAX_SITE_MB, 50),
+    maxFiles: Number(env.SPACE_PAGES_MAX_FILES?.trim() || 2000),
+    keepVersions: Number(env.SPACE_PAGES_KEEP_VERSIONS?.trim() || 30),
   };
 }
 
@@ -76,8 +65,4 @@ export function siteUrl(config: LinkConfig, name: string): string {
     return `${config.publicScheme}://${name}.${config.domain}${port}/`;
   }
   return `${config.publicUrl}/p/${name}/`;
-}
-
-export function spaceAvailable(config: Pick<Config, "spaceApiUrl" | "spaceAppToken">): boolean {
-  return Boolean(config.spaceApiUrl && config.spaceAppToken);
 }

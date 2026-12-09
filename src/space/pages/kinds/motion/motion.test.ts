@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { adminFallback, PREVIEW_CSP } from "../../api.ts";
+import { previewHandler, PREVIEW_CSP } from "../../api.ts";
 import { cleanChips } from "../../chat.ts";
 import type { PageError } from "../../errors.ts";
 import { describeChips, editorMessage } from "../../prompt.ts";
@@ -212,17 +212,17 @@ describe("motion pages", () => {
     expect(body).toContain('<base href="../../scenes/">');
     expect(body).toContain('"id":"grind","duration":5,"width":1920,"height":1080');
     expect(body).toContain("film.on(");
-    expect(body).not.toContain("/_wpages/overlay.js");
+    expect(body).not.toContain("/pages/overlay.js");
     expect((await h(new Request("http://x/p/brew/_k/scene/nope"))).status).toBe(404);
     expect((await h(new Request("http://x/p/brew/scenes/grind.html"))).status).toBe(200);
     // The app's preview: the root is a still (a home card); scenes get the overlay, sandboxed.
-    const admin = adminFallback(store);
-    const pre = await admin(new Request("http://x/preview/brew@1/"));
+    const admin = previewHandler(store);
+    const pre = await admin(new Request("http://x/pages/preview/brew@1/"));
     expect(pre.headers.get("content-security-policy")).toBe(PREVIEW_CSP);
     expect(await pre.text()).toContain('"still":true');
-    const sc = await admin(new Request("http://x/preview/brew@1/_k/scene/pour?player"));
+    const sc = await admin(new Request("http://x/pages/preview/brew@1/_k/scene/pour?player"));
     expect(sc.headers.get("content-security-policy")).toBe(PREVIEW_CSP);
-    expect(await sc.text()).toContain("/_wpages/overlay.js");
+    expect(await sc.text()).toContain("/pages/overlay.js");
   });
 
   test("a moment comment names the scene, its file and the time to the agent", () => {
@@ -239,7 +239,7 @@ describe("motion pages", () => {
     expect(d).toContain("2.40 s into the scene");
     expect(d).toContain("15.00 s into the film");
     expect(d).toContain('The whole scene "Bloom" (id `bloom`, file scenes/bloom.html)');
-    const m = editorMessage({ name: "brew", version: 2, url: "u", kind: motion }, "slower", [moment!], { workDir: "/w", cli: "cli.ts", first: true });
+    const m = editorMessage({ name: "brew", version: 2, url: "u", kind: motion }, "slower", [moment!], { workDir: "/w", publish: "space pages publish", first: true });
     expect(m).toContain("film.json and the scene files");
     expect(m).toContain("This page is a motion film");
   });

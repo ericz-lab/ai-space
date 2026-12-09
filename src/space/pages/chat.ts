@@ -2,21 +2,21 @@
  * The conversation about a page. A message from the viewer goes into the conversation that made
  * the page (its origin, or the conversation the page was bound to since), so the agent that wrote
  * the source changes it and republishes. When there is none, it cannot be found, or continuing it
- * fails, W-Pages starts a conversation with its own `editor` agent on the page's exported files and
- * binds the page to it, so follow-ups continue there.
+ * fails, the Space's built-in editor (`space/page-editor`) starts a conversation on the page's
+ * exported files and the page is bound to it, so follow-ups continue there.
  *
  * The run belongs to the Space; this service reads its events into the message (reply, steps,
  * status), tells the open viewers, attaches again after a dropped stream or a restart, and notes
  * the version the agent published while it ran.
  */
 import { kindById } from "./kinds/index.ts";
-import { mkdir, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+import { exportVersion } from "./export.ts";
 import { siteUrl, type Config } from "./config.ts";
 import { PageError } from "./errors.ts";
 import { sessionsOf } from "./origin.ts";
-import { continueMessage, editorMessage, parseEvent, type PageFacts } from "./prompt.ts";
-import { findOwner, parseAgentId, SpaceError, type AgentRef, type RunStream, type Space } from "./space.ts";
+import { continueMessage, editorMessage, parseEvent, PUBLISH_COMMAND, type PageFacts } from "./prompt.ts";
+import { findOwner, parseAgentId, SpaceError, type AgentRef, type RunStream, type Space } from "./agents.ts";
 import type { Chip, Message, Site, Store, Thread } from "./store.ts";
 
 export type LiveEvent =
@@ -89,7 +89,7 @@ export function cleanChips(raw: unknown): Chip[] {
       if (r.data && typeof r.data === "object" && !Array.isArray(r.data)) {
         const json = JSON.stringify(r.data);
         if (json.length > 2000) throw new PageError("bad_request", 400, "chip data: at most 2000 characters");
-        chip.data = JSON.parse(json) as Record<string, unknown>;
+        chip.data = structuredClone(r.data as Record<string, unknown>);
       }
     }
     return chip;
@@ -98,13 +98,18 @@ export function cleanChips(raw: unknown): Chip[] {
 
 type Target = { sessions: string[]; hint?: string; source?: string };
 
-export type ConversationsOptions = { store: Store; config: Config; space: Space | null; retryMs?: number };
+/** The built-in agent a page's new conversation starts with (docs/pages.md#the-editor). */
+export const PAGE_EDITOR: AgentRef = { app: "space", agent: "page-editor" };
+
+export type ConversationsOptions = { store: Store; config: Config; space: Space | null; retryMs?: number; editor?: AgentRef; publish?: string };
 
 export class Conversations {
   private readonly store: Store;
   private readonly config: Config;
   private readonly space: Space | null;
   private readonly retryMs: number;
+  private readonly editorRef: AgentRef;
+  private readonly publish: string;
   private readonly subs = new Map<string, Set<(ev: LiveEvent) => void>>();
   /** Runs being read now, by message id, so a message is never read twice. */
   private readonly reading = new Set<number>();
@@ -116,6 +121,8 @@ export class Conversations {
     this.config = opts.config;
     this.space = opts.space;
     this.retryMs = opts.retryMs ?? 1500;
+    this.editorRef = opts.editor ?? PAGE_EDITOR;
+    this.publish = opts.publish ?? PUBLISH_COMMAND;
     this.store.onChange((name) => this.onSiteChange(name));
   }
 
@@ -225,16 +232,12 @@ export class Conversations {
     return { name: site.name, version: site.current, url: siteUrl(this.config, site.name), kind: kindById(site.kind) };
   }
 
-  private get cli(): string {
-    return join(this.config.appDir, "src", "cli.ts");
-  }
-
   private get editor(): AgentRef {
-    return { app: this.config.app, agent: this.config.editorAgent };
+    return this.editorRef;
   }
 
   private isEditor(a: AgentRef): boolean {
-    return a.app === this.config.app && a.agent === this.config.editorAgent;
+    return a.app === this.editorRef.app && a.agent === this.editorRef.agent;
   }
 
   private async start(site: Site, msg: Message): Promise<{ agent: AgentRef; run: RunStream }> {
@@ -250,8 +253,8 @@ export class Conversations {
         const editor = this.isEditor(owner.agent);
         const workDir = editor ? await this.exportFiles(site) : "";
         const message = editor
-          ? editorMessage(this.facts(site), msg.text, msg.chips, { workDir, cli: this.cli, first: false })
-          : continueMessage(this.facts(site), msg.text, msg.chips, { ...(target.source ? { source: target.source } : {}), cli: this.cli });
+          ? editorMessage(this.facts(site), msg.text, msg.chips, { workDir, publish: this.publish, first: false })
+          : continueMessage(this.facts(site), msg.text, msg.chips, { ...(target.source ? { source: target.source } : {}), publish: this.publish });
         try {
           const run = await space.chat(owner.agent, { message, sessionId: owner.session, permissionMode: "bypassPermissions" });
           this.patch(msg.id, { mode: "continued", agent: `${owner.agent.app}/${owner.agent.agent}`, session: owner.session, runId: run.runId });
@@ -264,7 +267,7 @@ export class Conversations {
     }
     // A new conversation with this app's editor, on the page's files.
     const workDir = await this.exportFiles(site);
-    const message = editorMessage(this.facts(site), msg.text, msg.chips, { workDir, cli: this.cli, first: true });
+    const message = editorMessage(this.facts(site), msg.text, msg.chips, { workDir, publish: this.publish, first: true });
     let run: RunStream;
     try {
       run = await space.chat(this.editor, { message, permissionMode: "bypassPermissions" });
@@ -279,18 +282,8 @@ export class Conversations {
 
   /** The page's current files in `<workDir>/<name>/`, replacing what was there. */
   async exportFiles(site: Site): Promise<string> {
-    const found = this.store.files(site.name);
-    if (!found) throw new PageError("not_found", 404, site.name);
     const dir = join(this.config.workDir, site.name);
-    await rm(dir, { recursive: true, force: true });
-    await mkdir(dir, { recursive: true });
-    for (const [path, entry] of Object.entries(found.files)) {
-      const bytes = await this.store.objects.get(entry.sha);
-      if (!bytes) continue;
-      const file = join(dir, path);
-      await mkdir(dirname(file), { recursive: true });
-      await Bun.write(file, bytes);
-    }
+    await exportVersion(this.store, site.name, dir);
     return dir;
   }
 

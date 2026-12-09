@@ -4,7 +4,7 @@
  * the derived `tokens.css` and `tokens.json`, the font files (with CORS, for sandboxed frames and
  * other origins) and each component's preview with the tokens linked (`_k/component/<id>`).
  */
-import { injectOverlay } from "../../overlay.ts";
+import { injectOverlay, OVERLAY_PATH } from "../../overlay.ts";
 import type { Files } from "../../store.ts";
 import type { Kind } from "../types.ts";
 import { parseSystem, SYSTEM_FILE, tokensCss, tokensJson, type System } from "./format.ts";
@@ -110,7 +110,7 @@ export const designSystem: Kind = {
     const root = url.pathname.slice(0, url.pathname.lastIndexOf("/_k/") + 1);
     const theme = url.searchParams.get("theme");
     let html = componentHtml(dec.decode(bytes), sys, comp.file, root, theme === "dark" || theme === "light" ? theme : null);
-    if (ctx.preview) html = injectOverlay(html, "/_wpages/overlay.js");
+    if (ctx.preview) html = injectOverlay(html, OVERLAY_PATH);
     return ctx.send(html, "text/html; charset=utf-8");
   },
   agentNote:

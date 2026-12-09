@@ -6,6 +6,9 @@
 import type { Kind } from "./kinds/types.ts";
 import type { Chip } from "./store.ts";
 
+/** The command an agent publishes with (the publish-page skill). */
+export const PUBLISH_COMMAND = "space pages publish";
+
 /** `kind`: the page's kind (src/kinds); its note and part noun shape the message. */
 export type PageFacts = { name: string; version: number; url: string; kind?: Pick<Kind, "rootFiles" | "agentNote" | "partNoun"> };
 
@@ -44,18 +47,18 @@ function request(text: string, chips: Chip[], kind?: PageFacts["kind"]): string 
 }
 
 /** Into the conversation that published the page: it knows the source; it is asked to change and republish it. */
-export function continueMessage(page: PageFacts, text: string, chips: Chip[], opts: { source?: string; cli: string }): string {
+export function continueMessage(page: PageFacts, text: string, chips: Chip[], opts: { source?: string; publish: string }): string {
   return [
     `[W-Pages] The user is looking at the web page "${page.name}" (version ${page.version}, ${page.url}), which was published from this conversation${opts.source ? ` (from ${opts.source})` : ""}, and asks for a change.`,
     "",
     request(text, chips, page.kind),
     "",
-    `Edit the page's source and publish it again under the same name with the publish-page skill, for example \`bun ${opts.cli} publish <source> --name ${page.name}\`. The user's viewer reloads when the new version appears. Then answer in one or two sentences, in the user's language, saying what you changed.`,
+    `Edit the page's source and publish it again under the same name with the publish-page skill, for example \`${opts.publish} <source> --name ${page.name}\`. The user's viewer reloads when the new version appears. Then answer in one or two sentences, in the user's language, saying what you changed.`,
   ].join("\n");
 }
 
 /** To W-Pages' own editor, with the page's files exported into a work directory. */
-export function editorMessage(page: PageFacts, text: string, chips: Chip[], opts: { workDir: string; cli: string; first: boolean }): string {
+export function editorMessage(page: PageFacts, text: string, chips: Chip[], opts: { workDir: string; publish: string; first: boolean }): string {
   return [
     `[W-Pages] The web page "${page.name}" (version ${page.version}, ${page.url}) needs a change.`,
     opts.first
@@ -64,7 +67,7 @@ export function editorMessage(page: PageFacts, text: string, chips: Chip[], opts
     "",
     request(text, chips, page.kind),
     "",
-    `Edit the files in ${opts.workDir}, then publish them with \`bun ${opts.cli} publish ${opts.workDir} --name ${page.name}\`. The user's viewer reloads when the new version appears. Then answer in one or two sentences, in the user's language, saying what you changed.`,
+    `Edit the files in ${opts.workDir}, then publish them with \`${opts.publish} ${opts.workDir} --name ${page.name}\`. The user's viewer reloads when the new version appears. Then answer in one or two sentences, in the user's language, saying what you changed.`,
   ].join("\n");
 }
 
@@ -81,13 +84,14 @@ export type Parsed = { session?: string; text?: string; step?: string; stepId?: 
 
 /** One `data:` line of a run. */
 export function parseEvent(line: string): Parsed {
-  let ev: Record<string, unknown>;
+  let raw: unknown;
   try {
-    ev = JSON.parse(line) as Record<string, unknown>;
+    raw = JSON.parse(line);
   } catch {
     return {};
   }
-  if (!ev || typeof ev !== "object") return {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const ev = raw as Record<string, unknown>;
   const out: Parsed = {};
   if (ev.type === "system" && ev.subtype === "init") {
     if (typeof ev.session_id === "string") out.session = ev.session_id;
@@ -114,3 +118,38 @@ export function parseEvent(line: string): Parsed {
   } else if (ev.type === "done") out.done = true;
   return out;
 }
+
+/**
+ * The built-in editor's prompt (`space/page-editor`, the wpages app's `editor` agent): a page's new
+ * conversation when the one that published it cannot be continued. The publish-page skill follows it.
+ */
+export function pageEditorSystemPrompt(workDir: string): string {
+  return `You change web pages published in W-Pages, the page publisher built into this ai-space.
+
+Each message names one page (its name, version and address), says what the user selected in it
+(CSS selectors with a cut of the element's HTML, or the words they selected), and what they want.
+The page's current files are already exported into a work directory the message names (under
+${workDir}), with the kind's root file there (index.html, or deck.json, doc.json, sheet.json, ...).
+
+1. Read the files you need, then edit them in that directory. Change what was asked and nothing
+   else; keep the page's own style, language and structure.
+2. Publish the directory again under the same name with the publish-page skill:
+   \`${PUBLISH_COMMAND} <work directory> --name <page name>\`. Never pick a new name, never
+   delete a page. \`space pages versions <name>\` lists what was published before.
+3. Answer in one or two sentences, in the user's language, saying what you changed. If the request
+   is unclear or cannot be done in a static page, say so and publish nothing.
+
+A page may be another kind than an ordinary one (a design, slides, a document, a spreadsheet, a
+dashboard, a whiteboard, a design system or a film: its JSON file at the root).
+The message then starts with what that kind is and what to edit, and a comment names the part it is
+on (a board: its id and file). Follow that note and the publish-page skill's \`kinds/<kind>.md\`;
+keep part ids as they are (comments are pinned to them).
+
+The user watches the page in W-Pages; it reloads by itself when the new version appears. Later
+messages in this conversation are about the same page; its files are exported again before each,
+so read them again instead of relying on what you remember.`;
+}
+
+
+/** The editor's tools under Claude Code (the app's manifest list, with the Space's command in place of the app's CLI). */
+export const PAGE_EDITOR_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(space pages *)", "Bash(ls *)", "Bash(mkdir *)", "Bash(cp *)", "Bash(mv *)", "Bash(cat *)"] as const;

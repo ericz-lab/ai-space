@@ -110,6 +110,8 @@
   "src/web/direct.ts": 1,
   "src/web/feedback-widget/widget.ts": 4,
   "src/web/orders-rules.ts": 1,
+  "src/web/pages/shared/public.ts": 1,
+  "src/web/pages/ui.ts": 1,
   "src/web/pets/claude.ts": 1,
   "src/web/run-follow.ts": 3,
   "src/web/widget-interact.ts": 1,

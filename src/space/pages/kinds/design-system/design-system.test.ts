@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { adminFallback, PREVIEW_CSP } from "../../api.ts";
+import { previewHandler, PREVIEW_CSP } from "../../api.ts";
 import { cleanChips } from "../../chat.ts";
 import type { PageError } from "../../errors.ts";
 import { describeChips, editorMessage } from "../../prompt.ts";
@@ -195,13 +195,13 @@ describe("publishing and serving", () => {
   test("the app's preview: the book sandboxed, component previews with the overlay and preview-rooted links", async () => {
     const { store } = setup();
     await store.publish({ name: "tidewell", uploads: await example() });
-    const admin = adminFallback(store);
-    const pre = await admin(new Request("http://x/preview/tidewell@1/"));
+    const admin = previewHandler(store);
+    const pre = await admin(new Request("http://x/pages/preview/tidewell@1/"));
     expect(pre.headers.get("content-security-policy")).toBe(PREVIEW_CSP);
-    const comp = await (await admin(new Request("http://x/preview/tidewell@1/_k/component/note-card?theme=light"))).text();
-    expect(comp).toContain("/_wpages/overlay.js");
-    expect(comp).toContain('<base href="/preview/tidewell@1/components/">');
-    expect(comp).toContain('href="/preview/tidewell@1/_k/tokens.css"');
+    const comp = await (await admin(new Request("http://x/pages/preview/tidewell@1/_k/component/note-card?theme=light"))).text();
+    expect(comp).toContain("/pages/overlay.js");
+    expect(comp).toContain('<base href="/pages/preview/tidewell@1/components/">');
+    expect(comp).toContain('href="/pages/preview/tidewell@1/_k/tokens.css"');
   });
 
   test("a broken design-system.json is refused at publish with its code", async () => {
@@ -226,7 +226,7 @@ describe("comments", () => {
     expect(d).toContain("at colors.roles.accent");
     expect(d).toContain('The whole component "Button" (id `button`, file components/button.html)');
     expect(d).toContain('on the component "Button" (id `button`, file components/button.html)');
-    const m = editorMessage({ name: "tidewell", version: 2, url: "u", kind: designSystem }, "warmer", [item!], { workDir: "/w", cli: "cli.ts", first: true });
+    const m = editorMessage({ name: "tidewell", version: 2, url: "u", kind: designSystem }, "warmer", [item!], { workDir: "/w", publish: "space pages publish", first: true });
     expect(m).toContain("This page is a design system");
     expect(m).toContain("design-system.json, the component preview files");
   });

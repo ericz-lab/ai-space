@@ -5,12 +5,46 @@
  * from the viewer and what the agent answered; a binding says which agent conversation a page
  * continues in.
  */
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { kindOf, kindSql } from "./kinds/index.ts";
 import type { Warning } from "./kinds/types.ts";
 import { PageError } from "./errors.ts";
-import type { Origin } from "./origin.ts";
+import { cleanOrigin, type Origin } from "./origin.ts";
 import { sha256, type ObjectStore } from "./objects.ts";
+import { DecodeError, decode, fields, number, object, oneOf, optional, record, string } from "../decode.ts";
+
+/** A version's files as stored: path -> its object, size and content type. */
+const FILES = record(object({ sha: string, size: number, type: string }));
+const BOX = object({ x: number, y: number, w: number, h: number });
+/** A stored anchor (a chip): the fields `Chip` names, each checked; others dropped. */
+const CHIP = object({
+  kind: oneOf(["element", "text", "page", "part", "item"]),
+  path: string,
+  selector: string,
+  tag: optional(string),
+  text: optional(string),
+  html: optional(string),
+  quote: optional(string),
+  x: optional(number),
+  y: optional(number),
+  part: optional(string),
+  partTitle: optional(string),
+  key: optional(string),
+  label: optional(string),
+  detail: optional(string),
+  data: optional(fields),
+  box: optional(BOX),
+});
+
+/** A thread's anchor; one that does not read (it never should) anchors on the page's body. */
+function decodeAnchor(json: string): Chip {
+  try {
+    return decode(json, CHIP, "pages_threads.anchor");
+  } catch (e) {
+    if (e instanceof DecodeError) return { kind: "element", path: "/", selector: "body" };
+    throw e;
+  }
+}
 
 export type Visibility = "public" | "unlisted";
 export type FileEntry = { sha: string; size: number; type: string };
@@ -112,10 +146,6 @@ export function checkName(name: string): string {
   return n;
 }
 
-export function isName(s: string): boolean {
-  return NAME.test(s);
-}
-
 /** A name from a file or folder name: `My Report.html` -> `my-report`. */
 export function slug(s: string): string {
   const base = s.replace(/\.(html?|zip)$/i, "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -183,115 +213,102 @@ export function contentType(path: string): string {
 
 export type StoreOptions = { maxSiteBytes: number; maxFiles: number; keepVersions: number; now?: () => number };
 
+/**
+ * The tables, in the Space's own database with the `pages_` prefix (docs/pages.md#data). Foreign keys
+ * are declared, but removing a page deletes its rows itself, whether or not the handle enforces them.
+ * `import_key` marks a row brought over from the wpages app (import.ts), so a second import adds nothing.
+ */
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS pages_sites (
+  name TEXT PRIMARY KEY,
+  visibility TEXT NOT NULL DEFAULT 'public',
+  spa INTEGER NOT NULL DEFAULT 0,
+  current INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  import_key TEXT
+);
+CREATE TABLE IF NOT EXISTS pages_versions (
+  site TEXT NOT NULL REFERENCES pages_sites(name) ON DELETE CASCADE,
+  num INTEGER NOT NULL,
+  files TEXT NOT NULL,
+  bytes INTEGER NOT NULL,
+  count INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  origin TEXT,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (site, num)
+);
+CREATE TABLE IF NOT EXISTS pages_objects (
+  sha TEXT PRIMARY KEY,
+  size INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pages_threads (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  site TEXT NOT NULL REFERENCES pages_sites(name) ON DELETE CASCADE,
+  anchor TEXT NOT NULL,
+  resolved INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  resolved_at INTEGER,
+  import_key TEXT
+);
+CREATE INDEX IF NOT EXISTS pages_threads_site ON pages_threads (site, id);
+CREATE TABLE IF NOT EXISTS pages_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  site TEXT NOT NULL REFERENCES pages_sites(name) ON DELETE CASCADE,
+  thread INTEGER REFERENCES pages_threads(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  chips TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL,
+  reply TEXT NOT NULL DEFAULT '',
+  steps TEXT NOT NULL DEFAULT '[]',
+  mode TEXT,
+  agent TEXT,
+  session TEXT,
+  run_id TEXT,
+  last_seq INTEGER NOT NULL DEFAULT 0,
+  base INTEGER NOT NULL,
+  version INTEGER,
+  error TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  finished_at INTEGER,
+  import_key TEXT
+);
+CREATE INDEX IF NOT EXISTS pages_messages_site ON pages_messages (site, id);
+CREATE TABLE IF NOT EXISTS pages_bindings (
+  site TEXT PRIMARY KEY REFERENCES pages_sites(name) ON DELETE CASCADE,
+  agent TEXT NOT NULL,
+  session TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS pages_sites_import ON pages_sites(import_key) WHERE import_key IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS pages_threads_import ON pages_threads(import_key) WHERE import_key IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS pages_messages_import ON pages_messages(import_key) WHERE import_key IS NOT NULL;
+`;
+
 export class Store {
-  readonly db: Database;
   private now: () => number;
-  constructor(path: string, readonly objects: ObjectStore, readonly opts: StoreOptions) {
-    this.db = new Database(path, { create: true, strict: true });
+  /** `db`: the Space's shared handle (space.db), or a database of its own in tests. */
+  constructor(readonly db: Database, readonly objects: ObjectStore, readonly opts: StoreOptions) {
     this.now = opts.now ?? Date.now;
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS sites (
-        name TEXT PRIMARY KEY,
-        visibility TEXT NOT NULL DEFAULT 'public',
-        spa INTEGER NOT NULL DEFAULT 0,
-        current INTEGER NOT NULL,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS versions (
-        site TEXT NOT NULL REFERENCES sites(name) ON DELETE CASCADE,
-        num INTEGER NOT NULL,
-        files TEXT NOT NULL,
-        bytes INTEGER NOT NULL,
-        count INTEGER NOT NULL,
-        note TEXT NOT NULL DEFAULT '',
-        created_at INTEGER NOT NULL,
-        PRIMARY KEY (site, num)
-      );
-      CREATE TABLE IF NOT EXISTS objects (
-        sha TEXT PRIMARY KEY,
-        size INTEGER NOT NULL,
-        created_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS messages (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        site TEXT NOT NULL REFERENCES sites(name) ON DELETE CASCADE,
-        text TEXT NOT NULL,
-        chips TEXT NOT NULL DEFAULT '[]',
-        status TEXT NOT NULL,
-        reply TEXT NOT NULL DEFAULT '',
-        steps TEXT NOT NULL DEFAULT '[]',
-        mode TEXT,
-        agent TEXT,
-        session TEXT,
-        run_id TEXT,
-        last_seq INTEGER NOT NULL DEFAULT 0,
-        base INTEGER NOT NULL,
-        version INTEGER,
-        error TEXT NOT NULL DEFAULT '',
-        detail TEXT NOT NULL DEFAULT '',
-        created_at INTEGER NOT NULL,
-        finished_at INTEGER
-      );
-      CREATE INDEX IF NOT EXISTS messages_site ON messages (site, id);
-      CREATE TABLE IF NOT EXISTS threads (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        site TEXT NOT NULL REFERENCES sites(name) ON DELETE CASCADE,
-        anchor TEXT NOT NULL,
-        resolved INTEGER NOT NULL DEFAULT 0,
-        created_at INTEGER NOT NULL,
-        resolved_at INTEGER
-      );
-      CREATE INDEX IF NOT EXISTS threads_site ON threads (site, id);
-      CREATE TABLE IF NOT EXISTS bindings (
-        site TEXT PRIMARY KEY REFERENCES sites(name) ON DELETE CASCADE,
-        agent TEXT NOT NULL,
-        session TEXT NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-    `);
-    this.migrate();
+    this.db.exec(SCHEMA);
   }
 
   /**
-   * Older databases (this app was called Galley): versions get an origin column, and the one-shot
-   * revisions, which this version no longer has, are folded into the notes of the versions they
-   * made before their table goes.
+   * The conversations a page points at (its binding and its newest version's origin), per agent: the
+   * chat sessions' retention keeps them (agents/sessions.ts `exempt`), so a page can always go back
+   * to the conversation that made it.
    */
-  private migrate() {
-    const cols = this.db.query("PRAGMA table_info(versions)").all() as { name: string }[];
-    if (!cols.some((c) => c.name === "origin")) this.db.exec("ALTER TABLE versions ADD COLUMN origin TEXT");
-    const mcols = this.db.query("PRAGMA table_info(messages)").all() as { name: string }[];
-    if (!mcols.some((c) => c.name === "thread")) this.db.exec("ALTER TABLE messages ADD COLUMN thread INTEGER REFERENCES threads(id) ON DELETE CASCADE");
-    // Design comments were stored with board fields before kinds had parts: the same thing, renamed.
-    const part = (col: string) => `replace(replace(replace(${col}, '"boardTitle":', '"partTitle":'), '"board":', '"part":'), '"kind":"board"', '"kind":"part"')`;
-    this.db.exec(`UPDATE threads SET anchor = ${part("anchor")} WHERE anchor LIKE '%"board":%'`);
-    this.db.exec(`UPDATE messages SET chips = ${part("chips")} WHERE chips LIKE '%"board":%'`);
-    // Messages from the old top bar had no thread: they become one thread about the whole page, per page.
-    const loose = this.db.query("SELECT site, MIN(created_at) AS at FROM messages WHERE thread IS NULL GROUP BY site").all() as { site: string; at: number }[];
-    for (const l of loose) {
-      this.db.transaction(() => {
-        const r = this.db.query("INSERT INTO threads (site, anchor, created_at) VALUES (?, ?, ?) RETURNING id").get(l.site, JSON.stringify({ kind: "page", path: "/", selector: "" }), l.at) as { id: number };
-        this.db.query("UPDATE messages SET thread = ? WHERE site = ? AND thread IS NULL").run(r.id, l.site);
-      })();
+  pinnedSessions(agent: string): string[] {
+    const out = new Set<string>();
+    for (const r of this.db.query<{ session: string }, [string]>("SELECT session FROM pages_bindings WHERE agent = ?").all(agent)) out.add(r.session);
+    for (const r of this.db.query<{ origin: string }, []>("SELECT v.origin FROM pages_versions v JOIN (SELECT site, MAX(num) AS num FROM pages_versions WHERE origin IS NOT NULL GROUP BY site) m ON m.site = v.site AND m.num = v.num").all()) {
+      const o = parseOrigin(r.origin);
+      if (o?.spaceAgent === agent) for (const s of [o.claudeSession, o.codexThread]) if (s) out.add(s);
     }
-    const old = this.db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'revisions'").get();
-    if (!old) return;
-    this.db.transaction(() => {
-      const rows = this.db.query("SELECT site, base, version, annotations FROM revisions WHERE status = 'done' AND version IS NOT NULL").all() as { site: string; base: number; version: number; annotations: string }[];
-      for (const r of rows) {
-        let notes: string[] = [];
-        try {
-          notes = (JSON.parse(r.annotations) as { note?: string }[]).map((a) => String(a.note ?? "").trim()).filter(Boolean);
-        } catch {
-          // unreadable: the note says only where it came from
-        }
-        const note = `AI edit from v${r.base}${notes.length ? `: ${notes.join("; ")}` : ""}`.slice(0, 200);
-        this.db.query("UPDATE versions SET note = ? WHERE site = ? AND num = ? AND note = ''").run(note, r.site, r.version);
-      }
-      this.db.exec("DROP INDEX IF EXISTS revisions_site; DROP TABLE revisions;");
-    })();
+    return [...out];
   }
 
   private listeners = new Set<(name: string) => void>();
@@ -310,13 +327,10 @@ export class Store {
     }
   }
 
-  close() {
-    this.db.close();
-  }
 
   private siteQuery(where = "") {
-    return `SELECT s.*, v.bytes, v.count, ${KIND_SQL} AS kind, (SELECT COUNT(*) FROM versions x WHERE x.site = s.name) AS nversions
-      FROM sites s JOIN versions v ON v.site = s.name AND v.num = s.current ${where}`;
+    return `SELECT s.*, v.bytes, v.count, ${KIND_SQL} AS kind, (SELECT COUNT(*) FROM pages_versions x WHERE x.site = s.name) AS nversions
+      FROM pages_sites s JOIN pages_versions v ON v.site = s.name AND v.num = s.current ${where}`;
   }
 
   list(): Site[] {
@@ -333,15 +347,15 @@ export class Store {
     const site = this.get(name);
     if (!site) return null;
     const n = num ?? site.current;
-    const r = this.db.query("SELECT files FROM versions WHERE site = ? AND num = ?").get(name, n) as { files: string } | null;
+    const r = this.db.query("SELECT files FROM pages_versions WHERE site = ? AND num = ?").get(name, n) as { files: string } | null;
     if (!r) return null;
-    return { site, num: n, files: JSON.parse(r.files) as Files };
+    return { site, num: n, files: decode(r.files, FILES, `pages_versions ${name}@${n}`) };
   }
 
   versions(name: string): Version[] {
     const site = this.get(name);
     if (!site) throw new PageError("not_found", 404, name);
-    const rows = this.db.query(`SELECT num, bytes, count, note, origin, created_at, ${KIND_SQL} AS kind FROM versions v WHERE site = ? ORDER BY num DESC`).all(name) as Row[];
+    const rows = this.db.query(`SELECT num, bytes, count, note, origin, created_at, ${KIND_SQL} AS kind FROM pages_versions v WHERE site = ? ORDER BY num DESC`).all(name) as Row[];
     return rows.map((r) => ({
       num: Number(r.num),
       bytes: Number(r.bytes),
@@ -394,26 +408,26 @@ export class Store {
     for (const f of files) {
       const sha = sha256(f.bytes);
       map[f.path] = { sha, size: f.bytes.byteLength, type: contentType(f.path) };
-      if (!this.db.query("SELECT 1 FROM objects WHERE sha = ?").get(sha)) {
+      if (!this.db.query("SELECT 1 FROM pages_objects WHERE sha = ?").get(sha)) {
         await this.objects.put(sha, f.bytes);
-        this.db.query("INSERT OR IGNORE INTO objects (sha, size, created_at) VALUES (?, ?, ?)").run(sha, f.bytes.byteLength, this.now());
+        this.db.query("INSERT OR IGNORE INTO pages_objects (sha, size, created_at) VALUES (?, ?, ?)").run(sha, f.bytes.byteLength, this.now());
       }
     }
 
     const at = this.now();
     this.db.transaction(() => {
-      const num = existing ? (this.db.query("SELECT MAX(num) AS m FROM versions WHERE site = ?").get(name) as { m: number }).m + 1 : 1;
+      const num = existing ? (this.db.query("SELECT MAX(num) AS m FROM pages_versions WHERE site = ?").get(name) as { m: number }).m + 1 : 1;
       if (!existing) {
-        this.db.query("INSERT INTO sites (name, visibility, spa, current, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+        this.db.query("INSERT INTO pages_sites (name, visibility, spa, current, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
           .run(name, input.visibility ?? "public", input.spa ? 1 : 0, num, at, at);
       }
-      this.db.query("INSERT INTO versions (site, num, files, bytes, count, note, origin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      this.db.query("INSERT INTO pages_versions (site, num, files, bytes, count, note, origin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
         .run(name, num, JSON.stringify(map), bytes, files.length, (input.note ?? "").slice(0, 200), input.origin ? JSON.stringify(input.origin) : null, at);
-      this.db.query("UPDATE sites SET current = ?, updated_at = ? WHERE name = ?").run(num, at, name);
-      if (existing && input.visibility) this.db.query("UPDATE sites SET visibility = ? WHERE name = ?").run(input.visibility, name);
-      if (existing && input.spa !== undefined) this.db.query("UPDATE sites SET spa = ? WHERE name = ?").run(input.spa ? 1 : 0, name);
+      this.db.query("UPDATE pages_sites SET current = ?, updated_at = ? WHERE name = ?").run(num, at, name);
+      if (existing && input.visibility) this.db.query("UPDATE pages_sites SET visibility = ? WHERE name = ?").run(input.visibility, name);
+      if (existing && input.spa !== undefined) this.db.query("UPDATE pages_sites SET spa = ? WHERE name = ?").run(input.spa ? 1 : 0, name);
       // Keep the newest versions and always the current one.
-      this.db.query(`DELETE FROM versions WHERE site = ? AND num <> ? AND num NOT IN (SELECT num FROM versions WHERE site = ? ORDER BY num DESC LIMIT ?)`)
+      this.db.query(`DELETE FROM pages_versions WHERE site = ? AND num <> ? AND num NOT IN (SELECT num FROM pages_versions WHERE site = ? ORDER BY num DESC LIMIT ?)`)
         .run(name, num, name, this.opts.keepVersions);
     })();
     this.changed(name);
@@ -425,34 +439,37 @@ export class Store {
     if (!site) throw new PageError("not_found", 404, name);
     if (patch.visibility !== undefined) {
       if (patch.visibility !== "public" && patch.visibility !== "unlisted") throw new PageError("bad_request", 400, "visibility");
-      this.db.query("UPDATE sites SET visibility = ? WHERE name = ?").run(patch.visibility, name);
+      this.db.query("UPDATE pages_sites SET visibility = ? WHERE name = ?").run(patch.visibility, name);
     }
-    if (patch.spa !== undefined) this.db.query("UPDATE sites SET spa = ? WHERE name = ?").run(patch.spa ? 1 : 0, name);
+    if (patch.spa !== undefined) this.db.query("UPDATE pages_sites SET spa = ? WHERE name = ?").run(patch.spa ? 1 : 0, name);
     if (patch.current !== undefined) {
-      if (!this.db.query("SELECT 1 FROM versions WHERE site = ? AND num = ?").get(name, patch.current)) throw new PageError("version_not_found", 404, String(patch.current));
-      this.db.query("UPDATE sites SET current = ?, updated_at = ? WHERE name = ?").run(patch.current, this.now(), name);
+      if (!this.db.query("SELECT 1 FROM pages_versions WHERE site = ? AND num = ?").get(name, patch.current)) throw new PageError("version_not_found", 404, String(patch.current));
+      this.db.query("UPDATE pages_sites SET current = ?, updated_at = ? WHERE name = ?").run(patch.current, this.now(), name);
     }
     this.changed(name);
     return this.get(name)!;
   }
 
   remove(name: string): void {
-    const r = this.db.query("DELETE FROM sites WHERE name = ?").run(name);
-    if (!r.changes) throw new PageError("not_found", 404, name);
+    if (!this.get(name)) throw new PageError("not_found", 404, name);
+    this.db.transaction(() => {
+      for (const t of ["pages_messages", "pages_threads", "pages_bindings", "pages_versions"]) this.db.query(`DELETE FROM ${t} WHERE site = ?`).run(name);
+      this.db.query("DELETE FROM pages_sites WHERE name = ?").run(name);
+    })();
     this.changed(name);
   }
 
   /** Delete objects no version refers to any more. Returns how many went. */
   async gc(): Promise<number> {
     const used = new Set<string>();
-    for (const r of this.db.query("SELECT files FROM versions").all() as { files: string }[]) {
-      for (const f of Object.values(JSON.parse(r.files) as Files)) used.add(f.sha);
+    for (const r of this.db.query("SELECT files FROM pages_versions").all() as { files: string }[]) {
+      for (const f of Object.values(decode(r.files, FILES, "pages_versions"))) used.add(f.sha);
     }
     let n = 0;
-    for (const { sha } of this.db.query("SELECT sha FROM objects").all() as { sha: string }[]) {
+    for (const { sha } of this.db.query("SELECT sha FROM pages_objects").all() as { sha: string }[]) {
       if (used.has(sha)) continue;
       await this.objects.delete(sha);
-      this.db.query("DELETE FROM objects WHERE sha = ?").run(sha);
+      this.db.query("DELETE FROM pages_objects WHERE sha = ?").run(sha);
       n++;
     }
     return n;
@@ -460,37 +477,37 @@ export class Store {
 
   /** The newest version that says which conversation made it. */
   latestOrigin(name: string): { num: number; origin: Origin; createdAt: number } | null {
-    const r = this.db.query("SELECT num, origin, created_at FROM versions WHERE site = ? AND origin IS NOT NULL ORDER BY num DESC LIMIT 1").get(name) as Row | null;
+    const r = this.db.query("SELECT num, origin, created_at FROM pages_versions WHERE site = ? AND origin IS NOT NULL ORDER BY num DESC LIMIT 1").get(name) as Row | null;
     const origin = r ? parseOrigin(r.origin) : null;
     return r && origin ? { num: Number(r.num), origin, createdAt: Number(r.created_at) } : null;
   }
 
   /** The newest version of a page published at or after `since`, if any. */
   versionSince(name: string, since: number): number | null {
-    const r = this.db.query("SELECT MAX(num) AS m FROM versions WHERE site = ? AND created_at >= ?").get(name, since) as { m: number | null } | null;
+    const r = this.db.query("SELECT MAX(num) AS m FROM pages_versions WHERE site = ? AND created_at >= ?").get(name, since) as { m: number | null } | null;
     return r?.m ?? null;
   }
 
   // ---- the conversation
 
   binding(site: string): Binding | null {
-    const r = this.db.query("SELECT * FROM bindings WHERE site = ?").get(site) as Row | null;
+    const r = this.db.query("SELECT * FROM pages_bindings WHERE site = ?").get(site) as Row | null;
     return r ? { site: String(r.site), agent: String(r.agent), session: String(r.session), updatedAt: Number(r.updated_at) } : null;
   }
 
   bind(site: string, agent: string, session: string): void {
-    this.db.query("INSERT INTO bindings (site, agent, session, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(site) DO UPDATE SET agent = excluded.agent, session = excluded.session, updated_at = excluded.updated_at")
+    this.db.query("INSERT INTO pages_bindings (site, agent, session, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(site) DO UPDATE SET agent = excluded.agent, session = excluded.session, updated_at = excluded.updated_at")
       .run(site, agent, session, this.now());
   }
 
   unbind(site: string): void {
-    this.db.query("DELETE FROM bindings WHERE site = ?").run(site);
+    this.db.query("DELETE FROM pages_bindings WHERE site = ?").run(site);
   }
 
   /** A new message, running; one at a time per page. */
   addMessage(site: string, input: { text: string; chips: Chip[]; base: number; thread?: number | null }): Message {
-    if (this.db.query("SELECT 1 FROM messages WHERE site = ? AND status = 'running'").get(site)) throw new PageError("busy", 409, site);
-    const r = this.db.query("INSERT INTO messages (site, thread, text, chips, status, base, created_at) VALUES (?, ?, ?, ?, 'running', ?, ?) RETURNING id")
+    if (this.db.query("SELECT 1 FROM pages_messages WHERE site = ? AND status = 'running'").get(site)) throw new PageError("busy", 409, site);
+    const r = this.db.query("INSERT INTO pages_messages (site, thread, text, chips, status, base, created_at) VALUES (?, ?, ?, ?, 'running', ?, ?) RETURNING id")
       .get(site, input.thread ?? null, input.text, JSON.stringify(input.chips), input.base, this.now()) as { id: number };
     return this.message(r.id)!;
   }
@@ -498,31 +515,31 @@ export class Store {
   // ---- threads
 
   addThread(site: string, anchor: Chip): Thread {
-    const r = this.db.query("INSERT INTO threads (site, anchor, created_at) VALUES (?, ?, ?) RETURNING id").get(site, JSON.stringify(anchor), this.now()) as { id: number };
+    const r = this.db.query("INSERT INTO pages_threads (site, anchor, created_at) VALUES (?, ?, ?) RETURNING id").get(site, JSON.stringify(anchor), this.now()) as { id: number };
     return this.thread(r.id)!;
   }
 
   thread(id: number): Thread | null {
-    const r = this.db.query("SELECT * FROM threads WHERE id = ?").get(id) as Row | null;
+    const r = this.db.query("SELECT * FROM pages_threads WHERE id = ?").get(id) as Row | null;
     return r ? toThread(r) : null;
   }
 
   threads(site: string): Thread[] {
-    return (this.db.query("SELECT * FROM threads WHERE site = ? ORDER BY id").all(site) as Row[]).map(toThread);
+    return (this.db.query("SELECT * FROM pages_threads WHERE site = ? ORDER BY id").all(site) as Row[]).map(toThread);
   }
 
   /** Resolve or reopen; a resolved thread loses its pin and stays in the page's history. */
   resolveThread(id: number, resolved: boolean): Thread {
-    this.db.query("UPDATE threads SET resolved = ?, resolved_at = ? WHERE id = ?").run(resolved ? 1 : 0, resolved ? this.now() : null, id);
+    this.db.query("UPDATE pages_threads SET resolved = ?, resolved_at = ? WHERE id = ?").run(resolved ? 1 : 0, resolved ? this.now() : null, id);
     return this.thread(id)!;
   }
 
   /** A thread and its messages; refused while one of them runs. */
   deleteThread(id: number): void {
-    if (this.db.query("SELECT 1 FROM messages WHERE thread = ? AND status = 'running'").get(id)) throw new PageError("busy", 409, `thread ${id}`);
+    if (this.db.query("SELECT 1 FROM pages_messages WHERE thread = ? AND status = 'running'").get(id)) throw new PageError("busy", 409, `thread ${id}`);
     this.db.transaction(() => {
-      this.db.query("DELETE FROM messages WHERE thread = ?").run(id);
-      this.db.query("DELETE FROM threads WHERE id = ?").run(id);
+      this.db.query("DELETE FROM pages_messages WHERE thread = ?").run(id);
+      this.db.query("DELETE FROM pages_threads WHERE id = ?").run(id);
     })();
   }
 
@@ -535,38 +552,33 @@ export class Store {
       sets.push(`${cols[k]} = ?`);
       vals.push(k === "steps" ? JSON.stringify(v) : (v as string | number | null));
     }
-    if (sets.length) this.db.query(`UPDATE messages SET ${sets.join(", ")} WHERE id = ?`).run(...vals, id);
+    if (sets.length) this.db.query(`UPDATE pages_messages SET ${sets.join(", ")} WHERE id = ?`).run(...vals, id);
     return this.message(id)!;
   }
 
   finishMessage(id: number, status: Exclude<MessageStatus, "running">, error = "", detail = ""): Message {
-    this.db.query("UPDATE messages SET status = ?, error = ?, detail = ?, finished_at = ? WHERE id = ? AND status = 'running'")
+    this.db.query("UPDATE pages_messages SET status = ?, error = ?, detail = ?, finished_at = ? WHERE id = ? AND status = 'running'")
       .run(status, error, detail.slice(0, 2000), this.now(), id);
     return this.message(id)!;
   }
 
   message(id: number): Message | null {
-    const r = this.db.query("SELECT * FROM messages WHERE id = ?").get(id) as Row | null;
+    const r = this.db.query("SELECT * FROM pages_messages WHERE id = ?").get(id) as Row | null;
     return r ? toMessage(r) : null;
   }
 
   messages(site: string, limit = 400): Message[] {
-    return (this.db.query("SELECT * FROM (SELECT * FROM messages WHERE site = ? ORDER BY id DESC LIMIT ?) ORDER BY id").all(site, limit) as Row[]).map(toMessage);
+    return (this.db.query("SELECT * FROM (SELECT * FROM pages_messages WHERE site = ? ORDER BY id DESC LIMIT ?) ORDER BY id").all(site, limit) as Row[]).map(toMessage);
   }
 
   /** Messages still running, to attach to again after a restart. */
   runningMessages(): Message[] {
-    return (this.db.query("SELECT * FROM messages WHERE status = 'running' ORDER BY id").all() as Row[]).map(toMessage);
+    return (this.db.query("SELECT * FROM pages_messages WHERE status = 'running' ORDER BY id").all() as Row[]).map(toMessage);
   }
 }
 
 function parseOrigin(v: unknown): Origin | null {
-  if (typeof v !== "string" || !v) return null;
-  try {
-    return JSON.parse(v) as Origin;
-  } catch {
-    return null;
-  }
+  return typeof v === "string" && v ? cleanOrigin(v) : null;
 }
 
 function parseList<T>(v: unknown): T[] {
@@ -596,12 +608,7 @@ function toSite(r: Row): Site {
 }
 
 function toThread(r: Row): Thread {
-  let anchor: Chip;
-  try {
-    anchor = JSON.parse(String(r.anchor)) as Chip;
-  } catch {
-    anchor = { kind: "element", path: "/", selector: "body" };
-  }
+  const anchor = decodeAnchor(String(r.anchor));
   return { id: Number(r.id), site: String(r.site), anchor, resolved: Number(r.resolved) === 1, createdAt: Number(r.created_at), resolvedAt: r.resolved_at === null ? null : Number(r.resolved_at) };
 }
 

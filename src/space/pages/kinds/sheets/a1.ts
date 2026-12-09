@@ -80,7 +80,3 @@ export function boxName(b: Box): string {
   const a = cellName(b.r1, b.c1);
   return b.r1 === b.r2 && b.c1 === b.c2 ? a : `${a}:${cellName(b.r2, b.c2)}`;
 }
-
-export function inBox(b: Box, r: number, c: number): boolean {
-  return r >= b.r1 && r <= b.r2 && c >= b.c1 && c <= b.c2;
-}

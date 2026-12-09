@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { adminFallback, PREVIEW_CSP } from "../../api.ts";
+import { previewHandler, PREVIEW_CSP } from "../../api.ts";
 import { cleanChips } from "../../chat.ts";
 import type { PageError } from "../../errors.ts";
 import { describeChips, editorMessage } from "../../prompt.ts";
@@ -93,10 +93,10 @@ describe("design pages", () => {
     expect(html).not.toContain("overlay");
     expect(await (await h(new Request("http://x/p/cards/b.html"))).text()).toBe("<p>B</p>");
     // The app's preview: the same canvas, sandboxed; the boards get the overlay.
-    const admin = adminFallback(store);
-    const pre = await admin(new Request("http://x/preview/cards@1/"));
+    const admin = previewHandler(store);
+    const pre = await admin(new Request("http://x/pages/preview/cards@1/"));
     expect(pre.headers.get("content-security-policy")).toBe(PREVIEW_CSP);
-    expect(await (await admin(new Request("http://x/preview/cards@1/a.html"))).text()).toContain("/_wpages/overlay.js");
+    expect(await (await admin(new Request("http://x/pages/preview/cards@1/a.html"))).text()).toContain("/pages/overlay.js");
   });
 
   test("board comments: chips keep the board, and the agent is told which board and file", () => {
@@ -110,18 +110,10 @@ describe("design pages", () => {
     const d = describeChips([el!, whole!], design.partNoun);
     expect(d).toContain('on the board "Card A" (id `a`, file a.html)');
     expect(d).toContain('The whole board "Card B" (id `b`, file b.html)');
-    const m = editorMessage({ name: "cards", version: 2, url: "u", kind: design }, "bigger", [whole!], { workDir: "/w", cli: "cli.ts", first: true });
+    const m = editorMessage({ name: "cards", version: 2, url: "u", kind: design }, "bigger", [whole!], { workDir: "/w", publish: "space pages publish", first: true });
     expect(m).toContain("canvas.json and the board files");
     expect(m).toContain("This page is a design");
   });
-});
-
-test("stored board comments become part comments", () => {
-  const { store } = setup();
-  store.db.exec("INSERT INTO sites (name, current, created_at, updated_at) VALUES ('d', 1, 1, 1)");
-  store.db.exec(`INSERT INTO threads (site, anchor, created_at) VALUES ('d', '{"kind":"board","path":"/a.html","selector":"","board":"a","boardTitle":"A"}', 1)`);
-  (store as unknown as { migrate(): void }).migrate();
-  expect(store.threads("d")[0]!.anchor).toEqual({ kind: "part", path: "/a.html", selector: "", part: "a", partTitle: "A" });
 });
 
 describe("kind paths and item anchors", () => {

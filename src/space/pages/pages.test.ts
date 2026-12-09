@@ -4,7 +4,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { adminFallback, apiRoutes, PREVIEW_CSP, refuseCrossOrigin, rootLinks } from "./api.ts";
+import { apiRoutes, PREVIEW_CSP, previewHandler, refuseCrossOrigin, rootLinks } from "./api.ts";
 import { cleanChips, Conversations } from "./chat.ts";
 import { loadConfig, siteUrl, type Config } from "./config.ts";
 import { PageError } from "./errors.ts";
@@ -13,7 +13,7 @@ import { cleanOrigin, originFromEnv, sessionsOf } from "./origin.ts";
 import { injectOverlay } from "./overlay.ts";
 import { continueMessage, describeChips, editorMessage, parseEvent } from "./prompt.ts";
 import { resolve, siteHandler, siteName } from "./sites.ts";
-import { findOwner, SpaceError, sseEvents, type AgentRef, type ChatStart, type RunStream, type Space } from "./space.ts";
+import { findOwner, SpaceError, sseEvents, type AgentRef, type ChatStart, type RunStream, type Space } from "./agents.ts";
 import { normalize, slug, Store } from "./store.ts";
 import { readZip } from "./zip.ts";
 
@@ -23,7 +23,7 @@ const opts = { maxSiteBytes: 1_000_000, maxFiles: 100, keepVersions: 3 };
 
 function setup() {
   const objects = new MemoryObjects();
-  const store = new Store(":memory:", objects, opts);
+  const store = new Store(new Database(":memory:"), objects, opts);
   return { objects, store };
 }
 
@@ -61,7 +61,7 @@ function makeZip(files: Record<string, string>): Uint8Array {
 
 type Routes = Record<string, Record<string, (r: Request & { params: Record<string, string> }) => Promise<Response>>>;
 const req = (url: string, init: RequestInit = {}, params: Record<string, string> = {}) =>
-  Object.assign(new Request(`http://127.0.0.1:9190${url}`, init), { params });
+  Object.assign(new Request(`http://127.0.0.1:8700${url}`, init), { params });
 
 describe("normalize", () => {
   test("a lone HTML file becomes the index", () => {
@@ -137,36 +137,24 @@ describe("store", () => {
     expect(store.latestOrigin("demo")).toMatchObject({ num: 1, origin: { codexThread: "thread-0001" } });
     const m = store.addMessage("demo", { text: "hi", chips: [], base: 1 });
     expect(() => store.addMessage("demo", { text: "again", chips: [], base: 1 })).toThrow("busy");
-    store.patchMessage(m.id, { reply: "ok", steps: ["Edit a"], agent: "wpages/editor" });
+    store.patchMessage(m.id, { reply: "ok", steps: ["Edit a"], agent: "space/page-editor" });
     expect(store.finishMessage(m.id, "done")).toMatchObject({ status: "done", reply: "ok", steps: ["Edit a"] });
     expect(store.runningMessages()).toEqual([]);
-  });
-
-  test("a Galley database is migrated: origin column added, revisions folded into notes", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "wpages-"));
-    const path = join(dir, "main.db");
-    const old = new Database(path);
-    old.exec(`CREATE TABLE sites (name TEXT PRIMARY KEY, visibility TEXT NOT NULL DEFAULT 'public', spa INTEGER NOT NULL DEFAULT 0, current INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
-      CREATE TABLE versions (site TEXT NOT NULL REFERENCES sites(name) ON DELETE CASCADE, num INTEGER NOT NULL, files TEXT NOT NULL, bytes INTEGER NOT NULL, count INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, PRIMARY KEY (site, num));
-      CREATE TABLE objects (sha TEXT PRIMARY KEY, size INTEGER NOT NULL, created_at INTEGER NOT NULL);
-      CREATE TABLE revisions (id INTEGER PRIMARY KEY AUTOINCREMENT, site TEXT NOT NULL, base INTEGER NOT NULL, version INTEGER, status TEXT NOT NULL, annotations TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, finished_at INTEGER);
-      INSERT INTO sites VALUES ('demo', 'public', 0, 2, 1, 2);
-      INSERT INTO versions VALUES ('demo', 1, '{}', 0, 0, '', 1), ('demo', 2, '{}', 0, 0, '', 2);
-      INSERT INTO revisions (site, base, version, status, annotations, created_at) VALUES ('demo', 1, 2, 'done', '[{"note":"bigger title"}]', 2);`);
-    old.close();
-    const store = new Store(path, new MemoryObjects(), opts);
-    expect(store.versions("demo").map((v) => v.note)).toEqual(["AI edit from v1: bigger title", ""]);
-    expect(store.db.query("SELECT name FROM sqlite_master WHERE name = 'revisions'").get()).toBeNull();
-    store.close();
-    rmSync(dir, { recursive: true, force: true });
   });
 });
 
 describe("links", () => {
   test("path mode by default, subdomain mode with a domain", () => {
-    expect(siteUrl(loadConfig({}), "demo")).toBe("http://127.0.0.1:9191/p/demo/");
-    expect(siteUrl(loadConfig({ PORT: "8000", WPAGES_PUBLIC_URL: "https://pages.example.test/" }), "demo")).toBe("https://pages.example.test/p/demo/");
-    expect(siteUrl(loadConfig({ WPAGES_DOMAIN: "example.test", WPAGES_PUBLIC_SCHEME: "https" }), "demo")).toBe("https://demo.example.test/");
+    expect(siteUrl(loadConfig("/d", 8700, {}), "demo")).toBe("http://127.0.0.1:8703/p/demo/");
+    expect(siteUrl(loadConfig("/d", 8700, { SPACE_PAGES_PORT: "9300" }), "demo")).toBe("http://127.0.0.1:9300/p/demo/");
+    expect(siteUrl(loadConfig("/d", 8700, { SPACE_PAGES_PUBLIC_URL: "https://pages.example.test/" }), "demo")).toBe("https://pages.example.test/p/demo/");
+    expect(siteUrl(loadConfig("/d", 8700, { SPACE_PAGES_DOMAIN: "example.test", SPACE_PAGES_PUBLIC_SCHEME: "https" }), "demo")).toBe("https://demo.example.test/");
+  });
+  test("the pages listener: its own port beside the Server's, off, or refused when invalid; files under data/pages", () => {
+    const c = loadConfig("/w/data", 8700, {});
+    expect(c).toMatchObject({ sitePort: 8703, dataDir: "/w/data/pages", objectsDir: "/w/data/pages/objects", workDir: "/w/data/pages/work", keepVersions: 30, maxFiles: 2000 });
+    expect(loadConfig("/w/data", 8700, { SPACE_PAGES_PORT: "off" }).sitePort).toBeNull();
+    expect(() => loadConfig("/w/data", 8700, { SPACE_PAGES_PORT: "99999" })).toThrow("SPACE_PAGES_PORT");
   });
 });
 
@@ -211,7 +199,7 @@ describe("public side", () => {
     expect((await get("/p/demo/", { headers: { "if-none-match": r.headers.get("etag")! } })).status).toBe(304);
     expect((await get("/p/nope/")).status).toBe(404);
     expect((await get("/p/demo/", { method: "POST" })).status).toBe(405);
-    expect((await get("/api/sites")).status).toBe(404);
+    expect((await get("/api/pages/sites")).status).toBe(404);
     expect((await get("/p/demo/", {})).headers.get("content-security-policy")).toBeNull();
     // the public side never carries the overlay
     expect(await (await get("/p/demo/")).text()).not.toContain("overlay");
@@ -242,7 +230,7 @@ describe("admin side", () => {
 
   test("publish multipart, a zip and raw HTML; list; refuse foreign deletes", async () => {
     const { store } = setup();
-    const config = { ...loadConfig({ WPAGES_DOMAIN: "example.test", WPAGES_PUBLIC_SCHEME: "https" }), ...opts };
+    const config = { ...loadConfig("/d", 8700, { SPACE_PAGES_DOMAIN: "example.test", SPACE_PAGES_PUBLIC_SCHEME: "https" }), ...opts };
     const routes = apiRoutes({ store, config, chat: new Conversations({ store, config, space: null }) }) as Routes;
 
     const form = new FormData();
@@ -250,22 +238,22 @@ describe("admin side", () => {
     form.append("path", "site/index.html");
     form.append("file", new Blob(["b{}"]), "a.css");
     form.append("path", "site/a.css");
-    const res = await routes["/api/sites"]!.POST!(req("/api/sites", { method: "POST", body: form, headers: { host: "127.0.0.1:9190" } }));
+    const res = await routes["/api/pages/sites"]!.POST!(req("/api/pages/sites", { method: "POST", body: form, headers: { host: "127.0.0.1:8700" } }));
     expect(res.status).toBe(201);
     const { site } = (await res.json()) as { site: { name: string; url: string; files: number } };
     expect(site).toMatchObject({ name: "site", url: "https://site.example.test/", files: 2 });
 
     const zip = makeZip({ "index.html": "<p>zip</p>" });
-    const z = await routes["/api/sites/:name"]!.PUT!(req("/api/sites/site", { method: "PUT", body: zip as Uint8Array<ArrayBuffer>, headers: { "content-type": "application/zip" } }, { name: "site" }));
+    const z = await routes["/api/pages/sites/:name"]!.PUT!(req("/api/pages/sites/site", { method: "PUT", body: zip as Uint8Array<ArrayBuffer>, headers: { "content-type": "application/zip" } }, { name: "site" }));
     expect(((await z.json()) as { site: { current: number } }).site.current).toBe(2);
 
-    const html = await routes["/api/sites"]!.POST!(req("/api/sites?filename=hello.html", { method: "POST", body: "<b>hi</b>", headers: { "content-type": "text/html" } }));
+    const html = await routes["/api/pages/sites"]!.POST!(req("/api/pages/sites?filename=hello.html", { method: "POST", body: "<b>hi</b>", headers: { "content-type": "text/html" } }));
     expect(((await html.json()) as { site: { name: string } }).site.name).toBe("hello");
 
-    const bad = await routes["/api/sites"]!.POST!(req("/api/sites", { method: "POST", body: "plain", headers: { "content-type": "text/plain" } }));
+    const bad = await routes["/api/pages/sites"]!.POST!(req("/api/pages/sites", { method: "POST", body: "plain", headers: { "content-type": "text/plain" } }));
     expect(await bad.json()).toEqual({ ok: false, error: "bad_upload" });
 
-    const evil = await routes["/api/sites/:name"]!.DELETE!(req("/api/sites/site", { method: "DELETE", headers: { origin: "https://site.example.test", host: "127.0.0.1:9190" } }, { name: "site" }));
+    const evil = await routes["/api/pages/sites/:name"]!.DELETE!(req("/api/pages/sites/site", { method: "DELETE", headers: { origin: "https://site.example.test", host: "127.0.0.1:8700" } }, { name: "site" }));
     expect(evil.status).toBe(403);
     expect(store.get("site")).not.toBeNull();
   });
@@ -273,11 +261,11 @@ describe("admin side", () => {
   test("without the Space the page says so and a message is refused with a code", async () => {
     const { store } = setup();
     await store.publish({ name: "demo", uploads: [{ path: "index.html", bytes: enc("x") }] });
-    const config = { ...loadConfig({}), ...opts };
+    const config = { ...loadConfig("/d", 8700, {}), ...opts };
     const routes = apiRoutes({ store, config, chat: new Conversations({ store, config, space: null }) }) as unknown as Record<string, ((r: Request) => Promise<Response>) | Routes[string]>;
-    const cfg = await (routes["/api/config"] as (r: Request) => Promise<Response>)(req("/api/config"));
+    const cfg = await (routes["/api/pages/config"] as (r: Request) => Promise<Response>)(req("/api/pages/config"));
     expect(((await cfg.json()) as { space: boolean }).space).toBe(false);
-    const r = await (routes["/api/sites/:name/chat"] as Routes[string]).POST!(req("/api/sites/demo/chat", { method: "POST", body: JSON.stringify({ text: "x" }) }, { name: "demo" }));
+    const r = await (routes["/api/pages/sites/:name/chat"] as Routes[string]).POST!(req("/api/pages/sites/demo/chat", { method: "POST", body: JSON.stringify({ text: "x" }) }, { name: "demo" }));
     expect(r.status).toBe(503);
     expect(await r.json()).toEqual({ ok: false, error: "space_unavailable" });
   });
@@ -285,7 +273,7 @@ describe("admin side", () => {
   test("the chat route passes a whole-page request on", async () => {
     const { store } = setup();
     await store.publish({ name: "demo", uploads: [{ path: "index.html", bytes: enc("x") }] });
-    const config = { ...loadConfig({}), ...opts };
+    const config = { ...loadConfig("/d", 8700, {}), ...opts };
     const seen: unknown[] = [];
     const chat = new Conversations({ store, config, space: null });
     chat.send = async (_n, input) => {
@@ -293,58 +281,58 @@ describe("admin side", () => {
       return store.addMessage("demo", { text: "x", chips: [], base: 1 });
     };
     const routes = apiRoutes({ store, config, chat }) as Routes;
-    await routes["/api/sites/:name/chat"]!.POST!(req("/api/sites/demo/chat", { method: "POST", body: JSON.stringify({ text: "x", page: true, thread: 3 }) }, { name: "demo" }));
+    await routes["/api/pages/sites/:name/chat"]!.POST!(req("/api/pages/sites/demo/chat", { method: "POST", body: JSON.stringify({ text: "x", page: true, thread: 3 }) }, { name: "demo" }));
     expect(seen[0]).toMatchObject({ text: "x", page: true, thread: 3 });
   });
 
   test("thread routes: list with the chat, resolve, delete", async () => {
     const { store } = setup();
     await store.publish({ name: "demo", uploads: [{ path: "index.html", bytes: enc("x") }] });
-    const config = { ...loadConfig({}), ...opts };
+    const config = { ...loadConfig("/d", 8700, {}), ...opts };
     const routes = apiRoutes({ store, config, chat: new Conversations({ store, config, space: null }) }) as Routes;
     const th = store.addThread("demo", { kind: "element", path: "/", selector: "h1" });
-    const get = await routes["/api/sites/:name/chat"]!.GET!(req("/api/sites/demo/chat", {}, { name: "demo" }));
+    const get = await routes["/api/pages/sites/:name/chat"]!.GET!(req("/api/pages/sites/demo/chat", {}, { name: "demo" }));
     expect(((await get.json()) as { threads: { id: number }[] }).threads.map((x) => x.id)).toEqual([th.id]);
-    const patch = (body: string) => routes["/api/sites/:name/threads/:id"]!.PATCH!(req(`/api/sites/demo/threads/${th.id}`, { method: "PATCH", body }, { name: "demo", id: String(th.id) }));
+    const patch = (body: string) => routes["/api/pages/sites/:name/threads/:id"]!.PATCH!(req(`/api/pages/sites/demo/threads/${th.id}`, { method: "PATCH", body }, { name: "demo", id: String(th.id) }));
     expect(((await (await patch('{"resolved":true}')).json()) as { thread: { resolved: boolean } }).thread.resolved).toBe(true);
     expect((await patch('{"resolved":"yes"}')).status).toBe(400);
-    const del = await routes["/api/sites/:name/threads/:id"]!.DELETE!(req(`/api/sites/demo/threads/${th.id}`, { method: "DELETE" }, { name: "demo", id: String(th.id) }));
+    const del = await routes["/api/pages/sites/:name/threads/:id"]!.DELETE!(req(`/api/pages/sites/demo/threads/${th.id}`, { method: "DELETE" }, { name: "demo", id: String(th.id) }));
     expect(del.status).toBe(200);
     expect(store.threads("demo")).toHaveLength(0);
-    const again = await routes["/api/sites/:name/threads/:id"]!.DELETE!(req(`/api/sites/demo/threads/${th.id}`, { method: "DELETE" }, { name: "demo", id: String(th.id) }));
+    const again = await routes["/api/pages/sites/:name/threads/:id"]!.DELETE!(req(`/api/pages/sites/demo/threads/${th.id}`, { method: "DELETE" }, { name: "demo", id: String(th.id) }));
     expect(again.status).toBe(404);
   });
 
   test("publish records the origin the CLI sends", async () => {
     const { store } = setup();
-    const config = { ...loadConfig({}), ...opts };
+    const config = { ...loadConfig("/d", 8700, {}), ...opts };
     const routes = apiRoutes({ store, config, chat: new Conversations({ store, config, space: null }) }) as Routes;
     const form = new FormData();
     form.append("file", new Blob(["<h1>x</h1>"]), "index.html");
     form.append("path", "index.html");
     form.append("name", "demo");
     form.append("origin", JSON.stringify({ claudeSession: "abcdef12-3456", cwd: "/w", source: "/w/index.html", junk: 1 }));
-    await routes["/api/sites"]!.POST!(req("/api/sites", { method: "POST", body: form }));
+    await routes["/api/pages/sites"]!.POST!(req("/api/pages/sites", { method: "POST", body: form }));
     expect(store.versions("demo")[0]!.origin).toEqual({ claudeSession: "abcdef12-3456", cwd: "/w", source: "/w/index.html" });
   });
 
-  test("preview: any version, sandboxed, overlay injected, root-relative rescue", async () => {
+  test("preview: any version, sandboxed, overlay injected, root links rewritten", async () => {
     const { store } = setup();
     await store.publish({ name: "demo", uploads: [{ path: "index.html", bytes: enc("<body><h1>one</h1></body>") }] });
     await store.publish({ name: "demo", uploads: [{ path: "index.html", bytes: enc('<link href="/a.css"><body><h1>two</h1></body>') }, { path: "a.css", bytes: enc("h1{background:url('/b.png')}") }] });
-    const fb = adminFallback(store);
-    const get = (path: string, h: Record<string, string> = {}) => fb(new Request(`http://127.0.0.1:9190${path}`, { headers: { host: "127.0.0.1:9190", ...h } }));
-    const v1 = await get("/preview/demo@1/");
+    const fb = previewHandler(store);
+    const get = (path: string, h: Record<string, string> = {}) => fb(new Request(`http://127.0.0.1:8700${path}`, { headers: { host: "127.0.0.1:8700", ...h } }));
+    const v1 = await get("/pages/preview/demo@1/");
     expect(v1.headers.get("content-security-policy")).toBe(PREVIEW_CSP);
     const body = await v1.text();
     expect(body).toContain("<h1>one</h1>");
-    expect(body).toContain('<script src="/_wpages/overlay.js"></script></body>');
-    expect((await get("/preview/demo@9/")).status).toBe(404);
-    expect(await (await get("/preview/demo@2/")).text()).toContain('<link href="/preview/demo@2/a.css">');
-    expect(await (await get("/preview/demo@2/a.css")).text()).toBe("h1{background:url('/preview/demo@2/b.png')}");
-    const css = await get("/a.css", { referer: "http://127.0.0.1:9190/preview/demo@2/" });
-    expect(css.headers.get("location")).toBe("/preview/demo@2/a.css");
-    expect((await get("/nothing")).status).toBe(404);
+    expect(body).toContain('<script src="/pages/overlay.js"></script></body>');
+    expect((await get("/pages/preview/demo@1")).headers.get("location")).toBe("/pages/preview/demo@1/");
+    expect((await get("/pages/preview/demo@9/")).status).toBe(404);
+    expect(await (await get("/pages/preview/demo@2/")).text()).toContain('<link href="/pages/preview/demo@2/a.css">');
+    expect(await (await get("/pages/preview/demo@2/a.css")).text()).toBe("h1{background:url('/pages/preview/demo@2/b.png')}");
+    expect((await get("/pages/preview/demo@2/nothing.html")).status).toBe(404);
+    expect((await fb(new Request("http://127.0.0.1:8700/pages/preview/demo@2/", { method: "POST" }))).status).toBe(404);
   });
 });
 
@@ -376,13 +364,13 @@ describe("prompt and events", () => {
   });
   test("messages name the page, the selection and how to republish", () => {
     const page = { name: "weekly", version: 3, url: "http://127.0.0.1:9191/p/weekly/" };
-    const c = continueMessage(page, "make it red", chips, { source: "/w/weekly.html", cli: "/app/src/cli.ts" });
+    const c = continueMessage(page, "make it red", chips, { source: "/w/weekly.html", publish: "space pages publish" });
     expect(c).toContain('"weekly" (version 3');
     expect(c).toContain("from /w/weekly.html");
     expect(c).toContain("make it red");
     expect(c).toContain("--name weekly");
-    const e = editorMessage(page, "", chips, { workDir: "/data/work/weekly", cli: "/app/src/cli.ts", first: true });
-    expect(e).toContain("bun /app/src/cli.ts publish /data/work/weekly --name weekly");
+    const e = editorMessage(page, "", chips, { workDir: "/data/work/weekly", publish: "space pages publish", first: true });
+    expect(e).toContain("space pages publish /data/work/weekly --name weekly");
     expect(e).toContain("(no text: look at what they selected)");
   });
   test("run events", () => {
@@ -449,7 +437,7 @@ describe("conversation", () => {
   async function world(space: Space) {
     const { store } = setup();
     const work = mkdtempSync(join(tmpdir(), "wpages-work-"));
-    const config: Config = { ...loadConfig({ SPACE_APP: "wpages", SPACE_APP_DIR: "/app" }), ...opts, workDir: work };
+    const config: Config = { ...loadConfig("/d", 8700, {}), ...opts, workDir: work };
     const chat = new Conversations({ store, config, space, retryMs: 1 });
     const settle = () => Promise.all([...chat.pending]);
     return { store, chat, config, work, settle };
@@ -459,7 +447,7 @@ describe("conversation", () => {
   test("a message goes into the conversation that published the page, and its republish is noted", async () => {
     let w!: Awaited<ReturnType<typeof world>>;
     const { space, calls } = fakeSpace({
-      sessions: { "notes/writer": ["sess-writer-01"], "wpages/editor": [] },
+      sessions: { "notes/writer": ["sess-writer-01"], "space/page-editor": [] },
       // The agent republishes while it runs.
       onChat: async () => { await w.store.publish({ name: "demo", uploads: html("<h1>new</h1>"), origin: { claudeSession: "sess-writer-01" } }); },
     });
@@ -484,36 +472,36 @@ describe("conversation", () => {
   });
 
   test("no origin: a new editor conversation on exported files, then the second message continues it", async () => {
-    const { space, calls } = fakeSpace({ sessions: { "wpages/editor": [] }, sid: "editor-sess-1" });
+    const { space, calls } = fakeSpace({ sessions: { "space/page-editor": [] }, sid: "editor-sess-1" });
     const w = await world(space);
     await w.store.publish({ name: "demo", uploads: [{ path: "index.html", bytes: enc("<p>a</p>") }, { path: "css/s.css", bytes: enc("p{}") }] });
     expect(w.chat.describe("demo").mode).toBe("new");
     const first = await w.chat.send("demo", { text: "red", chips: [] });
     await w.settle();
-    expect(calls[0]).toMatchObject({ agent: "wpages/editor" });
+    expect(calls[0]).toMatchObject({ agent: "space/page-editor" });
     expect(calls[0]!.body.sessionId).toBeUndefined();
     expect(calls[0]!.body.message).toContain(join(w.work, "demo"));
     expect(readFileSync(join(w.work, "demo", "css", "s.css"), "utf8")).toBe("p{}");
     expect(w.store.message(first.id)).toMatchObject({ status: "done", mode: "new", session: "editor-sess-1" });
-    expect(w.store.binding("demo")).toMatchObject({ agent: "wpages/editor", session: "editor-sess-1" });
+    expect(w.store.binding("demo")).toMatchObject({ agent: "space/page-editor", session: "editor-sess-1" });
     // The second message continues the editor's conversation.
     (space as { sessions: Space["sessions"] }).sessions = async () => [{ sid: "editor-sess-1", title: "", ts: 0 }];
     await w.chat.send("demo", { text: "now blue", chips: [] });
     await w.settle();
-    expect(calls[1]).toMatchObject({ agent: "wpages/editor" });
+    expect(calls[1]).toMatchObject({ agent: "space/page-editor" });
     expect(calls[1]!.body.sessionId).toBe("editor-sess-1");
     expect(calls[1]!.body.message).toContain("exported again");
     rmSync(w.work, { recursive: true, force: true });
   });
 
   test("a conversation this app may not reach falls back to a new one", async () => {
-    const { space, calls } = fakeSpace({ sessions: { "space/assistant": ["sess-asst-001"], "wpages/editor": [] }, refuse: ["space/assistant"] });
+    const { space, calls } = fakeSpace({ sessions: { "space/assistant": ["sess-asst-001"], "space/page-editor": [] }, refuse: ["space/assistant"] });
     const w = await world(space);
     await w.store.publish({ name: "demo", uploads: html("x"), origin: { codexThread: "sess-asst-001" } });
     expect(await findOwner(space, ["sess-asst-001"])).toBeNull();
     const m = await w.chat.send("demo", { text: "x", chips: [] });
     await w.settle();
-    expect(calls.map((c) => c.agent)).toEqual(["wpages/editor"]);
+    expect(calls.map((c) => c.agent)).toEqual(["space/page-editor"]);
     expect(w.store.message(m.id)!.status).toBe("done");
   });
 
@@ -527,7 +515,7 @@ describe("conversation", () => {
   });
 
   test("threads: a message with selections opens one, a follow-up carries its element, resolve and delete", async () => {
-    const { space, calls } = fakeSpace({ sessions: { "wpages/editor": [] }, sid: "editor-sess-1" });
+    const { space, calls } = fakeSpace({ sessions: { "space/page-editor": [] }, sid: "editor-sess-1" });
     const w = await world(space);
     await w.store.publish({ name: "demo", uploads: html("<h1>a</h1><p>b</p>") });
     const seen: string[] = [];
@@ -566,7 +554,7 @@ describe("conversation", () => {
   });
 
   test("anchors keep the clicked point; a whole-page thread has no element", async () => {
-    const { space, calls } = fakeSpace({ sessions: { "wpages/editor": [] }, sid: "editor-sess-1" });
+    const { space, calls } = fakeSpace({ sessions: { "space/page-editor": [] }, sid: "editor-sess-1" });
     const w = await world(space);
     await w.store.publish({ name: "demo", uploads: html("<h1>a</h1>") });
     const m = await w.chat.send("demo", { text: "x", chips: [{ kind: "element", path: "/", selector: "h1", x: 0.25, y: 1.7 }] });
@@ -586,18 +574,8 @@ describe("conversation", () => {
     expect(calls.at(-1)!.body.sessionId).toBe("editor-sess-1");
   });
 
-  test("messages from before threads become one whole-page thread", () => {
-    const { store } = setup();
-    store.db.exec("INSERT INTO sites (name, current, created_at, updated_at) VALUES ('old', 1, 1, 1)");
-    store.db.exec("INSERT INTO messages (site, text, status, base, created_at) VALUES ('old', 'a', 'done', 1, 5), ('old', 'b', 'done', 1, 6)");
-    (store as unknown as { migrate(): void }).migrate();
-    const [th] = store.threads("old");
-    expect(th).toMatchObject({ anchor: { kind: "page" }, resolved: false, createdAt: 5 });
-    expect(store.messages("old").map((m) => m.thread)).toEqual([th!.id, th!.id]);
-  });
-
   test("a busy page opens no thread; a running thread cannot be deleted", async () => {
-    const { space } = fakeSpace({ sessions: { "wpages/editor": [] } });
+    const { space } = fakeSpace({ sessions: { "space/page-editor": [] } });
     const w = await world(space);
     await w.store.publish({ name: "demo", uploads: html("x") });
     const running = w.store.addMessage("demo", { text: "x", chips: [], base: 1 });
@@ -615,7 +593,7 @@ describe("conversation", () => {
     await w.store.publish({ name: "demo", uploads: html("x") });
     await expect(w.chat.send("demo", { text: "  ", chips: [] })).rejects.toThrow("message_empty");
     const m = w.store.addMessage("demo", { text: "x", chips: [], base: 1 });
-    w.store.patchMessage(m.id, { agent: "wpages/editor", runId: "run-gone" });
+    w.store.patchMessage(m.id, { agent: "space/page-editor", runId: "run-gone" });
     expect(w.chat.resume()).toBe(1);
     await w.settle();
     expect(w.store.message(m.id)).toMatchObject({ status: "failed", error: "interrupted" });

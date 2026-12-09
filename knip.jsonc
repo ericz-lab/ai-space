@@ -18,6 +18,9 @@
         "src/web/feedback-widget/widget.ts",
         "src/web/desktop-preview-client.tsx",
         "src/web/widget-preview-client.tsx",
+        // W-Pages' page (src/web/pages/index.html's script) and its kinds' public pages, bundled at run time.
+        "src/web/pages/app.ts",
+        "src/web/pages/kinds/*/public.ts",
         // Programs started by path: the Windows terminal helper, and the stand-ins tests spawn.
         "src/space/terminal/conpty_helper.ts",
         "src/space/desktop/fake_helper.ts",

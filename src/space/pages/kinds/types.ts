@@ -4,7 +4,7 @@
  * when several are there). `page` (index.html) is the plain kind; `design` (canvas.json) is the
  * reference for a kind with its own viewer. Register a kind in `src/kinds/index.ts`.
  */
-import type { Chip, Files, Site, Store } from "../store.ts";
+import type { Files, Site, Store } from "../store.ts";
 
 /** What a kind gets to answer a page's root. */
 export type RootContext = {
@@ -63,4 +63,3 @@ export interface Kind {
   partNoun?: string;
 }
 
-export type { Chip };

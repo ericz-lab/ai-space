@@ -1,14 +1,18 @@
 /**
- * The Space's agent routes, called with this app's own token (ai-space docs/app-spec.md, `agents`;
- * docs/panel.md, "Apps and their agents"): list the agents, read an agent's recent sessions, start a
- * chat turn (a background run streamed as server-sent events), attach to a run again, stop it.
- * The Space picks the runtime and keeps the run going when nobody listens. This app never starts a
- * model CLI itself.
+ * The Space's agent routes (docs/panel.md, "Apps and their agents"), called in process as the owner
+ * (docs/pages.md#the-conversation): list the agents, read an agent's recent sessions, start a chat
+ * turn (a background run streamed as server-sent events), attach to a run again, stop it. The Space
+ * picks the runtime and keeps the run going when nobody listens; nothing here starts a model CLI.
  *
- * An app's token reaches its own agents, and every app's agents only when the operator lists the
- * app in SPACE_AGENT_CALLERS; Space Assistant's conversations stay the owner's. A refused lookup is
- * just "not found here".
+ * In process there is no token: every agent of this Space is reachable, the built-in ones included,
+ * which is what the wpages app needed `SPACE_AGENT_CALLERS` for. Peers' agents are never asked.
  */
+
+import { array, decodeValue, number, object, optional, string } from "../decode.ts";
+
+/** What the agents' routes answer, as far as pages reads it; other fields are dropped. */
+const AGENTS = object({ agents: optional(array(object({ id: string, app: string, name: string, peer: optional(string) }))) });
+const SESSIONS = object({ sessions: optional(array(object({ sid: string, title: string, ts: number }))) });
 
 export type AgentRef = { app: string; agent: string };
 export type ChatStart = { message: string; sessionId?: string; permissionMode?: string };
@@ -61,9 +65,41 @@ export async function* sseEvents(body: ReadableStream<Uint8Array>): AsyncIterabl
   }
 }
 
+/** A fetch over the agents' route table, in process: the routes the client below calls, and nothing else. */
+export type AgentRouteTable = Record<string, unknown>;
+
+type RouteHandler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
+
+const ROUTES: [RegExp, string, string[]][] = [
+  [/^\/api\/agents$/, "/api/agents", []],
+  [/^\/api\/agents\/([^/]+)\/([^/]+)\/sessions$/, "/api/agents/:app/:agent/sessions", ["app", "agent"]],
+  [/^\/api\/agents\/([^/]+)\/([^/]+)\/chat$/, "/api/agents/:app/:agent/chat", ["app", "agent"]],
+  [/^\/api\/agents\/([^/]+)\/([^/]+)\/runs\/([^/]+)\/events$/, "/api/agents/:app/:agent/runs/:id/events", ["app", "agent", "id"]],
+  [/^\/api\/agents\/([^/]+)\/([^/]+)\/runs\/([^/]+)\/stop$/, "/api/agents/:app/:agent/runs/:id/stop", ["app", "agent", "id"]],
+];
+
+export function inProcessFetch(table: AgentRouteTable): typeof fetch {
+  const f = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const req = new Request(input, init);
+    const path = new URL(req.url).pathname;
+    for (const [re, key, names] of ROUTES) {
+      const m = re.exec(path);
+      if (!m) continue;
+      const entry = table[key];
+      const handler = (typeof entry === "function" ? entry : (entry as Record<string, unknown> | undefined)?.[req.method]) as RouteHandler | undefined;
+      if (!handler) return new Response("method not allowed", { status: 405 });
+      const params = Object.fromEntries(names.map((n, i) => [n, decodeURIComponent(m[i + 1]!)]));
+      return handler(Object.assign(req, { params }));
+    }
+    return new Response("not found", { status: 404 });
+  };
+  return f as typeof fetch;
+}
+
+/** `token` empty: no Authorization header (the owner, in process). */
 export function spaceClient(apiUrl: string, token: string, fetcher: typeof fetch = fetch): Space {
   const base = (a: AgentRef) => `${apiUrl}/api/agents/${a.app}/${a.agent}`;
-  const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+  const headers: Record<string, string> = { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
   const call = async (url: string, init?: RequestInit): Promise<Response> => {
     let res: Response;
     try {
@@ -76,7 +112,9 @@ export function spaceClient(apiUrl: string, token: string, fetcher: typeof fetch
       const text = await res.text().catch(() => "");
       let msg = text;
       try {
-        msg = (JSON.parse(text) as { error?: string }).error ?? text;
+        const body: unknown = JSON.parse(text);
+        const error = body && typeof body === "object" && "error" in body ? body.error : undefined;
+        if (typeof error === "string") msg = error;
       } catch {
         // plain text
       }
@@ -90,12 +128,10 @@ export function spaceClient(apiUrl: string, token: string, fetcher: typeof fetch
   };
   return {
     async agents() {
-      const r = (await (await call(`${apiUrl}/api/agents?icons=manifest`)).json()) as { agents?: { id: string; app: string; name: string; peer?: string }[] };
-      return r.agents ?? [];
+      return decodeValue(await (await call(`${apiUrl}/api/agents?icons=manifest`)).json(), AGENTS, "the Space's agent list").agents ?? [];
     },
     async sessions(a) {
-      const r = (await (await call(`${base(a)}/sessions`)).json()) as { sessions?: { sid: string; title: string; ts: number }[] };
-      return r.sessions ?? [];
+      return decodeValue(await (await call(`${base(a)}/sessions`)).json(), SESSIONS, "the agent's sessions").sessions ?? [];
     },
     async chat(a, body) {
       const res = await call(`${base(a)}/chat`, { method: "POST", body: JSON.stringify(body) });

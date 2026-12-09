@@ -16,6 +16,9 @@
  * "hoverAt", x, y } (no x: hide the highlight) and { type: "pickAt", x, y } in the board's px; a
  * pickAt on no element (the page's background) answers { type: "pickNone", x, y }.
  */
+/** Where the overlay is served, on the Server's own port (api.ts). */
+export const OVERLAY_PATH = "/pages/overlay.js";
+
 export const OVERLAY_JS = String.raw`(function () {
   if (window.parent === window || window.__wpagesOverlay) return;
   window.__wpagesOverlay = true;

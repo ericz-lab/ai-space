@@ -22,7 +22,7 @@
  * result to the viewers. Pure.
  */
 import { PageError } from "../../errors.ts";
-import { type Box, boxName, cellName, colIndex, MAX_COL, MAX_ROW, parseBox } from "./a1.ts";
+import { type Box, cellName, colIndex, MAX_ROW, parseBox } from "./a1.ts";
 import { CsvError, parseCsv } from "./csv.ts";
 import { evaluate, FormulaError, isArea, type Node, parseFormula, refsOf, scalar, type Book } from "./formula.ts";
 import { ARITY, arityProblem, DATE_FNS, FUNCTIONS } from "./functions.ts";
@@ -497,4 +497,4 @@ export function patternAt(sh: SheetSpec, r: number, c: number): string | undefin
   return p;
 }
 
-export { boxName, MAX_COL, MAX_ROW };
+export { MAX_ROW };

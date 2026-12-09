@@ -26,6 +26,7 @@ export type BaseErrorCode =
   | "chat_failed"
   | "interrupted"
   | "reserved_path"
+  | "import_source"
   | "internal";
 
 export type ErrorCode = BaseErrorCode | (string & {});
@@ -53,11 +54,12 @@ export const BASE_ERROR_TEXT: Record<BaseErrorCode, string> = {
   not_found: "no such page",
   version_not_found: "no such version",
   cross_origin: "cross-origin write refused",
-  space_unavailable: "editing a page by conversation needs ai-space: run the app inside a Space",
+  space_unavailable: "editing a page by conversation needs the Space's agents",
   message_empty: "write a message or select something on the page",
   busy: "this page already has a message being worked on",
   conversation_busy: "that conversation is busy with another turn; try again when it finishes",
   chat_failed: "the conversation could not be started",
   interrupted: "the service restarted while the agent was working",
+  import_source: "the import cannot read that source",
   internal: "internal error",
 };

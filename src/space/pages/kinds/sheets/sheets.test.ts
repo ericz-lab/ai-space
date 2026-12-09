@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { adminFallback, PREVIEW_CSP } from "../../api.ts";
+import { previewHandler, PREVIEW_CSP } from "../../api.ts";
 import { cleanChips } from "../../chat.ts";
 import type { PageError } from "../../errors.ts";
 import { describeChips, editorMessage } from "../../prompt.ts";
@@ -120,7 +120,7 @@ describe("spreadsheet pages", () => {
     // The sources stay reachable as published.
     expect(await (await h(new Request("http://x/p/budget/channels.csv"))).text()).toStartWith("Channel,Owner");
     // The app's preview: the same viewer, sandboxed.
-    const pre = await adminFallback(store)(new Request("http://x/preview/budget@1/"));
+    const pre = await previewHandler(store)(new Request("http://x/pages/preview/budget@1/"));
     expect(pre.headers.get("content-security-policy")).toBe(PREVIEW_CSP);
     expect(await pre.text()).toContain('"id":"summary"');
   });
@@ -140,7 +140,7 @@ describe("spreadsheet pages", () => {
     const d = describeChips([cell!], sheets.partNoun);
     expect(d).toContain('E7 · Spent on the sheet "Summary" (id `summary`, file summary.csv) (key `summary!E7`)');
     expect(d).toContain("=SUMIF(Campaigns!B:B,A7,Campaigns!H:H) → $12,470");
-    const m = editorMessage({ name: "budget", version: 2, url: "u", kind: sheets }, "why so low?", [cell!], { workDir: "/w", cli: "cli.ts", first: true });
+    const m = editorMessage({ name: "budget", version: 2, url: "u", kind: sheets }, "why so low?", [cell!], { workDir: "/w", publish: "space pages publish", first: true });
     expect(m).toContain("sheet.json and the sheets' CSV files");
     expect(m).toContain("This page is a spreadsheet");
   });

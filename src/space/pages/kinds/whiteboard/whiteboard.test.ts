@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
-import { adminFallback, PREVIEW_CSP } from "../../api.ts";
+import { previewHandler, PREVIEW_CSP } from "../../api.ts";
 import { cleanChips } from "../../chat.ts";
 import type { PageError } from "../../errors.ts";
 import { describeChips, editorMessage } from "../../prompt.ts";
@@ -192,7 +192,7 @@ describe("publishing and serving", () => {
     expect((await h(new Request("http://x/p/retro/_k/board-dark.svg"))).status).toBe(200);
     expect((await h(new Request("http://x/p/retro/_k/other"))).status).toBe(404);
     expect((await h(new Request("http://x/p/retro/funnel.svg"))).status).toBe(200);
-    const pre = await adminFallback(store)(new Request("http://x/preview/retro@1/_k/board.svg"));
+    const pre = await previewHandler(store)(new Request("http://x/pages/preview/retro@1/_k/board.svg"));
     expect(pre.headers.get("content-security-policy")).toBe(PREVIEW_CSP);
     const { files } = store.files("retro")!;
     const view = (await whiteboard.viewData!({ store, files, readFile: async (p) => (files[p] ? store.objects.get(files[p]!.sha) : null) })) as Placed;
@@ -206,7 +206,7 @@ describe("publishing and serving", () => {
   });
 
   test("the agent is told what a whiteboard is", () => {
-    const m = editorMessage({ name: "retro", version: 2, url: "u", kind: whiteboard }, "move it", [], { workDir: "/w", cli: "cli.ts", first: true });
+    const m = editorMessage({ name: "retro", version: 2, url: "u", kind: whiteboard }, "move it", [], { workDir: "/w", publish: "space pages publish", first: true });
     expect(m).toContain("This page is a whiteboard");
     expect(m).toContain("board.json");
   });

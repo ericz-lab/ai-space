@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { join, relative } from "node:path";
-import { adminFallback, PREVIEW_CSP } from "../../api.ts";
+import { previewHandler, PREVIEW_CSP } from "../../api.ts";
 import { cleanChips } from "../../chat.ts";
 import type { PageError } from "../../errors.ts";
 import { describeChips, editorMessage } from "../../prompt.ts";
@@ -99,10 +99,10 @@ describe("slide decks", () => {
     expect((await h(new Request("http://x/p/talk/_k/slide/nope"))).status).toBe(404);
     expect((await h(new Request("http://x/p/talk/_k/other"))).status).toBe(404);
     // The app's preview: the same deck, sandboxed; the slides get the overlay.
-    const admin = adminFallback(store);
-    const pre = await admin(new Request("http://x/preview/talk@1/"));
+    const admin = previewHandler(store);
+    const pre = await admin(new Request("http://x/pages/preview/talk@1/"));
     expect(pre.headers.get("content-security-policy")).toBe(PREVIEW_CSP);
-    expect(await (await admin(new Request("http://x/preview/talk@1/slides/cover.html"))).text()).toContain("/_wpages/overlay.js");
+    expect(await (await admin(new Request("http://x/pages/preview/talk@1/slides/cover.html"))).text()).toContain("/pages/overlay.js");
     const view = await slides.viewData!({ store, files: store.files("talk")!.files, readFile: async (p) => store.objects.get(store.files("talk")!.files[p]!.sha) });
     expect((view as { slides: unknown[] }).slides.length).toBe(8);
   });
@@ -115,7 +115,7 @@ describe("slide decks", () => {
     const d = describeChips([el!, whole!], slides.partNoun);
     expect(d).toContain('on the slide "Six months later" (id `results`, file slides/results.html)');
     expect(d).toContain('The whole slide "Shipping small" (id `cover`, file slides/cover.html)');
-    const m = editorMessage({ name: "talk", version: 2, url: "u", kind: slides }, "fewer rows", [el!], { workDir: "/w", cli: "cli.ts", first: true });
+    const m = editorMessage({ name: "talk", version: 2, url: "u", kind: slides }, "fewer rows", [el!], { workDir: "/w", publish: "space pages publish", first: true });
     expect(m).toContain("deck.json and the slide files");
     expect(m).toContain("This page is a slide deck");
   });

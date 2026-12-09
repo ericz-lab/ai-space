@@ -4,7 +4,7 @@
  * port answers the page's root with the player (web/kinds/motion/public.ts) and each scene alone,
  * on the film's clock, at `_k/scene/<id>`; the app's viewer is web/kinds/motion/index.ts.
  */
-import { injectOverlay } from "../../overlay.ts";
+import { injectOverlay, OVERLAY_PATH } from "../../overlay.ts";
 import type { Kind } from "../types.ts";
 import { FILM_FILE, parseFilm, timeline, type Timed } from "./format.ts";
 import { sceneHtml } from "./runtime.ts";
@@ -63,7 +63,7 @@ export const motion: Kind = {
     if (!scene) return null;
     const bytes = await ctx.readFile(scene.file);
     if (!bytes) return ctx.notice(502, "This scene cannot be shown right now", "这个场景暂时显示不了");
-    const html = sceneHtml(new TextDecoder().decode(bytes), scene.file, { ...scene, width: film!.width, height: film!.height }, ctx.preview ? (h) => injectOverlay(h, "/_wpages/overlay.js") : undefined);
+    const html = sceneHtml(new TextDecoder().decode(bytes), scene.file, { ...scene, width: film!.width, height: film!.height }, ctx.preview ? (h) => injectOverlay(h, OVERLAY_PATH) : undefined);
     return ctx.send(html, "text/html; charset=utf-8");
   },
   agentNote:

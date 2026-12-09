@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { adminFallback, PREVIEW_CSP } from "../../api.ts";
+import { previewHandler, PREVIEW_CSP } from "../../api.ts";
 import { cleanChips } from "../../chat.ts";
 import type { PageError } from "../../errors.ts";
 import { describeChips, editorMessage } from "../../prompt.ts";
@@ -186,7 +186,7 @@ describe("publishing and serving", () => {
     expect((await h(new Request("http://x/p/plan/_k/other"))).status).toBe(404);
     expect(await (await h(new Request("http://x/p/plan/a.md"))).text()).toContain("# A");
     // The app's preview: the same reader, sandboxed.
-    const pre = await adminFallback(store)(new Request("http://x/preview/plan@1/"));
+    const pre = await previewHandler(store)(new Request("http://x/pages/preview/plan@1/"));
     expect(pre.headers.get("content-security-policy")).toBe(PREVIEW_CSP);
   });
 
@@ -209,7 +209,7 @@ describe("publishing and serving", () => {
     expect(d).toContain('on the tab "Plan" (id `plan`, file tabs/plan.md)');
     expect(d).toContain('under "Plan › Budget"');
     expect(d).toContain('The words "120k" in it. The paragraph: "Rent is 120k per quarter."');
-    const m = editorMessage({ name: "p", version: 2, url: "u", kind: docs }, "make it 130k", [c!], { workDir: "/w", cli: "cli.ts", first: true });
+    const m = editorMessage({ name: "p", version: 2, url: "u", kind: docs }, "make it 130k", [c!], { workDir: "/w", publish: "space pages publish", first: true });
     expect(m).toContain("doc.json and the tabs' Markdown files");
     expect(m).toContain("This page is a document");
   });

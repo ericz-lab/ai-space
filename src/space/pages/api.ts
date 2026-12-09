@@ -1,18 +1,25 @@
 /**
- * The app port: API, the sandboxed preview with the selection overlay, and the conversation about
- * each page. Bound to loopback; a browser write from another origin, a sandboxed preview
- * (`Origin: null`) included, is refused. Errors are codes (errors.ts).
+ * Pages' routes on the Server's own port (docs/pages.md#routes): the API, the sandboxed preview with
+ * the selection overlay, and the conversation about each page. A browser write from another origin,
+ * a sandboxed preview (`Origin: null`) included, is refused here as well as by the Server's own
+ * guard. Errors are codes (errors.ts).
  */
 import { messageView, threadView, type Conversations, type LiveEvent } from "./chat.ts";
+import { isAbsolute, join } from "node:path";
 import { siteUrl, type Config } from "./config.ts";
+import { exportVersion } from "./export.ts";
+import { importWpages } from "./import.ts";
 import { PageError } from "./errors.ts";
 import { kindById } from "./kinds/index.ts";
 import type { Warning } from "./kinds/types.ts";
 import { cleanOrigin } from "./origin.ts";
-import { injectOverlay, OVERLAY_JS } from "./overlay.ts";
-import { BASE_HEADERS, notFound, rescue, resolve, serveFile, serveKindPath } from "./sites.ts";
+import { injectOverlay, OVERLAY_JS, OVERLAY_PATH } from "./overlay.ts";
+import { BASE_HEADERS, notFound, resolve, serveFile, serveKindPath } from "./sites.ts";
 import type { Site, Store, Upload, Visibility } from "./store.ts";
 import { isZip, readZip, ZipError } from "./zip.ts";
+
+/** A JSON body that is an object, else null (the route answers bad_request). */
+const jsonObject = (raw: unknown): Record<string, unknown> | null => (raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null);
 
 type Req = Request & { params: Record<string, string> };
 type Handler = (req: Req) => Promise<Response> | Response;
@@ -97,9 +104,10 @@ export function refuseCrossOrigin(req: Request): PageError | null {
   return new PageError("cross_origin", 403);
 }
 
-export type Deps = { store: Store; config: Config; chat: Conversations; heartbeatMs?: number };
+/** `wpagesData`: the wpages app's data directory, where `space pages import wpages` reads by default. */
+export type Deps = { store: Store; config: Config; chat: Conversations; heartbeatMs?: number; wpagesData?: string };
 
-export function apiRoutes({ store, config, chat, heartbeatMs = 25_000 }: Deps): Record<string, Handler | Record<string, Handler>> {
+export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesData }: Deps): Record<string, Handler | Record<string, Handler>> {
   const limits = { maxBytes: config.maxSiteBytes, maxFiles: config.maxFiles };
   const wrap = (h: Handler): Handler => async (req) => {
     try {
@@ -170,24 +178,26 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000 }: Deps): 
   };
 
   return {
-    "/api/config": wrap(() =>
+    "/api/pages/config": wrap(() =>
       json({
         ok: true,
         mode: config.domain ? "subdomain" : "path",
         domain: config.domain,
         example: siteUrl(config, "name"),
         maxSiteBytes: config.maxSiteBytes,
+        port: config.sitePort,
+        workDir: config.workDir,
         space: chat.available,
       })),
-    "/api/sites": {
+    "/api/pages/sites": {
       GET: wrap(() => json({ ok: true, sites: store.list().map((s) => view(s, config)) })),
       POST: wrap((req) => publish(req)),
     },
-    "/api/sites/:name": {
+    "/api/pages/sites/:name": {
       GET: wrap((req) => json({ ok: true, site: view(must(req.params.name!), config) })),
       PUT: wrap((req) => publish(req, req.params.name!)),
       PATCH: wrap(async (req) => {
-        const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+        const b = jsonObject(await req.json().catch(() => null));
         if (!b || typeof b !== "object") throw new PageError("bad_request", 400, "JSON object");
         const site = store.update(req.params.name!, {
           visibility: visibility(b.visibility as string | undefined),
@@ -202,13 +212,13 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000 }: Deps): 
         return json({ ok: true });
       }),
     },
-    "/api/sites/:name/versions": {
+    "/api/pages/sites/:name/versions": {
       GET: wrap((req) => {
         const versions = store.versions(req.params.name!);
         return json({ ok: true, versions: versions.map((v) => ({ ...v, createdAt: new Date(v.createdAt).toISOString() })) });
       }),
     },
-    "/api/sites/:name/chat": {
+    "/api/pages/sites/:name/chat": {
       GET: wrap((req) => {
         const name = req.params.name!;
         must(name);
@@ -217,24 +227,24 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000 }: Deps): 
       POST: wrap(async (req) => {
         const name = req.params.name!;
         must(name);
-        const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+        const b = jsonObject(await req.json().catch(() => null));
         if (!b || typeof b !== "object") throw new PageError("bad_request", 400, "JSON object");
         const m = await chat.send(name, { text: b.text, chips: b.chips, thread: b.thread, page: b.page });
         return json({ ok: true, message: messageView(m) }, 202);
       }),
     },
-    "/api/sites/:name/chat/stop": {
+    "/api/pages/sites/:name/chat/stop": {
       POST: wrap(async (req) => {
         must(req.params.name!);
         const m = await chat.stop(req.params.name!);
         return json({ ok: true, stopped: !!m });
       }),
     },
-    "/api/sites/:name/threads/:id": {
+    "/api/pages/sites/:name/threads/:id": {
       PATCH: wrap(async (req) => {
         const name = req.params.name!;
         must(name);
-        const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+        const b = jsonObject(await req.json().catch(() => null));
         if (!b || typeof b.resolved !== "boolean") throw new PageError("bad_request", 400, "{ resolved: boolean }");
         return json({ ok: true, thread: threadView(chat.resolve(name, Number(req.params.id), b.resolved)) });
       }),
@@ -246,7 +256,7 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000 }: Deps): 
       }),
     },
     // What the viewer needs to show a version of this page's kind (`data` is the kind's; null for a plain page).
-    "/api/sites/:name/view": {
+    "/api/pages/sites/:name/view": {
       GET: wrap(async (req) => {
         must(req.params.name!);
         const v = new URL(req.url).searchParams.get("v");
@@ -258,29 +268,60 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000 }: Deps): 
         return json({ ok: true, version: found.num, kind: kind.id, data: kind.viewData ? await kind.viewData({ store, files: found.files, readFile }) : null });
       }),
     },
-    "/api/sites/:name/live": {
+    // A version's files as a folder: the working copy under the work directory by default (docs/pages.md#working-copies).
+    "/api/pages/sites/:name/export": {
+      POST: wrap(async (req) => {
+        const name = req.params.name!;
+        must(name);
+        const b = (await req.json().catch(() => ({}))) as unknown;
+        const f = b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>) : {};
+        if (f.version !== undefined && (typeof f.version !== "number" || !Number.isInteger(f.version))) throw new PageError("bad_request", 400, "version: an integer");
+        if (f.to !== undefined && (typeof f.to !== "string" || !isAbsolute(f.to))) throw new PageError("bad_request", 400, "to: an absolute path");
+        const dir = typeof f.to === "string" ? f.to : join(config.workDir, name);
+        const r = await exportVersion(store, name, dir, typeof f.version === "number" ? f.version : undefined);
+        return json({ ok: true, dir, ...r });
+      }),
+    },
+    // `space pages import wpages`: the app's pages into these tables (import.ts); `from` is a path on this machine.
+    "/api/pages/import": {
+      POST: wrap(async (req) => {
+        const b = (await req.json().catch(() => ({}))) as unknown;
+        const f = b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>) : {};
+        if (f.app !== "wpages") throw new PageError("bad_request", 400, "app: wpages is the only source");
+        if (f.from !== undefined && (typeof f.from !== "string" || !isAbsolute(f.from))) throw new PageError("bad_request", 400, "from: an absolute path");
+        const from = typeof f.from === "string" ? f.from : wpagesData;
+        if (!from) throw new PageError("bad_request", 400, "from: the app's data directory");
+        const report = await importWpages({ store, config, from, dryRun: f.dryRun === true });
+        if (!report.dryRun) gcLater();
+        return json({ ok: true, report });
+      }),
+    },
+    "/api/pages/sites/:name/live": {
       GET: wrap((req) => {
         must(req.params.name!);
         return live(req.params.name!);
       }),
     },
-    "/_wpages/overlay.js": () =>
+    [`${PREVIEW_BASE}/*`]: previewHandler(store),
+    [OVERLAY_PATH]: () =>
       new Response(OVERLAY_JS, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" } }),
   };
 }
 
+/** Where the viewer's preview and its overlay are served, on the Server's own port. */
+export const PREVIEW_BASE = "/pages/preview";
+
 /**
- * The viewer's preview: `/preview/<name>@<version>/<path>`, any version, with the selection
+ * The viewer's preview: `/pages/preview/<name>@<version>/<path>`, any version, with the selection
  * overlay in every HTML file. The response is sandboxed into an opaque origin, so the page's own
- * scripts cannot use the app's API. The pages port never gets the overlay.
+ * scripts cannot use the Server's API. The pages listener never gets the overlay.
  */
-const PREVIEW = /^\/preview\/([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)@(\d+)(\/.*)?$/;
-const PREVIEW_PREFIX = /^\/preview\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?@\d+\//;
+const PREVIEW = /^\/pages\/preview\/([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)@(\d+)(\/.*)?$/;
 export const PREVIEW_CSP = "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads";
 
 /**
  * A sandboxed document is an opaque origin and sends no Referer, so the rescue that serves a
- * page's root-relative links (`/style.css`) on the pages port cannot work in the preview. The
+ * page's root-relative links (`/style.css`) on the pages listener cannot work in the preview. The
  * preview rewrites them in HTML attributes and CSS `url()` instead. Links built by scripts at run
  * time are not rewritten.
  */
@@ -290,34 +331,29 @@ export function rootLinks(text: string, prefix: string): string {
     .replace(/(url\(\s*["']?)\/(?![/\\])/gi, `$1${prefix}/`);
 }
 
-export function adminFallback(store: Store) {
+/** `GET /pages/preview/*`: a version of a page as the viewer frames it. */
+export function previewHandler(store: Store) {
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
     const method = req.method;
     const m = PREVIEW.exec(url.pathname);
-    if (m && (method === "GET" || method === "HEAD")) {
-      const [, name, num, rest] = m;
-      if (rest === undefined) return new Response(null, { status: 301, headers: { location: `${url.pathname}/${url.search}` } });
-      const found = store.files(name!, Number(num));
-      if (!found) return notFound(method);
-      const own = await serveKindPath(store, found.site, found.files, req, rest, true, { "content-security-policy": PREVIEW_CSP, "x-robots-tag": "noindex" });
-      if (own) return own;
-      const hit = resolve(found.files, found.site, rest);
-      if (!hit) return notFound(method);
-      if ("redirect" in hit) return new Response(null, { status: 301, headers: { ...BASE_HEADERS, location: `/preview/${name}@${num}${hit.redirect}${url.search}` } });
-      return serveFile({
-        store, site: found.site, files: found.files, file: hit.file, status: hit.status, req,
-        headers: { "content-security-policy": PREVIEW_CSP, "cache-control": "no-cache", "x-robots-tag": "noindex" },
-        rewrite: (text, kind) => {
-          const fixed = rootLinks(text, `/preview/${name}@${num}`);
-          return kind === "html" ? injectOverlay(fixed, "/_wpages/overlay.js") : fixed;
-        },
-      });
-    }
-    if (method === "GET" || method === "HEAD") {
-      const to = rescue(req, PREVIEW_PREFIX);
-      if (to) return new Response(null, { status: 307, headers: { ...BASE_HEADERS, location: to } });
-    }
-    return fail(new PageError("not_found", 404));
+    if (!m || (method !== "GET" && method !== "HEAD")) return notFound(method);
+    const [, name, num, rest] = m;
+    if (rest === undefined) return new Response(null, { status: 301, headers: { location: `${url.pathname}/${url.search}` } });
+    const found = store.files(name!, Number(num));
+    if (!found) return notFound(method);
+    const own = await serveKindPath(store, found.site, found.files, req, rest, true, { "content-security-policy": PREVIEW_CSP, "x-robots-tag": "noindex" });
+    if (own) return own;
+    const hit = resolve(found.files, found.site, rest);
+    if (!hit) return notFound(method);
+    if ("redirect" in hit) return new Response(null, { status: 301, headers: { ...BASE_HEADERS, location: `${PREVIEW_BASE}/${name}@${num}${hit.redirect}${url.search}` } });
+    return serveFile({
+      store, site: found.site, files: found.files, file: hit.file, status: hit.status, req,
+      headers: { "content-security-policy": PREVIEW_CSP, "cache-control": "no-cache", "x-robots-tag": "noindex" },
+      rewrite: (text, kind) => {
+        const fixed = rootLinks(text, `${PREVIEW_BASE}/${name}@${num}`);
+        return kind === "html" ? injectOverlay(fixed, OVERLAY_PATH) : fixed;
+      },
+    });
   };
 }
