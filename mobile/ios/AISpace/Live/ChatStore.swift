@@ -607,6 +607,8 @@ final class ChatStore: ObservableObject {
                 show()
             }) { line in
                 reply.apply(line)
+                // A new conversation is named by its first events: watch news of it counts from then on.
+                if thread == self.conversation, self.sessionID == nil, let sid = reply.sessionID { self.sessionID = sid }
                 if let more = ShownChatCard.event(line) { cards += more }
                 ChatRows.track(line, in: &asks)
                 show()

@@ -19,24 +19,24 @@ private final class ChatScript {
 
     func store(base: String = "/api/agents/notes/writer", defaults: UserDefaults) -> ChatStore {
         ChatStore(api: SpaceAPI(base: URL(string: "http://127.0.0.1:9")!, cookies: { [] }), base: base, space: "S", defaults: defaults,
-                  fetch: { [unowned self] path in
-                      guard let text = reads[path] else { throw URLError(.fileDoesNotExist) }
+                  fetch: { path in
+                      guard let text = self.reads[path] else { throw URLError(.fileDoesNotExist) }
                       return Data(text.utf8)
                   },
-                  call: { [unowned self] method, path, body in
-                      calls.append((method, path, body))
-                      if failCalls.contains(path) { throw SpaceAPIError.http(409, "refused") }
-                      return Data((callAnswer[path] ?? "{}").utf8)
+                  call: { method, path, body in
+                      self.calls.append((method, path, body))
+                      if self.failCalls.contains(path) { throw SpaceAPIError.http(409, "refused") }
+                      return Data((self.callAnswer[path] ?? "{}").utf8)
                   },
-                  stream: { [unowned self] method, path, body in
-                      opened.append((method, path, body))
+                  stream: { method, path, body in
+                      self.opened.append((method, path, body))
                       if path.hasSuffix("/watch") {
-                          let frames = watch
-                          watch = []
+                          let frames = self.watch
+                          self.watch = []
                           return (nil, Self.lines(frames, numbered: false))
                       }
                       let key = method == "POST" ? path : path
-                      return (method == "POST" ? "new" : nil, Self.lines(events[key] ?? [], numbered: true))
+                      return (method == "POST" ? "new" : nil, Self.lines(self.events[key] ?? [], numbered: true))
                   },
                   sleep: { _ in try await Task.sleep(nanoseconds: 50_000_000) })
     }
@@ -196,5 +196,21 @@ struct ChatStoreFollowTests {
         #expect(sent == ["/api/delegations/7/stop"] && !d.stopping)
         await d.watch()
         #expect(d.delegation?.ended == true)
+    }
+}
+
+@MainActor
+struct ChatStoreFirstTurnTests {
+    @Test func newsDuringTheFirstTurnOfANewChatIsKept() async {
+        let s = ChatScript()
+        s.events["/api/agents/notes/writer/chat"] = [#"{"type":"system","subtype":"init","session_id":"s9"}"#, #"{"type":"assistant","message":{"content":[{"type":"text","text":"started"}]}}"#]
+        s.events["/api/agents/notes/writer/runs/new/events?after=2"] = []
+        s.events["/api/agents/notes/writer/runs/bg/events?after=0"] = [#"{"type":"assistant","message":{"content":[{"type":"text","text":"woke 1"}]}}"#, #"{"type":"done"}"#]
+        let chat = s.store(defaults: UserDefaults(suiteName: "first-\(UUID().uuidString)")!)
+        chat.send(text: "bg:1")
+        for _ in 0..<100 where chat.sessionID == nil { try? await Task.sleep(nanoseconds: 10_000_000) }
+        #expect(chat.sessionID == "s9")
+        await chat.take(.run(ChatRun(id: "bg", agent: "notes/writer", message: "", status: "running", startedAt: 2, lastSeq: 0, sessionId: "s9", trigger: "background")))
+        #expect(chat.isRunning)
     }
 }

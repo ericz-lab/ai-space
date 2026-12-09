@@ -142,8 +142,11 @@ struct ChatPage: View {
                     .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.bottom, 6)
             }
             if !store.images.isEmpty { attachments }
-            options
-            composer
+            VStack(spacing: 0) {
+                options
+                composer
+            }
+            .overlay(alignment: .top) { Theme.hairline.frame(height: 1) }
         }
         .background {
             ZStack {
@@ -249,8 +252,7 @@ struct ChatPage: View {
             .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall, style: .continuous).strokeBorder(Theme.glassBorder))
             ChatSendButton(enabled: store.canSend && reading == 0 && !agent.isOffline) { store.send() }
         }
-        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
-        .overlay(alignment: .top) { Theme.hairline.frame(height: 1) }
+        .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 10)
     }
 
     /// The next turn's model and permission, as the panel's chat picks them (the Orders composer's
@@ -300,7 +302,7 @@ struct ChatPage: View {
                 Text(verbatim: e).font(.caption2).foregroundStyle(Theme.danger).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, 14).padding(.top, 8)
+        .padding(.horizontal, 14).padding(.top, 10)
     }
 
     /// The conversation's background jobs: a count while some run, the list under it.
@@ -1191,6 +1193,14 @@ struct ChatDelegationPage: View {
                 guard phase == .active else { return }
                 await store.watch()
             }
+            #if DEBUG
+            .task {
+                guard DebugScript.stopDelegationOnOpen else { return }
+                for _ in 0..<300 where store.delegation.map({ !$0.ended }) != true { try? await Task.sleep(nanoseconds: 100_000_000) }
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                await store.stop()
+            }
+            #endif
         }
     }
 }
