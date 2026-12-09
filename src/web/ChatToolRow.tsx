@@ -3,7 +3,7 @@ import { allCommands, toolSummary, toolVariant, type ChatJob, type ChatStep, typ
 import { useLang } from "./i18n.ts";
 
 /** Line glyphs on a 16px grid, drawn in the row's text color (after DeepSeek Harness's tool rows). */
-const GLYPHS: Record<ToolVariant | "chevron" | "shield" | "question" | "history" | "compose" | "popout" | "stop" | "send" | "down" | "attach" | "notice" | "plus" | "close" | "gear" | "check" | "board" | "topics" | "calendar" | "rail" | "queue" | "keyboard" | "back" | "refresh" | "group" | "branch", ReactNode> = {
+const GLYPHS: Record<ToolVariant | "chevron" | "shield" | "question" | "history" | "compose" | "popout" | "stop" | "send" | "down" | "attach" | "notice" | "plus" | "close" | "gear" | "check" | "board" | "topics" | "calendar" | "rail" | "queue" | "keyboard" | "back" | "refresh" | "group" | "branch" | "fork", ReactNode> = {
   notice: <><circle cx="8" cy="8" r="1.8" /><path d="M5 5A4.2 4.2 0 0 0 5 11" /><path d="M11 5A4.2 4.2 0 0 1 11 11" /><path d="M2.8 2.8A7.3 7.3 0 0 0 2.8 13.2" /><path d="M13.2 2.8A7.3 7.3 0 0 1 13.2 13.2" /></>,
   bash: <><path d="M3 4L7 8L3 12" /><path d="M9 12H13" /></>,
   read: <><path d="M4.9 5.9H11.1" /><path d="M4.9 9H8.3" /><rect x="2.5" y="1.8" width="11" height="12.4" rx="1.2" /></>,
@@ -39,6 +39,7 @@ const GLYPHS: Record<ToolVariant | "chevron" | "shield" | "question" | "history"
   refresh: <><path d="M13.2 8A5.2 5.2 0 1 1 11.6 4.3" /><path d="M11.9 1.9V4.6H9.2" /></>,
   group: <><circle cx="6" cy="5.6" r="2.4" /><path d="M1.8 13.4C1.8 11 3.7 9.4 6 9.4S10.2 11 10.2 13.4" /><path d="M10.4 3.4C11.7 3.6 12.6 4.6 12.6 5.8S11.7 8 10.4 8.2" /><path d="M11.8 9.8C13.3 10.3 14.2 11.6 14.2 13.4" /></>,
   branch: <><circle cx="4.5" cy="3.5" r="1.6" /><circle cx="4.5" cy="12.5" r="1.6" /><circle cx="11.5" cy="5.5" r="1.6" /><path d="M4.5 5.1V10.9" /><path d="M11.5 7.1C11.5 9.6 9.4 10.4 4.5 10.9" /></>,
+  fork: <><circle cx="4.5" cy="3.2" r="1.6" /><circle cx="4.5" cy="12.8" r="1.6" /><circle cx="11.5" cy="3.2" r="1.6" /><path d="M4.5 4.8V11.2" /><path d="M11.5 4.8V6.4C11.5 8.2 10.1 9.2 8.3 9.2H6.6C5.4 9.2 4.5 10 4.5 11.2" /></>,
   shield: <><path d="M6.8 2.1C7.7 1.8 8.7 1.8 9.6 2.1L14.1 3.8V7.1C14.1 11.6 10.8 13.6 8.2 14.6C5.6 13.6 2.3 11.6 2.3 7.1V3.8L6.8 2.1Z" /><path d="M8.2 5.5V8.6" /><path d="M8.2 10.6V10.7" /></>,
 };
 export const Glyph = ({ name, className, size = 14, weight = 1.1 }: { name: keyof typeof GLYPHS; className?: string; size?: number; weight?: number }) =>

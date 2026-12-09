@@ -74,12 +74,14 @@ const ADDED: [table: string, column: string, decl: string][] = [
   ["orders", "topic_settings", "TEXT"],
   ["order_topics", "kind", "TEXT"],
   ["order_topics", "group_lead", "TEXT"],
+  ["order_topics", "forked_from", "INTEGER"],
+  ["order_topics", "fork_session", "TEXT"],
 ];
 
 /** The lead a topic without `agent` has. */
 const DIRECTOR = "space/director";
 
-type TopicRow = { id: number; title: string; session_id: string | null; run_id: string | null; created_at: number; last_active_at: number; state: string; summary: string; archived: number; model: string | null; agent: string | null; mode: string | null; effort: string | null; kind: string | null; group_lead: string | null };
+type TopicRow = { id: number; title: string; session_id: string | null; run_id: string | null; created_at: number; last_active_at: number; state: string; summary: string; archived: number; model: string | null; agent: string | null; mode: string | null; effort: string | null; kind: string | null; group_lead: string | null; forked_from: number | null; fork_session: string | null };
 
 /** The rows that are topics: every row but a group's (docs/orders.md#groups), whose `kind` is `group`. */
 const IS_TOPIC = "(kind IS NULL OR kind != 'group')";
@@ -214,6 +216,21 @@ export class OrdersStore {
     return topicOf(this.db.query<TopicRow, [string, number, number, string | null]>("INSERT INTO order_topics (title, created_at, last_active_at, state, agent) VALUES (?, ?, ?, 'working', ?) RETURNING *").get(title, now, now, lead)!);
   }
 
+  /**
+   * A new topic forked from `from` (docs/sessions.md#forking-a-topic): its lead, model, mode and effort,
+   * and the session its first turn forks; titled `title`, `done` until an order reaches it.
+   */
+  forkTopic(from: Topic, title: string): Topic {
+    const now = this.now();
+    return topicOf(
+      this.db
+        .query<TopicRow, [string, number, number, string | null, string | null, string | null, string | null, number, string | null]>(
+          "INSERT INTO order_topics (title, created_at, last_active_at, state, agent, model, mode, effort, forked_from, fork_session) VALUES (?, ?, ?, 'done', ?, ?, ?, ?, ?, ?) RETURNING *",
+        )
+        .get(title, now, now, from.agent, from.model, from.mode, from.effort, from.id, from.sessionId)!,
+    );
+  }
+
   topic(id: number): Topic | undefined {
     const row = this.db.query<TopicRow, [number]>("SELECT * FROM order_topics WHERE id = ?").get(id);
     return row ? topicOf(row) : undefined;
@@ -260,8 +277,8 @@ export class OrdersStore {
   pinnedSessions(agent?: string): string[] {
     const groups = this.groups.pinnedSessions(agent);
     const rows = agent === undefined
-      ? this.db.query<{ session_id: string }, []>("SELECT session_id FROM order_topics WHERE archived = 0 AND session_id IS NOT NULL").all()
-      : this.db.query<{ session_id: string }, [string]>("SELECT session_id FROM order_topics WHERE archived = 0 AND session_id IS NOT NULL AND COALESCE(agent, 'space/director') = ?").all(agent);
+      ? this.db.query<{ session_id: string }, []>("SELECT DISTINCT COALESCE(session_id, fork_session) AS session_id FROM order_topics WHERE archived = 0 AND COALESCE(session_id, fork_session) IS NOT NULL").all()
+      : this.db.query<{ session_id: string }, [string]>("SELECT DISTINCT COALESCE(session_id, fork_session) AS session_id FROM order_topics WHERE archived = 0 AND COALESCE(session_id, fork_session) IS NOT NULL AND COALESCE(agent, 'space/director') = ?").all(agent);
     return [...rows.map((r) => r.session_id), ...groups];
   }
 
@@ -388,6 +405,8 @@ function topicOf(r: TopicRow): Topic {
     archived: r.archived === 1,
     model: r.model ?? null,
     kind: r.kind === "group" ? "group" : "topic",
+    forkedFrom: r.forked_from ?? null,
+    forkSession: r.fork_session ?? null,
     ...(r.kind === "group" ? { groupLead: r.group_lead ?? "" } : {}),
   };
 }

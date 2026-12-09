@@ -29,7 +29,7 @@ export type RunInfo = {
   id: string;
   /** `<app>/<agent>` on this space. */
   agent: string;
-  /** The session the turn resumed, if any. */
+  /** The session the turn resumed, if any; null for a new conversation and for a fork (docs/sessions.md#fork). */
   sessionId: string | null;
   /** The session the runtime reported for this turn. */
   sid: string | null;
@@ -193,7 +193,8 @@ export class RunRegistry {
   /** Start a turn on `runtime`. Throws RunBusyError when the conversation already has a turn running, RunClosedError while shutting down. */
   start(spec: StartRun): RunInfo {
     if (this.closing) throw new RunClosedError("ai-space is shutting down; try again in a moment");
-    const sessionId = spec.turn.sessionId ?? null;
+    // A fork's turn is a new conversation's: the session it copies is not the one it runs on, and may run meanwhile.
+    const sessionId = spec.turn.fork ? null : spec.turn.sessionId ?? null;
     if (sessionId) {
       for (const r of this.live.values()) {
         if (r.info.status === "running" && r.info.agent === spec.agent && (r.info.sessionId === sessionId || r.info.sid === sessionId)) {

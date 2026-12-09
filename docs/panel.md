@@ -142,6 +142,8 @@ Making a pack is the `space:app-icons` skill's job: the operator describes a sty
 
 Every client (the panel, the Mac, the iPhone and Android) sends `interactive: true`: on Claude Code, Codex and DeepSeek Harness the turn then runs in a process kept for the conversation ([runtimes.md](runtimes.md#live-chat)), and two things change. An action the tier does not cover is no longer refused: the reply shows an approval card (what the agent wants to run or edit, and why), and the agent waits for Allow or Deny; the default tier reads "ask before changes". And a message sent while the reply is being written goes into that turn where the runtime takes one (Claude Code and Codex): it shows under the reply as waiting, then as the person's line once the agent has read it (after its current step). When the turn cannot take it (a runtime without live chat or without steering, or the turn just ended), the client queues it as the next message, as before.
 
+A conversation can be forked (the Fork button in the chat's head: the next message goes on from a copy, the original stays), and the box above the session list searches every agent's sessions and opens one at the message found ([sessions.md](sessions.md)).
+
 What an app agent's tools did this turn shows under the reply as cards (an app's CLI prints `::space-card` lines; ai-space takes them out of the tool output and checks them), with an Undo while the reply is the conversation's latest: [chat-cards.md](chat-cards.md).
 
 ### Built-in pages
@@ -411,7 +413,8 @@ The panel probes `GET 127.0.0.1:<port><service.health>` (two-second timeout), ca
 | `GET`/`POST /api/delegations`, `GET /api/delegations/:id`, `POST …/:id/steer`, `…/:id/stop` | delegations: started and added to by a Director turn's run token only; read and stopped by the owner too ([orders.md](orders.md#phase-2-as-built)) |
 | `POST /api/agents/:app/:agent/chat` | one chat turn as a background run, SSE |
 | `GET /api/agents/runs`, `GET /api/agents/:app/:agent/runs[/:id[/events]]`, `POST /api/agents/:app/:agent/runs/:id/stop`, `…/steer`, `…/approvals/:rid` | chat runs: list, one, replay and follow, stop, add a message, answer an approval ([Background runs](#background-runs)) |
-| `GET /api/agents/:app/:agent/sessions[/:sid]` | recent sessions, restored transcript |
+| `GET /api/agents/:app/:agent/sessions[/:sid]` | recent sessions (each with its fork `parent` and whether it is `forkable`), restored transcript |
+| `GET /api/sessions/search?q=` | messages of every agent's sessions holding the words, with where they are ([sessions.md](sessions.md#search)) |
 | `POST /api/agents/cards/state`, `POST /api/agents/cards/action` | a chat card's current items and its Undo ([chat-cards.md](chat-cards.md)) |
 | `GET /api/inbox`, `POST /api/inbox/mark`, `POST /api/inbox/read-all` | the inbox: threads with read and done state, and changing it ([notify.md](notify.md#inbox)) |
 | `GET /api/inbox/thread`, `POST /api/inbox/reply`, `POST /api/inbox/answer`, `POST /api/inbox/action` | a thread's reply target, a reply, an answer to what it waits on, a declared action ([notify.md](notify.md#replying-from-the-inbox)) |

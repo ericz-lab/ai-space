@@ -10,7 +10,8 @@ import type { Card } from "../space/agents/cards.ts";
 import { browserZone } from "./shortcuts.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AgentGroup, conversationTabs, groupAgents, groupKeyOf, groupOf, preferredMachine, rememberMachine } from "./agent-groups.ts";
-import { agentBase, type AgentInfo, type AppInfo, type ChatSession, getJson, isImgIcon, relTime, sendJson, type ChatRun, type MachineInventory } from "./api.ts";
+import { agentBase, type AgentInfo, type AppInfo, type ChatSession, getJson, isImgIcon, relTime, sendJson, type ChatRun, type MachineInventory, type SessionHit } from "./api.ts";
+import { ChatSearch } from "./ChatSearch.tsx";
 import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
 import { chatPermOfTeam, queuedChatTurn, teamMemberOf, teamPermOfChat, type QueuedChatTurn, type TeamPermissionMember } from "./chat-request.ts";
 import { localized, useLang } from "./i18n.ts";
@@ -64,7 +65,8 @@ const toolHint = (input: Record<string, unknown> = {}) => {
 const Ava = ({ icon, fallback = "✨" }: { icon?: string; fallback?: string }) => (isImgIcon(icon) ? <img src={icon} alt="" /> : <>{icon || fallback}</>);
 
 type Msg = { role: "user"; text: string; images?: ChatImage[] } | { role: "ai"; text: string; tools: Tool[]; denied: string[]; steps?: ChatStep[]; note?: string; status?: string | null; live?: boolean; pending?: string[]; historic?: boolean; background?: boolean; cards?: ShownCard[] };
-type Conv = { agent: AgentInfo | null; msgs: Msg[]; sid: string | null; busy: boolean; queued: number; jobs?: ChatJob[] };
+/** `forkOf`: the person chose Fork: the next message starts a fork of this session (docs/sessions.md#fork). */
+type Conv = { agent: AgentInfo | null; msgs: Msg[]; sid: string | null; busy: boolean; queued: number; jobs?: ChatJob[]; forkOf?: string };
 /** A message of a restored transcript; `steps` keeps the assistant's text and tool calls in order. */
 type HistoryMessage = { role: "user"; text: string; images?: ChatImage[] } | { role: "ai"; text: string; tools: Tool[]; steps?: HistoryStep[]; cards?: Card[] };
 const fromHistory = (m: HistoryMessage): Msg => {
@@ -74,6 +76,8 @@ const fromHistory = (m: HistoryMessage): Msg => {
   return { ...rest, denied: [], historic: true, ...(steps?.length ? { steps: historySteps(steps) } : {}), ...(cards?.length ? { cards: cards.map((card, index) => ({ card, index })) } : {}) };
 };
 const EMPTY_CONV: Conv = { agent: null, msgs: [], sid: null, busy: false, queued: 0 };
+/** What a new turn names of its conversation: the session it resumes, or the one it forks. */
+const turnSession = (c: Conv | undefined): { sessionId?: string; fork?: true } => (c?.forkOf ? { sessionId: c.forkOf, fork: true } : { sessionId: c?.sid || undefined });
 /** The turn a conversation is following: its run (once the server named it) and the stream's abort. */
 type Active = { ctrl: AbortController; typer: { target: string }; base: string; runId: string | null; stopRequested: boolean; elsewhere?: boolean };
 /** `attach`: runs the agent started by itself while a turn was being followed, followed next. */
@@ -264,7 +268,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     const previousRuntime = (selectedBaseModel || agent.runtime).split("/")[0];
     const nextRuntime = (value || agent.runtime).split("/")[0];
     if (previousRuntime !== nextRuntime) {
-      patch(key, (v) => ({ ...v, msgs: [], sid: null, jobs: undefined }));
+      patch(key, (v) => ({ ...v, msgs: [], sid: null, jobs: undefined, forkOf: undefined }));
       setHist(null);
     }
     saveBaseChoice(key, value);
@@ -334,7 +338,8 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     const ctrl = new AbortController();
     const active: Active = { ctrl, typer, base: chatBase, runId: source.kind === "attach" ? source.runId : null, stopRequested: false, elsewhere: source.kind === "attach" && !!source.elsewhere };
     runner(turnKey).active = active;
-    const setSid = (sid: string) => patch(turnKey, (v) => ({ ...v, sid }));
+    // The session the runtime names: a fork's own once it has started.
+    const setSid = (sid: string) => patch(turnKey, (v) => ({ ...v, sid, forkOf: undefined }));
     let acc = ""; // finished text of this turn (tool calls split it into several assistant messages)
     let streamed = ""; // delta of the current message
     const parser = new SseParser(); // its lastSeq is the run's last event seen, to reattach after it
@@ -408,7 +413,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
         return fetch(`${chatBase}/chat`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ ...source.turn, sessionId: convsRef.current[turnKey]?.sid || undefined }),
+          body: JSON.stringify({ ...source.turn, ...turnSession(convsRef.current[turnKey]) }),
           signal: ctrl.signal,
         });
       }
@@ -760,7 +765,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
 
   const reset = () => {
     leave(key);
-    patch(key, (v) => ({ ...v, msgs: [], sid: null, jobs: undefined }));
+    patch(key, (v) => ({ ...v, msgs: [], sid: null, jobs: undefined, forkOf: undefined }));
     setHist(null);
     inputRef.current?.focus();
   };
@@ -828,9 +833,9 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     if (run && !runner(key).running) {
       attachedRef.current.add(run.id);
       const background = run.trigger === "background";
-      patch(key, (v) => ({ ...v, sid: s.sid, msgs: [...historyBeforeRun(msgs, run.message), ...(background ? [] : [{ role: "user" as const, text: run.message }])], jobs: undefined }));
+      patch(key, (v) => ({ ...v, sid: s.sid, msgs: [...historyBeforeRun(msgs, run.message), ...(background ? [] : [{ role: "user" as const, text: run.message }])], jobs: undefined, forkOf: undefined }));
       void drain(key, base, { kind: "attach", runId: run.id, background, elsewhere: !background });
-    } else patch(key, (v) => ({ ...v, sid: s.sid, msgs, jobs: undefined }));
+    } else patch(key, (v) => ({ ...v, sid: s.sid, msgs, jobs: undefined, forkOf: undefined }));
     setStick(true);
     inputRef.current?.focus();
   };
@@ -844,6 +849,53 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
       .then((j) => { const s = j.sessions.find((x) => x.sid === session); if (s) void pickSession(s); })
       .catch(() => {});
   }, [session]);
+
+  // A search hit (docs/sessions.md#search): its agent shown, its session opened, its message scrolled to.
+  const [searching, setSearching] = useState(false);
+  const [histSearching, setHistSearching] = useState(false);
+  const pendingHit = useRef<SessionHit | null>(null);
+  const focusRef = useRef<{ sid: string; seq: number } | null>(null);
+  const openHit = async (hit: SessionHit) => {
+    if (hit.agent !== key) {
+      const other = agents.find((a) => a.id === hit.agent && !a.peer);
+      if (!other || !onSwitch) return;
+      pendingHit.current = hit;
+      onSwitch(other);
+      return;
+    }
+    setHist(null);
+    const listed = await getJson<{ sessions: ChatSession[] }>(`${base}/sessions`).then((j) => j.sessions.find((x) => x.sid === hit.sid)).catch(() => undefined);
+    focusRef.current = { sid: hit.sid, seq: hit.seq };
+    await pickSession(listed ?? { sid: hit.sid, title: hit.title, ts: hit.ts, runtime: hit.runtime });
+  };
+  useEffect(() => {
+    const hit = pendingHit.current;
+    if (hit && hit.agent === key) {
+      pendingHit.current = null;
+      void openHit(hit);
+    }
+  }, [key]);
+  useEffect(() => {
+    const focus = focusRef.current;
+    if (!focus || conv.sid !== focus.sid || conv.msgs.length <= focus.seq) return;
+    focusRef.current = null;
+    const el = bodyRef.current?.querySelector<HTMLElement>(`[data-msg="${focus.seq}"]`);
+    if (!el) return;
+    setStick(false);
+    el.scrollIntoView({ block: "center" });
+    el.classList.add("msg-hit");
+    setTimeout(() => el.classList.remove("msg-hit"), 2400);
+  }, [conv.msgs, conv.sid]);
+
+  // Fork (docs/sessions.md#fork): offered on a session whose runtime can fork it; the next message starts the copy.
+  const shownSession = conv.sid ? recent?.find((s) => s.sid === conv.sid) : undefined;
+  const parentSession = shownSession?.parent ? recent?.find((s) => s.sid === shownSession.parent) : undefined;
+  const canFork = Boolean(conv.sid && !conv.busy && shownSession?.forkable);
+  const toggleFork = () => {
+    patch(key, (v) => ({ ...v, forkOf: v.forkOf ? undefined : v.sid ?? undefined }));
+    inputRef.current?.focus();
+  };
+  const sessionLine = conv.forkOf ? t("chat.forkPending") : shownSession?.parent ? t("chat.forkedFrom", { title: parentSession?.title || t("chat.untitled") }) : conv.sid ? t("chat.inSession") : t("chat.newSession");
 
   const tabs = Object.entries(convs);
   // Every agent the sidebar can switch to, once whatever the machines: the catalogue, plus any open
@@ -901,16 +953,18 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
             </div>
           </>
         )}
-        <p className="chat-side-head">{t("chat.recent")}</p>
-        <div className="chat-side-sessions">
+        <ChatSearch agents={agents} current={key} onOpen={(hit) => void openHit(hit)} onActive={setSearching} className="chat-side-search" />
+        {!searching && <p className="chat-side-head">{t("chat.recent")}</p>}
+        {!searching && <div className="chat-side-sessions">
           {recent?.length === 0 && (recentFailed ? <Notice tone="danger" className="hist-empty">{t("chat.sessionsFailed")}</Notice> : <EmptyState small className="hist-empty" title={t("chat.noSessions")} />)}
           {recent?.map((s) => (
             <button key={s.sid} type="button" className={`chat-side-item${s.sid === conv.sid ? " on" : ""}`} aria-current={s.sid === conv.sid ? "page" : undefined} title={s.title || t("chat.untitled")} onClick={() => pickSession(s)}>
+              {s.parent && <span className="chat-side-fork" title={t("chat.forked")} aria-label={t("chat.forked")}><Glyph name="fork" size={12} weight={1.3} /></span>}
               <span className="chat-side-title">{s.title || t("chat.untitled")}</span>
               <span className="hist-time">{relTime(s.ts, lang)}</span>
             </button>
           ))}
-        </div>
+        </div>}
       </nav>
       <div className="chat-main">
         <div className="chat-head">
@@ -921,10 +975,11 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
             {/* The name and the state: side by side, or one above the other on a phone (styles.css). */}
             <span className="chat-name">
               <b title={shown.title}>{shown.title}</b>
-              <span className="chat-sub">{conv.busy ? `${t("chat.thinking")}${conv.queued ? t("chat.queued", { n: conv.queued }) : ""}` : conv.sid ? t("chat.inSession") : t("chat.newSession")}</span>
+              <span className={`chat-sub${conv.forkOf ? " chat-sub-fork" : ""}`}>{conv.busy ? `${t("chat.thinking")}${conv.queued ? t("chat.queued", { n: conv.queued }) : ""}` : sessionLine}</span>
             </span>
             <JobsBadge jobs={conv.jobs ?? []} />
             {conv.busy && <IconButton icon="stop" label={t(stopping[key] ? "chat.stopping" : "chat.interrupt")} disabled={!!stopping[key]} onClick={stop} />}
+            {canFork && <IconButton icon="fork" label={t(conv.forkOf ? "chat.forkCancel" : "chat.fork")} pressed={!!conv.forkOf} onClick={toggleFork} />}
             <IconButton icon="history" className="chat-narrow" label={t("chat.history")} pressed={!!hist} onClick={() => void toggleHist()} />
             <IconButton icon="compose" className="chat-narrow" label={t("chat.newConversation")} onClick={reset} />
             {/* The chat as a page of its own (docs/panel.md#built-in-pages), on this conversation; the floating one closes. */}
@@ -969,8 +1024,9 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
           {member && permError && <p className="chat-perm-warn">{permError}</p>}
           {hist && (
             <div className="chat-hist">
-              {hist.length === 0 && (histFailed ? <Notice tone="danger" className="hist-empty">{t("chat.sessionsFailed")}</Notice> : <EmptyState small className="hist-empty" title={t("chat.noSessions")} />)}
-              {hist.map((s) => (
+              <ChatSearch agents={agents} current={key} onOpen={(hit) => void openHit(hit)} onActive={setHistSearching} className="chat-hist-search" />
+              {!histSearching && hist.length === 0 && (histFailed ? <Notice tone="danger" className="hist-empty">{t("chat.sessionsFailed")}</Notice> : <EmptyState small className="hist-empty" title={t("chat.noSessions")} />)}
+              {!histSearching && hist.map((s) => (
                 <button key={s.sid} className="hist-item" onClick={() => pickSession(s)}>
                   <span className="hist-title">{s.title || t("chat.untitled")}</span>
                   <span className="hist-time">{relTime(s.ts, lang)}</span>
@@ -992,9 +1048,9 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
           )}
           {conv.msgs.map((m, i) => m.role === "user" && parseResultHeader(m.text) ? (
             // A delegation's result delivered into this conversation (docs/orders.md#the-result-comes-back): not a message of the person's.
-            <div key={i} className="msg ai"><DelegationResult text={m.text} /></div>
+            <div key={i} data-msg={i} className="msg ai"><DelegationResult text={m.text} /></div>
           ) : (
-            <div key={i} className={`msg ${m.role}`}>
+            <div key={i} data-msg={i} className={`msg ${m.role}`}>
               {m.role === "ai" ? <>
                 {m.background && <div className="chat-bg-label"><Glyph name="notice" size={12} weight={1.3} />{t("chat.backgroundRun")}</div>}
                 {m.steps?.length ? stepGroups(m.steps).map((step) => Array.isArray(step) ?

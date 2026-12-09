@@ -207,7 +207,8 @@ Chat with agents:
 
 - `runtime.ts` (a run's events as SSE)
 - `runs.ts` (chat turns as background runs: event buffer with sequence numbers, `agent_runs` in space.db, stop, timeout, shutdown)
-- `sessions.ts` (recent sessions, retained skill-intent context, sessions exempt from the retention)
+- `sessions.ts` (recent sessions, retained skill-intent context, sessions exempt from the retention, a fork's parent; docs/sessions.md)
+- `search.ts` (the full-text index of every agent's sessions: `session_messages` and its FTS5 table, fed as turns end and backfilled once; docs/sessions.md#search)
 - `skill-context.ts` (bounded app-owned skill loading)
 - `cards.ts` (chat cards: card lines out of tool results, checked, the tokens of their actions; docs/chat-cards.md)
 - `delegations.ts` (delegation, docs/orders.md#delegation: `delegations` and `delegation_notes`, the run tokens, start, say, stop, following the delegate here or on another machine, result delivery, restart)
@@ -771,6 +772,7 @@ The web UI, bundled by Bun's HTML import:
 - `run-follow.ts` (a run's event stream read and followed, answers posted)
 - `ChatToolRow.tsx` (a tool call as one line with its glyph, opening to its input and output)
 - `chat-request.ts` (captures runtime/model and permissions for each queued turn)
+- `ChatSearch.tsx`, `chat-search.ts` (the chat's search box over every agent's sessions and its marked snippets; docs/sessions.md#search)
 - `Tasks.tsx` (scheduled tasks panel with per-task runtime/tier selection)
 - `Events.tsx` (the bus: catalogue, recent events and their deliveries)
 - `Inbox.tsx` (every app's notifications as threads, read and done)

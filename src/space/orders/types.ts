@@ -53,6 +53,10 @@ export type Topic = {
   kind: "topic" | "group";
   /** A group's lead, the role of one of its members; absent on a topic. */
   groupLead?: string;
+  /** The topic this one was forked from (docs/sessions.md#forking-a-topic); null for one that was not. */
+  forkedFrom: number | null;
+  /** The session a forked topic's first turn copies; it has its own (`sessionId`) after that turn. */
+  forkSession: string | null;
 };
 
 export type Order = {

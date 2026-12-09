@@ -51,7 +51,7 @@ export function claudeLiveArgs(t: ChatTurn, extra: string[] = []): string[] {
   if (t.model) args.push("--model", t.model);
   const effort = effortOf(t);
   if (effort) args.push("--effort", effort);
-  if (t.sessionId) args.push("--resume", t.sessionId);
+  if (t.sessionId) args.push("--resume", t.sessionId, ...(t.fork ? ["--fork-session"] : []));
   if (t.systemPrompt) args.push("--append-system-prompt", t.systemPrompt);
   args.push(...addDirArgs(t));
   args.push(...extra);
@@ -133,7 +133,8 @@ export class ClaudeLive implements LiveProcess {
     fingerprint: (turn: ChatTurn) => string = claudeLiveFingerprint,
   ) {
     this.fingerprint = fingerprint(first);
-    this.sid = first.sessionId ?? null;
+    // A fork's session is the new one the CLI reports, never the one it copied.
+    this.sid = first.fork ? null : first.sessionId ?? null;
     this.model = first.model;
     this.mode = modeOf(first);
     this.proc = Bun.spawn([...bin, ...claudeLiveArgs(first, extra)], { cwd: first.cwd, env: first.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });

@@ -280,7 +280,13 @@ export type PeerInfo = {
   services: number;
 };
 
-export type ChatSession = { sid: string; title: string; ts: number; runtime?: string | null; model?: string | null };
+/**
+ * A recorded chat session (GET /api/agents/:app/:agent/sessions): `parent`, the session it was forked
+ * from; `forkable`, whether its runtime can fork it (docs/sessions.md#fork).
+ */
+export type ChatSession = { sid: string; title: string; ts: number; runtime?: string | null; model?: string | null; parent?: string | null; forkable?: boolean };
+/** A message a session search found (GET /api/sessions/search, docs/sessions.md#search). */
+export type SessionHit = { agent: string; sid: string; title: string; ts: number; runtime: string | null; seq: number; role: "user" | "ai"; snippet: string };
 /** A chat turn running, or run, in the background on the server (src/space/agents/runs.ts). */
 export type ChatRun = {
   id: string;

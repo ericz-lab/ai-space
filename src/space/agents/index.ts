@@ -5,3 +5,4 @@ export { createDelegationRoutes } from "./delegations-api.ts";
 export { RunRegistry } from "./runs.ts";
 export { SessionStore } from "./sessions.ts";
 export { sessionReplyPort } from "./inbox-reply.ts";
+export { SessionIndex } from "./search.ts";

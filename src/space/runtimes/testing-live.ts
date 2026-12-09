@@ -51,7 +51,9 @@ async function* lines(): AsyncGenerator<Json> {
 
 async function claude(args: string[]): Promise<void> {
   // A new conversation's id: `live-session`, or FAKE_LIVE_SESSION for a manual look with several conversations.
-  const sid = args.includes("--resume") ? args[args.indexOf("--resume") + 1]! : process.env.FAKE_LIVE_SESSION || "live-session";
+  // A fork (`--fork-session`) runs under a new id: the copied one's with `-fork`.
+  const resumed = args.includes("--resume") ? args[args.indexOf("--resume") + 1]! : undefined;
+  const sid = resumed ? (args.includes("--fork-session") ? `${resumed}-fork` : resumed) : process.env.FAKE_LIVE_SESSION || "live-session";
   let model = args.includes("--model") ? args[args.indexOf("--model") + 1]! : "default";
   let mode = args[args.indexOf("--permission-mode") + 1]!;
   const effort = args.includes("--effort") ? args[args.indexOf("--effort") + 1]! : "default";
@@ -189,6 +191,7 @@ async function codex(args: string[]): Promise<void> {
     if (m.method === "initialize") out({ id: m.id, result: { userAgent: "fake" } });
     else if (m.method === "thread/start") out({ id: m.id, result: { thread: { id: (thread = "thread-new") } } });
     else if (m.method === "thread/resume") out({ id: m.id, result: { thread: { id: (thread = String(p.threadId)) } } });
+    else if (m.method === "thread/fork") out({ id: m.id, result: { thread: { id: (thread = `${String(p.threadId)}-fork`) } } });
     else if (m.method === "turn/start") {
       const input = p.input as { type: string; text?: string }[];
       const whole = input.map((i) => (i.type === "text" ? i.text : `[${i.type}]`)).join(" ");

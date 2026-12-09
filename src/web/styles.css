@@ -1158,6 +1158,32 @@ a.chat-hbtn { box-sizing: border-box; text-decoration: none; }
 }
 .hist-item:hover { background: var(--glass); }
 .hist-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Session search (docs/sessions.md#search): a box over the sessions, its hits in their place. */
+.chat-search { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.chat-side-search { flex: none; margin-top: 12px; }
+.chat-side-search:has(.chat-search-hits) { flex: 1; }
+.chat-search .search { height: 34px; padding: 0 8px; }
+.chat-search .search input { font-size: 13px; }
+.chat-search-hits { display: flex; flex-direction: column; gap: 1px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.chat-search-note { margin: 4px 10px; font-size: 12px; color: var(--muted); }
+.chat-search-hit {
+  display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 7px 10px;
+  border: none; border-radius: 9px; background: none; color: var(--text);
+  font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+}
+.chat-search-hit:hover { background: var(--fill-hover); }
+.chat-search-hit:focus-visible { outline-offset: -2px; }
+.chat-search-where { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.chat-search-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.chat-search-agent { color: var(--muted); font-weight: 400; }
+.chat-search-snippet { color: color-mix(in srgb, var(--text) 82%, transparent); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.45; overflow-wrap: anywhere; }
+.chat-search-snippet mark { background: color-mix(in srgb, var(--accent) 26%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+.chat-search-who { color: var(--muted); }
+.chat-hist-search { margin-bottom: 4px; }
+.orders-fork-note { display: block; margin-top: 2px; color: var(--muted); }
+.chat-side-fork { flex: none; display: flex; color: var(--muted); }
+.chat-sub-fork { color: var(--accent); }
+.msg-hit { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 3px; border-radius: 10px; transition: outline-color 0.6s ease; }
 .hist-time { flex: none; font-size: 11px; color: var(--muted); }
 .chat-body { flex: 1; overflow-y: auto; padding: 16px 14px; display: flex; flex-direction: column; gap: 10px; }
 .chat-hello { color: var(--muted); font-size: 13px; font-weight: 400; text-align: center; margin-top: 28px; line-height: 1.9; }

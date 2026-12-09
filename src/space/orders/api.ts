@@ -20,6 +20,7 @@ import { bodyFields, type Fields, fieldsOrNull } from "../decode.ts";
  *   GET    /api/orders/topics/:id          one topic with its orders (and an imported room's transcript)
  *   PATCH  /api/orders/topics/:id          { title?, archived?, model?, mode?, effort? } (null: back to the lead's setting)
  *   POST   /api/orders/topics/:id/done     the person closes a topic that waits for them or failed → { topic } (409 while something runs)
+ *   POST   /api/orders/topics/:id/fork     a new topic whose first turn runs on a copy of this one's conversation → 201 { topic } (docs/sessions.md#forking-a-topic)
  *   GET    /api/orders/:id                 one order and its topic (a deep link's target)
  *   DELETE /api/orders/:id                 the order and its screenshot's file
  *   POST   /api/orders/:id/move            { topic } or { title } (a new topic); nothing is started
@@ -95,6 +96,8 @@ export function topicView(t: Topic, extra: { lead: LeadView; queued?: number; or
     ...(extra.asking?.length ? { asking: extra.asking } : {}),
     ...(extra.delegations?.length ? { delegations: extra.delegations } : {}),
     ...(extra.full ? { full: true } : {}),
+    // The topic it was forked from, and whether its first turn still has to copy that conversation.
+    ...(t.forkedFrom !== null ? { forkedFrom: t.forkedFrom, ...(t.sessionId ? {} : { forkPending: true }) } : {}),
   };
 }
 
@@ -274,6 +277,10 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
 
     "/api/orders/topics/:id/done": {
       POST: owner((req) => json({ ok: true, topic: plain(service.finishTopic(idOf(req))) })),
+    },
+
+    "/api/orders/topics/:id/fork": {
+      POST: owner((req) => json({ ok: true, topic: plain(service.forkTopic(idOf(req))) }, 201)),
     },
 
     "/api/orders/:id": {
