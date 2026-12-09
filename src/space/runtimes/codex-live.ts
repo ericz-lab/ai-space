@@ -70,7 +70,7 @@ export class CodexLive implements LiveProcess {
 
   constructor(bin: string[], private readonly first: ChatTurn) {
     this.fingerprint = liveFingerprint(first);
-    this.sid = first.sessionId ?? null;
+    this.sid = first.fork ? null : first.sessionId ?? null;
     this.proc = Bun.spawn([...bin, ...CODEX_LIVE_ARGS], { cwd: first.cwd, env: first.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     const proc = this.proc;
     this.stderr = tail(proc.stderr);
@@ -174,7 +174,7 @@ export class CodexLive implements LiveProcess {
 
   // ------------------------------------------------------------------ protocol
 
-  /** Handshake, then the conversation's thread: resumed when the turn names one, else a new one. */
+  /** Handshake, then the conversation's thread: resumed (or forked) when the turn names one, else a new one. */
   private async open(): Promise<string> {
     await this.call("initialize", { clientInfo: { name: "ai_space", title: "ai-space", version: "1.0" } });
     this.write({ method: "initialized", params: {} });
@@ -187,7 +187,7 @@ export class CodexLive implements LiveProcess {
       ...(t.model ? { model: t.model } : {}),
       ...(t.systemPrompt ? { developerInstructions: t.systemPrompt } : {}),
     };
-    const result = t.sessionId ? await this.call("thread/resume", { threadId: t.sessionId, ...params }) : await this.call("thread/start", params);
+    const result = t.sessionId ? await this.call(t.fork ? "thread/fork" : "thread/resume", { threadId: t.sessionId, ...params }) : await this.call("thread/start", params);
     const id = (result.thread as { id?: string } | undefined)?.id;
     if (!id) throw new Error("Codex did not name the thread");
     return id;

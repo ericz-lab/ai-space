@@ -131,27 +131,29 @@ export type ChatEffort = (typeof CHAT_EFFORTS)[number];
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
 
 /**
- * What an interactive chat turn of a runtime does with three of the chat route's settings
+ * What an interactive chat turn of a runtime does with four of the chat route's settings
  * (docs/runtimes.md#live-chat): `plan`, the `plan` permission mode taken as a mode of its own (Claude
  * Code's `--permission-mode plan`, Antigravity's ACP mode `plan`, Codex's read-only sandbox with no
  * approvals); `effort`, the `effort` field (Claude Code's `--effort`, Antigravity's `thought_level`);
- * `steer`, a message added to a running turn. DeepSeek Harness reads `plan` as its read-only default
- * and has neither of the others; a runtime without chat has none.
+ * `steer`, a message added to a running turn; `fork`, a turn on a copy of a session (`fork` in the
+ * chat route, docs/sessions.md: Claude Code's `--fork-session`, Codex's `thread/fork` and `exec fork`).
+ * DeepSeek Harness reads `plan` as its read-only default and has none of the others; a runtime
+ * without chat has none.
  */
-export type ChatFeatures = { plan: boolean; effort: boolean; steer: boolean };
+export type ChatFeatures = { plan: boolean; effort: boolean; steer: boolean; fork: boolean };
 
 const CHAT_FEATURES: Record<RuntimeKind, ChatFeatures> = {
-  "claude-code": { plan: true, effort: true, steer: true },
-  "codex-cli": { plan: true, effort: false, steer: true },
-  "deepseek-harness": { plan: false, effort: false, steer: false },
-  "agy-cli": { plan: true, effort: true, steer: false },
-  "anthropic-api": { plan: false, effort: false, steer: false },
+  "claude-code": { plan: true, effort: true, steer: true, fork: true },
+  "codex-cli": { plan: true, effort: false, steer: true, fork: true },
+  "deepseek-harness": { plan: false, effort: false, steer: false, fork: false },
+  "agy-cli": { plan: true, effort: true, steer: false, fork: false },
+  "anthropic-api": { plan: false, effort: false, steer: false, fork: false },
 };
 
 /** A runtime's chat features, from its kind; all false for a runtime that does not chat. */
 export function chatFeatures(r: { kind: string; capabilities: { chat: boolean } }): ChatFeatures {
   const known = CHAT_FEATURES[r.kind as RuntimeKind];
-  return r.capabilities.chat && known ? { ...known } : { plan: false, effort: false, steer: false };
+  return r.capabilities.chat && known ? { ...known } : { plan: false, effort: false, steer: false, fork: false };
 }
 
 /** An agent task: the prompt on stdin, the runtime's own tools, inside the app directory. */
@@ -204,6 +206,12 @@ export type ChatTurn = {
    * without live chat ignores it and runs the turn as usual.
    */
   interactive?: boolean;
+  /**
+   * Fork the conversation `sessionId` names instead of resuming it: the turn runs on a copy of its
+   * history up to now under a new session id, and the original is left as it was (docs/sessions.md).
+   * Only a runtime whose chat features say `fork`; the chat route refuses it for the others.
+   */
+  fork?: boolean;
 };
 
 /** A message the person adds to a running turn. */

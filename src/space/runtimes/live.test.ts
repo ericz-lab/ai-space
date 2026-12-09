@@ -141,6 +141,26 @@ for (const which of ["claude", "codex"] as const) {
       expect(pidOf(other)).not.toBe(pidOf(first)!);
     });
 
+    test("a fork runs on a new session in a process of its own; the conversation it copied goes on in its own", async () => {
+      const rt = make(which);
+      const first = turn(rt, { message: "one" });
+      await first.done;
+      const fork = turn(rt, { message: "two", sessionId: first.sid, fork: true });
+      await fork.done;
+      expect(fork.error).toBeNull();
+      expect(fork.sid).toBe(`${first.sid}-fork`);
+      expect(pidOf(fork)).not.toBe(pidOf(first)!);
+      const again = turn(rt, { message: "three", sessionId: first.sid });
+      await again.done;
+      expect(again.sid).toBe(first.sid!);
+      expect(pidOf(again)).toBe(pidOf(first)!);
+      // The fork's next turn resumes the fork, in the fork's process.
+      const forkAgain = turn(rt, { message: "four", sessionId: fork.sid });
+      await forkAgain.done;
+      expect(forkAgain.sid).toBe(fork.sid!);
+      expect(pidOf(forkAgain)).toBe(pidOf(fork)!);
+    });
+
     test("a different agent identity never reuses the conversation's process", async () => {
       const rt = make(which);
       const first = turn(rt, { message: "one", systemPrompt: "agent A" });
@@ -175,9 +195,12 @@ test("Claude Code live arguments: approvals and questions over stdio, the tier a
   expect(args).toEqual(expect.arrayContaining(["--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--replay-user-messages"]));
   expect(args.slice(args.indexOf("--permission-mode"), args.indexOf("--permission-mode") + 2)).toEqual(["--permission-mode", "default"]);
   expect(args).toContain("--resume");
+  expect(args).not.toContain("--fork-session");
   expect(args).not.toContain("--disallowedTools");
   expect(args.at(-1)).toBe("--extra");
   expect(claudeLiveArgs({ message: "x", cwd: "/", permissionMode: "acceptEdits" })).toContain("acceptEdits");
+  const fork = claudeLiveArgs({ message: "x", cwd: "/", sessionId: "s1", fork: true });
+  expect(fork.slice(fork.indexOf("--resume"), fork.indexOf("--resume") + 3)).toEqual(["--resume", "s1", "--fork-session"]);
 });
 
 test("Claude Code live chat starts at the turn's effort and restarts the conversation's process when it changes", async () => {

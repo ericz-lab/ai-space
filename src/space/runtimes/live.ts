@@ -76,7 +76,8 @@ export class LivePool {
   run(turn: ChatTurn, cb: ChatCallbacks, open: () => LiveProcess): ChatHandle {
     const fingerprint = (this.opts.fingerprint ?? liveFingerprint)(turn);
     let proc: LiveProcess | undefined;
-    if (turn.sessionId) {
+    // A fork never goes to the process of the conversation it copies: it opens one of its own.
+    if (turn.sessionId && !turn.fork) {
       for (const p of this.procs.keys()) {
         if (p.alive && !p.busy && p.sid === turn.sessionId) {
           if (p.fingerprint === fingerprint) proc = p;
