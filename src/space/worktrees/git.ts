@@ -12,10 +12,11 @@ export type GitResult = { code: number; out: string; err: string };
 export const FETCH_TIMEOUT_MS = 60_000;
 const DEFAULT_TIMEOUT_MS = 30_000;
 
-export async function git(cwd: string, args: string[], timeoutMs = DEFAULT_TIMEOUT_MS): Promise<GitResult> {
+export async function git(cwd: string, args: string[], timeoutMs = DEFAULT_TIMEOUT_MS, extraEnv: Record<string, string> = {}): Promise<GitResult> {
   let proc;
   try {
-    proc = Bun.spawn(["git", ...args], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...cleanEnv(), GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", GCM_INTERACTIVE: "never", GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? "ssh -o BatchMode=yes", LC_ALL: "C" } });
+    // `extraEnv` is for a caller that needs one variable of git's own on top (the Develop page's snapshot: GIT_INDEX_FILE).
+    proc = Bun.spawn(["git", ...args], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...cleanEnv(), GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", GCM_INTERACTIVE: "never", GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? "ssh -o BatchMode=yes", LC_ALL: "C", ...extraEnv } });
   } catch (e) {
     return { code: 127, out: "", err: `git could not start: ${(e as Error).message}` };
   }
