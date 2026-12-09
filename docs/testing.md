@@ -28,6 +28,10 @@ Tests start services, write units and sweep them; run with the real home they ha
 
 So no test reaches this user's `~/.ai-space`, `~/Library/LaunchAgents` or `~/.config/systemd/user`. `scripts/test-home.test.ts` proves it with a nested `bun test` started with a fake real home. Scripts that are not `bun test` (the Electron client's harnesses, an archive's installer) still need a temporary HOME given by hand.
 
+## SQLite in tests
+
+The same preload makes every `bun:sqlite` database a test opens run with `PRAGMA synchronous = OFF`, and nothing outside a test process. The stores open in WAL mode at the default FULL, so every commit waits for the disk: 4.5 ms on a Windows runner against 0.6 ms on Linux, which made the SQLite-heavy files several times slower there. A test's data is thrown away with its folder. `scripts/test-home.test.ts` checks it.
+
 ## Golden files
 
 Output that a person or another program reads is pinned whole, in a checked-in file a reviewer reads as it is, rather than by a few `toContain` lines:

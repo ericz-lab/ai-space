@@ -97,4 +97,42 @@ async function guard(): Promise<void> {
   process.on("exit", () => rmSync(home, { recursive: true, force: true }));
 }
 
+/**
+ * `bun:sqlite` in test processes only; production keeps Bun's behaviour.
+ *
+ * Every database a test opens commits without waiting for the disk (`PRAGMA synchronous = OFF`). The
+ * stores open in WAL mode with the default FULL, so each commit is a flush: 4.5 ms on a Windows runner
+ * against 0.6 ms on Linux, which made SQLite-heavy files several times slower there (the whole suite went
+ * from 103 s to 66 s on Windows CI). A test's data is thrown away with its folder, so durability buys
+ * nothing. The pragma is per connection and `Database` has no hook for opening, so the first statement
+ * each instance runs goes through it first.
+ */
+function testSqlite(): void {
+  const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
+  type Db = InstanceType<typeof Database>;
+  type Method = (this: Db, ...args: unknown[]) => unknown;
+  const proto = Database.prototype as unknown as Record<string, Method>;
+  const exec = proto.exec!;
+  const synced = new WeakSet<Db>();
+  const first = (db: Db) => {
+    if (synced.has(db)) return;
+    synced.add(db);
+    try {
+      exec.call(db, "PRAGMA synchronous = OFF");
+    } catch {
+      // A closed or read-only handle: the statement itself reports what is wrong.
+    }
+  };
+  // `exec` is `run` under Bun 1.3; both names are patched in case that changes.
+  for (const name of ["exec", "run", "prepare", "query", "transaction"]) {
+    const original = proto[name];
+    if (!original) continue;
+    proto[name] = function (this: Db, ...args: unknown[]) {
+      first(this);
+      return original.apply(this, args);
+    };
+  }
+}
+
 await guard();
+testSqlite();
