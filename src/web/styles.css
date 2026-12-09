@@ -3110,6 +3110,26 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-wt-remove { flex: none; border: 0; background: none; padding: 1px 6px; border-radius: 999px; font: inherit; font-size: 11px; font-weight: 600; color: var(--link); cursor: pointer; }
 .orders-wt-remove:hover, .orders-wt-remove.armed { background: color-mix(in srgb, var(--link) 12%, transparent); }
 .orders-worktrees-err { flex: none; color: var(--tone-negative); }
+/* A worktree's pull request (WorktreePr.tsx): a chip after the worktree's own. */
+.orders-wt.orders-pr { gap: 2px 5px; padding: 2px 2px 2px 8px; flex-wrap: wrap; white-space: normal; border-radius: 12px; }
+.orders-pr > * { white-space: nowrap; }
+.orders-pr-link { flex: none; font-weight: 600; color: var(--link); text-decoration: none; font-variant-numeric: tabular-nums; }
+.orders-pr-link:hover { text-decoration: underline; }
+.orders-pr-state.open { color: var(--link); background: color-mix(in srgb, var(--link) 12%, transparent); }
+.orders-pr-state.merged { color: var(--success-text); background: color-mix(in srgb, var(--success-text) 12%, transparent); }
+.orders-pr-checks { flex: none; display: inline-flex; gap: 6px; font-variant-numeric: tabular-nums; }
+.orders-pr-checks.none { color: var(--muted); font-size: 11px; }
+.orders-pr-checks .pass { color: var(--success-text); }
+.orders-pr-checks .fail { color: var(--tone-negative); font-weight: 600; }
+.orders-pr-checks .pending { color: var(--tone-warning); }
+.orders-pr-gh { color: var(--tone-warning); background: color-mix(in srgb, var(--tone-warning) 12%, transparent); }
+.orders-pr-send:disabled, .orders-pr-refresh:disabled { opacity: 0.55; cursor: default; }
+.orders-pr-refresh { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
+.orders-pr-refresh:hover { color: var(--text); background: color-mix(in srgb, var(--muted) 12%, transparent); }
+.orders-pr-refresh.spinning svg { animation: spin 0.9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .orders-pr-refresh.spinning svg { animation: none; } }
+.orders-pr-note { flex: none; font-size: 11px; color: var(--success-text); white-space: normal; }
+.orders-pr-note.err { color: var(--tone-negative); }
 .orders-scrollwrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .orders-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .orders-col { display: flex; flex-direction: column; gap: 14px; max-width: 760px; margin: 0 auto; padding: 20px 24px 28px; box-sizing: border-box; }

@@ -191,7 +191,7 @@ A delegation interrupted by a restart publishes its `delegation.ended` at the ne
 
 `space/inbox.action` `{ app, action, thread, notification, key? }`: the person pressed, in the panel's inbox, a button an app declared on its notification without reply text ([notify.md](notify.md#replying-from-the-inbox)). `app` is the app that sent the notification, `action` the button's `id`, `key` the notification's key when it had one. The app consumes it with a filter on itself: `consumes: [{ event: space/inbox.action, filter: { app: my-app }, http: { method: POST, path: /api/inbox-action } }]`. A press is published once; pressing again publishes again.
 
-### worktree.created, worktree.removed
+### worktree.created, worktree.removed, worktree.pr
 
 Worktrees ([worktrees.md](worktrees.md#events)): the git worktree of a piece of work, made by `space worktree add` (an agent's turn or the person) and removed by `space worktree rm` or the panel.
 
@@ -199,6 +199,9 @@ Worktrees ([worktrees.md](worktrees.md#events)): the git worktree of a piece of 
 | --- | --- | --- |
 | `space/worktree.created` | a worktree was made | `{ id, repo, path, branch, base, baseSha, topic?, delegation?, agent? }` |
 | `space/worktree.removed` | a worktree was removed; its branch stays | `{ id, repo, path, branch, topic?, delegation?, forced }` |
+| `space/worktree.pr` | its pull request was found, changed state, or its checks changed state | `{ id, repo, branch, topic?, number, url, title, state, checks, passing, failing, pending, was }` |
+
+`space/worktree.pr` is published by the timer that follows a live worktree's pull request, and by a refresh ([worktrees.md](worktrees.md#pull-requests)): `state` is `open`, `draft`, `merged` or `closed`; `checks` is the head commit's checks in one word (`failing` when any fails, else `pending`, `passing` or `none`) and `passing`, `failing`, `pending` their counts; `was` is `{ state, checks }` before, `null` the first time. A count that moves without the word changing publishes nothing. A task can run on it with a filter: `triggers: [{ event: space/worktree.pr, filter: { checks: failing } }]`, or `filter: { state: merged }`.
 
 ### peer.renamed
 

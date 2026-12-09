@@ -26,7 +26,19 @@ CREATE INDEX IF NOT EXISTS worktrees_delegation ON worktrees(delegation_id, id);
 `;
 
 /** Columns added after the table first shipped, each added once to an older table (later parts append here). */
-const ADDED: [column: string, decl: string][] = [];
+const ADDED: [column: string, decl: string][] = [
+  // The branch's pull request (pr-service.ts, docs/worktrees.md#pull-requests).
+  ["pr_number", "INTEGER"],
+  ["pr_url", "TEXT"],
+  ["pr_state", "TEXT"],
+  ["pr_title", "TEXT"],
+  ["pr_checks_passing", "INTEGER"],
+  ["pr_checks_failing", "INTEGER"],
+  ["pr_checks_pending", "INTEGER"],
+  ["pr_checked_at", "INTEGER"],
+  ["pr_lookup", "TEXT"],
+  ["pr_error", "TEXT"],
+];
 
 export type Worktree = {
   id: number;

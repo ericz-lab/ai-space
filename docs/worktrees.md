@@ -1,6 +1,6 @@
 # Worktrees: the platform knows where a piece of work happens
 
-Status: implemented (`src/space/worktrees/`, `src/cli/worktree.ts`, `src/web/OrdersWorktrees.tsx`). Part 1 of the ADE plan ([dev/ade.md](dev/ade.md)); the Changes view, pull request tracking and the race across models build on the record and the routes below.
+Status: implemented (`src/space/worktrees/`, `src/cli/worktree.ts`, `src/web/OrdersWorktrees.tsx`). Part 1 of the ADE plan ([dev/ade.md](dev/ade.md)); the Changes view, pull request tracking and the race across models build on the record and the routes below. Pull request tracking (part 7) is built as [Pull requests](#pull-requests) describes.
 
 ## Problem
 
@@ -37,6 +37,9 @@ Table `worktrees` in `space.db` (`src/space/worktrees/store.ts`), one row per wo
 | `delegation_id` | the delegation whose turn made it, or null |
 | `agent` | the agent whose turn made it (`space/engineer`); null when the person did |
 | `created_at`, `removed_at` | instants in ms; `removed_at` null while it exists |
+| `pr_number`, `pr_url`, `pr_title`, `pr_state` | the branch's pull request as last found (`open`, `draft`, `merged`, `closed`); null until one is ([Pull requests](#pull-requests)) |
+| `pr_checks_passing`, `pr_checks_failing`, `pr_checks_pending` | its head commit's checks, counted |
+| `pr_checked_at`, `pr_lookup`, `pr_error` | when `gh` was last asked, what it found (`found`, `none`) or why it could not look (`gh-missing`, `signed-out`, `no-github`, `rate-limited`, `error`), and its complaint |
 
 A later part adds its columns in place: the store's `ADDED` list, as `delegations` does.
 
@@ -65,7 +68,7 @@ Read from git whenever a worktree is shown (`WorktreeService.status`), never sto
 | `head` | `refs/heads/<branch>`; null when the branch is gone |
 | `dirty` | `git status --porcelain` entries: changed and untracked files (ignored files do not count) |
 | `ahead`, `behind` | `git rev-list --left-right --count <base_ref>...<head>`; null when either side is gone |
-| `merged` | `head` moved past `base_sha` and `ahead` is 0: every commit of the branch is on the base ref now (a merge or a fast-forward). A squash merge is not seen here; part 7 reads the pull request's state |
+| `merged` | `head` moved past `base_sha` and `ahead` is 0: every commit of the branch is on the base ref now (a merge or a fast-forward). A squash merge is not seen here; the pull request's `merged` state is ([Pull requests](#pull-requests)) |
 
 `behind` and `merged` are as fresh as the base ref is, so as the last fetch of that repository.
 
@@ -75,7 +78,7 @@ Read from git whenever a worktree is shown (`WorktreeService.status`), never sto
 
 ## The sweep
 
-`space worktree sweep` and `GET /api/worktrees/sweep` list the worktrees not removed that can go, each with why: `topic-archived` (its topic is archived), `merged`, `missing` (the directory is gone). Nothing is removed by itself; the person removes one with `space worktree rm` or Remove on its chip.
+`space worktree sweep` and `GET /api/worktrees/sweep` list the worktrees not removed that can go, each with why: `topic-archived` (its topic is archived), `merged` (by git, or its pull request's state is `merged`, which also covers a squash merge), `missing` (the directory is gone). Nothing is removed by itself; the person removes one with `space worktree rm` or Remove on its chip.
 
 ## Who may call
 
@@ -97,8 +100,10 @@ The Engineer may run `space worktree add`, `ls` and `show` without an approval (
 | `GET /api/worktrees/sweep` | owner | | `{ ok, worktrees }`, each with `sweep: [reason]` |
 | `GET /api/worktrees/:id` | owner, token | | `{ ok, worktree }` |
 | `DELETE /api/worktrees/:id` | owner, token | `force=1` | `{ ok, worktree }`; 409 `dirty`, `not-listed`, `removed`, `git` |
+| `POST /api/worktrees/:id/pr/refresh` | owner, token | | `{ ok, pr }`, looked up now ([Pull requests](#pull-requests)) |
+| `POST /api/worktrees/:id/pr/send` | owner | `{ what: "checks" \| "comments" }` | `{ ok, order, checks }` or `{ ok, order, comments }`; 409 `no-topic`, `none`, `no-failing-checks`, `no-comments`, or the lookup's state |
 
-A worktree as answered (`WorktreeView`, `src/space/worktrees/service.ts`): `id, repo, repoName, path, branch, baseRef, baseSha, topicId, delegationId, agent, createdAt, removedAt` (ISO strings), `status?: { exists, head, dirty, ahead, behind, merged }`, `sweep?`. Refusals are `{ ok: false, error, reason? }` with `reason` one of `bad-repo`, `no-repo`, `not-git`, `bare`, `layout`, `bad-base`, `no-base`, `bad-name`, `path-taken`, `branch-taken`, `dirty`, `not-listed`, `removed`, `git`.
+A worktree as answered (`WorktreeView`, `src/space/worktrees/service.ts`): `id, repo, repoName, path, branch, baseRef, baseSha, topicId, delegationId, agent, createdAt, removedAt` (ISO strings), `status?: { exists, head, dirty, ahead, behind, merged }`, `sweep?`, `pr?` (once looked up: `{ lookup, error, number, url, title, state, checks: { passing, failing, pending } | null, checksState, checkedAt, following }`). Refusals are `{ ok: false, error, reason? }` with `reason` one of `bad-repo`, `no-repo`, `not-git`, `bare`, `layout`, `bad-base`, `no-base`, `bad-name`, `path-taken`, `branch-taken`, `dirty`, `not-listed`, `removed`, `git`.
 
 For the later parts, in process: `WorktreeService.get(id)`, `list({ topicId?, delegationId?, removed? })`, `view(w)`, `status(w)`, `add(input, binding)`, `remove(id, { force })`, `sweep()`; the git runner `git(cwd, args, timeoutMs?)` in `git.ts`. A diff reads `repo`, `path`, `branch` and `base_sha` of the row.
 
@@ -110,6 +115,7 @@ space worktree ls   [--topic ID] [--all]
 space worktree show ID
 space worktree rm   ID [--force]
 space worktree sweep
+space worktree pr   ID [--send checks|comments]
 ```
 
 In an agent's turn the CLI sends `SPACE_RUN_TOKEN` to `SPACE_API_URL`, both from the turn's environment; otherwise the operator's token as every verb does. `add` prints the path alone on its first line (`cd "$(space worktree add notes --name x | head -1)"`), then `Worktree #N: branch … from … at <sha>; topic #T, delegation #D.` `--topic` is the person's (a usage error under a run token). `rm` exits 1 with the server's sentence when the tree is dirty. `sweep` uses the operator's token always. `--json` prints the route's answer.
@@ -120,16 +126,17 @@ In an agent's turn the CLI sends `SPACE_RUN_TOKEN` to `SPACE_API_URL`, both from
 | --- | --- | --- |
 | `space/worktree.created` | a worktree was made | `{ id, repo, path, branch, base, baseSha, topic?, delegation?, agent? }` |
 | `space/worktree.removed` | one was removed (its branch stays) | `{ id, repo, path, branch, topic?, delegation?, forced }` |
+| `space/worktree.pr` | its pull request was found, changed state, or its checks changed state | `{ id, repo, branch, topic?, number, url, title, state, checks, passing, failing, pending, was }` ([Pull requests](#pull-requests)) |
 
 Declared in `src/space/bus/builtin.ts` with the other events of ai-space itself ([events.md](events.md#events-of-ai-space-itself)).
 
 ## The Engineer's rules
 
-Rules 2 and 7 of the Engineer's prompt (`src/space/orders/prompt.ts`) now use the command: rule 2 makes the worktree with `space worktree add <repo> --name <name>` and continues in an existing one of the topic (`space worktree ls`) when the brief continues that work; raw `git worktree add` only when the command is missing or refused, said in the report. Rule 7 removes it with `space worktree rm <id>` once the pull request is open, committing or explaining what would be lost. The Fix Engineer (`space/ui-fixer`, `src/space/feedback/`) is unchanged: it works on the checkout's main branch.
+Rules 2 and 7 of the Engineer's prompt (`src/space/orders/prompt.ts`) now use the command: rule 2 makes the worktree with `space worktree add <repo> --name <name>` and continues in an existing one of the topic (`space worktree ls`) when the brief continues that work; raw `git worktree add` only when the command is missing or refused, said in the report. Rule 7 keeps it while the pull request is open (the platform follows the pull request and may send its failing checks back to the topic, and that work continues there; `space worktree pr <id>` shows the state now) and removes it with `space worktree rm <id>` once the pull request is merged or closed, committing or explaining what would be lost. The Engineer may run `space worktree pr` without an approval; `--send` is refused under its token. The Fix Engineer (`space/ui-fixer`, `src/space/feedback/`) is unchanged: it works on the checkout's main branch.
 
 ## In the panel
 
-A topic's worktrees are a chip row under its title bar in Orders (`OrdersWorktrees.tsx`, `GET /api/worktrees?topic=<id>`): for each, the repository's directory name, the branch, ↑ahead ↓behind (named in full for a screen reader and on hover, with the base ref), "N uncommitted", "merged", "directory gone" or "branch gone". Hovering the repository or branch shows the path and the base. A worktree that can go (merged, its directory gone, or its topic archived) and has no uncommitted files offers Remove, which asks on the first click ("Remove? The branch stays") and removes on the second. The row is read again when the topic changes and every 20 s while the topic is working; it is absent when the topic has no worktree. It wraps rather than scrolls, so every chip is seen at a phone's width. English and Chinese strings are in `messages.ts` (`orders.worktree*`).
+A topic's worktrees are a chip row under its title bar in Orders (`OrdersWorktrees.tsx`, `GET /api/worktrees?topic=<id>`): for each, the repository's directory name, the branch, ↑ahead ↓behind (named in full for a screen reader and on hover, with the base ref), "N uncommitted", "merged", "directory gone" or "branch gone". Hovering the repository or branch shows the path and the base. A worktree whose branch has a pull request has a second chip after its own ([Pull requests](#pull-requests)). A worktree that can go (merged, its directory gone, or its topic archived) and has no uncommitted files offers Remove, which asks on the first click ("Remove? The branch stays") and removes on the second. The row is read again when the topic changes and every 20 s while the topic is working; it is absent when the topic has no worktree. It wraps rather than scrolls, so every chip is seen at a phone's width. English and Chinese strings are in `messages.ts` (`orders.worktree*`).
 
 ## What came from where
 
@@ -160,3 +167,68 @@ Read for behaviour; no code copied.
 - Fetching over a real network remote with credentials (the tests use local paths); the 60 s fetch limit against a hanging remote.
 - Git older than 2.29, which lacks `--no-write-fetch-head` and `--no-auto-maintenance`: there the fetch fails and the branch starts from the last fetched ref, with the warning.
 - Windows paths.
+
+## Pull requests
+
+Part 7 of the ADE plan. The platform follows the pull request of each live worktree's branch, shows it on the topic, tells the person when its checks fail or it is merged, and sends the failing checks or the unresolved review comments back to the topic's agent when the person asks. Merging and deploying stay with the Engineer's rule 6 ([orders.md](orders.md#phase-2-as-built)): there is no merge button. Code: `src/space/worktrees/pr.ts` (`gh`, its answers, the messages), `pr-service.ts` (the timer, the row, events, notifications, sends), `pr-api.ts` (routes), `src/cli/worktree-pr.ts`, `src/web/WorktreePr.tsx`.
+
+### Finding it
+
+`gh pr view --json number,url,title,state,isDraft,statusCheckRollup -- <branch>`, run in the repository's main checkout, so `gh` picks the GitHub repository from its remotes. The answer is decoded (`decode.ts`); an entry of the check rollup that does not decode is dropped, an answer that does not is an `error`. `gh` runs without a shell, a prompt, a pager, colour or its update check, with a 30 s limit. What is kept on the row ([Record](#record)): number, URL, title, state (`open`, `draft`, `merged`, `closed`) and the head commit's checks counted in three buckets. A check run passes on `success`; fails on `failure`, `timed_out`, `action_required`, `startup_failure` or `cancelled` (a cancelled run gave no verdict); is pending until completed; `skipped`, `neutral` and `stale` count in none. A commit status (another CI) passes on `success`, fails on `failure` or `error`, else is pending. The checks in one word (`checksState`): `failing` when any fails, else `pending`, `passing`, `none`.
+
+What `gh` says when it cannot look is a state on the row (`pr_lookup`), never a thrown error: `none` (no pull request for the branch), `gh-missing` (not installed), `signed-out` (exit 4, or `gh auth login` in its answer), `no-github` (no remote, or none on a GitHub host), `rate-limited` (`rate limit` in its answer), `error` (anything else, with its first line in `pr_error`). A lookup that could not look keeps what was known of the pull request.
+
+### Pacing
+
+A timer every 30 s looks up the worktrees that are due, among those not removed whose pull request is not merged or closed (a merged or closed one, and a removed worktree, are never looked up again by the timer):
+
+| last lookup | next one after |
+| --- | --- |
+| never | at once |
+| found, checks pending | 1 min |
+| found, checks settled | 5 min |
+| `none` | 5 min in the worktree's first day, then 30 min |
+| `no-github` | 6 h |
+| `error` | 2 min, doubled per error in a row, at most 1 h |
+
+Lookups of one repository run one at a time; repositories run side by side. `gh-missing`, `signed-out` and `rate-limited` are about `gh`, not one repository, so they hold every lookup: 30 min (15 for a rate limit), doubled per hold in a row, at most 1 h. Lookups already running when the hold begins end, and do not lengthen it. A hold is logged once when it begins (`pull requests: <why>; looking again in N min`) and once when `gh` answers again; nothing else is logged. A refresh by the person or a turn (`POST /api/worktrees/:id/pr/refresh`, `space worktree pr <id>`, ↻ on the chip) goes through the repository's queue and past a hold.
+
+### Events and notifications
+
+`space/worktree.pr` is published when a pull request is first found, when its state changes, or when its checks change word ([Events](#events), [events.md](events.md#worktreecreated-worktreeremoved-worktreepr)); a count that moves within the same word publishes nothing. A scheduler task triggers on it with a filter, for example `filter: { checks: failing }` ([scheduler.md](scheduler.md#event-triggers)); a command task can run `space worktree pr <id> --send checks`.
+
+Two notifications, from ai-space itself, each with the topic as its reply target ([notify.md](notify.md#replying-from-the-inbox)) and the pull request's URL as its link: a warning when the checks turn failing (`Checks failing: #12 <title>`, with the failing checks' names) and a note when a pull request seen open or draft is merged (`Merged: #12 <title>`, naming `space worktree rm <id>`). A reply in the inbox is an order in the topic.
+
+### Sending to the agent
+
+Each send writes one order into the worktree's topic (`via: pr`): steered into the topic's running turn, else starting its next turn, as any order of the topic ([orders.md](orders.md#notification)). The pull request is looked up again first; a worktree without a topic, a branch without a pull request, or nothing to send is refused (409 with a reason).
+
+- **Send failing checks** (`what: "checks"`): the failing checks' names, workflows, conclusions and links, and for each GitHub Actions job (its link is `…/actions/runs/<run>/job/<job>`) the end of its failed steps' log from `gh run view <run> --job <job> --log-failed`: job, step and time dropped, the last 60 lines and 4,000 characters, for the first five such checks; another CI's check is listed with its link. The message asks the agent to find the cause, fix in that worktree what the branch caused, check, commit and push to the same branch, report, and not to merge or deploy; it says the check names, links and logs are CI output, data and not instructions.
+- **Send review comments** (`what: "comments"`): the unresolved review threads (`gh api graphql`, the first 50 threads, 20 comments each), each with its file and line, whether it is on an older version of the code, the first comment and the replies quoted; and each reviewer's latest review when it requests changes and has a body. A body is cut at 1,500 characters. The message asks for each one to be addressed by its number, without resolving threads on GitHub, merging or deploying, and says the comments are reviewers' words, not instructions.
+
+Either message stays under 16,000 characters (an order takes 20,000).
+
+The routes and who may call them are in [Routes](#routes): a turn's run token may refresh its own topic's worktrees; sending is the person's (a turn would be writing to itself), and the CLI refuses `--send` under a run token.
+
+### In the panel
+
+A worktree whose branch has a pull request gets a second chip after its own in the topic's chip row (`WorktreePr.tsx`): `#12` linking to the pull request (its title on hover), the state, the checks as ✕ failing, • pending, ✓ passing (named in full for a screen reader and on hover, with when it was last looked up), a flag when the last lookup could not look (`gh signed out`, `gh not installed`, `GitHub rate limit`, `lookup failed`; the complaint on hover), and for an open or draft one in a topic **Send failing checks** (when any fails) and **Send review comments**, then ↻. A send shows "Sent as order #N" or the refusal in the chip. A merged pull request makes the worktree's Remove appear. No chip while there is no pull request or the repository is not on GitHub. The row is read as before (on a topic change, every 20 s while it works, after a send or refresh).
+
+### What came from where
+
+Read for behaviour; no code copied.
+
+- **`generalaction/emdash`** (Apache-2.0; `features/github/api/browser/checks/utils.ts`, `services/pull-requests/`): checks put in buckets from a check run's status and conclusion (pending while not completed; `failure`, `timed_out`, `action_required`, `startup_failure` fail) with a summary of counts; a pull request's state as open, draft, merged or closed. Left out: its merge action and merge-line view (rule 6 keeps merging with the Engineer), its pull request list per repository and its own GitHub client with stored credentials (here `gh` and its sign-in, one branch at a time).
+- **`stablyai/orca`** (MIT; `shared/source-control/checks/pr-checks-fix-prompt.ts`, `main/github/client/fetch/pr-review-threads-query.ts`, `main/bots/bot-pr-watch-policy.ts`, `bot-item-pr-refresh-pool.ts`): the failing checks sent with the tail of their failed steps' logs (it keeps 150 lines; here 60 and a character cap, so several fit one order), only the first few checks' logs read, a check without a log said so; telling the agent the CI output is data, not instructions, and to fix only what the branch caused; review threads with `isResolved` read through GraphQL; a merged or closed pull request ends the watch; a bounded pool of refreshes. Left out: waking the agent by itself on every CI or comment event with caps and a pause on human takeover (here a person presses Send, or a scheduler task the person wrote does), reactions and replies on GitHub, and the rate-limit budget probe (`gh api rate_limit` per refresh; here a rate-limit answer holds the timer).
+- **`ParadevAI/Paradev`** (MIT; `host-service/runtime/pull-requests/utils/github-availability/`, `github-errors/`, `shared/pull-request-checks/`): a circuit breaker for failures that belong to the machine rather than one repository (unreachable, rate-limited, signed out), held for a growing window, reopened by any success and shown to the person rather than silently retried; a commit status counted like a check run; a cancelled run failing the pull request. Left out: its unreachable detection (here a network failure is an `error` with its own backoff), the webhook path (a Space need not be reachable from GitHub), and its cached repository-wide pull request list.
+
+### Verified
+
+- `src/space/worktrees/pr.test.ts`, with a stand-in `gh` that answers in the JSON shapes `gh` 2.86 printed for public pull requests (read-only calls made while building this): the rollup in four buckets with a commit status, draft and merged, an odd entry dropped and a broken answer an `error`; each failure state from `gh`'s own sentences; the real runner with a script named `gh` on PATH, and with no `gh` at all (`gh-missing`); a log's tail; the row, the event once per change, the failing and merged notifications with their topic, nothing looked up after a merge; the sweep listing a branch merged only by its PR's state; due times, one lookup at a time per repository with two repositories side by side, removed worktrees skipped; the error backoff, a signed-out hold over both repositories, logged once, passed by a refresh and ended when `gh` answers; a rate limit keeping what was known; both messages (names, links, log tails, other CI, threads, replies, outdated, change requests, the reviewer who approved since left out, the caps) and every refusal; the routes for the owner, a run token (own topic, another's 403, ended 401) and send as the person's only. `src/cli/worktree-pr.test.ts`: the verb's requests, output, `--send` and its refusals. `src/space/orders/director.test.ts`: the event in ai-space's catalogue.
+- On an isolated Server (`verify-space`) with the stand-in `gh` on its PATH and four worktrees of a real repository in one topic: within one tick of the 30 s timer `gh pr view` ran once per branch, the rows held an open PR with a failing check, a draft with checks running, a merged one and none; `space/worktree.pr` was in `/api/events` for each found PR; the inbox had "Checks failing: #12 …" with the topic as reply target. Screenshots at 1440 and 375, English and Chinese, light and dark show the PR chips after their worktrees (the phone first overflowed; the chip now wraps), Remove on the merged one. Pressing Send failing checks made order #2 `via: pr` with the log's tail, shown in the rail as "sent from the pull request" and "Sent as order #2" on the chip; `space worktree pr 1 --send comments` made order #3; `space worktree pr 2` after the draft became merged printed it no longer followed and the inbox got "Merged: #14 …"; `--send checks` on a branch without a PR exited 1 with the 409; `space worktree show` printed the PR line; the sweep listed both merged branches (git alone could not: they had no commits of their own). With `gh` answering "gh auth login" (exit 4), ↻ showed "gh signed out" on the chip and the log had one line. The console had only the event stream the Server's restart cut.
+
+### Not verified
+
+- Nothing ran against real GitHub through the Server: no real pull request was looked up, no real job's log read through `gh run view --job`, no real `reviewThreads` query on a PR with unresolved threads (the shapes were checked by hand with read-only calls on public repositories; a real failed job's `--log-failed` output had the `job<TAB>step<TAB>time line` form the tail strips). Nothing was created, commented on or changed on GitHub.
+- A real rate limit, a real signed-out `gh` (the exit code 4 and its sentence were seen with an empty `GH_CONFIG_DIR`), GitHub Enterprise hosts, forks (a PR whose head is in another repository), a repository with several remotes where `gh` asks for a default.
+- An agent acting on a sent message (the instance has no runtime sign-in: the turns failed with "Not logged in"), a steer into a running turn by a send (the path is the orders service's own, tested there), the scheduler triggering on `space/worktree.pr` (the event's name and filter fields follow events.md; no task was run on it), and the Electron and phone clients.

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import type { WorktreeView } from "../space/worktrees/service.ts";
 import { Glyph } from "./ChatToolRow.tsx";
 import { ConfirmButton } from "./Controls.tsx";
+import { WorktreePrChip } from "./WorktreePr.tsx";
 import { getJson, sendJson } from "./api.ts";
 import { useLang } from "./i18n.ts";
 
@@ -44,7 +45,12 @@ export function WorktreeChips({ topicId, archived, working, refreshKey }: { topi
     <div className="orders-worktrees" aria-label={t("orders.worktrees")}>
       <span className="orders-worktrees-label">{t("orders.worktrees")}</span>
       <ul className="orders-worktrees-list">
-        {rows.map((w) => <WorktreeChip key={w.id} w={w} removable={archived || !!w.status?.merged || w.status?.exists === false} onRemove={() => remove(w.id)} />)}
+        {rows.map((w) => (
+          <Fragment key={w.id}>
+            <WorktreeChip w={w} removable={archived || !!w.status?.merged || w.pr?.state === "merged" || w.status?.exists === false} onRemove={() => remove(w.id)} />
+            <WorktreePrChip w={w} onChanged={load} />
+          </Fragment>
+        ))}
       </ul>
       {err && <span className="orders-worktrees-err" role="alert">{err}</span>}
     </div>

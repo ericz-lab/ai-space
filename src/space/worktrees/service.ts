@@ -1,6 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { FETCH_TIMEOUT_MS, type GitResult, git, gitError } from "./git.ts";
+import type { PrView } from "./pr-service.ts";
 import type { Worktree, WorktreeStore } from "./store.ts";
 
 /**
@@ -60,6 +61,8 @@ export type WorktreeView = {
   status?: WorktreeStatus;
   /** With the sweep: why it can go. */
   sweep?: SweepReason[];
+  /** Its branch's pull request, once looked up (pr-service.ts). */
+  pr?: PrView;
 };
 
 export class WorktreeError extends Error {
@@ -79,6 +82,8 @@ export type WorktreeServiceOptions = {
   /** Whether a topic is archived; undefined for a topic that is not there. */
   topicArchived?: (topicId: number) => boolean | undefined;
   publish?: (name: string, data: Record<string, unknown>) => void;
+  /** The pull request of a worktree's branch as last looked up (pr-service.ts). */
+  pr?: (id: number) => PrView | undefined;
   log?: (line: string) => void;
   now?: () => number;
 };
@@ -125,6 +130,8 @@ export class WorktreeService {
       removedAt: w.removedAt === null ? null : new Date(w.removedAt).toISOString(),
     };
     if (withStatus && w.removedAt === null) v.status = await this.status(w);
+    const pr = this.opts.pr?.(w.id);
+    if (pr) v.pr = pr;
     return v;
   }
 
@@ -214,7 +221,8 @@ export class WorktreeService {
       const view = await this.view(w);
       const reasons: SweepReason[] = [];
       if (w.topicId !== null && this.opts.topicArchived?.(w.topicId) === true) reasons.push("topic-archived");
-      if (view.status?.merged) reasons.push("merged");
+      // A squash merge leaves no commit of the branch on the base: the pull request's state tells it.
+      if (view.status?.merged || view.pr?.state === "merged") reasons.push("merged");
       if (view.status && !view.status.exists) reasons.push("missing");
       if (reasons.length) out.push({ ...view, sweep: reasons });
     }
