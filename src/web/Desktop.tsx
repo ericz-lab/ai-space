@@ -60,6 +60,7 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
   const [, setPrefsTick] = useState(0);
   const passes = useRef(new Map<string, string>());
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const cursorRef = useRef<HTMLImageElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const player = useRef<DesktopPlayer | null>(null);
   // A reconnection's old player, still drawing until the new session's ticket is in hand (`connect`'s `keep`).
@@ -275,7 +276,7 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${base}/ws?ticket=${encodeURIComponent(j.ticket)}`);
-      player.current = new DesktopPlayer(ws, canvas, onInfoFor(g, v.machine), { viewOnly: prefs.viewOnly, metaAsCtrl: offerMetaFor(name) && prefs.metaAsCtrl });
+      player.current = new DesktopPlayer(ws, canvas, onInfoFor(g, v.machine), { viewOnly: prefs.viewOnly, metaAsCtrl: offerMetaFor(name) && prefs.metaAsCtrl, cursorEl: cursorRef.current });
       canvas.focus({ preventScroll: true });
     } catch (e) {
       if (g !== gen.current || ctl.signal.aborted) return;
@@ -359,6 +360,7 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
             info={info}
             picture={picture}
             canvasRef={canvasRef}
+            cursorRef={cursorRef}
             rootRef={rootRef}
             prefs={prefs}
             onPrefs={(p) => {

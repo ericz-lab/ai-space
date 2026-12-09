@@ -405,6 +405,55 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     }
   }, 300_000);
 
+  test.concurrent("the cursor: offered in ready; asked for, its shape (image once per id) and position, no echo of the viewer's own pointer", async () => {
+    const s = session(await binary(), scratch, ["--test-input"], { maxWidth: 960, fps: 10 });
+    const { events, h } = s;
+    try {
+      const ready = await until(() => events.find((e) => e.type === "ready"), "ready");
+      expect(ready.cursor).toBe(true);
+      expect(ready.input).toBe(true);
+      // Nothing about the cursor before it is asked for.
+      await Bun.sleep(300);
+      expect(events.filter((e) => e.type === "cursor" || e.type === "cursorAt")).toEqual([]);
+      h.send({ type: "cursor", local: true });
+      const first = await until(() => events.find((e) => e.type === "cursor"), "the first shape");
+      // The pattern is 1920 wide, the picture 960: the shape's size and hot spot are in the picture's pixels.
+      expect(String(first.id)).toMatch(/^[0-9a-f]+$/);
+      expect(typeof first.imageWidth).toBe("number");
+      const png = Buffer.from(String(first.image), "base64");
+      expect(png.subarray(1, 4).toString("latin1")).toBe("PNG");
+      await until(() => events.filter((e) => e.type === "cursorAt").length >= 3, "positions while the pattern moves it");
+      // The viewer's pointer: an arrow on the left half, an I-beam on the right, and no position sent back.
+      h.send({ type: "pointer", x: 0.2, y: 0.2, buttons: 0 });
+      await Bun.sleep(300);
+      const atBefore = events.filter((e) => e.type === "cursorAt").length;
+      h.send({ type: "pointer", x: 0.8, y: 0.2, buttons: 0 });
+      await Bun.sleep(300);
+      h.send({ type: "pointer", x: 0.1, y: 0.7, buttons: 0 });
+      await Bun.sleep(300);
+      expect(events.filter((e) => e.type === "cursorAt").length).toBe(atBefore);
+      const shapes = events.filter((e) => e.type === "cursor");
+      const arrow = shapes.find((e) => e.width === 7 && e.height === 11);
+      const ibeam = shapes.find((e) => e.width === 4.5 && e.height === 9);
+      expect(arrow).toMatchObject({ hotX: 0.5, hotY: 0.5 });
+      expect(ibeam).toMatchObject({ hotX: 2.3, hotY: 4.5 });
+      // A shape seen before comes again by its id alone.
+      const ids = shapes.map((e) => e.id);
+      expect(new Set(ids).size).toBe(2);
+      for (const id of new Set(ids)) expect(shapes.filter((e) => e.id === id && e.image).length).toBe(1);
+      expect(shapes.at(-1)).not.toHaveProperty("image");
+      // Off again: no more cursor events.
+      h.send({ type: "cursor", local: false });
+      await Bun.sleep(200);
+      const n = events.length;
+      await Bun.sleep(400);
+      expect(events.slice(n).filter((e) => e.type === "cursor" || e.type === "cursorAt")).toEqual([]);
+      expect(events.filter((e) => e.type === "error")).toEqual([]);
+    } finally {
+      h.kill();
+    }
+  }, 300_000);
+
   test.concurrent("a native 2880-wide picture: not clamped, constrained high without reordering, no frame near the socket's limit", async () => {
     const s = session(await binary(), scratch, ["--fake-sources", "--display", "2"], { maxWidth: 2880, fps: 30, bitrateKbps: 8000 });
     const { frames, events, h } = s;

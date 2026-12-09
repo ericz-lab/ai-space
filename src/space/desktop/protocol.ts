@@ -64,6 +64,11 @@ export type ViewerMessage =
   | { type: "sources" }
   /** Watch another display or one window, by an id from `sources`. */
   | ({ type: "source" } & SourceRef)
+  /**
+   * The viewer draws the host's pointer itself (`local`), so the host leaves it out of the picture and
+   * sends `cursor` and `cursorAt`; false puts it back into the picture. Only to a host whose `ready` says `cursor`.
+   */
+  | { type: "cursor"; local: boolean }
   | { type: "ping" };
 
 /** Host → viewer. */
@@ -88,7 +93,17 @@ export type HostMessage =
       /** What is captured, by id, when the host offers sources. */
       display?: number;
       window?: number;
+      /** The host can leave the pointer out of the picture and send its shape and position instead (docs/desktop.md#the-cursor). */
+      cursor?: boolean;
     }
+  /**
+   * The pointer's shape, once the viewer asked for `cursor` and whenever it changes: its size and hot spot
+   * in the picture's pixels; `image` (a PNG, base64, `imageWidth` by `imageHeight` pixels) only the first
+   * time this `id` is sent, the viewer keeps it.
+   */
+  | { type: "cursor"; id: string; width: number; height: number; hotX: number; hotY: number; image?: string; imageWidth?: number; imageHeight?: number }
+  /** Where the host's pointer is, as fractions of the picture (outside 0 to 1: not on it); not sent when the viewer's own pointer message put it there. */
+  | { type: "cursorAt"; x: number; y: number }
   /** `reason`: why the host changed the mode by itself (`frames too large for the path`). */
   | { type: "mode"; mode: "video" | "pictures"; reason?: string }
   /** The host's displays and windows: windows only where it offers them; `windowsNeed: "screen"` when listing them needs Screen Recording. */

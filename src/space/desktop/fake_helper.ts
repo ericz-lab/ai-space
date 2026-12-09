@@ -13,6 +13,10 @@
  * the first; `sources` answers the list (FAKE_HELPER_NO_WINDOWS: none, `windowsNeed: "screen"`); `source`
  * switches, says so with a `source` event and the new size, and the next frame is a keyframe; an unknown
  * id falls back to the main display with a reason, as a closed window does.
+ *
+ * The cursor (docs/desktop.md#the-cursor): with FAKE_HELPER_CURSOR its `ready` says `cursor`, and
+ * `{"type":"cursor","local":true}` answers a `cursor` event (an arrow, its image the first time only), a
+ * `cursorAt`, and a `cursor` event with a bad id that ai-space must drop.
  */
 import { appendFileSync } from "node:fs";
 
@@ -82,7 +86,10 @@ const firstArg = arg("--window") !== undefined ? { window: Number(arg("--window"
 const first = choose(firstArg);
 const [firstW, firstH] = picture(first.size);
 if (log) appendFileSync(log, JSON.stringify({ type: "args", args }) + "\n");
-event({ type: "ready", mode, width: firstW, height: firstH, encoder: encoder ?? null, modes: encoder ? ["video", "pictures"] : ["pictures"], input: !args.includes("--view-only"), source: "fake", sourceWidth: first.size[0], sourceHeight: first.size[1], ...first.target, ...(first.reason ? { sourceReason: first.reason } : {}), args });
+event({ type: "ready", mode, width: firstW, height: firstH, encoder: encoder ?? null, modes: encoder ? ["video", "pictures"] : ["pictures"], input: !args.includes("--view-only"), source: "fake", sourceWidth: first.size[0], sourceHeight: first.size[1], ...first.target, ...(first.reason ? { sourceReason: first.reason } : {}), ...(process.env.FAKE_HELPER_CURSOR ? { cursor: true } : {}), args });
+/** A 1×1 transparent PNG stands in for the arrow's image. */
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==";
+let cursorSent = false;
 
 let held = false;
 let key = true;
@@ -135,6 +142,11 @@ process.stdin.on("data", (d) => {
       event({ type: "sources", displays: DISPLAYS, windows: none ? [] : WINDOWS, ...(none ? { windowsNeed: "screen" } : {}) });
     } else if (m.type === "source" && (typeof m.display === "number" || typeof m.window === "number")) {
       switchTo(typeof m.window === "number" ? { window: m.window } : { display: m.display as number });
+    } else if (m.type === "cursor" && (m as { local?: unknown }).local === true) {
+      event({ type: "cursor", id: "a1b2", width: 14, height: 22, hotX: 1, hotY: 1, ...(cursorSent ? {} : { image: PNG, imageWidth: 28, imageHeight: 44 }) });
+      cursorSent = true;
+      event({ type: "cursorAt", x: 0.25, y: 0.5 });
+      event({ type: "cursor", id: "not hex!", width: 14, height: 22, hotX: 1, hotY: 1 });
     } else if (m.type === "quit") process.exit(0);
   }
 });
