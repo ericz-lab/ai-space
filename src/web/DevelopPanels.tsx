@@ -4,6 +4,9 @@ import ChangesPanel from "./develop-panels/Changes.tsx";
 import FilesPanel from "./develop-panels/Files.tsx";
 import PullRequestPanel from "./develop-panels/PullRequest.tsx";
 import TerminalPanel from "./develop-panels/Terminal.tsx";
+// --- C3 preview (docs/develop.md#preview)
+import PreviewPanel from "./develop-panels/Preview.tsx";
+// --- end C3 preview
 import { type Facts, type Scope, loadFacts } from "./develop-panels/api.ts";
 import { PANEL_WIDTH, clampWidth } from "./develop-panels/rules.ts";
 import { type Key, useLang } from "./i18n.ts";
@@ -17,7 +20,7 @@ import { IconButton } from "./Window.tsx";
  * own functions and the page's send. On a phone the panel is a sheet over the page; on a wide one
  * its width is dragged at its left edge and remembered.
  */
-export type PanelTab = "changes" | "files" | "terminal" | "pr";
+export type PanelTab = "changes" | "files" | "terminal" | "pr" | /* C3 preview */ "preview";
 
 /**
  * What the other regions may ask of the panels: the transcript's "Review" button, a tool row's
@@ -76,6 +79,8 @@ const TABS: { id: PanelTab; label: Key; Body: ComponentType<PanelProps> }[] = [
   { id: "files", label: "develop.tab.files", Body: FilesPanel },
   { id: "terminal", label: "develop.tab.terminal", Body: TerminalPanel },
   { id: "pr", label: "develop.tab.pr", Body: PullRequestPanel },
+  // --- C3 preview: a page of the project in a frame, with picking an element for the agent
+  { id: "preview", label: "develop.tab.preview", Body: PreviewPanel },
 ];
 
 const FACTS_MS = 5_000;

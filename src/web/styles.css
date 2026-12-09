@@ -4127,6 +4127,47 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 @media (prefers-reduced-motion: reduce) { .dp-icon.spinning svg { animation: none; } .dp-chev, .dp-files .chg-files-chev { transition: none; } }
 @container develop (max-width: 1100px) { .dp-resize { display: none; } }
 /* ---------- end of Develop: the panels' tabs ---------- */
+/* ---------- C3 preview (docs/develop.md#preview; develop-panels/Preview.tsx) ----------
+   The bar, the tools, then the stage that holds the frame; a frame wider than the stage is scaled
+   down from its top-left corner (the size switch's 375 and 768 in a narrow panel or a phone sheet). */
+/* Five tabs in the panels' default 360 px: a little tighter, so the last is not under the window's close. */
+.develop-tabs { gap: 0; }
+.develop-tab { padding: 0 7px; font-size: 12.5px; }
+.dp-preview { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.dp-pv-bar { flex: none; display: flex; align-items: center; gap: 2px; padding: 8px 10px 4px; }
+.dp-pv-fwd svg { transform: scaleX(-1); }
+.dp-pv-address { flex: 1 1 auto; min-width: 0; height: 30px; margin: 0 4px; padding: 0 10px; box-sizing: border-box; border: 1px solid var(--hairline); border-radius: 999px; background: var(--solid); color: var(--text); font: inherit; font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.dp-pv-address:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.dp-pv-tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 10px 8px; }
+.dp-pv-sizes { display: inline-flex; gap: 4px; }
+.dp-pv-app { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dp-pv-pick { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.dp-pv-pick.off { opacity: 0.6; }
+.dp-pv-pick:disabled { opacity: var(--disabled); cursor: default; }
+.dp-pv-note { flex: none; margin: 0 10px 8px; padding: 8px 10px; border-radius: var(--radius-xs); background: var(--fill-hover); color: var(--text); font-size: 12px; line-height: 1.45; }
+.dp-pv-note p { margin: 0 0 6px; }
+.dp-pv-note p:last-child { margin-bottom: 0; }
+.dp-pv-code { display: block; margin: 0 0 6px; padding: 6px 8px; border-radius: var(--radius-xs); background: var(--solid); border: 1px solid var(--hairline); font-size: 11px; overflow-wrap: anywhere; user-select: all; }
+.dp-pv-warn { background: color-mix(in srgb, var(--warning) 14%, transparent); }
+.dp-pv-clear { padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 12px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.dp-pv-picked { flex: none; margin: 0 10px 8px; color: var(--muted); overflow-wrap: anywhere; }
+.dp-pv-stage { position: relative; flex: 1 1 auto; min-height: 260px; overflow: hidden; border-top: 1px solid var(--hairline); background: var(--fill-hover); }
+.dp-pv-sheet { position: relative; margin: 0 auto; overflow: hidden; }
+.dp-pv-frame { position: absolute; top: 0; left: 0; display: block; border: 0; background: #fff; transform-origin: 0 0; }
+.dp-pv-slow, .dp-pv-foot { position: absolute; z-index: 1; left: 0; right: 0; top: 8px; box-shadow: var(--shadow); background: var(--solid); }
+.dp-pv-foot { top: auto; bottom: 8px; }
+.dp-pv-refused { border-top: 1px solid var(--hairline); }
+.dp-pv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 10px; }
+.dp-pv-actions .btn2 { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+.develop-pick-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 26px; padding: 0 4px 0 10px; box-sizing: border-box; border: 1px solid var(--hairline); border-radius: 999px; background: var(--solid); font-size: 12px; }
+.develop-pick-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.develop-pick-chips { margin-bottom: 6px; }
+@container develop (max-width: 700px) {
+  .dp-pv-app { display: none; }
+  .dp-pv-stage { min-height: 200px; }
+  .dp-pv-address { font-size: 16px; }
+}
+/* ---------- end C3 preview ---------- */
 /* With the panels open the window's close stands over them, so the centre's head needs no room for it. */
 .develop-body.has-panels .develop-head { padding-right: 16px; }
 @container develop (max-width: 1100px) {
