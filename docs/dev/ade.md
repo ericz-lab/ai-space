@@ -85,6 +85,12 @@ that topic (or a message in that session), and an approval the topic waits on ca
 from the thread. Orders' `needs-you` notification carries the target. Chat transports that can
 receive (the Feishu bridge) are out of scope unless the route already exists. iOS push needs an
 Apple key and a Mac and is not part of this branch.
+*Built* as `docs/notify.md#replying-from-the-inbox` describes. Refined from the plan: the target is
+`{ topic }` or `{ agent, session }` and an app names only its own agents; actions are at most
+three, and one without reply text is published as `space/inbox.action` for its sender (an app has
+no other way to be told); questions are answered like approvals (both are a run's approval
+request); a delegate's approval on another machine stays on the Orders page; a reply, answer or
+action that succeeds marks the thread done, and each is kept with its result (`inbox_replies`).
 
 **4. Limits and budgets** (`src/space/model/`, `docs/model.md`). The roadmap's "Quotas" row and the
 ADE habit of showing subscription limits: a daily budget per app (tokens or money) that turns a

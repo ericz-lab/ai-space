@@ -187,6 +187,10 @@ Delegation ([orders.md](orders.md#delegation)). None carries the brief, an added
 
 A delegation interrupted by a restart publishes its `delegation.ended` at the next start.
 
+### inbox.action
+
+`space/inbox.action` `{ app, action, thread, notification, key? }`: the person pressed, in the panel's inbox, a button an app declared on its notification without reply text ([notify.md](notify.md#replying-from-the-inbox)). `app` is the app that sent the notification, `action` the button's `id`, `key` the notification's key when it had one. The app consumes it with a filter on itself: `consumes: [{ event: space/inbox.action, filter: { app: my-app }, http: { method: POST, path: /api/inbox-action } }]`. A press is published once; pressing again publishes again.
+
 ### peer.renamed
 
 `space/peer.renamed` `{ from, to, id }`: the operator renamed a peer of this hub (`space peer rename`, [peers.md](peers.md#renaming-a-peer)). By the time it is published, ai-space has already moved its own state (the `.env` line, snapshots, cursors, layout, ledgers); `id` is the peer's stable id (`/api/peers` shows it too), `null` when the peer is an older ai-space that sends none.

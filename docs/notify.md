@@ -2,7 +2,7 @@
 
 The notify service is the Space-layer answer to "tell a human something happened". Apps, scheduled tasks and agents hand ai-space a message; ai-space renders it for each configured chat app, delivers it with retries and rate limits, and keeps a record. Credentials for chat apps live in the workspace once, never in an app.
 
-Status: implemented in `src/space/notify/` (channels, rendering, transports for every kind listed below, outbox engine, API, CLI, task hooks, the `space:notify` skill). This document covers **outbound, one-way notifications**. Inbound messages (commands, replies, chat with an agent from a phone) are a later stage; the section [Two-way later](#two-way-later) lists what this design keeps open for it.
+Status: implemented in `src/space/notify/` (channels, rendering, transports for every kind listed below, outbox engine, API, CLI, task hooks, the `space:notify` skill). This document covers **outbound notifications** to chat channels, the panel's [inbox](#inbox), and the way back from it: a reply or an answer given in the inbox reaches the agent ([Replying from the inbox](#replying-from-the-inbox)). Inbound messages through the chat apps themselves (commands, replies from a phone's chat) are a later stage; the section [Two-way later](#two-way-later) lists what this design keeps open for it.
 
 ## Why a Space service
 
@@ -23,7 +23,7 @@ Goals:
 
 Non-goals, for now:
 
-- Two-way messaging: bot commands, replies, inline buttons that call back. See [Two-way later](#two-way-later).
+- Two-way messaging through the chat apps: bot commands, replies, inline buttons that call back. See [Two-way later](#two-way-later). (Replies and buttons in the panel's inbox are built: [Replying from the inbox](#replying-from-the-inbox).)
 - Rich formatting beyond title, body, link and one image. No tables, no embeds, no per-channel layouts.
 - End-user notifications at scale (an app notifying its own users). Channels are the operator's own chats. Fan-out is a few chat ids, not a subscriber list.
 - WhatsApp and personal WeChat. Neither has an official API for a bot to message a person proactively without a business account and approved templates; the unofficial routes risk the account. Enterprise WeChat (WeCom) group robots are supported instead.
@@ -63,6 +63,8 @@ What an app hands over. Everything is plain JSON.
 | `key` | string? | Dedup key. A second notification with the same `app` and `key` inside `window` is recorded as `deduped` and not sent. |
 | `window` | duration? | Dedup window for `key`. Default `10m`. |
 | `wait` | boolean? | `true` makes the API call return only after delivery is attempted. Default `false` (202 immediately). |
+| `reply` | object? | Where a reply from the inbox goes: `{ "topic": 12 }` (an Orders topic) or `{ "agent": "<app>/<agent>", "session": "<id>" }` (a chat session of one of the sender's own agents). See [Replying from the inbox](#replying-from-the-inbox). |
+| `actions` | object[]? | Up to three buttons the inbox shows on the thread: `{ "id", "label", "zh"?, "reply"? }`. See [Replying from the inbox](#replying-from-the-inbox). |
 
 A notification to a channel that is not configured is recorded as `skipped` with reason `channel not configured` and the call still succeeds. Unconfigured is not an error; a fresh machine must not fail its apps.
 
@@ -207,7 +209,7 @@ Rules the engine enforces:
 
 ## Storage
 
-Three tables in `<workspace>/data/space.db`, following the additive migration rule: `notifications` (id, app, level, title, text, url, key, has image, created) and `deliveries` (notification id, channel, status, attempts, last error, provider id, sent at), and `inbox_state` (thread, read at, done at; see [Inbox](#inbox)). Images are not stored in the database; `data` payloads are written to `<workspace>/data/<app>/notify/` and deleted after delivery, or at once when no channel is to deliver them (all skipped). The store keeps the latest 2000 notifications per app.
+Four tables in `<workspace>/data/space.db`, following the additive migration rule: `notifications` (id, app, level, title, text, url, key, has image, reply target and actions as JSON (`reply_to`, `actions`, added in place), created) and `deliveries` (notification id, channel, status, attempts, last error, provider id, sent at), `inbox_state` (thread, read at, done at; see [Inbox](#inbox)) and `inbox_replies` (what was sent from a thread and how it went, the latest 50 per thread; see [Replying from the inbox](#replying-from-the-inbox)). Images are not stored in the database; `data` payloads are written to `<workspace>/data/<app>/notify/` and deleted after delivery, or at once when no channel is to deliver them (all skipped). The store keeps the latest 2000 notifications per app.
 
 ## API
 
@@ -222,6 +224,10 @@ GET    /api/notifications/:id            one notification and its deliveries
 GET    /api/inbox?app&filter&action&limit  every app's notifications as threads, with read and done state (see Inbox)
 POST   /api/inbox/mark                   { threads, read?, done? }
 POST   /api/inbox/read-all               { app? }
+GET    /api/inbox/thread?thread          one thread, its reply target now and what was sent from it
+POST   /api/inbox/reply                  { thread, text }
+POST   /api/inbox/answer                 { thread, run, request, decision, answers? }
+POST   /api/inbox/action                 { thread, action }
 ```
 
 ## Inbox
@@ -234,7 +240,55 @@ Channels are for being interrupted; the inbox is where everything an app sent ca
 - **Filters.** `filter` is `all` (default), `unread`, `open` or `done`; `app` narrows to one app; `limit` defaults to 100, at most 500. The answer always carries `summary: { unread, open }`, which the tile's badge shows.
 - **Who may write.** Like the panel's layout, the routes carry no token: the panel's page is the caller, and the same-origin guard refuses another site's writes ([panel.md](panel.md#trust-boundary)).
 
-Not in this version: replying to an agent from a thread, actions an app declares on a notification (approve, retry), events in the inbox (they are machine-to-machine signals, not messages for a person), and peers' inboxes in the hub's panel.
+Not in this version: events in the inbox (they are machine-to-machine signals, not messages for a person) and peers' inboxes in the hub's panel. Replying to an agent from a thread and actions an app declares are built: [Replying from the inbox](#replying-from-the-inbox).
+
+## Replying from the inbox
+
+A notification that asks the person something can say where the answer goes. The inbox thread then has a reply box, shows what the target waits on (an approval, a question) with the chat's own cards, and keeps what was sent and how it went. An app can also put up to three buttons on it. Both are optional: a sender that sets neither, and a panel that does not know them, work as before.
+
+### The contract
+
+Two fields of the notification ([Notification](#notification)), checked when it is sent:
+
+| Field | Shape | Meaning |
+| --- | --- | --- |
+| `reply` | `{ "topic": <id> }` | An Orders topic. A reply becomes an order in it (`via: inbox`), steered into its running turn or starting the next, as an order typed in the topic's box ([orders.md](orders.md#notification)). |
+| | `{ "agent": "<app>/<agent>", "session": "<id>" }` | A chat session. A reply is a message in it: added to the running turn there, or the next turn on that session through the agents' chat route, interactive. An app names only its own agents (`agent` starts with `<app>/`; 400 otherwise); ai-space's own messages name any. |
+| `actions` | `[{ "id", "label", "zh"?, "reply"? }]`, 1 to 3 | Buttons. `id` is `[a-z0-9-]`, at most 40; `label` (and `zh`, its Chinese, shown when the panel is in Chinese) at most 40 characters. With `reply` (text, at most 4000 characters; the notification needs a `reply` target) the button sends that text as a reply. Without, the press is published on the bus as `space/inbox.action` `{ app, action, thread, notification, key? }` ([events.md](events.md#inboxaction)); the sender consumes it with `filter: { app: <its name> }` and does what the button says. |
+
+Stored in the notification's row; the thread shows the latest notification's target and actions. A stored value a later version wrote differently reads as none.
+
+```json
+{ "level": "warn", "title": "Import paused", "text": "40 files have an unknown format. Skip them?", "key": "import:42",
+  "reply": { "agent": "my-app/importer", "session": "9d3f…" },
+  "actions": [{ "id": "skip", "label": "Skip them", "zh": "跳过", "reply": "Skip the files with an unknown format." },
+              { "id": "later", "label": "Remind me tomorrow", "zh": "明天提醒" }] }
+```
+
+Orders' `needs-you` notification carries its topic as the target (`{ "topic": <id> }`), so a topic that waits is answered from the inbox; it declares no actions: what it waits on is drawn from the topic itself.
+
+### What the thread does
+
+- **Read.** Opening a thread with a target or actions reads `GET /api/inbox/thread?thread=<id>`: the item, the target now (`title`, `state`, `url` in the panel, `waiting`), `canReply`, and `replies`. `waiting` lists the approvals and questions the target waits on now, each with its run and request id: for a topic, its lead's running turn and its delegates' runs on this Space (named: "Engineer asks"); for a session, the turn running there. A target that no longer exists is `null` with `targetError: "gone"`, and the thread says so and takes no reply. The panel reads it again every 10 s while the thread is open.
+- **Reply.** `POST /api/inbox/reply { thread, text }` sends the text to the target. The answer is the reply as kept (`how`: `order` with the order's number, `steer`, `turn`) or the target's refusal with its status (a group as a topic: 400; a busy session that took no message: 409).
+- **Answer.** `POST /api/inbox/answer { thread, run, request, decision, answers? }` answers one of `waiting` as the agents' approval route does (`allow` or `deny`; a question's `answers` by question id). A request that is not the target's, or no longer waits, is 409.
+- **Act.** `POST /api/inbox/action { thread, action }` presses a declared button: a reply, or the bus event.
+- **Record.** Each of the three is kept in `inbox_replies` with what was sent and its result, also when it failed, and a success marks the thread done (the person answered it). A newer notification in the thread opens it again, as for any done thread. The thread lists them as "You: … · sent as order #12".
+
+The routes carry no token, like the rest of the inbox: the panel's page is the caller and the same-origin guard refuses another site's writes ([panel.md](panel.md#trust-boundary)). What a reply does is what the person could do on the Orders page or in the chat themselves: an order in the topic, a message in the session, an answer to the run's own request.
+
+### Compared with other projects
+
+Read for behaviour (MIT; no code copied):
+
+- **`slopus/happy`.** Its push carries the session id and a kind (`done`, `permission`, `question`); a tap opens the session, where the permission is answered in the conversation's footer, and the push is suppressed while the person is looking at a client. Taken: the notification names its target, and a permission or question is answered with the same controls as in the conversation. Left out: suppression by focus (channels here are the operator's chats, and the inbox keeps everything anyway) and phone push actions (iOS push is out of this version).
+- **`stablyai/orca`.** Its inbox lists what is addressed to the person, asks (an agent blocked on a permission or a question) and outcomes; a row jumps to the worktree and pane it came from; a worker an agent dispatched reports to that agent, and the coordinator's row speaks for it; payloads from older or newer hosts are read leniently. Taken: the target's Open link, a delegate's approval shown under its topic with who asks, lenient reading of stored targets and actions. Left out: keeping an ask listed and lit until it is answered whatever its read state (here the topic's `needs-you` notification and the "to handle" filter already do that), per-workspace mute and custom sounds.
+
+### Verified / Not verified
+
+Verified: the request checks, storage and the four routes with stand-in targets (`src/space/notify/api.test.ts`): a sender without the fields unchanged, an app refused another app's agent, the reply kept with its result and the thread done, a refusal kept with its status, an approval answered once, a question's answers passed on, an action as a reply and as a bus event, a target that is gone. A topic as target over the real run registry (`src/space/orders/orders.test.ts`): the lead's approval and question listed with their run, answered only for that topic, the reply an order `via: inbox` steered into the running turn, the `needs-you` notification carrying its topic. A session as target (`src/space/agents/inbox-reply.test.ts`): a new interactive turn when idle, steering when running, the running turn's approval answered, a refusal's message and status. The thread's words in both languages (`src/web/InboxThread.test.tsx`). On an isolated Server (`verify-space`) in the panel, 1440 and 375, English and Chinese, light and dark: a topic's thread showed the topic and its state, a typed reply became order #2 in that topic (`via: inbox`, checked through `/api/orders/topics/1`) and started its turn, which failed with the runtime's "Not logged in" as that instance has no model login; a session's reply started a turn on that session; an app's action without reply text published `space/inbox.action` (checked through `/api/events`) and both presses were listed in the thread.
+
+Not verified: an approval or a question answered from the thread on a real agent's run (the instance has no model login; the stand-in runtimes in the tests answer as Claude Code's live protocol does), a delegate's approval on another machine (not listed in the thread: it is answered on the Orders page), and an app consuming `space/inbox.action` on its own service.
 
 ## Scheduler integration
 
@@ -296,7 +350,8 @@ One file per concern in `src/space/notify/`, tests next to each:
 | `engine.ts` | `NotifyService`: accept, dedup, cap, one worker per channel, retries, stale handling, image parking. |
 | `api.ts` | The routes; app identity from `SPACE_APP_TOKEN` (resolved by the storage service) or the operator token plus `app`. |
 | `tasks.ts` | The scheduler hook that turns run results into messages. |
-| `inbox.ts` | The inbox: notifications grouped into threads by `app` and `key`, read and done state (`inbox_state`), the summary. |
+| `inbox.ts` | The inbox: notifications grouped into threads by `app` and `key`, read and done state (`inbox_state`), the summary, what was sent from a thread (`inbox_replies`). |
+| `reply.ts` | A notification's reply target and actions, their checks and stored form, the `ReplyPort` a kind of target is handed to, an approval request as the thread shows it. The ports are `src/space/orders/inbox.ts` (a topic) and `src/space/agents/inbox-reply.ts` (a session), wired by the entry point. |
 
 The scheduler exposes an `onFinish` callback and stores `tasks[].notify`; the storage service issues the per-app token (`app_tokens` table) and writes it into `space.env`; the entry point wires the three together and adds the `notify` subcommand. The shared skill lives in `skills/notify/SKILL.md`.
 
