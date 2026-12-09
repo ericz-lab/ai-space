@@ -28,6 +28,14 @@
 "Its apps, agents and widgets stay in the library." = "上面的应用、智能体和小组件仍保留在资料库里。";
 "Nothing on this screen yet" = "这个屏幕上还没有内容";
 "Remove from This Screen" = "从这个屏幕移除";
+"Size" = "大小";
+"Width" = "宽度";
+"Height" = "高度";
+"Full Width" = "整行";
+"%lld of %lld columns" = "%lld / %lld 列";
+"Standard" = "标准";
+"Tall" = "加高";
+"Reset Size" = "恢复默认大小";
 "Add to Panel" = "添加到面板";
 "Remove from Panel" = "从面板移除";
 "Main" = "主屏";
