@@ -60,6 +60,7 @@
     <string name="orders_backToTopic">Back to topic</string>
     <string name="orders_delegationEnded">This delegation has ended; further work goes through the Director.</string>
     <string name="orders_say">Add a line for it…</string>
+    <string name="orders_sendUnsure">It may not have arrived: %1$s. Sending it again will not add it twice.</string>
     <string name="orders_sayFailed">Not taken: %1$s</string>
     <string name="orders_team">Team</string>
     <string name="orders_team_blurb">Who the Director can hand work to, and what each may do without asking you.</string>

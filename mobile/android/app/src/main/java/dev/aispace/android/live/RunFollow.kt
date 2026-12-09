@@ -26,6 +26,26 @@ object RunFollow {
         (e is SpaceApiError.Http && (e.code == 408 || e.code == 429 || e.code in 500..599))
 
     /**
+     * [read] tried as a stream's open is: a transient failure (often the first call after the app
+     * comes back from the background) is tried again after 1, 2, 4, 8 s, at most [RECONNECTS] times.
+     */
+    suspend fun <T> retrying(pause: (suspend (Long) -> Unit)? = null, read: suspend () -> T): T {
+        var tries = 0
+        while (true) {
+            try {
+                return read()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!transient(e) || tries >= RECONNECTS - 1) throw e
+                val wait = 1000L shl tries
+                if (pause != null) pause(wait) else delay(wait)
+                tries += 1
+            }
+        }
+    }
+
+    /**
      * Reads [run] of the agent at [base] until it finishes. [onReply] sees the reply after each
      * event (and while reconnecting); the reply that ended the follow is returned, with [lost] as
      * its note when the stream could not be opened again. A failure that is not transient throws.

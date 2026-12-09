@@ -60,6 +60,7 @@
     <string name="orders_backToTopic">回到话题</string>
     <string name="orders_delegationEnded">这项委派已结束，后续请交给总管。</string>
     <string name="orders_say">给它补一句…</string>
+    <string name="orders_sendUnsure">可能没有送达：%1$s。再次发送不会重复。</string>
     <string name="orders_sayFailed">没有送达：%1$s</string>
     <string name="orders_team">团队</string>
     <string name="orders_team_blurb">总管可以把活交给谁，以及每个成员不经询问能做什么。</string>

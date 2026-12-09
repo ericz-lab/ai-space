@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.aispace.android.R
 import dev.aispace.android.core.ChatImage
+import dev.aispace.android.core.ChatSteer
 import dev.aispace.android.core.Lang
 import dev.aispace.android.core.LeadView
 import dev.aispace.android.core.Member
@@ -128,6 +129,10 @@ internal fun OrdersComposer(spec: ComposerSpec) {
     var busy by remember { mutableStateOf(false) }
     var err by remember(spec.draftKey) { mutableStateOf<String?>(null) }
     var queueNext by remember(spec.draftKey) { mutableStateOf(false) }
+    // An order whose answer never came (a timeout, a dropped link) keeps its id: sent again, the
+    // Space takes it once (by its id) whether or not the first one arrived.
+    var unsure by remember(spec.draftKey) { mutableStateOf<Pair<String, String>?>(null) }
+    val unsureWords = stringResource(R.string.orders_sendUnsure, "%s")
     var dismissed by remember { mutableStateOf<String?>(null) }
     var openModel by remember { mutableLongStateOf(0L) }
     var openEffort by remember { mutableLongStateOf(0L) }
@@ -169,24 +174,32 @@ internal fun OrdersComposer(spec: ComposerSpec) {
             }
         }
         busy = true
+        val order = OrdersStore.NewOrder(
+            text = message, image = image, topic = spec.topic,
+            to = spec.to?.value, model = spec.model?.value, mode = spec.mode?.value, effort = spec.effort?.value,
+            queue = queue,
+        )
+        val sameAs = order.copy(id = "").toString()
+        val id = unsure?.takeIf { it.first == sameAs }?.second ?: order.id
         scope.launch {
             try {
-                val sent = spec.store.send(
-                    OrdersStore.NewOrder(
-                        text = message, image = image, topic = spec.topic,
-                        to = spec.to?.value, model = spec.model?.value, mode = spec.mode?.value, effort = spec.effort?.value,
-                        queue = queue,
-                    ),
-                )
+                val sent = spec.store.send(order.copy(id = id))
                 text = ""
                 image = null
                 err = null
+                unsure = null
                 queueNext = false
                 spec.onSent(sent)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                err = HubStore.message(e)
+                if (ChatSteer.refused(e)) {
+                    unsure = null
+                    err = HubStore.message(e)
+                } else {
+                    unsure = sameAs to id
+                    err = unsureWords.replace("%s", HubStore.message(e))
+                }
             } finally {
                 busy = false
             }

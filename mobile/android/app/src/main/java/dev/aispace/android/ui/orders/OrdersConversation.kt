@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.aispace.android.R
 import dev.aispace.android.core.ChatStepKind
+import dev.aispace.android.core.ChatSteer
 import dev.aispace.android.core.ChatStepState
 import dev.aispace.android.core.ChatStored
 import dev.aispace.android.core.DelegationRules
@@ -603,6 +604,7 @@ private fun SayBox(run: LiveRun, key: Long) {
     var err by remember(key) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val failed = stringResource(R.string.orders_sayFailed, "%s")
+    val unsure = stringResource(R.string.chat_steer_unsure, "%s")
     Column(Modifier.fillMaxWidth()) {
         androidx.compose.material3.HorizontalDivider(color = t.hairline)
         err?.let { Quiet(it, ThemeTokens.danger) }
@@ -630,7 +632,8 @@ private fun SayBox(run: LiveRun, key: Long) {
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        err = failed.replace("%s", HubStore.message(e))
+                        // Without an answer the line may have reached the delegate: said so, not as a refusal.
+                        err = (if (ChatSteer.refused(e)) failed else unsure).replace("%s", HubStore.message(e))
                     } finally {
                         busy = false
                     }

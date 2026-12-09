@@ -12,6 +12,7 @@ import dev.aispace.android.core.ChatJob
 import dev.aispace.android.core.ChatReply
 import dev.aispace.android.core.ChatRun
 import dev.aispace.android.core.ChatSessionInfo
+import dev.aispace.android.core.ChatSteer
 import dev.aispace.android.core.ChatStep
 import dev.aispace.android.core.ChatStepKind
 import dev.aispace.android.core.ChatStored
@@ -200,6 +201,9 @@ class ChatStore(
     private var stopRequested = false
     /** Runs this conversation follows or has followed: their news on the watch stream is not news. */
     private val attached = HashSet<String>()
+
+    /** Runs told by the watch stream whose transcript is being read before they are followed. */
+    private val reading = HashSet<String>()
     private var restored = false
     /** After the watch stream reopened: whether the conversation's job list came again. */
     private var jobsResynced: Boolean? = null
@@ -250,7 +254,7 @@ class ChatStore(
 
     private suspend fun setMemberPermission(m: Member, mode: String): Boolean = try {
         val body = JSONObject().put("members", JSONArray().put(JSONObject().put("role", m.role).put("permission", ChatTurns.teamPermOfChat(mode).wire)))
-        team = Json.decode(api.send("PUT", "/api/team", body), TeamView).members
+        team = Json.decode(api.call("PUT", "/api/team", body), TeamView).members
         permError = null
         true
     } catch (e: CancellationException) {
@@ -395,6 +399,10 @@ class ChatStore(
         restored = true
         if (bubbles.isNotEmpty() || isRunning || isOpening) return
         val generation = this.generation
+        // The conversation on show when the wait began: the person may open an earlier chat or start
+        // a new one meanwhile, and the run then belongs to none of what is on show.
+        val selected = selection
+        fun still() = generation == this.generation && selected == selection && bubbles.isEmpty() && !isRunning && !isOpening
         val run = try {
             ChatRun.list(api.text("$base/runs?recent=${ChatTurns.RESTORE_RECENT_S}")).firstOrNull()
         } catch (e: CancellationException) {
@@ -402,6 +410,7 @@ class ChatStore(
         } catch (e: Exception) {
             null
         } ?: return
+        if (!still() || run.id in attached) return
         var shown = emptyList<Bubble>()
         val session = run.sessionId
         if (session != null) {
@@ -413,7 +422,7 @@ class ChatStore(
                 emptyList()
             }
         }
-        if (generation != this.generation || bubbles.isNotEmpty() || isRunning || isOpening) return
+        if (!still() || run.id in attached) return
         attached.add(run.id)
         sessionID = run.sid ?: run.sessionId
         // A turn the agent started by itself has no message of the person's; one that ended is in the transcript already.
@@ -501,7 +510,7 @@ class ChatStore(
                 }
                 // A turn of the person's while this conversation follows one is this one's own.
                 if (run.trigger != "background" && run.trigger != "delegation" && isRunning) return
-                attached.add(run.id)
+                if (run.id in reading) return
                 followElsewhere(sid, run)
             }
         }
@@ -517,16 +526,27 @@ class ChatStore(
         val own = if (run.background) emptyList() else listOf(Bubble(isUser = true, text = run.message))
         if (run.background || isRunning) {
             bubbles = bubbles + own
-            if (isRunning) attachQueue.add(next) else attach(next)
+            if (isRunning) queueAttach(next) else attach(next)
             return
         }
         val generation = this.generation
+        // Marked attached only once it is begun or queued: a run dropped on the way (another thread
+        // opened meanwhile) stays news for the next time it is told, or for that thread's own open.
+        reading.add(run.id)
         scope.launch {
-            val shown = try { transcript(sid) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
-            if (generation != this@ChatStore.generation || sessionID != sid) return@launch
+            val shown = try {
+                transcript(sid)
+            } catch (e: CancellationException) {
+                reading.remove(run.id)
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            reading.remove(run.id)
+            if (generation != this@ChatStore.generation || sessionID != sid || run.id in attached) return@launch
             if (isRunning) {
                 bubbles = bubbles + own
-                attachQueue.add(next)
+                queueAttach(next)
                 return@launch
             }
             bubbles = (shown?.let { before(it, run.message) } ?: bubbles) + own
@@ -589,7 +609,7 @@ class ChatStore(
             body.put("answers", map)
         }
         return try {
-            api.send("POST", "$base/runs/${SpacePath.escape(run)}/approvals/${SpacePath.escape(requestID)}", body)
+            api.call("POST", "$base/runs/${SpacePath.escape(run)}/approvals/${SpacePath.escape(requestID)}", body)
             null
         } catch (e: CancellationException) {
             throw e
@@ -614,13 +634,19 @@ class ChatStore(
             try {
                 val body = JSONObject().put("message", turn.text)
                 if (turn.images.isNotEmpty()) body.put("images", ChatImage.array(turn.images))
-                api.send("POST", "$base/runs/${SpacePath.escape(run)}/steer", body)
+                api.call("POST", "$base/runs/${SpacePath.escape(run)}/steer", body)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // The person moved to another thread while the answer was on its way: the message
                 // belongs to the one that is gone, not to the new one.
                 if (selection != this@ChatStore.selection) return@launch
+                if (!ChatSteer.refused(e)) {
+                    // No answer (a timeout, a dropped link): the turn may have taken it, so it is not
+                    // sent again; it stays waiting in the reply and the person is told.
+                    error = HubText.get(R.string.chat_steer_unsure, HubStore.message(e))
+                    return@launch
+                }
                 markPending(text, false)
                 enqueue(turn)
                 drain()
@@ -679,6 +705,11 @@ class ChatStore(
         begin(index, Bubble(isUser = false, text = "", activity = ChatActivity.Starting, live = true))
         val generation = this.generation
         this.turn = scope.launch { follow(turn, null, index, generation) }
+    }
+
+    private fun queueAttach(next: Attach) {
+        attached.add(next.runId)
+        attachQueue.add(next)
     }
 
     /** Follows a run already on the Space: its events replayed from the start, then live. */
@@ -800,7 +831,7 @@ class ChatStore(
         val generation = this.generation
         scope.launch {
             try {
-                api.send("POST", "$base/runs/${SpacePath.escape(run)}/stop", JSONObject())
+                api.call("POST", "$base/runs/${SpacePath.escape(run)}/stop", JSONObject())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -828,6 +859,7 @@ class ChatStore(
         attachQueue.clear()
         queued = 0
         attached.clear()
+        reading.clear()
         pending = emptyList()
         stopRequested = false
         stopping = false

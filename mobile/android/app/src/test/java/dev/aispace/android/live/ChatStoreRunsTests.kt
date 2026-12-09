@@ -11,6 +11,7 @@ import dev.aispace.android.core.SpaceApi
 import dev.aispace.android.core.WatchNews
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.mockwebserver.Dispatcher
@@ -291,5 +292,64 @@ class ChatStoreRunsTests {
         assertTrue(store.isRunning)
         // The stream ended without done: the store reconnects; stop the test's turn by cancelling.
         store.cancel()
+    }
+
+    @Test fun aRestoreThatWaitsWhileANewChatStartsLeavesItAlone() = runBlocking {
+        routes["GET /api/agents/todo/coder/runs?recent=1800"] = {
+            json("""{"ok":true,"runs":[{"id":"r9","agent":"todo/coder","sessionId":"s9","sid":"s9","message":"build it","status":"running"}]}""")
+                .setHeadersDelay(300, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+        routes["GET /api/agents/todo/coder/sessions/s9"] = { json("""{"ok":true,"messages":[]}""") }
+        val store = store(this)
+        val restoring = launch { store.restore() }
+        delay(50)
+        store.newChat()
+        restoring.join()
+        delay(100)
+        assertTrue(store.bubbles.isEmpty())
+        assertFalse(store.isRunning)
+        assertNull(store.sessionID)
+    }
+
+    @Test fun watchNewsDroppedOnTheWayIsTakenWhenItsSessionOpensAgain() = runBlocking {
+        routes["GET /api/agents/todo/coder/sessions/s1"] = { json("""{"ok":true,"messages":[{"role":"user","text":"hi"}]}""") }
+        routes["GET /api/agents/todo/coder/sessions/s2"] = { json("""{"ok":true,"messages":[{"role":"user","text":"other"}]}""") }
+        routes["GET /api/agents/todo/coder/runs?recent=0"] = { json("""{"ok":true,"runs":[]}""") }
+        val store = store(this)
+        store.open(ChatSessionInfo("s1"))
+        // A turn starts on s1; its transcript is slow, and the person opens s2 meanwhile.
+        routes["GET /api/agents/todo/coder/sessions/s1"] = {
+            json("""{"ok":true,"messages":[{"role":"user","text":"hi"},{"role":"user","text":"order text"}]}""").setHeadersDelay(300, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+        store.onNews(WatchNews.Run(ChatRun("ro", "todo/coder", sessionId = "s1", message = "order text", status = "running")))
+        delay(50)
+        store.open(ChatSessionInfo("s2"))
+        delay(400)
+        assertFalse(store.isRunning)
+        // Back on s1, the run still going is found and followed.
+        routes["GET /api/agents/todo/coder/runs?recent=0"] = { json("""{"ok":true,"runs":[{"id":"ro","agent":"todo/coder","sessionId":"s1","message":"order text","status":"running"}]}""") }
+        routes["GET /api/agents/todo/coder/runs/ro/events?after=0"] = {
+            json("id: 1\ndata: {\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"on it\"}]}}\n\nid: 2\ndata: {\"type\":\"done\"}\n\n")
+        }
+        store.open(ChatSessionInfo("s1"))
+        until { store.bubbles.lastOrNull()?.text == "on it" && !store.isRunning }
+    }
+
+    @Test fun aChatWriteRefusedWithA403CarriesTheSpacesWords() = runBlocking {
+        routes["PUT /api/team"] = { MockResponse().setResponseCode(403).setBody("""{"ok":false,"error":"the team is the owner's"}""") }
+        routes["POST /api/x"] = { MockResponse().setResponseCode(302).setHeader("Location", "/login") }
+        val api = SpaceApi(server.url("/").toUri(), CookieSource.none)
+        try {
+            api.call("PUT", "/api/team", org.json.JSONObject())
+            fail("a 403 is a refusal")
+        } catch (e: dev.aispace.android.core.SpaceApiError.Http) {
+            assertEquals(403, e.code)
+            assertEquals("the team is the owner's", e.msg)
+        }
+        try {
+            api.call("POST", "/api/x", org.json.JSONObject())
+            fail("a redirect is a sign-in")
+        } catch (e: dev.aispace.android.core.SpaceApiError.AuthenticationRequired) {
+        }
     }
 }

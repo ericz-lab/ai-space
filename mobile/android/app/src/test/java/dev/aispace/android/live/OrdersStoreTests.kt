@@ -310,4 +310,34 @@ class OrdersStoreTests {
 
         fun list(topics: String) = """{"ok":true,"settings":{"topicDays":3,"notify":"default"},"channels":["default"],"topics":$topics,"sorting":0,"full":false,"director":{"model":null,"runtime":"claude"},"capabilities":{"claude":{"plan":true,"effort":true,"steer":true}}}"""
     }
+
+    @Test fun aRunsFirstReadIsTriedAgainAndAnOrderKeepsItsIdOnARetry() = runBlocking {
+        // The first read after the app comes back often fails: it is tried again, not taken as the run's end.
+        val reads = java.util.concurrent.atomic.AtomicInteger(0)
+        answers["GET /api/agents/space/director/runs/r2"] = {
+            if (reads.incrementAndGet() == 1) json("""{"ok":false,"error":"starting"}""", 503)
+            else json("""{"ok":true,"run":{"id":"r2","status":"running","message":"go"}}""")
+        }
+        answers["GET /api/agents/space/director/runs/r2/events"] = { MockResponse().setBody("id: 1\ndata: {\"type\":\"done\"}\n\n") }
+        val run = on { LiveRun(api, scope, retryPause = {}) }
+        var ended = 0
+        on { run.follow("/api/agents/space/director", "r2", true) { ended += 1 } }
+        until("the run followed to its end") { ended == 1 }
+        assertNull(on { run.error })
+        assertEquals(2, reads.get())
+        // A refusal is not tried again.
+        answers["GET /api/agents/space/director/runs/r3"] = { json("""{"ok":false,"error":"no run r3"}""", 404) }
+        on { run.follow("/api/agents/space/director", "r3", true) }
+        until("the refusal") { run.error != null }
+        assertEquals(1, paths.count { it == "GET /api/agents/space/director/runs/r3" })
+        // An order sent again with its id: the Space takes it once by that id.
+        answers["POST /api/orders"] = { json("""{"ok":true,"order":{"id":9,"topic":7,"text":"x"}}""", 201) }
+        val s = on { OrdersStore(api, scope) }
+        val order = OrdersStore.NewOrder("again", topic = 7)
+        on { s.send(order) }
+        on { s.send(order.copy()) }
+        val ids = bodies.filter { it.startsWith("POST /api/orders ") }.map { JSONObject(it.substring(it.indexOf('{'))).str("id") }
+        assertEquals(2, ids.size)
+        assertEquals(ids[0], ids[1])
+    }
 }

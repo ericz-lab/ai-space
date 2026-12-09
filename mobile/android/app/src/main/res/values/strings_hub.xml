@@ -161,6 +161,7 @@
     <string name="chat_deny">Deny</string>
     <string name="chat_you">You</string>
     <string name="chat_steer_pending">the agent reads it after its current step</string>
+    <string name="chat_steer_unsure">The message may not have reached the agent: %1$s</string>
     <string name="chat_answer_failed">The answer did not reach the agent: %1$s</string>
     <string name="chat_no_turn">The answer did not reach the agent: no turn is running</string>
     <string name="chat_step_running">Running</string>

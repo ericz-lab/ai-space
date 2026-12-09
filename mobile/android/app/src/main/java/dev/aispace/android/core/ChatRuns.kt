@@ -9,6 +9,22 @@ import org.json.JSONObject
  * model and permission a turn is sent with.
  */
 
+/**
+ * What a failed write that adds to a running turn means (a steer, an order to a topic): it was
+ * [refused] when the Space answered no (a 4xx: 409 the turn just ended, 400 the message, 404 the
+ * run is gone; a sign-in) or the connection never opened, so it can go again as the next turn.
+ * Anything else (a timeout, a dropped link, a 5xx) may have reached the turn: it is not sent again
+ * and the person is told it may not have arrived.
+ */
+object ChatSteer {
+    fun refused(e: Throwable): Boolean = when (e) {
+        is SpaceApiError.Http -> e.code in 400..499
+        is SpaceApiError.AuthenticationRequired -> true
+        is java.net.ConnectException, is java.net.UnknownHostException, is java.net.NoRouteToHostException -> true
+        else -> false
+    }
+}
+
 /** A conversation's background job as `GET …/watch` reports it (`BackgroundJob` on the server). */
 data class ChatJob(
     val id: String,

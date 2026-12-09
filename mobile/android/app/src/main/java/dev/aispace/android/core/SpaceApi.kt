@@ -198,6 +198,17 @@ class SpaceApi(
     data class Answer(val status: Int, val body: String)
 
     /**
+     * A write whose refusals are the Space's own words: a redirect or 401 means sign in; any other
+     * refusal, a 403 included (a route that is the owner's, an agent another app may not reach), is
+     * [SpaceApiError.Http] with the route's `error`, not a sign-in.
+     */
+    suspend fun call(method: String, path: String, json: JSONObject, slow: Boolean = false): String {
+        val a = answer(method, path, json, slow = slow)
+        refusal(a.status, a.body)?.let { throw it }
+        return a.body
+    }
+
+    /**
      * A write's bare answer, for a route whose 401 is its own and not the access layer's (the
      * terminal's passphrase). A redirect is returned as its 3xx status; one that ended off the
      * Space is still a sign-in.
@@ -390,6 +401,13 @@ class SpaceApi(
                     throw SpaceApiError.Http(status, message ?: reason(status))
                 }
             }
+        }
+
+        /** What a write's bare answer is when it is not a success: see [call]. */
+        fun refusal(status: Int, body: String): SpaceApiError? = when {
+            status in 200..299 -> null
+            status in 300..399 || status == 401 -> SpaceApiError.AuthenticationRequired
+            else -> SpaceApiError.Http(status, Json.obj(body)?.str("error") ?: reason(status))
         }
 
         fun check(status: Int, finalUrl: URI?, body: String, expected: URI) =

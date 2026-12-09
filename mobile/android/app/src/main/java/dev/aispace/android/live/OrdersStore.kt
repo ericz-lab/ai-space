@@ -185,11 +185,13 @@ class OrdersStore(api: SpaceApi, scope: CoroutineScope, private val seenStorage:
         val mode: String? = null,
         val effort: String? = null,
         val queue: Boolean = false,
+        /** The order's id, the same on every retry of it: the Space takes an order once per id. */
+        val id: String = UUID.randomUUID().toString(),
     )
 
     /** `POST /api/orders`: the order as the Space took it. Throws when it was not taken. */
     suspend fun send(order: NewOrder): OrderView {
-        val body = JSONObject().put("text", order.text).put("id", UUID.randomUUID().toString())
+        val body = JSONObject().put("text", order.text).put("id", order.id)
         order.image?.let { body.put("image", JSONObject().put("mediaType", it.mediaType).put("data", java.util.Base64.getEncoder().encodeToString(it.bytes))) }
         if (order.topic != null) body.put("topic", order.topic) else {
             order.to?.takeIf { it != "director" }?.let { body.put("to", it) }
@@ -273,7 +275,7 @@ class OrdersStore(api: SpaceApi, scope: CoroutineScope, private val seenStorage:
  * following (the page went under or the app to the background); [follow] with the same run picks it
  * up again from its replay.
  */
-class LiveRun(private val api: SpaceApi, private val scope: CoroutineScope) {
+class LiveRun(private val api: SpaceApi, private val scope: CoroutineScope, private val retryPause: (suspend (Long) -> Unit)? = null) {
     var steps by mutableStateOf<List<ChatStep>>(emptyList())
         private set
     var live by mutableStateOf(false)
@@ -310,7 +312,9 @@ class LiveRun(private val api: SpaceApi, private val scope: CoroutineScope) {
         }
         job = scope.launch {
             try {
-                val run = Json.requireObj(api.text("$base/runs/${SpacePath.escape(runId)}")).obj("run")
+                // The first read is tried again as a reopen is: after the app comes back from the
+                // background it often fails once, and the run would look ended while it goes on.
+                val run = Json.requireObj(RunFollow.retrying(retryPause) { api.text("$base/runs/${SpacePath.escape(runId)}") }).obj("run")
                 if (run?.str("status") != "running") {
                     live = false
                     return@launch
@@ -383,7 +387,7 @@ class LiveRun(private val api: SpaceApi, private val scope: CoroutineScope) {
     suspend fun steer(message: String) {
         val b = base ?: return
         val r = runId ?: return
-        api.send("POST", "$b/runs/${SpacePath.escape(r)}/steer", JSONObject().put("message", message))
+        api.call("POST", "$b/runs/${SpacePath.escape(r)}/steer", JSONObject().put("message", message))
     }
 }
 
