@@ -75,12 +75,15 @@ export type DevelopSession = {
   unread: boolean;
   createdAt: number;
   lastActiveAt: number;
+  /** A session made as a copy of another (fork from here): the conversation its first turn forks; null once it has its own. */
+  forkSid: string | null;
 };
 
 type ProjectRow = { id: number; path: string; name: string; created_at: number; pinned: number };
 type SessionRow = {
   id: number; project_id: number; cwd: string; worktree_id: number | null; sid: string | null; title: string; runtime: string | null; model: string | null;
   permission: string; effort: string | null; state: string; run_id: string | null; pinned: number; archived: number; unread: number; created_at: number; last_active_at: number;
+  fork_sid?: string | null;
 };
 
 const project = (r: ProjectRow): Project => ({ id: r.id, path: r.path, name: r.name, createdAt: r.created_at, pinned: !!r.pinned });
@@ -102,13 +105,14 @@ const session = (r: SessionRow): DevelopSession => ({
   unread: !!r.unread,
   createdAt: r.created_at,
   lastActiveAt: r.last_active_at,
+  forkSid: r.fork_sid ?? null,
 });
 
 /** The fields of a session a write may change (store-level: the service checks them first). */
-export type SessionPatch = Partial<Pick<DevelopSession, "title" | "pinned" | "archived" | "unread" | "model" | "permission" | "effort" | "sid" | "runtime" | "state" | "runId" | "lastActiveAt">>;
+export type SessionPatch = Partial<Pick<DevelopSession, "title" | "pinned" | "archived" | "unread" | "model" | "permission" | "effort" | "sid" | "runtime" | "state" | "runId" | "lastActiveAt" | "forkSid">>;
 
 const COLUMN: Record<keyof SessionPatch, string> = {
-  title: "title", pinned: "pinned", archived: "archived", unread: "unread", model: "model", permission: "permission", effort: "effort", sid: "sid", runtime: "runtime", state: "state", runId: "run_id", lastActiveAt: "last_active_at",
+  title: "title", pinned: "pinned", archived: "archived", unread: "unread", model: "model", permission: "permission", effort: "effort", sid: "sid", runtime: "runtime", state: "state", runId: "run_id", lastActiveAt: "last_active_at", forkSid: "fork_sid",
 };
 
 export class DevelopStore {
@@ -117,6 +121,8 @@ export class DevelopStore {
     private readonly now: () => number = Date.now,
   ) {
     db.exec(SCHEMA);
+    // Fork from here (docs/develop.md#transcript): a column added after the first version.
+    if (!db.query<{ name: string }, []>("PRAGMA table_info(develop_sessions)").all().some((c) => c.name === "fork_sid")) db.exec("ALTER TABLE develop_sessions ADD COLUMN fork_sid TEXT");
   }
 
   projects(): Project[] {
@@ -183,14 +189,14 @@ export class DevelopStore {
 
   /** Every runtime session a Develop session continues (for the chat sessions' retention). */
   sids(): string[] {
-    return this.db.query<{ sid: string }, []>("SELECT sid FROM develop_sessions WHERE sid IS NOT NULL").all().map((r) => r.sid);
+    return this.db.query<{ sid: string }, []>("SELECT sid FROM develop_sessions WHERE sid IS NOT NULL UNION SELECT fork_sid FROM develop_sessions WHERE fork_sid IS NOT NULL").all().map((r) => r.sid);
   }
 
-  addSession(s: { projectId: number; cwd: string; worktreeId: number | null; title: string; model: string | null; permission: Permission; effort: string | null }): DevelopSession {
+  addSession(s: { projectId: number; cwd: string; worktreeId: number | null; title: string; model: string | null; permission: Permission; effort: string | null; runtime?: string | null; forkSid?: string | null }): DevelopSession {
     const now = this.now();
     const r = this.db
-      .query<SessionRow, [number, string, number | null, string, string | null, string, string | null, number, number]>("INSERT INTO develop_sessions (project_id, cwd, worktree_id, title, model, permission, effort, created_at, last_active_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *")
-      .get(s.projectId, s.cwd, s.worktreeId, s.title, s.model, s.permission, s.effort, now, now);
+      .query<SessionRow, [number, string, number | null, string, string | null, string, string | null, number, number, string | null, string | null]>("INSERT INTO develop_sessions (project_id, cwd, worktree_id, title, model, permission, effort, created_at, last_active_at, runtime, fork_sid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *")
+      .get(s.projectId, s.cwd, s.worktreeId, s.title, s.model, s.permission, s.effort, now, now, s.runtime ?? null, s.forkSid ?? null);
     return session(r!);
   }
 

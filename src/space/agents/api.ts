@@ -154,7 +154,7 @@ export type AgentsApiOptions = {
 /** What the chat route asks the Develop service (develop/service.ts) about a Developer turn. */
 export type DevelopTurns = {
   /** The session's directory and the runtime session it continues; or why a turn cannot run there. */
-  turn(id: number): Promise<{ ok: true; cwd: string; sid: string | null } | { ok: false; status: number; error: string }>;
+  turn(id: number): Promise<{ ok: true; cwd: string; sid: string | null; forkOf?: string } | { ok: false; status: number; error: string }>;
   /** A turn started on the session (not a fork): its run is the session's newest, the first one names it. */
   started(id: number, run: { id: string; message: string; runtime: string }): void;
   /** The runtime reported the turn's session. */
@@ -669,11 +669,12 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         if (message.length > MAX_MESSAGE) return error(400, `message is longer than ${MAX_MESSAGE} characters`);
         let sessionId = typeof body.sessionId === "string" && SESSION_ID_RE.test(body.sessionId) ? body.sessionId : undefined;
         if (body.fork !== undefined && typeof body.fork !== "boolean") return error(400, "fork must be true or false");
-        const fork = body.fork === true;
+        let fork = body.fork === true;
         // A Developer turn runs in the directory of the Develop session it names, on that session's
         // conversation: both come from the session row, never from the body (docs/develop.md#the-chat-route).
         const developer = agent.id === `${SPACE_APP}/${DEVELOPER_AGENT}`;
         let developId: number | undefined;
+        let developFork = false;
         if (developer) {
           if (!opts.develop) return error(501, "the Developer works on the Develop page, which this Space does not serve");
           if (typeof body.develop !== "number" || !Number.isSafeInteger(body.develop) || body.develop <= 0) return error(400, "the Developer works in a Develop session: name it as develop (its id)");
@@ -682,6 +683,13 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
           if (sessionId && sessionId !== dir.sid) return error(400, "sessionId is not this Develop session's conversation");
           developId = body.develop;
           sessionId = dir.sid ?? undefined;
+          // Fork from here (docs/develop.md#transcript): a session made as a copy forks on its first turn.
+          if (dir.forkOf) {
+            if (fork) return error(400, "this Develop session forks on its first turn already");
+            sessionId = dir.forkOf;
+            fork = true;
+            developFork = true;
+          }
           agent.cwd = dir.cwd;
           agent.systemPrompt = developerSystemPrompt(dir.cwd);
         }
@@ -778,10 +786,10 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
               if (fork) sessions.record(agent.id, sid, undefined, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined, sessionId, cwd);
               else sessions.record(agent.id, sid, sessionId, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined, undefined, cwd);
               // A fork is a conversation of its own: the Develop session goes on with the one it copied.
-              if (developId !== undefined && !fork) opts.develop?.sessionStarted(developId, sid);
+              if (developId !== undefined && (!fork || developFork)) opts.develop?.sessionStarted(developId, sid);
             },
           });
-          if (developId !== undefined && !fork) opts.develop?.started(developId, run);
+          if (developId !== undefined && (!fork || developFork)) opts.develop?.started(developId, run);
           if (release) runs.subscribe(run.id, run.lastSeq, { onEvent() {}, onEnd: release });
           minted?.bind(run.id);
         } catch (e) {
