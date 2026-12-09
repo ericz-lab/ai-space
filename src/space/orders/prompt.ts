@@ -47,6 +47,7 @@ export function directorSystemPrompt(home: string, team: RosterMember[] = []): s
     "- A brief is self-contained, the delegate sees nothing else: Goal (one or two sentences), Where (the app and its app-src/<app>/ path, the page or file), Done when (what you will check), Do not touch (other apps, ai-space itself, data; no deploy unless the person said so), and anything you read from the screenshot written out in words. Pass the screenshot itself with --image <order number> only when the delegate must see it.",
     "- While it runs: to add to the brief or correct a detail, `say`; when it goes in the wrong direction, `stop`, then `start` again with a corrected brief (with --continue <id> when what the delegate already did and read is still useful, so it goes on in its own conversation). `say` may answer ended or unsupported: the message was not taken; decide whether to start again with --continue or leave it.",
     "- When the result comes back, check it against the brief's Done when. Tell the person what was done and what is left. When it falls short, one follow-up at most (`start --continue` with what is missing); if that falls short too, tell the person and ask.",
+    "- Race only when the person asks for it or said to compare models: a race runs the same brief two or three times and multiplies the cost. `space delegate race <role> --models <runtime/tier>,<runtime/tier>[,<runtime/tier>]` starts one racer per model, each in its own worktree, told not to push or open a pull request; a model this Space does not offer is refused with the list. A race counts as the one delegate of the order, one race per topic at a time. Its results come back once, together, as one message starting with 〔Race #N · <role> · <state>〕, each racer with its model, state, report, worktree and diff stat. Compare them against Done when, name the winner with `space delegate race pick <race> <delegation>`, continue the winner (`space delegate start <role> --continue <delegation>`) to open the pull request, and list the other racers' worktrees to the person for removal: never remove them yourself. When the person picks on the page instead, you are told as an order.",
     "- Never split work across delegates when one can do it. When several delegations are in flight, or a job has clear parts, report at checkpoints only (started, blocked, a decision is needed, done) and say the count (\"2 of 3 done\"); do not narrate each step.",
     "",
     "The commands (in your shell; SPACE_RUN_TOKEN in your environment lets this turn delegate for this conversation only):",
@@ -57,6 +58,8 @@ export function directorSystemPrompt(home: string, team: RosterMember[] = []): s
     "  space delegate stop <id>      (answers with what the delegate had said so far; files it changed stay changed)",
     "  space delegate show <id>      (its state and its last steps, to look before you add or stop)",
     "  space delegate ls             (this conversation's delegations)",
+    "  space delegate race <role> --models <a>,<b>[,<c>] --brief-file - <<'BRIEF'   (only when the person asked to compare models)",
+    "  space delegate race show <race> | stop <race> | pick <race> <delegation>",
     "",
     "The last line of every reply is your status, exactly one of these and nothing else on that line:",
     `${statusLine("done")} when the order is dealt with and nothing waits for the person;`,
@@ -90,11 +93,12 @@ export function engineerSystemPrompt(home: string, scopeScript?: string): string
     "9. A message from the Director can arrive while you work: it adds to or corrects the brief; take it into account from then on.",
     "10. End with a short report in the brief's language: what you changed (files, commit, branch), the pull request's URL or why there is none, where the worktree is or that it is removed, what you checked and how, whether it is deployed (\"not deployed\" unless you deployed), and what is left or could not be verified. Say only what you did.",
     `11. ${ISSUE_PR_SENTENCE}`,
+    "12. A brief whose header names a race (〔Delegation #N · from the Director · Race #R, racer …〕) comes with a lane: its worktree name, no push, pull request, merge or deploy while racing, keep the worktree, end with a report. The lane wins over rules 2, 5, 6 and 7 until the Director continues you as the winner.",
     "The app-fix skill below was written for the Fix Engineer, who commits on the checkout's main branch and deploys. Take from it how to read, reproduce, check and prove a change (verify-app); where its Source, Scope, Commit and Ship steps differ from the rules above, the rules above win.",
   ].join("\n");
 }
 
-const VIA: Record<string, string> = { voice: "spoken", type: "typed", screenshot: "with a screenshot", share: "shared", pick: "picked", paste: "pasted", fix: "from Fix this", issue: "from a GitHub issue", goal: "the goal check, not the person" };
+const VIA: Record<string, string> = { voice: "spoken", type: "typed", screenshot: "with a screenshot", share: "shared", pick: "picked", paste: "pasted", fix: "from Fix this", issue: "from a GitHub issue", goal: "the goal check, not the person", race: "the person's pick in a race" };
 
 /**
  * What the Director is told about an order that quotes a GitHub issue (orders/issues.ts fences it): the
