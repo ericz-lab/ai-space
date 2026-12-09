@@ -28,7 +28,7 @@ export const SNAPSHOT_REFS = "refs/space/develop";
 export type Snapshot = { n: number; ref: string; commit: string; tree: string; head: string | null; runId: string | null; at: string };
 
 /** A tree written and the HEAD it sat on, waiting for its turn's run id. */
-export type Prepared = { top: string; tree: string; head: string | null; at: number };
+export type Prepared = { top: string; tree: string; head: string | null; at: number; /** C1 rewind: the branch HEAD named (`refs/heads/…`), null when detached; undefined when not read. */ branch?: string | null };
 
 const SNAPSHOT_TIMEOUT_MS = 120_000;
 /** Who the snapshot commits are by: a name of the Space's own, so no git identity is needed. */
@@ -75,8 +75,24 @@ export async function prepare(cwd: string, now = Date.now): Promise<Prepared | n
   const top = await topOf(cwd);
   if (!top) return null;
   const at = now();
-  const [tree, head] = await Promise.all([treeNow(top), headOf(top)]);
-  return { top, tree, head, at };
+  const [tree, head, branch] = await Promise.all([treeNow(top), headOf(top), branchOf(top)]);
+  return { top, tree, head, at, branch };
+}
+
+/** C1 rewind (docs/develop.md#checkpoints-and-rewind): the branch HEAD names, or null when it is detached. */
+export async function branchOf(top: string): Promise<string | null> {
+  const r = await git(top, ["symbolic-ref", "--quiet", "HEAD"]);
+  return r.code === 0 && r.out ? r.out : null;
+}
+
+/**
+ * C1 rewind: what a snapshot's message body carries for a rewind, as git trailers: the instant to the
+ * millisecond (the commit's date has seconds only; it places a snapshot among the transcript's turns)
+ * and the branch HEAD named then (a rewind is refused on another branch).
+ */
+export function snapshotTrailers(p: Pick<Prepared, "at" | "branch">, extra: Record<string, string> = {}): string {
+  const lines = [`Space-At-Ms: ${p.at}`, ...(p.branch !== undefined ? [`Space-Branch: ${p.branch ?? "(detached)"}`] : []), ...Object.entries(extra).map(([k, v]) => `${k}: ${v.replace(/[\r\n]+/g, " ")}`)];
+  return lines.join("\n");
 }
 
 /** Keep a prepared tree as session `session`'s next snapshot, for run `runId`. */
@@ -84,7 +100,7 @@ export async function record(p: Prepared, session: number, runId: string): Promi
   const n = ((await list(p.top, session)).at(-1)?.n ?? 0) + 1;
   const ref = `${SNAPSHOT_REFS}/${session}/${n}`;
   const date = `${Math.floor(p.at / 1000)} +0000`;
-  const c = await git(p.top, ["commit-tree", "--no-gpg-sign", ...(p.head ? ["-p", p.head] : []), "-m", `space develop: session ${session}, turn ${n}, run ${runId}`, p.tree], 30_000, { ...IDENTITY, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+  const c = await git(p.top, ["commit-tree", "--no-gpg-sign", ...(p.head ? ["-p", p.head] : []), "-m", `space develop: session ${session}, turn ${n}, run ${runId}`, "-m", snapshotTrailers(p), p.tree], 30_000, { ...IDENTITY, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
   if (c.code !== 0 || !c.out) throw new Error(`git commit-tree failed: ${gitError(c)}`);
   // The empty old value: the ref must not exist yet, so two records never overwrite each other.
   const u = await git(p.top, ["update-ref", "-m", "space develop snapshot", ref, c.out, ""]);

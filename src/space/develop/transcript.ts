@@ -69,6 +69,9 @@ function clipResult(raw: unknown): Rec | undefined {
   return out;
 }
 
+/** C1 rewind: a line's id, which names a message of the person's to rewind to (docs/develop.md#checkpoints-and-rewind). */
+const uuidOf = (ev: Rec): { uuid?: string } => (typeof ev.uuid === "string" && /^[A-Za-z0-9-]{1,80}$/.test(ev.uuid) ? { uuid: ev.uuid } : {});
+
 /** One transcript line as the page reads it; null for a line it does not draw. */
 export function pageLine(raw: unknown): Rec | null {
   const ev = rec(raw);
@@ -77,10 +80,10 @@ export function pageLine(raw: unknown): Rec | null {
   const timestamp = ev.timestamp;
   if (ev.type === "user" && message) {
     const result = clipResult(ev.toolUseResult);
-    return { type: "user", timestamp, message: { content: clipContent(message.content) }, ...(ev.isMeta === true ? { isMeta: true } : {}), ...(ev.isCompactSummary === true ? { isCompactSummary: true } : {}), ...(ev.isVisibleInTranscriptOnly === true ? { isVisibleInTranscriptOnly: true } : {}), ...(result ? { toolUseResult: result } : {}) };
+    return { type: "user", timestamp, ...uuidOf(ev), message: { content: clipContent(message.content) }, ...(ev.isMeta === true ? { isMeta: true } : {}), ...(ev.isCompactSummary === true ? { isCompactSummary: true } : {}), ...(ev.isVisibleInTranscriptOnly === true ? { isVisibleInTranscriptOnly: true } : {}), ...(result ? { toolUseResult: result } : {}) };
   }
   if (ev.type === "assistant" && message) {
-    return { type: "assistant", timestamp, message: { model: message.model, content: clipContent(message.content) }, ...(typeof ev.thinkingDurationMs === "number" ? { thinkingDurationMs: ev.thinkingDurationMs } : {}) };
+    return { type: "assistant", timestamp, ...uuidOf(ev), message: { model: message.model, content: clipContent(message.content) }, ...(typeof ev.thinkingDurationMs === "number" ? { thinkingDurationMs: ev.thinkingDurationMs } : {}) };
   }
   if (ev.type === "system" && ev.subtype === "compact_boundary") {
     const meta = rec(ev.compactMetadata) ?? {};

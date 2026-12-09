@@ -383,8 +383,10 @@ git repository records nothing.
   into it, `write-tree`, `commit-tree`, `update-ref <ref> <commit> ""` (create only). The person's
   index, working tree, stash and branches are not touched (tested).
 - **Listing**: `git for-each-ref refs/space/develop/<session>/`.
-- **Restoring one by hand**: `git checkout refs/space/develop/<s>/<n>^{tree} -- .` puts the files
-  back (files added since stay; `git clean` them if wanted). Removing them all:
+- **Restoring one**: the page's "Rewind to here" and Restore points, or `space develop snapshots`
+  ([Checkpoints and rewind](#checkpoints-and-rewind)), which keep the files now first. By hand,
+  `git checkout refs/space/develop/<s>/<n>^{tree} -- .` puts the files back (files added since
+  stay; `git clean` them if wanted) and keeps nothing. Removing them all:
   `git for-each-ref --format='%(refname)' refs/space/develop/ | xargs -n1 git update-ref -d`.
 
 ### Comments
@@ -812,6 +814,140 @@ Not verified:
 - Recreating a worktree and the notification setting from the page (route and service tests only);
   a search hit scrolling to its message; Windows.
 
+## Checkpoints and rewind
+
+<!-- C1 rewind -->
+
+A person message's "Rewind to here" puts the session's files, its conversation, or both, back to
+what they were before that message's turn. Rule above all others: a rewind never loses anything
+that cannot be brought back from the page. Every rewind and restore first records the files as
+they are as an undo point, and an "Rewound — Undo" strip stays until the next turn starts; the
+session's menu has "Restore points" for every point kept.
+
+### What each runtime can rewind
+
+| Runtime | Files | Conversation | Evidence |
+| --- | --- | --- | --- |
+| Claude Code | yes (our snapshots) | yes, as a copy | 2.1.340's binary has the hidden flags `--resume-session-at <message id>` (with `--resume`, print mode) and `--rewind-files <user message id>`, and a `rewind_files` control request. A probe without tokens (temporary HOME, a made-up key): `--resume S --resume-session-at <assistant uuid> --fork-session` wrote a new session file holding the first question and answer, their uuids and timestamps kept, then the new message; the original file was unchanged. |
+| Codex | yes (our snapshots) | no | 0.167's `codex app-server generate-json-schema` has `thread/fork` with `lastTurnId` and `thread/revert {threadId, beforeTurnId}`. Both take Codex's turn ids, which the page does not keep, so the dialog says the runtime cannot. |
+| DeepSeek Harness, Antigravity | yes (our snapshots) | no | neither can fork a conversation ([The chat route](#the-chat-route)). |
+
+Files never use a runtime's own checkpoints (`--rewind-files` needs Claude's file checkpointing,
+which a turn run elsewhere or by hand does not have); they use the turn snapshots, the same for
+every runtime.
+
+What the other projects do (read through `gh api`, no code taken): Orca keeps snapshots under
+`refs/orca/checkpoints`, restores with `git restore --source --worktree --staged` and `git clean`,
+and rewinds Codex with `thread/revert`; t3code keeps `refs/t3/orchestration-v2/checkpoints`,
+restores with `git restore`, `git clean -fd` and `git reset` (the staging is lost), and rewinds
+Claude with the SDK's `resumeSessionAt`, Codex with `thread/revert`; OpenChamber uses OpenCode's
+`session.revert` and shows a Restore strip until the next prompt; Paseo offers conversation,
+files or both (Claude's `rewindFiles` and `forkSession` up to a message, Codex's `thread/fork`
+then `thread/rollback`) and warns it cannot be undone. None of them keeps an undo point.
+
+### Which snapshot a message started
+
+The transcript route gives each person message that started a turn `snapshot: n`. Snapshot n's
+commit carries `Space-At-Ms` (when it was taken) and `Space-Branch` trailers; the message is the
+first person line (not a tool result, not a steer inside the turn) at or after that time and
+before the next snapshot's. So a conversation copied by a fork, turns from before snapshots
+existed and a steered message get none, and a turn whose message the runtime never wrote leaves
+its snapshot unplaced instead of shifting the rest. (The page used to take snapshot `i + 1` for
+the i-th turn on screen, wrong as soon as a fork, a failed turn or a steer was on screen; Review
+now uses the message's own snapshot, and a message with none shows uncommitted changes.) Older
+snapshots without the trailer fall back to the commit's time, in seconds.
+
+### What a file rewind does
+
+The plan is `git diff-tree` between the files now (a copy of the index, `add --all`, as a
+snapshot is taken) and the snapshot's tree, limited to the session's directory:
+
+- **Changed since** (tracked or untracked): written back with the snapshot's bytes.
+- **Added since** (not in the snapshot): removed; a folder left empty is removed too.
+- **Removed since**: written back.
+- **Executable bit**: follows the snapshot; a file's other permission bits stay its own (a
+  `600` file stays `600`). A symbolic link comes back as a link.
+- **Never touched**: the person's index (staged changes stay staged; the preview names them),
+  `HEAD`, branches, the stash, commits made since (kept; the preview counts them and says so),
+  ignored files, and anything outside the session's directory.
+
+Then the result is compared with the snapshot again; a file that still differs is named
+("not exact") and the undo point holds everything.
+
+The undo point is `refs/space/develop/<session>/undo/<k>`, a snapshot of the files before the
+rewind (trailer `Space-Trigger`). Undo restores it the same way, which records another undo point.
+
+Refused (the dialog greys the choice and says why; the route answers 409):
+
+- `running`: this session's turn runs, a turn of another session in the same repository runs, or
+  another rewind there is under way; and a turn is refused while a rewind runs.
+- `in-progress`: a merge, rebase, cherry-pick or revert is under way. `conflicts`: unmerged files.
+  `sparse`: a sparse checkout.
+- `branch-changed`: `HEAD` is on another branch than when the snapshot was taken.
+  `history-moved`: the snapshot's `HEAD` is no longer an ancestor of `HEAD` (a reset or rebase).
+- `submodule`: a submodule would change. `ignored-in-the-way`: an ignored file sits where a file
+  would be written, or inside a folder that would be removed.
+- `changed`: the files changed after the preview was shown (the dialog sends the tree it showed).
+- `not-git`, `no-snapshot`, `runtime` (no conversation rewind), `no-turn`, `nothing-to-undo`.
+- `partial`: the restore stopped part way (a write failed); the undo point brings everything back.
+
+### What a conversation rewind does
+
+Claude Code only. The session forgets its conversation id and keeps the old one as its fork
+source with the fork point, the last assistant message before the turn; the next turn runs
+`--resume <old> --fork-session --resume-session-at <that message>`, so the new conversation holds
+what came before and the old one is kept. Before any assistant message it starts a new
+conversation. Until the next turn the transcript route stops at the fork point, and a marker
+shows where the rewind happened. Undo puts back the conversation id and fork source.
+
+### Caps and housekeeping
+
+At most 200 turn snapshots and 20 undo points a session; after every restore the oldest beyond
+the cap go (undo points first), the newest of each kind always stays. Deleting a session, or its
+project, deletes its refs. `space develop snapshots ls ID`, `restore ID POINT [--yes]` (a preview
+without `--yes`) and `prune ID [--all]` do the same from a terminal ([cli.md](cli.md)).
+
+### Routes
+
+The owner's only; another caller gets 403.
+
+| Route | Does |
+| --- | --- |
+| `GET /api/develop/sessions/:id/rewind` | `{git, points, rewinds, open}`: restore points newest first, past rewinds, the strip's |
+| `POST …/rewind/preview {turn}` or `{point}` | what a rewind or restore would do: each choice's ability and reason, the plan and its counts, `commitsAfter`, `staged`, the tree `now` |
+| `POST …/rewind {turn, what: files\|conversation\|both, expect?}` | the rewind; `expect` is the preview's `now` |
+| `POST …/rewind/undo` | undoes the open rewind |
+| `POST …/restore {point, expect?}` | the files from a restore point |
+| `POST …/snapshots/prune {all?}` | drops beyond the caps, or all |
+
+Rewinds are kept in `develop_rewinds`; the fork point in `develop_sessions.fork_at`.
+
+### Verified / Not verified
+
+Verified:
+
+- `bun test src/space/develop/rewind.test.ts`, in real temporary repositories: changed, added,
+  removed, untracked, executable-bit and symbolic-link files back to the snapshot and undone byte
+  for byte with their modes; a session in a subdirectory; a repository without commits; each
+  refusal above but `sparse`, `submodule`, `conflicts` and `partial`; staged changes kept; caps
+  and pruning; the message-to-snapshot mapping with a steer, a failed turn and a fork; the routes
+  (preview, both, refused while running, undo, points, prune, permissions); the next turn after a
+  conversation rewind reaching the CLI with `--resume-session-at`; a deleted session's refs gone.
+  `src/cli/develop.test.ts`: the `snapshots` verbs.
+- An isolated Server (verify-space) with the stand-in Claude Code (`testing-live.ts`, which now
+  writes and removes files and, with `FAKE_LIVE_TRANSCRIPT=1`, keeps a transcript): three turns
+  through the page, a commit, a staged file and a mode change made by hand, then Rewind to here
+  (files and conversation), Undo, the dialog refusing files on another branch, Restore points,
+  a restore from turn 1 with its Undo, and a conversation-only rewind whose next turn's
+  transcript held turns 1 and 2 only; the repository checked with `git status` after each. The
+  dialog at 1440 and 375, English and Chinese, light and dark.
+
+Not verified:
+
+- A real Claude Code run after a conversation rewind with a signed-in model (only the token-free
+  probe and the stand-in); Codex, DeepSeek and Antigravity conversations (not offered).
+- `sparse`, `submodule`, `conflicts` and `partial` refusals from a real repository; Windows
+  (paths go through `join`; the symbolic-link and permission tests skip there).
 
 ## Chat or CLI
 

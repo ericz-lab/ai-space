@@ -47,6 +47,8 @@ import { PreviewService } from "./space/develop/preview.ts";
 import { createDevelopPreviewRoutes, createPreviewCheckRoutes } from "./space/develop/preview-api.ts";
 import { manifestFor } from "./space/panel/registry.ts";
 // --- end C3 preview
+import { createDevelopRewindRoutes } from "./space/develop/rewind-api.ts";
+import { RewindService, RewindStore } from "./space/develop/rewind-service.ts";
 import { CommentService, CommentStore, WorktreePrs, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreePrRoutes, createWorktreeRoutes, raceWorktrees } from "./space/worktrees/index.ts";
 import { Router, createDirectProbeRoutes, createRouterRoutes, directOriginRule } from "./space/router/index.ts";
 import { createLogsRoutes } from "./space/logs/index.ts";
@@ -920,12 +922,16 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     changed: (id) => developStatus.changed(id, {}),
   });
   // ---- end chat or CLI
+  // --- C1 rewind: going back to before a turn, in the files and the conversation, and its undo (docs/develop.md#checkpoints-and-rewind).
+  const developRewind = new RewindService({ store: developStore, rewinds: new RewindStore(store.db), runs: agentRuns, runtimeKind: (name) => runtimes.get(name)?.kind });
+  // --- end C1 rewind
   develop = new DevelopService({
     store: developStore,
     hooks: developStatus,
     cli: developCli,
     runs: agentRuns,
     turns: { before: (s) => developPanels.beforeTurn(s), started: (id, runId) => void developPanels.turnStarted(id, runId) },
+    rewind: developRewind,
     worktrees: {
       add: async (repo, name) => {
         const main = await worktrees.mainCheckout(repo);
@@ -1200,7 +1206,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", agentRoutes],
       ["owner", createDevelopRoutes({ service: develop!, callerApp, /* composer (part B2): */ runtimes: () => Object.fromEntries(runtimes.list().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])), status: developStatus,
         // Search in the Developer's sessions only (docs/sessions.md#search), through the agents' route in process.
-        search: async (q, limit) => (sessionIndex.available ? sessionIndex.search(q, { agent: "space/developer", limit }) : []) })],
+        search: async (q, limit) => (sessionIndex.available ? sessionIndex.search(q, { agent: "space/developer", limit }) : []), rewind: developRewind })],
       ["owner", createDevelopPanelRoutes({ panels: developPanels, callerApp })],
       ["owner", createDevelopCliRoutes({ cli: developCli, service: develop!, callerApp })],
       // --- C3 preview: the Preview tab's address, the app the session is the source of, the frame's token and a look at a page's headers;
@@ -1208,6 +1214,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createDevelopPreviewRoutes({ preview: developPreview, callerApp, localViewer: isLocalViewer })],
       ["public", createPreviewCheckRoutes(developPreview)],
       // --- end C3 preview
+      ["owner", createDevelopRewindRoutes({ rewind: developRewind, callerApp })],
       // The agents' memory, for Settings › Memory and `space memory` (docs/app-spec.md#memory).
       ["owner", createMemoryRoutes({ ws, registry, builtinShared: Object.entries(BUILTIN_MEMORY).filter(([, m]) => m === "shared").map(([name]) => `${SPACE_APP}/${name}`) })],
       // A rename moves what this hub keeps under the peer's name and tells the apps (docs/peers.md#renaming-a-peer).

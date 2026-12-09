@@ -114,10 +114,10 @@ export default function DevelopPanels({ session, tab, onTab, onClose, request = 
     reloadFacts();
     return pollWhileVisible(reloadFacts, FACTS_MS);
   }, [session?.id]);
-  // A turn that ends changes the files: read again at once.
+  // A turn that ends changes the files: read again at once (C1 rewind: so does a rewind, which marks the session active).
   useEffect(() => {
     if (session) reloadFacts();
-  }, [session?.state]);
+  }, [session?.state, session?.lastActiveAt]);
 
   // Arrow keys move between the tabs, as a tab list does.
   const onKey = (e: React.KeyboardEvent) => {

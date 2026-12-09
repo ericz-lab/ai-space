@@ -8,6 +8,9 @@ import type { Transcript } from "./develop-transcript/live.ts";
 import { AgentTurn, PersonMessage, useNow, useSummary } from "./develop-transcript/Turn.tsx";
 import { useLang } from "./i18n.ts";
 import { StatusGlyph } from "./OrdersBits.tsx";
+// C1 rewind (docs/develop.md#checkpoints-and-rewind)
+import type { RewindRecord } from "./develop-rewind-api.ts";
+import { RewindMarker, placeMarkers } from "./DevelopRewind.tsx";
 import { Loading } from "./States.tsx";
 import { CliMark } from "./develop-panels/CliMark.tsx";
 import { type Stretch, placeStretches } from "./develop-panels/cli-rules.ts";
@@ -51,10 +54,13 @@ function EndedTurn({ session, error }: { session: SessionView; error: string | n
   );
 }
 
-function TurnView({ turn, onAnswer, onFork, last }: { turn: DevTurn; onAnswer?: Answer; onFork?: () => void; last: boolean }) {
+function TurnView({ turn, onAnswer, onFork, last, onRewind }: { turn: DevTurn; onAnswer?: Answer; onFork?: () => void; last: boolean; onRewind?: (turn: DevTurn) => void }) {
+  const { t } = useLang();
+  // C1 rewind: "Rewind to here" on a message of the person's that the record names.
+  const rewind = onRewind && turn.uuid ? <button type="button" className="develop-copy" title={t("develop.rw.hereHint")} onClick={() => onRewind(turn)}>{t("develop.rw.here")}</button> : null;
   return (
     <>
-      {turn.person !== null && <PersonMessage text={turn.person} />}
+      {turn.person !== null && <PersonMessage text={turn.person} extra={rewind} />}
       <AgentTurn turn={turn} onAnswer={onAnswer} onFork={onFork} last={last} />
     </>
   );
@@ -62,7 +68,7 @@ function TurnView({ turn, onAnswer, onFork, last }: { turn: DevTurn; onAnswer?: 
 
 const NO_STRETCHES: Stretch[] = [];
 
-export default function DevelopConversation({ session, transcript, runError, queued, onAnswer, onStop, stopping, onOpenFile = noop, onReview = noop, onFork, cliStretches = NO_STRETCHES }: {
+export default function DevelopConversation({ session, transcript, runError, queued, onAnswer, onStop, stopping, onOpenFile = noop, onReview = noop, onFork, cliStretches = NO_STRETCHES, rewinds, onRewind }: {
   session: SessionView;
   transcript: Transcript;
   /** The newest run's error, when it failed. */
@@ -80,6 +86,9 @@ export default function DevelopConversation({ session, transcript, runError, que
   onFork?: () => void;
   /** Chat or CLI: the stretches spent in the CLI, marked where they fall among the turns. */
   cliStretches?: Stretch[];
+  /** C1 rewind: the session's rewinds (markers), and "Rewind to here" on a message (absent: not offered, as while a turn runs). */
+  rewinds?: RewindRecord[];
+  onRewind?: (turn: DevTurn) => void;
 }) {
   const { t } = useLang();
   const box = useRef<HTMLDivElement>(null);
@@ -97,6 +106,7 @@ export default function DevelopConversation({ session, transcript, runError, que
   }, [size, session.id]);
   const lastReply = live ? -1 : turns.findLastIndex((x) => x.steps.some((s) => s.kind === "text"));
   const marks = useMemo(() => placeStretches(turns, cliStretches), [turns, cliStretches]);
+  const markers = useMemo(() => placeMarkers(turns, rewinds), [turns, rewinds]);
   return (
     <TranscriptContext.Provider value={actions}>
       <div className="develop-scroll" ref={box} onScroll={(e) => (near.current = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 80)}>
@@ -107,11 +117,13 @@ export default function DevelopConversation({ session, transcript, runError, que
           {turns.map((turn, i) => (
             <Fragment key={turn.id}>
               {marks.before.get(i)?.map((m) => <CliMark key={m.from} stretch={m} />)}
-              <TurnView turn={turn} last={i === lastReply && !session.forkOf} {...(session.sid ? { onFork } : {})} />
+              {markers.get(turn.id)?.map((r) => <RewindMarker key={r.id} record={r} here={r.turnUuid === turn.uuid} />)}
+              <TurnView turn={turn} last={i === lastReply && !session.forkOf} {...(session.sid ? { onFork } : {})} {...(live ? {} : { onRewind })} />
             </Fragment>
           ))}
           {marks.after.map((m) => <CliMark key={m.from} stretch={m} />)}
-          {session.forkOf && !session.sid && !live && <p className="develop-forked" role="note">{t("develop.t.forked")}</p>}
+          {markers.get("end")?.map((r) => <RewindMarker key={r.id} record={r} here={false} />)}
+          {session.forkOf && !session.sid && !live && !(rewinds?.[0]?.open && rewinds[0].what !== "files") && <p className="develop-forked" role="note">{t("develop.t.forked")}</p>}
           {live && (
             <>
               <TurnView turn={live} onAnswer={onAnswer} last={false} />

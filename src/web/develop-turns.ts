@@ -86,6 +86,12 @@ export type DevTurn = {
   usage?: TurnUsage;
   costUsd?: number;
   error?: string;
+  // ---- C1 rewind (docs/develop.md#checkpoints-and-rewind)
+  /** The id of the person's message that started the turn (Claude Code's record), what a rewind names. */
+  uuid?: string;
+  /** The session's snapshot of the files before this turn, as the transcript route placed it. */
+  snapshot?: number;
+  // ---- end C1 rewind
 };
 
 // ------------------------------------------------------------------ the builder
@@ -181,7 +187,7 @@ export class TurnBuilder {
         const notice = taskNotice(content);
         if (notice) return void this.current(at).steps.push({ kind: "notice", id: `notice:${++this.serial}`, text: notice.line, detail: notice.detail });
         if (INTERRUPTED.test(content.trim())) return this.interrupted(at);
-        if (isPersonText(content)) this.start(content, at);
+        if (isPersonText(content)) this.mark(this.start(content, at), ev);
         return;
       }
       const blocks = list(content).map(rec).filter((b): b is Rec => !!b);
@@ -202,7 +208,7 @@ export class TurnBuilder {
       const text = blocks.filter((b) => b.type === "text").map((b) => str(b.text) ?? "").join("");
       if (INTERRUPTED.test(text.trim())) return this.interrupted(at);
       const pictures = blocks.filter((b) => b.type === "image").length;
-      if (isPersonText(text) || pictures) this.start(text || `[${pictures} image${pictures > 1 ? "s" : ""}]`, at);
+      if (isPersonText(text) || pictures) this.mark(this.start(text || `[${pictures} image${pictures > 1 ? "s" : ""}]`, at), ev);
       return;
     }
 
@@ -310,6 +316,14 @@ export class TurnBuilder {
     }
     if (type === "steer" && typeof ev.text === "string") return void this.current(at).steps.push({ kind: "steer", id: `steer:${++this.serial}`, text: ev.text });
     if (type === "notice" && typeof ev.text === "string") return void this.current(at).steps.push({ kind: "notice", id: `notice:${++this.serial}`, text: ev.text, detail: "" });
+  }
+
+  /** C1 rewind: the message's id and the snapshot the transcript route placed on it. */
+  private mark(turn: DevTurn, ev: Rec) {
+    const uuid = str(ev.uuid);
+    if (uuid) turn.uuid = uuid;
+    const n = num(ev.snapshot);
+    if (n !== undefined && Number.isSafeInteger(n) && n > 0) turn.snapshot = n;
   }
 
   private interrupted(at: number | undefined) {

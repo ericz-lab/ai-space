@@ -52,7 +52,7 @@ function RowMenu({ label, items }: { label: string; items: { key: string; label:
 
 type Rename = { current: string; save: (name: string) => void };
 
-function SessionRow({ s, openId, onOpen, onPatch, onRename }: { s: SessionView; openId: number | null; onOpen: (id: number) => void; onPatch: (id: number, patch: Patch) => void; onRename: (r: Rename) => void }) {
+function SessionRow({ s, openId, onOpen, onPatch, onRename, onPoints }: { s: SessionView; openId: number | null; onOpen: (id: number) => void; onPatch: (id: number, patch: Patch) => void; onRename: (r: Rename) => void; onPoints?: (id: number) => void }) {
   const { lang, t } = useLang();
   const where = whereOf(s);
   const title = s.title || t("develop.untitled");
@@ -75,13 +75,15 @@ function SessionRow({ s, openId, onOpen, onPatch, onRename }: { s: SessionView; 
           { key: "rename", label: t("develop.rename"), run: () => onRename({ current: s.title, save: (title) => onPatch(s.id, { title }) }) },
           { key: "pin", label: t(s.pinned ? "develop.unpin" : "develop.pin"), run: () => onPatch(s.id, { pinned: !s.pinned }) },
           { key: "archive", label: t(s.archived ? "develop.unarchive" : "develop.archive"), run: () => onPatch(s.id, { archived: !s.archived }) },
+          // C1 rewind: the session's snapshots and undo points (docs/develop.md#checkpoints-and-rewind).
+          ...(onPoints ? [{ key: "points", label: t("develop.rw.points"), run: () => onPoints(s.id) }] : []),
         ]}
       />
     </li>
   );
 }
 
-export default function DevelopSidebar({ projects, sessions, openId, archived, onArchived, onOpen, onPatch, onProject, onRemoveProject, onNewSession, onAddProject, limits = [], onOpenAt }: {
+export default function DevelopSidebar({ projects, sessions, openId, archived, onArchived, onOpen, onPatch, onProject, onRemoveProject, onNewSession, onAddProject, limits = [], onOpenAt, onRestorePoints }: {
   projects: ProjectView[] | null;
   sessions: SessionView[];
   openId: number | null;
@@ -96,6 +98,8 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
   // usage and status: the limit windows for the foot, and a search hit opened at its message
   limits?: LimitView[];
   onOpenAt?: (id: number, seq: number | null) => void;
+  /** C1 rewind: open a session's Restore points. */
+  onRestorePoints?: (id: number) => void;
 }) {
   const { t } = useLang();
   const [renaming, setRenaming] = useState<Rename | null>(null);
@@ -119,7 +123,7 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
         {g.pinned.length > 0 && (
           <section className="develop-group">
             <h3 className="develop-group-head"><span className="develop-group-name">{t("develop.pinned")}</span></h3>
-            <ul>{g.pinned.map((s) => <SessionRow key={s.id} s={s} openId={openId} onOpen={onOpen} onPatch={onPatch} onRename={setRenaming} />)}</ul>
+            <ul>{g.pinned.map((s) => <SessionRow key={s.id} s={s} openId={openId} onOpen={onOpen} onPatch={onPatch} onRename={setRenaming} onPoints={onRestorePoints} />)}</ul>
           </section>
         )}
         {g.projects.filter(({ sessions: list }) => filter === "all" || list.length > 0).map(({ project: p, sessions: list }) => (
@@ -140,7 +144,7 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
               />
             </h3>
             {p.missing && <p className="develop-quiet develop-gone">{t("develop.projectGone")}</p>}
-            {list.length ? <ul>{list.map((s) => <SessionRow key={s.id} s={s} openId={openId} onOpen={onOpen} onPatch={onPatch} onRename={setRenaming} />)}</ul> : null}
+            {list.length ? <ul>{list.map((s) => <SessionRow key={s.id} s={s} openId={openId} onOpen={onOpen} onPatch={onPatch} onRename={setRenaming} onPoints={onRestorePoints} />)}</ul> : null}
           </section>
         ))}
       </div>

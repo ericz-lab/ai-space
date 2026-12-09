@@ -303,6 +303,10 @@ The Develop page's server side (docs/develop.md):
 - `api.ts` (routes under `/api/develop/*`, the owner's only)
 - `develop.test.ts` (real directories and git repositories, the chat route with a stand-in Claude Code)
 - `cli.ts` (chat or CLI: a session opened in its runtime's own CLI through the terminal and back, `develop_cli`), `cli-launch.ts` (the 0600 launcher that carries the runtime's environment), `cli-api.ts` (Back to chat), `testing-cli.ts` (a stand-in interactive CLI), `cli.test.ts`
+- `rewind.ts` (restore points under `refs/space/develop/<session>/…`: listing, the plan, the restore, undo points, caps; which snapshot each person message started)
+- `rewind-service.ts` (`develop_rewinds`, the conversation's fork point, rewind, undo and restore for a session, refused while a turn runs)
+- `rewind-api.ts` (`/api/develop/sessions/:id/rewind*`, `/restore`, `/snapshots/prune`)
+- `rewind.test.ts` (real temporary repositories: every kind of file, undo byte for byte, the refusals, the caps, the routes)
 
 ### src/space/feedback/
 

@@ -134,6 +134,83 @@ const sessionsArchive = async (ctx: Ctx, argv: string[]) => {
   return 0;
 };
 
+// ---------------------------------------------------------------- C1 rewind: snapshots (docs/develop.md#checkpoints-and-rewind)
+
+type PointView = { id: string; kind: "turn" | "undo"; n: number; at: string; trigger: string | null; branch?: string | null; head: string | null };
+type PlanView = { files: { path: string; action: "change" | "remove" | "restore" }[]; counts: { change: number; remove: number; restore: number }; staged: string[]; commitsAfter: number; now: string; prefix: string };
+type PreviewView = { files: { ok: boolean; message?: string; reason?: string }; plan: PlanView | null };
+
+const snapshotsLs = async (ctx: Ctx, argv: string[]) => {
+  const { positional } = parseArgs(argv, {});
+  const id = idOf(need(positional, 0, "ID"), "session");
+  noMore(positional, 1);
+  const r = await (await ctx.client()).get<{ git: boolean; points: PointView[] }>(`/api/develop/sessions/${id}/rewind`);
+  if (ctx.flags.json) return ctx.print.data(r), 0;
+  if (!r.git) {
+    ctx.print.line(`Session #${id}'s directory is not a git repository: it has no snapshots.`);
+    return 0;
+  }
+  const now = Date.now();
+  ctx.print.table(r.points, [
+    { title: "point", get: (p) => p.id },
+    { title: "taken", get: (p) => ago(p.at, now) },
+    { title: "what", get: (p) => (p.kind === "turn" ? `before turn ${p.n}` : p.trigger ?? "undo point") },
+    { title: "branch", get: (p) => (p.branch === undefined ? "-" : p.branch ? p.branch.replace(/^refs\/heads\//, "") : "(detached)") },
+  ], "no snapshots yet: one is taken when a turn starts");
+  return 0;
+};
+
+const snapshotsRestore = async (ctx: Ctx, argv: string[]) => {
+  const { flags, positional } = parseArgs(argv, { yes: { kind: "bool" } });
+  const id = idOf(need(positional, 0, "ID"), "session");
+  const point = need(positional, 1, "POINT");
+  noMore(positional, 2);
+  if (!/^(turn|undo):[1-9]\d*$/.test(point)) throw new UsageError(`${point} is not a restore point: turn:<n> or undo:<k> (space develop snapshots ls ${id})`);
+  const client = await ctx.client();
+  const { preview } = await client.post<{ preview: PreviewView }>(`/api/develop/sessions/${id}/rewind/preview`, { point });
+  if (!preview.files.ok) {
+    ctx.io.err(`refused (${preview.files.reason}): ${preview.files.message}`);
+    return 1;
+  }
+  const p = preview.plan!;
+  if (!flags.yes) {
+    if (ctx.flags.json) return ctx.print.data({ preview }), 0;
+    ctx.print.line(`Restoring ${point} would change ${p.counts.change}, remove ${p.counts.remove} and restore ${p.counts.restore} file(s)${p.prefix ? ` under ${p.prefix}` : ""}:`);
+    for (const f of p.files.slice(0, 50)) ctx.print.line(`  ${f.action.padEnd(7)} ${f.path}`);
+    if (p.files.length > 50) ctx.print.line(`  … and ${p.files.length - 50} more`);
+    if (p.commitsAfter) ctx.print.line(`${p.commitsAfter} commit(s) were made after it; they are kept, only the files change.`);
+    if (p.staged.length) ctx.print.line(`${p.staged.length} of these files have staged changes; they stay staged.`);
+    ctx.print.line(`The files as they are now are kept first as an undo point. Run again with --yes to restore.`);
+    return 0;
+  }
+  const r = await client.post<{ record: { undo: string | null }; exact: boolean; differ: string[] }>(`/api/develop/sessions/${id}/restore`, { point, expect: p.now });
+  if (ctx.flags.json) return ctx.print.data(r), 0;
+  ctx.print.line(`Restored ${point}: ${p.counts.change} changed, ${p.counts.remove} removed, ${p.counts.restore} restored. The files before are ${r.record.undo} (space develop snapshots restore ${id} ${r.record.undo} --yes puts them back).`);
+  if (!r.exact) ctx.io.err(`these files differ from the snapshot: ${r.differ.slice(0, 10).join(", ")}`);
+  return 0;
+};
+
+const snapshotsPrune = async (ctx: Ctx, argv: string[]) => {
+  const { flags, positional } = parseArgs(argv, { all: { kind: "bool" } });
+  const id = idOf(need(positional, 0, "ID"), "session");
+  noMore(positional, 1);
+  const r = await (await ctx.client()).post<{ removed: string[] }>(`/api/develop/sessions/${id}/snapshots/prune`, flags.all ? { all: true } : {});
+  if (ctx.flags.json) return ctx.print.data(r), 0;
+  ctx.print.line(r.removed.length ? `Removed ${r.removed.length} restore point(s): ${r.removed.join(", ")}.` : `Nothing to remove: session #${id} keeps at most 200 turn snapshots and 20 undo points.`);
+  return 0;
+};
+
+const SNAPSHOT_VERBS: Record<string, (ctx: Ctx, argv: string[]) => Promise<number>> = { ls: snapshotsLs, restore: snapshotsRestore, prune: snapshotsPrune };
+
+const snapshots = async (ctx: Ctx, argv: string[]) => {
+  const [verb, ...rest] = argv;
+  const run = verb ? SNAPSHOT_VERBS[verb] : undefined;
+  if (!run) throw new UsageError(`space develop snapshots takes ${Object.keys(SNAPSHOT_VERBS).join(", ")}${verb ? `, not ${verb}` : ""}`);
+  return run(ctx, rest);
+};
+
+// ---------------------------------------------------------------- end C1 rewind
+
 const SESSION_VERBS: Record<string, (ctx: Ctx, argv: string[]) => Promise<number>> = { ls: sessionsLs, new: sessionsNew, show: sessionsShow, archive: sessionsArchive };
 
 const sessions = async (ctx: Ctx, argv: string[]) => {
@@ -156,6 +233,11 @@ export const developNoun: Noun = {
       usage: "[ls [--project ID] [--archived] | new PROJECT [--worktree [--branch NAME]] [--title T] [--model M] [--permission ask|edit|plan|full] [--effort E] | show ID | archive ID [--undo]]",
       summary: "the sessions, newest first; make one on the checkout or a new worktree, read one, archive one",
       run: sessions,
+    },
+    snapshots: {
+      usage: "ls ID | restore ID POINT [--yes] | prune ID [--all]",
+      summary: "a session's restore points (the files before each turn, and undo points); restore one (a preview without --yes; the files now are kept first); drop the oldest beyond the caps, or all",
+      run: snapshots,
     },
   },
 };

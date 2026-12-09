@@ -51,7 +51,7 @@ export function claudeLiveArgs(t: ChatTurn, extra: string[] = []): string[] {
   if (t.model) args.push("--model", t.model);
   const effort = effortOf(t);
   if (effort) args.push("--effort", effort);
-  if (t.sessionId) args.push("--resume", t.sessionId, ...(t.fork ? ["--fork-session"] : []));
+  if (t.sessionId) args.push("--resume", t.sessionId, ...(t.fork ? ["--fork-session"] : []), ...(t.fork && t.resumeAt ? ["--resume-session-at", t.resumeAt] : []));
   if (t.systemPrompt) args.push("--append-system-prompt", t.systemPrompt);
   args.push(...addDirArgs(t));
   args.push(...extra);

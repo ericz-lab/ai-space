@@ -6,7 +6,7 @@ import { PathError, listDirs, typedPath } from "./paths.ts";
 import { DevelopError, type DevelopService, isEffort, isPermission } from "./service.ts";
 import { readSessionLines } from "./transcript.ts";
 import { type DevelopStatus, type StatusNews } from "./status.ts";
-import { NOTIFY_SETTINGS, type NotifySetting } from "./store.ts";
+import { type DevelopSession, NOTIFY_SETTINGS, type NotifySetting } from "./store.ts";
 
 /**
  * HTTP surface of the Develop page (docs/develop.md#routes), the owner's only: an app's token, a
@@ -63,6 +63,9 @@ export type DevelopApiOptions = {
   /** SSE keepalive interval (tests). */
   heartbeatMs?: number;
   // ---- end usage and status
+  // ---- C1 rewind (docs/develop.md#checkpoints-and-rewind): each turn's snapshot, and a rewound conversation cut where it resumes
+  rewind?: { annotate(s: DevelopSession, lines: Record<string, unknown>[] | null): Promise<Record<string, unknown>[] | null> };
+  // ---- end C1 rewind
 };
 
 /** A runtime as the composer needs it: its kind and its chat features. */
@@ -235,7 +238,9 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
         const s = service.session(idOf(req.params.id));
         // A session made as a copy shows the conversation it copies until its first turn.
         const sid = s.sid ?? s.forkSid;
-        return json({ events: sid ? await readSessionLines(s.cwd, sid, opts.claudeHome) : [] });
+        const events = sid ? await readSessionLines(s.cwd, sid, opts.claudeHome) : [];
+        // C1 rewind: each message of the person's carries its turn's snapshot (`snapshot`).
+        return json({ events: opts.rewind ? await opts.rewind.annotate(s, events) : events });
       }),
     },
     "/api/develop/sessions/:id/fork": {

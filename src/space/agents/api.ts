@@ -154,7 +154,7 @@ export type AgentsApiOptions = {
 /** What the chat route asks the Develop service (develop/service.ts) about a Developer turn. */
 export type DevelopTurns = {
   /** The session's directory and the runtime session it continues; or why a turn cannot run there. */
-  turn(id: number): Promise<{ ok: true; cwd: string; sid: string | null; forkOf?: string } | { ok: false; status: number; error: string }>;
+  turn(id: number): Promise<{ ok: true; cwd: string; sid: string | null; forkOf?: string; forkAt?: string } | { ok: false; status: number; error: string }>;
   /** A turn started on the session (not a fork): its run is the session's newest, the first one names it. */
   started(id: number, run: { id: string; message: string; runtime: string }): void;
   /** The runtime reported the turn's session. */
@@ -679,6 +679,8 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         const developer = agent.id === `${SPACE_APP}/${DEVELOPER_AGENT}`;
         let developId: number | undefined;
         let developFork = false;
+        // C1 rewind (docs/develop.md#checkpoints-and-rewind): a rewound conversation forks at an earlier message.
+        let resumeAt: string | undefined;
         if (developer) {
           if (!opts.develop) return error(501, "the Developer works on the Develop page, which this Space does not serve");
           if (typeof body.develop !== "number" || !Number.isSafeInteger(body.develop) || body.develop <= 0) return error(400, "the Developer works in a Develop session: name it as develop (its id)");
@@ -693,6 +695,7 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
             sessionId = dir.forkOf;
             fork = true;
             developFork = true;
+            resumeAt = dir.forkAt;
           }
           agent.cwd = dir.cwd;
           agent.systemPrompt = developerSystemPrompt(dir.cwd);
@@ -739,6 +742,7 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         if (!configured.capabilities.chat) return error(501, `runtime ${selectedName} does not support chat`);
         const runtime = configured;
         if (fork && !chatFeatures(runtime).fork) return error(501, `runtime ${runtime.name} cannot fork a conversation; start a new one instead`);
+        if (resumeAt && runtime.kind !== "claude-code") return error(501, `runtime ${runtime.name} cannot resume a conversation at an earlier message`);
         // The client answers approvals and may steer the turn: a live process (docs/runtimes.md#live-chat).
         const interactive = body.interactive === true;
         if (images.length && !supportsChatImages(runtime.kind, interactive)) {
@@ -783,7 +787,7 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
             ...(trigger ? { trigger } : {}),
             ...(changes || stamp ? { message } : {}),
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
-            turn: { message: [changes, stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: runtime.kind === "claude-code" ? agent.tools : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
+            turn: { message: [changes, stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: runtime.kind === "claude-code" ? agent.tools : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
             // A fork is a session of its own beside the one it copied, which it names as its parent.
             onSession: (sid) => {
               const cwd = developer ? agent.cwd : undefined;

@@ -115,3 +115,62 @@ stderr:
   space: space develop sessions takes ls, new, show, archive, not fork
   usage: space develop sessions [ls [--project ID] [--archived] | new PROJECT [--worktree [--branch NAME]] [--title T] [--model M] [--permission ask|edit|plan|full] [--effort E] | show ID | archive ID [--undo]]
 exit 2
+
+## snapshots ls: turns and undo points, newest first
+$ space develop snapshots ls 7
+> GET /api/develop/sessions/7/rewind
+stdout:
+  POINT   TAKEN    WHAT                     BRANCH
+  undo:2  1m ago   rewind to before turn 2  try-cart
+  turn:3  10m ago  before turn 3            try-cart
+  turn:1  1h ago   before turn 1            -
+exit 0
+
+## snapshots ls: not a git repository
+$ space develop snapshots ls 8
+> GET /api/develop/sessions/8/rewind
+stdout:
+  Session #8's directory is not a git repository: it has no snapshots.
+exit 0
+
+## snapshots restore: the preview without --yes
+$ space develop snapshots restore 7 turn:3
+> POST /api/develop/sessions/7/rewind/preview {"point":"turn:3"}
+stdout:
+  Restoring turn:3 would change 1, remove 1 and restore 1 file(s):
+    change  src/cart.ts
+    remove  src/new.ts
+    restore README.md
+  2 commit(s) were made after it; they are kept, only the files change.
+  1 of these files have staged changes; they stay staged.
+  The files as they are now are kept first as an undo point. Run again with --yes to restore.
+exit 0
+
+## snapshots restore --yes: the files now kept first
+$ space develop snapshots restore 7 turn:3 --yes
+> POST /api/develop/sessions/7/rewind/preview {"point":"turn:3"}
+> POST /api/develop/sessions/7/restore {"point":"turn:3","expect":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+stdout:
+  Restored turn:3: 1 changed, 1 removed, 1 restored. The files before are undo:3 (space develop snapshots restore 7 undo:3 --yes puts them back).
+exit 0
+
+## snapshots restore: refused on another branch
+$ space develop snapshots restore 7 turn:1 --yes
+> POST /api/develop/sessions/7/rewind/preview {"point":"turn:1"}
+stderr:
+  refused (branch-changed): HEAD is on main, not on try-cart as when this snapshot was taken: switch back to it first
+exit 1
+
+## snapshots restore: not a point
+$ space develop snapshots restore 7 3
+stderr:
+  space: 3 is not a restore point: turn:<n> or undo:<k> (space develop snapshots ls 7)
+  usage: space develop snapshots ls ID | restore ID POINT [--yes] | prune ID [--all]
+exit 2
+
+## snapshots prune --all
+$ space develop snapshots prune 7 --all
+> POST /api/develop/sessions/7/snapshots/prune {"all":true}
+stdout:
+  Removed 3 restore point(s): turn:1, turn:3, undo:2.
+exit 0
