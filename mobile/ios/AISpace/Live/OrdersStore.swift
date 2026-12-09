@@ -57,12 +57,14 @@ final class OrdersStore: HubStore {
 
     @Published private(set) var list: OrdersList?
     @Published var archived = false {
-        didSet { if archived != oldValue { list = nil; Task { await refresh() } } }
+        didSet { if archived != oldValue { listGen += 1; list = nil; Task { await refresh() } } }
     }
     @Published var page = Page.topics
     @Published var query = ""
     @Published var showEarlier = false
-    @Published var path: [Route] = []
+    @Published var path: [Route] = [] {
+        didSet { if path != oldValue { listGen += 1 } }
+    }
     @Published private(set) var seen: OrdersSeen
     @Published private(set) var team: OrdersTeam?
     /// Why the team could not be read (the Space refused, or it failed); the editor is hidden then.
@@ -136,6 +138,9 @@ final class OrdersStore: HubStore {
     /// Whether this opening chose what to show (New order when there are no topics).
     private var chosen = false
     private var topicRequest = 0
+    /// Bumped by every change of `path` or `archived`: a list asked for before it may not know a
+    /// topic opened since (an order just sent), so it does not close what is open.
+    private var listGen = 0
 
     init(api: SpaceAPI, seenKey: String = "orders-seen", defaults: UserDefaults = .standard,
          fetch: ((String) async throws -> Data)? = nil,
@@ -169,9 +174,12 @@ final class OrdersStore: HubStore {
     // MARK: The list
 
     override func load() async throws {
-        let fresh = try Hub.decode(OrdersList.self, from: try await fetch("/api/orders\(archived ? "?archived=1" : "")"))
+        let asked = listGen, shelf = archived
+        let fresh = try Hub.decode(OrdersList.self, from: try await fetch("/api/orders\(shelf ? "?archived=1" : "")"))
+        // The other shelf's list, asked before a switch: the read the switch asked for brings this one's.
+        guard shelf == archived else { return }
         list = fresh
-        settle()
+        if asked == listGen { settle() }
     }
 
     /// The list, every 5 s, while the caller's task runs (the page on screen, the app in front).

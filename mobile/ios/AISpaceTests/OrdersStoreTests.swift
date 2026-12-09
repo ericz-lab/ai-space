@@ -70,6 +70,64 @@ struct OrdersStoreTests {
         #expect(store.path.isEmpty)
     }
 
+    @Test func aListAskedBeforeATopicOpenedDoesNotCloseIt() async {
+        let s = Script()
+        s.gets["/api/orders"] = Self.listJSON([Self.topicJSON(1)])
+        var held: CheckedContinuation<Void, Never>?
+        var hold = false
+        let store = OrdersStore(api: api, seenKey: "seen", defaults: UserDefaults(suiteName: "orders-gen-\(UUID().uuidString)")!,
+                                fetch: { path in
+                                    let body = try s.read(path)
+                                    if hold { hold = false; await withCheckedContinuation { held = $0 } }
+                                    return body
+                                },
+                                send: { s.answer($0, $1, $2) },
+                                sleep: { _ in throw CancellationError() })
+        await store.refresh()
+        store.path = [.topic(1)]
+        // A poll's read leaves with the list of before; the new topic opens while it is on its way.
+        hold = true
+        let poll = Task { await store.refresh() }
+        for _ in 0..<50 where held == nil { await Task.yield() }
+        s.gets["/api/orders"] = Self.listJSON([Self.topicJSON(1), Self.topicJSON(2)])
+        // As after a sent order: a read is asked for (it waits for the one on its way), then the topic opens.
+        await store.refresh()
+        store.path = [.topic(2)]
+        held?.resume()
+        await poll.value
+        #expect(store.path == [.topic(2)] && store.topic(2) != nil)
+        // A list asked for after the change still closes a topic that is gone.
+        s.gets["/api/orders"] = Self.listJSON([Self.topicJSON(1)])
+        await store.refresh()
+        #expect(store.path.isEmpty)
+    }
+
+    @Test func aListOfTheOtherShelfIsDropped() async {
+        let s = Script()
+        s.gets["/api/orders"] = Self.listJSON([Self.topicJSON(1)])
+        s.gets["/api/orders?archived=1"] = Self.listJSON([Self.topicJSON(2)])
+        var held: CheckedContinuation<Void, Never>?
+        var hold = false
+        let store = OrdersStore(api: api, seenKey: "seen", defaults: UserDefaults(suiteName: "orders-shelf-\(UUID().uuidString)")!,
+                                fetch: { path in
+                                    let body = try s.read(path)
+                                    if hold { hold = false; await withCheckedContinuation { held = $0 } }
+                                    return body
+                                },
+                                send: { s.answer($0, $1, $2) },
+                                sleep: { _ in throw CancellationError() })
+        await store.refresh()
+        hold = true
+        let poll = Task { await store.refresh() }
+        for _ in 0..<50 where held == nil { await Task.yield() }
+        store.archived = true
+        store.path = [.topic(2)]
+        held?.resume()
+        await poll.value
+        for _ in 0..<50 where store.list?.topics.first?.id != 2 { await Task.yield() }
+        #expect(store.list?.topics.map(\.id) == [2] && store.path == [.topic(2)])
+    }
+
     @Test func archivedReadsTheArchiveAndPollingStopsWithItsTask() async {
         let s = Script()
         s.gets["/api/orders"] = Self.listJSON([Self.topicJSON(1)])
