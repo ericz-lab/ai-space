@@ -121,6 +121,7 @@ class CatalogStoreTests {
         // The progress route is followed while the change runs.
         answers["GET /api/app-catalog/progress"] = { json("""{"progress":[{"app":"clock","kind":"upgrade","stage":"download","received":5,"total":10}]}""") }
         val s = store()
+        on { s.showing() }
         on { s.upgrade("clock") }
         until("the source question") { s.askSource != null }
         until("the progress") { s.progress?.percent == 50 }
@@ -201,5 +202,52 @@ class CatalogStoreTests {
         }
         assertEquals(2, admin.updates())
         assertEquals(0, admin.welcomeOffers())
+    }
+
+    @Test fun aChangeWhoseAnswerIsLostIsFollowedToItsEndBeforeTheNext() = runBlocking {
+        // A proxy's time limit answers in its own words while the Space goes on installing.
+        answers["POST /api/app-catalog/notes/install"] = { MockResponse().setResponseCode(524).setBody("A timeout occurred") }
+        answers["POST /api/app-catalog/clock/upgrade"] = { json("""{"ok":true}""") }
+        val reads = java.util.concurrent.atomic.AtomicInteger(0)
+        answers["GET /api/app-catalog/progress"] = {
+            if (reads.incrementAndGet() <= 2) json("""{"progress":[{"app":"notes","kind":"install","stage":"download","received":5,"total":10}]}""")
+            else json("""{"progress":[]}""")
+        }
+        // The catalog then shows notes installed.
+        answers["GET /api/app-catalog"] = {
+            json(AppStoreTests.VIEW.replace(Regex("\"name\":\"notes\"(.*?)\"state\":\"available\"", RegexOption.DOT_MATCHES_ALL)) { m ->
+                m.value.replace("\"state\":\"available\"", "\"installed\":{\"version\":\"1.0.0\",\"origin\":\"package\"},\"state\":\"installed\"")
+            })
+        }
+        val s = store()
+        on { s.lostPollMs = 20 }
+        val changes = ArrayList<String>()
+        on { s.onChange = { changes.add("${it.app}:${it.action}") } }
+        on { s.installPicked(listOf("notes")) }
+        until("the batch") { !s.busy }
+        assertEquals(listOf("notes:installed"), changes)
+        assertNull(on { s.err })
+        assertTrue(reads.get() >= 3)
+
+        // A lost answer of a change that did not land is a failure, said once it is known.
+        answers["POST /api/app-catalog/clock/upgrade"] = { MockResponse().setResponseCode(502).setBody("<html>bad gateway</html>") }
+        on { s.updateAll(listOf("clock")) }
+        until("update all") { !s.busy }
+        assertTrue(on { s.err }!!.startsWith("clock: "))
+    }
+
+    @Test fun theStepIsReadOnlyWhileAStorePageShowsIt() = runBlocking {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        answers["POST /api/app-catalog/notes/install"] = { gate.await(5, java.util.concurrent.TimeUnit.SECONDS); json("""{"ok":true}""") }
+        answers["GET /api/app-catalog/progress"] = { json("""{"progress":[]}""") }
+        val s = store()
+        on { s.install("notes") }
+        delay(1200)
+        assertFalse(requests.any { it.path!!.startsWith("/api/app-catalog/progress") })
+        val gone = on { s.showing() }
+        until("a read of the step") { requests.any { it.path!!.startsWith("/api/app-catalog/progress") } }
+        on { gone() }
+        gate.countDown()
+        until("the end of the change") { !s.busy }
     }
 }

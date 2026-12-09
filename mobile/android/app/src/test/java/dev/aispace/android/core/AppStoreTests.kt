@@ -9,6 +9,18 @@ import org.junit.Test
 
 /** The App Store's reading of `/api/app-catalog` and its rules, as Store.tsx and AppCatalog.tsx have them. */
 class AppStoreTests {
+    @Test fun aLostAnswerIsJudgedByTheCatalog() {
+        assertTrue(StoreRules.answerLost(524, "A timeout occurred"))
+        assertTrue(StoreRules.answerLost(502, "<html>bad gateway</html>"))
+        assertFalse(StoreRules.answerLost(502, """{"ok":false,"error":"bad signature"}"""))
+        assertFalse(StoreRules.answerLost(409, "conflict"))
+        val view = StoreView.from(org.json.JSONObject(VIEW))!!
+        assertFalse(StoreRules.landed(view.apps.first { it.name == "notes" }, "install"))
+        assertTrue(StoreRules.landed(view.apps.first { it.name == "clock" }, "install"))
+        assertFalse(StoreRules.landed(view.apps.first { it.name == "clock" }, "upgrade"))
+        assertFalse(StoreRules.landed(null, "install"))
+    }
+
     companion object {
         private const val PUB = """{"id":"ericz-lab","name":"Eric Z Lab","keyId":"abcdef0123456789abcdef","url":"https://ericz.example","trusted":true}"""
         const val VIEW = """{"ok":true,"git":true,

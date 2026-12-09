@@ -21,6 +21,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -58,6 +60,14 @@ class SourceAsk(val app: String, private val answer: CompletableDeferred<Boolean
  * State is Compose snapshot state, changed on the main thread: the store runs in the page's scope.
  */
 class CatalogStore(val api: SpaceApi, private val scope: CoroutineScope) {
+    companion object {
+        /** The longest a change whose answer was lost is waited for: the slow client's own limit. */
+        const val LOST_WAIT_MS = 30 * 60_000L
+
+        /** Progress reads failing in a row before the catalog is asked anyway. */
+        const val LOST_MISSES = 60
+    }
+
     var view by mutableStateOf<StoreView?>(null)
         private set
     var err by mutableStateOf<String?>(null)
@@ -81,6 +91,21 @@ class CatalogStore(val api: SpaceApi, private val scope: CoroutineScope) {
     var onChange: (CatalogChange) -> Unit = {}
 
     private var polling: Job? = null
+
+    /** Store pages on show: the step of a change is read only while one shows it. */
+    private val shown = MutableStateFlow(0)
+
+    /** A Store page came up; the returned function is called when it goes. */
+    fun showing(): () -> Unit {
+        shown.value += 1
+        var gone = false
+        return {
+            if (!gone) {
+                gone = true
+                shown.value -= 1
+            }
+        }
+    }
 
     /** A refusal joins the ones before it in the same run, so "Update all" reports every app that failed. */
     private fun fail(message: String) {
@@ -130,6 +155,8 @@ class CatalogStore(val api: SpaceApi, private val scope: CoroutineScope) {
         if (w.how == StoreWorking.REMOVE) return
         polling = scope.launch {
             while (isActive) {
+                // Nothing is read while no Store page shows the step; the change itself goes on.
+                shown.first { it > 0 }
                 try {
                     val p = StoreProgress.of(api.text("/api/app-catalog/progress"), w.app)
                     if (working == w) progress = p
@@ -175,6 +202,7 @@ class CatalogStore(val api: SpaceApi, private val scope: CoroutineScope) {
                 a = write("POST", path, req.copy(replaceSource = true).json(), slow = true)
                 refusal = StoreRefusal.of(a.status, a.body)
             }
+            if (refusal != null && StoreRules.answerLost(a.status, a.body)) return settleLost(app, kind, refusal.error)
             if (refusal != null) {
                 fail("$app: ${refusal.error}")
                 return false
@@ -183,12 +211,54 @@ class CatalogStore(val api: SpaceApi, private val scope: CoroutineScope) {
             return true
         } catch (e: CancellationException) {
             throw e
+        } catch (e: java.io.IOException) {
+            // The connection never opened: nothing reached the Space.
+            if (e is java.net.ConnectException || e is java.net.UnknownHostException) {
+                fail("$app: ${HubStore.message(e)}")
+                return false
+            }
+            return settleLost(app, kind, HubStore.message(e))
         } catch (e: Exception) {
             fail("$app: ${HubStore.message(e)}")
             return false
         } finally {
             stopWorking()
         }
+    }
+
+    /**
+     * The change's answer was lost (the app in the background, a network change, a proxy's time
+     * limit) while the Space may still be at it: its step is read until the Space no longer lists
+     * it, then the catalog says whether it went through. So a change is not called failed while it
+     * goes on, and Update all does not start the next one on top of it.
+     */
+    private suspend fun settleLost(app: String, kind: String, why: String): Boolean {
+        val w = working
+        var misses = 0
+        val until = System.currentTimeMillis() + LOST_WAIT_MS
+        while (System.currentTimeMillis() < until) {
+            val p = try {
+                StoreProgress.of(api.text("/api/app-catalog/progress"), app).also { misses = 0 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The Space out of reach for a while: judge by what can be read when it is back.
+                if (++misses >= LOST_MISSES) break
+                delay(lostPollMs)
+                continue
+            }
+            if (p == null) break
+            if (working == w) progress = p
+            delay(lostPollMs)
+        }
+        val v = load()
+        val entry = v?.apps?.firstOrNull { it.name == app }
+        if (StoreRules.landed(entry, kind)) {
+            report(CatalogChange(app, if (kind == "install") "installed" else "upgraded"))
+            return true
+        }
+        fail("$app: $why")
+        return false
     }
 
     /** Builds what is in app-src/<app> and runs it in place of the installed version. */
@@ -257,6 +327,9 @@ class CatalogStore(val api: SpaceApi, private val scope: CoroutineScope) {
     fun updateAll(names: List<String>) = run {
         for (name in names) change(name, "upgrade", StoreRequest())
     }
+
+    /** How often a change whose answer was lost is asked after (tests shorten it). */
+    internal var lostPollMs = 1000L
 
     /** The page went away: a question still open is answered no, so its change ends. */
     fun dismissAsks() {

@@ -91,6 +91,12 @@ import java.net.URI
 internal fun StorePage(model: AppModel, connection: Connection, loader: CatalogueLoader, icons: IconStore, start: String?) {
     val store = remember(connection, loader.api) { model.catalog(connection) }
     val nav = LocalHubNav.current
+    // A change's step is read only while this page shows it and the app is in front.
+    val inFront = dev.aispace.android.ui.orders.rememberInFront()
+    androidx.compose.runtime.DisposableEffect(store, inFront) {
+        val gone = if (inFront) store.showing() else null
+        onDispose { gone?.invoke() }
+    }
     LaunchedEffect(store) {
         store.load()
         if (start != null && nav.depth == 0) nav.push(HubDest.StoreApp(start))

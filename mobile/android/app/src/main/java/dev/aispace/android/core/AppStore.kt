@@ -201,6 +201,20 @@ data class StoreChoices(
 )
 
 object StoreRules {
+    /**
+     * Whether a change's answer was lost on the way rather than given: an answer that is not the
+     * Space's own JSON (a proxy's 502 or 524 after its own time limit), with the Space perhaps still
+     * at the change. Read [progress] and judge by the catalog then ([landed]).
+     */
+    fun answerLost(status: Int, body: String): Boolean = status >= 500 && Json.obj(body)?.has("ok") != true
+
+    /** After a change whose answer was lost: whether the catalog shows it done. */
+    fun landed(app: StoreApp?, kind: String): Boolean = when {
+        app?.installed == null -> false
+        kind == "install" -> true
+        else -> app.state != "update"
+    }
+
     /** The home screen's first-use card is hidden once dismissed, per Space, as the browser keeps it. */
     const val WELCOME_KEY = "catalog-welcome-dismissed"
 
