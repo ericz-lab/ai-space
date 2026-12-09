@@ -44,3 +44,21 @@ g.case("sessions new: an unknown permission", ["develop", "sessions", "new", "3"
 g.case("sessions show: one session", ["develop", "sessions", "show", "7"], (t) => t.scripted.reply({ status: 200, body: { ok: true, session: session() } }));
 g.case("sessions archive and back", ["develop", "sessions", "archive", "7", "--undo"], (t) => t.scripted.reply({ status: 200, body: { ok: true, session: session() } }));
 g.case("sessions: an unknown verb", ["develop", "sessions", "fork", "7"]);
+
+// C1 rewind (docs/develop.md#checkpoints-and-rewind): a session's restore points from a terminal.
+const points = [
+  { id: "undo:2", kind: "undo", n: 2, at: before(60_000), trigger: "rewind to before turn 2", branch: "refs/heads/try-cart", head: "c1" },
+  { id: "turn:3", kind: "turn", n: 3, at: before(600_000), trigger: null, branch: "refs/heads/try-cart", head: "c1" },
+  { id: "turn:1", kind: "turn", n: 1, at: before(3_600_000), trigger: null, head: "c0" },
+];
+const plan = { prefix: "", now: "a".repeat(40), counts: { change: 1, remove: 1, restore: 1 }, staged: ["src/cart.ts"], commitsAfter: 2, files: [{ path: "src/cart.ts", action: "change" }, { path: "src/new.ts", action: "remove" }, { path: "README.md", action: "restore" }] };
+g.case("snapshots ls: turns and undo points, newest first", ["develop", "snapshots", "ls", "7"], (t) => t.scripted.reply({ status: 200, body: { ok: true, git: true, points, rewinds: [], open: null } }));
+g.case("snapshots ls: not a git repository", ["develop", "snapshots", "ls", "8"], (t) => t.scripted.reply({ status: 200, body: { ok: true, git: false, points: [], rewinds: [], open: null } }));
+g.case("snapshots restore: the preview without --yes", ["develop", "snapshots", "restore", "7", "turn:3"], (t) => t.scripted.reply({ status: 200, body: { ok: true, preview: { files: { ok: true }, plan } } }));
+g.case("snapshots restore --yes: the files now kept first", ["develop", "snapshots", "restore", "7", "turn:3", "--yes"], (t) => {
+  t.scripted.reply({ status: 200, body: { ok: true, preview: { files: { ok: true }, plan } } });
+  t.scripted.reply({ status: 200, body: { ok: true, record: { undo: "undo:3" }, exact: true, differ: [] } });
+});
+g.case("snapshots restore: refused on another branch", ["develop", "snapshots", "restore", "7", "turn:1", "--yes"], (t) => t.scripted.reply({ status: 200, body: { ok: true, preview: { files: { ok: false, reason: "branch-changed", message: "HEAD is on main, not on try-cart as when this snapshot was taken: switch back to it first" }, plan: null } } }));
+g.case("snapshots restore: not a point", ["develop", "snapshots", "restore", "7", "3"]);
+g.case("snapshots prune --all", ["develop", "snapshots", "prune", "7", "--all"], (t) => t.scripted.reply({ status: 200, body: { ok: true, removed: ["turn:1", "turn:3", "undo:2"] } }));
