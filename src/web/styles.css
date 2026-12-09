@@ -678,7 +678,30 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
   background: var(--code-bg); border: 1px solid var(--glass-border);
   font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
 }
-.inbox-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.inbox-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* A way back from the inbox (docs/notify.md#replying-from-the-inbox): the target, what it waits on, what was sent, the reply box. */
+.inbox-thread { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.inbox-thread:empty { display: none; }
+.inbox-target { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
+.inbox-target-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.inbox-state { flex: none; font-size: 11px; color: var(--muted); }
+.inbox-state.needs-you { color: var(--warning); }
+.inbox-state.failed { color: var(--danger); }
+.inbox-state.done { color: var(--success); }
+.inbox-state.working, .inbox-state.running { color: var(--link); }
+.inbox-target-open { margin-left: auto; flex: none; font-size: 12px; color: var(--link); }
+.inbox-ask { display: flex; flex-direction: column; gap: 4px; }
+.inbox-who { color: var(--muted); font-size: 11px; }
+.inbox-thread .chat-work { margin: 0; background: var(--glass); border-radius: var(--radius-sm); padding: 10px 12px; min-width: 0; }
+.inbox-thread .chat-approval.waiting { background: color-mix(in srgb, var(--warning) 10%, var(--glass)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 40%, transparent); }
+.inbox-thread .chat-question.waiting { background: color-mix(in srgb, var(--link) 8%, var(--glass)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--link) 35%, transparent); }
+.inbox-replies { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.inbox-replies li { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.inbox-reply-text { white-space: pre-wrap; word-break: break-word; min-width: 0; }
+.inbox-reply-result { color: var(--muted); font-size: 11px; }
+.inbox-replies li.failed .inbox-reply-result { color: var(--danger); }
+.inbox-reply { display: flex; align-items: flex-end; gap: 6px; }
+.inbox-reply textarea { flex: 1; min-width: 0; resize: vertical; min-height: 34px; font: inherit; font-size: 13px; }
 
 /* Usage: the model ledger in the same floating panel; tables scroll sideways rather than the page. */
 .tasks.usage { width: min(720px, 94vw); }
