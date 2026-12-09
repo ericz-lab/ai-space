@@ -310,7 +310,12 @@ internal fun ChatPage(
     val offline = AgentGroups.isOffline(agent)
     val scope = rememberCoroutineScope()
     val t = AiTheme.tokens
-    val draft by store.draft.collectAsState()
+    // The field edits a local copy, written through to the store: a field bound straight to a flow's
+    // collected value lags the keyboard by a frame and drops or doubles fast typing.
+    val stored by store.draft.collectAsState()
+    var draft by remember(store) { mutableStateOf(store.draft.value) }
+    // A change from elsewhere (sent, voice, a restored draft): the store's value now, never a stale emission.
+    LaunchedEffect(stored) { store.draft.value.let { if (it != draft) draft = it } }
     // Voice fills the field and sends nothing; switching machine or conversation ends a recording.
     val voice = rememberVoice(store.api)
     LaunchedEffect(store) { voice.cancel() }
@@ -452,7 +457,10 @@ internal fun ChatPage(
             val shape = RoundedCornerShape(t.radiusSmall)
             BasicTextField(
                 value = draft,
-                onValueChange = { store.draft.value = it },
+                onValueChange = {
+                    draft = it
+                    store.draft.value = it
+                },
                 readOnly = voice.busy,
                 maxLines = 6,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = t.text),
