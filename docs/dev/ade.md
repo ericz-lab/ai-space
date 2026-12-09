@@ -1,0 +1,136 @@
+# ADE capabilities: the plan
+
+Status: a working plan for the `feat/ade` branch, removed or folded into the service docs when the
+branch lands. It says what is built, in what order, by which contract, and which open-source
+project each part was compared with.
+
+## Why
+
+ai-space already has what most agentic development environments (ADEs) lack: a Director that
+delegates to a team, groups, a scheduler, several machines, a usage ledger. What it lacks is what
+every ADE starts with: the platform knows which repository and branch a piece of work happens in,
+shows its diff, takes comments on lines back to the agent, and follows the pull request. Today
+that is a rule in the Engineer's prompt (`src/space/orders/prompt.ts`), and the platform knows
+nothing about the worktree, the branch or the pull request.
+
+The reference projects (read for how they solve it; no code is copied, and the AGPL/GPL ones are
+read for behaviour only):
+
+| Project | Licence | Read for |
+| --- | --- | --- |
+| `stablyai/orca` | MIT | worktree per task, diff notes back to the agent, PR checks, usage limits, bots' Markdown memory |
+| `generalaction/emdash` | Apache-2.0 | worktrees, issue tracker intake, CI checks and merge in the app |
+| `ParadevAI/Paradev` | MIT | diff line feedback, PR checks, automations on events |
+| `earendil-works/pi` | MIT | the session tree: fork, clone, branch summary, searchable resume |
+| `openchamber/openchamber` | check | session goals, multi-run on several models, usage and provider limits |
+| `slopus/happy`, `getpaseo/paseo` | MIT / custom | answering an agent from a notification |
+| `RunMaestro/Maestro` | AGPL (behaviour only) | finding and searching sessions, Auto Run |
+| `gastownhall/gastown` | MIT | escalation, querying earlier sessions |
+
+## How it fits ai-space
+
+ai-space is not a developer's IDE and does not become one. The unit stays the **topic** (an order
+and the conversation about it), the worker stays a **team member** the Director delegates to, and
+the repository stays an app's `app-src/<app>/` or the platform's checkout. The additions hang on
+those: a topic gets worktrees, a worktree gets a diff, comments and a pull request, a topic gets a
+goal, a session gets a fork. Nothing asks the person to manage branches.
+
+Rules for every part:
+
+- One service directory under `src/space/` per new service, its doc in `docs/`, its line in
+  `AGENTS.md` and its section in `docs/repository-map.md` (`scripts/agents-map.test.ts` checks).
+- State goes in the Space's own SQLite database, with the table created by the store like the
+  existing stores do; columns added later are added in place.
+- A person reaches it in the panel (both languages, both themes, 1440 and 375) and with the
+  `space` command; an agent reaches it with the `space` command under its run token.
+- No new dependency unless the part cannot be done without one; say why in the commit body.
+- Git and `gh` are run with `Bun.$`/`Bun.spawn`; `gh` missing or signed out is a state the part
+  reports, not an error it throws.
+- Each part ends with a "Verified / Not verified" section in its doc.
+
+## The parts
+
+### Wave 1 (independent)
+
+**1. Worktrees** (`src/space/worktrees/`, `docs/worktrees.md`). The platform creates and records the
+worktree of a piece of work. Contract the later parts build on:
+
+- Table `worktrees`: `id`, `repo` (the main checkout, absolute), `path`, `branch`, `base_ref`,
+  `base_sha`, `topic_id`, `delegation_id`, `agent`, `created_at`, `removed_at`.
+- `space worktree add <repo> [--name <n>] [--base <ref>]` fetches, creates the worktree and the
+  branch by the Engineer's existing rule (an app's `app-src/<app>-<name>/`, the platform's next to
+  its checkout), records it, and prints the path. Under `SPACE_RUN_TOKEN` it is bound to the
+  caller's delegation and topic. `ls`, `show <id>`, `rm <id>` (refuses a dirty tree without
+  `--force`).
+- `GET /api/worktrees?topic=<id>`, `GET /api/worktrees/:id`, `DELETE /api/worktrees/:id`; bus
+  events `space/worktree.created|removed`.
+- The Engineer's rules 2 and 7 use the command instead of raw `git worktree`; the Fix Engineer is
+  not touched (its change is in flight on another branch).
+- The topic shows its worktrees (repository, branch, ahead/behind, dirty) as a chip row.
+- A sweep lists worktrees whose topic is archived or whose branch is merged, for removal by the
+  person; nothing is removed by itself.
+
+**2. Session fork and search** (`src/space/agents/`, `docs/chat-cards.md` or a new
+`docs/sessions.md`). Fork a conversation from its latest point into a new session (Claude Code
+`--fork-session`, Codex `thread/fork`, where the runtime has one; a runtime without it says so),
+shown as "forked from"; a topic can be forked into a new topic. Search across every agent's
+transcripts (an FTS5 index in SQLite fed from the transcripts the runtimes already keep), with
+`GET /api/sessions/search?q=` and `space chat search`, and a search box in the panel that opens
+the session at the hit. Retention stays; a session that is the parent of a kept fork is exempt.
+
+**3. A way back from the inbox** (`src/space/notify/`, `docs/notify.md`). The roadmap's
+"Notification centre" row: a notification can carry a reply target (a topic, a chat session) and
+declared actions; the inbox thread shows a reply box and the actions; a reply becomes an order in
+that topic (or a message in that session), and an approval the topic waits on can be answered
+from the thread. Orders' `needs-you` notification carries the target. Chat transports that can
+receive (the Feishu bridge) are out of scope unless the route already exists. iOS push needs an
+Apple key and a Mac and is not part of this branch.
+
+**4. Limits and budgets** (`src/space/model/`, `docs/model.md`). The roadmap's "Quotas" row and the
+ADE habit of showing subscription limits: a daily budget per app (tokens or money) that turns a
+call into `429 budget exceeded`, set in Settings and `space model budget`; the runtime status
+shows, per runtime, when it last hit `quota`/`rate` and until when it rests (the data the
+fallback already keeps), in the usage window and as a line on a topic whose turn fell back.
+
+**5. Agent memory** (`src/space/agents/`, `docs/app-spec.md`). `memory:` is parsed and not applied.
+Apply it: `shared` is `<workspace>/memory/`, `app` is the app's own directory, `none` is nothing;
+the mounted directory holds a `MEMORY.md` index and one Markdown file per fact, the agent is told
+where it is and how to keep it, the index goes into the prompt (capped), and the panel shows and
+edits the files. Plain files a person can read and correct, like Orca's bots and Pi.
+
+### Wave 2 (on wave 1)
+
+**6. Changes** (`src/space/worktrees/`, `src/web/`). `GET /api/worktrees/:id/diff` (files, hunks;
+committed and uncommitted against `base_sha`); a Changes view on the topic; comments on lines,
+kept as drafts in a table, sent together to the topic's agent as one message that quotes each
+file, line and hunk (a steer while it runs, an order otherwise).
+
+**7. Pull requests and checks** (`src/space/worktrees/`). The worktree row gains the pull request
+(`pr_number`, `pr_url`, `pr_state`, `checks`), found by branch with `gh pr view` and refreshed on a
+timer while open; the topic shows it; "Send failing checks to the agent" and "Send review
+comments to the agent" write the message; `space/worktree.pr` events for the scheduler. Merging
+stays with the Engineer's rule 6.
+
+**8. Orders from issues** (`src/space/orders/`). `space orders from-issue <url>` and a panel entry
+open a topic from a GitHub issue (title, body, comments, link kept on the topic); a scheduler
+task kind polls a repository for a label (default `space`) and opens topics for new ones, in plan
+mode unless told otherwise; the pull request of the topic's worktree names the issue.
+
+**9. Goals** (`src/space/orders/`). A topic can carry a goal (one sentence and a "done when"). When
+its turn ends `done`, an evaluator call (basic tier) reads the goal and the reply and answers met
+or not with a reason; not met starts one more turn with the reason, up to a cap (default 3, shown
+as "2 of 3"), then the topic is `needs-you`. Off unless a goal is set.
+
+### Wave 3
+
+**10. Race** (`src/space/agents/delegations.ts`, on 1 and 6). `space delegate race <role>
+--models a,b[,c]` starts the same brief on two or three models, each in its own worktree; the
+results come back to the Director side by side, and the Changes view compares them; the person or
+the Director picks one and the others' worktrees are offered for removal.
+
+## Not in this branch
+
+- Design Mode: Fix this already picks elements with their selector and cleaned HTML
+  (`docs/feedback.md`).
+- iOS push, containers and cloud sandboxes (the roadmap keeps a sandbox per app out), a kanban
+  board (the projects that led with one are moving away from it), trackers other than GitHub.
