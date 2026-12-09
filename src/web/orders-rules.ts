@@ -6,6 +6,7 @@
  * topics, search, the board's cards and counts, the composer's commands, the lead's runtime and
  * what it can take, short times. `Orders.tsx` and the window's parts draw them.
  */
+import type { GoalView } from "./orders-goal.ts";
 import { ENDED_STATES, type DelegationView } from "../space/agents/delegation-view.ts";
 import { stripStatus } from "../space/orders/status.ts";
 import type { ChatStep, HistoryStep } from "./chat-steps.ts";
@@ -27,7 +28,9 @@ export type TopicView = { id: number; title: string; sessionId: string | null; r
   /** The effort its next turns run with; null: the runtime's default. */
   effort?: string | null;
   /** How many of its waiting orders were queued for the next turn. */
-  queued?: number };
+  queued?: number;
+  /** Its goal, rounds and verdicts (docs/orders.md#goals). */
+  goal?: GoalView };
 export type OrderView = { id: number; label: string; topic: number | null; text: string; via: string | null; image?: { mime: string; bytes: number; url: string }; createdAt: string; routedBy: string | null; waiting: boolean; queued?: boolean; runId?: string | null };
 export type Message = { role: "user"; text: string } | { role: "ai"; text: string; steps?: HistoryStep[] };
 /** An imported room's conversation (hive): read-only; the first new turn in the topic was given it. */

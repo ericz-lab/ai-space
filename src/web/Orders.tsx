@@ -217,6 +217,8 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   const [seed, setSeed] = useState<{ text: string; at: number } | null>(null);
   const [schedulePrefill, setSchedulePrefill] = useState<{ text: string; at: number } | null>(null);
   const [renameAt, setRenameAt] = useState(0);
+  // The topic box's Goal pill opens the goal strip's form (docs/orders.md#goals).
+  const [goalEditAt, setGoalEditAt] = useState(0);
   const [boxErr, setBoxErr] = useState("");
   const [permErr, setPermErr] = useState("");
   const win = useRef<HTMLDivElement>(null);
@@ -508,6 +510,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
       permission: permPick(lead.role, lead.permission, name),
       running: run.live ? { canSteer: feats.steer, onStop: stop, stopping } : null,
       canFinish: canFinish(topic, run.live),
+      goal: topic.archived ? undefined : { on: !!topic.goal, onOpen: () => setGoalEditAt(Date.now()) },
       queued: data.orders ?? [],
       onCommand: command,
       onSent: () => { void load(); data.reload(); },
@@ -537,6 +540,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
       seed,
       inputRef: box,
       hero: true,
+      goal: true,
     };
     composer = <Composer {...props} />;
   }
@@ -564,7 +568,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   ) : topic && delegation ? (
     <DelegationCentre key={`d${delegation.id}`} topic={topic} d={delegation} messages={delegate.messages} unread={delegate.unread} run={delegate.run} focusAt={focusAt} onTopic={() => select({ kind: "topic", topic: topic.id })} onChanged={load} head={head} />
   ) : topic ? (
-    <TopicCentre key={`t${topic.id}`} topic={topic} messages={data.messages} imported={data.imported} orders={data.orders} known={shownDelegations} run={run} stopping={stopping} onStop={stop} err={data.err} focusAt={focusAt} head={head} composer={composer} />
+    <TopicCentre key={`t${topic.id}`} topic={topic} messages={data.messages} imported={data.imported} orders={data.orders} known={shownDelegations} run={run} stopping={stopping} onStop={stop} err={data.err} focusAt={focusAt} head={head} composer={composer} onChanged={() => { void load(); data.reload(); }} goalEditAt={goalEditAt} />
   ) : (
     <NewCentre head={head} composer={composer} quick={quick} onQuick={setNewTo} onExample={(text) => setSeed({ text, at: Date.now() })} onSchedule={(text) => { setView("scheduled"); setSchedulePrefill({ text, at: Date.now() }); }} archivedEmpty={archived && !!list && !topics.length} />
   );

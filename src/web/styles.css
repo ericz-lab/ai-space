@@ -3081,6 +3081,44 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-wt:not(:has(.orders-wt-remove)) { padding-right: 8px; }
 .orders-wt-remove { flex: none; border: 0; background: none; padding: 1px 6px; border-radius: 999px; font: inherit; font-size: 11px; font-weight: 600; color: var(--link); cursor: pointer; }
 .orders-wt-remove:hover, .orders-wt-remove.armed { background: color-mix(in srgb, var(--link) 12%, transparent); }
+/* A topic's goal (OrdersGoal.tsx, docs/orders.md#goals): a band under the title bar, its form, a round in the conversation. */
+.orders-goal { flex: none; display: flex; flex-direction: column; gap: 4px; max-height: 40%; overflow: auto; padding: 8px 14px 10px 18px; border-bottom: 1px solid var(--hairline); font-size: 13px; }
+.orders-goal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 26px; }
+.orders-goal-glyph { flex: none; color: var(--link); }
+.orders-goal-label { flex: none; color: var(--muted); font-size: 11px; font-weight: 600; }
+.orders-goal-label:lang(en) { letter-spacing: 0.04em; text-transform: uppercase; }
+.orders-goal-standing { flex: none; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; color: var(--muted); background: color-mix(in srgb, var(--muted) 12%, transparent); }
+.orders-goal-standing.live { color: var(--link); background: color-mix(in srgb, var(--link) 12%, transparent); }
+.orders-goal.st-met .orders-goal-standing { color: var(--success-text); background: color-mix(in srgb, var(--success-text) 12%, transparent); }
+.orders-goal:is(.st-stalled, .st-unchecked) .orders-goal-standing { color: var(--tone-warning); background: color-mix(in srgb, var(--tone-warning) 14%, transparent); }
+.orders-goal-tools { flex: none; display: flex; gap: 2px; margin-left: auto; }
+.orders-goal-text { margin: 0; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.orders-goal-done { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.orders-goal-done > span { margin-right: 4px; color: var(--muted); font-size: 12px; }
+.orders-goal-checks { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
+.orders-goal-check { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font-size: 12px; line-height: 1.45; }
+.orders-goal-verdict { font-weight: 600; }
+.orders-goal-check.met .orders-goal-verdict { color: var(--success-text); }
+.orders-goal-check.not-met .orders-goal-verdict { color: var(--tone-warning); }
+.orders-goal-check.error .orders-goal-verdict { color: var(--tone-negative); }
+.orders-goal-when { color: var(--muted); font-size: 11px; }
+.orders-goal-reason { flex-basis: 100%; overflow-wrap: anywhere; }
+.orders-goal-more > summary { width: fit-content; cursor: pointer; color: var(--muted); font-size: 12px; }
+.orders-goal-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.orders-goal-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.orders-goal-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; }
+.orders-goal-form.compact { padding: 2px 2px 6px; border-bottom: 1px solid var(--hairline); }
+.orders-goal-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; color: var(--muted); font-size: 11px; font-weight: 600; }
+.orders-goal-field > .field { width: 100%; min-width: 0; box-sizing: border-box; font-weight: 400; }
+.orders-goal-field.rounds > .field { width: auto; }
+@container orders (max-width: 639.98px) {
+  .orders-goal-form { grid-template-columns: minmax(0, 1fr) auto; }
+  .orders-goal-form > .orders-goal-field:first-child { grid-column: 1 / -1; }
+}
+.orders-goal-msg { align-self: stretch; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 6px 10px; border-left: 2px solid var(--link); border-radius: 0 8px 8px 0; font-size: 12px; color: var(--muted); background: color-mix(in srgb, var(--link) 6%, transparent); }
+.orders-goal-msg > svg { flex: none; color: var(--link); }
+.orders-goal-msg-head { font-weight: 600; color: var(--text); }
+.orders-goal-msg-reason { flex-basis: 100%; padding-left: 21px; line-height: 1.45; overflow-wrap: anywhere; }
 .orders-worktrees-err { flex: none; color: var(--tone-negative); }
 .orders-scrollwrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .orders-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
