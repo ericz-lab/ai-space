@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 import { need, noMore, parseArgs, parseDuration } from "./args.ts";
 import { confirm, scheduleText } from "./common.ts";
+import { giveCmd, goalCmd } from "./orders-goal.ts";
 import { until, when } from "./output.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";
 
@@ -192,8 +193,10 @@ const groupCmd = async (ctx: Ctx, argv: string[]) => {
 
 export const ordersNoun: Noun = {
   name: "orders",
-  summary: "the orders store: import the old path's history, scheduled orders, groups (docs/orders.md)",
+  summary: "the orders store: give an order, a topic's goal, import the old path's history, scheduled orders, groups (docs/orders.md)",
   verbs: {
+    give: { usage: "WORDS... [--to ROLE] [--topic ID] [--queue] [--goal T --done-when T [--rounds N]]", summary: "give an order, to the Director (sorted) or a member, or into a topic; with a goal for its topic", run: giveCmd },
+    goal: { usage: "show ID | set ID --goal T --done-when T [--rounds N] | clear ID", summary: "a topic's goal: checked when its turn ends done, one more round when not met (3 by default)", run: goalCmd },
     import: { usage: "decree|hive [--from PATH|URL] [--images DIR] [--machine NAME] [--hive-machine NAME] [--dry-run]", summary: "add the decree app's orders or hive's topic rooms; reads only, deletes nothing", run: importCmd },
     group: { usage: "ls [--archived] | new --title T --member ROLE --member ROLE... [--lead ROLE] | show ID | say ID WORDS... | set ID [--title T] [--lead ROLE] [--add ROLE]... [--remove ROLE]... [--archive|--unarchive] | stop ID", summary: "groups: the person and several team members in one chat; write, change members, stop", run: groupCmd },
     schedule: { usage: "ls | add --title T --text T (--cron EXPR --tz ZONE | --at INSTANT | --every DUR) [--to ROLE] [--model M] [--same] [--disabled] | rm ID [--yes] | run ID", summary: "orders the Space gives itself on a schedule: list, add, delete, run one now", run: scheduleCmd },
