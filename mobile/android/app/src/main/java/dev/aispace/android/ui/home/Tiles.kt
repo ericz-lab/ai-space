@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package dev.aispace.android.ui.home
 
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -20,6 +22,16 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -496,7 +508,25 @@ internal fun WidgetCard(
                                 }
                             }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // The card sits low on the page, and the page runs under the keyboard: once the keyboard
+                        // is up, the field and the keyboard's height below it are scrolled into view.
+                        val inView = remember { BringIntoViewRequester() }
+                        var focused by remember { mutableStateOf(false) }
+                        var rowSize by remember { mutableStateOf(IntSize.Zero) }
+                        val imeUp = WindowInsets.isImeVisible
+                        val density = LocalDensity.current
+                        val imeBottom = WindowInsets.ime.getBottom(density)
+                        val gap = with(density) { 12.dp.roundToPx() }
+                        LaunchedEffect(focused, imeUp, imeBottom) {
+                            if (focused && imeUp && imeBottom > 0) {
+                                delay(120)
+                                inView.bringIntoView(Rect(0f, 0f, rowSize.width.toFloat(), (rowSize.height + imeBottom + gap).toFloat()))
+                            }
+                        }
+                        Row(
+                            Modifier.bringIntoViewRequester(inView).onSizeChanged { rowSize = it },
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             val label = input.label.text(lang)
                             BasicTextField(
                                 draft, { draft = it.take(WidgetAction.MAX_VALUE) },
@@ -505,7 +535,7 @@ internal fun WidgetCard(
                                 cursorBrush = SolidColor(t.accent),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                                 keyboardActions = KeyboardActions(onSend = { submit() }),
-                                modifier = Modifier.weight(1f).semantics { contentDescription = label },
+                                modifier = Modifier.weight(1f).onFocusChanged { focused = it.isFocused }.semantics { contentDescription = label },
                                 decorationBox = { inner ->
                                     Box(
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).border(1.dp, t.hairline, RoundedCornerShape(10.dp))
@@ -580,16 +610,16 @@ private fun ViewSwitch(views: List<WidgetViewDef>, current: String, choose: (Str
     val label = stringResource(R.string.widget_views)
     Row(
         Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp)
-            .clip(CircleShape).background(t.hairline.copy(alpha = 0.5f)).padding(2.dp)
+            .clip(CircleShape).background(t.text.copy(alpha = 0.05f)).padding(2.dp)
             .semantics { contentDescription = label },
     ) {
         for (v in views) {
             val on = v.id == current
             Text(
-                v.label.text(), style = HomeType.caption, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                v.label.text(), style = HomeType.caption, fontWeight = FontWeight.Medium,
                 color = if (on) t.text else t.secondaryText, maxLines = 1,
                 modifier = Modifier.clip(CircleShape)
-                    .background(if (on) t.solid else Color.Transparent)
+                    .background(if (on) t.text.copy(alpha = 0.10f) else Color.Transparent)
                     .clickable(role = Role.Tab) { choose(v.id) }
                     .semantics { selected = on }
                     .padding(horizontal = 12.dp, vertical = 5.dp),
