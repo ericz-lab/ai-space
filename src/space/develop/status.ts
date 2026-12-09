@@ -1,4 +1,5 @@
 import type { RunInfo, RunListener } from "../agents/runs.ts";
+import { fieldsOrNull } from "../decode.ts";
 import { classifyFailure } from "../model/failure.ts";
 import { pendingOf } from "../notify/reply.ts";
 import { type Price, costOf, pricedAnswer } from "../prices/price.ts";
@@ -318,7 +319,7 @@ export class DevelopStatus implements DevelopHooks {
     const hit = report.limits.find((l) => l.status === "rejected");
     const f = run.error ? classifyFailure(run.error, this.now()) : { kind: "other" as const };
     if (!hit && f.kind !== "rate" && f.kind !== "quota" && f.kind !== "credit") return null;
-    return { kind: "limit", message: clip(run.error ?? `the ${hit?.window ?? ""} limit is reached`, 500), resetsAt: hit?.resetsAt ?? f.resetsAt ?? null, at: this.now() };
+    return { kind: "limit", message: clip(run.error?.replace(/\|\d{9,13}$/, "").trim() || `the ${hit?.window ?? ""} limit is reached`, 500), resetsAt: hit?.resetsAt ?? f.resetsAt ?? null, at: this.now() };
   }
 
   private keepLimits(runtime: string, reports: LimitReport[]): void {
@@ -333,8 +334,8 @@ export class DevelopStatus implements DevelopHooks {
     try {
       const raw: unknown = JSON.parse(this.opts.status.setting(LIMITS_KEY) ?? "[]");
       for (const v of Array.isArray(raw) ? raw : []) {
-        if (!v || typeof v !== "object") continue;
-        const r = v as Record<string, unknown>;
+        const r = fieldsOrNull(v);
+        if (!r) continue;
         if (typeof r.runtime !== "string" || typeof r.window !== "string" || typeof r.at !== "number") continue;
         const status = r.status === "rejected" || r.status === "warning" ? r.status : "allowed";
         out.set(`${r.runtime}\n${r.window}`, { runtime: r.runtime, window: r.window, status, utilization: typeof r.utilization === "number" ? r.utilization : null, resetsAt: typeof r.resetsAt === "number" ? r.resetsAt : null, at: r.at });

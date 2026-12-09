@@ -246,7 +246,7 @@ describe("a Developer turn's usage and status", () => {
     const at = Math.floor(Date.now() / 1000) + 3600;
     await turn(s.id, await fixture("limit", "cafe0104-0000-4000-8000-000000000000", { is_error: true, result: `Claude AI usage limit reached|${at}` }));
     const failed = await until(s.id, (x) => x.state === "failed" && x.notice !== null);
-    expect(failed.notice).toMatchObject({ kind: "limit", resetsAt: new Date(at * 1000).toISOString() });
+    expect(failed.notice).toMatchObject({ kind: "limit", message: "Claude AI usage limit reached", resetsAt: new Date(at * 1000).toISOString() });
     expect(rows.at(-1)).toMatchObject({ tag: DEVELOP_TURN_TAG, status: "error" });
   });
 
