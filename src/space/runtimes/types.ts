@@ -363,7 +363,49 @@ export type RuntimeAdapter = {
   image?(input: ImageInput, signal?: AbortSignal): Promise<ImageOutcome>;
   /** A past chat session from the runtime's own records; null when it has none. */
   transcript?(cwd: string, sessionId: string): Promise<TranscriptMessage[] | null>;
+  // ---- Develop: chat or CLI (docs/develop.md#chat-or-cli)
+  /**
+   * The runtime's own interactive CLI on a conversation, in a terminal: the command and the
+   * environment the adapter would give its chat process. Absent: the CLI has no interactive resume.
+   */
+  interactiveCli?(input: CliStart): CliLaunch | { error: string };
+  /**
+   * End the live process kept for conversation `sid`, before another process writes it: `busy`
+   * when a turn runs in it (nothing is closed), `closed` once it exited, `none` when there was none.
+   */
+  closeLiveSession?(sid: string): Promise<"closed" | "none" | "busy">;
+  // ---- end Develop: chat or CLI
 };
+
+// ---- Develop: chat or CLI (docs/develop.md#chat-or-cli)
+/** What the interactive CLI is started on: the conversation (or none yet), directory and settings. */
+export type CliStart = {
+  cwd: string;
+  /** The conversation to resume; absent: a fresh one. */
+  sessionId?: string;
+  /** For a fresh conversation, the id to give it when the CLI takes one (Claude Code's `--session-id`). */
+  newSessionId?: string;
+  model?: string;
+  /** The chat route's permission mode (`acceptEdits`, `plan`, `bypassPermissions`), absent for ask. */
+  permissionMode?: string;
+  effort?: string;
+  systemPrompt?: string;
+  /** The environment the chat route gives a turn; the adapter adds its own (a gateway's). */
+  env: Record<string, string | undefined>;
+};
+
+export type CliLaunch = {
+  /** The whole command line, binary first. May hold a secret (a gateway's `--settings`): never shown. */
+  argv: string[];
+  env: Record<string, string | undefined>;
+  /**
+   * After the CLI exited: the conversation it wrote since `since` (ms), read from the runtime's own
+   * records; null when it wrote none. A resumed conversation that kept its id answers that id;
+   * `exclude` names conversations of the same directory that are someone else's.
+   */
+  conversation(since: number, exclude?: string[]): Promise<string | null>;
+};
+// ---- end Develop: chat or CLI
 
 // ---------------------------------------------------------------- specs
 

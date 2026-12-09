@@ -7,6 +7,7 @@ import { spawnCollect } from "./process.ts";
 import { streamCodex } from "./codex-stream.ts";
 import { CodexLive } from "./codex-live.ts";
 import { LivePool } from "./live.ts";
+import { codexCliArgs, codexConversation } from "./cli-handoff.ts";
 import { readCodexTranscript, SESSION_ID_RE } from "./transcripts.ts";
 import { ustar } from "./tar.ts";
 import { assertCompletionMode, SSH_HOST_PATTERN, type AgentRun, type ChatTurn, type ChatCallbacks, type Backend, type CodexCliSpec, type CompleteInput, type GeneratedImage, type ImageInput, type RuntimeAdapter, type Usage } from "./types.ts";
@@ -129,6 +130,14 @@ export function createCodexCli(spec: CodexCliSpec, deps: Partial<{
     },
     closeLive: () => live.closeAll(),
     transcript: (cwd, sid) => readCodexTranscript(cwd, sid),
+    // ---- Develop: chat or CLI (docs/develop.md#chat-or-cli): the same binary and environment as a chat turn's
+    interactiveCli: (s) => ({
+      argv: [...bin, ...codexCliArgs(s)],
+      env: s.env,
+      conversation: (since, exclude) => codexConversation(s.cwd, s.sessionId, since, exclude, s.env.CODEX_HOME || join(s.env.HOME ?? homedir(), ".codex")),
+    }),
+    closeLiveSession: (sid) => live.closeSession(sid),
+    // ---- end Develop: chat or CLI
   };
 }
 

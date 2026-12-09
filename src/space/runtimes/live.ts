@@ -146,6 +146,20 @@ export class LivePool {
     if (close) p.close();
   }
 
+  /**
+   * Close the process holding conversation `sid` (Develop's CLI takes the conversation over,
+   * docs/develop.md#chat-or-cli): `busy` when a turn runs in it or its background jobs do, and
+   * nothing is closed; otherwise it is closed and this settles once it exited.
+   */
+  async closeSession(sid: string): Promise<"closed" | "none" | "busy"> {
+    const held = [...this.procs.keys()].filter((p) => p.alive && p.sid === sid);
+    if (!held.length) return "none";
+    if (held.some((p) => p.busy || p.background)) return "busy";
+    for (const p of held) this.drop(p, true);
+    await Promise.all(held.map((p) => p.whenExited?.catch(() => {})));
+    return "closed";
+  }
+
   /** Processes alive now, busy or idle (tests, status). */
   get size(): number {
     return [...this.procs.keys()].filter((p) => p.alive).length;

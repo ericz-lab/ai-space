@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import type { RunInfo, RunNews } from "../agents/runs.ts";
 import { CHAT_EFFORTS } from "../runtimes/types.ts";
 import { PathError, realDirectory } from "./paths.ts";
+import type { CliView } from "./cli.ts";
 import { DEVELOPER_AGENT } from "./prompt.ts";
 import { type DevelopSession, type DevelopStore, type EndedState, type Permission, PERMISSIONS, type Project, type SessionUsage } from "./store.ts";
 
@@ -82,6 +83,9 @@ export type SessionView = {
   /** Why it cannot go on now: the Space's budget refused its turn, or a limit stopped its last one. */
   notice: NoticeView | null;
   // ---- end usage and status
+  // ---- chat or CLI (docs/develop.md#chat-or-cli): open now, the stretches spent there, why it cannot open
+  cli?: CliView;
+  // ---- end chat or CLI
 };
 
 export class DevelopError extends Error {
@@ -134,6 +138,9 @@ export class DevelopService {
       // --- B3 panels: the snapshot before each turn (panels.ts, docs/develop.md#the-turn-snapshots)
       turns?: { before(s: DevelopSession): Promise<void>; started(id: number, runId: string): void };
       // --- end B3 panels
+      // ---- chat or CLI (cli.ts, docs/develop.md#chat-or-cli): the CLI holds the conversation while open
+      cli?: { isOpen(id: number): boolean; viewOf(s: DevelopSession): CliView };
+      // ---- end chat or CLI
     },
   ) {
     this.stopWatching = opts.runs.watch((news) => {
@@ -231,6 +238,7 @@ export class DevelopService {
       lastActiveAt: new Date(s.lastActiveAt).toISOString(),
       forkOf: s.sid ? null : s.forkSid,
       ...(this.opts.hooks?.viewOf(s.id) ?? { usage: null, notice: null }),
+      ...(this.opts.cli ? { cli: this.opts.cli.viewOf(s) } : {}),
     };
   }
 
@@ -308,6 +316,8 @@ export class DevelopService {
     const p = this.store.project(s.projectId);
     if (!p) return { ok: false, status: 409, error: `the project of develop session #${id} was removed` };
     if (!(await isDir(s.cwd))) return { ok: false, status: 409, error: `the directory ${s.cwd} of develop session #${id} no longer exists` };
+    // Chat or CLI: one writer at a time.
+    if (this.opts.cli?.isOpen(id)) return { ok: false, status: 409, error: "This session is open in the CLI" };
     const refused = this.opts.hooks?.gate(id);
     if (refused) return refused;
     // B3 panels: the files before the turn, kept once its run starts (`started`).
