@@ -190,10 +190,23 @@ const groupCmd = async (ctx: Ctx, argv: string[]) => {
   throw new UsageError(`group ls, new, show, say, set or stop, not ${action}`);
 };
 
+/** `space orders fork TOPIC` (docs/sessions.md#forking-a-topic): a new topic that goes on from a copy of this one's conversation. */
+const forkCmd = async (ctx: Ctx, argv: string[]) => {
+  const { positional } = parseArgs(argv, {});
+  const id = need(positional, 0, "TOPIC");
+  noMore(positional, 1);
+  if (!/^\d+$/.test(id)) throw new UsageError(`TOPIC is a topic's number, not ${id}`);
+  const r = await (await ctx.client()).post<{ topic: { id: number; title: string; forkedFrom: number } }>(`/api/orders/topics/${id}/fork`, {});
+  if (ctx.flags.json) return ctx.print.data(r), 0;
+  ctx.print.line(`Topic #${r.topic.id} "${r.topic.title}" forked from #${r.topic.forkedFrom}: its next order goes on from a copy of that conversation`);
+  return 0;
+};
+
 export const ordersNoun: Noun = {
   name: "orders",
-  summary: "the orders store: import the old path's history, scheduled orders, groups (docs/orders.md)",
+  summary: "the orders store: import the old path's history, scheduled orders, groups, forking a topic (docs/orders.md)",
   verbs: {
+    fork: { usage: "TOPIC", summary: "a new topic that goes on from a copy of TOPIC's conversation; TOPIC goes on as it was", run: forkCmd },
     import: { usage: "decree|hive [--from PATH|URL] [--images DIR] [--machine NAME] [--hive-machine NAME] [--dry-run]", summary: "add the decree app's orders or hive's topic rooms; reads only, deletes nothing", run: importCmd },
     group: { usage: "ls [--archived] | new --title T --member ROLE --member ROLE... [--lead ROLE] | show ID | say ID WORDS... | set ID [--title T] [--lead ROLE] [--add ROLE]... [--remove ROLE]... [--archive|--unarchive] | stop ID", summary: "groups: the person and several team members in one chat; write, change members, stop", run: groupCmd },
     schedule: { usage: "ls | add --title T --text T (--cron EXPR --tz ZONE | --at INSTANT | --every DUR) [--to ROLE] [--model M] [--same] [--disabled] | rm ID [--yes] | run ID", summary: "orders the Space gives itself on a schedule: list, add, delete, run one now", run: scheduleCmd },

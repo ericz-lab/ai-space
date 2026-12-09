@@ -450,6 +450,23 @@ export class OrdersService {
     return this.store.topic(id)!;
   }
 
+  /**
+   * The person forks a topic (docs/sessions.md#forking-a-topic): a new topic with the same lead and
+   * settings whose first turn runs on a copy of this topic's conversation as it is now, so the two go
+   * on apart. Refused for a group, a topic with no conversation yet, and a runtime that cannot fork.
+   */
+  forkTopic(id: number): Topic {
+    const topic = this.store.topic(id);
+    if (!topic || topic.kind === "group") throw new OrdersError(404, `unknown topic ${id}`);
+    if (!topic.sessionId) throw new OrdersError(409, "this topic has no conversation to fork yet");
+    const runtime = this.sessionRuntime(topic);
+    if (runtime && this.opts.chatFeatures?.(runtime)?.fork === false) throw new OrdersError(501, `runtime ${runtime} cannot fork a conversation`);
+    const fork = this.store.forkTopic(topic, clip(`${topic.title} (fork)`, MAX_TITLE));
+    this.log(`topic ${fork.id}: forked from topic ${topic.id}`);
+    this.publish("order.state", { topic: { id: fork.id, title: fork.title }, state: fork.state });
+    return fork;
+  }
+
   /** The person renames, archives or sets the model, mode or effort of a topic; each applies to the next turn that starts. */
   renameTopic(id: number, patch: { title?: unknown; archived?: unknown; model?: unknown; mode?: unknown; effort?: unknown }): Topic {
     const topic = this.store.topic(id);
@@ -475,7 +492,9 @@ export class OrdersService {
 
   /** The runtime of the topic's conversation, when it has one and the record knows it. */
   sessionRuntime(topic: Topic | undefined): string | undefined {
-    return topic?.sessionId ? this.opts.sessionRuntime?.(topic.sessionId, this.lead(topic).agent) : undefined;
+    // A fork's conversation runs on the runtime of the one it copies.
+    const sid = topic?.sessionId ?? topic?.forkSession;
+    return topic && sid ? this.opts.sessionRuntime?.(sid, this.lead(topic).agent) : undefined;
   }
 
   /**
@@ -639,7 +658,8 @@ export class OrdersService {
       const body = {
         message: room >= 1_000 ? `${transcriptPrompt(imported!.source, imported!.lines, room)}\n\n${message}` : message,
         ...(images.length ? { images } : {}),
-        ...(topic.sessionId ? { sessionId: topic.sessionId } : {}),
+        // A forked topic's first turn copies the conversation it was forked from (docs/sessions.md#forking-a-topic).
+        ...(topic.sessionId ? { sessionId: topic.sessionId } : topic.forkSession ? { sessionId: topic.forkSession, fork: true } : {}),
         ...(model ? { model } : {}),
         ...(permissionMode ? { permissionMode } : {}),
         ...(effort ? { effort } : {}),
@@ -714,7 +734,7 @@ export class OrdersService {
    * session's (a record that changed under it) is left out rather than fail the turn.
    */
   private turnModel(topic: Topic, leadModel: string | null): string | undefined {
-    if (!topic.sessionId) return topic.model ?? leadModel ?? undefined;
+    if (!topic.sessionId && !topic.forkSession) return topic.model ?? leadModel ?? undefined;
     if (!topic.model) return undefined;
     const runtime = this.sessionRuntime(topic);
     if (runtime && runtimeOf(topic.model) !== runtime) {

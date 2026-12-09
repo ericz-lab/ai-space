@@ -87,3 +87,14 @@ describe("space orders group", () => {
     }
   });
 });
+
+describe("space orders fork", () => {
+  test("posts the topic's fork and names the new topic", async () => {
+    const r = await runCli(["orders", "fork", "3"], (t) => t.scripted.reply({ status: 201, body: { ok: true, topic: { id: 7, title: "Header (fork)", forkedFrom: 3 } } }), { env });
+    expect(r.code).toBe(EXIT.ok);
+    expect(r.calls[0]).toMatchObject({ method: "POST", url: "http://127.0.0.1:8711/api/orders/topics/3/fork" });
+    expect(r.out).toEqual(['Topic #7 "Header (fork)" forked from #3: its next order goes on from a copy of that conversation']);
+    expect((await runCli(["orders", "fork", "x"], () => {}, { env })).code).toBe(EXIT.usage);
+    expect((await runCli(["orders", "fork"], () => {}, { env })).code).toBe(EXIT.usage);
+  });
+});
