@@ -1,0 +1,212 @@
+import type { Database } from "bun:sqlite";
+
+/**
+ * The Develop page's records (docs/develop.md#data) in the Space's database: the directories the
+ * owner added as projects, and the sessions worked in them. A session's directory (`cwd`) is fixed
+ * when it is made, since the runtimes key a conversation by its directory; `sid` is the runtime's
+ * session once the first turn reported one. Instants are unix milliseconds (docs/time.md).
+ */
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS develop_projects (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  path       TEXT NOT NULL UNIQUE,
+  name       TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  pinned     INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS develop_sessions (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id     INTEGER NOT NULL,
+  cwd            TEXT NOT NULL,
+  worktree_id    INTEGER,
+  sid            TEXT,
+  title          TEXT NOT NULL DEFAULT '',
+  runtime        TEXT,
+  model          TEXT,
+  permission     TEXT NOT NULL DEFAULT 'ask',
+  effort         TEXT,
+  state          TEXT NOT NULL DEFAULT 'idle',
+  run_id         TEXT,
+  pinned         INTEGER NOT NULL DEFAULT 0,
+  archived       INTEGER NOT NULL DEFAULT 0,
+  unread         INTEGER NOT NULL DEFAULT 0,
+  created_at     INTEGER NOT NULL,
+  last_active_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS develop_sessions_project ON develop_sessions(project_id, last_active_at DESC);
+CREATE INDEX IF NOT EXISTS develop_sessions_sid ON develop_sessions(sid);
+CREATE INDEX IF NOT EXISTS develop_sessions_run ON develop_sessions(run_id);
+`;
+
+/** What the Developer may do without asking: the chat route's permission modes in the page's words. */
+export const PERMISSIONS = ["ask", "edit", "plan", "full"] as const;
+export type Permission = (typeof PERMISSIONS)[number];
+
+/**
+ * How a session's last turn ended, kept on the row (the run registry keeps only its newest rows):
+ * `idle` (none yet, or stopped), `done`, `failed`. A running turn is read from the runs, not stored.
+ */
+export const ENDED_STATES = ["idle", "done", "failed"] as const;
+export type EndedState = (typeof ENDED_STATES)[number];
+
+export type Project = { id: number; path: string; name: string; createdAt: number; pinned: boolean };
+
+export type DevelopSession = {
+  id: number;
+  projectId: number;
+  /** The directory the session works in: the project's checkout, or a worktree of it. */
+  cwd: string;
+  /** The worktree made for the session (worktrees service), or null for the checkout. */
+  worktreeId: number | null;
+  /** The runtime's session, once the first turn reported it. */
+  sid: string | null;
+  title: string;
+  runtime: string | null;
+  /** `runtime/tier` or `runtime/model` the next turn asks for; null: the agent's default. */
+  model: string | null;
+  permission: Permission;
+  effort: string | null;
+  state: EndedState;
+  /** The session's newest run (a turn of the person's, or one the agent started by itself). */
+  runId: string | null;
+  pinned: boolean;
+  archived: boolean;
+  unread: boolean;
+  createdAt: number;
+  lastActiveAt: number;
+};
+
+type ProjectRow = { id: number; path: string; name: string; created_at: number; pinned: number };
+type SessionRow = {
+  id: number; project_id: number; cwd: string; worktree_id: number | null; sid: string | null; title: string; runtime: string | null; model: string | null;
+  permission: string; effort: string | null; state: string; run_id: string | null; pinned: number; archived: number; unread: number; created_at: number; last_active_at: number;
+};
+
+const project = (r: ProjectRow): Project => ({ id: r.id, path: r.path, name: r.name, createdAt: r.created_at, pinned: !!r.pinned });
+const session = (r: SessionRow): DevelopSession => ({
+  id: r.id,
+  projectId: r.project_id,
+  cwd: r.cwd,
+  worktreeId: r.worktree_id,
+  sid: r.sid,
+  title: r.title,
+  runtime: r.runtime,
+  model: r.model,
+  permission: (PERMISSIONS as readonly string[]).includes(r.permission) ? (r.permission as Permission) : "ask",
+  effort: r.effort,
+  state: (ENDED_STATES as readonly string[]).includes(r.state) ? (r.state as EndedState) : "idle",
+  runId: r.run_id,
+  pinned: !!r.pinned,
+  archived: !!r.archived,
+  unread: !!r.unread,
+  createdAt: r.created_at,
+  lastActiveAt: r.last_active_at,
+});
+
+/** The fields of a session a write may change (store-level: the service checks them first). */
+export type SessionPatch = Partial<Pick<DevelopSession, "title" | "pinned" | "archived" | "unread" | "model" | "permission" | "effort" | "sid" | "runtime" | "state" | "runId" | "lastActiveAt">>;
+
+const COLUMN: Record<keyof SessionPatch, string> = {
+  title: "title", pinned: "pinned", archived: "archived", unread: "unread", model: "model", permission: "permission", effort: "effort", sid: "sid", runtime: "runtime", state: "state", runId: "run_id", lastActiveAt: "last_active_at",
+};
+
+export class DevelopStore {
+  constructor(
+    private readonly db: Database,
+    private readonly now: () => number = Date.now,
+  ) {
+    db.exec(SCHEMA);
+  }
+
+  projects(): Project[] {
+    return this.db.query<ProjectRow, []>("SELECT * FROM develop_projects ORDER BY pinned DESC, name COLLATE NOCASE, id").all().map(project);
+  }
+
+  project(id: number): Project | undefined {
+    const r = this.db.query<ProjectRow, [number]>("SELECT * FROM develop_projects WHERE id = ?").get(id);
+    return r ? project(r) : undefined;
+  }
+
+  projectAt(path: string): Project | undefined {
+    const r = this.db.query<ProjectRow, [string]>("SELECT * FROM develop_projects WHERE path = ?").get(path);
+    return r ? project(r) : undefined;
+  }
+
+  addProject(path: string, name: string): Project {
+    const r = this.db.query<ProjectRow, [string, string, number]>("INSERT INTO develop_projects (path, name, created_at) VALUES (?, ?, ?) RETURNING *").get(path, name, this.now());
+    return project(r!);
+  }
+
+  updateProject(id: number, patch: { name?: string; pinned?: boolean }): Project | undefined {
+    if (patch.name !== undefined) this.db.query("UPDATE develop_projects SET name = ? WHERE id = ?").run(patch.name, id);
+    if (patch.pinned !== undefined) this.db.query("UPDATE develop_projects SET pinned = ? WHERE id = ?").run(patch.pinned ? 1 : 0, id);
+    return this.project(id);
+  }
+
+  /** Forget a project and its sessions' rows; nothing on disk is touched. */
+  removeProject(id: number): { sessions: number } {
+    const tx = this.db.transaction(() => {
+      const n = this.db.query("DELETE FROM develop_sessions WHERE project_id = ?").run(id).changes;
+      this.db.query("DELETE FROM develop_projects WHERE id = ?").run(id);
+      return n;
+    });
+    return { sessions: tx() };
+  }
+
+  /** Sessions newest first: of one project, and archived ones only when asked. */
+  sessions(filter: { projectId?: number; archived?: boolean } = {}): DevelopSession[] {
+    const where: string[] = [];
+    const args: (number | string)[] = [];
+    if (filter.projectId !== undefined) {
+      where.push("project_id = ?");
+      args.push(filter.projectId);
+    }
+    if (filter.archived !== undefined) {
+      where.push("archived = ?");
+      args.push(filter.archived ? 1 : 0);
+    }
+    return this.db.query<SessionRow, (number | string)[]>(`SELECT * FROM develop_sessions${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY last_active_at DESC, id DESC`).all(...args).map(session);
+  }
+
+  session(id: number): DevelopSession | undefined {
+    const r = this.db.query<SessionRow, [number]>("SELECT * FROM develop_sessions WHERE id = ?").get(id);
+    return r ? session(r) : undefined;
+  }
+
+  /** The session a run belongs to: by the run's id, else by the runtime session it ran on. */
+  sessionOfRun(runId: string, sid: string | null): DevelopSession | undefined {
+    const r = this.db.query<SessionRow, [string]>("SELECT * FROM develop_sessions WHERE run_id = ?").get(runId)
+      ?? (sid ? this.db.query<SessionRow, [string]>("SELECT * FROM develop_sessions WHERE sid = ? ORDER BY id DESC").get(sid) : null);
+    return r ? session(r) : undefined;
+  }
+
+  /** Every runtime session a Develop session continues (for the chat sessions' retention). */
+  sids(): string[] {
+    return this.db.query<{ sid: string }, []>("SELECT sid FROM develop_sessions WHERE sid IS NOT NULL").all().map((r) => r.sid);
+  }
+
+  addSession(s: { projectId: number; cwd: string; worktreeId: number | null; title: string; model: string | null; permission: Permission; effort: string | null }): DevelopSession {
+    const now = this.now();
+    const r = this.db
+      .query<SessionRow, [number, string, number | null, string, string | null, string, string | null, number, number]>("INSERT INTO develop_sessions (project_id, cwd, worktree_id, title, model, permission, effort, created_at, last_active_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *")
+      .get(s.projectId, s.cwd, s.worktreeId, s.title, s.model, s.permission, s.effort, now, now);
+    return session(r!);
+  }
+
+  updateSession(id: number, patch: SessionPatch): DevelopSession | undefined {
+    const sets: string[] = [];
+    const args: (string | number | null)[] = [];
+    for (const [key, value] of Object.entries(patch) as [keyof SessionPatch, SessionPatch[keyof SessionPatch]][]) {
+      if (value === undefined) continue;
+      sets.push(`${COLUMN[key]} = ?`);
+      args.push(typeof value === "boolean" ? (value ? 1 : 0) : value);
+    }
+    if (sets.length) this.db.query(`UPDATE develop_sessions SET ${sets.join(", ")} WHERE id = ?`).run(...args, id);
+    return this.session(id);
+  }
+
+  removeSession(id: number): boolean {
+    return this.db.query("DELETE FROM develop_sessions WHERE id = ?").run(id).changes > 0;
+  }
+}

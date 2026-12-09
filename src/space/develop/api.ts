@@ -1,0 +1,168 @@
+import { bodyFields } from "../decode.ts";
+import { PathError, listDirs, typedPath } from "./paths.ts";
+import { DevelopError, type DevelopService, isEffort, isPermission } from "./service.ts";
+
+/**
+ * HTTP surface of the Develop page (docs/develop.md#routes), the owner's only: an app's token, a
+ * turn's run token or any other credential is refused (403), and a write from another site's page
+ * is refused before it gets here (`guardBrowserWrites`).
+ *
+ *   GET    /api/develop                       { projects, sessions }: the sidebar in one read (archived sessions with ?archived=1)
+ *   GET    /api/develop/projects              { projects }
+ *   POST   /api/develop/projects              { path, name? } → 201 { project }: a directory, by its real path, once
+ *   PATCH  /api/develop/projects/:id          { name?, pinned? } → { project }
+ *   DELETE /api/develop/projects/:id          forget the project and its sessions' rows; no file is touched → { sessions }
+ *   GET    /api/develop/dirs?path=            { path, parent, git, entries: [{ name, hidden, git }] }: sub-directories, for choosing a project
+ *   GET    /api/develop/sessions?project=&archived=1   { sessions } newest first
+ *   POST   /api/develop/sessions              { project, mode: checkout|worktree, branch?, title?, model?, permission?, effort? } → 201 { session }
+ *   GET    /api/develop/sessions/:id          { session }
+ *   PATCH  /api/develop/sessions/:id          { title?, pinned?, archived?, read?, model?, permission?, effort? } → { session }
+ *   DELETE /api/develop/sessions/:id          forget the session's row; its directory and transcript stay
+ *
+ * `dirs` is the one route that looks outside the projects: it is how a project is chosen. It lists
+ * directory names only, never a file or a file's contents.
+ */
+
+type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
+type Method = "GET" | "POST" | "PATCH" | "DELETE";
+type Routes = Record<string, Partial<Record<Method, Handler>>>;
+
+export type DevelopApiOptions = {
+  service: DevelopService;
+  /** `null` for the owner; anything else is refused. Absent: everyone is the owner. */
+  callerApp?: (req: Request) => Promise<string | null>;
+};
+
+const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
+const NAME_MAX = 80;
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify({ ok: status < 400, ...(body as object) }), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+}
+const error = (status: number, message: string) => json({ error: message }, status);
+
+const idOf = (raw: string | undefined): number => {
+  const id = Number(raw);
+  if (!Number.isSafeInteger(id) || id <= 0) throw new DevelopError(400, `not an id: ${raw}`);
+  return id;
+};
+
+export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
+  const { service } = opts;
+  const owner =
+    (h: Handler): Handler =>
+    async (req) => {
+      if (opts.callerApp && (await opts.callerApp(req)) !== null) return error(403, "the Develop page is the owner's");
+      try {
+        return await h(req);
+      } catch (e) {
+        if (e instanceof DevelopError || e instanceof PathError) return error(e.status, e.message);
+        return error(400, (e as Error).message || String(e));
+      }
+    };
+  const body = async (req: Request) => {
+    const b = await bodyFields(req);
+    if (!b) throw new DevelopError(400, "body must be a JSON object");
+    return b;
+  };
+  const optString = (v: unknown, field: string, max: number): string | undefined => {
+    if (v === undefined) return undefined;
+    if (typeof v !== "string" || v.length > max || /[\x00-\x1f\x7f]/.test(v)) throw new DevelopError(400, `${field} must be a string of at most ${max} characters on one line`);
+    return v;
+  };
+  const optBool = (v: unknown, field: string): boolean | undefined => {
+    if (v === undefined) return undefined;
+    if (typeof v !== "boolean") throw new DevelopError(400, `${field} must be true or false`);
+    return v;
+  };
+  /** A model, `null` (the default) or absent. */
+  const optModel = (v: unknown): string | null | undefined => {
+    if (v === undefined || v === null) return v;
+    if (typeof v !== "string" || !MODEL_RE.test(v)) throw new DevelopError(400, "model must be runtime/tier or runtime/model");
+    return v;
+  };
+  const optEffort = (v: unknown): string | null | undefined => {
+    if (v === undefined || v === null) return v;
+    if (!isEffort(v)) throw new DevelopError(400, "effort must be one of low, medium, high, xhigh, max");
+    return v;
+  };
+  const optPermission = (v: unknown) => {
+    if (v === undefined) return undefined;
+    if (!isPermission(v)) throw new DevelopError(400, "permission must be one of ask, edit, plan, full");
+    return v;
+  };
+
+  return {
+    "/api/develop": {
+      GET: owner(async (req) => {
+        const archived = new URL(req.url).searchParams.get("archived") === "1";
+        return json({ projects: await service.projectViews(), sessions: await service.views({ archived }) });
+      }),
+    },
+    "/api/develop/projects": {
+      GET: owner(async () => json({ projects: await service.projectViews() })),
+      POST: owner(async (req) => {
+        const b = await body(req);
+        if (typeof b.path !== "string" || !b.path) return error(400, "path is required: the directory to add");
+        const name = optString(b.name, "name", NAME_MAX);
+        const project = await service.addProject(typedPath(b.path), name);
+        return json({ project: await service.projectView(project) }, 201);
+      }),
+    },
+    "/api/develop/projects/:id": {
+      PATCH: owner(async (req) => {
+        const b = await body(req);
+        const name = optString(b.name, "name", NAME_MAX);
+        if (name !== undefined && !name.trim()) return error(400, "name cannot be empty");
+        const project = service.updateProject(idOf(req.params.id), { ...(name !== undefined ? { name: name.trim() } : {}), ...(b.pinned !== undefined ? { pinned: optBool(b.pinned, "pinned") } : {}) });
+        return json({ project: await service.projectView(project) });
+      }),
+      DELETE: owner((req) => json(service.removeProject(idOf(req.params.id)))),
+    },
+    "/api/develop/dirs": {
+      GET: owner(async (req) => json(await listDirs(new URL(req.url).searchParams.get("path")))),
+    },
+    "/api/develop/sessions": {
+      GET: owner(async (req) => {
+        const q = new URL(req.url).searchParams;
+        const project = q.get("project");
+        return json({ sessions: await service.views({ ...(project ? { projectId: idOf(project) } : {}), archived: q.get("archived") === "1" }) });
+      }),
+      POST: owner(async (req) => {
+        const b = await body(req);
+        if (b.mode !== "checkout" && b.mode !== "worktree") return error(400, "mode must be checkout or worktree");
+        const branch = optString(b.branch, "branch", 100);
+        const s = await service.createSession({
+          projectId: idOf(String(b.project)),
+          mode: b.mode,
+          ...(branch ? { branch } : {}),
+          ...(b.title !== undefined ? { title: optString(b.title, "title", NAME_MAX) } : {}),
+          ...(b.model !== undefined ? { model: optModel(b.model) } : {}),
+          ...(b.permission !== undefined ? { permission: optPermission(b.permission) } : {}),
+          ...(b.effort !== undefined ? { effort: optEffort(b.effort) } : {}),
+        });
+        return json({ session: await service.view(s) }, 201);
+      }),
+    },
+    "/api/develop/sessions/:id": {
+      GET: owner(async (req) => json({ session: await service.view(service.session(idOf(req.params.id))) })),
+      PATCH: owner(async (req) => {
+        const b = await body(req);
+        const s = service.updateSession(idOf(req.params.id), {
+          ...(b.title !== undefined ? { title: optString(b.title, "title", NAME_MAX) } : {}),
+          ...(b.pinned !== undefined ? { pinned: optBool(b.pinned, "pinned") } : {}),
+          ...(b.archived !== undefined ? { archived: optBool(b.archived, "archived") } : {}),
+          ...(b.read !== undefined ? { read: optBool(b.read, "read") } : {}),
+          ...(b.model !== undefined ? { model: optModel(b.model) } : {}),
+          ...(b.permission !== undefined ? { permission: optPermission(b.permission) } : {}),
+          ...(b.effort !== undefined ? { effort: optEffort(b.effort) } : {}),
+        });
+        return json({ session: await service.view(s) });
+      }),
+      DELETE: owner((req) => {
+        service.removeSession(idOf(req.params.id));
+        return json({});
+      }),
+    },
+  };
+}

@@ -291,6 +291,18 @@ Another machine's screen in the panel (docs/desktop.md):
 - `api.ts` (routes and the bridge to a peer's desktop; the socket uses the terminal's `websocket` handler)
 - `desktop.test.ts` (the service and routes, with `fake_helper.ts`, the helper's stand-in, and a fake screen lock).
 
+### src/space/develop/
+
+The Develop page's server side (docs/develop.md):
+
+- `index.ts` (what the rest of ai-space imports)
+- `store.ts` (`develop_projects`, `develop_sessions` in `space.db`)
+- `service.ts` (projects, sessions on the checkout or a new worktree, a Developer turn's directory for the chat route, each session's state and unread from the Developer's runs)
+- `paths.ts` (the project-limited path check `inside` for the parts that read files, and the directory picker's `listDirs`, the one place the page looks outside its projects)
+- `prompt.ts` (the Developer's prompt, `space/developer`)
+- `api.ts` (routes under `/api/develop/*`, the owner's only)
+- `develop.test.ts` (real directories and git repositories, the chat route with a stand-in Claude Code)
+
 ### src/space/feedback/
 
 The Fix this (随手改) button on app pages and the Fix Engineer (docs/feedback.md; the code keeps the earlier name, feedback):

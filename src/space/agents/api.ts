@@ -34,6 +34,7 @@ import { resolveLink } from "../panel/view.ts";
 import { fixerSystemPrompt } from "../feedback/prompt.ts";
 import { DIRECTOR_AGENT, ENGINEER_AGENT, type RosterMember, directorSystemPrompt, engineerSystemPrompt } from "../orders/prompt.ts";
 import { PAGE_EDITOR_TOOLS, pageEditorSystemPrompt } from "../pages/prompt.ts";
+import { DEVELOPER_AGENT, developerSystemPrompt } from "../develop/prompt.ts";
 import type { RunTokens } from "./delegations.ts";
 import type { RunTrigger } from "./runs.ts";
 import { bodyFields } from "../decode.ts";
@@ -143,6 +144,21 @@ export type AgentsApiOptions = {
    * not in it yet; absent, `/api/sessions/search` answers 501.
    */
   index?: SessionIndex;
+  /**
+   * The Develop page's sessions (docs/develop.md#the-chat-route): a turn of the Developer names one
+   * (`develop` in the body) and runs in its directory. Absent: the Developer's turns are refused.
+   */
+  develop?: DevelopTurns;
+};
+
+/** What the chat route asks the Develop service (develop/service.ts) about a Developer turn. */
+export type DevelopTurns = {
+  /** The session's directory and the runtime session it continues; or why a turn cannot run there. */
+  turn(id: number): Promise<{ ok: true; cwd: string; sid: string | null } | { ok: false; status: number; error: string }>;
+  /** A turn started on the session (not a fork): its run is the session's newest, the first one names it. */
+  started(id: number, run: { id: string; message: string; runtime: string }): void;
+  /** The runtime reported the turn's session. */
+  sessionStarted(id: number, sid: string): void;
 };
 
 /**
@@ -262,9 +278,31 @@ export function pageEditorAgentView(runtimes?: RuntimeRegistry, defaultModel?: s
   };
 }
 
+/**
+ * The space's Developer (docs/develop.md#the-agent): the coding agent of the Develop page. Each of its
+ * conversations is a Develop session and runs in that session's directory, which the chat route takes
+ * from the session row; a turn without a session is refused.
+ */
+export { DEVELOPER_AGENT };
+
+export function developerAgentView(runtimes?: RuntimeRegistry, defaultModel?: string): AgentView {
+  return {
+    id: `${SPACE_APP}/${DEVELOPER_AGENT}`,
+    app: SPACE_APP,
+    name: DEVELOPER_AGENT,
+    title: "Developer",
+    description: "Works with you in a directory of this machine on the Develop page: reads, changes and runs the code there, following the repository's own instructions.",
+    i18n: { zh: { title: "开发助手", description: "在「开发」页面里和你一起在这台机器的某个目录中工作：读、改、运行那里的代码，遵循仓库自己的约定。" } },
+    avatar: "/assistant.svg",
+    appIcon: "💻",
+    runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
+    ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
+  };
+}
+
 /** The space's own agents, in the order the agent list shows them. */
 export function builtinAgentViews(runtimes?: RuntimeRegistry, defaultModel?: string): AgentView[] {
-  return [spaceAgentView(runtimes, defaultModel), directorAgentView(runtimes, defaultModel), engineerAgentView(runtimes, defaultModel), fixerAgentView(runtimes, defaultModel), pageEditorAgentView(runtimes, defaultModel)];
+  return [spaceAgentView(runtimes, defaultModel), directorAgentView(runtimes, defaultModel), engineerAgentView(runtimes, defaultModel), fixerAgentView(runtimes, defaultModel), pageEditorAgentView(runtimes, defaultModel), developerAgentView(runtimes, defaultModel)];
 }
 
 /** The runtime/tier values any agent's chat may pick. */
@@ -305,7 +343,7 @@ type ResolvedAgent = {
  * with the person and keep the workspace memory; the engineers and the page editor work from a brief,
  * and what they learn about an app belongs in its AGENTS.md, where it travels with the source.
  */
-export const BUILTIN_MEMORY: Record<string, "shared" | "none"> = { [SPACE_AGENT]: "shared", [DIRECTOR_AGENT]: "shared", [ENGINEER_AGENT]: "none", [FIXER_AGENT]: "none", [PAGE_EDITOR_AGENT]: "none" };
+export const BUILTIN_MEMORY: Record<string, "shared" | "none"> = { [SPACE_AGENT]: "shared", [DIRECTOR_AGENT]: "shared", [ENGINEER_AGENT]: "none", [FIXER_AGENT]: "none", [PAGE_EDITOR_AGENT]: "none", [DEVELOPER_AGENT]: "none" };
 
 type Handler = (req: Request & { params: Record<string, string> }, server?: unknown) => Response | Promise<Response>;
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST", Handler>>>;
@@ -485,6 +523,10 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
       const prompt = [pageEditorSystemPrompt(cwd), skill ? `--- The publish-page skill (its kinds/ files are in ${join(opts.sharedSkills!, "publish-page", "kinds")}) ---\n${skill.slice(0, MAX_CONTEXT)}` : ""].filter(Boolean).join("\n\n");
       return { id: `${SPACE_APP}/${PAGE_EDITOR_AGENT}`, runtime: baseRuntime(opts.runtimes, baseDefault()), cwd, systemPrompt: prompt, tools: [...PAGE_EDITOR_TOOLS], app: SPACE_APP };
     }
+    if (app === SPACE_APP && name === DEVELOPER_AGENT) {
+      // Its directory and prompt are the Develop session's, set by the chat route; this is the agent before a session names one.
+      return { id: `${SPACE_APP}/${DEVELOPER_AGENT}`, runtime: baseRuntime(opts.runtimes, baseDefault()), cwd: opts.ws.home, systemPrompt: developerSystemPrompt(opts.ws.home), tools: [], app: SPACE_APP };
+    }
     const entry = registry.get(app);
     const a = entry?.manifest.agents.find((x) => x.name === name);
     if (!entry || !a) throw new NotFound(`unknown agent: ${app}/${name}`);
@@ -507,7 +549,9 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
     const previous = sessions.get(agent.id, sid);
     const isBase = agent.id === `${SPACE_APP}/${SPACE_AGENT}`;
     const runtime = opts.runtimes.get(previous?.runtime ?? (isBase ? (previous ? "claude" : agent.runtime!) : agent.runtime ?? "claude"));
-    return opts.home && runtime?.kind === "claude-code" ? await readClaudeTranscript(agent.cwd, sid, opts.home) : runtime?.transcript ? await runtime.transcript(agent.cwd, sid) : null;
+    // A session with a directory of its own (a Develop session's) is filed under that directory.
+    const cwd = sessions.cwdOf(agent.id, sid) ?? agent.cwd;
+    return opts.home && runtime?.kind === "claude-code" ? await readClaudeTranscript(cwd, sid, opts.home) : runtime?.transcript ? await runtime.transcript(cwd, sid) : null;
   };
 
   // The search index follows every turn's end; the sessions it has never seen are read once, in the background.
@@ -623,9 +667,24 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         if (!message && !images.length) return error(400, "message is required");
         if (!message) message = "Please inspect the attached images.";
         if (message.length > MAX_MESSAGE) return error(400, `message is longer than ${MAX_MESSAGE} characters`);
-        const sessionId = typeof body.sessionId === "string" && SESSION_ID_RE.test(body.sessionId) ? body.sessionId : undefined;
+        let sessionId = typeof body.sessionId === "string" && SESSION_ID_RE.test(body.sessionId) ? body.sessionId : undefined;
         if (body.fork !== undefined && typeof body.fork !== "boolean") return error(400, "fork must be true or false");
         const fork = body.fork === true;
+        // A Developer turn runs in the directory of the Develop session it names, on that session's
+        // conversation: both come from the session row, never from the body (docs/develop.md#the-chat-route).
+        const developer = agent.id === `${SPACE_APP}/${DEVELOPER_AGENT}`;
+        let developId: number | undefined;
+        if (developer) {
+          if (!opts.develop) return error(501, "the Developer works on the Develop page, which this Space does not serve");
+          if (typeof body.develop !== "number" || !Number.isSafeInteger(body.develop) || body.develop <= 0) return error(400, "the Developer works in a Develop session: name it as develop (its id)");
+          const dir = await opts.develop.turn(body.develop);
+          if (!dir.ok) return error(dir.status, dir.error);
+          if (sessionId && sessionId !== dir.sid) return error(400, "sessionId is not this Develop session's conversation");
+          developId = body.develop;
+          sessionId = dir.sid ?? undefined;
+          agent.cwd = dir.cwd;
+          agent.systemPrompt = developerSystemPrompt(dir.cwd);
+        }
         if (fork && !sessionId) return error(400, "a fork needs the sessionId of the conversation to copy");
         let skillIntent = sessionId ? sessions.intentContext(agent.id, sessionId) : null;
         if (body.intentId !== undefined) {
@@ -681,7 +740,8 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         const effort = body.effort as ChatEffort | undefined;
         const env: Record<string, string | undefined> = {
           ...process.env,
-          ...(await loadAppEnv(agent.cwd)),
+          // A Develop session's directory is the person's project, not an app: its .env is not the agent's.
+          ...(developer ? {} : await loadAppEnv(agent.cwd)),
           ...(opts.envFor && agent.app !== SPACE_APP ? await opts.envFor(agent.app) : {}),
           // Which agent this turn is, for a command the agent runs that wants to return to this conversation later.
           SPACE_AGENT_ID: agent.id,
@@ -713,10 +773,15 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
             turn: { message: [changes, stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: runtime.kind === "claude-code" ? agent.tools : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
             // A fork is a session of its own beside the one it copied, which it names as its parent.
-            onSession: (sid) => fork
-              ? sessions.record(agent.id, sid, undefined, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined, sessionId)
-              : sessions.record(agent.id, sid, sessionId, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined),
+            onSession: (sid) => {
+              const cwd = developer ? agent.cwd : undefined;
+              if (fork) sessions.record(agent.id, sid, undefined, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined, sessionId, cwd);
+              else sessions.record(agent.id, sid, sessionId, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined, undefined, cwd);
+              // A fork is a conversation of its own: the Develop session goes on with the one it copied.
+              if (developId !== undefined && !fork) opts.develop?.sessionStarted(developId, sid);
+            },
           });
+          if (developId !== undefined && !fork) opts.develop?.started(developId, run);
           if (release) runs.subscribe(run.id, run.lastSeq, { onEvent() {}, onEnd: release });
           minted?.bind(run.id);
         } catch (e) {

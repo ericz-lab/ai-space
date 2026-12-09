@@ -3,7 +3,8 @@
  * repository rather than written into each test's scratch directory.
  *
  *   `echo`   (agents.test.ts, sessions.test.ts) prints the message (on stdin) and its arguments back; the
- *            message `crash` exits 3, `slow` answers after 250 ms; a fork reports a session of its own
+ *            message `crash` exits 3, `slow` answers after 250 ms, `env NAME` answers NAME's value in its
+ *            environment (`env NAME=<unset>` without one); a fork reports a session of its own
  *   `parts`  (runs.test.ts) the message is `<verb> <file> <count>`: `count` parts (3 by default)
  *            60 ms apart; `hang` writes its pid to `file` and never ends; `ticks` writes
  *            `finished` to `file` once the parts are out
@@ -26,6 +27,8 @@ async function echo(args: string[]): Promise<void> {
     process.exit(3);
   }
   if (msg === "slow") await new Promise((r) => setTimeout(r, 250));
+  const envName = /^"?env ([A-Z_][A-Z0-9_]*)"?$/.exec(msg)?.[1];
+  if (envName) msg = `env ${envName}=${process.env[envName] ?? "<unset>"}`;
   out({ type: "system", subtype: "init", session_id: sid, model: "fake", cwd: process.cwd() });
   out({ type: "assistant", message: { content: [{ type: "text", text: "echo " + msg + " | " + args.slice(2).filter((a) => a.startsWith("--")).join(" ") + " | prompt=" + (args[args.indexOf("--append-system-prompt") + 1] ?? "").slice(0, 40) + " | cwd=" + process.cwd() }] } });
   out({ type: "result", session_id: sid, is_error: false });

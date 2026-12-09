@@ -62,6 +62,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/space/checks/` - the `checks:` manifest section; docs/app-spec.md
 - `src/space/deploy/` - the `deploy:` manifest section and `space app deploy`; docs/app-spec.md
 - `src/space/desktop/` - another machine's screen in the panel; docs/desktop.md
+- `src/space/develop/` - the Develop page's projects and sessions; docs/develop.md
 - `src/space/feedback/` - the Fix this button and the Fix Engineer; docs/feedback.md
 - `src/space/gateway/` - the built-in model gateway; docs/model-gateway.md
 - `src/space/logs/` - an app's log; docs/cli.md

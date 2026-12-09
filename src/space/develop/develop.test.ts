@@ -1,0 +1,309 @@
+import { Database } from "bun:sqlite";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { createAgentRoutes } from "../agents/api.ts";
+import { RunRegistry } from "../agents/runs.ts";
+import { SessionStore } from "../agents/sessions.ts";
+import { fakeChatBin } from "../agents/testing-chat.ts";
+import { LayoutStore } from "../panel/layout.ts";
+import { AppRegistry } from "../panel/registry.ts";
+import { RuntimeRegistry } from "../runtimes/registry.ts";
+import { claudeTranscriptPath } from "../runtimes/transcripts.ts";
+import { removeTemp } from "../testing.ts";
+import { workspacePaths } from "../workspace.ts";
+import { WorktreeService } from "../worktrees/service.ts";
+import { WorktreeStore } from "../worktrees/store.ts";
+import { createDevelopRoutes } from "./api.ts";
+import { inside, listDirs, within } from "./paths.ts";
+import { DEVELOPER_ID, DevelopService, type SessionView, sessionState, titleFrom } from "./service.ts";
+import { DevelopStore } from "./store.ts";
+
+/**
+ * The Develop page's service (docs/develop.md) on real directories and git repositories in a
+ * temporary folder, with the chat route and a stand-in Claude Code (agents/testing-chat.ts): a
+ * Developer turn runs in its session's directory, without the project's .env, and every other
+ * agent runs as it did.
+ */
+
+setDefaultTimeout(30_000);
+
+async function git(cwd: string, ...args: string[]): Promise<string> {
+  const proc = Bun.spawn(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", ...args], { cwd, stdout: "pipe", stderr: "pipe", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } });
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  if (code !== 0) throw new Error(`git ${args.join(" ")}: ${err}`);
+  return out.trim();
+}
+
+/**
+ * The stand-in is a Bun script, and Bun reads a `.env` in the directory it starts in by itself; the
+ * real CLI is not asked to. Without that the stand-in shows only what the Server gave it.
+ */
+const noDotenv = ([bun, ...rest]: string[]) => [bun!, "--no-env-file", ...rest];
+
+describe("rules", () => {
+  test("a session's state: its running run, else how its last turn ended; done only while unread", () => {
+    expect(sessionState("idle", false, { status: "running" }, false)).toBe("working");
+    expect(sessionState("done", true, { status: "running" }, true)).toBe("needs-you");
+    expect(sessionState("failed", false, { status: "error" }, false)).toBe("failed");
+    expect(sessionState("done", true, { status: "done" }, false)).toBe("done");
+    expect(sessionState("done", false, null, false)).toBe("idle");
+    expect(sessionState("idle", false, null, false)).toBe("idle");
+  });
+
+  test("a title from the first message: its first line, cut at a word", () => {
+    expect(titleFrom("\n  Fix the login button  \nmore")).toBe("Fix the login button");
+    const long = titleFrom("Rename every handler in the router module so that the names say what they do now");
+    expect(long.length).toBeLessThanOrEqual(61);
+    expect(long.endsWith("…")).toBe(true);
+    expect(titleFrom("修复登录按钮".repeat(20)).endsWith("…")).toBe(true);
+  });
+});
+
+describe("paths", () => {
+  let root = "";
+  beforeAll(async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), "space-develop-paths-")));
+    await mkdir(join(root, "proj", "src"), { recursive: true });
+    await mkdir(join(root, "proj", ".hidden"));
+    await mkdir(join(root, "repo", ".git"), { recursive: true });
+    await writeFile(join(root, "file.txt"), "x");
+    await writeFile(join(root, "proj", "src", "a.ts"), "x");
+  });
+  afterAll(() => removeTemp(root));
+
+  test("within and inside keep a path in its roots", async () => {
+    const proj = join(root, "proj");
+    expect(within(proj, join(proj, "src"))).toBe(true);
+    expect(within(proj, proj)).toBe(true);
+    expect(within(proj, root)).toBe(false);
+    expect(await inside([proj], join("src", "a.ts"))).toBe(join(proj, "src", "a.ts"));
+    expect(await inside([proj], join("src", "..", "..", "file.txt"))).toBeNull();
+    expect(await inside([proj], join(root, "file.txt"))).toBeNull();
+    expect(await inside([proj], "src\0")).toBeNull();
+    expect(await inside([proj], "nothing-here")).toBeNull();
+  });
+
+  test("the picker lists directories only, hidden ones last and marked, git repositories marked", async () => {
+    const top = await listDirs(root);
+    expect(top.path).toBe(root);
+    expect(top.entries).toEqual([{ name: "proj", hidden: false, git: false }, { name: "repo", hidden: false, git: true }]);
+    const proj = await listDirs(join(root, "proj"));
+    expect(proj.entries.map((e) => [e.name, e.hidden])).toEqual([["src", false], [".hidden", true]]);
+    expect(proj.parent).toBe(root);
+    await expect(listDirs("relative/path")).rejects.toThrow("absolute");
+    await expect(listDirs(join(root, "file.txt"))).rejects.toThrow("not a directory");
+    await expect(listDirs(join(root, "gone"))).rejects.toThrow("no such directory");
+  });
+});
+
+describe("projects, sessions and the Developer's turns", () => {
+  let root = "";
+  let home = "";
+  let project = "";
+  let appDir = "";
+  let base = "";
+  let server: ReturnType<typeof Bun.serve>;
+  let caller: string | null = null;
+  const db = new Database(":memory:");
+  const sessions = new SessionStore(db);
+  const runs = new RunRegistry(db);
+  let worktrees: WorktreeService;
+  let develop: DevelopService;
+
+  beforeAll(async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), "space-develop-")));
+    home = join(root, "home");
+    const ws = workspacePaths(home);
+    // The person's project: a git repository with a .env of its own that must not reach the agent.
+    project = join(root, "code", "shop");
+    await mkdir(project, { recursive: true });
+    await git(project, "init", "-q");
+    await writeFile(join(project, "README.md"), "shop\n");
+    await git(project, "add", "README.md");
+    await git(project, "commit", "-q", "-m", "one");
+    await writeFile(join(project, ".env"), "DEV_PROJECT_SECRET=leaked\n");
+    // An app whose agent keeps loading its directory's .env, as before.
+    appDir = join(ws.apps, "notes");
+    await mkdir(appDir, { recursive: true });
+    await writeFile(join(appDir, "space.yaml"), "name: notes\ntitle: Notes\nagents:\n  - { name: librarian }\n");
+    await writeFile(join(appDir, ".env"), "APP_OWN_SETTING=kept\n");
+    const registry = new AppRegistry();
+    const { loadManifest } = await import("../scheduler/manifest.ts");
+    await registry.set(await loadManifest(appDir));
+    const runtimes = new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: noDotenv(fakeChatBin("echo")), chatArgs: [] }] });
+    worktrees = new WorktreeService({ store: new WorktreeStore(db), home: ws.home });
+    develop = new DevelopService({
+      store: new DevelopStore(db),
+      runs,
+      worktrees: {
+        add: async (repo, name) => {
+          const main = await worktrees.mainCheckout(repo);
+          const { worktree } = await worktrees.add({ repo, ...(name ? { name } : {}) }, { topicId: null, delegationId: null, agent: null });
+          return { id: worktree.id, path: join(worktree.path, relative(main, repo)), branch: worktree.branch };
+        },
+        get: (id) => worktrees.get(id),
+      },
+    });
+    sessions.exempt((agent) => develop.pinnedSessions(agent));
+    const callerApp = async () => caller;
+    const routes = { ...createAgentRoutes({ ws, registry, layout: new LayoutStore(db), sessions, runtimes, runs, defaultModel: "sonnet", home, develop }), ...createDevelopRoutes({ service: develop, callerApp }) };
+    server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes });
+    base = `http://127.0.0.1:${server.port}`;
+  });
+
+  afterAll(async () => {
+    server.stop(true);
+    develop.close();
+    await runs.shutdown(0);
+    db.close();
+    await removeTemp(root);
+  });
+
+  const call = async <T = Record<string, unknown>>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T }> => {
+    const r = await fetch(`${base}${path}`, { method, headers: { "content-type": "application/json" }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+    return { status: r.status, body: (await r.json()) as T };
+  };
+  const chat = async (agent: string, body: Record<string, unknown>) => {
+    const r = await fetch(`${base}/api/agents/${agent}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return { status: r.status, text: await r.text() };
+  };
+  /** The session once its run has ended (the run's end is told to the service after the stream closes). */
+  const settled = async (id: number): Promise<SessionView> => {
+    for (let i = 0; i < 100; i++) {
+      const s = (await call<{ session: SessionView }>("GET", `/api/develop/sessions/${id}`)).body.session;
+      if (s.state !== "working" && s.state !== "needs-you" && s.sid) return s;
+      await Bun.sleep(20);
+    }
+    throw new Error("the session's run did not end");
+  };
+
+  let projectId = 0;
+  let checkout: SessionView;
+  let worktree: SessionView;
+
+  test("a project is a directory, by its real path, once", async () => {
+    const r = await call<{ project: { id: number; path: string; name: string; missing: boolean } }>("POST", "/api/develop/projects", { path: project });
+    expect(r.status).toBe(201);
+    expect(r.body.project).toMatchObject({ path: project, name: "shop", missing: false });
+    projectId = r.body.project.id;
+    expect((await call("POST", "/api/develop/projects", { path: join(project, ".") })).status).toBe(409);
+    expect((await call("POST", "/api/develop/projects", { path: "code/shop" })).status).toBe(400);
+    expect((await call("POST", "/api/develop/projects", { path: join(project, "README.md") })).status).toBe(400);
+    expect((await call("POST", "/api/develop/projects", { path: join(root, "nowhere") })).status).toBe(404);
+    const renamed = await call<{ project: { name: string; pinned: boolean } }>("PATCH", `/api/develop/projects/${projectId}`, { name: "Shop", pinned: true });
+    expect(renamed.body.project).toMatchObject({ name: "Shop", pinned: true });
+    const dirs = await call<{ entries: { name: string; hidden: boolean; git: boolean }[] }>("GET", `/api/develop/dirs?path=${encodeURIComponent(join(root, "code"))}`);
+    expect(dirs.body.entries).toEqual([{ name: "shop", hidden: false, git: true }]);
+  });
+
+  test("a session on the checkout works in the project's directory; one on a new worktree in the worktree", async () => {
+    const a = await call<{ session: SessionView }>("POST", "/api/develop/sessions", { project: projectId, mode: "checkout", permission: "edit", effort: "high" });
+    expect(a.status).toBe(201);
+    checkout = a.body.session;
+    expect(checkout).toMatchObject({ projectId, projectName: "Shop", cwd: project, kind: "checkout", worktreeId: null, branch: null, sid: null, title: "", permission: "edit", effort: "high", state: "idle", missing: false });
+    const b = await call<{ session: SessionView }>("POST", "/api/develop/sessions", { project: projectId, mode: "worktree", branch: "try-cart" });
+    expect(b.status).toBe(201);
+    worktree = b.body.session;
+    expect(worktree).toMatchObject({ kind: "worktree", branch: "try-cart", permission: "ask" });
+    expect(worktree.cwd).toBe(`${project}-try-cart`);
+    expect(await git(worktree.cwd, "branch", "--show-current")).toBe("try-cart");
+    expect((await call("POST", "/api/develop/sessions", { project: projectId, mode: "elsewhere" })).status).toBe(400);
+    expect((await call("POST", "/api/develop/sessions", { project: projectId, mode: "checkout", permission: "root" })).status).toBe(400);
+    expect((await call("POST", "/api/develop/sessions", { project: 999, mode: "checkout" })).status).toBe(404);
+  });
+
+  test("a Developer turn needs a Develop session, and runs in its directory without the project's .env", async () => {
+    expect((await chat("space/developer", { message: "hello" })).status).toBe(400);
+    expect((await chat("space/developer", { message: "hello", develop: 999 })).status).toBe(404);
+    const first = await chat("space/developer", { message: "env DEV_PROJECT_SECRET", develop: checkout.id });
+    expect(first.status).toBe(200);
+    expect(first.text).toContain("DEV_PROJECT_SECRET=<unset>");
+    expect(first.text).toContain(`cwd=${project}`);
+    expect(first.text).toContain("prompt=You are the Developer of an ai-space");
+    const s = await settled(checkout.id);
+    expect(s).toMatchObject({ sid: "cafe0001-0000-4000-8000-000000000000", title: "env DEV_PROJECT_SECRET", runtime: "claude", state: "done", unread: true });
+    // The chat session row carries the directory, so the transcript and the index read it there.
+    expect(sessions.cwdOf(DEVELOPER_ID, s.sid!)).toBe(project);
+    // The page marks it read: done reads idle.
+    expect((await call<{ session: SessionView }>("PATCH", `/api/develop/sessions/${checkout.id}`, { read: true })).body.session).toMatchObject({ unread: false, state: "idle" });
+    // The next turn continues the session's conversation, in the same directory, whatever the body says.
+    const next = await chat("space/developer", { message: "again", develop: checkout.id });
+    expect(next.text).toContain("--resume");
+    expect(next.text).toContain(`cwd=${project}`);
+    expect((await chat("space/developer", { message: "x", develop: checkout.id, sessionId: "deadbeef-0000-4000-8000-000000000000" })).status).toBe(400);
+    const after = await settled(checkout.id);
+    expect(after.sid).toBe("cafe0002-0000-4000-8000-000000000000");
+    expect(after.title).toBe("env DEV_PROJECT_SECRET");
+    expect(sessions.cwdOf(DEVELOPER_ID, after.sid!)).toBe(project);
+    // The worktree session runs in the worktree.
+    const wt = await chat("space/developer", { message: "where", develop: worktree.id });
+    expect(wt.text).toContain(`cwd=${worktree.cwd}`);
+    await settled(worktree.id);
+  });
+
+  test("the transcript of a Developer session is read from the session's directory", async () => {
+    const sid = (await settled(checkout.id)).sid!;
+    const file = claudeTranscriptPath(project, sid, home);
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(file, [{ type: "user", message: { content: "what is in the shop" } }, { type: "assistant", message: { content: [{ type: "text", text: "A README." }] } }].map((l) => JSON.stringify(l)).join("\n"));
+    const r = await call<{ messages: { role: string; text: string }[] }>("GET", `/api/agents/space/developer/sessions/${sid}`);
+    expect(r.status).toBe(200);
+    expect(r.body.messages.map((m) => [m.role, m.text])).toEqual([["user", "what is in the shop"], ["ai", "A README."]]);
+  });
+
+  test("every other agent runs as before: its own directory, its own .env, no directory on its session", async () => {
+    const r = await chat("notes/librarian", { message: "env APP_OWN_SETTING", develop: checkout.id });
+    expect(r.status).toBe(200);
+    expect(r.text).toContain("APP_OWN_SETTING=kept");
+    expect(r.text).toContain(`cwd=${await realpath(appDir)}`);
+    expect(r.text).not.toContain("You are the Developer");
+    const sid = /"session_id":"([^"]+)"/.exec(r.text)?.[1] ?? "cafe0001-0000-4000-8000-000000000000";
+    for (let i = 0; i < 50 && !sessions.get("notes/librarian", sid); i++) await Bun.sleep(20);
+    expect(sessions.get("notes/librarian", sid)).toMatchObject({ title: "env APP_OWN_SETTING" });
+    expect(sessions.cwdOf("notes/librarian", sid)).toBeNull();
+    // The list answers what it always did: no new field.
+    const list = (await call<{ sessions: Record<string, unknown>[] }>("GET", "/api/agents/notes/librarian/sessions")).body.sessions;
+    expect(Object.keys(list[0]!).sort()).toEqual(["forkable", "model", "parent", "runtime", "sid", "title", "ts"]);
+  });
+
+  test("a session whose directory is gone says so, and its turn is refused", async () => {
+    await rm(worktree.cwd, { recursive: true, force: true });
+    const s = (await call<{ session: SessionView }>("GET", `/api/develop/sessions/${worktree.id}`)).body.session;
+    expect(s.missing).toBe(true);
+    const r = await chat("space/developer", { message: "go on", develop: worktree.id });
+    expect(r.status).toBe(409);
+    expect(r.text).toContain("no longer exists");
+  });
+
+  test("rename, pin, archive; the routes are the owner's", async () => {
+    const r = await call<{ session: SessionView }>("PATCH", `/api/develop/sessions/${checkout.id}`, { title: "Shop work", pinned: true, archived: true });
+    expect(r.body.session).toMatchObject({ title: "Shop work", pinned: true, archived: true });
+    const open = await call<{ sessions: SessionView[] }>("GET", "/api/develop");
+    expect(open.body.sessions.map((s) => s.id)).not.toContain(checkout.id);
+    const archived = await call<{ sessions: SessionView[] }>("GET", "/api/develop/sessions?archived=1");
+    expect(archived.body.sessions.map((s) => s.id)).toEqual([checkout.id]);
+    expect((await call("PATCH", `/api/develop/sessions/${checkout.id}`, { pinned: "yes" })).status).toBe(400);
+    caller = "notes";
+    expect((await call("GET", "/api/develop")).status).toBe(403);
+    expect((await call("GET", "/api/develop/dirs")).status).toBe(403);
+    caller = "";
+    expect((await call("POST", "/api/develop/projects", { path: root })).status).toBe(403);
+    caller = null;
+  });
+
+  test("the retention keeps every conversation a Develop session continues", () => {
+    const keep = develop.pinnedSessions(DEVELOPER_ID);
+    expect(keep).toContain("cafe0002-0000-4000-8000-000000000000");
+    expect(develop.pinnedSessions("space/assistant")).toEqual([]);
+  });
+
+  test("removing a project forgets it and its sessions; its files stay", async () => {
+    const r = await call<{ sessions: number }>("DELETE", `/api/develop/projects/${projectId}`);
+    expect(r.body.sessions).toBe(2);
+    expect((await call("GET", `/api/develop/sessions/${checkout.id}`)).status).toBe(404);
+    expect(await Bun.file(join(project, "README.md")).exists()).toBe(true);
+    expect((await call<{ projects: unknown[] }>("GET", "/api/develop/projects")).body.projects).toEqual([]);
+  });
+});
