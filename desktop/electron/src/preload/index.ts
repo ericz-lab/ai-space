@@ -7,7 +7,8 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { type Bridge, isChannelName } from "../shared/ipc.ts";
 
-const EVENTS = new Set(["state"]);
+/** `preview`: the Develop Preview's views (src/main/features/preview.ts), handed on to a panel frame by the window's page. */
+const EVENTS = new Set(["state", "preview"]);
 
 const bridge: Bridge = {
   invoke: ((channel: string, ...args: unknown[]) => {

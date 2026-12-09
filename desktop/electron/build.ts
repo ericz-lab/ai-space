@@ -14,6 +14,8 @@
  *                             (the page) and /_desktop/ (its files), its backdrops/ (at /backdrops/,
  *                             the panel's own, not the Space's); quick-chat.html, .js, .css beside
  *                             them: Quick Chat's page, the panel's chat (src/renderer/quick-chat/)
+ *   preview-pick.js           the Develop page's Preview picker, run by the main process in an isolated
+ *                             world of a preview view (src/renderer/preview-pick/world.ts)
  *   native/                   native/ as it is: what runs beside the client on one system (Windows'
  *                             foreground watch, native/win32/foreground.ps1)
  *   voice-overlay.cjs, renderer/voice/
@@ -49,7 +51,7 @@ const ownModules: BunPlugin = {
 
 type Opts = { target: "node" | "browser"; format: "cjs" | "iife" | "esm"; minify: boolean; version: string };
 
-async function bundle(entry: string, outdir: string, name: string, o: Opts & { external?: string[] }): Promise<void> {
+async function bundle(entry: string, outdir: string, name: string, o: Opts & { external?: string[]; loader?: Record<string, "text"> }): Promise<void> {
   const r = await Bun.build({
     entrypoints: [entry],
     outdir,
@@ -60,6 +62,7 @@ async function bundle(entry: string, outdir: string, name: string, o: Opts & { e
     minify: o.minify,
     sourcemap: "none",
     plugins: [ownModules],
+    ...(o.loader ? { loader: o.loader } : {}),
     define: { "process.env.NODE_ENV": JSON.stringify(o.minify ? "production" : "development"), __VERSION__: JSON.stringify(o.version) },
   });
   if (!r.success) throw new Error(`${entry}: ${r.logs.map((l) => String(l)).join("\n")}`);
@@ -93,6 +96,8 @@ export async function buildElectron(opts: { minify?: boolean } = {}): Promise<st
   await cp(join(src, "renderer", "shot-editor", "index.html"), join(DIST, "renderer", "shot-editor", "index.html"));
   await bundle(join(src, "preload", "quick-chat.ts"), DIST, "quick-chat-preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
   await rename(DIST, "quick-chat-preload.js", "quick-chat-preload.cjs");
+  // The Develop page's Preview picker, run in an isolated world of a preview view (src/main/preview-views.ts); its stylesheet goes in as text.
+  await bundle(join(src, "renderer", "preview-pick", "world.ts"), DIST, "preview-pick", { ...o, target: "browser", format: "iife", loader: { ".css": "text" } });
   await bundle(join(src, "renderer", "shell", "index.tsx"), shell, "shell", { ...o, target: "browser", format: "esm" });
   await bundle(join(src, "renderer", "panel", "entry.ts"), panel, "panel", { ...o, target: "browser", format: "esm" });
   await bundle(join(src, "renderer", "quick-chat", "index.tsx"), panel, "quick-chat", { ...o, target: "browser", format: "esm" });

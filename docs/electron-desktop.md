@@ -1181,6 +1181,82 @@ it has them and its tests compare its table with `Pet.tsx`'s.
 - A screen already locked when the client starts is not known to be locked (Electron reports only
   the change), so the pet walks until the next lock and unlock.
 
+## The Develop preview
+
+The Develop page's Preview tab ([develop.md](develop.md#in-the-desktop-client)) shows the session's
+page in a browser view of the client's own, not in a frame. So it shows pages that refuse frames,
+knows the true address and title, picks on any page, takes pictures and reads the page's console.
+
+- **Files.** The pure rules are `src/shared/preview.ts`. The views are `src/main/preview-views.ts`;
+  their IPC is `src/main/features/preview.ts`. The picker put into the page is
+  `src/renderer/preview-pick/world.ts`, bundled to `dist/preview-pick.js`. The page's side is
+  `src/web/develop-panels/NativePreview.tsx` and `preview-native.ts`, and
+  `src/space/develop/preview-native.ts` is shared by both.
+- **One view per Develop session.** It is a `WebContentsView` the main process places on the window
+  over the tab's stage. At most three are kept across the window; past that, the one shown longest
+  ago closes. A view closes with its session's page (the panel's next document forgets it), with its
+  Space (removed in Settings, its preview storage cleared too) and with the window.
+- **The bridge.** The panel frame has no preload. It sends `preview.*` (`NATIVE_CHANNELS`) through
+  its `window.space` bridge to the shell (`src/renderer/shell/frame-bridge.ts`), which adds the
+  frame's Space and relays them. The main process answers with `preview` events, which the shell
+  hands only to that Space's frames.
+
+### Isolation
+
+Each guard below is set on every preview view, or on the Space's preview session.
+
+- **Session and storage.** Each Space has its own persistent session, `persist:preview-<Space>`,
+  apart from the Space's own session (`space-<Space>`). The page gets none of the Space's cookies or
+  storage. Its user agent carries no Electron or client token, and spellcheck is off.
+- **Web preferences.** No preload; `contextIsolation`, `sandbox`, `webSecurity`, and no Node in the
+  page, its frames or its workers. `<webview>` is refused, and nothing opens by dropping a file on it.
+- **Permissions.** Every permission request and check is refused, and so are device permissions and
+  screen capture. Each origin and permission asked is written to the log once
+  (`preview: <origin> asked for <permission>: refused`), as the list a later decision starts from.
+- **New windows** (`window.open`, `target=_blank`) never open in the client. An http(s) one goes to
+  the system browser only within a moment of the person's own click or key in the view; any other is
+  dropped.
+- **Downloads** are cancelled, and the address goes to the system browser. The console gets a line.
+- **Certificate errors** are never let through: the page fails, and the console gets a line.
+- **Schemes.** Only http, https, ws and wss are loaded, and data, blob and devtools inside a page.
+  `file:` and every other scheme are refused, for the address, every navigation (of the page and its
+  frames, and redirects) and every request (`session.webRequest`).
+- **The Space.** Its own origin, and its ports on loopback, are never loaded nor requested. A request
+  refused is a line in the console.
+- **Loopback.** A loopback address (`localhost`, 127.0.0.0/8, `::1`, `0.0.0.0`) is this computer's.
+  It is allowed only when the Space is on this computer (its address is on loopback), or when the
+  person typed a loopback address into this view's address field. A remote Space's kept address or
+  app address naming loopback means that Space's machine, so it is refused, as are the page's own
+  requests to loopback.
+- **Pick** runs in an isolated world (1207) that the page's scripts cannot reach, and takes only
+  trusted input. One pick per press (`PickGate`): an answer without a press, for an older press, or a
+  second time is dropped. Esc cancels. What comes back is cleaned again on the page (`cleanPick`).
+
+### On the window, a picture, or off
+
+A native view draws above the web page, so the client never lets it hide something of the page:
+
+- **Where.** About every animation frame, and at once when something of the page changes, the panel
+  reports the stage's rectangle. The rectangle is cut by the window and by every ancestor that clips,
+  and the report says whether something of the panel is over it. Two checks look for that: the top
+  element at a grid of points, and each dialog, menu, list or tooltip that overlaps the stage. The
+  shell adds whether its own page (a sheet, a menu of the bar) is over the frame at that place.
+- **Show, freeze or hide.** The view is off the window (`hide`) when the tab is not shown, the Space
+  is not the one in front, an app's tab is in front, the window is hidden or minimized, or the page
+  failed. While something is over it (`freeze`), the page draws a still picture of the view in its
+  place, and then the view leaves: on the panel's word, or after 400 ms. When the cover goes, the
+  view comes back first and then the picture goes, so nothing blinks. Window resize, zoom, show,
+  hide, minimize and restore all place the views again.
+- **Sizes.** Phone (375) and Tablet (768) lay the page out at that width with device emulation, and
+  draw it scaled down when the stage is narrower.
+
+### Testing
+
+`src/shared/preview.test.ts` covers the rules: addresses, loopback, requests refused, show, freeze
+or hide, layout and emulation, eviction, the pick gate, the capture box and the console's lines. The
+driven flow `--drive=preview` (Testing, below) runs the views in a hidden window against a real
+Space.
+
 ## How it differs from a browser tab
 
 - **The screens are the Space's.** The client draws no Home, library or screens of its own; it
@@ -1323,6 +1399,26 @@ no fixture for.
     expected words come from the panel's own messages in the run's language;
   - `inbox`: three unread threads read with Mark all read in the Inbox's tab; back on the Panel, the
     bar's badge, the Inbox tile, the tray's title and the Dock's count are 0 within 3 s;
+  - `preview` ([The Develop preview](#the-develop-preview), `src/main/preview-drive.ts`). It runs
+    against a real Space with a Develop session: `AI_SPACE_PREVIEW_SESSION=<id>` and
+    `AI_SPACE_PREVIEW_PAGE=<a local page>`, for example `bun run control-space up` plus a small
+    `Bun.serve` page started and stopped by its PID; a Linux run may need `--no-sandbox` when
+    Electron's `chrome-sandbox` is not set up. The page:
+    - is typed into the address field and shown at the tab's place, without `window.space`,
+      `require`, `process` or a cookie, in `preview-<Space>`;
+    - follows a link, the address field following it, then Back;
+    - is shown even with `X-Frame-Options: DENY`;
+    - has its forged clicks pick nothing, and a CDP click picks its button into the composer;
+    - Capture's menu over it makes the view give way to its picture (or the view stays when the menu
+      ends above it), and the element's capture lands in the message box;
+    - has its console error, warning, 404 and a request to the Space's own address listed with a
+      count, and "Send to the agent" makes a chip;
+    - Develop's Add project dialog over it makes the view give way, and Esc brings it back;
+    - on the Changes tab, has no view, then the same page on Preview again.
+
+    Pictures with the view drawn in go beside the `--screenshot` file
+    (`preview-NN-<step>.png`). It reads English words, so run it with `--lang=en`; other languages
+    draw the same pictures and fail the checks that look for those words;
 - **Flicker** (`bun run flicker` in `desktop/electron`, `dev/flicker.ts`, the flow
   `src/main/flicker.ts`, the judge `src/shared/flicker.ts`): the window recorded as the system
   composites it (its own window only, through Chromium's desktop capture, 40 to 100 frames a second)

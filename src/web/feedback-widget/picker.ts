@@ -19,6 +19,12 @@ export type PickerOptions = {
   onPick: (el: Element) => void;
   /** Picking stopped (after a pick, or cancelled). */
   onStop: () => void;
+  /**
+   * Only the person's own pointer counts (`isTrusted`): a click or move a script of the page makes
+   * picks and outlines nothing. The desktop client's Preview sets it, as its picker runs in a world
+   * of its own beside a page it does not trust (docs/develop.md#preview).
+   */
+  trustedOnly?: boolean;
 };
 
 export type Picker = { start(): void; stop(): void; draw(): void; readonly active: boolean };
@@ -72,6 +78,7 @@ export function createPicker(o: PickerOptions): Picker {
     return e && e !== o.host && !o.host.contains(e) && e !== document.documentElement && e !== document.body ? e : null;
   };
   const onMove = (e: PointerEvent) => {
+    if (o.trustedOnly && !e.isTrusted) return;
     hover = target(e.clientX, e.clientY);
     draw();
   };
@@ -84,6 +91,7 @@ export function createPicker(o: PickerOptions): Picker {
     if (e.composedPath().includes(o.host)) return;
     e.preventDefault();
     e.stopPropagation();
+    if (o.trustedOnly && !e.isTrusted) return;
     const hit = target(e.clientX, e.clientY);
     if (!hit) return;
     stop(false);

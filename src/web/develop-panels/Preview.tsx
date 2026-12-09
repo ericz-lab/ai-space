@@ -8,7 +8,9 @@ import { IconButton } from "../Window.tsx";
 import { PICK_MAX, PREVIEW_TAG, PREVIEW_VERSION, type ParentType } from "../../space/develop/preview-protocol.ts";
 import { type AddressReason, addressWarning, checkAddress, fromFrame, pickLabel } from "../../space/develop/preview-rules.ts";
 import type { PreviewView, ProbeResult } from "../../space/develop/preview.ts";
+import NativePreview from "./NativePreview.tsx";
 import { addPick, setPicks, usePicks } from "./picks.ts";
+import { inDesktop, nativePreview } from "./preview-native.ts";
 
 /**
  * The Develop page's Preview tab (docs/develop.md#preview): a page in a frame, with an address
@@ -18,6 +20,9 @@ import { addPick, setPicks, usePicks } from "./picks.ts";
  * looks at the page's headers from this machine; a page that refuses to be framed gets a notice
  * instead of a blank box. A page that runs the Space's `/_space/feedback.js` answers the tab's
  * token-checked messages, and then Pick hands an element of it to the composer.
+ *
+ * Inside the desktop client the page is drawn by a view of the client's instead (NativePreview.tsx,
+ * docs/electron-desktop.md#the-develop-preview); a browser, or a client without it, gets the frame.
  */
 
 type Size = "phone" | "tablet" | "full";
@@ -55,7 +60,17 @@ function storedSize(): Size {
   }
 }
 
-export default function PreviewPanel({ session }: PanelProps) {
+export default function PreviewPanel(props: PanelProps) {
+  // In the desktop client: its own view of the page, once it says it has one.
+  const [native, setNative] = useState<boolean | null>(() => (inDesktop() ? null : false));
+  useEffect(() => {
+    if (native === null) void nativePreview().then(setNative);
+  }, []);
+  if (native === null) return <div className="dp-preview" />;
+  return native ? <NativePreview {...props} /> : <FramedPreview {...props} />;
+}
+
+function FramedPreview({ session }: PanelProps) {
   const { t, lang } = useLang();
   const [info, setInfo] = useState<PreviewView | null>(null);
   const [loadErr, setLoadErr] = useState("");
@@ -280,6 +295,7 @@ export default function PreviewPanel({ session }: PanelProps) {
           {picking ? t("develop.preview.picking") : picks.length ? t("develop.preview.pickN", { n: picks.length }) : t("develop.preview.pick")}
         </button>
       </div>
+      <p className="dp-pv-desk dp-small">{t("develop.preview.desktopHint")}</p>
       {!coop && why && src && (
         <div className="dp-pv-note" role="note">
           <p>{t("develop.preview.pickWhy")}</p>

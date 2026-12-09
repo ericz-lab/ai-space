@@ -15,8 +15,9 @@ import { type MenuItem, PillMenu } from "./OrdersBits.tsx";
 import { EFFORTS, sendWhen } from "./orders-rules.ts";
 import { reasonKey } from "./model-choices.tsx";
 // --- C3 preview: elements picked in the Preview tab ride with the next message (docs/develop.md#preview)
-import { setPicks, usePicks } from "./develop-panels/picks.ts";
+import { setConsoleNote, setPicks, takeOffered, useConsoleNote, useOffered, usePicks } from "./develop-panels/picks.ts";
 import { pickLabel, withPicks } from "../space/develop/preview-rules.ts";
+import { withLogs } from "../space/develop/preview-native.ts";
 // --- end C3 preview
 
 /**
@@ -130,6 +131,10 @@ export default function DevelopComposer({
   const running = isRunning(session);
   const report = useSessionReport(session.id, session.runId);
   const picks = usePicks(session.id); // C3 preview
+  // --- C3 preview (desktop client): a picture of the page and its console, handed over by the Preview tab
+  const consoleNote = useConsoleNote(session.id);
+  const offered = useOffered(session.id);
+  // --- end C3 preview (desktop client)
 
   // The draft and the prompts sent from here: read when the session opens, written as they change.
   useEffect(() => {
@@ -242,6 +247,10 @@ export default function DevelopComposer({
       setErr(t("chat.imageError"));
     }
   };
+  // C3 preview (desktop client): a picture the Preview tab took goes in as an attached file would.
+  useEffect(() => {
+    if (offered.length) void take(takeOffered(session.id));
+  }, [offered]);
   const remember = (message: string) => {
     if (!message) return;
     const next = [...sent.filter((s) => s !== message), message].slice(-SENT_MAX);
@@ -257,8 +266,8 @@ export default function DevelopComposer({
   };
   const submit = async (alt: boolean) => {
     const message = text.trim();
-    if ((!message && !images.length && !picks.length) || busy || session.missing) return;
-    const turn = { message: withPicks(message, picks), images }; // C3 preview: the picked elements' block after the words
+    if ((!message && !images.length && !picks.length && !consoleNote) || busy || session.missing) return;
+    const turn = { message: withLogs(withPicks(message, picks), consoleNote?.block ?? null), images }; // C3 preview: the picked elements' block after the words, then the console's
     setErr("");
     if (sendWhen(running, canSteer, alt) === "queue") {
       onQueue(turn);
@@ -272,6 +281,7 @@ export default function DevelopComposer({
     setText("");
     setImages([]);
     setPicks(session.id, []); // C3 preview
+    setConsoleNote(session.id, null); // C3 preview (desktop client)
     setLostImages(0);
     setCaret(0);
     setWalk({ index: -1, draft: "" });
@@ -376,6 +386,17 @@ export default function DevelopComposer({
             })}
           </div>
         )}
+        {/* C3 preview (desktop client): the page's console, sent after the words */}
+        {consoleNote && (
+          <div className="orders-chips develop-pick-chips">
+            <span className="develop-pick-chip" title={consoleNote.block.slice(0, 600)}>
+              <span>{consoleNote.label}</span>
+              <button type="button" className="orders-chip-x" title={t("develop.preview.removeConsole")} aria-label={t("develop.preview.removeConsole")} onClick={() => setConsoleNote(session.id, null)}>
+                <Glyph name="close" size={10} weight={1.6} />
+              </button>
+            </span>
+          </div>
+        )}
         {images.length > 0 && (
           <div className="orders-chips">
             {images.map((im, i) => (
@@ -435,7 +456,7 @@ export default function DevelopComposer({
                 <Glyph name="stop" size={14} weight={1.6} />
               </button>
             )}
-            <button type="button" className="chat-send" title={t(running ? (canSteer ? "develop.add" : "develop.queued") : "develop.send")} aria-label={t(running ? (canSteer ? "develop.add" : "develop.queued") : "develop.send")} disabled={(!text.trim() && !images.length && !picks.length) || busy || session.missing} onClick={() => void submit(false)}>
+            <button type="button" className="chat-send" title={t(running ? (canSteer ? "develop.add" : "develop.queued") : "develop.send")} aria-label={t(running ? (canSteer ? "develop.add" : "develop.queued") : "develop.send")} disabled={(!text.trim() && !images.length && !picks.length && !consoleNote) || busy || session.missing} onClick={() => void submit(false)}>
               <Glyph name="send" size={16} weight={1.6} />
             </button>
           </div>
