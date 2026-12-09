@@ -67,6 +67,12 @@ input, textarea, select, .dk-tail { user-select: text; -webkit-user-select: text
 .dk-tabs { position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-left: 0; }
 /* The divider between the switcher and the tabs: a short rule, centred, not the bar's full height. */
 .dk-tabs::before { content: ""; position: sticky; left: 0; flex: none; width: 1px; height: 18px; margin-right: 6px; background: var(--hairline); }
+/* The strip scrolls sideways, so it clips its overflow on every side: without room around the
+   tabs, the open tab's ring and shadow (outside its 30 px box) lose their top and bottom and only
+   the two side edges show, as dark brackets on a light bar. Where the bar's ink is dark, the strip
+   keeps 3 px around its tabs; a light ring on a dark bar is kept as it was. */
+:root:not([data-theme="dark"]) .dk-bar:not([data-tint="dark"]) .dk-tabs,
+.dk-bar[data-tint="light"] .dk-tabs { padding: 3px 3px 3px 0; }
 .dk-tabs::-webkit-scrollbar { display: none; }
 .dk-tab { display: inline-flex; align-items: center; height: 30px; border-radius: 8px; color: var(--muted); flex: none; max-width: 200px; }
 .dk-tab:hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
