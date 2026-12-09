@@ -776,6 +776,7 @@ The web UI, bundled by Bun's HTML import:
 - `OrdersBoard.tsx` (the board: team strip and Needs you / Working / Done columns)
 - `OrdersSchedules.tsx` (scheduled orders: proposal, form, list)
 - `OrdersRail.tsx` (its right rail: folding cards for the delegations, the orders and the topic)
+- `OrdersWorktrees.tsx` (a topic's worktrees as a chip row under its title bar)
 - `orders-rules.ts` (its rules without React: grouping, unread, search, row lines, the lead's runtime, the commands, the board's cards, what opens first)
 - `orders-schedule.ts` (a schedule's presets, zones and words)
 - `Desktop.tsx` (the Remote Desktop window: another machine's screen; its data, requests and player) with `DesktopViews.tsx` (what it draws, props only: the home's machine cards and recent sessions, a session's stage, toolbar, menus and cards)

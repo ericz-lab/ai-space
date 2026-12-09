@@ -13,6 +13,7 @@ import { Avatar, LeadChip, StatusGlyph, useDelegateName } from "./OrdersBits.tsx
 import { SayBox } from "./OrdersComposer.tsx";
 import { type ImportedTranscript, type Message, type OrderView, type TopicState, type TopicView, DIRECTOR_AGENT, TOPIC_GLYPH, elapsed, leadOf, liveWords, missingSays, nameIn, parseBrief, personWords, stepLine, steeredOrders, isInterruptMark } from "./orders-rules.ts";
 import { type LiveRun, agentPath, historyBeforeRun, postAnswer } from "./run-follow.ts";
+import { WorktreeChips } from "./OrdersWorktrees.tsx";
 
 /**
  * The Orders window's centre (docs/orders.md#the-page): one conversation under a title bar, its
@@ -218,6 +219,7 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
       <OrdersHead {...head}>
         <TopicFacts topic={topic} run={run} />
       </OrdersHead>
+      <WorktreeChips topicId={topic.id} archived={topic.archived} working={topic.state === "working"} refreshKey={`${topic.lastActiveAt}:${topic.state}`} />
       <OrdersScroll resetKey={`topic:${topic.id}`} colRef={root}>
         {err && <p className="orders-err" role="alert">{err}</p>}
         {/* While the running turn shows its own approval or question card, that card is the question. */}
