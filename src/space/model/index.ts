@@ -4,5 +4,7 @@ export { ModelService } from "./service.ts";
 export { createModelRoutes, createPeerModelRoutes, createPeerUsageRoutes, type CallView, type PeerLedger, type PeerLedgerSource } from "./api.ts";
 export type { UsageReport } from "./report.ts";
 export { RuntimeHealth } from "./health.ts";
-export { recordAgentRun } from "./tasks.ts";
+export { recordAgentRun, refuseAgentTask } from "./tasks.ts";
 export { importCalls } from "./import.ts";
+export { ModelBudgets } from "./budgets.ts";
+export { createBudgetRoutes } from "./budgets-api.ts";

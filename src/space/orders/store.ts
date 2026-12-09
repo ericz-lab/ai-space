@@ -1,9 +1,10 @@
 import type { Database } from "bun:sqlite";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { GoalStore } from "./goals.ts";
 import { GroupStore } from "./group-store.ts";
 import { ScheduleStore } from "./schedules.ts";
-import { DEFAULT_SETTINGS, EXT, MAX_TOPIC_DAYS, MIN_TOPIC_DAYS, type Order, type OrderVia, type OrdersSettings, type RoutedBy, type Topic, type TopicMode, type TopicState } from "./types.ts";
+import { DEFAULT_SETTINGS, EXT, MAX_TOPIC_DAYS, MIN_TOPIC_DAYS, type Order, type OrderVia, type OrdersSettings, type RoutedBy, type Topic, type TopicIssue, type TopicMode, type TopicState } from "./types.ts";
 
 /**
  * The orders and their topics, in `space.db` (docs/orders.md#data): the shared handle,
@@ -74,13 +75,18 @@ const ADDED: [table: string, column: string, decl: string][] = [
   ["orders", "topic_settings", "TEXT"],
   ["order_topics", "kind", "TEXT"],
   ["order_topics", "group_lead", "TEXT"],
+  ["order_topics", "forked_from", "INTEGER"],
+  ["order_topics", "fork_session", "TEXT"],
   ["orders", "brief", "TEXT"],
+  ["order_topics", "issue_url", "TEXT"],
+  ["order_topics", "issue_repo", "TEXT"],
+  ["order_topics", "issue_number", "INTEGER"],
 ];
 
 /** The lead a topic without `agent` has. */
 const DIRECTOR = "space/director";
 
-type TopicRow = { id: number; title: string; session_id: string | null; run_id: string | null; created_at: number; last_active_at: number; state: string; summary: string; archived: number; model: string | null; agent: string | null; mode: string | null; effort: string | null; kind: string | null; group_lead: string | null };
+type TopicRow = { id: number; title: string; session_id: string | null; run_id: string | null; created_at: number; last_active_at: number; state: string; summary: string; archived: number; model: string | null; agent: string | null; mode: string | null; effort: string | null; kind: string | null; group_lead: string | null; forked_from: number | null; fork_session: string | null; issue_url: string | null; issue_repo: string | null; issue_number: number | null };
 
 /** The rows that are topics: every row but a group's (docs/orders.md#groups), whose `kind` is `group`. */
 const IS_TOPIC = "(kind IS NULL OR kind != 'group')";
@@ -94,6 +100,8 @@ export class OrdersStore {
   readonly schedules: ScheduleStore;
   /** The members and messages of groups (orders/group-store.ts); a group itself is an `order_topics` row of kind `group`. */
   readonly groups: GroupStore;
+  /** Topics' goals and their verdicts (orders/goals.ts). */
+  readonly goals: GoalStore;
   private readonly now: () => number;
 
   constructor(
@@ -110,6 +118,7 @@ export class OrdersStore {
     db.exec(IMPORT_INDEXES);
     this.schedules = new ScheduleStore(db, { now: this.now });
     this.groups = new GroupStore(db, { now: this.now });
+    this.goals = new GoalStore(db, { now: this.now });
   }
 
   // ---------------------------------------------------------------- orders
@@ -215,6 +224,21 @@ export class OrdersStore {
     return topicOf(this.db.query<TopicRow, [string, number, number, string | null]>("INSERT INTO order_topics (title, created_at, last_active_at, state, agent) VALUES (?, ?, ?, 'working', ?) RETURNING *").get(title, now, now, lead)!);
   }
 
+  /**
+   * A new topic forked from `from` (docs/sessions.md#forking-a-topic): its lead, model, mode and effort,
+   * and the session its first turn forks; titled `title`, `done` until an order reaches it.
+   */
+  forkTopic(from: Topic, title: string): Topic {
+    const now = this.now();
+    return topicOf(
+      this.db
+        .query<TopicRow, [string, number, number, string | null, string | null, string | null, string | null, number, string | null]>(
+          "INSERT INTO order_topics (title, created_at, last_active_at, state, agent, model, mode, effort, forked_from, fork_session) VALUES (?, ?, ?, 'done', ?, ?, ?, ?, ?, ?) RETURNING *",
+        )
+        .get(title, now, now, from.agent, from.model, from.mode, from.effort, from.id, from.sessionId)!,
+    );
+  }
+
   topic(id: number): Topic | undefined {
     const row = this.db.query<TopicRow, [number]>("SELECT * FROM order_topics WHERE id = ?").get(id);
     return row ? topicOf(row) : undefined;
@@ -261,8 +285,8 @@ export class OrdersStore {
   pinnedSessions(agent?: string): string[] {
     const groups = this.groups.pinnedSessions(agent);
     const rows = agent === undefined
-      ? this.db.query<{ session_id: string }, []>("SELECT session_id FROM order_topics WHERE archived = 0 AND session_id IS NOT NULL").all()
-      : this.db.query<{ session_id: string }, [string]>("SELECT session_id FROM order_topics WHERE archived = 0 AND session_id IS NOT NULL AND COALESCE(agent, 'space/director') = ?").all(agent);
+      ? this.db.query<{ session_id: string }, []>("SELECT DISTINCT COALESCE(session_id, fork_session) AS session_id FROM order_topics WHERE archived = 0 AND COALESCE(session_id, fork_session) IS NOT NULL").all()
+      : this.db.query<{ session_id: string }, [string]>("SELECT DISTINCT COALESCE(session_id, fork_session) AS session_id FROM order_topics WHERE archived = 0 AND COALESCE(session_id, fork_session) IS NOT NULL AND COALESCE(agent, 'space/director') = ?").all(agent);
     return [...rows.map((r) => r.session_id), ...groups];
   }
 
@@ -278,6 +302,22 @@ export class OrdersStore {
     }
     if (sets.length) this.db.query(`UPDATE order_topics SET ${sets.join(", ")} WHERE id = ?`).run(...values, id);
     return this.topic(id);
+  }
+
+  /** Keep the GitHub issue a topic was opened from (orders/issues.ts). */
+  setTopicIssue(id: number, issue: TopicIssue): void {
+    this.db.query("UPDATE order_topics SET issue_url = ?, issue_repo = ?, issue_number = ? WHERE id = ?").run(issue.url, issue.repo, issue.number, id);
+  }
+
+  /** The newest topic opened from an issue (`owner/name` in any case, and its number); with `open`, an unarchived one only. */
+  topicByIssue(repo: string, number: number, opts: { open?: boolean } = {}): Topic | undefined {
+    const row = this.db.query<TopicRow, [string, number]>(`SELECT * FROM order_topics WHERE ${IS_TOPIC} AND lower(issue_repo) = lower(?) AND issue_number = ?${opts.open ? " AND archived = 0" : ""} ORDER BY id DESC LIMIT 1`).get(repo, number);
+    return row ? topicOf(row) : undefined;
+  }
+
+  /** How many topics were ever opened from an issue (archived ones too). */
+  issueTopicCount(repo: string, number: number): number {
+    return this.db.query<{ n: number }, [string, number]>(`SELECT COUNT(*) AS n FROM order_topics WHERE ${IS_TOPIC} AND lower(issue_repo) = lower(?) AND issue_number = ?`).get(repo, number)?.n ?? 0;
   }
 
   touch(id: number): void {
@@ -389,7 +429,10 @@ function topicOf(r: TopicRow): Topic {
     archived: r.archived === 1,
     model: r.model ?? null,
     kind: r.kind === "group" ? "group" : "topic",
+    forkedFrom: r.forked_from ?? null,
+    forkSession: r.fork_session ?? null,
     ...(r.kind === "group" ? { groupLead: r.group_lead ?? "" } : {}),
+    issue: r.issue_url && r.issue_repo && r.issue_number ? { url: r.issue_url, repo: r.issue_repo, number: r.issue_number } : null,
   };
 }
 

@@ -101,7 +101,8 @@ describe("agents api", () => {
     const ev = await events(r);
     expect(ev[0]).toMatchObject({ type: "system", session_id: "cafe0001-0000-4000-8000-000000000000" });
     const text = String((ev[1] as { message: { content: { text: string }[] } }).message.content[0]!.text);
-    expect(text).toContain("--model --permission-mode --append-system-prompt --allowedTools --extra");
+    // The memory directory (docs/app-spec.md#memory) comes with its edit rule in the allow-list.
+    expect(text).toContain("--model --permission-mode --append-system-prompt --add-dir --allowedTools --extra");
     expect(text).toContain("prompt=You are the librarian.");
     expect(text).toContain(`cwd=${appDir}`);
     expect(ev.at(-1)).toEqual({ type: "done" });
@@ -124,11 +125,12 @@ describe("agents api", () => {
     expect((await post("/api/agents/space/ui-fixer/chat", { message: "fix", effort: "turbo" })).status).toBe(400);
   });
 
-  test("space agent runs in the workspace root without an allow-list", async () => {
+  test("space agent runs in the workspace root with no allow-list but its memory's", async () => {
     const ev = await events(await post("/api/agents/space/assistant/chat", { message: "hi" }));
     const text = String((ev[1] as { message: { content: { text: string }[] } }).message.content[0]!.text);
     expect(text).toContain(`cwd=${home}`);
-    expect(text).not.toContain("--allowedTools");
+    // The Edit rule is written for a POSIX path only (runtimes/claude-live.ts addDirArgs).
+    expect(text).toContain(process.platform === "win32" ? "--add-dir --extra" : "--add-dir --allowedTools --extra");
     expect(text).toContain("--model");
   });
 

@@ -84,7 +84,7 @@ function strip(c: HealthCell): Partial<HealthCell> {
   return rest;
 }
 
-/** The peer's report, with this side's newer success and longer rest (and that rest's cause). */
+/** The peer's report, with this side's newer success, longer rest (and that rest's cause) and later limit. */
 function merge(peer: HealthCell, seen?: HealthCell): HealthCell {
   if (!seen) return peer;
   const later = (a?: string, b?: string) => (!a ? b : !b ? a : Date.parse(a) >= Date.parse(b) ? a : b);
@@ -92,8 +92,10 @@ function merge(peer: HealthCell, seen?: HealthCell): HealthCell {
   const limitedUntil = later(peer.limitedUntil, seen.limitedUntil);
   const rest = !limitedUntil ? {} : limitedUntil === peer.limitedUntil ? pick(peer) : pick(seen);
   const { restKind: _k, restSaid: _s, ...base } = peer;
+  // The later limit of the two: the peer's own calls, or the ones this side forwarded there.
+  const lastLimit = !seen.lastLimit ? peer.lastLimit : !peer.lastLimit || Date.parse(seen.lastLimit.at) > Date.parse(peer.lastLimit.at) ? seen.lastLimit : peer.lastLimit;
   return {
-    ...base, ...(lastOkAt ? { lastOkAt } : {}), ...(limitedUntil ? { limitedUntil, ...rest } : {}),
+    ...base, ...(lastOkAt ? { lastOkAt } : {}), ...(limitedUntil ? { limitedUntil, ...rest } : {}), ...(lastLimit ? { lastLimit } : {}),
     ...(seen.lastError ? { lastError: seen.lastError, ...(seen.lastErrorKind ? { lastErrorKind: seen.lastErrorKind } : {}) } : {}),
   };
 }

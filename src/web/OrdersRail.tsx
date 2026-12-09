@@ -6,6 +6,7 @@ import { isEnded } from "./ChatWork.tsx";
 import { dateTime, relTime, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { Avatar, LeadChip, StatusGlyph, useDelegateName } from "./OrdersBits.tsx";
+import { IssueLink } from "./OrdersIssues.tsx";
 import { ConfirmButton } from "./Controls.tsx";
 import { Loading } from "./States.tsx";
 import { DELEGATION_GLYPH, type OrderView, type TopicView, leadOf, orderDelegations, resultLine, stepLine } from "./orders-rules.ts";
@@ -20,7 +21,7 @@ import { agentPath, useLiveRun } from "./run-follow.ts";
  * Done (when it waits for the person or failed), Archive. It stays on the topic while one of its delegations is open.
  */
 
-const VIA_KEY: Record<string, Key> = { voice: "orders.viaVoice", type: "orders.viaType", screenshot: "orders.viaScreenshot", share: "orders.viaShare", pick: "orders.viaPick", paste: "orders.viaPaste", schedule: "orders.viaSchedule", fix: "orders.viaFix" };
+const VIA_KEY: Record<string, Key> = { voice: "orders.viaVoice", type: "orders.viaType", screenshot: "orders.viaScreenshot", share: "orders.viaShare", pick: "orders.viaPick", paste: "orders.viaPaste", schedule: "orders.viaSchedule", fix: "orders.viaFix", inbox: "orders.viaInbox", pr: "orders.viaPr", issue: "orders.viaIssue", review: "orders.viaReview", race: "orders.viaRace" };
 const PERM_KEY = { ask: "orders.perm.ask", edit: "orders.perm.edit", full: "orders.perm.full" } as const;
 const EFFORT_KEY: Record<string, Key> = { low: "orders.effort.low", medium: "orders.effort.medium", high: "orders.effort.high", xhigh: "orders.effort.xhigh", max: "orders.effort.max" };
 const FOLD_KEY = "orders-rail-folded";
@@ -61,7 +62,7 @@ export function RailCard({ id, title, count, folded, onFold, children }: { id: s
   );
 }
 
-export default function OrdersRail({ topic, delegations, orders, picked, onPick, act, onChanged, err, onHide, onRename, renameAt, modelName, canFinish }: {
+export default function OrdersRail({ topic, delegations, orders, picked, onPick, act, onChanged, err, onHide, onRename, renameAt, modelName, canFinish, onForked }: {
   topic: TopicView;
   delegations: DelegationView[];
   orders: OrderView[] | null;
@@ -81,6 +82,8 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
   canFinish?: boolean;
   /** The topic's model by name ("haiku"), as the box's pill names it. */
   modelName?: string;
+  /** The topic was forked (docs/sessions.md#forking-a-topic): open the new one. */
+  onForked?: (topic: number) => void;
 }) {
   const { lang, t } = useLang();
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -144,6 +147,12 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
           <dl className="orders-facts">
             <dt>{t("orders.fact.lead")}</dt>
             <dd><LeadChip lead={lead} /></dd>
+            {topic.issue && (
+              <>
+                <dt>{t("orders.fact.issue")}</dt>
+                <dd><IssueLink issue={topic.issue} /></dd>
+              </>
+            )}
             <dt>{t("orders.team.model")}</dt>
             <dd>{topic.model ? modelName ?? topic.model : t("orders.model.default")}{topic.runtime ? <small> · {topic.runtime}</small> : null}</dd>
             <dt>{t("orders.mode")}</dt>
@@ -152,6 +161,12 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
             <dd>{topic.effort ? t(EFFORT_KEY[topic.effort] ?? "orders.effort.default") : t("orders.effort.default")}</dd>
             <dt>{t("orders.permission")}</dt>
             <dd>{t(PERM_KEY[lead.permission])}</dd>
+            {topic.forkedFrom !== undefined && (
+              <>
+                <dt>{t("orders.fact.forkedFrom")}</dt>
+                <dd>#{topic.forkedFrom}{topic.forkPending ? <small className="orders-fork-note">{t("orders.forkPending")}</small> : null}</dd>
+              </>
+            )}
           </dl>
           <div className="orders-order-actions">
             {topic.sessionId && (
@@ -165,6 +180,11 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
               </button>
             ) : (
               <input className="field sm orders-rename" autoFocus value={renaming} aria-label={t("orders.rename")} onChange={(e) => setRenaming(e.target.value)} onBlur={rename} onKeyDown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setRenaming(null); } }} />
+            )}
+            {topic.sessionId && (
+              <button type="button" className="btn2 sm" title={t("orders.forkHint")} onClick={() => act(sendJson<{ topic: { id: number } }>("POST", `/api/orders/topics/${topic.id}/fork`).then((r) => onForked?.(r.topic.id)))}>
+                <Glyph name="fork" size={12} /> {t("orders.fork")}
+              </button>
             )}
             {canFinish && (
               <button type="button" className="btn2 sm" title={t("orders.markDoneHint")} onClick={() => act(sendJson("POST", `/api/orders/topics/${topic.id}/done`))}>

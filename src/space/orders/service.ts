@@ -1,10 +1,12 @@
 import { RunStateError, type RunInfo, type RunRegistry } from "../agents/runs.ts";
 import type { ChatImage } from "../agents/images.ts";
 import { finalText } from "../feedback/prompt.ts";
-import { CHAT_EFFORTS, type ChatFeatures } from "../runtimes/types.ts";
+import { type PendingRequest, pendingOf } from "../notify/reply.ts";
+import { CHAT_EFFORTS, type ApprovalDecision, type ChatFeatures, type QuestionAnswers } from "../runtimes/types.ts";
 import { nextRunAt } from "../scheduler/schedule.ts";
 import { isTimezone } from "../shortcuts/time.ts";
 import { DIRECTOR_ROLE, PERMISSION_MODE, type TeamMember, type TeamStore } from "../team/store.ts";
+import { type Evaluate, GoalLoop, parseGoalInput } from "./goals.ts";
 import { transcriptPrompt } from "./import.ts";
 import { DIRECTOR_AGENT, plainTurnMessage, turnMessage } from "./prompt.ts";
 import { MAX_SCHEDULES, PROPOSE_SYSTEM, PROPOSE_TIMEOUT_MS, SCHEDULE_INTO, SCHEDULE_TICK_MS, type OrderSchedule, type Proposal, type ScheduleInto, checkScheduleText, parseOrderSchedule, parseProposal, proposePrompt, scheduleClientId, scheduleTopicTitle } from "./schedules.ts";
@@ -27,6 +29,7 @@ import {
   type RoutedBy,
   SORT_TIMEOUT_MS,
   type Topic,
+  type TopicIssue,
   type TopicMode,
   type TopicState,
   orderUrl,
@@ -66,8 +69,11 @@ export type OrdersServiceOptions = {
   messages?: (sessionId: string, agent: string) => Promise<{ role: string; text: string }[]>;
   /** Publish a `space/<name>` event on the bus. */
   publish?: (name: string, data: Record<string, unknown>) => void;
-  /** Send the `needs-you` notification; `channel` undefined is the default channel. */
-  notify?: (n: { title: string; text: string; url: string; key: string; channel?: string }) => Promise<void>;
+  /**
+   * Send the `needs-you` notification; `channel` undefined is the default channel. `topic` is the reply
+   * target: a reply in the inbox becomes an order in it (docs/notify.md#replying-from-the-inbox).
+   */
+  notify?: (n: { title: string; text: string; url: string; key: string; channel?: string; topic?: number }) => Promise<void>;
   /** The panel's address for the notification's link (`https://panel.example`); empty: a path. */
   panelBase?: string;
   /** The notify channels that exist, for the setting's check. */
@@ -80,6 +86,8 @@ export type OrdersServiceOptions = {
     activity: (session: string) => { running: boolean; waiting: boolean; asking: string[]; full: boolean };
     onChange: (fn: (d: { id: number; label: string; from: { session: string | null }; to: { title: string; role: string }; state: string; asking: string[] }) => void) => () => void;
     onHeld: (fn: (d: { id: number; label: string; from: { session: string | null }; to: { title: string; role: string } }) => void) => () => void;
+    /** The runs on this Space of the session's delegations that wait for the person (`waitingOn`). */
+    waitingRuns?: (session: string) => { run: string; who: string }[];
   };
   /**
    * The models a topic may take (docs/orders.md#the-model-of-a-topic): the team route's options for
@@ -103,6 +111,9 @@ export type OrdersServiceOptions = {
   /** The schedules' ticker (every 30 s and once at start); false in tests that tick by hand. */
   scheduleTicker?: boolean;
   sortTimeoutMs?: number;
+  /** A topic's goal check (`orders.goal`, docs/orders.md#goals); absent: a goal can be set, and its check says it could not run. */
+  evaluateGoal?: Evaluate;
+  goalTimeoutMs?: number;
   log?: (line: string) => void;
   now?: () => number;
 };
@@ -127,8 +138,10 @@ export type SubmitInput = {
   effort?: string | null;
   /** `now` (default): steered into a running turn; `queue`: waits for the running turn's end. */
   when?: "now" | "queue";
-  /** In process only (a scheduled order): open a new topic with this title, no sorting call. */
-  newTopic?: { title: string; by: RoutedBy };
+  /** A goal for the topic the order lands in, `{ text, doneWhen, maxRounds? }` (docs/orders.md#goals). */
+  goal?: unknown;
+  /** In process only (a scheduled order, an issue): open a new topic with this title, no sorting call; `issue` is kept on it. */
+  newTopic?: { title: string; by: RoutedBy; issue?: TopicIssue };
   /**
    * In process only (a Fix this request, docs/feedback.md#through-orders): what a member's turn is given in
    * place of the words. The page and the events still show `text`. Never read from a request's body.
@@ -163,12 +176,33 @@ export class OrdersService {
   private readonly offs: (() => void)[] = [];
   private ticker: ReturnType<typeof setInterval> | null = null;
   private ticking: Promise<void> | null = null;
+  /** Topics' goals: checked when a turn ends done, one more round when not met (orders/goals.ts). */
+  readonly goals: GoalLoop;
 
   constructor(private readonly opts: OrdersServiceOptions) {
     this.store = opts.store;
     this.runs = opts.runs;
     this.log = opts.log ?? ((l) => console.log(`[orders] ${l}`));
     this.now = opts.now ?? Date.now;
+    this.goals = new GoalLoop({
+      store: opts.store.goals,
+      orders: opts.store,
+      evaluate: opts.evaluateGoal,
+      timeoutMs: opts.goalTimeoutMs,
+      log: this.log,
+      host: {
+        busy: (topic) => {
+          const act = this.delegationActivity(topic);
+          return Boolean(this.running(topic)) || act.running || act.waiting;
+        },
+        messages: async (topic) => (topic.sessionId && this.opts.messages ? await this.opts.messages(topic.sessionId, this.lead(topic).agent) : []),
+        dispatch: (topicId) => void this.dispatch(topicId),
+        needsYou: (topicId, words) => {
+          this.lastReportedNeedsYou.add(topicId);
+          this.setState(topicId, "needs-you", undefined, words);
+        },
+      },
+    });
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -215,6 +249,7 @@ export class OrdersService {
         this.setState(topic.id, "needs-you", `${d.label} (${d.to.title || d.to.role}) came back after several results in a row; the Director waits for you to look.`);
       }));
     }
+    this.goals.start();
     this.kickSort();
     for (const id of this.store.topicsWaiting()) void this.dispatch(id);
     // Scheduled orders: once now (a run missed while the service was down runs once), then every 30 s.
@@ -379,6 +414,7 @@ export class OrdersService {
       if (input.topicId !== undefined) this.file(o, this.store.topic(input.topicId)!, false, "person");
       else if (opens) {
         opened = this.store.addTopic(opens.title, lead);
+        if (input.newTopic?.issue) this.store.setTopicIssue(opened.id, input.newTopic.issue);
         this.file(o, opened, true, opens.by);
         this.publish("order.state", { topic: { id: opened.id, title: opened.title }, state: "working", order: o.id });
       }
@@ -391,10 +427,11 @@ export class OrdersService {
   }
 
   /** The mode and effort given with an order, checked: what the topic it lands in takes (undefined: nothing given). */
-  private topicSettings(input: { mode?: unknown; effort?: unknown }): Order["topicSettings"] | undefined {
+  private topicSettings(input: { mode?: unknown; effort?: unknown; goal?: unknown }): Order["topicSettings"] | undefined {
     const out: NonNullable<Order["topicSettings"]> = {};
     if (input.mode !== undefined) out.mode = checkMode(input.mode);
     if (input.effort !== undefined) out.effort = checkEffort(input.effort);
+    if (input.goal !== undefined) out.goal = parseGoalInput(input.goal);
     return Object.keys(out).length ? out : undefined;
   }
 
@@ -456,6 +493,41 @@ export class OrdersService {
     return this.store.topic(id)!;
   }
 
+  /**
+   * The person forks a topic (docs/sessions.md#forking-a-topic): a new topic with the same lead and
+   * settings whose first turn runs on a copy of this topic's conversation as it is now, so the two go
+   * on apart. Refused for a group, a topic with no conversation yet, and a runtime that cannot fork.
+   */
+  forkTopic(id: number): Topic {
+    const topic = this.store.topic(id);
+    if (!topic || topic.kind === "group") throw new OrdersError(404, `unknown topic ${id}`);
+    if (!topic.sessionId) throw new OrdersError(409, "this topic has no conversation to fork yet");
+    const runtime = this.sessionRuntime(topic);
+    if (runtime && this.opts.chatFeatures?.(runtime)?.fork === false) throw new OrdersError(501, `runtime ${runtime} cannot fork a conversation`);
+    const fork = this.store.forkTopic(topic, clip(`${topic.title} (fork)`, MAX_TITLE));
+    this.log(`topic ${fork.id}: forked from topic ${topic.id}`);
+    this.publish("order.state", { topic: { id: fork.id, title: fork.title }, state: fork.state });
+    return fork;
+  }
+
+  /**
+   * The person sets a topic's goal (`PUT /api/orders/topics/:id/goal`): it replaces any goal it had,
+   * counts its rounds from 0 and, on a topic that is done and idle, is checked at once.
+   */
+  setGoal(id: number, raw: unknown): Topic {
+    const topic = this.store.topic(id);
+    if (!topic) throw new OrdersError(404, `unknown topic ${id}`);
+    this.goals.set(topic, parseGoalInput(raw), { checkNow: true });
+    return this.store.topic(id)!;
+  }
+
+  /** The person clears a topic's goal; a check in flight is not acted on. False when it had none. */
+  clearGoal(id: number): boolean {
+    const topic = this.store.topic(id);
+    if (!topic || topic.kind === "group") throw new OrdersError(404, `unknown topic ${id}`);
+    return this.goals.clear(topic);
+  }
+
   /** The person renames, archives or sets the model, mode or effort of a topic; each applies to the next turn that starts. */
   renameTopic(id: number, patch: { title?: unknown; archived?: unknown; model?: unknown; mode?: unknown; effort?: unknown }): Topic {
     const topic = this.store.topic(id);
@@ -481,7 +553,9 @@ export class OrdersService {
 
   /** The runtime of the topic's conversation, when it has one and the record knows it. */
   sessionRuntime(topic: Topic | undefined): string | undefined {
-    return topic?.sessionId ? this.opts.sessionRuntime?.(topic.sessionId, this.lead(topic).agent) : undefined;
+    // A fork's conversation runs on the runtime of the one it copies.
+    const sid = topic?.sessionId ?? topic?.forkSession;
+    return topic && sid ? this.opts.sessionRuntime?.(sid, this.lead(topic).agent) : undefined;
   }
 
   /**
@@ -575,6 +649,9 @@ export class OrdersService {
       const { mode, effort } = order.topicSettings;
       this.store.patchTopic(topic.id, { ...(mode !== undefined ? { mode } : {}), ...(effort !== undefined ? { effort } : {}) });
     }
+    // A goal given with the order becomes the topic's; any other order of the person's counts its rounds from 0 again.
+    if (order.topicSettings?.goal) this.goals.set(topic, order.topicSettings.goal);
+    else if (order.via !== "goal") this.goals.personOrder(topic.id);
     this.publish("order.sorted", { id: order.id, topic: { id: topic.id, title: topic.title, new: created }, by });
   }
 
@@ -647,7 +724,8 @@ export class OrdersService {
   private async deliver(topicId: number): Promise<void> {
     // Three rounds at most: a turn that ends between the busy answer and the steer is followed by a start.
     for (let round = 0; round < 3; round++) {
-      const waiting = this.store.waiting(topicId);
+      // An order of the person's goes before a goal's round that waits with it (orders/goals.ts).
+      const waiting = await this.goals.yieldToPerson(topicId, this.store.waiting(topicId));
       const topic = this.store.topic(topicId);
       if (!waiting.length || !topic) return;
       const lead = this.lead(topic);
@@ -689,7 +767,8 @@ export class OrdersService {
       const body = {
         message: room >= 1_000 ? `${transcriptPrompt(imported!.source, imported!.lines, room)}\n\n${message}` : message,
         ...(images.length ? { images } : {}),
-        ...(topic.sessionId ? { sessionId: topic.sessionId } : {}),
+        // A forked topic's first turn copies the conversation it was forked from (docs/sessions.md#forking-a-topic).
+        ...(topic.sessionId ? { sessionId: topic.sessionId } : topic.forkSession ? { sessionId: topic.forkSession, fork: true } : {}),
         ...(model ? { model } : {}),
         ...(permissionMode ? { permissionMode } : {}),
         ...(effort ? { effort } : {}),
@@ -764,7 +843,7 @@ export class OrdersService {
    * session's (a record that changed under it) is left out rather than fail the turn.
    */
   private turnModel(topic: Topic, leadModel: string | null): string | undefined {
-    if (!topic.sessionId) return topic.model ?? leadModel ?? undefined;
+    if (!topic.sessionId && !topic.forkSession) return topic.model ?? leadModel ?? undefined;
     if (!topic.model) return undefined;
     const runtime = this.sessionRuntime(topic);
     if (runtime && runtimeOf(topic.model) !== runtime) {
@@ -857,6 +936,8 @@ export class OrdersService {
     else if (act.running && state === "done") state = "working";
     this.store.touch(topicId);
     this.setState(topicId, state, summary, state === "needs-you" ? lastWords(text) : undefined);
+    // A goal is checked when the turn ended done with nothing else to do (docs/orders.md#goals).
+    this.goals.turnEnded(this.store.topic(topicId) ?? topic, run, state, text);
     if (this.store.waiting(topicId).length) void this.dispatch(topicId);
   }
 
@@ -878,7 +959,7 @@ export class OrdersService {
     const url = `${this.opts.panelBase ?? ""}${last ? orderUrl(last.id) : `/#orders=${topic.id}`}`;
     try {
       const who = this.lead(topic).director ? "The Director" : this.leadView(topic).title;
-      await this.opts.notify({ title: `Waiting for you: ${topic.title}`, text: clip(asked.replace(/\s+/g, " ").trim() || `${who} asks you something.`, 300), url, key: `orders:${topic.id}`, ...(setting !== "default" ? { channel: setting } : {}) });
+      await this.opts.notify({ title: `Waiting for you: ${topic.title}`, text: clip(asked.replace(/\s+/g, " ").trim() || `${who} asks you something.`, 300), url, key: `orders:${topic.id}`, topic: topic.id, ...(setting !== "default" ? { channel: setting } : {}) });
     } catch (e) {
       this.log(`topic ${topic.id}: notification not sent: ${(e as Error).message}`);
     }
@@ -904,6 +985,26 @@ export class OrdersService {
     const own: string[] = [];
     for (const [, f] of this.followed) if (f.topicId === topic.id) own.push(...f.asking.values());
     return [...own, ...this.delegationActivity(topic).asking];
+  }
+
+  /**
+   * The approvals and questions a topic waits on now, each with the run that asks: its lead's running
+   * turn, then its delegates' runs on this Space. What the inbox answers (docs/notify.md#replying-from-the-inbox).
+   */
+  waitingOn(topicId: number): PendingRequest[] {
+    const topic = this.store.topic(topicId);
+    if (!topic) return [];
+    const runs: { run: string; who?: string }[] = [];
+    const lead = this.running(topic);
+    if (lead) runs.push({ run: lead.id });
+    if (topic.sessionId) runs.push(...(this.opts.delegations?.waitingRuns?.(topic.sessionId) ?? []));
+    return runs.flatMap(({ run, who }) => this.runs.openRequests(run).flatMap((line) => pendingOf(run, line, who) ?? []));
+  }
+
+  /** Answer one of `waitingOn(topicId)`; false when it no longer waits (or was never the topic's). */
+  answer(topicId: number, run: string, request: string, decision: ApprovalDecision, answers?: QuestionAnswers): boolean {
+    if (!this.waitingOn(topicId).some((p) => p.run === run && p.id === request)) return false;
+    return this.runs.respond(run, request, decision, answers);
   }
 
   /** Whether full permission is in force on a topic: its lead's (not in plan mode), or a delegation of it that runs with it. */

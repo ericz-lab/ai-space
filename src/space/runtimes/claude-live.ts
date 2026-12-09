@@ -51,11 +51,25 @@ export function claudeLiveArgs(t: ChatTurn, extra: string[] = []): string[] {
   if (t.model) args.push("--model", t.model);
   const effort = effortOf(t);
   if (effort) args.push("--effort", effort);
-  if (t.sessionId) args.push("--resume", t.sessionId);
+  if (t.sessionId) args.push("--resume", t.sessionId, ...(t.fork ? ["--fork-session"] : []));
   if (t.systemPrompt) args.push("--append-system-prompt", t.systemPrompt);
-  if (t.allowedTools?.length) args.push("--allowedTools", t.allowedTools.join(","));
+  args.push(...addDirArgs(t));
   args.push(...extra);
   return args;
+}
+
+/**
+ * The turn's extra directories (`ChatTurn.addDirs`) and its tool allow-list: `--add-dir` makes a
+ * directory one the CLI reads, and an `Edit(//<dir>/**)` rule lets it edit there without asking in
+ * every mode but plan (an Edit rule covers every file-editing tool). A directory whose path holds a
+ * character of the rule syntax (or is not a POSIX path) gets no rule: the agent asks instead. Shared with
+ * claude-code.ts's one-shot turns.
+ */
+export function addDirArgs(t: Pick<ChatTurn, "addDirs" | "allowedTools">): string[] {
+  const dirs = t.addDirs ?? [];
+  // `//` starts an absolute path in a rule; a Windows path is mounted without one.
+  const tools = [...(t.allowedTools ?? []), ...dirs.filter((d) => d.startsWith("/") && !/[,()\s]/.test(d)).map((d) => `Edit(/${d.replace(/\/+$/, "")}/**)`)];
+  return [...dirs.flatMap((d) => ["--add-dir", d]), ...(tools.length ? ["--allowedTools", tools.join(",")] : [])];
 }
 
 /** A user message line for the CLI's stdin. */
@@ -119,7 +133,8 @@ export class ClaudeLive implements LiveProcess {
     fingerprint: (turn: ChatTurn) => string = claudeLiveFingerprint,
   ) {
     this.fingerprint = fingerprint(first);
-    this.sid = first.sessionId ?? null;
+    // A fork's session is the new one the CLI reports, never the one it copied.
+    this.sid = first.fork ? null : first.sessionId ?? null;
     this.model = first.model;
     this.mode = modeOf(first);
     this.proc = Bun.spawn([...bin, ...claudeLiveArgs(first, extra)], { cwd: first.cwd, env: first.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });

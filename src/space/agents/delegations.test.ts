@@ -171,6 +171,31 @@ describe("the run token", () => {
     }
   });
 
+  test("a delegate's turn gets a token tied to its delegation: the delegation routes refuse it, its binding names the delegation and the topic", async () => {
+    const session = sid();
+    const topic = ordersStore.addTopic("Fix the button");
+    ordersStore.patchTopic(topic.id, { sessionId: session });
+    const d = await director("wait", { session });
+    const del = (await start(d.token, { to: "engineer", brief: "wait" })).body.delegation;
+    await until(() => envs.some((e) => e.agent === "space/engineer" && e.message.startsWith(`〔Delegation #${del.id} `)));
+    const env = envs.find((e) => e.agent === "space/engineer" && e.message.startsWith(`〔Delegation #${del.id} `))!.env;
+    expect(env.SPACE_RUN_TOKEN).toMatch(/^srt_[0-9a-f]{48}$/);
+    expect(env.SPACE_API_URL).toBe("http://127.0.0.1:1");
+    const caller = tokens.resolve(env.SPACE_RUN_TOKEN!)!;
+    expect(caller).toMatchObject({ agent: "space/engineer", delegation: del.id });
+    expect(service.bindingOf(caller)).toEqual({ topicId: topic.id, delegationId: del.id, agent: "space/engineer" });
+    // The Director's own turn is bound to its topic.
+    expect(service.bindingOf(tokens.resolve(d.token)!)).toEqual({ topicId: topic.id, delegationId: null, agent: "space/director" });
+    // A delegate cannot delegate, nor read the delegations.
+    expect((await start(env.SPACE_RUN_TOKEN!, { to: "engineer", brief: "x" })).status).toBe(403);
+    expect((await call(env.SPACE_RUN_TOKEN!, "GET", "/api/delegations")).status).toBe(403);
+    runs.stop(del.to.runId!);
+    runs.stop(d.runId);
+    await until(() => view(del.id).state !== "running");
+    // Out of the way of the tests that read the first topic.
+    ordersStore.patchTopic(topic.id, { archived: true });
+  });
+
   test("the routes take a delegation only from a run token; the owner reads and stops, an app is refused", async () => {
     expect((await call(null, "POST", "/api/delegations", { to: "engineer", brief: "x" })).status).toBe(403);
     expect((await call(null, "GET", "/api/delegations")).status).toBe(200);

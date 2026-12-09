@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { ClaudeLive, claudeLiveFingerprint } from "./claude-live.ts";
+import { ClaudeLive, addDirArgs, claudeLiveFingerprint } from "./claude-live.ts";
 import { LivePool } from "./live.ts";
 import type { GatewayLink } from "../gateway/types.ts";
 import { gatewayFigures } from "../gateway/trace.ts";
@@ -364,11 +364,11 @@ export function agentArgs(run: Pick<AgentRun, "model" | "permissionMode" | "allo
 export function chatArgs(t: ChatTurn, extra: string[] = []): string[] {
   const args = ["-p", ...(t.images?.length ? ["--input-format", "stream-json"] : []), "--output-format", "stream-json", "--verbose", "--include-partial-messages"];
   if (t.model) args.push("--model", t.model);
-  if (t.sessionId) args.push("--resume", t.sessionId);
+  if (t.sessionId) args.push("--resume", t.sessionId, ...(t.fork ? ["--fork-session"] : []));
   if ((PERMISSION_MODES as readonly string[]).includes(t.permissionMode ?? "")) args.push("--permission-mode", t.permissionMode!);
   if (t.effort && (CHAT_EFFORTS as readonly string[]).includes(t.effort)) args.push("--effort", t.effort);
   if (t.systemPrompt) args.push("--append-system-prompt", t.systemPrompt);
-  if (t.allowedTools?.length) args.push("--allowedTools", t.allowedTools.join(","));
+  args.push(...addDirArgs(t));
   args.push(...extra);
   return args;
 }

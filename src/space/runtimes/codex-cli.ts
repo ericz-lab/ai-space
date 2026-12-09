@@ -329,9 +329,11 @@ export function parseCodexOutput(raw: string): { text?: string; error?: string; 
 export function codexChatArgs(turn: ChatTurn, images: string[] = []): string[] {
   const sandbox = turn.permissionMode === "bypassPermissions" ? "danger-full-access" : turn.permissionMode === "acceptEdits" ? "workspace-write" : "read-only";
   return ["exec", "--skip-git-repo-check", "--json", "--sandbox", sandbox, "-c", 'approval_policy="never"', "-c", 'web_search="live"',
+    // The turn's extra directories (its memory) are writable where the sandbox writes at all.
+    ...(sandbox === "workspace-write" ? (turn.addDirs ?? []).flatMap((d) => ["--add-dir", d]) : []),
     ...(turn.model ? ["--model", turn.model] : []),
     ...(turn.systemPrompt ? ["-c", `developer_instructions=${JSON.stringify(turn.systemPrompt)}`] : []),
-    ...(turn.sessionId ? ["resume", turn.sessionId] : []), ...images.flatMap((path) => ["--image", path]), "-"];
+    ...(turn.sessionId ? [turn.fork ? "fork" : "resume", turn.sessionId] : []), ...images.flatMap((path) => ["--image", path]), "-"];
 }
 
 /**
@@ -362,7 +364,8 @@ function codexChat(bin: string[], turn: ChatTurn, cb: ChatCallbacks): { kill: ()
         }
       }
       if (turn.allowedTools?.length) throw new Error("Codex chat does not support custom tool allow-lists");
-      let sid = turn.sessionId;
+      // A fork's session is the one `thread.started` names, never the one it copied.
+      let sid = turn.fork ? undefined : turn.sessionId;
       const result = await spawnCollect([...bin, ...codexChatArgs(turn, paths)], {
         cwd: turn.cwd, env: turn.env, stdin: turn.message, signal: controller.signal,
         onLine(line) {

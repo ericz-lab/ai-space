@@ -10,6 +10,7 @@ import { Loading } from "./States.tsx";
 import OrdersBoard from "./OrdersBoard.tsx";
 import { Composer, type ComposerProps, type ModelPick, type ToOption, optionLabel } from "./OrdersComposer.tsx";
 import { DelegationCentre, NewCentre, OrdersHead, TopicCentre, type HeadActions, type ModelsView } from "./OrdersConversation.tsx";
+import { FromIssue, IssueWatchSection } from "./OrdersIssues.tsx";
 import { GroupCentre, GroupComposer, GroupRail, NewGroupCentre } from "./OrdersGroup.tsx";
 import OrdersList from "./OrdersList.tsx";
 import OrdersRail from "./OrdersRail.tsx";
@@ -217,6 +218,8 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   const [seed, setSeed] = useState<{ text: string; at: number } | null>(null);
   const [schedulePrefill, setSchedulePrefill] = useState<{ text: string; at: number } | null>(null);
   const [renameAt, setRenameAt] = useState(0);
+  // The topic box's Goal pill opens the goal strip's form (docs/orders.md#goals).
+  const [goalEditAt, setGoalEditAt] = useState(0);
   const [boxErr, setBoxErr] = useState("");
   const [permErr, setPermErr] = useState("");
   const win = useRef<HTMLDivElement>(null);
@@ -508,6 +511,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
       permission: permPick(lead.role, lead.permission, name),
       running: run.live ? { canSteer: feats.steer, onStop: stop, stopping } : null,
       canFinish: canFinish(topic, run.live),
+      goal: topic.archived ? undefined : { on: !!topic.goal, onOpen: () => setGoalEditAt(Date.now()) },
       queued: data.orders ?? [],
       onCommand: command,
       onSent: () => { void load(); data.reload(); },
@@ -537,6 +541,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
       seed,
       inputRef: box,
       hero: true,
+      goal: true,
     };
     composer = <Composer {...props} />;
   }
@@ -564,9 +569,9 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   ) : topic && delegation ? (
     <DelegationCentre key={`d${delegation.id}`} topic={topic} d={delegation} messages={delegate.messages} unread={delegate.unread} run={delegate.run} focusAt={focusAt} onTopic={() => select({ kind: "topic", topic: topic.id })} onChanged={load} head={head} />
   ) : topic ? (
-    <TopicCentre key={`t${topic.id}`} topic={topic} messages={data.messages} imported={data.imported} orders={data.orders} known={shownDelegations} run={run} stopping={stopping} onStop={stop} err={data.err} focusAt={focusAt} head={head} composer={composer} />
+    <TopicCentre key={`t${topic.id}`} topic={topic} messages={data.messages} imported={data.imported} orders={data.orders} known={shownDelegations} run={run} stopping={stopping} onStop={stop} err={data.err} focusAt={focusAt} head={head} composer={composer} onChanged={() => { void load(); data.reload(); }} goalEditAt={goalEditAt} />
   ) : (
-    <NewCentre head={head} composer={composer} quick={quick} onQuick={setNewTo} onExample={(text) => setSeed({ text, at: Date.now() })} onSchedule={(text) => { setView("scheduled"); setSchedulePrefill({ text, at: Date.now() }); }} archivedEmpty={archived && !!list && !topics.length} />
+    <NewCentre head={head} composer={composer} quick={quick} onQuick={setNewTo} onExample={(text) => setSeed({ text, at: Date.now() })} onSchedule={(text) => { setView("scheduled"); setSchedulePrefill({ text, at: Date.now() }); }} archivedEmpty={archived && !!list && !topics.length} extra={<FromIssue onOpened={(id) => void load().then(() => select({ kind: "topic", topic: id }))} />} />
   );
 
   return (
@@ -578,7 +583,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
         railOver={railOver}
         side={<OrdersList topics={list?.topics ?? null} groups={groups} err={err} selection={sel} onSelect={select} archived={archived} onArchived={setArchived} sorting={list?.sorting ?? 0} settingsOn={showSettings} onSettings={() => setShowSettings((s) => !s)} view={view} onView={setView} seen={seen} query={query} onQuery={setQuery} searchRef={search} onRetry={() => void load()} />}
         main={main}
-        rail={hasRail && group ? <GroupRail group={group} team={members} act={(p) => void p.then(() => { gdata.setActErr(""); void load(); gdata.reload(); }).catch((e) => gdata.setActErr(String((e as Error).message || e)))} err={gdata.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} /> : hasRail && topic ? <OrdersRail topic={topic} delegations={shownDelegations} orders={data.orders} picked={delegation?.id ?? null} onPick={(id) => select({ kind: "delegation", topic: topic.id, delegation: id })} act={data.act} onChanged={load} err={data.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} modelName={team?.options.find((o) => o.value === topic.model)?.model} canFinish={canFinish(topic, run.live)} /> : null}
+        rail={hasRail && group ? <GroupRail group={group} team={members} act={(p) => void p.then(() => { gdata.setActErr(""); void load(); gdata.reload(); }).catch((e) => gdata.setActErr(String((e as Error).message || e)))} err={gdata.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} /> : hasRail && topic ? <OrdersRail topic={topic} delegations={shownDelegations} orders={data.orders} picked={delegation?.id ?? null} onPick={(id) => select({ kind: "delegation", topic: topic.id, delegation: id })} act={data.act} onChanged={load} err={data.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} modelName={team?.options.find((o) => o.value === topic.model)?.model} canFinish={canFinish(topic, run.live)} onForked={(id) => select({ kind: "topic", topic: id })} /> : null}
         overlay={help ? <ShortcutSheet onClose={() => setHelp(false)} /> : null}
       />
     </Window>
@@ -658,6 +663,7 @@ function OrdersSettings({ settings, channels, onSaved }: { settings: Settings; c
       </label>
       {err && <p className="orders-err" role="alert">{err}</p>}
       <TeamSection onSaved={onSaved} />
+      <IssueWatchSection />
     </div>
   );
 }

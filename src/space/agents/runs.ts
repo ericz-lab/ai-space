@@ -29,7 +29,7 @@ export type RunInfo = {
   id: string;
   /** `<app>/<agent>` on this space. */
   agent: string;
-  /** The session the turn resumed, if any. */
+  /** The session the turn resumed, if any; null for a new conversation and for a fork (docs/sessions.md#fork). */
   sessionId: string | null;
   /** The session the runtime reported for this turn. */
   sid: string | null;
@@ -147,8 +147,8 @@ type Live = {
   grace?: ReturnType<typeof setTimeout>;
   /** Why the run is being ended, set by `stop`; the runtime's own error is kept out of it. */
   ending?: { status: RunStatus; error: string };
-  /** Approval requests and questions the turn waits on, by request id, until they are resolved. */
-  asking: Set<string>;
+  /** Approval requests and questions the turn waits on, by request id (with the request's event line), until they are resolved. */
+  asking: Map<string, string>;
   ended: Promise<void>;
   resolveEnded: () => void;
 };
@@ -193,7 +193,8 @@ export class RunRegistry {
   /** Start a turn on `runtime`. Throws RunBusyError when the conversation already has a turn running, RunClosedError while shutting down. */
   start(spec: StartRun): RunInfo {
     if (this.closing) throw new RunClosedError("ai-space is shutting down; try again in a moment");
-    const sessionId = spec.turn.sessionId ?? null;
+    // A fork's turn is a new conversation's: the session it copies is not the one it runs on, and may run meanwhile.
+    const sessionId = spec.turn.fork ? null : spec.turn.sessionId ?? null;
     if (sessionId) {
       for (const r of this.live.values()) {
         if (r.info.status === "running" && r.info.agent === spec.agent && (r.info.sessionId === sessionId || r.info.sid === sessionId)) {
@@ -333,7 +334,16 @@ export class RunRegistry {
   /** The approval requests and questions the running run waits on, by id. */
   askingOf(id: string): string[] {
     const r = this.live.get(id);
-    return r && r.info.status === "running" ? [...r.asking] : [];
+    return r && r.info.status === "running" ? [...r.asking.keys()] : [];
+  }
+
+  /**
+   * The `approval_request` event lines the running run still waits on, oldest first: what the
+   * person is asked, for a place that answers outside the run's own stream (the inbox).
+   */
+  openRequests(id: string): string[] {
+    const r = this.live.get(id);
+    return r && r.info.status === "running" && !r.ending ? [...r.asking.values()] : [];
   }
 
   /** Answer an approval or a question the running turn is waiting on; false when the run or the request is not open. */
@@ -370,7 +380,7 @@ export class RunRegistry {
     const info: RunInfo = { id: crypto.randomUUID(), ...fields, sid: null, status: "running", error: null, startedAt: this.now(), finishedAt: null, lastSeq: 0 };
     let resolveEnded = () => {};
     const ended = new Promise<void>((r) => (resolveEnded = r));
-    const run: Live = { info, events: [], bytes: 0, listeners: new Set(), handle: { kill: () => {} }, asking: new Set(), ended, resolveEnded };
+    const run: Live = { info, events: [], bytes: 0, listeners: new Set(), handle: { kill: () => {} }, asking: new Map(), ended, resolveEnded };
     this.live.set(info.id, run);
     this.db
       .query("INSERT INTO agent_runs (id, agent, session_id, message, runtime, model, status, started_at, trigger) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?)")
@@ -501,8 +511,8 @@ export class RunRegistry {
   }
 }
 
-/** An approval request opens its id; its resolution closes it. A line that does not parse changes nothing. */
-function track(asking: Set<string>, kind: string, line: string): void {
+/** An approval request opens its id (kept with its line); its resolution closes it. A line that does not parse changes nothing. */
+function track(asking: Map<string, string>, kind: string, line: string): void {
   let id: unknown;
   try {
     id = (JSON.parse(line) as { id?: unknown }).id;
@@ -510,7 +520,7 @@ function track(asking: Set<string>, kind: string, line: string): void {
     return;
   }
   if (typeof id !== "string" || !id) return;
-  if (kind === "approval_request") asking.add(id);
+  if (kind === "approval_request") asking.set(id, line);
   else asking.delete(id);
 }
 

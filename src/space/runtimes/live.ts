@@ -57,7 +57,7 @@ export interface LiveProcess {
 /** What a turn must match to go to an existing process. */
 export function liveFingerprint(turn: ChatTurn): string {
   const env = Object.entries(turn.env ?? {}).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1));
-  return String(Bun.hash(JSON.stringify([turn.cwd, turn.systemPrompt ?? "", turn.allowedTools ?? [], env])));
+  return String(Bun.hash(JSON.stringify([turn.cwd, turn.systemPrompt ?? "", turn.allowedTools ?? [], env, ...(turn.addDirs?.length ? [turn.addDirs] : [])])));
 }
 
 /** One runtime's live processes: reuse by conversation, close when idle, close all on shutdown. */
@@ -76,7 +76,8 @@ export class LivePool {
   run(turn: ChatTurn, cb: ChatCallbacks, open: () => LiveProcess): ChatHandle {
     const fingerprint = (this.opts.fingerprint ?? liveFingerprint)(turn);
     let proc: LiveProcess | undefined;
-    if (turn.sessionId) {
+    // A fork never goes to the process of the conversation it copies: it opens one of its own.
+    if (turn.sessionId && !turn.fork) {
       for (const p of this.procs.keys()) {
         if (p.alive && !p.busy && p.sid === turn.sessionId) {
           if (p.fingerprint === fingerprint) proc = p;

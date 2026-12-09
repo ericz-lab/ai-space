@@ -5,6 +5,8 @@ import { type ModelChoice, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { reasonKey } from "./model-choices.tsx";
 import { Avatar, type MenuItem, PillMenu } from "./OrdersBits.tsx";
+import { GoalForm, emptyDraft } from "./OrdersGoal.tsx";
+import { type GoalDraft, draftBody } from "./orders-goal.ts";
 import { EFFORTS, type LeadView, type OrderView, type Permission, type SlashCommand, atMatches, atQuery, nameIn, sendWhen, slashMatches, slashQuery, slashWithText } from "./orders-rules.ts";
 
 /**
@@ -99,6 +101,13 @@ export type ComposerProps = {
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   /** The hero's box: centred and taller. */
   hero?: boolean;
+  /**
+   * The Goal pill (docs/orders.md#goals). New order (`true`): the goal's fields open in the box and go
+   * with the order, for the topic it lands in. In a topic: the pill opens the goal strip's form.
+   */
+  goal?: true | { on: boolean; onOpen: () => void };
+  /** Static renders (tests): the goal's form open with this draft. */
+  initialGoal?: GoalDraft;
   error?: string;
   /** Static renders (tests): the box's words and an open menu. */
   initialText?: string;
@@ -130,6 +139,8 @@ export function Composer(p: ComposerProps) {
   const [drag, setDrag] = useState(false);
   const [pill, setPill] = useState<PillName | null>(p.initialPill ?? null);
   const [queueNext, setQueueNext] = useState(false);
+  // The goal that goes with a new order: null when none.
+  const [goal, setGoal] = useState<GoalDraft | null>(p.initialGoal ?? null);
   // The command or member list under `/` or `@`: which line is active, and the text it was closed at.
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -191,6 +202,8 @@ export function Composer(p: ComposerProps) {
         if (p.model?.value) body.model = p.model.value;
         if (p.mode?.value) body.mode = p.mode.value;
         if (p.effort?.value) body.effort = p.effort.value;
+        // A goal with both fields empty was opened and left: nothing goes. Anything else is the server's to check.
+        if (goal && (goal.text.trim() || goal.doneWhen.trim())) body.goal = draftBody(goal);
       }
       if (when === "queue") body.when = "queue";
       const d = await sendJson<{ order: OrderView }>("POST", "/api/orders", body);
@@ -198,6 +211,7 @@ export function Composer(p: ComposerProps) {
       setImage(null);
       setErr("");
       setQueueNext(false);
+      setGoal(null);
       p.onSent(d.order.topic);
     } catch (e) {
       setErr(String((e as Error).message || e));
@@ -344,6 +358,7 @@ export function Composer(p: ComposerProps) {
             </span>
           </div>
         )}
+        {goal && p.goal === true && !inTopic && <GoalForm compact draft={goal} onChange={setGoal} />}
         {listOpen && (
           <div className="orders-slash" role="listbox" aria-label={slash !== null ? t("orders.cmd.title") : t("orders.to")}>
             {slash !== null
@@ -393,6 +408,18 @@ export function Composer(p: ComposerProps) {
             {modelPill}
             {effortPill}
             {permPill}
+            {p.goal === true && !inTopic && (
+              <button type="button" className={`orders-pill orders-pill-goal${goal ? " lit" : ""}`} aria-pressed={!!goal} title={goal ? t("orders.goal.remove") : t("orders.goal.add")} onClick={() => setGoal(goal ? null : emptyDraft())}>
+                <Glyph name="goal" size={13} />
+                <span className="orders-pill-text">{t(goal ? "orders.goal.pillOn" : "orders.goal")}</span>
+              </button>
+            )}
+            {p.goal && p.goal !== true && (
+              <button type="button" className={`orders-pill orders-pill-goal${p.goal.on ? " lit" : ""}`} title={p.goal.on ? t("orders.goal.edit") : t("orders.goal.add")} onClick={(p.goal as { onOpen: () => void }).onOpen}>
+                <Glyph name="goal" size={13} />
+                <span className="orders-pill-text">{t(p.goal.on ? "orders.goal.pillOn" : "orders.goal")}</span>
+              </button>
+            )}
             {queueNext && (
               <button type="button" className="orders-pill lit" title={t("orders.queue.nextOff")} onClick={() => setQueueNext(false)}>
                 <Glyph name="queue" size={13} />

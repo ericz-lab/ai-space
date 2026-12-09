@@ -173,7 +173,7 @@ Tests sit next to the code they test and are named `*.test.ts`.
 - `args.ts` (hand-written flag parser)
 - `client.ts` (URL and token resolution, fetch, JSON and SSE readers)
 - `output.ts` (tables, relative times, formatters)
-- `common.ts` (task lookup, schedule text, JSON bodies, confirmations), one file per noun (`status.ts`, `app.ts` with `newapp.ts` and `deploy.ts`, `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `peer.ts`, `delegate.ts` (`space delegate`, from a Director turn), `orders.ts` (`space orders import`, `space orders schedule`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults`, `service.ts` for `service` (ai-space's own background service), `upgrade`, `uninstall` and `open`, `completion.ts`)
+- `common.ts` (task lookup, schedule text, JSON bodies, confirmations), one file per noun (`status.ts`, `app.ts` with `newapp.ts` and `deploy.ts`, `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `peer.ts`, `delegate.ts` (`space delegate`, from a Director turn), `worktree.ts` (`space worktree`, docs/worktrees.md), `orders.ts` (`space orders import`, `space orders schedule`) with `orders-issues.ts` (`space orders from-issue`, `space orders issues`) and `orders-goal.ts` (`space orders give`, `space orders goal`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults`, `service.ts` for `service` (ai-space's own background service), `upgrade`, `uninstall` and `open`, `completion.ts`)
 - `testing.ts` (the scripted-fetch runner the tests use); `testing-golden.ts` (golden transcripts: a verb's whole body run against a scripted Server, compared with `__golden__/<noun>.txt`, docs/testing.md#golden-files).
 - `__golden__/` holds those transcripts, one file per noun's test (`router.txt`, `catalog.txt`, `backup.txt`, `model.txt`, `task.txt`, `app.txt`), and the files `app new` writes (`newapp-space.yaml`, `newapp-files.txt`).
 
@@ -207,15 +207,22 @@ Chat with agents:
 
 - `runtime.ts` (a run's events as SSE)
 - `runs.ts` (chat turns as background runs: event buffer with sequence numbers, `agent_runs` in space.db, stop, timeout, shutdown)
-- `sessions.ts` (recent sessions, retained skill-intent context, sessions exempt from the retention)
+- `sessions.ts` (recent sessions, retained skill-intent context, sessions exempt from the retention, a fork's parent; docs/sessions.md)
+- `search.ts` (the full-text index of every agent's sessions: `session_messages` and its FTS5 table, fed as turns end and backfilled once; docs/sessions.md#search)
 - `skill-context.ts` (bounded app-owned skill loading)
 - `cards.ts` (chat cards: card lines out of tool results, checked, the tokens of their actions; docs/chat-cards.md)
 - `delegations.ts` (delegation, docs/orders.md#delegation: `delegations` and `delegation_notes`, the run tokens, start, say, stop, following the delegate here or on another machine, result delivery, restart)
 - `delegations-remote.ts` (what delegation needs of the peers, a run's event stream read)
-- `delegations-api.ts` (`/api/delegations*`)
+- `delegations-api.ts` (`/api/delegations*`, races included)
 - `delegation-view.ts` (the shapes and labels the web shares)
-- `api.ts` (HTTP routes, the space agent and the built-in agents' identities)
+- `races.ts` (a race, docs/orders.md#race: `delegation_races`, the model check, one racer per model with its lane, the one message once all ended, stop, pick, restart) with `race-view.ts` (the shapes the web shares)
+- `inbox-reply.ts` (a chat session as an inbox reply target: a reply is a message in it, its turn's approvals answered from the thread; docs/notify.md#replying-from-the-inbox)
+- `api.ts` (HTTP routes, the space agent and the built-in agents' identities, which of them keep memory)
+- `memory.ts` (an agent's memory, docs/app-spec.md#memory: the directory of a scope, the prompt section with the capped index, the guarded file reads and writes)
+- `memory-api.ts` (`/api/memory*`)
 - `testing-chat.ts` (the claude CLI stand-ins the agents tests run).
+
+`space memory` is `src/cli/memory.ts`; Settings › Memory is `src/web/MemorySettings.tsx`.
 
 ### src/space/auth/
 
@@ -350,11 +357,12 @@ Model calls for apps and agent tasks:
 - `peer-runs.ts` (calls another space forwarded under a ref: kept through a dropped link and attached to again)
 - `service.ts` (model resolution: a runtime's model, or a model gateway model called directly with no runtime; concurrency cap, the fallback chain and its trace, recording)
 - `failure.ts` (a failed call's cause and how long its cell rests)
+- `budgets.ts` (daily budgets per app and for the Space: their table, the local day in a budget's zone, today's use from the ledger, the check before a call) with `budgets-api.ts` (their routes)
 - `api.ts` (HTTP routes)
 - `tasks.ts` (scheduler hook for agent runs)
 - `import.ts` (an app's own history)
 - `preferences.ts` (the space's default model)
-- `health.ts` (the status table's cells: token-free sign-in and version probes, rests by cause from call errors, the agent CLIs found on each machine, which choices that leaves)
+- `health.ts` (the status table's cells: token-free sign-in and version probes, rests by cause from call errors, each cell's last credit, quota or rate limit, the agent CLIs found on each machine, which choices that leaves)
 - `machines.ts` (the table across machines and peers, which cells are used)
 - `inventory.ts` (the agent CLIs by machine: `/api/model/inventory`, re-probing, adding a CLI found here to `runtimes.yaml`)
 - `app-models.ts` (the manifest's `model:` section, per-app and per-tag panel overrides, the layer order a call without a model resolves through)
@@ -375,7 +383,8 @@ Chat notifications:
 - `engine.ts` (outbox, workers, retries, dedup, caps)
 - `api.ts` (HTTP routes)
 - `tasks.ts` (scheduler hook)
-- `inbox.ts` (the panel's inbox: threads by app and key, read and done state, apps set to alerts only)
+- `inbox.ts` (the panel's inbox: threads by app and key, read and done state, apps set to alerts only, what was sent from a thread)
+- `reply.ts` (a notification's reply target and actions, their checks, the port a kind of target is handed to; docs/notify.md#replying-from-the-inbox)
 - `testing.ts` (scripted fetch for tests).
 
 Design notes in `docs/notify.md`.
@@ -388,10 +397,13 @@ Orders for the built-in Director and the command desk (docs/orders.md, phases 1,
 - `store.ts` (bun:sqlite: `order_topics` with each topic's lead, mode and effort, `orders` with the queue flag, the screenshot files, the settings in `panel_kv`, import keys, `order_transcripts`)
 - `schedules.ts` (`order_schedules`: scheduled orders, their strict schedule checks, a run's topic title, the proposal's prompt and answer)
 - `sort.ts` (the topic decision: prompt, answer, fallback)
+- `goals.ts` (a topic's goal, docs/orders.md#goals: `order_goals` and `order_goal_checks`, the check's prompt and verdict, the loop that starts a round, its restart)
 - `prompt.ts` (`space/director`'s prompt with the team's roster and delegation, `space/engineer`'s prompt, an order's turn message, a member lead's plain one)
 - `status.ts` (the reply's status line, a last line that asks)
 - `service.ts` (submit, sorting, a topic's lead, turns through the chat route with plan mode and effort, steering and the queue, state, events, notification, the schedules' ticker and proposal)
+- `inbox.ts` (a topic as an inbox reply target: a reply is an order in it, its approvals and questions answered from the thread)
 - `import.ts` (`space orders import decree|hive`: the old path's history from a copy of the apps' db, only added)
+- `issues.ts` (a GitHub issue's reference, `gh` as the platform runs it and its states, the order's text with the issue fenced as quoted material), `issue-watch.ts` (a topic from an issue, the watcher of labelled issues, `order_issue_watches` and `order_issue_seen`), `issues-api.ts` (`/api/orders/from-issue`, `/api/orders/issues*`)
 - `api.ts` (`/api/orders*` with `/api/orders/schedules*`, the capture handler).
 
 ### src/space/packages/
@@ -644,6 +656,19 @@ How often apps, agents and the panel's windows are opened and for how long (docs
 - `api.ts` (`/api/panel/usage/open`, `/api/usage`, `/api/panel/usage/device`, `/api/panel/usage/device/open`, `/api/usage/devices`, `/_space/usage.js`, `/_space/usage/beat` with the router's `X-Space-App`)
 - `script.ts` (the page's heartbeat script).
 
+### src/space/worktrees/
+
+The git worktree of a piece of work, made and recorded by the platform (docs/worktrees.md):
+
+- `store.ts` (bun:sqlite: `worktrees`, one row per worktree made, kept after it is removed)
+- `git.ts` (git run without a shell or a prompt, with a time limit)
+- `service.ts` (the main checkout, the fetched base, the name and path, `git worktree add`, status: ahead, behind, dirty, merged; remove with the dirty check; the sweep)
+- `api.ts` (`/api/worktrees*`: the owner, or a turn's run token bound to its topic and delegation)
+- `diff.ts` (a worktree's diff against its base: committed, uncommitted and untracked, files and hunks with both line numbers, binary and large files named only, the size caps; excerpts of a line range)
+- `comments.ts` (bun:sqlite: `worktree_comments`, drafts on lines of the diff with the hunk's text; the one message every draft is sent as)
+- `changes-api.ts` (`/api/worktrees/:id/diff` and `…/comments*`)
+- `race-stats.ts` (a racer's worktrees with their diff counted, for a race; docs/orders.md#race).
+
 ## src/space/: single files
 
 ### src/space/auth.ts
@@ -754,9 +779,11 @@ The web UI, bundled by Bun's HTML import:
 - `run-follow.ts` (a run's event stream read and followed, answers posted)
 - `ChatToolRow.tsx` (a tool call as one line with its glyph, opening to its input and output)
 - `chat-request.ts` (captures runtime/model and permissions for each queued turn)
+- `ChatSearch.tsx`, `chat-search.ts` (the chat's search box over every agent's sessions and its marked snippets; docs/sessions.md#search)
 - `Tasks.tsx` (scheduled tasks panel with per-task runtime/tier selection)
 - `Events.tsx` (the bus: catalogue, recent events and their deliveries)
 - `Inbox.tsx` (every app's notifications as threads, read and done, apps set to alerts only)
+- `InboxThread.tsx` (an opened thread's reply target, its approvals and questions, what was sent and the reply box; the declared actions)
 - `Pages.tsx` (the W-Pages window: frames W-Pages' own view at `/pages/` with the panel's language, scheme and accent)
 - `pages/` (W-Pages' view, the app's DOM page moved: `index.html`, `app.ts`, `threads.ts`, `ui.ts`, `i18n.ts` with its own dictionaries, `styles.css` on Space Tiles; `kinds/<kind>/` each kind's viewer and public page, `shared/` the frames and canvas they share)
 - `Orders.tsx` (the Orders window, an agent command desk: what is open, the data it reads, the frame of three columns, the keys, the settings and the Team)
@@ -766,9 +793,15 @@ The web UI, bundled by Bun's HTML import:
 - `OrdersBits.tsx` (the status glyph, monogram, lead chip and the pill menu)
 - `OrdersBoard.tsx` (the board: team strip and Needs you / Working / Done columns)
 - `OrdersSchedules.tsx` (scheduled orders: proposal, form, list)
+- `OrdersGoal.tsx` (a topic's goal: the band, its form, a round in the conversation)
 - `OrdersRail.tsx` (its right rail: folding cards for the delegations, the orders and the topic)
+- `OrdersWorktrees.tsx` (a topic's worktrees as a chip row under its title bar)
+- `OrdersIssues.tsx` (a topic's GitHub issue as a link, New order's "From a GitHub issue" line, the watched repositories in Settings)
+- `OrdersChanges.tsx` (a worktree's Changes, opened from its chip: files, hunks with line numbers, comments on lines, Send to agent) with `changes-rules.ts` (its rules without React: selection, the range sent, where a comment is drawn)
+- `OrdersRace.tsx` (a topic's race: a row per racer, the racers' Changes, the files side by side, Pick) with `race-rules.ts` (its rules without React)
 - `orders-rules.ts` (its rules without React: grouping, unread, search, row lines, the lead's runtime, the commands, the board's cards, what opens first)
 - `orders-schedule.ts` (a schedule's presets, zones and words)
+- `orders-goal.ts` (a goal's view, draft and a round's words read back)
 - `Desktop.tsx` (the Remote Desktop window: another machine's screen; its data, requests and player) with `DesktopViews.tsx` (what it draws, props only: the home's machine cards and recent sessions, a session's stage, toolbar, menus and cards)
 - `desktop-icons.tsx` (its line icons and the systems' glyphs)
 - `desktop-rules.ts` (its rules without the DOM: a machine's state, end reasons, the recent list, the ⌘ mapping, the picture's size, the choices kept per machine)
@@ -781,6 +814,7 @@ The web UI, bundled by Bun's HTML import:
 - `GatewaySettings.tsx` (Settings → Gateway: the built-in model gateway's providers, keys, models, test, groups, tiers and runtimes, and magpie)
 - `model-choices.tsx` (how every model picker shows a greyed or no longer offered choice)
 - `call-trace.ts` (a model call's fallback and trace as text, without React)
+- `UsageBudgets.tsx` (Model usage's daily budgets, with their form, and each runtime's limits) with `usage-format.ts` (its figures as text and the form's token count, without React)
 - `Activity.tsx` (App usage: opens and time in use)
 - `PetField.tsx` (pet picker)
 - `Pet.tsx` (desk pet; the bundled pets, Claude at present)

@@ -154,6 +154,8 @@ export class NotifyService {
       text: input.text,
       ...(input.url ? { url: input.url } : {}),
       ...(input.key ? { key: input.key } : {}),
+      ...(input.reply ? { reply: input.reply } : {}),
+      ...(input.actions?.length ? { actions: input.actions } : {}),
       createdAt: now,
     };
 

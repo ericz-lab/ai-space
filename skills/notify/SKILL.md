@@ -42,6 +42,8 @@ Without `SPACE_APP_TOKEN` (an operator session), pass the operator token from `S
 | `image` | `{ "url": "https://…" }` or `{ "data": "<base64>", "type": "image/png" }` (5 MB max). Channels that cannot upload get the text and a note. |
 | `channels` | Channel names from the app's `notify.channels`. Default: the app's default channel. |
 | `key` + `window` | Dedup: a second notification with the same key inside the window (default `10m`) is recorded, not sent. Use a stable key for recurring alerts (`"key": "feed-stalled"`). |
+| `reply` | When you ask the person something and want the answer back in your conversation: `{ "agent": "<your app>/<your agent>", "session": "<your session id>" }`. The person's reply in the panel's inbox arrives as a message in that session. Only your app's own agents. |
+| `actions` | Up to three buttons in the inbox: `[{ "id": "skip", "label": "Skip them", "zh": "跳过", "reply": "Skip the files." }]`. With `reply`, the button sends that text as the reply (needs `reply` above); without, the press is published as the event `space/inbox.action` for the app. |
 
 ## Rules
 

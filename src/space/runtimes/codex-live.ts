@@ -21,10 +21,11 @@ import { clipOutput } from "./tool-text.ts";
 type Sandbox = { mode: "read-only" | "workspace-write" | "danger-full-access"; policy: Record<string, unknown> };
 
 /** The panel's tier as Codex's approval policy and sandbox. */
-export function codexLivePolicy(permissionMode: string | undefined): { approvalPolicy: "on-request" | "never"; sandbox: Sandbox } {
+export function codexLivePolicy(permissionMode: string | undefined, addDirs: string[] = []): { approvalPolicy: "on-request" | "never"; sandbox: Sandbox } {
   if (permissionMode === "bypassPermissions") return { approvalPolicy: "never", sandbox: { mode: "danger-full-access", policy: { type: "dangerFullAccess" } } };
   if (permissionMode === "acceptEdits") {
-    return { approvalPolicy: "on-request", sandbox: { mode: "workspace-write", policy: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false } } };
+    // The turn's extra directories (its memory) join the workspace as writable roots.
+    return { approvalPolicy: "on-request", sandbox: { mode: "workspace-write", policy: { type: "workspaceWrite", writableRoots: [...addDirs], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false } } };
   }
   const readOnly = { mode: "read-only" as const, policy: { type: "readOnly", networkAccess: false } };
   // Plan mode reads and answers; nothing to approve.
@@ -70,7 +71,7 @@ export class CodexLive implements LiveProcess {
 
   constructor(bin: string[], private readonly first: ChatTurn) {
     this.fingerprint = liveFingerprint(first);
-    this.sid = first.sessionId ?? null;
+    this.sid = first.fork ? null : first.sessionId ?? null;
     this.proc = Bun.spawn([...bin, ...CODEX_LIVE_ARGS], { cwd: first.cwd, env: first.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     const proc = this.proc;
     this.stderr = tail(proc.stderr);
@@ -101,7 +102,7 @@ export class CodexLive implements LiveProcess {
       cb.onSession?.(threadId);
       cb.onEvent(JSON.stringify({ type: "system", subtype: "init", session_id: threadId, model: turn.model ?? "codex" }));
       if (t.stopping) return this.endTurn("stopped");
-      const { approvalPolicy, sandbox } = codexLivePolicy(turn.permissionMode);
+      const { approvalPolicy, sandbox } = codexLivePolicy(turn.permissionMode, turn.addDirs);
       const result = await this.call("turn/start", {
         threadId,
         input: await this.input(turn),
@@ -174,12 +175,12 @@ export class CodexLive implements LiveProcess {
 
   // ------------------------------------------------------------------ protocol
 
-  /** Handshake, then the conversation's thread: resumed when the turn names one, else a new one. */
+  /** Handshake, then the conversation's thread: resumed (or forked) when the turn names one, else a new one. */
   private async open(): Promise<string> {
     await this.call("initialize", { clientInfo: { name: "ai_space", title: "ai-space", version: "1.0" } });
     this.write({ method: "initialized", params: {} });
     const t = this.first;
-    const { approvalPolicy, sandbox } = codexLivePolicy(t.permissionMode);
+    const { approvalPolicy, sandbox } = codexLivePolicy(t.permissionMode, t.addDirs);
     const params = {
       cwd: t.cwd,
       approvalPolicy,
@@ -187,7 +188,7 @@ export class CodexLive implements LiveProcess {
       ...(t.model ? { model: t.model } : {}),
       ...(t.systemPrompt ? { developerInstructions: t.systemPrompt } : {}),
     };
-    const result = t.sessionId ? await this.call("thread/resume", { threadId: t.sessionId, ...params }) : await this.call("thread/start", params);
+    const result = t.sessionId ? await this.call(t.fork ? "thread/fork" : "thread/resume", { threadId: t.sessionId, ...params }) : await this.call("thread/start", params);
     const id = (result.thread as { id?: string } | undefined)?.id;
     if (!id) throw new Error("Codex did not name the thread");
     return id;

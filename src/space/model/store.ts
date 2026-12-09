@@ -368,6 +368,40 @@ export class ModelStore {
     return value;
   }
 
+  /**
+   * What the calls in `[since, until)` spent, for a budget (budgets.ts): all four token kinds and the
+   * cost as the usage window counts them, for one app or, without one, every app. Imported history is
+   * not spending of that day and is left out.
+   */
+  spent(since: number, until: number, app?: string): { tokens: number; costUsd: number; calls: number } {
+    const r = this.db
+      .query<TotalsRow, (string | number)[]>(`SELECT ${totalsSql()} FROM model_calls WHERE started_at >= ? AND started_at < ? AND origin != 'import'${app !== undefined ? " AND app = ?" : ""}`)
+      .get(...[since, until, ...(app !== undefined ? [app] : [])]);
+    const t = totalsOf(r);
+    return { tokens: t.tokens, costUsd: t.costUsd, calls: t.calls };
+  }
+
+  /**
+   * The failures of the last `days` that a runtime's account or plan caused (credit, quota, rate),
+   * newest first, as the rows and their traces recorded them: each failed try of a trace, or the
+   * row's own error when it ran one try. RuntimeHealth seeds each cell's last limit from them at boot.
+   */
+  limitFailures(since: number, limit = 2000): { machine: string; runtime: string; at: number; error: string }[] {
+    const rows = this.db
+      .query<{ machine: string | null; runtime: string | null; status: string; error: string | null; started_at: number; trace: string | null }, [number, number]>(
+        "SELECT machine, runtime, status, error, started_at, trace FROM model_calls WHERE started_at >= ? AND origin != 'import' AND (status = 'error' OR trace IS NOT NULL) ORDER BY started_at DESC, id DESC LIMIT ?",
+      )
+      .all(since, limit);
+    const out: { machine: string; runtime: string; at: number; error: string }[] = [];
+    for (const r of rows) {
+      const trace = r.trace ? traceOf(r.trace).trace : undefined;
+      if (trace) {
+        for (const t of trace.tries) if (!t.ok && t.runtime && t.error && (t.kind === "credit" || t.kind === "quota" || t.kind === "rate")) out.push({ machine: t.machine ?? "", runtime: t.runtime, at: r.started_at, error: t.error });
+      } else if (r.status === "error" && r.runtime && r.error) out.push({ machine: r.machine ?? "", runtime: r.runtime, at: r.started_at, error: r.error });
+    }
+    return out;
+  }
+
   /** Tags an app's calls used since a point in time, for the panel's per-tag model rows. */
   tags(app: string, since: number): string[] {
     return this.db.query<{ tag: string }, [string, number]>("SELECT DISTINCT tag FROM model_calls WHERE app = ? AND started_at >= ? ORDER BY tag").all(app, since).map((r) => r.tag);

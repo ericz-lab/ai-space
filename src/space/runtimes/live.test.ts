@@ -141,6 +141,26 @@ for (const which of ["claude", "codex"] as const) {
       expect(pidOf(other)).not.toBe(pidOf(first)!);
     });
 
+    test("a fork runs on a new session in a process of its own; the conversation it copied goes on in its own", async () => {
+      const rt = make(which);
+      const first = turn(rt, { message: "one" });
+      await first.done;
+      const fork = turn(rt, { message: "two", sessionId: first.sid, fork: true });
+      await fork.done;
+      expect(fork.error).toBeNull();
+      expect(fork.sid).toBe(`${first.sid}-fork`);
+      expect(pidOf(fork)).not.toBe(pidOf(first)!);
+      const again = turn(rt, { message: "three", sessionId: first.sid });
+      await again.done;
+      expect(again.sid).toBe(first.sid!);
+      expect(pidOf(again)).toBe(pidOf(first)!);
+      // The fork's next turn resumes the fork, in the fork's process.
+      const forkAgain = turn(rt, { message: "four", sessionId: fork.sid });
+      await forkAgain.done;
+      expect(forkAgain.sid).toBe(fork.sid!);
+      expect(pidOf(forkAgain)).toBe(pidOf(fork)!);
+    });
+
     test("a different agent identity never reuses the conversation's process", async () => {
       const rt = make(which);
       const first = turn(rt, { message: "one", systemPrompt: "agent A" });
@@ -175,9 +195,12 @@ test("Claude Code live arguments: approvals and questions over stdio, the tier a
   expect(args).toEqual(expect.arrayContaining(["--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--replay-user-messages"]));
   expect(args.slice(args.indexOf("--permission-mode"), args.indexOf("--permission-mode") + 2)).toEqual(["--permission-mode", "default"]);
   expect(args).toContain("--resume");
+  expect(args).not.toContain("--fork-session");
   expect(args).not.toContain("--disallowedTools");
   expect(args.at(-1)).toBe("--extra");
   expect(claudeLiveArgs({ message: "x", cwd: "/", permissionMode: "acceptEdits" })).toContain("acceptEdits");
+  const fork = claudeLiveArgs({ message: "x", cwd: "/", sessionId: "s1", fork: true });
+  expect(fork.slice(fork.indexOf("--resume"), fork.indexOf("--resume") + 3)).toEqual(["--resume", "s1", "--fork-session"]);
 });
 
 test("Claude Code live chat starts at the turn's effort and restarts the conversation's process when it changes", async () => {
@@ -219,4 +242,17 @@ test("readLines rejects a line over the limit, ended or not, and reads the rest"
   await expect(readLines(stream("ok\n", "x".repeat(6)), () => {}, 5)).rejects.toThrow(lineTooLong(5));
   // A long line that arrives with its newline in the same chunk is caught too.
   await expect(readLines(stream("x".repeat(6) + "\nok\n"), () => {}, 5)).rejects.toThrow(lineTooLong(5));
+});
+
+test("a turn's extra directories (its memory): Claude Code mounts them and may edit there; Codex writes them only in its edit sandbox", () => {
+  const turn: ChatTurn = { message: "hi", cwd: "/w/apps/notes", addDirs: ["/w/memory"], allowedTools: ["Read"] };
+  const args = claudeLiveArgs(turn);
+  expect(args.slice(args.indexOf("--add-dir"), args.indexOf("--add-dir") + 2)).toEqual(["--add-dir", "/w/memory"]);
+  expect(args[args.indexOf("--allowedTools") + 1]).toBe("Read,Edit(//w/memory/**)");
+  // A path the rule syntax cannot hold is mounted without a rule; no list is passed when nothing is in it.
+  const odd = claudeLiveArgs({ message: "hi", cwd: "/w", addDirs: ["/w/my memory"] });
+  expect(odd).toContain("/w/my memory");
+  expect(odd).not.toContain("--allowedTools");
+  expect(codexLivePolicy("acceptEdits", ["/w/memory"]).sandbox.policy).toMatchObject({ writableRoots: ["/w/memory"] });
+  expect(codexLivePolicy(undefined, ["/w/memory"]).sandbox.mode).toBe("read-only");
 });

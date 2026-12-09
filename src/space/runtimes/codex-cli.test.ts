@@ -247,6 +247,19 @@ describe("Codex chat", () => {
     }
   });
 
+  test("makes the turn's extra directories writable only in the edit sandbox", () => {
+    const at = (permissionMode?: string) => codexChatArgs({ ...turn({ permissionMode }), addDirs: ["/w/memory"] });
+    const edit = at("acceptEdits");
+    expect(edit.slice(edit.indexOf("--add-dir"), edit.indexOf("--add-dir") + 2)).toEqual(["--add-dir", "/w/memory"]);
+    expect(at()).not.toContain("--add-dir");
+    expect(at("bypassPermissions")).not.toContain("--add-dir");
+  });
+
+  test("a fork names the session to copy with `exec fork` instead of `exec resume`", () => {
+    const sessionId = "c0de0001-0000-4000-8000-000000000000";
+    expect(codexChatArgs(turn({ sessionId, fork: true })).slice(-3)).toEqual(["fork", sessionId, "-"]);
+  });
+
   test("surfaces crashes, invalid streams, auth failures, partial output and cancellation", async () => {
     for (const mode of ["exit", "malformed", "error", "partial", "hang"]) expect((await run(mode)).error).toBeTruthy();
     expect((await run("ok", { allowedTools: ["Read"] })).error).toContain("allow-lists");

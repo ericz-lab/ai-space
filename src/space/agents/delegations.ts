@@ -1,8 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { array, decode, decodeValue, fields, fieldsOrNull, lenient, nullable, object, string, unknown } from "../decode.ts";
 import { finalText } from "../feedback/prompt.ts";
-import { PERMISSION_MODE, type TeamPermission, type TeamStore, delegable } from "../team/store.ts";
-import { DELEGATION_STATES, type DelegationNoteView, type DelegationState, type DelegationView, ENDED_STATES, type NoteKind, delegationLabel, resultHeader } from "./delegation-view.ts";
+import { PERMISSION_MODE, type TeamMember, type TeamPermission, type TeamStore, delegable } from "../team/store.ts";
+import { DELEGATION_STATES, type DelegationNoteView, type DelegationState, type DelegationView, ENDED_STATES, type NoteKind, delegationLabel, raceLabel, resultHeader } from "./delegation-view.ts";
 import type { ChatImage } from "./images.ts";
 import { type RemoteMachines, peerAgentPath, readRunEvents, splitDelegate } from "./delegations-remote.ts";
 import { RunStateError, type RunRegistry } from "./runs.ts";
@@ -34,7 +34,8 @@ const stepLine = object({ type: lenient(string), title: unknown, tool: unknown, 
  *   a note is `read_at`, when the delegate's run reports it read the message (its `steer` event).
  * - **Run token**: `SPACE_RUN_TOKEN` in the environment of a turn of an agent that may delegate
  *   (today only `space/director`), tied to that run and so to its agent and session; it lives as
- *   long as the run. A delegated run gets none.
+ *   long as the run. A delegated run on this machine gets one tied to its delegation, which the
+ *   delegation routes refuse: it reaches only the worktree routes (docs/worktrees.md#who-may-call).
  * - **Result**: when the delegated run ends, its result goes to the delegator's session: added to
  *   the running turn there (`steer`), else a new turn with the trigger `delegation`. At most
  *   `MAX_RESULT_TURNS` such turns in a row without a turn of the person's; past that the result is
@@ -93,7 +94,9 @@ CREATE TABLE IF NOT EXISTS delegations (
   created_at   INTEGER NOT NULL,
   ended_at     INTEGER,
   to_seq       INTEGER NOT NULL DEFAULT 0,
-  unreachable_since INTEGER
+  unreachable_since INTEGER,
+  race_id      INTEGER,
+  model        TEXT
 );
 CREATE INDEX IF NOT EXISTS delegations_from ON delegations(from_agent, from_session, id);
 CREATE TABLE IF NOT EXISTS delegation_notes (
@@ -113,6 +116,8 @@ CREATE TABLE IF NOT EXISTS delegation_notes (
 const ADDED: [column: string, decl: string][] = [
   ["to_seq", "INTEGER NOT NULL DEFAULT 0"],
   ["unreachable_since", "INTEGER"],
+  ["race_id", "INTEGER"],
+  ["model", "TEXT"],
 ];
 
 export type Delegation = {
@@ -130,13 +135,18 @@ export type Delegation = {
   permission: TeamPermission;
   orderId: number | null;
   continued: number | null;
-  delivered: "steered" | "turn" | "held" | "skipped" | null;
+  /** `race`: a racer's result, delivered with its race's (docs/orders.md#race). */
+  delivered: "steered" | "turn" | "held" | "skipped" | "race" | null;
   createdAt: number;
   endedAt: number | null;
   /** A delegate on another machine: the last event of its run whose effect (a message read) is recorded. */
   toSeq: number;
   /** A delegate on another machine: since when its machine does not answer; null while it does. */
   unreachableSince: number | null;
+  /** A racer: the race it runs in (`delegation_races`). */
+  raceId: number | null;
+  /** The model it was started on when one was given (a racer's), else null: the member's. */
+  model: string | null;
 };
 
 export type DelegationNote = { delegationId: number; seq: number; at: number; kind: NoteKind; text: string; taken: boolean | null; readAt: number | null; reason: string | null };
@@ -161,6 +171,8 @@ type Row = {
   ended_at: number | null;
   to_seq: number;
   unreachable_since: number | null;
+  race_id: number | null;
+  model: string | null;
 };
 type NoteRow = { delegation_id: number; seq: number; at: number; kind: string; text: string; taken: number | null; read_at: number | null; reason: string | null };
 
@@ -175,12 +187,12 @@ export class DelegationStore {
   }
 
   /** `toAgent` is the agent on its machine (`<app>/<agent>`); `toMachine` the peer it runs on, empty for this Space. */
-  create(d: Pick<Delegation, "fromAgent" | "fromSession" | "fromRun" | "toAgent" | "toRole" | "toTitle" | "permission" | "orderId" | "continued"> & { toMachine?: string }, brief: string): Delegation {
+  create(d: Pick<Delegation, "fromAgent" | "fromSession" | "fromRun" | "toAgent" | "toRole" | "toTitle" | "permission" | "orderId" | "continued"> & { toMachine?: string; raceId?: number | null; model?: string | null }, brief: string): Delegation {
     const at = this.now();
     const id = this.db.transaction(() => {
       const r = this.db
-        .query("INSERT INTO delegations (from_agent, from_session, from_run, to_agent, to_role, to_title, to_machine, state, permission, order_id, continued, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)")
-        .run(d.fromAgent, d.fromSession, d.fromRun, d.toAgent, d.toRole, d.toTitle, d.toMachine ?? "", d.permission, d.orderId, d.continued, at);
+        .query("INSERT INTO delegations (from_agent, from_session, from_run, to_agent, to_role, to_title, to_machine, state, permission, order_id, continued, created_at, race_id, model) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)")
+        .run(d.fromAgent, d.fromSession, d.fromRun, d.toAgent, d.toRole, d.toTitle, d.toMachine ?? "", d.permission, d.orderId, d.continued, at, d.raceId ?? null, d.model ?? null);
       const id = Number(r.lastInsertRowid);
       this.db.query("INSERT INTO delegation_notes (delegation_id, seq, at, kind, text) VALUES (?, 1, ?, 'brief', ?)").run(id, at, brief);
       return id;
@@ -199,6 +211,11 @@ export class DelegationStore {
       ? this.db.query<Row, [string, string]>("SELECT * FROM delegations WHERE from_agent = ? AND from_session = ? ORDER BY id").all(agent, session)
       : this.db.query<Row, [string]>("SELECT * FROM delegations WHERE from_session = ? ORDER BY id").all(session);
     return rows.map(delegationOf);
+  }
+
+  /** A race's racers, in lane order. */
+  ofRace(raceId: number): Delegation[] {
+    return this.db.query<Row, [number]>("SELECT * FROM delegations WHERE race_id = ? ORDER BY id").all(raceId).map(delegationOf);
   }
 
   /** The delegations not ended, and the ended ones whose result was never handled (a restart in between). */
@@ -264,11 +281,13 @@ function delegationOf(r: Row): Delegation {
     permission: r.permission === "edit" || r.permission === "full" ? r.permission : "ask",
     orderId: r.order_id,
     continued: r.continued,
-    delivered: (["steered", "turn", "held", "skipped"] as const).find((x) => x === r.delivered) ?? null,
+    delivered: (["steered", "turn", "held", "skipped", "race"] as const).find((x) => x === r.delivered) ?? null,
     createdAt: r.created_at,
     endedAt: r.ended_at,
     toSeq: r.to_seq ?? 0,
     unreachableSince: r.unreachable_since ?? null,
+    raceId: r.race_id ?? null,
+    model: r.model ?? null,
   };
 }
 
@@ -278,8 +297,8 @@ function noteOf(r: NoteRow): DelegationNote {
 
 // ---------------------------------------------------------------------------- run tokens
 
-/** Who a run token belongs to: the run of an agent that may delegate. */
-export type RunCaller = { agent: string; runId: string };
+/** Who a run token belongs to: the run of an agent that may delegate, or a delegate's run (`delegation`). */
+export type RunCaller = { agent: string; runId: string; delegation?: number };
 
 /**
  * The run tokens (docs/orders.md#who-may-call): a random secret per turn of a delegating agent,
@@ -287,15 +306,19 @@ export type RunCaller = { agent: string; runId: string };
  * the run ends. Kept in memory only: a restart ends every run.
  */
 export class RunTokens {
-  private readonly byToken = new Map<string, { agent: string; runId: string | null }>();
+  private readonly byToken = new Map<string, { agent: string; runId: string | null; delegation?: number }>();
 
   constructor(private readonly runs: RunRegistry) {}
 
-  /** A token for a turn of `agent`, or undefined when the agent may not delegate. */
-  mint(agent: string): { token: string; bind: (runId: string) => void; drop: () => void } | undefined {
-    if (!(DELEGATORS as readonly string[]).includes(agent)) return undefined;
+  /**
+   * A token for a turn of `agent`: a delegator's, or, for the turn a delegation starts
+   * (`delegation`), a delegate's that only the worktree routes take. Undefined for any other turn.
+   */
+  mint(agent: string, opts: { delegation?: number } = {}): { token: string; bind: (runId: string) => void; drop: () => void } | undefined {
+    const delegator = (DELEGATORS as readonly string[]).includes(agent);
+    if (!delegator && opts.delegation === undefined) return undefined;
     const token = `srt_${Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("hex")}`;
-    const entry = { agent, runId: null as string | null };
+    const entry = { agent, runId: null as string | null, ...(!delegator && opts.delegation !== undefined ? { delegation: opts.delegation } : {}) };
     this.byToken.set(token, entry);
     return {
       token,
@@ -315,7 +338,7 @@ export class RunTokens {
       this.byToken.delete(token);
       return undefined;
     }
-    return { agent: e.agent, runId: e.runId };
+    return { agent: e.agent, runId: e.runId, ...(e.delegation !== undefined ? { delegation: e.delegation } : {}) };
   }
 
   /** Whether the string is a run token at all (for the host guard). */
@@ -360,7 +383,14 @@ export type DelegationServiceOptions = {
   now?: () => number;
 };
 
-export type StartInput = { to: string; brief: string; continue?: number; images?: number[] };
+/**
+ * `model`: the racer's model instead of the member's (a `runtime/tier` the race checked); `race`: the
+ * race it runs in, its lane, how many race, and the lane's words, put between the header and the brief.
+ */
+export type StartInput = { to: string; brief: string; continue?: number; images?: number[]; model?: string; race?: { id: number; lane: number; of: number; words: string } };
+
+/** A member a delegator may delegate to, and where its agent is. */
+export type MemberTarget = { member: TeamMember; where: { machine: string; agent: string } };
 
 export type SayOutcome = { ok: true } | { ok: false; reason: "ended" | "unsupported" | "unreachable"; error: string };
 
@@ -393,6 +423,7 @@ export class DelegationService {
   private readonly saying = new Map<number, { n: number; after: (() => void)[] }>();
   private readonly listeners = new Set<(d: DelegationView) => void>();
   private readonly heldListeners = new Set<(d: DelegationView) => void>();
+  private raceListener: ((raceId: number) => void) | null = null;
   private unwatch: (() => void) | null = null;
   private pending: Promise<unknown>[] = [];
 
@@ -489,10 +520,17 @@ export class DelegationService {
       createdAt: new Date(d.createdAt).toISOString(),
       endedAt: d.endedAt === null ? null : new Date(d.endedAt).toISOString(),
       notes: notes.map(noteView),
-      delivered: d.delivered === "skipped" ? null : d.delivered,
+      delivered: d.delivered === "skipped" || d.delivered === "race" ? null : d.delivered,
       asking: [...(this.followed.get(d.id)?.asking.values() ?? [])],
       unreachableSince: d.unreachableSince === null ? null : new Date(d.unreachableSince).toISOString(),
+      ...(d.raceId !== null ? { race: this.laneOf(d) } : {}),
     };
+  }
+
+  /** A racer's race, lane and model. */
+  private laneOf(d: Delegation): { id: number; lane: number; of: number; model: string } {
+    const racers = this.store.ofRace(d.raceId!);
+    return { id: d.raceId!, lane: racers.findIndex((r) => r.id === d.id) + 1, of: racers.length, model: d.model ?? "" };
   }
 
   /** A session's delegations, oldest first. */
@@ -507,6 +545,18 @@ export class DelegationService {
     return { running: ds.length > 0, waiting: ds.some((d) => d.state === "waiting"), asking, full: ds.some((d) => d.permission === "full") };
   }
 
+  /**
+   * The runs on this Space of a session's delegations that wait for the person, with who runs them:
+   * where the inbox answers a delegate's approval (docs/notify.md#replying-from-the-inbox). A delegate
+   * on another machine is answered on the Orders page.
+   */
+  waitingRuns(session: string): { run: string; who: string }[] {
+    return this.store
+      .ofSession(null, session)
+      .filter((d) => d.state === "waiting" && !d.toMachine && d.runId)
+      .map((d) => ({ run: d.runId!, who: d.toTitle || d.toRole }));
+  }
+
   /** `show`: the record and the tail of the delegate's steps. */
   async show(id: number): Promise<{ delegation: DelegationView; tail: string[] }> {
     const view = this.view(id);
@@ -517,7 +567,7 @@ export class DelegationService {
   // ---------------------------------------------------------------- the delegator's calls
 
   /** The session of a delegator's running turn; refused while the runtime has not named it. */
-  private sessionOf(caller: RunCaller): string {
+  sessionOf(caller: RunCaller): string {
     const run = this.runs.get(caller.runId);
     const session = run?.sid ?? run?.sessionId ?? null;
     if (!session) throw new DelegationError(409, "this turn has no session yet; try again in a moment");
@@ -525,7 +575,7 @@ export class DelegationService {
   }
 
   /** The ids the caller's session goes by: the one it resumed and the one its runtime reported. */
-  private sessionsOf(caller: RunCaller): string[] {
+  sessionsOf(caller: RunCaller): string[] {
     const run = this.runs.get(caller.runId);
     return [run?.sid, run?.sessionId].filter((s): s is string => !!s);
   }
@@ -536,6 +586,24 @@ export class DelegationService {
     if (!d) throw new DelegationError(404, `unknown delegation ${id}`);
     if (caller && (d.fromAgent !== caller.agent || !d.fromSession || !this.sessionsOf(caller).includes(d.fromSession))) throw new DelegationError(403, `${delegationLabel(id)} belongs to another conversation`);
     return d;
+  }
+
+  /**
+   * The topic and delegation a run token's turn works for (docs/worktrees.md#who-may-call): a
+   * delegate's, its delegation and the topic of the session that delegated; a delegator's, the topic
+   * of its own session.
+   */
+  bindingOf(caller: RunCaller): { topicId: number | null; delegationId: number | null; agent: string } {
+    if (caller.delegation !== undefined) {
+      const d = this.store.get(caller.delegation);
+      const topicId = d?.fromSession ? (this.opts.orders?.of(d.fromSession).topicId ?? null) : null;
+      return { topicId, delegationId: d ? d.id : null, agent: caller.agent };
+    }
+    for (const sid of this.sessionsOf(caller)) {
+      const topicId = this.opts.orders?.of(sid).topicId ?? null;
+      if (topicId !== null) return { topicId, delegationId: null, agent: caller.agent };
+    }
+    return { topicId: null, delegationId: null, agent: caller.agent };
   }
 
   /** Read a delegation: the caller's own, or any for the owner (`caller` null). */
@@ -553,14 +621,12 @@ export class DelegationService {
     return this.ofSession(session);
   }
 
-  /** `start`: a turn of the member with the brief; answers at once, the work goes on. */
-  async begin(caller: RunCaller, input: StartInput): Promise<DelegationView> {
-    if (!(DELEGATORS as readonly string[]).includes(caller.agent)) throw new DelegationError(403, `${caller.agent} may not delegate`);
-    const session = this.sessionOf(caller);
-    const brief = typeof input.brief === "string" ? input.brief.trim() : "";
-    if (!brief) throw new DelegationError(400, "the brief is empty");
-    if (brief.length > MAX_BRIEF) throw new DelegationError(400, `the brief is ${brief.length} characters; the limit is ${MAX_BRIEF}`);
-    const to = typeof input.to === "string" ? input.to.trim() : "";
+  /**
+   * The member `to` names (a role, or its agent) and where it runs, as a delegation may go to it; a
+   * refusal names why (not a member, itself, the Fix Engineer, disabled, its agent or machine gone).
+   */
+  async memberFor(caller: RunCaller, raw: string): Promise<MemberTarget> {
+    const to = typeof raw === "string" ? raw.trim() : "";
     if (!to) throw new DelegationError(400, "name the member: a role of the team (engineer) or its agent");
     const parts = to.split("/");
     if (parts.length > 3) throw new DelegationError(400, `${to} is not a role or an agent (<app>/<agent>, <peer>/<app>/<agent>)`);
@@ -577,6 +643,17 @@ export class DelegationService {
       if (!access.ok) throw new DelegationError(access.reason === "offline" ? 503 : 409, `${member.role} runs on ${where.machine}: ${access.error}`, access.reason === "offline" ? "machine-offline" : access.reason === "no-agents" ? "machine-no-agents" : "machine-unlisted");
       if (!machines.hasAgent(where.machine, where.agent)) throw new DelegationError(409, `${member.role}'s agent ${where.agent} is not on ${where.machine} any more (its last snapshot does not list it)`, "removed");
     } else if (!(await this.opts.agentExists(member.agent))) throw new DelegationError(409, `${member.role}'s agent ${member.agent} is not on this Space any more`, "removed");
+    return { member, where };
+  }
+
+  /** `start`: a turn of the member with the brief; answers at once, the work goes on. */
+  async begin(caller: RunCaller, input: StartInput): Promise<DelegationView> {
+    if (!(DELEGATORS as readonly string[]).includes(caller.agent)) throw new DelegationError(403, `${caller.agent} may not delegate`);
+    const session = this.sessionOf(caller);
+    const brief = typeof input.brief === "string" ? input.brief.trim() : "";
+    if (!brief) throw new DelegationError(400, "the brief is empty");
+    if (brief.length > MAX_BRIEF) throw new DelegationError(400, `the brief is ${brief.length} characters; the limit is ${MAX_BRIEF}`);
+    const { member, where } = await this.memberFor(caller, input.to);
     let earlier: Delegation | undefined;
     if (input.continue !== undefined) {
       earlier = this.own(caller, Number(input.continue));
@@ -595,14 +672,18 @@ export class DelegationService {
     const context = this.opts.orders?.of(session) ?? { orderId: null, topicId: null };
     // A delegator running with Full passes Full on; the record holds what the delegate runs with.
     const permission = delegatePermission(this.opts.team.byAgent(caller.agent)?.permission, member.permission, context.plan === true);
-    const d = this.store.create({ fromAgent: caller.agent, fromSession: session, fromRun: caller.runId, toAgent: where.agent, toMachine: where.machine, toRole: member.role, toTitle: member.title, permission, orderId: ids[0] ?? context.orderId, continued: earlier?.id ?? null }, brief);
+    const d = this.store.create({ fromAgent: caller.agent, fromSession: session, fromRun: caller.runId, toAgent: where.agent, toMachine: where.machine, toRole: member.role, toTitle: member.title, permission, orderId: ids[0] ?? context.orderId, continued: earlier?.id ?? null, raceId: input.race?.id ?? null, model: input.model ?? null }, brief);
     const [app, agent] = where.agent.split("/") as [string, string];
     const toSession = earlier ? this.sessionOfDelegate(earlier) : null;
     const permissionMode = PERMISSION_MODE[permission];
+    const from = caller.agent === "space/director" ? "the Director" : caller.agent;
+    // A racer's header names its race and lane, and its lane's words go before the brief (the brief stays last).
+    const header = input.race ? `〔${delegationLabel(d.id)} · from ${from} · ${raceLabel(input.race.id)}, racer ${input.race.lane} of ${input.race.of} on ${input.model ?? "its model"}〕` : `〔${delegationLabel(d.id)} · from ${from}〕`;
+    const model = input.model ?? member.model;
     const body = {
-      message: `〔${delegationLabel(d.id)} · from ${caller.agent === "space/director" ? "the Director" : caller.agent}〕\n${brief}`,
+      message: [header, ...(input.race ? [input.race.words, ""] : []), brief].join("\n"),
       ...(images.length ? { images } : {}),
-      ...(toSession ? { sessionId: toSession } : member.model ? { model: member.model } : {}),
+      ...(toSession ? { sessionId: toSession } : model ? { model } : {}),
       ...(permissionMode ? { permissionMode } : {}),
       interactive: true,
     };
@@ -619,7 +700,8 @@ export class DelegationService {
         throw new DelegationError(502, `${member.role}'s turn did not start: ${where.machine} did not answer (${reason})`, "machine-offline");
       }
     } else {
-      const req = Object.assign(new Request(`http://space.local/api/agents/${app}/${agent}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: { app, agent } });
+      // The delegate's turn gets a run token tied to this delegation, for `space worktree` (docs/worktrees.md).
+      const req = Object.assign(new Request(`http://space.local/api/agents/${app}/${agent}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: { app, agent }, spaceDelegation: d.id });
       res = await this.opts.chat(req);
     }
     const runId = res.headers.get("x-run-id");
@@ -969,7 +1051,22 @@ export class DelegationService {
     this.store.patch(id, { state, endedAt: this.now(), ...(by === "delegator" ? { delivered: "skipped" } : {}) });
     this.publish("delegation.ended", { id, state, summary: clip(text, MAX_EVENT_SUMMARY) });
     this.changed(id);
-    if (by !== "delegator") this.track(this.deliver(id));
+    // A racer's result waits for its race's other racers: the race delivers them as one message.
+    if (d.raceId !== null) this.raceEnded(d.raceId);
+    else if (by !== "delegator") this.track(this.deliver(id));
+  }
+
+  /** Told when a racer ends (or its result was never handled, after a restart): its race (races.ts) looks whether all ended. */
+  onRaceEnded(fn: (raceId: number) => void): void {
+    this.raceListener = fn;
+  }
+
+  private raceEnded(raceId: number): void {
+    try {
+      this.raceListener?.(raceId);
+    } catch (e) {
+      this.log(`${raceLabel(raceId)}: ${(e as Error).message}`);
+    }
   }
 
   /** The message a result is delivered as: which delegation, how it ended, the reply (trimmed, with where the rest is). */
@@ -1000,16 +1097,49 @@ export class DelegationService {
 
   /** Deliver a result: into the delegator's running turn, else as a new turn, else held at the limit. */
   private async deliver(id: number): Promise<void> {
+    const first = this.store.get(id);
+    if (first?.raceId !== null && first?.raceId !== undefined) return void this.raceEnded(first.raceId);
+    await this.deliverTo(
+      () => {
+        const d = this.store.get(id);
+        return d && d.delivered === null && d.fromSession ? { agent: d.fromAgent, session: d.fromSession, message: this.resultMessage(d) } : undefined;
+      },
+      (kind, runId) => {
+        this.store.patch(id, { delivered: kind });
+        const view = this.view(id)!;
+        this.changed(id, runId);
+        if (kind === "held") this.held(view);
+      },
+      delegationLabel(id),
+    );
+  }
+
+  /** Tell the listeners a result is held: the delegator's topic waits for the person. */
+  held(view: Pick<DelegationView, "id" | "label" | "from" | "to">): void {
+    for (const fn of this.heldListeners) fn(view as DelegationView);
+  }
+
+  /** Track a delivery in flight, so `idle` waits for it. */
+  trackDelivery(p: Promise<unknown>): void {
+    this.track(p);
+  }
+
+  /**
+   * Deliver a message to a delegator's session (a delegation's result, or a race's results together):
+   * into its running turn, else as a new turn with the trigger `delegation`, else held at the limit of
+   * result-triggered turns. `current` is read again each round and answers undefined once there is
+   * nothing to deliver; `settle` records how it went.
+   */
+  async deliverTo(current: () => { agent: string; session: string; message: string } | undefined, settle: (kind: "steered" | "turn" | "held", runId?: string) => void, label: string): Promise<void> {
     for (let round = 0; round < 3; round++) {
-      const d = this.store.get(id);
-      if (!d || d.delivered !== null || !d.fromSession) return;
-      const message = this.resultMessage(d);
-      const running = this.runs.running().find((r) => r.agent === d.fromAgent && (r.sessionId === d.fromSession || r.sid === d.fromSession));
+      const target = current();
+      if (!target) return;
+      const { agent: fromAgent, session: fromSession, message } = target;
+      const running = this.runs.running().find((r) => r.agent === fromAgent && (r.sessionId === fromSession || r.sid === fromSession));
       if (running) {
         try {
           await this.runs.steer(running.id, { message });
-          this.store.patch(id, { delivered: "steered" });
-          this.changed(id);
+          settle("steered");
           return;
         } catch (e) {
           if (!(e instanceof RunStateError)) throw e;
@@ -1023,16 +1153,14 @@ export class DelegationService {
           continue;
         }
       }
-      if (this.resultTurnsInRow(d.fromAgent, d.fromSession) >= MAX_RESULT_TURNS) {
-        this.store.patch(id, { delivered: "held" });
-        this.log(`${delegationLabel(id)}: ${MAX_RESULT_TURNS} result turns in a row on ${d.fromSession}; the result waits for the person`);
-        const view = this.view(id)!;
-        this.changed(id);
-        for (const fn of this.heldListeners) fn(view);
+      if (this.resultTurnsInRow(fromAgent, fromSession) >= MAX_RESULT_TURNS) {
+        this.log(`${label}: ${MAX_RESULT_TURNS} result turns in a row on ${fromSession}; the result waits for the person`);
+        settle("held");
         return;
       }
-      const [app, agent] = d.fromAgent.split("/") as [string, string];
-      const req = Object.assign(new Request(`http://space.local/api/agents/${app}/${agent}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message, sessionId: d.fromSession, interactive: true, ...(this.delegatorMode(d) ? { permissionMode: this.delegatorMode(d) } : {}) }) }), { params: { app, agent }, spaceTrigger: "delegation" as const });
+      const [app, agent] = fromAgent.split("/") as [string, string];
+      const mode = this.delegatorMode(fromAgent);
+      const req = Object.assign(new Request(`http://space.local/api/agents/${app}/${agent}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message, sessionId: fromSession, interactive: true, ...(mode ? { permissionMode: mode } : {}) }) }), { params: { app, agent }, spaceTrigger: "delegation" as const });
       const res = await this.opts.chat(req);
       if (res.status === 409) {
         await res.body?.cancel().catch(() => {});
@@ -1041,24 +1169,20 @@ export class DelegationService {
       const runId = res.headers.get("x-run-id");
       if (!res.ok || !runId) {
         const text = await res.text().catch(() => "");
-        this.log(`${delegationLabel(id)}: the result's turn did not start: ${clip(text, 300)}`);
-        this.store.patch(id, { delivered: "held" });
-        const view = this.view(id)!;
-        this.changed(id);
-        for (const fn of this.heldListeners) fn(view);
+        this.log(`${label}: the result's turn did not start: ${clip(text, 300)}`);
+        settle("held");
         return;
       }
       await res.body?.cancel().catch(() => {});
-      this.store.patch(id, { delivered: "turn" });
-      this.changed(id, runId);
+      settle("turn", runId);
       return;
     }
-    this.log(`${delegationLabel(id)}: the delegator's session stayed busy; the result is not delivered`);
+    this.log(`${label}: the delegator's session stayed busy; the result is not delivered`);
   }
 
   /** The delegator's permission mode, from its team row (the Director's turns run with it). */
-  private delegatorMode(d: Delegation): string | undefined {
-    const m = this.opts.team.byAgent(d.fromAgent);
+  private delegatorMode(agent: string): string | undefined {
+    const m = this.opts.team.byAgent(agent);
     return m ? PERMISSION_MODE[m.permission] : undefined;
   }
 

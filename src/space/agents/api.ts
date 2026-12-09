@@ -19,7 +19,7 @@ import { type AppRegistry, manifestFor } from "../panel/registry.ts";
 import { type AgentView, agentView } from "../panel/view.ts";
 import type { PeerHub } from "../peers/hub.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
-import { APPROVAL_DECISIONS, CHAT_EFFORTS, MODEL_TIERS, type ApprovalDecision, type ChatEffort, type QuestionAnswers, type RuntimeKind } from "../runtimes/types.ts";
+import { APPROVAL_DECISIONS, CHAT_EFFORTS, MODEL_TIERS, chatFeatures, type ApprovalDecision, type ChatEffort, type QuestionAnswers, type RuntimeKind, type TranscriptMessage } from "../runtimes/types.ts";
 import type { Manifest, ManifestAgent } from "../scheduler/manifest.ts";
 import { loadAppEnv } from "../scheduler/targets.ts";
 import type { Workspace } from "../workspace.ts";
@@ -28,6 +28,7 @@ import { splitMachine } from "../runtimes/registry.ts";
 import { readClaudeTranscript } from "../runtimes/transcripts.ts";
 import { RunBusyError, RunClosedError, RunRegistry, RunStateError } from "./runs.ts";
 import type { SessionStore } from "./sessions.ts";
+import { type SessionIndex, SessionIndexer } from "./search.ts";
 import { CardBook, parseCard, parseItemStates, transcriptCards, withoutChangesNote } from "./cards.ts";
 import { resolveLink } from "../panel/view.ts";
 import { fixerSystemPrompt } from "../feedback/prompt.ts";
@@ -36,13 +37,15 @@ import { PAGE_EDITOR_TOOLS, pageEditorSystemPrompt } from "../pages/prompt.ts";
 import type { RunTokens } from "./delegations.ts";
 import type { RunTrigger } from "./runs.ts";
 import { bodyFields } from "../decode.ts";
+import { type MemoryScope, mountMemory, scopeOf } from "./memory.ts";
 
 /**
  * HTTP surface for agents, shaped as a Bun.serve `routes` table.
  *
  *   GET  /api/agents                              every agent of every visible app, plus the space's own (Space Assistant,
  *                                                 the Director, the Engineer, the Fix Engineer), then the peers' agents
- *   POST /api/agents/:app/:agent/chat             { message, sessionId?, model?, permissionMode?, effort?, interactive? } → SSE of a new background run (x-run-id)
+ *   POST /api/agents/:app/:agent/chat             { message, sessionId?, fork?, model?, permissionMode?, effort?, interactive? } → SSE of a new background run (x-run-id);
+ *                                                 `fork: true` runs the turn on a copy of `sessionId` (docs/sessions.md#fork), 501 where the runtime cannot
  *   GET  /api/agents/runs?recent=<s>&agent=        runs newest first: running ones and those that ended in the last `recent` seconds
  *   GET  /api/agents/:app/:agent/runs              the agent's runs (same query)
  *   GET  /api/agents/:app/:agent/runs/:id          one run
@@ -52,8 +55,9 @@ import { bodyFields } from "../decode.ts";
  *   POST /api/agents/:app/:agent/runs/:id/approvals/:rid  { decision: allow|deny } answer the turn's approval request
  *   GET  /api/agents/watch                         SSE: the same as below, for every agent on this space
  *   GET  /api/agents/:app/:agent/watch             SSE: the agent's runs starting and ending (also those it starts by itself) and its conversations' background jobs
- *   GET  /api/agents/:app/:agent/sessions         recent sessions
+ *   GET  /api/agents/:app/:agent/sessions         recent sessions; `parent` is the session one was forked from, `forkable` whether its runtime can fork it
  *   GET  /api/agents/:app/:agent/sessions/:sid    restored transcript; an `ai` message carries the `cards` of its tool outputs
+ *   GET  /api/sessions/search?q=&agent=&limit=    { hits }: messages of every agent's kept sessions holding every word of `q` (docs/sessions.md#search)
  *   POST /api/shortcuts/interpret                 { text, timezone } → a basic-tier model's guess: one action with its form filled, or one agent intent; never runs
  *   POST /api/agents/cards/state                   { agent, card } → the card's items as its app answers them now (docs/chat-cards.md)
  *   POST /api/agents/cards/action                  { token, card, action, items? } → run a card's action, while its turn is the conversation's latest
@@ -134,6 +138,11 @@ export type AgentsApiOptions = {
   apiUrl?: string;
   /** The team, for the Director's prompt (its roles and summaries). */
   teamRoster?: () => RosterMember[];
+  /**
+   * The full-text index of the sessions (agents/search.ts): fed as turns end and once for the sessions
+   * not in it yet; absent, `/api/sessions/search` answers 501.
+   */
+  index?: SessionIndex;
 };
 
 /**
@@ -141,6 +150,12 @@ export type AgentsApiOptions = {
  * its own delegation commands. What a delegate may do is the delegate's permission setting.
  */
 export const DIRECTOR_TOOLS = ["Bash(space delegate:*)"] as const;
+
+/**
+ * What the Engineer may run without an approval besides reading: making, listing and reading its
+ * worktrees (docs/worktrees.md). Removing one stays under its permission setting.
+ */
+export const ENGINEER_TOOLS = ["Bash(space worktree add:*)", "Bash(space worktree ls:*)", "Bash(space worktree show:*)", "Bash(space worktree pr:*)"] as const;
 
 /** The space's own agent: the default chat identity, working in the workspace root. */
 export const SPACE_APP = "space";
@@ -281,7 +296,16 @@ type ResolvedAgent = {
   systemPrompt?: string;
   tools: string[];
   app: string;
+  /** The memory directory the turn mounts (docs/app-spec.md#memory); its section is already in `systemPrompt`. */
+  memoryDir?: string;
 };
+
+/**
+ * What the built-in agents remember (docs/app-spec.md#memory): Space Assistant and the Director talk
+ * with the person and keep the workspace memory; the engineers and the page editor work from a brief,
+ * and what they learn about an app belongs in its AGENTS.md, where it travels with the source.
+ */
+export const BUILTIN_MEMORY: Record<string, "shared" | "none"> = { [SPACE_AGENT]: "shared", [DIRECTOR_AGENT]: "shared", [ENGINEER_AGENT]: "none", [FIXER_AGENT]: "none", [PAGE_EDITOR_AGENT]: "none" };
 
 type Handler = (req: Request & { params: Record<string, string> }, server?: unknown) => Response | Promise<Response>;
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST", Handler>>>;
@@ -423,7 +447,16 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
     return section ? [prompt, section].filter(Boolean).join("\n\n") : prompt;
   };
 
+  /** The agent with its memory mounted: the directory made, its section after the rest of the prompt. */
   const resolveAgent = async (app: string, name: string): Promise<ResolvedAgent> => {
+    const agent = await resolveBare(app, name);
+    const scope: MemoryScope | null = app === SPACE_APP ? (BUILTIN_MEMORY[name] === "shared" ? { kind: "shared" } : null) : scopeOf(app, registry.get(app)?.manifest.agents.find((x) => x.name === name)?.memory ?? "none");
+    if (!scope) return agent;
+    const memory = await mountMemory(opts.ws, scope);
+    return { ...agent, systemPrompt: [agent.systemPrompt, memory.prompt].filter(Boolean).join("\n\n"), memoryDir: memory.dir };
+  };
+
+  const resolveBare = async (app: string, name: string): Promise<ResolvedAgent> => {
     if (app === SPACE_APP && name === SPACE_AGENT) {
       return { id: `${SPACE_APP}/${SPACE_AGENT}`, runtime: baseRuntime(opts.runtimes, baseDefault()), cwd: opts.ws.home, systemPrompt: withCatalogue(spaceAgentPrompt(opts.ws), SPACE_APP), tools: [], app: SPACE_APP };
     }
@@ -442,7 +475,7 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
       const skillDir = opts.sharedSkills ? join(opts.sharedSkills, "app-fix") : undefined;
       const skill = skillDir ? await Bun.file(join(skillDir, "SKILL.md")).text().catch(() => "") : "";
       const prompt = [engineerSystemPrompt(opts.ws.home, skillDir ? join(skillDir, "scope.ts") : undefined), skill ? `--- The app-fix skill (how the Fix Engineer changes an app; a brief from the Director replaces the Fix this request, your rules above replace its Source, Scope, Commit and Ship steps where they differ, and the RESULT line is optional) ---\n${skill.slice(0, MAX_CONTEXT)}` : ""].filter(Boolean).join("\n\n");
-      return { id: `${SPACE_APP}/${ENGINEER_AGENT}`, runtime: model?.includes("/") ? model.slice(0, model.indexOf("/")) : baseRuntime(opts.runtimes, baseDefault()), ...(model ? { model } : {}), cwd: opts.ws.home, systemPrompt: withCatalogue(prompt, SPACE_APP), tools: [], app: SPACE_APP };
+      return { id: `${SPACE_APP}/${ENGINEER_AGENT}`, runtime: model?.includes("/") ? model.slice(0, model.indexOf("/")) : baseRuntime(opts.runtimes, baseDefault()), ...(model ? { model } : {}), cwd: opts.ws.home, systemPrompt: withCatalogue(prompt, SPACE_APP), tools: opts.runTokens ? [...ENGINEER_TOOLS] : [], app: SPACE_APP };
     }
     if (app === SPACE_APP && name === PAGE_EDITOR_AGENT) {
       // Its prompt, then the publish-page skill it publishes with; it works in the pages' work directory.
@@ -468,6 +501,29 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
       app,
     };
   };
+
+  /** A session's transcript from the runtime that ran it; `home` (tests) reads Claude Code's from elsewhere. */
+  const transcriptOf = async (agent: ResolvedAgent, sid: string): Promise<TranscriptMessage[] | null> => {
+    const previous = sessions.get(agent.id, sid);
+    const isBase = agent.id === `${SPACE_APP}/${SPACE_AGENT}`;
+    const runtime = opts.runtimes.get(previous?.runtime ?? (isBase ? (previous ? "claude" : agent.runtime!) : agent.runtime ?? "claude"));
+    return opts.home && runtime?.kind === "claude-code" ? await readClaudeTranscript(agent.cwd, sid, opts.home) : runtime?.transcript ? await runtime.transcript(agent.cwd, sid) : null;
+  };
+
+  // The search index follows every turn's end; the sessions it has never seen are read once, in the background.
+  const indexer = opts.index?.available
+    ? new SessionIndexer(opts.index, async (id, sid) => {
+        const [app, name] = id.split("/");
+        const agent = await resolveAgent(app ?? "", name ?? "").catch(() => null);
+        return agent ? transcriptOf(agent, sid) : null;
+      })
+    : null;
+  if (indexer) {
+    runs.watch((news) => {
+      if (news.type === "run" && news.run.status !== "running" && news.run.sid) indexer.touch(news.run.agent, news.run.sid);
+    });
+    indexer.backfill(sessions.all());
+  }
 
   const intentContext = async (agentId: string, skills: string[]) => {
     const [app, name] = agentId.split("/");
@@ -568,6 +624,9 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         if (!message) message = "Please inspect the attached images.";
         if (message.length > MAX_MESSAGE) return error(400, `message is longer than ${MAX_MESSAGE} characters`);
         const sessionId = typeof body.sessionId === "string" && SESSION_ID_RE.test(body.sessionId) ? body.sessionId : undefined;
+        if (body.fork !== undefined && typeof body.fork !== "boolean") return error(400, "fork must be true or false");
+        const fork = body.fork === true;
+        if (fork && !sessionId) return error(400, "a fork needs the sessionId of the conversation to copy");
         let skillIntent = sessionId ? sessions.intentContext(agent.id, sessionId) : null;
         if (body.intentId !== undefined) {
           if (typeof body.intentId !== "string") return error(400, "intentId must be a string");
@@ -608,6 +667,7 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         if (!configured) return error(501, `runtime ${selectedName} is not configured on this space`);
         if (!configured.capabilities.chat) return error(501, `runtime ${selectedName} does not support chat`);
         const runtime = configured;
+        if (fork && !chatFeatures(runtime).fork) return error(501, `runtime ${runtime.name} cannot fork a conversation; start a new one instead`);
         // The client answers approvals and may steer the turn: a live process (docs/runtimes.md#live-chat).
         const interactive = body.interactive === true;
         if (images.length && !supportsChatImages(runtime.kind, interactive)) {
@@ -626,10 +686,13 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
           // Which agent this turn is, for a command the agent runs that wants to return to this conversation later.
           SPACE_AGENT_ID: agent.id,
         };
-        // A turn of an agent that may delegate gets its run token (docs/orders.md#who-may-call); no other turn does.
+        // A turn of an agent that may delegate gets its run token (docs/orders.md#who-may-call), and a delegate's turn
+        // one for `space worktree` (docs/worktrees.md#who-may-call); no other turn does.
         delete env.SPACE_RUN_TOKEN;
+        // Set in process only (agents/delegations.ts): the delegation this turn works for.
+        const delegation = (req as { spaceDelegation?: number }).spaceDelegation;
         // A group's turn (orders/groups.ts) asks for none, in process only: in a group a member hands over with @.
-        const minted = (req as { spaceNoRunToken?: boolean }).spaceNoRunToken === true ? undefined : opts.runTokens?.mint(agent.id);
+        const minted = (req as { spaceNoRunToken?: boolean }).spaceNoRunToken === true ? undefined : opts.runTokens?.mint(agent.id, typeof delegation === "number" ? { delegation } : {});
         if (minted) {
           env.SPACE_RUN_TOKEN = minted.token;
           if (opts.apiUrl) env.SPACE_API_URL = opts.apiUrl;
@@ -648,8 +711,11 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
             ...(trigger ? { trigger } : {}),
             ...(changes || stamp ? { message } : {}),
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
-            turn: { message: [changes, stamp, message].filter(Boolean).join("\n\n"), images, sessionId, model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: runtime.kind === "claude-code" ? agent.tools : [], cwd: agent.cwd, env },
-            onSession: (sid) => sessions.record(agent.id, sid, sessionId, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined),
+            turn: { message: [changes, stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: runtime.kind === "claude-code" ? agent.tools : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
+            // A fork is a session of its own beside the one it copied, which it names as its parent.
+            onSession: (sid) => fork
+              ? sessions.record(agent.id, sid, undefined, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined, sessionId)
+              : sessions.record(agent.id, sid, sessionId, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined),
           });
           if (release) runs.subscribe(run.id, run.lastSeq, { onEvent() {}, onEnd: release });
           minted?.bind(run.id);
@@ -773,7 +839,24 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
     "/api/agents/:app/:agent/sessions": {
       GET: wrap(async (req) => {
         const agent = await resolveAgent(req.params.app ?? "", req.params.agent ?? "");
-        return json({ ok: true, sessions: sessions.list(agent.id) });
+        const forkable = (runtime: string | null | undefined) => {
+          const r = opts.runtimes.get(runtime ?? agent.runtime ?? "claude");
+          return r ? chatFeatures(r).fork : false;
+        };
+        return json({ ok: true, sessions: sessions.list(agent.id).map((s) => ({ ...s, parent: s.parent ?? null, forkable: forkable(s.runtime) })) });
+      }),
+    },
+
+    "/api/sessions/search": {
+      GET: wrap((req) => {
+        const q = new URL(req.url).searchParams;
+        const words = (q.get("q") ?? "").trim();
+        if (!words) return error(400, "q is required: the words to look for");
+        if (words.length > 200) return error(400, "q is longer than 200 characters");
+        if (!opts.index?.available) return error(501, "full-text search is not available on this Space");
+        const limit = Number(q.get("limit"));
+        const agent = q.get("agent");
+        return json({ ok: true, hits: opts.index.search(words, { ...(agent ? { agent } : {}), ...(Number.isFinite(limit) && limit > 0 ? { limit } : {}) }) });
       }),
     },
 
@@ -782,11 +865,8 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         const agent = await resolveAgent(req.params.app ?? "", req.params.agent ?? "");
         const sid = req.params.sid ?? "";
         if (!SESSION_ID_RE.test(sid)) return error(400, "invalid session id");
-        // The runtime that ran the session keeps its record; `home` (tests) reads Claude Code's from elsewhere.
-        const previous = sessions.get(agent.id, sid);
-        const isBase = agent.id === `${SPACE_APP}/${SPACE_AGENT}`;
-        const runtime = opts.runtimes.get(previous?.runtime ?? (isBase ? (previous ? "claude" : agent.runtime!) : agent.runtime ?? "claude"));
-        const messages = opts.home && runtime?.kind === "claude-code" ? await readClaudeTranscript(agent.cwd, sid, opts.home) : runtime?.transcript ? await runtime.transcript(agent.cwd, sid) : null;
+        // The runtime that ran the session keeps its record.
+        const messages = await transcriptOf(agent, sid);
         if (!messages) return error(404, "transcript not found");
         const app = cardApp(agent.id);
         const shown = messages.map((m) => (m.role === "user" ? { ...m, text: withoutChangesNote(m.text) } : m));

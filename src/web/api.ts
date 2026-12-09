@@ -180,6 +180,7 @@ export type ServiceInfo = {
 
 export type { BlockAction, CardAction, WidgetBlock, WidgetViewDef } from "../space/panel/blocks.ts";
 import type { CardAction, WidgetBlock, WidgetViewDef } from "../space/panel/blocks.ts";
+import type { NotifyAction, ReplyTarget, TargetView } from "../space/notify/reply.ts";
 export type WidgetItem = { text: string; url: string; time: string };
 export type WidgetInfo = {
   id: string;
@@ -218,6 +219,8 @@ export type MachineCell = {
   lastError?: string;
   lastErrorKind?: "credit" | "quota" | "rate" | "auth" | "transport" | "other";
   lastOkAt?: string;
+  /** The last credit, quota or rate limit met here, kept after the next success; `until` is the end of the rest it caused. */
+  lastLimit?: { kind: "credit" | "quota" | "rate"; at: string; until: string; said?: boolean };
   used: boolean;
   problem?: "unreachable" | "not installed" | "not signed in" | "limited";
 };
@@ -277,7 +280,13 @@ export type PeerInfo = {
   services: number;
 };
 
-export type ChatSession = { sid: string; title: string; ts: number; runtime?: string | null; model?: string | null };
+/**
+ * A recorded chat session (GET /api/agents/:app/:agent/sessions): `parent`, the session it was forked
+ * from; `forkable`, whether its runtime can fork it (docs/sessions.md#fork).
+ */
+export type ChatSession = { sid: string; title: string; ts: number; runtime?: string | null; model?: string | null; parent?: string | null; forkable?: boolean };
+/** A message a session search found (GET /api/sessions/search, docs/sessions.md#search). */
+export type SessionHit = { agent: string; sid: string; title: string; ts: number; runtime: string | null; seq: number; role: "user" | "ai"; snippet: string };
 /** A chat turn running, or run, in the background on the server (src/space/agents/runs.ts). */
 export type ChatRun = {
   id: string;
@@ -461,8 +470,20 @@ export type InboxItem = {
   action: boolean;
   unread: boolean;
   done: boolean;
+  /** Where a reply from the thread goes, and the sender's buttons (docs/notify.md#replying-from-the-inbox). */
+  reply?: ReplyTarget;
+  actions?: NotifyAction[];
 };
 export type InboxSummary = { unread: number; open: number };
+/** A thread opened: its target now (null when none or gone), whether it takes a reply, and what was done from it. */
+export type InboxThreadView = {
+  item: InboxItem;
+  target: TargetView | null;
+  targetError?: string;
+  canReply: boolean;
+  replies: InboxReplyView[];
+};
+export type InboxReplyView = { id: number; kind: "text" | "action" | "answer"; text: string; ok: boolean; result: string; how?: "order" | "steer" | "turn" | "event" | "answer"; order?: number; url?: string; at: string };
 export type EventInfo = { id: number; name: string; app: string; at: string; data: Record<string, unknown>; peer?: string };
 export type CapabilityApp = {
   app: string;

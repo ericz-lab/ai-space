@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { type NotifyAction, type ReplyTarget, readActions, readTarget } from "./reply.ts";
 import { type Level, isLevel } from "./types.ts";
 
 /**
@@ -40,7 +41,32 @@ export type InboxItem = {
   done: boolean;
   readAt?: number;
   doneAt?: number;
+  /** The latest notification's reply target and actions (docs/notify.md#replying-from-the-inbox). */
+  reply?: ReplyTarget;
+  actions?: NotifyAction[];
 };
+
+/** What the person did from a thread, and how it went: kept so the thread shows the result. */
+export type InboxReply = {
+  id: number;
+  thread: string;
+  notificationId: string;
+  /** `text`: typed; `action`: a declared action; `answer`: an approval or a question answered. */
+  kind: "text" | "action" | "answer";
+  /** The words sent, the action's id, or the decision (`allow`, `deny`, the answers joined). */
+  text: string;
+  ok: boolean;
+  /** What it became (`order #12`), or the error. */
+  result: string;
+  /** How it went on, for the panel's words: an order, added to a running turn, a new turn, an event for the sender. */
+  how?: ReplyHow;
+  order?: number;
+  url?: string;
+  at: number;
+};
+
+export const REPLY_HOWS = ["order", "steer", "turn", "event", "answer"] as const;
+export type ReplyHow = (typeof REPLY_HOWS)[number];
 
 export type InboxSummary = { unread: number; open: number };
 
@@ -50,11 +76,28 @@ CREATE TABLE IF NOT EXISTS inbox_state (
   read_at     INTEGER,
   done_at     INTEGER
 );
+CREATE TABLE IF NOT EXISTS inbox_replies (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  thread           TEXT NOT NULL,
+  notification_id  TEXT NOT NULL,
+  kind             TEXT NOT NULL,
+  text             TEXT NOT NULL,
+  ok               INTEGER NOT NULL,
+  result           TEXT NOT NULL,
+  how              TEXT,
+  order_id         INTEGER,
+  url              TEXT,
+  created_at       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS inbox_replies_thread ON inbox_replies(thread, id);
 CREATE TABLE IF NOT EXISTS inbox_quiet (
   app         TEXT PRIMARY KEY,
   set_at      INTEGER NOT NULL
 );
 `;
+
+/** Replies kept per thread: the latest ones are what the thread shows. */
+const MAX_REPLIES_PER_THREAD = 50;
 
 /**
  * The thread of a notification row, in SQL: `k:<app>:<key>`, or the notification's own id
@@ -71,6 +114,8 @@ type ItemRow = {
   text: string;
   url: string | null;
   key: string | null;
+  reply_to: string | null;
+  actions: string | null;
   cnt: number;
   first_at: number;
   last_at: number;
@@ -92,6 +137,42 @@ export class Inbox {
       )
       .all(...args, limit);
     return rows.map(rowToItem);
+  }
+
+  /** One thread as the list shows it, or undefined when it has no notification left. */
+  item(thread: string): InboxItem | undefined {
+    return this.list({ thread, limit: 1 })[0];
+  }
+
+  /** Record what the person did from a thread; the oldest beyond the cap are dropped. */
+  addReply(r: Omit<InboxReply, "id">): InboxReply {
+    const res = this.db
+      .query("INSERT INTO inbox_replies (thread, notification_id, kind, text, ok, result, how, order_id, url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(r.thread, r.notificationId, r.kind, r.text, r.ok ? 1 : 0, r.result, r.how ?? null, r.order ?? null, r.url ?? null, r.at);
+    this.db
+      .query("DELETE FROM inbox_replies WHERE thread = ? AND id NOT IN (SELECT id FROM inbox_replies WHERE thread = ? ORDER BY id DESC LIMIT ?)")
+      .run(r.thread, r.thread, MAX_REPLIES_PER_THREAD);
+    return { ...r, id: Number(res.lastInsertRowid) };
+  }
+
+  /** What the person did from a thread, oldest first. */
+  replies(thread: string): InboxReply[] {
+    return this.db
+      .query<ReplyRow, [string]>("SELECT * FROM inbox_replies WHERE thread = ? ORDER BY id")
+      .all(thread)
+      .map((r) => ({
+        id: r.id,
+        thread: r.thread,
+        notificationId: r.notification_id,
+        kind: r.kind === "action" || r.kind === "answer" ? r.kind : "text",
+        text: r.text,
+        ok: r.ok === 1,
+        result: r.result,
+        ...((REPLY_HOWS as readonly (string | null)[]).includes(r.how) ? { how: r.how as ReplyHow } : {}),
+        ...(r.order_id !== null ? { order: r.order_id } : {}),
+        ...(r.url !== null ? { url: r.url } : {}),
+        at: r.created_at,
+      }));
   }
 
   /** Unread threads and threads still asking for something to be done, without the threads quiet apps hide. */
@@ -200,11 +281,14 @@ export class Inbox {
 
   /** Drop state rows whose thread has no notification left (pruned by the per-app cap). */
   prune(): number {
+    this.db.query(`DELETE FROM inbox_replies WHERE thread NOT IN (SELECT DISTINCT ${THREAD_SQL} FROM notifications)`).run();
     return this.db.query(`DELETE FROM inbox_state WHERE thread NOT IN (SELECT DISTINCT ${THREAD_SQL} FROM notifications)`).run().changes;
   }
 }
 
-type InboxQuery = { app?: string; filter?: InboxFilter; action?: boolean; limit?: number };
+type ReplyRow = { id: number; thread: string; notification_id: string; kind: string; text: string; ok: number; result: string; how: string | null; order_id: number | null; url: string | null; created_at: number };
+
+type InboxQuery = { app?: string; thread?: string; filter?: InboxFilter; action?: boolean; limit?: number };
 
 /** The conditions of a list over the latest row of each thread (`rn = 1`), and the clamped limit. */
 function listWhere(opts: InboxQuery): { where: string; args: (string | number)[]; limit: number } {
@@ -215,7 +299,11 @@ function listWhere(opts: InboxQuery): { where: string; args: (string | number)[]
   if (opts.app) {
     where.push("app = ?");
     args.push(opts.app);
-  } else where.push(VISIBLE_SQL);
+  } else if (!opts.thread) where.push(VISIBLE_SQL); // a thread asked for by name is shown whatever its app hides
+  if (opts.thread) {
+    where.push("thread = ?");
+    args.push(opts.thread);
+  }
   if (opts.action) {
     where.push(`level IN (${ACTION_LEVELS.map(() => "?").join(", ")})`);
     args.push(...ACTION_LEVELS);
@@ -240,7 +328,7 @@ const SUMMARY_SQL = `SUM(read_at IS NULL OR read_at < last_at) AS unread,
 /** One row per notification with its thread's count, first time and state; `rn = 1` is the latest of the thread. */
 const THREADS = `
   SELECT t.*, s.read_at, s.done_at FROM (
-    SELECT ${THREAD_SQL} AS thread, id, app, level, title, text, url, key,
+    SELECT ${THREAD_SQL} AS thread, id, app, level, title, text, url, key, reply_to, actions,
            ROW_NUMBER() OVER w AS rn,
            COUNT(*) OVER (PARTITION BY ${THREAD_SQL}) AS cnt,
            MIN(created_at) OVER (PARTITION BY ${THREAD_SQL}) AS first_at,
@@ -251,6 +339,8 @@ const THREADS = `
 
 function rowToItem(r: ItemRow): InboxItem {
   const level = isLevel(r.level) ? r.level : "info";
+  const reply = readTarget(r.reply_to);
+  const actions = readActions(r.actions);
   return {
     thread: r.thread,
     app: r.app,
@@ -268,6 +358,8 @@ function rowToItem(r: ItemRow): InboxItem {
     done: r.done_at !== null && r.done_at >= r.last_at,
     readAt: r.read_at ?? undefined,
     doneAt: r.done_at ?? undefined,
+    ...(reply ? { reply } : {}),
+    ...(actions ? { actions } : {}),
   };
 }
 

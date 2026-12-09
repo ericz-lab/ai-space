@@ -76,7 +76,7 @@ function harness(o: { refuse?: () => string | null; machines?: string[] } = {}) 
     notify: async (n) => { notes.push(n); },
     modelOptions: () => [{ value: "claude/intermediate", runtime: "claude" }, { value: "codex/intermediate", runtime: "codex" }],
     sessionRuntime: () => "claude",
-    chatFeatures: () => ({ plan: true, effort: true, steer: true }),
+    chatFeatures: () => ({ plan: true, effort: true, steer: true, fork: true }),
     scheduleTicker: false,
     log: () => {},
   });

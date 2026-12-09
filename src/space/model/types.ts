@@ -111,9 +111,10 @@ export type CallTrace = {
 /**
  * `answered`: a try succeeded. `not-switched`: the failure was not one a call moves on for (auth,
  * a bad request, a timeout). `streamed`: output had reached the caller. `no-time`: the request's
- * timeout was spent. `exhausted`: every candidate failed. `aborted`: the caller went away.
+ * timeout was spent. `exhausted`: every candidate failed. `aborted`: the caller went away. `budget`:
+ * a daily budget refused the call before any runtime was tried (docs/model.md#budgets).
  */
-export const TRACE_STOPS = ["answered", "not-switched", "streamed", "no-time", "exhausted", "aborted"] as const;
+export const TRACE_STOPS = ["answered", "not-switched", "streamed", "no-time", "exhausted", "aborted", "budget"] as const;
 export type TraceStop = (typeof TRACE_STOPS)[number];
 
 export type TraceCandidate = {

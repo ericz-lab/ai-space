@@ -48,7 +48,7 @@ function scripted(turns: Turn[], agent: () => string) {
 
 const MODELS = [{ value: "claude/advanced", runtime: "claude" }, { value: "claude/basic", runtime: "claude" }, { value: "codex/intermediate", runtime: "codex" }];
 /** Each runtime's chat features in the harness: Claude takes all, Codex no effort, DeepSeek Harness no plan or effort. */
-const FEATURES: Record<string, ChatFeatures> = { claude: { plan: true, effort: true, steer: true }, codex: { plan: true, effort: false, steer: true }, dsh: { plan: false, effort: false, steer: false } };
+const FEATURES: Record<string, ChatFeatures> = { claude: { plan: true, effort: true, steer: true, fork: true }, codex: { plan: true, effort: false, steer: true, fork: true }, dsh: { plan: false, effort: false, steer: false, fork: false } };
 
 function harness(opts: { decide?: (prompt: string) => string | undefined; propose?: (prompt: string) => Promise<string | undefined> | string | undefined; sessionRuntimes?: Record<string, string>; agentRuntimes?: Record<string, string>; missing?: string[]; db?: Database; data?: string; clock?: { now: number } } = {}) {
   const clock = opts.clock ?? { now: Date.parse("2026-12-07T00:00:00Z") };
@@ -72,7 +72,7 @@ function harness(opts: { decide?: (prompt: string) => string | undefined; propos
     bodies.push({ ...body, path: new URL(req.url).pathname });
     starting = agent;
     try {
-      const run = runs.start({ agent, runtime, turn: { message: String(body.message), images: (body.images as never) ?? [], sessionId: body.sessionId as string | undefined, permissionMode: body.permissionMode as string | undefined, interactive: true, cwd: "/" } });
+      const run = runs.start({ agent, runtime, turn: { message: String(body.message), images: (body.images as never) ?? [], sessionId: body.sessionId as string | undefined, ...(body.fork === true ? { fork: true } : {}), permissionMode: body.permissionMode as string | undefined, interactive: true, cwd: "/" } });
       return new Response("data: {}\n\n", { headers: { "x-run-id": run.id } });
     } catch (e) {
       if (e instanceof RunBusyError) return Response.json({ ok: false, error: e.message }, { status: 409 });
@@ -120,6 +120,53 @@ function harness(opts: { decide?: (prompt: string) => string | undefined; propos
 }
 
 const engineer = "space/engineer";
+
+describe("forking a topic", () => {
+  test("a fork keeps the lead and settings; its first turn copies the conversation, then it goes on in its own", async () => {
+    const h = harness({ sessionRuntimes: { "sid-eng": "claude" } });
+    await h.call("/api/orders", "POST", { text: "Fix the header of notes", to: "engineer" });
+    await h.service.idle();
+    // Nothing to fork before the topic has a conversation.
+    expect((await h.call("/api/orders/topics/1/fork", "POST")).status).toBe(409);
+    h.turns[0]!.end("Fixed.", "sid-eng");
+    await h.service.idle();
+    h.service.renameTopic(1, { mode: "plan", effort: "high" });
+    const r = await h.call("/api/orders/topics/1/fork", "POST");
+    expect(r.status).toBe(201);
+    expect(r.body.topic).toMatchObject({ id: 2, title: "Fix the header of notes (fork)", state: "done", sessionId: null, forkedFrom: 1, forkPending: true, lead: { agent: engineer }, mode: "plan", effort: "high", runtime: "claude" });
+    // The session the fork copies is kept for it until its first turn has one of its own.
+    expect(h.store.pinnedSessions(engineer)).toEqual(["sid-eng"]);
+    await h.service.submit({ clientId: uuid(), text: "try another way", topicId: 2 });
+    await h.service.idle();
+    expect(h.bodies[1]).toMatchObject({ path: "/api/agents/space/engineer/chat", sessionId: "sid-eng", fork: true, message: "try another way", permissionMode: "plan", effort: "high" });
+    // The fork's turn is not the parent topic's, though it names the parent's session.
+    expect(h.runs.get(h.store.topic(2)!.runId!)!.sessionId).toBeNull();
+    expect(h.store.topic(1)!.runId).not.toBe(h.store.topic(2)!.runId);
+    h.turns[1]!.end("Another way.", "sid-fork");
+    await h.service.idle();
+    expect(h.store.topic(2)).toMatchObject({ sessionId: "sid-fork", forkedFrom: 1, state: "done" });
+    expect(h.store.topic(1)).toMatchObject({ sessionId: "sid-eng" });
+    expect((await h.call("/api/orders/topics/2")).body.topic).toMatchObject({ forkedFrom: 1 });
+    expect((await h.call("/api/orders/topics/2")).body.topic.forkPending).toBeUndefined();
+    // Its next turn resumes its own conversation.
+    await h.service.submit({ clientId: uuid(), text: "go on", topicId: 2 });
+    await h.service.idle();
+    expect(h.bodies[2]).toMatchObject({ sessionId: "sid-fork" });
+    expect(h.bodies[2]!.fork).toBeUndefined();
+  });
+
+  test("a runtime that cannot fork, a group and an unknown topic are refused", async () => {
+    const h = harness({ sessionRuntimes: { "sid-d": "dsh" } });
+    await h.call("/api/orders", "POST", { text: "a question", to: "engineer" });
+    await h.service.idle();
+    h.turns[0]!.end("ok", "sid-d");
+    await h.service.idle();
+    const r = await h.call("/api/orders/topics/1/fork", "POST");
+    expect(r.status).toBe(501);
+    expect(r.body.error).toBe("runtime dsh cannot fork a conversation");
+    expect((await h.call("/api/orders/topics/99/fork", "POST")).status).toBe(404);
+  });
+});
 
 describe("a topic led by a team member", () => {
   test("opens its own topic with no sorting call; its turns go to the member's agent, plain, with its model and permission", async () => {
@@ -303,12 +350,12 @@ describe("mode and effort", () => {
   test("capabilities: the map the routes are given, and the runtimes' own table", async () => {
     const h = harness();
     expect((await h.call("/api/orders")).body.capabilities).toEqual(FEATURES);
-    expect(chatFeatures({ kind: "claude-code", capabilities: { chat: true } })).toEqual({ plan: true, effort: true, steer: true });
-    expect(chatFeatures({ kind: "codex-cli", capabilities: { chat: true } })).toEqual({ plan: true, effort: false, steer: true });
-    expect(chatFeatures({ kind: "deepseek-harness", capabilities: { chat: true } })).toEqual({ plan: false, effort: false, steer: false });
-    expect(chatFeatures({ kind: "agy-cli", capabilities: { chat: true } })).toEqual({ plan: true, effort: true, steer: false });
-    expect(chatFeatures({ kind: "anthropic-api", capabilities: { chat: false } })).toEqual({ plan: false, effort: false, steer: false });
-    expect(chatFeatures({ kind: "claude-code", capabilities: { chat: false } })).toEqual({ plan: false, effort: false, steer: false });
+    expect(chatFeatures({ kind: "claude-code", capabilities: { chat: true } })).toEqual({ plan: true, effort: true, steer: true, fork: true });
+    expect(chatFeatures({ kind: "codex-cli", capabilities: { chat: true } })).toEqual({ plan: true, effort: false, steer: true, fork: true });
+    expect(chatFeatures({ kind: "deepseek-harness", capabilities: { chat: true } })).toEqual({ plan: false, effort: false, steer: false, fork: false });
+    expect(chatFeatures({ kind: "agy-cli", capabilities: { chat: true } })).toEqual({ plan: true, effort: true, steer: false, fork: false });
+    expect(chatFeatures({ kind: "anthropic-api", capabilities: { chat: false } })).toEqual({ plan: false, effort: false, steer: false, fork: false });
+    expect(chatFeatures({ kind: "claude-code", capabilities: { chat: false } })).toEqual({ plan: false, effort: false, steer: false, fork: false });
   });
 });
 

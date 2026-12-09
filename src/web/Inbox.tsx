@@ -5,11 +5,13 @@ import { type Key, localized, useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
 import { Window } from "./Window.tsx";
 import { EmptyState, Loading, Notice } from "./States.tsx";
+import { InboxActions, InboxThread } from "./InboxThread.tsx";
 
 // Inbox window (a floating panel): every app's notifications in one list (docs/notify.md#inbox).
 // - A thread is one app's notifications with the same key: a task that failed 300 times is one row with a count.
 // - Opening a row marks it read; "done" closes a thread until a newer notification arrives in it.
 // - `alert` and `warn` are the levels that ask for something; the "to handle" filter shows only those still open.
+// - A notification with a reply target or actions is answered in its thread (InboxThread.tsx, docs/notify.md#replying-from-the-inbox).
 // - "New" (the default) is what is unread or still to handle; "All" keeps everything.
 // - An app set to alerts only (quiet) shows only its alert and warn threads, except when the app is picked.
 // The list refreshes every 30 s while open; every change reports the new summary to the launcher's badge.
@@ -111,6 +113,15 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
       })
       .catch((e) => setErr(String((e as Error).message || e)));
 
+  // A reply, an answer or an action closed the thread (done): the list and the badge follow, and the
+  // open thread reads what was done again.
+  const [version, setVersion] = useState(0);
+  const changed = (s: InboxSummary) => {
+    report(s);
+    setVersion((v) => v + 1);
+    void load();
+  };
+
   const toggle = (i: InboxItem) => {
     const next = openThread === i.thread ? null : i.thread;
     setOpenThread(next);
@@ -201,7 +212,9 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
                 <div className="task-detail">
                   <div className="inbox-text">{i.text}</div>
                   {i.count > 1 && <p className="task-desc">{t("inbox.since", { n: i.count, at: dateTime(i.firstAt, lang) })}</p>}
+                  {(i.reply || !!i.actions?.length) && <InboxThread item={i} appTitle={appTitle(i.app)} version={version} onChange={changed} />}
                   <div className="inbox-actions">
+                    <InboxActions item={i} onDone={changed} />
                     {i.url && (
                       <a className="btn2 sm inbox-pill" href={direct(i.url)} target="_blank" rel="noopener noreferrer">
                         {t("inbox.openLink")} ↗

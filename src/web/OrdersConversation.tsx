@@ -13,6 +13,11 @@ import { Avatar, LeadChip, StatusGlyph, useDelegateName } from "./OrdersBits.tsx
 import { SayBox } from "./OrdersComposer.tsx";
 import { type ImportedTranscript, type Message, type OrderView, type TopicState, type TopicView, DIRECTOR_AGENT, TOPIC_GLYPH, elapsed, leadOf, liveWords, missingSays, nameIn, parseBrief, personWords, stepLine, steeredOrders, isInterruptMark } from "./orders-rules.ts";
 import { type LiveRun, agentPath, historyBeforeRun, postAnswer } from "./run-follow.ts";
+import { WorktreeChips } from "./OrdersWorktrees.tsx";
+import { RaceBlocks } from "./OrdersRace.tsx";
+import { IssueLink } from "./OrdersIssues.tsx";
+import { GoalCheckNote, GoalStrip } from "./OrdersGoal.tsx";
+import { parseGoalCheck } from "./orders-goal.ts";
 
 /**
  * The Orders window's centre (docs/orders.md#the-page): one conversation under a title bar, its
@@ -114,11 +119,18 @@ const PersonBubble = ({ text, note, added, from, fate }: { text: string; note?: 
   </div>
 );
 
-/** A restored message of the lead's conversation: the person's words, a delivered result, or the lead's steps. */
+/** A message the lead was given: a delivered result, a goal's round (docs/orders.md#goals), or the person's words. */
+function GivenMessage({ text }: { text: string }) {
+  if (parseResultHeader(text)) return <div className="msg ai orders-ai"><DelegationResult text={text} /></div>;
+  const goal = parseGoalCheck(text);
+  return goal ? <GoalCheckNote {...goal} /> : <PersonBubble text={personWords(text)} />;
+}
+
+/** A restored message of the lead's conversation: the person's words, a delivered result, a goal's round, or the lead's steps. */
 function HistoryMessageView({ m, known }: { m: Message; known: DelegationView[] }) {
   const { t } = useLang();
   if (m.role === "user" && isInterruptMark(m.text)) return <p className="orders-quiet orders-stopped-mark">{t("orders.stoppedHere")}</p>;
-  if (m.role === "user") return parseResultHeader(m.text) ? <div className="msg ai orders-ai"><DelegationResult text={m.text} /></div> : <PersonBubble text={personWords(m.text)} />;
+  if (m.role === "user") return <GivenMessage text={m.text} />;
   if (!m.steps?.length) return <div className="msg ai orders-ai"><div className="md" dangerouslySetInnerHTML={{ __html: mdHtml(stripStatus(m.text)) }} /></div>;
   return <div className="msg ai orders-ai">
     {stepGroups(historySteps(m.steps)).map((step) => Array.isArray(step) ?
@@ -168,6 +180,7 @@ export function TopicFacts({ topic, run }: { topic: TopicView; run?: LiveRun }) 
       <span className="orders-head-facts">
         <LeadChip lead={leadOf(topic)} />
         {topic.mode === "plan" && <span className="orders-chip-mode"><Glyph name="plan" size={12} /> {t("orders.mode.plan")}</span>}
+        {topic.issue && <IssueLink issue={topic.issue} />}
         {run?.live && run.startedAt ? <Elapsed since={run.startedAt} /> : null}
       </span>
     </>
@@ -180,7 +193,7 @@ export function TopicFacts({ topic, run }: { topic: TopicView; run?: LiveRun }) 
  * lead yet. Never blank: a topic whose transcript cannot be read here shows its orders and the
  * lead's last words. The composer is the window's.
  */
-export function TopicCentre({ topic, messages, imported, orders, known, run, stopping, onStop, err, focusAt, head, composer }: {
+export function TopicCentre({ topic, messages, imported, orders, known, run, stopping, onStop, err, focusAt, head, composer, onChanged, goalEditAt }: {
   topic: TopicView;
   messages: Message[] | null;
   imported: ImportedTranscript | null;
@@ -195,6 +208,10 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
   focusAt: number | null;
   head: HeadActions;
   composer: ReactNode;
+  /** The topic changed here (its goal): read it again. */
+  onChanged?: () => void;
+  /** The box's Goal pill: open the goal's form, once per value. */
+  goalEditAt?: number;
 }) {
   const { lang, t } = useLang();
   const root = useRef<HTMLDivElement>(null);
@@ -218,6 +235,9 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
       <OrdersHead {...head}>
         <TopicFacts topic={topic} run={run} />
       </OrdersHead>
+      <WorktreeChips topicId={topic.id} archived={topic.archived} working={topic.state === "working"} refreshKey={`${topic.lastActiveAt}:${topic.state}`} />
+      <RaceBlocks session={topic.sessionId} working={topic.state === "working"} refreshKey={`${topic.lastActiveAt}:${topic.state}:${(known ?? []).map((d) => d.state).join(",")}`} />
+      <GoalStrip key={`goal:${topic.id}:${topic.goal?.setAt ?? ""}`} topicId={topic.id} goal={topic.goal} archived={topic.archived} onChanged={() => onChanged?.()} editAt={goalEditAt} />
       <OrdersScroll resetKey={`topic:${topic.id}`} colRef={root}>
         {err && <p className="orders-err" role="alert">{err}</p>}
         {/* While the running turn shows its own approval or question card, that card is the question. */}
@@ -237,14 +257,14 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
         ))}
         {fallback && (
           <>
-            {(orders ?? []).filter((o) => !o.waiting).map((o) => <PersonBubble key={o.id} text={o.text} />)}
+            {(orders ?? []).filter((o) => !o.waiting).map((o) => <GivenMessage key={o.id} text={o.text} />)}
             {topic.summary.trim() && <div className="msg ai orders-ai"><div className="md" dangerouslySetInnerHTML={{ __html: mdHtml(stripStatus(topic.summary)) }} /></div>}
             <p className="orders-quiet">{t("orders.noTranscript")}</p>
           </>
         )}
         {run.live && (
           <>
-            {run.message && (parseResultHeader(run.message) ? <div className="msg ai orders-ai"><DelegationResult text={run.message} /></div> : <PersonBubble text={personWords(run.message)} />)}
+            {run.message && <GivenMessage text={run.message} />}
             {steered.live.map((o) => <PersonBubble key={`s${o.id}`} text={o.text} note={t("orders.steered")} added />)}
             <div className="msg ai orders-ai">
               <RunSteps steps={run.steps} live={run.live} text={liveWords} onAnswer={(rid, decision, answers) => postAnswer(base, topic.runId!, rid, decision, answers).then((e) => (e === null ? null : t("chat.approval.failed", { error: e })))} />
@@ -267,7 +287,10 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
             <span>{run.error ? t("common.unavailable", { error: run.error }) : t("orders.leadWorking", { name: leadName })}</span>
           </p>
         )}
-        {waiting.map((o) => <PersonBubble key={o.id} text={o.text} note={t("orders.waitingFor", { name: leadName })} />)}
+        {waiting.map((o) => {
+          const goal = o.via === "goal" ? parseGoalCheck(o.text) : undefined;
+          return goal ? <GoalCheckNote key={o.id} {...goal} /> : <PersonBubble key={o.id} text={o.text} note={t("orders.waitingFor", { name: leadName })} />;
+        })}
       </OrdersScroll>
       {composer}
     </>
@@ -434,7 +457,7 @@ const EXAMPLES: Key[] = ["orders.hero.ex1", "orders.hero.ex2", "orders.hero.ex3"
  * New order: a centred hero (headline, one sentence, the composer at a readable width), the team as
  * quick To chips and example orders under it. The page opens on it when there are no topics.
  */
-export function NewCentre({ head, composer, quick, onQuick, onExample, onSchedule, archivedEmpty }: { head: HeadActions; composer: ReactNode; quick: QuickTo[]; onQuick: (role: string) => void; onExample: (text: string) => void; onSchedule: (text: string) => void; archivedEmpty?: boolean }) {
+export function NewCentre({ head, composer, quick, onQuick, onExample, onSchedule, archivedEmpty, extra }: { head: HeadActions; composer: ReactNode; quick: QuickTo[]; onQuick: (role: string) => void; onExample: (text: string) => void; onSchedule: (text: string) => void; archivedEmpty?: boolean; extra?: ReactNode }) {
   const { t } = useLang();
   return (
     <>
@@ -465,6 +488,7 @@ export function NewCentre({ head, composer, quick, onQuick, onExample, onSchedul
               </button>
             ))}
           </div>
+          {extra}
         </div>
       </div>
     </>

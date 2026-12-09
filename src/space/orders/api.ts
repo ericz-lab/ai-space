@@ -1,6 +1,7 @@
 import type { DelegationView } from "../agents/delegation-view.ts";
 import type { ChatFeatures } from "../runtimes/types.ts";
 import type { TeamStore } from "../team/store.ts";
+import type { GoalView } from "./goals.ts";
 import { ImportError, importOrders } from "./import.ts";
 import { scheduleView } from "./schedules.ts";
 import { type GroupService, groupMessageView } from "./groups.ts";
@@ -20,6 +21,8 @@ import { bodyFields, type Fields, fieldsOrNull } from "../decode.ts";
  *   GET    /api/orders/topics/:id          one topic with its orders (and an imported room's transcript)
  *   PATCH  /api/orders/topics/:id          { title?, archived?, model?, mode?, effort? } (null: back to the lead's setting)
  *   POST   /api/orders/topics/:id/done     the person closes a topic that waits for them or failed → { topic } (409 while something runs)
+ *   POST   /api/orders/topics/:id/fork     a new topic whose first turn runs on a copy of this one's conversation → 201 { topic } (docs/sessions.md#forking-a-topic)
+ *   PUT    /api/orders/topics/:id/goal     { text, doneWhen, maxRounds? } the topic's goal (goals.ts) → { topic }; DELETE clears it → { removed }
  *   GET    /api/orders/:id                 one order and its topic (a deep link's target)
  *   DELETE /api/orders/:id                 the order and its screenshot's file
  *   POST   /api/orders/:id/move            { topic } or { title } (a new topic); nothing is started
@@ -71,7 +74,7 @@ export type OrdersApiOptions = {
 /** The page's typed order: words, and a pasted picture as base64 (about 4/3 of the picture's cap). */
 const MAX_TYPED_BODY = Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 64 * 1024;
 
-export function topicView(t: Topic, extra: { lead: LeadView; queued?: number; orders?: number; asking?: string[]; delegations?: DelegationView[]; full?: boolean; runtime?: string }) {
+export function topicView(t: Topic, extra: { lead: LeadView; queued?: number; orders?: number; asking?: string[]; delegations?: DelegationView[]; full?: boolean; runtime?: string; goal?: GoalView }) {
   return {
     id: t.id,
     title: t.title,
@@ -95,6 +98,12 @@ export function topicView(t: Topic, extra: { lead: LeadView; queued?: number; or
     ...(extra.asking?.length ? { asking: extra.asking } : {}),
     ...(extra.delegations?.length ? { delegations: extra.delegations } : {}),
     ...(extra.full ? { full: true } : {}),
+    // The topic it was forked from, and whether its first turn still has to copy that conversation.
+    ...(t.forkedFrom !== null ? { forkedFrom: t.forkedFrom, ...(t.sessionId ? {} : { forkPending: true }) } : {}),
+    // The GitHub issue it was opened from (orders/issues.ts).
+    ...(t.issue ? { issue: t.issue } : {}),
+    // Its goal, its rounds and verdicts (docs/orders.md#goals).
+    ...(extra.goal ? { goal: extra.goal } : {}),
   };
 }
 
@@ -157,9 +166,9 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
   };
   const settingsView = () => ({ ok: true, settings: service.settings(), channels: opts.channels?.() ?? [] });
   /** A topic as the page lists it: its orders' count, what it waits on, its delegations, whether full permission is in force. */
-  const listed = (t: Topic, orders: number) => topicView(t, { lead: service.leadView(t), queued: store.queuedCount(t.id), orders, asking: service.asking(t), full: service.full(t), runtime: service.sessionRuntime(t), ...(t.sessionId && opts.delegations ? { delegations: opts.delegations(t.sessionId) } : {}) });
+  const listed = (t: Topic, orders: number) => topicView(t, { lead: service.leadView(t), queued: store.queuedCount(t.id), orders, asking: service.asking(t), full: service.full(t), runtime: service.sessionRuntime(t), goal: service.goals.view(t.id), ...(t.sessionId && opts.delegations ? { delegations: opts.delegations(t.sessionId) } : {}) });
   /** A topic named beside something else (an order, a patch): its lead and what it is, without its activity. */
-  const plain = (t: Topic) => topicView(t, { lead: service.leadView(t), queued: store.queuedCount(t.id), runtime: service.sessionRuntime(t) });
+  const plain = (t: Topic) => topicView(t, { lead: service.leadView(t), queued: store.queuedCount(t.id), runtime: service.sessionRuntime(t), goal: service.goals.view(t.id) });
   const body = async (req: Request) => {
     const b = (await req.json().catch(() => null)) as unknown;
     if (!b || typeof b !== "object" || Array.isArray(b)) throw new OrdersError(400, "the body must be a JSON object");
@@ -215,6 +224,7 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
           ...(image ? { image } : {}),
           ...(topic !== undefined ? { topicId: topic } : {}),
           ...(typeof body.model === "string" ? { model: body.model } : {}),
+          ...(body.goal !== undefined ? { goal: body.goal } : {}),
         });
         return json({ ok: true, order: orderView(order), created, url: orderUrl(order.id), label: orderLabel(order.id) }, created ? 201 : 200);
       }),
@@ -274,6 +284,16 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
 
     "/api/orders/topics/:id/done": {
       POST: owner((req) => json({ ok: true, topic: plain(service.finishTopic(idOf(req))) })),
+    },
+
+    "/api/orders/topics/:id/fork": {
+      POST: owner((req) => json({ ok: true, topic: plain(service.forkTopic(idOf(req))) }, 201)),
+    },
+
+    // A topic's goal (docs/orders.md#goals): set or replace it, clear it.
+    "/api/orders/topics/:id/goal": {
+      PUT: owner(async (req) => json({ ok: true, topic: plain(service.setGoal(idOf(req), await bodyFields(req))) })),
+      DELETE: owner((req) => json({ ok: true, removed: service.clearGoal(idOf(req)) })),
     },
 
     "/api/orders/:id": {
