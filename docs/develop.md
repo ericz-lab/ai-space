@@ -1295,6 +1295,58 @@ once. Not possible here: picking on a page that does not cooperate, screenshots 
 a frame's history; the token handshake is what a web page needs instead of the control those apps
 have.
 
+<!-- C3 preview in the desktop client -->
+### In the desktop client
+
+In the desktop client ([electron-desktop.md](electron-desktop.md#the-develop-preview)) the Preview
+tab is not a frame: the client shows the page in a browser view of its own, placed over the tab
+(`NativePreview.tsx`, `preview-native.ts` on the page; `src/space/develop/preview-native.ts`,
+shared with the client: the bridge's channels, the console's lines and their block). The page
+chooses it when it runs inside the client's window (`data-panel-host="desktop"` and the
+`window.space` bridge); in a plain browser the tab is the frame above, with one line saying the
+desktop app can show any page.
+
+| | Browser tab | Desktop client |
+| --- | --- | --- |
+| A page that refuses to be framed (`X-Frame-Options`, `frame-ancestors`) | refused; Open in a new tab | shown (it is not framed) |
+| The true address and title after a navigation | only from a cooperating page | always |
+| Back, forward, reload, stop | its own list of addresses | the page's own history; stop |
+| Pick | only on a page running `/_space/feedback.js` | on any page |
+| A picture of the page or of the picked element | no | Capture, into the message box |
+| The page's console errors and warnings, failed requests | no | Console: a count on the tab, a list, "Send to the agent" |
+| Phone and tablet sizes | the frame scaled down | the page laid out at 375 or 768 px (device emulation) |
+| DevTools | no | the page's DevTools, in a window of their own |
+| A sign-in cookie | not sent to a cross-site frame | the page's own, in the preview's storage |
+| A loopback address | the device that holds the browser | this computer, under the rule below |
+
+- **Pick** puts the same picker (`picker.ts`) into the page in a world of its own, which the page's
+  scripts cannot reach. It takes only the person's own clicks and moves. The element comes back in
+  the shape of the frame's and is cleaned by the same `cleanPick`. It becomes the same chip, with the
+  same block (`picksBlock`), and Esc cancels. One pick per press: anything the page sends by itself
+  is dropped.
+- **Capture** (the page as shown, or the picked element's box) adds a PNG, or a JPEG when the PNG is
+  over the limit, to the message box, under the same limits as a picture attached by hand (four
+  pictures, 5 MB each).
+- **Console**: the page's last 100 errors and warnings, failed requests (a network error or a 4xx or
+  5xx answer) and requests the preview refused. Each is cleaned: secrets redacted, addresses without
+  credentials or secret-looking parameters, 500 characters at most. Nothing goes to the agent until
+  the person presses "Send to the agent". That puts a chip in the message box; the next message then
+  carries the lines after its words as a delimited block, which a page's text cannot close:
+  `<preview-console page="…" count="n">`, marked as data and not instructions, at most 8,000
+  characters (the oldest lines left out first).
+- **Loopback.** A loopback address is this computer's. It opens only when the Space is on this
+  computer too, or the person typed it into the address field here. A remote Space's kept address or
+  app address that names loopback means that Space's machine, so it is refused rather than reaching
+  whatever listens on this computer unasked. The Space's own address, and its ports on loopback, are
+  never loaded nor requested.
+- **A dialog or menu of the page over the tab** is not covered. The client draws its view above the
+  web page, so while something of the page is over the tab, the view leaves and a still picture of
+  it takes its place. The view comes back when the dialog or menu goes away.
+
+What neither can do: show a dev server on another device's loopback (a remote Space's machine), keep
+a pick across a reload of the panel, or record a video of the page.
+<!-- end C3 preview in the desktop client -->
+
 ### Verified / Not verified
 
 Verified:
@@ -1317,9 +1369,36 @@ Verified:
   the address kept across a Server restart and a reload, a page with `X-Frame-Options: DENY`
   showing the notice, a page without the script with Pick off and its explanation; at 1440 and
   375, English and Chinese, light and dark.
+<!-- C3 preview in the desktop client -->
+- The desktop client's Preview: `src/space/develop/preview-native.test.ts` (the console's lines,
+  their block and its cap, the place the page reports) and `desktop/electron/src/shared/preview.test.ts`
+  (the loopback rule, the requests refused, show, freeze or hide, the layout and emulation, eviction,
+  the pick gate, the element's capture box, the console's lines). The client, run hidden on Linux
+  with `--drive=preview` against an isolated Server and a local page served by a process started
+  and stopped for it (electron-desktop.md, Testing). The run showed:
+  - the page in the tab, at the tab's place, with no `window.space`, `require`, `process` or Space
+    cookie in it, and its storage in `preview-<Space>`;
+  - a link followed with the address field following it, and Back;
+  - a page with `X-Frame-Options: DENY` shown;
+  - the page's console error, its warning, a 404 and a request to the Space's own address (refused)
+    listed with a count on the tab, and sent as a chip;
+  - forged clicks from the page picking nothing, then "Pay now" picked by a click on a page without
+    the widget script, the chip in the composer;
+  - the Capture menu over the page with the view replaced by its picture, and the element's
+    capture in the message box;
+  - Develop's "Add a project" dialog over the page and not covered, the page back after Esc;
+  - the view gone on the Changes tab and back on Preview.
+
+  English and Chinese, light and dark; the pictures looked at.
+<!-- end C3 preview in the desktop client -->
 
 Not verified:
 
+<!-- C3 preview in the desktop client -->
+- In the desktop client: macOS and Windows; a remote Space (the loopback refusal is covered by the
+  rule tests only); a page asking for a permission, a download or a pop-up; a certificate error;
+  DevTools and Open in the browser (pressed in no run); phone and tablet emulation seen on screen.
+<!-- end C3 preview in the desktop client -->
 - An app behind the router loading the script from its own origin (the isolated Server has no
   router), and the access layer in front of the check (no Cloudflare there); a package app.
 - A page reached from another device, mixed content, and a page that needs a sign-in cookie in
