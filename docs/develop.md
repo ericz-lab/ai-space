@@ -135,13 +135,137 @@ to open a session ([panel.md](panel.md#panel-links)). Three regions:
   dropped or attached pictures (four at most), the model, effort and permission pills (kept on the
   session), Enter to send; while a turn runs Enter adds the message to it and Alt+Enter queues it
   until the turn ends (a message the turn cannot take is queued too).
-- **The panels** (`DevelopPanels.tsx`): a tab strip, Changes, Files, Terminal and Pull request,
-  each a placeholder naming the session's directory in this version.
+- **The panels** (`DevelopPanels.tsx`): a tab strip, Changes, Files, Terminal and Pull request
+  ([Panels](#panels) below).
 
 The page reads `GET /api/develop` every 3 seconds while it shows, follows the open session's run
 through the agent's run routes, and marks the open session read. On a window narrower than 1,100 px
 the panels lie over the conversation (closed at first); on a phone (700 px or less) the sidebar is
 a drawer behind the head's sessions button and the panels a sheet from the bottom.
+
+## Panels
+
+Part B3. The four tabs beside the conversation, each about the open session's directory and
+nothing else. Server: `src/space/develop/` (`panels.ts` the service, `panels-api.ts` the routes,
+`changes.ts`, `snapshots.ts`, `files.ts`, `comments.ts`); page: `src/web/develop-panels/`.
+Nothing here commits, pushes, stages, stashes or switches a branch.
+
+### Routes
+
+Under `/api/develop/sessions/:id`, the owner's only like the rest (403 otherwise); 404 for an
+unknown session; an error answers `{ ok: false, error, reason? }`.
+
+| Route | |
+| --- | --- |
+| `GET …/git` | `{ git: false }` or `{ git: true, top, prefix, branch, head, upstream, ahead, behind, base, baseNote, changed, changedPaths, turns, pr }`; `pr` is `{ number, checks }` once looked up |
+| `GET …/diff?scope=uncommitted\|base\|turn[&turn=n]` | `{ diff: { scope, from, to, files, … } }` in the worktree diff's shape; 409 `not-git`, `no-base`, `no-turns`, 404 `no-turn` |
+| `GET …/tree?path=` | `{ path, entries: [{ name, path, kind, link, outside, ignored, size }], truncated }`, one directory (lazy) |
+| `GET …/file?path=[&raw=1]` | `{ file: { path, size, binary, image, text, truncated, limit } }`; `raw=1` serves an image's bytes (not SVG; `nosniff`, a sandbox CSP) |
+| `GET`/`POST …/comments` | the session's line comments; `{ scope, turn?, path, oldPath?, side, startLine, endLine, body, hunk }` → 201 |
+| `PATCH`/`DELETE …/comments/:cid` | edit a draft's body; remove one |
+| `GET …/comments/message` | `{ message, ids }`: the drafts as one review message |
+| `POST …/comments/sent` | `{ ids }`: marks them sent, after the page delivered the message |
+| `GET …/pr`, `POST …/pr/refresh` | the branch's pull request and checks (the stored one for a worktree; looked up with `gh` for a checkout) |
+| `POST …/pr/message` | `{ what: "checks" \| "comments" }` → `{ message }` for the session |
+
+Every path a route reads goes through `inside()` from `paths.ts`. A symbolic link that leads out of
+the session's directory is listed (`outside: true`) but not followed or read; `.git` is refused;
+each refusal is the same 404, so a probe learns nothing about what lies outside. A listing stops
+at 2,000 entries, text at 512 KB, an image at 10 MB.
+
+### Scopes
+
+- **uncommitted**: `HEAD` against the working tree, untracked files included.
+- **base**: the merge-base with the default branch (a worktree session: the commit its branch was
+  cut from) against the working tree. The default branch, without fetching: the remote's `HEAD`
+  (`origin`, else the first remote), then `<remote>/main`, `<remote>/master`, then local `main`,
+  `master`. On the default branch itself the scope equals uncommitted, and `baseNote` says so.
+- **turn**: what one turn changed: its snapshot against the next turn's, or against the working
+  tree for the newest turn.
+
+`git status` is read with `--no-optional-locks`, so looking does not rewrite the person's index.
+
+### Turn snapshots
+
+Taken by the Server when a Developer turn starts (`DevelopService.turn()` waits up to 15 seconds
+for it through the `turns.before` hook, and never fails the turn over it), and kept under a ref
+once the run is under way (`turns.started`). A fork, a refused turn or a directory that is not a
+git repository records nothing.
+
+- **The ref**: `refs/space/develop/<session>/<n>`, `n` counting from 1 per session, in the
+  repository of the session's directory.
+- **The commit**: the whole working tree as it was before the turn, tracked and untracked files
+  (ignored ones left out), its parent `HEAD` (none in a repository without commits), author and
+  committer `ai-space <ai-space@localhost>` at the snapshot's time, unsigned, subject
+  `space develop: session <s>, turn <n>, run <runId>`.
+- **How**: a copy of the person's index in a temporary file (`GIT_INDEX_FILE`), `git add --all`
+  into it, `write-tree`, `commit-tree`, `update-ref <ref> <commit> ""` (create only). The person's
+  index, working tree, stash and branches are not touched (tested).
+- **Listing**: `git for-each-ref refs/space/develop/<session>/`.
+- **Restoring one by hand**: `git checkout refs/space/develop/<s>/<n>^{tree} -- .` puts the files
+  back (files added since stay; `git clean` them if wanted). Removing them all:
+  `git for-each-ref --format='%(refname)' refs/space/develop/ | xargs -n1 git update-ref -d`.
+
+### Comments
+
+Line comments on any scope's diff, kept as drafts on the Server (`develop_comments`), so they
+survive a reload. "Send to the session" turns the drafts into one message in the worktree review's
+format (`reviewMessageOf` in `src/space/worktrees/comments.ts`: the directory and branch, which
+diff the line numbers belong to, and each comment with its hunk), and the page sends it as it sends
+a typed message: into the running turn when one runs, else as the next turn. The drafts are marked
+sent only after that.
+
+### Files, Terminal, Pull request
+
+- **Files**: a lazy tree; ignored entries dimmed, changed ones marked; a viewer with line numbers,
+  wrapping (kept in `space.develop.wrap`), images shown, binary files named. Read-only.
+- **Terminal**: one per session, opened in the session's directory, which the Server resolves from
+  the session id (`develop` in the session request, [terminal.md](terminal.md#working-directory));
+  the browser never names a path. The terminal's gate is unchanged; with the terminal off the tab
+  says how to turn it on. Kept while the page is open (switching tabs or sessions does not close
+  it); the key row on a phone.
+- **Pull request**: the branch's pull request, its state and checks, refreshed on demand (and once
+  when the tab first opens). "Send failing checks to the agent" and "Send review comments to the
+  agent" send the worktree pull request's messages to this session; a checkout session's pull
+  request is looked up by its branch the same way.
+
+The tabs carry the changed-file count and a red dot when a check fails. The panels' width is
+dragged (or set with the arrow keys, double-click resets) and kept in `space.develop.panelsWidth`;
+under 1,100 px they keep their overlay, on a phone a sheet.
+
+### For other parts: `PanelsApi`
+
+`usePanelsApi(show)` in `src/web/DevelopPanels.tsx` returns `{ api, request }`; `Develop.tsx` passes
+both to `DevelopPanels`. The `api`:
+
+```ts
+openChanges(scope: Scope, turn?: number): void   // Scope = "uncommitted" | "base" | "turn"
+openFile(path: string, line?: number): void      // path relative to the session's directory
+runInTerminal(command: string): void             // typed into the terminal, not run
+```
+
+### What was generalised
+
+- `readRange(cwd, range, { untracked, only? })` in `src/space/worktrees/diff.ts`; `readDiff` uses it.
+- `reviewMessageOf({ what, where, ask }, comments)` in `src/space/worktrees/comments.ts`;
+  `reviewMessage` uses it.
+- `PrSubject.worktreeId` may be `null` (a checkout); the pull request messages then say "checked
+  out in".
+- `git(cwd, args, timeoutMs, extraEnv)` in `src/space/worktrees/git.ts`.
+
+### What came from where
+
+Four other tools were read for the shape, no code taken:
+
+- Turn checkpoints made with a temporary index, `write-tree`, `commit-tree` and `update-ref` under
+  a private ref namespace (t3code); kept, with our own refs and the snapshot taken by the Server.
+- The default branch from the remote's `HEAD`, then conventional names, and the base scope as a
+  merge-base (Paradev, Orca).
+- Comments kept as drafts and sent together as one message with the lines they are about
+  (OpenChamber, Orca); not sent one by one as they are written (Paradev).
+- The terminal's directory resolved by the server, not sent by the client (Paradev); t3code's
+  client-sent directory was not followed.
+- Check counts on the pull request (OpenChamber, Orca).
 
 ## Decisions and deviations
 
@@ -177,7 +301,7 @@ The files and the seams parts B and C build on:
 | The page's shell | `Develop.tsx`: what is open, the queue, the polling; regions are their own files |
 | One turn, one step kind | `DevelopConversation.tsx`: `PersonTurn`, `AgentTurn`, `LiveTurn`, `EndedTurn`; `TextStep`, `ToolSteps`, `ApprovalView`, `SteerStep` (a diff in an edit step replaces `ToolSteps`' row) |
 | The box | `DevelopComposer.tsx`: `/` commands and `@` files go here |
-| A panel tab | `develop-panels/<Tab>.tsx` (`Changes`, `Files`, `Terminal`, `PullRequest`), given `{ session }`; listed in `TABS` in `DevelopPanels.tsx` |
+| A panel tab | `develop-panels/<Tab>.tsx` (`Changes`, `Files`, `Terminal`, `PullRequest`), given `PanelProps` (`{ session, facts, request, api, onSend, reloadFacts }`); listed in `TABS` in `DevelopPanels.tsx` |
 | Pure rules | `develop-rules.ts` with `develop-rules.test.ts` |
 | Fetches and types | `develop-api.ts` (mirrors `SessionView`; the page's bundle does not import the server) |
 | CSS | `styles.css`, the "Develop" block: sections layout, sidebar, picker and new session, conversation, composer, panels, phone |
@@ -189,8 +313,8 @@ What the next parts will trip over:
 - The Developer tile and its Chat window (above).
 - `chat_sessions.cwd` is recorded for the Developer only; another agent's row keeps `null`, and
   the sessions list does not answer it.
-- The terminal service opens its sessions in the workspace root; the Terminal tab needs a
-  directory it is given (checked with `inside`).
+- Panels: a new scope or a new tab goes through `PanelService` (`panels.ts`) and its routes;
+  another part opens a tab through `PanelsApi` rather than its own state.
 - A worktree session's directory is removed by `space worktree rm` or `sweep` without the session
   knowing; it then shows `missing` and refuses turns, as designed, but has no "recreate".
 - The page polls; a later part that needs changes pushed should use the runs' `watch` stream.
@@ -211,7 +335,25 @@ Verified:
   Server has no model sign-in, so the turn failed with the CLI's "Not logged in", and the page
   shows the message, the session's title from it, the red state and the run's error.
 
+- Panels (B3): `bun test src/space/develop/panels.test.ts` with real temporary repositories: the
+  snapshot leaves index, working tree, stash and branches unchanged; a repository without commits;
+  forks and refused turns record nothing; the three scopes, a remote default branch, ahead and
+  behind, a worktree's base; comments and their message; the tree, ignored files, the cap,
+  traversal and symbolic links refused (skipped on Windows); a stand-in `gh` for a checkout's pull
+  request; the routes' owner check. The terminal's directory in `terminal.test.ts`.
+- The panels on an isolated Server with the terminal on, a repository with a commit on a branch and
+  uncommitted, untracked, ignored and binary changes: the three scopes (turn after a real turn's
+  snapshot), a comment written and sent (it reached the session as a turn, then showed as sent),
+  the tree, a file with and without wrapping, an image, the terminal in the session's directory
+  running `pwd` and `git status` and kept across tabs, the width dragged and kept, a pull request
+  with a failing check (stand-in `gh`) and its checks sent to the session; at 1440 and 375 px,
+  English and Chinese, light and dark.
+
 Not verified:
+
+- Panels: the terminal-off notice and the passphrase form in a browser; `openChanges`, `openFile`
+  and `runInTerminal` called from another part (no caller yet; `openFile` from Changes' "Open" was
+  used); a real GitHub pull request and its review comments.
 
 - An agent's reply, a running turn's live steps, approvals, questions, Stop, steering and the
   queue against a real model (no sign-in in the isolated Server); unread set by a finished turn
