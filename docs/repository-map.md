@@ -302,6 +302,7 @@ The Develop page's server side (docs/develop.md):
 - `prompt.ts` (the Developer's prompt, `space/developer`)
 - `api.ts` (routes under `/api/develop/*`, the owner's only)
 - `develop.test.ts` (real directories and git repositories, the chat route with a stand-in Claude Code)
+- `cli.ts` (chat or CLI: a session opened in its runtime's own CLI through the terminal and back, `develop_cli`), `cli-launch.ts` (the 0600 launcher that carries the runtime's environment), `cli-api.ts` (Back to chat), `testing-cli.ts` (a stand-in interactive CLI), `cli.test.ts`
 
 ### src/space/feedback/
 

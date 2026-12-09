@@ -812,3 +812,147 @@ Not verified:
 - Recreating a worktree and the notification setting from the page (route and service tests only);
   a search hit scrolling to its message; Windows.
 
+
+## Chat or CLI
+
+Part C2 of the plan: one session used either as the structured chat or as its runtime's own
+interactive CLI in a terminal, and back. Server: `src/space/develop/cli.ts` (`DevelopCli`, the
+`develop_cli` table), `cli-launch.ts` (the launcher), `cli-api.ts` (Back to chat); in the runtimes,
+`interactiveCli` and `closeLiveSession` on the adapter (`types.ts`) with `cli-handoff.ts`; in the
+terminal, a command and an end callback on a session (`service.ts`) and `cli: true` on its route.
+Page: `develop-panels/Cli.tsx`, `CliMark.tsx`, `cli-rules.ts`.
+
+### The command
+
+Built from the runtime's own configuration, as a chat turn of the session would run: the adapter's
+`bin`, the model the chat route would resolve for the session (`chatTarget`: its runtime, its
+`runtime/tier` or model, `intermediate` when none), its permission and effort, and the Developer's
+prompt for the directory. Checked against the installed CLIs' `--help` (Claude Code 2.1.340, Codex
+0.167):
+
+| Runtime | Command | A conversation with none yet |
+| --- | --- | --- |
+| Claude Code | `<bin> --resume <sid> [--model m] [--permission-mode acceptEdits\|plan\|bypassPermissions] [--effort e] --append-system-prompt <prompt>`; through magpie or the built-in gateway, `<bin>` carries its `--settings` as for chat | `--session-id <uuid>` instead of `--resume`: the Server picks the id, and adopts it once the CLI wrote that record |
+| Codex | `<bin> [resume <sid>] [-m model] -s <sandbox> -a <approval> -c web_search="live"`; the permission as the live chat maps it: ask read-only and on-request, edit workspace-write and on-request, plan read-only and never, full danger-full-access and never | the CLI picks the id; it is read afterwards from the `session_meta` of the rollout it wrote in this directory since the CLI opened |
+| DeepSeek Harness, Antigravity | none: their adapters talk ACP (`dsh --profile acp`, `agy acp`) and use no interactive resume; the switch says the runtime cannot | |
+
+`--resume` keeps the conversation's id in Claude Code 2.1.340 ("`--fork-session`: when resuming,
+create a new session ID instead of reusing the original"). A CLI that names it anew anyway is
+handled as the chat route handles a new id: the session takes the id of the record the CLI wrote
+(the expected one if it changed, else the newest of the directory since the CLI opened that is no
+other session's), and the chat sessions' row is renamed to it.
+
+### The environment, unseen
+
+The terminal strips credentials from a shell's environment, and a command typed into it would show.
+So the Server writes a launcher: a `sh` script in `<workspace>/data/develop-cli/` (a 0700 directory),
+mode 0600, that removes itself first, records its process id (the CLI's after `exec`, and the leader
+of the process group the pseudo-terminal made), prints the command with the values of `--settings`,
+`--append-system-prompt` and anything holding a credential's value replaced by `…`, sets the
+variables the CLI's environment has that the terminal's does not (and unsets the reverse), and
+`exec`s the CLI. The environment is the adapter's for a chat turn: the Server's (the chat route's
+`process.env` with `SPACE_AGENT_ID`), and through magpie or the built-in gateway its base URL, token
+and tier pins (`gatewayClaudeEnv`), the same values `--settings` carries. The terminal session runs
+`/bin/sh <launcher>`; the browser names only the Develop session. The launcher and its pid file are
+removed when the CLI ends whatever way, and any left by a Server that stopped are removed at boot.
+The gateway token is in the CLI's arguments as it is in a chat process's (`ps` shows it to the same
+user); never in the terminal's text or the page.
+
+### One writer at a time
+
+- **Opening** (`POST /api/terminal/sessions { develop, cli: true, cols, rows }`, the terminal's own
+  gate: enabled, same origin, passphrase, cap; refused over the hub's peer mirror): 409 while a turn
+  runs on the session or the CLI is open already; 409 for a session that forks on its first turn;
+  501 for a runtime without an interactive CLI or on Windows. Then the adapter's live process for the
+  conversation is closed and waited for (`LivePool.closeSession`; a process busy with a turn of its
+  own or a background job is a 409, nothing closed), the files are snapshotted (below), the launcher
+  written and the stretch recorded.
+- **While open**: the chat route refuses a turn for the session with 409 "This session is open in the
+  CLI" (`DevelopService.turn`, so the inbox's replies too); the page shows the CLI in the
+  conversation's place (a sheet over it on a phone, with the terminal's key row) and, instead of the
+  message box, "This session is open in the CLI" with Back to chat. While a chat turn runs, the
+  switch's CLI side says why it cannot open.
+- **Back to chat** (`POST /api/develop/sessions/:id/cli/close`, the owner's only): Ctrl-C twice (both
+  CLIs' own exit at their prompt), after 3 s SIGTERM to the process group in the pid file, after 2 s
+  more the terminal's hang-up and kill of its own session. Never a broad kill. The CLI exiting by
+  itself, the browser leaving (a closed tab, a reload: the terminal never reconnects) and the
+  terminal's idle limit end it the same way. The route answers once the chat caught up.
+
+### Catching up
+
+When the terminal session ends, `DevelopCli` finds the conversation the CLI wrote
+(`CliLaunch.conversation`), records it in the chat sessions with the session's directory (renaming the
+old row when the id changed), makes it the session's `sid` (and its runtime, for a session that had
+none), puts its messages in the search index again, sets `last_active_at` (so the page reads the
+transcript again) and closes the stretch. The transcript then shows the CLI's turns as ordinary turns
+read from the runtime's record.
+
+### What the page cannot know
+
+Turns run in the CLI have no ledger row and no snapshot of their own. One snapshot is taken when the
+CLI opens (the panels' turn snapshot, `turns.before` then kept as the session's next ref with run
+`cli-<ms>`), so "this turn" and a later rewind have a point before the CLI session. The session view
+carries `cli: { open, since, runtime, unavailable, stretches: [{ from, to }] }`, and the transcript
+marks each stretch before the first turn that started in it: "In the CLI from 14:02 to 14:20 · usage
+unknown". Nothing is estimated.
+
+The panels' "turn" scope numbers a snapshot per chat turn (`turn:<i>` is snapshot `i + 1`); a CLI's
+snapshot takes a number and its turns none, so after a stretch in the CLI those numbers no longer
+line up with the transcript's turns. Checkpoints and rewind should key snapshots by run, not count.
+
+### What came from where
+
+Read on 2026-12-09 through the GitHub API (no code copied):
+
+- **Orca** ("Continue in terminal" / "Continue in chat"): `claude --resume <id> --fork-session` or
+  `codex fork <id>`, with the agent's saved arguments and permission flags and its environment given
+  to the new terminal tab; two writers avoided by forking, and the CLI never ended by the app. Taken:
+  the command shape and flags from the session's settings. Not taken: the fork, which would leave
+  the chat on the old conversation and the work split in two.
+- **emdash** ("Chat UI" / "TUI"): chosen when a conversation is made; its TUI starts Claude Code with
+  `--session-id <uuid>`, so the id is known up front, and resumes with `--resume` or `codex resume`.
+  Taken: `--session-id` for a session with no conversation yet.
+- **Paradev** (CLI / Chat): its docs describe resuming the same session, its code now forks both ways
+  (`--fork-session`, `codex fork`) and keeps both running. Not taken, for the same reason as Orca's.
+- **Maestro**: no switch; its optional TUI driver reads the replies from the session's JSONL rather
+  than the screen. Taken: the chat catches up from the runtime's record, never from the terminal's
+  text.
+
+Where they differ, this page keeps one conversation and one writer: the chat's live process is
+closed, the chat refused while the CLI is open, and the CLI ended on the way back.
+
+### Verified / Not verified
+
+Verified:
+
+- `bun test src/space/runtimes/cli-handoff.test.ts`: the command per runtime from a configuration
+  (bin, resume or a given id, model, permission, effort, prompt; Codex's sandbox and approval per
+  permission); magpie's and the built-in gateway's address and token in the CLI's environment; the
+  conversation found in Claude Code's and Codex's records (expected, renamed, another session's left
+  out); the live pool closing an idle process and refusing a busy one.
+- `bun test src/space/develop/cli.test.ts`: the visible command without `--settings`, the prompt or a
+  credential's value; the launcher 0600 in a 0700 directory, removing itself, its pid the CLI's, the
+  environment set and unset; through the terminal's route and a real pseudo-terminal with the
+  stand-in CLI (`testing-cli.ts`): the 409 on the chat side while open and on a second open, the
+  snapshot, the probe credential reaching the CLI and not its screen, Back to chat by Ctrl-C, by
+  SIGTERM to the process group for a CLI that ignores Ctrl-C, and by the CLI's own exit; the record
+  re-read, recorded, indexed, the id given to a fresh conversation and a renamed one adopted, Codex's
+  id from its rollout; refused while a turn runs and over the hub's mirror; the live stand-in's
+  process stopped by `closeLiveSession`; why the switch cannot open (terminal off, DeepSeek Harness,
+  Antigravity, Windows). `develop-panels/cli-rules.test.ts`: the switch's reasons, where a stretch is
+  marked, its clock, the mark in both languages.
+- An isolated Server (verify-space) with the terminal on and Claude Code pointed at a stand-in
+  (live chat for `-p`, `testing-cli.ts` otherwise): a chat turn, CLI from the switch (`--resume`
+  with `--model opus` from the tier, the prompt hidden), the chat route answering 409 while open, two
+  turns typed in the CLI, Back to chat with the transcript showing them as turns under the stretch's
+  mark, the search finding them, the snapshot ref `cli-…`, the launcher directory empty; the switch
+  explaining a running turn; at 1440 and 375 (the sheet and key row), English and Chinese, light and
+  dark; no uncaught error in the console.
+
+Not verified:
+
+- The real Claude Code and Codex in the terminal (no sign-in, no model turn): that their own exit is
+  Ctrl-C twice at their prompt as documented, `--session-id` writing the record under that id, and
+  Codex's rollout of a TUI session; the gateway's environment reaching a real CLI (unit tests only).
+- The terminal-off, no-resume and Windows reasons in a browser (route and rule tests only); the
+  passphrase form on the CLI's screen; a CLI opened in one tab seen from another; macOS.
