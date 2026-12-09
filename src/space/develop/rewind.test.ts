@@ -49,11 +49,17 @@ beforeAll(async () => {
 });
 afterAll(() => removeTemp(root));
 
+/** `git init` without line-ending conversion (Git for Windows turns `core.autocrlf` on): the files' bytes are compared. */
+async function init(dir: string): Promise<void> {
+  await git(dir, "init", "-q");
+  await git(dir, "config", "core.autocrlf", "false");
+}
+
 /** A repository with one commit on main: a.txt, b.txt, c.txt, run.sh, .gitignore (ignores *.log and build/). */
 async function repo(name: string): Promise<string> {
   const dir = join(root, name);
   await mkdir(dir, { recursive: true });
-  await git(dir, "init", "-q");
+  await init(dir);
   await writeFile(join(dir, "a.txt"), "one\ntwo\nthree\n");
   await writeFile(join(dir, "b.txt"), "bee\n");
   await writeFile(join(dir, "c.txt"), "sea\n");
@@ -201,10 +207,27 @@ describe("restoring the files", () => {
     expect(await readFile(join(dir, "a.txt"), "utf8")).toBe("outside changed\n");
   });
 
+  test("line endings come back as they were where git converts them (core.autocrlf)", async () => {
+    const dir = await repo("crlf");
+    await git(dir, "config", "core.autocrlf", "true");
+    // A file git checked out converted, one an agent wrote with "\n", one with "\r\n" that git has not seen.
+    await rm(join(dir, "b.txt"));
+    await git(dir, "checkout", "--", "b.txt");
+    await writeFile(join(dir, "lf.txt"), "lf\n");
+    await writeFile(join(dir, "crlf.txt"), "crlf\r\n");
+    const before = await files(dir);
+    expect(before["b.txt"]).toEndWith(Buffer.from("bee\r\n").toString("base64"));
+    const s1 = await snap(dir, 1);
+    for (const f of ["a.txt", "b.txt", "lf.txt", "crlf.txt"]) await writeFile(join(dir, f), "changed\n");
+    const done = await restore(dir, dir, 1, s1, "t");
+    expect(done.exact).toBe(true);
+    expect(await files(dir)).toEqual(before);
+  });
+
   test("a repository without a commit yet", async () => {
     const dir = join(root, "empty");
     await mkdir(dir, { recursive: true });
-    await git(dir, "init", "-q");
+    await init(dir);
     await writeFile(join(dir, "first.txt"), "1\n");
     const s1 = await snap(dir, 1);
     expect(s1.head).toBeNull();

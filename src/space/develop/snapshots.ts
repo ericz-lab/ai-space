@@ -34,6 +34,19 @@ const SNAPSHOT_TIMEOUT_MS = 120_000;
 /** Who the snapshot commits are by: a name of the Space's own, so no git identity is needed. */
 const IDENTITY = { GIT_AUTHOR_NAME: "ai-space", GIT_AUTHOR_EMAIL: "develop@ai-space.invalid", GIT_COMMITTER_NAME: "ai-space", GIT_COMMITTER_EMAIL: "develop@ai-space.invalid" };
 
+/**
+ * Git without its line-ending conversion, for writing a snapshot and for writing its files back: a
+ * snapshot holds each file's bytes, so a rewind puts back what was there. With `core.autocrlf` (on by
+ * default in Git for Windows) a file written as "\n" would come back as "\r\n".
+ */
+export const RAW_FILES = ["-c", "core.autocrlf=false"];
+
+/** Whether the repository's own settings convert line endings: its index then holds files as converted, not as they are. */
+async function convertsLineEndings(top: string): Promise<boolean> {
+  const r = await git(top, ["config", "--get", "core.autocrlf"]);
+  return r.code === 0 && !["", "false", "no", "off", "0"].includes(r.out.trim().toLowerCase());
+}
+
 /** The repository's top directory, or null when `cwd` is not in a git working tree. */
 export async function topOf(cwd: string): Promise<string | null> {
   const r = await git(cwd, ["rev-parse", "--show-toplevel"]);
@@ -60,8 +73,14 @@ export async function treeNow(top: string): Promise<string> {
     const copy = join(dir, "index");
     if (await stat(index).then((s) => s.isFile(), () => false)) await Bun.write(copy, Bun.file(index));
     const env = { GIT_INDEX_FILE: copy };
-    const add = await git(top, ["add", "--all", "--", "."], SNAPSHOT_TIMEOUT_MS, env);
+    const add = await git(top, [...RAW_FILES, "add", "--all", "--", "."], SNAPSHOT_TIMEOUT_MS, env);
     if (add.code !== 0) throw new Error(`git add failed: ${gitError(add)}`);
+    // The copy's entries were written with the repository's conversion, and an unchanged file keeps its
+    // entry: every tracked file is read again as it is.
+    if (await convertsLineEndings(top)) {
+      const again = await git(top, [...RAW_FILES, "add", "--renormalize", "--", "."], SNAPSHOT_TIMEOUT_MS, env);
+      if (again.code !== 0) throw new Error(`git add failed: ${gitError(again)}`);
+    }
     const tree = await git(top, ["write-tree"], SNAPSHOT_TIMEOUT_MS, env);
     if (tree.code !== 0 || !tree.out) throw new Error(`git write-tree failed: ${gitError(tree)}`);
     return tree.out;

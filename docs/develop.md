@@ -392,7 +392,10 @@ git repository records nothing.
   `space develop: session <s>, turn <n>, run <runId>`.
 - **How**: a copy of the person's index in a temporary file (`GIT_INDEX_FILE`), `git add --all`
   into it, `write-tree`, `commit-tree`, `update-ref <ref> <commit> ""` (create only). The person's
-  index, working tree, stash and branches are not touched (tested).
+  index, working tree, stash and branches are not touched (tested). The snapshot holds the files'
+  bytes: it is written, and a rewind writes it back, with `core.autocrlf=false`, and where the
+  repository's own `core.autocrlf` converts (Git for Windows' default) the tracked files are added
+  again with `--renormalize`, so a file written with `\n` does not come back with `\r\n`.
 - **Listing**: `git for-each-ref refs/space/develop/<session>/`.
 - **Restoring one**: the page's "Rewind to here" and Restore points, or `space develop snapshots`
   ([Checkpoints and rewind](#checkpoints-and-rewind)), which keep the files now first. By hand,

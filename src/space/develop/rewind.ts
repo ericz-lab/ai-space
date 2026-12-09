@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { readRange } from "../worktrees/diff.ts";
 import { git, gitError } from "../worktrees/git.ts";
-import { SNAPSHOT_REFS, branchOf, headOf, snapshotTrailers, treeNow } from "./snapshots.ts";
+import { RAW_FILES, SNAPSHOT_REFS, branchOf, headOf, snapshotTrailers, treeNow } from "./snapshots.ts";
 
 /**
  * Putting a Develop session's files back as a snapshot has them (docs/develop.md#checkpoints-and-rewind).
@@ -351,14 +351,14 @@ async function writeFiles(top: string, tree: string, planned: Pick<PlannedFile, 
   const dir = await mkdtemp(join(tmpdir(), "space-rewind-"));
   try {
     const env = { GIT_INDEX_FILE: join(dir, "index") };
-    const rt = await git(top, ["read-tree", tree], LONG_MS, env);
+    const rt = await git(top, [...RAW_FILES, "read-tree", tree], LONG_MS, env);
     if (rt.code !== 0) throw new Error(`git read-tree failed: ${gitError(rt)}`);
     // In chunks, under every system's command-line limit.
     let chunk: string[] = [];
     let size = 0;
     const flush = async () => {
       if (!chunk.length) return;
-      const r = await git(top, ["checkout-index", "--force", "--", ...chunk], LONG_MS, env);
+      const r = await git(top, [...RAW_FILES, "checkout-index", "--force", "--", ...chunk], LONG_MS, env);
       if (r.code !== 0) throw new Error(`git checkout-index failed: ${gitError(r)}`);
       chunk = [];
       size = 0;
