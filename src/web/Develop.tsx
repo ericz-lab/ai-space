@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { type AgentInfo, getJson } from "./api.ts";
 import { Glyph } from "./ChatToolRow.tsx";
-import { DEVELOPER, type HistoryMessage, type ProjectView, type SessionView, type Turn, developerBase, loadDevelop, loadRun, loadTranscript, patchProject, patchSession, removeProject, startTurn, steerTurn } from "./develop-api.ts";
+import { DEVELOPER, type ProjectView, type SessionView, type Turn, developerBase, forkSession, loadDevelop, loadRun, patchProject, patchSession, removeProject, startTurn, steerTurn } from "./develop-api.ts";
 import { isRunning, whereOf } from "./develop-rules.ts";
 import DevelopComposer from "./DevelopComposer.tsx";
 import DevelopConversation from "./DevelopConversation.tsx";
@@ -9,7 +9,10 @@ import DevelopPanels, { type PanelTab } from "./DevelopPanels.tsx";
 import DevelopSidebar, { DirectoryPicker, NewSession } from "./DevelopSidebar.tsx";
 import { useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
-import { postAnswer, stopRunAt, useLiveRun } from "./run-follow.ts";
+import { DevelopWaitingStrip } from "./develop-transcript/ApprovalCard.tsx";
+import { useDevelopHistory, useDevelopRun, useTranscript } from "./develop-transcript/live.ts";
+import { DevelopTodoBar } from "./develop-transcript/TodoTool.tsx";
+import { postAnswer, stopRunAt } from "./run-follow.ts";
 import { EmptyState } from "./States.tsx";
 import { IconButton, Window, useConfirm } from "./Window.tsx";
 
@@ -36,7 +39,6 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   const [tab, setTab] = useState<PanelTab>("changes");
   const [picking, setPicking] = useState(false);
   const [making, setMaking] = useState<ProjectView | null>(null);
-  const [messages, setMessages] = useState<HistoryMessage[] | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
   const [queues, setQueues] = useState<Record<number, Turn[]>>({});
   const [stopping, setStopping] = useState(false);
@@ -75,22 +77,14 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
 
   const session = sessions.find((s) => s.id === openId) ?? null;
   const running = !!session && isRunning(session);
-  const run = useLiveRun(developerBase, session?.runId ?? null, open && running, () => void reload());
+  // The transcript (docs/develop.md#transcript): the history and the running turn as turns.
+  const run = useDevelopRun(developerBase, session?.runId ?? null, open && running, () => void reload());
+  const transcript = useTranscript(session, useDevelopHistory(session, running), run);
 
   // Shown: no longer unread.
   useEffect(() => {
     if (open && session?.unread && !document.hidden) void patchSession(session.id, { read: true }).then(reload, () => {});
   }, [open, session?.id, session?.unread]);
-  // The transcript: read when the session opens, and again when a turn ends.
-  useEffect(() => {
-    setMessages(null);
-    if (!session?.sid) return;
-    let gone = false;
-    loadTranscript(session.sid).then((d) => !gone && setMessages(d.messages), () => !gone && setMessages([]));
-    return () => {
-      gone = true;
-    };
-  }, [session?.id, session?.sid, running ? "running" : session?.lastActiveAt]);
   // How the newest turn failed, in its own words.
   useEffect(() => {
     setRunError(null);
@@ -174,14 +168,19 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
             <>
               <DevelopConversation
                 session={session}
-                messages={session.sid ? messages : []}
-                run={run}
+                transcript={transcript}
                 runError={runError}
                 queued={(queues[session.id] ?? []).map((q) => q.message)}
-                onAnswer={(rid, decision, answers) => (session.runId ? postAnswer(developerBase, session.runId, rid, decision, answers).then((e) => (e === null ? null : t("chat.approval.failed", { error: e }))) : Promise.resolve(null))}
+                onAnswer={(rid, decision, answers, scope) => (session.runId ? postAnswer(developerBase, session.runId, rid, decision, answers, scope).then((e) => (e === null ? null : t("chat.approval.failed", { error: e }))) : Promise.resolve(null))}
                 onStop={() => session.runId && (setStopping(true), void stopRunAt(developerBase, session.runId).catch((e: Error) => (setStopping(false), setErr(e.message))))}
                 stopping={stopping}
+                onReview={() => (setTab("changes"), setPanels(true))}
+                onOpenFile={() => (setTab("files"), setPanels(true))}
+                onFork={() => void forkSession(session.id).then((d) => (openSession(d.session.id), reload()), (e: Error) => setErr(e.message))}
               />
+              {/* Develop transcript: what waits for the person, and the pinned to-do list, above the box. */}
+              <DevelopWaitingStrip live={transcript.live} />
+              <DevelopTodoBar turns={[...(transcript.history ?? []), ...(transcript.live ? [transcript.live] : [])]} running={!!transcript.live} />
               <DevelopComposer
                 session={session}
                 models={developer?.modelOptions ?? []}

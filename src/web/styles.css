@@ -3813,6 +3813,129 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-failed p { margin: 0; font-weight: 600; color: var(--tone-negative); }
 .develop-failed-why { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; color: var(--text); max-height: 200px; overflow: auto; }
 
+/* ---------- Develop: transcript (docs/develop.md#transcript; develop-transcript/*.tsx) ---------- */
+.develop-turn { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.develop-msg-wrap { position: relative; display: flex; flex-direction: column; min-width: 0; }
+.develop-msg-wrap.person { align-items: flex-end; }
+.develop-agent { width: 100%; max-width: 100%; box-sizing: border-box; }
+.develop-agent.msg.ai { gap: 10px; }
+.develop-mono, .develop-cmd, .develop-out pre, .develop-diff-lines, .develop-code pre, .develop-footer { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+/* The summary line that opens a turn's work; it keeps its place on the screen when it opens or closes. */
+.develop-fold {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 3px 8px 3px 4px; box-sizing: border-box;
+  border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
+}
+.develop-fold:hover, .develop-fold.open { color: var(--text); background: color-mix(in srgb, var(--text) 5%, transparent); }
+.develop-fold > span { min-width: 0; overflow-wrap: anywhere; }
+.develop-fold-chevron { flex: none; transition: transform 0.15s var(--ease-out); }
+.develop-fold.open .develop-fold-chevron { transform: rotate(90deg); }
+.develop-fold.failed { color: var(--tone-negative); }
+.develop-work { display: flex; flex-direction: column; gap: 8px; padding: 2px 0 4px 10px; border-left: 2px solid var(--hairline); min-width: 0; }
+/* Tool rows: the chat's quiet line, with what came of the call on the right and the body under it. */
+.develop-tools { gap: 2px; }
+.develop-tool-meta { flex: none; display: inline-flex; align-items: center; gap: 8px; margin-left: 8px; font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.develop-tool .chat-tool-title { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.develop-tool .chat-tool-summary code { font: inherit; background: none; padding: 0; }
+.develop-tool-body { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px 24px; min-width: 0; }
+.develop-pm { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.develop-pm .add { color: var(--tone-positive); }
+.develop-pm .del { color: var(--tone-negative); }
+.develop-exit { color: var(--tone-positive); }
+.develop-exit.bad { color: var(--tone-negative); }
+.develop-quiet-in { color: var(--muted); }
+.develop-mcp-server { color: var(--muted); font-weight: 400; }
+.develop-cmd { margin: 0; padding: 6px 10px; border-radius: 6px; background: color-mix(in srgb, var(--text) 5%, transparent); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.develop-out { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; width: 100%; }
+.develop-out pre { box-sizing: border-box; width: 100%; margin: 0; padding: 6px 10px; border-radius: 6px; background: color-mix(in srgb, var(--text) 4%, transparent); font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; }
+.develop-out.failed pre { background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.develop-out-label { font-size: 11px; color: var(--muted); }
+.develop-t-more, .develop-link, .develop-copy {
+  padding: 2px 6px; border: 0; border-radius: 6px; background: none; color: var(--link); font: inherit; font-size: 12px; cursor: pointer; text-decoration: none; overflow-wrap: anywhere; text-align: left;
+}
+.develop-t-more:hover, .develop-link:hover, .develop-copy:hover { background: var(--fill-hover); }
+/* An edit's diff: the file, +/- and "Open file", then the lines (numbers where the runtime gave them). */
+.develop-diff { min-width: 0; border: 1px solid var(--hairline); border-radius: 8px; overflow: hidden; }
+.develop-diff-head { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 10px; font-size: 12px; background: color-mix(in srgb, var(--text) 3%, transparent); border-bottom: 1px solid var(--hairline); }
+.develop-diff-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.develop-diff-lines { font-size: 11.5px; line-height: 1.55; overflow-x: auto; }
+.develop-diff-line { display: grid; grid-template-columns: 16px 1fr; min-width: max-content; }
+.develop-diff-lines.numbered .develop-diff-line { grid-template-columns: 3.2em 3.2em 16px 1fr; }
+.develop-diff-no { padding: 0 6px 0 0; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; user-select: none; }
+.develop-diff-sign { text-align: center; user-select: none; color: var(--muted); }
+.develop-diff-text { white-space: pre; padding-right: 10px; }
+.develop-diff-line.add { background: color-mix(in srgb, var(--success) 13%, transparent); }
+.develop-diff-line.del { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.develop-diff-line.add .develop-diff-sign { color: var(--tone-positive); }
+.develop-diff-line.del .develop-diff-sign { color: var(--tone-negative); }
+.develop-diff > .develop-t-more { margin: 2px 4px 4px; }
+/* Thinking: a quiet line, folded. */
+.develop-thinking-row { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 6px 0 3px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 12.5px; font-style: italic; cursor: pointer; }
+.develop-thinking-row:disabled { cursor: default; }
+.develop-thinking-row:not(:disabled):hover { color: var(--text); background: color-mix(in srgb, var(--text) 5%, transparent); }
+.develop-thinking-text { margin: 2px 0 6px 24px; font-size: 12.5px; line-height: 1.6; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.develop-nested { display: flex; flex-direction: column; gap: 4px; padding-left: 10px; border-left: 2px solid var(--hairline); }
+/* The to-do list: in a turn, and pinned above the message box. */
+.develop-todo { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
+.develop-todo li { display: flex; align-items: flex-start; gap: 8px; line-height: 1.45; }
+.develop-todo-box { flex: none; width: 12px; height: 12px; margin-top: 2px; border: 1.5px solid var(--muted); border-radius: 3px; box-sizing: border-box; }
+.develop-todo li.active { font-weight: 600; }
+.develop-todo li.active .develop-todo-box { border-color: var(--link); background: radial-gradient(circle, var(--link) 0 2.5px, transparent 3px); }
+.develop-todo li.done { color: var(--muted); text-decoration: line-through; }
+.develop-todo li.done .develop-todo-box { border-color: var(--success); background: var(--success); }
+.develop-todobar, .develop-waiting { flex: none; box-sizing: border-box; width: calc(100% - 48px); max-width: 712px; margin: 0 auto 6px; }
+.develop-todobar { border: 1px solid var(--hairline); border-radius: 10px; background: var(--panel); }
+.develop-todobar-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 4px 10px; border: 0; border-radius: inherit; background: none; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.develop-todobar-row:hover { background: var(--fill-hover); }
+.develop-todobar-count { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.develop-todobar-meter { flex: none; width: 48px; height: 4px; border-radius: 2px; background: var(--hairline); overflow: hidden; }
+.develop-todobar-meter span { display: block; height: 100%; background: var(--success); }
+.develop-todobar-current { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.develop-todobar .develop-todo { padding: 4px 12px 10px; max-height: 40vh; overflow: auto; }
+/* Waiting for the person: the strip that jumps to the card, and the card itself. */
+.develop-waiting {
+  display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 12px; border: 0; border-radius: 10px; cursor: pointer; text-align: left; font: inherit; font-size: 13px;
+  color: var(--text); background: color-mix(in srgb, var(--warning) 16%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 45%, transparent);
+}
+.develop-waiting:hover { background: color-mix(in srgb, var(--warning) 24%, var(--panel)); }
+.develop-waiting-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); }
+.develop-waiting-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.develop-waiting-more { flex: none; color: var(--muted); font-size: 12px; }
+.msg.ai .develop-approval.waiting, .msg.ai .chat-question.waiting { background: color-mix(in srgb, var(--warning) 10%, var(--glass)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 40%, transparent); }
+.develop-approval .chat-approval-actions { flex-wrap: wrap; }
+/* Replies: code blocks with their language and Copy. */
+.develop-md { min-width: 0; }
+.develop-code { margin: 8px 0; border: 1px solid var(--hairline); border-radius: 8px; overflow: hidden; }
+.develop-code-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px 2px 10px; font-size: 11px; color: var(--muted); background: color-mix(in srgb, var(--text) 4%, transparent); border-bottom: 1px solid var(--hairline); }
+.develop-code pre { margin: 0; padding: 8px 10px; font-size: 12px; line-height: 1.55; overflow-x: auto; white-space: pre; background: none; }
+.develop-code pre code { font: inherit; background: none; padding: 0; }
+/* Where the context was compacted. */
+.develop-compact { display: flex; align-items: center; gap: 10px; font-size: 11.5px; color: var(--muted); }
+.develop-compact::before, .develop-compact::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
+/* Under a turn: what it changed, its footer, the message actions. */
+.develop-changes { border: 1px solid var(--hairline); border-radius: 10px; padding: 8px 10px; font-size: 12.5px; }
+.develop-changes-head { display: flex; align-items: center; gap: 10px; }
+.develop-changes-head .btn2 { margin-left: auto; }
+.develop-changes ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.develop-changes li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.develop-changes-file { flex: 1; min-width: 0; padding: 2px 4px; border: 0; border-radius: 4px; background: none; color: var(--text); font: 12px ui-monospace, "SF Mono", Menlo, monospace; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.develop-changes-file:hover { background: var(--fill-hover); }
+.develop-turn-error { margin: 0; font-size: 12.5px; color: var(--tone-negative); white-space: pre-wrap; overflow-wrap: anywhere; }
+.develop-turn-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-height: 24px; }
+.develop-footer { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.develop-actions { display: flex; gap: 2px; margin-left: auto; opacity: 0; transition: opacity 0.12s ease; }
+.develop-msg-wrap:hover .develop-actions, .develop-agent:hover .develop-actions, .develop-actions:focus-within { opacity: 1; }
+.develop-actions .develop-copy { color: var(--muted); font-size: 11.5px; }
+.develop-actions .develop-copy:hover { color: var(--text); }
+@media (hover: none) { .develop-actions { opacity: 1; } }
+.develop-forked { margin: 0; padding: 8px 12px; border-radius: var(--radius-sm); font-size: 13px; color: var(--muted); background: color-mix(in srgb, var(--link) 8%, transparent); }
+.develop-live-text { min-width: 0; overflow-wrap: anywhere; }
+@container develop (max-width: 700px) {
+  .develop-todobar, .develop-waiting { width: calc(100% - 20px); }
+  .develop-tool-body { margin-left: 4px; }
+  .develop-work { padding-left: 6px; }
+  .develop-tool .chat-tool-title { max-width: 40%; }
+}
+@media (prefers-reduced-motion: reduce) { .develop-fold-chevron, .develop-actions { transition: none; } }
 /* ---------- Develop: composer ---------- */
 .develop-compose { flex: none; width: 100%; max-width: 760px; margin: 0 auto; padding: 0 24px max(12px, env(safe-area-inset-bottom)); box-sizing: border-box; }
 .develop-hint { margin: 6px 4px 0; font-size: 11px; color: var(--muted); }

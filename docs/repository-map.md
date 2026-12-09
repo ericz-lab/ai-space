@@ -841,6 +841,15 @@ The web UI, bundled by Bun's HTML import:
 
 Every user-visible string goes through `t()`; add the key to both dictionaries in `messages.ts` (design in `docs/i18n.md`).
 
+### src/web/develop-transcript/
+
+The Develop page's conversation (docs/develop.md#transcript); the turn model itself is `src/web/develop-turns.ts`, without React:
+- `live.ts` (the session's history and its live run as raw events, `useTranscript`)
+- `context.ts` (the shell's callbacks, keeping the reader's place when a fold opens)
+- `Turn.tsx` (a turn: its summary line, changes card, footer, actions), `Steps.tsx` (the renderer for each tool by name)
+- `EditTool.tsx`, `BashTool.tsx`, `LookTool.tsx`, `WebTool.tsx`, `TodoTool.tsx`, `ThinkingRow.tsx`, `AgentTool.tsx`, `McpTool.tsx`, `ApprovalCard.tsx`, `Markdown.tsx`, `Row.tsx`
+- `testing-streams.ts` (recorded Claude Code and Codex lines for the tests), `render.test.tsx`
+
 ### src/web/ui-kit/kit.css
 
 Space Tiles, the built-in apps' stylesheet (docs/ui-kit.md); `src/space/ui-kit.ts` serves it at `/_space/ui.css`, and the package gateway answers the same path.

@@ -1,88 +1,36 @@
-import { useEffect, useRef } from "react";
-import { mdHtml } from "./chat-markdown.ts";
-import { type ChatStep, historySteps, stepGroups } from "./chat-steps.ts";
-import { NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
-import { ApprovalStep, QuestionStep } from "./ChatWork.tsx";
-import type { HistoryMessage, SessionView } from "./develop-api.ts";
+import { useEffect, useMemo, useRef } from "react";
+import type { SessionView } from "./develop-api.ts";
 import { STATE_GLYPH } from "./develop-rules.ts";
+import type { DevTurn } from "./develop-turns.ts";
+import type { Answer } from "./develop-transcript/ApprovalCard.tsx";
+import { TranscriptContext, noop, type TranscriptActions } from "./develop-transcript/context.ts";
+import type { Transcript } from "./develop-transcript/live.ts";
+import { AgentTurn, PersonMessage, useNow, useSummary } from "./develop-transcript/Turn.tsx";
 import { useLang } from "./i18n.ts";
 import { StatusGlyph } from "./OrdersBits.tsx";
-import { type LiveRun, historyBeforeRun } from "./run-follow.ts";
 import { Loading } from "./States.tsx";
 
 /**
- * The Develop page's conversation (docs/develop.md#the-page): the session's transcript, the turn
- * that runs now, and how the last one ended. One component per turn (`PersonTurn`, `AgentTurn`,
- * `LiveTurn`) and one per step kind (`TextStep`, `ToolSteps`, `ApprovalView`, `NoticeStep`,
- * `SteerStep`), so a later part (a diff in an edit, a file link) changes one of them.
+ * The Develop page's conversation (docs/develop.md#transcript): the session's turns, each the
+ * person's message and the agent's work folded under a summary line once it ended; the running turn
+ * with its last steps, approvals and questions answered in place, and Stop; how the last turn ended
+ * when it failed. The pieces are in `develop-transcript/`: a renderer per tool, the turn, the
+ * approval card, and what the shell mounts above the message box (`DevelopWaitingStrip`,
+ * `DevelopTodoBar`).
  */
 
-export type Answer = (requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>) => Promise<string | null>;
+export type { Answer };
 
-function TextStep({ step }: { step: ChatStep }) {
-  return step.text.trim() ? <div className={`md${step.state === "running" ? " live" : ""}`} dangerouslySetInnerHTML={{ __html: mdHtml(step.text) }} /> : null;
-}
-
-/** Tool calls in a row: folded into one group in history, each shown while the turn runs. */
-function ToolSteps({ steps, folded }: { steps: ChatStep[]; folded: boolean }) {
-  if (folded && steps.length > 1) return <ToolGroup steps={steps} folded />;
-  return <div className="chat-tools">{steps.map((s) => <WorkStep key={s.id} step={s} />)}</div>;
-}
-
-/** An approval or a question, answered in place while the turn waits. */
-function ApprovalView({ step, onAnswer }: { step: ChatStep; onAnswer?: Answer }) {
-  const id = step.id.slice("approval:".length);
-  if (step.questions) return <QuestionStep step={step} onAnswer={onAnswer ? (answers) => onAnswer(id, answers ? "allow" : "deny", answers ?? undefined) : undefined} />;
-  return <ApprovalStep step={step} onAnswer={onAnswer ? (decision) => onAnswer(id, decision) : undefined} />;
-}
-
-function SteerStep({ step }: { step: ChatStep }) {
+function LiveStatus({ turn, onStop, stopping }: { turn: DevTurn; onStop: () => void; stopping: boolean }) {
   const { t } = useLang();
-  return <div className="chat-steer"><b>↳ {t("chat.steerYou")}</b> {step.text}</div>;
-}
-
-function Steps({ steps, folded, onAnswer }: { steps: ChatStep[]; folded: boolean; onAnswer?: Answer }) {
+  const waits = turn.steps.some((s) => s.kind === "approval" && s.state === "waiting");
+  const summary = useSummary(turn, useNow(true));
   return (
-    <>
-      {stepGroups(steps).map((s) =>
-        Array.isArray(s) ? <ToolSteps key={s[0]!.id} steps={s} folded={folded} /> :
-        s.kind === "text" ? <TextStep key={s.id} step={s} /> :
-        s.kind === "approval" ? <ApprovalView key={s.id} step={s} onAnswer={onAnswer} /> :
-        s.kind === "notice" ? <NoticeStep key={s.id} step={s} /> :
-        s.kind === "steer" ? <SteerStep key={s.id} step={s} /> :
-        null,
-      )}
-    </>
-  );
-}
-
-function PersonTurn({ text }: { text: string }) {
-  return <div className="msg user develop-person">{text}</div>;
-}
-
-function AgentTurn({ m }: { m: Extract<HistoryMessage, { role: "ai" }> }) {
-  return (
-    <div className="msg ai develop-agent">
-      {m.steps?.length ? <Steps steps={historySteps(m.steps)} folded /> : <div className="md" dangerouslySetInnerHTML={{ __html: mdHtml(m.text) }} />}
+    <div className="develop-live">
+      <StatusGlyph kind={waits ? "needs" : "working"} />
+      <span className="develop-live-text">{waits ? t("develop.state.needs-you") : summary}</span>
+      <button type="button" className="btn2 sm" disabled={stopping} onClick={onStop}>{t(stopping ? "chat.stopping" : "develop.stop")}</button>
     </div>
-  );
-}
-
-function LiveTurn({ run, onAnswer, onStop, stopping }: { run: LiveRun; onAnswer: Answer; onStop: () => void; stopping: boolean }) {
-  const { t } = useLang();
-  const waits = run.steps.some((s) => s.kind === "approval" && s.state === "waiting");
-  return (
-    <>
-      {run.message && <PersonTurn text={run.message} />}
-      <div className="msg ai develop-agent">
-        <Steps steps={run.steps} folded={false} onAnswer={onAnswer} />
-        <div className="develop-live">
-          <StatusGlyph kind={waits ? "needs" : "working"} />
-          <span>{t(waits ? "develop.state.needs-you" : "develop.state.working")}</span>
-          <button type="button" className="btn2 sm" disabled={stopping} onClick={onStop}>{t(stopping ? "chat.stopping" : "develop.stop")}</button>
-        </div>
-      </div>
-    </>
   );
 }
 
@@ -101,11 +49,18 @@ function EndedTurn({ session, error }: { session: SessionView; error: string | n
   );
 }
 
-export default function DevelopConversation({ session, messages, run, runError, queued, onAnswer, onStop, stopping }: {
+function TurnView({ turn, onAnswer, onFork, last }: { turn: DevTurn; onAnswer?: Answer; onFork?: () => void; last: boolean }) {
+  return (
+    <>
+      {turn.person !== null && <PersonMessage text={turn.person} />}
+      <AgentTurn turn={turn} onAnswer={onAnswer} onFork={onFork} last={last} />
+    </>
+  );
+}
+
+export default function DevelopConversation({ session, transcript, runError, queued, onAnswer, onStop, stopping, onOpenFile = noop, onReview = noop, onFork }: {
   session: SessionView;
-  /** The transcript; null while it is read. */
-  messages: HistoryMessage[] | null;
-  run: LiveRun;
+  transcript: Transcript;
   /** The newest run's error, when it failed. */
   runError: string | null;
   /** Messages waiting for the running turn to end. */
@@ -113,28 +68,47 @@ export default function DevelopConversation({ session, messages, run, runError, 
   onAnswer: Answer;
   onStop: () => void;
   stopping: boolean;
+  /** Open a file of the session in the Files panel (no-op until the shell has one). */
+  onOpenFile?: (path: string, line?: number) => void;
+  /** Open the Changes panel at a turn (`turn:<n>`); no-op until the shell has one. */
+  onReview?: (turnId: string) => void;
+  /** A new session on a copy of this conversation (fork from here); absent: not offered. */
+  onFork?: () => void;
 }) {
   const { t } = useLang();
   const box = useRef<HTMLDivElement>(null);
-  const history = run.live ? historyBeforeRun(messages ?? [], run.message) : (messages ?? []);
-  const size = history.length + run.steps.length + (run.steps.at(-1)?.text.length ?? 0);
+  const { history, live } = transcript;
+  const turns = history ?? [];
+  const actions = useMemo<TranscriptActions>(() => ({ cwd: session.cwd, onOpenFile, onReview }), [session.cwd, onOpenFile, onReview]);
+  const lastSteps = live?.steps ?? [];
+  const lastStep = lastSteps.at(-1);
+  const size = turns.length + lastSteps.length + (lastStep?.kind === "text" ? lastStep.text.length : 0);
   // Follow the bottom while the person is near it.
   const near = useRef(true);
   useEffect(() => {
     const el = box.current;
     if (el && near.current) el.scrollTop = el.scrollHeight;
   }, [size, session.id]);
+  const lastReply = live ? -1 : turns.findLastIndex((x) => x.steps.some((s) => s.kind === "text"));
   return (
-    <div className="develop-scroll" ref={box} onScroll={(e) => (near.current = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 80)}>
-      <div className="develop-col">
-        {session.missing && <p className="develop-err" role="alert">{t("develop.missing", { path: session.cwd })}</p>}
-        {messages === null && session.sid && <Loading />}
-        {!session.sid && !run.live && session.state !== "failed" && <p className="develop-quiet develop-first">{t("develop.first", { path: session.cwd })}</p>}
-        {history.map((m, i) => (m.role === "user" ? <PersonTurn key={i} text={m.text} /> : <AgentTurn key={i} m={m} />))}
-        {run.live && <LiveTurn run={run} onAnswer={onAnswer} onStop={onStop} stopping={stopping} />}
-        {!run.live && <EndedTurn session={session} error={runError} />}
-        {queued.map((q, i) => <div key={i} className="msg user develop-person queued"><small>{t("develop.queued")}</small>{q}</div>)}
+    <TranscriptContext.Provider value={actions}>
+      <div className="develop-scroll" ref={box} onScroll={(e) => (near.current = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 80)}>
+        <div className="develop-col">
+          {session.missing && <p className="develop-err" role="alert">{t("develop.missing", { path: session.cwd })}</p>}
+          {history === null && (session.sid || session.forkOf) && <Loading />}
+          {!session.sid && !session.forkOf && !live && session.state !== "failed" && <p className="develop-quiet develop-first">{t("develop.first", { path: session.cwd })}</p>}
+          {turns.map((turn, i) => <TurnView key={turn.id} turn={turn} last={i === lastReply && !session.forkOf} {...(session.sid ? { onFork } : {})} />)}
+          {session.forkOf && !session.sid && !live && <p className="develop-forked" role="note">{t("develop.t.forked")}</p>}
+          {live && (
+            <>
+              <TurnView turn={live} onAnswer={onAnswer} last={false} />
+              <LiveStatus turn={live} onStop={onStop} stopping={stopping} />
+            </>
+          )}
+          {!live && <EndedTurn session={session} error={runError} />}
+          {queued.map((q, i) => <PersonMessage key={i} text={q} queued />)}
+        </div>
       </div>
-    </div>
+    </TranscriptContext.Provider>
   );
 }
