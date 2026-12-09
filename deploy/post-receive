@@ -117,18 +117,20 @@ fi
 running() {
   local body c
   body="$(curl -fsS --max-time 3 "http://127.0.0.1:$PORT/healthz" 2>/dev/null)" || { echo none; return; }
-  c="$(printf '%s' "$body" | sed -n 's/.*"commit":"\([^"]*\)".*/\1/p')"
+  c="$(printf '%s' "$body" | tr -d ' \t\r\n' | sed -n 's/.*"commit":"\([^"]*\)".*/\1/p')"
   echo "${c:-unknown}"
 }
 
 # Healthy: /healthz answers with this deploy's id. An answer naming another id is the process
 # before, still up; an answer naming none is code from before /healthz named its deploy, which
-# answering is all it can say.
+# answering is all it can say. The Server indents its answer ("deploy": "<id>" on a line of its
+# own), so the answer is read with its whitespace taken out; ids and commits hold none.
 wait_healthy() {
   local id="$1" deadline body
   deadline=$(( $(date +%s) + TIMEOUT ))
   while :; do
     if body="$(curl -fsS --max-time 3 "http://127.0.0.1:$PORT/healthz" 2>/dev/null)"; then
+      body="$(printf '%s' "$body" | tr -d ' \t\r\n')"
       case "$body" in
         *"\"deploy\":\"$id\""*) return 0 ;;
         *'"deploy":'*) ;;
