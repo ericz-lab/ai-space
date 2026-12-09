@@ -428,7 +428,7 @@ export function isPersonLine(raw: unknown): boolean {
  * snapshots existed fall before every snapshot of this session and get none; a turn whose message the
  * runtime never wrote leaves its snapshot unplaced rather than taking the next turn's.
  */
-export function snapshotsOfLines(lines: unknown[], snaps: Pick<RestorePoint, "n" | "atMs">[]): Map<number, number> {
+export function snapshotsOfLines(lines: unknown[], snaps: (Pick<RestorePoint, "n" | "atMs"> & { /** No later than this (a run's end), when given. */ untilMs?: number })[]): Map<number, number> {
   const out = new Map<number, number>();
   const sorted = [...snaps].sort((a, b) => a.atMs - b.atMs);
   const times = lines.map((l) => {
@@ -437,7 +437,7 @@ export function snapshotsOfLines(lines: unknown[], snaps: Pick<RestorePoint, "n"
     return Number.isFinite(t) ? t : null;
   });
   for (const [k, s] of sorted.entries()) {
-    const until = sorted[k + 1]?.atMs ?? Number.POSITIVE_INFINITY;
+    const until = Math.min(sorted[k + 1]?.atMs ?? Number.POSITIVE_INFINITY, s.untilMs ?? Number.POSITIVE_INFINITY);
     const i = lines.findIndex((l, j) => times[j] !== null && times[j]! >= s.atMs && times[j]! < until && !out.has(j) && isPersonLine(l));
     if (i >= 0) out.set(i, s.n);
   }

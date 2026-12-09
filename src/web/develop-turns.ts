@@ -81,7 +81,10 @@ export type DevTurn = {
   startedAt?: number;
   endedAt?: number;
   model?: string;
-  /** From the runtime's result line only (Claude Code's `result`); absent when it carried none. */
+  /**
+   * From the runtime's result line (a live run's `result`), or for a past turn from what the Server
+   * logged of its run (the transcript route's `turn` mark); absent when neither carried it.
+   */
   durationMs?: number;
   usage?: TurnUsage;
   costUsd?: number;
@@ -123,10 +126,14 @@ export class TurnBuilder {
     return turn;
   }
 
-  /** A person's message: added to the running turn when the agent is between calls, else a turn of its own. */
-  private person(text: string, at?: number): DevTurn | null {
+  /**
+   * A person's message: added to the running turn when the agent is between calls or a call of its
+   * is still open (an approval waiting), else a turn of its own. A message the transcript route marked
+   * as the start of a logged run (`own`) is a turn of its own whatever comes before it.
+   */
+  private person(text: string, at?: number, own = false): DevTurn | null {
     const last = this.list.at(-1);
-    if (this.betweenCalls && last && last.end === "running") {
+    if (!own && (this.betweenCalls || (last && hasRunning(last.steps))) && last && last.end === "running") {
       this.betweenCalls = false;
       last.steps.push({ kind: "steer", id: `steer:${++this.serial}`, text });
       this.stamp(last, at);
@@ -134,6 +141,15 @@ export class TurnBuilder {
     }
     this.betweenCalls = false;
     return this.start(text, at);
+  }
+
+  /** A message the record or the route says was added to a running turn: a step of the newest turn. */
+  private steer(text: string, at?: number): void {
+    this.betweenCalls = false;
+    const last = this.list.at(-1);
+    if (!last) return void this.start(text, at);
+    last.steps.push({ kind: "steer", id: `steer:${++this.serial}`, text });
+    this.stamp(last, at);
   }
 
   private current(at?: number): DevTurn {
@@ -202,11 +218,17 @@ export class TurnBuilder {
 
     if (type === "user") {
       if (ev.isMeta === true || ev.isCompactSummary === true || ev.isVisibleInTranscriptOnly === true) return;
+      // The transcript route's marks (docs/develop.md#transcript): added to a running run, or the start of one.
+      const steered = ev.steer === true;
+      const own = !steered && (rec(ev.turn) !== undefined || num(ev.snapshot) !== undefined);
       if (typeof content === "string") {
         const notice = taskNotice(content);
         if (notice) return void this.current(at).steps.push({ kind: "notice", id: `notice:${++this.serial}`, text: notice.line, detail: notice.detail });
         if (INTERRUPTED.test(content.trim())) return this.interrupted(at);
-        if (isPersonText(content)) this.markStarted(this.person(content, at), ev);
+        if (isPersonText(content)) {
+          if (steered) return this.steer(content, at);
+          this.markStarted(this.person(content, at, own), ev);
+        }
         return;
       }
       const blocks = list(content).map(rec).filter((b): b is Rec => !!b);
@@ -228,7 +250,32 @@ export class TurnBuilder {
       const text = blocks.filter((b) => b.type === "text").map((b) => str(b.text) ?? "").join("");
       if (INTERRUPTED.test(text.trim())) return this.interrupted(at);
       const pictures = blocks.filter((b) => b.type === "image").length;
-      if (isPersonText(text) || pictures) this.markStarted(this.person(text || `[${pictures} image${pictures > 1 ? "s" : ""}]`, at), ev);
+      if (isPersonText(text) || pictures) {
+        const said = text || `[${pictures} image${pictures > 1 ? "s" : ""}]`;
+        if (steered) return this.steer(said, at);
+        this.markStarted(this.person(said, at, own), ev);
+      }
+      return;
+    }
+
+    // A message added to a running turn as Claude Code records it: an attachment (`queued_command`)
+    // the next request carries, after the running call's results; a background job's report the
+    // same way (`task-notification`).
+    if (type === "attachment") {
+      const att = rec(ev.attachment);
+      if (att?.type !== "queued_command") return;
+      const prompt = att.prompt;
+      const blocks = list(prompt).map(rec).filter((b): b is Rec => !!b);
+      const text = typeof prompt === "string" ? prompt : blocks.filter((b) => b.type === "text").map((b) => str(b.text) ?? "").join("");
+      const mode = str(att.commandMode);
+      if (mode === "task-notification") {
+        const notice = taskNotice(text);
+        if (notice) this.current(at).steps.push({ kind: "notice", id: `notice:${++this.serial}`, text: notice.line, detail: notice.detail });
+        return;
+      }
+      if (mode !== undefined && mode !== "prompt") return;
+      const pictures = blocks.filter((b) => b.type === "image").length;
+      if (text.trim() || pictures) this.steer(text.trim() ? text : `[${pictures} image${pictures > 1 ? "s" : ""}]`, at);
       return;
     }
 
@@ -350,6 +397,18 @@ export class TurnBuilder {
     if (uuid) turn.uuid = uuid;
     const n = num(ev.snapshot);
     if (n !== undefined && Number.isSafeInteger(n) && n > 0) turn.snapshot = n;
+    // What the Server logged of the run the message started (docs/develop.md#transcript): never estimated.
+    const logged = rec(ev.turn);
+    if (logged) {
+      const ms = num(logged.durationMs);
+      if (ms !== undefined && ms >= 0) turn.durationMs = ms;
+      const u = rec(logged.usage);
+      if (u && (num(u.inputTokens) !== undefined || num(u.outputTokens) !== undefined)) turn.usage = { input: num(u.inputTokens) ?? 0, output: num(u.outputTokens) ?? 0, cacheRead: num(u.cacheReadTokens) ?? 0, cacheWrite: num(u.cacheWriteTokens) ?? 0 };
+      const cost = num(logged.costUsd);
+      if (cost !== undefined && cost >= 0) turn.costUsd = cost;
+      const model = str(logged.model);
+      if (model && !turn.model) turn.model = model;
+    }
   }
 
   private interrupted(at: number | undefined) {
@@ -423,13 +482,30 @@ export function turnsBeforeRun(turns: DevTurn[], message: string | null | undefi
  * runtime keeps no Claude Code transcript: the steps keep their order, a tool's input is the one line
  * the route kept (a command, a path, a query), its output as recorded.
  */
-export type HistoryMessageLike = { role: "user"; text: string } | { role: "ai"; text: string; steps?: ({ kind: "text"; text: string } | { kind: "tool"; name: string; input: string; output: string; failed: boolean } | { kind: "notice"; text: string; detail: string })[] };
-export function messagesToEvents(messages: HistoryMessageLike[]): unknown[] {
+export type HistoryMessageLike = { role: "user"; text: string; turnId?: string } | { role: "ai"; text: string; steps?: ({ kind: "text"; text: string } | { kind: "tool"; name: string; input: string; output: string; failed: boolean } | { kind: "notice"; text: string; detail: string })[] };
+/**
+ * Codex's messages name their turn (`turnId`): a turn's first message carries the id as the turn's
+ * `uuid` (what a rewind names) with the marks the develop transcript route gave for it (`marks`, its
+ * snapshot, its run's start as the turn's time, and its figures); a second message of the same turn was added while it ran. With
+ * `cutAfter` (a pending conversation rewind) the history stops after that turn.
+ */
+export function messagesToEvents(messages: HistoryMessageLike[], marks?: Record<string, unknown>, cutAfter?: string): unknown[] {
   const out: unknown[] = [];
   let n = 0;
+  let turnId: string | undefined;
+  let passed = false;
   for (const m of messages) {
     if (m.role === "user") {
-      out.push({ type: "user", message: { content: m.text } });
+      if (cutAfter && passed && m.turnId !== cutAfter) break;
+      if (cutAfter && m.turnId === cutAfter) passed = true;
+      if (m.turnId && m.turnId === turnId) {
+        out.push({ type: "steer", text: m.text });
+        continue;
+      }
+      turnId = m.turnId;
+      const mark = m.turnId ? rec(marks?.[m.turnId]) : undefined;
+      const at = mark ? num(mark.at) : undefined;
+      out.push({ type: "user", message: { content: m.text }, ...(m.turnId ? { uuid: m.turnId } : {}), ...(at !== undefined ? { timestamp: new Date(at).toISOString() } : {}), ...(mark && num(mark.snapshot) !== undefined ? { snapshot: mark.snapshot } : {}), ...(mark && rec(mark.turn) ? { turn: mark.turn } : {}) });
       continue;
     }
     const steps = m.steps?.length ? m.steps : [{ kind: "text" as const, text: m.text }];

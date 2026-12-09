@@ -1,10 +1,12 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { COUNT_ORDER, foldTurn, formatDuration, formatTokens, turnChanges, turnCounts, turnDuration, type DevTurn, type TurnCounts } from "../develop-turns.ts";
 import { useLang } from "../i18n.ts";
 import type { Key } from "../messages.ts";
 import type { Answer } from "./ApprovalCard.tsx";
 import { useKeepPlace, useTranscriptActions } from "./context.ts";
 import { CopyButton } from "./Markdown.tsx";
+import { parsePicked } from "./picked.ts";
+import { PickedElements } from "./PickedElements.tsx";
 import { PlusMinus } from "./Row.tsx";
 import { StepList } from "./Steps.tsx";
 
@@ -61,11 +63,18 @@ export function useNow(on: boolean): number {
 /** The person's message, with Copy on hover or focus (a long press on a phone). */
 export function PersonMessage({ text, queued, extra }: { text: string; queued?: boolean; /** C1 rewind: more message actions ("Rewind to here"). */ extra?: ReactNode }) {
   const { t } = useLang();
+  // Elements picked in the Preview tab travel as a block after the words: drawn as chips.
+  const picked = useMemo(() => parsePicked(text), [text]);
   return (
     <div className="develop-msg-wrap person">
       <div className={`msg user develop-person${queued ? " queued" : ""}`}>
         {queued && <small>{t("develop.queued")}</small>}
-        {text}
+        {picked ? (
+          <>
+            {picked.words}
+            <PickedElements picks={picked.picks} />
+          </>
+        ) : text}
       </div>
       {!queued && (
         <div className="develop-actions">

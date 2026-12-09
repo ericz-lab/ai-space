@@ -54,7 +54,7 @@ export function CopyButton({ text, label, className = "" }: { text: string; labe
   );
 }
 
-function CodeBlock({ lang, code }: { lang: string; code: string }) {
+export function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const { t } = useLang();
   return (
     <div className="develop-code">

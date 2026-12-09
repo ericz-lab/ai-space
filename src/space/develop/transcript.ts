@@ -12,6 +12,8 @@ import { claudeTranscriptPath } from "../runtimes/transcripts.ts";
  */
 
 const TEXT_MAX = 12_000;
+/** A message of the person's: longer, so the Preview tab's picked elements (five, each up to ~3k) stay whole. */
+const PERSON_MAX = 40_000;
 const INPUT_MAX = 40_000;
 const PATCH_LINES_MAX = 2_000;
 /** The newest lines kept of a very long conversation. */
@@ -29,13 +31,13 @@ function clipInput(input: unknown): unknown {
   return Object.fromEntries(Object.entries(i).map(([k, v]) => [k, Array.isArray(v) ? v.map((x) => clipInput(clipText(x, INPUT_MAX))) : clipInput(clipText(v, INPUT_MAX))]));
 }
 
-function clipContent(content: unknown): unknown {
-  if (typeof content === "string") return clipText(content, TEXT_MAX);
+function clipContent(content: unknown, max = TEXT_MAX): unknown {
+  if (typeof content === "string") return clipText(content, max);
   if (!Array.isArray(content)) return content;
   return content.flatMap((raw) => {
     const b = rec(raw);
     if (!b) return [];
-    if (b.type === "text") return [{ type: "text", text: clipText(b.text, TEXT_MAX) }];
+    if (b.type === "text") return [{ type: "text", text: clipText(b.text, max) }];
     if (b.type === "thinking") return [{ type: "thinking", thinking: clipText(b.thinking, TEXT_MAX) }];
     if (b.type === "redacted_thinking") return [{ type: "thinking", thinking: "" }];
     if (b.type === "tool_use") return [{ type: "tool_use", id: b.id, name: b.name, input: clipInput(b.input) }];
@@ -80,10 +82,16 @@ export function pageLine(raw: unknown): Rec | null {
   const timestamp = ev.timestamp;
   if (ev.type === "user" && message) {
     const result = clipResult(ev.toolUseResult);
-    return { type: "user", timestamp, ...uuidOf(ev), message: { content: clipContent(message.content) }, ...(ev.isMeta === true ? { isMeta: true } : {}), ...(ev.isCompactSummary === true ? { isCompactSummary: true } : {}), ...(ev.isVisibleInTranscriptOnly === true ? { isVisibleInTranscriptOnly: true } : {}), ...(result ? { toolUseResult: result } : {}) };
+    return { type: "user", timestamp, ...uuidOf(ev), message: { content: clipContent(message.content, PERSON_MAX) }, ...(ev.isMeta === true ? { isMeta: true } : {}), ...(ev.isCompactSummary === true ? { isCompactSummary: true } : {}), ...(ev.isVisibleInTranscriptOnly === true ? { isVisibleInTranscriptOnly: true } : {}), ...(result ? { toolUseResult: result } : {}) };
   }
   if (ev.type === "assistant" && message) {
     return { type: "assistant", timestamp, ...uuidOf(ev), message: { model: message.model, content: clipContent(message.content) }, ...(typeof ev.thinkingDurationMs === "number" ? { thinkingDurationMs: ev.thinkingDurationMs } : {}) };
+  }
+  // A message added to a running turn, as Claude Code records it: an attachment the next request
+  // carries (`queued_command`), not a user line (docs/develop.md#transcript).
+  const att = rec(ev.attachment);
+  if (ev.type === "attachment" && att?.type === "queued_command" && (typeof att.prompt === "string" || Array.isArray(att.prompt))) {
+    return { type: "attachment", timestamp, ...uuidOf(ev), attachment: { type: "queued_command", ...(typeof att.commandMode === "string" ? { commandMode: att.commandMode.slice(0, 40) } : {}), prompt: clipContent(att.prompt, PERSON_MAX) } };
   }
   if (ev.type === "system" && ev.subtype === "compact_boundary") {
     const meta = rec(ev.compactMetadata) ?? {};

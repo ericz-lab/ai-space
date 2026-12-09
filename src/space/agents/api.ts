@@ -742,7 +742,8 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         if (!configured.capabilities.chat) return error(501, `runtime ${selectedName} does not support chat`);
         const runtime = configured;
         if (fork && !chatFeatures(runtime).fork) return error(501, `runtime ${runtime.name} cannot fork a conversation; start a new one instead`);
-        if (resumeAt && runtime.kind !== "claude-code") return error(501, `runtime ${runtime.name} cannot resume a conversation at an earlier message`);
+        // Claude Code's print mode, and Codex's app-server (a live turn: `thread/fork` through an earlier turn).
+        if (resumeAt && runtime.kind !== "claude-code" && !(runtime.kind === "codex-cli" && body.interactive === true)) return error(501, `runtime ${runtime.name} cannot resume a conversation at an earlier message`);
         // The client answers approvals and may steer the turn: a live process (docs/runtimes.md#live-chat).
         const interactive = body.interactive === true;
         if (images.length && !supportsChatImages(runtime.kind, interactive)) {

@@ -2,11 +2,12 @@ import type { Database } from "bun:sqlite";
 import { homedir } from "node:os";
 import { sep } from "node:path";
 import { decode, lenient, nullable, number, object, string } from "../decode.ts";
-import { claudeTranscriptPath } from "../runtimes/transcripts.ts";
+import { claudeTranscriptPath, readCodexTurns } from "../runtimes/transcripts.ts";
 import { type Plan, type RestorePoint, RewindError, dropAll, isPersonLine, listPoints, plan, pointOf, prune, restore, snapshotsOfLines } from "./rewind.ts";
 import type { RunsPort } from "./service.ts";
 import { topOf } from "./snapshots.ts";
 import type { DevelopSession, DevelopStore } from "./store.ts";
+import { type TurnFigures, type TurnLog, figuresOf, placeTurns } from "./turn-log.ts";
 
 /**
  * Checkpoints and rewind of a Develop session (docs/develop.md#checkpoints-and-rewind): going back to
@@ -14,11 +15,12 @@ import type { DevelopSession, DevelopStore } from "./store.ts";
  * both; undoing that; and restoring any of the session's restore points. It also tells the transcript
  * route which snapshot belongs to which turn, and the chat route where a rewound conversation resumes.
  *
- * The conversation: only Claude Code can go back. Its print mode takes `--resume <sid>
+ * The conversation: Claude Code and Codex can go back. Claude Code's print mode takes `--resume <sid>
  * --resume-session-at <assistant message uuid> --fork-session`, which continues a copy of the
- * conversation that ends at that message (the original stays). So a conversation rewind changes no
- * file and no record of the CLI's: the session's next turn forks there, and until then the session
- * shows the conversation cut at that point. Undo puts the session's conversation back as it was.
+ * conversation that ends at that message (the original stays); Codex's app-server takes `thread/fork`
+ * with `lastTurnId`, a copy through that turn. So a conversation rewind changes no file and no record
+ * of the runtime's: the session's next turn forks there, and until then the session shows the
+ * conversation cut at that point. Undo puts the session's conversation back as it was.
  */
 
 export type RewindWhat = "files" | "conversation" | "both";
@@ -176,9 +178,16 @@ export type RewindServiceOptions = {
   runtimeKind: (name: string) => string | undefined;
   /** Where Claude Code keeps its transcripts (the home directory); for tests. */
   claudeHome?: string;
+  /** Where Codex keeps its rollouts (`CODEX_HOME`); for tests. */
+  codexHome?: string;
+  /** Each session's turns with their figures and the runtime's turn ids (turn-log.ts); absent: none placed. */
+  turns?: Pick<TurnLog, "of">;
   log?: (line: string) => void;
   now?: () => number;
 };
+
+/** What the transcript route says of a turn of a runtime whose record it does not serve (Codex), by the runtime's turn id. */
+export type RuntimeMarks = { marks: Record<string, { snapshot?: number; /** When its run started (ms): the turn's time, which Codex's messages lack. */ at: number; turn: TurnFigures }>; cutAfter?: string };
 
 export class RewindService {
   /** Directories (repository tops) a restore is changing now: no turn starts in them meanwhile. */
@@ -268,17 +277,54 @@ export class RewindService {
 
   /**
    * The transcript route's lines with, on each message of the person's that has one, the turn
-   * snapshot that belongs to it (`snapshot: n`), and cut where a pending conversation rewind resumes.
+   * snapshot that belongs to it (`snapshot: n`) and the figures of the run it started (`turn`, from the
+   * turn log), a message added to a run while it ran marked `steer`; cut where a pending conversation
+   * rewind resumes.
    */
   async annotate(s: DevelopSession, lines: Line[] | null): Promise<Line[] | null> {
     if (!lines) return lines;
     const cut = this.cut(s, lines);
     const top = await topOf(s.cwd).catch(() => null);
-    if (!top) return cut;
-    const snaps = (await listPoints(top, s.id)).filter((p) => p.kind === "turn");
-    if (!snaps.length) return cut;
-    const map = snapshotsOfLines(cut, snaps);
-    return cut.map((l, i) => (map.has(i) ? { ...l, snapshot: map.get(i) } : l));
+    const snaps = top ? (await listPoints(top, s.id)).filter((p) => p.kind === "turn") : [];
+    const map = snaps.length ? snapshotsOfLines(cut, snaps) : new Map<number, number>();
+    const placed = placeTurns(cut, this.opts.turns?.of(s.id) ?? [], map, snaps);
+    if (!map.size && !placed.size) return cut;
+    return cut.map((l, i) => {
+      const n = map.get(i);
+      const p = placed.get(i);
+      if (n === undefined && !p) return l;
+      return { ...l, ...(n !== undefined ? { snapshot: n } : {}), ...(p === "steer" ? { steer: true } : p ? { turn: figuresOf(p) } : {}) };
+    });
+  }
+
+  /**
+   * For a conversation whose record the route does not serve (Codex: the page reads the agent's
+   * transcript route, whose messages name their turn), each logged turn by the runtime's turn id with
+   * its snapshot and figures, and the turn a pending conversation rewind resumes after. Null when
+   * there is nothing to say.
+   */
+  async runtimeMarks(s: DevelopSession): Promise<RuntimeMarks | null> {
+    const logged = (this.opts.turns?.of(s.id) ?? []).filter((t) => t.runtimeTurn);
+    const cutAfter = !s.sid && s.forkSid ? this.forkAt(s.id) : null;
+    if (!logged.length && !cutAfter) return null;
+    const top = logged.length ? await topOf(s.cwd).catch(() => null) : null;
+    const snaps = top ? (await listPoints(top, s.id)).filter((p) => p.kind === "turn") : [];
+    const marks: RuntimeMarks["marks"] = {};
+    for (const t of logged) {
+      const snap = snaps.find((p) => p.runId === t.runId);
+      marks[t.runtimeTurn!] = { ...(snap ? { snapshot: snap.n } : {}), at: t.startedAt, turn: figuresOf(t) };
+    }
+    return { marks, ...(cutAfter ? { cutAfter } : {}) };
+  }
+
+  /** A Codex conversation's turns in order, up to the one a pending conversation rewind resumes after. */
+  private async codexTurns(s: DevelopSession): Promise<{ id: string; text: string }[] | null> {
+    const sid = this.source(s);
+    const turns = sid ? await readCodexTurns(s.cwd, sid, this.opts.codexHome) : null;
+    if (!turns) return null;
+    const at = !s.sid && s.forkSid ? this.forkAt(s.id) : null;
+    const i = at ? turns.findIndex((t) => t.id === at) : -1;
+    return i >= 0 ? turns.slice(0, i + 1) : turns;
   }
 
   // ---------------------------------------------------------------- what can be done
@@ -299,7 +345,17 @@ export class RewindService {
     const no = (reason: string, message: string) => ({ ability: { ok: false as const, reason, message }, resumeAt: null, text: "", lines: null });
     const kind = s.runtime ? this.opts.runtimeKind(s.runtime) : undefined;
     if (!this.source(s)) return no("no-conversation", "this session has no conversation yet");
-    if (kind !== "claude-code") return no("runtime", `${s.runtime ?? "this runtime"} cannot resume a conversation at an earlier message; only Claude Code can (Codex's app-server forks through an earlier turn, which this page does not use yet)`);
+    if (kind === "codex-cli") {
+      // Codex names a turn by its id; the copy goes through the turn before it (`thread/fork` with `lastTurnId`).
+      if (!uuid) return no("no-turn", "pick a message of yours to go back to");
+      const turns = await this.codexTurns(s);
+      if (!turns) return no("no-transcript", "the conversation's record cannot be read");
+      const i = turns.findIndex((t) => t.id === uuid);
+      if (i < 0) return no("no-turn", "that turn is not in this conversation");
+      const resumeAt = i > 0 ? turns[i - 1]!.id : null;
+      return { ability: { ok: true, how: resumeAt ? "fork" : "new" }, resumeAt, text: turns[i]!.text.trim().slice(0, 200), lines: null };
+    }
+    if (kind !== "claude-code") return no("runtime", `${s.runtime ?? "this runtime"} cannot resume a conversation at an earlier message; only Claude Code and Codex can`);
     if (!uuid) return no("no-turn", "pick a message of yours to go back to");
     const lines = await this.rawLines(s);
     if (!lines) return no("no-transcript", "the conversation's record cannot be read");
@@ -318,6 +374,11 @@ export class RewindService {
 
   /** The snapshot of the turn the person's message `uuid` starts, from the same mapping the transcript route gives. */
   private async snapshotOfTurn(s: DevelopSession, top: string, uuid: string, lines: Line[] | null): Promise<number | null> {
+    // Codex: the turn's run, by the turn id the turn log kept, and that run's snapshot.
+    if (s.runtime && this.opts.runtimeKind(s.runtime) === "codex-cli") {
+      const run = this.opts.turns?.of(s.id).find((t) => t.runtimeTurn === uuid)?.runId;
+      return run ? ((await listPoints(top, s.id)).find((p) => p.kind === "turn" && p.runId === run)?.n ?? null) : null;
+    }
     const all = lines ?? (await this.rawLines(s));
     if (!all) return null;
     const snaps = (await listPoints(top, s.id)).filter((p) => p.kind === "turn");

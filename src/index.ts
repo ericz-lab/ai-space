@@ -35,7 +35,7 @@ import { applyEnvOverrides, loopbackUrl } from "./space/defaults.ts";
 import { localMachine, syncGuide } from "./space/guide.ts";
 import { TerminalService, TerminalStore, createTerminalRoutes, terminalWebSocket } from "./space/terminal/index.ts";
 import { DesktopService, DesktopStore, createDesktopRoutes } from "./space/desktop/index.ts";
-import { DEVELOP_TITLE_TAG, DevelopService, DevelopStatus, DevelopStatusStore, DevelopStore, createDevelopRoutes, developReplyPort } from "./space/develop/index.ts";
+import { DEVELOP_TITLE_TAG, DevelopService, DevelopStatus, DevelopStatusStore, DevelopStore, TurnLog, createDevelopRoutes, developReplyPort } from "./space/develop/index.ts";
 import { PanelService } from "./space/develop/panels.ts";
 import { createDevelopPanelRoutes } from "./space/develop/panels-api.ts";
 import { DevelopCli, chatTarget } from "./space/develop/cli.ts";
@@ -859,6 +859,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Usage and status of the Develop page (docs/develop.md#usage-and-status): a ledger row per Developer turn, the
   // Space's budget before one starts, the limit windows, notifications with the session as reply target, a model title.
   const developStore = new DevelopStore(store.db);
+  // Each Developer turn's run and figures, for the transcript's past turns (docs/develop.md#transcript).
+  const developTurnLog = new TurnLog(store.db);
   const PRICE_VENDOR: Record<string, string> = { "claude-code": "anthropic", "codex-cli": "openai", "deepseek-harness": "deepseek" };
   const developStatus = new DevelopStatus({
     store: developStore,
@@ -890,6 +892,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       return r?.outcome.ok ? r.outcome.text : undefined;
     },
     panelBase: config.router.panelHost ? `https://${config.router.panelHost}` : "",
+    turns: developTurnLog,
   });
   // A session made on a new worktree works in the worktree's copy of the project's directory (a project may be a sub-directory of its repository).
   // --- B3 panels: changes, files and the pull request of a Develop session, and the snapshot before each turn (docs/develop.md#panels).
@@ -923,7 +926,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   });
   // ---- end chat or CLI
   // --- C1 rewind: going back to before a turn, in the files and the conversation, and its undo (docs/develop.md#checkpoints-and-rewind).
-  const developRewind = new RewindService({ store: developStore, rewinds: new RewindStore(store.db), runs: agentRuns, runtimeKind: (name) => runtimes.get(name)?.kind });
+  const developRewind = new RewindService({ store: developStore, rewinds: new RewindStore(store.db), runs: agentRuns, runtimeKind: (name) => runtimes.get(name)?.kind, turns: developTurnLog });
   // --- end C1 rewind
   develop = new DevelopService({
     store: developStore,

@@ -49,12 +49,14 @@ export type TurnReport = {
   outputChars?: number;
   /** The limit windows the turn heard about, the last word on each. */
   limits: LimitReport[];
+  /** The runtime's own id of the turn, when its stream named one (Codex: `system`/`runtime_turn`, codex-live.ts). */
+  runtimeTurn?: string;
 };
 
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
 
 /** The kinds of line this reads; the others (text deltas, tool calls) are skipped before parsing. */
-const WANTED = /"type"\s*:\s*"(result|assistant|rate_limit_event)"/;
+const WANTED = /"type"\s*:\s*"(result|assistant|rate_limit_event)"|"subtype"\s*:\s*"runtime_turn"/;
 
 function parse(line: string): Record<string, unknown> | null {
   if (!WANTED.test(line)) return null;
@@ -99,10 +101,12 @@ export function turnReport(lines: Iterable<string>): TurnReport {
   let context: { tokens?: number; window?: number } = {};
   let outputChars: number | undefined;
   const limits = new Map<string, LimitReport>();
+  let runtimeTurn: string | undefined;
   for (const line of lines) {
     const ev = parse(line);
     if (!ev) continue;
-    if (ev.type === "assistant") lastAssistant = ev;
+    if (ev.type === "system" && ev.subtype === "runtime_turn" && typeof ev.turn_id === "string" && /^[A-Za-z0-9._:-]{1,100}$/.test(ev.turn_id)) runtimeTurn = ev.turn_id;
+    else if (ev.type === "assistant") lastAssistant = ev;
     else if (ev.type === "rate_limit_event") {
       const l = limitOf(ev);
       if (l) limits.set(l.window, l);
@@ -125,6 +129,7 @@ export function turnReport(lines: Iterable<string>): TurnReport {
   const report: TurnReport = { results, limits: [...limits.values()] };
   if (usage) report.usage = usage;
   if (outputChars !== undefined) report.outputChars = outputChars;
+  if (runtimeTurn) report.runtimeTurn = runtimeTurn;
   // The model: the one the turn spent most on, as `modelUsage` lists them.
   if (byModel) {
     const ranked = Object.entries(byModel).map(([name, v]) => ({ name, cost: num(fieldsOrNull(v)?.costUSD) ?? 0, window: num(fieldsOrNull(v)?.contextWindow) })).sort((a, b) => b.cost - a.cost);

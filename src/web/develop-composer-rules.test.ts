@@ -124,6 +124,20 @@ describe("the context ring", () => {
     expect(readUsage({}, { type: "assistant", message: { content: [] } })).toEqual({});
   });
 
+  test("Codex: the context while its turn runs and on its result line; no window named, no ring", () => {
+    // As codex-live writes them from `thread/tokenUsage/updated` (its `last.totalTokens` and `modelContextWindow`).
+    let r = readUsage({}, { type: "system", subtype: "context_usage", tokens: 1050, window: 258000 });
+    expect(r).toEqual({ contextTokens: 1050, contextWindow: 258000 });
+    expect(contextFill(r.contextTokens, r.contextWindow)?.ratio).toBeCloseTo(1050 / 258000, 6);
+    r = readUsage(r, { type: "result", is_error: false, usage: { input_tokens: 400 }, context: { tokens: 2100, window: 258000 } });
+    expect(r).toEqual({ contextTokens: 2100, contextWindow: 258000 });
+    // A Codex that names no window: the tokens alone, and the ring stays hidden.
+    const unknown = readUsage({}, { type: "system", subtype: "context_usage", tokens: 900 });
+    expect(unknown).toEqual({ contextTokens: 900 });
+    expect(contextFill(unknown.contextTokens, unknown.contextWindow)).toBeNull();
+    expect(readUsage({}, { type: "system", subtype: "context_usage" })).toEqual({});
+  });
+
   test("the commands event and the usage, read into one report", () => {
     let r = readEvent({ commands: null }, { type: "commands", commands: [{ name: "compact", description: "Compact" }, { bad: 1 }] });
     expect(r.commands).toEqual([{ name: "compact", description: "Compact", argumentHint: "" }]);

@@ -5,3 +5,4 @@ export { DevelopStore } from "./store.ts";
 export { developReplyPort } from "./inbox.ts";
 export { DEVELOP_TITLE_TAG, DevelopStatus } from "./status.ts";
 export { DevelopStatusStore } from "./store.ts";
+export { TurnLog } from "./turn-log.ts";

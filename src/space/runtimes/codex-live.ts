@@ -46,6 +46,8 @@ type Turn = {
   base?: TokenBreakdown;
   /** Codex reported token counts during the turn. */
   reported?: boolean;
+  /** The turn's id was told (`system`/`runtime_turn`). */
+  named?: boolean;
 };
 
 /** Codex's token counts (`thread/tokenUsage/updated`): `inputTokens` includes the cached ones. */
@@ -125,6 +127,7 @@ export class CodexLive implements LiveProcess {
       const id = (result.turn as { id?: string } | undefined)?.id;
       if (this.current !== t) return;
       t.id = id ?? null;
+      if (id) this.name(t, id);
       if (t.stopping) this.interrupt(t);
     })().catch((e) => {
       if (this.current === t) this.endTurn(t.stopping ? "stopped" : `could not run Codex: ${(e as Error).message}`);
@@ -181,6 +184,13 @@ export class CodexLive implements LiveProcess {
     t.stopTimer.unref?.();
   }
 
+  /** The turn's id, kept with the turn (docs/develop.md#transcript): a conversation rewind forks through one. Told once. */
+  private name(t: Turn, id: string): void {
+    if (t.named) return;
+    t.named = true;
+    t.cb.onEvent(JSON.stringify({ type: "system", subtype: "runtime_turn", turn_id: id }));
+  }
+
   private interrupt(t: Turn): void {
     if (this.sid && t.id) this.call("turn/interrupt", { threadId: this.sid, turnId: t.id }).catch(() => this.kill());
   }
@@ -200,7 +210,8 @@ export class CodexLive implements LiveProcess {
       ...(t.model ? { model: t.model } : {}),
       ...(t.systemPrompt ? { developerInstructions: t.systemPrompt } : {}),
     };
-    const result = t.sessionId ? await this.call(t.fork ? "thread/fork" : "thread/resume", { threadId: t.sessionId, ...params }) : await this.call("thread/start", params);
+    // A rewound conversation (docs/develop.md#checkpoints-and-rewind) is a copy through an earlier turn: `lastTurnId`.
+    const result = t.sessionId ? await this.call(t.fork ? "thread/fork" : "thread/resume", { threadId: t.sessionId, ...(t.fork && t.resumeAt ? { lastTurnId: t.resumeAt } : {}), ...params }) : await this.call("thread/start", params);
     const id = (result.thread as { id?: string } | undefined)?.id;
     if (!id) throw new Error("Codex did not name the thread");
     return id;
@@ -285,7 +296,9 @@ export class CodexLive implements LiveProcess {
       return emit({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: p.delta } } });
     }
     if (method === "turn/completed") {
-      const turn = (p.turn ?? {}) as { status?: string; error?: { message?: string } | null };
+      const turn = (p.turn ?? {}) as { id?: string; status?: string; error?: { message?: string } | null };
+      // A turn that ends before `turn/start` has answered still names itself here.
+      if (typeof turn.id === "string") this.name(t, turn.id);
       if (turn.status === "completed" && !t.stopping) {
         emit({ type: "result", session_id: this.sid, is_error: false, ...this.turnUsage(t) });
         return this.endTurn(null);
@@ -335,7 +348,19 @@ export class CodexLive implements LiveProcess {
     const last = breakdown(u?.last);
     const window = typeof u?.modelContextWindow === "number" && u.modelContextWindow > 0 ? u.modelContextWindow : undefined;
     this.tokens = { total, ...(last ? { last } : {}), ...(window ? { window } : {}) };
-    if (this.current) this.current.reported = true;
+    if (this.current) {
+      this.current.reported = true;
+      // How full the context is now, for the composer's ring while the turn runs (docs/develop.md#the-context-ring).
+      const context = this.context();
+      if (context) this.current.cb.onEvent(JSON.stringify({ type: "system", subtype: "context_usage", ...context }));
+    }
+  }
+
+  /** The context Codex last reported: its newest request's tokens, and the model's window when it named one. */
+  private context(): { tokens: number; window?: number } | undefined {
+    const now = this.tokens;
+    if (!now?.last) return undefined;
+    return { tokens: now.last.totalTokens || now.last.inputTokens + now.last.outputTokens, ...(now.window ? { window: now.window } : {}) };
   }
 
   /**
@@ -351,7 +376,8 @@ export class CodexLive implements LiveProcess {
       const d = (k: keyof TokenBreakdown) => Math.max(0, now.total[k] - t.base![k]);
       out.usage = { input_tokens: Math.max(0, d("inputTokens") - d("cachedInputTokens") - d("cacheWriteInputTokens")), cache_read_input_tokens: d("cachedInputTokens"), cache_creation_input_tokens: d("cacheWriteInputTokens"), output_tokens: d("outputTokens") };
     }
-    if (now.last) out.context = { tokens: now.last.totalTokens || now.last.inputTokens + now.last.outputTokens, ...(now.window ? { window: now.window } : {}) };
+    const context = this.context();
+    if (context) out.context = context;
     return out;
   }
 
