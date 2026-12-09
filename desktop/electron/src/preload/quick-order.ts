@@ -22,6 +22,7 @@ const bridge: QuickOrderBridge = {
   resize: (height) => ipcRenderer.send(QO.resize, Number(height)),
   send: (text) => ipcRenderer.send(QO.send, String(text)),
   removePicture: () => ipcRenderer.send(QO.remove),
+  edit: () => ipcRenderer.send(QO.edit),
   close: () => ipcRenderer.send(QO.close),
   open: () => ipcRenderer.send(QO.open),
   screenSettings: () => ipcRenderer.send(QO.screen),
