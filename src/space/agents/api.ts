@@ -147,7 +147,7 @@ export const DIRECTOR_TOOLS = ["Bash(space delegate:*)"] as const;
  * What the Engineer may run without an approval besides reading: making, listing and reading its
  * worktrees (docs/worktrees.md). Removing one stays under its permission setting.
  */
-export const ENGINEER_TOOLS = ["Bash(space worktree add:*)", "Bash(space worktree ls:*)", "Bash(space worktree show:*)"] as const;
+export const ENGINEER_TOOLS = ["Bash(space worktree add:*)", "Bash(space worktree ls:*)", "Bash(space worktree show:*)", "Bash(space worktree pr:*)"] as const;
 
 /** The space's own agent: the default chat identity, working in the workspace root. */
 export const SPACE_APP = "space";
