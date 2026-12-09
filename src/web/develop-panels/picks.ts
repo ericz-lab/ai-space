@@ -49,3 +49,53 @@ export function usePicks(session: number): readonly PickedElement[] {
     () => EMPTY,
   );
 }
+
+// ------------------------------------------------------------------ the desktop client's Preview: pictures and the console
+
+/**
+ * What the Preview tab inside the desktop client hands the composer besides elements
+ * (docs/develop.md#preview): pictures it took of the page (`offerImages`; the composer takes them as
+ * attached files, with its own limits and checks) and the page's console as one block
+ * (`setConsoleNote`; sent after the words and the elements, then emptied). Per session, kept while
+ * the page is open.
+ */
+const offered = new Map<number, readonly File[]>();
+const notes = new Map<number, { label: string; block: string }>();
+const NO_FILES: readonly File[] = [];
+
+export function offerImages(session: number, files: readonly File[]): void {
+  offered.set(session, [...(offered.get(session) ?? []), ...files]);
+  tell();
+}
+
+/** The pictures waiting, taken: the composer attaches them. */
+export function takeOffered(session: number): File[] {
+  const list = [...(offered.get(session) ?? [])];
+  offered.delete(session);
+  if (list.length) tell();
+  return list;
+}
+
+export function useOffered(session: number): readonly File[] {
+  return useSyncExternalStore(
+    subscribe,
+    () => offered.get(session) ?? NO_FILES,
+    () => NO_FILES,
+  );
+}
+
+export function setConsoleNote(session: number, note: { label: string; block: string } | null): void {
+  if (note?.block) notes.set(session, note);
+  else notes.delete(session);
+  tell();
+}
+
+export const consoleNoteOf = (session: number): { label: string; block: string } | null => notes.get(session) ?? null;
+
+export function useConsoleNote(session: number): { label: string; block: string } | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => consoleNoteOf(session),
+    () => null,
+  );
+}

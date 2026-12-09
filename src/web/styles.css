@@ -4211,6 +4211,30 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   .dp-pv-address { font-size: 16px; }
 }
 /* ---------- end C3 preview ---------- */
+/* ---------- C3 preview in the desktop client (develop-panels/NativePreview.tsx; docs/electron-desktop.md#the-develop-preview) ---------- */
+.dp-pv-desk { flex: none; margin: 0 10px 8px; color: var(--muted); }
+.dp-pv-native .dp-pv-pick { margin-left: auto; }
+.dp-pv-native .dp-scope:disabled { opacity: var(--disabled); cursor: default; }
+.dp-pv-console { display: inline-flex; align-items: center; gap: 6px; }
+.dp-pv-console .dp-pv-bad { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--tone-negative); }
+.dp-pv-menuwrap { position: relative; display: inline-flex; }
+.dp-pv-menu { position: absolute; z-index: 5; top: calc(100% + 4px); right: 0; display: flex; flex-direction: column; min-width: 200px; padding: 4px; border: 1px solid var(--hairline); border-radius: var(--radius-xs); background: var(--solid); box-shadow: var(--shadow); }
+.dp-pv-menu button { padding: 7px 10px; border: 0; border-radius: calc(var(--radius-xs) - 2px); background: none; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.dp-pv-menu button:hover:not(:disabled) { background: var(--fill-hover); }
+.dp-pv-menu button:disabled { color: var(--muted); cursor: default; }
+.dp-pv-logs { flex: none; max-height: 40%; overflow: auto; margin: 0 10px 8px; padding: 8px 10px; border: 1px solid var(--hairline); border-radius: var(--radius-xs); background: var(--solid); }
+.dp-pv-logs ol { margin: 0; padding: 0; list-style: none; }
+.dp-pv-log { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; padding: 5px 0; border-bottom: 1px solid var(--hairline); font-size: 12px; line-height: 1.4; }
+.dp-pv-log:last-child { border-bottom: 0; }
+.dp-pv-log-kind { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); }
+.dp-pv-log.error .dp-pv-log-kind, .dp-pv-log.request .dp-pv-log-kind { color: var(--tone-negative); }
+.dp-pv-log.warning .dp-pv-log-kind { color: var(--tone-warning); }
+.dp-pv-log-text { overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+.dp-pv-log-src { grid-column: 2; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.dp-pv-logs .dp-pv-actions { position: sticky; top: -8px; z-index: 1; margin: -8px -10px 6px; padding: 8px 10px 6px; background: var(--solid); border-bottom: 1px solid var(--hairline); }
+.dp-pv-host { height: 100%; background: var(--solid); }
+.dp-pv-frozen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; user-select: none; pointer-events: none; }
+/* ---------- end C3 preview in the desktop client ---------- */
 /* With the panels open the window's close stands over them, so the centre's head needs no room for it. */
 .develop-body.has-panels .develop-head { padding-right: 16px; }
 @container develop (max-width: 1100px) {
