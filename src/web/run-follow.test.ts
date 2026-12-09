@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { agentPath, followRun, historyBeforeRun, postAnswer, SseParser } from "./run-follow.ts";
+import { agentPath, followRun, historyBeforeRun, postAnswer, SseParser, stopRunAt } from "./run-follow.ts";
 
 test("the parser joins split chunks, skips comments and drops events already seen", () => {
   const p = new SseParser();
@@ -37,6 +37,19 @@ test("an unknown run rejects with the Space's reason; an answer reports a refusa
   globalThis.fetch = (async (_u: string, init: RequestInit) => { body = String(init.body); return Response.json({ ok: true }); }) as unknown as typeof fetch;
   expect(await postAnswer("/api/x", "r", "q1", "allow", { a: ["Yes"] })).toBeNull();
   expect(JSON.parse(body)).toEqual({ decision: "allow", answers: { a: ["Yes"] } });
+});
+
+test("an answer and a stop read their response to the end, so the request finishes", async () => {
+  const sent: Response[] = [];
+  globalThis.fetch = (async () => {
+    const r = Response.json({ ok: true });
+    sent.push(r);
+    return r;
+  }) as unknown as typeof fetch;
+  expect(await postAnswer("/api/x", "r", "q1", "allow", undefined, "session")).toBeNull();
+  await stopRunAt("/api/x", "r");
+  expect(sent).toHaveLength(2);
+  expect(sent.every((r) => r.bodyUsed)).toBe(true);
 });
 
 test("an agent's route base, here or on a peer", () => {
