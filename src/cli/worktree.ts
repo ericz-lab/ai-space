@@ -3,6 +3,7 @@ import type { WorktreeView } from "../space/worktrees/service.ts";
 import { need, noMore, parseArgs } from "./args.ts";
 import { Client } from "./client.ts";
 import { ago } from "./output.ts";
+import { pr, prLine } from "./worktree-pr.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";
 
 /**
@@ -105,6 +106,7 @@ const show = async (ctx: Ctx, argv: string[]) => {
   ctx.print.line(`  base        ${w.baseRef} at ${short(w.baseSha)}`);
   ctx.print.line(`  topic       ${w.topicId === null ? "-" : `#${w.topicId}`}${w.delegationId !== null ? ` · delegation #${w.delegationId}` : ""}${w.agent ? ` · ${w.agent}` : ""}`);
   ctx.print.line(`  made        ${ago(w.createdAt, now)}${w.removedAt ? ` · removed ${ago(w.removedAt, now)}` : ""}`);
+  if (w.pr) ctx.print.line(`  pull req.   ${prLine(w.pr)}${w.pr.url ? ` · ${w.pr.url}` : ""}`);
   return 0;
 };
 
@@ -145,6 +147,7 @@ export const worktreeNoun: Noun = {
     ls: { usage: "[--topic ID] [--all]", summary: "worktrees, newest first, with ahead/behind and dirty (a turn: its topic's)", run: ls },
     show: { usage: "ID", summary: "one worktree: path, branch, base, state", run: show },
     rm: { usage: "ID [--force]", summary: "remove the worktree (refused when dirty, unless --force); the branch stays", run: rm },
+    pr: { usage: "ID [--send checks|comments]", summary: "look the branch's pull request up now: state and checks; --send writes its failing checks or review comments into the topic", run: pr },
     sweep: { usage: "", summary: "worktrees whose topic is archived, whose branch is merged or whose directory is gone; removes nothing", run: sweep },
   },
 };
