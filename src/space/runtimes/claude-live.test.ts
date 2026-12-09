@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { createClaudeCode } from "./claude-code.ts";
-import { ClaudeLive, jobKind } from "./claude-live.ts";
+import { ClaudeLive, jobKind, reportedCommands } from "./claude-live.ts";
 import { backgroundMs, LivePool, type LiveProcess } from "./live.ts";
 import { fakeLiveBin } from "./testing-live.ts";
 import type { BackgroundJob, ChatCallbacks, ChatHandle, ChatTurn } from "./types.ts";
@@ -243,5 +243,32 @@ describe("live pool and background work", () => {
     expect(jobKind(undefined, "local_bash")).toBe("bash");
     expect(jobKind("Task", "local_agent")).toBe("agent");
     expect(jobKind(undefined, "remote")).toBe("other");
+  });
+});
+
+describe("the CLI's slash commands (Develop composer)", () => {
+  test("the initialize answer's commands, checked and cut short; nothing else of it", () => {
+    expect(reportedCommands({ commands: [{ name: "compact", description: "Clear\n history", argumentHint: "<x>" }, { name: "bad name" }, { name: "__internal" }, { name: "figma:use", description: 3 }], account: { email: "a@b" } })).toEqual([
+      { name: "compact", description: "Clear history", argumentHint: "<x>" },
+      { name: "figma:use", description: "", argumentHint: "" },
+    ]);
+    expect(reportedCommands({})).toBeNull();
+    expect(reportedCommands(null)).toBeNull();
+    expect(reportedCommands({ commands: Array.from({ length: 400 }, (_, i) => ({ name: `c${i}` })) })!.length).toBe(300);
+  });
+
+  test("each turn carries them: the first once the CLI answered, a later one at its start", async () => {
+    const live = new ClaudeLive(fakeLiveBin("claude"), base, []);
+    cleanup.push(() => live.close());
+    const commandsOf = (events: Ev[]) => events.filter((e) => e.type === "commands").map((e) => (e.commands as { name: string }[]).map((c) => c.name));
+    const first = watcher();
+    live.turn(base, first.cb());
+    await first.seen.done;
+    expect(commandsOf(first.seen.events)).toEqual([["compact", "review"]]);
+    expect(JSON.stringify(first.seen.events)).not.toContain("someone@example.com");
+    const second = watcher();
+    live.turn({ ...base, message: "again" }, second.cb());
+    await second.seen.done;
+    expect(commandsOf(second.seen.events)).toEqual([["compact", "review"]]);
   });
 });

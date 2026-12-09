@@ -73,6 +73,38 @@ export function addDirArgs(t: Pick<ChatTurn, "addDirs" | "allowedTools">): strin
 }
 
 /** A user message line for the CLI's stdin. */
+// ---- slash commands (Develop composer, docs/develop.md#composer) ----
+
+/** A slash command or skill the CLI reported in its `initialize` answer: its name, one line about it, the argument it takes. */
+export type RuntimeCommand = { name: string; description: string; argumentHint: string };
+
+const COMMAND_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
+
+/**
+ * The commands of the CLI's `initialize` answer (`response.commands`: `{ name, description,
+ * argumentHint }`), checked and cut short: at most 300, a description of one line up to 200
+ * characters. Everything else that answer holds (the account, the models) is left out.
+ */
+export function reportedCommands(response: unknown): RuntimeCommand[] | null {
+  const list = response && typeof response === "object" && "commands" in response ? (response as { commands: unknown }).commands : null;
+  if (!Array.isArray(list)) return null;
+  const out: RuntimeCommand[] = [];
+  for (const c of list) {
+    if (!c || typeof c !== "object") continue;
+    const { name, description, argumentHint } = c as Record<string, unknown>;
+    if (typeof name !== "string" || !COMMAND_NAME_RE.test(name) || name.startsWith("__")) continue;
+    const line = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
+    out.push({ name, description: line(description, 200), argumentHint: line(argumentHint, 80) });
+    if (out.length >= 300) break;
+  }
+  return out;
+}
+
+/** The event a turn carries with the commands: `{"type":"commands","commands":[…]}`. */
+export const commandsLine = (commands: RuntimeCommand[]) => JSON.stringify({ type: "commands", commands });
+
+// ---- end slash commands ----
+
 export function claudeUserLine(input: SteerInput): string {
   const content = input.images?.length
     ? [...(input.message ? [{ type: "text", text: input.message }] : []), ...input.images.map((image) => ({ type: "image", source: { type: "base64", media_type: image.mediaType, data: image.data } }))]
@@ -124,6 +156,9 @@ export class ClaudeLive implements LiveProcess {
   private readonly jobs = new Map<string, BackgroundJob>();
   /** Tool names by call id, so a job knows whether a Monitor or a Bash call started it. */
   private readonly toolNames = new Map<string, string>();
+  /** Develop composer: the `initialize` request's id and the commands its answer named. */
+  private readonly initId: string;
+  private commands: RuntimeCommand[] | null = null;
 
   constructor(
     bin: string[],
@@ -138,7 +173,8 @@ export class ClaudeLive implements LiveProcess {
     this.model = first.model;
     this.mode = modeOf(first);
     this.proc = Bun.spawn([...bin, ...claudeLiveArgs(first, extra)], { cwd: first.cwd, env: first.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-    this.write({ type: "control_request", request_id: this.requestId(), request: { subtype: "initialize" } });
+    this.initId = this.requestId();
+    this.write({ type: "control_request", request_id: this.initId, request: { subtype: "initialize" } });
     const proc = this.proc;
     this.stderr = tail(proc.stderr);
     void readLines(proc.stdout, (line) => this.line(line))
@@ -179,6 +215,8 @@ export class ClaudeLive implements LiveProcess {
       this.mode = mode;
       this.write({ type: "control_request", request_id: this.requestId(), request: { subtype: "set_permission_mode", mode } });
     }
+    // Develop composer: a later turn on this process carries the commands the CLI named at its start.
+    if (this.commands) cb.onEvent(commandsLine(this.commands));
     this.raw(claudeUserLine(turn));
     return this.handleOf(t);
   }
@@ -257,12 +295,20 @@ export class ClaudeLive implements LiveProcess {
       this.questionsOf.delete(String(ev.request_id));
       return void this.approvals?.take(String(ev.request_id), "cancelled");
     }
-    if (ev.type === "control_response") return;
+    if (ev.type === "control_response") return this.controlResponse(ev);
     if (ev.type === "assistant") this.toolCalls(ev);
     if (ev.type === "system") this.track(ev);
     const t = this.current;
     if (t) this.inTurn(t, line, ev);
     else this.between(line, ev);
+  }
+
+  /** The answer to `initialize` names the CLI's slash commands and skills: the turn under way carries them (Develop composer). */
+  private controlResponse(ev: Event): void {
+    const r = ev.response as { subtype?: string; request_id?: string; response?: unknown } | undefined;
+    if (r?.request_id !== this.initId || r.subtype !== "success") return;
+    this.commands = reportedCommands(r.response);
+    if (this.commands) this.current?.cb.onEvent(commandsLine(this.commands));
   }
 
   private inTurn(t: Turn, line: string, ev: Event): void {
