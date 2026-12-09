@@ -507,6 +507,18 @@ export class DelegationService {
     return { running: ds.length > 0, waiting: ds.some((d) => d.state === "waiting"), asking, full: ds.some((d) => d.permission === "full") };
   }
 
+  /**
+   * The runs on this Space of a session's delegations that wait for the person, with who runs them:
+   * where the inbox answers a delegate's approval (docs/notify.md#replying-from-the-inbox). A delegate
+   * on another machine is answered on the Orders page.
+   */
+  waitingRuns(session: string): { run: string; who: string }[] {
+    return this.store
+      .ofSession(null, session)
+      .filter((d) => d.state === "waiting" && !d.toMachine && d.runId)
+      .map((d) => ({ run: d.runId!, who: d.toTitle || d.toRole }));
+  }
+
   /** `show`: the record and the tail of the delegate's steps. */
   async show(id: number): Promise<{ delegation: DelegationView; tail: string[] }> {
     const view = this.view(id);

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
-import { DelegationService, DelegationStore, RunRegistry, RunTokens, SessionStore, builtinAgentViews, callerAppOf, createAgentRoutes, createDelegationRoutes } from "./space/agents/index.ts";
+import { DelegationService, DelegationStore, RunRegistry, RunTokens, SessionStore, builtinAgentViews, callerAppOf, createAgentRoutes, createDelegationRoutes, sessionReplyPort } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
 import { ConnectionPeers, PeerHub, PeerLedgers, PeerStore, createAdoptHandler, createConnectionPeerServe, createMigrateRoutes, createPeerRoutes, createPeerServeHandlers, createPeerServeRoutes, loadPeers, peerMachines, peerRuntimes, renamePeer } from "./space/peers/index.ts";
@@ -22,7 +22,7 @@ import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
 import { chatFeatures } from "./space/runtimes/types.ts";
 import { Bus, BusStore, Consumers, SPACE_BUS_SPEC, capabilityCaller, createBusRoutes, isConsumerKey } from "./space/bus/index.ts";
 import { Pages } from "./space/pages/index.ts";
-import { DIRECTOR_ID, GroupService, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createOrdersRoutes } from "./space/orders/index.ts";
+import { DIRECTOR_ID, GroupService, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createOrdersRoutes, topicReplyPort } from "./space/orders/index.ts";
 import { TeamStore } from "./space/team/store.ts";
 import { createTeamRoutes } from "./space/team/api.ts";
 import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
@@ -772,8 +772,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       return res.ok ? ((await res.json()) as { messages: { role: string; text: string }[] }).messages : [];
     },
     publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
+    // The topic is the reply target: a reply in the inbox becomes an order in it (docs/notify.md#replying-from-the-inbox).
     notify: async (n) => {
-      await notify.send(SPACE_APP, { level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, windowMs: 1, ...(n.channel ? { channels: [n.channel] } : {}) }, { internal: true });
+      await notify.send(SPACE_APP, { level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, windowMs: 1, ...(n.channel ? { channels: [n.channel] } : {}), ...(n.topic ? { reply: { kind: "topic", topic: n.topic } } : {}) }, { internal: true });
     },
     panelBase: config.router.panelHost ? `https://${config.router.panelHost}` : "",
     channels: () => notify.channelViews().map((c) => c.name),
@@ -893,7 +894,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         runNow: (id) => scheduler.runNow(id),
         apps: () => scheduler.apps().filter((app) => store.findTask(app, BACKUP_TASK)?.orphaned === false),
       })],
-      ["app", createNotifyRoutes({ notify, store: notifyStore, token: config.apiToken, appForToken: (t) => storage.appForToken(t) })],
+      ["app", createNotifyRoutes({ notify, store: notifyStore, token: config.apiToken, appForToken: (t) => storage.appForToken(t), replies: { topic: topicReplyPort(orders, ordersStore), session: sessionReplyPort({ chat: chatRoute, runs: agentRuns }) }, publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }) })],
       ["owner", createInventoryRoutes({
         health: runtimeHealth,
         runtimes,
