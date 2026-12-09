@@ -97,9 +97,10 @@ for _ in $(seq 1 200); do curl -fsS "http://127.0.0.1:$SPACE_PORT/healthz" >/dev
 echo "fake install: the server did not start"; exit 1
 `;
 
+// Indented, as the real Server answers /healthz: the hook once matched only a compact answer and rolled every deploy back.
 const FAKE_SERVER = `const text = await Bun.file(".deploy").text().catch(() => "");
 const kv = Object.fromEntries(text.split("\\n").filter(Boolean).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
-Bun.serve({ port: Number(process.env.SPACE_PORT), hostname: "127.0.0.1", fetch: () => Response.json({ ok: true, commit: kv.commit, deploy: kv.deploy }) });
+Bun.serve({ port: Number(process.env.SPACE_PORT), hostname: "127.0.0.1", fetch: () => new Response(JSON.stringify({ ok: true, commit: kv.commit, deploy: kv.deploy }, null, 2), { headers: { "content-type": "application/json" } }) });
 `;
 
 /** The checkout pushes go from: a repository whose commits carry the fake service. */
