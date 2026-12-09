@@ -431,6 +431,7 @@ private fun LazyListScope.general(model: AppModel, hiddenWidgets: List<String>, 
                 }
             }),
             SettingsRow("voice-language", content = { VoiceLanguageRow(model) }),
+            SettingsRow("pending-shares", content = { PendingSharesRow() }),
         ),
     )
     card(
@@ -455,6 +456,19 @@ private fun LazyListScope.general(model: AppModel, hiddenWidgets: List<String>, 
             }),
         ),
     )
+}
+
+/** Pictures shared to the app and not yet kept by a Space, to retry or delete (the share screen without a picture). */
+@Composable
+private fun RowScope.PendingSharesRow() {
+    val context = LocalContext.current
+    Row(
+        Modifier.weight(1f).clickable { context.startActivity(android.content.Intent(context, dev.aispace.android.ui.shell.ShareActivity::class.java)) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.share_pending), style = HomeType.body, color = AiTheme.tokens.text, modifier = Modifier.weight(1f))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = AiTheme.tokens.secondaryText)
+    }
 }
 
 /**

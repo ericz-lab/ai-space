@@ -261,6 +261,19 @@ class AppModel(private val context: Context) {
         c.openPage = { url, title -> openCaptured(url, title) }
     }
 
+    /** Pictures shared to the app and not yet kept by a Space (Settings › Pending Shares). */
+    val sharedCaptureStore = dev.aispace.android.core.SharedCaptureStore(java.io.File(context.filesDir, "shared-captures"))
+
+    /** The editor of a shared picture over the saved Spaces, each reached with its own profile's cookies. */
+    fun sharedCaptures(scope: CoroutineScope) = dev.aispace.android.live.SharedCaptureModel(
+        scope,
+        sharedCaptureStore,
+        spacesOf = { store.connections.value },
+        load = { dev.aispace.android.live.SharedCaptureModel.load(loader(it).api) },
+        upload = { space, item, picture, target -> dev.aispace.android.live.SharedCaptureModel.upload(loader(space).api, item, picture, target) },
+        prepare = { dev.aispace.android.live.CapturePicture.prepare(it)?.data },
+    )
+
     fun screenshotTaken() {
         capture.use(selected?.let { loader(it).api })
         capture.screenshotTaken()

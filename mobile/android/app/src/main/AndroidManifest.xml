@@ -45,6 +45,23 @@
             </intent-filter>
         </activity>
 
+        <!--
+          A picture shared from another app, kept by one of a Space's capture apps; opened without one from
+          Settings › Pending Shares. Pictures only: text is not taken this way (as on the iPhone and the web).
+        -->
+        <activity
+            android:name=".ui.shell.ShareActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+
         <!-- Downloads of a Space page are handed to the share sheet through this provider and not kept. -->
         <provider
             android:name="androidx.core.content.FileProvider"
