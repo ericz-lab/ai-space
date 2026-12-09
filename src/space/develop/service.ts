@@ -100,7 +100,15 @@ export class DevelopService {
   private readonly stopWatching: () => void;
 
   constructor(
-    private readonly opts: { store: DevelopStore; worktrees: WorktreePort; runs: RunsPort; now?: () => number },
+    private readonly opts: {
+      store: DevelopStore;
+      worktrees: WorktreePort;
+      runs: RunsPort;
+      now?: () => number;
+      // --- B3 panels: the snapshot before each turn (panels.ts, docs/develop.md#the-turn-snapshots)
+      turns?: { before(s: DevelopSession): Promise<void>; started(id: number, runId: string): void };
+      // --- end B3 panels
+    },
   ) {
     this.stopWatching = opts.runs.watch((news) => {
       if (news.type === "run" && news.run.agent === DEVELOPER_ID) this.onRunNews(news.run);
@@ -253,6 +261,8 @@ export class DevelopService {
     const p = this.store.project(s.projectId);
     if (!p) return { ok: false, status: 409, error: `the project of develop session #${id} was removed` };
     if (!(await isDir(s.cwd))) return { ok: false, status: 409, error: `the directory ${s.cwd} of develop session #${id} no longer exists` };
+    // B3 panels: the files before the turn, kept once its run starts (`started`).
+    await this.opts.turns?.before(s);
     return { ok: true, cwd: s.cwd, sid: s.sid };
   }
 
@@ -261,6 +271,8 @@ export class DevelopService {
     const s = this.store.session(id);
     if (!s) return;
     this.store.updateSession(id, { runId: run.id, runtime: s.runtime ?? run.runtime, lastActiveAt: this.now(), unread: false, ...(s.title ? {} : { title: titleFrom(run.message) }) });
+    // B3 panels: the snapshot taken before this turn is kept under the session's next ref.
+    this.opts.turns?.started(id, run.id);
   }
 
   /** The runtime reported the turn's session: the next turn continues it. */

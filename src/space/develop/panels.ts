@@ -1,0 +1,259 @@
+import type { Database } from "bun:sqlite";
+import { excerptOf } from "../worktrees/diff.ts";
+import { git } from "../worktrees/git.ts";
+import { reviewMessageOf } from "../worktrees/comments.ts";
+import type { PrView } from "../worktrees/pr-service.ts";
+import { type GhRunner, type PrFound, checksState, failingChecks, failingChecksMessage, lookupPr, reviewComments, reviewCommentsMessage, runGh, summarize } from "../worktrees/pr.ts";
+import type { Worktree } from "../worktrees/store.ts";
+import { ChangesError, type ChangesTarget, type GitFacts, type Scope, gitFacts, sessionDiff } from "./changes.ts";
+import { type DevelopComment, DevelopCommentStore } from "./comments.ts";
+import { FILE_LIMITS, listTree, rawImage, readFile } from "./files.ts";
+import { type Prepared, prepare, record } from "./snapshots.ts";
+import type { DevelopSession } from "./store.ts";
+
+/**
+ * The server side of the Develop page's panels (docs/develop.md#panels): changes in three scopes with
+ * the person's comments on them, the files, the pull request, and the snapshot taken before each turn.
+ * What goes to the agent (the comments, the failing checks, the review comments) is answered as one
+ * message for the page to send to the session, the way the person's own message goes: a steer while a
+ * turn runs, the next turn otherwise. Nothing here commits, pushes or writes a file of the session's.
+ */
+
+export const MAX_COMMENT = 4_000;
+const MAX_RANGE = 500;
+
+/** The pull request tracker as this one needs it (worktrees/pr-service.ts). */
+export type PrTrackerPort = { view(id: number): PrView | undefined; refresh(id: number): Promise<PrView> };
+
+export type PanelServiceOptions = {
+  db: Database;
+  /** The session, or a 404 (DevelopService.session). */
+  session: (id: number) => DevelopSession;
+  worktree: (id: number) => Worktree | undefined;
+  prs?: PrTrackerPort;
+  gh?: GhRunner;
+  log?: (line: string) => void;
+  now?: () => number;
+};
+
+/** A session's pull request as the tab shows it: from the tracker for a worktree, looked up the same way for a checkout. */
+export type SessionPr = { kind: "worktree" | "checkout"; branch: string | null; pr: PrView | null };
+
+/** A snapshot that takes longer than this lets the turn start without one. */
+const SNAPSHOT_WAIT_MS = 15_000;
+
+export class PanelService {
+  readonly comments: DevelopCommentStore;
+  private readonly gh: GhRunner;
+  private readonly now: () => number;
+  /** The tree taken before a turn, until the turn's run is known (`started`). */
+  private readonly pending = new Map<number, Prepared>();
+  /** The last lookup of a checkout session's pull request (a worktree's is on its row). */
+  private readonly prs = new Map<number, PrView>();
+
+  constructor(private readonly opts: PanelServiceOptions) {
+    this.comments = new DevelopCommentStore(opts.db, opts.now);
+    this.gh = opts.gh ?? runGh;
+    this.now = opts.now ?? Date.now;
+  }
+
+  private log(line: string) {
+    (this.opts.log ?? ((l) => console.log(`[develop] ${l}`)))(line);
+  }
+
+  target(id: number): ChangesTarget & { session: DevelopSession; worktreeRecord: Worktree | undefined } {
+    const session = this.opts.session(id);
+    const w = session.worktreeId !== null ? this.opts.worktree(session.worktreeId) : undefined;
+    return { id, cwd: session.cwd, worktree: w ? { baseRef: w.baseRef, baseSha: w.baseSha } : undefined, session, worktreeRecord: w };
+  }
+
+  // ------------------------------------------------------------------ the turn snapshots
+
+  /**
+   * Before a turn of session `s` (DevelopService.turn): the files as they are, written as a tree; kept
+   * as the session's next snapshot once the turn's run is known. Never fails the turn: an error, or a
+   * snapshot slower than `SNAPSHOT_WAIT_MS`, is logged and the turn goes on without one.
+   */
+  async beforeTurn(s: Pick<DevelopSession, "id" | "cwd">): Promise<void> {
+    this.pending.delete(s.id);
+    const taking = prepare(s.cwd, this.now).then(
+      (p) => p,
+      (e: Error) => {
+        this.log(`session ${s.id}: no snapshot before this turn: ${e.message}`);
+        return null;
+      },
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((res) => {
+      timer = setTimeout(() => res("late"), SNAPSHOT_WAIT_MS);
+    });
+    const p = await Promise.race([taking, late]);
+    clearTimeout(timer);
+    if (p === "late") this.log(`session ${s.id}: the snapshot took longer than ${SNAPSHOT_WAIT_MS / 1000}s; this turn has none`);
+    else if (p) this.pending.set(s.id, p);
+  }
+
+  /** The turn's run started: keep its snapshot under the session's next ref. A fork or a refused turn never gets here, and its tree is let go. */
+  async turnStarted(sessionId: number, runId: string): Promise<void> {
+    const p = this.pending.get(sessionId);
+    if (!p) return;
+    this.pending.delete(sessionId);
+    try {
+      await record(p, sessionId, runId);
+    } catch (e) {
+      this.log(`session ${sessionId}: the snapshot of run ${runId} was not kept: ${(e as Error).message}`);
+    }
+  }
+
+  // ------------------------------------------------------------------ changes
+
+  /** The header and the badges: git's facts, and the pull request's checks as last known (no lookup). */
+  async facts(id: number): Promise<GitFacts & { pr: { number: number | null; checks: ReturnType<typeof checksState> } | null }> {
+    const t = this.target(id);
+    const facts = await gitFacts(t);
+    const pr = this.knownPr(t.session);
+    return { ...facts, pr: pr ? { number: pr.number, checks: pr.checksState } : null };
+  }
+
+  diff(id: number, scope: Scope, turn?: number) {
+    return sessionDiff(this.target(id), scope, turn === undefined ? {} : { turn });
+  }
+
+  async addComment(id: number, c: { scope: Scope; turn?: number; path: string; oldPath?: string; side: "old" | "new"; startLine: number; endLine: number; body: string }): Promise<DevelopComment> {
+    const body = c.body.trim();
+    if (!body) throw new ChangesError(400, "the comment is empty");
+    if (body.length > MAX_COMMENT) throw new ChangesError(400, `the comment is ${body.length} characters; the limit is ${MAX_COMMENT}`);
+    if (!c.path || c.path.length > 4096) throw new ChangesError(400, "path must name a file of the diff");
+    if (!Number.isInteger(c.startLine) || !Number.isInteger(c.endLine) || c.startLine < 1 || c.endLine < c.startLine) throw new ChangesError(400, "start and end must be line numbers, start not after end");
+    if (c.endLine - c.startLine + 1 > MAX_RANGE) throw new ChangesError(400, `a comment covers at most ${MAX_RANGE} lines`);
+    const d = await sessionDiff(this.target(id), c.scope, { ...(c.turn !== undefined ? { turn: c.turn } : {}), only: c.oldPath ? [c.oldPath, c.path] : [c.path] });
+    const file = d.files.find((f) => f.path === c.path);
+    if (!file) throw new ChangesError(400, `${c.path} is not in this diff`, "not-in-diff");
+    const ex = excerptOf(file, c.side, c.startLine, c.endLine);
+    if (!ex) throw new ChangesError(400, `those lines of ${c.path} are not in one hunk of the diff`, "not-in-diff");
+    return this.comments.create({ sessionId: id, scope: c.scope, turn: c.scope === "turn" ? d.turn : null, path: c.path, oldPath: file.oldPath ?? null, side: c.side, startLine: c.startLine, endLine: c.endLine, body, hunk: ex.text });
+  }
+
+  editComment(id: number, cid: number, body: string): DevelopComment {
+    this.own(id, cid);
+    const text = body.trim();
+    if (!text) throw new ChangesError(400, "the comment is empty: delete it instead");
+    if (text.length > MAX_COMMENT) throw new ChangesError(400, `the comment is ${text.length} characters; the limit is ${MAX_COMMENT}`);
+    return this.comments.edit(cid, text)!;
+  }
+
+  removeComment(id: number, cid: number): void {
+    this.own(id, cid);
+    this.comments.remove(cid);
+  }
+
+  /**
+   * Every draft as one message to the session, in `reviewMessage`'s format (worktrees/comments.ts),
+   * and their ids; nothing is marked until the page says the message went (`markSent`). 409 `no-drafts`.
+   */
+  async commentsMessage(id: number): Promise<{ message: string; ids: number[] }> {
+    const t = this.target(id);
+    const drafts = this.comments.list(id).filter((c) => c.state === "draft");
+    if (!drafts.length) throw new ChangesError(409, "there is no draft comment to send", "no-drafts");
+    const facts = await gitFacts(t);
+    const branch = facts.git ? (facts.branch ? `branch ${facts.branch}` : "HEAD detached") : "not a git repository";
+    const scopes = [...new Set(drafts.map((c) => (c.scope === "turn" ? `turn ${c.turn ?? "?"}'s changes` : c.scope === "base" ? "the changes against the base" : "the uncommitted changes")))].join(", ");
+    try {
+      const message = reviewMessageOf(
+        {
+          what: `this session's changes`,
+          where: `Directory: ${t.cwd} (${branch}); the line numbers are those of the diff the comments were written on (${scopes}).`,
+          ask: "Change the code there as the comments ask, check it, and say in your reply what you did about each.",
+        },
+        drafts,
+      );
+      return { message, ids: drafts.map((c) => c.id) };
+    } catch (e) {
+      const status = typeof (e as { status?: unknown }).status === "number" ? (e as { status: number }).status : 400;
+      throw new ChangesError(status, (e as Error).message, "too-long");
+    }
+  }
+
+  markSent(id: number, ids: number[]): number {
+    this.opts.session(id);
+    return this.comments.markSent(id, ids);
+  }
+
+  private own(id: number, cid: number): DevelopComment {
+    this.opts.session(id);
+    const c = this.comments.get(cid);
+    if (!c || c.sessionId !== id) throw new ChangesError(404, `this session has no comment ${cid}`);
+    return c;
+  }
+
+  // ------------------------------------------------------------------ files
+
+  tree(id: number, path: string) {
+    return listTree(this.target(id).cwd, path);
+  }
+  file(id: number, path: string) {
+    return readFile(this.target(id).cwd, path);
+  }
+  raw(id: number, path: string) {
+    return rawImage(this.target(id).cwd, path);
+  }
+  readonly fileLimits = FILE_LIMITS;
+
+  // ------------------------------------------------------------------ the pull request
+
+  private knownPr(s: DevelopSession): PrView | null {
+    if (s.worktreeId !== null) return this.opts.prs?.view(s.worktreeId) ?? null;
+    return this.prs.get(s.id) ?? null;
+  }
+
+  private async branchOf(cwd: string): Promise<string | null> {
+    const r = await git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    return r.code === 0 && r.out ? r.out : null;
+  }
+
+  /** What is known of the session's pull request, without asking GitHub. */
+  async pr(id: number): Promise<SessionPr> {
+    const t = this.target(id);
+    const kind = t.worktreeRecord ? "worktree" : "checkout";
+    return { kind, branch: t.worktreeRecord?.branch ?? (await this.branchOf(t.cwd)), pr: this.knownPr(t.session) };
+  }
+
+  /** Look the pull request up now: through the worktrees' tracker for a worktree, with the same `gh pr view` for the checkout's branch. */
+  async refreshPr(id: number): Promise<SessionPr> {
+    const t = this.target(id);
+    if (t.worktreeRecord && this.opts.prs) return { kind: "worktree", branch: t.worktreeRecord.branch, pr: await this.opts.prs.refresh(t.worktreeRecord.id) };
+    const branch = await this.branchOf(t.cwd);
+    if (!branch) throw new ChangesError(409, "HEAD is detached: there is no branch to look a pull request up for", "detached");
+    const r = await lookupPr(this.gh, t.cwd, branch);
+    const prev = this.prs.get(id);
+    const at = new Date(this.now()).toISOString();
+    const view: PrView =
+      r.lookup === "found"
+        ? { lookup: "found", error: null, number: r.pr.number, url: r.pr.url, title: r.pr.title, state: r.pr.state, checks: summarize(r.pr.checks), checksState: checksState(summarize(r.pr.checks)), checkedAt: at, following: false }
+        : { lookup: r.lookup, error: r.lookup === "none" ? null : r.error, number: r.lookup === "none" ? null : prev?.number ?? null, url: r.lookup === "none" ? null : prev?.url ?? null, title: r.lookup === "none" ? null : prev?.title ?? null, state: r.lookup === "none" ? null : prev?.state ?? null, checks: r.lookup === "none" ? null : prev?.checks ?? null, checksState: r.lookup === "none" ? "none" : prev?.checksState ?? "none", checkedAt: at, following: false };
+    this.prs.set(id, view);
+    return { kind: "checkout", branch, pr: view };
+  }
+
+  /** The failing checks, or the unresolved review comments, as one message for this session. */
+  async prMessage(id: number, what: "checks" | "comments"): Promise<{ message: string; count: number }> {
+    const t = this.target(id);
+    const repo = t.worktreeRecord?.repo ?? t.cwd;
+    const branch = t.worktreeRecord?.branch ?? (await this.branchOf(t.cwd));
+    if (!branch) throw new ChangesError(409, "HEAD is detached: there is no branch to look a pull request up for", "detached");
+    const r = await lookupPr(this.gh, repo, branch);
+    if (r.lookup !== "found") throw new ChangesError(409, r.lookup === "none" ? `the branch ${branch} has no pull request` : `the pull request could not be read: ${r.error}`, r.lookup);
+    const pr: PrFound = r.pr;
+    const subject = { worktreeId: t.worktreeRecord?.id ?? null, branch, path: t.cwd, number: pr.number, title: pr.title, url: pr.url };
+    if (what === "checks") {
+      const failing = await failingChecks(this.gh, repo, pr.checks);
+      if (!failing.length) throw new ChangesError(409, `pull request #${pr.number} has no failing check now`, "no-failing-checks");
+      return { message: failingChecksMessage(subject, failing), count: failing.length };
+    }
+    const c = await reviewComments(this.gh, repo, pr.url);
+    if (!c.ok) throw new ChangesError(c.lookup === "error" ? 502 : 409, `the review comments could not be read: ${c.error}`, c.lookup);
+    const n = c.threads.length + c.reviews.length;
+    if (!n) throw new ChangesError(409, `pull request #${pr.number} has no unresolved review comment`, "no-comments");
+    return { message: reviewCommentsMessage(subject, c.threads, c.reviews, c.cut), count: n };
+  }
+}
