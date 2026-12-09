@@ -1,6 +1,6 @@
 # Worktrees: the platform knows where a piece of work happens
 
-Status: implemented (`src/space/worktrees/`, `src/cli/worktree.ts`, `src/web/OrdersWorktrees.tsx`). Part 1 of the ADE plan ([dev/ade.md](dev/ade.md)); the Changes view, pull request tracking and the race across models build on the record and the routes below.
+Status: implemented (`src/space/worktrees/`, `src/cli/worktree.ts`, `src/web/OrdersWorktrees.tsx`). Part 1 of the ADE plan ([dev/ade.md](dev/ade.md)); pull request tracking and the race across models build on the record and the routes below. The Changes view (part 6: the diff, comments on its lines, sent to the agent) is built as [Changes](#changes) describes.
 
 ## Problem
 
@@ -160,3 +160,96 @@ Read for behaviour; no code copied.
 - Fetching over a real network remote with credentials (the tests use local paths); the 60 s fetch limit against a hanging remote.
 - Git older than 2.29, which lacks `--no-write-fetch-head` and `--no-auto-maintenance`: there the fetch fails and the branch starts from the last fetched ref, with the warning.
 - Windows paths.
+
+## Changes
+
+Part 6 of the ADE plan: the person reads what a worktree changed, comments on lines of it, and sends the comments to the agent as one message. Code: `src/space/worktrees/diff.ts` (the diff), `comments.ts` (the comments, the message), `changes-api.ts` (the routes), `src/cli/worktree-diff.ts` (`space worktree diff`), `src/web/OrdersChanges.tsx` and `changes-rules.ts` (the view).
+
+### The diff
+
+`readDiff(worktree, { only? })` reads the work against `base_sha`, the commit the branch was cut from:
+
+- **The directory is there** (`source: "worktree"`): `git diff <base_sha>` in the worktree, which takes what was committed on the branch and what is staged or changed and not committed, with renames found; then the untracked files (`git ls-files --others --exclude-standard`: ignored files are not shown), each read from disk as an added file. A repository nested in the tree is left out.
+- **The directory is gone** (removed, or deleted by hand) and the branch exists (`source: "branch"`): `git diff <base_sha> refs/heads/<branch>` in the main checkout, the branch's commits only. It costs the same as the other case, so a removed worktree keeps its diff while its branch lives. Both gone: 409 `gone`.
+
+Each file has `path`, `oldPath` (a rename's), `status` (`added`, `modified`, `deleted`, `renamed`, `copied`, `type-changed`), `untracked`, `binary`, `additions`, `deletions`, and `hunks`: each hunk its `@@` header and its lines, a line being `{ kind: context | add | del, old, new, text, noEol? }` with its number before (`old`) and after (`new`). The answer adds `base`, `head`, `totals` and `more`.
+
+**What is not dumped** (`DIFF_LIMITS`): a binary file (git's own test, a NUL in the first 8000 bytes for an untracked one) is named with `omitted: "binary"`; a file with more than **3,000** changed lines, or more than **256 KiB** of patch text, or an untracked file larger than 256 KiB, is named with its counts and `omitted: "large"`; the patch text read in all stops at **2 MiB** (git is stopped there) and the files after it are named with their counts and `omitted: "budget"`; past **500** files the rest are counted in `more`. Git runs without a shell, a prompt, an external diff driver or a text conversion, in the C locale, with a time limit, as `git()` does.
+
+### Comments
+
+Table `worktree_comments` in `space.db`: `id`, `worktree_id`, `path`, `old_path`, `side` (`new`: lines of the file now, added or unchanged; `old`: removed lines, by their number before), `start_line`, `end_line`, `body`, `hunk` (the hunk's text around the lines when the comment was written, under its `@@` header, two lines of context, at most 40 lines), `state` (`draft`, `sent`), `order_id`, `created_at`, `updated_at`, `sent_at`.
+
+A comment is added on one line or a range of at most 500 lines that lies in one hunk of the file's diff as it is now (400 `not-in-diff` otherwise); the excerpt is read from the diff then, so it still says what was meant after the agent edits the file and the numbers move. Its words are at most 4,000 characters. A comment is edited (a sent one becomes a draft again, to be sent with the next batch) or deleted, drafts and sent ones alike.
+
+### The message
+
+"Send to agent" sends **every draft** of the worktree as **one** order in the worktree's topic, through `OrdersService.submit` with `via: "review"`: steered into the topic's running turn when its lead's turn runs, the next turn's order otherwise (the same rule as an order typed in the topic, [orders.md](orders.md#queue-or-steer)). The comments become `sent` with the order's id; the answer carries the order, the topic and the topic's state at the time. A worktree with no topic (made by the person without one) has nowhere to send: 409 `no-topic`; no drafts: 409 `no-drafts`.
+
+````
+Review of worktree #4: 2 comments from the person on its diff.
+Worktree: /ws/app-src/notes-fix-save (branch fix-save, against origin/main at 1a2b3c4).
+Change the code there as the comments ask, check it, commit, and say in your reply what you did about each.
+
+1. src/save.ts, lines 8–10
+```diff
+@@ -1,13 +1,15 @@
+   const path = `${dir}/${note.id}.json`;
+-  await writeFile(path, JSON.stringify(note));
++  const tmp = `${path}.tmp`;
+…
+```
+Comment: Remove the tmp file when the rename fails.
+
+2. src/save.ts, removed line 12
+…
+````
+
+The fence is longer than any run of backticks in an excerpt. A message over 19,000 characters (the orders' limit is 20,000, and the Director's turn adds its order label) is built again with each excerpt cut to its header and eight lines; still over, 413 `too-long` asks to shorten or delete some.
+
+**A worktree whose delegation still runs.** The comments still go to the **topic**, not to the delegate's `say`: `say` is the delegator's (its route takes only the delegating turn's run token, [orders.md](orders.md#who-may-call)), the Director checks the delegate's result against its brief and should know what the person asked on top of it, and the order keeps the request in the topic's record. The message then says so instead of asking for edits: "Delegation #N (agent) made this worktree and is still running: pass these comments on to it with `space delegate say N` rather than changing the files yourself." The person who wants the delegate told directly has the delegation's own message box ([orders.md](orders.md#the-delegate-view)).
+
+### Routes
+
+| route | who | body / query | answer |
+| --- | --- | --- | --- |
+| `GET /api/worktrees/:id/diff` | owner, token (its topic's or delegation's) | `path` (repeatable: only those files) | `{ ok, diff }`; 409 `gone` |
+| `GET /api/worktrees/:id/comments` | owner | | `{ ok, comments }` by file, then line |
+| `POST /api/worktrees/:id/comments` | owner | `{ path, oldPath?, side?: "new" \| "old", start, end?, body }` | 201 `{ ok, comment }`; 400 `not-in-diff` |
+| `PATCH /api/worktrees/:id/comments/:cid` | owner | `{ body }` | `{ ok, comment }` (a draft again) |
+| `DELETE /api/worktrees/:id/comments/:cid` | owner | | `{ ok: true }` |
+| `POST /api/worktrees/:id/comments/send` | owner | | `{ ok, order, topic, sent, topicState, message, comments }`; 409 `no-drafts`, `no-topic`; 413 `too-long` |
+
+A comment as answered (`CommentView`): `id, worktreeId, path, oldPath, side, startLine, endLine, body, hunk, state, orderId, createdAt, updatedAt, sentAt` (ISO strings). A run token reading comments is 403: they are the person's.
+
+For later parts, in process: `readDiff(w, { only? })`, `excerptOf(file, side, start, end)`, `hunkText`, `parseSection`, `parseNameStatus`, `parseNumstat` and `DIFF_LIMITS` in `diff.ts`; `reviewMessage(w, comments, delegation?)` and `CommentService` in `comments.ts`. The race across models (part 10) can read two worktrees' `readDiff` and compare their files and totals.
+
+### The command
+
+`space worktree diff ID [--stat] [--path FILE]...` prints the files (status letter, path, counts, what was left out and why), then, without `--stat`, each file's hunks as a patch (`diff --git`, `---`, `+++`, the hunks). Under `SPACE_RUN_TOKEN` it uses the turn's token like the other verbs. `--json` prints the route's answer.
+
+### In the panel
+
+Each worktree chip has **Changes** (改动), which opens a sheet over the whole Orders window: its head names the repository, the branch and the base with its commit, the totals, **Send to agent (N)** with the drafts counted (disabled without drafts, and without a topic, said under the head), and Close (Escape closes it, after cancelling a selection). Below, the changed files (status letter, folder muted, name, comment count, counts), each a jump to its section; then each file with its hunks: both line numbers in a gutter, the sign, the text wrapped rather than scrolled, added and removed lines tinted from the window's green and red, a binary, large or cut-off file said in words. A tap on a line's number selects it and opens a box under it ("Line 12", "Removed line 4"); a tap on another number in the same hunk takes the lines between; Ctrl/⌘+Enter or Add comment saves the draft. Comments are drawn under the line their range ends on, with Draft or "Sent · order #N", Edit and Delete (asked once more); one whose lines are no longer in the diff is listed at the top of its file. After a send the head says which order carried them. From 760 px down the sheet fills the window, the head wraps, the file list folds into "Changed files · N", and the gutter narrows. No syntax colouring and no new dependency: the diff's own tints carry the reading, and one view does not justify a highlighter.
+
+The chip row lists the worktrees not removed, so a removed worktree's diff is reached with `space worktree diff` and the route, not the panel.
+
+### Where the ideas came from
+
+Read for behaviour (both MIT); no code copied.
+
+- **`stablyai/orca`** (`docs/site/content/docs/review/annotate-ai-diff.mdx`, `diff-viewer.mdx`, `src/shared/file-review/diff-comments-format.ts`, `diff-comment-types.ts`): one diff per worktree against its start-from ref, covering staged, unstaged and untracked files; notes on one line or a range of lines, kept per worktree, sent **as one batch** ("sending comments one at a time causes the agent to swing back and forth"); a note marked sent and made unsent again by an edit; notes staying visible after the agent revises; the location as file and lines, and for some notes the text they were left on, because line numbers go stale. Taken: all of these; the excerpt is kept for every comment here, not only for Markdown notes. Left out: tracking a note's line across edits (here it is drawn where its numbers still fall, else listed as no longer in the diff), resolving threads, a menu of which agent gets the batch (the topic decides; see above), image diffs and HTML previews, comparing against another ref, quote-escaping the comment into one line (a Markdown fence and a plain paragraph read better to a model than an escaped string).
+- **`ParadevAI/Paradev`** (`apps/desktop/.../DiffPane/hooks/useDiffCommentComposer`, `hooks/host-service/useSendToTerminalAgent`): selecting lines in the diff's gutter opens a composer under the selection; the range keeps its side, deletions, additions or mixed, and the prompt says "deleted lines" for the old side. Taken: the gutter selection with the composer under its last line, the side of a range (removed lines alone are the old side; any added or unchanged line makes it the new side). Left out: sending each comment the moment it is written (Orca's batch is kept), pasting into a terminal agent, and its diff library (`@pierre/diffs`): a new dependency for one view.
+
+### Verified
+
+- `src/space/worktrees/changes.test.ts`, on real repositories in a temporary folder: committed (an edit, a rename, a deletion, a binary change, a file over the line limit), staged, unstaged (without a final newline) and untracked files (text, binary, over the size limit; an ignored file not shown) with their statuses, counts and both line numbers; `only` with a rename; the 2 MiB total cutting later files to `budget`; a removed worktree's branch diff, and 409 `gone` once the branch is deleted; excerpts with context and a long range cut in the middle; comments on a range, on a removed line and on an untracked file, refused outside one hunk; a send as one order with the message's lines, sent state, no drafts, an edit back to a draft, the running delegation's wording, no topic; the fence and the 19,000-character cut; the routes under Bun's own router (`/comments/send` is not taken for a comment id) for the owner, a token of its topic, of another topic and an ended one.
+- `src/cli/worktree-diff.test.ts` (output, `--stat`, `--path`, the run token, a refusal); `src/web/orders-changes.test.tsx` (selection, range and placement rules; the view rendered in English and Chinese).
+- The panel on an isolated Server (`verify-space`), with a real repository and a topic: a worktree made through `POST /api/worktrees`, one commit (an edit, a deletion) and uncommitted work (an edit, a new untracked test file, an untracked binary). The chip's Changes opened the sheet with five files and their counts, the binary named; tapping line 10 and then line 8 selected 8–10, a comment was added, then one on a removed line; the comments route held both drafts with their excerpts; Edit saved new words; Send to agent (2) made order #2 in the topic with `via: review` (its turn failed only because no runtime is signed in there), both comments showed "Sent · order #2", the rail listed the order as "comments on its changes"; Escape closed the sheet. At 375 a draft was added by tapping a line number and deleted after the second tap on Delete. Screenshots at 1440 and 375, English and Chinese, light and dark. The console had no error besides the event streams the Server's restarts cut. `space worktree diff 1 --stat` and `--path` printed the same diff; after removing the worktree with force it printed the branch's two committed files.
+
+### Not verified
+
+- That a real agent turn reads the message and changes the code as asked (no runtime is signed in on the isolated Server), and that a running Director turn takes the steered message and passes it on with `space delegate say`.
+- A diff past 500 files at a real scale, and the time limit against a very slow disk.
+- Submodule changes and paths with newlines or quotes (a section whose `diff --git` line does not name the file is marked `budget` rather than shown wrongly).
+- The Electron and phone clients, and a delegate's worktree on another machine (its record is that machine's).

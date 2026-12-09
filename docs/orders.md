@@ -148,6 +148,8 @@ When a topic becomes `needs-you` (an approval, a question from a runtime, or the
 
 The notification names its topic as its reply target (`reply: { topic: <id> }`), so the person answers in the inbox without opening Orders ([notify.md](notify.md#replying-from-the-inbox)): the thread shows the topic and its state, the approvals and questions it waits on (its lead's running turn and its delegates' runs on this Space, with who asks), answered there through the run's own approval (`OrdersService.answer`, which answers only a request of that topic), and a reply box whose text becomes an order in the topic with `via: inbox`, steered into the running turn or starting the next, as an order typed in the topic's box (the rail lists it as "replied from the inbox"). A delegate on another machine is answered on the Orders page. Groups' notifications carry no target yet.
 
+Comments on a worktree's diff come in the same way ([worktrees.md](worktrees.md#the-message)): Send to agent in the Changes view makes one order in the worktree's topic with `via: review`, steered into the running turn or starting the next (the rail lists it as "comments on its changes"). While the delegation that made the worktree still runs, the order still goes to the topic, and its words ask the lead to pass the comments on with `space delegate say`, since `say` is the delegator's.
+
 ### Events
 
 The Space publishes these on the bus as its own (`space/…`), so that an app can react (record a to-do, count, mirror to a chat app). Publishing under the reserved name `space` is new: today only apps publish.
