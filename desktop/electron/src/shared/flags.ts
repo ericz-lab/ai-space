@@ -40,7 +40,8 @@
  *   --quick-order          take a screenshot and open Quick Order's box (also given to the running
  *                          client: a second start passes it on)
  *   --quick-order-shot=<s> with --screenshot: the picture is of Quick Order's box in a state (idle,
- *                          denied, sending, kept, failed, no-orders; the stand-in screen, never the real one)
+ *                          denied, sending, kept, failed, no-orders; the stand-in screen, never the real one),
+ *                          or of its screenshot editor with sample marks (editor)
  *
  * Not developer flags: `--dictate` toggles voice input and `--note` a spoken note (features/voice.ts).
  * Asked alone, at the first launch or a second one, they, `--quick-chat` and `--quick-order` leave the main window as

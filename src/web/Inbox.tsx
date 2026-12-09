@@ -12,27 +12,32 @@ import { InboxActions, InboxThread } from "./InboxThread.tsx";
 // - Opening a row marks it read; "done" closes a thread until a newer notification arrives in it.
 // - `alert` and `warn` are the levels that ask for something; the "to handle" filter shows only those still open.
 // - A notification with a reply target or actions is answered in its thread (InboxThread.tsx, docs/notify.md#replying-from-the-inbox).
+// - "New" (the default) is what is unread or still to handle; "All" keeps everything.
+// - An app set to alerts only (quiet) shows only its alert and warn threads, except when the app is picked.
 // The list refreshes every 30 s while open; every change reports the new summary to the launcher's badge.
 
-type Filter = "all" | "unread" | "handle" | "done";
+type Filter = "focus" | "all" | "unread" | "handle" | "done";
 const FILTERS: { id: Filter; key: Key }[] = [
+  { id: "focus", key: "inbox.focus" },
   { id: "all", key: "inbox.all" },
   { id: "unread", key: "inbox.unread" },
   { id: "handle", key: "inbox.toHandle" },
   { id: "done", key: "inbox.done" },
 ];
-const QUERY: Record<Filter, string> = { all: "filter=all", unread: "filter=unread", handle: "filter=open&action=1", done: "filter=done" };
+const QUERY: Record<Filter, string> = { focus: "filter=focus", all: "filter=all", unread: "filter=unread", handle: "filter=open&action=1", done: "filter=done" };
 
 const LEVEL_DOT: Record<InboxItem["level"], string> = { alert: "down", warn: "paused", success: "ok", report: "", info: "" };
 
 export default function Inbox({ open, onClose, onSummary }: { open: boolean; onClose: () => void; onSummary: (s: InboxSummary) => void }) {
   const { lang, t } = useLang();
   const direct = useDirectHref();
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<Filter>("focus");
   const [app, setApp] = useState("");
   const [items, setItems] = useState<InboxItem[] | null>(null);
   const [summary, setSummary] = useState<InboxSummary | null>(null);
   const [apps, setApps] = useState<string[]>([]);
+  // Apps set to alerts only; listed in the app menu even when none of their threads shows.
+  const [quiet, setQuiet] = useState<string[]>([]);
   const [err, setErr] = useState("");
   const [openThread, setOpenThread] = useState<string | null>(null);
   const openRef = useRef(openThread);
@@ -55,20 +60,21 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
   const request = useRef(0);
   const load = () => {
     const mine = ++request.current;
-    return getJson<{ items: InboxItem[]; summary: InboxSummary }>(`/api/inbox?${QUERY[filter]}&limit=200${app ? `&app=${encodeURIComponent(app)}` : ""}`)
+    return getJson<{ items: InboxItem[]; summary: InboxSummary; quiet?: string[] }>(`/api/inbox?${QUERY[filter]}&limit=200${app ? `&app=${encodeURIComponent(app)}` : ""}`)
       .then((d) => {
         if (mine !== request.current) return;
-        // Under "Unread", the thread being read stays where it is: opening it marked it read, and a
-        // refresh must not take it away from under the reader.
+        // Under "Unread" and "New", the thread being read stays where it is: opening it marked it
+        // read (or it was marked done), and a refresh must not take it away from under the reader.
         setItems((prev) => {
           const next = d.items || [];
-          const at = filter === "unread" && prev ? prev.findIndex((x) => x.thread === openRef.current) : -1;
+          const at = (filter === "unread" || filter === "focus") && prev ? prev.findIndex((x) => x.thread === openRef.current) : -1;
           if (at < 0 || next.some((x) => x.thread === openRef.current)) return next;
           return [...next.slice(0, at), { ...prev![at]!, unread: false }, ...next.slice(at)];
         });
         report(d.summary);
+        setQuiet(d.quiet || []);
         // The app menu remembers every app seen, so narrowing the list does not empty it.
-        setApps((prev) => [...new Set([...prev, ...(d.items || []).map((i) => i.app)])].sort());
+        setApps((prev) => [...new Set([...prev, ...(d.items || []).map((i) => i.app), ...(d.quiet || [])])].sort());
         setErr("");
       })
       .catch((e) => mine === request.current && setErr(String((e as Error).message || e)));
@@ -81,9 +87,27 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
     return pollWhileVisible(load, 30_000);
   }, [open, filter, app]);
 
-  const mark = (thread: string, patch: { read?: boolean; done?: boolean }) =>
-    sendJson<{ summary: InboxSummary }>("POST", "/api/inbox/mark", { threads: [thread], ...patch })
+  const mark = (thread: string, patch: { read?: boolean; done?: boolean }) => {
+    // Shown at once, so a row kept under the reader (see `load`) shows its new state.
+    setItems((list) =>
+      list &&
+      list.map((x) =>
+        x.thread !== thread ? x : { ...x, ...(patch.read !== undefined ? { unread: !patch.read } : {}), ...(patch.done !== undefined ? { done: patch.done, unread: patch.done ? false : x.unread } : {}) },
+      ),
+    );
+    return sendJson<{ summary: InboxSummary }>("POST", "/api/inbox/mark", { threads: [thread], ...patch })
       .then((d) => {
+        report(d.summary);
+        void load();
+      })
+      .catch((e) => setErr(String((e as Error).message || e)));
+  };
+
+  const setAppQuiet = (a: string, on: boolean) =>
+    sendJson<{ quiet: string[]; summary: InboxSummary }>("POST", "/api/inbox/quiet", { app: a, quiet: on })
+      .then((d) => {
+        setQuiet(d.quiet);
+        setApps((prev) => [...new Set([...prev, ...d.quiet])].sort());
         report(d.summary);
         void load();
       })
@@ -140,15 +164,28 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
             <option value="">{t("inbox.allApps")}</option>
             {apps.map((a) => (
               <option key={a} value={a}>
-                {appTitle(a)}
+                {quiet.includes(a) ? t("inbox.quietApp", { app: appTitle(a) }) : appTitle(a)}
               </option>
             ))}
           </select>
         </div>
         <div className="task-body">
           {err && <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => void load() }}>{t("common.loadFailed", { error: err })}</Notice>}
+          {app && quiet.includes(app) && (
+            <Notice action={{ label: t("inbox.quietOff"), onClick: () => void setAppQuiet(app, false) }}>{t("inbox.quietNotice", { app: appTitle(app) })}</Notice>
+          )}
           {items === null && !err && <Loading />}
-          {items !== null && !items.length && (filter === "all" && !app ? <EmptyState title={t("inbox.empty")} hint={t("inbox.emptyHint")} /> : <EmptyState title={t("inbox.emptyFiltered")} />)}
+          {items !== null &&
+            !items.length &&
+            (app ? (
+              <EmptyState title={t("inbox.emptyFiltered")} />
+            ) : filter === "focus" ? (
+              <EmptyState title={t("inbox.focusEmpty")} hint={t("inbox.focusEmptyHint")} />
+            ) : filter === "all" ? (
+              <EmptyState title={t("inbox.empty")} hint={t("inbox.emptyHint")} />
+            ) : (
+              <EmptyState title={t("inbox.emptyFiltered")} />
+            ))}
           {(items || []).map((i) => (
             <div key={i.thread} className={`taskrow inbox-row${i.unread ? " unread" : ""}${i.done ? " off" : ""}${openThread === i.thread ? " open" : ""}`}>
               <button className="task-main" onClick={() => toggle(i)}>
@@ -191,6 +228,9 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
                         {t("inbox.markUnread")}
                       </button>
                     )}
+                    <button type="button" className="btn2 sm inbox-pill" onClick={() => void setAppQuiet(i.app, !quiet.includes(i.app))}>
+                      {t(quiet.includes(i.app) ? "inbox.quietOff" : "inbox.quietOn")}
+                    </button>
                   </div>
                 </div>
               )}

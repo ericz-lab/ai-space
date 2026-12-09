@@ -69,7 +69,7 @@ Tables in `space.db`, in a new `src/space/orders/store.ts`, following the existi
 | table | holds |
 | --- | --- |
 | `order_topics` | `id`, `title`, `session_id` (the lead's session), `created_at`, `last_active_at`, `state` (see below), `archived`, `model` (the topic's model for its next turn, null: the lead's setting; see [The model of a topic](#the-model-of-a-topic)), `agent` (the topic's lead, `<app>/<agent>` of a team member; null: the Director), `mode` (`plan` or null), `effort` (one of the chat's effort levels, or null); see [The command desk as built](#the-command-desk-as-built); `forked_from` (the topic it was forked from) and `fork_session` (the session its first turn copies), see [sessions.md](sessions.md#forking-a-topic) |
-| `orders` | `id`, `client_id` (the UUID, unique), `topic_id` (null until sorted), `text`, `via`, `image_path`, `image_mime`, `image_bytes`, `created_at`, `run_id` (the turn that took it), `routed_by` (`model`, `fallback`, `person`, `schedule`, `import`), `model` (the model chosen with a typed new order, else null), `queued` (1: given with `when: "queue"` and not taken yet), `topic_settings` (the `mode` and `effort` given with the order, JSON, for the topic it lands in) |
+| `orders` | `id`, `client_id` (the UUID, unique), `topic_id` (null until sorted), `text`, `via`, `image_path`, `image_mime`, `image_bytes`, `created_at`, `run_id` (the turn that took it), `routed_by` (`model`, `fallback`, `person`, `schedule`, `import`), `model` (the model chosen with a typed new order, else null), `queued` (1: given with `when: "queue"` and not taken yet), `topic_settings` (the `mode` and `effort` given with the order, JSON, for the topic it lands in), `brief` (what a member's turn is given in place of `text`; only an order made in process has one, a Fix this request: [feedback.md](feedback.md#through-orders)) |
 | `order_schedules` | `id`, `title`, `text`, `to_role` (null: the Director), `model`, `schedule` (JSON, the scheduler's type), `into` (`new` or `same`), `topic_id` (for `same`), `enabled`, `created_at`, `last_at`, `next_at` (unix ms), `last_order_id`; see [Scheduled orders](#scheduled-orders) |
 
 The screenshot is a file under `<workspace>/data/orders/images/`, never a blob in SQLite; deleting an order deletes its file.
@@ -188,7 +188,9 @@ Who can do work, and with what rights. This is what `agent-org` (positions and b
 | Director | `space/director` | takes every order; described [above](#the-built-in-director) |
 | Engineer | `space/engineer` | a fourth built-in agent: changes an app's source in a new worktree of `app-src/<app>/`, runs its checks, opens a pull request, and deploys by the app's own channel only when briefed to (as built: [Phase 2 as built](#phase-2-as-built)). Its prompt is in `src/space/orders/prompt.ts` and reuses the shared skill the Fix Engineer uses for a fix (`skills/app-fix/SKILL.md`); its working directory is the workspace root |
 
-The Fix Engineer (`space/ui-fixer`) stays what it is: the agent behind "Fix this" on a page. Whether the two should become one agent is left open; they differ in who briefs them and how the result is returned.
+| Fix Engineer | `space/ui-fixer` | the agent behind "Fix this" on an app's page ([feedback.md](feedback.md)), a member (role `fixer`) since a fix on this machine is an order ([feedback.md](feedback.md#through-orders)): it leads the topics of those orders and takes the person's own orders. Seeded with Full, the permission Fix this always ran it with. The Director's roster leaves it out and `POST /api/delegations` refuses it (`delegable` in `src/space/team/store.ts`): app work the Director hands out is the Engineer's |
+
+The Fix Engineer and the Engineer stay two agents (the person's decision of 2026-12-09); they differ in who briefs them and how the result is returned.
 
 ### Members the person adds
 
@@ -618,5 +620,5 @@ Server: `src/space/orders/groups.test.ts` (mention rules, the turn message, crea
 ## Open questions
 
 1. **The status line.** Reading `needs-you` from the Director's last line is the one convention left from `hive`. A `space order ask` command would be stricter; it costs a tool call per question. Proposed: keep the line.
-2. **Fix Engineer and Engineer.** Two built-in agents that change app source. Merge them, or keep one per way of being briefed?
+2. **Fix Engineer and Engineer.** Two built-in agents that change app source. Decided 2026-12-09: not merged for now; both are members of the team.
 3. **Several users.** With one Director per Space, every signed-in user of a Space under `SPACE_AUTH=builtin` sees and adds to the same topics. Whether orders should record who gave them is not decided.

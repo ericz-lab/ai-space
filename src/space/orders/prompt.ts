@@ -1,4 +1,5 @@
 import { statusLine } from "./status.ts";
+import { delegable } from "../team/store.ts";
 import { type Order, orderLabel } from "./types.ts";
 
 /**
@@ -18,7 +19,7 @@ const PERMISSION_WORDS = { ask: "asks the person before anything beyond reading"
 
 /** The team section: who can be delegated to, one line each. */
 export function rosterSection(team: RosterMember[]): string {
-  const members = team.filter((m) => m.enabled && m.agent !== `space/${DIRECTOR_AGENT}`);
+  const members = team.filter((m) => m.enabled && m.agent !== `space/${DIRECTOR_AGENT}` && delegable(m));
   if (!members.length) return "Your team has no one to delegate to now: handle the order yourself or ask the person.";
   const where = (agent: string) => (agent.split("/").length === 3 ? `${agent}, on the machine ${agent.split("/")[0]}: it works on that machine's files and apps, not this one's` : agent);
   return ["Your team (delegate by role):", ...members.map((m) => `- ${m.role} (${m.title}, ${where(m.agent)}; ${PERMISSION_WORDS[m.permission]}): ${m.summary || "no summary"}`)].join("\n");
@@ -91,7 +92,7 @@ export function engineerSystemPrompt(home: string, scopeScript?: string): string
   ].join("\n");
 }
 
-const VIA: Record<string, string> = { voice: "spoken", type: "typed", screenshot: "with a screenshot", share: "shared", pick: "picked", paste: "pasted" };
+const VIA: Record<string, string> = { voice: "spoken", type: "typed", screenshot: "with a screenshot", share: "shared", pick: "picked", paste: "pasted", fix: "from Fix this" };
 
 /** One order as it goes into a turn: its label, how and when it came, then the words. */
 export function orderBlock(o: Pick<Order, "id" | "text" | "via" | "createdAt" | "imagePath">): string {
@@ -107,8 +108,8 @@ export function turnMessage(orders: Pick<Order, "id" | "text" | "via" | "created
 /**
  * The message of a turn of a topic's lead that is not the Director (docs/orders.md#the-command-desk-as-built):
  * the person's words plain, several waiting orders joined by blank lines. These agents were never told
- * about order labels, so none is added.
+ * about order labels, so none is added. An order made with a brief (a Fix this request) gives the brief.
  */
-export function plainTurnMessage(orders: Pick<Order, "text">[]): string {
-  return orders.map((o) => o.text).join("\n\n");
+export function plainTurnMessage(orders: Pick<Order, "text" | "brief">[]): string {
+  return orders.map((o) => o.brief ?? o.text).join("\n\n");
 }

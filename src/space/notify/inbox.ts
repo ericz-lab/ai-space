@@ -12,10 +12,15 @@ import { type Level, isLevel } from "./types.ts";
  * makes it unread and open again: "done" means done up to that point.
  *
  * `alert` and `warn` are the levels that ask for something to be done; the rest are results.
+ *
+ * An app set quiet ("alerts only", `inbox_quiet`) keeps only its threads at an action level in the
+ * inbox: the others are left out of the list, the summary and the mood, but stay stored and are
+ * listed when the list is asked for that app. The latest notification of a thread decides, so a
+ * quiet app's thread that turns `alert` comes back.
  */
 
 export const ACTION_LEVELS: readonly Level[] = ["alert", "warn"];
-export const INBOX_FILTERS = ["all", "unread", "open", "done"] as const;
+export const INBOX_FILTERS = ["all", "unread", "open", "done", "focus"] as const;
 export type InboxFilter = (typeof INBOX_FILTERS)[number];
 
 export type InboxItem = {
@@ -85,6 +90,10 @@ CREATE TABLE IF NOT EXISTS inbox_replies (
   created_at       INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS inbox_replies_thread ON inbox_replies(thread, id);
+CREATE TABLE IF NOT EXISTS inbox_quiet (
+  app         TEXT PRIMARY KEY,
+  set_at      INTEGER NOT NULL
+);
 `;
 
 /** Replies kept per thread: the latest ones are what the thread shows. */
@@ -166,15 +175,18 @@ export class Inbox {
       }));
   }
 
-  /** Unread threads and threads still asking for something to be done. */
+  /** Unread threads and threads still asking for something to be done, without the threads quiet apps hide. */
   summary(): InboxSummary {
     const row = this.db
-      .query<{ unread: number | null; open: number | null }, string[]>(`SELECT ${SUMMARY_SQL} FROM (${THREADS}) WHERE rn = 1`)
+      .query<{ unread: number | null; open: number | null }, string[]>(`SELECT ${SUMMARY_SQL} FROM (${THREADS}) WHERE rn = 1 AND ${VISIBLE_SQL}`)
       .get(...ACTION_LEVELS);
     return { unread: row?.unread ?? 0, open: row?.open ?? 0 };
   }
 
-  /** Unread threads at an action level (`ACTION_LEVELS`), not done, whose latest notification came at or after `since`. */
+  /**
+   * Unread threads at an action level (`ACTION_LEVELS`), not done, whose latest notification came at or after `since`.
+   * A quiet app hides none of these: it hides only threads below an action level.
+   */
   alerts(since: number): number {
     const row = this.db
       .query<{ n: number }, (string | number)[]>(
@@ -193,7 +205,7 @@ export class Inbox {
     const rows = this.db
       .query<ItemRow & { s_unread: number | null; s_open: number | null }, (string | number)[]>(
         `WITH th AS MATERIALIZED (SELECT * FROM (${THREADS}) WHERE rn = 1),
-              s AS (SELECT ${SUMMARY_SQL} FROM th)
+              s AS (SELECT ${SUMMARY_SQL} FROM th WHERE ${VISIBLE_SQL})
          SELECT f.*, s.unread AS s_unread, s.open AS s_open FROM s
          LEFT JOIN (SELECT * FROM th WHERE ${where} ORDER BY last_at DESC, thread LIMIT ?) f ON 1
          ORDER BY f.last_at DESC, f.thread`,
@@ -238,10 +250,26 @@ export class Inbox {
     })();
   }
 
+  /** The apps set to alerts only, sorted. */
+  quiet(): string[] {
+    return this.db
+      .query<{ app: string }, []>("SELECT app FROM inbox_quiet ORDER BY app")
+      .all()
+      .map((r) => r.app);
+  }
+
+  /** Set an app to alerts only (`true`) or back to everything (`false`). Returns the quiet apps. */
+  setQuiet(app: string, on: boolean, now: number): string[] {
+    if (on) this.db.query("INSERT INTO inbox_quiet (app, set_at) VALUES (?, ?) ON CONFLICT(app) DO NOTHING").run(app, now);
+    else this.db.query("DELETE FROM inbox_quiet WHERE app = ?").run(app);
+    return this.quiet();
+  }
+
   /** Mark every thread read, optionally of one app. Returns how many changed. */
   readAll(now: number, app?: string): number {
     let total = 0;
-    // A page at a time until none is left unread; a page that changes nothing ends it.
+    // A page at a time until none is left unread; a page that changes nothing ends it. Without an
+    // app the list leaves out what quiet apps hide, so those threads stay as they are.
     for (;;) {
       const threads = this.list({ app, filter: "unread", limit: 500 }).map((i) => i.thread);
       let changed = 0;
@@ -267,10 +295,11 @@ function listWhere(opts: InboxQuery): { where: string; args: (string | number)[]
   const limit = Math.max(1, Math.min(opts.limit ?? 100, 500));
   const where: string[] = ["rn = 1"];
   const args: (string | number)[] = [];
+  // Asked for one app, the list shows all of it, also what being quiet hides elsewhere.
   if (opts.app) {
     where.push("app = ?");
     args.push(opts.app);
-  }
+  } else if (!opts.thread) where.push(VISIBLE_SQL); // a thread asked for by name is shown whatever its app hides
   if (opts.thread) {
     where.push("thread = ?");
     args.push(opts.thread);
@@ -282,8 +311,15 @@ function listWhere(opts: InboxQuery): { where: string; args: (string | number)[]
   if (opts.filter === "unread") where.push("(read_at IS NULL OR read_at < last_at)");
   else if (opts.filter === "open") where.push("(done_at IS NULL OR done_at < last_at)");
   else if (opts.filter === "done") where.push("done_at >= last_at");
+  else if (opts.filter === "focus") where.push(`(read_at IS NULL OR read_at < last_at OR (level IN (${ACTION_IN}) AND (done_at IS NULL OR done_at < last_at)))`);
   return { where: where.join(" AND "), args, limit };
 }
+
+/** `ACTION_LEVELS` as SQL literals (constants, so no arguments to thread through a query). */
+const ACTION_IN = ACTION_LEVELS.map((l) => `'${l}'`).join(", ");
+
+/** A latest row the inbox shows outside its app's own list: not a quiet app's, or at an action level. */
+const VISIBLE_SQL = `(app NOT IN (SELECT app FROM inbox_quiet) OR level IN (${ACTION_IN}))`;
 
 /** Unread threads and open action threads over the latest rows; takes `ACTION_LEVELS` as arguments. */
 const SUMMARY_SQL = `SUM(read_at IS NULL OR read_at < last_at) AS unread,

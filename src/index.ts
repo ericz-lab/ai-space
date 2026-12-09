@@ -39,7 +39,7 @@ import { WorktreeService, WorktreeStore, createWorktreeRoutes } from "./space/wo
 import { Router, createDirectProbeRoutes, createRouterRoutes, directOriginRule } from "./space/router/index.ts";
 import { createLogsRoutes } from "./space/logs/index.ts";
 import { APP_HEADER, ROUTER_KEY_HEADER, UsageService, UsageStore, createUsageRoutes } from "./space/usage/index.ts";
-import { FeedbackService, FeedbackStore, PeerFeedbackSync, createFeedbackPeerServeRoutes, createFeedbackRoutes, deployFromOrigin, fixerModels, fixerPort, localFixer, peerFixer, todoSinkFor } from "./space/feedback/index.ts";
+import { FeedbackService, FeedbackStore, PeerFeedbackSync, createFeedbackPeerServeRoutes, createFeedbackRoutes, deployFromOrigin, fixOrders, fixerModels, fixerPort, localFixer, peerFixer, todoSinkFor } from "./space/feedback/index.ts";
 import { TODO_APP } from "./space/feedback/todo.ts";
 import { buildFeedbackScript } from "./web/feedback-widget/build.ts";
 import { Launchctl, Supervisor, Systemctl, createServiceRoutes } from "./space/services/index.ts";
@@ -691,9 +691,14 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   };
   // The models the Fix Engineer can run on: this machine's chat runtimes, and a peer's as its snapshot lists them.
   const localFixerModels = () => runtimes.tierOptions().filter((o) => o.capabilities.chat && !o.unavailable).map(({ value, runtime, tier, model }) => ({ value, runtime, tier, model }));
+  // A fix on this machine is an order for the Fix Engineer (docs/feedback.md#through-orders); the orders service is made below.
+  let fixDesk: ReturnType<typeof fixOrders> | undefined;
   const feedback = new FeedbackService({
     store: new FeedbackStore(store.db),
     name: config.name,
+    orders: { start: (o) => fixDesk!.start(o), conclude: (topic, state, summary) => fixDesk!.conclude(topic, state, summary) },
+    imageDir: join(ws.data, "feedback", "images"),
+    panelBase: config.router.panelHost ? `https://${config.router.panelHost}` : "",
     app: (app) => {
       const m = registry.get(app)?.manifest;
       return m ? { title: m.title ?? m.app, ...(m.i18n?.zh?.title ? { zhTitle: m.i18n.zh.title } : {}), ...(m.repo ? { repo: m.repo } : {}), hasDeployCheck: Boolean(m.deploy?.check.length) } : undefined;
@@ -711,7 +716,6 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       return deployFromOrigin(ws.home, app, repo ? { repo } : {});
     },
   });
-  feedback.resume();
   // Orders (docs/orders.md): the built-in capture target `space/order`, topics sorted by one model call, and turns
   // of the Director (`space/director`) started in process through the chat route, as the Fix Engineer's are.
   const ordersStore = new OrdersStore(store.db, { dataDir: ws.data });
@@ -818,6 +822,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // ai-space's own entry in the bus (docs/events.md#events-of-ai-space-itself): its events and the order target.
   bus.syncBuiltin(SPACE_APP, SPACE_BUS_SPEC, { order: captureHandler(orders) });
   orders.start();
+  // Fix requests queued before a restart start now that their orders have somewhere to go.
+  fixDesk = fixOrders(orders, ordersStore, team);
+  feedback.resume();
   orderGroups.start();
   delegations.start();
   pages.start();

@@ -160,7 +160,35 @@ describe("inbox", () => {
     expect(await (await post("/api/inbox/read-all", {})).json()).toMatchObject({ changed: 1, summary: { unread: 0, open: 0 } });
   });
 
+  test("quiet sets an app to alerts only: the list keeps its alerts, its own list shows all, the summary leaves the rest out", async () => {
+    await post("/api/notify", { text: "signal", channel: "ops", wait: true }, "sat_my-app");
+    await post("/api/notify", { level: "alert", text: "stalled", channel: "ops", key: "stall", wait: true }, "sat_my-app");
+    await post("/api/notify", { text: "news", wait: true }, "sat_other");
+    type List = { items: { app: string; level: string }[]; summary: { unread: number; open: number }; quiet: string[] };
+    const before = (await (await fetch(`${base}/api/inbox?filter=focus`)).json()) as List;
+    expect(before).toMatchObject({ quiet: [], summary: { unread: 3, open: 1 } });
+    expect(before.items.length).toBe(3);
+
+    const set = await post("/api/inbox/quiet", { app: "my-app", quiet: true });
+    expect(await set.json()).toEqual({ ok: true, quiet: ["my-app"], summary: { unread: 2, open: 1 } });
+    const all = (await (await fetch(`${base}/api/inbox`)).json()) as List;
+    expect(all.quiet).toEqual(["my-app"]);
+    expect(all.items.map((i) => [i.app, i.level]).sort()).toEqual([
+      ["my-app", "alert"],
+      ["other", "info"],
+    ]);
+    const mine = (await (await fetch(`${base}/api/inbox?app=my-app`)).json()) as List;
+    expect(mine.items.length).toBe(2);
+    expect(mine.summary).toEqual({ unread: 2, open: 1 });
+
+    expect(await (await post("/api/inbox/quiet", { app: "my-app", quiet: false })).json()).toEqual({ ok: true, quiet: [], summary: { unread: 3, open: 1 } });
+  });
+
   test("bad input is 400", async () => {
+    expect((await post("/api/inbox/quiet", { app: "Bad!", quiet: true })).status).toBe(400);
+    expect((await post("/api/inbox/quiet", { app: "my-app" })).status).toBe(400);
+    expect((await post("/api/inbox/quiet", { app: "my-app", quiet: "yes" })).status).toBe(400);
+    expect((await post("/api/inbox/quiet", [])).status).toBe(400);
     expect((await fetch(`${base}/api/inbox?filter=weird`)).status).toBe(400);
     expect((await fetch(`${base}/api/inbox?app=Bad!`)).status).toBe(400);
     expect((await post("/api/inbox/mark", { threads: [], read: true })).status).toBe(400);

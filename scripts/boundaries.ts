@@ -63,6 +63,7 @@ export const BROWSER_ENTRIES = [
   "desktop/electron/src/renderer/panel/entry.ts",
   "desktop/electron/src/renderer/quick-chat/index.tsx",
   "desktop/electron/src/renderer/quick-order/index.tsx",
+  "desktop/electron/src/renderer/shot-editor/index.tsx",
   "desktop/electron/src/renderer/voice/overlay.tsx",
   "desktop/electron/src/renderer/overlay/ball.tsx",
   "desktop/electron/src/renderer/overlay/pet.tsx",

@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
-import { APP_SWITCHES, type ClientInfo, DEFAULT_SETTINGS, EFFORTS, type FeedbackRow, type FeedbackSettings, MODEL_PATTERN, MODES, type PageContext, type RecentView, type Status, STATUSES } from "./types.ts";
+import { array, decode, object, string } from "../decode.ts";
+import { APP_SWITCHES, type ClientInfo, DEFAULT_SETTINGS, EFFORTS, type FeedbackRow, type FeedbackSettings, MODEL_PATTERN, MODES, type PageContext, type RecentView, type Status, STATUSES, type StoredImage } from "./types.ts";
 
 /**
  * Feedback in space.db (docs/feedback.md): the settings as one JSON value, and one row per piece of
@@ -48,7 +49,19 @@ type Row = {
   note: string | null;
   created_at: number;
   updated_at: number;
+  order_id: number | null;
+  topic_id: number | null;
+  images: string | null;
 };
+
+function imagesOf(raw: string | null): StoredImage[] {
+  if (!raw) return [];
+  try {
+    return decode(raw, array(object({ path: string, type: string, name: string })), "feedback.images");
+  } catch {
+    return [];
+  }
+}
 
 const fromRow = (r: Row): FeedbackRow => ({
   id: r.id,
@@ -60,6 +73,9 @@ const fromRow = (r: Row): FeedbackRow => ({
   todoId: r.todo_id,
   todoPeer: r.todo_peer,
   todoUrl: r.todo_url,
+  orderId: r.order_id ?? null,
+  topicId: r.topic_id ?? null,
+  images: imagesOf(r.images ?? null),
   runId: r.run_id,
   fixMachine: r.fix_machine,
   fixModel: r.fix_model,
@@ -114,6 +130,10 @@ export class FeedbackStore {
     const cols = new Set(db.query<{ name: string }, []>("PRAGMA table_info(feedback)").all().map((c) => c.name));
     if (!cols.has("fix_machine")) db.exec("ALTER TABLE feedback ADD COLUMN fix_machine TEXT");
     if (!cols.has("fix_model")) db.exec("ALTER TABLE feedback ADD COLUMN fix_model TEXT");
+    // Added when a fix on this machine began to go through Orders (docs/feedback.md#through-orders).
+    if (!cols.has("order_id")) db.exec("ALTER TABLE feedback ADD COLUMN order_id INTEGER");
+    if (!cols.has("topic_id")) db.exec("ALTER TABLE feedback ADD COLUMN topic_id INTEGER");
+    if (!cols.has("images")) db.exec("ALTER TABLE feedback ADD COLUMN images TEXT");
   }
 
   settings(): FeedbackSettings {
@@ -155,15 +175,15 @@ export class FeedbackStore {
     return r ? fromRow(r) : null;
   }
 
-  patch(id: number, p: Partial<Pick<FeedbackRow, "status" | "todoId" | "todoPeer" | "todoUrl" | "runId" | "runMachine" | "note">>): FeedbackRow | null {
-    const cols: Record<string, string> = { status: "status", todoId: "todo_id", todoPeer: "todo_peer", todoUrl: "todo_url", runId: "run_id", runMachine: "run_machine", note: "note" };
+  patch(id: number, p: Partial<Pick<FeedbackRow, "status" | "todoId" | "todoPeer" | "todoUrl" | "orderId" | "topicId" | "images" | "runId" | "runMachine" | "note">>): FeedbackRow | null {
+    const cols: Record<string, string> = { status: "status", todoId: "todo_id", todoPeer: "todo_peer", todoUrl: "todo_url", orderId: "order_id", topicId: "topic_id", images: "images", runId: "run_id", runMachine: "run_machine", note: "note" };
     const sets: string[] = [];
     const vals: (string | number | null)[] = [];
     for (const [k, v] of Object.entries(p)) {
       if (v === undefined || !cols[k]) continue;
       if (k === "status" && !(STATUSES as readonly unknown[]).includes(v)) throw new Error(`invalid status: ${String(v)}`);
       sets.push(`${cols[k]} = ?`);
-      vals.push(v as string | number | null);
+      vals.push(k === "images" ? JSON.stringify(v) : (v as string | number | null));
     }
     if (!sets.length) return this.get(id);
     this.db.query(`UPDATE feedback SET ${sets.join(", ")}, updated_at = ? WHERE id = ?`).run(...vals, this.now(), id);
@@ -204,6 +224,7 @@ export class FeedbackStore {
   }
 }
 
-export function recentView(r: FeedbackRow): RecentView {
-  return { id: r.id, text: r.text.slice(0, 120), status: r.status, todoId: r.todoId, todoUrl: r.todoUrl, createdAt: r.createdAt };
+/** `panelBase` is the panel's address when it has a hostname: an app's page is on another one, so its link to the order needs it. */
+export function recentView(r: FeedbackRow, panelBase = ""): RecentView {
+  return { id: r.id, text: r.text.slice(0, 120), status: r.status, todoId: r.todoId, todoUrl: r.todoUrl, orderId: r.orderId, orderUrl: r.orderId !== null && panelBase ? `${panelBase}/#order=${r.orderId}` : null, createdAt: r.createdAt };
 }

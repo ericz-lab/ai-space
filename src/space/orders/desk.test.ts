@@ -273,7 +273,7 @@ describe("a topic led by a team member", () => {
       expect(r.status).toBe(400);
       expect(r.body.error).toContain(words);
     };
-    await refused({ to: "designer" }, "designer is not a role of the team; the team has director, remote, writer");
+    await refused({ to: "designer" }, "designer is not a role of the team; the team has director, fixer, remote, writer");
     await refused({ to: "engineer" }, "Engineer (engineer) is disabled on the team");
     await refused({ to: "remote" }, "David's engineer runs on david; a topic's lead must be an agent of this Space. Give the order to the Director, who can delegate there.");
     await refused({ to: "writer" }, "Writer's agent notes/writer is not on this Space any more");

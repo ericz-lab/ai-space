@@ -194,6 +194,9 @@ function rowView(r: ReturnType<FeedbackService["list"]>[number]) {
     todoId: r.todoId,
     todoPeer: r.todoPeer,
     todoUrl: r.todoUrl,
+    // A fix that went through Orders: its order, opened in this Space's panel.
+    orderId: r.orderId,
+    orderUrl: r.orderId !== null ? `/#order=${r.orderId}` : null,
     runId: r.runId,
     runMachine: r.runMachine,
     note: r.note,

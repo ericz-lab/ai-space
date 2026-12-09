@@ -135,6 +135,11 @@ export type SubmitInput = {
   when?: "now" | "queue";
   /** In process only (a scheduled order): open a new topic with this title, no sorting call. */
   newTopic?: { title: string; by: RoutedBy };
+  /**
+   * In process only (a Fix this request, docs/feedback.md#through-orders): what a member's turn is given in
+   * place of the words. The page and the events still show `text`. Never read from a request's body.
+   */
+  brief?: string;
 };
 
 /** A topic's lead: its agent, its team row (undefined when removed since), and whether it is the Director. */
@@ -347,6 +352,7 @@ export class OrdersService {
     if (text.length > MAX_ORDER_TEXT) throw new OrdersError(413, `text is ${text.length} characters; the limit is ${MAX_ORDER_TEXT}`);
     if (input.via !== undefined && !(ORDER_VIA as readonly string[]).includes(input.via)) throw new OrdersError(400, `via must be one of ${ORDER_VIA.join(", ")}`);
     if (input.when !== undefined && input.when !== "now" && input.when !== "queue") throw new OrdersError(400, "when must be now or queue");
+    if (input.brief !== undefined && (!input.brief.trim() || input.brief.length > MAX_TURN_MESSAGE)) throw new OrdersError(413, `the brief must be 1 to ${MAX_TURN_MESSAGE} characters`);
     const topicSettings = this.topicSettings(input);
     const repeat = this.store.byClientId(clientId);
     if (repeat) return { order: repeat, created: false };
@@ -366,7 +372,7 @@ export class OrdersService {
       image = { bytes: input.image.bytes, mime };
     }
     // Published the moment the row exists, so `order.issued` always comes before the order's sorting.
-    const { order, created } = await this.store.add({ clientId, text, ...(input.via ? { via: input.via as OrderVia } : {}), ...(image ? { image } : {}), ...(input.model ? { model: input.model } : {}), ...(input.when === "queue" ? { queued: true } : {}), ...(topicSettings ? { topicSettings } : {}) }, (o) => {
+    const { order, created } = await this.store.add({ clientId, text, ...(input.brief ? { brief: input.brief } : {}), ...(input.via ? { via: input.via as OrderVia } : {}), ...(image ? { image } : {}), ...(input.model ? { model: input.model } : {}), ...(input.when === "queue" ? { queued: true } : {}), ...(topicSettings ? { topicSettings } : {}) }, (o) => {
       this.publish("order.issued", {
         id: o.id,
         text: clip(o.text, MAX_SUMMARY),
@@ -515,6 +521,50 @@ export class OrdersService {
     if (!option) throw new OrdersError(400, `model must be one of this Space's chat models (${options.map((o) => o.value).join(", ") || "none"})`);
     const runtime = this.sessionRuntime(topic);
     if (runtime && runtimeOf(model) !== runtime) throw new OrdersError(400, `this topic's conversation runs on ${runtime}; pick one of ${runtime}'s models, or give a new order to use ${runtimeOf(model)}`);
+  }
+
+  // ---------------------------------------------------------------- in process (Fix this)
+
+  /**
+   * The turn that took an order, once its topic's hand-over has settled: the run it started, or the
+   * running turn it was added to. An order that waits behind a turn that cannot take a message is
+   * waited for. Throws when no turn started (the topic is `failed` and its summary says why).
+   */
+  async turnOf(orderId: number): Promise<string> {
+    for (let round = 0; round < 50; round++) {
+      const order = this.store.get(orderId);
+      if (!order) throw new OrdersError(404, `unknown order ${orderId}`);
+      if (order.runId) return order.runId;
+      if (order.topicId === null) throw new OrdersError(409, "the order is still being sorted");
+      const lock = this.locks.get(order.topicId);
+      if (lock) {
+        await lock;
+        continue;
+      }
+      const topic = this.store.topic(order.topicId);
+      const run = topic ? this.running(topic) : undefined;
+      if (!run) throw new OrdersError(502, topic?.summary || "the turn did not start");
+      // It waits for the running turn's end, which hands it over (`ended`).
+      await new Promise<void>((resolve) => {
+        if (!this.runs.subscribe(run.id, Number.MAX_SAFE_INTEGER, { onEvent: () => {}, onEnd: () => resolve() })) resolve();
+      });
+      await Bun.sleep(0);
+    }
+    throw new OrdersError(502, `${orderLabelOf(orderId)} was not taken by a turn`);
+  }
+
+  /**
+   * What a member's turn came to, said by the caller that read its reply (Fix this reads the Fix
+   * Engineer's `RESULT:` line): the topic's state and summary in place of what the turn's end gave it.
+   * `needs-you` is notified as any wait. Nothing changes while a turn of the topic runs.
+   */
+  conclude(topicId: number, state: "done" | "needs-you" | "failed", summary: string): void {
+    const topic = this.store.topic(topicId);
+    if (!topic || topic.kind === "group" || this.running(topic)) return;
+    if (state === "needs-you") this.lastReportedNeedsYou.add(topicId);
+    else this.lastReportedNeedsYou.delete(topicId);
+    this.store.patchTopic(topicId, { summary: clip(summary.trim(), MAX_SUMMARY) });
+    this.setState(topicId, state, undefined, state === "needs-you" ? summary : undefined);
   }
 
   // ---------------------------------------------------------------- sorting

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Quick Order's screenshot editor (src/renderer/shot-editor/index.tsx): its own script and styles,
+     the screenshot as a blob: picture made from the bytes the main process sends, no network. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>Edit Screenshot</title>
+<link rel="stylesheet" href="./index.css">
+</head>
+<body>
+<div id="root"></div>
+<script defer src="./index.js"></script>
+</body>
+</html>

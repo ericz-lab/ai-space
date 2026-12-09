@@ -92,6 +92,15 @@ export async function putText(o: { text: string; main: BrowserWindow | null; pla
 
 /** The display under the pointer as a JPEG within the budget (the overlay is left out: content protection); null when it cannot be had. */
 export async function screenShot(log: (l: string) => void): Promise<Uint8Array | null> {
+  const shot = await screenImage(log);
+  return shot ? jpegWithin(shot.image) : null;
+}
+
+/**
+ * The display under the pointer as the system gives it, at most 2560 px on its long side, with its
+ * pixels per CSS pixel (Quick Order's editor edits it before it is stepped down); null when it cannot be had.
+ */
+export async function screenImage(log: (l: string) => void): Promise<{ image: NativeImage; scale: number } | null> {
   const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const full = { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) };
   const size = shotSize(full.width, full.height, 2560);
@@ -99,7 +108,7 @@ export async function screenShot(log: (l: string) => void): Promise<Uint8Array |
     const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: size });
     const src = sources.find((s) => s.display_id === String(d.id)) ?? (sources.length === 1 ? sources[0] : undefined);
     if (!src || src.thumbnail.isEmpty()) return null;
-    return jpegWithin(src.thumbnail);
+    return { image: src.thumbnail, scale: src.thumbnail.getSize().width / Math.max(1, d.size.width) };
   } catch (e) {
     log(`voice: screenshot: ${(e as Error).message}`);
     return null;

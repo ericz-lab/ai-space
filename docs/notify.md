@@ -209,7 +209,7 @@ Rules the engine enforces:
 
 ## Storage
 
-Four tables in `<workspace>/data/space.db`, following the additive migration rule: `notifications` (id, app, level, title, text, url, key, has image, reply target and actions as JSON (`reply_to`, `actions`, added in place), created) and `deliveries` (notification id, channel, status, attempts, last error, provider id, sent at), `inbox_state` (thread, read at, done at; see [Inbox](#inbox)) and `inbox_replies` (what was sent from a thread and how it went, the latest 50 per thread; see [Replying from the inbox](#replying-from-the-inbox)). Images are not stored in the database; `data` payloads are written to `<workspace>/data/<app>/notify/` and deleted after delivery, or at once when no channel is to deliver them (all skipped). The store keeps the latest 2000 notifications per app.
+Four tables in `<workspace>/data/space.db`, following the additive migration rule: `notifications` (id, app, level, title, text, url, key, has image, reply target and actions as JSON (`reply_to`, `actions`, added in place), created) and `deliveries` (notification id, channel, status, attempts, last error, provider id, sent at), `inbox_state` (thread, read at, done at) and `inbox_quiet` (app, set at; both see [Inbox](#inbox)) and `inbox_replies` (what was sent from a thread and how it went, the latest 50 per thread; see [Replying from the inbox](#replying-from-the-inbox)). Images are not stored in the database; `data` payloads are written to `<workspace>/data/<app>/notify/` and deleted after delivery, or at once when no channel is to deliver them (all skipped). The store keeps the latest 2000 notifications per app.
 
 ## API
 
@@ -228,6 +228,7 @@ GET    /api/inbox/thread?thread          one thread, its reply target now and wh
 POST   /api/inbox/reply                  { thread, text }
 POST   /api/inbox/answer                 { thread, run, request, decision, answers? }
 POST   /api/inbox/action                 { thread, action }
+POST   /api/inbox/quiet                  { app, quiet }: an app to alerts only, or back
 ```
 
 ## Inbox
@@ -237,7 +238,8 @@ Channels are for being interrupted; the inbox is where everything an app sent ca
 - **Threads.** Notifications with the same `app` and `key` are one thread, shown as its latest notification with a count and the time of the first (`k:<app>:<key>`); a notification without a key is a thread of its own (its id). A task's failure streak, which the scheduler already keys as `task:<id>:error`, becomes one row instead of hundreds. The `key` an app sends for dedup is the same key that groups it here, so no new field is needed.
 - **State.** One `inbox_state` row per thread in `space.db`: when it was read and when it was done. A notification newer than either time makes the thread unread and open again, so "done" means done up to then and a failure that comes back is not hidden. Done implies read. Rows whose notifications were all pruned (2000 per app) are dropped at boot.
 - **Needs action.** `alert` and `warn` are the levels that ask for something to be done; the rest are results. The "to handle" filter is `filter=open&action=1`: threads at those levels that are not done.
-- **Filters.** `filter` is `all` (default), `unread`, `open` or `done`; `app` narrows to one app; `limit` defaults to 100, at most 500. The answer always carries `summary: { unread, open }`, which the tile's badge shows.
+- **Filters.** `filter` is `all` (default), `unread`, `open`, `done` or `focus` (unread, or at an action level and not done: what the panel opens on, as "New"); `app` narrows to one app; `limit` defaults to 100, at most 500. The answer always carries `summary: { unread, open }`, which the tile's badge shows, and `quiet`, the apps set to alerts only (sorted ids). Another `filter` is a 400.
+- **Alerts only.** A person can set an app quiet, for an app that reports a steady feed (market signals, news) next to the failures that matter: `POST /api/inbox/quiet { app, quiet: true }` (one `inbox_quiet` row per app), and `quiet: false` undoes it; the answer is `{ ok, quiet, summary }`. A quiet app's threads whose latest notification is not `alert` or `warn` are then left out of the list, the summary (so the tile's badge and the desk pet's mood) and read-all without an app; its alert and warn threads still show, and a thread whose latest notification turns `alert` comes back. Nothing is deleted, channels deliver as before, and notifications already stored follow the setting at once. Asked for that app (`app=<id>`), the list shows all of it; the summary stays the inbox's own, without what is hidden.
 - **Who may write.** Like the panel's layout, the routes carry no token: the panel's page is the caller, and the same-origin guard refuses another site's writes ([panel.md](panel.md#trust-boundary)).
 
 Not in this version: events in the inbox (they are machine-to-machine signals, not messages for a person) and peers' inboxes in the hub's panel. Replying to an agent from a thread and actions an app declares are built: [Replying from the inbox](#replying-from-the-inbox).
@@ -350,7 +352,7 @@ One file per concern in `src/space/notify/`, tests next to each:
 | `engine.ts` | `NotifyService`: accept, dedup, cap, one worker per channel, retries, stale handling, image parking. |
 | `api.ts` | The routes; app identity from `SPACE_APP_TOKEN` (resolved by the storage service) or the operator token plus `app`. |
 | `tasks.ts` | The scheduler hook that turns run results into messages. |
-| `inbox.ts` | The inbox: notifications grouped into threads by `app` and `key`, read and done state (`inbox_state`), the summary, what was sent from a thread (`inbox_replies`). |
+| `inbox.ts` | The inbox: notifications grouped into threads by `app` and `key`, read and done state (`inbox_state`), apps set to alerts only (`inbox_quiet`), the summary, what was sent from a thread (`inbox_replies`). |
 | `reply.ts` | A notification's reply target and actions, their checks and stored form, the `ReplyPort` a kind of target is handed to, an approval request as the thread shows it. The ports are `src/space/orders/inbox.ts` (a topic) and `src/space/agents/inbox-reply.ts` (a session), wired by the entry point. |
 
 The scheduler exposes an `onFinish` callback and stores `tasks[].notify`; the storage service issues the per-app token (`app_tokens` table) and writes it into `space.env`; the entry point wires the three together and adds the `notify` subcommand. The shared skill lives in `skills/notify/SKILL.md`.

@@ -1,24 +1,31 @@
 /**
- * Quick Order (docs/electron-desktop.md#quick-order): a screenshot taken over any app, then a small
- * box to write an order (口谕) for the Space's Director with the picture attached. The order goes to
- * the Space's own capture target `space/order` (docs/orders.md#the-capture-target), the same Space a
- * spoken note goes to: the one on show. The rules are src/shared/quick-order.ts; the box's page is
- * src/renderer/quick-order/ (the client's own page, loaded from disk, not the web panel's chat).
+ * Quick Order (docs/electron-desktop.md#quick-order): a screenshot taken over any app, marked up in
+ * the screenshot editor, then a small box to write an order (口谕) for the Space's Director with the
+ * picture attached. The order goes to the Space's own capture target `space/order`
+ * (docs/orders.md#the-capture-target), the same Space a spoken note goes to: the one on show. The
+ * rules are src/shared/quick-order.ts and src/shared/shot-editor.ts; the box's page is
+ * src/renderer/quick-order/, the editor's window src/main/shot-editor.ts with its page
+ * src/renderer/shot-editor/ (the client's own pages, loaded from disk, not the web panel's).
  *
  * - Opened by the global shortcut (Settings › Quick Order; ⇧⌘A / Ctrl+Shift+A by default), the
  *   Space menu and the tray (Screenshot Order…), `--quick-order`, and `ctx.commands.run("quickOrder.open")`.
- * - The screenshot, at the press, before the box shows: on macOS the system's own selection
- *   (`screencapture -i`: drag a region, Space picks a window; Esc takes none and nothing opens),
- *   only once Screen Recording is allowed (else the box opens without a picture and says so); on
- *   Windows and Linux the whole display under the pointer (voice's `screenShot`). It is a JPEG
- *   within the capture budget (`jpegWithin`).
- * - A press while the box is open hides it, takes another screenshot, and shows it again with the
- *   new picture and the words kept.
- * - Esc or Close hides it and drops the picture and the words; a click elsewhere does not.
+ * - The screenshot, at the press: on macOS the system's own selection (`screencapture -i`: drag a
+ *   region, Space picks a window; Esc takes none and nothing opens), only once Screen Recording is
+ *   allowed (else the box opens without a picture and says so); on Windows and Linux the whole
+ *   display under the pointer (voice's `screenImage`).
+ * - The picture goes to the editor first, at full quality. Its Send to Orders hands back the marked
+ *   picture, made a JPEG within the capture budget (`jpegWithin`), and only then the box shows.
+ *   Cancel, Copy or a Save there bring back the box as it was when it was open, else end it all.
+ * - A press while the box is open hides it, takes another screenshot into the editor, and Send to
+ *   Orders shows the box again with the new picture and the words kept. Edit on the box's picture
+ *   shows the editor again with its marks.
+ * - Esc or Close hides the box and drops the picture, the marks and the words; a click elsewhere does not.
  * - Every hidden `--screenshot` run registers no shortcut and reads no screen: the picture is the
- *   stand-in (`fakeScreen`). `--quick-order-shot=<state>` draws the box in a state;
+ *   stand-in (`fakeScreen`). `--quick-order-shot=<state>` draws the box in a state (through the
+ *   editor, untouched), or the editor with a few sample marks (`editor`);
  *   `--quick-order-drive=image|text|fallback` (with AI_SPACE_DEV_DRIVE=1, dev/voice-drive.ts runs
- *   it) types an order and sends it with the page's own Send button, printing `[quick-order] …`.
+ *   it) draws a mark in the editor and sends it to the box with the editor's own button, types an
+ *   order and sends it with the box's own Send button, printing `[quick-order] …`.
  */
 import { app, BrowserWindow, globalShortcut, type IpcMainEvent, ipcMain, nativeImage, nativeTheme, screen } from "electron";
 import { execFile } from "node:child_process";
@@ -48,8 +55,9 @@ import {
   statusOfFailure,
 } from "../../shared/quick-order.ts";
 import type { Ctx, Feature } from "../ctx.ts";
+import { ShotEditor, type ShotPicture } from "../shot-editor.ts";
 import { postForm } from "../voice-space.ts";
-import { ask, fakeScreen, jpegWithin, openPane, permissions, screenShot } from "../voice-system.ts";
+import { ask, fakeScreen, jpegWithin, openPane, permissions, screenImage } from "../voice-system.ts";
 
 declare module "../../shared/ipc.ts" {
   interface Invokes {
@@ -92,7 +100,7 @@ export const quickOrderFeature: Feature = {
   },
 };
 
-type Shot = { picture: Uint8Array } | { cancelled: true } | { denied: true } | { failed: true };
+type Shot = { picture: ShotPicture } | { cancelled: true } | { denied: true } | { failed: true };
 
 class QuickOrder {
   private win: BrowserWindow | null = null;
@@ -110,12 +118,20 @@ class QuickOrder {
   private picture: Uint8Array | null = null;
   private url: string | undefined;
   private keptTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The screenshot editor; whether its Cancel brings the box back (it was open, or Edit came from it). */
+  private readonly editor: ShotEditor;
+  private backToBox = false;
   /** The last send's route and picture size (the drive prints them). */
   private last = "";
+  /** The last picture from the editor: its PNG's and its JPEG's bytes (the drive prints them). */
+  private flat: { png: number; jpeg: number; width: number; height: number } | null = null;
+  /** `--quick-order-shot=editor`: the stand-in screen is a mock app, and the editor places sample marks. */
+  private sampleRun = false;
   private view: Omit<QuickOrderView, "lang" | "dark" | "platform"> = { session: 0, focus: 0, status: "checking", phase: "idle" };
 
   constructor(private readonly ctx: Ctx) {
     this.quiet = !!ctx.flags.screenshot || drive;
+    this.editor = new ShotEditor({ ctx, quiet: this.quiet, onSend: (png) => void this.fromEditor(png), onCancel: () => this.editorClosed() });
     this.listen();
   }
 
@@ -154,13 +170,23 @@ class QuickOrder {
   }
 
   /**
-   * The shortcut, the menu, the tray: a screenshot, then the box with it. While the box is open the
-   * screenshot is taken again (the box hidden for it) and replaces the picture, the words kept.
+   * The shortcut, the menu, the tray: a screenshot, then the editor with it (the box once the editor
+   * sends it on). While the box is open the screenshot is taken again (the box hidden for it) and,
+   * sent on from the editor, replaces the picture, the words kept. While the editor is open it gets
+   * the new screenshot instead of the one it has.
    */
   async press(): Promise<void> {
     if (this.capturing || this.view.phase === "sending") return;
     this.capturing = true;
     try {
+      if (this.editor.visible()) {
+        this.editor.hide();
+        await sleep(200);
+        const shot = await this.capture();
+        if ("picture" in shot) await this.editor.open(shot.picture, { sample: this.sampleRun });
+        else await this.editor.reshow();
+        return;
+      }
       const shown = this.visible();
       // The box is never in its own screenshot: hidden first, a moment for the system to take it away.
       if (shown) {
@@ -177,13 +203,41 @@ class QuickOrder {
         if (open) await this.present();
         return;
       }
-      this.setPicture("picture" in shot ? shot.picture : null);
+      if ("picture" in shot) {
+        // Marked up first; the box (back as it was, or new) follows the editor's Send to Orders.
+        this.backToBox = open;
+        await this.editor.open(shot.picture, { sample: this.sampleRun });
+        return;
+      }
+      this.editor.drop();
+      this.setPicture(null);
       const { error: _e, ...rest } = this.view;
       this.view = { ...rest, screenDenied: "denied" in shot, shotFailed: "failed" in shot, phase: "idle" };
       await this.present();
     } finally {
       this.capturing = false;
     }
+  }
+
+  /** The editor's Send to Orders: its picture, made a JPEG within the budget, is the box's; the box shows, its words kept. */
+  private async fromEditor(png: Uint8Array): Promise<void> {
+    const img = nativeImage.createFromBuffer(Buffer.from(png));
+    const jpeg = img.isEmpty() ? null : jpegWithin(img);
+    this.flat = { png: png.length, jpeg: jpeg?.length ?? 0, ...img.getSize() };
+    if (!jpeg) this.ctx.log("quick order: the edited picture could not be made a JPEG");
+    this.backToBox = false;
+    this.setPicture(jpeg);
+    const { error: _e, screenDenied: _d, shotFailed: _f, ...rest } = this.view;
+    this.view = { ...rest, ...(jpeg ? {} : { shotFailed: true }), phase: "idle" };
+    await this.present();
+  }
+
+  /** The editor's Cancel, Copy, or a Save: the box as it was when it was open, else nothing at all. */
+  private editorClosed(): void {
+    if (this.backToBox) {
+      this.backToBox = false;
+      void this.present();
+    } else this.dismiss();
   }
 
   /** A new box: a new id, no picture, the field emptied, the Space asked again. */
@@ -236,8 +290,10 @@ class QuickOrder {
 
   private async capture(): Promise<Shot> {
     if (this.quiet) {
+      if (this.sampleRun) return { picture: sampleScreen() };
       const p = fakeScreen();
-      return p ? { picture: p } : { failed: true };
+      const size = p ? nativeImage.createFromBuffer(Buffer.from(p)).getSize() : null;
+      return p && size ? { picture: { data: p, type: "image/jpeg", ...size, scale: 1 } } : { failed: true };
     }
     const platform = this.ctx.platform;
     if (platform === "darwin") {
@@ -252,8 +308,8 @@ class QuickOrder {
       }
       return this.macSelection();
     }
-    const p = await screenShot(this.ctx.log);
-    return p ? { picture: p } : { failed: true };
+    const shot = await screenImage(this.ctx.log);
+    return shot ? { picture: { data: new Uint8Array(shot.image.toPNG()), type: "image/png", ...shot.image.getSize(), scale: shot.scale } } : { failed: true };
   }
 
   /** macOS: the system's own selection into a temporary PNG, read and removed; no file is Esc. */
@@ -269,9 +325,11 @@ class QuickOrder {
       });
       const png = await readFile(file).catch(() => null);
       if (!png?.length) return { cancelled: true };
+      // The PNG as it is, at full quality, for the editor; its scale is the display's under the pointer.
       const img = nativeImage.createFromBuffer(png);
-      const jpeg = img.isEmpty() ? null : jpegWithin(img);
-      return jpeg ? { picture: jpeg } : { failed: true };
+      if (img.isEmpty()) return { failed: true };
+      const scale = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).scaleFactor || 1;
+      return { picture: { data: new Uint8Array(png), type: "image/png", ...img.getSize(), scale } };
     } finally {
       await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
@@ -279,13 +337,14 @@ class QuickOrder {
 
   // ------------------------------------------------------------ the window
 
-  /** The view as the page gets it, with the client's language and appearance. */
+  /** The view as the page gets it, with the client's language and appearance, and whether the editor can show the picture again. */
   private full(): QuickOrderView {
-    return { ...this.view, lang: this.ctx.i18n.lang(), dark: nativeTheme.shouldUseDarkColors, platform: this.ctx.platform };
+    return { ...this.view, ...(this.view.picture && this.editor.has() ? { editable: true } : {}), lang: this.ctx.i18n.lang(), dark: nativeTheme.shouldUseDarkColors, platform: this.ctx.platform };
   }
 
-  /** Sends the view to the page (nothing before its window was made). */
+  /** Sends the view to the page (nothing before its window was made), and the editor's to its page. */
   push(): void {
+    this.editor.push();
     const win = this.win;
     if (!win || win.isDestroyed() || !this.loaded) return;
     const v = this.full();
@@ -370,9 +429,11 @@ class QuickOrder {
     return win;
   }
 
-  /** Hides the box and drops the picture and the words (Esc, Close, a kept order's end). */
+  /** Hides the box and drops the picture, the editor's marks and the words (Esc, Close, a kept order's end). */
   private dismiss(): void {
     this.clearKept();
+    this.backToBox = false;
+    this.editor.drop();
     this.target = undefined;
     if (this.visible()) this.win!.hide();
     this.session++;
@@ -450,9 +511,16 @@ class QuickOrder {
     });
     ipcMain.on(QO.remove, (e) => {
       if (!own(e) || this.view.phase === "sending") return;
+      this.editor.drop();
       this.setPicture(null);
       this.view = { ...this.view, focus: ++this.focusSeq };
       this.push();
+    });
+    ipcMain.on(QO.edit, (e) => {
+      if (!own(e) || this.capturing || this.view.phase === "sending" || this.view.phase === "kept" || !this.view.picture || !this.editor.has()) return;
+      this.backToBox = true;
+      this.win!.hide();
+      void this.editor.reshow();
     });
     ipcMain.on(QO.close, (e) => {
       if (own(e)) this.dismiss();
@@ -492,14 +560,57 @@ class QuickOrder {
     );
   }
 
-  /** A hidden run (`--quick-order-shot=<state>`): the box in a state, its picture saved, the client quits. */
+  /**
+   * The editor in a hidden run: waits for its page to have the picture, draws a rectangle on its
+   * canvas with pointer events (`draw`), types words with the text tool into its field and commits
+   * them with Mod+Enter (`words`), clicks its own Send to Orders, and waits for the box. Prints
+   * `[quick-order] editor: …` when `out` is given; false when a step did not happen.
+   */
+  private async throughEditor(draw: boolean, out?: (l: string) => void, words?: string): Promise<boolean> {
+    const ready = () => this.editor.run(`document.body.dataset.ready === String(${this.editor.current()?.session ?? -1})`);
+    if (!(await this.until(() => this.editor.visible(), 8000))) return false;
+    const end = Date.now() + 8000;
+    while (Date.now() < end && (await ready()) !== true) await sleep(100);
+    if ((await ready()) !== true) return false;
+    if (draw)
+      await this.editor.run(
+        `(() => { const c = document.querySelector('.se-canvas'); const r = c.getBoundingClientRect(); const at = (t, fx, fy) => c.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: t === 'pointerup' ? 0 : 1, clientX: r.left + r.width * fx, clientY: r.top + r.height * fy })); at('pointerdown', 0.2, 0.25); at('pointermove', 0.35, 0.4); at('pointermove', 0.55, 0.6); at('pointerup', 0.55, 0.6); })()`,
+      );
+    if (words)
+      await this.editor.run(
+        `(async () => { const frame = () => new Promise((r) => requestAnimationFrame(() => r())); window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', bubbles: true })); await frame(); await frame(); const c = document.querySelector('.se-canvas'); const r = c.getBoundingClientRect(); c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 2, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1, clientX: r.left + r.width * 0.62, clientY: r.top + r.height * 0.2 })); await frame(); await frame(); const f = document.querySelector('.se-text'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(f, ${JSON.stringify(words)}); f.dispatchEvent(new Event('input', { bubbles: true })); await frame(); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true })); await frame(); await frame(); })()`,
+      );
+    const shapes = await this.editor.run(`Number(document.body.dataset.shapes || 0)`);
+    const pic = this.editor.current();
+    this.flat = null;
+    await this.editor.run(`document.querySelector('.se-send')?.click()`);
+    const sent = await this.until(() => !!this.flat && this.visible(), 8000);
+    const f = this.flat as { png: number; jpeg: number; width: number; height: number } | null;
+    out?.(`editor: picture ${pic?.width}×${pic?.height} ${pic?.type} at scale ${pic?.scale}, ${shapes} shape${shapes === 1 ? "" : "s"}, flattened ${f ? `${f.width}×${f.height}, ${f.png} bytes PNG → ${f.jpeg} bytes JPEG` : "nothing"}`);
+    return sent;
+  }
+
+  /** A hidden run (`--quick-order-shot=<state>`): the box in a state (or the editor), its picture saved, the client quits. */
   async shot(state: string, file: string): Promise<void> {
     const zh = this.ctx.i18n.lang() === "zh";
     await this.until(() => !!this.ctx.spaces.selected() && this.ctx.spaces.selected()!.monitor.status.kind === "ready", 10_000);
+    if (state === "editor") {
+      this.sampleRun = true;
+      await this.press();
+      await this.until(() => this.editor.visible(), 8000);
+      const end = Date.now() + 8000;
+      while (Date.now() < end && (await this.editor.run(`document.body.dataset.ready === String(${this.editor.current()?.session ?? -1})`)) !== true) await sleep(100);
+      await sleep(1200);
+      const b = await this.editor.capture(file);
+      console.log(`[screenshot] ${file} (quick order editor, ${nativeTheme.shouldUseDarkColors ? "dark" : "light"}, ${b.width}×${b.height})`);
+      return app.exit(0);
+    }
     await this.press();
+    if (!(await this.throughEditor(false))) console.error("[quick-order] the editor did not send the picture on");
     await this.until(() => this.view.status !== "checking", 8000);
     const draft = zh ? "把这个按钮的颜色改成和标题一致，再检查一下深色模式" : "Make this button the same colour as the title, and check it in dark mode too";
     if (state === "denied") {
+      this.editor.drop();
       this.setPicture(null);
       this.view = { ...this.view, screenDenied: true };
     } else if (state === "sending") this.view = { ...this.view, phase: "sending" };
@@ -517,9 +628,10 @@ class QuickOrder {
   }
 
   /**
-   * The developer drive (`--quick-order-drive=image|text|fallback`): the box opened on the stand-in
-   * screen, words typed, the picture removed for `text`, Send clicked on the page; it prints what was
-   * kept and exits 0 only when the order was kept.
+   * The developer drive (`--quick-order-drive=image|text|fallback`): the editor opened on the stand-in
+   * screen, a rectangle drawn on its canvas, its Send to Orders clicked; then in the box words typed,
+   * the picture removed for `text`, Send clicked on the page; it prints what was kept and exits 0
+   * only when the order was kept.
    */
   async drive(flow: string): Promise<void> {
     const out = (l: string) => console.log(`[quick-order] ${l}`);
@@ -529,13 +641,36 @@ class QuickOrder {
       return app.exit(1);
     }
     await this.press();
+    if (!(await this.throughEditor(true, out))) {
+      out("fail: the editor did not send the picture on");
+      return app.exit(1);
+    }
     if (!(await this.until(() => this.view.status !== "checking", 8000)) || this.view.status !== "ready") {
       out(`fail: the box says ${this.view.status}`);
       return app.exit(1);
     }
     await sleep(500);
-    out(`box: ${this.view.space}, picture ${this.picture?.length ?? 0} bytes`);
-    await this.type(`Drive ${flow}: make the header match the title`);
+    out(`box: ${this.view.space}, picture ${this.picture?.length ?? 0} bytes, Edit offered: ${!!this.full().editable}`);
+    const words = `Drive ${flow}: make the header match the title`;
+    await this.type(words);
+    if (flow === "image") {
+      // Edit from the box: the editor with its mark, another drawn, sent on; the words stay.
+      await this.run(`document.querySelector('.qo-edit')?.click()`);
+      if (!(await this.throughEditor(true, (l) => out(`edit again: ${l}`), "标注 words\n第二行"))) {
+        out("fail: Edit did not go through the editor");
+        return app.exit(1);
+      }
+      out(`edit again: the words kept: ${(await this.run(`document.querySelector('.qo-field')?.value`)) === words}`);
+      // A press while the box is open, then Cancel in the editor: the box as it was.
+      const before = this.picture?.length;
+      void this.press();
+      const fresh = await this.until(() => this.editor.visible(), 8000);
+      await sleep(600);
+      const marks = await this.editor.run(`Number(document.body.dataset.shapes || 0)`);
+      await this.editor.run(`document.querySelector('.se-x')?.click()`);
+      const back = await this.until(() => this.visible() && !this.editor.visible(), 8000);
+      out(`retake, then Cancel: editor ${fresh ? "opened" : "did not open"} with ${marks} marks; the box back: ${back}, the same picture: ${this.picture?.length === before}, the words kept: ${(await this.run(`document.querySelector('.qo-field')?.value`)) === words}`);
+    }
     if (flow === "text") {
       await this.run(`document.querySelector('.qo-remove')?.click()`);
       await this.until(() => !this.picture, 2000);
@@ -548,4 +683,42 @@ class QuickOrder {
     out(`${this.view.phase}: ${this.view.label ?? this.view.error ?? ""} (${this.last})`);
     app.exit(this.view.phase === "kept" ? 0 : 1);
   }
+}
+
+/**
+ * `--quick-order-shot=editor`'s stand-in screen: a mock app window (a title bar, a sidebar, a
+ * heading, lines of text, an e-mail field, a button) at 1800 × 1100 pixels, scale 2, so the sample
+ * marks have something to point at. The marks' places are in src/renderer/shot-editor/sample.ts.
+ */
+function sampleScreen(): ShotPicture {
+  const width = 1800;
+  const height = 1100;
+  const px = Buffer.alloc(width * height * 4);
+  // BGRA, as nativeImage takes a bitmap.
+  const fill = (x: number, y: number, w: number, h: number, [r, g, b]: [number, number, number]) => {
+    for (let j = Math.max(0, y); j < Math.min(height, y + h); j++)
+      for (let i = Math.max(0, x); i < Math.min(width, x + w); i++) {
+        const o = (j * width + i) * 4;
+        px[o] = b;
+        px[o + 1] = g;
+        px[o + 2] = r;
+        px[o + 3] = 255;
+      }
+  };
+  fill(0, 0, width, height, [246, 247, 250]);
+  fill(0, 0, width, 72, [232, 234, 240]);
+  for (const [i, c] of ([[255, 95, 87], [254, 188, 46], [40, 200, 64]] as const).entries()) fill(28 + i * 40, 26, 22, 22, [...c]);
+  fill(0, 72, 360, height - 72, [236, 238, 244]);
+  for (let i = 0; i < 7; i++) fill(40, 120 + i * 64, i === 1 ? 280 : 200 - (i % 3) * 30, 22, i === 1 ? [99, 102, 241] : [196, 200, 212]);
+  fill(440, 130, 760, 52, [40, 44, 56]);
+  for (let i = 0; i < 4; i++) fill(440, 230 + i * 46, 1220 - (i % 2) * 260 - i * 40, 20, [178, 183, 196]);
+  fill(440, 470, 1240, 300, [255, 255, 255]);
+  fill(480, 510, 300, 22, [120, 126, 140]);
+  fill(480, 556, 620, 56, [242, 244, 248]);
+  fill(500, 574, 400, 20, [90, 96, 112]);
+  fill(480, 650, 220, 72, [249, 115, 22]);
+  fill(530, 676, 120, 20, [255, 255, 255]);
+  for (let i = 0; i < 3; i++) fill(440, 830 + i * 46, 1100 - i * 120, 20, [178, 183, 196]);
+  const img = nativeImage.createFromBitmap(px, { width, height });
+  return { data: new Uint8Array(img.toPNG()), type: "image/png", width, height, scale: 2 };
 }

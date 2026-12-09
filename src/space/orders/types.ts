@@ -14,7 +14,8 @@ export type TopicState = (typeof TOPIC_STATES)[number];
  */
 export type RoutedBy = "model" | "fallback" | "person" | "schedule" | "import";
 
-export const ORDER_VIA = ["voice", "type", "screenshot", "share", "pick", "paste", "schedule", "inbox"] as const;
+/** `fix`: a Fix this request from an app's page, handed to the Fix Engineer (docs/feedback.md#through-orders). */
+export const ORDER_VIA = ["voice", "type", "screenshot", "share", "pick", "paste", "schedule", "fix", "inbox"] as const;
 export type OrderVia = (typeof ORDER_VIA)[number];
 
 /** A topic's mode for its next turns: `plan` sends the `plan` permission mode instead of the lead's (docs/orders.md#the-command-desk-as-built). */
@@ -65,6 +66,11 @@ export type Order = {
   clientId: string;
   topicId: number | null;
   text: string;
+  /**
+   * What the lead's turn is given in place of `text`, when the order was made in process with more than the
+   * person's words (a Fix this request: the app, the page's context, the rules); null: the words themselves.
+   */
+  brief: string | null;
   via: OrderVia | null;
   imagePath: string | null;
   imageMime: string | null;

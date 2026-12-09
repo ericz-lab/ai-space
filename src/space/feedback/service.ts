@@ -1,15 +1,21 @@
 import { clientOf, clientLabel } from "./client.ts";
 import { parseContext, parseImages, redact } from "./context.ts";
 import { type FixResult, type FixTarget, fixMessage, parseResult, todoPlan, todoTitle } from "./prompt.ts";
+import { join } from "node:path";
+import { FixStartError, type FixOrders } from "./orders.ts";
 import { FeedbackStore, recentView } from "./store.ts";
 import type { TodoSink } from "./todo.ts";
-import { type FeedbackRow, type FeedbackSettings, LIMITS, MODEL_PATTERN, type ModelChoice, type RecentView, STATUSES, type Status, TODO_SYNCED } from "./types.ts";
+import { type FeedbackImage, type FeedbackRow, type FeedbackSettings, LIMITS, MODEL_PATTERN, type ModelChoice, type RecentView, STATUSES, type Status, type StoredImage, TODO_SYNCED } from "./types.ts";
 
 /**
- * Feedback from app pages to a fix (docs/feedback.md): a submission becomes a row and an ai-todo
- * task; in `auto` mode the Fix Engineer (`space/ui-fixer`) starts on it at once, in `later` mode it
- * waits for a batch the person starts in Settings. One fix runs per app at a time; feedback that
- * arrives meanwhile is queued and goes to the next run, together.
+ * Feedback from app pages to a fix (docs/feedback.md): a submission becomes a row; in `auto` mode
+ * the Fix Engineer (`space/ui-fixer`) starts on it at once, in `later` mode it waits for a batch the
+ * person starts in Settings. One fix runs per app at a time; feedback that arrives meanwhile is
+ * queued and goes to the next run, together.
+ *
+ * A fix on this machine goes through Orders (docs/feedback.md#through-orders): it is an order for
+ * the Fix Engineer, in a topic it leads, and a fix that is made ends as `done`. A fix on a peer keeps
+ * the earlier path: an ai-todo task with the request, moved to review when fixed and accepted there.
  */
 
 export class FeedbackError extends Error {
@@ -45,6 +51,12 @@ export type FeedbackServiceOptions = {
    * runtimes, not this one's. Undefined when it is not known (a peer that has not said).
    */
   models?: (machine: string) => ModelChoice[] | undefined;
+  /** Orders on this machine (src/space/feedback/orders.ts). Absent: a fix here goes the ai-todo way too. */
+  orders?: FixOrders;
+  /** Where the pictures of a request that goes through Orders are kept; absent: they are not kept. */
+  imageDir?: string;
+  /** The panel's address (`https://panel.example`) for an app page's link to its order; empty: no link. */
+  panelBase?: string;
   /** Takes a fix pushed from another machine (src/space/feedback/deploy.ts). */
   deploy?: (app: string) => Promise<{ ok: boolean; log: string }>;
   log?: (line: string) => void;
@@ -59,6 +71,9 @@ const WORDS = {
   here: { en: "on this machine", zh: "在本机" },
   on: { en: "on {machine}", zh: "在 {machine}" },
   fixed: { en: "Fix Engineer: fixed, waiting for your review.", zh: "修复工程师：已修好，等你验收。" },
+  fixedDone: { en: "Fixed.", zh: "已修好。" },
+  needsPersonDone: { en: "Not an app fix: it needs you.", zh: "这不是 app 小修，需要你来决定。" },
+  notFixedDone: { en: "Not fixed.", zh: "没有修好。" },
   needsPerson: { en: "Fix Engineer: not an app fix, needs you.", zh: "修复工程师：这不是 app 小修，需要你来决定。" },
   notFixed: { en: "Fix Engineer: not fixed.", zh: "修复工程师：没有修好。" },
   runFailed: { en: "The run ended with {status}: {error}", zh: "运行结束状态 {status}：{error}" },
@@ -174,7 +189,7 @@ export class FeedbackService {
   }
 
   recent(app: string): RecentView[] {
-    return this.store.list({ app, limit: 5 }).map(recentView);
+    return this.store.list({ app, limit: 5 }).map((r) => recentView(r, this.opts.panelBase));
   }
 
   list(limit = 50): FeedbackRow[] {
@@ -298,6 +313,12 @@ export class FeedbackService {
     if (this.store.countSince(app, this.now() - 3600_000) >= LIMITS.perHour) throw new FeedbackError(429, `at most ${LIMITS.perHour} requests per app in an hour`);
 
     let row = this.store.add({ app, text, context, client: clientOf(ua), status: mode === "later" ? "later" : "queued", fixMachine, fixModel });
+    // A fix on this machine is an order for the Fix Engineer: no task; the pictures are kept until it is handed over.
+    if (this.viaOrders(row, s)) {
+      if (images.length) row = this.store.patch(row.id, { images: await this.keep(row.id, images) })!;
+      if (row.status === "queued") this.schedule(app);
+      return { id: row.id, status: this.store.get(row.id)!.status, todoId: null, todoUrl: null };
+    }
     // The task goes where the engineer will work, so the task and its fix are on one machine's list;
     // a machine without ai-todo leaves it to this space's own, then to any peer's.
     const runOn = fixMachine ?? s.machine;
@@ -328,7 +349,7 @@ export class FeedbackService {
    */
   fix(sel: { app?: string; ids?: number[] }): { queued: number } {
     const rows = sel.ids?.length
-      ? sel.ids.map((id) => this.store.get(id)).filter((r): r is FeedbackRow => !!r && r.status !== "fixing" && r.status !== "queued" && r.todoId !== null)
+      ? sel.ids.map((id) => this.store.get(id)).filter((r): r is FeedbackRow => !!r && r.status !== "fixing" && r.status !== "queued" && (r.todoId !== null || this.viaOrders(r)))
       : this.store.list({ status: ["later"], limit: 500, ...(sel.app ? { app: sel.app } : {}) });
     for (const r of rows) this.store.patch(r.id, { status: "queued" });
     for (const app of new Set(rows.map((r) => r.app))) this.schedule(app);
@@ -364,6 +385,31 @@ export class FeedbackService {
 
   private log(line: string): void {
     (this.opts.log ?? ((l: string) => console.error(`[feedback] ${l}`)))(line);
+  }
+
+  /**
+   * Whether a row's fix goes through Orders: it runs on this machine and has no ai-todo task (a row
+   * from before Orders took these keeps its task and that path).
+   */
+  private viaOrders(r: FeedbackRow, s = this.settings()): boolean {
+    return Boolean(this.opts.orders) && !this.machineOf(r, s) && r.todoId === null;
+  }
+
+  /** Keep a request's pictures as files, for the engineer's turn; one that cannot be written is left out. */
+  private async keep(id: number, images: FeedbackImage[]): Promise<StoredImage[]> {
+    const dir = this.opts.imageDir;
+    if (!dir) return [];
+    const out: StoredImage[] = [];
+    for (const [i, img] of images.entries()) {
+      const path = join(dir, `${id}-${i + 1}.${img.name.split(".").pop()}`);
+      try {
+        await Bun.write(path, img.bytes);
+        out.push({ path, type: img.type, name: img.name });
+      } catch (e) {
+        this.log(`#${id}: picture not kept: ${(e as Error).message}`);
+      }
+    }
+    return out;
   }
 
   /** A row's machine: the person's choice, else Settings'. */
@@ -405,7 +451,9 @@ export class FeedbackService {
     if (!queued.length) return;
     const machine = this.machineOf(queued[0]!, s);
     const model = this.modelOf(queued[0]!, s);
-    const rows = queued.filter((r) => this.machineOf(r, s) === machine && this.modelOf(r, s) === model).slice(0, 20);
+    // Through Orders, a row tried before goes on in its own topic: rows of one run share the topic, or have none yet.
+    const desk = (r: FeedbackRow) => (this.viaOrders(r, s) ? `order:${r.topicId ?? ""}` : "todo");
+    const rows = queued.filter((r) => this.machineOf(r, s) === machine && this.modelOf(r, s) === model && desk(r) === desk(queued[0]!)).slice(0, 20);
     const done = this.dispatch(app, rows, machine, model)
       .catch((e) => this.log(`${app}: ${(e as Error).message}`))
       .finally(() => this.afterRun(app));
@@ -435,6 +483,7 @@ export class FeedbackService {
       }
     };
     if (!info) return fail(`${app} is no longer registered here`);
+    if (this.opts.orders && this.viaOrders(rows[0]!, s)) return this.dispatchOrder(this.opts.orders, app, info, rows, model, s);
     if (machine && !this.opts.machines().includes(machine)) return fail(`the Fix Engineer's machine ${machine} is not a peer of this space`);
     // A second try carries the task's records: the last attempt's report, the person's reason for rejecting it.
     const history = new Map<number, string[]>();
@@ -462,7 +511,49 @@ export class FeedbackService {
     await this.watch(app, rows.map((r) => this.store.get(r.id)!), machine, runId);
   }
 
-  /** Wait for the run, then report it on every row and its task. */
+  /**
+   * Hand the rows to the Fix Engineer as one order (src/space/feedback/orders.ts): the orders service
+   * opens the topic, or goes on in the one of an earlier try, and starts the turn; then the run is
+   * watched as any fix.
+   */
+  private async dispatchOrder(orders: FixOrders, app: string, info: AppInfo, rows: FeedbackRow[], model: string, s: FeedbackSettings): Promise<void> {
+    const first = rows[0]!;
+    const lang = langOf(first);
+    const title = titleFor(info, first);
+    const target: FixTarget = { app, appTitle: info.title, appMachine: this.opts.name, sameMachine: true, ...(info.repo ? { repo: info.repo } : {}), hasDeployCheck: info.hasDeployCheck };
+    // A second try in a new topic has no conversation to remember the first: its note goes along.
+    const history = new Map(rows.filter((r) => r.runId && r.note).map((r): [number, string[]] => [r.id, [`${new Date(r.updatedAt).toISOString()}: ${r.note!.slice(0, 800)}`]]));
+    const words = rows.length === 1 ? first.text : rows.map((r) => `#${r.id} ${r.text}`).join("\n\n");
+    let image: { bytes: Uint8Array } | undefined;
+    const picture = rows.flatMap((r) => r.images)[0];
+    if (picture) {
+      try {
+        image = { bytes: await Bun.file(picture.path).bytes() };
+      } catch (e) {
+        this.log(`#${first.id}: picture not read: ${(e as Error).message}`);
+      }
+    }
+    let started: Awaited<ReturnType<FixOrders["start"]>>;
+    try {
+      started = await orders.start({
+        text: `${words}\n\n${title} · ${first.context.path || "/"}`.slice(0, 20_000),
+        brief: fixMessage(target, rows, history),
+        title: `${todoTitle(first, title)}${rows.length > 1 ? ` (+${rows.length - 1})` : ""}`,
+        ...(first.topicId !== null ? { topicId: first.topicId } : {}),
+        ...(model ? { model } : {}),
+        effort: s.effort,
+        ...(image ? { image } : {}),
+      });
+    } catch (e) {
+      const note = say(lang, "notStarted", { error: (e as Error).message.slice(0, 500) });
+      for (const r of rows) this.store.patch(r.id, { status: "failed", note, ...(e instanceof FixStartError && e.topicId !== null ? { topicId: e.topicId } : {}) });
+      return;
+    }
+    for (const r of rows) this.store.patch(r.id, { status: "fixing", runId: started.runId, runMachine: "", orderId: started.orderId, topicId: started.topicId, note: null });
+    await this.watch(app, rows.map((r) => this.store.get(r.id)!), "", started.runId);
+  }
+
+  /** Wait for the run, then report it on every row and its task, or on its topic in Orders. */
   private async watch(app: string, rows: FeedbackRow[], machine: string, runId: string): Promise<void> {
     const lang = langOf(rows[0]!);
     let end: RunEnd;
@@ -487,7 +578,9 @@ export class FeedbackService {
     }
     for (const r of rows) {
       const it = result.items.find((i) => i.id === r.id)!;
-      const status: Status = it.status === "fixed" && !deployFailed ? "review" : it.status === "needs-person" ? "skipped" : "failed";
+      // Through Orders nothing is accepted: a fix that is made is done, and what is not right is said in its topic.
+      const viaOrder = r.orderId !== null && r.todoId === null;
+      const status: Status = it.status === "fixed" && !deployFailed ? (viaOrder ? "done" : "review") : it.status === "needs-person" ? "skipped" : "failed";
       const head = it.status === "fixed" ? say(lang, "fixed") : it.status === "needs-person" ? say(lang, "needsPerson") : say(lang, "notFixed");
       const proof = verification(lang, result, it.status === "fixed", machine);
       const lines = [head, result.summary, it.note ?? "", proof, ...extra, result.commit ? say(lang, "commit", { commit: result.commit }) : "", `run ${runId}${machine ? ` · ${machine}` : ""}`].filter(Boolean);
@@ -496,6 +589,13 @@ export class FeedbackService {
       if (r.todoId === null || !sink) continue;
       await sink.record(r.todoId, lines.join("\n\n")).catch((e) => this.log(`#${r.id}: record: ${(e as Error).message}`));
       if (status === "review") await sink.status(r.todoId, "review").catch(() => false);
+    }
+    // The topic says what the fix came to: it waits for the person when a request needs one.
+    const topicId = rows.find((r) => r.orderId !== null && r.todoId === null)?.topicId;
+    if (topicId != null && this.opts.orders) {
+      const state = result.items.some((i) => i.status === "needs-person") ? "needs-you" : result.items.every((i) => i.status === "fixed") ? "done" : "failed";
+      const head = say(lang, state === "done" ? "fixedDone" : state === "needs-you" ? "needsPersonDone" : "notFixedDone");
+      this.opts.orders.conclude(topicId, state, [head, result.summary, verification(lang, result, state === "done", machine), ...extra].filter(Boolean).join(" "));
     }
   }
 }

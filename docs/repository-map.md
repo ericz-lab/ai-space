@@ -382,7 +382,7 @@ Chat notifications:
 - `engine.ts` (outbox, workers, retries, dedup, caps)
 - `api.ts` (HTTP routes)
 - `tasks.ts` (scheduler hook)
-- `inbox.ts` (the panel's inbox: threads by app and key, read and done state, what was sent from a thread)
+- `inbox.ts` (the panel's inbox: threads by app and key, read and done state, apps set to alerts only, what was sent from a thread)
 - `reply.ts` (a notification's reply target and actions, their checks, the port a kind of target is handed to; docs/notify.md#replying-from-the-inbox)
 - `testing.ts` (scripted fetch for tests).
 
@@ -775,7 +775,7 @@ The web UI, bundled by Bun's HTML import:
 - `ChatSearch.tsx`, `chat-search.ts` (the chat's search box over every agent's sessions and its marked snippets; docs/sessions.md#search)
 - `Tasks.tsx` (scheduled tasks panel with per-task runtime/tier selection)
 - `Events.tsx` (the bus: catalogue, recent events and their deliveries)
-- `Inbox.tsx` (every app's notifications as threads, read and done)
+- `Inbox.tsx` (every app's notifications as threads, read and done, apps set to alerts only)
 - `InboxThread.tsx` (an opened thread's reply target, its approvals and questions, what was sent and the reply box; the declared actions)
 - `Pages.tsx` (the W-Pages window: frames W-Pages' own view at `/pages/` with the panel's language, scheme and accent)
 - `pages/` (W-Pages' view, the app's DOM page moved: `index.html`, `app.ts`, `threads.ts`, `ui.ts`, `i18n.ts` with its own dictionaries, `styles.css` on Space Tiles; `kinds/<kind>/` each kind's viewer and public page, `shared/` the frames and canvas they share)
@@ -827,7 +827,7 @@ Space Tiles, the built-in apps' stylesheet (docs/ui-kit.md); `src/space/ui-kit.t
 
 The desktop client for macOS, Windows and Linux (docs/electron-desktop.md): Electron, TypeScript and React built by Bun.
 
-The window is the web panel itself (`src/web`, bundled unchanged and served per Space on `aispace-ui://space-<id>/`, its requests answered by the Space through that Space's own cookie session) under a bar with the Space switcher, the Panel tab, and app tabs (WebContentsViews); around it the tray or menu bar icon, inbox notifications, Quick Chat, Quick Order (a screenshot order: `src/main/features/quick-order.ts`, `src/shared/quick-order.ts`, its box `src/renderer/quick-order/`), voice in any app, the floating ball and the desk pet.
+The window is the web panel itself (`src/web`, bundled unchanged and served per Space on `aispace-ui://space-<id>/`, its requests answered by the Space through that Space's own cookie session) under a bar with the Space switcher, the Panel tab, and app tabs (WebContentsViews); around it the tray or menu bar icon, inbox notifications, Quick Chat, Quick Order (a screenshot order: `src/main/features/quick-order.ts`, `src/shared/quick-order.ts`, its box `src/renderer/quick-order/`, its screenshot editor `src/main/shot-editor.ts`, `src/shared/shot-editor.ts`, `src/renderer/shot-editor/`), voice in any app, the floating ball and the desk pet.
 
 - `src/core/` rules that need neither Electron nor a DOM (connections, URLs, checks, catalogue, deep links and the inbox, navigation, the first launch, the floating ball's and the desk pet's geometry, voice, core words)
 - `src/shared/` the client's pure rules, `src/main/` the main process (`proxy.ts` the panel's requests, `spaces.ts` and `session-fetch.ts` the sessions, `monitor.ts` state and live counts, `views.ts` tabs, `local-space.ts` this computer's Space: the Server payload the client carries, checked, installed, upgraded, started, stopped and removed through its own installer and `space`, ownership by `space service info`, no Electron; `first-launch.ts` the first launch, `features/` one file per feature with `ctx.ts` their contract)

@@ -131,6 +131,14 @@
     <string name="hub_done">Done</string>
     <string name="hub_inbox_empty">Nothing has arrived yet.</string>
     <string name="hub_inbox_no_match">Nothing matches this filter.</string>
+    <string name="hub_inbox_focus">New</string>
+    <string name="hub_inbox_caught_up">All caught up</string>
+    <string name="hub_inbox_caught_up_hint">Everything is still under All.</string>
+    <string name="hub_inbox_quiet_on">Alerts only from this app</string>
+    <string name="hub_inbox_quiet_off">Show everything from this app</string>
+    <string name="hub_inbox_quiet_header">Alerts only</string>
+    <string name="hub_inbox_quiet_footer">Only alerts and warnings from these apps reach the inbox.</string>
+    <string name="hub_inbox_quiet_restore">Show everything</string>
     <string name="hub_inbox_summary">%1$d unread · %2$d open</string>
     <string name="hub_reopen">Reopen</string>
     <string name="hub_read_all">Read All</string>
