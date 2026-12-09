@@ -3403,3 +3403,12 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   .orders-settings .orders-member-opts { flex-direction: column; align-items: stretch; }
   .orders-settings label.orders-member-enabled { flex-direction: row; align-items: center; }
 }
+/* Settings → Memory (MemorySettings.tsx): the scope's files, then the one open in the editor. */
+.setcard .memory-meta { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.memory-meta code { font-size: 12px; }
+.setcard .setrow.memory-row { width: 100%; border: 0; background: none; color: inherit; text-align: left; align-items: flex-start; }
+.setcard .setrow.memory-row.on { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.memory-text { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.memory-text b { font-weight: 500; margin-right: 4px; }
+.memory-when { flex: none; }
+.memory-editor .memory-area { width: 100%; min-height: 240px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.5; }
