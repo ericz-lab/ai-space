@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { Fragment, useEffect, useMemo, useRef } from "react";
 import type { SessionView } from "./develop-api.ts";
 import { STATE_GLYPH } from "./develop-rules.ts";
 import type { DevTurn } from "./develop-turns.ts";
@@ -9,6 +9,8 @@ import { AgentTurn, PersonMessage, useNow, useSummary } from "./develop-transcri
 import { useLang } from "./i18n.ts";
 import { StatusGlyph } from "./OrdersBits.tsx";
 import { Loading } from "./States.tsx";
+import { CliMark } from "./develop-panels/CliMark.tsx";
+import { type Stretch, placeStretches } from "./develop-panels/cli-rules.ts";
 
 /**
  * The Develop page's conversation (docs/develop.md#transcript): the session's turns, each the
@@ -58,7 +60,9 @@ function TurnView({ turn, onAnswer, onFork, last }: { turn: DevTurn; onAnswer?: 
   );
 }
 
-export default function DevelopConversation({ session, transcript, runError, queued, onAnswer, onStop, stopping, onOpenFile = noop, onReview = noop, onFork }: {
+const NO_STRETCHES: Stretch[] = [];
+
+export default function DevelopConversation({ session, transcript, runError, queued, onAnswer, onStop, stopping, onOpenFile = noop, onReview = noop, onFork, cliStretches = NO_STRETCHES }: {
   session: SessionView;
   transcript: Transcript;
   /** The newest run's error, when it failed. */
@@ -74,6 +78,8 @@ export default function DevelopConversation({ session, transcript, runError, que
   onReview?: (turnId: string) => void;
   /** A new session on a copy of this conversation (fork from here); absent: not offered. */
   onFork?: () => void;
+  /** Chat or CLI: the stretches spent in the CLI, marked where they fall among the turns. */
+  cliStretches?: Stretch[];
 }) {
   const { t } = useLang();
   const box = useRef<HTMLDivElement>(null);
@@ -90,6 +96,7 @@ export default function DevelopConversation({ session, transcript, runError, que
     if (el && near.current) el.scrollTop = el.scrollHeight;
   }, [size, session.id]);
   const lastReply = live ? -1 : turns.findLastIndex((x) => x.steps.some((s) => s.kind === "text"));
+  const marks = useMemo(() => placeStretches(turns, cliStretches), [turns, cliStretches]);
   return (
     <TranscriptContext.Provider value={actions}>
       <div className="develop-scroll" ref={box} onScroll={(e) => (near.current = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 80)}>
@@ -97,7 +104,13 @@ export default function DevelopConversation({ session, transcript, runError, que
           {session.missing && <p className="develop-err" role="alert">{t("develop.missing", { path: session.cwd })}</p>}
           {history === null && (session.sid || session.forkOf) && <Loading />}
           {!session.sid && !session.forkOf && !live && session.state !== "failed" && <p className="develop-quiet develop-first">{t("develop.first", { path: session.cwd })}</p>}
-          {turns.map((turn, i) => <TurnView key={turn.id} turn={turn} last={i === lastReply && !session.forkOf} {...(session.sid ? { onFork } : {})} />)}
+          {turns.map((turn, i) => (
+            <Fragment key={turn.id}>
+              {marks.before.get(i)?.map((m) => <CliMark key={m.from} stretch={m} />)}
+              <TurnView turn={turn} last={i === lastReply && !session.forkOf} {...(session.sid ? { onFork } : {})} />
+            </Fragment>
+          ))}
+          {marks.after.map((m) => <CliMark key={m.from} stretch={m} />)}
           {session.forkOf && !session.sid && !live && <p className="develop-forked" role="note">{t("develop.t.forked")}</p>}
           {live && (
             <>

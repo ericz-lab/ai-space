@@ -45,7 +45,18 @@ export type SessionView = {
   /** Why it cannot go on now: the Space's budget refused its turn, or a limit stopped its last one. */
   notice: SessionNotice | null;
   // ---- end usage and status
+  // ---- chat or CLI (docs/develop.md#chat-or-cli)
+  cli?: CliView;
+  // ---- end chat or CLI
 };
+
+// ---- chat or CLI (docs/develop.md#chat-or-cli): mirrors src/space/develop/cli.ts
+export type CliUnavailable = "terminal-off" | "no-resume" | "windows" | "no-runtime";
+/** Open now, since when, the runtime, why it cannot open, and the stretches spent there (`to` null while open). */
+export type CliView = { open: boolean; since: string | null; runtime: string | null; unavailable: CliUnavailable | null; stretches: { from: string; to: string | null }[] };
+/** Back to chat: the CLI ends and the chat catches up before this answers. */
+export const closeCli = (id: number) => sendJson<{ session: SessionView }>("POST", `/api/develop/sessions/${id}/cli/close`);
+// ---- end chat or CLI
 
 // ---- usage and status (docs/develop.md#usage-and-status): mirrors src/space/develop/store.ts and status.ts
 

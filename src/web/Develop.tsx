@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { type AgentInfo, getJson } from "./api.ts";
 import { Glyph } from "./ChatToolRow.tsx";
-import { DEVELOPER, type LimitView, type ProjectView, recreateWorktree, watchUrl, type SessionView, type Turn, developerBase, forkSession, loadDevelop, loadRun, patchProject, patchSession, removeProject, startTurn, steerTurn } from "./develop-api.ts";
+import { DEVELOPER, type LimitView, type ProjectView, recreateWorktree, watchUrl, type SessionView, type Turn, closeCli, developerBase, forkSession, loadDevelop, loadRun, patchProject, patchSession, removeProject, startTurn, steerTurn } from "./develop-api.ts";
+import { CliBar, CliPane, CliSwitch, dropCliScreen } from "./develop-panels/Cli.tsx";
 import { isRunning, whereOf } from "./develop-rules.ts";
 import DevelopComposer from "./DevelopComposer.tsx";
 import DevelopConversation from "./DevelopConversation.tsx";
@@ -45,6 +46,9 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   // usage and status: the limit windows, and a search hit to scroll to once its transcript is in
   const [limits, setLimits] = useState<LimitView[]>([]);
   const [hit, setHit] = useState<{ id: number; seq: number } | null>(null);
+  // chat or CLI (docs/develop.md#chat-or-cli): the session this page switched to its CLI, and Back to chat under way
+  const [cliWant, setCliWant] = useState<number | null>(null);
+  const [cliBusy, setCliBusy] = useState(false);
   const confirm = useConfirm();
   const loads = useRef(0);
   // --- B3 panels: what the other regions may ask of the panels (openChanges, openFile, runInTerminal; DevelopPanels.tsx `PanelsApi`).
@@ -95,6 +99,25 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
     return () => void (document.title = withCount(document.title, 0));
   }, [open, waiting]);
   const running = !!session && isRunning(session);
+  // ---- chat or CLI: the CLI holds the conversation while the Space says so, or while this page opens it
+  const cliMode = !!session && (!!session.cli?.open || cliWant === session.id);
+  useEffect(() => {
+    if (session && !cliMode) dropCliScreen(session.id);
+  }, [session?.id, cliMode]);
+  const backToChat = async () => {
+    if (!session) return;
+    setCliBusy(true);
+    try {
+      await closeCli(session.id);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setCliBusy(false);
+      setCliWant(null);
+      void reload();
+    }
+  };
+  // ---- end chat or CLI
   // The transcript (docs/develop.md#transcript): the history and the running turn as turns.
   const run = useDevelopRun(developerBase, session?.runId ?? null, open && running, () => void reload());
   const transcript = useTranscript(session, useDevelopHistory(session, running), run);
@@ -116,13 +139,13 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   }, [session?.id, session?.runId, session?.state]);
   // A queued message goes when the turn it waited for ends.
   useEffect(() => {
-    if (!session || running || session.missing) return;
+    if (!session || running || session.missing || session.cli?.open) return;
     const queue = queues[session.id];
     if (!queue?.length) return;
     setQueues((q) => ({ ...q, [session.id]: [] }));
     const turn = { message: queue.map((x) => x.message).filter(Boolean).join("\n\n"), images: queue.flatMap((x) => x.images).slice(0, 4) };
     void startTurn(session, turn).then(reload, (e: Error) => setErr(e.message));
-  }, [session?.id, running]);
+  }, [session?.id, running, session?.cli?.open]);
   useEffect(() => setStopping(false), [session?.runId, running]);
 
   const send = async (turn: Turn): Promise<string | null> => {
@@ -174,7 +197,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
           onOpenAt={(id, seq) => (openSession(id), setHit(seq === null ? null : { id, seq }))}
         />
         {drawer && <button type="button" className="develop-scrim" aria-label={t("develop.closeDrawer")} onClick={() => setDrawer(false)} />}
-        <main className="develop-main">
+        <main className={`develop-main${cliMode ? " cli-mode" : ""}`}>
           <header className="develop-head">
             <IconButton icon="history" label={t("develop.sessions")} className="develop-drawer-btn" onClick={() => setDrawer(true)} />
             <div className="develop-head-title">
@@ -186,6 +209,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 </span>
               )}
             </div>
+            {session && <CliSwitch session={session} mode={cliMode ? "cli" : "chat"} running={running} busy={cliBusy} onCli={() => setCliWant(session.id)} onChat={() => void backToChat()} />}
             <IconButton icon="rail" label={t(panels ? "develop.panelsClose" : "develop.panelsOpen")} pressed={panels} className="develop-panels-btn" onClick={() => setPanels(!panels)} />
           </header>
           {err && <p className="develop-err develop-top-err" role="alert">{err}</p>}
@@ -204,7 +228,14 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 onReview={(turnId) => panelsApi.openChanges("turn", /^turn:\d+$/.test(turnId) ? Number(turnId.slice(5)) + 1 : undefined)}
                 onOpenFile={(path, line) => panelsApi.openFile(path, line)}
                 onFork={() => void forkSession(session.id).then((d) => (openSession(d.session.id), reload()), (e: Error) => setErr(e.message))}
+                cliStretches={session.cli?.stretches}
               />
+              {/* chat or CLI: the CLI's screen in the conversation's place (a sheet on a phone), a bar in the box's */}
+              {cliMode && <CliPane session={session} start={cliWant === session.id} onEnded={() => (setCliWant((w) => (w === session.id ? null : w)), void reload())} />}
+              {cliMode ? (
+                <CliBar onBack={() => void backToChat()} busy={cliBusy} />
+              ) : (
+                <>
               {/* Develop transcript: what waits for the person, and the pinned to-do list, above the box. */}
               <DevelopWaitingStrip live={transcript.live} />
               <DevelopTodoBar turns={[...(transcript.history ?? []), ...(transcript.live ? [transcript.live] : [])]} running={!!transcript.live} />
@@ -228,6 +259,8 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 }}
                 // ---- end composer ----
               />
+                </>
+              )}
             </>
           ) : (
             <EmptyState className="develop-empty" title={t(projects?.length ? "develop.pick" : "develop.welcome")} hint={t(projects?.length ? "develop.pickHint" : "develop.welcomeHint")} action={projects?.length ? undefined : { label: t("develop.addProject"), onClick: () => setPicking(true) }} />

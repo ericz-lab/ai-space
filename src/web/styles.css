@@ -4194,3 +4194,38 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 @media (prefers-reduced-motion: reduce) { .develop-hit { animation: none; outline: 2px solid var(--focus); } }
 /* ---- end Develop: usage and status ---- */
 /* ======================================== end of Develop ======================================== */
+
+/* ---- Develop: chat or CLI (docs/develop.md#chat-or-cli) ---- */
+.dcli-switch-wrap { position: relative; flex: none; }
+.dcli-switch { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--hairline); border-radius: 999px; background: var(--panel); }
+.dcli-switch button { padding: 3px 12px; border: 0; border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.dcli-switch button.on { background: var(--fill-on); color: var(--text); }
+.dcli-switch button[aria-disabled="true"]:not(.on) { opacity: 0.5; cursor: help; }
+.dcli-switch button:disabled { cursor: default; }
+.dcli-switch button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.dcli-why { position: absolute; z-index: 6; right: 0; top: calc(100% + 6px); width: max-content; max-width: min(320px, 80vw); margin: 0; padding: 8px 10px; border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: var(--solid); box-shadow: var(--shadow); font-size: 12px; color: var(--text); }
+.develop-main.cli-mode .develop-scroll { display: none; }
+.dcli-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--term-bg, #111); }
+.dcli-pane-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--hairline); background: var(--panel); font-size: 12px; color: var(--muted); }
+.dcli-pane-where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dcli-pad { padding: 14px 16px; background: var(--solid); }
+.dcli-pad-x { margin: 0; padding: 6px 16px; background: var(--solid); }
+.dcli-term-box { flex: 1; min-height: 160px; position: relative; }
+.dcli-term-host { position: absolute; inset: 6px 0 0 8px; }
+.dcli-bar { flex: none; display: flex; align-items: center; gap: 12px; margin: 0 16px 14px; padding: 10px 14px; border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: var(--panel); }
+.dcli-bar > div { flex: 1; min-width: 0; }
+.dcli-bar p { margin: 0; }
+.dcli-bar-title { font-weight: 650; }
+.dcli-mark { display: flex; align-items: center; gap: 10px; margin: 14px 0; font-size: 12px; color: var(--muted); }
+.dcli-mark-line { flex: 1; height: 1px; background: var(--hairline); }
+.dcli-mark-text { flex: none; max-width: 80%; text-align: center; }
+.dcli-mark-usage { color: var(--muted); }
+@container develop (max-width: 700px) {
+  .develop-main.cli-mode .develop-scroll { display: block; }
+  .dcli-pane { position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; height: min(78%, 640px); border-radius: 14px 14px 0 0; overflow: hidden; box-shadow: var(--shadow); border-top: 1px solid var(--hairline); }
+  .develop-main.cli-mode .dcli-bar { position: relative; z-index: 4; margin: 0; border-radius: 0; border-width: 1px 0 0; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+  .develop-main.cli-mode .dcli-pane { bottom: var(--dcli-bar-h, 64px); }
+  .dcli-switch button { padding: 3px 9px; }
+  .dcli-bar .develop-quiet { display: none; }
+}
+/* ---- end Develop: chat or CLI ---- */
