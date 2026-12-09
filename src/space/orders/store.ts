@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { GoalStore } from "./goals.ts";
 import { GroupStore } from "./group-store.ts";
 import { ScheduleStore } from "./schedules.ts";
 import { DEFAULT_SETTINGS, EXT, MAX_TOPIC_DAYS, MIN_TOPIC_DAYS, type Order, type OrderVia, type OrdersSettings, type RoutedBy, type Topic, type TopicMode, type TopicState } from "./types.ts";
@@ -93,6 +94,8 @@ export class OrdersStore {
   readonly schedules: ScheduleStore;
   /** The members and messages of groups (orders/group-store.ts); a group itself is an `order_topics` row of kind `group`. */
   readonly groups: GroupStore;
+  /** Topics' goals and their verdicts (orders/goals.ts). */
+  readonly goals: GoalStore;
   private readonly now: () => number;
 
   constructor(
@@ -109,6 +112,7 @@ export class OrdersStore {
     db.exec(IMPORT_INDEXES);
     this.schedules = new ScheduleStore(db, { now: this.now });
     this.groups = new GroupStore(db, { now: this.now });
+    this.goals = new GoalStore(db, { now: this.now });
   }
 
   // ---------------------------------------------------------------- orders

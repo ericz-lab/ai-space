@@ -22,7 +22,7 @@ import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
 import { chatFeatures } from "./space/runtimes/types.ts";
 import { Bus, BusStore, Consumers, SPACE_BUS_SPEC, capabilityCaller, createBusRoutes, isConsumerKey } from "./space/bus/index.ts";
 import { Pages } from "./space/pages/index.ts";
-import { DIRECTOR_ID, GroupService, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createOrdersRoutes, topicReplyPort } from "./space/orders/index.ts";
+import { DIRECTOR_ID, GOAL_TIMEOUT_MS, GroupService, ORDERS_GOAL_TAG, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createOrdersRoutes, topicReplyPort } from "./space/orders/index.ts";
 import { TeamStore } from "./space/team/store.ts";
 import { createTeamRoutes } from "./space/team/api.ts";
 import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
@@ -779,6 +779,17 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     decide: async (prompt, system, signal) => {
       const r = await model.run(SPACE_APP, { prompt, system, model: appModels.resolve(SPACE_APP, ORDERS_TOPIC_TAG).model, mode: "slim", tag: ORDERS_TOPIC_TAG, tools: [], timeoutMs: SORT_TIMEOUT_MS, maxTokens: 300, thinking: 0 }, signal).catch(() => undefined);
       return r?.outcome.ok ? r.outcome.text : undefined;
+    },
+    // A topic's goal check (docs/orders.md#goals): not the person's own call but a loop's, so the Space's daily budget may refuse it.
+    evaluateGoal: async (prompt, system, signal) => {
+      const tagModel = appModels.resolve(SPACE_APP, ORDERS_GOAL_TAG).model;
+      const refusal = model.overBudget(SPACE_APP);
+      if (refusal) {
+        model.recordRefused(SPACE_APP, { tag: ORDERS_GOAL_TAG, model: tagModel, mode: "slim", promptChars: prompt.length }, refusal);
+        return { ok: false, error: refusal.message, budget: true };
+      }
+      const r = await model.run(SPACE_APP, { prompt, system, model: tagModel, mode: "slim", tag: ORDERS_GOAL_TAG, tools: [], timeoutMs: GOAL_TIMEOUT_MS, maxTokens: 300, thinking: 0 }, signal).catch((e: Error) => ({ outcome: { ok: false as const, error: e.message } }));
+      return r.outcome.ok ? { ok: true, text: r.outcome.text } : { ok: false, error: r.outcome.error };
     },
     messages: async (sid, agent) => {
       const [app, name] = [agent.slice(0, agent.indexOf("/")), agent.slice(agent.indexOf("/") + 1)];

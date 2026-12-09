@@ -91,7 +91,7 @@ export function engineerSystemPrompt(home: string, scopeScript?: string): string
   ].join("\n");
 }
 
-const VIA: Record<string, string> = { voice: "spoken", type: "typed", screenshot: "with a screenshot", share: "shared", pick: "picked", paste: "pasted" };
+const VIA: Record<string, string> = { voice: "spoken", type: "typed", screenshot: "with a screenshot", share: "shared", pick: "picked", paste: "pasted", goal: "the goal check, not the person" };
 
 /** One order as it goes into a turn: its label, how and when it came, then the words. */
 export function orderBlock(o: Pick<Order, "id" | "text" | "via" | "createdAt" | "imagePath">): string {
