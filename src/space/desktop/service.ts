@@ -4,7 +4,8 @@ import type { ServerWebSocket } from "bun";
 import type { PassphraseCheck, WsAttachment, WsData } from "../terminal/service.ts";
 import type { DesktopConfig, DesktopMode, SourceKind } from "./config.ts";
 import { type HelperHandle, type HelperOptions, type HostProbe, hostSupported, probeHost, startHelper } from "./helper.ts";
-import { type DesktopPath, HEADER_BYTES, type HostMessage, KIND_PICTURE, KIND_VIDEO, type Quality, type SourceDisplay, type SourceRef, type SourceWindow, type ViewerMessage, encodeFrame } from "./protocol.ts";
+import { type DesktopPath, HEADER_BYTES, type HostMessage, KIND_PICTURE, KIND_VIDEO, type Quality, type SourceDisplay, type SourceRef, type SourceWindow, type ViewerMessage, chunkFrame, encodeFrame } from "./protocol.ts";
+import { MAX_SDP, type UdpEvents, type UdpLink, answerUdp } from "./udp.ts";
 import { HIDDEN_FPS, PICTURES_MAX_WIDTH, RATE_FLOOR_KBPS, type RatePlan, type RateState, budgetOf, plan, qualitiesFor, qualityOf, rateStart, rateStep } from "./rate.ts";
 import { HELPER_APP_NAME } from "./macos.ts";
 import { type ScreenLock, screenLockFor } from "./screen-lock.ts";
@@ -121,6 +122,11 @@ type Session = {
   window: { frames: number; bytes: number };
   stats?: ReturnType<typeof setInterval>;
   ended: boolean;
+  /** What carries the frames now: the session's socket, or the UDP path once its channel opened (docs/desktop.md#the-udp-path). */
+  via: "ws" | "udp";
+  /** The viewer asked for the UDP path (once per session), and the path when it is up or coming up. */
+  udpAsked: boolean;
+  udp?: UdpLink;
 };
 
 export type DesktopServiceOptions = {
@@ -142,6 +148,8 @@ export type DesktopServiceOptions = {
   sweepMs?: number;
   /** How often a session's stats go to the viewer and its bitrate adapts; default STATS_MS. */
   statsMs?: number;
+  /** The UDP path's answerer (tests inject a fake); default `answerUdp` (werift). */
+  udp?: (offerSdp: string, stun: string[], ev: UdpEvents) => Promise<UdpLink>;
   log?: (m: string) => void;
 };
 
@@ -177,6 +185,12 @@ const SWITCH_GAP_MS = 250;
 /** Bounds on the helper's list as it is passed to the viewer. */
 const MAX_DISPLAYS = 16;
 const MAX_WINDOWS = 200;
+/**
+ * On the UDP path a frame unacknowledged this long, or more queued in the data channel than this many
+ * budgets, means the path stalled: the frames go back to the socket (docs/desktop.md#the-udp-path).
+ */
+const UDP_STALL_MS = 2500;
+const UDP_STALL_BUDGETS = 4;
 
 export class DesktopService {
   private probed: HostProbe | undefined;
@@ -330,6 +344,8 @@ export class DesktopService {
       bytes: 0,
       window: { frames: 0, bytes: 0 },
       ended: false,
+      via: "ws",
+      udpAsked: false,
     };
     this.sessions.set(id, s);
     this.byTicket.set(ticket, s);
@@ -542,6 +558,7 @@ export class DesktopService {
         unlocked: s.unlocked,
         ...(sw > 0 && sh > 0 ? { sourceWidth: sw, sourceHeight: sh } : {}),
         ...(at ?? {}),
+        ...(this.opts.config.udp ? { udp: { iceServers: this.opts.config.stun.map((urls) => ({ urls })) } } : {}),
       });
       this.log(`session ${s.id} ready (${e.source}, ${e.width}x${e.height}, ${s.mode})`);
     } else if (e.type === "mode" && (e.mode === "video" || e.mode === "pictures")) {
@@ -592,8 +609,11 @@ export class DesktopService {
     s.bytes += data.byteLength;
     s.window.frames++;
     s.window.bytes += data.byteLength;
+    const bytes = encodeFrame({ kind, key, num, time, data });
     try {
-      s.ws.send(encodeFrame({ kind, key, num, time, data }));
+      if (s.via === "udp" && s.udp) {
+        for (const chunk of chunkFrame(num, bytes)) if (!s.udp.send(chunk)) break;
+      } else s.ws.send(bytes);
     } catch {
       return;
     }
@@ -638,6 +658,9 @@ export class DesktopService {
       case "ping":
         if (s.ws) send(s.ws, { type: "pong" });
         return;
+      case "rtc":
+        this.openUdp(s, msg.sdp);
+        return;
       case "pointer":
       case "wheel":
       case "key":
@@ -681,6 +704,89 @@ export class DesktopService {
         this.end(s, REASON_LOCKED_BY_VIEWER);
         return;
     }
+  }
+
+  /**
+   * The viewer's offer for the UDP path, once per session and only where the host offers the path. The
+   * answer goes back on the socket; the frames move to the data channel when it opens and back to the
+   * socket when it closes or stalls, each time from a keyframe (docs/desktop.md#the-udp-path).
+   */
+  private openUdp(s: Session, sdp: unknown): void {
+    if (!this.opts.config.udp || s.udpAsked || !s.ws || typeof sdp !== "string" || !sdp || sdp.length > MAX_SDP) return;
+    s.udpAsked = true;
+    const answer = this.opts.udp ?? answerUdp;
+    let link: UdpLink | undefined;
+    let opened = false;
+    answer(sdp, this.opts.config.stun, {
+      onOpen: () => {
+        if (s.ended || !link || s.udp !== link) return;
+        opened = true;
+        this.log(`session ${s.id}: video on the UDP path (${link.route() ?? "udp"})`);
+        this.carry(s, "udp");
+      },
+      onClosed: (why) => {
+        if (s.ended || (link && s.udp !== link)) return;
+        s.udp = undefined;
+        if (s.via === "udp") {
+          this.log(`session ${s.id}: back on the socket (${why})`);
+          this.carry(s, "ws", `udp: ${why}`);
+        } else if (!opened && s.ws) {
+          this.log(`session ${s.id}: no UDP path (${why})`);
+          send(s.ws, { type: "via", via: "ws", reason: `udp: ${why}` });
+        }
+      },
+      onText: (text) => {
+        // Only acknowledgements come this way; everything else stays on the socket.
+        if (text.length < 200 && text.includes('"ack"')) this.message(s, text);
+      },
+    })
+      .then((l) => {
+        link = l;
+        if (s.ended || !s.ws) {
+          l.close();
+          return;
+        }
+        s.udp = l;
+        send(s.ws, { type: "rtc", sdp: l.answer });
+      })
+      .catch((e) => {
+        if (s.ended || !s.ws) return;
+        this.log(`session ${s.id}: no UDP path (${(e as Error).message ?? e})`);
+        send(s.ws, { type: "via", via: "ws", reason: "udp: the offer was refused" });
+      });
+  }
+
+  /**
+   * Frames go on `via` from now on. What was in flight on the other path is written off (the next
+   * acknowledgement covers it), and video restarts from a keyframe, so a frame still on its way on the old
+   * path cannot break the decoder's chain.
+   */
+  private carry(s: Session, via: "ws" | "udp", reason?: string): void {
+    if (s.ended || !s.ws) return;
+    s.via = via;
+    s.inflight.clear();
+    s.inflightBytes = 0;
+    // The new path has a delay of its own.
+    s.delayMs = null;
+    s.rate = { ...s.rate, minDelayMs: null };
+    if (s.mode === "video") s.awaitKey = true;
+    s.helper?.send({ type: "keyframe" });
+    send(s.ws, { type: "via", via, ...(reason ? { reason } : {}) });
+    if (via === "ws") {
+      const udp = s.udp;
+      s.udp = undefined;
+      udp?.close();
+    }
+    this.pace(s);
+  }
+
+  /** On the UDP path: an old unacknowledged frame or a growing queue in the channel means it stalled. */
+  private udpStalled(s: Session): void {
+    if (s.via !== "udp" || !s.udp) return;
+    const oldest = s.inflight.values().next().value;
+    const now = this.now();
+    if (oldest && now - oldest[1] > UDP_STALL_MS) this.carry(s, "ws", "udp: stalled");
+    else if (s.udp.buffered() > UDP_STALL_BUDGETS * s.budget) this.carry(s, "ws", "udp: the channel backed up");
   }
 
   private setMode(s: Session, mode: DesktopMode): void {
@@ -758,6 +864,7 @@ export class DesktopService {
 
   private stats(s: Session): void {
     if (s.ended || !s.ws) return;
+    this.udpStalled(s);
     this.pace(s);
     const now = this.now();
     const held = Math.min(1, (s.heldMs + (s.held ? now - (s.heldSince ?? now) : 0)) / (this.opts.statsMs ?? STATS_MS));
@@ -786,6 +893,9 @@ export class DesktopService {
     this.sessions.delete(s.id);
     if (s.ticket) this.byTicket.delete(s.ticket);
     if (s.stats) clearInterval(s.stats);
+    const udp = s.udp;
+    s.udp = undefined;
+    udp?.close();
     s.helper?.kill();
     const ws = s.ws;
     s.ws = undefined;

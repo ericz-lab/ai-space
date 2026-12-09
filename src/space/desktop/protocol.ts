@@ -64,6 +64,8 @@ export type ViewerMessage =
   | { type: "sources" }
   /** Watch another display or one window, by an id from `sources`. */
   | ({ type: "source" } & SourceRef)
+  /** An offer for the UDP path (docs/desktop.md#the-udp-path): the viewer's SDP with its candidates gathered. */
+  | { type: "rtc"; sdp: string }
   | { type: "ping" };
 
 /** Host → viewer. */
@@ -88,7 +90,13 @@ export type HostMessage =
       /** What is captured, by id, when the host offers sources. */
       display?: number;
       window?: number;
+      /** The host offers the video a UDP path: the STUN servers to use, from its configuration. */
+      udp?: { iceServers: { urls: string }[] };
     }
+  /** The host's answer to `rtc`. */
+  | { type: "rtc"; sdp: string }
+  /** What carries the frames from now on; `reason` when the UDP path did not come up or was left. */
+  | { type: "via"; via: "ws" | "udp"; reason?: string }
   /** `reason`: why the host changed the mode by itself (`frames too large for the path`). */
   | { type: "mode"; mode: "video" | "pictures"; reason?: string }
   /** The host's displays and windows: windows only where it offers them; `windowsNeed: "screen"` when listing them needs Screen Recording. */
@@ -119,4 +127,74 @@ export function codecFromAnnexB(data: Uint8Array): string | undefined {
     i += 2;
   }
   return undefined;
+}
+
+/**
+ * On the UDP path (docs/desktop.md#the-udp-path) a frame, as encodeFrame makes it, travels in chunks small
+ * enough for every browser's data channel: 4 bytes frame number, 2 bytes chunk index, 2 bytes chunk count,
+ * then that part of the frame; big-endian.
+ */
+export const CHUNK_HEADER_BYTES = 8;
+export const CHUNK_BYTES = 60_000;
+
+export function chunkFrame(num: number, frame: Uint8Array, max = CHUNK_BYTES): Uint8Array[] {
+  const count = Math.max(1, Math.ceil(frame.byteLength / max));
+  const out: Uint8Array[] = [];
+  for (let i = 0; i < count; i++) {
+    const part = frame.subarray(i * max, Math.min(frame.byteLength, (i + 1) * max));
+    const c = new Uint8Array(CHUNK_HEADER_BYTES + part.byteLength);
+    const v = new DataView(c.buffer);
+    v.setUint32(0, num >>> 0);
+    v.setUint16(4, i);
+    v.setUint16(6, count);
+    c.set(part, CHUNK_HEADER_BYTES);
+    out.push(c);
+  }
+  return out;
+}
+
+/**
+ * Puts chunks back together. Chunks come in order but may be missing (the path drops what it could not
+ * deliver in time): a chunk of a later frame abandons the one being built, and `lost` says how many frames
+ * never arrived whole, so a video decoder knows its reference chain is broken.
+ */
+export class Reassembler {
+  private num = -1;
+  private parts: Uint8Array[] = [];
+  private got = 0;
+  private count = 0;
+  /** The last frame number completed or abandoned. */
+  private last = 0;
+
+  push(chunk: Uint8Array): { frame?: Uint8Array; lost: number } {
+    if (chunk.byteLength < CHUNK_HEADER_BYTES) return { lost: 0 };
+    const v = new DataView(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+    const num = v.getUint32(0);
+    const index = v.getUint16(4);
+    const count = v.getUint16(6);
+    if (num <= this.last || !count || index >= count) return { lost: 0 };
+    let lost = 0;
+    if (num !== this.num) {
+      // Whatever was being built, and every number between, did not make it.
+      lost = num - this.last - 1;
+      this.num = num;
+      this.parts = new Array(count);
+      this.got = 0;
+      this.count = count;
+    }
+    if (count !== this.count || this.parts[index]) return { lost };
+    this.parts[index] = chunk.subarray(CHUNK_HEADER_BYTES);
+    if (++this.got < count) return { lost };
+    this.last = num;
+    this.num = -1;
+    const size = this.parts.reduce((n, p) => n + p.byteLength, 0);
+    const frame = new Uint8Array(size);
+    let off = 0;
+    for (const p of this.parts) {
+      frame.set(p, off);
+      off += p.byteLength;
+    }
+    this.parts = [];
+    return { frame, lost };
+  }
 }

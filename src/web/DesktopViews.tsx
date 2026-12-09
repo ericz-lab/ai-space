@@ -447,6 +447,8 @@ export function DesktopSession(p: SessionProps) {
           info.kbps !== undefined ? fmtRate(info.kbps) : "",
           typeof info.delayMs === "number" ? t("desk.delay", { ms: info.delayMs }) : "",
           where ? t(where) : "",
+          // Which path the frames take, as the host said it; only where the host offered the UDP path.
+          info.via === "udp" ? t("desk.via.udp", { route: info.udpRoute ?? "" }).trim() : info.viaReason ? t("desk.via.wsWhy", { why: info.viaReason }) : "",
         ]
           .filter(Boolean)
           .join(" · ")
