@@ -929,7 +929,7 @@ object HubFormat {
         if (n >= 1e9) return String.format(java.util.Locale.ROOT, "%.2fB", n / 1e9)
         if (n >= 1e6) return String.format(java.util.Locale.ROOT, if (n >= 1e7) "%.1fM" else "%.2fM", n / 1e6)
         if (n >= 1e3) return String.format(java.util.Locale.ROOT, if (n >= 1e4) "%.0fK" else "%.1fK", n / 1e3)
-        return n.toInt().toString()
+        return Nums.whole(n)?.toString() ?: "–"
     }
 
     fun cost(usd: Double?): String {
@@ -941,15 +941,15 @@ object HubFormat {
 
     /** A whole number with the reader's grouping. */
     fun count(n: Double?, lang: String = Lang.current): String {
-        if (n == null) return "–"
-        return NumberFormat.getIntegerInstance(BlockFormat.locale(lang)).format(n.toLong())
+        val whole = Nums.whole(n) ?: return "–"
+        return NumberFormat.getIntegerInstance(BlockFormat.locale(lang)).format(whole)
     }
 
     /** A length of time in at most two units, in the reader's language; under a second in milliseconds. */
     fun duration(ms: Double?, lang: String = Lang.current): String {
-        if (ms == null) return "–"
-        if (ms < 1000) return "${roundHalfAway(Math.max(0.0, ms)).toLong()} ms"
-        var s = roundHalfAway(ms / 1000).toLong()
+        if (ms == null || !ms.isFinite()) return "–"
+        if (ms < 1000) return "${Nums.long(roundHalfAway(Math.max(0.0, ms)), 0)} ms"
+        var s = Nums.long(roundHalfAway(ms / 1000), 0)
         val d = s / 86400
         s %= 86400
         val h = s / 3600

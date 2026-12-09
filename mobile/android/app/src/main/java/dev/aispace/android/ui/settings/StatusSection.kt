@@ -32,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.aispace.android.R
+import dev.aispace.android.core.Nums
 import dev.aispace.android.core.CellState
 import dev.aispace.android.core.CellWord
 import dev.aispace.android.core.HubFormat
@@ -300,7 +301,7 @@ internal fun LazyListScope.speechRows(s: SpeechStatus) {
             val u = s.usage
             val cost = when {
                 u.unpriced == 0L -> HubFormat.cost(u.costUsd)
-                u.costUsd != 0.0 -> "${HubFormat.cost(u.costUsd)} ${stringResource(R.string.status_plus_unpriced, u.unpriced.toInt())}"
+                u.costUsd != 0.0 -> "${HubFormat.cost(u.costUsd)} ${stringResource(R.string.status_plus_unpriced, Nums.int(u.unpriced.toDouble(), 0))}"
                 else -> stringResource(R.string.status_unpriced)
             }
             Notes(

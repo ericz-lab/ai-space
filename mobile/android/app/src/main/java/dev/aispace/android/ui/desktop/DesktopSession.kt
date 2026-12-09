@@ -110,6 +110,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import dev.aispace.android.R
+import dev.aispace.android.core.Nums
 import dev.aispace.android.core.DeskInfo
 import dev.aispace.android.core.DeskKeys
 import dev.aispace.android.core.DeskPointer
@@ -432,7 +433,7 @@ private fun Toolbar(
         Column(Modifier.weight(1f)) {
             Text(name, color = BarText, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             info?.delayMs?.let {
-                Text(stringResource(R.string.desk_delay, Math.round(it).toString()), color = BarMuted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                Text(stringResource(R.string.desk_delay, Nums.text(it)), color = BarMuted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }
         }
         if (store.inputOn) {
@@ -668,7 +669,7 @@ private fun StatsLine(store: DesktopStore, info: DeskInfo) {
     val sw = info.sourceWidth
     val sh = info.sourceHeight
     val scaledFrom = if (sw != null && sh != null && (sw != frameW || sh != frameH)) "$sw×$sh → " else ""
-    val fps = info.drawnFps ?: info.fps?.let { Math.round(it).toInt() }
+    val fps = info.drawnFps ?: Nums.int(info.fps)
     val where = machine?.let { DeskRules.where(it) } ?: if (info.path == "channel") dev.aispace.android.core.DeskWhere.hub else null
     val parts = listOfNotNull(
         if (frameW > 0) "$scaledFrom$frameW×$frameH" else null,
@@ -679,7 +680,7 @@ private fun StatsLine(store: DesktopStore, info: DeskInfo) {
         ).filter { it.isNotEmpty() }.joinToString(" "),
         fps?.let { "$it fps" },
         info.kbps?.let { DeskRules.rate(it) },
-        info.delayMs?.let { stringResource(R.string.desk_delay, Math.round(it).toString()) },
+        info.delayMs?.let { stringResource(R.string.desk_delay, Nums.text(it)) },
         where?.let { whereText(it) },
     )
     Text(

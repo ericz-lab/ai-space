@@ -134,7 +134,7 @@ data class StoreProgress(val app: String, val kind: String, val stage: String, v
         get() {
             val total = total ?: return null
             if (stage != "download" || total <= 0) return null
-            return minOf(100, Math.round((received ?: 0) * 100.0 / total).toInt())
+            return Nums.int((received ?: 0) * 100.0 / total, 0).coerceIn(0, 100)
         }
 
     companion object : JsonReader<StoreProgress> {

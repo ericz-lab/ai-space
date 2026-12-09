@@ -461,8 +461,9 @@ object ServiceControl {
 object StatusWords {
     fun duration(ms: Double, lang: String = Lang.current): String {
         val zh = lang == "zh"
-        if (ms < 1000) return "${Math.max(0L, roundHalfAway(ms).toLong())}${if (zh) " 毫秒" else " ms"}"
-        val s = roundHalfAway(ms / 1000).toLong()
+        if (!ms.isFinite()) return "–"
+        if (ms < 1000) return "${Math.max(0L, Nums.long(roundHalfAway(ms), 0))}${if (zh) " 毫秒" else " ms"}"
+        val s = Nums.long(roundHalfAway(ms / 1000), 0)
         if (s < 60) return if (zh) "$s 秒" else "${s}s"
         val m = s / 60
         if (m < 60) return when {

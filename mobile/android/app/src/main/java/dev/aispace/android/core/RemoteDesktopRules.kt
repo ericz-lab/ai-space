@@ -228,7 +228,7 @@ object DeskRules {
     // ------------------------------------------------------------ numbers
 
     fun rate(kbps: Double): String =
-        if (kbps >= 1000) String.format(java.util.Locale.ROOT, "%.1f Mbit/s", kbps / 1000) else "${Math.round(kbps)} kbit/s"
+        if (!kbps.isFinite()) "–" else if (kbps >= 1000) String.format(java.util.Locale.ROOT, "%.1f Mbit/s", kbps / 1000) else "${Nums.text(kbps)} kbit/s"
 
     /** An encoder element's name as people know it: `x264enc` is x264. */
     fun encoderName(e: String?): String = e?.removeSuffix("enc") ?: ""

@@ -103,6 +103,7 @@ import dev.aispace.android.AppModel
 import dev.aispace.android.BuildConfig
 import dev.aispace.android.HubPage
 import dev.aispace.android.R
+import dev.aispace.android.core.Nums
 import dev.aispace.android.core.Connection
 import dev.aispace.android.core.Lang
 import dev.aispace.android.core.VoiceLanguage
@@ -882,7 +883,7 @@ private fun backupDetail(backup: SpaceBackup): String {
     val parts = ArrayList<String>()
     backup.count?.let { parts += context.resources.getQuantityString(R.plurals.settings_count_snapshots, it, it) }
     backup.lastOk?.let { parts += Times.ago(it) }
-    backup.lastOkBytes?.let { parts += Formatter.formatShortFileSize(context, it.toLong()) }
+    Nums.long(backup.lastOkBytes)?.let { parts += Formatter.formatShortFileSize(context, it) }
     if (backup.state == SpaceBackup.State.failed) backup.lastError?.let { parts += it }
     return parts.joinToString(" · ")
 }
