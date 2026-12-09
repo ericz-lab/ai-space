@@ -216,7 +216,8 @@ describe.skipIf(!backend)("a session in its CLI and back (POSIX pseudo-terminal,
   });
   afterAll(async () => {
     terminal.stop();
-    await server?.stop(true);
+    // Not awaited: under Bun 1.3.0 (CI's) the promise never settles once the server has closed a WebSocket itself.
+    server?.stop(true);
     await removeTemp(root);
   });
 
