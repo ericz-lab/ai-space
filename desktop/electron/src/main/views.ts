@@ -23,13 +23,17 @@ import { type BrowserWindow, type HandlerDetails, nativeImage, type NativeImage,
 import { crashReload } from "../core/navigation.ts";
 import { origin, sameOrigin } from "../core/url.ts";
 import { carrierAction } from "../shared/downloads.ts";
-import { parseTint, readTintProbe, TINT_PROBE_SCRIPT, TINT_WATCH_SCRIPT } from "../shared/tint.ts";
+import { parseTint, readTintProbe, TINT_PROBE_SCRIPT, TINT_WATCH_SCRIPT, type TintFade } from "../shared/tint.ts";
 import { blankProblem, browserUrl, decidePopup, failProblem, GESTURE_MS, type LoadProblem, type PageProbe, popupLogLine, popupSize, PROBE_SCRIPT, type Rect, redirectOrigin, responseProblem, tabNavigation, tabOrigins, viewKey, viewRect } from "../shared/app-view.ts";
 
 /** How long after a load, and between, the tab looks at a page that may show nothing; how long a look waits for the page. */
 const BLANK_LOOK_MS = 4000;
 const BLANK_ANSWER_MS = 3000;
-/** How long a look at a page's colour waits for its answer; how long after an in-page navigation or a change of theme it looks (the page restyles first). */
+/**
+ * How long a look at a page's colour waits for its answer; how long after an in-page navigation or a
+ * change of theme it looks (the page restyles first). A change the page makes by itself is answered
+ * at once by its watch (`watchTint`); these later looks only make sure of it.
+ */
 const TINT_ANSWER_MS = 1500;
 const TINT_SETTLE_MS = 300;
 import type { TabCommand } from "../shared/ipc.ts";
@@ -66,11 +70,14 @@ type Tab = {
    * Its page's colours for the bar (src/shared/tint.ts): the `theme-color` meta (Electron's event, or
    * the look), the page's own background (the look), and the one the bar takes (`meta`, else `page`).
    * `docs` counts the documents shown, so a look answered for one gone is dropped; `looks` orders them.
-   * `watching` is the document whose watch for a change of colours (`watchTint`) is armed or settling.
+   * `watching` is the document whose watch for a change of colours (`watchTint`) is armed or answering;
+   * `fade` how the page is fading to `page` (the bar fades with it); `settle` the later looks after a change.
    */
   meta?: string | null;
   page?: string | null;
   tint?: string;
+  fade?: TintFade;
+  settle?: ReturnType<typeof setTimeout>[];
   docs?: number;
   looks?: number;
   watching?: number;
@@ -166,7 +173,7 @@ export class Views {
   private viewOf(t: Tab): TabView {
     const h = this.alive(t) ? t.view.webContents.navigationHistory : undefined;
     const at = this.alive(t) ? t.view.webContents.getURL() || t.home : t.home;
-    return { id: t.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), url: at, loading: t.loading, canGoBack: !!h?.canGoBack(), canGoForward: !!h?.canGoForward(), problem: t.problem, ...(t.tint ? { tint: t.tint } : {}) };
+    return { id: t.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), url: at, loading: t.loading, canGoBack: !!h?.canGoBack(), canGoForward: !!h?.canGoForward(), problem: t.problem, ...(t.tint ? { tint: t.tint } : {}), ...(t.tint && t.fade ? { tintFade: t.fade } : {}) };
   }
 
   /** A Space's page tab by id. */
@@ -303,6 +310,13 @@ export class Views {
     this.o.onChange();
   }
 
+  /** The tab whose view is on screen, in front or leaving (state.ts `onScreen`). */
+  get onScreen(): string | null {
+    if (!this.attached) return null;
+    for (const list of this.tabs.values()) for (const t of list) if (t.view === this.attached) return t.id;
+    return null;
+  }
+
   /** A tab's view is in front, over the window's page (the panel under it may be hidden then). */
   get covering(): boolean {
     return !!this.attached && !this.leaving;
@@ -401,14 +415,20 @@ export class Views {
 
   /**
    * The colour the bar takes for a tab (src/shared/tint.ts, docs/electron-desktop.md#the-bar-follows-the-app):
-   * its page's `theme-color`, else its background; the window is told only when it changes.
+   * its page's `theme-color`, else its background, with the page's fade when the background is fading
+   * to it; the window is told only when either changes. Answers whether the colour changed.
    */
-  private setTint(tab: Tab, part: { meta?: string | null; page?: string | null }): void {
-    Object.assign(tab, part);
+  private setTint(tab: Tab, part: { meta?: string | null; page?: string | null; fade?: TintFade | null }): boolean {
+    if ("meta" in part) tab.meta = part.meta;
+    if ("page" in part) tab.page = part.page;
     const next = tab.meta ?? tab.page ?? undefined;
-    if (next === tab.tint) return;
+    const fade = next && !tab.meta && part.fade ? part.fade : undefined;
+    const moved = next !== tab.tint;
+    if (!moved && fade?.ms === tab.fade?.ms && fade?.ease === tab.fade?.ease) return false;
     tab.tint = next;
+    tab.fade = fade;
     this.o.onChange();
+    return moved;
   }
 
   /** A look at a tab's page for its colours (`TINT_PROBE_SCRIPT`): cheap, never throws, an answer for a document gone or an older look dropped. */
@@ -428,29 +448,34 @@ export class Views {
 
   /**
    * Waits for the tab's page to change its colours by itself, with no navigation (`TINT_WATCH_SCRIPT`:
-   * an app's own light/dark switch), then looks at it once it has restyled and again in case it
-   * fades, and waits again after the second look: so a page that mutates its root without pause
-   * costs one cycle every `TINT_SETTLE_MS * 4`, never a hot loop. One watch per tab and document; an
-   * answer for a document gone is dropped (the next document's `dom-ready` arms its own), and a watch
-   * that fails is not retried until then.
+   * an app's own light/dark switch). The watch answers with a look the page took in the frame that
+   * shows the change, and the bar takes it at once, so it turns with the page; two later looks
+   * (`TINT_SETTLE_MS` and four times that) make sure of the colour in case the page goes on
+   * restyling. Then it waits again: at once when the colour changed (a second click on the page's
+   * switch is followed as fast), else `TINT_SETTLE_MS` later, so a page that mutates its root without
+   * pause, its colour the same, costs one look in that time, never a hot loop. One watch per tab and
+   * document; an answer for a document gone is dropped (the next document's `dom-ready` arms its
+   * own), and a watch that fails is not retried until then.
    */
   private watchTint(tab: Tab): void {
     if (tab.id === SIGNIN_TAB || !this.alive(tab)) return;
     const doc = tab.docs ?? 0;
     if (tab.watching === doc) return;
     tab.watching = doc;
-    const same = () => this.alive(tab) && (tab.docs ?? 0) === doc && tab.watching === doc;
+    const here = () => this.alive(tab) && (tab.docs ?? 0) === doc;
+    const same = () => here() && tab.watching === doc;
     tab.view.webContents.executeJavaScript(TINT_WATCH_SCRIPT).then(
-      (changed) => {
+      (answer) => {
         if (!same()) return;
-        if (changed !== true) return void (tab.watching = undefined);
-        setTimeout(() => void (same() && this.lookTint(tab)), TINT_SETTLE_MS);
-        setTimeout(() => {
-          if (!same()) return;
-          void this.lookTint(tab);
-          tab.watching = undefined;
-          this.watchTint(tab);
-        }, TINT_SETTLE_MS * 4);
+        tab.watching = undefined;
+        if (!Array.isArray(answer)) return;
+        // Newer than any look still on its way: that one is dropped.
+        tab.looks = (tab.looks ?? 0) + 1;
+        const moved = this.setTint(tab, readTintProbe(answer));
+        for (const t of tab.settle ?? []) clearTimeout(t);
+        tab.settle = [TINT_SETTLE_MS, TINT_SETTLE_MS * 4].map((ms) => setTimeout(() => void (here() && this.lookTint(tab)), ms));
+        if (moved) this.watchTint(tab);
+        else setTimeout(() => void (here() && this.watchTint(tab)), TINT_SETTLE_MS);
       },
       () => {
         if (same()) tab.watching = undefined;

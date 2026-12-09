@@ -810,7 +810,7 @@ The window is the web panel itself (`src/web`, bundled unchanged and served per 
 - `src/core/` rules that need neither Electron nor a DOM (connections, URLs, checks, catalogue, deep links and the inbox, navigation, the first launch, the floating ball's and the desk pet's geometry, voice, core words; once the native Linux client's)
 - `src/shared/` the client's pure rules, `src/main/` the main process (`proxy.ts` the panel's requests, `spaces.ts` and `session-fetch.ts` the sessions, `monitor.ts` state and live counts, `views.ts` tabs, `local-space.ts` this computer's Space: the Server payload the client carries, checked, installed, upgraded, started, stopped and removed through its own installer and `space`, ownership by `space service info`, no Electron; `first-launch.ts` the first launch, `features/` one file per feature with `ctx.ts` their contract)
 - `src/preload/`, `src/renderer/` (the window's page, `routes.tsx`)
-- `dev/` (`fake-space.ts`, `screenshots.ts` with driven flows, `flicker.ts` every change of page recorded frame by frame, `stub-payload.ts` a stand-in Server payload that installs nothing).
+- `dev/` (`fake-space.ts`, `screenshots.ts` with driven flows, `flicker.ts` every change of page recorded frame by frame, `bar-tint.ts` the bar recorded with the page while an app turns its theme, `stub-payload.ts` a stand-in Server payload that installs nothing).
 
 Each package carries the Server for its system and CPU in `resources/space/` (`package.ts`, docs/electron-desktop.md#this-computers-space).
 

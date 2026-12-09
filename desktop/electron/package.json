@@ -19,6 +19,7 @@
     "voice": "bun dev/voice-drive.ts",
     "desktop-selftest": "bun dev/desktop-selftest.ts",
     "flicker": "bun dev/flicker.ts",
+    "bar-tint": "bun dev/bar-tint.ts",
     "ball-flicker": "bun dev/ball-flicker.ts",
     "portal-check": "bun dev/portal-check.ts"
   },

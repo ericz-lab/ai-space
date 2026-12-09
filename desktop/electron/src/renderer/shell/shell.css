@@ -24,8 +24,12 @@ input, textarea, select, .dk-tail { user-select: text; -webkit-user-select: text
    content reads are set for that ground, dark ink on a light one and light ink on a dark one. The
    downloads notice sits in the bar on the panel's own card, so it keeps the panel's tokens. */
 :root { --dk-panel-text: var(--text); --dk-panel-muted: var(--muted); --dk-panel-faint: var(--faint); --dk-panel-hairline: var(--hairline); --dk-panel-solid: var(--solid); --dk-panel-shadow: var(--shadow-color); }
-.dk-bar { transition: background-color 0.15s ease, border-color 0.15s ease; }
-@media (prefers-reduced-motion: reduce) { .dk-bar { transition: none; } }
+/* No fade of its own: the bar turns in the same frame as the page under it (a tab shown, a page's
+   own light/dark switch). Only when the page fades its background does the bar fade with it, for
+   the time the page's fade has left and with its easing (--dk-tint-fade, --dk-tint-ease, set by
+   TopBar.tsx from the page's look). */
+.dk-bar[data-tint] { transition: background-color var(--dk-tint-fade, 0s) var(--dk-tint-ease, ease); }
+@media (prefers-reduced-motion: reduce) { .dk-bar[data-tint] { transition: none; } }
 .dk-bar[data-tint] { background: var(--dk-tint); }
 .dk-bar[data-tint="light"] {
   --text: #14161a; --muted: rgba(20, 22, 26, 0.62); --faint: rgba(20, 22, 26, 0.4); --hairline: rgba(20, 22, 26, 0.12);

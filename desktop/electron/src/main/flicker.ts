@@ -44,8 +44,8 @@ const WIDTH = 192;
 
 type Recorder = { take: (from: number) => Promise<Frame[]>; stop: () => void; size: { width: number; height: number } };
 
-/** The window's composited frames from now on, scaled to WIDTH, the bar cut off. */
-async function record(win: BrowserWindow, barPts: number): Promise<Recorder> {
+/** The window's composited frames from now on, scaled to WIDTH, the bar cut off (`barPts` 0: only the top row; src/main/bar-tint.ts). */
+export async function record(win: BrowserWindow, barPts: number): Promise<Recorder> {
   const ses = session.fromPartition("flicker-recorder");
   ses.setPermissionRequestHandler((_wc, _p, cb) => cb(true));
   ses.setPermissionCheckHandler(() => true);

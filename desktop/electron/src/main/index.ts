@@ -30,6 +30,7 @@ import { type DownloadsView, EMPTY_DOWNLOADS } from "../shared/downloads.ts";
 import { AppTray } from "./tray.ts";
 import { trayModel } from "./tray-menu.ts";
 import type { ClientState } from "../shared/state.ts";
+import { driveBarTint } from "./bar-tint.ts";
 import { Connections } from "./connections.ts";
 import type { Command, Ctx, PanelCommand } from "./ctx.ts";
 import { FEATURES } from "./features/index.ts";
@@ -163,6 +164,7 @@ const hub = new StateHub({
   firstLaunch: { phase: "looking" },
   panelEpoch: {},
   covered: false,
+  onScreen: null,
   window: { fullScreen: flags.fullScreenLayout, maximized: false, zoom: flags.zoom ?? 1 },
   features: {},
 });
@@ -228,7 +230,7 @@ function publish(): void {
     status[sp.conn.id] = sp.monitor.status;
     live[sp.conn.id] = sp.monitor.live;
   }
-  hub.set({ lang: lang(), dark: nativeTheme.shouldUseDarkColors, settings, connections: conns, selected, status, live, tabs: views.list(selected), route: s.route, covered: views.covering });
+  hub.set({ lang: lang(), dark: nativeTheme.shouldUseDarkColors, settings, connections: conns, selected, status, live, tabs: views.list(selected), route: s.route, covered: views.covering, onScreen: views.onScreen });
   const n = totalUnread(spaces.all().map((sp) => (sp.monitor.status.kind === "ready" ? sp.monitor.live : undefined)));
   if (!quiet) app.setBadgeCount(n);
   rebuildMenu();
@@ -1761,6 +1763,26 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     );
     if (process.env.AI_SPACE_FLICKER_JSON) await writeFile(process.env.AI_SPACE_FLICKER_JSON, JSON.stringify(r.transitions.map((t) => ({ label: t.label, flashes: t.flashes, settledMs: t.settledMs, frames: t.frames.map((f) => `${Math.round(f.t)}:${f.verdict}:${f.dPrev.toFixed(1)}/${f.dFinal.toFixed(1)}/${f.flatness.toFixed(1)}`) }))));
     return { ok: r.ok, detail: r.detail };
+  }
+  if (name === "bar-tint") {
+    // How far the bar is behind an app that changes its own colours, frame by frame (src/main/bar-tint.ts).
+    const open = (ref: string) => {
+      const entry = sp.monitor.apps.find((a) => a.ref === ref);
+      if (entry) perform(openEntry(entry, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
+    };
+    return driveBarTint({
+      win: win!,
+      tabs: () => views.list(selected),
+      tabWc: (id) => views.tab(sp.conn.id, id)?.view.webContents,
+      openApp: open,
+      go,
+      appearance: async (mode) => {
+        // As the system's own theme turning would (a --theme flag holds the client's theme otherwise).
+        nativeTheme.themeSource = mode;
+        await ctx.settings.set({ appearance: mode });
+      },
+      log: say,
+    });
   }
   if (name === "screens") {
     // The Panel tab and the panel's row: the library left of home, then the screens. The menu's
