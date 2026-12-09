@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A widget card's views, pages, copy and write-back actions (src/web/messages.ts widget.*). -->
+<resources>
+    <string name="widget_copy">复制</string>
+    <string name="widget_copied">已复制</string>
+    <string name="widget_refresh">立即刷新</string>
+    <string name="widget_refreshing">正在刷新…</string>
+    <string name="widget_outdated">数据已过期 · %1$s</string>
+    <string name="widget_views">视图</string>
+    <string name="widget_pages">分页</string>
+    <string name="widget_page">第 %1$d 页，共 %2$d 页</string>
+    <string name="widget_page_next">下一页</string>
+    <string name="widget_page_previous">上一页</string>
+    <string name="widget_action_failed">失败：%1$s</string>
+    <string name="widget_send">发送</string>
+    <string name="widget_cancel">取消</string>
+</resources>

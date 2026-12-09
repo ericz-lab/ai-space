@@ -535,6 +535,7 @@ private fun PageRow(env: HomeEnv, item: PageItem, columns: Int) {
                 icons = env.icons,
                 open = { link -> env.open(link, entry) },
                 onLongPress = { menu = true },
+                writes = remember(env.loader) { WidgetWrites(env.model.widgetViews) { w, what, action, value -> env.loader.postWidget(w, what, action, value) } },
                 menu = { EntryMenu(env, entry, item.screen, expanded = menu, onDismiss = { menu = false }) },
             )
         }

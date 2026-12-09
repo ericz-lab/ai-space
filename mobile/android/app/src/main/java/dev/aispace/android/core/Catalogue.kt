@@ -76,7 +76,47 @@ data class CatalogWidget(
     val asOf: String? = null,
     val staleAfterMs: Double? = null,
     val error: String? = null,
+    /** Read-only switches between sets of blocks (2 to 4); see [cardViews]. */
+    val views: List<WidgetViewDef>? = null,
+    /** The card's own write-back controls; see [cardActions]. */
+    val actions: List<WidgetAction>? = null,
+    /** The stepless layout's frame the operator gave the card; absent = drawn from `size`. */
+    val frame: WidgetFrame? = null,
 ) {
+    /** The card's views when it has at least two usable ones (2 to 4, unique ids), else null. */
+    val cardViews: List<WidgetViewDef>?
+        get() {
+            if (ok == false) return null
+            val unique = views.orEmpty().distinctBy { it.id }.take(WidgetAction.MAX_VIEWS)
+            return if (unique.size >= 2) unique else null
+        }
+
+    /** The card's own controls (at most three, one `input`), for a widget of this Space only: a peer's has none. */
+    val cardActions: List<WidgetAction>
+        get() {
+            if (ok == false || peer != null) return emptyList()
+            val out = ArrayList<WidgetAction>()
+            var input = false
+            for (a in actions.orEmpty()) {
+                if (!a.kind.onCard || out.size >= WidgetAction.MAX_CARD_ACTIONS || out.any { it.id == a.id }) continue
+                if (a.kind == WidgetAction.Kind.input) {
+                    if (input) continue
+                    input = true
+                }
+                out.add(a)
+            }
+            return out
+        }
+
+    /** Every action id the payload declares, card and blocks, in every view: only these are sent. */
+    val declaredActions: Set<String>
+        get() {
+            if (peer != null) return emptySet()
+            val ids = cardActions.map { it.id }.toMutableSet()
+            for (b in blocks.orEmpty() + cardViews.orEmpty().flatMap { it.blocks }) b.action?.let { ids.add(it.id) }
+            return ids
+        }
+
     data class Item(val text: String, val url: String? = null, val time: String? = null) {
         companion object : JsonReader<Item> {
             override fun from(o: JSONObject): Item? {
@@ -107,6 +147,9 @@ data class CatalogWidget(
                 asOf = o.str("asOf"),
                 staleAfterMs = o.dbl("staleAfterMs"),
                 error = o.str("error"),
+                views = o.arr("views")?.let { Json.lossy(it, WidgetViewDef) },
+                actions = o.arr("actions")?.let { Json.lossy(it, WidgetAction) },
+                frame = o.obj("frame")?.let { WidgetFrame.from(it) },
             )
         }
     }

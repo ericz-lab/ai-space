@@ -144,6 +144,12 @@ class AppModel(private val context: Context) {
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val prefs: SharedPreferences = context.getSharedPreferences("app", Context.MODE_PRIVATE)
 
+    /** The view the reader last chose on each widget card, on this device (the panel's `panel-widget-views`). */
+    val widgetViews = dev.aispace.android.core.WidgetViewChoice(
+        { prefs.getString(dev.aispace.android.core.WidgetViewChoice.KEY, null) },
+        { prefs.edit().putString(dev.aispace.android.core.WidgetViewChoice.KEY, it).apply() },
+    )
+
     val store = ConnectionStore(AppPaths.connections)
     val screens = ScreenStore(AppPaths.screens)
     private val cache = CatalogueCache(AppPaths.caches)

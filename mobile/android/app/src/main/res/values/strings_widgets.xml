@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A widget card's views, pages, copy and write-back actions (src/web/messages.ts widget.*). -->
+<resources>
+    <string name="widget_copy">Copy</string>
+    <string name="widget_copied">Copied</string>
+    <string name="widget_refresh">Refresh now</string>
+    <string name="widget_refreshing">Refreshing…</string>
+    <string name="widget_outdated">Out of date · %1$s</string>
+    <string name="widget_views">Views</string>
+    <string name="widget_pages">Pages</string>
+    <string name="widget_page">Page %1$d of %2$d</string>
+    <string name="widget_page_next">Next page</string>
+    <string name="widget_page_previous">Previous page</string>
+    <string name="widget_action_failed">Failed: %1$s</string>
+    <string name="widget_send">Send</string>
+    <string name="widget_cancel">Cancel</string>
+</resources>
