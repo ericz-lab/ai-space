@@ -96,7 +96,8 @@ describe("gh's answers", () => {
     expect(classify({ code: 1, out: "", err: "HTTP 502: Bad Gateway" })).toEqual({ lookup: "error", error: "HTTP 502: Bad Gateway" });
   });
 
-  test("the real runner: a script named gh on PATH, and no gh at all", async () => {
+  // The script on PATH is a shell script, which Windows does not run.
+  test.skipIf(process.platform === "win32")("the real runner: a script named gh on PATH, and no gh at all", async () => {
     const dir = await mkdtemp(join(tmpdir(), "space-gh-"));
     const saved = process.env.PATH;
     try {

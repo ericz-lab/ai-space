@@ -221,7 +221,10 @@ describe("the prompts", () => {
   });
 });
 
-describe("a topic from an issue", () => {
+// The stand-in gh is a shell script, which Windows does not run.
+const WINDOWS = process.platform === "win32";
+
+describe.skipIf(WINDOWS)("a topic from an issue", () => {
   test("opens a new topic in plan mode with the issue kept and shown; the turn gets the fenced text", async () => {
     const gh = standInGh();
     gh.view(12);
@@ -306,7 +309,7 @@ describe("a topic from an issue", () => {
   });
 });
 
-describe("the watcher", () => {
+describe.skipIf(WINDOWS)("the watcher", () => {
   test("off until a repository is added: a tick runs no gh", async () => {
     const gh = standInGh();
     const h = harness(gh);

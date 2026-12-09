@@ -8,8 +8,8 @@ const tmp = () => mkdtemp(join(tmpdir(), "memory-"));
 
 test("a scope's directory: the workspace's memory/, an app's beside its data, none for none", () => {
   const ws = { home: "/w", data: "/w/data" };
-  expect(memoryDir(ws, scopeOf("notes", "shared")!)).toBe("/w/memory");
-  expect(memoryDir(ws, scopeOf("notes", "app")!)).toBe("/w/data/notes/memory");
+  expect(memoryDir(ws, scopeOf("notes", "shared")!)).toBe(join("/w", "memory"));
+  expect(memoryDir(ws, scopeOf("notes", "app")!)).toBe(join("/w/data", "notes", "memory"));
   expect(scopeOf("notes", "none")).toBeNull();
 });
 

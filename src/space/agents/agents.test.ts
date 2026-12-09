@@ -129,7 +129,8 @@ describe("agents api", () => {
     const ev = await events(await post("/api/agents/space/assistant/chat", { message: "hi" }));
     const text = String((ev[1] as { message: { content: { text: string }[] } }).message.content[0]!.text);
     expect(text).toContain(`cwd=${home}`);
-    expect(text).toContain("--add-dir --allowedTools --extra");
+    // The Edit rule is written for a POSIX path only (runtimes/claude-live.ts addDirArgs).
+    expect(text).toContain(process.platform === "win32" ? "--add-dir --extra" : "--add-dir --allowedTools --extra");
     expect(text).toContain("--model");
   });
 

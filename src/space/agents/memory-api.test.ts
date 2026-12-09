@@ -95,7 +95,8 @@ console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
     const shared = join(f.home, "memory");
     const helper = await turn("notes/helper");
     expect(helper.addDir).toBe(shared);
-    expect(helper.tools).toBe(`Edit(/${shared}/**)`);
+    // The Edit rule is written for a POSIX path only (runtimes/claude-live.ts addDirArgs).
+    expect(helper.tools).toBe(process.platform === "win32" ? null : `Edit(/${shared}/**)`);
     expect(helper.memory).toContain(`the directory ${shared}`);
     expect(helper.memory).toContain("- [Zh](prefers-zh.md) — answer in Chinese");
     const own = await turn("notes/librarian");

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { resolve } from "node:path";
 import { runCli } from "./testing.ts";
 import { EXIT } from "./types.ts";
 
@@ -29,7 +30,7 @@ describe("space worktree", () => {
     expect(r.calls[0]).toMatchObject({ method: "POST", url: "http://127.0.0.1:8711/api/worktrees", headers: { authorization: "Bearer srt_turn" }, body: { repo: "notes", name: "fix-button", base: "origin/main" } });
     expect(r.out).toEqual(["/ws/app-src/notes-fix-button", "Worktree #4: branch fix-button from origin/main at 0123456 (fetched now); topic #7, delegation #3. Work, check and commit there; `space worktree rm 4` when done."]);
     const rel = await runCli(["worktree", "add", "./platform"], (t) => t.scripted.reply({ status: 201, body: { ok: true, worktree, fetched: false, warning: "git fetch origin failed (x)" } }), { env, cwd: "/home/u/code" });
-    expect(rel.calls[0]!.body).toEqual({ repo: "/home/u/code/platform" });
+    expect(rel.calls[0]!.body).toEqual({ repo: resolve("/home/u/code", "platform") });
     expect(rel.err).toEqual(["space: git fetch origin failed (x)"]);
   });
 

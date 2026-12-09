@@ -82,7 +82,8 @@ export class ModelBudgets {
   /** Set (or replace) a budget. Throws with the reason when the limits or the zone are not valid. */
   set(app: string | undefined, limits: BudgetLimits, timezone: string): Budget {
     checkLimits(limits);
-    if (!isTimezone(timezone)) throw new Error(`timezone must be an IANA zone such as Asia/Seoul or UTC, not ${JSON.stringify(timezone)}`);
+    // An abbreviation (CST, EST) names no one zone, and only some systems know it: a budget takes a region zone or UTC.
+    if (!isTimezone(timezone) || !(timezone === "UTC" || timezone.includes("/"))) throw new Error(`timezone must be an IANA zone such as Asia/Seoul or UTC, not ${JSON.stringify(timezone)}`);
     this.db
       .query("INSERT INTO model_budgets (scope, tokens, cost_usd, timezone, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(scope) DO UPDATE SET tokens = excluded.tokens, cost_usd = excluded.cost_usd, timezone = excluded.timezone, updated_at = excluded.updated_at")
       .run(app ?? SPACE, limits.tokens ?? null, limits.costUsd ?? null, timezone, this.now());
