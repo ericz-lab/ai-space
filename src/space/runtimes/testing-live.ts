@@ -19,7 +19,18 @@
  *                        the turn; then, by itself, an empty turn and `n` turns answering reports
  *                        (`woke <i>`), the last one after the job ended
  *   `fixture:<path>`     plays a recorded stdout (one event per line) instead of answering
+ *
+ * Claude only, for the Develop page's checkpoints and rewind (docs/develop.md#checkpoints-and-rewind):
+ *   `write:<path>=<text>` writes the file (relative to the working directory) as a Write tool call
+ *   `rm:<path>`           removes it, as a Bash call
+ *   with FAKE_LIVE_TRANSCRIPT=1 it keeps a transcript as Claude Code does (`~/.claude/projects/…`,
+ *   a uuid and a timestamp per line); a fork copies the original's, up to `--resume-session-at`
+ *   when given, so a rewound conversation goes on from the earlier message
  */
+import { mkdirSync, appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { claudeTranscriptPath } from "./transcripts.ts";
 
 export function fakeLiveBin(which: "claude" | "codex"): string[] {
   return [process.execPath, import.meta.path, which];
@@ -57,6 +68,25 @@ async function claude(args: string[]): Promise<void> {
   let model = args.includes("--model") ? args[args.indexOf("--model") + 1]! : "default";
   let mode = args[args.indexOf("--permission-mode") + 1]!;
   const effort = args.includes("--effort") ? args[args.indexOf("--effort") + 1]! : "default";
+  // A transcript as Claude Code keeps one, when asked; a fork starts from a copy of the original's.
+  const keep = process.env.FAKE_LIVE_TRANSCRIPT === "1";
+  const file = keep ? claudeTranscriptPath(process.cwd(), sid, homedir()) : "";
+  let lastUuid: string | null = null;
+  if (keep && resumed && sid !== resumed && !existsSync(file)) {
+    const at = args.includes("--resume-session-at") ? args[args.indexOf("--resume-session-at") + 1]! : null;
+    const from = claudeTranscriptPath(process.cwd(), resumed, homedir());
+    const lines = existsSync(from) ? readFileSync(from, "utf8").split("\n").filter(Boolean) : [];
+    const end = at ? lines.findIndex((l) => (JSON.parse(l) as Json).uuid === at) : lines.length - 1;
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, lines.slice(0, end + 1).map((l) => `${l}\n`).join(""));
+  }
+  const log = (line: Json) => {
+    if (!keep) return;
+    const uuid = crypto.randomUUID();
+    mkdirSync(dirname(file), { recursive: true });
+    appendFileSync(file, `${JSON.stringify({ ...line, uuid, parentUuid: lastUuid, sessionId: sid, timestamp: new Date().toISOString(), isSidechain: false })}\n`);
+    lastUuid = uuid;
+  };
   // The running turn: what it waits for next.
   let turn: { waiting: "approval" | "question" | "steer" | null; command?: string } | null = null;
   // The result carries the turn's last words, as the CLI's does.
@@ -64,6 +94,7 @@ async function claude(args: string[]): Promise<void> {
   const text = (t: string) => {
     lastSaid = t;
     out({ type: "assistant", message: { content: [{ type: "text", text: t }] }, session_id: sid });
+    log({ type: "assistant", message: { role: "assistant", model: model === "default" ? "stand-in" : model, content: [{ type: "text", text: t }] } });
   };
   const result = (isError = false) => {
     out({ type: "result", subtype: isError ? "error_during_execution" : "success", is_error: isError, result: isError ? "" : lastSaid || "ok", session_id: sid });
@@ -119,9 +150,30 @@ async function claude(args: string[]): Promise<void> {
       continue;
     }
     out({ type: "system", subtype: "init", session_id: sid, model, permissionMode: mode });
+    log({ type: "user", message: { role: "user", content: said } });
     // What the message asks for is its last line: a message under a header line (an order's) asks too.
     const asks = said.slice(said.lastIndexOf("\n") + 1).replace(/( \[image\])+$/, "");
-    if (asks.startsWith("approve:")) {
+    if (asks.startsWith("write:") || asks.startsWith("rm:")) {
+      // A file written or removed in the working directory, as the agent's tools would.
+      turn = { waiting: null };
+      const write = asks.startsWith("write:");
+      const spec = asks.slice(write ? "write:".length : "rm:".length);
+      const [path, body] = write ? [spec.slice(0, spec.indexOf("=")), spec.slice(spec.indexOf("=") + 1)] : [spec, ""];
+      const input = write ? { file_path: join(process.cwd(), path), content: `${body}\n` } : { command: `rm ${path}` };
+      const id = `tool-${crypto.randomUUID().slice(0, 8)}`;
+      const use = { type: "assistant", message: { content: [{ type: "tool_use", id, name: write ? "Write" : "Bash", input }] }, session_id: sid };
+      out(use);
+      log({ ...use, message: { role: "assistant", model: "stand-in", ...use.message } });
+      if (write) {
+        mkdirSync(dirname(join(process.cwd(), path)), { recursive: true });
+        writeFileSync(join(process.cwd(), path), `${body}\n`);
+      } else rmSync(join(process.cwd(), path), { force: true });
+      const done = { type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: write ? `wrote ${path}` : "" }] }, session_id: sid };
+      out(done);
+      log({ ...done, message: { role: "user", ...done.message } });
+      text(write ? `wrote ${path}` : `removed ${path}`);
+      result();
+    } else if (asks.startsWith("approve:")) {
       const command = asks.slice("approve:".length);
       turn = { waiting: "approval", command };
       out({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool-1", name: "Bash", input: { command } }] }, session_id: sid });
