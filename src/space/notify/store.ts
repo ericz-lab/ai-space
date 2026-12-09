@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { readActions, readTarget } from "./reply.ts";
 import { type Delivery, type DeliveryStatus, type Level, type Notification } from "./types.ts";
 
 /**
@@ -38,7 +39,11 @@ CREATE INDEX IF NOT EXISTS deliveries_notification ON deliveries(notification_id
 CREATE INDEX IF NOT EXISTS deliveries_channel_status ON deliveries(channel, status, id);
 `;
 
-const ADDED_COLUMNS: { table: string; column: string; ddl: string }[] = [];
+const ADDED_COLUMNS: { table: string; column: string; ddl: string }[] = [
+  // A way back from the inbox (reply.ts): JSON, null for a notification without.
+  { table: "notifications", column: "reply_to", ddl: "TEXT" },
+  { table: "notifications", column: "actions", ddl: "TEXT" },
+];
 
 export const MAX_NOTIFICATIONS_PER_APP = 2000;
 
@@ -53,6 +58,8 @@ type NotificationRow = {
   image_url: string | null;
   image_path: string | null;
   image_type: string | null;
+  reply_to: string | null;
+  actions: string | null;
   created_at: number;
 };
 
@@ -93,10 +100,10 @@ export class NotifyStore {
     const insert = this.db.transaction(() => {
       this.db
         .query(
-          `INSERT INTO notifications (id, app, level, title, text, url, key, image_url, image_path, image_type, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO notifications (id, app, level, title, text, url, key, image_url, image_path, image_type, reply_to, actions, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(n.id, n.app, n.level, n.title ?? null, n.text, n.url ?? null, n.key ?? null, n.imageUrl ?? null, n.imagePath ?? null, n.imageType ?? null, n.createdAt);
+        .run(n.id, n.app, n.level, n.title ?? null, n.text, n.url ?? null, n.key ?? null, n.imageUrl ?? null, n.imagePath ?? null, n.imageType ?? null, n.reply ? JSON.stringify(n.reply) : null, n.actions?.length ? JSON.stringify(n.actions) : null, n.createdAt);
       const deliveries: Delivery[] = [];
       for (const c of channels) {
         const r = this.db
@@ -222,6 +229,8 @@ export class NotifyStore {
 }
 
 function rowToNotification(r: NotificationRow): Notification {
+  const reply = readTarget(r.reply_to);
+  const actions = readActions(r.actions);
   return {
     id: r.id,
     app: r.app,
@@ -233,6 +242,8 @@ function rowToNotification(r: NotificationRow): Notification {
     imageUrl: r.image_url ?? undefined,
     imagePath: r.image_path ?? undefined,
     imageType: r.image_type ?? undefined,
+    ...(reply ? { reply } : {}),
+    ...(actions ? { actions } : {}),
     createdAt: r.created_at,
   };
 }
