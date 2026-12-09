@@ -76,7 +76,7 @@ html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; }
   slide for the line people should remember). Write the slide titles first; read alone, they should
   tell the story. Put what the speaker says in `notes`, not on the slide. Never invent figures or
   quotes: leave a bracketed placeholder (`[$__M]`) and say so.
-- Publish the folder like any page: `bun "$CLI" publish ./q3-review --name q3-review`. Errors name
+- Publish the folder like any page: `space pages publish ./q3-review --name q3-review`. Errors name
   the problem (`slides_file_missing`, `slides_duplicate_id`, `slides_bad_size`, `slides_invalid`).
   Tell the person the address; `<address>#slide-<id>` opens one slide, `<address>_k/slide/<id>`
   shows a slide alone.

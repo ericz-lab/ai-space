@@ -104,6 +104,7 @@ Service designs:
 - `package-validation.md` (the acceptance lanes of the first package implementation)
 - `rust-apps.md` (how an app written in Rust meets the app contract)
 - `orders.md` (a spoken order handled by a built-in Director, one agent delegating to another, also on another machine, with stop and added messages, and the old path's import; retiring the old path is still a proposal).
+- `pages.md` (W-Pages built in: published pages on their own loopback listener, versions and rollback, comments that go back to the conversation that published a page, `space pages`, the import from the wpages app).
 
 ### docs/dev/
 
@@ -152,6 +153,8 @@ Shared skills apps reference as `space:<name>`; one directory per skill with a `
 
 `notify/` tells an app's agent how to send a notification.
 
+`publish-page/` tells an agent how to publish a page with `space pages` and which of W-Pages' nine kinds to use (`kinds/<kind>.md`), with a complete example of each in `examples/` (docs/pages.md).
+
 `space-app/templates/` is the spec-1 app `space app new` copies; `space-app/package-template/` is the spec-2 app `space app create` starts from, with `.github/workflows/release.yml`, the release workflow a published app copies.
 
 ## src/ and src/cli/
@@ -170,7 +173,7 @@ Tests sit next to the code they test and are named `*.test.ts`.
 - `args.ts` (hand-written flag parser)
 - `client.ts` (URL and token resolution, fetch, JSON and SSE readers)
 - `output.ts` (tables, relative times, formatters)
-- `common.ts` (task lookup, schedule text, JSON bodies, confirmations), one file per noun (`status.ts`, `app.ts` with `newapp.ts` and `deploy.ts`, `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `peer.ts`, `delegate.ts` (`space delegate`, from a Director turn), `orders.ts` (`space orders import`, `space orders schedule`), `connection.ts` (package connections and grants), `catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults`, `service.ts` for `service` (ai-space's own background service), `upgrade`, `uninstall` and `open`, `completion.ts`)
+- `common.ts` (task lookup, schedule text, JSON bodies, confirmations), one file per noun (`status.ts`, `app.ts` with `newapp.ts` and `deploy.ts`, `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `peer.ts`, `delegate.ts` (`space delegate`, from a Director turn), `orders.ts` (`space orders import`, `space orders schedule`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults`, `service.ts` for `service` (ai-space's own background service), `upgrade`, `uninstall` and `open`, `completion.ts`)
 - `testing.ts` (the scripted-fetch runner the tests use); `testing-golden.ts` (golden transcripts: a verb's whole body run against a scripted Server, compared with `__golden__/<noun>.txt`, docs/testing.md#golden-files).
 - `__golden__/` holds those transcripts, one file per noun's test (`router.txt`, `catalog.txt`, `backup.txt`, `model.txt`, `task.txt`, `app.txt`), and the files `app new` writes (`newapp-space.yaml`, `newapp-files.txt`).
 
@@ -419,6 +422,18 @@ Application packages:
 - `publishers.ts` with `publishers.json` (the publisher keys ai-space trusts).
 
 Design and implementation boundary in `docs/app-packages.md`; the catalog in `docs/app-catalog.md`.
+
+### src/space/pages/
+
+W-Pages built in (docs/pages.md), moved from the wpages app:
+
+- `index.ts` (`Pages`: config, store, the conversation, the routes, the pages listener on 127.0.0.1)
+- `config.ts` (`SPACE_PAGES_*`, the listener's port, addresses), `errors.ts` (error codes and their text)
+- `store.ts` (bun:sqlite on space.db: `pages_sites`, `pages_versions`, `pages_objects`, `pages_threads`, `pages_messages`, `pages_bindings`; the sessions pinned against retention), `objects.ts` (content-addressed files in `data/pages/objects/`), `zip.ts`
+- `sites.ts` (the listener's handler: path and subdomain mode, secret links, SPA, caching), `shell.ts` (a kind's public page), `overlay.ts` (the preview's selection overlay)
+- `chat.ts` (a message about a page: continue the conversation that published it, else `space/page-editor`; streaming, resume after a restart), `prompt.ts` (the messages and the editor's prompt and tools), `agents.ts` (the agents' routes in process, as the owner), `origin.ts` (who published a version)
+- `api.ts` (`/api/pages/*`, the preview), `export.ts` (a version's files into a folder), `import.ts` (`space pages import wpages`)
+- `kinds/` (one folder per kind: page, design, slides, docs, sheets, data, whiteboard, design-system, motion: checks, view data, public page).
 
 ### src/space/panel/
 
@@ -742,6 +757,8 @@ The web UI, bundled by Bun's HTML import:
 - `Tasks.tsx` (scheduled tasks panel with per-task runtime/tier selection)
 - `Events.tsx` (the bus: catalogue, recent events and their deliveries)
 - `Inbox.tsx` (every app's notifications as threads, read and done)
+- `Pages.tsx` (the W-Pages window: frames W-Pages' own view at `/pages/` with the panel's language, scheme and accent)
+- `pages/` (W-Pages' view, the app's DOM page moved: `index.html`, `app.ts`, `threads.ts`, `ui.ts`, `i18n.ts` with its own dictionaries, `styles.css` on Space Tiles; `kinds/<kind>/` each kind's viewer and public page, `shared/` the frames and canvas they share)
 - `Orders.tsx` (the Orders window, an agent command desk: what is open, the data it reads, the frame of three columns, the keys, the settings and the Team)
 - `OrdersList.tsx` (its left column: the views, New order, search, the topics by needs you / working / ended with unread and their running delegations nested, the Open / Archived switch and Settings)
 - `OrdersConversation.tsx` (its centre: a topic's conversation with its lead and its running turn, a delegation followed, the New order hero)
@@ -772,7 +789,7 @@ The web UI, bundled by Bun's HTML import:
 - `i18n.ts` (language detection, `useLang`, `localized` for manifest text)
 - `styles.css`, `api.ts` (client types, time helpers that take the language)
 - `routes.ts` (page and public files)
-- `public/` (PWA shell, pet sprite, App Store, orders, settings, terminal, inbox and shortcuts icons, the Space Assistant agent avatar, `backdrops/` with the artwork of the presets that have one).
+- `public/` (PWA shell, pet sprite, App Store, orders, W-Pages, settings, terminal, inbox and shortcuts icons, the Space Assistant agent avatar, `backdrops/` with the artwork of the presets that have one).
 
 `bun run dev` serves it with hot reload.
 

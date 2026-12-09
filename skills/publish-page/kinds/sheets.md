@@ -76,7 +76,7 @@ Dinner,55
   ISERROR, NA. Operators `+ - * / ^ & % = <> < > <= >=`. Errors show as `#DIV/0!`, `#N/A`,
   `#REF!`, `#CYCLE!` and so on in the cell.
 - Not supported: merged cells, charts, XLSX, on-page editing. For charts use a dashboard page.
-- Publish the folder like any page: `bun "$CLI" publish ./budget --name offsite-budget`. Errors
+- Publish the folder like any page: `space pages publish ./budget --name offsite-budget`. Errors
   name the problem and the cell (`sheets_formula costs.csv D2: unknown function SUMM`,
   `sheets_file_missing`, `sheets_csv`, `sheets_duplicate_sheet`, `sheets_too_large`).
 - To change a number or formula, edit the CSV and publish again under the same name. Keep the

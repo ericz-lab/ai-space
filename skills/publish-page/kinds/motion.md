@@ -94,7 +94,7 @@ only when the scene is played by W-Pages (in the film or alone), not in the raw 
   id or class.
 - Keep text readable: big type on a calm ground, a line on screen for at least a second plus
   0.3 s a word, nothing flashing more than three times a second. A film of 10–30 s has 3–6 scenes.
-- Publish the folder like any page: `bun "$CLI" publish ./brew-guide --name brew-guide`. Errors
+- Publish the folder like any page: `space pages publish ./brew-guide --name brew-guide`. Errors
   name the problem (`motion_invalid`, `motion_file_missing`, `motion_bad_time`,
   `motion_bad_size`, `motion_duplicate_scene`). The page's address plays the film; `#t=12.5` opens
   at a moment and `#scene-<id>` at a scene; `_k/scene/<id>` plays one scene alone in a loop

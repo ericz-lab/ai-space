@@ -71,7 +71,7 @@ See the [data model](design.md#data-model) for details.[^q4]
   alone in a paragraph becomes a figure with its alt text as the caption. A link to another tab's
   file (`design.md#data-model`) opens that tab at that heading; `#data-model` is a heading in the
   same tab (lower case, spaces as `-`, Chinese kept as it is: `#数据模型`).
-- Publish the folder like any page: `bun "$CLI" publish ./shift-planner --name shift-planner`.
+- Publish the folder like any page: `space pages publish ./shift-planner --name shift-planner`.
   Errors name the problem (`docs_invalid`, `docs_file_missing`, `docs_duplicate_tab`,
   `docs_too_large`: a tab's file over 1 MB; split it into tabs).
 - To act on a comment, find the quoted words in the named tab's file, edit the Markdown there and

@@ -41,7 +41,7 @@ cards/
 - Each board file is a complete, self-contained HTML document styled for exactly its `w`×`h` (no
   scrolling unless that is the point; `100vh` is the board's height). Shared CSS may be a file
   next to them, linked relatively. Boards are drawn live, so scripts, hover styles and fonts work.
-- Publish the folder like any page: `bun "$CLI" publish ./cards --name chat-cards`. Errors name
+- Publish the folder like any page: `space pages publish ./cards --name chat-cards`. Errors name
   the problem (`canvas_file_missing`, `canvas_bad_size`, `canvas_duplicate_board`, …).
 - To change one board, edit its file (and canvas.json only to add, remove, resize or reorder
   boards) and publish the folder again under the same name.

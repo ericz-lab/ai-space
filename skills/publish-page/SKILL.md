@@ -2,27 +2,27 @@
 name: publish-page
 description: Publish work as a web page with W-Pages so it has its own address in the browser on this machine, update it, list pages or roll one back. A page can be plain HTML (a file, a folder or a zip) or one of W-Pages' kinds for visual and written work, such as UI designs side by side, a slide deck, a document, a spreadsheet, a data dashboard, a whiteboard, a design system or a motion piece; each kind is described in kinds/. Use when the user asks to publish, host, share, present, preview in a browser or give an address or link to something they made (a page, report, prototype, deck, doc, table, chart, board, design or animation), or says 发布页面, 发布网页, 上线, 给我一个链接, 在浏览器里打开, 分享出去, 做成网页, 设计稿, 幻灯片, 文档, 表格, 看板, 白板, 设计规范, 动效.
 argument-hint: <file.html | folder | file.zip> [--name n] [--secret]
-allowed-tools: Bash(bun */wpages/src/cli.ts *)
+allowed-tools: Bash(space pages *)
 ---
 
 # Publish a page
 
-W-Pages keeps web pages on this machine, each at its own address (`http://127.0.0.1:9191/p/<name>/`)
-with every version kept. Its CLI talks to the running service. It lives in the app directory:
-`$SPACE_APP_DIR` when you are W-Pages' own agent, otherwise `apps/wpages` in the workspace
-(`$SPACE_HOME`, by default `~/.ai-space`). Run it with an absolute path from wherever the files are.
+W-Pages is built into the Space: it keeps web pages on this machine, each at its own address
+(`http://127.0.0.1:8703/p/<name>/` by default, on the Space's pages listener) with every version
+kept. The `space` command talks to the running Space; run it from wherever the files are.
 
 ```bash
-CLI="${SPACE_HOME:-$HOME/.ai-space}/apps/wpages/src/cli.ts"
-bun "$CLI" publish ./report.html                 # a new page named after the file
-bun "$CLI" publish ./site --name team-wiki       # create or update exactly team-wiki
-bun "$CLI" publish ./site.zip --name demo        # a zip works the same way
-bun "$CLI" publish ./draft.html --secret         # a random tail on the address, not indexed
-bun "$CLI" publish ./app --name demo --spa       # unknown paths answer index.html
-bun "$CLI" ls                                    # every page and its address
-bun "$CLI" versions team-wiki                    # versions, and which conversation published each
-bun "$CLI" rollback team-wiki 3
-bun "$CLI" rm team-wiki                          # ask the user first: the address stops working
+space pages publish ./report.html                 # a new page named after the file
+space pages publish ./site --name team-wiki       # create or update exactly team-wiki
+space pages publish ./site.zip --name demo        # a zip works the same way
+space pages publish ./draft.html --secret         # a random tail on the address, not indexed
+space pages publish ./app --name demo --spa       # unknown paths answer index.html
+space pages ls                                    # every page and its address
+space pages show team-wiki                        # address, kind, comments, where a change request goes
+space pages versions team-wiki                    # versions, and which conversation published each
+space pages rollback team-wiki 3
+space pages export team-wiki                      # the current files into data/pages/work/team-wiki
+space pages rm team-wiki --yes                    # ask the user first: the address stops working
 ```
 
 Rules:
@@ -39,9 +39,10 @@ Rules:
    it again with the same `--name`.
 4. Prefer relative links inside a page (`style.css`, not `/style.css`); pages are served under
    `/p/<name>/`.
-5. Pages are on this machine only (127.0.0.1). Answer with the printed address; do not build it
-   from the name.
-6. `WPAGES_URL` overrides the service address (default `http://127.0.0.1:9190`).
+5. Pages are on this machine only (127.0.0.1) unless the owner gives the pages listener a router
+   hostname. Answer with the printed address; do not build it from the name.
+6. No source at hand (another conversation published it, or it is gone): `space pages export NAME`
+   puts the current version's files in a folder to edit and publish again.
 
 ## Choose the kind of page
 

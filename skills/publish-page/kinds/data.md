@@ -86,7 +86,7 @@ then the detail tables; one sentence under the title says what the numbers say; 
 with what it shows ("Weekly revenue by channel"); keep categories' colors meaningful by grouping on
 the same column; no more than ~8 series in one chart.
 
-Publish the folder like any page (`bun "$CLI" publish ./coffee --name coffee-sales`), then check
+Publish the folder like any page (`space pages publish ./coffee --name coffee-sales`), then check
 the blocks: `curl -s <printed address>_k/check` lists any block that cannot be drawn (a column the
 source does not have) — fix those, since the page shows them as broken boxes. Errors at publish
 name the problem (`data_invalid`, `data_source_missing`, `data_source_invalid`,

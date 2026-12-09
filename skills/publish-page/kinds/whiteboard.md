@@ -91,7 +91,7 @@ underneath. Keep labels to a word or two.
 ## Publishing and editing
 
 ```bash
-bun "$CLI" publish ./retro --name checkout-retro
+space pages publish ./retro --name checkout-retro
 ```
 
 Errors name the problem: `whiteboard_invalid` (with the field), `whiteboard_duplicate_id`,

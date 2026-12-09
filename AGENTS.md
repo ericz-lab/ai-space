@@ -70,6 +70,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/space/notify/` - chat notifications; docs/notify.md
 - `src/space/orders/` - orders, the Director and the command desk; docs/orders.md
 - `src/space/packages/` - app packages and the catalog; docs/app-packages.md
+- `src/space/pages/` - W-Pages, web pages built in; docs/pages.md
 - `src/space/panel/` - the panel's server side; docs/panel.md
 - `src/space/peers/` - one panel over several machines; docs/peers.md
 - `src/space/prices/` - every price ai-space uses; docs/prices.md
@@ -86,6 +87,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/web/` - the web panel (React); docs/panel.md, docs/i18n.md
 - `src/web/chat-widget/` - the chat widget apps embed; docs/chat.md
 - `src/web/feedback-widget/` - the Fix this button on app pages; docs/feedback.md
+- `src/web/pages/` - W-Pages' view and its kinds' viewers; docs/pages.md
 - `src/web/pets/` - the desk pet's sprite build
 - `src/web/public/` - PWA shell, icons, backdrops
 - `src/web/ui-kit/` - Space Tiles stylesheet; docs/ui-kit.md

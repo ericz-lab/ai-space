@@ -130,7 +130,7 @@ Use a published system from any other page on this W-Pages (pages, designs, slid
 (`{ "tokens": { "color.accent": { "value", "dark", "var" } } }`). The book's "Use it" section
 shows the full address. Do not write tokens.css or tokens.json yourself: W-Pages derives them.
 
-Publish the folder like any page: `bun "$CLI" publish ./tidewell --name tidewell`. Errors name the
+Publish the folder like any page: `space pages publish ./tidewell --name tidewell`. Errors name the
 problem (`design_system_bad_token`, `design_system_bad_ref`, `design_system_file_missing`,
 `design_system_duplicate`, `design_system_invalid`) with the path in the JSON. A complete example
-is in the W-Pages repository under `examples/design-system/`.
+is next to this skill under `examples/design-system/`.
