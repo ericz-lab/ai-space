@@ -3041,7 +3041,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-held { display: flex; align-items: center; gap: 6px; color: var(--tone-warning); }
 .orders-group-empty { text-align: center; padding: 24px 0; }
 .orders-ava-stack { flex: none; display: inline-flex; align-items: center; }
-.orders-ava-stack .orders-ava + .orders-ava { margin-left: -5px; box-shadow: 0 0 0 1.5px var(--panel); }
+.orders-ava-stack .orders-ava + .orders-ava { margin-left: -3px; box-shadow: 0 0 0 1.5px var(--panel); }
 .orders-row-sub .orders-ava-stack .orders-ava.sm { width: 16px; height: 16px; font-size: 10px; }
 .orders-group-head .orders-new-group { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 500; letter-spacing: 0; text-transform: none; }
 .orders-group-head .orders-new-group.on { color: var(--text); }

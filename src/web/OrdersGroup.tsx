@@ -33,9 +33,10 @@ export function GroupFacts({ group }: { group: GroupView }) {
   const { lang, t } = useLang();
   return (
     <>
-      {group.state !== "working" && <StatusGlyph kind={TOPIC_GLYPH[group.state]} />}
+      {group.messages > 0 && group.state !== "working" && <StatusGlyph kind={TOPIC_GLYPH[group.state]} />}
       <span className="orders-title" title={group.title}>{group.title}</span>
-      <span className={`orders-state ${group.state}`}>{t(STATE_KEY[group.state])}</span>
+      {/* A group nobody has written in yet is not "done". */}
+      {group.messages > 0 && <span className={`orders-state ${group.state}`}>{t(STATE_KEY[group.state])}</span>}
       <span className="orders-head-facts" title={group.members.map((m) => groupMemberName(lang, m)).join(", ")}>
         <span className="orders-ava-stack" aria-label={t("orders.group.count", { n: group.members.length })}>
           {group.members.slice(0, 5).map((m) => <Avatar key={m.role} name={groupMemberName(lang, m)} size="sm" />)}
