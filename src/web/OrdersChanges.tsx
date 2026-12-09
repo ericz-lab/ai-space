@@ -20,7 +20,8 @@ import { useLang } from "./i18n.ts";
 
 type T = ReturnType<typeof useLang>["t"];
 
-export function ChangesView({ worktree, onClose, initial }: { worktree: WorktreeView; onClose: () => void; initial?: { diff: WorktreeDiff; comments: CommentView[] } }) {
+/** `switcher`: drawn under the head, to open another worktree in its place (a race's racers, OrdersRace.tsx). */
+export function ChangesView({ worktree, onClose, initial, switcher }: { worktree: WorktreeView; onClose: () => void; initial?: { diff: WorktreeDiff; comments: CommentView[] }; switcher?: ReactNode }) {
   const { t } = useLang();
   const [diff, setDiff] = useState<WorktreeDiff | null>(initial?.diff ?? null);
   const [comments, setComments] = useState<CommentView[]>(initial?.comments ?? []);
@@ -107,6 +108,7 @@ export function ChangesView({ worktree, onClose, initial }: { worktree: Worktree
           </button>
           <IconButton icon="close" label={t("common.close")} onClick={onClose} />
         </header>
+        {switcher}
         {(err || note || noTopic) && (
           <p className={`chg-note${err ? " err" : ""}`} role={err ? "alert" : "status"}>
             {err || note || t("changes.noTopic")}
