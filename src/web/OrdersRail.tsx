@@ -17,7 +17,7 @@ import { agentPath, useLiveRun } from "./run-follow.ts";
  * cards about the open topic, each folding away (remembered in the browser). Agents: its delegations,
  * a card each that opens it in the centre. Orders: the topic's orders with how they came and their
  * actions. Topic: its lead, model, mode, effort and permission as facts, and Open in chat, Rename,
- * Archive. It stays on the topic while one of its delegations is open.
+ * Done (when it waits for the person or failed), Archive. It stays on the topic while one of its delegations is open.
  */
 
 const VIA_KEY: Record<string, Key> = { voice: "orders.viaVoice", type: "orders.viaType", screenshot: "orders.viaScreenshot", share: "orders.viaShare", pick: "orders.viaPick", paste: "orders.viaPaste", schedule: "orders.viaSchedule" };
@@ -61,7 +61,7 @@ export function RailCard({ id, title, count, folded, onFold, children }: { id: s
   );
 }
 
-export default function OrdersRail({ topic, delegations, orders, picked, onPick, act, onChanged, err, onHide, onRename, renameAt, modelName }: {
+export default function OrdersRail({ topic, delegations, orders, picked, onPick, act, onChanged, err, onHide, onRename, renameAt, modelName, canFinish }: {
   topic: TopicView;
   delegations: DelegationView[];
   orders: OrderView[] | null;
@@ -77,6 +77,8 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
   onRename?: () => void;
   /** `/rename` from the box: start renaming, once per value. */
   renameAt?: number;
+  /** The topic waits for the person or failed and nothing of it runs (`canFinish`): Done is shown. */
+  canFinish?: boolean;
   /** The topic's model by name ("haiku"), as the box's pill names it. */
   modelName?: string;
 }) {
@@ -163,6 +165,11 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
               </button>
             ) : (
               <input className="field sm orders-rename" autoFocus value={renaming} aria-label={t("orders.rename")} onChange={(e) => setRenaming(e.target.value)} onBlur={rename} onKeyDown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setRenaming(null); } }} />
+            )}
+            {canFinish && (
+              <button type="button" className="btn2 sm" title={t("orders.markDoneHint")} onClick={() => act(sendJson("POST", `/api/orders/topics/${topic.id}/done`))}>
+                {t("orders.markDone")}
+              </button>
             )}
             <button type="button" className="btn2 sm" onClick={() => act(sendJson("PATCH", `/api/orders/topics/${topic.id}`, { archived: !topic.archived }))}>
               {t(topic.archived ? "orders.unarchive" : "orders.archive")}

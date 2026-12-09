@@ -367,16 +367,27 @@ export function sendWhen(running: boolean, canSteer: boolean, alt: boolean): "no
 
 // ---------------------------------------------------------------- the composer's commands
 
-export type SlashCommand = "new" | "plan" | "model" | "effort" | "to" | "stop" | "queue" | "schedule" | "rename" | "archive" | "board" | "settings" | "help";
-export const SLASH_COMMANDS: SlashCommand[] = ["new", "plan", "model", "effort", "to", "stop", "queue", "schedule", "rename", "archive", "board", "settings", "help"];
+export type SlashCommand = "new" | "plan" | "model" | "effort" | "to" | "stop" | "queue" | "schedule" | "rename" | "archive" | "done" | "board" | "settings" | "help";
+export const SLASH_COMMANDS: SlashCommand[] = ["new", "plan", "model", "effort", "to", "stop", "queue", "schedule", "rename", "archive", "done", "board", "settings", "help"];
+
+/**
+ * Whether the person can mark a topic done (Done in the rail, `/done`): it waits for them or failed,
+ * and nothing of it runs or waits on an approval (its lead's turn, a delegation). The server refuses
+ * the rest (409), since the end of what runs decides the state.
+ */
+export function canFinish(topic: Pick<TopicView, "state" | "asking" | "delegations">, running: boolean): boolean {
+  if (topic.state !== "needs-you" && topic.state !== "failed") return false;
+  return !running && !topic.asking?.length && runningDelegations(topic as TopicView).length === 0;
+}
 
 /** The commands the box offers where it is (a topic or a new order, a turn running or not), filtered by what was typed after `/`. */
-export function slashMatches(typed: string, where: { inTopic: boolean; running: boolean; effort: boolean }): SlashCommand[] {
+export function slashMatches(typed: string, where: { inTopic: boolean; running: boolean; effort: boolean; canFinish?: boolean }): SlashCommand[] {
   const q = typed.replace(/^\//, "").toLowerCase();
   return SLASH_COMMANDS.filter((c) => {
     if (c === "to" && where.inTopic) return false;
     if ((c === "rename" || c === "archive") && !where.inTopic) return false;
     if (c === "stop" && !where.running) return false;
+    if (c === "done" && !(where.inTopic && where.canFinish)) return false;
     if (c === "effort" && !where.effort) return false;
     return c.startsWith(q);
   });

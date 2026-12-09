@@ -14,7 +14,7 @@ import { GroupCentre, GroupComposer, GroupRail, NewGroupCentre } from "./OrdersG
 import OrdersList from "./OrdersList.tsx";
 import OrdersRail from "./OrdersRail.tsx";
 import OrdersSchedules from "./OrdersSchedules.tsx";
-import { type ChatFeatures, DIRECTOR_AGENT, type GroupMessageView, type GroupView, type ImportedTranscript, type Member, type Message, type OrderView, type OrdersView, type Permission, SEEN_KEY, type SeenRecord, type Selection, type SlashCommand, type TopicView, defaultTopic, featuresOf, leadOf, leadRuntime, machineOf, markSeen, nameIn, neighbourTopic, nextNeedsYou, parseSeen, resolveSelection } from "./orders-rules.ts";
+import { type ChatFeatures, DIRECTOR_AGENT, type GroupMessageView, type GroupView, type ImportedTranscript, type Member, type Message, type OrderView, type OrdersView, type Permission, SEEN_KEY, type SeenRecord, type Selection, type SlashCommand, type TopicView, canFinish, defaultTopic, featuresOf, leadOf, leadRuntime, machineOf, markSeen, nameIn, neighbourTopic, nextNeedsYou, parseSeen, resolveSelection } from "./orders-rules.ts";
 import { pollWhileVisible } from "./poll.ts";
 import { IconButton, Window } from "./Window.tsx";
 import { type LiveRun, agentPath, stopRunAt, useLiveRun } from "./run-follow.ts";
@@ -476,6 +476,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
       return setRenameAt(Date.now());
     }
     if (c === "archive" && topic) return void data.act(sendJson("PATCH", `/api/orders/topics/${topic.id}`, { archived: !topic.archived }));
+    if (c === "done" && topic) return void data.act(sendJson("POST", `/api/orders/topics/${topic.id}/done`));
   };
 
   let composer: ReactNode = null;
@@ -506,6 +507,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
       effort: feats.effort ? { value: topic.effort ?? null, onChange: (v) => void patch({ effort: v }) } : null,
       permission: permPick(lead.role, lead.permission, name),
       running: run.live ? { canSteer: feats.steer, onStop: stop, stopping } : null,
+      canFinish: canFinish(topic, run.live),
       queued: data.orders ?? [],
       onCommand: command,
       onSent: () => { void load(); data.reload(); },
@@ -576,7 +578,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
         railOver={railOver}
         side={<OrdersList topics={list?.topics ?? null} groups={groups} err={err} selection={sel} onSelect={select} archived={archived} onArchived={setArchived} sorting={list?.sorting ?? 0} settingsOn={showSettings} onSettings={() => setShowSettings((s) => !s)} view={view} onView={setView} seen={seen} query={query} onQuery={setQuery} searchRef={search} onRetry={() => void load()} />}
         main={main}
-        rail={hasRail && group ? <GroupRail group={group} team={members} act={(p) => void p.then(() => { gdata.setActErr(""); void load(); gdata.reload(); }).catch((e) => gdata.setActErr(String((e as Error).message || e)))} err={gdata.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} /> : hasRail && topic ? <OrdersRail topic={topic} delegations={shownDelegations} orders={data.orders} picked={delegation?.id ?? null} onPick={(id) => select({ kind: "delegation", topic: topic.id, delegation: id })} act={data.act} onChanged={load} err={data.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} modelName={team?.options.find((o) => o.value === topic.model)?.model} /> : null}
+        rail={hasRail && group ? <GroupRail group={group} team={members} act={(p) => void p.then(() => { gdata.setActErr(""); void load(); gdata.reload(); }).catch((e) => gdata.setActErr(String((e as Error).message || e)))} err={gdata.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} /> : hasRail && topic ? <OrdersRail topic={topic} delegations={shownDelegations} orders={data.orders} picked={delegation?.id ?? null} onPick={(id) => select({ kind: "delegation", topic: topic.id, delegation: id })} act={data.act} onChanged={load} err={data.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} modelName={team?.options.find((o) => o.value === topic.model)?.model} canFinish={canFinish(topic, run.live)} /> : null}
         overlay={help ? <ShortcutSheet onClose={() => setHelp(false)} /> : null}
       />
     </Window>
