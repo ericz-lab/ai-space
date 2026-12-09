@@ -171,7 +171,7 @@ Verified:
   settings carried, the first turn sent with `fork: true` and the parent's session, the fork's run
   not taken for the parent's, its own session after, then resumed; refusals.
 - `space chat search` and `space orders fork` (`src/cli/chat.test.ts`, `src/cli/orders.test.ts`).
-- The panel, with `verify-space` on an isolated Server: see the commit that adds the panel part.
+- The panel, with `verify-space` on an isolated Server with seeded Claude transcripts: search at 1440 and 375, English and Chinese, light and dark (an English and a Chinese query, results in place of the list, the hit opened and outlined), the Fork button arming a fork, a forked session's mark and "forked from", and Fork in the Orders rail making a new topic that shows "Forked from #N". Sending the fork itself was not driven (no runtime is signed in there).
 
 Not verified:
 
