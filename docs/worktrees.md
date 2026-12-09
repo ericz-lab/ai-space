@@ -1,6 +1,6 @@
 # Worktrees: the platform knows where a piece of work happens
 
-Status: implemented (`src/space/worktrees/`, `src/cli/worktree.ts`, `src/web/OrdersWorktrees.tsx`). Part 1 of the ADE plan ([dev/ade.md](dev/ade.md)); the race across models build on the record and the routes below. Pull request tracking (part 7) is built as [Pull requests](#pull-requests) describes. The Changes view (part 6: the diff, comments on its lines, sent to the agent) is built as [Changes](#changes) describes.
+Status: implemented (`src/space/worktrees/`, `src/cli/worktree.ts`, `src/web/OrdersWorktrees.tsx`). Part 1 of the ADE plan ([dev/ade.md](dev/ade.md)). A race across models (part 10) gives each racer a worktree of its own and compares them, as [Races](#races) describes. Pull request tracking (part 7) is built as [Pull requests](#pull-requests) describes. The Changes view (part 6: the diff, comments on its lines, sent to the agent) is built as [Changes](#changes) describes.
 
 ## Problem
 
@@ -294,7 +294,7 @@ The fence is longer than any run of backticks in an excerpt. A message over 19,0
 
 A comment as answered (`CommentView`): `id, worktreeId, path, oldPath, side, startLine, endLine, body, hunk, state, orderId, createdAt, updatedAt, sentAt` (ISO strings). A run token reading comments is 403: they are the person's.
 
-For later parts, in process: `readDiff(w, { only? })`, `excerptOf(file, side, start, end)`, `hunkText`, `parseSection`, `parseNameStatus`, `parseNumstat` and `DIFF_LIMITS` in `diff.ts`; `reviewMessage(w, comments, delegation?)` and `CommentService` in `comments.ts`. The race across models (part 10) can read two worktrees' `readDiff` and compare their files and totals.
+For later parts, in process: `readDiff(w, { only? })`, `excerptOf(file, side, start, end)`, `hunkText`, `parseSection`, `parseNameStatus`, `parseNumstat` and `DIFF_LIMITS` in `diff.ts`; `reviewMessage(w, comments, delegation?)` and `CommentService` in `comments.ts`. A race (part 10) reads each racer's worktrees with `readDiff` through `raceWorktrees` in `race-stats.ts` ([Races](#races)).
 
 ### The command
 
@@ -325,3 +325,13 @@ Read for behaviour (both MIT); no code copied.
 - A diff past 500 files at a real scale, and the time limit against a very slow disk.
 - Submodule changes and paths with newlines or quotes (a section whose `diff --git` line does not name the file is marked `budget` rather than shown wrongly).
 - The Electron and phone clients, and a delegate's worktree on another machine (its record is that machine's).
+
+## Races
+
+Part 10 of the ADE plan; the race itself, its record and its routes are in [orders.md](orders.md#race). What it takes from worktrees:
+
+- **One worktree per racer**, made by the racer's own turn with `space worktree add <repo> --name race-<race>-<lane>`: the name is the platform's, given in the racer's lane, so two racers never ask for the same directory or branch (a name taken is still refused, 409 `path-taken` / `branch-taken`, and the racer reports it). The worktree is bound to the racer's delegation and the topic, as any delegate's is ([Who may call](#who-may-call)); the name is not enforced by the route.
+- **The diff stat** of each racer is `readDiff` of every worktree its delegation made (`raceWorktrees` in `src/space/worktrees/race-stats.ts`): files, additions and deletions in all and per file, or why it could not be read (409 `gone`). It is read when the race's message is made and whenever the race is shown, never stored.
+- **Comparing** in the panel is the Changes sheet with a switch between the racers' worktrees, and a table of the files each touched ([orders.md](orders.md#in-the-panel)). Comments written on a racer's diff go to the topic as for any worktree.
+- **Nothing is removed by a race or a pick.** The losers' worktrees stay chips of the topic until the person removes them (Remove once the sweep would list one, or `space worktree rm <id> [--force]`): a racer's worktree has commits on its branch and the Remove on a chip asks only for one that is merged, gone or of an archived topic, so a loser of an open topic is removed with the command. The winner's worktree is where its continued delegation opens the pull request.
+

@@ -2,6 +2,7 @@ export { BUILTIN_MEMORY, builtinAgentViews, callerAppOf, createAgentRoutes } fro
 export { createMemoryRoutes } from "./memory-api.ts";
 export { DelegationService, DelegationStore, RunTokens } from "./delegations.ts";
 export { createDelegationRoutes } from "./delegations-api.ts";
+export { RaceService, RaceStore } from "./races.ts";
 export { RunRegistry } from "./runs.ts";
 export { SessionStore } from "./sessions.ts";
 export { sessionReplyPort } from "./inbox-reply.ts";

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
-import { BUILTIN_MEMORY, DelegationService, DelegationStore, RunRegistry, RunTokens, SessionIndex, SessionStore, builtinAgentViews, callerAppOf, createAgentRoutes, createDelegationRoutes, createMemoryRoutes, sessionReplyPort } from "./space/agents/index.ts";
+import { BUILTIN_MEMORY, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, builtinAgentViews, callerAppOf, createAgentRoutes, createDelegationRoutes, createMemoryRoutes, sessionReplyPort } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
 import { ConnectionPeers, PeerHub, PeerLedgers, PeerStore, createAdoptHandler, createConnectionPeerServe, createMigrateRoutes, createPeerRoutes, createPeerServeHandlers, createPeerServeRoutes, loadPeers, peerMachines, peerRuntimes, renamePeer } from "./space/peers/index.ts";
@@ -35,7 +35,7 @@ import { applyEnvOverrides, loopbackUrl } from "./space/defaults.ts";
 import { localMachine, syncGuide } from "./space/guide.ts";
 import { TerminalService, TerminalStore, createTerminalRoutes, terminalWebSocket } from "./space/terminal/index.ts";
 import { DesktopService, DesktopStore, createDesktopRoutes } from "./space/desktop/index.ts";
-import { CommentService, CommentStore, WorktreePrs, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreePrRoutes, createWorktreeRoutes } from "./space/worktrees/index.ts";
+import { CommentService, CommentStore, WorktreePrs, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreePrRoutes, createWorktreeRoutes, raceWorktrees } from "./space/worktrees/index.ts";
 import { Router, createDirectProbeRoutes, createRouterRoutes, directOriginRule } from "./space/router/index.ts";
 import { createLogsRoutes } from "./space/logs/index.ts";
 import { APP_HEADER, ROUTER_KEY_HEADER, UsageService, UsageStore, createUsageRoutes } from "./space/usage/index.ts";
@@ -734,8 +734,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Delegation (docs/orders.md#delegation): a Director turn hands work to a team member through the same chat route.
   // A member on another machine runs through the peer client, in process (docs/orders.md#on-another-machine).
   const delegateMachines = peerMachines(peers, () => connectionPeers.status());
+  const delegationStore = new DelegationStore(store.db);
   const delegations = new DelegationService({
-    store: new DelegationStore(store.db),
+    store: delegationStore,
     team,
     runs: agentRuns,
     chat: chatRoute,
@@ -853,6 +854,20 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       return d && (d.state === "running" || d.state === "waiting") ? { label: d.label, agent: d.to.agent } : undefined;
     },
   });
+  // Races (docs/orders.md#race): one brief on two or three models, each racer in its own worktree, the results delivered once.
+  const races = new RaceService({
+    store: new RaceStore(store.db),
+    delegations,
+    delegationStore,
+    modelOptions: chatModelOptions,
+    topicOf: (session) => ordersStore.topicOfSession(session)?.id ?? null,
+    // A racer's worktrees, oldest first, each with its diff counted.
+    worktrees: (delegationId) => raceWorktrees(worktrees.list({ delegationId, removed: true }).reverse()),
+    // The person named the winner on the panel: the topic's lead hears it as an order, to continue the winner.
+    personPicked: async (race, message) => {
+      if (race.topicId !== null) await orders.submit({ text: message, topicId: race.topicId, via: "race" });
+    },
+  });
   // ai-space's own entry in the bus (docs/events.md#events-of-ai-space-itself): its events and the order target.
   bus.syncBuiltin(SPACE_APP, SPACE_BUS_SPEC, { order: captureHandler(orders) });
   orders.start();
@@ -863,6 +878,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   orderGroups.start();
   orderIssues.start();
   delegations.start();
+  races.start();
   pages.start();
   const feedbackScript = buildFeedbackScript({ dev: process.env.SPACE_DEV === "1" });
   const uiKit = loadUiKit({ dev: process.env.SPACE_DEV === "1" });
@@ -1039,6 +1055,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // Delegation routes check their own callers: a turn's run token, or the owner (docs/orders.md#who-may-call).
       ["self", createDelegationRoutes({
         service: delegations,
+        races,
         tokens: runTokens,
         owner: selfOwner("delegations are read by the owner or the delegating turn"),
       })],

@@ -213,8 +213,9 @@ Chat with agents:
 - `cards.ts` (chat cards: card lines out of tool results, checked, the tokens of their actions; docs/chat-cards.md)
 - `delegations.ts` (delegation, docs/orders.md#delegation: `delegations` and `delegation_notes`, the run tokens, start, say, stop, following the delegate here or on another machine, result delivery, restart)
 - `delegations-remote.ts` (what delegation needs of the peers, a run's event stream read)
-- `delegations-api.ts` (`/api/delegations*`)
+- `delegations-api.ts` (`/api/delegations*`, races included)
 - `delegation-view.ts` (the shapes and labels the web shares)
+- `races.ts` (a race, docs/orders.md#race: `delegation_races`, the model check, one racer per model with its lane, the one message once all ended, stop, pick, restart) with `race-view.ts` (the shapes the web shares)
 - `inbox-reply.ts` (a chat session as an inbox reply target: a reply is a message in it, its turn's approvals answered from the thread; docs/notify.md#replying-from-the-inbox)
 - `api.ts` (HTTP routes, the space agent and the built-in agents' identities, which of them keep memory)
 - `memory.ts` (an agent's memory, docs/app-spec.md#memory: the directory of a scope, the prompt section with the capped index, the guarded file reads and writes)
@@ -665,7 +666,8 @@ The git worktree of a piece of work, made and recorded by the platform (docs/wor
 - `api.ts` (`/api/worktrees*`: the owner, or a turn's run token bound to its topic and delegation)
 - `diff.ts` (a worktree's diff against its base: committed, uncommitted and untracked, files and hunks with both line numbers, binary and large files named only, the size caps; excerpts of a line range)
 - `comments.ts` (bun:sqlite: `worktree_comments`, drafts on lines of the diff with the hunk's text; the one message every draft is sent as)
-- `changes-api.ts` (`/api/worktrees/:id/diff` and `…/comments*`).
+- `changes-api.ts` (`/api/worktrees/:id/diff` and `…/comments*`)
+- `race-stats.ts` (a racer's worktrees with their diff counted, for a race; docs/orders.md#race).
 
 ## src/space/: single files
 
@@ -796,6 +798,7 @@ The web UI, bundled by Bun's HTML import:
 - `OrdersWorktrees.tsx` (a topic's worktrees as a chip row under its title bar)
 - `OrdersIssues.tsx` (a topic's GitHub issue as a link, New order's "From a GitHub issue" line, the watched repositories in Settings)
 - `OrdersChanges.tsx` (a worktree's Changes, opened from its chip: files, hunks with line numbers, comments on lines, Send to agent) with `changes-rules.ts` (its rules without React: selection, the range sent, where a comment is drawn)
+- `OrdersRace.tsx` (a topic's race: a row per racer, the racers' Changes, the files side by side, Pick) with `race-rules.ts` (its rules without React)
 - `orders-rules.ts` (its rules without React: grouping, unread, search, row lines, the lead's runtime, the commands, the board's cards, what opens first)
 - `orders-schedule.ts` (a schedule's presets, zones and words)
 - `orders-goal.ts` (a goal's view, draft and a round's words read back)

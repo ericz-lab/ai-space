@@ -48,6 +48,8 @@ export type DelegationView = {
   asking: string[];
   /** A delegate on another machine (`to.machine`) whose machine does not answer: since when; null otherwise. */
   unreachableSince: string | null;
+  /** A racer (docs/orders.md#race): its race, its lane (1 to 3) of `of`, and the model it ran on. */
+  race?: { id: number; lane: number; of: number; model: string };
 };
 
 /** The label a delegation is spoken of by: "Delegation #3". */
@@ -56,10 +58,20 @@ export const delegationLabel = (id: number) => `Delegation #${id}`;
 /** The line a delivered result starts with, so a transcript can show it as the delegation's result. */
 export const resultHeader = (id: number, role: string, state: DelegationState) => `〔${delegationLabel(id)} · ${role} · ${state}〕`;
 
-/** The delegation a delivered result is about, from its first line; undefined for any other message. */
-export function parseResultHeader(text: string): { id: number; role: string; state: string } | undefined {
-  const m = /^〔Delegation #(\d+) · ([a-z][a-z0-9-]*) · ([a-z]+)〕/.exec(text.trimStart());
-  return m ? { id: Number(m[1]), role: m[2]!, state: m[3]! } : undefined;
+/** The label a race is spoken of by: "Race #2". */
+export const raceLabel = (id: number) => `Race #${id}`;
+
+/** The line a race's one delivered message starts with: all its racers' results together. */
+export const raceHeader = (id: number, role: string, state: string) => `〔${raceLabel(id)} · ${role} · ${state}〕`;
+
+/**
+ * The delegation a delivered result is about, from its first line, or the race (`race: true`) whose
+ * racers' results came back together; undefined for any other message.
+ */
+export function parseResultHeader(text: string): { id: number; role: string; state: string; race?: true } | undefined {
+  const m = /^〔(Delegation|Race) #(\d+) · ([a-z][a-z0-9-]*) · ([a-z]+)〕/.exec(text.trimStart());
+  if (!m) return undefined;
+  return { id: Number(m[2]), role: m[3]!, state: m[4]!, ...(m[1] === "Race" ? { race: true as const } : {}) };
 }
 
 /** The delegation a `space delegate start` call reported in its output ("Delegation #3 started …"). */

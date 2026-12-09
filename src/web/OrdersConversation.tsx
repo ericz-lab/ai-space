@@ -14,6 +14,7 @@ import { SayBox } from "./OrdersComposer.tsx";
 import { type ImportedTranscript, type Message, type OrderView, type TopicState, type TopicView, DIRECTOR_AGENT, TOPIC_GLYPH, elapsed, leadOf, liveWords, missingSays, nameIn, parseBrief, personWords, stepLine, steeredOrders, isInterruptMark } from "./orders-rules.ts";
 import { type LiveRun, agentPath, historyBeforeRun, postAnswer } from "./run-follow.ts";
 import { WorktreeChips } from "./OrdersWorktrees.tsx";
+import { RaceBlocks } from "./OrdersRace.tsx";
 import { IssueLink } from "./OrdersIssues.tsx";
 import { GoalCheckNote, GoalStrip } from "./OrdersGoal.tsx";
 import { parseGoalCheck } from "./orders-goal.ts";
@@ -235,6 +236,7 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
         <TopicFacts topic={topic} run={run} />
       </OrdersHead>
       <WorktreeChips topicId={topic.id} archived={topic.archived} working={topic.state === "working"} refreshKey={`${topic.lastActiveAt}:${topic.state}`} />
+      <RaceBlocks session={topic.sessionId} working={topic.state === "working"} refreshKey={`${topic.lastActiveAt}:${topic.state}:${(known ?? []).map((d) => d.state).join(",")}`} />
       <GoalStrip key={`goal:${topic.id}:${topic.goal?.setAt ?? ""}`} topicId={topic.id} goal={topic.goal} archived={topic.archived} onChanged={() => onChanged?.()} editAt={goalEditAt} />
       <OrdersScroll resetKey={`topic:${topic.id}`} colRef={root}>
         {err && <p className="orders-err" role="alert">{err}</p>}

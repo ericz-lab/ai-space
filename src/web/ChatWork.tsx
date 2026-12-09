@@ -190,8 +190,8 @@ export function DelegationResult({ text }: { text: string }) {
   return <details className={`chat-work chat-dlg-result ${head?.state ?? ""}`}>
     <summary className="chat-work-head">
       <span className="chat-work-icon" aria-hidden="true"><Glyph name="task" /></span>
-      <strong>{t("dlg.resultOf", { id: head?.id ?? "?", who: head?.role ?? "" })}</strong>
-      <span className="chat-work-state">{state ? t(`dlg.state.${state}`) : head?.state}</span>
+      <strong>{t(head?.race ? "dlg.raceResultOf" : "dlg.resultOf", { id: head?.id ?? "?", who: head?.role ?? "" })}</strong>
+      <span className="chat-work-state">{state ? t(`dlg.state.${state}`) : head?.race && head.state === "ended" ? t("race.state.ended") : head?.state}</span>
     </summary>
     <div className="md" dangerouslySetInnerHTML={{ __html: mdHtml(body) }} />
   </details>;
