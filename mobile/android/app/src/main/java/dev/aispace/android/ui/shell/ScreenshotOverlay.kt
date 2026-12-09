@@ -158,7 +158,7 @@ private fun TargetButton(title: String, chosen: Boolean, fill: Boolean, modifier
     }
     val m = if (fill) modifier.fillMaxWidth() else modifier
     if (chosen) {
-        Button(onClick = onClick, modifier = m, colors = ButtonDefaults.buttonColors(containerColor = t.accent, contentColor = Color.White), content = label)
+        Button(onClick = onClick, modifier = m, content = label)
     } else {
         OutlinedButton(onClick = onClick, modifier = m, colors = ButtonDefaults.outlinedButtonColors(contentColor = t.accent), content = label)
     }
@@ -246,7 +246,7 @@ private fun Card(capture: ScreenshotCapture) {
                 Text(phase.reason, fontSize = 14.sp, color = t.secondaryText)
                 Button(
                     onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = t.accent, contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
@@ -279,10 +279,10 @@ private fun Card(capture: ScreenshotCapture) {
                         capture.save()
                     },
                     enabled = phase !is Phase.Saving && capture.picture != null,
-                    modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = t.accent, contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     if (phase is Phase.Saving) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = androidx.compose.material3.LocalContentColor.current)
                         Spacer(Modifier.width(8.dp))
                     }
                     val name = capture.target?.displayTitle() ?: stringResource(R.string.capture_spark)
