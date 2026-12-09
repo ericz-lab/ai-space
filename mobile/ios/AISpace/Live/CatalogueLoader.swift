@@ -130,6 +130,14 @@ final class CatalogueLoader: ObservableObject {
         if c != catalogue { catalogue = c }
     }
 
+    /// Shows the widgets removed from the panel again (`hiddenWidgets: {id: false}`), for every device.
+    func showHiddenWidgets() async throws {
+        let ids = catalogue?.hiddenWidgets ?? []
+        guard !ids.isEmpty else { return }
+        _ = try await api.send("PUT", "/api/panel/layout", json: ["hiddenWidgets": Dictionary(uniqueKeysWithValues: ids.map { ($0, false) })])
+        await refresh()
+    }
+
     /// Signing out forgets what the Space showed, not only the session. A refresh on its way
     /// belongs to the session that ended: its answer is dropped, and it does not hold up the next one.
     func forget() {

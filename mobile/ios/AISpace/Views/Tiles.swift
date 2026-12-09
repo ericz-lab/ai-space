@@ -35,39 +35,42 @@ struct EntryIcon: View {
     }
 }
 
-/// The panel's Settings tile (src/web/screens.ts BUILTINS): with the Space's own icon for it
-/// when it sends one, a gear otherwise. It is pinned by the panel's key, `builtin:settings`.
-extension Catalogue {
-    var settingsTile: CatalogueEntry {
-        CatalogueEntry(kind: .app, ref: "builtin/settings", title: "Settings", i18n: ["zh": LocalizedText(title: "设置")],
-                       icon: builtinIcons["settings"], reach: .link)
-    }
-
-    /// The entry a screen's key stands for, the Settings tile among them.
-    func tile(_ key: String) -> CatalogueEntry? { key == Screens.settingsKey ? settingsTile : entry(key) }
-}
-
 extension CatalogueEntry {
-    var isSettingsTile: Bool { kind == .app && ref == "builtin/settings" }
-    /// The key a screen pins it by: the panel's for a built-in tile.
-    var pinKey: String { isSettingsTile ? Screens.settingsKey : key }
-    var fallbackSymbol: String { isSettingsTile ? "gearshape.fill" : (kind == .agent ? "person.fill" : "app") }
+    var fallbackSymbol: String {
+        switch builtinID {
+        case "settings"?: return "gearshape.fill"
+        case "inbox"?: return "tray.fill"
+        case "terminal"?: return "terminal.fill"
+        case "desktop"?: return "display"
+        case "store"?: return "bag.fill"
+        case "shortcuts"?: return "bolt.fill"
+        case "orders"?: return "text.bubble.fill"
+        case .some: return "square.grid.2x2.fill"
+        case nil: return kind == .agent ? "person.fill" : "app"
+        }
+    }
 }
 
 struct EntryTile: View {
     let entry: CatalogueEntry
     let icons: IconStore
     let peer: PeerStatus?
+    /// The App Store tile's count of apps with an update.
+    var updates: StoreUpdates? = nil
+    /// An agent's state as a ring around its avatar, on the screens' tiles only.
+    var ring: AgentRing? = nil
     let action: () -> Void
     @Environment(\.colorScheme) private var scheme
 
-    private var artwork: Bool { Theme.current.backdrop != nil }
+    private var artwork: Bool { Theme.current.backdrop != nil && Theme.glow }
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 6) {
                 EntryIcon(icon: entry.icon, fallback: entry.fallbackSymbol, icons: icons, isRound: entry.kind == .agent)
+                    .overlay { if let ring { AgentRingView(ring: ring) } }
                     .overlay(alignment: .topTrailing) { badge.offset(x: 4, y: -4) }
+                    .overlay(alignment: .topTrailing) { if let updates { CountBadge(updates: updates).offset(x: 6, y: -6) } }
                     .opacity(dimmed ? 0.5 : 1)
                 Text(verbatim: entry.displayTitle())
                     .font(.caption.weight(artwork ? .semibold : .medium))
@@ -86,7 +89,7 @@ struct EntryTile: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: entry.displayTitle()))
+        .accessibilityLabel(Text(verbatim: AgentRings.label(entry.displayTitle(), ring)))
         .accessibilityValue(Text(stateLabel))
         .accessibilityAddTraits(.isButton)
     }
@@ -132,48 +135,191 @@ struct EntryTile: View {
     }
 }
 
+/// The ring around a working or waiting agent's avatar, 7 pt outside it, taking no layout: an arc
+/// fading in from a transparent tail that orbits once every 1.8 s while the agent works (still
+/// under Reduce Motion), a still dashed ring while it waits for the person.
+struct AgentRingView: View {
+    let ring: AgentRing
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            switch ring {
+            case .waiting:
+                Circle().strokeBorder(Theme.agentWait, style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+            case .working:
+                TimelineView(.animation(paused: reduceMotion)) { context in
+                    let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8
+                    Circle().trim(from: 0, to: 130.0 / 360)
+                        .stroke(AngularGradient(colors: [Theme.agentWork.opacity(0), Theme.agentWork], center: .center,
+                                                startAngle: .degrees(0), endAngle: .degrees(130)),
+                                style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .padding(1.5)
+                        .rotationEffect(.degrees(reduceMotion ? 0 : turn * 360))
+                }
+            }
+        }
+        .padding(-7)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A tile on a screen: an agent's carries the ring of its state, read by the ring store.
+struct ScreenTile: View {
+    let entry: CatalogueEntry
+    let icons: IconStore
+    let peer: PeerStatus?
+    var updates: StoreUpdates? = nil
+    @ObservedObject var rings: AgentRingStore
+    let action: () -> Void
+
+    var body: some View {
+        EntryTile(entry: entry, icons: icons, peer: peer, updates: updates, ring: rings.ring(entry), action: action)
+    }
+}
+
+/// A number on a tile's icon, as the panel's tile badge (src/web/Tiles.tsx): 99+ above 99, nothing at 0.
+struct CountBadge: View {
+    @ObservedObject var updates: StoreUpdates
+
+    var body: some View {
+        if updates.count > 0 {
+            Text(verbatim: updates.count > 99 ? "99+" : "\(updates.count)")
+                .font(.caption2.weight(.bold)).monospacedDigit().foregroundStyle(.white)
+                .padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20)
+                .background(Theme.danger, in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.solid, lineWidth: 2))
+                .accessibilityLabel(Text("\(updates.count) app updates"))
+        }
+    }
+}
+
 /// A widget of the Space as a card: its state card when the app sends blocks, its latest rows
-/// otherwise, as the Space last read them from the app. A widget drawn by the app itself (an embedded page) opens in the app's page instead.
+/// otherwise, as the Space last read them from the app. A widget drawn by the app itself (an
+/// embedded page) opens in the app's page instead. As on the panel (src/web/Tiles.tsx), a card of
+/// this Space can be touched: its views switched, its rows paged, its values copied, a chart read
+/// under a finger, its checks, buttons and input written back to the app, and its state refreshed
+/// from the time in its head. A peer's card shows the same and writes nothing.
 struct WidgetCard: View {
     let widget: CatalogWidget
     let icons: IconStore
     /// Opens a row's link, or the widget's own page for nil.
     let open: (String?) -> Void
+    /// The card the Space answered after a write, in place of this one.
+    var update: (CatalogWidget) -> Void = { _ in }
+    var api: SpaceAPI? = nil
+    @StateObject private var card: WidgetCardStore
+
+    init(widget: CatalogWidget, icons: IconStore, api: SpaceAPI? = nil, open: @escaping (String?) -> Void, update: @escaping (CatalogWidget) -> Void = { _ in }) {
+        self.widget = widget
+        self.icons = icons
+        self.api = api
+        self.open = open
+        self.update = update
+        _card = StateObject(wrappedValue: WidgetCardStore(api: api, copyText: { UIPasteboard.general.string = $0 }))
+    }
+
+    private var acts: Bool { WidgetCardStore.acts(widget) && api != nil }
 
     var body: some View {
+        let blocks = card.blocks(of: widget)
+        let key = card.view(of: widget)?.id ?? ""
         VStack(alignment: .leading, spacing: 0) {
-            Button { open(nil) } label: {
-                HStack(spacing: 10) {
-                    EntryIcon(icon: widget.icon, fallback: "rectangle.3.group", icons: icons, size: 28)
-                    Text(verbatim: Lang.pick(widget.title, widget.i18n, \.title)).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
-                    if let peer = widget.peer { Text(verbatim: peer).font(.caption).foregroundStyle(.secondary) }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+            HStack(spacing: 10) {
+                Button { open(nil) } label: {
+                    HStack(spacing: 10) {
+                        EntryIcon(icon: widget.icon, fallback: "rectangle.3.group", icons: icons, size: 28)
+                        Text(verbatim: Lang.pick(widget.title, widget.i18n, \.title)).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                        if let peer = widget.peer { Text(verbatim: peer).font(.caption).foregroundStyle(.secondary) }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 14).padding(.vertical, 12)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                asOf
+                Button { open(nil) } label: {
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        .frame(width: 20, height: 28).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHidden(true)
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            if let views = widget.cardViews, let view = card.view(of: widget) {
+                viewTabs(views, on: view.id).padding(.horizontal, 14).padding(.bottom, 10)
+            }
             // The head and the rows are apart by space alone, without a rule between them.
-            rows.padding(.horizontal, 14).padding(.top, 2).padding(.bottom, 12)
+            rows(blocks, key: key).padding(.horizontal, 14).padding(.top, 2).padding(.bottom, 12)
+            foot.padding(.horizontal, 14)
         }
         .glass(bordered: false)
         .opacity(widget.stale == true ? 0.6 : 1)
+        .onAppear { card.onUpdate = update; card.observe(blocks, key: key) }
+        .onChange(of: blocks) { _, next in card.observe(next, key: key) }
     }
 
-    @ViewBuilder private var rows: some View {
+    /// The time of the payload in the head: a button that refreshes it on a card of this Space.
+    @ViewBuilder private var asOf: some View {
+        if widget.ok != false, let text = widget.asOf, let date = Times.parse(text) {
+            let outdated = WidgetLayout.isOutdated(asOf: widget.asOf, staleAfterMs: widget.staleAfterMs)
+            let label = outdated ? String(format: String(localized: "Out of date · %@"), Times.ago(date)) : Times.ago(date)
+            if acts {
+                Button { Task { await card.refresh(widget) } } label: {
+                    HStack(spacing: 4) {
+                        if card.refreshing { ProgressView().controlSize(.mini) } else { Image(systemName: "arrow.clockwise").font(.caption2.weight(.semibold)) }
+                        Text(verbatim: label).font(.caption).lineLimit(1)
+                    }
+                    .foregroundStyle(outdated ? Theme.warning : Color.secondary)
+                    .padding(.vertical, 4).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(card.refreshing)
+                .accessibilityLabel(Text(verbatim: label + " · " + (card.refreshing ? String(localized: "Refreshing…") : String(localized: "Refresh now"))))
+            } else {
+                Text(verbatim: label).font(.caption).foregroundStyle(outdated ? Theme.warning : Color.secondary).lineLimit(1)
+            }
+        }
+    }
+
+    private func viewTabs(_ views: [WidgetViewDef], on id: String) -> some View {
+        HStack(spacing: 4) {
+            ForEach(views) { v in
+                let on = v.id == id
+                Button { withAnimation(.easeOut(duration: 0.15)) { card.choose(v.id, on: widget) } } label: {
+                    Text(verbatim: v.label.text()).font(.caption.weight(on ? .semibold : .regular)).lineLimit(1)
+                        .foregroundStyle(on ? Theme.text : Color.secondary)
+                        .padding(.horizontal, 10).frame(height: 26)
+                        .background { if on { Capsule().fill(Theme.solid.opacity(0.9)) } }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? [.isSelected] : [])
+            }
+        }
+        .padding(2)
+        .background(Capsule().fill(Theme.text.opacity(0.06)))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text("Views"))
+    }
+
+    @ViewBuilder private func rows(_ blocks: [WidgetBlock], key: String) -> some View {
         if widget.ok == false {
             Label { Text(verbatim: widget.error ?? String(localized: "not answering")) } icon: { Image(systemName: "exclamationmark.circle") }
                 .font(.footnote).foregroundStyle(.secondary)
         } else if widget.kind == "embed" {
-            Text("Drawn by the app. Open it to see.").font(.footnote).foregroundStyle(.secondary)
-        } else if let blocks = widget.blocks?.elements, !blocks.isEmpty {
+            // The app draws this card itself in a page; the phone opens that page.
+            Button { open(nil) } label: {
+                Label("Drawn by the app. Open it to see.", systemImage: "arrow.up.forward.app")
+                    .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else if !blocks.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                WidgetBlocksView(blocks: blocks, size: widget.size, open: { open($0) })
+                WidgetBlocksView(blocks: blocks, size: widget.size, card: card, widget: widget, viewKey: key, acts: acts, open: { open($0) })
                 if widget.stale == true {
                     Text("Last known; its machine is offline.").font(.caption).foregroundStyle(.secondary)
-                } else if WidgetLayout.isOutdated(asOf: widget.asOf, staleAfterMs: widget.staleAfterMs), let date = widget.asOf.flatMap(Times.parse) {
-                    Text("Updated \(Times.ago(date))").font(.caption).foregroundStyle(.secondary)
                 }
             }
         } else if let items = widget.items, !items.isEmpty {
@@ -198,6 +344,58 @@ struct WidgetCard: View {
             }
         } else {
             Text("Nothing to show.").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    /// The card's own controls (an input and buttons), the confirmation an action asks for, and
+    /// what the last write said.
+    @ViewBuilder private var foot: some View {
+        let actions = acts ? widget.cardActions : []
+        let input = actions.first { $0.kind == .input }
+        let buttons = actions.filter { $0.kind == .button }
+        if let asking = card.asking {
+            HStack(spacing: 8) {
+                Text(verbatim: asking.text).font(.footnote).foregroundStyle(Theme.text).lineLimit(2)
+                Spacer(minLength: 4)
+                Button("Cancel") { Task { await card.answer(false, on: widget) } }.buttonStyle(.bordered).controlSize(.small)
+                Button(role: .destructive) { Task { await card.answer(true, on: widget) } } label: { Text(verbatim: asking.label) }
+                    .buttonStyle(.borderedProminent).tint(Theme.danger).controlSize(.small)
+            }
+            .padding(.bottom, 12)
+        } else if input != nil || !buttons.isEmpty {
+            HStack(spacing: 8) {
+                if let input {
+                    TextField(text: $card.draft, prompt: Text(verbatim: (input.placeholder ?? input.label).text())) { Text(verbatim: input.label.text()) }
+                        .font(.subheadline).textFieldStyle(.plain)
+                        .padding(.horizontal, 12).frame(height: 34)
+                        .background(Capsule().fill(Theme.text.opacity(0.06)))
+                        .submitLabel(.send)
+                        .onSubmit { Task { await card.submit(input, on: widget) } }
+                        .disabled(card.busy != nil)
+                    Button { Task { await card.submit(input, on: widget) } } label: {
+                        Image(systemName: card.busy == input.id ? "ellipsis" : "arrow.up").font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white).frame(width: 34, height: 34).background(Circle().fill(Theme.accent))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(card.busy != nil || card.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel(Text("Send"))
+                } else {
+                    Spacer(minLength: 0)
+                }
+                ForEach(buttons, id: \.id) { b in
+                    Button { Task { await card.request(b, on: widget) } } label: {
+                        Text(verbatim: b.label.text()).font(.subheadline.weight(.medium)).lineLimit(1)
+                    }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .disabled(card.busy != nil)
+                }
+            }
+            .padding(.bottom, 12)
+        }
+        if let note = card.note {
+            Text(verbatim: note.text).font(.caption).foregroundStyle(note.error ? Theme.danger : Color.secondary)
+                .lineLimit(3).padding(.bottom, 12)
+                .accessibilityAddTraits(note.error ? [.isStaticText] : [])
         }
     }
 }

@@ -82,6 +82,7 @@
 "Deny" = "Deny";
 "The answer did not reach the agent: %@" = "The answer did not reach the agent: %@";
 "The answer did not reach the agent: no turn is running" = "The answer did not reach the agent: no turn is running";
+"The message may not have reached the agent: %@" = "The message may not have reached the agent: %@";
 "You" = "You";
 "the agent reads it after its current step" = "the agent reads it after its current step";
 
@@ -99,3 +100,81 @@
 "chat.card.done" = "Done";
 "chat.card.changed" = "Changed elsewhere";
 "Read-only now: the conversation has moved on." = "Read-only now: the conversation has moved on.";
+
+/* Keys that are not their English text */
+"run.running" = "Running";
+"run.ok" = "Done";
+"run.error" = "Failed";
+"run.unknown" = "Unknown";
+"store.sourceDir" = "Source";
+
+/* Orders: words the panel says the same in English but differently in Chinese */
+"Open (topics)" = "Open";
+"Needs you (group)" = "Needs you";
+"Working (topics)" = "Working";
+"Working (delegation)" = "Working";
+"Needs you (board)" = "Needs you";
+"Working (board)" = "Working";
+"Orders (records)" = "Orders";
+"Ask (permission)" = "Ask";
+"Edit (permission)" = "Edit";
+"on %@ (machine)" = "on %@";
+"open (run)" = "open";
+"Agents (delegates)" = "Agents";
+
+/* Library and agent rings */
+"Show" = "Show";
+"%@, working" = "%@, working";
+"%@, waiting for you" = "%@, waiting for you";
+"All" = "All";
+
+/* Widget cards */
+"Out of date · %@" = "Out of date · %@";
+"Refresh now" = "Refresh now";
+"Refreshing…" = "Refreshing…";
+"Views" = "Views";
+"Page %lld of %lld" = "Page %lld of %lld";
+"Failed: %@" = "Failed: %@";
+"Copy" = "Copy";
+"Copied" = "Copied";
+"Send" = "Send";
+"Cancel" = "Cancel";
+
+/* Chat: model, permission, background work, delegation */
+"Monitor" = "Monitor";
+"Running in background" = "Running in background";
+"Started by a background event" = "Started by a background event";
+"A background job reported back; the agent is replying…" = "A background job reported back; the agent is replying…";
+"⛔ %@ was refused for lack of permission" = "⛔ %@ was refused for lack of permission";
+"Grant and retry" = "Grant and retry";
+"I have granted more permissions. Please finish the step that was refused for lack of permission." = "I have granted more permissions. Please finish the step that was refused for lack of permission.";
+"The team's permission was not changed: %@" = "The team's permission was not changed: %@";
+"default model" = "default model";
+"haiku · fast" = "haiku · fast";
+"opus · strong" = "opus · strong";
+"fable · strongest" = "fable · strongest";
+"Basic" = "Basic";
+"Junior" = "Junior";
+"Intermediate" = "Intermediate";
+"Advanced" = "Advanced";
+"Model" = "Model";
+"Permission" = "Permission";
+"Runtime and model tier (full context)" = "Runtime and model tier (full context)";
+"Model (next message)" = "Model (next message)";
+"The team's permission for this member (Orders › Settings › Team): orders and delegations use it too" = "The team's permission for this member (Orders › Settings › Team): orders and delegations use it too";
+"Background jobs" = "Background jobs";
+"%lld in background" = "%lld in background";
+"Command" = "Command";
+"Agent" = "Agent";
+"Job" = "Job";
+"Running" = "Running";
+"Finished" = "Finished";
+"Stopped" = "Stopped";
+"The delegation could not be read: %@" = "The delegation could not be read: %@";
+"Delegation" = "Delegation";
+"Done" = "Done";
+
+/* Chat permissions */
+"Ask before changes" = "Ask before changes";
+"Edit files" = "Edit files";
+"All permissions" = "All permissions";
