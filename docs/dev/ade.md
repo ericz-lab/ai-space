@@ -244,6 +244,8 @@ As built: [orders.md](../orders.md#goals). A round is an order `via: "goal"` wit
 results come back to the Director side by side, and the Changes view compares them; the person or
 the Director picks one and the others' worktrees are offered for removal.
 
+*Built* as [orders.md](../orders.md#race) describes: table `delegation_races` and `delegations.race_id|model`; `POST|GET /api/delegations/races`, `GET /api/delegations/races/:id`, `…/stop`, `…/pick`; `space delegate race <role> --models a,b[,c]`, `race show|stop|pick|ls`; each racer told its lane (its worktree `race-<race>-<lane>`, no push or pull request while racing, a report); the results held and delivered as one message `〔Race #N · role · state〕` once every racer ended, so a race costs one result-triggered turn; the race block on the topic with Changes per racer, a switch between them in the Changes sheet, the files side by side and Pick (the person's pick is told to the topic as an order `via: race`). Decided there: racers on another machine are refused, a failed racer ends alone, budgets do not reach a racer's turn (none counts the chat route yet), a restart settles the racers and delivers once, one race per topic at a time. Changed from the plan: a racer makes its own worktree under the name the platform gives it (the plan's "each in its own worktree" is a rule of its lane, not a worktree made for it), and the losers' worktrees are listed, not offered by a button (Remove stays the chip's own rule and `space worktree rm`). Reference reading (openchamber's Multi-run and Fusion, emdash's Best-of-N, Orca's recipe) and what was left out are in that section.
+
 ## Not in this branch
 
 - Design Mode: Fix this already picks elements with their selector and cleaned HTML
