@@ -39,9 +39,14 @@ import { claudeProjectDir, claudeTranscriptPath } from "./transcripts.ts";
  *                        window; a message sent meanwhile is heard (`heard: <text>`) and the work goes on
  *
  * For a manual look at a Server (docs/develop.md#integration-pass), opt-in through the environment:
- *   FAKE_LIVE_SESSION=unique  each new conversation gets an id of its own (a UUID)
+ *   FAKE_LIVE_SESSION=unique  each new conversation gets an id of its own (a UUID); Codex's turns too
  *   FAKE_LIVE_RECORD=1        the conversation is also written where Claude Code keeps it
- *                             (~/.claude/projects/<dir>/<id>.jsonl), so its transcript reads back
+ *                             (~/.claude/projects/<dir>/<id>.jsonl), so its transcript reads back;
+ *                             for Codex, a rollout under $CODEX_HOME/sessions/ in 0.167's shape
+ *                             (`session_meta`, `task_started` and `turn_context` with the turn id, the
+ *                             messages, `task_complete`), a fork's a copy through `lastTurnId`
+ *
+ * Codex: `thread/fork` with `lastTurnId` answers the fork's first turn with `[through <id>]`.
  */
 
 export function fakeLiveBin(which: "claude" | "codex"): string[] {
@@ -378,27 +383,73 @@ async function codex(args: string[]): Promise<void> {
   let thread = "";
   let serial = 0;
   let turn: { id: string; waiting: "approval" | "steer" | null } | null = null;
+  const unique = process.env.FAKE_LIVE_SESSION === "unique";
+  // FAKE_LIVE_RECORD: a rollout as Codex 0.167 writes one, so the agent's transcript route reads it back.
+  const codexHome = process.env.CODEX_HOME || join(homedir(), ".codex");
+  const rolloutOf = (id: string) => join(codexHome, "sessions", "2026", "12", "09", `rollout-2026-12-09T00-00-00-${id}.jsonl`);
+  let rollout: string | null = null;
+  const roll = (type: string, payload: Json) => {
+    if (rollout) appendFileSync(rollout, `${JSON.stringify({ timestamp: new Date().toISOString(), type, payload })}\n`);
+  };
+  const openRollout = (id: string, copyOf?: string, through?: string) => {
+    if (process.env.FAKE_LIVE_RECORD !== "1") return;
+    rollout = rolloutOf(id);
+    if (existsSync(rollout)) return;
+    mkdirSync(dirname(rollout), { recursive: true });
+    let lines: string[] = [];
+    if (copyOf && existsSync(rolloutOf(copyOf))) {
+      lines = readFileSync(rolloutOf(copyOf), "utf8").split("\n").filter(Boolean).slice(1);
+      if (through) {
+        const end = lines.findIndex((l) => { const e = JSON.parse(l) as Json; return e.type === "event_msg" && (e.payload as Json).type === "task_complete" && (e.payload as Json).turn_id === through; });
+        if (end >= 0) lines = lines.slice(0, end + 1);
+      }
+    }
+    writeFileSync(rollout, [JSON.stringify({ timestamp: new Date().toISOString(), type: "session_meta", payload: { id, cwd: process.cwd(), cli_version: "0.167.0", source: "app-server" } }), ...lines].map((l) => `${l}\n`).join(""));
+  };
+  /** The fork's first turn says which turn it was copied through. */
+  let forkedThrough: string | null = null;
   // The thread's token totals, as Codex reports them after each request (`usage` turns only).
   let used = 0;
   const note = (method: string, params: Json) => out({ method, params: { threadId: thread, ...(turn ? { turnId: turn.id } : {}), ...params } });
-  const say = (t: string) => note("item/completed", { item: { type: "agentMessage", id: `msg-${++serial}`, text: t } });
+  const say = (t: string) => {
+    roll("response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text: t }] });
+    note("item/completed", { item: { type: "agentMessage", id: `msg-${++serial}`, text: t } });
+  };
   const complete = (status: string) => {
+    roll("event_msg", { type: "task_complete", turn_id: turn!.id });
     note("turn/completed", { turn: { id: turn!.id, status, error: null } });
     turn = null;
   };
   for await (const m of lines()) {
     const p = (m.params ?? {}) as Json;
     if (m.method === "initialize") out({ id: m.id, result: { userAgent: "fake" } });
-    else if (m.method === "thread/start") out({ id: m.id, result: { thread: { id: (thread = "thread-new") } } });
-    else if (m.method === "thread/resume") out({ id: m.id, result: { thread: { id: (thread = String(p.threadId)) } } });
-    else if (m.method === "thread/fork") out({ id: m.id, result: { thread: { id: (thread = `${String(p.threadId)}-fork`) } } });
-    else if (m.method === "turn/start") {
+    else if (m.method === "thread/start") {
+      thread = unique ? crypto.randomUUID() : "thread-new";
+      openRollout(thread);
+      out({ id: m.id, result: { thread: { id: thread } } });
+    } else if (m.method === "thread/resume") {
+      thread = String(p.threadId);
+      openRollout(thread);
+      out({ id: m.id, result: { thread: { id: thread } } });
+    } else if (m.method === "thread/fork") {
+      thread = unique ? crypto.randomUUID() : `${String(p.threadId)}-fork`;
+      forkedThrough = typeof p.lastTurnId === "string" ? p.lastTurnId : null;
+      openRollout(thread, String(p.threadId), forkedThrough ?? undefined);
+      out({ id: m.id, result: { thread: { id: thread } } });
+    } else if (m.method === "turn/start") {
       const input = p.input as { type: string; text?: string }[];
       const whole = input.map((i) => (i.type === "text" ? i.text : `[${i.type}]`)).join(" ");
       // As for Claude: what the message asks for is its last line.
       const said = whole.slice(whole.lastIndexOf("\n") + 1);
-      turn = { id: `turn-${++serial}`, waiting: null };
+      turn = { id: unique ? crypto.randomUUID() : `turn-${++serial}`, waiting: null };
       out({ id: m.id, result: { turn: { id: turn.id, status: "inProgress" } } });
+      roll("event_msg", { type: "task_started", turn_id: turn.id, model_context_window: 258000 });
+      roll("turn_context", { turn_id: turn.id, cwd: process.cwd() });
+      roll("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: whole }] });
+      if (forkedThrough) {
+        say(`[through ${forkedThrough}]`);
+        forkedThrough = null;
+      }
       note("item/started", { item: { type: "userMessage", id: `u-${serial}`, content: input } });
       if (said.startsWith("approve:")) {
         turn.waiting = "approval";
@@ -434,6 +485,7 @@ async function codex(args: string[]): Promise<void> {
       batch = [];
       out({ id: m.id, result: { turnId: turn.id } });
       const input = p.input as { text?: string }[];
+      roll("response_item", { type: "message", role: "user", content: input.map((i) => ({ type: "input_text", text: i.text ?? "" })) });
       note("item/started", { item: { type: "userMessage", id: `u-${++serial}`, content: input } });
       note("item/completed", { item: { type: "commandExecution", id: "cmd-1", command: "sleep", status: "completed", exitCode: 0, aggregatedOutput: "" } });
       say(`heard: ${input.map((i) => i.text).join(" ")}`);

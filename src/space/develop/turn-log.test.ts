@@ -3,18 +3,33 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildTurns, type DevTurn } from "../../web/develop-turns.ts";
+import { buildTurns, messagesToEvents, type DevTurn, type HistoryMessageLike } from "../../web/develop-turns.ts";
+import { createAgentRoutes } from "../agents/api.ts";
+import { RunRegistry } from "../agents/runs.ts";
+import { SessionStore } from "../agents/sessions.ts";
+import { LayoutStore } from "../panel/layout.ts";
+import { AppRegistry } from "../panel/registry.ts";
+import { RuntimeRegistry } from "../runtimes/registry.ts";
+import { fakeLiveBin } from "../runtimes/testing-live.ts";
+import { readCodexTranscript, readCodexTurns } from "../runtimes/transcripts.ts";
 import { removeTemp } from "../testing.ts";
+import { workspacePaths } from "../workspace.ts";
+import { createDevelopRoutes } from "./api.ts";
+import { createDevelopRewindRoutes } from "./rewind-api.ts";
 import { RewindService, RewindStore } from "./rewind-service.ts";
-import { prepare, record } from "./snapshots.ts";
-import { DevelopStore } from "./store.ts";
+import { DevelopService, type SessionView } from "./service.ts";
+import { type Prepared, prepare, record } from "./snapshots.ts";
+import { DevelopStatus } from "./status.ts";
+import { DevelopStatusStore, DevelopStore } from "./store.ts";
 import { pageLines } from "./transcript.ts";
 import { TURNS_KEPT, TurnLog } from "./turn-log.ts";
 
 /**
  * The transcript's past turns (docs/develop.md#transcript): each turn's run and figures kept when
  * it ends and placed back on the message that started it; a message added while a turn ran read
- * back as part of that turn, in every shape Claude Code is known (or assumed) to record it.
+ * back as part of that turn, in every shape Claude Code is known (or assumed) to record it; and
+ * Codex's turn ids, which carry those marks and a conversation rewind (`thread/fork` through the
+ * turn before), with the stand-in Codex app-server through the chat route.
  */
 
 setDefaultTimeout(60_000);
@@ -148,5 +163,171 @@ describe("past turns' figures on a git repository", () => {
     expect(turns[0]!.durationMs).toBeUndefined();
     expect(turns[1]).toMatchObject({ snapshot: 1, durationMs: 3_950, costUsd: 0.01, usage: { input: 5, output: 6 } });
     db.close();
+  });
+});
+
+describe("Codex's turn ids", () => {
+  test("a rollout's messages name their turn; a second message of a turn is one added while it ran", async () => {
+    const home = join(root, "codex-read");
+    const cwd = join(root, "codex-dir");
+    await mkdir(join(home, "sessions", "2026", "12", "09"), { recursive: true });
+    const sid = "019b0000-0000-7000-8000-00000000c0de";
+    // The shape of a 0.167 rollout (keys as written by the installed CLI; the words are the test's).
+    const lines = [
+      { type: "session_meta", payload: { id: sid, cwd, cli_version: "0.167.0" } },
+      { type: "event_msg", payload: { type: "task_started", turn_id: "019b0001-aaaa-7000-8000-000000000001", model_context_window: 258000 } },
+      { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "<environment_context>\n</environment_context>" }] } },
+      { type: "turn_context", payload: { turn_id: "019b0001-aaaa-7000-8000-000000000001", cwd } },
+      { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Fix the cart" }] } },
+      { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "and its test" }] } },
+      { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Fixed both." }] } },
+      { type: "event_msg", payload: { type: "task_complete", turn_id: "019b0001-aaaa-7000-8000-000000000001" } },
+      { type: "event_msg", payload: { type: "task_started", turn_id: "019b0002-bbbb-7000-8000-000000000002" } },
+      { type: "turn_context", payload: { turn_id: "019b0002-bbbb-7000-8000-000000000002", cwd } },
+      { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Ship it" }] } },
+      { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Shipped." }] } },
+      { type: "event_msg", payload: { type: "task_complete", turn_id: "019b0002-bbbb-7000-8000-000000000002" } },
+    ];
+    await writeFile(join(home, "sessions", "2026", "12", "09", `rollout-2026-12-09T10-00-00-${sid}.jsonl`), lines.map((l) => JSON.stringify(l)).join("\n"));
+    const messages = (await readCodexTranscript(cwd, sid, home))!;
+    expect(messages.filter((m) => m.role === "user")).toEqual([
+      { role: "user", text: "Fix the cart", turnId: "019b0001-aaaa-7000-8000-000000000001" },
+      { role: "user", text: "and its test", turnId: "019b0001-aaaa-7000-8000-000000000001" },
+      { role: "user", text: "Ship it", turnId: "019b0002-bbbb-7000-8000-000000000002" },
+    ]);
+    expect(await readCodexTurns(cwd, sid, home)).toEqual([{ id: "019b0001-aaaa-7000-8000-000000000001", text: "Fix the cart" }, { id: "019b0002-bbbb-7000-8000-000000000002", text: "Ship it" }]);
+    const marks = { "019b0002-bbbb-7000-8000-000000000002": { snapshot: 2, turn: { durationMs: 4_000, status: "done", usage: { inputTokens: 400, outputTokens: 50, cacheReadTokens: 600, cacheWriteTokens: 0 } } } };
+    const turns = buildTurns(messagesToEvents(messages as HistoryMessageLike[], marks));
+    expect(turns.map((t) => [t.person, t.uuid, t.snapshot])).toEqual([["Fix the cart", "019b0001-aaaa-7000-8000-000000000001", undefined], ["Ship it", "019b0002-bbbb-7000-8000-000000000002", 2]]);
+    expect(kinds(turns[0]!)).toEqual(["steer:and its test", "text"]);
+    expect(turns[1]).toMatchObject({ durationMs: 4_000, usage: { input: 400, output: 50, cacheRead: 600 } });
+    expect(turns[0]!.usage).toBeUndefined();
+    // A pending conversation rewind shows the conversation through its turn only.
+    expect(buildTurns(messagesToEvents(messages as HistoryMessageLike[], marks, "019b0001-aaaa-7000-8000-000000000001")).map((t) => t.person)).toEqual(["Fix the cart"]);
+  });
+
+  describe("through the chat route, with the stand-in app-server", () => {
+    let base = "";
+    let server: ReturnType<typeof Bun.serve>;
+    let project = "";
+    let codexHome = "";
+    const db = new Database(":memory:");
+    const runs = new RunRegistry(db);
+    const store = new DevelopStore(db);
+    const log = new TurnLog(db);
+    let develop: DevelopService;
+    let status: DevelopStatus;
+    let recording: Promise<unknown>[] = [];
+    const saved = { CODEX_HOME: process.env.CODEX_HOME, FAKE_LIVE_RECORD: process.env.FAKE_LIVE_RECORD };
+
+    beforeAll(async () => {
+      project = join(root, "codex-project");
+      codexHome = join(root, "codex-home");
+      await mkdir(project, { recursive: true });
+      await git(project, "init", "-q");
+      await writeFile(join(project, "a.txt"), "a\n");
+      await git(project, "add", "-A");
+      await git(project, "commit", "-q", "-m", "one");
+      // The stand-in keeps a rollout where the Server reads Codex's (CODEX_HOME), as Codex does.
+      process.env.CODEX_HOME = codexHome;
+      process.env.FAKE_LIVE_RECORD = "1";
+      const ws = workspacePaths(join(root, "codex-space"));
+      const runtimes = new RuntimeRegistry({ default: "codex", runtimes: [{ name: "codex", kind: "codex-cli", bin: fakeLiveBin("codex") }] });
+      const rewind = new RewindService({ store, rewinds: new RewindStore(db), runs, runtimeKind: (n) => runtimes.get(n)?.kind, turns: log, codexHome });
+      status = new DevelopStatus({ store, status: new DevelopStatusStore(db), runs, turns: log });
+      const pending = new Map<number, Promise<Prepared | null>>();
+      recording = [];
+      develop = new DevelopService({
+        store,
+        runs,
+        hooks: status,
+        rewind,
+        turns: {
+          before: async (s) => void pending.set(s.id, prepare(s.cwd)),
+          started: (id, runId) => void recording.push((pending.get(id) ?? Promise.resolve(null)).then((p) => (p ? record(p, id, runId) : null)).catch(() => null)),
+        },
+        worktrees: { add: async () => { throw new Error("no worktrees here"); }, get: () => undefined },
+      });
+      const routes = { ...createAgentRoutes({ ws, registry: new AppRegistry(), layout: new LayoutStore(db), sessions: new SessionStore(db), runtimes, runs, defaultModel: "codex/intermediate", home: join(root, "codex-space"), develop }), ...createDevelopRoutes({ service: develop, rewind, status }), ...createDevelopRewindRoutes({ rewind }) };
+      server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes });
+      base = `http://127.0.0.1:${server.port}`;
+    });
+    afterAll(async () => {
+      await Promise.all(recording);
+      server.stop(true);
+      status.close();
+      develop.close();
+      await runs.shutdown(0);
+      db.close();
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    });
+
+    const call = async <T = Record<string, unknown>>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T }> => {
+      const r = await fetch(`${base}${path}`, { method, headers: { "content-type": "application/json" }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+      return { status: r.status, body: (await r.json()) as T };
+    };
+    const turn = async (id: number, message: string) => {
+      const r = await fetch(`${base}/api/agents/space/developer/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ develop: id, message, interactive: true }) });
+      expect(r.status).toBe(200);
+      const text = await r.text();
+      for (let i = 0; i < 200; i++) {
+        const s = (await call<{ session: SessionView }>("GET", `/api/develop/sessions/${id}`)).body.session;
+        if (s.state !== "working" && s.state !== "needs-you" && log.of(id).length && log.of(id).at(-1)!.runId === s.runId) {
+          await Promise.all(recording);
+          return text;
+        }
+        await Bun.sleep(20);
+      }
+      throw new Error("the turn did not end");
+    };
+    const history = async (id: number) => {
+      const own = (await call<{ events: unknown[] | null; marks?: Record<string, unknown>; cutAfter?: string }>("GET", `/api/develop/sessions/${id}/transcript`)).body;
+      const s = (await call<{ session: SessionView }>("GET", `/api/develop/sessions/${id}`)).body.session;
+      const messages = (await call<{ messages: HistoryMessageLike[] }>("GET", `/api/agents/space/developer/sessions/${encodeURIComponent((s.sid ?? s.forkOf)!)}`)).body.messages;
+      return { own, turns: buildTurns(messagesToEvents(messages, own.marks, own.cutAfter)) };
+    };
+
+    test("each turn keeps Codex's id; the history carries it, the turn's snapshot and its figures; rewinding the conversation forks through the turn before", async () => {
+      const projectId = (await call<{ project: { id: number } }>("POST", "/api/develop/projects", { path: project })).body.project.id;
+      const s = (await call<{ session: SessionView }>("POST", "/api/develop/sessions", { project: projectId, mode: "checkout" })).body.session;
+      await turn(s.id, "usage");
+      await turn(s.id, "second");
+      await turn(s.id, "third");
+      const logged = log.of(s.id);
+      expect(logged.every((t) => typeof t.runtimeTurn === "string")).toBe(true);
+      expect(new Set(logged.map((t) => t.runtimeTurn)).size).toBe(3);
+      expect(logged[0]).toMatchObject({ usage: { inputTokens: 400, outputTokens: 50, cacheReadTokens: 600 } });
+
+      const before = await history(s.id);
+      expect(before.own.events).toBeNull();
+      expect(before.turns.map((t) => t.person)).toEqual(["usage", "second", "third"]);
+      expect(before.turns.map((t) => t.uuid)).toEqual(logged.map((t) => t.runtimeTurn));
+      expect(before.turns.map((t) => t.snapshot)).toEqual([1, 2, 3]);
+      expect(before.turns[0]).toMatchObject({ usage: { input: 400, output: 50, cacheRead: 600 }, durationMs: logged[0]!.durationMs });
+
+      // Rewind the conversation to before the third turn: offered, a fork through the second.
+      const third = before.turns[2]!.uuid!;
+      const preview = (await call<{ preview: { conversation: { ok: boolean; how?: string }; files: { ok: boolean }; turn: { text: string; snapshot: number } } }>("POST", `/api/develop/sessions/${s.id}/rewind/preview`, { turn: third })).body.preview;
+      expect(preview.conversation).toEqual({ ok: true, how: "fork" });
+      expect(preview.files.ok).toBe(true);
+      expect(preview.turn).toMatchObject({ text: "third", snapshot: 3 });
+      expect((await call("POST", `/api/develop/sessions/${s.id}/rewind`, { turn: third, what: "conversation" })).status).toBe(200);
+      const cut = await history(s.id);
+      expect(cut.own.cutAfter).toBe(before.turns[1]!.uuid);
+      expect(cut.turns.map((t) => t.person)).toEqual(["usage", "second"]);
+      // The next turn continues a copy of the thread through the second turn; the original is kept.
+      const reply = await turn(s.id, "fourth");
+      expect(reply).toContain(`[through ${before.turns[1]!.uuid}]`);
+      const after = (await call<{ session: SessionView }>("GET", `/api/develop/sessions/${s.id}`)).body.session;
+      expect(after.sid).not.toBe(s.sid);
+      expect((await history(s.id)).turns.map((t) => t.person)).toEqual(["usage", "second", "fourth"]);
+
+      // Before the first turn: a new conversation.
+      const first = (await history(s.id)).turns[0]!.uuid!;
+      expect((await call<{ preview: { conversation: { ok: boolean; how?: string } } }>("POST", `/api/develop/sessions/${s.id}/rewind/preview`, { turn: first })).body.preview.conversation).toEqual({ ok: true, how: "new" });
+    });
   });
 });

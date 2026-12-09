@@ -219,9 +219,9 @@ export type ChatTurn = {
    */
   fork?: boolean;
   /**
-   * With `fork`: the copy ends at this message of the conversation (an assistant message's id) instead
-   * of its latest point: Claude Code's `--resume-session-at` (docs/develop.md#checkpoints-and-rewind).
-   * Claude Code only; the chat route refuses it for the others.
+   * With `fork`: the copy ends at this point of the conversation instead of its latest: Claude Code's
+   * `--resume-session-at <assistant message id>`, Codex's `thread/fork` with `lastTurnId <turn id>`
+   * (docs/develop.md#checkpoints-and-rewind). The chat route refuses it for the other runtimes.
    */
   resumeAt?: string;
 };
@@ -338,7 +338,7 @@ export type ImageOutcome =
  * tools it called. `steps` holds the assistant's text and tool calls in the order they happened,
  * with each call's input and output, where the runtime's records have them.
  */
-export type TranscriptMessage = { role: "user"; text: string } | { role: "ai"; text: string; tools: { name: string; hint: string }[]; steps?: TranscriptStep[] };
+export type TranscriptMessage = { role: "user"; text: string; /** Codex: the turn the message belongs to (its rollout's `turn_id`). */ turnId?: string } | { role: "ai"; text: string; tools: { name: string; hint: string }[]; steps?: TranscriptStep[] };
 
 export type TranscriptStep =
   | { kind: "text"; text: string }

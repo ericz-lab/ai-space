@@ -78,10 +78,11 @@ export function useDevelopHistory(session: SessionView | null, running: boolean)
     if (!session || !sid) return;
     let gone = false;
     (async () => {
-      const own = await loadDevelopTranscript(session.id).then((d) => d.events, () => null);
-      if (own) return own;
-      // Another runtime's conversation: the agent's transcript route, in the same shapes.
-      return loadTranscript(sid).then((d) => messagesToEvents(d.messages), () => []);
+      const own = await loadDevelopTranscript(session.id).catch(() => null);
+      if (own?.events) return own.events;
+      // Another runtime's conversation: the agent's transcript route, in the same shapes, with the marks
+      // the develop route keeps by the runtime's turn id (Codex).
+      return loadTranscript(sid).then((d) => messagesToEvents(d.messages, own?.marks, own?.cutAfter), () => []);
     })().then((e) => !gone && setEvents(e), () => !gone && setEvents([]));
     return () => {
       gone = true;

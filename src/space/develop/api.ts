@@ -26,7 +26,7 @@ import { type DevelopSession, NOTIFY_SETTINGS, type NotifySetting } from "./stor
  *   DELETE /api/develop/sessions/:id          forget the session's row; its directory and transcript stay
  *   GET    /api/develop/sessions/:id/files?q=  { files: [{ path, dir }], source, truncated }: `@` search in the session's directory
  *   GET    /api/develop/sessions/:id/commands  { skills: [{ name, description, file }], runtimes: { <name>: { kind, plan, effort, steer, fork } } }
- *   GET    /api/develop/sessions/:id/transcript   { events }: its Claude Code transcript lines as the page reads them; null when it has none
+ *   GET    /api/develop/sessions/:id/transcript   { events, marks?, cutAfter? }: its Claude Code transcript lines as the page reads them; null when it has none (then Codex's turns' marks by turn id)
  *   POST   /api/develop/sessions/:id/fork     → 201 { session }: a new session on a copy of its conversation (fork from here)
  *
  * Usage and status (docs/develop.md#usage-and-status):
@@ -64,7 +64,12 @@ export type DevelopApiOptions = {
   heartbeatMs?: number;
   // ---- end usage and status
   // ---- C1 rewind (docs/develop.md#checkpoints-and-rewind): each turn's snapshot, and a rewound conversation cut where it resumes
-  rewind?: { annotate(s: DevelopSession, lines: Record<string, unknown>[] | null): Promise<Record<string, unknown>[] | null> };
+  rewind?: {
+    annotate(s: DevelopSession, lines: Record<string, unknown>[] | null): Promise<Record<string, unknown>[] | null>;
+    // ---- transcript figures (docs/develop.md#transcript): a Codex conversation's turns by their ids
+    runtimeMarks?(s: DevelopSession): Promise<{ marks: Record<string, unknown>; cutAfter?: string } | null>;
+    // ---- end transcript figures
+  };
   // ---- end C1 rewind
 };
 
@@ -239,8 +244,11 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
         // A session made as a copy shows the conversation it copies until its first turn.
         const sid = s.sid ?? s.forkSid;
         const events = sid ? await readSessionLines(s.cwd, sid, opts.claudeHome) : [];
-        // C1 rewind: each message of the person's carries its turn's snapshot (`snapshot`).
-        return json({ events: opts.rewind ? await opts.rewind.annotate(s, events) : events });
+        // C1 rewind: each message of the person's carries its turn's snapshot (`snapshot`), and the figures of its run (`turn`).
+        // ---- transcript figures: a conversation the page reads elsewhere (Codex) gets its turns' marks by turn id.
+        const marks = events === null && opts.rewind?.runtimeMarks ? await opts.rewind.runtimeMarks(s) : null;
+        // ---- end transcript figures
+        return json({ events: opts.rewind ? await opts.rewind.annotate(s, events) : events, ...(marks ?? {}) });
       }),
     },
     "/api/develop/sessions/:id/fork": {

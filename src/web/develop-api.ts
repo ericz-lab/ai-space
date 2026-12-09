@@ -98,7 +98,7 @@ export const watchUrl = (open: number | null) => `/api/develop/watch${open ? `?o
 export type DirListing = { path: string; parent: string | null; git: boolean; entries: { name: string; hidden: boolean; git: boolean }[]; truncated: boolean };
 
 /** A transcript message as `GET …/sessions/:sid` answers it. */
-export type HistoryMessage = { role: "user"; text: string } | { role: "ai"; text: string; steps?: import("./chat-steps.ts").HistoryStep[] };
+export type HistoryMessage = { role: "user"; text: string; /** Codex: the turn it belongs to. */ turnId?: string } | { role: "ai"; text: string; steps?: import("./chat-steps.ts").HistoryStep[] };
 
 /** A run as `GET …/runs/:id` answers it. */
 export type RunView = { id: string; status: "running" | "done" | "error" | "stopped" | "timeout" | "interrupted"; message: string; error: string | null; startedAt: number; finishedAt: number | null };
@@ -117,7 +117,9 @@ export const patchSession = (id: number, patch: { title?: string; pinned?: boole
 export const loadTranscript = (sid: string) => getJson<{ messages: HistoryMessage[] }>(`${developerBase}/sessions/${encodeURIComponent(sid)}`);
 // ---------------------------------------------------------------- the transcript (docs/develop.md#transcript)
 /** The session's Claude Code transcript lines; `events: null` when it keeps none (read the agent's route then). */
-export const loadDevelopTranscript = (id: number) => getJson<{ events: unknown[] | null }>(`/api/develop/sessions/${id}/transcript`);
+// ---- transcript figures: `marks` (a Codex turn's snapshot and figures by its id) and `cutAfter` when `events` is null
+export const loadDevelopTranscript = (id: number) => getJson<{ events: unknown[] | null; marks?: Record<string, unknown>; cutAfter?: string }>(`/api/develop/sessions/${id}/transcript`);
+// ---- end transcript figures
 /** Fork from here: a new session on a copy of this one's conversation. */
 export const forkSession = (id: number) => sendJson<{ session: SessionView }>("POST", `/api/develop/sessions/${id}/fork`);
 

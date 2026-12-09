@@ -482,13 +482,29 @@ export function turnsBeforeRun(turns: DevTurn[], message: string | null | undefi
  * runtime keeps no Claude Code transcript: the steps keep their order, a tool's input is the one line
  * the route kept (a command, a path, a query), its output as recorded.
  */
-export type HistoryMessageLike = { role: "user"; text: string } | { role: "ai"; text: string; steps?: ({ kind: "text"; text: string } | { kind: "tool"; name: string; input: string; output: string; failed: boolean } | { kind: "notice"; text: string; detail: string })[] };
-export function messagesToEvents(messages: HistoryMessageLike[]): unknown[] {
+export type HistoryMessageLike = { role: "user"; text: string; turnId?: string } | { role: "ai"; text: string; steps?: ({ kind: "text"; text: string } | { kind: "tool"; name: string; input: string; output: string; failed: boolean } | { kind: "notice"; text: string; detail: string })[] };
+/**
+ * Codex's messages name their turn (`turnId`): a turn's first message carries the id as the turn's
+ * `uuid` (what a rewind names) with the marks the develop transcript route gave for it (`marks`, its
+ * snapshot and its run's figures); a second message of the same turn was added while it ran. With
+ * `cutAfter` (a pending conversation rewind) the history stops after that turn.
+ */
+export function messagesToEvents(messages: HistoryMessageLike[], marks?: Record<string, unknown>, cutAfter?: string): unknown[] {
   const out: unknown[] = [];
   let n = 0;
+  let turnId: string | undefined;
+  let passed = false;
   for (const m of messages) {
     if (m.role === "user") {
-      out.push({ type: "user", message: { content: m.text } });
+      if (cutAfter && passed && m.turnId !== cutAfter) break;
+      if (cutAfter && m.turnId === cutAfter) passed = true;
+      if (m.turnId && m.turnId === turnId) {
+        out.push({ type: "steer", text: m.text });
+        continue;
+      }
+      turnId = m.turnId;
+      const mark = m.turnId ? rec(marks?.[m.turnId]) : undefined;
+      out.push({ type: "user", message: { content: m.text }, ...(m.turnId ? { uuid: m.turnId } : {}), ...(mark && num(mark.snapshot) !== undefined ? { snapshot: mark.snapshot } : {}), ...(mark && rec(mark.turn) ? { turn: mark.turn } : {}) });
       continue;
     }
     const steps = m.steps?.length ? m.steps : [{ kind: "text" as const, text: m.text }];
