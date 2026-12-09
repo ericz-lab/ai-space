@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { type LimitView, type NotifySetting, type SearchHit, type SessionView, loadSettings, saveSettings, searchSessions } from "./develop-api.ts";
-import { type SideFilter, limitLevel, shownLimits, untilText, windowKey } from "./develop-status.ts";
+import { type Announcement, type SideFilter, announcements, limitLevel, shownLimits, untilText, windowKey } from "./develop-status.ts";
 import { useLang } from "./i18n.ts";
 
 /**
@@ -11,7 +11,7 @@ import { useLang } from "./i18n.ts";
  */
 
 /** The sidebar's search: Develop sessions by title, then by what was said; a hit opens the session at it. */
-export function SessionSearch({ onOpen }: { onOpen: (id: number, seq: number | null) => void }) {
+export function SessionSearch({ onOpen, archived = false }: { onOpen: (id: number, seq: number | null) => void; /** develop/fix-ui: archived sessions found too ("Show archived"). */ archived?: boolean }) {
   const { t } = useLang();
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[] | null>(null);
@@ -26,31 +26,50 @@ export function SessionSearch({ onOpen }: { onOpen: (id: number, seq: number | n
     }
     const n = ++asked.current;
     const timer = setTimeout(() => {
-      searchSessions(words).then((d) => n === asked.current && (setHits(d.hits), setErr("")), (e: Error) => n === asked.current && setErr(e.message));
+      searchSessions(words, archived).then((d) => n === asked.current && (setHits(d.hits), setErr("")), (e: Error) => n === asked.current && setErr(e.message));
     }, 200);
     return () => clearTimeout(timer);
-  }, [q]);
+  }, [q, archived]);
   const pick = (h: SearchHit) => {
     setQ("");
     onOpen(h.session, h.seq);
   };
+  // develop/fix-ui: ↓ from the box goes into the hits, ↑ ↓ between them, Escape back to the box.
+  const box = useRef<HTMLInputElement>(null);
+  const hitKeys = (e: React.KeyboardEvent<HTMLUListElement>) => {
+    const list = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+    const at = list.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      box.current?.focus();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (e.key === "ArrowUp" && at <= 0) box.current?.focus();
+      else list[Math.min(list.length - 1, at + (e.key === "ArrowDown" ? 1 : -1))]?.focus();
+    }
+  };
   return (
     <div className="develop-search" role="search">
-      <input type="search" value={q} placeholder={t("develop.search")} aria-label={t("develop.search")} spellCheck={false} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
+      <input ref={box} type="search" value={q} placeholder={t("develop.search")} aria-label={t("develop.search")} spellCheck={false} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
         if (e.key === "Escape" && q) {
           e.stopPropagation();
           setQ("");
         }
         if (e.key === "Enter" && !e.nativeEvent.isComposing && hits?.[0]) pick(hits[0]);
+        if (e.key === "ArrowDown" && hits?.length) {
+          e.preventDefault();
+          e.currentTarget.parentElement?.querySelector<HTMLButtonElement>(".develop-search-hits button")?.focus();
+        }
       }} />
       {q.trim() && (
-        <ul className="develop-search-hits" aria-label={t("develop.searchHits")}>
+        <ul className="develop-search-hits" aria-label={t("develop.searchHits")} onKeyDown={hitKeys}>
           {err && <li className="develop-quiet">{err}</li>}
-          {!err && hits?.length === 0 && <li className="develop-quiet">{t("develop.searchNone")}</li>}
+          {!err && hits?.length === 0 && <li className="develop-quiet" role="status">{t("develop.searchNone")}</li>}
           {hits?.map((h) => (
             <li key={`${h.session}:${h.seq ?? "t"}`}>
               <button type="button" onClick={() => pick(h)}>
-                <b>{h.title || t("develop.untitled")}</b>
+                <b>{h.title || t("develop.untitled")}{h.archived && <span className="develop-tag">{t("develop.archivedTag")}</span>}</b>
                 {h.snippet && <small>{h.role === "user" ? `${t("develop.you")}: ` : ""}{h.snippet}</small>}
               </button>
             </li>
@@ -177,3 +196,50 @@ export function revealMessage(box: Element | null, seq: number): boolean {
   setTimeout(() => el.classList.remove("develop-hit"), 2400);
   return true;
 }
+
+// ---- develop/fix-ui: an archived session open in the middle, and the page's live region
+
+/** In the message box's place while the open session is archived: say so, and Unarchive to continue. */
+export function ArchivedBar({ onUnarchive }: { onUnarchive: () => Promise<unknown> }) {
+  const { t } = useLang();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  return (
+    <div className="dcli-bar develop-archived-bar">
+      <div>
+        <p className="dcli-bar-title">{t("develop.archivedOpen")}</p>
+        <p className="develop-quiet">{t("develop.archivedHint")}</p>
+        {err && <p className="develop-err" role="alert">{err}</p>}
+      </div>
+      <button type="button" className="btn2 primary" disabled={busy} onClick={() => {
+        setBusy(true);
+        setErr("");
+        onUnarchive().catch((e: Error) => setErr(e.message)).finally(() => setBusy(false));
+      }}>{t("develop.unarchiveToContinue")}</button>
+    </div>
+  );
+}
+
+/**
+ * The page's polite live region: "Turn ended" when the open session's turn ends, "Needs you: <title>"
+ * when a session starts to wait for the person (`announcements`); the words stay until the next change,
+ * so a screen reader says each once.
+ */
+export function StatusAnnouncer({ sessions, openId }: { sessions: SessionView[] | null; openId: number | null }) {
+  const { t } = useLang();
+  const before = useRef(new Map<number, SessionView["state"]>());
+  const [said, setSaid] = useState("");
+  useEffect(() => {
+    if (!sessions) return;
+    const news = announcements(before.current, sessions, openId);
+    before.current = new Map(sessions.map((s) => [s.id, s.state]));
+    if (news.length) setSaid(news.map((a) => sayOf(a, t)).join(" "));
+  }, [sessions]);
+  return <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">{said}</p>;
+}
+
+function sayOf(a: Announcement, t: ReturnType<typeof useLang>["t"]): string {
+  const title = a.title || t("develop.untitled");
+  return t(a.kind === "needs" ? "develop.say.needs" : a.kind === "failed" ? "develop.say.failed" : "develop.say.ended", { title });
+}
+// ---- end develop/fix-ui

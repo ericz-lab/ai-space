@@ -11,6 +11,9 @@ import DevelopSidebar, { DirectoryPicker, NewSession } from "./DevelopSidebar.ts
 import { useLang } from "./i18n.ts";
 import { needsYou, withCount } from "./develop-status.ts";
 import { SessionNotice, revealMessage } from "./DevelopStatus.tsx";
+// develop/fix-ui: an archived session open in the middle, the page's live region, the new-session dialog's runtimes
+import { ArchivedBar, StatusAnnouncer } from "./DevelopStatus.tsx";
+import { type RuntimeFeatures, loadSession } from "./develop-api.ts";
 import { watchWhileVisible } from "./watch-stream.ts";
 import { DevelopWaitingStrip } from "./develop-transcript/ApprovalCard.tsx";
 import { useDevelopHistory, useDevelopRun, useTranscript } from "./develop-transcript/live.ts";
@@ -59,6 +62,9 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   const [pointsOf, setPointsOf] = useState<number | null>(null);
   const [undoing, setUndoing] = useState(false);
   const [rwNote, setRwNote] = useState("");
+  // develop/fix-ui: what each runtime's chat can do (the new-session dialog), and the open session when the list leaves it out (archived)
+  const [runtimes, setRuntimes] = useState<Record<string, RuntimeFeatures> | undefined>(undefined);
+  const [lone, setLone] = useState<SessionView | null>(null);
   const loads = useRef(0);
   // --- B3 panels: what the other regions may ask of the panels (openChanges, openFile, runInTerminal; DevelopPanels.tsx `PanelsApi`).
   const { api: panelsApi, request: panelRequest } = usePanelsApi((next) => {
@@ -75,6 +81,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
       setProjects(d.projects);
       setSessions(d.sessions);
       setLimits(d.limits ?? []);
+      if (d.runtimes) setRuntimes(d.runtimes);
       setErr("");
     } catch (e) {
       if (n === loads.current) setErr((e as Error).message);
@@ -99,7 +106,27 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
     }
   }, [focus?.at]);
 
-  const session = sessions.find((s) => s.id === openId) ?? null;
+  // develop/fix-ui: a session the list leaves out (archived while "Show archived" is off) stays open, read on its own.
+  useEffect(() => {
+    if (openId === null || !projects || sessions.some((s) => s.id === openId)) return void setLone(null);
+    let gone = false;
+    loadSession(openId).then((d) => !gone && setLone(d.session), () => !gone && setLone(null));
+    return () => {
+      gone = true;
+    };
+  }, [openId, sessions, projects]);
+  const session = sessions.find((s) => s.id === openId) ?? (lone?.id === openId ? lone : null);
+  // develop/fix-ui: the phone's drawer takes the focus while open (the page behind it is inert) and gives it back to its button.
+  const body = useRef<HTMLDivElement>(null);
+  const drawerWas = useRef(false);
+  useEffect(() => {
+    const side = body.current?.querySelector<HTMLElement>(".develop-side");
+    // The panels stay mounted (a terminal lives in them): inert, not removed.
+    body.current?.querySelector(".develop-panels")?.toggleAttribute("inert", drawer);
+    if (drawer) side?.querySelector<HTMLElement>("button, input, select")?.focus({ preventScroll: true });
+    else if (drawerWas.current) body.current?.querySelector<HTMLElement>(".develop-drawer-btn")?.focus({ preventScroll: true });
+    drawerWas.current = drawer;
+  }, [drawer]);
   // The tab's title carries how many sessions need the person while the page is open.
   const waiting = needsYou(sessions);
   useEffect(() => {
@@ -198,7 +225,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   const where = session ? whereOf(session) : null;
   return (
     <Window open={open} onClose={onClose} keepMounted size="xl" head="none" className="develop" title={t("develop.title")} onEscape={() => (drawer ? (setDrawer(false), true) : false)}>
-      <div className={`develop-body${drawer ? " drawer" : ""}${panels ? " has-panels" : ""}`}>
+      <div ref={body} className={`develop-body${drawer ? " drawer" : ""}${panels ? " has-panels" : ""}`}>
         <DevelopSidebar
           projects={projects}
           sessions={sessions}
@@ -216,7 +243,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
           onRestorePoints={(id) => (openSession(id), setPointsOf(id))}
         />
         {drawer && <button type="button" className="develop-scrim" aria-label={t("develop.closeDrawer")} onClick={() => setDrawer(false)} />}
-        <main className={`develop-main${cliMode ? " cli-mode" : ""}`}>
+        <main className={`develop-main${cliMode ? " cli-mode" : ""}`} inert={drawer || undefined}>
           <header className="develop-head">
             <IconButton icon="history" label={t("develop.sessions")} className="develop-drawer-btn" onClick={() => setDrawer(true)} />
             <div className="develop-head-title">
@@ -225,6 +252,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 <span className="develop-head-sub" title={session.cwd}>
                   {session.projectName}
                   {where?.kind === "branch" ? <span className="develop-branch"><Glyph name="branch" size={11} /> {where.branch}</span> : <span className="develop-branch">{t("develop.checkout")}</span>}
+                  {session.archived && <span className="develop-tag">{t("develop.archivedTag")}</span>}
                 </span>
               )}
             </div>
@@ -260,6 +288,8 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
               {cliMode && <CliPane session={session} start={cliWant === session.id} onEnded={() => (setCliWant((w) => (w === session.id ? null : w)), void reload())} />}
               {cliMode ? (
                 <CliBar onBack={() => void backToChat()} busy={cliBusy} />
+              ) : session.archived && !running ? (
+                <ArchivedBar onUnarchive={() => patchSession(session.id, { archived: false }).then(reload)} />
               ) : (
                 <>
               {/* Develop transcript: what waits for the person, and the pinned to-do list, above the box. */}
@@ -307,7 +337,8 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
         {panels && <DevelopPanels session={session} tab={tab} onTab={setTab} onClose={() => setPanels(false)} request={panelRequest} api={panelsApi} onSend={(message) => send({ message, images: [] })} />}
       </div>
       {picking && <DirectoryPicker onCancel={() => setPicking(false)} onAdded={(p) => (setPicking(false), setMaking(p), void reload())} />}
-      {making && <NewSession project={making} onCancel={() => setMaking(null)} onMade={(s) => (setMaking(null), openSession(s.id), void reload())} />}
+      {making && <NewSession project={making} models={developer?.modelOptions ?? []} defaultModel={developer?.runtime ?? ""} runtimes={runtimes} onCancel={() => setMaking(null)} onMade={(s) => (setMaking(null), openSession(s.id), void reload())} />}
+      <StatusAnnouncer sessions={projects ? sessions : null} openId={openId} />
       {confirm.dialog}
       {session && rewinding && <RewindDialog session={session} turn={rewinding} onClose={() => setRewinding(null)} onDone={rewound} />}
       {session && pointsOf === session.id && <RestorePoints session={session} onClose={() => setPointsOf(null)} onDone={rewound} />}

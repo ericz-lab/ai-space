@@ -38,3 +38,21 @@ test("the meter: the window's word, its tone, the windows hit first", () => {
   expect(shown.map((l) => l.window)).toEqual(["b", "c", "a"]);
   expect(shownLimits([])).toEqual([]);
 });
+
+test("develop/fix-ui: the live region says a turn ended in the open session and a session needing you, once, and nothing on the first read", async () => {
+  const { announcements } = await import("./develop-status.ts");
+  type S = { id: number; state: "working" | "needs-you" | "done" | "failed" | "idle"; archived: boolean; title: string };
+  const before = (list: S[]) => new Map(list.map((s) => [s.id, s.state]));
+  const a: S = { id: 1, state: "working", archived: false, title: "Cart" };
+  const b: S = { id: 2, state: "idle", archived: false, title: "Search" };
+  expect(announcements(new Map(), [a, b], 1)).toEqual([]);
+  expect(announcements(before([a, b]), [{ ...a, state: "done" }, b], 1)).toEqual([{ kind: "ended", title: "Cart" }]);
+  expect(announcements(before([a, b]), [{ ...a, state: "failed" }, b], 1)).toEqual([{ kind: "failed", title: "Cart" }]);
+  // Another session's turn ending is not said (the sidebar shows it); its needing you is.
+  expect(announcements(before([a, b]), [{ ...a, state: "done" }, b], 2)).toEqual([]);
+  expect(announcements(before([a, b]), [a, { ...b, state: "needs-you" }], 1)).toEqual([{ kind: "needs", title: "Search" }]);
+  expect(announcements(before([a, b]), [a, { ...b, state: "needs-you", archived: true }], 1)).toEqual([]);
+  // No change, nothing said again; read and marked idle after done, nothing.
+  expect(announcements(before([a, b]), [a, b], 1)).toEqual([]);
+  expect(announcements(before([{ ...a, state: "done" }]), [{ ...a, state: "idle" }], 1)).toEqual([]);
+});

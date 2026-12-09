@@ -13,7 +13,7 @@ import { type DevelopSession, NOTIFY_SETTINGS, type NotifySetting } from "./stor
  * turn's run token or any other credential is refused (403), and a write from another site's page
  * is refused before it gets here (`guardBrowserWrites`).
  *
- *   GET    /api/develop                       { projects, sessions }: the sidebar in one read (archived sessions with ?archived=1)
+ *   GET    /api/develop                       { projects, sessions, runtimes }: the sidebar in one read (only archived sessions with ?archived=1, every session with ?archived=all)
  *   GET    /api/develop/projects              { projects }
  *   POST   /api/develop/projects              { path, name? } → 201 { project }: a directory, by its real path, once
  *   PATCH  /api/develop/projects/:id          { name?, pinned? } → { project }
@@ -33,7 +33,7 @@ import { type DevelopSession, NOTIFY_SETTINGS, type NotifySetting } from "./stor
  *
  *   GET    /api/develop/summary               { summary: { needsYou, working, failed, done } }: the tile's badge
  *   GET    /api/develop/watch?open=<id>       server-sent events: `{type:"session",id}` and `{type:"summary",summary}` as sessions change; `open` is the session a visible page shows
- *   GET    /api/develop/search?q=             { hits: [{ session, title, seq, role, snippet }] }: sessions by title, then by transcript text
+ *   GET    /api/develop/search?q=[&archived=1] { hits: [{ session, title, seq, role, snippet, archived }] }: sessions by title, then by transcript text; archived ones only with archived=1
  *   GET    /api/develop/settings              { notify: all|needs-you|off }
  *   PATCH  /api/develop/settings              { notify } → { notify }
  *   POST   /api/develop/sessions/:id/worktree make a removed worktree again on its branch → { session }
@@ -160,11 +160,14 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
     ...composerRoutes,
     "/api/develop": {
       GET: owner(async (req) => {
-        const archived = new URL(req.url).searchParams.get("archived") === "1";
-        const sessions = await service.views({ archived });
+        // develop/fix-ui: `?archived=all` lists the archived sessions with the others ("Show archived"); `=1` still lists only them.
+        const raw = new URL(req.url).searchParams.get("archived");
+        const sessions = await service.views(raw === "all" ? {} : { archived: raw === "1" });
         // Usage and status: the limit windows known for the runtimes the sessions use, and the counts.
         const status = opts.status ? { limits: opts.status.limits(sessions.flatMap((x) => (x.runtime ? [x.runtime] : []))), summary: opts.status.summary() } : {};
-        return json({ projects: await service.projectViews(), sessions, ...status });
+        // develop/fix-ui: what each runtime's chat can do, for the new-session dialog's effort and plan.
+        const runtimes = opts.runtimes ? { runtimes: opts.runtimes() } : {};
+        return json({ projects: await service.projectViews(), sessions, ...status, ...runtimes });
       }),
     },
     "/api/develop/projects": {
@@ -277,19 +280,22 @@ function statusRoutes(opts: DevelopApiOptions, owner: (h: Handler) => Handler, b
         if (!q) return error(400, "q is required: the words to look for");
         if (q.length > 200) return error(400, "q is longer than 200 characters");
         const words = q.split(/\s+/).filter(Boolean).slice(0, 8);
-        const hits: { session: number; title: string; seq: number | null; role: "user" | "ai" | null; snippet: string | null }[] = [];
+        // develop/fix-ui: archived sessions only with `archived=1` (the sidebar's "Show archived").
+        const withArchived = new URL(req.url).searchParams.get("archived") === "1";
+        const hits: { session: number; title: string; seq: number | null; role: "user" | "ai" | null; snippet: string | null; archived: boolean }[] = [];
         const seen = new Set<number>();
         // By title first, then by what was said; a session once, at its first hit.
-        for (const id of opts.status ? opts.status.byTitle(words, SEARCH_LIMIT) : []) {
+        for (const id of opts.status ? opts.status.byTitle(words, SEARCH_LIMIT * 2) : []) {
           const s = service.session(id);
+          if (s.archived && !withArchived) continue;
           seen.add(id);
-          hits.push({ session: id, title: s.title, seq: null, role: null, snippet: null });
+          hits.push({ session: id, title: s.title, seq: null, role: null, snippet: null, archived: s.archived });
         }
         for (const h of opts.search ? await opts.search(q, SEARCH_LIMIT * 2).catch(() => []) : []) {
           const s = service.sessionOfSid(h.sid);
-          if (!s || seen.has(s.id)) continue;
+          if (!s || seen.has(s.id) || (s.archived && !withArchived)) continue;
           seen.add(s.id);
-          hits.push({ session: s.id, title: s.title, seq: h.seq, role: h.role, snippet: h.snippet });
+          hits.push({ session: s.id, title: s.title, seq: h.seq, role: h.role, snippet: h.snippet, archived: s.archived });
         }
         return json({ hits: hits.slice(0, SEARCH_LIMIT) });
       }),

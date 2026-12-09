@@ -84,12 +84,13 @@ export type LimitView = { runtime: string; window: string; status: "allowed" | "
 export type StatusSummary = { needsYou: number; working: number; failed: number; done: number };
 export type NotifySetting = "all" | "needs-you" | "off";
 /** A search hit: a session by its title (`seq` null), or a message of its transcript. */
-export type SearchHit = { session: number; title: string; seq: number | null; role: "user" | "ai" | null; snippet: string | null };
+export type SearchHit = { session: number; title: string; seq: number | null; role: "user" | "ai" | null; snippet: string | null; /* develop/fix-ui */ archived?: boolean };
 
 export const loadSummary = () => getJson<{ summary: StatusSummary }>("/api/develop/summary");
 export const loadSettings = () => getJson<{ notify: NotifySetting }>("/api/develop/settings");
 export const saveSettings = (notify: NotifySetting) => sendJson<{ notify: NotifySetting }>("PATCH", "/api/develop/settings", { notify });
-export const searchSessions = (q: string) => getJson<{ hits: SearchHit[] }>(`/api/develop/search?q=${encodeURIComponent(q)}`);
+/** develop/fix-ui: archived sessions only with `archived` (the sidebar's Show archived). */
+export const searchSessions = (q: string, archived = false) => getJson<{ hits: SearchHit[] }>(`/api/develop/search?q=${encodeURIComponent(q)}${archived ? "&archived=1" : ""}`);
 export const recreateWorktree = (id: number) => sendJson<{ session: SessionView }>("POST", `/api/develop/sessions/${id}/worktree`);
 /** The page's watch stream; `open` is the session the page shows while it is visible. */
 export const watchUrl = (open: number | null) => `/api/develop/watch${open ? `?open=${open}` : ""}`;
@@ -107,12 +108,15 @@ export type RunView = { id: string; status: "running" | "done" | "error" | "stop
 export const DEVELOPER = "space/developer";
 export const developerBase = agentPath(DEVELOPER);
 
-export const loadDevelop = (archived = false) => getJson<{ projects: ProjectView[]; sessions: SessionView[]; limits?: LimitView[]; summary?: StatusSummary }>(`/api/develop${archived ? "?archived=1" : ""}`);
+/** develop/fix-ui: with `archived`, the archived sessions come with the others (`?archived=all`); `runtimes` is what each runtime's chat can do. */
+export const loadDevelop = (archived = false) => getJson<{ projects: ProjectView[]; sessions: SessionView[]; limits?: LimitView[]; summary?: StatusSummary; runtimes?: Record<string, RuntimeFeatures> }>(`/api/develop${archived ? "?archived=all" : ""}`);
 export const addProject = (path: string, name?: string) => sendJson<{ project: ProjectView }>("POST", "/api/develop/projects", { path, ...(name ? { name } : {}) });
 export const patchProject = (id: number, patch: { name?: string; pinned?: boolean }) => sendJson<{ project: ProjectView }>("PATCH", `/api/develop/projects/${id}`, patch);
 export const removeProject = (id: number) => sendJson<{ sessions: number }>("DELETE", `/api/develop/projects/${id}`);
 export const listDirs = (path?: string | null) => getJson<DirListing>(`/api/develop/dirs${path ? `?path=${encodeURIComponent(path)}` : ""}`);
 export const createSession = (body: { project: number; mode: "checkout" | "worktree"; branch?: string; model?: string | null; permission?: Permission; effort?: string | null }) => sendJson<{ session: SessionView }>("POST", "/api/develop/sessions", body);
+/** develop/fix-ui: one session, for an open one the list leaves out (archived). */
+export const loadSession = (id: number) => getJson<{ session: SessionView }>(`/api/develop/sessions/${id}`);
 export const patchSession = (id: number, patch: { title?: string; pinned?: boolean; archived?: boolean; read?: boolean; model?: string | null; permission?: Permission; effort?: string | null }) => sendJson<{ session: SessionView }>("PATCH", `/api/develop/sessions/${id}`, patch);
 export const loadTranscript = (sid: string) => getJson<{ messages: HistoryMessage[] }>(`${developerBase}/sessions/${encodeURIComponent(sid)}`);
 // ---------------------------------------------------------------- the transcript (docs/develop.md#transcript)

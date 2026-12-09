@@ -3775,7 +3775,20 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-menu button:hover { background: var(--fill-hover); }
 .develop-menu button:focus-visible { background: var(--fill-hover); outline: 2px solid var(--focus); outline-offset: -2px; }
 .develop-menu button.danger { color: var(--tone-negative); }
+.develop-menu.up { top: auto; bottom: calc(100% + 4px); } /* develop/fix-ui: near the list's foot it opens upwards */
 .develop-side-foot { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 16px; border-top: 1px solid var(--hairline); font-size: 12px; color: var(--muted); }
+/* ---- develop/fix-ui: archived sessions with the others, the new session's model, the checks by name */
+.develop-tag { flex: none; display: inline-block; margin-inline: 2px 4px; padding: 0 5px; border-radius: 5px; background: var(--fill-on); color: var(--muted); font-size: 10px; font-weight: 600; line-height: 16px; font-family: inherit; white-space: nowrap; vertical-align: 1px; }
+.develop-head-sub > .develop-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* develop/fix-ui: a long branch gives way, so the Archived tag after it stays whole at 375 px */
+.develop-row.archived .develop-row-title, .develop-row.archived .develop-row-sub > :not(.develop-tag) { opacity: 0.62; }
+.develop-row.archived .develop-row-main > .orders-glyph { opacity: 0.62; }
+.develop-ns-more-body > .field { margin-top: 0; }
+.develop-ns-model small, .develop-ns-more small { display: block; margin-top: 4px; font-size: 12px; }
+.develop-ns-more { margin: 10px 0 4px; }
+.develop-ns-more summary { cursor: pointer; padding: 4px 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; border-radius: var(--radius-xs); -webkit-tap-highlight-color: transparent; }
+.develop-ns-more summary .develop-quiet { font-weight: 400; font-size: 12px; }
+.develop-ns-more-body { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; }
+/* ---- end develop/fix-ui */
 
 /* ---------- Develop: picker and new session ---------- */
 .develop-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 4px 0 8px; font-size: 12px; }

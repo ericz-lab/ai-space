@@ -52,3 +52,29 @@ export function shownLimits(limits: LimitView[]): LimitView[] {
   const rank = (l: LimitView) => (l.status === "rejected" ? 0 : l.status === "warning" ? 1 : 2);
   return [...limits].sort((a, b) => rank(a) - rank(b) || (b.utilization ?? 0) - (a.utilization ?? 0)).slice(0, 3);
 }
+
+// ---- develop/fix-ui: what the page's live region says (docs/develop.md#usage-and-status)
+
+/** What a live region says about a change of state; `title` is the session's, empty for an untitled one. */
+export type Announcement = { kind: "ended" | "failed" | "needs"; title: string };
+
+/**
+ * What changed worth saying, between two reads of the sessions: the open session's turn ending
+ * (done, failed, or stopped to idle), and any session not archived starting to need the person. Only
+ * changes: the first read (`before` empty) says nothing, and a session that stays as it was says
+ * nothing again, so the region is not noisy.
+ */
+export function announcements(before: ReadonlyMap<number, SessionView["state"]>, sessions: Pick<SessionView, "id" | "state" | "archived" | "title">[], openId: number | null): Announcement[] {
+  if (!before.size) return [];
+  const out: Announcement[] = [];
+  for (const s of sessions) {
+    const was = before.get(s.id);
+    if (was === undefined || was === s.state) continue;
+    const ran = was === "working" || was === "needs-you";
+    if (s.state === "needs-you" && !s.archived) out.push({ kind: "needs", title: s.title });
+    else if (s.id === openId && ran && (s.state === "done" || s.state === "idle")) out.push({ kind: "ended", title: s.title });
+    else if (s.id === openId && ran && s.state === "failed") out.push({ kind: "failed", title: s.title });
+  }
+  return out;
+}
+// ---- end develop/fix-ui
