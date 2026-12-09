@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 import { need, noMore, parseArgs, parseDuration } from "./args.ts";
 import { confirm, scheduleText } from "./common.ts";
+import { fromIssueCmd, issuesCmd } from "./orders-issues.ts";
 import { until, when } from "./output.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";
 
@@ -192,10 +193,12 @@ const groupCmd = async (ctx: Ctx, argv: string[]) => {
 
 export const ordersNoun: Noun = {
   name: "orders",
-  summary: "the orders store: import the old path's history, scheduled orders, groups (docs/orders.md)",
+  summary: "the orders store: import the old path's history, scheduled orders, groups, topics from GitHub issues (docs/orders.md)",
   verbs: {
     import: { usage: "decree|hive [--from PATH|URL] [--images DIR] [--machine NAME] [--hive-machine NAME] [--dry-run]", summary: "add the decree app's orders or hive's topic rooms; reads only, deletes nothing", run: importCmd },
     group: { usage: "ls [--archived] | new --title T --member ROLE --member ROLE... [--lead ROLE] | show ID | say ID WORDS... | set ID [--title T] [--lead ROLE] [--add ROLE]... [--remove ROLE]... [--archive|--unarchive] | stop ID", summary: "groups: the person and several team members in one chat; write, change members, stop", run: groupCmd },
+    "from-issue": { usage: "URL|OWNER/NAME#N [--no-plan] [--to ROLE]", summary: "open a topic from an open GitHub issue (in plan mode unless --no-plan); the same issue again answers its topic", run: fromIssueCmd },
+    issues: { usage: "ls | add OWNER/NAME [--label L] [--no-plan] [--to ROLE] [--every MIN] [--disabled] | set ID [--label L] [--plan|--no-plan] [--to ROLE] [--every MIN] [--enable|--disable] | rm ID [--yes] | poll [ID]", summary: "repositories whose open issues with a label (default space) open topics by themselves; poll one now", run: issuesCmd },
     schedule: { usage: "ls | add --title T --text T (--cron EXPR --tz ZONE | --at INSTANT | --every DUR) [--to ROLE] [--model M] [--same] [--disabled] | rm ID [--yes] | run ID", summary: "orders the Space gives itself on a schedule: list, add, delete, run one now", run: scheduleCmd },
   },
 };
