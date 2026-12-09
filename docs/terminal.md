@@ -45,6 +45,16 @@ A session ends when:
 
 A ticket that is never redeemed expires with its 30 seconds and the reservation is dropped by the next sweep. Reservations count against `SPACE_TERMINAL_MAX_SESSIONS` (default 4) together with open sessions, so a page cannot pile up tickets.
 
+## Working directory
+
+A shell starts in the workspace root, unless the session request names a Develop session:
+`POST /api/terminal/sessions { cols, rows, develop: <session id> }`. The Server resolves that
+session's directory itself (`developCwd` given to `createTerminalRoutes`, from `DevelopService`),
+so the browser never sends a path: a `develop` that is not a number is a 400, an unknown session or
+one whose directory is missing a 404. The gate is the same as for any session (enabled, same
+origin, passphrase, cap). The Develop page's Terminal tab is its one caller ([develop.md](develop.md#panels)).
+Only this machine's terminal takes it; the peer routes do not.
+
 ## The pseudo-terminal
 
 Three backends behind one interface (`pty.ts`), chosen at boot:
@@ -131,7 +141,7 @@ The Android client (mobile/android/README.md) does the same with Termux's emulat
 | Route | Purpose |
 | --- | --- |
 | `GET /api/terminal` | status (enabled, backend, shell, whether a passphrase is set, limits), the machines (this one and the peers with their `enabled` and health), open sessions, recent audit rows |
-| `POST /api/terminal/sessions` | `{ cols, rows }` → `{ id, ticket, expiresIn }`; `x-terminal-passphrase` when one is set; same-origin |
+| `POST /api/terminal/sessions` | `{ cols, rows, develop? }` → `{ id, ticket, expiresIn }`; `x-terminal-passphrase` when one is set; same-origin; `develop`: [Working directory](#working-directory) |
 | `DELETE /api/terminal/sessions/:id` | end a session; same-origin |
 | `GET /api/terminal/ws?ticket=` | the session's socket; same-origin, ticket redeemed once |
 | `GET /api/peers/:peer/terminal`, `POST …/sessions`, `DELETE …/sessions/:id`, `GET …/ws` | the same on a peer, forwarded and bridged by the hub |

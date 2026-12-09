@@ -68,6 +68,8 @@ type Session = {
   pty?: PtyHandle;
   ws?: ServerWebSocket<WsData>;
   lastInputAt: number;
+  /** Where the shell starts when it is not the workspace root: a Develop session's directory, as the Space resolved it. */
+  cwd?: string;
   bytesIn: number;
   bytesOut: number;
   ended: boolean;
@@ -161,8 +163,12 @@ export class TerminalService {
     return "wrong";
   }
 
-  /** Reserve a session and issue its ticket. Throws `TooManySessions` at the cap. */
-  create(input: { cols?: number; rows?: number; agent?: string }): { id: string; ticket: string; expiresIn: number } {
+  /**
+   * Reserve a session and issue its ticket. Throws `TooManySessions` at the cap. `cwd` is for the
+   * Space's own callers only (the route passes a Develop session's directory it resolved itself);
+   * nothing a browser sends becomes a path.
+   */
+  create(input: { cols?: number; rows?: number; agent?: string; cwd?: string }): { id: string; ticket: string; expiresIn: number } {
     if (!this.enabled) throw new Error("terminal is not enabled");
     this.sweep();
     if (this.sessions.size >= this.opts.config.maxSessions) throw new TooManySessions(this.opts.config.maxSessions);
@@ -179,6 +185,7 @@ export class TerminalService {
       ticket,
       ticketExpiresAt: now + ttl,
       lastInputAt: now,
+      ...(input.cwd ? { cwd: input.cwd } : {}),
       bytesIn: 0,
       bytesOut: 0,
       ended: false,
@@ -262,7 +269,7 @@ export class TerminalService {
     try {
       s.pty = spawnPty(this.backend!, {
         cmd: this.opts.config.shell,
-        cwd: this.opts.cwd,
+        cwd: s.cwd ?? this.opts.cwd,
         env,
         cols: s.cols,
         rows: s.rows,

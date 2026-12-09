@@ -36,6 +36,8 @@ import { localMachine, syncGuide } from "./space/guide.ts";
 import { TerminalService, TerminalStore, createTerminalRoutes, terminalWebSocket } from "./space/terminal/index.ts";
 import { DesktopService, DesktopStore, createDesktopRoutes } from "./space/desktop/index.ts";
 import { DevelopService, DevelopStore, createDevelopRoutes } from "./space/develop/index.ts";
+import { PanelService } from "./space/develop/panels.ts";
+import { createDevelopPanelRoutes } from "./space/develop/panels-api.ts";
 import { CommentService, CommentStore, WorktreePrs, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreePrRoutes, createWorktreeRoutes, raceWorktrees } from "./space/worktrees/index.ts";
 import { Router, createDirectProbeRoutes, createRouterRoutes, directOriginRule } from "./space/router/index.ts";
 import { createLogsRoutes } from "./space/logs/index.ts";
@@ -843,9 +845,13 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     pr: (id) => worktreePrs.view(id),
   });
   // A session made on a new worktree works in the worktree's copy of the project's directory (a project may be a sub-directory of its repository).
+  // --- B3 panels: changes, files and the pull request of a Develop session, and the snapshot before each turn (docs/develop.md#panels).
+  const developPanels = new PanelService({ db: store.db, session: (id) => develop!.session(id), worktree: (id) => worktrees.get(id), prs: { view: (id) => worktreePrs.view(id), refresh: (id) => worktreePrs.refresh(id) } });
+  // --- end B3 panels
   develop = new DevelopService({
     store: new DevelopStore(store.db),
     runs: agentRuns,
+    turns: { before: (s) => developPanels.beforeTurn(s), started: (id, runId) => void developPanels.turnStarted(id, runId) },
     worktrees: {
       add: async (repo, name) => {
         const main = await worktrees.mainCheckout(repo);
@@ -938,7 +944,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // A shell in the workspace root, opt-in; on a peer it is offered to the hub only while enabled here.
   const terminal = new TerminalService({ config: config.terminal, cwd: ws.home, store: new TerminalStore(store.db), env, extraEnv: { SPACE_HOME: ws.home } });
   if (config.terminal.enabled && !terminal.backend) console.error("[terminal] enabled, but this runtime has no Bun.Terminal and no python3 on PATH; sessions cannot open");
-  const terminalRoutes = createTerminalRoutes({ service: terminal, name: config.name, hub: peers });
+  // A Develop session's terminal starts in the session's directory, resolved here from its id (docs/terminal.md#working-directory).
+  const terminalRoutes = createTerminalRoutes({ service: terminal, name: config.name, hub: peers, developCwd: async (id) => { try { const s = develop!.session(id); return (await develop!.view(s)).missing ? null : s.cwd; } catch { return null; } } });
   // This machine's screen, opt-in like the terminal (docs/desktop.md); offered to a hub while enabled here.
   const desktop = new DesktopService({ config: config.desktop, dataDir: ws.data, store: new DesktopStore(store.db), env });
   // A peer's link (mesh direct or relayed, or through the hub) from the mesh status as last read; reading it here
@@ -1115,6 +1122,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createServiceRoutes({ supervisor, hasService: (app) => { const e = registry.get(app); return e ? Boolean(e.manifest.service) : undefined; }, manifest: (app) => registry.get(app)?.manifest })],
       ["owner", agentRoutes],
       ["owner", createDevelopRoutes({ service: develop!, callerApp, /* composer (part B2): */ runtimes: () => Object.fromEntries(runtimes.list().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])) })],
+      ["owner", createDevelopPanelRoutes({ panels: developPanels, callerApp })],
       // The agents' memory, for Settings › Memory and `space memory` (docs/app-spec.md#memory).
       ["owner", createMemoryRoutes({ ws, registry, builtinShared: Object.entries(BUILTIN_MEMORY).filter(([, m]) => m === "shared").map(([name]) => `${SPACE_APP}/${name}`) })],
       // A rename moves what this hub keeps under the peer's name and tells the apps (docs/peers.md#renaming-a-peer).

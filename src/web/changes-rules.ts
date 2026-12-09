@@ -42,9 +42,9 @@ export const selected = (sel: Selection | null, path: string, hunk: number, inde
  * Where each comment of a file is drawn: under the hunk line its range ends on (`hunk:index`), or
  * among the file's comments whose lines are no longer in the diff (the agent changed them since).
  */
-export function placeComments(file: Pick<DiffFile, "path" | "hunks">, comments: CommentView[]): { at: Map<string, CommentView[]>; elsewhere: CommentView[] } {
-  const at = new Map<string, CommentView[]>();
-  const elsewhere: CommentView[] = [];
+export function placeComments<C extends Pick<CommentView, "path" | "side" | "startLine" | "endLine">>(file: Pick<DiffFile, "path" | "hunks">, comments: C[]): { at: Map<string, C[]>; elsewhere: C[] } {
+  const at = new Map<string, C[]>();
+  const elsewhere: C[] = [];
   for (const c of comments) {
     if (c.path !== file.path) continue;
     let key = "";

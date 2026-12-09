@@ -3895,6 +3895,115 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-panel-title { margin: 0 0 6px; font-weight: 600; }
 .develop-panel-where { margin: 12px 0 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .develop-panel-none { padding: 24px 18px; }
+/* ---------- Develop: the panels' tabs (B3, docs/develop.md#panels; develop-panels/*.tsx) ----------
+   The width is dragged at the left edge on a wide page (--develop-panels-w, kept in this browser);
+   narrower, the panel lies over the centre or is a sheet and keeps the foundation's size. The Changes
+   tab reuses the worktree diff's .chg-* rows; .dp-* is the rest. */
+.develop-panels {
+  position: relative; flex-basis: var(--develop-panels-w, 360px);
+  --chg-add: color-mix(in srgb, var(--success) 14%, var(--solid)); --chg-add-no: color-mix(in srgb, var(--success) 22%, var(--solid));
+  --chg-del: color-mix(in srgb, var(--danger) 12%, var(--solid)); --chg-del-no: color-mix(in srgb, var(--danger) 20%, var(--solid));
+  --chg-sel: color-mix(in srgb, var(--accent) 22%, var(--solid));
+}
+.dp-resize { position: absolute; z-index: 2; top: 0; bottom: 0; left: -3px; width: 6px; cursor: col-resize; touch-action: none; }
+.dp-resize:hover { background: color-mix(in srgb, var(--focus) 45%, transparent); }
+.dp-resize:focus-visible { background: color-mix(in srgb, var(--focus) 45%, transparent); outline: 2px solid var(--focus); outline-offset: -2px; }
+.develop-tab { display: inline-flex; align-items: center; gap: 5px; }
+.dp-badge { min-width: 16px; height: 16px; padding: 0 5px; box-sizing: border-box; border-radius: 999px; background: var(--fill-on); color: var(--text); font-size: 10.5px; font-weight: 600; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+.dp-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
+.dp-pad { padding: 16px 14px; }
+.dp-pad-x { margin: 8px 14px; }
+.dp-small { font-size: 11px; }
+.dp-icon { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; margin-left: auto; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); cursor: pointer; }
+.dp-icon:hover:not(:disabled) { background: var(--fill-hover); color: var(--text); }
+.dp-icon:disabled { opacity: var(--disabled); cursor: default; }
+.dp-icon.spinning svg { animation: spin 0.8s linear infinite; }
+.dp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 14px 6px; font-size: 12px; }
+.dp-pr .dp-head { padding: 0 0 10px; }
+.dp-ab { font-variant-numeric: tabular-nums; }
+.dp-scopes { display: flex; align-items: center; gap: 4px; padding: 4px 14px 8px; flex-wrap: wrap; }
+.dp-scope { height: 28px; padding: 0 10px; border: 1px solid var(--hairline); border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.dp-scope:hover { color: var(--text); background: var(--fill-hover); }
+.dp-scope.on { color: var(--text); background: var(--fill-on); border-color: transparent; font-weight: 600; }
+.dp-scope:focus-visible, .dp-node:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.dp-turn { height: 28px; max-width: 160px; border: 1px solid var(--hairline); border-radius: var(--radius-xs); background: var(--solid); color: var(--text); font: inherit; font-size: 12px; }
+.dp-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 14px 10px; border-bottom: 1px solid var(--hairline); }
+.dp-against { min-width: 0; flex: 1 1 auto; color: var(--muted); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.dp-send { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.dp-changes .chg-note { border-bottom: 1px solid var(--hairline); padding: 8px 14px; }
+.dp-files.chg-files { width: auto; border-right: 0; border-bottom: 1px solid var(--hairline); padding: 4px 6px; overflow: visible; }
+.dp-files .chg-files-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 8px; border: 0; background: none; color: var(--text); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.dp-files .chg-files-chev { transform: rotate(-90deg); transition: transform 0.15s; }
+.dp-files.open .chg-files-chev { transform: none; }
+.dp-files:not(.open) ul, .dp-files:not(.open) > .chg-quiet { display: none; }
+.dp-files.open ul { max-height: 40vh; overflow-y: auto; }
+.dp-diff { display: flex; flex-direction: column; gap: 12px; padding: 10px 10px 24px; }
+.dp-diff section + section { margin-top: 0; }
+.dp-file .chg-file-head { top: 0; }
+.dp-open { margin-left: 4px; }
+.dp-diff .chg-gutter { grid-template-columns: 3.5ch 3.5ch; gap: 0 4px; padding: 0 4px; }
+.dp-diff .chg-row { font-size: 11.5px; }
+/* Files: the tree, then a file in place of it. */
+.dp-tree, .dp-tree ul { list-style: none; margin: 0; padding: 0; }
+.dp-tree { padding: 0 6px 16px; }
+.dp-node { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 3px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.dp-node:hover:not(:disabled) { background: var(--fill-hover); }
+.dp-node:disabled { cursor: default; color: var(--muted); }
+.dp-node.ignored { color: var(--muted); opacity: 0.75; }
+.dp-node.changed .dp-name { color: var(--tone-warning); }
+.dp-chev { flex: none; color: var(--muted); transform: rotate(-90deg); transition: transform 0.12s; }
+.dp-chev.open { transform: none; }
+.dp-chev-gap { flex: none; width: 11px; }
+.dp-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dp-tag { flex: none; padding: 0 6px; border-radius: 999px; font-size: 10.5px; color: var(--muted); background: var(--fill-on); }
+.dp-tag.changed { color: var(--tone-warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
+.dp-changed { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--warning); }
+.dp-size { flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dp-tree-note { padding: 4px 8px; font-size: 12px; }
+.dp-viewer { display: flex; flex-direction: column; min-height: 100%; }
+.dp-viewer-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 6px; background: var(--panel); border-bottom: 1px solid var(--hairline); }
+.dp-viewer-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.dp-wrap { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.dp-code { padding: 6px 0 16px; overflow-x: auto; font: 12px/1.55 ui-monospace, "SF Mono", Menlo, monospace; }
+.dp-code:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.dp-line { display: grid; grid-template-columns: 5ch minmax(0, 1fr); min-width: max-content; }
+.dp-code.wrap .dp-line { min-width: 0; }
+.dp-line.at { background: var(--chg-sel); }
+.dp-ln { padding: 0 8px 0 4px; text-align: right; color: var(--muted); user-select: none; }
+.dp-line code { padding-right: 12px; white-space: pre; font: inherit; color: var(--text); background: none; }
+.dp-code.wrap .dp-line code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.dp-image { padding: 12px; }
+.dp-image img { display: block; max-width: 100%; height: auto; margin: 0 auto; background: repeating-conic-gradient(var(--fill-on) 0 25%, transparent 0 50%) 0 0 / 16px 16px; border-radius: 6px; }
+/* Terminal: the shell fills the tab; the key row sits under it on a phone. */
+.develop-tabbody:has(> .dp-term) { overflow: hidden; display: flex; flex-direction: column; }
+.dp-term { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.dp-term-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--hairline); font-size: 12px; }
+.dp-term-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); }
+.dp-term-dot.open { background: var(--success); }
+.dp-term-dot.closed { background: var(--muted); }
+.dp-term-where { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.dp-term-box { flex: 1; min-height: 120px; position: relative; background: var(--term-bg, #111); }
+.dp-term-host { position: absolute; inset: 4px 0 0 6px; }
+.dp-snippet { margin: 10px 0; padding: 10px 12px; border-radius: var(--radius-xs); background: var(--fill-hover); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.dp-pass { display: flex; flex-direction: column; gap: 6px; }
+.dp-pass label { font-weight: 600; }
+.dp-pass-row { display: flex; gap: 6px; }
+.dp-pass-row input { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border: 1px solid var(--hairline); border-radius: var(--radius-xs); background: var(--solid); color: var(--text); font: inherit; }
+/* Pull request */
+.dp-pr-card { padding: 12px; border: 1px solid var(--hairline); border-radius: 10px; display: flex; flex-direction: column; gap: 6px; }
+.dp-pr-title { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.dp-pr-title a { color: var(--link); }
+.dp-pr-line { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dp-checks { display: inline-flex; gap: 10px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.dp-checks .fail { color: var(--tone-negative); }
+.dp-checks .pending { color: var(--tone-warning); }
+.dp-checks .pass { color: var(--tone-positive); }
+.dp-checks .zero { color: var(--muted); }
+.dp-pr-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.dp-pr .chg-note { padding: 8px 0; border: 0; }
+@media (prefers-reduced-motion: reduce) { .dp-icon.spinning svg { animation: none; } .dp-chev, .dp-files .chg-files-chev { transition: none; } }
+@container develop (max-width: 1100px) { .dp-resize { display: none; } }
+/* ---------- end of Develop: the panels' tabs ---------- */
 /* With the panels open the window's close stands over them, so the centre's head needs no room for it. */
 .develop-body.has-panels .develop-head { padding-right: 16px; }
 @container develop (max-width: 1100px) {

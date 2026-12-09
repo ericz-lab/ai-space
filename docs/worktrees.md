@@ -306,6 +306,18 @@ Each worktree chip has **Changes** (改动), which opens a sheet over the whole 
 
 The chip row lists the worktrees not removed, so a removed worktree's diff is reached with `space worktree diff` and the route, not the panel.
 
+### Shared with the Develop page
+
+The Develop page's panels ([develop.md](develop.md#panels)) reuse three pieces, each kept as it was
+for worktrees:
+
+- `readRange(cwd, range, { untracked, only? })` in `diff.ts` reads any range's diff with the same
+  limits and shape; `readDiff` is `readRange` against `base_sha`.
+- `reviewMessageOf({ what, where, ask }, comments)` in `comments.ts` writes the review message for
+  any subject; `reviewMessage` is it with the worktree's words.
+- `PrSubject.worktreeId` in `pr.ts` may be `null`, for a checkout: the pull request messages then
+  say "checked out in <directory>" and "that directory"; a worktree's text is unchanged.
+
 ### Where the ideas came from
 
 Read for behaviour (both MIT); no code copied.

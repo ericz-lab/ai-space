@@ -1,0 +1,107 @@
+import { mkdtemp, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { git, gitError } from "../worktrees/git.ts";
+
+/**
+ * The files of a Develop session before each of its turns (docs/develop.md#the-turn-snapshots): the
+ * record the Changes tab's "this turn" scope reads, and what a later rewind restores from.
+ *
+ * A snapshot is the whole working tree as git would commit it (tracked files with their changes,
+ * untracked files, not the ignored ones), written as a tree through a temporary index, then kept as
+ * a commit that is on no branch under a hidden ref:
+ *
+ *   refs/space/develop/<session>/<n>   n = 1, 2, … per session, in the order the turns started
+ *     commit  tree   = the files when turn n started
+ *             parent = HEAD at that moment (none on a repository without a commit)
+ *             subject "space develop: session <session>, turn <n>, run <run id>"
+ *
+ * Nothing the person works with is touched: the index used is a copy in a temporary folder, the
+ * working tree is only read, no stash entry is made and no branch moves. The refs keep the objects
+ * from git's garbage collection; `git for-each-ref refs/space/develop/` lists them and
+ * `git update-ref -d` drops one.
+ */
+
+export const SNAPSHOT_REFS = "refs/space/develop";
+
+/** A snapshot as the routes answer it. */
+export type Snapshot = { n: number; ref: string; commit: string; tree: string; head: string | null; runId: string | null; at: string };
+
+/** A tree written and the HEAD it sat on, waiting for its turn's run id. */
+export type Prepared = { top: string; tree: string; head: string | null; at: number };
+
+const SNAPSHOT_TIMEOUT_MS = 120_000;
+/** Who the snapshot commits are by: a name of the Space's own, so no git identity is needed. */
+const IDENTITY = { GIT_AUTHOR_NAME: "ai-space", GIT_AUTHOR_EMAIL: "develop@ai-space.invalid", GIT_COMMITTER_NAME: "ai-space", GIT_COMMITTER_EMAIL: "develop@ai-space.invalid" };
+
+/** The repository's top directory, or null when `cwd` is not in a git working tree. */
+export async function topOf(cwd: string): Promise<string | null> {
+  const r = await git(cwd, ["rev-parse", "--show-toplevel"]);
+  return r.code === 0 && r.out ? r.out : null;
+}
+
+/** The commit HEAD names, or null on a repository without a commit yet. */
+export async function headOf(top: string): Promise<string | null> {
+  const r = await git(top, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+  return r.code === 0 && r.out ? r.out : null;
+}
+
+/**
+ * The working tree as a tree object, now: a copy of the index (so unchanged files are not hashed
+ * again) takes every change and untracked file (`git add -A`), and `write-tree` writes it. The
+ * person's own index is never opened for writing.
+ */
+export async function treeNow(top: string): Promise<string> {
+  const p = await git(top, ["rev-parse", "--git-path", "index"]);
+  if (p.code !== 0) throw new Error(`git could not name the index: ${gitError(p)}`);
+  const index = resolve(top, p.out);
+  const dir = await mkdtemp(join(tmpdir(), "space-develop-"));
+  try {
+    const copy = join(dir, "index");
+    if (await stat(index).then((s) => s.isFile(), () => false)) await Bun.write(copy, Bun.file(index));
+    const env = { GIT_INDEX_FILE: copy };
+    const add = await git(top, ["add", "--all", "--", "."], SNAPSHOT_TIMEOUT_MS, env);
+    if (add.code !== 0) throw new Error(`git add failed: ${gitError(add)}`);
+    const tree = await git(top, ["write-tree"], SNAPSHOT_TIMEOUT_MS, env);
+    if (tree.code !== 0 || !tree.out) throw new Error(`git write-tree failed: ${gitError(tree)}`);
+    return tree.out;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** The tree of `cwd`'s repository now with the HEAD it sits on; null for a directory git does not know. */
+export async function prepare(cwd: string, now = Date.now): Promise<Prepared | null> {
+  const top = await topOf(cwd);
+  if (!top) return null;
+  const at = now();
+  const [tree, head] = await Promise.all([treeNow(top), headOf(top)]);
+  return { top, tree, head, at };
+}
+
+/** Keep a prepared tree as session `session`'s next snapshot, for run `runId`. */
+export async function record(p: Prepared, session: number, runId: string): Promise<Snapshot> {
+  const n = ((await list(p.top, session)).at(-1)?.n ?? 0) + 1;
+  const ref = `${SNAPSHOT_REFS}/${session}/${n}`;
+  const date = `${Math.floor(p.at / 1000)} +0000`;
+  const c = await git(p.top, ["commit-tree", "--no-gpg-sign", ...(p.head ? ["-p", p.head] : []), "-m", `space develop: session ${session}, turn ${n}, run ${runId}`, p.tree], 30_000, { ...IDENTITY, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+  if (c.code !== 0 || !c.out) throw new Error(`git commit-tree failed: ${gitError(c)}`);
+  // The empty old value: the ref must not exist yet, so two records never overwrite each other.
+  const u = await git(p.top, ["update-ref", "-m", "space develop snapshot", ref, c.out, ""]);
+  if (u.code !== 0) throw new Error(`git update-ref failed: ${gitError(u)}`);
+  return { n, ref, commit: c.out, tree: p.tree, head: p.head, runId, at: new Date(p.at).toISOString() };
+}
+
+/** Session `session`'s snapshots in `top`'s repository, by turn. */
+export async function list(top: string, session: number): Promise<Snapshot[]> {
+  const r = await git(top, ["for-each-ref", "--format=%(refname)%09%(objectname)%09%(tree)%09%(parent)%09%(creatordate:unix)%09%(contents:subject)", `${SNAPSHOT_REFS}/${session}/`]);
+  if (r.code !== 0) return [];
+  const out: Snapshot[] = [];
+  for (const line of r.out.split("\n")) {
+    const [ref = "", commit = "", tree = "", parent = "", unix = "", subject = ""] = line.split("\t");
+    const n = Number(ref.slice(`${SNAPSHOT_REFS}/${session}/`.length));
+    if (!Number.isSafeInteger(n) || n <= 0 || !tree) continue;
+    out.push({ n, ref, commit, tree, head: parent.split(" ")[0] || null, runId: / run (\S+)$/.exec(subject)?.[1] ?? null, at: new Date(Number(unix) * 1000).toISOString() });
+  }
+  return out.sort((a, b) => a.n - b.n);
+}
