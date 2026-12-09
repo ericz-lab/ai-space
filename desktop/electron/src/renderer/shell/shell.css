@@ -79,7 +79,7 @@ input, textarea, select, .dk-tail { user-select: text; -webkit-user-select: text
   display: inline-flex; align-items: center; justify-content: center; background: var(--accent); color: var(--on-accent);
 }
 .dk-tab-glyph.emoji { background: none; font-size: 14px; }
-.dk-tab.loading .dk-tab-glyph, .dk-tab.loading img { animation: dk-pulse 1s ease-in-out infinite; }
+.dk-tab-loading .dk-tab-glyph, .dk-tab-loading img { animation: dk-pulse 1s ease-in-out infinite; }
 .dk-tab-close { width: 20px; height: 20px; justify-content: center; margin-right: 5px; color: var(--muted); opacity: 0; }
 .dk-tab:hover .dk-tab-close, .dk-tab.on .dk-tab-close { opacity: 1; }
 .dk-tab-close:hover { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }

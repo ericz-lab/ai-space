@@ -106,7 +106,7 @@ function Tab({ tab, on, connId, spaceUrl }: { tab: TabView; on: boolean; connId:
   const { w } = useShell();
   const icon = spaceImage(connId, spaceUrl, tab.icon);
   return (
-    <div className={`dk-tab${on ? " on" : ""}${tab.loading ? " loading" : ""}`} title={`${tab.title}\n${hostOf(tab.url)}`}>
+    <div className={`dk-tab${on ? " on" : ""}${tab.loading ? " dk-tab-loading" : ""}`} title={`${tab.title}\n${hostOf(tab.url)}`}>
       <button className="dk-tab-main" onClick={() => void space.invoke("tabs.select", tab.id)}>
         {icon ? <img src={icon} alt="" /> : <i className={`dk-tab-glyph${tab.icon && !/^(\/|\.|https?:)/i.test(tab.icon) ? " emoji" : ""}`}>{tab.icon && !/^(\/|\.|https?:)/i.test(tab.icon) ? tab.icon : tab.title.slice(0, 1).toUpperCase()}</i>}
         <span>{tab.title}</span>
