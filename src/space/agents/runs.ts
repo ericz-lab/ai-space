@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import type { ApprovalDecision, BackgroundJob, ChatCallbacks, ChatHandle, ChatTurn, QuestionAnswers, RuntimeAdapter, SteerInput } from "../runtimes/types.ts";
+import type { ApprovalDecision, ApprovalScope, BackgroundJob, ChatCallbacks, ChatHandle, ChatTurn, QuestionAnswers, RuntimeAdapter, SteerInput } from "../runtimes/types.ts";
 
 /**
  * Chat turns as background runs (docs/panel.md#chat). A turn belongs to the server, not to the
@@ -347,10 +347,10 @@ export class RunRegistry {
   }
 
   /** Answer an approval or a question the running turn is waiting on; false when the run or the request is not open. */
-  respond(id: string, requestId: string, decision: ApprovalDecision, answers?: QuestionAnswers): boolean {
+  respond(id: string, requestId: string, decision: ApprovalDecision, answers?: QuestionAnswers, scope?: ApprovalScope): boolean {
     const r = this.live.get(id);
     if (!r || r.info.status !== "running" || r.ending || !r.handle.respond) return false;
-    return r.handle.respond(requestId, decision, answers);
+    return scope ? r.handle.respond(requestId, decision, answers, scope) : r.handle.respond(requestId, decision, answers);
   }
 
   /**

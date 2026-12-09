@@ -83,7 +83,7 @@ async function claude(args: string[]): Promise<void> {
       continue;
     }
     if (m.type === "control_response") {
-      const r = (m.response as Json).response as { behavior: string; updatedInput?: { command?: string; answers?: unknown }; message?: string };
+      const r = (m.response as Json).response as { behavior: string; updatedInput?: { command?: string; answers?: unknown }; message?: string; updatedPermissions?: { destination?: string }[] };
       if (turn?.waiting === "question") {
         text(r.behavior === "allow" ? `answered ${JSON.stringify(r.updatedInput?.answers)}` : "skipped");
         result();
@@ -91,7 +91,8 @@ async function claude(args: string[]): Promise<void> {
       }
       if (!turn || turn.waiting !== "approval") continue;
       out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "tool-1", is_error: r.behavior !== "allow", content: r.behavior === "allow" ? `ran ${r.updatedInput?.command}` : String(r.message) }] }, session_id: sid });
-      text(`done ${r.behavior}`);
+      // "Allow for this session": the suggested rules come back, each kept to the session.
+      text(`done ${r.behavior}${r.updatedPermissions ? ` for ${r.updatedPermissions.map((p) => p.destination).join(",")}` : ""}`);
       result();
       continue;
     }
@@ -122,7 +123,7 @@ async function claude(args: string[]): Promise<void> {
       const command = asks.slice("approve:".length);
       turn = { waiting: "approval", command };
       out({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool-1", name: "Bash", input: { command } }] }, session_id: sid });
-      out({ type: "control_request", request_id: "perm-1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command }, description: "Run it" } });
+      out({ type: "control_request", request_id: "perm-1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command }, description: "Run it", permission_suggestions: [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: command }], behavior: "allow", destination: "localSettings" }] } });
     } else if (asks.startsWith("ask:")) {
       turn = { waiting: "question" };
       const input = { questions: [{ question: asks.slice("ask:".length), header: "Pick", options: [{ label: "A", description: "the first" }, { label: "B", description: "" }], multiSelect: false }] };

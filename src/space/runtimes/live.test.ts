@@ -100,6 +100,18 @@ for (const which of ["claude", "codex"] as const) {
       expect(texts(denied).at(-1)).toBe(which === "claude" ? "done deny" : "done decline");
     });
 
+    test("an approval offers the session as its scope; allow for this session reaches the runtime as such", async () => {
+      const rt = make(which);
+      const t = turn(rt, { message: "approve:bun test" }, (ev, h) => {
+        if (ev.type === "approval_request") expect(h.respond!(String(ev.id), "allow", undefined, "session")).toBe(true);
+      });
+      await t.done;
+      expect(t.error).toBeNull();
+      expect(ofType(t, "approval_request")).toMatchObject([{ tool: "Bash", scopes: ["session"] }]);
+      // Claude Code: its suggested rules, kept to the session; Codex: acceptForSession.
+      expect(texts(t).at(-1)).toBe(which === "claude" ? "done allow for session" : "done acceptForSession");
+    });
+
     test("an event line over the limit ends the turn at once with why, not at the timeout", async () => {
       const rt = make(which);
       const started = Date.now();

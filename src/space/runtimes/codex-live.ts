@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, type LiveProcess } from "./live.ts";
-import type { AgentQuestion, ApprovalDecision, ChatCallbacks, ChatHandle, ChatTurn, QuestionAnswers, SteerInput } from "./types.ts";
+import type { AgentQuestion, ApprovalDecision, ApprovalScope, ChatCallbacks, ChatHandle, ChatTurn, QuestionAnswers, SteerInput } from "./types.ts";
 import { clipOutput } from "./tool-text.ts";
 
 /**
@@ -33,7 +33,7 @@ export function codexLivePolicy(permissionMode: string | undefined, addDirs: str
 }
 
 type Rpc = { id?: number | string; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: { message?: string } };
-type Item = { type?: string; id?: string; text?: string; command?: string; aggregatedOutput?: string | null; exitCode?: number | null; status?: string; changes?: { path: string; kind?: unknown; diff?: string }[]; server?: string; tool?: string; arguments?: unknown; result?: unknown; error?: { message?: string } | null; query?: string; content?: { type?: string; text?: string }[] };
+type Item = { type?: string; id?: string; text?: string; command?: string; aggregatedOutput?: string | null; exitCode?: number | null; status?: string; changes?: { path: string; kind?: unknown; diff?: string }[]; server?: string; durationMs?: number | null; summary?: string[]; tool?: string; arguments?: unknown; result?: unknown; error?: { message?: string } | null; query?: string; content?: { type?: string; text?: string }[] };
 
 type Turn = {
   cb: ChatCallbacks;
@@ -120,7 +120,7 @@ export class CodexLive implements LiveProcess {
     return {
       kill: () => this.stop(t),
       steer: (input) => this.steer(t, input),
-      respond: (id, decision, answers) => this.respond(t, id, decision, answers),
+      respond: (id, decision, answers, scope) => this.respond(t, id, decision, answers, scope),
     };
   }
 
@@ -140,7 +140,7 @@ export class CodexLive implements LiveProcess {
     await this.call("turn/steer", { threadId: this.sid, expectedTurnId: t.id, input: await this.input(input) });
   }
 
-  private respond(t: Turn, id: string, decision: ApprovalDecision, answers?: QuestionAnswers): boolean {
+  private respond(t: Turn, id: string, decision: ApprovalDecision, answers?: QuestionAnswers, scope?: ApprovalScope): boolean {
     if (this.current !== t) return false;
     const questions = this.questions.get(id);
     const given = questions && decision === "allow" ? questionAnswers(questions, answers) : null;
@@ -153,8 +153,8 @@ export class CodexLive implements LiveProcess {
       return true;
     }
     const result = approval.kind === "permissions"
-      ? { permissions: decision === "allow" ? approval.permissions ?? {} : {}, scope: "turn" }
-      : { decision: decision === "allow" ? "accept" : "decline" };
+      ? { permissions: decision === "allow" ? approval.permissions ?? {} : {}, scope: decision === "allow" && scope === "session" ? "session" : "turn" }
+      : { decision: decision === "allow" ? (scope === "session" ? "acceptForSession" : "accept") : "decline" };
     this.write({ id: approval.rpcId, result });
     return true;
   }
@@ -252,9 +252,11 @@ export class CodexLive implements LiveProcess {
       this.questions.set(id, questions);
       return this.approvals.add(id, { rpcId: m.id!, kind }, { tool: "AskUserQuestion", title: questions.map((q) => q.question).join("\n").slice(0, 2000), questions });
     }
-    if (kind === "command") this.approvals.add(id, { rpcId: m.id!, kind }, { tool: "Bash", title: String(p.command ?? "").slice(0, 2000), ...reason, input: { command: p.command, cwd: p.cwd } });
-    else if (kind === "file") this.approvals.add(id, { rpcId: m.id!, kind }, { tool: "Edit", title: this.fileChanges.get(String(p.itemId)) ?? String(p.grantRoot ?? ""), ...reason });
-    else this.approvals.add(id, { rpcId: m.id!, kind, permissions: p.permissions }, { tool: "Permissions", title: JSON.stringify(p.permissions ?? {}).slice(0, 2000), ...reason });
+    // Each of these offers the session as a scope: `acceptForSession` for a command or an edit, `scope: "session"` for permissions.
+    const scopes = ["session"];
+    if (kind === "command") this.approvals.add(id, { rpcId: m.id!, kind }, { tool: "Bash", title: String(p.command ?? "").slice(0, 2000), ...reason, input: { command: p.command, cwd: p.cwd }, scopes });
+    else if (kind === "file") this.approvals.add(id, { rpcId: m.id!, kind }, { tool: "Edit", title: this.fileChanges.get(String(p.itemId)) ?? String(p.grantRoot ?? ""), ...reason, scopes });
+    else this.approvals.add(id, { rpcId: m.id!, kind, permissions: p.permissions }, { tool: "Permissions", title: JSON.stringify(p.permissions ?? {}).slice(0, 2000), ...reason, scopes });
   }
 
   private notification(method: string, p: Record<string, unknown>): void {
@@ -277,8 +279,17 @@ export class CodexLive implements LiveProcess {
       }
       return this.endTurn(t.stopping || turn.status === "interrupted" ? "stopped" : turn.error?.message ?? `Codex turn ${turn.status ?? "failed"}`);
     }
+    // The Develop page's transcript (docs/develop.md#transcript): the plan as a to-do call, a reasoning summary as thinking.
+    if (method === "turn/plan/updated" && Array.isArray(p.plan)) {
+      const id = `plan:${++this.serial}`;
+      emit({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "update_plan", input: { plan: p.plan, ...(typeof p.explanation === "string" ? { explanation: p.explanation } : {}) } }] } });
+      return emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: "Plan updated" }] } });
+    }
     if (method !== "item/started" && method !== "item/completed") return;
     const item = (p.item ?? {}) as Item;
+    if (item.type === "reasoning" && method === "item/completed" && item.summary?.length) {
+      return emit({ type: "assistant", message: { content: [{ type: "thinking", thinking: item.summary.join("\n\n") }] } });
+    }
     if (item.type === "userMessage" && method === "item/started") {
       if (t.ownPending) t.ownPending = false;
       else emit({ type: "steer", text: (item.content ?? []).flatMap((c) => (c.type === "text" && c.text ? [c.text] : [])).join("\n") });
@@ -290,13 +301,15 @@ export class CodexLive implements LiveProcess {
     if (!item.type || !TOOL_ITEMS.has(item.type) || !item.id) return;
     if (item.type === "fileChange") this.fileChanges.set(item.id, (item.changes ?? []).map((c) => c.path).join(", "));
     const name = item.type === "commandExecution" ? "Bash" : item.type === "fileChange" ? "Edit" : item.type === "webSearch" ? "WebSearch" : item.tool ?? item.type;
-    const input = item.type === "mcpToolCall" ? item.arguments ?? {} : { command: item.command ?? item.query ?? item.changes?.map((c) => c.path).join(", ") ?? "" };
-    emit({ type: "assistant", message: { content: [{ type: "tool_use", id: item.id, name, input }] } });
+    // A file change carries its per-file diffs too, and an MCP call its server, for the page's renderers.
+    const input = item.type === "mcpToolCall" ? item.arguments ?? {} : { command: item.command ?? item.query ?? item.changes?.map((c) => c.path).join(", ") ?? "", ...(item.type === "fileChange" && item.changes ? { changes: item.changes } : {}) };
+    emit({ type: "assistant", message: { content: [{ type: "tool_use", id: item.id, name, input, ...(item.type === "mcpToolCall" && item.server ? { server: item.server } : {}) }] } });
     if (method === "item/completed") {
       const failed = item.status === "failed" || item.status === "declined" || (typeof item.exitCode === "number" && item.exitCode !== 0) || Boolean(item.error);
       const output = item.aggregatedOutput ?? item.error?.message ?? item.result ?? item.changes?.map((c) => c.diff ?? c.path).join("\n") ?? "";
       const content = clipOutput(typeof output === "string" ? output : JSON.stringify(output), 12000);
-      emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: item.id, is_error: failed, content }] } });
+      const extra = { ...(typeof item.exitCode === "number" ? { exitCode: item.exitCode } : {}), ...(typeof item.durationMs === "number" ? { durationMs: item.durationMs } : {}) };
+      emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: item.id, is_error: failed, content }] }, ...(Object.keys(extra).length ? { tool_use_result: extra } : {}) });
     }
   }
 

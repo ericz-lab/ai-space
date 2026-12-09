@@ -19,7 +19,7 @@ import { type AppRegistry, manifestFor } from "../panel/registry.ts";
 import { type AgentView, agentView } from "../panel/view.ts";
 import type { PeerHub } from "../peers/hub.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
-import { APPROVAL_DECISIONS, CHAT_EFFORTS, MODEL_TIERS, chatFeatures, type ApprovalDecision, type ChatEffort, type QuestionAnswers, type RuntimeKind, type TranscriptMessage } from "../runtimes/types.ts";
+import { APPROVAL_DECISIONS, APPROVAL_SCOPES, CHAT_EFFORTS, MODEL_TIERS, chatFeatures, type ApprovalDecision, type ApprovalScope, type ChatEffort, type QuestionAnswers, type RuntimeKind, type TranscriptMessage } from "../runtimes/types.ts";
 import type { Manifest, ManifestAgent } from "../scheduler/manifest.ts";
 import { loadAppEnv } from "../scheduler/targets.ts";
 import type { Workspace } from "../workspace.ts";
@@ -53,7 +53,7 @@ import { type MemoryScope, mountMemory, scopeOf } from "./memory.ts";
  *   GET  /api/agents/:app/:agent/runs/:id/events?after=<seq>   SSE: replay after `seq`, then live
  *   POST /api/agents/:app/:agent/runs/:id/stop     stop a running turn
  *   POST /api/agents/:app/:agent/runs/:id/steer    { message, images? } add a message to a running interactive turn
- *   POST /api/agents/:app/:agent/runs/:id/approvals/:rid  { decision: allow|deny } answer the turn's approval request
+ *   POST /api/agents/:app/:agent/runs/:id/approvals/:rid  { decision: allow|deny, scope?: session } answer the turn's approval request
  *   GET  /api/agents/watch                         SSE: the same as below, for every agent on this space
  *   GET  /api/agents/:app/:agent/watch             SSE: the agent's runs starting and ending (also those it starts by itself) and its conversations' background jobs
  *   GET  /api/agents/:app/:agent/sessions         recent sessions; `parent` is the session one was forked from, `forkable` whether its runtime can fork it
@@ -896,7 +896,10 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         if (!(APPROVAL_DECISIONS as readonly unknown[]).includes(decision)) return error(400, `decision must be one of ${APPROVAL_DECISIONS.join(", ")}`);
         const answers = parseAnswers(body?.answers);
         if (answers === false) return error(400, "answers must map question ids to lists of strings");
-        const answered = runs.respond(run.id, req.params.rid ?? "", decision as ApprovalDecision, answers);
+        // "Allow for this session" (docs/develop.md#transcript): with allow only, and a scope the runtimes know.
+        const scope = body?.scope;
+        if (scope !== undefined && (decision !== "allow" || !(APPROVAL_SCOPES as readonly unknown[]).includes(scope))) return error(400, `scope must be one of ${APPROVAL_SCOPES.join(", ")}, with allow`);
+        const answered = scope ? runs.respond(run.id, req.params.rid ?? "", decision as ApprovalDecision, answers, scope as ApprovalScope) : runs.respond(run.id, req.params.rid ?? "", decision as ApprovalDecision, answers);
         return answered ? json({ ok: true }) : error(409, "this request is no longer waiting for an answer");
       }),
     },
