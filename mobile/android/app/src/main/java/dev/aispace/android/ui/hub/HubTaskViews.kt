@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
@@ -21,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.aispace.android.R
@@ -28,9 +30,11 @@ import dev.aispace.android.core.HubFormat
 import dev.aispace.android.core.ISO8601
 import dev.aispace.android.core.SpaceApi
 import dev.aispace.android.core.SpaceTask
+import dev.aispace.android.core.TaskRoutes
 import dev.aispace.android.core.TaskRun
 import dev.aispace.android.core.TaskSchedule
 import dev.aispace.android.live.IconImages
+import dev.aispace.android.live.TaskGroup
 import dev.aispace.android.live.TasksStore
 import dev.aispace.android.ui.theme.AiTheme
 import dev.aispace.android.ui.theme.ThemeTokens
@@ -88,42 +92,81 @@ internal fun TasksPage(api: SpaceApi, icons: IconImages) {
     val nav = LocalHubNav.current
     LaunchedEffect(store) { store.refresh() }
     when (val top = nav.top) {
-        is HubDest.Task -> TaskDetail(store, top.id)
+        is HubDest.Task -> TaskDetail(store, top.id, top.peer)
         else -> HubScaffold(stringResource(R.string.hub_tasks)) { padding ->
             val tasks = store.tasks
             val loaded = store.loaded
             val groups = store.groups
-            val labels = store.labels
+            val peers = store.peers
+            val counts = store.counts
             val active = stringResource(R.string.hub_stat_active)
             val count = stringResource(R.string.hub_stat_tasks)
             val failing = stringResource(R.string.hub_stat_failing)
             val none = stringResource(R.string.hub_no_tasks)
+            val noneHere = stringResource(R.string.tasks_none_here)
             HubList(padding, onRefresh = { store.refresh() }, state = listState) {
                 group(key = "notice") {
                     HubNotice(store)
                     if (loaded) {
+                        // Every machine that has answered, as the panel's heading counts them.
                         StatCards(
                             listOf(
-                                "${tasks.count { it.isActive }}" to active,
-                                "${tasks.size}" to count,
-                                "${tasks.count { it.isFailing }}" to failing,
+                                "${counts.active}" to active,
+                                "${counts.total}" to count,
+                                "${counts.failing}" to failing,
                             ),
                         )
-                        if (tasks.isEmpty()) NoteCell(none)
+                        if (tasks.isEmpty() && peers.isEmpty()) NoteCell(none)
                     }
                 }
-                for ((app, list) in groups) {
-                    groupItems(
-                        list,
-                        key = { "task:${it.id}" },
-                        headerContent = { AppHeader(labels[app]?.icon, store.title(app), icons) },
-                    ) { task ->
-                        Cell(onClick = { nav.push(HubDest.Task(task.id)) }, chevron = true) { TaskRow(task, Modifier.weight(1f)) }
+                // On a hub this Space's apps come first, under this machine's name; each peer's follow under its own.
+                if (loaded && peers.isNotEmpty()) {
+                    item(key = "tasks-here") { TaskMachineHeading(stringResource(R.string.app_models_here)) }
+                    if (groups.isEmpty()) group(key = "tasks-here-none") { NoteCell(noneHere) }
+                }
+                taskGroups(groups, store, icons, nav)
+                for (p in peers) {
+                    item(key = "tasks-peer:${p.peer}") { TaskMachineHeading(stringResource(R.string.app_models_on_peer, p.peer)) }
+                    val peerGroups = store.groups(p)
+                    // Reading, an older core, unreachable, or no tasks: a note in place of its apps.
+                    if (p.isLoading || p.old || p.error != null || peerGroups.isEmpty()) {
+                        group(key = "tasks-note:${p.peer}") {
+                            val error = p.error
+                            when {
+                                p.isLoading -> NoteCell(stringResource(R.string.hub_loading))
+                                p.old -> NoteCell(stringResource(R.string.tasks_peer_old, p.peer))
+                                error != null -> NoteCell(stringResource(R.string.app_models_peer_down, p.peer, error), ThemeTokens.danger)
+                                else -> NoteCell(noneHere)
+                            }
+                        }
+                    } else {
+                        taskGroups(peerGroups, store, icons, nav)
                     }
                 }
             }
         }
     }
+}
+
+/** One card per app, its tasks as rows leading to their details. */
+private fun LazyListScope.taskGroups(groups: List<TaskGroup>, store: TasksStore, icons: IconImages, nav: HubNav) {
+    for (g in groups) {
+        groupItems(
+            g.tasks,
+            key = { "task:${TaskRoutes.key(it.id, g.peer)}" },
+            headerContent = { AppHeader(store.icon(g.app, g.peer), store.title(g.app, g.peer), icons) },
+        ) { task ->
+            Cell(onClick = { nav.push(HubDest.Task(task.id, g.peer)) }, chevron = true) { TaskRow(task, Modifier.weight(1f)) }
+        }
+    }
+}
+
+@Composable
+private fun TaskMachineHeading(text: String) {
+    Text(
+        text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = AiTheme.tokens.text,
+        modifier = Modifier.padding(start = 32.dp, end = 32.dp, top = 16.dp, bottom = 2.dp),
+    )
 }
 
 @Composable
@@ -156,17 +199,23 @@ private fun line(task: SpaceTask, status: SpaceTask.Status): String {
 
 /** One task: what it is, the model it runs on, and its last runs. */
 @Composable
-private fun TaskDetail(store: TasksStore, id: String) {
+private fun TaskDetail(store: TasksStore, id: String, peer: String?) {
     val scope = rememberCoroutineScope()
-    LaunchedEffect(id) { store.loadRuns(id) }
-    val task = store.task(id)
+    LaunchedEffect(id, peer) {
+        // A peer's task runs there, so its choices are the peer's own.
+        if (peer != null) launch { store.loadOptions(peer) }
+        store.loadRuns(id, peer)
+    }
+    val task = store.task(id, peer)
+    val key = TaskRoutes.key(id, peer)
     HubScaffold(task?.name ?: "") { padding ->
         HubList(padding, onRefresh = {
             store.refresh()
-            store.loadRuns(id)
+            store.loadRuns(id, peer)
         }) {
             if (task == null) return@HubList
             group(key = "about") {
+                if (peer != null) LabeledRow(stringResource(R.string.chat_machine), peer)
                 task.description?.takeIf { it.isNotEmpty() }?.let {
                     Cell { Text(it, style = MaterialTheme.typography.bodyMedium, color = AiTheme.tokens.secondaryText) }
                 }
@@ -200,19 +249,19 @@ private fun TaskDetail(store: TasksStore, id: String) {
             ) {
                 if (task.modelSelectable == true) {
                     ModelMenu(
-                        options = task.eligible(store.options),
+                        options = task.eligible(store.options(peer)),
                         current = task.overrides?.model,
                         none = stringResource(R.string.hub_default_model, task.base?.model ?: stringResource(R.string.hub_the_spaces)),
                         disabled = store.isSaving || task.orphaned == true,
-                        pick = { value -> scope.launch { store.setModel(id, value) } },
+                        pick = { value -> scope.launch { store.setModel(id, value, peer) } },
                     ) { Text(stringResource(R.string.hub_model), color = AiTheme.tokens.text) }
                     store.saveError?.let { NoteCell(stringResource(R.string.hub_not_saved, it), ThemeTokens.danger) }
                 } else {
                     NoteCell(stringResource(R.string.hub_task_no_model))
                 }
             }
-            val runs = store.runs[id]
-            val runError = store.runErrors[id]
+            val runs = store.runs[key]
+            val runError = store.runErrors[key]
             if (runs != null) {
                 if (runs.isEmpty()) {
                     group(key = "runs", header = null, headerContent = { RunsHeader() }) { NoteCell(stringResource(R.string.hub_no_runs)) }
