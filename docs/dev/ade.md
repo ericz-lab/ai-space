@@ -202,6 +202,8 @@ committed and uncommitted against `base_sha`); a Changes view on the topic; comm
 kept as drafts in a table, sent together to the topic's agent as one message that quotes each
 file, line and hunk (a steer while it runs, an order otherwise).
 
+*As built* ([worktrees.md](../worktrees.md#changes)): `readDiff` in `src/space/worktrees/diff.ts` (committed, staged, unstaged and untracked against `base_sha`; the branch's commits once the directory is gone; binary and large files named, 3,000 lines / 256 KiB a file, 2 MiB in all, 500 files), `GET /api/worktrees/:id/diff`, `space worktree diff`; table `worktree_comments` and `…/comments*` routes; Send to agent is one order in the topic (`via: review`) whose message quotes each file, line range and hunk excerpt; a worktree whose delegation still runs is sent to the topic too, asking the lead to `say` it on. The view is a sheet opened from the worktree's chip. Reference reading (orca's batched notes, Paradev's gutter selection) and what was left out are in that section.
+
 **7. Pull requests and checks** (`src/space/worktrees/`). The worktree row gains the pull request
 (`pr_number`, `pr_url`, `pr_state`, `checks`), found by branch with `gh pr view` and refreshed on a
 timer while open; the topic shows it; "Send failing checks to the agent" and "Send review

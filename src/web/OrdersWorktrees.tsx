@@ -1,8 +1,10 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { WorktreeView } from "../space/worktrees/service.ts";
 import { Glyph } from "./ChatToolRow.tsx";
 import { ConfirmButton } from "./Controls.tsx";
 import { WorktreePrChip } from "./WorktreePr.tsx";
+import { ChangesView } from "./OrdersChanges.tsx";
 import { getJson, sendJson } from "./api.ts";
 import { useLang } from "./i18n.ts";
 
@@ -20,6 +22,9 @@ export function WorktreeChips({ topicId, archived, working, refreshKey }: { topi
   const [rows, setRows] = useState<WorktreeView[]>([]);
   const [err, setErr] = useState("");
   const request = useRef(0);
+  // The Changes sheet of one worktree, drawn over the whole Orders window.
+  const [changes, setChanges] = useState<WorktreeView | null>(null);
+  const row = useRef<HTMLDivElement>(null);
   const load = () => {
     const mine = ++request.current;
     getJson<{ worktrees: WorktreeView[] }>(`/api/worktrees?topic=${topicId}`)
@@ -42,22 +47,23 @@ export function WorktreeChips({ topicId, archived, working, refreshKey }: { topi
       .then(() => { setErr(""); load(); })
       .catch((e) => setErr(String((e as Error).message || e)));
   return (
-    <div className="orders-worktrees" aria-label={t("orders.worktrees")}>
+    <div className="orders-worktrees" aria-label={t("orders.worktrees")} ref={row}>
       <span className="orders-worktrees-label">{t("orders.worktrees")}</span>
       <ul className="orders-worktrees-list">
         {rows.map((w) => (
           <Fragment key={w.id}>
-            <WorktreeChip w={w} removable={archived || !!w.status?.merged || w.pr?.state === "merged" || w.status?.exists === false} onRemove={() => remove(w.id)} />
+            <WorktreeChip w={w} removable={archived || !!w.status?.merged || w.pr?.state === "merged" || w.status?.exists === false} onRemove={() => remove(w.id)} onChanges={() => setChanges(w)} />
             <WorktreePrChip w={w} onChanged={load} />
           </Fragment>
         ))}
       </ul>
       {err && <span className="orders-worktrees-err" role="alert">{err}</span>}
+      {changes && createPortal(<ChangesView worktree={changes} onClose={() => setChanges(null)} />, row.current?.closest(".tasks.orders") ?? document.body)}
     </div>
   );
 }
 
-function WorktreeChip({ w, removable, onRemove }: { w: WorktreeView; removable: boolean; onRemove: () => void }) {
+function WorktreeChip({ w, removable, onRemove, onChanges }: { w: WorktreeView; removable: boolean; onRemove: () => void; onChanges: () => void }) {
   const { t } = useLang();
   const s = w.status;
   return (
@@ -65,6 +71,7 @@ function WorktreeChip({ w, removable, onRemove }: { w: WorktreeView; removable: 
       <Glyph name="branch" size={12} weight={1.3} className="orders-wt-glyph" />
       <span className="orders-wt-repo" title={t("orders.worktree.where", { path: w.path, base: w.baseRef })}>{w.repoName}</span>
       <span className="orders-wt-branch" title={t("orders.worktree.where", { path: w.path, base: w.baseRef })}>{w.branch}</span>
+      <button type="button" className="orders-wt-changes" title={t("changes.openTitle", { branch: w.branch })} onClick={onChanges}>{t("changes.open")}</button>
       {s && s.ahead !== null && (
         <span className="orders-wt-ab" aria-label={t("orders.worktree.aheadBehind", { ahead: String(s.ahead), behind: String(s.behind ?? 0), base: w.baseRef })} title={t("orders.worktree.aheadBehind", { ahead: String(s.ahead), behind: String(s.behind ?? 0), base: w.baseRef })}>
           ↑{s.ahead} ↓{s.behind}

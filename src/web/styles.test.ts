@@ -58,6 +58,7 @@ const ALLOWED: Record<string, [typeof RING, string] | [typeof REASON, string]> =
   ".win-dialog": [REASON, "a dialog takes the focus by script (tabindex -1)"],
   ".pager": [REASON, "the screens' scroller takes the focus by script (tabindex -1)"],
   ".orders-sheet": [REASON, "the keys' sheet takes the focus by script (tabindex -1)"],
+  ".chg": [REASON, "the Changes sheet takes the focus by script (tabindex -1), so Escape reaches it"],
 };
 
 test("no outline is taken away without a ring in its place", () => {

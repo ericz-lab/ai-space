@@ -662,7 +662,10 @@ The git worktree of a piece of work, made and recorded by the platform (docs/wor
 - `store.ts` (bun:sqlite: `worktrees`, one row per worktree made, kept after it is removed)
 - `git.ts` (git run without a shell or a prompt, with a time limit)
 - `service.ts` (the main checkout, the fetched base, the name and path, `git worktree add`, status: ahead, behind, dirty, merged; remove with the dirty check; the sweep)
-- `api.ts` (`/api/worktrees*`: the owner, or a turn's run token bound to its topic and delegation).
+- `api.ts` (`/api/worktrees*`: the owner, or a turn's run token bound to its topic and delegation)
+- `diff.ts` (a worktree's diff against its base: committed, uncommitted and untracked, files and hunks with both line numbers, binary and large files named only, the size caps; excerpts of a line range)
+- `comments.ts` (bun:sqlite: `worktree_comments`, drafts on lines of the diff with the hunk's text; the one message every draft is sent as)
+- `changes-api.ts` (`/api/worktrees/:id/diff` and `…/comments*`).
 
 ## src/space/: single files
 
@@ -792,6 +795,7 @@ The web UI, bundled by Bun's HTML import:
 - `OrdersRail.tsx` (its right rail: folding cards for the delegations, the orders and the topic)
 - `OrdersWorktrees.tsx` (a topic's worktrees as a chip row under its title bar)
 - `OrdersIssues.tsx` (a topic's GitHub issue as a link, New order's "From a GitHub issue" line, the watched repositories in Settings)
+- `OrdersChanges.tsx` (a worktree's Changes, opened from its chip: files, hunks with line numbers, comments on lines, Send to agent) with `changes-rules.ts` (its rules without React: selection, the range sent, where a comment is drawn)
 - `orders-rules.ts` (its rules without React: grouping, unread, search, row lines, the lead's runtime, the commands, the board's cards, what opens first)
 - `orders-schedule.ts` (a schedule's presets, zones and words)
 - `orders-goal.ts` (a goal's view, draft and a round's words read back)

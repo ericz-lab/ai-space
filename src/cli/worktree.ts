@@ -5,6 +5,7 @@ import { Client } from "./client.ts";
 import { ago } from "./output.ts";
 import { pr, prLine } from "./worktree-pr.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";
+import { diffVerb } from "./worktree-diff.ts";
 
 /**
  * `space worktree` (docs/worktrees.md#the-command): the worktree of a piece of work, made, listed,
@@ -149,5 +150,6 @@ export const worktreeNoun: Noun = {
     rm: { usage: "ID [--force]", summary: "remove the worktree (refused when dirty, unless --force); the branch stays", run: rm },
     pr: { usage: "ID [--send checks|comments]", summary: "look the branch's pull request up now: state and checks; --send writes its failing checks or review comments into the topic", run: pr },
     sweep: { usage: "", summary: "worktrees whose topic is archived, whose branch is merged or whose directory is gone; removes nothing", run: sweep },
+    diff: diffVerb,
   },
 };

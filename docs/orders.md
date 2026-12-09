@@ -150,6 +150,8 @@ The notification names its topic as its reply target (`reply: { topic: <id> }`),
 
 A worktree's pull request has notifications of its own, with the same reply target (its topic): when its checks start failing and when it is merged ([worktrees.md](worktrees.md#pull-requests)). "Send failing checks" and "Send review comments" on the topic's worktree chip write one order into the topic with `via: pr` (the rail lists it as "sent from the pull request"), steered into the running turn or starting the next, like any order of the topic.
 
+Comments on a worktree's diff come in the same way ([worktrees.md](worktrees.md#the-message)): Send to agent in the Changes view makes one order in the worktree's topic with `via: review`, steered into the running turn or starting the next (the rail lists it as "comments on its changes"). While the delegation that made the worktree still runs, the order still goes to the topic, and its words ask the lead to pass the comments on with `space delegate say`, since `say` is the delegator's.
+
 ### Events
 
 The Space publishes these on the bus as its own (`space/…`), so that an app can react (record a to-do, count, mirror to a chat app). Publishing under the reserved name `space` is new: today only apps publish.
