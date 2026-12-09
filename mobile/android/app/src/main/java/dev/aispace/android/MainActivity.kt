@@ -82,6 +82,25 @@ class MainActivity : ComponentActivity(), WebHost.Host {
         model.handle(intent)
     }
 
+    /** Android 14 and later say a screenshot was taken while this activity is on screen (not what it shows). */
+    private val screenCapture: Any? = if (Build.VERSION.SDK_INT >= 34) {
+        android.app.Activity.ScreenCaptureCallback { model.screenshotTaken() }
+    } else {
+        null
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        model.capture.windowFocus(hasFocus)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (Build.VERSION.SDK_INT >= 34) {
+            (screenCapture as? android.app.Activity.ScreenCaptureCallback)?.let { registerScreenCaptureCallback(mainExecutor, it) }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         model.setUsageActive(true)
@@ -94,6 +113,9 @@ class MainActivity : ComponentActivity(), WebHost.Host {
     }
 
     override fun onStop() {
+        if (Build.VERSION.SDK_INT >= 34) {
+            (screenCapture as? android.app.Activity.ScreenCaptureCallback)?.let { unregisterScreenCaptureCallback(it) }
+        }
         // Not when the activity only restarts for a configuration change: the session goes on through a rotation.
         if (!isChangingConfigurations) model.wentToBackground()
         super.onStop()

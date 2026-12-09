@@ -245,6 +245,34 @@ class AppModel(private val context: Context) {
         prefs.edit().putString("petSize", value.id).apply()
     }
 
+    /**
+     * A screenshot taken while the app is on screen, offered to the Space's capture targets (Android 14
+     * and later tell the app, `Activity.ScreenCaptureCallback`; MainActivity hands it here).
+     */
+    val capture = dev.aispace.android.live.ScreenshotCapture(
+        scope,
+        object : dev.aispace.android.live.ChatPrefs {
+            override fun get(key: String): String? = prefs.getString(key, null)
+            override fun set(key: String, value: String) = prefs.edit().putString(key, value).apply()
+        },
+        dev.aispace.android.live.CapturePicture::prepare,
+    ).also { c ->
+        c.source = dev.aispace.android.live.MediaScreenshots(context)
+        c.openPage = { url, title -> openCaptured(url, title) }
+    }
+
+    fun screenshotTaken() {
+        capture.use(selected?.let { loader(it).api })
+        capture.screenshotTaken()
+    }
+
+    /** The page of what a capture target kept ("Spark #12"): in the app when it is one of the Space's pages. */
+    fun openCaptured(url: String, title: String) {
+        val connection = selected ?: return
+        val target = dev.aispace.android.core.Urls.resolve(connection.url, url) ?: return
+        afterHub { open(target, title, null, connection) }
+    }
+
     /** A tap on the desk pet: the conversation of the agent the Space's mood points at, or the inbox. */
     fun openPet(open: dev.aispace.android.core.SpaceMood.Open) {
         when (open.kind) {
@@ -751,6 +779,7 @@ class AppModel(private val context: Context) {
 
     /** The phone came back to the app: failed pages try again and the catalogue catches up. */
     fun becameActive() {
+        capture.recheck()
         val c = selected ?: return
         panels[c.id]?.recoverIfFailed()
         page?.session?.recoverIfFailed()

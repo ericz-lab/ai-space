@@ -93,6 +93,8 @@ fun RootView(model: AppModel) {
             } else {
                 ConnectView(model, isFirst = true)
             }
+            // A screenshot's offer and card, over every page and cover.
+            ScreenshotOverlay(model.capture)
         }
         if (model.showingAdd) {
             ModalBottomSheet(
