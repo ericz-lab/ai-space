@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preset_aurora">极光</string>
+    <string name="preset_simple">简洁</string>
+    <string name="preset_warm">暖色</string>
+    <string name="preset_orbit">轨道</string>
+    <string name="preset_northern">极光帷幕</string>
+    <string name="preset_papercut">剪纸</string>
+    <string name="preset_prism">棱镜</string>
+    <string name="preset_window">窗光</string>
+    <string name="preset_contour">等高线</string>
+    <string name="preset_ribbons">色带</string>
+
+    <string name="appearance_customize">自定义</string>
+    <string name="appearance_editing">这里的调整只作用于%1$s外观，另一种模式保留各自的设置。</string>
+    <string name="appearance_scheme_light">浅色</string>
+    <string name="appearance_scheme_dark">深色</string>
+    <string name="appearance_accent">强调色</string>
+    <string name="appearance_background">背景色</string>
+    <string name="appearance_radius">圆角</string>
+    <string name="appearance_glow">背景光晕</string>
+    <string name="appearance_reset">恢复默认</string>
+    <string name="appearance_preset_prompt">当前主题上有自定义调整。切换到%1$s时保留还是清除？</string>
+    <string name="appearance_keep">保留调整</string>
+    <string name="appearance_clear">清除调整</string>
+    <string name="appearance_export">导出</string>
+    <string name="appearance_import">导入</string>
+    <string name="appearance_imported">主题已导入。</string>
+    <string name="appearance_import_failed">导入失败，未做任何更改：%1$s</string>
+    <string name="appearance_cancel">取消</string>
+    <string name="appearance_save">保存</string>
+    <string name="appearance_hex">十六进制</string>
+    <string name="appearance_not_color">不是颜色值</string>
+
+    <string name="theme_issue_not_json">不是有效的 JSON</string>
+    <string name="theme_issue_too_large">文件超过 %1$s KB</string>
+    <string name="theme_issue_wrong_format">不是导出的面板主题文件</string>
+    <string name="theme_issue_version">由不受支持的版本生成</string>
+    <string name="theme_issue_not_object">%1$s：不是对象</string>
+    <string name="theme_issue_unknown_field">%1$s：未知字段</string>
+    <string name="theme_issue_not_color">%1$s：不是颜色值</string>
+    <string name="theme_issue_not_number">%1$s：不是 %2$s 到 %3$s 之间的数字</string>
+    <string name="theme_issue_not_boolean">%1$s：不是 true 或 false</string>
+    <string name="theme_issue_not_mode">%1$s：不是 system、light 或 dark</string>
+    <string name="theme_issue_unknown_preset">%1$s：未知主题</string>
+
+    <string name="settings_hidden_widgets">已移除的小组件：%1$d</string>
+    <string name="settings_show_again">恢复显示</string>
+</resources>

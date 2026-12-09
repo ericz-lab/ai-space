@@ -15,6 +15,16 @@ struct SpaceService: Decodable, Hashable, Identifiable {
     var status: String?
     /// Who runs the process: the Space, or the operator (docs/supervision.md).
     var supervisor: String?
+    /// What the supervisor last did with its unit: `conflict` or `failed` is a unit problem.
+    var supervision: Supervision?
+    var hidden: Bool?
+
+    struct Supervision: Decodable, Hashable {
+        var action: String?
+        var error: String?
+    }
+
+    var unitProblem: Bool { supervision?.action == "conflict" || supervision?.action == "failed" }
 
     var id: String { peer.map { "\($0)/\(app)" } ?? app }
     var displayTitle: String { Lang.pick(title, i18n, \.title) }
@@ -117,8 +127,11 @@ struct SpaceSettings: Equatable {
     var models: ModelPreferences?
     /// Where the backups go, when the Space says.
     var backupTarget: String?
+    /// Peers on the older channel (`via: "http"`, SPACE_PEER_* in the machine's .env).
+    var legacyPeers: Set<String> = []
 
-    private struct ServicesBody: Decodable { var services: Lossy<SpaceService> }
+    private struct ServicePeer: Decodable { var name: String; var via: String? }
+    private struct ServicesBody: Decodable { var services: Lossy<SpaceService>; var peers: Lossy<ServicePeer>? }
     private struct BackupsBody: Decodable { var target: String?; var backups: Lossy<SpaceBackup> }
 
     static func decode(services: Data?, backups: Data?, models: Data? = nil) -> SpaceSettings {
@@ -126,6 +139,7 @@ struct SpaceSettings: Equatable {
         var out = SpaceSettings()
         if let services, let body = try? decoder.decode(ServicesBody.self, from: services) {
             out.services = body.services.elements.filter { $0.status != "archived" }
+            out.legacyPeers = Set((body.peers?.elements ?? []).filter { $0.via == "http" }.map(\.name))
         }
         if let backups, let body = try? decoder.decode(BackupsBody.self, from: backups) {
             out.backups = body.backups.elements

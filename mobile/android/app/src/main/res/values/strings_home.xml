@@ -52,4 +52,9 @@
     <string name="home_widget_updated">Updated %1$s</string>
     <string name="home_no_data">No data</string>
     <string name="home_no_history">No history yet</string>
+    <string name="library_filter">Show</string>
+    <string name="library_all">All</string>
+    <string name="library_kind_count">%1$s, %2$d</string>
+    <string name="tile_agent_working">%1$s, working</string>
+    <string name="tile_agent_waiting">%1$s, waiting for you</string>
 </resources>

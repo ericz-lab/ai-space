@@ -29,9 +29,17 @@ struct HomeView: View {
                         OmniboxField(query: $commandText, api: loader.api, store: model.omnibox(for: connection), voiceBusy: $searchVoiceBusy, focused: $searchFocused, submit: { searchSubmit += 1 })
                             .anchorPreference(key: OmniboxFieldBounds.self, value: .bounds) { $0 }
                     }
+                    // A Space with no catalog app on it: the App Store, one tap away (the panel's first-use card).
+                    if screenID == screens.first?.id, loader.catalogue != nil {
+                        StoreWelcomeCard(welcome: model.storeWelcome(for: connection)) { model.openBuiltin("store") }
+                    }
                     if let catalogue = loader.catalogue, let screen = screens.first(where: { $0.id == screenID }) {
                         self.screen(screen, catalogue, layout)
                     }
+                }
+                .background {
+                    AgentRingPoller(model: model, pager: model.pager, rings: model.agentRings(for: connection), screenID: screenID,
+                                    wanted: AgentRings.wanted(screens.first { $0.id == screenID }?.items ?? [], catalogue: loader.catalogue))
                 }
             } else {
                 page(spacing: 12) { layout in
@@ -48,6 +56,14 @@ struct HomeView: View {
         .onChange(of: model.hubPage) { _, _ in searchFocused = false }
         .onChange(of: model.showingWebPanel) { _, _ in searchFocused = false }
         .onChange(of: connection.id) { _, _ in commandText = "" }
+        // The first-use card's catalog read, here because the card draws nothing until it has an answer.
+        .task(id: "\(connection.id)|\(screenID ?? "")|\(loader.catalogue != nil)") {
+            guard let screenID, screenID == screens.first?.id, loader.catalogue != nil else { return }
+            await model.storeWelcome(for: connection).check()
+        }
+        #if DEBUG
+        .onAppear { if let text = DebugLaunch.command, screenID != nil, screenID == screens.first?.id, commandText.isEmpty { commandText = text } }
+        #endif
         .onDisappear { searchFocused = false }
     }
 
@@ -142,24 +158,31 @@ struct HomeView: View {
     @ViewBuilder private func library(_ catalogue: Catalogue, _ layout: TileLayout) -> some View {
         let query = model.query
         // The panel's built-in tiles follow the apps in their section (src/web/Library.tsx).
-        let apps = CatalogueSearch.filter(catalogue.apps + [catalogue.settingsTile], query: query)
-        let agents = CatalogueSearch.filter(catalogue.agents, query: query)
-        let widgets = catalogue.widgets.filter { CatalogueSearch.matches(Catalogue.entry($0), query: query) }
+        let allApps = CatalogueSearch.filter(catalogue.apps + catalogue.builtinTiles, query: query)
+        let allAgents = CatalogueSearch.filter(catalogue.agents, query: query)
+        let allWidgets = catalogue.widgets.filter { CatalogueSearch.matches(Catalogue.entry($0), query: query) }
+        let filter = model.libraryFilter
+        let apps = filter.shows(.app) ? allApps : []
+        let agents = filter.shows(.agent) ? allAgents : []
+        let widgets = filter.shows(.widget) ? allWidgets : []
 
+        LibraryChips(model: model, counts: LibraryFilter.counts(apps: allApps.count, agents: allAgents.count, widgets: allWidgets.count))
         if !apps.isEmpty {
-            heading("Apps", first: true)
+            if filter.titled { heading("Apps", first: true) }
             grid(apps, catalogue, layout, on: nil)
         }
         if !agents.isEmpty {
-            heading("Agents", first: apps.isEmpty)
+            if filter.titled { heading("Agents", first: apps.isEmpty) }
             grid(agents, catalogue, layout, on: nil)
         }
         if !widgets.isEmpty {
-            heading("Widgets", first: apps.isEmpty && agents.isEmpty)
+            if filter.titled { heading("Widgets", first: apps.isEmpty && agents.isEmpty) }
             ForEach(widgets) { widgetCard($0, on: nil) }
         }
         if apps.isEmpty && agents.isEmpty && widgets.isEmpty {
-            if query.isEmpty {
+            if query.isEmpty && filter != .all {
+                ContentUnavailableView("Nothing here yet", systemImage: "line.3.horizontal.decrease.circle")
+            } else if query.isEmpty {
                 ContentUnavailableView("Nothing here yet", systemImage: "square.grid.2x2",
                                        description: Text("This Space has no apps with a page. Add one on the panel."))
             } else {
@@ -186,8 +209,16 @@ struct HomeView: View {
         ForEach(rows, id: \.first!.id) { row in
             LazyVGrid(columns: layout.columns, alignment: .leading) {
                 ForEach(row) { entry in
-                    EntryTile(entry: current(entry), icons: icons, peer: catalogue.peer(entry.peer)) {
-                        if entry.isSettingsTile { model.showingSettings = true } else { model.open(entry) }
+                    let updates = entry.builtinID == "store" ? model.storeUpdates(for: connection) : nil
+                    let action = { if let id = entry.builtinID { model.openBuiltin(id) } else { model.open(entry) } }
+                    Group {
+                        // The rings are the screens' only: library cards do not show an agent's state.
+                        if screen != nil, entry.kind == .agent {
+                            ScreenTile(entry: current(entry), icons: icons, peer: catalogue.peer(entry.peer), updates: updates,
+                                       rings: model.agentRings(for: connection), action: action)
+                        } else {
+                            EntryTile(entry: current(entry), icons: icons, peer: catalogue.peer(entry.peer), updates: updates, action: action)
+                        }
                     }
                         .contextMenu { menu(entry, on: screen) }
                 }
@@ -208,7 +239,9 @@ struct HomeView: View {
 
     private func widgetCard(_ widget: CatalogWidget, on screen: String?) -> some View {
         let entry = Catalogue.entry(widget)
-        return WidgetCard(widget: widget, icons: icons, open: { url in open(url, widget: entry) })
+        let loader = self.loader
+        return WidgetCard(widget: widget, icons: icons, api: loader.api, open: { url in open(url, widget: entry) },
+                          update: { loader.replace($0) })
             .contextMenu { menu(entry, on: screen) }
     }
 
@@ -254,8 +287,76 @@ struct HomeView: View {
             Button { model.openInBrowser(url) } label: { Label("Open in Safari", systemImage: "safari") }
             Button { UIPasteboard.general.url = url } label: { Label("Copy Link", systemImage: "doc.on.doc") }
         }
+        // The panel's edit mode uninstalls an app dropped on its zone; one a connected Space shares is not this Space's to remove.
+        if AppRemoval.of(entry) != nil {
+            Button(role: .destructive) { model.uninstall(entry, in: connection) } label: { Label("Uninstall", systemImage: "trash") }
+        }
     }
 
+}
+
+/// The library's filter by kind, as the panel's chips: All, Apps, Agents, Widgets, each with the
+/// count the search leaves.
+private struct LibraryChips: View {
+    @ObservedObject var model: AppModel
+    let counts: [LibraryFilter: Int]
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(LibraryFilter.allCases) { f in
+                    let on = model.libraryFilter == f
+                    Button { model.libraryFilter = f } label: {
+                        HStack(spacing: 6) {
+                            Text(title(f)).font(.subheadline.weight(.medium))
+                            Text(verbatim: "\(counts[f] ?? 0)").font(.caption.weight(.semibold)).monospacedDigit()
+                                .foregroundStyle(on ? Color.white.opacity(0.85) : Color.secondary)
+                        }
+                        .foregroundStyle(on ? Color.white : Theme.text)
+                        .padding(.horizontal, 14).frame(height: 34)
+                        .background { if on { Capsule().fill(Theme.accent) } else { Capsule().fill(.regularMaterial) } }
+                        .overlay(Capsule().strokeBorder(on ? Color.clear : Theme.hairline))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .scrollClipDisabled()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text("Show"))
+    }
+
+    private func title(_ f: LibraryFilter) -> LocalizedStringKey {
+        switch f {
+        case .all: return "All"
+        case .app: return "Apps"
+        case .agent: return "Agents"
+        case .widget: return "Widgets"
+        }
+    }
+}
+
+/// Reads the agents' states every 4 seconds while this screen is the page on show, nothing covers
+/// it, the app is in front and the screen holds a local agent (docs/panel.md#agent-state).
+private struct AgentRingPoller: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var pager: PagerPosition
+    let rings: AgentRingStore
+    let screenID: String
+    let wanted: Bool
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        let active = wanted && phase == .active && pager.id == screenID && model.page == nil && model.hubPage == nil
+            && !model.showingSettings && !model.showingWebPanel
+        Color.clear.task(id: active) {
+            guard active else { return }
+            await rings.poll()
+        }
+    }
 }
 
 /// A page's tile columns, as many as fit the width, and the spacing of the stack the tile rows are rows of.
@@ -322,7 +423,6 @@ struct OmniboxField: View {
     /// The results' store, for the dots that say actions are still being resolved.
     let store: OmniboxStore
     @StateObject private var voice = OmniboxVoice()
-    @Environment(\.scenePhase) private var scenePhase
     @Binding var voiceBusy: Bool
     var focused: FocusState<Bool>.Binding
     let submit: () -> Void
@@ -339,16 +439,8 @@ struct OmniboxField: View {
                 .onSubmit { if !voice.busy { submit() } }
                 .disabled(voice.busy)
             OmniboxResolving(store: store, shown: !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            Group {
-                Button { voice.toggle(api: api, prefix: query) { text in
-                    query = text
-                    focused.wrappedValue = true
-                } } label: {
-                    if voice.transcribing { ProgressView().controlSize(.small) }
-                    else { Image(systemName: voice.recording || voice.starting ? "stop.circle.fill" : "mic.fill") }
-                }.disabled(voice.transcribing)
-                    .accessibilityLabel(Text(voice.recording || voice.starting ? "Stop Recording" : "Voice Input"))
-            }
+            // Only where the Space can transcribe (GET /api/voice).
+            VoiceMic(voice: voice, api: api, text: $query, size: 19) { focused.wrappedValue = true }
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain)
@@ -372,13 +464,8 @@ struct OmniboxField: View {
         .modifier(LauncherCapsuleGlass())
         // The scrolling panel already supplies 16 pt; match Home's total 24 pt margin.
         .padding(.horizontal, 8)
-        .onChange(of: api.base) { _, _ in voice.cancel() }
-        .onChange(of: scenePhase) { _, phase in if phase == .background { voice.cancel() } }
         .onChange(of: voice.busy) { _, busy in voiceBusy = busy }
-        .onDisappear { voice.cancel(); voiceBusy = false }
-        .alert("Voice Input", isPresented: Binding(get: { voice.error != nil }, set: { if !$0 { voice.error = nil } })) {
-            Button("OK") { voice.error = nil }
-        } message: { Text(verbatim: voice.error ?? "") }
+        .onDisappear { voiceBusy = false }
     }
 }
 

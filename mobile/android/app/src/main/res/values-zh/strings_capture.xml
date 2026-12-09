@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="capture_keep_question">保存这张截图？</string>
+    <string name="capture_spark">灵光一闪</string>
+    <string name="capture_save_to_spark">存到灵光一闪</string>
+    <string name="capture_save_to">存到%1$s</string>
+    <string name="capture_keep_title">保存截图</string>
+    <string name="capture_reading">正在读取截图…</string>
+    <string name="capture_pick">选择截图</string>
+    <string name="capture_add_line">补一句（可选）</string>
+    <string name="capture_access_off">没有相册访问权限，请手动选择截图。</string>
+    <string name="capture_access_limited">相册只开放了部分照片，请手动选择截图。</string>
+    <string name="capture_not_yet">相册里还没找到这张截图，请手动选择。</string>
+    <string name="capture_unreadable">这张图读不出来，请换一张。</string>
+    <string name="capture_not_saved_status">没保存上（%1$d）：%2$s</string>
+    <string name="capture_sign_in_again">请重新登录 Space 后再试。</string>
+    <string name="capture_not_saved">没保存上：%1$s</string>
+    <string name="capture_dismiss">关闭</string>
+    <string name="capture_saved_to">已存到 %1$s</string>
+    <string name="capture_open">打开</string>
+    <string name="capture_cancel">取消</string>
+    <string name="capture_retry">重试</string>
+</resources>

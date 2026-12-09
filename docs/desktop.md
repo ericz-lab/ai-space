@@ -1,6 +1,6 @@
 # Desktop: another machine's screen in the panel
 
-Status: rollout steps 1 to 4 are implemented (`src/space/desktop/`, `src/web/Desktop.tsx`). The Linux host was verified against a live GNOME on Wayland screen on 2026-12-07, both from its own panel and through a peer connection over the [mesh](mesh.md): the locked screen unlocked on connect, 1920x1200 video at about 25 fps, and the screen locked again at the end. The macOS host (`macos_helper.swift`, `macos.ts`) and the new viewer were verified together live on 2026-12-07: a Mac's own screen in the panel of a Server started from a terminal (with the terminal's grants, not a LaunchAgent's `bun`): VideoToolbox video and pictures, the scales, quality changes, view only, and input into a scratch window (pointer position exact, click, double and right click, keys with modifiers, ⌘A, wheel direction, a typed paste with a line end and Chinese); and the Linux host from that viewer through a peer connection over the mesh (unlocked on connect, locked again after Disconnect and by "lock and disconnect", the bitrate adapting up to the preset's ceiling). The `full` preset, the background rate of a hidden page, the relock grace after a dropped connection and the "this is the screen you are looking at" card were added on 2026-12-08 and are verified by the service's tests with the fake helper and in the viewer's preview; the Linux helper's `fps` command and narrower pictures branch, and a native-resolution session on a HiDPI screen, still need a live Linux and macOS host. Also on 2026-12-08 the macOS helper became an app of its own, "AI Space Screen", that holds Screen Recording and Accessibility instead of `bun` ([The helper's own identity](#the-helpers-own-identity-on-macos)), and the viewer can pick another display or one window of a Mac ([Sources](#sources)); the helper's side of both was verified without any grant (the disclaim by the permission preflights, sources with `--test-pattern --fake-sources`), the service and the viewer with the fake helper and the preview. On 2026-12-08 the viewer began drawing the host's pointer itself ([The cursor](#the-cursor)): verified against this Mac's real screen in a view-only session (the picture without the pointer, the viewer's image of it at the host's position, in every scale) and, for input, with the macOS helper's test pattern standing in for the screen; a session with real input needs Accessibility, which no program on that Mac had. Not verified, because it needs the owner at the Mac: that macOS lists "AI Space Screen" when it asks, that a session captures and takes input after both grants are given to it, real display and window capture, and input into a window. X11 input, Windows and a direct path that goes around the hub are proposed. Off by default. It builds on the [terminal](terminal.md) (same shape, same trust rules) and, for speed across machines, on the [mesh](mesh.md).
+Status: rollout steps 1 to 4 are implemented (`src/space/desktop/`, `src/web/Desktop.tsx`). The Linux host was verified against a live GNOME on Wayland screen on 2026-12-07, both from its own panel and through a peer connection over the [mesh](mesh.md): the locked screen unlocked on connect, 1920x1200 video at about 25 fps, and the screen locked again at the end. The macOS host (`macos_helper.swift`, `macos.ts`) and the new viewer were verified together live on 2026-12-07: a Mac's own screen in the panel of a Server started from a terminal (with the terminal's grants, not a LaunchAgent's `bun`): VideoToolbox video and pictures, the scales, quality changes, view only, and input into a scratch window (pointer position exact, click, double and right click, keys with modifiers, ⌘A, wheel direction, a typed paste with a line end and Chinese); and the Linux host from that viewer through a peer connection over the mesh (unlocked on connect, locked again after Disconnect and by "lock and disconnect", the bitrate adapting up to the preset's ceiling). The `full` preset, the background rate of a hidden page, the relock grace after a dropped connection and the "this is the screen you are looking at" card were added on 2026-12-08 and are verified by the service's tests with the fake helper and in the viewer's preview; the Linux helper's `fps` command and narrower pictures branch, and a native-resolution session on a HiDPI screen, still need a live Linux and macOS host. Also on 2026-12-08 the macOS helper became an app of its own, "AI Space Screen", that holds Screen Recording and Accessibility instead of `bun` ([The helper's own identity](#the-helpers-own-identity-on-macos)), and the viewer can pick another display or one window of a Mac ([Sources](#sources)); the helper's side of both was verified without any grant (the disclaim by the permission preflights, sources with `--test-pattern --fake-sources`), the service and the viewer with the fake helper and the preview. On 2026-12-08 the viewer began drawing the host's pointer itself ([The cursor](#the-cursor)): verified against this Mac's real screen in a view-only session (the picture without the pointer, the viewer's image of it at the host's position, in every scale) and, for input, with the macOS helper's test pattern standing in for the screen; a session with real input needs Accessibility, which no program on that Mac had. Not verified, because it needs the owner at the Mac: that macOS lists "AI Space Screen" when it asks, that a session captures and takes input after both grants are given to it, real display and window capture, and input into a window. Also on 2026-12-08 the video got a UDP path, off by default ([The UDP path](#the-udp-path)): a WebRTC data channel between the viewer and the host, the socket staying the fallback; verified between the panel's viewer and this Mac's own screen over the LAN address (the frames on the channel, the fallback when the channel closes and when it never opens), not yet across machines, through a hub, through NAT with STUN, nor on a Linux host. X11 input and Windows are proposed. Off by default. It builds on the [terminal](terminal.md) (same shape, same trust rules) and, for speed across machines, on the [mesh](mesh.md).
 
 ## Problem
 
@@ -24,7 +24,7 @@ The machines of a space are far apart (a hub may sit on another continent from i
 
 This is the shape others have arrived at: [Selkies](https://docs.linuxserver.io/selkies/developer-guide/protocol/) (one WebSocket, binary H.264 frames and text control, WebCodecs, frame acknowledgements) and [Helix](https://blog.helix.ml/p/we-mass-deployed-15-year-old-screen) (GStreamer, WebSocket, WebCodecs). Their two lessons are built in below: **a stream over TCP must be paced by acknowledgements**, or frames queue in the socket and the picture falls seconds behind; and **on a slow, far path, still pictures (JPEG) beat video**.
 
-Not WebRTC: every path between the operator and a machine passes through the hub, over TCP, so a UDP media path buys nothing until the mesh gives a direct one; it would also need ICE and a TURN relay, the separate network this design avoids. Not RustDesk, Sunshine or gnome-remote-desktop as the host: none has a viewer the panel can embed or fits its login and relay.
+Not WebRTC media as the transport: the first version kept every path on TCP through the hub, where a UDP media path bought nothing, and WebRTC's media track would have replaced the decoder and pacing below with the browser's. The video now has an optional UDP path beside the socket, a WebRTC data channel that carries the same frames ([The UDP path](#the-udp-path)); without a TURN relay, where the two ends cannot reach each other it stays on the socket. Not RustDesk, Sunshine or gnome-remote-desktop as the host: none has a viewer the panel can embed or fits its login and relay.
 
 ## Shape
 
@@ -77,7 +77,7 @@ A Mac without the Command Line Tools reads "the Swift compiler (xcode-select --i
 
 The viewer reads the codec string from the SPS, so `avc1.640c33` needs nothing more there. `kVTCompressionPropertyKey_DataRateLimits` holds two limits: twice the average bitrate per second, and at most 900 KB in any quarter second, so even a keyframe at a high bitrate fits one channel message; as a last guard the helper drops an access unit over 3.5 MB and makes the next picture a keyframe (none was dropped in testing). `--pictures-max-width` scales each JPEG down (CoreGraphics), video keeping the full width.
 
-Between viewer and host the socket takes the paths everything else across machines takes: local (the viewer's panel is the host's own), or through the hub over the connection channel ([Across machines](#across-machines)). Directly over the mesh comes later.
+Between viewer and host the socket takes the paths everything else across machines takes: local (the viewer's panel is the host's own), or through the hub over the connection channel ([Across machines](#across-machines)). The video alone may also take a UDP path set up through that socket, direct between the viewer and the host where the network allows ([The UDP path](#the-udp-path)).
 
 Rules, the terminal's where they apply:
 
@@ -85,7 +85,7 @@ Rules, the terminal's where they apply:
 - **Off unless turned on**, per machine (`SPACE_DESKTOP_ENABLED=1`). A machine that does not turn it on has no routes and reads "off" in the picker; a peer that leaves it off is not offered to the hub.
 - **The host runs in the user's graphical session.** Capture and input need the session the person sees: on Linux a `systemd --user` service with the session bus (how the Local edition already runs), on macOS a LaunchAgent, on Windows a process in the user's session, never a system service. A host started elsewhere says so in the picker.
 - **The operating system's permission is the operator's, given at the machine.** Wayland's portal shows its dialog on the machine the first time; macOS asks for Screen Recording and Accessibility. It can never be granted from a browser, and a session that needs it says what to do ([Permissions](#permissions)).
-- **No new public port and no new relay.** The stream travels on the WebSocket the panel already uses.
+- **No new public port and no new relay.** The stream travels on the WebSocket the panel already uses, or, where the host turns it on and the network lets the two ends reach each other, on a UDP path set up through that socket ([The UDP path](#the-udp-path)).
 - **Be honest.** The viewer shows the path, the mode, the frame rate, the bitrate and the delay it actually gets, and a session that ends says why.
 
 ## The stream
@@ -185,7 +185,7 @@ The panel's Remote Desktop window (and the desktop client, which shows the same 
 
 - **What the host offers it**: the quality presets (`qualities` in the status, chosen when a session opens; the toolbar also lists the session's own when the host did not, such as `full` asked for on a Linux host before its first session), the sources (`sources`), pasting text as typing (`text`), locking the host's screen (`lock`), and the screen's lock state and whether this host unlocks (`locked`, `unlock` in the status), so the viewer can say before opening whether a locked screen will be unlocked or the session refused.
 
-Later: touch as a trackpad on a phone, the terminal's key row, clipboard both ways, native decoding in the phone apps.
+The iPhone and Android apps each have their own viewer with native decoding (VideoToolbox, `MediaCodec`), touch and trackpad pointer modes and a key row ([mobile/ios/README.md](../mobile/ios/README.md), [mobile/android/README.md](../mobile/android/README.md)). Later: clipboard both ways.
 
 ## The socket
 
@@ -193,11 +193,12 @@ Opening a session is the terminal's two steps ([terminal.md](terminal.md#opening
 
 | Direction | Frame | Content |
 | --- | --- | --- |
+| host → viewer, on the UDP path | binary, on the data channel | chunks of the frame below: 4 bytes frame number, 2 bytes chunk index, 2 bytes chunk count, then that part of the frame ([The UDP path](#the-udp-path)); the viewer's acknowledgements come back on the channel as text |
 | host → viewer | binary | 1 byte kind (`1` H.264 access unit, `2` JPEG), 1 byte flags (bit 0 keyframe), 4 bytes frame number, 8 bytes capture time in host milliseconds (float64), then the payload; big-endian |
-| host → viewer | text | `ready` (mode, modes, width, height, encoder, input, idle limit, `quality`, `path` local or channel, `unlocked`: this session unlocked the screen, `sourceWidth` and `sourceHeight`: the screen's own size, when the helper says; `display` or `window`: what is captured, where the host offers sources; `cursor`: the host can leave the pointer out of the picture), `stats` (fps, kbps sent, delay, held fraction, `targetKbps`), `mode` (after a change; `reason` when the host changed it by itself), `sources` (the host's displays and windows, on request), `source` (what is captured now and the new size, `reason` when the host switched by itself), `cursor` (the pointer's shape: `id`, `width`, `height`, `hotX`, `hotY` in picture pixels; `image`, a base64 PNG of `imageWidth` by `imageHeight` pixels, the first time an id is sent), `cursorAt` (`x`, `y`: the pointer's position as fractions of the picture), `closed` (reason), `error` |
-| viewer → host | text | `ack` (frame number, bytes), `keyframe`, `mode` (video or pictures), `pointer` (x, y, buttons), `wheel` (dx, dy), `key` (code, key, down), `text` (a paste, typed), `lock` (lock the host's screen and end the session), `visible` (`visible`: false while the page is hidden, [A hidden page](#a-hidden-page)), `bye` (the viewer leaves on purpose; sent before it closes the socket), `sources` (ask for the list), `source` (`display` or `window`: an id from the list), `cursor` (`local`: the viewer draws the pointer; only to a host whose `ready` says `cursor`), `ping` |
+| host → viewer | text | `ready` (mode, modes, width, height, encoder, input, idle limit, `quality`, `path` local or channel, `unlocked`: this session unlocked the screen, `udp`: the host offers the UDP path, with the STUN servers to use, `sourceWidth` and `sourceHeight`: the screen's own size, when the helper says; `display` or `window`: what is captured, where the host offers sources; `cursor`: the host can leave the pointer out of the picture), `stats` (fps, kbps sent, delay, held fraction, `targetKbps`), `mode` (after a change; `reason` when the host changed it by itself), `sources` (the host's displays and windows, on request), `rtc` (the answer to the viewer's offer for the UDP path), `via` (`ws` or `udp`: what carries the frames from now on; `reason` when the UDP path is not used), `source` (what is captured now and the new size, `reason` when the host switched by itself), `cursor` (the pointer's shape: `id`, `width`, `height`, `hotX`, `hotY` in picture pixels; `image`, a base64 PNG of `imageWidth` by `imageHeight` pixels, the first time an id is sent), `cursorAt` (`x`, `y`: the pointer's position as fractions of the picture), `closed` (reason), `error` |
+| viewer → host | text | `ack` (frame number, bytes), `keyframe`, `mode` (video or pictures), `pointer` (x, y, buttons), `wheel` (dx, dy), `key` (code, key, down), `text` (a paste, typed), `lock` (lock the host's screen and end the session), `visible` (`visible`: false while the page is hidden, [A hidden page](#a-hidden-page)), `bye` (the viewer leaves on purpose; sent before it closes the socket), `sources` (ask for the list), `source` (`display` or `window`: an id from the list), `cursor` (`local`: the viewer draws the pointer; only to a host whose `ready` says `cursor`), `rtc` (`sdp`: an offer for the UDP path, once per session), `ping` |
 
-A host ignores a message type it does not know, so an older host ignores `visible`, `bye`, `sources`, `source` and `cursor`: it encodes at the full rate for a hidden page, locks at once on every leave and shows its main display, as before.
+A host ignores a message type it does not know, so an older host ignores `visible`, `bye`, `sources`, `source`, `cursor` and `rtc`: it encodes at the full rate for a hidden page, locks at once on every leave and shows its main display, as before.
 
 `text` carries at most 2000 characters; line ends become Enter, tabs Tab, every other control character is dropped, and each remaining character is typed by its keysym, which the compositor maps onto the session's own keyboard layout (a character the layout has no key for may not arrive). It counts as input for the idle limit. `text` and `lock` are ignored on a view-only host.
 
@@ -256,7 +257,66 @@ Why the default stays off: with unlocking on, whoever can open a session reaches
 
 A peer reached over a [connection](app-packages.md#connected-space-api) serves its desktop to the hub under a new peer scope, `desktop`, with the four routes the terminal has (`GET /api/peer/desktop`, `POST …/sessions`, `DELETE …/sessions/:id`, `GET …/ws`); the hub forwards the two requests and bridges the socket over the channel as a framed stream, as it bridges the terminal's. Full trust includes the scope; `terminal` does not. The acknowledgements pace the stream across the bridge without anything in the hub knowing about video.
 
-**Later, directly over the mesh**: when the hub and the peer are both on the [mesh](mesh.md), the hub dials the peer's mesh listener with the ticket instead of going through the channel ([mesh.md](mesh.md#a-second-listener)). The hub still sits in the middle: a viewer next to the machine it watches still pays the round trip to the hub twice. Going around the hub needs the panel to reach a mesh address from the browser ([Direct open on the mesh](mesh.md#what-this-does-not-decide)).
+**Later, directly over the mesh**: when the hub and the peer are both on the [mesh](mesh.md), the hub dials the peer's mesh listener with the ticket instead of going through the channel ([mesh.md](mesh.md#a-second-listener)). The hub still sits in the middle: a viewer next to the machine it watches still pays the round trip to the hub twice. Going around the hub needs the panel to reach a mesh address from the browser ([Direct open on the mesh](mesh.md#what-this-does-not-decide)). For the video, the [UDP path](#the-udp-path) already goes around the hub where the viewer's machine can reach the host (the same network, or the viewer's own machine on the mesh); the socket and the input stay on this path.
+
+## The UDP path
+
+The socket is TCP, and through a hub it is TCP twice. One lost packet stops every byte behind it until it is sent again: on a lossy path the picture freezes for a round trip or more each time, and frames that were already captured arrive late together. The UDP path gives the video a way around that: a WebRTC data channel between the viewer and the host, direct where the network allows, carrying the same frames. Off by default (`SPACE_DESKTOP_UDP=1` on the host).
+
+### Decision: a WebRTC data channel, answered by ai-space
+
+| | WebRTC data channel | WebRTC media track (RTP) | WebTransport (QUIC) |
+| --- | --- | --- | --- |
+| In the viewer (browser, Electron) | everywhere the panel runs | everywhere | Chromium and Firefox; Safari partly |
+| Through NAT, to a host that has no public port | **yes**: ICE, with STUN for each end's public address | yes | **no**: the browser dials a server's address and port, so the host needs one it can reach, which is a new listening port, and no hole punching |
+| The pipeline that exists (WebCodecs, acknowledgements, pacing, pictures mode) | **kept**: the same frames in chunks | replaced by the `<video>` element's jitter buffer and the browser's congestion control; pictures mode does not fit | kept |
+| On the host | one stack in ai-space for every host | the same, plus RTP packetisation per codec | an HTTP/3 server: Bun has none, so a native library or a binary of its own on every machine |
+| Loss | per message: ordered, each message given up after a lifetime | NACK, PLI, FEC | per stream or datagram |
+
+WebTransport would need a reachable listening port on every host, a new dependency of its own, and the viewer's browser to reach that address, which it cannot do through NAT or to a mesh address. A media track would throw away the pipeline this design is built around for a jitter buffer that adds delay. The data channel keeps all of that, crosses NAT with ICE, and needs nothing on the helpers.
+
+**Where WebRTC lives: in ai-space, not in the helpers.** The frames already pass through ai-space (it numbers and paces them), so the answering peer is there, once for every host: `udp.ts`, on [werift](https://github.com/shinyoh/werift-webrtc), a WebRTC stack in pure TypeScript (ICE, DTLS, SCTP), version pinned in `package.json`. It runs wherever Bun runs and passes the release's pure-JavaScript rule; it is loaded only when a viewer offers the path to a host that turned it on. It adds about 32 MB to `node_modules` (werift 20 MB, its media library 12 MB). Neither helper changes: GStreamer's `webrtcbin` would need `libnice` and the bad plugins on every Linux host, and a Mac has no WebRTC without Google's framework.
+
+### How a session moves to it
+
+1. The host's `ready` carries `udp: { iceServers }`: the STUN servers from `SPACE_DESKTOP_STUN`, none by default. A host without the setting says nothing, and an older viewer ignores the field.
+2. The viewer makes an `RTCPeerConnection` with those servers and a data channel `desktop`, **ordered, `maxPacketLifeTime` 300 ms**. It gathers its candidates (at most 1.5 s) and sends the offer on the socket: `{ "type": "rtc", "sdp": … }`. One offer per session; anything more is ignored.
+3. ai-space answers (werift, its candidates gathered, at most 3 s) with `{ "type": "rtc", "sdp": … }` on the socket. There is no trickling: both descriptions carry all their candidates.
+4. When the channel opens, the host says `{ "type": "via", "via": "udp" }` on the socket and sends every frame from then on as chunks on the channel. A chunk is 4 bytes frame number, 2 bytes index, 2 bytes count, then up to 60,000 bytes of the frame as the socket would have carried it (`chunkFrame` in `protocol.ts`). The first frame is a keyframe. The viewer puts chunks back together (`Reassembler`) and acknowledges on the channel, so the delay it measures is the UDP path's.
+5. A message the path could not deliver within its lifetime is given up, so a lost frame does not stall the ones after it. The viewer sees a gap in the frame numbers, and for video asks for a keyframe and waits for it (pictures need nothing). Each frame is still acknowledged up to the newest, so pacing goes on.
+
+Input, the cursor's messages (`cursor`, `cursorAt`), `ping`, `keyframe`, quality, sources and everything else stay on the socket. Only frames go down the channel, and only acknowledgements come back on it: any other message on the channel is ignored.
+
+### Back to the socket, without the person doing anything
+
+The host moves the frames back to the socket, says `{ "type": "via", "via": "ws", "reason": "udp: …" }`, and starts again from a keyframe when:
+
+- the channel or the connection closes or fails (`the data channel closed`, `the path disconnected`);
+- the path stalls: on the stats tick, a frame unacknowledged for 2.5 s, or more than four budgets queued in the channel (`udp: stalled`, `udp: the channel backed up`).
+
+Until the channel opens the frames are on the socket anyway. A channel that has not opened after 10 s is given up (`udp: the data channel did not open`), and so is an offer werift refuses. The session does not try UDP again; a new session does. A frame still on its way on the path just left is older than the newest the viewer has, and is dropped. The connection info (Display → Show connection info) says which path carries the video: "Video over UDP" with the pair of addresses from the browser's own statistics, or "Video over the socket" with the reason when the UDP path was offered and is not used.
+
+### Where it is direct
+
+ICE pairs the viewer's candidates with the host's, and the path is one of these or nothing:
+
+- **The same network**: the host's interface addresses. Chrome names its own host candidates with mDNS (`….local`); werift resolves them by joining the mDNS group on UDP 5353 while a path is set up. When it cannot, the host still learns the viewer's address from the viewer's first check.
+- **The viewer's machine on the mesh**: the host's mesh address (`100.64.x.x`) is one of its interface addresses, so a laptop that runs the Tailscale client reaches it directly over WireGuard, also across the internet.
+- **Across NAT** with `SPACE_DESKTOP_STUN` set, for instance to the mesh's STUN at the hub, UDP 3478 ([mesh.md](mesh.md)): each end learns its public address and the NATs may let the two through. Not verified. A symmetric NAT on either side does not pass.
+- **Otherwise the socket.** There is no TURN relay: a relay would be a new service, and the hub's bridge already is the relay, over TCP.
+
+Through a hub nothing changes for the hub: the offer, the answer and `via` are text frames on the bridged socket. The UDP path, if any, goes between the viewer's browser and the peer, around the hub. This is not verified yet.
+
+### Trust
+
+- **The viewer chooses nothing about the host.** The host decides whether the path is offered and which STUN servers both ends use. The viewer's offer only says how its own end can be reached and what channel it opened.
+- **Only that viewer.** The offer and the answer travel on the session's socket, which needed the same-origin check, the ticket and the passphrase. They carry each end's DTLS fingerprint, so only the browser that made the offer completes the handshake. The channel is encrypted (DTLS) like any WebRTC channel.
+- **No port to dial.** ai-space opens UDP sockets for the session's candidates (an ephemeral port per interface) and closes them with the session. They answer only ICE checks carrying the session's credentials. There is no fixed listener and no new public port; a firewall that drops them leaves the video on the socket.
+- **The audit is unchanged**: the row's `path` stays `local` or `channel`. The log says when a session's video went to the UDP path, with its addresses, and when it came back.
+
+### Not built
+
+A TURN relay (a new service at the hub: the operator's decision), a second try after a fallback, a media track with the browser's own jitter buffer and congestion control, the hub sharing its STUN address by itself (`SPACE_DESKTOP_STUN` is set by hand), and the mobile clients.
 
 ## Configuration
 
@@ -279,6 +339,9 @@ SPACE_DESKTOP_ENABLED=1            # off by default
 #                                  #     empty = the main display only (#sources)
 # SPACE_DESKTOP_SIGN_IDENTITY=     # macOS: the codesign identity for the helper (an Apple Development or Developer ID
 #                                  #     certificate in the login keychain); unset = ad hoc, every rebuild needs the grants again
+# SPACE_DESKTOP_UDP=0              # 1 = offer the video a UDP path (WebRTC data channel), the socket staying the fallback (#the-udp-path)
+# SPACE_DESKTOP_STUN=              # STUN servers for that path, comma separated (stun:host:3478, at most four); unset = this
+#                                  #     machine's own addresses only: the same network or the mesh
 ```
 
 A bad value is reported at boot and replaced by the default. Five wrong passphrases in a minute lock the check for a minute. At boot the host looks for its helper's requirements (on Linux: `/usr/bin/python3` with PyGObject, GStreamer, `pipewiresrc` or `ximagesrc`, and the first of `vah264enc`, `x264enc`, `openh264enc`) and reports what is missing in the status; with no H.264 encoder it offers pictures only. On macOS it builds and signs the helper's bundle (the Swift compiler, `codesign`), then reads the Screen Recording and Accessibility answers and whose grants count.
@@ -295,6 +358,7 @@ What the desktop adds:
 - **A window source shows what the screen may not.** A window covered by another, or on another Space, can be captured; titles of every window are listed to the viewer that asks. Both go only to a viewer the host already lets see its screen, and never into a log or the audit row; `SPACE_DESKTOP_SOURCES` narrows them ([Sources](#sources)).
 - **Input goes where the operator's hands would.** The helper injects into the user's session, never into a lock screen or the secure desktop. A paste is typed as keys into whatever has focus, as hands would type it; the host's clipboard is never read or written.
 - **Unlocking is the operator's choice, per machine.** Off by default. With `SPACE_DESKTOP_UNLOCK=1` a session unlocks a locked screen without its password and locks it again when the last session ends, after the relock grace when that session dropped ([A locked screen](#a-locked-screen)); the passphrase is then the gate the lock screen was. A machine that leaves it off is never unlocked by ai-space. Any viewer allowed input can lock the screen.
+- **The UDP path is set up only through the session's socket** and carries only frames and acknowledgements; its trust rules are in [The UDP path](#trust).
 - **The `desktop` scope is its own.** [peers.md](peers.md#trust-boundary) says the hub holds a shell on every peer; with this it also holds every screen whose machine enables one.
 
 What the desktop does not do: record, screenshot, transfer files, read the clipboard, carry sound, wake a sleeping machine, answer the portal's first consent dialog, or unlock a locked screen unless the machine's operator turned that on.
@@ -321,7 +385,8 @@ src/space/desktop/   index.ts (exports), config.ts (SPACE_DESKTOP_*), helper.ts 
                      protocol.ts (frame header, shared with the viewer),
                      service.ts (tickets, sessions, cap, idle, passphrase, pacing, the lock around a session and
                      its grace after a drop, the background rate of a hidden page, the frame size limit, sources),
-                     rate.ts (quality presets, bitrate adaptation; rate.test.ts), screen-lock.ts (loginctl;
+                     rate.ts (quality presets, bitrate adaptation; rate.test.ts), udp.ts (the UDP path: werift's answer
+                     to the viewer's offer, the data channel), screen-lock.ts (loginctl;
                      screen-lock.test.ts), store.ts (audit rows),
                      api.ts (routes, the hub bridge), desktop.test.ts (with fake_helper.ts, which also stands in for
                      the sources contract, and a fake screen lock)
@@ -349,11 +414,12 @@ src/web/desktop-preview*.ts(x)   the viewer's local review page over fixtures (`
 - The viewer's decoder errs or falls behind: it asks for a keyframe and drops what it has.
 - The helper crashes: the session ends with its last error line.
 - ai-space restarts: helpers are killed with their process group; rows left open are marked `lost` at the next boot.
+- The UDP path never comes up (a firewall, NATs that do not pass, a browser without WebRTC), closes or stalls: the frames are on the socket, or go back to it from a keyframe, and the connection info says why ([The UDP path](#the-udp-path)).
 
 ## What this does not decide
 
 - **Machines without ai-space.** The host side is part of ai-space; a machine that does not run it is reached with an ordinary remote-desktop client, outside the panel.
-- **WebRTC**, revisited once the mesh gives a direct path from the viewer, where UDP's loss handling would matter.
+- **A TURN relay and a WebRTC media track** for the UDP path ([Not built](#not-built)).
 - **A resolution ladder** (the width is fixed per session), **sound**, **the clipboard both ways** (a paste is typed; nothing is copied back), **several monitors at once** (one source at a time is built, [Sources](#sources)), **sources on Linux**, **the phone layout** and **native viewers**: each a later addition on the same socket.
 
 ### A virtual display (not built)
@@ -366,4 +432,5 @@ A virtual display is a screen that exists only in software: macOS lays windows o
 2. **Video** on the same host: `x264enc`, the SPS check, keyframes on request. Measure the delay locally and behind a 130 ms `tc netem`.
 3. **Peers over the channel**: the `desktop` scope, the four peer routes.
 4. **macOS host** (implemented): the ScreenCaptureKit and VideoToolbox helper compiled on first use into its own app bundle, the permission requests and status, sources. Still open: a session from the LaunchAgent's Server with "AI Space Screen" granted, real window capture and input into a window, the lock screen, a step in `setup` that explains the grants.
-5. **X11 and Windows hosts**, **the mesh path**, the phone layout.
+5. **The UDP path** (implemented, off by default): same network and the viewer's own machine verified; across NAT, through a hub and on Linux still open.
+6. **X11 and Windows hosts**, **the mesh path**, the phone layout.

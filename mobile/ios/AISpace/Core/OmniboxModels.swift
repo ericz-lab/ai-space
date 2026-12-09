@@ -16,12 +16,19 @@ struct ShortcutAction: Decodable, Identifiable {
     }
     struct Translation: Decodable {
         var title: String?
+        var description: String?
+        var keywords: [String]?
         var inputs: [String: String]?
         var options: [String: String]?
     }
     var id: String
     var peer: String?
     var title: String
+    var description: String?
+    var keywords: [String]?
+    /// `space` for a built-in, else the app that provides it.
+    var app: String?
+    var builtin: Bool?
     var effect: String
     var available: Bool
     var reason: String?
@@ -33,6 +40,9 @@ struct ShortcutAction: Decodable, Identifiable {
         return i18n?[language] ?? i18n?.first(where: { $0.key.split(separator: "-").first.map(String.init) == language })?.value
     }
     var displayTitle: String { translation?.title ?? title }
+    var displayDescription: String? { translation?.description ?? description }
+    /// The catalogue's key of an action: `<peer>:<id>` on a peer (src/space/shortcuts/resolve.ts `actionKey`).
+    var key: String { peer.map { "\($0):\(id)" } ?? id }
     func label(_ input: Input) -> String { translation?.inputs?[input.name] ?? input.label }
 
     func initial(_ args: [String: JSONValue]) -> [String: String] {
@@ -92,6 +102,9 @@ struct ShortcutResult: Decodable {
         var time: String?
         var timezone: String?
         var at: String?
+        /// A receipt's id of what was created; a list item's tag.
+        var id: String?
+        var tag: String?
     }
     var kind: String
     var text: String?
@@ -106,6 +119,8 @@ struct ShortcutResult: Decodable {
     var status: String?
     var output: String?
     var error: String?
+    var startedAt: String?
+    var runId: Int?
 }
 struct ShortcutRun: Decodable, Identifiable {
     var id: Int
@@ -115,6 +130,11 @@ struct ShortcutRun: Decodable, Identifiable {
     var result: ShortcutResult?
     var error: String?
     var createdAt: String
+    /// The action's id and its peer, to find it in the catalogue.
+    var action: String?
+    var peer: String?
+    var args: [String: JSONValue]?
+    var timezone: String?
 }
 
 /// Provisional text replaces its segment; final events commit even an empty correction.
@@ -146,5 +166,50 @@ struct VoicePCMFrames {
         guard !pending.isEmpty else { return nil }
         defer { pending = Data() }
         return pending
+    }
+}
+
+/// The Space's voice routes beside the live socket (Android `VoiceRoutes`, the Mac's LiveVoice):
+/// whether it can transcribe at all, and a whole recording sent as a WAV clip when the live route
+/// will not answer.
+enum VoiceRoutes {
+    static let status = "/api/voice"
+    static let live = "/api/voice/realtime"
+    static let transcribe = "/api/voice/transcribe"
+    /// The whole of the longest recording (90 s of 16 kHz PCM16), kept for the clip.
+    static let maxClip = 90 * 32000
+
+    /// `transcribe` of `GET /api/voice`; anything unreadable is no.
+    static func canTranscribe(_ body: Data) -> Bool {
+        ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["transcribe"] as? Bool ?? false
+    }
+
+    /// `text` of a `POST /api/voice/transcribe` answer, trimmed; nil when it carries none.
+    static func transcribed(_ body: Data) -> String? {
+        (((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["text"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Mono PCM16 as a WAV file, byte for byte the header Android's `VoiceRoutes.wav` writes.
+    static func wav(_ pcm: Data, sampleRate: Int = 16000) -> Data {
+        var out = Data(capacity: 44 + pcm.count)
+        func text(_ s: String) { out.append(contentsOf: Array(s.utf8)) }
+        func int32(_ v: Int) { for i in 0..<4 { out.append(UInt8((v >> (8 * i)) & 0xFF)) } }
+        func int16(_ v: Int) { for i in 0..<2 { out.append(UInt8((v >> (8 * i)) & 0xFF)) } }
+        text("RIFF"); int32(36 + pcm.count); text("WAVE")
+        text("fmt "); int32(16); int16(1); int16(1); int32(sampleRate); int32(sampleRate * 2); int16(2); int16(16)
+        text("data"); int32(pcm.count)
+        out.append(pcm)
+        return out
+    }
+
+    /// What ends a live link that failed: a sign-in when the access layer refused it (a clip would
+    /// be refused the same way), the clip when it failed before the transcriber was ready (a
+    /// refused upgrade, a 503 without a live provider, a dropped link), else a failure.
+    enum LinkEnd: Equatable { case signIn, clip, fail }
+
+    static func linkEnd(status: Int?, ready: Bool) -> LinkEnd {
+        if status == 401 || status == 403 { return .signIn }
+        return ready ? .fail : .clip
     }
 }

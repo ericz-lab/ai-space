@@ -108,9 +108,9 @@ class ScreenStore(private val file: File) {
         }
 
         /**
-         * The panel's screens as the phone keeps them: only entries of a kind the phone shows
-         * (`builtin:` tiles are the panel's own windows), each once per screen. A key whose entry
-         * is gone is kept, so it comes back with the entry.
+         * The panel's screens as the phone keeps them: only entries of a kind the phone knows (the
+         * `builtin:` tiles included, drawn when the phone has their page, [Builtins]), each once per
+         * screen. A key whose entry is gone is kept, so it comes back with the entry.
          */
         fun copy(panel: List<PanelScreen>): List<PanelScreen> {
             val kinds = EntryKind.entries.map { it.name + ":" }

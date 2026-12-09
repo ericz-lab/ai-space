@@ -41,6 +41,8 @@ import kotlinx.coroutines.launch
 internal fun MachineClisPage(api: SpaceApi) {
     val scope = rememberCoroutineScope()
     val store = remember(api) { MachineClisStore(api, scope) }
+    val nav = LocalHubNav.current
+    if (nav.top is HubDest.Gateway) return GatewayPage(api)
     LaunchedEffect(store) { store.refresh() }
     HubScaffold(stringResource(R.string.clis_title)) { padding ->
         val machines = store.machines
@@ -79,6 +81,8 @@ internal fun MachineClisPage(api: SpaceApi) {
                     }
                 }
             }
+            // Where the runtimes through a model gateway get their tiers (MachineClis.tsx `GatewayLink`).
+            if (store.loaded) group(key = "gateway") { GatewayLink(store.through) { nav.open(GatewayScreen.Main) } }
         }
     }
 }
