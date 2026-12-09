@@ -40,7 +40,7 @@ let skew = 0;
 
 let home = "";
 let peerHome = "";
-const cleanup: (() => void)[] = [];
+const cleanup: (() => Promise<void>)[] = [];
 
 // ---- the peer
 let peerRuns: RunRegistry;
@@ -160,7 +160,10 @@ afterAll(async () => {
   service.stop();
   server.stop(true);
   peerServer.stop(true);
-  for (const c of cleanup) c();
+  // As the service shuts down: no new turn (a result delivered as one), then the live processes,
+  // which run in the hub's workspace, gone before it is removed (Windows keeps a working directory).
+  await Promise.all([runs.shutdown(), peerRuns.shutdown()]);
+  await Promise.all(cleanup.map((c) => c()));
   await removeTemp(home);
   await removeTemp(peerHome);
 });

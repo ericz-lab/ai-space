@@ -28,12 +28,20 @@ function rmstat(path: string, attempts: number, start: number, ok: boolean, sync
 
 const BUSY = new Set(["EBUSY", "EPERM", "ENOTEMPTY", "EACCES"]);
 
+/** A directory still in use after the retries: left behind, or under AI_SPACE_TEST_STRICT_TEMP an error. */
+function stillInUse(path: string, e: unknown): void {
+  if (process.env.AI_SPACE_TEST_STRICT_TEMP !== "1") return;
+  throw new Error(`removeTemp: ${path} is still in use (${(e as NodeJS.ErrnoException).code}): close what the test opened there (a database, a server, a child process) before removing it; docs/testing.md#closing-before-removing`);
+}
+
 /**
  * Removes a test's scratch directory. POSIX unlinks a file that is still open; Windows refuses
- * (`EBUSY`) until the last handle is gone, and a closed `bun:sqlite` database keeps its file open
- * until its statements are collected. So on Windows this collects, retries for a moment, and then
- * leaves the directory in the system's temporary folder rather than fail a test whose subject
- * passed. Elsewhere it is `rm -rf`, and every error is the caller's.
+ * (`EBUSY`) until the last handle is gone: a database, a server's file or a child process working
+ * there that the test did not close first (docs/testing.md#closing-before-removing). So on Windows
+ * this collects, retries for a moment, and then leaves the directory in the system's temporary
+ * folder rather than fail a test whose subject passed; with `AI_SPACE_TEST_STRICT_TEMP=1` (the
+ * Windows CI job) it fails instead, so a teardown that stops closing is found where it shows.
+ * Elsewhere it is `rm -rf`, and every error is the caller's.
  */
 export async function removeTemp(path: string): Promise<void> {
   const start = performance.now();
@@ -50,7 +58,7 @@ export async function removeTemp(path: string): Promise<void> {
       if (!BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
       if (attempt >= 20) {
         rmstat(path, attempt, start, false);
-        return;
+        return stillInUse(path, e);
       }
       Bun.gc(true);
       await Bun.sleep(25);
@@ -91,7 +99,7 @@ export function removeTempSync(path: string): void {
       if (!BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
       if (attempt >= 1) {
         rmstat(path, attempt, start, false, true);
-        return;
+        return stillInUse(path, e);
       }
       Bun.gc(true);
     }

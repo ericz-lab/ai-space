@@ -230,6 +230,10 @@ export class DshLive implements LiveProcess {
     };
   }
 
+  get whenExited(): Promise<number> {
+    return this.proc.exited;
+  }
+
   close(): void {
     if (!this.alive) return;
     if (this.sid) this.write({ jsonrpc: "2.0", id: ++this.serial, method: "session/close", params: { sessionId: this.sid } });

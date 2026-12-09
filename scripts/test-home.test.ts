@@ -35,6 +35,19 @@ describe("the test preload", () => {
     }
   });
 
+  // Bun 1.3's close() leaves the statements transaction() prepared, and with them the file, open; Windows
+  // then refuses to remove the folder (POSIX removes an open file, so this proves it on Windows only).
+  test("a closed database holds none of its files, after a transaction too", () => {
+    const dir = mkdtempSync(join(tmpdir(), "close-probe-"));
+    const db = new Database(join(dir, "probe.db"));
+    db.exec("PRAGMA journal_mode = WAL");
+    db.exec("CREATE TABLE t (x)");
+    db.transaction(() => db.prepare("INSERT INTO t VALUES (1)").run())();
+    db.close();
+    rmSync(dir, { recursive: true });
+    expect(existsSync(dir)).toBe(false);
+  });
+
   test.skipIf(!POSIX)("children see the same home", () => {
     expect(Bun.spawnSync(["/bin/sh", "-c", 'printf %s "$HOME"']).stdout.toString()).toBe(homedir());
     expect(Bun.spawnSync([process.execPath, "-e", "process.stdout.write(require('os').homedir())"]).stdout.toString()).toBe(homedir());

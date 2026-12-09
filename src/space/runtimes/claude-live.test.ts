@@ -191,6 +191,26 @@ describe("live pool and background work", () => {
     expect(p.closed).toBe(true);
   });
 
+  test("closeAll settles once every process opened has exited, a dropped one too", async () => {
+    const pool = new LivePool({ idleMs: 10_000, maxIdle: 0 });
+    let exitA = () => {};
+    let exitB = () => {};
+    const a = fake({ sid: "a", whenExited: new Promise<void>((r) => (exitA = r)) });
+    const b = fake({ sid: "b", whenExited: new Promise<void>((r) => (exitB = r)) });
+    await run(pool, a); // maxIdle 0: closed and dropped as soon as its turn ends
+    await run(pool, b);
+    expect(a.closed).toBe(true);
+    let settled = false;
+    const closing = pool.closeAll().then(() => (settled = true));
+    expect(b.closed).toBe(true);
+    exitB();
+    await Bun.sleep(10);
+    expect(settled).toBe(false); // a has not exited yet
+    exitA();
+    await closing;
+    expect(settled).toBe(true);
+  });
+
   test("the limit comes from SPACE_CHAT_BACKGROUND_MINUTES", () => {
     expect(backgroundMs(undefined)).toBe(120 * 60_000);
     expect(backgroundMs("30")).toBe(30 * 60_000);

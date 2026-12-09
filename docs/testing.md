@@ -30,7 +30,14 @@ So no test reaches this user's `~/.ai-space`, `~/Library/LaunchAgents` or `~/.co
 
 ## SQLite in tests
 
-The same preload makes every `bun:sqlite` database a test opens run with `PRAGMA synchronous = OFF`, and nothing outside a test process. The stores open in WAL mode at the default FULL, so every commit waits for the disk: 4.5 ms on a Windows runner against 0.6 ms on Linux, which made the SQLite-heavy files several times slower there. A test's data is thrown away with its folder. `scripts/test-home.test.ts` checks it.
+The same preload changes two things about `bun:sqlite` in a test process, and nothing outside one:
+
+- Every database a test opens runs with `PRAGMA synchronous = OFF`. The stores open in WAL mode at the default FULL, so every commit waits for the disk: 4.5 ms on a Windows runner against 0.6 ms on Linux, which made the SQLite-heavy files several times slower there. A test's data is thrown away with its folder. `scripts/test-home.test.ts` checks it.
+- `close()` also finalizes the statements the database prepared. Bun 1.3's `close()` finalizes only the `query()` cache; the statements `transaction()` keeps (BEGIN, COMMIT, ...) hold the connection, and its files, open until the object is collected.
+
+## Closing before removing
+
+POSIX removes a file that is still open; Windows refuses until the last handle is gone. So a test closes what it opened in its folder (a store's database, a server, a child process that runs there, which holds its working directory) before `removeTemp` removes the folder, as the service's shutdown would. On Windows `removeTemp` retries for about half a second and then leaves the folder behind rather than fail a test whose subject passed; each retry is time the file waits. The Windows CI job sets `AI_SPACE_TEST_STRICT_TEMP=1`, under which a folder still in use after the retries fails the test instead, so a teardown that stops closing shows up there and not as a slower suite.
 
 ## Golden files
 

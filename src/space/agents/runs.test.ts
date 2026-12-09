@@ -335,9 +335,9 @@ describe("live turns over HTTP", () => {
     });
     liveBase = `http://127.0.0.1:${live.port}/api/agents/space/assistant`;
   });
-  afterAll(() => {
+  afterAll(async () => {
     live.stop(true);
-    runtimes.closeLive();
+    await runtimes.closeLive();
   });
   const post = (path: string, body: unknown) => fetch(`${liveBase}${path}`, { method: "POST", body: JSON.stringify(body) });
 

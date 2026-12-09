@@ -48,9 +48,12 @@ jobs:
       # The Windows runner now and then stalls for seconds, in any test: one that takes 0.25 s has taken
       # 4.9 s. Bun's 5 s limit then fails a test that works, so it is 20 s here (a test's own limit wins).
       # The runner passes the flag to every file's `bun test`.
+      # AI_SPACE_TEST_STRICT_TEMP: a test that removes its folder with something still open in it fails
+      # here, the one system that refuses (src/space/testing.ts, docs/testing.md#closing-before-removing).
       - run: bun run test --timeout 20000
-        # TEMPORARY (chore/windows-test-speed): removeTemp's retries per file; removed before the PR is ready.
         env:
+          AI_SPACE_TEST_STRICT_TEMP: "1"
+          # TEMPORARY (chore/windows-test-speed): removeTemp's retries per file; removed before the PR is ready.
           PROFILE_RMSTAT: ${{ runner.temp }}/rmstat.tsv
       - name: removeTemp stats (temporary)
         if: always()

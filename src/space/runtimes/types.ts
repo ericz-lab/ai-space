@@ -335,8 +335,8 @@ export type RuntimeAdapter = {
    * interactive turn on a runtime with live chat, to steer it and answer its approvals.
    */
   chat(turn: ChatTurn, cb: ChatCallbacks): ChatHandle;
-  /** Close the processes live chat keeps between turns (service shutdown). */
-  closeLive?(): void;
+  /** Close the processes live chat keeps between turns (service shutdown); settles when they have exited. */
+  closeLive?(): Promise<void>;
   /** Pictures from a prompt and optional input images; only a runtime whose capabilities say `image`. */
   image?(input: ImageInput, signal?: AbortSignal): Promise<ImageOutcome>;
   /** A past chat session from the runtime's own records; null when it has none. */
