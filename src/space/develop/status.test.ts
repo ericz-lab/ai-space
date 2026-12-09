@@ -101,6 +101,7 @@ describe("a Developer turn's usage and status", () => {
   let fixtures = "";
   let base = "";
   let server: ReturnType<typeof Bun.serve>;
+  let runtimes: RuntimeRegistry;
   const db = new Database(":memory:");
   const sessions = new SessionStore(db);
   const runs = new RunRegistry(db);
@@ -132,7 +133,7 @@ describe("a Developer turn's usage and status", () => {
     await writeFile(join(project, "README.md"), "shop\n");
     await git(project, "add", "README.md");
     await git(project, "commit", "-q", "-m", "one");
-    const runtimes = new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: fakeLiveBin("claude"), chatArgs: [] }] });
+    runtimes = new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: fakeLiveBin("claude"), chatArgs: [] }] });
     worktrees = new WorktreeService({ store: new WorktreeStore(db), home: ws.home });
     const store = new DevelopStore(db);
     turnLog = new TurnLog(db);
@@ -175,6 +176,8 @@ describe("a Developer turn's usage and status", () => {
     status.close();
     develop.close();
     await runs.shutdown(0);
+    // The live CLIs stay for the next turn, in the project's directory: they go before the folder (Windows).
+    await runtimes.closeLive();
     db.close();
     await removeTemp(root);
   });
@@ -300,12 +303,15 @@ describe("a Developer turn's usage and status", () => {
   test("a session open in a visible page is not notified; with `all`, an end elsewhere is", async () => {
     const s = await newSession();
     const before = sent.length;
-    const open = await fetch(`${base}/api/develop/watch?open=${s.id}`);
+    // Aborted, not its body cancelled: Bun 1.3.0 (CI's) keeps the connection, and the page open, after a cancel.
+    const page = new AbortController();
+    const open = await fetch(`${base}/api/develop/watch?open=${s.id}`, { signal: page.signal });
     await turn(s.id, "approve:ls");
     await until(s.id, (x) => x.state === "needs-you");
     await Bun.sleep(30);
     expect(sent.length).toBe(before);
-    void open.body?.cancel();
+    expect(open.ok).toBe(true);
+    page.abort();
     const run = (await view(s.id)).runId!;
     runs.stop(run);
     await until(s.id, (x) => x.state === "idle");

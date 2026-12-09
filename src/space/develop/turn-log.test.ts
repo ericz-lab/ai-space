@@ -209,6 +209,7 @@ describe("Codex's turn ids", () => {
   describe("through the chat route, with the stand-in app-server", () => {
     let base = "";
     let server: ReturnType<typeof Bun.serve>;
+    let runtimes: RuntimeRegistry;
     let project = "";
     let codexHome = "";
     const db = new Database(":memory:");
@@ -232,7 +233,7 @@ describe("Codex's turn ids", () => {
       process.env.CODEX_HOME = codexHome;
       process.env.FAKE_LIVE_RECORD = "1";
       const ws = workspacePaths(join(root, "codex-space"));
-      const runtimes = new RuntimeRegistry({ default: "codex", runtimes: [{ name: "codex", kind: "codex-cli", bin: fakeLiveBin("codex") }] });
+      runtimes = new RuntimeRegistry({ default: "codex", runtimes: [{ name: "codex", kind: "codex-cli", bin: fakeLiveBin("codex") }] });
       const rewind = new RewindService({ store, rewinds: new RewindStore(db), runs, runtimeKind: (n) => runtimes.get(n)?.kind, turns: log, codexHome });
       status = new DevelopStatus({ store, status: new DevelopStatusStore(db), runs, turns: log });
       const pending = new Map<number, Promise<Prepared | null>>();
@@ -258,6 +259,8 @@ describe("Codex's turn ids", () => {
       status.close();
       develop.close();
       await runs.shutdown(0);
+      // The app-server stays for the next turn, in the project's directory: it goes before the folder (Windows).
+      await runtimes.closeLive();
       db.close();
       for (const [k, v] of Object.entries(saved)) {
         if (v === undefined) delete process.env[k];
