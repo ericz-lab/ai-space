@@ -7,6 +7,7 @@ import { type Plan, type RestorePoint, RewindError, dropAll, isPersonLine, listP
 import type { RunsPort } from "./service.ts";
 import { topOf } from "./snapshots.ts";
 import type { DevelopSession, DevelopStore } from "./store.ts";
+import { type TurnLog, figuresOf, placeTurns } from "./turn-log.ts";
 
 /**
  * Checkpoints and rewind of a Develop session (docs/develop.md#checkpoints-and-rewind): going back to
@@ -176,6 +177,8 @@ export type RewindServiceOptions = {
   runtimeKind: (name: string) => string | undefined;
   /** Where Claude Code keeps its transcripts (the home directory); for tests. */
   claudeHome?: string;
+  /** Each session's turns with their figures (turn-log.ts); absent: none placed. */
+  turns?: Pick<TurnLog, "of">;
   log?: (line: string) => void;
   now?: () => number;
 };
@@ -268,17 +271,24 @@ export class RewindService {
 
   /**
    * The transcript route's lines with, on each message of the person's that has one, the turn
-   * snapshot that belongs to it (`snapshot: n`), and cut where a pending conversation rewind resumes.
+   * snapshot that belongs to it (`snapshot: n`) and the figures of the run it started (`turn`, from the
+   * turn log), a message added to a run while it ran marked `steer`; cut where a pending conversation
+   * rewind resumes.
    */
   async annotate(s: DevelopSession, lines: Line[] | null): Promise<Line[] | null> {
     if (!lines) return lines;
     const cut = this.cut(s, lines);
     const top = await topOf(s.cwd).catch(() => null);
-    if (!top) return cut;
-    const snaps = (await listPoints(top, s.id)).filter((p) => p.kind === "turn");
-    if (!snaps.length) return cut;
-    const map = snapshotsOfLines(cut, snaps);
-    return cut.map((l, i) => (map.has(i) ? { ...l, snapshot: map.get(i) } : l));
+    const snaps = top ? (await listPoints(top, s.id)).filter((p) => p.kind === "turn") : [];
+    const map = snaps.length ? snapshotsOfLines(cut, snaps) : new Map<number, number>();
+    const placed = placeTurns(cut, this.opts.turns?.of(s.id) ?? [], map, snaps);
+    if (!map.size && !placed.size) return cut;
+    return cut.map((l, i) => {
+      const n = map.get(i);
+      const p = placed.get(i);
+      if (n === undefined && !p) return l;
+      return { ...l, ...(n !== undefined ? { snapshot: n } : {}), ...(p === "steer" ? { steer: true } : p ? { turn: figuresOf(p) } : {}) };
+    });
   }
 
   // ---------------------------------------------------------------- what can be done

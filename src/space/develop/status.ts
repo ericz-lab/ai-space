@@ -6,6 +6,7 @@ import { type Price, costOf, pricedAnswer } from "../prices/price.ts";
 import type { Usage } from "../runtimes/types.ts";
 import { type DevelopHooks, type RunsPort, type TurnDir, sessionState, titleFrom } from "./service.ts";
 import { type DevelopStatusStore, type DevelopStore, EMPTY_USAGE, NOTIFY_SETTINGS, type NotifySetting, type SessionNotice, type SessionUsage } from "./store.ts";
+import type { TurnLog } from "./turn-log.ts";
 import { type LimitReport, type Totals, type TurnReport, reportedCost, tokensOf, turnReport } from "./usage.ts";
 
 /**
@@ -75,6 +76,8 @@ export type DevelopStatusOptions = {
   panelBase?: string;
   now?: () => number;
   log?: (line: string) => void;
+  /** Each session's turns with their figures, for the transcript's past turns (turn-log.ts); absent: not kept. */
+  turns?: TurnLog;
 };
 
 const LIMITS_KEY = "limits";
@@ -304,6 +307,12 @@ export class DevelopStatus implements DevelopHooks {
     if (session === null) return;
     const s = this.opts.store.session(session);
     if (!s) return;
+    // The turn with its figures, for its footer when the transcript is read back (docs/develop.md#transcript).
+    try {
+      this.opts.turns?.add({ runId: run.id, sessionId: session, startedAt: run.startedAt, endedAt: run.startedAt + durationMs, status: run.status, ...(model ? { model } : {}), ...(report.usage ? { usage: report.usage } : {}), ...(cost !== undefined ? { costUsd: cost } : {}), ...(report.runtimeTurn ? { runtimeTurn: report.runtimeTurn } : {}) });
+    } catch (e) {
+      this.log(`run ${run.id}: its turn was not kept: ${(e as Error).message}`);
+    }
     const st = this.opts.status.of(session);
     this.opts.status.setUsage(session, addTurn(st?.usage ?? null, { ...(report.usage ? { usage: report.usage } : {}), ...(cost !== undefined ? { costUsd: cost } : {}), ...(model ? { model } : {}), ...(report.contextTokens !== undefined ? { contextTokens: report.contextTokens } : {}), ...(report.contextWindow !== undefined ? { contextWindow: report.contextWindow } : {}), durationMs }));
     // A turn a limit refused or cut off says so, with the reset time when the runtime named one.

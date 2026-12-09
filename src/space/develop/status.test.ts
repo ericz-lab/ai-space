@@ -21,6 +21,7 @@ import { developReplyPort } from "./inbox.ts";
 import { DevelopService, type SessionView } from "./service.ts";
 import { DEVELOP_TURN_TAG, DevelopStatus, type DevelopNotification, type TurnRow, addTurn, cleanTitle, turnCost } from "./status.ts";
 import { DevelopStatusStore, DevelopStore } from "./store.ts";
+import { TurnLog } from "./turn-log.ts";
 import { limitOf, reportedCost, turnReport } from "./usage.ts";
 
 /**
@@ -72,6 +73,9 @@ describe("what the runtimes report", () => {
   test("Codex's result line: usage and context as codex-live writes them; a runtime that reports nothing gives nothing", () => {
     const codex = turnReport(['{"type":"result","session_id":"t","is_error":false,"usage":{"input_tokens":400,"cache_read_input_tokens":600,"cache_creation_input_tokens":0,"output_tokens":50},"context":{"tokens":1050,"window":258000}}']);
     expect(codex).toMatchObject({ usage: { inputTokens: 400, cacheReadTokens: 600, outputTokens: 50 }, contextTokens: 1050, contextWindow: 258000 });
+    // Codex's turn id, as codex-live writes it once `turn/start` answered: kept with the turn.
+    expect(turnReport(['{"type":"system","subtype":"runtime_turn","turn_id":"019b2f4e-0c1d-7a00-8e3b-5a9c2d1f0e77"}']).runtimeTurn).toBe("019b2f4e-0c1d-7a00-8e3b-5a9c2d1f0e77");
+    expect(turnReport(['{"type":"system","subtype":"runtime_turn","turn_id":"bad id with spaces"}']).runtimeTurn).toBeUndefined();
     expect(reportedCost(codex.results, undefined).costUsd).toBeUndefined();
     const bare = turnReport(['{"type":"result","session_id":"s","is_error":false,"result":""}']);
     expect(bare.usage).toBeUndefined();
@@ -107,6 +111,7 @@ describe("a Developer turn's usage and status", () => {
   let titleAnswer: string | undefined = "Look at the cart";
   let develop: DevelopService;
   let status: DevelopStatus;
+  let turnLog: TurnLog;
   let worktrees: WorktreeService;
   let chatRoute: (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
   const team = new TeamStore(db);
@@ -130,8 +135,10 @@ describe("a Developer turn's usage and status", () => {
     const runtimes = new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: fakeLiveBin("claude"), chatArgs: [] }] });
     worktrees = new WorktreeService({ store: new WorktreeStore(db), home: ws.home });
     const store = new DevelopStore(db);
+    turnLog = new TurnLog(db);
     status = new DevelopStatus({
       store,
+      turns: turnLog,
       status: new DevelopStatusStore(db),
       runs,
       ledger: (row) => rows.push(row),
@@ -220,6 +227,11 @@ describe("a Developer turn's usage and status", () => {
     expect(rows[0]).toMatchObject({ app: "space", tag: DEVELOP_TURN_TAG, runtime: "claude", model: "claude-sonnet-5-5", backend: "agent:claude", origin: "run", status: "ok", usage: { inputTokens: 3, outputTokens: 40, cacheReadTokens: 9000, cacheWriteTokens: 1000 }, costUsd: 0.12 });
     expect(done.usage).toMatchObject({ inputTokens: 3, outputTokens: 40, cacheReadTokens: 9000, cacheWriteTokens: 1000, costUsd: 0.12, turns: 1, contextTokens: 10003, contextWindow: 1_000_000, model: "claude-sonnet-5-5" });
     expect(titled).toEqual([message]);
+    // The turn is kept with its run and figures, for its footer when the transcript is read back.
+    const logged = turnLog.of(s.id);
+    expect(logged).toEqual([expect.objectContaining({ runId: done.runId, sessionId: s.id, status: "done", model: "claude-sonnet-5-5", usage: { inputTokens: 3, outputTokens: 40, cacheReadTokens: 9000, cacheWriteTokens: 1000 }, costUsd: 0.12 })]);
+    expect(logged[0]!.endedAt - logged[0]!.startedAt).toBe(logged[0]!.durationMs);
+    expect(logged[0]).not.toHaveProperty("runtimeTurn");
     const page = await call<{ limits: { runtime: string; window: string; status: string; utilization: number; resetsAt: string }[]; summary: { done: number } }>("GET", "/api/develop");
     expect(page.body.limits).toEqual([expect.objectContaining({ runtime: "claude", window: "five_hour", status: "warning", utilization: 0.91, resetsAt: new Date(resets * 1000).toISOString() })]);
     expect(page.body.summary.done).toBe(1);
