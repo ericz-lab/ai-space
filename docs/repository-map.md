@@ -214,6 +214,7 @@ Chat with agents:
 - `delegations-remote.ts` (what delegation needs of the peers, a run's event stream read)
 - `delegations-api.ts` (`/api/delegations*`)
 - `delegation-view.ts` (the shapes and labels the web shares)
+- `inbox-reply.ts` (a chat session as an inbox reply target: a reply is a message in it, its turn's approvals answered from the thread; docs/notify.md#replying-from-the-inbox)
 - `api.ts` (HTTP routes, the space agent and the built-in agents' identities, which of them keep memory)
 - `memory.ts` (an agent's memory, docs/app-spec.md#memory: the directory of a scope, the prompt section with the capped index, the guarded file reads and writes)
 - `memory-api.ts` (`/api/memory*`)
@@ -380,7 +381,8 @@ Chat notifications:
 - `engine.ts` (outbox, workers, retries, dedup, caps)
 - `api.ts` (HTTP routes)
 - `tasks.ts` (scheduler hook)
-- `inbox.ts` (the panel's inbox: threads by app and key, read and done state)
+- `inbox.ts` (the panel's inbox: threads by app and key, read and done state, what was sent from a thread)
+- `reply.ts` (a notification's reply target and actions, their checks, the port a kind of target is handed to; docs/notify.md#replying-from-the-inbox)
 - `testing.ts` (scripted fetch for tests).
 
 Design notes in `docs/notify.md`.
@@ -396,6 +398,7 @@ Orders for the built-in Director and the command desk (docs/orders.md, phases 1,
 - `prompt.ts` (`space/director`'s prompt with the team's roster and delegation, `space/engineer`'s prompt, an order's turn message, a member lead's plain one)
 - `status.ts` (the reply's status line, a last line that asks)
 - `service.ts` (submit, sorting, a topic's lead, turns through the chat route with plan mode and effort, steering and the queue, state, events, notification, the schedules' ticker and proposal)
+- `inbox.ts` (a topic as an inbox reply target: a reply is an order in it, its approvals and questions answered from the thread)
 - `import.ts` (`space orders import decree|hive`: the old path's history from a copy of the apps' db, only added)
 - `api.ts` (`/api/orders*` with `/api/orders/schedules*`, the capture handler).
 
@@ -762,6 +765,7 @@ The web UI, bundled by Bun's HTML import:
 - `Tasks.tsx` (scheduled tasks panel with per-task runtime/tier selection)
 - `Events.tsx` (the bus: catalogue, recent events and their deliveries)
 - `Inbox.tsx` (every app's notifications as threads, read and done)
+- `InboxThread.tsx` (an opened thread's reply target, its approvals and questions, what was sent and the reply box; the declared actions)
 - `Pages.tsx` (the W-Pages window: frames W-Pages' own view at `/pages/` with the panel's language, scheme and accent)
 - `pages/` (W-Pages' view, the app's DOM page moved: `index.html`, `app.ts`, `threads.ts`, `ui.ts`, `i18n.ts` with its own dictionaries, `styles.css` on Space Tiles; `kinds/<kind>/` each kind's viewer and public page, `shared/` the frames and canvas they share)
 - `Orders.tsx` (the Orders window, an agent command desk: what is open, the data it reads, the frame of three columns, the keys, the settings and the Team)

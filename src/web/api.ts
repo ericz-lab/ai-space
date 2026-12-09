@@ -180,6 +180,7 @@ export type ServiceInfo = {
 
 export type { BlockAction, CardAction, WidgetBlock, WidgetViewDef } from "../space/panel/blocks.ts";
 import type { CardAction, WidgetBlock, WidgetViewDef } from "../space/panel/blocks.ts";
+import type { NotifyAction, ReplyTarget, TargetView } from "../space/notify/reply.ts";
 export type WidgetItem = { text: string; url: string; time: string };
 export type WidgetInfo = {
   id: string;
@@ -463,8 +464,20 @@ export type InboxItem = {
   action: boolean;
   unread: boolean;
   done: boolean;
+  /** Where a reply from the thread goes, and the sender's buttons (docs/notify.md#replying-from-the-inbox). */
+  reply?: ReplyTarget;
+  actions?: NotifyAction[];
 };
 export type InboxSummary = { unread: number; open: number };
+/** A thread opened: its target now (null when none or gone), whether it takes a reply, and what was done from it. */
+export type InboxThreadView = {
+  item: InboxItem;
+  target: TargetView | null;
+  targetError?: string;
+  canReply: boolean;
+  replies: InboxReplyView[];
+};
+export type InboxReplyView = { id: number; kind: "text" | "action" | "answer"; text: string; ok: boolean; result: string; how?: "order" | "steer" | "turn" | "event" | "answer"; order?: number; url?: string; at: string };
 export type EventInfo = { id: number; name: string; app: string; at: string; data: Record<string, unknown>; peer?: string };
 export type CapabilityApp = {
   app: string;

@@ -8,6 +8,7 @@ import type { ChatCallbacks, ChatTurn, RuntimeAdapter, SteerInput } from "../run
 import { removeTemp } from "../testing.ts";
 import { TeamStore } from "../team/store.ts";
 import { captureHandler, createOrdersRoutes } from "./api.ts";
+import { topicReplyPort } from "./inbox.ts";
 import { directorSystemPrompt, engineerSystemPrompt, turnMessage } from "./prompt.ts";
 import { DIRECTOR_ID, OrdersService } from "./service.ts";
 import { fallbackTitle, parseDecision, sortPrompt } from "./sort.ts";
@@ -40,6 +41,8 @@ function scripted(opts: { noSteer?: boolean; steer?: (turn: Turn, input: SteerIn
       return {
         kill: () => queueMicrotask(() => cb.onFinish("aborted")),
         ...(opts.noSteer ? {} : { steer: async (input: SteerInput) => { t.steered.push(input); opts.steer?.(t, input); } }),
+        // An answer resolves the request as a live runtime does.
+        respond: (id: string, decision: string, answers?: Record<string, string[]>) => { cb.onEvent(JSON.stringify({ type: "approval_resolved", id, decision, ...(answers ? { answers } : {}) })); return true; },
       };
     },
   } as unknown as RuntimeAdapter;
@@ -60,7 +63,7 @@ function harness(opts: { decide?: (prompt: string) => Promise<string | undefined
   const { runtime, turns } = scripted({ noSteer: opts.noSteer, steer: opts.steer });
   const bodies: Record<string, unknown>[] = [];
   const events: { name: string; data: Record<string, unknown> }[] = [];
-  const notes: { title: string; text: string; url: string; key: string; channel?: string }[] = [];
+  const notes: { title: string; text: string; url: string; key: string; channel?: string; topic?: number }[] = [];
   const prompts: string[] = [];
   const chat = async (req: Request & { params: Record<string, string> }) => {
     const body = (await req.json()) as Record<string, unknown>;
@@ -443,7 +446,7 @@ describe("state, events and the notification", () => {
     expect(h.service.asking(h.store.topic(1)!)).toEqual(["Run rm -rf old/"]);
     t.cb.onEvent(JSON.stringify({ type: "approval_request", id: "a2", tool: "Bash", title: "Run ls" }));
     expect(h.notes).toHaveLength(1);
-    expect(h.notes[0]).toMatchObject({ title: "Waiting for you: Clean up", text: "Run rm -rf old/", url: "/#order=1", key: "orders:1" });
+    expect(h.notes[0]).toMatchObject({ title: "Waiting for you: Clean up", text: "Run rm -rf old/", url: "/#order=1", key: "orders:1", topic: 1 });
     t.cb.onEvent(JSON.stringify({ type: "approval_resolved", id: "a1", decision: "allow" }));
     expect(h.store.topic(1)!.state).toBe("needs-you");
     t.cb.onEvent(JSON.stringify({ type: "approval_resolved", id: "a2", decision: "allow" }));
@@ -464,6 +467,40 @@ describe("state, events and the notification", () => {
     const all = JSON.stringify(h.events);
     expect(all).not.toContain(Buffer.from(PNG).toString("base64"));
     expect(all).not.toContain(h.data);
+  });
+
+  test("from the inbox: the topic's approvals and questions with their run, answered there; a reply is an order in the topic", async () => {
+    const h = harness({ decide: () => '{"new": "Clean up"}' });
+    const port = topicReplyPort(h.service, h.store);
+    const target = { kind: "topic" as const, topic: 1 };
+    await h.service.submit({ clientId: uuid(), text: "clean up" });
+    await h.service.idle();
+    const t = h.turns[0]!;
+    const run = h.store.topic(1)!.runId!;
+    t.cb.onEvent(JSON.stringify({ type: "approval_request", id: "a1", tool: "Bash", title: "Run rm -rf old/", detail: "rm -rf old/" }));
+    t.cb.onEvent(JSON.stringify({ type: "approval_request", id: "q1", tool: "AskUserQuestion", title: "Ask", questions: [{ id: "which", header: "Pick", question: "Which one?", options: [{ label: "A", description: "the first" }], multiSelect: false }] }));
+    const view = await port.view(target);
+    expect(view).toMatchObject({ title: "Clean up", state: "needs-you", url: "/#orders=1" });
+    expect(view!.waiting).toEqual([
+      { run, id: "a1", tool: "Bash", title: "Run rm -rf old/", detail: "rm -rf old/" },
+      { run, id: "q1", tool: "AskUserQuestion", title: "Ask", detail: "", questions: [{ id: "which", header: "Pick", question: "Which one?", options: [{ label: "A", description: "the first" }], multiSelect: false }] },
+    ]);
+    // Only what this topic waits on is answered: another run or an unknown id is refused.
+    expect(await port.answer(target, "run-x", "a1", "allow")).toBe(false);
+    expect(await port.answer({ kind: "topic", topic: 9 }, run, "a1", "allow")).toBe(false);
+    expect(await port.answer(target, run, "a1", "deny")).toBe(true);
+    expect(await port.answer(target, run, "a1", "deny")).toBe(false);
+    expect(await port.answer(target, run, "q1", "allow", { which: ["A"] })).toBe(true);
+    expect((await port.view(target))!.waiting).toEqual([]);
+    expect(h.store.topic(1)!.state).toBe("working");
+    // A reply goes into the topic as an order from the inbox; the running turn takes it.
+    const out = await port.reply(target, "and the logs too");
+    expect(out).toEqual({ text: "order #2", how: "order", order: 2, url: "/#order=2" });
+    expect(h.store.get(2)).toMatchObject({ topicId: 1, via: "inbox", text: "and the logs too" });
+    await h.service.idle();
+    expect(t.steered).toHaveLength(1);
+    expect(await port.view({ kind: "topic", topic: 9 })).toBeUndefined();
+    await expect(port.reply({ kind: "topic", topic: 9 }, "x")).rejects.toThrow("topic 9 no longer exists");
   });
 
   test("a reply without a status line is done, a failed run is failed, notify off sends nothing", async () => {

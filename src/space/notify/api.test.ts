@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createNotifyRoutes } from "./api.ts";
 import { loadChannels } from "./channels.ts";
 import { NotifyService } from "./engine.ts";
+import type { PendingRequest, ReplyPort, ReplyTarget } from "./reply.ts";
 import { NotifyStore } from "./store.ts";
 import { instantSleep, scriptedFetch } from "./testing.ts";
 import { removeTemp } from "../testing.ts";
@@ -18,6 +19,29 @@ let base: string;
 
 const TOKENS: Record<string, string> = { "sat_my-app": "my-app", sat_other: "other" };
 
+/** A stand-in for a kind of reply target: what it was sent, one request it waits on, a refusal on "fail". */
+const port = {
+  sent: [] as { target: ReplyTarget; text: string }[],
+  answered: [] as { run: string; request: string; decision: string; answers?: Record<string, string[]> }[],
+  waiting: [{ run: "r1", id: "a1", tool: "Bash", title: "Run ls", detail: "" }] as PendingRequest[],
+  published: [] as { name: string; data: Record<string, unknown> }[],
+};
+const fakePort: ReplyPort = {
+  view: async (target) => (target.kind === "topic" && target.topic === 404 ? undefined : { title: "Clean up", state: "needs-you", url: "/#orders=1", waiting: port.waiting }),
+  reply: async (target, text) => {
+    if (text === "fail") throw Object.assign(new Error("the topic is a group"), { status: 400 });
+    port.sent.push({ target, text });
+    return { text: "order #7", how: "order", order: 7, url: "/#order=7" };
+  },
+  answer: async (_target, run, request, decision, answers) => {
+    const at = port.waiting.findIndex((w) => w.run === run && w.id === request);
+    if (at < 0) return false;
+    port.waiting.splice(at, 1);
+    port.answered.push({ run, request, decision, ...(answers ? { answers } : {}) });
+    return true;
+  },
+};
+
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "space-notify-api-"));
   store = new NotifyStore(join(dir, "space.db"));
@@ -28,10 +52,14 @@ beforeEach(async () => {
   svc.syncApp("other", { default: "ops", channels: ["ops"], windowMs: 60_000 });
   server = Bun.serve({ hostname: "127.0.0.1",
     port: 0,
-    routes: createNotifyRoutes({ notify: svc, store, token: "op-token", appForToken: async (t) => TOKENS[t] }),
+    routes: createNotifyRoutes({ notify: svc, store, token: "op-token", appForToken: async (t) => TOKENS[t], replies: { topic: fakePort, session: fakePort }, publish: (name, data) => port.published.push({ name, data }) }),
     fetch: () => new Response("nf", { status: 404 }),
   });
   base = `http://127.0.0.1:${server.port}`;
+  port.sent = [];
+  port.answered = [];
+  port.published = [];
+  port.waiting = [{ run: "r1", id: "a1", tool: "Bash", title: "Run ls", detail: "" }];
 });
 
 afterEach(async () => {
@@ -139,5 +167,97 @@ describe("inbox", () => {
     expect((await post("/api/inbox/mark", { threads: ["x"] })).status).toBe(400);
     expect((await post("/api/inbox/mark", { threads: ["x"], read: "yes" })).status).toBe(400);
     expect((await post("/api/inbox/read-all", { app: "Bad!" })).status).toBe(400);
+  });
+});
+
+describe("replying from the inbox", () => {
+  type Thread = { item: { thread: string; reply?: ReplyTarget; actions?: { id: string }[]; done: boolean }; target: { title: string; waiting: PendingRequest[] } | null; targetError?: string; canReply: boolean; replies: { kind: string; text: string; ok: boolean; result: string; order?: number }[] };
+  const thread = async (id: string) => (await (await fetch(`${base}/api/inbox/thread?thread=${encodeURIComponent(id)}`)).json()) as Thread;
+
+  test("a reply target and actions are kept on the notification and shown on its thread; a sender without them is unchanged", async () => {
+    const sent = await post("/api/notify", { level: "warn", title: "Waiting", text: "approve?", key: "t1", reply: { agent: "my-app/helper", session: "sess-0001" }, actions: [{ id: "retry", label: "Retry", zh: "重试" }, { id: "ok", label: "Looks good", reply: "Looks good, go on" }], wait: true }, "sat_my-app");
+    expect(sent.status).toBe(200);
+    const body = (await sent.json()) as { notification: { reply: ReplyTarget; actions: unknown[] } };
+    expect(body.notification.reply).toEqual({ kind: "session", agent: "my-app/helper", session: "sess-0001" });
+    expect(body.notification.actions).toEqual([{ id: "retry", label: "Retry", zh: "重试" }, { id: "ok", label: "Looks good", reply: "Looks good, go on" }]);
+    await post("/api/notify", { text: "plain", wait: true }, "sat_my-app");
+    const list = (await (await fetch(`${base}/api/inbox`)).json()) as { items: { thread: string; reply?: unknown; actions?: unknown }[] };
+    const plain = list.items.find((i) => i.thread.startsWith("n_"))!;
+    expect(plain.reply).toBeUndefined();
+    expect(plain.actions).toBeUndefined();
+    const t = await thread("k:my-app:t1");
+    expect(t.item.reply).toEqual({ kind: "session", agent: "my-app/helper", session: "sess-0001" });
+    expect(t.target).toMatchObject({ title: "Clean up", waiting: [{ run: "r1", id: "a1" }] });
+    expect(t.canReply).toBe(true);
+    const p = await thread(plain.thread);
+    expect(p).toMatchObject({ target: null, canReply: false, replies: [] });
+    expect((await post("/api/inbox/reply", { thread: plain.thread, text: "hi" })).status).toBe(409);
+  });
+
+  test("a sender names only its own agents; actions are checked", async () => {
+    const bad = async (body: Record<string, unknown>) => {
+      const res = await post("/api/notify", { text: "x", ...body }, "sat_my-app");
+      expect(res.status).toBe(400);
+      return ((await res.json()) as { error: string }).error;
+    };
+    expect(await bad({ reply: { agent: "other/helper", session: "sess-0001" } })).toMatch(/my-app's own agents/);
+    expect(await bad({ reply: { topic: 1, agent: "my-app/x" } })).toMatch(/not both/);
+    expect(await bad({ reply: { topic: 0 } })).toMatch(/topic id/);
+    expect(await bad({ reply: { agent: "my-app/helper", session: "x" } })).toMatch(/session id/);
+    expect(await bad({ actions: [{ id: "ok", label: "OK", reply: "go" }] })).toMatch(/needs a reply target/);
+    expect(await bad({ actions: [{ id: "Bad id", label: "OK" }] })).toMatch(/actions\[0\]\.id/);
+    expect(await bad({ actions: [{ id: "a", label: "A" }, { id: "a", label: "B" }] })).toMatch(/duplicate/);
+    expect(await bad({ actions: [1, 2, 3, 4] })).toMatch(/1 to 3/);
+    // The operator may name a topic for any app, as ai-space's Orders do.
+    expect((await post("/api/notify", { app: "my-app", text: "x", reply: { topic: 3 } }, "op-token")).status).toBe(202);
+  });
+
+  test("a reply goes to the target, is kept with its result and closes the thread; a refusal is kept too", async () => {
+    await post("/api/notify", { level: "warn", text: "waiting", key: "orders:1", reply: { topic: 1 }, wait: true }, "sat_my-app");
+    const ok = await post("/api/inbox/reply", { thread: "k:my-app:orders:1", text: "  do it  " });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ ok: true, reply: { kind: "text", text: "do it", ok: true, result: "order #7", how: "order", order: 7, url: "/#order=7" }, summary: { open: 0 } });
+    expect(port.sent).toEqual([{ target: { kind: "topic", topic: 1 }, text: "do it" }]);
+    const failed = await post("/api/inbox/reply", { thread: "k:my-app:orders:1", text: "fail" });
+    expect(failed.status).toBe(400);
+    expect(await failed.json()).toMatchObject({ ok: false, error: "the topic is a group" });
+    const t = await thread("k:my-app:orders:1");
+    expect(t.item.done).toBe(true);
+    expect(t.replies.map((r) => [r.kind, r.text, r.ok, r.result])).toEqual([["text", "do it", true, "order #7"], ["text", "fail", false, "the topic is a group"]]);
+    expect((await post("/api/inbox/reply", { thread: "k:my-app:orders:1", text: "" })).status).toBe(400);
+    expect((await post("/api/inbox/reply", { thread: "k:my-app:orders:1", text: "x".repeat(4001) })).status).toBe(413);
+    expect((await post("/api/inbox/reply", { thread: "nope", text: "x" })).status).toBe(404);
+  });
+
+  test("an approval is answered from the thread; one no longer waiting is refused", async () => {
+    await post("/api/notify", { level: "warn", text: "waiting", key: "orders:2", reply: { topic: 2 }, wait: true }, "sat_my-app");
+    const th = "k:my-app:orders:2";
+    expect((await post("/api/inbox/answer", { thread: th, run: "r1", request: "a1", decision: "maybe" })).status).toBe(400);
+    const ok = await post("/api/inbox/answer", { thread: th, run: "r1", request: "a1", decision: "allow" });
+    expect(await ok.json()).toMatchObject({ ok: true, reply: { kind: "answer", text: "allow", ok: true } });
+    expect(port.answered).toEqual([{ run: "r1", request: "a1", decision: "allow" }]);
+    const again = await post("/api/inbox/answer", { thread: th, run: "r1", request: "a1", decision: "allow" });
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ ok: false, error: "this request is no longer waiting for an answer" });
+    port.waiting.push({ run: "r1", id: "q1", tool: "AskUserQuestion", title: "Ask", detail: "", questions: [{ id: "which", header: "", question: "Which?", options: [], multiSelect: false }] });
+    const q = await post("/api/inbox/answer", { thread: th, run: "r1", request: "q1", decision: "allow", answers: { which: ["B"] } });
+    expect(await q.json()).toMatchObject({ reply: { kind: "answer", text: "B" } });
+    expect(port.answered[1]).toEqual({ run: "r1", request: "q1", decision: "allow", answers: { which: ["B"] } });
+  });
+
+  test("an action with reply text is a reply; one without goes to the bus for its sender", async () => {
+    await post("/api/notify", { text: "deploy?", key: "d1", reply: { topic: 5 }, actions: [{ id: "go", label: "Deploy", reply: "Deploy it" }, { id: "later", label: "Later" }], wait: true }, "sat_my-app");
+    const go = await post("/api/inbox/action", { thread: "k:my-app:d1", action: "go" });
+    expect(await go.json()).toMatchObject({ ok: true, reply: { kind: "action", text: "go", result: "order #7" } });
+    expect(port.sent).toEqual([{ target: { kind: "topic", topic: 5 }, text: "Deploy it" }]);
+    const later = await post("/api/inbox/action", { thread: "k:my-app:d1", action: "later" });
+    expect(await later.json()).toMatchObject({ ok: true, reply: { kind: "action", text: "later", result: "sent to my-app", how: "event" } });
+    expect(port.published).toEqual([{ name: "inbox.action", data: { app: "my-app", action: "later", thread: "k:my-app:d1", notification: expect.stringMatching(/^n_/), key: "d1" } }]);
+    expect((await post("/api/inbox/action", { thread: "k:my-app:d1", action: "nope" })).status).toBe(400);
+  });
+
+  test("a target that is gone is shown so, and takes no reply", async () => {
+    await post("/api/notify", { text: "old", key: "g", reply: { topic: 404 }, wait: true }, "sat_my-app");
+    expect(await thread("k:my-app:g")).toMatchObject({ target: null, targetError: "gone", canReply: false });
   });
 });

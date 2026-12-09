@@ -146,6 +146,8 @@ A topic that waits for the person's answer (`needs-you`) or `failed` can be clos
 
 When a topic becomes `needs-you` (an approval, a question from a runtime, or the Director asking), the Space sends one notification through the notify service ([notify.md](notify.md)): the topic's title, what is being asked in one line, and the link to the order. A setting on the Orders page (`orders.notify`, default on) chooses the channel or turns it off. A topic that stays `needs-you` is not notified again; `done` and `failed` are not notified.
 
+The notification names its topic as its reply target (`reply: { topic: <id> }`), so the person answers in the inbox without opening Orders ([notify.md](notify.md#replying-from-the-inbox)): the thread shows the topic and its state, the approvals and questions it waits on (its lead's running turn and its delegates' runs on this Space, with who asks), answered there through the run's own approval (`OrdersService.answer`, which answers only a request of that topic), and a reply box whose text becomes an order in the topic with `via: inbox`, steered into the running turn or starting the next, as an order typed in the topic's box (the rail lists it as "replied from the inbox"). A delegate on another machine is answered on the Orders page. Groups' notifications carry no target yet.
+
 ### Events
 
 The Space publishes these on the bus as its own (`space/…`), so that an app can react (record a to-do, count, mirror to a chat app). Publishing under the reserved name `space` is new: today only apps publish.

@@ -1,7 +1,8 @@
 import { RunStateError, type RunInfo, type RunRegistry } from "../agents/runs.ts";
 import type { ChatImage } from "../agents/images.ts";
 import { finalText } from "../feedback/prompt.ts";
-import { CHAT_EFFORTS, type ChatFeatures } from "../runtimes/types.ts";
+import { type PendingRequest, pendingOf } from "../notify/reply.ts";
+import { CHAT_EFFORTS, type ApprovalDecision, type ChatFeatures, type QuestionAnswers } from "../runtimes/types.ts";
 import { nextRunAt } from "../scheduler/schedule.ts";
 import { isTimezone } from "../shortcuts/time.ts";
 import { DIRECTOR_ROLE, PERMISSION_MODE, type TeamMember, type TeamStore } from "../team/store.ts";
@@ -66,8 +67,11 @@ export type OrdersServiceOptions = {
   messages?: (sessionId: string, agent: string) => Promise<{ role: string; text: string }[]>;
   /** Publish a `space/<name>` event on the bus. */
   publish?: (name: string, data: Record<string, unknown>) => void;
-  /** Send the `needs-you` notification; `channel` undefined is the default channel. */
-  notify?: (n: { title: string; text: string; url: string; key: string; channel?: string }) => Promise<void>;
+  /**
+   * Send the `needs-you` notification; `channel` undefined is the default channel. `topic` is the reply
+   * target: a reply in the inbox becomes an order in it (docs/notify.md#replying-from-the-inbox).
+   */
+  notify?: (n: { title: string; text: string; url: string; key: string; channel?: string; topic?: number }) => Promise<void>;
   /** The panel's address for the notification's link (`https://panel.example`); empty: a path. */
   panelBase?: string;
   /** The notify channels that exist, for the setting's check. */
@@ -80,6 +84,8 @@ export type OrdersServiceOptions = {
     activity: (session: string) => { running: boolean; waiting: boolean; asking: string[]; full: boolean };
     onChange: (fn: (d: { id: number; label: string; from: { session: string | null }; to: { title: string; role: string }; state: string; asking: string[] }) => void) => () => void;
     onHeld: (fn: (d: { id: number; label: string; from: { session: string | null }; to: { title: string; role: string } }) => void) => () => void;
+    /** The runs on this Space of the session's delegations that wait for the person (`waitingOn`). */
+    waitingRuns?: (session: string) => { run: string; who: string }[];
   };
   /**
    * The models a topic may take (docs/orders.md#the-model-of-a-topic): the team route's options for
@@ -828,7 +834,7 @@ export class OrdersService {
     const url = `${this.opts.panelBase ?? ""}${last ? orderUrl(last.id) : `/#orders=${topic.id}`}`;
     try {
       const who = this.lead(topic).director ? "The Director" : this.leadView(topic).title;
-      await this.opts.notify({ title: `Waiting for you: ${topic.title}`, text: clip(asked.replace(/\s+/g, " ").trim() || `${who} asks you something.`, 300), url, key: `orders:${topic.id}`, ...(setting !== "default" ? { channel: setting } : {}) });
+      await this.opts.notify({ title: `Waiting for you: ${topic.title}`, text: clip(asked.replace(/\s+/g, " ").trim() || `${who} asks you something.`, 300), url, key: `orders:${topic.id}`, topic: topic.id, ...(setting !== "default" ? { channel: setting } : {}) });
     } catch (e) {
       this.log(`topic ${topic.id}: notification not sent: ${(e as Error).message}`);
     }
@@ -854,6 +860,26 @@ export class OrdersService {
     const own: string[] = [];
     for (const [, f] of this.followed) if (f.topicId === topic.id) own.push(...f.asking.values());
     return [...own, ...this.delegationActivity(topic).asking];
+  }
+
+  /**
+   * The approvals and questions a topic waits on now, each with the run that asks: its lead's running
+   * turn, then its delegates' runs on this Space. What the inbox answers (docs/notify.md#replying-from-the-inbox).
+   */
+  waitingOn(topicId: number): PendingRequest[] {
+    const topic = this.store.topic(topicId);
+    if (!topic) return [];
+    const runs: { run: string; who?: string }[] = [];
+    const lead = this.running(topic);
+    if (lead) runs.push({ run: lead.id });
+    if (topic.sessionId) runs.push(...(this.opts.delegations?.waitingRuns?.(topic.sessionId) ?? []));
+    return runs.flatMap(({ run, who }) => this.runs.openRequests(run).flatMap((line) => pendingOf(run, line, who) ?? []));
+  }
+
+  /** Answer one of `waitingOn(topicId)`; false when it no longer waits (or was never the topic's). */
+  answer(topicId: number, run: string, request: string, decision: ApprovalDecision, answers?: QuestionAnswers): boolean {
+    if (!this.waitingOn(topicId).some((p) => p.run === run && p.id === request)) return false;
+    return this.runs.respond(run, request, decision, answers);
   }
 
   /** Whether full permission is in force on a topic: its lead's (not in plan mode), or a delegation of it that runs with it. */

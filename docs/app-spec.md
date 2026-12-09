@@ -633,7 +633,7 @@ Authorization: Bearer ${SPACE_APP_TOKEN}
 { "level": "alert", "title": "Feed stalled", "text": "No items for 3 hours.", "url": "https://…", "key": "feed-stalled" }
 ```
 
-`level` is `info` (default), `success`, `warn`, `alert` or `report`; `text` is plain text; `image` is optional. The call returns as soon as the message is queued. Naming a channel outside `channels` is a 400; sending when no channel is configured succeeds and is recorded as skipped, so an app never fails because notifications are not set up. Shell tasks use `bun src/index.ts notify`, agents use the shared skill `space:notify`. Tasks can ask the scheduler to notify on failure or success with `notify: { when: [error, ok], channel: ops }` and no app code at all.
+`level` is `info` (default), `success`, `warn`, `alert` or `report`; `text` is plain text; `image` is optional. The call returns as soon as the message is queued. Naming a channel outside `channels` is a 400; sending when no channel is configured succeeds and is recorded as skipped, so an app never fails because notifications are not set up. Shell tasks use `bun src/index.ts notify`, agents use the shared skill `space:notify`. Tasks can ask the scheduler to notify on failure or success with `notify: { when: [error, ok], channel: ops }` and no app code at all. A notification that asks the person something can carry `reply` (one of the app's own agents and a session, or an Orders topic) and up to three `actions`; the panel's inbox then takes the answer and sends it there, or publishes `space/inbox.action` for the app to handle ([notify.md](notify.md#replying-from-the-inbox)). Both are optional.
 
 ## Repository
 

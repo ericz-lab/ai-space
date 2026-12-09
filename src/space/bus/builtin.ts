@@ -16,6 +16,7 @@ export const SPACE_PUBLISHES: EventPublication[] = [
   { name: "delegation.started", description: "An agent delegated work to a team member: { id, order?, topic?, from, to, role }; never the brief." },
   { name: "delegation.noted", description: "A message was added to a running delegation, or it was stopped: { id, kind: say | stop, taken? }." },
   { name: "delegation.ended", description: "A delegation ended: { id, state: done | error | stopped | timeout | interrupted, summary (at most 600 characters of the result) }." },
+  { name: "inbox.action", description: "The person pressed an action an app declared on its notification, in the inbox: { app, action, thread, notification, key? }; the app that sent it consumes it with filter { app: <its name> }." },
 ];
 
 /** The built-in capture target: an order for the Director (docs/orders.md#the-capture-target). */

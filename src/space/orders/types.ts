@@ -14,7 +14,7 @@ export type TopicState = (typeof TOPIC_STATES)[number];
  */
 export type RoutedBy = "model" | "fallback" | "person" | "schedule" | "import";
 
-export const ORDER_VIA = ["voice", "type", "screenshot", "share", "pick", "paste", "schedule"] as const;
+export const ORDER_VIA = ["voice", "type", "screenshot", "share", "pick", "paste", "schedule", "inbox"] as const;
 export type OrderVia = (typeof ORDER_VIA)[number];
 
 /** A topic's mode for its next turns: `plan` sends the `plan` permission mode instead of the lead's (docs/orders.md#the-command-desk-as-built). */
