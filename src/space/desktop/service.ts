@@ -8,8 +8,9 @@ import { type DesktopPath, HEADER_BYTES, type HostMessage, KIND_PICTURE, KIND_VI
 import { MAX_SDP, type UdpEvents, type UdpLink, answerUdp } from "./udp.ts";
 import { HIDDEN_FPS, PICTURES_MAX_WIDTH, RATE_FLOOR_KBPS, type RatePlan, type RateState, budgetOf, plan, qualitiesFor, qualityOf, rateStart, rateStep } from "./rate.ts";
 import { HELPER_APP_NAME } from "./macos.ts";
-import { type ScreenLock, screenLockFor } from "./screen-lock.ts";
+import { NO_SCREEN_LOCK, type ScreenLock, screenLockFor } from "./screen-lock.ts";
 import type { DesktopRecord, DesktopStore } from "./store.ts";
+import { type VirtualScreen, virtualScreen } from "./virtual.ts";
 import { type Fields, fieldsOrNull } from "../decode.ts";
 
 /**
@@ -35,6 +36,10 @@ import { type Fields, fieldsOrNull } from "../decode.ts";
  * Where the helper can switch what it captures (macOS), the viewer may pick among the displays and
  * windows the host offers (`SPACE_DESKTOP_SOURCES`, docs/desktop.md#sources): its `sources` and
  * `source` messages are checked here and passed on, the helper's answers bounded on the way back.
+ *
+ * With `SPACE_DESKTOP_VIRTUAL` (Linux) the screen is a headless GNOME Shell's virtual monitor, started on
+ * the first session that needs it and left running (virtual.ts); it has no lock, so nothing is unlocked
+ * or locked around its sessions (docs/desktop.md#a-virtual-desktop).
  */
 
 export type { DesktopPath } from "./protocol.ts";
@@ -142,8 +147,10 @@ export type DesktopServiceOptions = {
   probe?: HostProbe;
   /** The helper command (tests start a fake). */
   helperArgv?: string[];
-  /** The screen lock (tests inject a fake); default: loginctl on Linux, nothing elsewhere. */
+  /** The screen lock (tests inject a fake); default: loginctl on Linux, nothing elsewhere. A virtual screen has none, whatever is given. */
   screen?: ScreenLock;
+  /** The virtual screen (tests inject a fake); default: the headless GNOME Shell unit, when `config.virtual`. */
+  virtual?: VirtualScreen;
   /** The host's system for the status (tests); default `process.platform`. */
   platform?: string;
   ticketTtlMs?: number;
@@ -211,13 +218,17 @@ export class DesktopService {
   private relockTimer: ReturnType<typeof setTimeout> | undefined;
   /** The screen's own size: from the probe (macOS) or the last session's helper. */
   private screenSize: { width: number; height: number } | undefined;
+  /** The virtual screen sessions show (SPACE_DESKTOP_VIRTUAL); undefined = the machine's own screen. */
+  private readonly virtual: VirtualScreen | undefined;
 
   constructor(private readonly opts: DesktopServiceOptions) {
-    this.screen = opts.screen ?? screenLockFor(opts.platform ?? process.platform);
+    // A virtual screen has no lock: none is read, unlocked or locked, whatever SPACE_DESKTOP_UNLOCK says.
+    this.screen = opts.config.virtual ? NO_SCREEN_LOCK : (opts.screen ?? screenLockFor(opts.platform ?? process.platform));
+    this.virtual = opts.config.virtual ? (opts.virtual ?? virtualScreen({ size: opts.config.virtualSize })) : undefined;
     if (!opts.config.enabled) return;
     if (opts.probe) this.setProbe(opts.probe);
     else {
-      this.probing = probeHost(process.platform, opts.env ?? process.env).then((p) => {
+      this.probing = probeHost(process.platform, opts.env ?? process.env, {}, { virtual: opts.config.virtual }).then((p) => {
         this.setProbe(p);
         if (!p.capture) this.log(`enabled, but no session can open: ${p.missing.join("; ")}`);
         else this.log(`host ready: ${p.source}, ${p.encoder ?? "pictures only"}${p.missing.length ? ` (${p.missing.join("; ")})` : ""}`);
@@ -262,7 +273,7 @@ export class DesktopService {
       platform: this.opts.platform ?? process.platform,
       supported: hostSupported(this.opts.platform ?? process.platform),
       locked: this.lockReading?.locked ?? null,
-      unlock: c.unlock,
+      unlock: c.unlock && !this.virtual,
       lockable: this.screen.canLock,
       qualities: qualitiesFor(this.screenSize?.width, c),
       ...(this.offeredSources().length ? { sources: this.offeredSources() } : {}),
@@ -500,6 +511,18 @@ export class DesktopService {
         return;
       }
     }
+    if (this.virtual) {
+      // The virtual screen comes up on the first session that needs it and stays up after (virtual.ts).
+      const v = await this.virtual.ensure();
+      if (s.ended) return;
+      if (!v.ok) {
+        this.log(`session ${s.id}: no virtual screen: ${v.error}`);
+        send(ws, { type: "error", error: v.error });
+        this.end(s, v.error.slice(0, 200));
+        return;
+      }
+      if (v.started) this.log(`session ${s.id} started the virtual screen (${c.virtualSize.width}x${c.virtualSize.height})`);
+    }
     const helperOpts: HelperOptions = {
       ...(this.opts.helperArgv ? { argv: this.opts.helperArgv } : {}),
       tokenFile: join(this.opts.dataDir, "desktop", "portal-token"),
@@ -511,6 +534,7 @@ export class DesktopService {
       bitrateKbps: s.rate.targetKbps,
       viewOnly: c.viewOnly,
       ...(s.capture ? { capture: s.capture } : {}),
+      ...(this.virtual ? { virtual: true } : {}),
       env: this.opts.env ?? process.env,
       onFrame: (branch, key, time, data) => this.frame(s, branch, key, time, data),
       onEvent: (e) => this.helperEvent(s, e),

@@ -11,6 +11,7 @@ import {
   encoderName,
   fmtRate,
   isMacViewer,
+  isVirtual,
   loadPrefs,
   machineState,
   mapKeyCode,
@@ -61,6 +62,11 @@ describe("a machine's state", () => {
     expect(whereKey(m({ peer: "a", link: "mesh-relay" }))).toBe("desk.where.relay");
     expect(whereKey(m({ peer: "a", link: "hub" }))).toBe("desk.where.hub");
     expect(whereKey(m({ peer: "a" }))).toBeUndefined();
+  });
+  test("a host that shows a virtual screen of its own", () => {
+    expect(isVirtual({ source: "virtual" })).toBe(true);
+    expect(isVirtual({ source: "portal" })).toBe(false);
+    expect(isVirtual(undefined)).toBe(false);
   });
 });
 

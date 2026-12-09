@@ -20,6 +20,9 @@ import { isOn, parseIdle } from "../terminal/config.ts";
  *                                       (macOS); empty = the main display only
  *   SPACE_DESKTOP_SIGN_IDENTITY=…       macOS: the certificate that signs the helper (helper.ts probeHost reads
  *                                       it); unset = ad hoc, and every rebuild needs the grants again
+ *   SPACE_DESKTOP_VIRTUAL=1             Linux: share a headless GNOME Shell's virtual screen, started on demand as
+ *                                       this user (virtual.ts), not the machine's own screen; no lock to unlock
+ *   SPACE_DESKTOP_VIRTUAL_SIZE=1920x1080  that virtual screen's size
  *
  * The viewer never chooses the encoder or the limits: everything comes from here. Its quality preset
  * only picks a point under them (rate.ts), and it picks a source only among those listed here.
@@ -53,6 +56,10 @@ export type DesktopConfig = {
   udp: boolean;
   /** STUN servers both ends ask for their public address on the UDP path (`stun:host:port`); none = addresses of this machine's own interfaces only. */
   stun: string[];
+  /** Linux: a virtual screen of a headless GNOME Shell instead of the person's session (docs/desktop.md#a-virtual-desktop); false elsewhere. */
+  virtual: boolean;
+  /** The virtual screen's size in pixels. */
+  virtualSize: { width: number; height: number };
 };
 
 /** A STUN server as WebRTC names one: `stun:` and a host name or address, with an optional port. */
@@ -63,10 +70,14 @@ export const DEFAULT_RELOCK_GRACE_MS = 30_000;
 /** A longer grace than this would leave an unlocked screen nobody watches for too long. */
 const MAX_RELOCK_GRACE_MS = 10 * 60_000;
 export const DEFAULT_DESKTOP_MAX_SESSIONS = 2;
+const DEFAULT_VIRTUAL_SIZE = { width: 1920, height: 1080 };
+/** A virtual screen's bounds: at least VGA, at most 8K, each side even. */
+const VIRTUAL_MIN = { width: 640, height: 480 };
+const VIRTUAL_MAX = { width: 7680, height: 4320 };
 
 export type DesktopLoad = { config: DesktopConfig; warnings: string[] };
 
-export function loadDesktopConfig(env: Record<string, string | undefined> = process.env): DesktopLoad {
+export function loadDesktopConfig(env: Record<string, string | undefined> = process.env, platform: string = process.platform): DesktopLoad {
   const warnings: string[] = [];
   const int = (name: string, raw: string | undefined, min: number, max: number, def: number): number => {
     const v = raw?.trim();
@@ -135,6 +146,21 @@ export function loadDesktopConfig(env: Record<string, string | undefined> = proc
   // A bad value is replaced by the default and caps nothing more than the unset variable would.
   const widthCap = maxWidthSet && !warnings.some((w) => w.startsWith("SPACE_DESKTOP_MAX_WIDTH")) ? maxWidth : null;
 
+  let virtual = isOn(env.SPACE_DESKTOP_VIRTUAL);
+  if (virtual && platform !== "linux") {
+    warnings.push(`SPACE_DESKTOP_VIRTUAL is Linux only (a headless GNOME Shell); ignored on ${platform}`);
+    virtual = false;
+  }
+  let virtualSize = { ...DEFAULT_VIRTUAL_SIZE };
+  const rawSize = env.SPACE_DESKTOP_VIRTUAL_SIZE?.trim();
+  if (rawSize) {
+    const size = parseVirtualSize(rawSize);
+    if (size) virtualSize = size;
+    else warnings.push(`SPACE_DESKTOP_VIRTUAL_SIZE "${rawSize}" is not WIDTHxHEIGHT from ${VIRTUAL_MIN.width}x${VIRTUAL_MIN.height} to ${VIRTUAL_MAX.width}x${VIRTUAL_MAX.height}, both even; using 1920x1080`);
+  }
+  // A virtual screen has no lock: unlocking is not something to turn on there.
+  if (virtual && isOn(env.SPACE_DESKTOP_UNLOCK)) warnings.push("SPACE_DESKTOP_UNLOCK is ignored with SPACE_DESKTOP_VIRTUAL: a virtual screen has no lock");
+
   const passphrase = env.SPACE_DESKTOP_PASSPHRASE ?? "";
   if (passphrase && passphrase.length < 8) warnings.push("SPACE_DESKTOP_PASSPHRASE is shorter than 8 characters");
 
@@ -150,14 +176,26 @@ export function loadDesktopConfig(env: Record<string, string | undefined> = proc
       passphrase,
       idleMs,
       maxSessions: int("SPACE_DESKTOP_MAX_SESSIONS", env.SPACE_DESKTOP_MAX_SESSIONS, 1, 16, DEFAULT_DESKTOP_MAX_SESSIONS),
-      unlock: isOn(env.SPACE_DESKTOP_UNLOCK),
+      unlock: isOn(env.SPACE_DESKTOP_UNLOCK) && !virtual,
       relockGraceMs,
       sources,
       udp: isOn(env.SPACE_DESKTOP_UDP),
       stun,
+      virtual,
+      virtualSize,
     },
     warnings,
   };
+}
+
+/** `1920x1080` (an `x` or `×`), each side even and within the bounds; undefined otherwise. */
+export function parseVirtualSize(raw: string): { width: number; height: number } | undefined {
+  const m = raw.trim().match(/^(\d{3,5})\s*[xX×]\s*(\d{3,5})$/);
+  if (!m) return undefined;
+  const width = Number(m[1]);
+  const height = Number(m[2]);
+  const inside = width >= VIRTUAL_MIN.width && width <= VIRTUAL_MAX.width && height >= VIRTUAL_MIN.height && height <= VIRTUAL_MAX.height;
+  return inside && width % 2 === 0 && height % 2 === 0 ? { width, height } : undefined;
 }
 
 /** `8M`, `1500k`, or plain kbit/s; undefined outside 200k..50M. */

@@ -6,7 +6,10 @@ capture, the encoders and input injection.
 Wayland: an xdg-desktop-portal RemoteDesktop session with a ScreenCast stream in it, so the screen
 and the input belong to one grant; the PipeWire stream is read with `pipewiresrc` on the fd the portal
 hands out, and input goes through the same session's Notify* calls. X11: `ximagesrc`, view only for
-now (input through XTest is a later step).
+now (input through XTest is a later step). `--source mutter`: the virtual screen of a headless GNOME
+Shell ai-space started (virtual.ts, docs/desktop.md#a-virtual-desktop), through Mutter's own
+RemoteDesktop and ScreenCast D-Bus API (no portal, no dialog); its stream is read from the user's own
+PipeWire by node id, and input goes through Mutter's session.
 
 One pipeline, two branches after scaling: video (H.264) and pictures (JPEG); the viewer's mode opens
 one valve and closes the other, so changing mode needs no new grant. A `hold` valve before the
@@ -46,6 +49,17 @@ SC = "org.freedesktop.portal.ScreenCast"
 REQUEST = "org.freedesktop.portal.Request"
 SESSION = "org.freedesktop.portal.Session"
 DIALOG_TIMEOUT_S = 90
+
+MUTTER_RD = "org.gnome.Mutter.RemoteDesktop"
+MUTTER_RD_PATH = "/org/gnome/Mutter/RemoteDesktop"
+MUTTER_RD_SESSION = "org.gnome.Mutter.RemoteDesktop.Session"
+MUTTER_SC = "org.gnome.Mutter.ScreenCast"
+MUTTER_SC_PATH = "/org/gnome/Mutter/ScreenCast"
+MUTTER_SC_SESSION = "org.gnome.Mutter.ScreenCast.Session"
+MUTTER_SC_STREAM = "org.gnome.Mutter.ScreenCast.Stream"
+PROPERTIES = "org.freedesktop.DBus.Properties"
+MUTTER_CALL_MS = 5000
+STREAM_TIMEOUT_S = 10
 
 OUT = sys.stdout.buffer
 
@@ -155,10 +169,127 @@ class Portal:
             return
         self.bus.call(PORTAL, PORTAL_PATH, RD, method, GLib.Variant(fmt, (self.session, {}) + args), None, Gio.DBusCallFlags.NONE, -1, None, None, None)
 
+    # Input, as `Input` calls it; the portal's signatures carry the session and an options dict.
+    def pointer_to(self, x, y):
+        self.notify("NotifyPointerMotionAbsolute", "(oa{sv}udd)", self.node, x, y)
+
+    def button(self, code, down):
+        self.notify("NotifyPointerButton", "(oa{sv}iu)", code, 1 if down else 0)
+
+    def axis(self, axis, steps):
+        self.notify("NotifyPointerAxisDiscrete", "(oa{sv}ui)", axis, steps)
+
+    def keycode(self, code, down):
+        self.notify("NotifyKeyboardKeycode", "(oa{sv}iu)", code, 1 if down else 0)
+
+    def keysym(self, sym, down):
+        self.notify("NotifyKeyboardKeysym", "(oa{sv}iu)", sym, 1 if down else 0)
+
     def close(self):
         if self.session:
             try:
                 self.bus.call_sync(PORTAL, self.session, SESSION, "Close", None, None, Gio.DBusCallFlags.NONE, 2000, None)
+            except GLib.Error:
+                pass
+
+
+# ------------------------------------------------------------------ mutter (the virtual screen)
+
+
+class Mutter:
+    """A RemoteDesktop session with a ScreenCast stream of the monitor, straight from Mutter (no portal,
+    no dialog, no restore token). Only for the headless GNOME Shell ai-space started: ai-space checks that
+    the name on the bus is its own unit's before it starts this helper (virtual.ts)."""
+
+    def __init__(self, loop):
+        self.loop = loop
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.session = None
+        self.stream = None
+        self.node = None
+        self.size = None
+        # Mutter's session takes pointer and keyboard without a device choice; view only is Input's to keep.
+        self.devices = 3
+
+    def _call(self, name, path, iface, method, args=None):
+        return self.bus.call_sync(name, path, iface, method, args, None, Gio.DBusCallFlags.NONE, MUTTER_CALL_MS, None)
+
+    def _prop(self, name, path, iface, prop):
+        return self._call(name, path, PROPERTIES, "Get", GLib.Variant("(ss)", (iface, prop))).unpack()[0]
+
+    def open(self):
+        try:
+            self.session = self._call(MUTTER_RD, MUTTER_RD_PATH, MUTTER_RD, "CreateSession").unpack()[0]
+            sid = self._prop(MUTTER_RD, self.session, MUTTER_RD_SESSION, "SessionId")
+            sc = self._call(MUTTER_SC, MUTTER_SC_PATH, MUTTER_SC, "CreateSession", GLib.Variant("(a{sv})", ({"remote-desktop-session-id": GLib.Variant("s", sid)},))).unpack()[0]
+            # The monitor ("" = the primary one, the virtual monitor), cursor drawn into the picture (1 = embedded).
+            self.stream = self._call(MUTTER_SC, sc, MUTTER_SC_SESSION, "RecordMonitor", GLib.Variant("(sa{sv})", ("", {"cursor-mode": GLib.Variant("u", 1)}))).unpack()[0]
+        except GLib.Error as e:
+            fail(f"the virtual screen refused a session: {e.message}")
+
+        node = {}
+
+        def on_added(_c, _s, _p, _i, _sig, params):
+            node["id"] = params.unpack()[0]
+            self.loop.quit()
+
+        sub = self.bus.signal_subscribe(MUTTER_SC, MUTTER_SC_STREAM, "PipeWireStreamAdded", self.stream, None, Gio.DBusSignalFlags.NONE, on_added)
+        timer = GLib.timeout_add_seconds(STREAM_TIMEOUT_S, self.loop.quit)
+        try:
+            # Starting the RemoteDesktop session starts the ScreenCast session tied to it.
+            self._call(MUTTER_RD, self.session, MUTTER_RD_SESSION, "Start")
+            self.loop.run()
+        except GLib.Error as e:
+            fail(f"the virtual screen did not start its stream: {e.message}")
+        finally:
+            self.bus.signal_unsubscribe(sub)
+            GLib.source_remove(timer) if "id" in node else None
+        if "id" not in node:
+            fail("the virtual screen gave no stream")
+        self.node = node["id"]
+        try:
+            size = self._prop(MUTTER_SC, self.stream, MUTTER_SC_STREAM, "Parameters").get("size")
+            self.size = (int(size[0]), int(size[1])) if size else None
+        except (GLib.Error, TypeError, ValueError, IndexError):
+            self.size = None
+
+        self.bus.signal_subscribe(MUTTER_RD, MUTTER_RD_SESSION, "Closed", self.session, None, Gio.DBusSignalFlags.NONE, lambda *a: closed("the virtual screen's session was closed"))
+
+        # The shell going away (its unit stopped, a crash) closes no session: watch its name instead.
+        def on_owner(_c, _s, _p, _i, _sig, params):
+            _name, _old, new = params.unpack()
+            if not new:
+                closed("the virtual screen stopped")
+
+        self.bus.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged", "/org/freedesktop/DBus", MUTTER_RD, Gio.DBusSignalFlags.NONE, on_owner)
+        return self.node
+
+    def _notify(self, method, fmt, *args):
+        if not self.session:
+            return
+        self.bus.call(MUTTER_RD, self.session, MUTTER_RD_SESSION, method, GLib.Variant(fmt, args), None, Gio.DBusCallFlags.NONE, -1, None, None, None)
+
+    # Input, as `Input` calls it; Mutter's signatures carry neither a session handle nor options, and
+    # absolute motion names the stream it is relative to.
+    def pointer_to(self, x, y):
+        self._notify("NotifyPointerMotionAbsolute", "(sdd)", self.stream, x, y)
+
+    def button(self, code, down):
+        self._notify("NotifyPointerButton", "(ib)", code, bool(down))
+
+    def axis(self, axis, steps):
+        self._notify("NotifyPointerAxisDiscrete", "(ui)", axis, steps)
+
+    def keycode(self, code, down):
+        self._notify("NotifyKeyboardKeycode", "(ub)", code, bool(down))
+
+    def keysym(self, sym, down):
+        self._notify("NotifyKeyboardKeysym", "(ub)", sym, bool(down))
+
+    def close(self):
+        if self.session:
+            try:
+                self._call(MUTTER_RD, self.session, MUTTER_RD_SESSION, "Stop")
             except GLib.Error:
                 pass
 
@@ -186,6 +317,9 @@ BUTTONS = ((1, 0x110), (2, 0x111), (4, 0x112))
 
 
 class Input:
+    """The viewer's input onto a `Portal` or a `Mutter` session, through their pointer_to, button, axis,
+    keycode and keysym (each turns them into its own D-Bus signature)."""
+
     def __init__(self, portal, view_only):
         self.portal = portal
         self.view_only = view_only or not (portal.devices & 3)
@@ -200,11 +334,11 @@ class Input:
             w, h = p.size
             x = min(max(float(m.get("x", 0)), 0.0), 1.0) * (w - 1)
             y = min(max(float(m.get("y", 0)), 0.0), 1.0) * (h - 1)
-            p.notify("NotifyPointerMotionAbsolute", "(oa{sv}udd)", p.node, x, y)
+            p.pointer_to(x, y)
             buttons = int(m.get("buttons", 0))
             for bit, code in BUTTONS:
                 if (buttons ^ self.buttons) & bit:
-                    p.notify("NotifyPointerButton", "(oa{sv}iu)", code, 1 if buttons & bit else 0)
+                    p.button(code, bool(buttons & bit))
             self.buttons = buttons
         elif t == "wheel":
             dx, dy = float(m.get("dx", 0)), float(m.get("dy", 0))
@@ -212,28 +346,28 @@ class Input:
             for axis, d in ((0, dy), (1, dx)):
                 if d:
                     steps = int(d / 100) or (1 if d > 0 else -1)
-                    p.notify("NotifyPointerAxisDiscrete", "(oa{sv}ui)", axis, steps)
+                    p.axis(axis, steps)
         elif t == "key":
-            down = 1 if m.get("down") else 0
+            down = bool(m.get("down"))
             code = EVDEV.get(str(m.get("code", "")))
             if code is not None:
-                p.notify("NotifyKeyboardKeycode", "(oa{sv}iu)", code, down)
+                p.keycode(code, down)
                 return
             key = str(m.get("key", ""))
             if len(key) == 1:
-                p.notify("NotifyKeyboardKeysym", "(oa{sv}iu)", keysym_of(key), down)
+                p.keysym(keysym_of(key), down)
         elif t == "text":
             # A paste, typed: line ends and tabs as their keys, everything else by keysym, which the
             # compositor maps to a key and the modifiers it needs on the session's own layout.
             for ch in str(m.get("text", ""))[:2000]:
                 if ch == "\n" or ch == "\t":
                     code = KEY_ENTER if ch == "\n" else KEY_TAB
-                    p.notify("NotifyKeyboardKeycode", "(oa{sv}iu)", code, 1)
-                    p.notify("NotifyKeyboardKeycode", "(oa{sv}iu)", code, 0)
+                    p.keycode(code, True)
+                    p.keycode(code, False)
                 elif ord(ch) >= 0x20:
                     keysym = keysym_of(ch)
-                    p.notify("NotifyKeyboardKeysym", "(oa{sv}iu)", keysym, 1)
-                    p.notify("NotifyKeyboardKeysym", "(oa{sv}iu)", keysym, 0)
+                    p.keysym(keysym, True)
+                    p.keysym(keysym, False)
 
 
 def keysym_of(ch):
@@ -355,6 +489,8 @@ def main():
     ap.add_argument("--fps", type=int, default=30)
     ap.add_argument("--bitrate", type=int, default=8000, help="kbit/s")
     ap.add_argument("--view-only", action="store_true")
+    # auto: the portal on Wayland, else X11; mutter: the virtual screen (SPACE_DESKTOP_VIRTUAL).
+    ap.add_argument("--source", choices=("auto", "mutter"), default="auto")
     a = ap.parse_args()
 
     Gst.init(None)
@@ -362,7 +498,13 @@ def main():
     portal = None
     wayland = os.environ.get("XDG_SESSION_TYPE") == "wayland" or os.environ.get("WAYLAND_DISPLAY") or not os.environ.get("DISPLAY")
 
-    if wayland:
+    if a.source == "mutter":
+        portal = Mutter(loop)
+        node = portal.open()
+        size = portal.size or (1920, 1080)
+        # The user's own PipeWire, by node id: Mutter hands out no fd.
+        source = f"pipewiresrc path={node} do-timestamp=true always-copy=true"
+    elif wayland:
         portal = Portal(loop)
         fd = portal.open(a.token_file, a.view_only)
         size = portal.size or (1920, 1080)
@@ -437,7 +579,7 @@ def main():
         fail("cannot start the capture pipeline")
 
     inp = Input(portal, a.view_only) if portal else None
-    event({"type": "ready", "mode": mode, "width": width, "height": height, "encoder": encoder or None, "modes": (["video"] if vsink else []) + ["pictures"], "input": bool(inp and not inp.view_only), "source": "portal" if portal else "x11", "sourceWidth": int(size[0]), "sourceHeight": int(size[1])})
+    event({"type": "ready", "mode": mode, "width": width, "height": height, "encoder": encoder or None, "modes": (["video"] if vsink else []) + ["pictures"], "input": bool(inp and not inp.view_only), "source": "virtual" if a.source == "mutter" else "portal" if portal else "x11", "sourceWidth": int(size[0]), "sourceHeight": int(size[1])})
 
     hold = pipe.get_by_name("hold")
     pending = b""

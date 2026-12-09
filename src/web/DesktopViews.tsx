@@ -20,6 +20,7 @@ import {
   displayHint,
   encoderName,
   fmtRate,
+  isVirtual,
   macProgram,
   offersLock,
   osOf,
@@ -220,10 +221,13 @@ function MachineCard({ view, prefs, onPrefs, onConnect, initialOptions, initialH
   const [copied, setCopied] = useState<string | null>(null);
   const optsBtn = useRef<HTMLButtonElement>(null);
   const can = connectable(state);
+  // A virtual screen is not the one at the machine: it is never the screen being looked at.
+  const virtual = isVirtual(st);
   // This machine, seen from a panel on it: connecting would show the screen inside itself. Still possible
   // (a second monitor, a test), just not the obvious action.
-  const here = !m.peer && st?.here === true;
+  const here = !m.peer && st?.here === true && !virtual;
   const where = whereKey(m);
+  const whereLine = [where ? t(where) : "", virtual ? t("desk.virtual") : ""].filter(Boolean).join(" · ");
   const qualities = st?.qualities?.length ? QUALITIES.filter((q) => st.qualities!.includes(q)) : [];
   const hostViewOnly = st?.viewOnly === true;
   const copy = (line: string) => {
@@ -250,7 +254,7 @@ function MachineCard({ view, prefs, onPrefs, onConnect, initialOptions, initialH
         </span>
         <div className="desk-card-id">
           <b title={m.name}>{m.name}</b>
-          {where && <span>{t(where)}</span>}
+          {whereLine && <span>{whereLine}</span>}
         </div>
         {can && (
           <div className="desk-card-opts">
@@ -450,6 +454,7 @@ export function DesktopSession(p: SessionProps) {
           info.kbps !== undefined ? fmtRate(info.kbps) : "",
           typeof info.delayMs === "number" ? t("desk.delay", { ms: info.delayMs }) : "",
           where ? t(where) : "",
+          isVirtual(p.machine.status) ? t("desk.virtual") : "",
           // Which path the frames take, as the host said it; only where the host offered the UDP path.
           info.via === "udp" ? t("desk.via.udp", { route: info.udpRoute ?? "" }).trim() : info.viaReason ? t("desk.via.wsWhy", { why: info.viaReason }) : "",
         ]
