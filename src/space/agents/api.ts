@@ -36,6 +36,7 @@ import { PAGE_EDITOR_TOOLS, pageEditorSystemPrompt } from "../pages/prompt.ts";
 import type { RunTokens } from "./delegations.ts";
 import type { RunTrigger } from "./runs.ts";
 import { bodyFields } from "../decode.ts";
+import { type MemoryScope, mountMemory, scopeOf } from "./memory.ts";
 
 /**
  * HTTP surface for agents, shaped as a Bun.serve `routes` table.
@@ -281,7 +282,16 @@ type ResolvedAgent = {
   systemPrompt?: string;
   tools: string[];
   app: string;
+  /** The memory directory the turn mounts (docs/app-spec.md#memory); its section is already in `systemPrompt`. */
+  memoryDir?: string;
 };
+
+/**
+ * What the built-in agents remember (docs/app-spec.md#memory): Space Assistant and the Director talk
+ * with the person and keep the workspace memory; the engineers and the page editor work from a brief,
+ * and what they learn about an app belongs in its AGENTS.md, where it travels with the source.
+ */
+export const BUILTIN_MEMORY: Record<string, "shared" | "none"> = { [SPACE_AGENT]: "shared", [DIRECTOR_AGENT]: "shared", [ENGINEER_AGENT]: "none", [FIXER_AGENT]: "none", [PAGE_EDITOR_AGENT]: "none" };
 
 type Handler = (req: Request & { params: Record<string, string> }, server?: unknown) => Response | Promise<Response>;
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST", Handler>>>;
@@ -423,7 +433,16 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
     return section ? [prompt, section].filter(Boolean).join("\n\n") : prompt;
   };
 
+  /** The agent with its memory mounted: the directory made, its section after the rest of the prompt. */
   const resolveAgent = async (app: string, name: string): Promise<ResolvedAgent> => {
+    const agent = await resolveBare(app, name);
+    const scope: MemoryScope | null = app === SPACE_APP ? (BUILTIN_MEMORY[name] === "shared" ? { kind: "shared" } : null) : scopeOf(app, registry.get(app)?.manifest.agents.find((x) => x.name === name)?.memory ?? "none");
+    if (!scope) return agent;
+    const memory = await mountMemory(opts.ws, scope);
+    return { ...agent, systemPrompt: [agent.systemPrompt, memory.prompt].filter(Boolean).join("\n\n"), memoryDir: memory.dir };
+  };
+
+  const resolveBare = async (app: string, name: string): Promise<ResolvedAgent> => {
     if (app === SPACE_APP && name === SPACE_AGENT) {
       return { id: `${SPACE_APP}/${SPACE_AGENT}`, runtime: baseRuntime(opts.runtimes, baseDefault()), cwd: opts.ws.home, systemPrompt: withCatalogue(spaceAgentPrompt(opts.ws), SPACE_APP), tools: [], app: SPACE_APP };
     }
@@ -648,7 +667,7 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
             ...(trigger ? { trigger } : {}),
             ...(changes || stamp ? { message } : {}),
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
-            turn: { message: [changes, stamp, message].filter(Boolean).join("\n\n"), images, sessionId, model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: runtime.kind === "claude-code" ? agent.tools : [], cwd: agent.cwd, env },
+            turn: { message: [changes, stamp, message].filter(Boolean).join("\n\n"), images, sessionId, model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: runtime.kind === "claude-code" ? agent.tools : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
             onSession: (sid) => sessions.record(agent.id, sid, sessionId, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined),
           });
           if (release) runs.subscribe(run.id, run.lastSeq, { onEvent() {}, onEnd: release });
