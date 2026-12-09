@@ -81,10 +81,42 @@ class OrdersStore(api: SpaceApi, scope: CoroutineScope, private val seenStorage:
     var seen by mutableStateOf(OrdersRules.parseSeen(seenStorage?.read()))
         private set
 
+    /** Local changes made so far: a list read that left before the latest one is out of date. */
+    private var changes = 0L
+
+    /** List reads started so far, numbered in the order they left. */
+    private var reads = 0L
+
+    /** The number of the read [list] came from (0 before the first). */
+    var listRead by mutableStateOf(0L)
+        private set
+
+    /**
+     * The last list read started so far: a screen opened now trusts only a [list] whose [listRead] is
+     * above it, since an older read may have left before what the screen shows existed.
+     */
+    fun readMark(): Long = reads
+
+    /**
+     * A change the Space took (or may have taken) was made here, or one is about to be shown (a
+     * schedule's run, the archive switch): every list read already on its way is dropped and the
+     * list is read again.
+     */
+    fun noteChange() {
+        changes += 1
+        refreshLater()
+    }
+
     override suspend fun load() {
         val shown = archived
+        val since = changes
+        val mine = ++reads
         val next = api.get("/api/orders" + if (shown) "?archived=1" else "", OrdersListView)
-        if (shown == archived) list = next
+        // A read that left before a later change (or switch) may lack what it made: the read the
+        // change asked for follows (refresh() coalesces it), so this one is dropped.
+        if (shown != archived || since != changes) return
+        list = next
+        listRead = mine
     }
 
     /** The open list or the archive; the list is read again. */
@@ -92,7 +124,7 @@ class OrdersStore(api: SpaceApi, scope: CoroutineScope, private val seenStorage:
         if (on == archived) return
         archived = on
         list = null
-        refreshLater()
+        noteChange()
     }
 
     /** The team and the agents' runtimes, once per opening of the page. */
@@ -166,16 +198,25 @@ class OrdersStore(api: SpaceApi, scope: CoroutineScope, private val seenStorage:
             order.effort?.let { body.put("effort", it) }
         }
         if (order.queue) body.put("when", "queue")
-        val answer = Json.requireObj(api.send("POST", "/api/orders", body))
+        val answer = try {
+            Json.requireObj(api.send("POST", "/api/orders", body))
+        } catch (e: Exception) {
+            // It may have been taken all the same (a lost answer): reads already out are not trusted.
+            if (e !is CancellationException) noteChange()
+            throw e
+        }
         val sent = answer.obj("order")?.let { OrderView.from(it) } ?: throw SpaceApiError.InvalidResponse
-        refreshLater()
+        noteChange()
         return sent
     }
 
     /** `PATCH /api/orders/topics/:id` with any of title, archived, model, mode, effort (JSON null clears). */
     suspend fun patchTopic(id: Long, body: JSONObject) {
-        api.send("PATCH", "/api/orders/topics/$id", body)
-        refreshLater()
+        try {
+            api.send("PATCH", "/api/orders/topics/$id", body)
+        } finally {
+            noteChange()
+        }
     }
 
     /** An order's own actions: `now` (send a queued one now), `resend`, `move` to a new topic, `delete`. */
@@ -185,7 +226,7 @@ class OrdersStore(api: SpaceApi, scope: CoroutineScope, private val seenStorage:
             "move" -> api.send("POST", "/api/orders/$id/move", JSONObject().put("title", title ?: ""))
             else -> api.send("POST", "/api/orders/$id/$action", JSONObject())
         }
-        refreshLater()
+        noteChange()
     }
 
     /** The topic an order belongs to (a link, a schedule's last run). */
@@ -219,7 +260,7 @@ class OrdersStore(api: SpaceApi, scope: CoroutineScope, private val seenStorage:
     /** `POST /api/delegations/:id/stop`. */
     suspend fun stopDelegation(id: Long) {
         api.send("POST", "/api/delegations/$id/stop", JSONObject())
-        refreshLater()
+        noteChange()
     }
 
     /** One delegation with its notes, for a restored transcript's step. */

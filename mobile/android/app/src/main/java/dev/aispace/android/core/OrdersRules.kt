@@ -234,6 +234,13 @@ object OrdersRules {
     fun runningDelegations(topic: TopicView): List<DelegationView> = orderDelegations(topic.delegations).filter { !it.ended }
 
     /** What opens first: the first topic that needs the person, else the first working one, else the most recent. */
+    /**
+     * The topic on show has left the list: only a list read that started after the screen came up
+     * ([listRead] above [shownSince]) can say so; an older one may predate the topic.
+     */
+    fun topicGone(topics: List<TopicView>, id: Long, listRead: Long, shownSince: Long): Boolean =
+        listRead > shownSince && topics.none { it.id == id }
+
     fun defaultTopic(topics: List<TopicView>): Long? = topicGroups(topics).firstOrNull()?.second?.firstOrNull()?.id
 
     /** What stays open once the list changed: a topic that left it closes, a delegation it no longer lists falls back to the topic. */

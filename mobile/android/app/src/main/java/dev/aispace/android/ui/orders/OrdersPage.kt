@@ -108,23 +108,31 @@ internal class OrdersDesk(val store: OrdersStore, val schedules: SchedulesStore,
 
     val top: OrdersScreen get() = stack.last()
 
-    fun push(s: OrdersScreen) {
-        stack = stack + s
+    /**
+     * The store's read mark when the screen on top came up: only a list read after it can say the
+     * topic on show has gone (a read that left before a new topic existed does not have it).
+     */
+    var shownSince = 0L
+        private set
+
+    private fun show(next: List<OrdersScreen>) {
+        shownSince = store.readMark()
+        stack = next
     }
 
+    fun push(s: OrdersScreen) = show(stack + s)
+
     /** Replaces the screen on top (a delegation's Back to topic, New order's first send). */
-    fun replace(s: OrdersScreen) {
-        stack = if (stack.size <= 1) stack + s else stack.dropLast(1) + s
-    }
+    fun replace(s: OrdersScreen) = show(if (stack.size <= 1) stack + s else stack.dropLast(1) + s)
 
     fun back(): Boolean {
         if (stack.size <= 1) return false
-        stack = stack.dropLast(1)
+        show(stack.dropLast(1))
         return true
     }
 
     fun home(view: OrdersView? = null) {
-        stack = listOf(OrdersScreen.Home)
+        show(listOf(OrdersScreen.Home))
         view?.let { this.view = it }
     }
 }
@@ -185,7 +193,7 @@ internal fun OrdersPage(model: AppModel, connection: Connection, api: SpaceApi, 
         val topics = list?.topics ?: return@LaunchedEffect
         val top = desk.top
         // A delegation the list no longer nests is still drawn from the topic's own record.
-        if (top is OrdersScreen.Topic && topics.none { it.id == top.id } && store.loaded) desk.back()
+        if (top is OrdersScreen.Topic && OrdersRules.topicGone(topics, top.id, store.listRead, desk.shownSince)) desk.back()
     }
 
     Box(

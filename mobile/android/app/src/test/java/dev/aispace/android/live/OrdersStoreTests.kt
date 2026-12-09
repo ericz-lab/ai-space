@@ -147,6 +147,42 @@ class OrdersStoreTests {
         }
     }
 
+    @Test fun aListReadThatLeftBeforeANewOrderIsDroppedAndCannotCloseItsTopic() = runBlocking {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val held = java.util.concurrent.CountDownLatch(1)
+        val second = java.util.concurrent.CountDownLatch(1)
+        val sent = java.util.concurrent.atomic.AtomicBoolean(false)
+        answers["GET /api/orders"] = { _ ->
+            if (!sent.get()) {
+                held.countDown()
+                gate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                json(list(TOPICS))
+            } else {
+                second.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                json(list("[$TOPIC_SEVEN]"))
+            }
+        }
+        answers["POST /api/orders"] = { sent.set(true); json("""{"ok":true,"order":{"id":9,"label":"Order #9","topic":7,"text":"x","via":"type","createdAt":"2026-12-08T00:00:00.000Z","waiting":true,"queued":false}}""", 201) }
+        val s = on { OrdersStore(api, scope) }
+        // The poll's read leaves first and is held at the Space.
+        on { s.refreshLater() }
+        held.await()
+        on { s.send(OrdersStore.NewOrder("new topic")) }
+        // The page opens the new topic now.
+        val opened = on { s.readMark() }
+        gate.countDown()
+        // The read the order asked for leaves only once the held one has answered: that answer was dropped.
+        until("the second read") { paths.count { it == "GET /api/orders" } >= 2 }
+        assertNull(on { s.list })
+        second.countDown()
+        until("the read after the order") { s.list?.topics?.map { it.id } == listOf(7L) }
+        assertTrue(on { s.listRead } > opened)
+        // Only a read that left after the topic was opened can close it.
+        assertFalse(dev.aispace.android.core.OrdersRules.topicGone(on { s.list!!.topics }, 7, on { s.listRead }, opened))
+        assertFalse(dev.aispace.android.core.OrdersRules.topicGone(emptyList(), 7, opened, opened))
+        assertTrue(dev.aispace.android.core.OrdersRules.topicGone(emptyList(), 7, opened + 1, opened))
+    }
+
     @Test fun anOrdersActionsAndATopicsPatchGoToTheirRoutes() = runBlocking {
         for (k in listOf("POST /api/orders/3/now", "POST /api/orders/3/resend", "POST /api/orders/3/move", "DELETE /api/orders/3", "PATCH /api/orders/topics/4", "PUT /api/orders/settings", "POST /api/delegations/7/stop")) answers[k] = { json("""{"ok":true}""") }
         answers["GET /api/orders/3"] = { json("""{"ok":true,"order":{"id":3},"topic":$TOPIC_FOUR}""") }
@@ -269,6 +305,7 @@ class OrdersStoreTests {
 
     private companion object {
         const val TOPIC_FOUR = """{"id":4,"title":"Header","sessionId":"s4","runId":"r4","state":"working","summary":"","createdAt":"2026-12-07T10:00:00.000Z","lastActiveAt":"2099-12-07T11:00:00.000Z","archived":false,"model":null,"lead":{"agent":"space/engineer","role":"engineer","title":"Engineer","permission":"edit"},"mode":null,"effort":null,"queued":1,"delegations":[]}"""
+        const val TOPIC_SEVEN = """{"id":7,"title":"New","state":"working","summary":"","createdAt":"2026-12-08T00:00:00.000Z","lastActiveAt":"2026-12-08T00:00:00.000Z","archived":false,"lead":{"agent":"space/director","role":"director","title":"Director","permission":"ask"},"queued":0}"""
         const val TOPICS = """[$TOPIC_FOUR,{"id":5,"title":"Old","state":"done","summary":"Done.","createdAt":"2026-12-01T10:00:00.000Z","lastActiveAt":"2026-12-01T11:00:00.000Z","archived":false,"lead":{"agent":"space/director","role":"director","title":"Director","permission":"ask"},"queued":0}]"""
 
         fun list(topics: String) = """{"ok":true,"settings":{"topicDays":3,"notify":"default"},"channels":["default"],"topics":$topics,"sorting":0,"full":false,"director":{"model":null,"runtime":"claude"},"capabilities":{"claude":{"plan":true,"effort":true,"steer":true}}}"""

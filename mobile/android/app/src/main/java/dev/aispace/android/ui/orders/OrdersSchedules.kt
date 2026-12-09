@@ -202,7 +202,8 @@ private fun ScheduleRow(desk: OrdersDesk, s: ScheduleView, zone: String, act: (s
             TextAction(stringResource(R.string.orders_sched_runNow)) {
                 act {
                     val order = store.runNow(s.id)
-                    desk.store.refresh()
+                    // Its new topic: a list read already out does not have it.
+                    desk.store.noteChange()
                     order?.let { id -> desk.store.topicOfOrder(id)?.let { tp -> desk.push(OrdersScreen.Topic(tp.id)) } }
                 }
             }
