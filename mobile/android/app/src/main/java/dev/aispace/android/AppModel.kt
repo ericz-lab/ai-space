@@ -302,6 +302,7 @@ class AppModel(private val context: Context) {
     private val icons = HashMap<UUID, IconStore>()
     private val settings = HashMap<UUID, SettingsLoader>()
     private val chats = HashMap<String, ChatStore>()
+    private val agentStates = HashMap<UUID, dev.aispace.android.live.AgentStates>()
     private val omniboxes = HashMap<UUID, OmniboxStore>()
     private val terminals = HashMap<UUID, TerminalStore>()
     private val desktops = HashMap<UUID, DesktopStore>()
@@ -473,6 +474,10 @@ class AppModel(private val context: Context) {
 
     fun settings(connection: Connection): SettingsLoader =
         settings.getOrPut(connection.id) { SettingsLoader(loader(connection).api, scope) }
+
+    /** Each agent's working or waiting state for its tile's ring, per Space. */
+    fun agentStates(connection: Connection): dev.aispace.android.live.AgentStates =
+        agentStates.getOrPut(connection.id) { dev.aispace.android.live.AgentStates(loader(connection).api) }
 
     /** An agent's conversation, kept while the app runs so leaving the page does not lose it. */
     fun chat(connection: Connection, base: String): ChatStore =

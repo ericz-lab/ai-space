@@ -4,6 +4,7 @@ package dev.aispace.android.ui.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,7 +42,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -56,6 +59,7 @@ import dev.aispace.android.R
 import dev.aispace.android.core.CatalogueEntry
 import dev.aispace.android.core.Connection
 import dev.aispace.android.core.EntryKind
+import dev.aispace.android.core.ScreenOrder
 import dev.aispace.android.core.Screens
 import dev.aispace.android.live.CatalogueLoader
 import dev.aispace.android.live.IconImages
@@ -64,7 +68,6 @@ import dev.aispace.android.ui.common.EntryIcon
 import dev.aispace.android.ui.theme.AiTheme
 import dev.aispace.android.ui.theme.ThemeTokens
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 /**
  * One screen's entries as a list to drag into order and delete from. Tiles and widgets are two groups,
@@ -136,8 +139,9 @@ fun ScreenEditorSheet(
 }
 
 /**
- * A group of entries in their order on the screen. An entry is dragged by its handle; the rows between
- * where it was and where it is held make room for it, and letting go saves the new order.
+ * A group of entries in their order on the screen. An entry is dragged by its handle, or from anywhere
+ * on its row after a long press; the rows between where it was and where it is held make room for it,
+ * and letting go saves the new order. TalkBack moves it with Move up and Move down.
  */
 @Composable
 private fun EditorGroup(
@@ -154,15 +158,34 @@ private fun EditorGroup(
     var dragging by remember(keys) { mutableStateOf<Int?>(null) }
     var offset by remember(keys) { mutableFloatStateOf(0f) }
     val from = dragging
-    val target = from?.let { (it + (offset / rowPx).roundToInt()).coerceIn(0, keys.size - 1) }
+    val sizes = List(keys.size) { rowPx }
+    val target = from?.let { ScreenOrder.target(it, offset, sizes) }
     val moveUp = stringResource(R.string.home_move_up)
     val moveDown = stringResource(R.string.home_move_down)
     val remove = stringResource(R.string.home_remove)
+    val haptics = LocalHapticFeedback.current
 
     fun reorder(from: Int, to: Int) {
         if (from == to || to !in keys.indices) return
-        val order = keys.toMutableList().apply { add(to, removeAt(from)) }
-        move(keys, order)
+        move(keys, ScreenOrder.move(keys, from, to))
+    }
+
+    // One drag, from the handle at once or from anywhere on the row after a long press.
+    fun start(i: Int) {
+        dragging = i
+        offset = 0f
+    }
+    fun end() {
+        dragging?.let { reorder(it, ScreenOrder.target(it, offset, sizes)) }
+        dragging = null
+        offset = 0f
+    }
+    fun cancel() {
+        dragging = null
+        offset = 0f
+    }
+    fun drag(i: Int, dy: Float) {
+        offset = (offset + dy).coerceIn(-i * rowPx, (keys.size - 1 - i) * rowPx)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -189,6 +212,20 @@ private fun EditorGroup(
                             .background(if (lifted) t.solid else Color.Transparent, RoundedCornerShape(t.radiusSmall))
                             .fillMaxWidth()
                             .height(rowHeight)
+                            .pointerInput(entry.key, i, keys.size) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        start(i)
+                                    },
+                                    onDragEnd = { end() },
+                                    onDragCancel = { cancel() },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        drag(i, amount.y)
+                                    },
+                                )
+                            }
                             .semantics {
                                 customActions = listOfNotNull(
                                     if (i > 0) CustomAccessibilityAction(moveUp) { reorder(i, i - 1); true } else null,
@@ -225,26 +262,12 @@ private fun EditorGroup(
                                     .padding(10.dp)
                                     .pointerInput(entry.key, i, keys.size) {
                                         detectDragGestures(
-                                            onDragStart = {
-                                                dragging = i
-                                                offset = 0f
-                                            },
-                                            onDragEnd = {
-                                                val start = dragging
-                                                if (start != null) {
-                                                    val end = (start + (offset / rowPx).roundToInt()).coerceIn(0, keys.size - 1)
-                                                    reorder(start, end)
-                                                }
-                                                dragging = null
-                                                offset = 0f
-                                            },
-                                            onDragCancel = {
-                                                dragging = null
-                                                offset = 0f
-                                            },
+                                            onDragStart = { start(i) },
+                                            onDragEnd = { end() },
+                                            onDragCancel = { cancel() },
                                             onDrag = { change, amount ->
                                                 change.consume()
-                                                offset = (offset + amount.y).coerceIn(-i * rowPx, (keys.size - 1 - i) * rowPx)
+                                                drag(i, amount.y)
                                             },
                                         )
                                     },

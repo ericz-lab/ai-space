@@ -1,6 +1,17 @@
 package dev.aispace.android.ui.home
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import kotlin.math.min
+import dev.aispace.android.core.AgentRing
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -127,6 +138,49 @@ internal fun fallbackIcon(kind: EntryKind): ImageVector = when (kind) {
 }
 
 /**
+ * An agent's state around its avatar (src/web/styles.css `.tile.agent.working`): a luminous arc of the
+ * accent orbiting it while a turn runs, a still dashed amber ring while a turn waits on the person.
+ * Both are pulled toward the text so they stand off the page in every preset and mode; under the
+ * system's "remove animations" the arc stands still. Drawn behind the icon, 7 dp outside it, taking
+ * no layout.
+ */
+@Composable
+private fun AgentRingView(ring: AgentRing, modifier: Modifier) {
+    val t = AiTheme.tokens
+    val ringColor = lerp(t.accent, t.text, if (t.dark) 0.45f else 0.25f)
+    val waitColor = lerp(ThemeTokens.warning, t.text, if (t.dark) 0.3f else 0.5f)
+    val still = LocalContext.current.let { ctx ->
+        remember { android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    }
+    val angle = if (ring == AgentRing.working && !still) {
+        val spin = rememberInfiniteTransition(label = "orbit")
+        spin.animateFloat(0f, 360f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "angle").value
+    } else {
+        0f
+    }
+    Canvas(modifier.clearAndSetSemantics {}) {
+        val outset = 7.dp.toPx()
+        val stroke = if (ring == AgentRing.working) 2.5.dp.toPx() else 2.dp.toPx()
+        val d = min(size.width, size.height) + 2 * outset - stroke
+        val topLeft = Offset((size.width - d) / 2, (size.height - d) / 2)
+        if (ring == AgentRing.waiting) {
+            drawArc(
+                waitColor, 0f, 360f, useCenter = false, topLeft = topLeft, size = Size(d, d),
+                style = Stroke(stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))),
+            )
+        } else {
+            // A tail that fades in over 42% of the turn up to a bright head, as the panel's conic gradient.
+            rotate(angle) {
+                drawArc(
+                    Brush.sweepGradient(0f to Color.Transparent, 0.55f to Color.Transparent, 0.97f to ringColor, 1f to Color.Transparent, center = center),
+                    0f, 360f, useCenter = false, topLeft = topLeft, size = Size(d, d), style = Stroke(stroke, cap = StrokeCap.Round),
+                )
+            }
+        }
+    }
+}
+
+/**
  * An app or agent on Home or a screen: its icon (an app's a rounded square, an agent's a circle), its
  * name, and under it the peer it lives on or why it will not answer. Only what is wrong is marked.
  */
@@ -141,9 +195,16 @@ internal fun EntryTile(
     modifier: Modifier = Modifier,
     /** A count over the icon (the App Store's updates), with what it counts for TalkBack. */
     badge: Pair<Int, String>? = null,
+    /** An agent's state as a ring around its avatar (docs/panel.md#agent-state), also in its name. */
+    ring: AgentRing? = null,
 ) {
     val t = AiTheme.tokens
-    val title = entry.displayTitle()
+    val name = entry.displayTitle()
+    val title = when (ring) {
+        AgentRing.working -> stringResource(R.string.tile_agent_working, name)
+        AgentRing.waiting -> stringResource(R.string.tile_agent_waiting, name)
+        null -> name
+    }
     val note = tileNote(entry)
     val state = listOfNotNull(tileState(entry, note).takeIf { it.isNotEmpty() }, badge?.second).joinToString(", ")
     val dimmed = entry.reach == Reach.peerOffline || entry.reach == Reach.paused
@@ -168,6 +229,7 @@ internal fun EntryTile(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box {
+            if (ring != null) AgentRingView(ring, Modifier.matchParentSize())
             EntryIcon(
                 entry.icon, fallbackIcon(entry), icons,
                 modifier = Modifier.alpha(if (dimmed) 0.5f else 1f),
@@ -177,7 +239,7 @@ internal fun EntryTile(
             if (badge != null && badge.first > 0) CountBadge(badge.first, Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp))
         }
         Text(
-            title,
+            name,
             style = HomeType.caption.copy(shadow = edge),
             fontWeight = FontWeight.Medium,
             color = t.text,
