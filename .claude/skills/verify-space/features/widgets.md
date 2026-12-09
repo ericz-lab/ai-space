@@ -9,7 +9,7 @@ Apps' widget cards on a screen: block state cards, lists and embeds, with views,
 - block-card: hero plus rows, paging dots, trends, deltas, `src/web/WidgetBlocks.tsx`
 - embed-card: the app's page in a sandboxed iframe via `/api/widgets/:app/:name/embed?theme=&lang=`, `src/web/Tiles.tsx`
 - views-copy-actions: segmented views (kept per widget), copy buttons, write-back buttons and inputs, `src/web/widget-interact.ts`; `POST /api/widgets/:app/:name/action`
-- refresh: the as-of time is a button on a local card, `POST /api/widgets/:app/:name/refresh`, `src/web/Tiles.tsx`
+- refresh: the as-of time is a button on a local card, `POST /api/widgets/:app/:name/refresh`, `src/web/Tiles.tsx`; a failed local card has a Reload button beside its error that calls the same route (`WidgetError`)
 - widget-area: stepless rows, frames `{w, h}`, one column below 700 px, `src/web/WidgetArea.tsx`, `src/web/widget-layout.ts`
 - edit-layout: resize handles (width, row height, both), snapping, toolbar Align / Center / Split evenly / Reset, Undo for 8 s, unpin ✕, drag to reorder, `src/web/WidgetArea.tsx`; saved by `PUT /api/panel/layout` (`src/space/panel/layout.ts`)
 - library-previews: every widget as a live preview in the library with a size menu and Add, `src/web/Library.tsx`
