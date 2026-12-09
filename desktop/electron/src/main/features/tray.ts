@@ -4,7 +4,7 @@
  * "N working"), up to three running turns (each opens its conversation as the panel's chat page in a
  * tab) and up to four unread threads (each opens its link, else the Inbox's tab, and is marked read), the
  * Inbox (its tab) with its count; this computer's Space's status line (Settings at its section); then Quick
- * Chat with its shortcut, Open, Settings, Quit. The unread count
+ * Chat and Screenshot Order… with their shortcuts, Open, Settings, Quit. The unread count
  * of every Space stands beside the icon on macOS and in the tooltip; the icon carries a dot while an
  * agent works anywhere.
  */
@@ -19,7 +19,7 @@ import { trayModel } from "../tray-menu.ts";
 import { resolveUrl } from "../../core/url.ts";
 import { builtinPage } from "../../shared/open.ts";
 
-/** The accelerator Quick Chat published (src/main/features/quick-chat.ts), for the tray's label. */
+/** The accelerator Quick Chat (src/main/features/quick-chat.ts) or Quick Order (quick-order.ts) published, for the tray's label. */
 type QuickChatState = { accelerator?: string | null; registered?: boolean } | undefined;
 
 export const trayFeature: Feature = {
@@ -60,6 +60,7 @@ export const trayFeature: Feature = {
       },
       inbox: (id) => ctx.nav.perform(builtinPage("inbox"), id),
       quickChat: () => ctx.commands.run("quickChat.open"),
+      quickOrder: () => ctx.commands.run("quickOrder.open"),
       startLocal: () => ctx.commands.run("localSpace.start"),
       localSettings: () => ctx.nav.settings("local-space"),
       preferences: () => ctx.commands.run("preferences"),
@@ -73,7 +74,9 @@ export const trayFeature: Feature = {
         return;
       }
       const qc = ctx.state.get().features["quick-chat"] as QuickChatState;
-      const m = trayModel(ctx, qc ? (qc.accelerator && qc.registered ? { accelerator: qc.accelerator } : {}) : null, ctx.state.get().features["local-space"] as LocalSpaceView | undefined);
+      const qo = ctx.state.get().features["quick-order"] as QuickChatState;
+      const shortcutOf = (s: QuickChatState) => (s ? (s.accelerator && s.registered ? { accelerator: s.accelerator } : {}) : null);
+      const m = trayModel(ctx, shortcutOf(qc), ctx.state.get().features["local-space"] as LocalSpaceView | undefined, shortcutOf(qo));
       const key = JSON.stringify(m);
       if (key === last && tray.shown) return;
       last = key;

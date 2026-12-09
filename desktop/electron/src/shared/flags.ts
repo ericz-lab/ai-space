@@ -37,9 +37,13 @@
  *   --quick-chat           open Quick Chat (also given to the running client: a second start passes it on)
  *   --quick-chat-shot=<s>  with --screenshot: the picture is of Quick Chat, driven to a state first
  *                          (empty, typed, streaming, approval, picker)
+ *   --quick-order          take a screenshot and open Quick Order's box (also given to the running
+ *                          client: a second start passes it on)
+ *   --quick-order-shot=<s> with --screenshot: the picture is of Quick Order's box in a state (idle,
+ *                          denied, sending, kept, failed, no-orders; the stand-in screen, never the real one)
  *
  * Not developer flags: `--dictate` toggles voice input and `--note` a spoken note (features/voice.ts).
- * Asked alone, at the first launch or a second one, they and `--quick-chat` leave the main window as
+ * Asked alone, at the first launch or a second one, they, `--quick-chat` and `--quick-order` leave the main window as
  * it is (`windowless`).
  */
 import type { Platform } from "./platform.ts";
@@ -70,6 +74,8 @@ export type Flags = {
   note: boolean;
   quickChat: boolean;
   quickChatShot?: string;
+  quickOrder: boolean;
+  quickOrderShot?: string;
 };
 
 export function parseFlags(argv: readonly string[]): Flags {
@@ -114,16 +120,18 @@ export function parseFlags(argv: readonly string[]): Flags {
     note: has("note"),
     quickChat: has("quick-chat"),
     ...(/^[a-z-]{1,32}$/.test(value("quick-chat-shot") ?? "") ? { quickChatShot: value("quick-chat-shot") } : {}),
+    quickOrder: has("quick-order"),
+    ...(/^[a-z-]{1,32}$/.test(value("quick-order-shot") ?? "") ? { quickOrderShot: value("quick-order-shot") } : {}),
   };
 }
 
 /**
  * A launch that asks only for what has a window of its own or none, `--dictate` (voice input),
- * `--note` (a spoken note) or `--quick-chat`, with no `aispace://` link, `--route` or `--open` beside it: it shows no main
+ * `--note` (a spoken note), `--quick-chat` or `--quick-order`, with no `aispace://` link, `--route` or `--open` beside it: it shows no main
  * window (at the first launch the window is made hidden), so dictated words go into the app in
- * front and Quick Chat opens alone.
+ * front and Quick Chat and Quick Order open alone.
  */
 export function windowless(argv: readonly string[]): boolean {
   const f = parseFlags(argv);
-  return (f.dictate || f.note || f.quickChat) && !f.route && !f.open && !argv.some((a) => /^aispace:/i.test(a));
+  return (f.dictate || f.note || f.quickChat || f.quickOrder) && !f.route && !f.open && !argv.some((a) => /^aispace:/i.test(a));
 }

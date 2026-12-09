@@ -19,6 +19,9 @@
  *   voice-overlay.cjs, renderer/voice/
  *                             the voice overlay's bridge and page (src/preload/voice-overlay.ts,
  *                             src/renderer/voice/), loaded from disk in a session of its own
+ *   quick-order-preload.cjs, renderer/quick-order/
+ *                             Quick Order's box: its bridge and page (src/preload/quick-order.ts,
+ *                             src/renderer/quick-order/), loaded from disk in a session of its own
  *
  * The panel's files import react, react-dom, @xterm and croner from the repository's root; this folder has
  * its own node_modules, so those names resolve here (one React for the whole bundle). The version
@@ -76,6 +79,10 @@ export async function buildElectron(opts: { minify?: boolean } = {}): Promise<st
   await rename(DIST, "voice-overlay.js", "voice-overlay.cjs");
   await bundle(join(src, "renderer", "voice", "overlay.tsx"), join(DIST, "renderer", "voice"), "overlay", { ...o, target: "browser", format: "iife" });
   await cp(join(src, "renderer", "voice", "overlay.html"), join(DIST, "renderer", "voice", "overlay.html"));
+  await bundle(join(src, "preload", "quick-order.ts"), DIST, "quick-order-preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
+  await rename(DIST, "quick-order-preload.js", "quick-order-preload.cjs");
+  await bundle(join(src, "renderer", "quick-order", "index.tsx"), join(DIST, "renderer", "quick-order"), "index", { ...o, target: "browser", format: "iife" });
+  await cp(join(src, "renderer", "quick-order", "index.html"), join(DIST, "renderer", "quick-order", "index.html"));
   await bundle(join(src, "preload", "quick-chat.ts"), DIST, "quick-chat-preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
   await rename(DIST, "quick-chat-preload.js", "quick-chat-preload.cjs");
   await bundle(join(src, "renderer", "shell", "index.tsx"), shell, "shell", { ...o, target: "browser", format: "esm" });
