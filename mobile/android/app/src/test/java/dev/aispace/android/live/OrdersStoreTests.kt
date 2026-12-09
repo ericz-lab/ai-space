@@ -32,7 +32,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
-import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 /** The Orders desk's stores against a scripted Space: the list, the team, every change, the followed runs, schedules. */
@@ -41,8 +40,8 @@ class OrdersStoreTests {
     private lateinit var server: MockWebServer
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
     private val answers = ConcurrentHashMap<String, (RecordedRequest) -> MockResponse>()
-    private val paths: MutableList<String> = Collections.synchronizedList(ArrayList())
-    private val bodies: MutableList<String> = Collections.synchronizedList(ArrayList())
+    private val paths: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
+    private val bodies: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
 
     @Before fun start() {
         server = MockWebServer()

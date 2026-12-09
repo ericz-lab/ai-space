@@ -30,7 +30,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ConcurrentHashMap
 
 /** The store against a scripted Space: the status, the passphrase, a session's ticket and socket, leaving. */
@@ -41,10 +41,12 @@ class DesktopStoreTests {
 
     /** Answers by method and path; the socket's upgrade on its own. */
     private val answers = ConcurrentHashMap<String, () -> MockResponse>()
-    private val requests: MutableList<RecordedRequest> = Collections.synchronizedList(ArrayList())
+    // Copy-on-write: the checks iterate them while the server's threads add to them (a synchronized
+    // list's iterator is not, and its ConcurrentModificationException read as a timeout: the flake).
+    private val requests: MutableList<RecordedRequest> = CopyOnWriteArrayList()
 
     /** What the viewer sent on the socket, as text. */
-    private val sent: MutableList<String> = Collections.synchronizedList(ArrayList())
+    private val sent: MutableList<String> = CopyOnWriteArrayList()
 
     @Before fun start() {
         server = MockWebServer()
@@ -68,7 +70,7 @@ class DesktopStoreTests {
     private suspend fun until(what: String, ms: Long = 4000, ok: () -> Boolean) {
         try {
             withTimeout(ms) { while (!ok()) delay(10) }
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
             throw AssertionError("timed out waiting for $what (requests ${requests.map { "${it.method} ${it.path}" }}, sent $sent)")
         }
     }
