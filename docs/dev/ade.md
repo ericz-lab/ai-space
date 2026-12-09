@@ -199,6 +199,13 @@ file, line and hunk (a steer while it runs, an order otherwise).
 timer while open; the topic shows it; "Send failing checks to the agent" and "Send review
 comments to the agent" write the message; `space/worktree.pr` events for the scheduler. Merging
 stays with the Engineer's rule 6.
+*Built* as [worktrees.md](../worktrees.md#pull-requests) describes: columns `pr_number`, `pr_url`,
+`pr_state`, `pr_title`, three check counts, `pr_checked_at`, `pr_lookup`, `pr_error`; `POST
+/api/worktrees/:id/pr/refresh` and `…/pr/send`; `space worktree pr <id> [--send checks|comments]`;
+the PR chip; failing and merged notifications with the topic as reply target; the sweep's `merged`
+from the PR's state. Changed from the plan: the Engineer's rule 7 keeps the worktree until the pull
+request is merged or closed (it removed it once the PR was open, which would have ended the
+following), and a send is an order `via: pr`.
 
 **8. Orders from issues** (`src/space/orders/`). `space orders from-issue <url>` and a panel entry
 open a topic from a GitHub issue (title, body, comments, link kept on the topic); a scheduler
