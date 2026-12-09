@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The few words the phone's Orders page needs beyond the panel's (strings_orders.xml): its own controls and checks. -->
+<resources>
+    <string name="orders_phone_refused">Only the Space\'s owner can change this.</string>
+    <string name="orders_phone_bad_time">Use HH:MM, like 09:00.</string>
+    <string name="orders_phone_bad_date">Use a real date, YYYY-MM-DD.</string>
+    <string name="orders_phone_date">Date</string>
+    <string name="orders_phone_more">More</string>
+    <string name="orders_phone_no_turn">No turn is running.</string>
+    <string name="orders_phone_by">by %1$s</string>
+</resources>

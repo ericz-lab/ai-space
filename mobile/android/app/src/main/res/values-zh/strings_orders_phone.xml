@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 手机版口谕页面在面板文字（strings_orders.xml）之外需要的少量文字。 -->
+<resources>
+    <string name="orders_phone_refused">只有这个 Space 的所有者可以修改。</string>
+    <string name="orders_phone_bad_time">请用 HH:MM 格式，例如 09:00。</string>
+    <string name="orders_phone_bad_date">请填一个真实的日期，格式 YYYY-MM-DD。</string>
+    <string name="orders_phone_date">日期</string>
+    <string name="orders_phone_more">更多</string>
+    <string name="orders_phone_no_turn">没有正在进行的一轮。</string>
+    <string name="orders_phone_by">由 %1$s</string>
+</resources>

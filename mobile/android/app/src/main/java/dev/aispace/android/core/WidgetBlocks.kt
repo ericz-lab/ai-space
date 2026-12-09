@@ -87,6 +87,10 @@ data class WidgetBlock(
     val zones: List<Zone>? = null,
     val time: String? = null,
     val tanks: List<Tank>? = null,
+    /** Text the block's copy control puts on the clipboard (1 to 8000 characters). */
+    val copy: String? = null,
+    /** The block's write-back control: a `check` or a `button`. */
+    val action: WidgetAction? = null,
 ) {
     enum class Kind { metric, trend, progress, gauge, status, tanks }
 
@@ -213,6 +217,8 @@ data class WidgetBlock(
                 zones = Json.all(o.arr("zones"), Zone),
                 time = o.str("time"),
                 tanks = Json.all(o.arr("tanks"), Tank),
+                copy = o.str("copy")?.takeIf { it.isNotEmpty() && it.length <= WidgetAction.MAX_COPY },
+                action = o.obj("action")?.let { WidgetAction.from(it) }?.takeIf { it.kind.onBlock },
             )
         }
     }
@@ -293,22 +299,5 @@ object BlockFormat {
         if (a >= 1e6) return v / 1e6 to "M"
         if (a >= 1e3) return v / 1e3 to "K"
         return v to ""
-    }
-}
-
-object WidgetLayout {
-    /** Compact rows beside the hero, per card size (ROWS in WidgetBlocks.tsx). */
-    fun rows(size: String?): Int = when (size) {
-        "2x1" -> 4
-        "1x2" -> 6
-        "2x2" -> 10
-        else -> 2
-    }
-
-    /** Whether the payload is older than the app said it stays true. */
-    fun isOutdated(asOf: String?, staleAfterMs: Double?, now: Instant = Instant.now()): Boolean {
-        if (asOf == null || staleAfterMs == null || staleAfterMs <= 0) return false
-        val date = ISO8601.parse(asOf) ?: return false
-        return Duration.between(date, now).toMillis().toDouble() > staleAfterMs
     }
 }

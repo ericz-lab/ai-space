@@ -521,7 +521,7 @@ private struct ChatCardProgress: View {
         }
         .frame(height: 3)
         .accessibilityElement()
-        .accessibilityValue(Text(verbatim: "\(Int((value * 100).rounded()))%"))
+        .accessibilityValue(Text(verbatim: "\(Int(host: min(1, max(0, value)) * 100))%"))
     }
 }
 

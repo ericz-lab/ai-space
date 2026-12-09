@@ -20,12 +20,30 @@ import WebKit
 ///                      server draws off screen first (see LayerAudit)
 ///   AISPACE_SEARCH     the search text on Home
 ///   AISPACE_CHAT_SEND  with AISPACE_HUB=chat:<agent key>: this message is sent three seconds after launch
+///   AISPACE_CHAT_SCRIPT, AISPACE_ORDERS_SCRIPT, AISPACE_DELEGATION_STOP: a scripted walk (DebugScript.swift)
 ///   AISPACE_CHAT_OPEN  with AISPACE_HUB=chat:<agent key>: this stored session (its sid) is opened three seconds after launch
 ///   AISPACE_HUB        a page of the Space over the tabs: inbox | tasks | modelUsage | appUsage |
 ///                      appModels | events | packages | terminal | chat, or chat:<agent key> for one agent
 ///   AISPACE_TERMINAL_RUN with AISPACE_HUB=terminal: a shell opens on the Space's own machine three seconds
 ///                      after launch (on the peer AISPACE_TERMINAL_PEER names, when set) and this line
 ///                      is typed into it two seconds later
+///   AISPACE_DESKTOP_CONNECT with AISPACE_HUB=desktop: a session opens on this machine (by name) three
+///                      seconds after launch; AISPACE_DESKTOP_POINTER touch | trackpad, AISPACE_DESKTOP_STATS 1
+///                      set that machine's remembered choices first, AISPACE_DESKTOP_KEYBOARD 1 raises the keyboard
+///   AISPACE_STORE_TAB  with AISPACE_HUB=store: discover | installed | updates; AISPACE_STORE_QUERY its search,
+///                      AISPACE_STORE_BATCH 1 turns Batch Install on, AISPACE_STORE_DETAIL an app's details,
+///                      AISPACE_STORE_INSTALL an app installed (with its source) three seconds after launch,
+///                      AISPACE_STORE_TRUST 1 answering yes to an untrusted publisher on the way
+///   AISPACE_ORDERS_VIEW with AISPACE_HUB=orders: topics | board | scheduled | settings | new, the view
+///                      it opens on; AISPACE_ORDERS_ARCHIVED 1 the archive; AISPACE_ORDERS_TOPIC a topic (by id)
+///                      pushed, AISPACE_ORDERS_DELEGATION one of its delegations over it, AISPACE_ORDERS_RAIL 1
+///                      its rail; AISPACE_ORDERS_TEXT words put in the box; AISPACE_ORDERS_SCHEDULE words read
+///                      as a schedule three seconds after launch (the proposal, or the form)
+///   AISPACE_SHORTCUTS_ACTION with AISPACE_HUB=shortcuts: this action's form opens (by catalogue key),
+///                      AISPACE_SHORTCUTS_RUN 1 opens the newest recent run's card instead
+///   AISPACE_COMMAND    the text of universal search on the first screen
+///   AISPACE_ADD_APP    new | link: the add-app dialog over the first screen
+///   AISPACE_UNINSTALL  an app's catalogue ref: its tile's uninstall comes up; AISPACE_UNINSTALL_RUN 1 confirms it
 ///   AISPACE_OPEN_URL   an aispace:// link, handled as if another app had opened it
 ///   AISPACE_SETTINGS_SECTION a section of Settings (general … account) pushed on its page,
 ///                      AISPACE_SETTINGS_PAGE a page of the Space (tasks, appModels, …) pushed after it
@@ -42,6 +60,74 @@ import WebKit
 ///   AISPACE_SNAPSHOT   write a PNG of the window there after AISPACE_SNAPSHOT_DELAY seconds, then quit
 enum DebugLaunch {
     @MainActor private static var applied = false
+
+    /// The App Store's switches: its tab, search, Batch Install, an app's details, an install.
+    @MainActor private static func applyStore(_ env: [String: String], to model: AppModel) {
+        guard let c = model.selected else { return }
+        let store = model.appStore(for: c)
+        if let tab = env["AISPACE_STORE_TAB"].flatMap(StoreTab.init(rawValue:)) { store.tab = tab }
+        if let q = env["AISPACE_STORE_QUERY"] { store.query = q }
+        if let app = env["AISPACE_STORE_DETAIL"] { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { store.detail = app } }
+        if env["AISPACE_STORE_BATCH"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                store.selecting = true
+                if let first = store.view?.apps.first(where: { $0.state == .available }) { store.picked = [first.name] }
+            }
+        }
+        if let app = env["AISPACE_STORE_INSTALL"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Task { await store.install(app, StoreRequest(withSource: true)) } }
+            if env["AISPACE_STORE_TRUST"] == "1" {
+                func answer(tries: Int) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        if store.askTrust != nil { store.answer(true) } else if tries < 240 { answer(tries: tries + 1) }
+                    }
+                }
+                answer(tries: 0)
+            }
+        }
+    }
+
+    /// What the Orders page opens on at launch.
+    @MainActor private static func applyOrders(_ env: [String: String], to model: AppModel) {
+        guard let c = model.selected else { return }
+        let store = model.orders(for: c)
+        if env["AISPACE_ORDERS_ARCHIVED"] == "1" { store.archived = true }
+        switch env["AISPACE_ORDERS_VIEW"] {
+        case "board": store.page = .board
+        case "scheduled": store.page = .scheduled
+        case "settings": store.path = [.settings]
+        case "new": store.path = [.newOrder]
+        default: break
+        }
+        if let topic = env["AISPACE_ORDERS_TOPIC"].flatMap(Int.init) {
+            store.path = [.topic(topic)]
+            if let d = env["AISPACE_ORDERS_DELEGATION"].flatMap(Int.init) { store.path.append(.delegation(topic: topic, delegation: d)) }
+            if env["AISPACE_ORDERS_RAIL"] == "1" { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { store.showRail = true } }
+        }
+        if let text = env["AISPACE_ORDERS_TEXT"] {
+            let topic = env["AISPACE_ORDERS_TOPIC"].flatMap(Int.init)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { store.setText(text, topic.flatMap(store.topic)) }
+        }
+        if let script = env["AISPACE_ORDERS_SCRIPT"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Task { await DebugScript.orders(script, store) } }
+        }
+        if let words = env["AISPACE_ORDERS_SCHEDULE"] {
+            store.page = .scheduled
+            store.scheduleWords = words
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Task { await store.propose() } }
+        }
+    }
+
+    /// What a page of the Space reads at launch, for the Shortcuts page: which form or card opens.
+    @MainActor static func applyShortcuts(to store: ShortcutsStore) {
+        let env = ProcessInfo.processInfo.environment
+        guard env["AISPACE_HUB"] == "shortcuts", store.selected == nil, store.openRun == nil else { return }
+        if let key = env["AISPACE_SHORTCUTS_ACTION"] { store.selected = key }
+        if env["AISPACE_SHORTCUTS_RUN"] == "1" { store.openRun = store.runs.first?.id }
+    }
+
+    /// Universal search's text on the first screen.
+    static var command: String? { ProcessInfo.processInfo.environment["AISPACE_COMMAND"] }
 
     @MainActor static func apply(to model: AppModel) {
         guard !applied else { return }
@@ -71,6 +157,13 @@ enum DebugLaunch {
                 chat.send()
             }
         }
+        if let script = env["AISPACE_CHAT_SCRIPT"], let key = env["AISPACE_HUB"].flatMap({ $0.hasPrefix("chat:") ? String($0.dropFirst(5)) : nil }) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                guard let c = model.selected, let agent = model.loader(for: c).catalogue?.agent(key),
+                      let base = ChatRoute.base(ref: agent.ref, peer: agent.peer) else { return }
+                Task { await DebugScript.chat(script, model.chat(for: c, base: base)) }
+            }
+        }
         if let sid = env["AISPACE_CHAT_OPEN"], let key = env["AISPACE_HUB"].flatMap({ $0.hasPrefix("chat:") ? String($0.dropFirst(5)) : nil }) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                 guard let c = model.selected, let agent = model.loader(for: c).catalogue?.agent(key),
@@ -93,9 +186,55 @@ enum DebugLaunch {
             }
             open(tries: 0)
         }
+        if let name = env["AISPACE_DESKTOP_CONNECT"], env["AISPACE_HUB"] == "desktop" {
+            func open(tries: Int) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + (tries == 0 ? 3 : 1)) {
+                    guard let c = model.selected else { return }
+                    let desktop = model.desktop(for: c)
+                    guard desktop.view(name) != nil else {
+                        return tries < 10 ? open(tries: tries + 1) : NSLog("ai-space: no such desktop machine")
+                    }
+                    desktop.editPrefs(name) { p in
+                        if let m = env["AISPACE_DESKTOP_POINTER"].flatMap(DesktopPointerMode.init(rawValue:)) { p.pointer = m }
+                        if env["AISPACE_DESKTOP_STATS"] == "1" { p.stats = true }
+                    }
+                    Task {
+                        await desktop.connect(name)
+                        if env["AISPACE_DESKTOP_KEYBOARD"] == "1" {
+                            try? await Task.sleep(nanoseconds: 2_000_000_000)
+                            desktop.keyboardUp = true
+                        }
+                    }
+                }
+            }
+            open(tries: 0)
+        }
+        if env["AISPACE_HUB"] == "store" { applyStore(env, to: model) }
+        if env["AISPACE_HUB"] == "orders" { applyOrders(env, to: model) }
+        if let mode = env["AISPACE_ADD_APP"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                guard let c = model.selected else { return }
+                model.addApp(to: model.screens.screens(c.id).first?.id ?? Screens.home, in: c)
+                model.addingApp?.mode = mode == "link" ? .link : .new
+            }
+        }
+        if let ref = env["AISPACE_UNINSTALL"] {
+            func open(tries: Int) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    guard let c = model.selected, let entry = model.loader(for: c).catalogue?.apps.first(where: { $0.ref == ref }) else {
+                        return tries < 10 ? open(tries: tries + 1) : NSLog("ai-space: no such app to uninstall")
+                    }
+                    model.uninstall(entry, in: c)
+                    if env["AISPACE_UNINSTALL_RUN"] == "1", let job = model.uninstalling {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { Task { if await job.run() { model.uninstalled(in: c) } } }
+                    }
+                }
+            }
+            open(tries: 0)
+        }
         if let hub = env["AISPACE_HUB"] {
             let pages: [String: HubPage] = ["inbox": .inbox, "tasks": .tasks, "modelUsage": .modelUsage, "appUsage": .appUsage,
-                                            "appModels": .appModels, "events": .events, "packages": .packages, "terminal": .terminal, "chat": .chat(agent: nil)]
+                                            "appModels": .appModels, "events": .events, "packages": .packages, "terminal": .terminal, "desktop": .desktop, "store": .store, "shortcuts": .shortcuts, "orders": .orders, "chat": .chat(agent: nil)]
             model.hubPage = hub.hasPrefix("chat:") ? .chat(agent: String(hub.dropFirst(5))) : pages[hub]
         }
         switch env["AISPACE_TAB"] {
@@ -158,7 +297,7 @@ enum DebugLaunch {
         guard path.isEmpty, let section = env["AISPACE_SETTINGS_SECTION"].flatMap(SettingsSection.init(rawValue:)) else { return }
         path.append(section)
         let pages: [String: HubPage] = ["inbox": .inbox, "tasks": .tasks, "modelUsage": .modelUsage, "appUsage": .appUsage,
-                                        "appModels": .appModels, "events": .events, "packages": .packages, "terminal": .terminal, "chat": .chat(agent: nil)]
+                                        "appModels": .appModels, "events": .events, "packages": .packages, "terminal": .terminal, "desktop": .desktop, "store": .store, "shortcuts": .shortcuts, "orders": .orders, "chat": .chat(agent: nil)]
         if let page = env["AISPACE_SETTINGS_PAGE"].flatMap({ pages[$0] }) { path.append(page) }
     }
 

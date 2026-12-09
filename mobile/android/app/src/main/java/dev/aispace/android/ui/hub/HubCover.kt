@@ -91,6 +91,7 @@ import dev.aispace.android.live.HubText
 import dev.aispace.android.live.IconImages
 import dev.aispace.android.live.IconStore
 import dev.aispace.android.ui.common.EntryIcon
+import dev.aispace.android.ui.desktop.DesktopPage
 import dev.aispace.android.ui.terminal.TerminalPage
 import dev.aispace.android.ui.theme.AiTheme
 import dev.aispace.android.ui.theme.Sheet
@@ -106,7 +107,7 @@ import java.util.Locale
 
 /**
  * A page of the Space drawn by the app from the Space's own routes, over the tabs: what the web
- * panel keeps under Settings, the inbox, the chat and the terminal. It sits in a cover, outside
+ * panel keeps under Settings, the inbox, the chat, the terminal, Remote Desktop, the App Store, Shortcuts and Orders. It sits in a cover, outside
  * the pager, with its own back stack so its rows can lead further in; the system's back pops that
  * stack, then closes the cover through [onClose].
  */
@@ -118,7 +119,7 @@ fun HubCover(model: AppModel, connection: Connection, page: HubPage, loader: Cat
     BackHandler { nav.back() }
     // The chat and the pages the panel keeps inside its settings sit on the same translucent sheet;
     // the inbox and the terminal are panels of their own, on the ground.
-    val sheet = page != HubPage.Inbox && page != HubPage.Terminal
+    val sheet = page != HubPage.Inbox && page != HubPage.Terminal && page != HubPage.Desktop && page !is HubPage.Store && page != HubPage.Shortcuts && page !is HubPage.Orders
     CompositionLocalProvider(LocalHubNav provides nav, LocalOnSheet provides sheet) {
         Box(Modifier.fillMaxSize().then(if (sheet) Modifier else Modifier.background(AiTheme.tokens.ground))) {
             if (sheet) Sheet(artwork)
@@ -136,7 +137,12 @@ fun HubCover(model: AppModel, connection: Connection, page: HubPage, loader: Cat
                 HubPage.Packages -> PackagesPage(model, connection, api)
                 HubPage.Feedback -> FeedbackPage(model, connection, api)
                 HubPage.MachineClis -> MachineClisPage(api)
+                HubPage.Gateway -> GatewayPage(api)
                 HubPage.Terminal -> TerminalPage(model.terminal(connection))
+                HubPage.Desktop -> DesktopPage(model.desktop(connection))
+                is HubPage.Store -> StorePage(model, connection, loader, icons, page.app)
+                HubPage.Shortcuts -> ShortcutsPage(model, connection, api)
+                is HubPage.Orders -> dev.aispace.android.ui.orders.OrdersPage(model, connection, api, page.open)
                 is HubPage.Chat -> {
                     val catalogue by loader.catalogue.collectAsState()
                     val shown = page.agent?.let { key -> AgentChat(model, connection, catalogue, key, icons) { model.hubPage = HubPage.Chat(it.key) } }
@@ -151,11 +157,17 @@ fun HubCover(model: AppModel, connection: Connection, page: HubPage, loader: Cat
 
 /** Where a row of a page leads, inside the cover. */
 internal sealed class HubDest {
-    data class Task(val id: String) : HubDest()
+    data class Task(val id: String, val peer: String? = null) : HubDest()
     data class Event(val event: SpaceEvent) : HubDest()
     data object Capabilities : HubDest()
     data class Inbox(val item: InboxThread) : HubDest()
     data class Agent(val key: String) : HubDest()
+    /** A delegation opened from the chat of the agent [agentKey]. */
+    data class Delegation(val agentKey: String, val id: Long) : HubDest()
+    /** An app's details in the App Store. */
+    data class StoreApp(val name: String) : HubDest()
+    /** A page of Settings → Gateway. */
+    data class Gateway(val screen: GatewayScreen) : HubDest()
 }
 
 /** The cover's back stack; empty is the page itself. */

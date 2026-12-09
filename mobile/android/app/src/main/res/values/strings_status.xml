@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Settings › Status: the web panel's own words (src/web/messages.ts settings.*, mesh.*, runtimes.*, speech.*, services.*, failure.*). -->
+<resources>
+    <string name="status_uptime">Running for %1$s · %2$s in all since %3$s</string>
+    <string name="status_all_ok">all ok</string>
+    <plurals name="status_issues">
+        <item quantity="one">%1$d issue</item>
+        <item quantity="other">%1$d issues</item>
+    </plurals>
+    <plurals name="status_count_services">
+        <item quantity="one">%1$d service</item>
+        <item quantity="other">%1$d services</item>
+    </plurals>
+    <plurals name="status_count_backups">
+        <item quantity="one">%1$d backup</item>
+        <item quantity="other">%1$d backups</item>
+    </plurals>
+    <plurals name="status_count_peers">
+        <item quantity="one">%1$d peer</item>
+        <item quantity="other">%1$d peers</item>
+    </plurals>
+    <plurals name="status_count_mesh">
+        <item quantity="one">%1$d mesh node</item>
+        <item quantity="other">%1$d mesh nodes</item>
+    </plurals>
+    <plurals name="status_count_runtimes">
+        <item quantity="one">%1$d runtime</item>
+        <item quantity="other">%1$d runtimes</item>
+    </plurals>
+    <plurals name="status_count_speech">
+        <item quantity="one">%1$d speech provider</item>
+        <item quantity="other">%1$d speech providers</item>
+    </plurals>
+    <string name="status_up">up</string>
+
+    <string name="status_peer_legacy">legacy</string>
+    <string name="status_via_mesh">over the mesh</string>
+    <string name="status_via_mesh_direct">over the mesh, direct</string>
+    <string name="status_via_mesh_relay">over the mesh, relayed</string>
+    <string name="status_via_fallback">on the fallback, %1$s</string>
+
+    <string name="status_mesh">Mesh</string>
+    <string name="status_mesh_self">this machine</string>
+    <string name="status_mesh_direct">direct</string>
+    <string name="status_mesh_relay">relayed</string>
+    <string name="status_mesh_idle">idle</string>
+    <string name="status_mesh_offline">offline</string>
+
+    <string name="status_runtimes">Runtimes by machine</string>
+    <string name="status_this_machine">this machine</string>
+    <string name="status_ready">ready</string>
+    <string name="status_unreachable">unreachable</string>
+    <string name="status_not_installed">not installed</string>
+    <string name="status_not_signed_in">not signed in</string>
+    <string name="status_limited">limited</string>
+    <string name="status_probe_timed_out">status check timed out</string>
+    <string name="status_unchecked">not checked</string>
+    <string name="status_unused">not in use</string>
+    <string name="status_last_ok">last answer %1$s</string>
+    <string name="status_last_error_kind">last error: %1$s</string>
+    <string name="status_fallback">Fallback: %1$s</string>
+    <string name="status_serves">Offered to other spaces: %1$s</string>
+    <string name="status_failure_credit">out of credit</string>
+    <string name="status_failure_quota">quota used up</string>
+    <string name="status_failure_rate">rate limited</string>
+    <string name="status_failure_auth">sign-in refused</string>
+    <string name="status_failure_transport">connection failing</string>
+    <string name="status_failure_other">other error</string>
+
+    <string name="status_speech">Speech</string>
+    <string name="status_speech_off">off</string>
+    <string name="status_speech_not_found">not found</string>
+    <string name="status_speech_self_hosted">self-hosted</string>
+    <string name="status_speech_api">API</string>
+    <string name="status_speech_roles">used for: %1$s</string>
+    <string name="status_speech_defaults">Default: %1$s</string>
+    <string name="status_speech_usage">Last 24 h: %1$s calls · %2$s min of audio · %3$s characters · %4$s</string>
+    <string name="status_unpriced">unpriced</string>
+    <string name="status_plus_unpriced">+ %1$d unpriced</string>
+    <string name="status_speech_config_error">The speech configuration has an error, so speech calls answer 503: %1$s</string>
+
+    <string name="status_service_unit_problem">unit problem</string>
+    <string name="status_service_start">Start</string>
+    <string name="status_service_stop">Stop until the next sync</string>
+    <string name="status_service_stop_short">Stop</string>
+    <string name="status_service_restart">Restart</string>
+    <string name="status_service_by_space">run by ai-space</string>
+    <string name="status_service_by_operator">run by the operator\'s unit</string>
+</resources>

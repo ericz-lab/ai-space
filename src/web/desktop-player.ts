@@ -1,4 +1,4 @@
-import { KIND_PICTURE, KIND_VIDEO, type HostMessage, type Quality, type SourceRef, type ViewerMessage, codecFromAnnexB, decodeFrame } from "../space/desktop/protocol.ts";
+import { KIND_PICTURE, KIND_VIDEO, type HostMessage, type Quality, Reassembler, type SourceRef, type ViewerMessage, codecFromAnnexB, decodeFrame } from "../space/desktop/protocol.ts";
 import { type CursorShape, clipText, cursorBox, mapKeyCode } from "./desktop-rules.ts";
 
 /**
@@ -13,6 +13,14 @@ import { type CursorShape, clipText, cursorBox, mapKeyCode } from "./desktop-rul
  * The scale is the page's business (CSS on the canvas): the canvas's box is the drawn picture, so
  * fractions of its bounding rect are right at any size. Input stops when the host is view-only or
  * the viewer asked for it locally (`setViewOnly`).
+ *
+ * The UDP path (docs/desktop.md#the-udp-path): when the host offers it, the player opens a WebRTC data
+ * channel to the host (ordered, each message given up after UDP_LIFETIME_MS), offers it on the socket and
+ * takes the host's answer. The host says with `via` which path carries the frames; frames come in chunks on
+ * the channel, and a frame that never arrived whole on it is a broken chain for video (a keyframe is asked
+ * for). Acknowledgements go back on the path the frames came on. The socket stays the fallback: the host
+ * moves the frames back to it by itself, and a frame older than the last one drawn is dropped. Cursor
+ * messages stay on the socket.
  *
  * The cursor (docs/desktop.md#the-cursor): a host whose `ready` says `cursor` is asked to leave the
  * pointer out of the picture and send its shape and position. The shape becomes the canvas's CSS cursor
@@ -70,11 +78,21 @@ export type PlayerInfo = {
   answered?: boolean;
   /** The viewer closed it (`close()`): not a drop. */
   left?: boolean;
+  /** What carries the frames: the socket, or the UDP path; `viaReason` why the UDP path is not used. */
+  via?: "ws" | "udp";
+  viaReason?: string;
+  /** The UDP path's pair of addresses, once connected ("192.168.1.9:53120 ⇄ 192.168.1.5:61234"). */
+  udpRoute?: string;
   /** The host leaves the pointer out of the picture and sends its shape and position. */
   cursor?: boolean;
   /** The host's pointer shape now, once it sent one. */
   shape?: CursorShape;
 };
+
+/** How long the data channel keeps trying to deliver a message before giving it up. */
+const UDP_LIFETIME_MS = 300;
+/** How long the player waits for its own candidates before it offers what it has. */
+const GATHER_MS = 1500;
 
 /** A position the host reports less than this after the viewer's own pointer message is taken as old news. */
 const STALE_AFTER_LOCAL_MS = 250;
@@ -103,6 +121,11 @@ export class DesktopPlayer {
   /** The source changed: the next keyframe sets the decoder up afresh, whatever its codec string. */
   private reconfigure = false;
   private notices = 0;
+  private pc: RTCPeerConnection | undefined;
+  private dc: RTCDataChannel | undefined;
+  private chunks = new Reassembler();
+  /** The newest frame number seen on either path: an older one (still on its way on the path left) is dropped. */
+  private newest = 0;
   /** Cursor images by the host's id: each comes once. */
   private shapes = new Map<string, { url: string; imageWidth: number; imageHeight: number }>();
   /** Where the host's pointer is: reported by the host, or put there by this viewer (`own`). */
@@ -209,6 +232,13 @@ export class DesktopPlayer {
   private dispose(): void {
     for (const off of this.detach) off();
     this.detach = [];
+    try {
+      this.pc?.close();
+    } catch {
+      /* closed */
+    }
+    this.pc = undefined;
+    this.dc = undefined;
     if (this.cursorEl) this.cursorEl.style.display = "none";
     cancelAnimationFrame(this.raf);
     try {
@@ -245,6 +275,8 @@ export class DesktopPlayer {
         ...(m.sourceWidth && m.sourceHeight ? { sourceWidth: m.sourceWidth, sourceHeight: m.sourceHeight } : {}),
         ...(typeof m.window === "number" ? { source: { window: m.window } } : typeof m.display === "number" ? { source: { display: m.display } } : {}),
       });
+      this.update({ via: "ws" });
+      if (m.udp) void this.offerUdp(m.udp.iceServers);
       // The host can leave its pointer out of the picture: this viewer draws it.
       if (m.cursor === true) {
         this.update({ cursor: true });
@@ -267,6 +299,12 @@ export class DesktopPlayer {
         ...(m.sourceWidth && m.sourceHeight ? { sourceWidth: m.sourceWidth, sourceHeight: m.sourceHeight } : {}),
         ...(m.reason ? { notice: { kind: "source", reason: m.reason, n: ++this.notices } } : {}),
       });
+    } else if (m.type === "rtc") {
+      this.pc?.setRemoteDescription({ type: "answer", sdp: m.sdp }).catch(() => {});
+    } else if (m.type === "via") {
+      // The host moved the frames: video restarts from the keyframe the host sends next.
+      if (m.via === "udp") void this.readRoute();
+      this.update({ via: m.via, viaReason: m.reason, ...(m.via === "ws" ? { udpRoute: undefined } : {}) });
     } else if (m.type === "sources") {
       this.update({ sources: m, sourcesAt: performance.now() });
     } else if (m.type === "cursor") {
@@ -291,12 +329,85 @@ export class DesktopPlayer {
   private ack(num: number, bytes: number): void {
     if (num <= this.lastAck) return;
     this.lastAck = num;
-    this.send({ type: "ack", num, bytes });
+    const m: ViewerMessage = { type: "ack", num, bytes };
+    // On the path the frames come on, so the delay it measures is that path's.
+    if (this.info.via === "udp" && this.dc?.readyState === "open") {
+      try {
+        this.dc.send(JSON.stringify(m));
+        return;
+      } catch {
+        /* the socket instead */
+      }
+    }
+    this.send(m);
   }
 
-  private frame(buf: ArrayBuffer): void {
+  /**
+   * Offer the host a data channel; the host's answer (`rtc`) completes it. Whatever fails here leaves
+   * the session on the socket, where it already is.
+   */
+  private async offerUdp(iceServers: RTCIceServer[]): Promise<void> {
+    if (typeof RTCPeerConnection !== "function" || this.pc) return;
+    try {
+      const pc = new RTCPeerConnection({ iceServers });
+      this.pc = pc;
+      const dc = pc.createDataChannel("desktop", { ordered: true, maxPacketLifeTime: UDP_LIFETIME_MS });
+      dc.binaryType = "arraybuffer";
+      dc.onmessage = (e) => {
+        if (typeof e.data === "string") return;
+        const r = this.chunks.push(new Uint8Array(e.data as ArrayBuffer));
+        // A video frame that never arrived whole broke the chain: wait for a keyframe and ask for one.
+        if (r.lost && this.info.mode === "video" && !this.needKey) this.reset();
+        if (r.frame) this.frame(r.frame);
+      };
+      this.dc = dc;
+      await pc.setLocalDescription(await pc.createOffer());
+      if (pc.iceGatheringState !== "complete")
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(resolve, GATHER_MS);
+          pc.addEventListener("icegatheringstatechange", () => {
+            if (pc.iceGatheringState === "complete") {
+              clearTimeout(t);
+              resolve();
+            }
+          });
+        });
+      if (this.pc !== pc || !pc.localDescription) return;
+      this.send({ type: "rtc", sdp: pc.localDescription.sdp });
+    } catch {
+      this.pc?.close();
+      this.pc = undefined;
+      this.dc = undefined;
+    }
+  }
+
+  /** The addresses the UDP path uses, from the browser's own statistics, for the connection info. */
+  private async readRoute(): Promise<void> {
+    const pc = this.pc;
+    if (!pc) return;
+    try {
+      const stats = await pc.getStats();
+      let route: string | undefined;
+      stats.forEach((r: { type: string; selected?: boolean; nominated?: boolean; state?: string; localCandidateId?: string; remoteCandidateId?: string }) => {
+        if (r.type !== "candidate-pair" || route || !(r.selected || (r.nominated && r.state === "succeeded"))) return;
+        const at = (id?: string) => {
+          const c = id ? (stats.get(id) as { address?: string; ip?: string; port?: number; candidateType?: string } | undefined) : undefined;
+          return c ? `${c.address ?? c.ip ?? "?"}:${c.port ?? "?"}${c.candidateType && c.candidateType !== "host" ? ` (${c.candidateType})` : ""}` : "?";
+        };
+        route = `${at(r.localCandidateId)} ⇄ ${at(r.remoteCandidateId)}`;
+      });
+      if (route && this.pc === pc) this.update({ udpRoute: route });
+    } catch {
+      /* no statistics: the path is still said */
+    }
+  }
+
+  private frame(buf: ArrayBuffer | Uint8Array): void {
     const f = decodeFrame(buf);
     if (!f) return;
+    // A frame older than the newest seen was still on its way on the path the host left.
+    if (f.num <= this.newest) return;
+    this.newest = f.num;
     if (f.kind === KIND_PICTURE) {
       void createImageBitmap(new Blob([f.data as BlobPart], { type: "image/jpeg" }))
         .then((bmp) => {

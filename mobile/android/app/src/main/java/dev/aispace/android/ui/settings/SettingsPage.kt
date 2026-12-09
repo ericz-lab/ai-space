@@ -9,10 +9,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.text.format.Formatter
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,7 +45,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.CropSquare
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Feedback
@@ -86,8 +83,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -108,9 +103,11 @@ import dev.aispace.android.AppModel
 import dev.aispace.android.BuildConfig
 import dev.aispace.android.HubPage
 import dev.aispace.android.R
+import dev.aispace.android.core.Nums
 import dev.aispace.android.core.Connection
 import dev.aispace.android.core.Lang
 import dev.aispace.android.core.VoiceLanguage
+import dev.aispace.android.core.PetSize
 import dev.aispace.android.core.ModelChoices
 import dev.aispace.android.core.ModelPreferences
 import dev.aispace.android.core.PeerStatus
@@ -119,18 +116,18 @@ import dev.aispace.android.core.SpaceService
 import dev.aispace.android.core.SpaceSettings
 import dev.aispace.android.core.Times
 import dev.aispace.android.live.CatalogueLoader
+import dev.aispace.android.live.HiddenWidgetsStore
 import dev.aispace.android.live.IconStore
 import dev.aispace.android.live.LoaderStatus
 import dev.aispace.android.live.SettingsLoader
-import dev.aispace.android.ui.common.EntryIcon
+import dev.aispace.android.live.StatusStore
 import dev.aispace.android.ui.home.HomeType
 import dev.aispace.android.ui.hub.choiceLabel
 import dev.aispace.android.ui.theme.AiTheme
 import dev.aispace.android.ui.theme.Appearance
-import dev.aispace.android.ui.theme.ThemePreset
 import dev.aispace.android.ui.theme.ThemeTokens
 import dev.aispace.android.ui.theme.cardPiece
-import dev.aispace.android.ui.theme.rgb
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -166,9 +163,15 @@ fun SettingsPage(
 
     // Read again whenever the catalogue's state moves: a sign-in, a sign-out, the Space coming back.
     LaunchedEffect(status) { settings.refresh() }
+    val statusStore = remember(loader) { StatusStore(loader.api, scope) }
+    LaunchedEffect(status, statusStore) { statusStore.refresh() }
+    val hidden = remember(loader) { HiddenWidgetsStore(loader.api) }
+    val hiddenWidgets by hidden.ids.collectAsState()
+    LaunchedEffect(status, hidden) { hidden.refresh() }
 
     val peers = catalogue?.peers ?: emptyList()
     val strings = SettingsStrings.current()
+    val accountSection = rememberAccountSection(loader.api, status)
 
     PullToRefreshBox(
         isRefreshing = refreshing,
@@ -177,7 +180,12 @@ fun SettingsPage(
             scope.launch {
                 try {
                     loader.refresh()
-                    settings.refresh()
+                    coroutineScope {
+                        launch { statusStore.refresh() }
+                        launch { accountSection.store.refresh() }
+                        launch { hidden.refresh() }
+                        settings.refresh()
+                    }
                 } finally {
                     refreshing = false
                 }
@@ -197,20 +205,27 @@ fun SettingsPage(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = top, bottom = bottom),
         ) {
             spaces(model, connection, connections, strings)
-            general(model)
+            general(model, hiddenWidgets) {
+                scope.launch { if (hidden.showAgain()) loader.refresh() }
+            }
             appearance(model)
             models(model, space?.models, modelsError, status, saving, saveError) { value -> scope.launch { settings.setDefaultModel(value) } }
+            gateway(model)
             automation(model)
             feedback(model)
             usage(model)
-            spaceStatus(connection, status, space, loading, peers)
-            if (peers.isNotEmpty()) peerRows(peers)
+            val report = statusStore.report
+            spaceStatus(connection, status, space, loading, peers, statusHeadRows(report, space, peers))
+            if (peers.isNotEmpty()) peerRows(peers, space, report)
+            report?.mesh?.let { meshRows(it) }
+            report?.runtimes?.let { runtimeRows(it) }
+            report?.speech?.let { speechRows(it) }
             space?.let { s ->
-                if (s.services.isNotEmpty()) serviceRows(s.services, icons)
+                if (s.services.isNotEmpty()) serviceRows(s.services, icons, statusStore)
                 if (s.backups.isNotEmpty()) backupRows(s)
             }
             packages(model)
-            account(model)
+            account(model, accountSection)
             pages(model)
             about()
         }
@@ -232,6 +247,7 @@ fun SettingsPage(
             },
         )
     }
+    ServiceConfirmation(statusStore, scope) { settings.refresh() }
 }
 
 /** Texts the list needs outside composition (section headers are made in LazyListScope). */
@@ -245,13 +261,13 @@ private class SettingsStrings(val selected: String) {
 // Sections
 
 /** One row of a card. */
-private class SettingsRow(val key: String, val content: @Composable RowScope.() -> Unit, val onClick: (() -> Unit)? = null)
+internal class SettingsRow(val key: String, val content: @Composable RowScope.() -> Unit, val onClick: (() -> Unit)? = null)
 
 /**
  * A section as the panel's settings draws one (src/web/styles.css `.setpage-title`, `.setcard`): a
  * title over its cards. [title] is null for a card that continues the section above it.
  */
-private fun LazyListScope.section(
+internal fun LazyListScope.section(
     key: String,
     header: (@Composable () -> String)?,
     footer: (@Composable () -> Unit)? = null,
@@ -261,7 +277,7 @@ private fun LazyListScope.section(
     card(key, rows = rows, footer = footer)
 }
 
-private fun LazyListScope.sectionTitle(key: String, title: @Composable () -> String) {
+internal fun LazyListScope.sectionTitle(key: String, title: @Composable () -> String) {
     item(key = "$key-title") {
         Text(
             title(), style = HomeType.footnote, fontWeight = FontWeight.Medium, color = AiTheme.tokens.secondaryText,
@@ -275,7 +291,7 @@ private fun LazyListScope.sectionTitle(key: String, title: @Composable () -> Str
  * (`.sethead`) and a footer under it. Each row is an item of the page's LazyColumn, so a long list
  * of services is lazy too.
  */
-private fun LazyListScope.card(
+internal fun LazyListScope.card(
     key: String,
     subhead: (@Composable () -> String)? = null,
     footer: (@Composable () -> Unit)? = null,
@@ -318,13 +334,13 @@ private fun CardRow(first: Boolean, last: Boolean, compact: Boolean, onClick: ((
 }
 
 @Composable
-private fun Footer(text: String) {
+internal fun Footer(text: String) {
     Text(text, style = HomeType.footnote, color = AiTheme.tokens.secondaryText)
 }
 
 /** A label and its value, as `LabeledContent`. */
 @Composable
-private fun RowScope.Labeled(label: String, value: String) {
+internal fun RowScope.Labeled(label: String, value: String) {
     val t = AiTheme.tokens
     Text(label, style = HomeType.body, color = t.text, modifier = Modifier.weight(1f))
     Text(value, style = HomeType.body, color = t.secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
@@ -390,16 +406,18 @@ private fun RowScope.SpaceRow(model: AppModel, c: Connection, selected: Boolean,
 // This phone's display
 
 /** General: what the panel's General section has that a phone has too (widgets, the language, the voice's). */
-private fun LazyListScope.general(model: AppModel) {
+private fun LazyListScope.general(model: AppModel, hiddenWidgets: List<String>, onShowAgain: () -> Unit) {
     section(
         "general",
         header = { stringResource(R.string.settings_section_general) },
-        rows = listOf(
+        rows = listOfNotNull(
             SettingsRow("widgets", onClick = { model.updateShowsWidgets(!model.showsWidgets) }, content = {
                 val t = AiTheme.tokens
                 Text(stringResource(R.string.settings_widgets), style = HomeType.body, color = t.text, modifier = Modifier.weight(1f))
                 Switch(checked = model.showsWidgets, onCheckedChange = { model.updateShowsWidgets(it) })
             }),
+            // Widgets removed from the panel are left out of every client's widgets, these screens' too.
+            if (hiddenWidgets.isEmpty()) null else SettingsRow("hidden-widgets", onClick = onShowAgain, content = { HiddenWidgetsRow(hiddenWidgets.size) }),
             SettingsRow("language", content = {
                 val context = LocalContext.current
                 val name = remember(Lang.current) {
@@ -414,8 +432,44 @@ private fun LazyListScope.general(model: AppModel) {
                 }
             }),
             SettingsRow("voice-language", content = { VoiceLanguageRow(model) }),
+            SettingsRow("pending-shares", content = { PendingSharesRow() }),
         ),
     )
+    card(
+        "pet",
+        spaced = true,
+        footer = { Footer(stringResource(R.string.pet_note)) },
+        rows = listOfNotNull(
+            SettingsRow("pet", onClick = { model.updateShowsPet(!model.showsPet) }, content = {
+                Text(stringResource(R.string.pet_label), style = HomeType.body, color = AiTheme.tokens.text, modifier = Modifier.weight(1f))
+                Switch(checked = model.showsPet, onCheckedChange = { model.updateShowsPet(it) })
+            }),
+            if (!model.showsPet) null else SettingsRow("pet-size", content = {
+                Text(stringResource(R.string.pet_size), style = HomeType.body, color = AiTheme.tokens.text, modifier = Modifier.weight(1f))
+                Segments(
+                    listOf(
+                        PetSize.Small to stringResource(R.string.pet_size_small),
+                        PetSize.Medium to stringResource(R.string.pet_size_medium),
+                        PetSize.Large to stringResource(R.string.pet_size_large),
+                    ),
+                    model.petSize,
+                ) { model.updatePetSize(it) }
+            }),
+        ),
+    )
+}
+
+/** Pictures shared to the app and not yet kept by a Space, to retry or delete (the share screen without a picture). */
+@Composable
+private fun RowScope.PendingSharesRow() {
+    val context = LocalContext.current
+    Row(
+        Modifier.weight(1f).clickable { context.startActivity(android.content.Intent(context, dev.aispace.android.ui.shell.ShareActivity::class.java)) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.share_pending), style = HomeType.body, color = AiTheme.tokens.text, modifier = Modifier.weight(1f))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = AiTheme.tokens.secondaryText)
+    }
 }
 
 /**
@@ -460,38 +514,8 @@ private fun RowScope.VoiceLanguageRow(model: AppModel) {
     }
 }
 
-/** Appearance: light or dark, and the panel's themes. */
-private fun LazyListScope.appearance(model: AppModel) {
-    val rows = ArrayList<SettingsRow>()
-    rows += SettingsRow("appearance", content = {
-        val t = AiTheme.tokens
-        Text(stringResource(R.string.settings_appearance), style = HomeType.body, color = t.text, modifier = Modifier.weight(1f))
-        Segments(
-            options = listOf(
-                Appearance.System to stringResource(R.string.settings_system),
-                Appearance.Light to stringResource(R.string.settings_light),
-                Appearance.Dark to stringResource(R.string.settings_dark),
-            ),
-            selected = model.appearance,
-            onSelect = { model.updateAppearance(it) },
-        )
-    })
-    rows += ThemePreset.all.map { preset ->
-        SettingsRow("theme-${preset.id}", onClick = { model.updateTheme(preset.id) }, content = {
-            val t = AiTheme.tokens
-            val on = model.themeID == preset.id
-            Swatch(preset, t.dark)
-            Text(preset.name, style = HomeType.body, color = t.text, modifier = Modifier.weight(1f))
-            if (on) Icon(Icons.Filled.Check, contentDescription = stringResource(R.string.settings_selected), tint = t.accent, modifier = Modifier.size(22.dp))
-        })
-    }
-    section(
-        "appearance",
-        header = { stringResource(R.string.settings_appearance) },
-        footer = { Footer(stringResource(R.string.settings_display_footer)) },
-        rows = rows,
-    )
-}
+/** Appearance: the mode, the panel's themes and their adjustments (AppearanceSection.kt). */
+private fun LazyListScope.appearance(model: AppModel) = appearanceSection(model)
 
 /**
  * The app's language: Android 13 and later keep one per app, chosen in the system's settings for the
@@ -512,27 +536,9 @@ private fun openLanguageSettings(context: Context) {
     }
 }
 
-/** A theme as a small picture: its ground, its glows when it has them, its accent in the middle. */
-@Composable
-private fun Swatch(preset: ThemePreset, dark: Boolean) {
-    val t = AiTheme.tokens
-    val p = if (dark) preset.dark else preset.light
-    val ground = rgb(p.ground)
-    val accent = rgb(p.accent)
-    val glows = if (preset.glow) listOf(rgb(p.glowA), rgb(p.glowB), rgb(p.glowC)) else emptyList()
-    Canvas(Modifier.size(30.dp).border(1.dp, t.hairline, RoundedCornerShape(8.dp)).clearAndSetSemantics {}) {
-        val w = size.width
-        val corner = CornerRadius(8.dp.toPx())
-        drawRoundRect(ground, cornerRadius = corner)
-        val spots = listOf(Offset(w * 0.25f, w * 0.25f), Offset(w * 0.8f, w * 0.45f), Offset(w * 0.35f, w * 0.85f))
-        glows.forEachIndexed { i, c -> drawCircle(c.copy(alpha = 0.8f), radius = w * 0.26f, center = spots[i]) }
-        drawCircle(accent, radius = w * 0.17f, center = Offset(w / 2, w / 2))
-    }
-}
-
 /** A small segmented control: the options side by side, the chosen one raised. */
 @Composable
-private fun <T> Segments(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+internal fun <T> Segments(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     val t = AiTheme.tokens
     Row(
         Modifier.background(t.hairline, RoundedCornerShape(9.dp)).padding(2.dp),
@@ -566,9 +572,11 @@ private fun LazyListScope.spaceStatus(
     space: SpaceSettings?,
     loading: Boolean,
     peers: List<PeerStatus>,
+    head: List<SettingsRow>,
 ) {
     val rows = ArrayList<SettingsRow>()
     rows += SettingsRow("status", content = { Labeled(connection.name, statusText(status)) })
+    rows += head
     if (space != null) {
         rows += SettingsRow("services", content = {
             Labeled(
@@ -744,7 +752,7 @@ private fun ModelChoice(label: String, on: Boolean, enabled: Boolean = true, onC
 }
 
 /** A row that opens one of the Space's pages, drawn by the app from the Space's routes. */
-private fun pageRow(key: String, title: Int, icon: ImageVector, page: HubPage, model: AppModel) = SettingsRow(key, onClick = { model.hubPage = page }, content = {
+internal fun pageRow(key: String, title: Int, icon: ImageVector, page: HubPage, model: AppModel) = SettingsRow(key, onClick = { model.hubPage = page }, content = {
     val t = AiTheme.tokens
     Icon(icon, contentDescription = null, tint = t.accent, modifier = Modifier.size(22.dp))
     Text(stringResource(title), style = HomeType.body, color = t.text, modifier = Modifier.weight(1f))
@@ -807,44 +815,6 @@ private fun LazyListScope.pages(model: AppModel) {
     )
 }
 
-private fun LazyListScope.peerRows(peers: List<PeerStatus>) {
-    card(
-        "peers",
-        spaced = true,
-        subhead = { stringResource(R.string.settings_peers) },
-        rows = peers.map { peer ->
-            SettingsRow("peer-${peer.name}", content = {
-                StateRow(
-                    dot = if (peer.isOffline) AiTheme.tokens.secondaryText else ThemeTokens.success,
-                    title = peer.name,
-                    detail = peerDetail(peer),
-                    value = stringResource(if (peer.isOffline) R.string.settings_offline else R.string.settings_online),
-                )
-            })
-        },
-    )
-}
-
-private fun LazyListScope.serviceRows(services: List<SpaceService>, icons: IconStore) {
-    card(
-        "services",
-        spaced = true,
-        subhead = { stringResource(R.string.settings_services) },
-        rows = services.distinctBy { it.id }.map { service ->
-            SettingsRow("service-${service.id}", content = {
-                val t = AiTheme.tokens
-                EntryIcon(service.icon, Icons.Outlined.CropSquare, icons, size = 30.dp)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(service.displayTitle(), style = HomeType.body, color = t.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val where = listOfNotNull(service.peer, service.port?.let { ":$it" }).joinToString(" ")
-                    if (where.isNotEmpty()) Text(where, style = HomeType.caption, color = t.secondaryText, maxLines = 1)
-                }
-                ServiceState(service.state)
-            })
-        },
-    )
-}
-
 private fun LazyListScope.backupRows(s: SpaceSettings) {
     val target = s.backupTarget
     val footer: (@Composable () -> Unit)? = target?.let { t -> @Composable { Footer(t) } }
@@ -863,7 +833,7 @@ private fun LazyListScope.backupRows(s: SpaceSettings) {
 
 /** A dot for the state, a title with its detail, and the state in words. */
 @Composable
-private fun RowScope.StateRow(dot: Color, title: String, detail: String?, value: String) {
+internal fun RowScope.StateRow(dot: Color, title: String, detail: String?, value: String) {
     val t = AiTheme.tokens
     Box(Modifier.size(9.dp).background(dot, CircleShape))
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -874,7 +844,7 @@ private fun RowScope.StateRow(dot: Color, title: String, detail: String?, value:
 }
 
 @Composable
-private fun ServiceState(state: SpaceService.State) {
+internal fun ServiceState(state: SpaceService.State) {
     val t = AiTheme.tokens
     val (color, text) = when (state) {
         SpaceService.State.running -> ThemeTokens.success to R.string.settings_running
@@ -886,17 +856,6 @@ private fun ServiceState(state: SpaceService.State) {
         Box(Modifier.size(9.dp).background(color, CircleShape))
         Text(stringResource(text), style = HomeType.subheadline, color = t.secondaryText, maxLines = 1)
     }
-}
-
-@Composable
-private fun peerDetail(peer: PeerStatus): String {
-    val res = LocalContext.current.resources
-    val parts = ArrayList<String>()
-    peer.apps?.let { parts += res.getQuantityString(R.plurals.settings_count_apps, it, it) }
-    peer.agents?.let { parts += res.getQuantityString(R.plurals.settings_count_agents, it, it) }
-    peer.widgets?.let { parts += res.getQuantityString(R.plurals.settings_count_widgets, it, it) }
-    if (peer.isOffline) peer.asOf?.let { Times.parse(it) }?.let { parts += Times.ago(it) }
-    return parts.joinToString(" · ")
 }
 
 @Composable
@@ -924,7 +883,7 @@ private fun backupDetail(backup: SpaceBackup): String {
     val parts = ArrayList<String>()
     backup.count?.let { parts += context.resources.getQuantityString(R.plurals.settings_count_snapshots, it, it) }
     backup.lastOk?.let { parts += Times.ago(it) }
-    backup.lastOkBytes?.let { parts += Formatter.formatShortFileSize(context, it.toLong()) }
+    Nums.long(backup.lastOkBytes)?.let { parts += Formatter.formatShortFileSize(context, it) }
     if (backup.state == SpaceBackup.State.failed) backup.lastError?.let { parts += it }
     return parts.joinToString(" · ")
 }
@@ -932,11 +891,16 @@ private fun backupDetail(backup: SpaceBackup): String {
 // The session and the app
 
 /** Account: the sign-in to this Space, and the web panel that manages it. */
-private fun LazyListScope.account(model: AppModel) {
-    section(
+private fun LazyListScope.account(model: AppModel, builtin: AccountSection) {
+    // The panel's order under the built-in sign-in: change password, the sessions, then sign out.
+    sectionTitle("account") { stringResource(R.string.settings_section_account) }
+    builtinAccount(builtin)
+    card(
         "account",
-        header = { stringResource(R.string.settings_section_account) },
-        footer = { Footer(stringResource(R.string.settings_session_footer)) },
+        spaced = builtin.store.offered,
+        footer = {
+            Footer(stringResource(if (builtin.store.offered) R.string.account_session_footer_builtin else R.string.settings_session_footer))
+        },
         rows = listOf(
             SettingsRow("web-panel", onClick = { model.openWebPanel() }, content = {
                 val t = AiTheme.tokens

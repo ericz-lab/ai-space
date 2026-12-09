@@ -11,6 +11,11 @@ data class ShortcutAction(
     val id: String,
     val peer: String? = null,
     val title: String,
+    val description: String? = null,
+    /** The app that provides it; `space` for a built-in. */
+    val app: String = "",
+    val builtin: Boolean = false,
+    val keywords: List<String> = emptyList(),
     val effect: String,
     val available: Boolean,
     val reason: String? = null,
@@ -52,13 +57,19 @@ data class ShortcutAction(
         }
     }
 
-    data class Translation(val title: String? = null, val inputs: Map<String, String>? = null, val options: Map<String, String>? = null) {
+    data class Translation(
+        val title: String? = null,
+        val inputs: Map<String, String>? = null,
+        val options: Map<String, String>? = null,
+        val description: String? = null,
+        val keywords: List<String>? = null,
+    ) {
         companion object : JsonReader<Translation> {
             private fun strings(o: JSONObject?): Map<String, String>? =
                 o?.keyList()?.mapNotNull { k -> o.str(k)?.let { k to it } }?.toMap()
 
             override fun from(o: JSONObject): Translation {
-                return Translation(o.str("title"), strings(o.obj("inputs")), strings(o.obj("options")))
+                return Translation(o.str("title"), strings(o.obj("inputs")), strings(o.obj("options")), o.str("description"), o.strings("keywords"))
             }
         }
     }
@@ -69,6 +80,11 @@ data class ShortcutAction(
     }
 
     fun displayTitle(lang: String = Lang.current): String = translation(lang)?.title ?: title
+
+    fun displayDescription(lang: String = Lang.current): String? = (translation(lang)?.description ?: description)?.takeIf { it.isNotEmpty() }
+
+    /** The key the catalogue and the resolver name it by: `<peer>:<id>` on a peer (resolve.ts `actionKey`). */
+    val key: String get() = if (peer != null) "$peer:$id" else id
 
     fun label(input: Input, lang: String = Lang.current): String = translation(lang)?.inputs?.get(input.name) ?: input.label
 
@@ -108,6 +124,10 @@ data class ShortcutAction(
                 id = o.str("id") ?: return null,
                 peer = o.str("peer"),
                 title = o.str("title") ?: return null,
+                description = o.str("description"),
+                app = o.str("app") ?: "",
+                builtin = o.bool("builtin") == true,
+                keywords = o.strings("keywords") ?: emptyList(),
                 effect = o.str("effect") ?: return null,
                 available = o.bool("available") ?: return null,
                 reason = o.str("reason"),
@@ -199,6 +219,9 @@ data class ShortcutResult(
     val status: String? = null,
     val output: String? = null,
     val error: String? = null,
+    /** A task's run: when it started and its number. */
+    val startedAt: String? = null,
+    val runId: Long? = null,
 ) {
     data class Item(
         val title: String,
@@ -209,12 +232,16 @@ data class ShortcutResult(
         val time: String? = null,
         val timezone: String? = null,
         val at: String? = null,
+        /** A receipt's new item. */
+        val id: String? = null,
+        val tag: String? = null,
     ) {
         companion object : JsonReader<Item> {
             override fun from(o: JSONObject): Item? {
                 return Item(
                     o.str("title") ?: return null, o.str("url"), o.str("detail"), o.str("source"),
                     o.str("date"), o.str("time"), o.str("timezone"), o.str("at"),
+                    o.str("id") ?: o.long("id")?.toString(), o.str("tag"),
                 )
             }
         }
@@ -236,6 +263,8 @@ data class ShortcutResult(
                 status = o.str("status"),
                 output = o.str("output"),
                 error = o.str("error"),
+                startedAt = o.str("startedAt"),
+                runId = o.long("runId"),
             )
         }
     }
@@ -249,6 +278,13 @@ data class ShortcutRun(
     val result: ShortcutResult? = null,
     val error: String? = null,
     val createdAt: String,
+    /** The action's id and the peer it ran on. */
+    val action: String = "",
+    val peer: String? = null,
+    /** What was submitted, relative values as typed. */
+    val args: Map<String, JSONValue> = emptyMap(),
+    val timezone: String? = null,
+    val attempts: Int = 1,
 ) {
     companion object : JsonReader<ShortcutRun> {
         override fun from(o: JSONObject): ShortcutRun? {
@@ -259,7 +295,12 @@ data class ShortcutRun(
                 effect = o.str("effect") ?: return null,
                 result = o.obj("result")?.let { ShortcutResult.from(it) },
                 error = o.str("error"),
-                createdAt = o.str("createdAt") ?: return null,
+                createdAt = o.str("createdAt") ?: o.long("createdAt")?.let { java.time.Instant.ofEpochMilli(it).toString() } ?: return null,
+                action = o.str("action") ?: "",
+                peer = o.str("peer"),
+                args = o.obj("args")?.let { JSONValue.fieldsOf(it) } ?: emptyMap(),
+                timezone = o.str("timezone"),
+                attempts = o.int("attempts") ?: 1,
             )
         }
     }

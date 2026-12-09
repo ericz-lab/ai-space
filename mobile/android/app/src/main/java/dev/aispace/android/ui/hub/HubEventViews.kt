@@ -14,13 +14,11 @@ import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Circle
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.NorthEast
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,14 +42,11 @@ import dev.aispace.android.core.HubFormat
 import dev.aispace.android.core.ISO8601
 import dev.aispace.android.core.InboxFilter
 import dev.aispace.android.core.InboxThread
-import dev.aispace.android.core.PackageApp
 import dev.aispace.android.core.SpaceApi
 import dev.aispace.android.core.SpaceEvent
-import dev.aispace.android.core.SpaceLink
 import dev.aispace.android.core.Urls
 import dev.aispace.android.live.EventsStore
 import dev.aispace.android.live.InboxStore
-import dev.aispace.android.live.PackagesStore
 import dev.aispace.android.ui.theme.AiTheme
 import dev.aispace.android.ui.theme.ThemeTokens
 import kotlinx.coroutines.launch
@@ -231,108 +226,6 @@ private fun CapabilityLine(kind: String, name: String, detail: String) {
         if (detail.isNotEmpty()) {
             Text(detail, style = MaterialTheme.typography.bodySmall, color = AiTheme.tokens.secondaryText, maxLines = 4, overflow = TextOverflow.Ellipsis)
         }
-    }
-}
-
-/**
- * The packages of this Space and of the Spaces it is connected to, and the connections
- * (src/web/Packages.tsx). Sharing can be switched here; installing a package, removing one and
- * making a connection stay in the web panel.
- */
-@Composable
-internal fun PackagesPage(model: AppModel, connection: Connection, api: SpaceApi) {
-    val scope = rememberCoroutineScope()
-    val store = remember(api) { PackagesStore(api, scope) }
-    LaunchedEffect(store) { store.refresh() }
-    HubScaffold(stringResource(R.string.hub_packages)) { padding ->
-        val catalogue = store.catalogue
-        val local = catalogue?.apps ?: emptyList()
-        val links = store.links
-        val loaded = store.loaded
-        val saving = store.isSaving
-        HubList(padding, onRefresh = { store.refresh() }) {
-            group(
-                key = "local",
-                header = null,
-                headerContent = { Header(stringResource(R.string.hub_installed_here)) },
-            ) {
-                HubNotice(store)
-                if (loaded) {
-                    if (local.isEmpty()) NoteCell(stringResource(R.string.hub_no_packages))
-                    for (app in local) PackageRow(model, connection, app, opens = false)
-                }
-            }
-            for (remote in catalogue?.remotes ?: emptyList()) {
-                val apps = remote.apps ?: emptyList()
-                group(
-                    key = "remote:${remote.id}",
-                    headerContent = { Header(stringResource(R.string.hub_shared_by, SpaceLink.name(remote, links))) },
-                    footer = { if (remote.available == false) Text(stringResource(R.string.hub_not_answering)) },
-                ) {
-                    if (apps.isEmpty()) NoteCell(stringResource(R.string.hub_nothing_shared))
-                    for (app in apps) PackageRow(model, connection, app, opens = remote.available != false)
-                }
-            }
-            for (link in links) {
-                group(
-                    key = "link:${link.id}",
-                    headerContent = { Header(stringResource(R.string.hub_connection_to, link.name)) },
-                    footer = { Text(stringResource(R.string.hub_connection_footer)) },
-                ) {
-                    LabeledRow(stringResource(R.string.hub_status)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Dot(if (link.connected == true) ThemeTokens.success else AiTheme.tokens.secondaryText)
-                            Text(
-                                stringResource(if (link.connected == true) R.string.hub_connected else R.string.hub_not_connected),
-                                color = AiTheme.tokens.secondaryText,
-                            )
-                        }
-                    }
-                    link.direction?.let { direction ->
-                        LabeledRow(
-                            stringResource(R.string.hub_direction),
-                            stringResource(if (direction == "outgoing") R.string.hub_direction_out else R.string.hub_direction_in),
-                        )
-                    }
-                    link.url?.let { LabeledRow(stringResource(R.string.hub_address), it) }
-                    SwitchRow(stringResource(R.string.hub_connection_on), link.enabled != false, enabled = !saving) { on ->
-                        scope.launch { store.setEnabled(link, on) }
-                    }
-                    for (app in local) {
-                        SwitchRow(stringResource(R.string.hub_share, app.title ?: app.app), (link.apps ?: emptyList()).contains(app.app), enabled = !saving) { on ->
-                            scope.launch { store.setShared(link, app.app, on) }
-                        }
-                    }
-                }
-            }
-            group(key = "web", footer = { Text(stringResource(R.string.hub_web_panel_footer)) }) {
-                Cell(onClick = { model.webPanelFromHub() }) {
-                    Icon(Icons.Filled.Language, contentDescription = null, tint = AiTheme.tokens.accent)
-                    Text(stringResource(R.string.hub_web_panel_button), color = AiTheme.tokens.accent)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PackageRow(model: AppModel, connection: Connection, app: PackageApp, opens: Boolean) {
-    val url = if (opens && app.page != false) app.url?.let { Urls.resolve(connection.url, it) } else null
-    val title = app.title ?: app.app
-    Cell(onClick = url?.let { { model.openFromHub(it, title, connection) } }) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, color = AiTheme.tokens.text)
-            Text(listOfNotNull(app.version, app.state).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = AiTheme.tokens.secondaryText)
-        }
-        if (url != null) Icon(Icons.Filled.NorthEast, contentDescription = null, tint = AiTheme.tokens.secondaryText, modifier = Modifier.size(14.dp))
-    }
-}
-
-@Composable
-private fun SwitchRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    Cell {
-        Text(label, color = AiTheme.tokens.text, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
 }
 

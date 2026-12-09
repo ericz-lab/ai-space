@@ -2,6 +2,7 @@ package dev.aispace.android.live
 
 import dev.aispace.android.core.Catalogue
 import dev.aispace.android.core.CatalogueCache
+import dev.aispace.android.core.CatalogWidget
 import dev.aispace.android.core.CatalogueError
 import dev.aispace.android.core.CataloguePayload
 import dev.aispace.android.core.Connection
@@ -9,6 +10,8 @@ import dev.aispace.android.core.CookieSource
 import dev.aispace.android.core.SpaceApi
 import dev.aispace.android.core.SpaceApiError
 import dev.aispace.android.core.SpaceCheck
+import dev.aispace.android.core.Urls
+import dev.aispace.android.core.WidgetAnswer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -147,6 +150,39 @@ class CatalogueLoader(
             refreshAgain = false
             scope.launch { refresh() }
         }
+    }
+
+    /**
+     * A widget the Space answered an action or a refresh with, put in place of the one on show (its
+     * size and frame are the Space's, as in `GET /api/widgets`). The saved catalogue catches up on the
+     * next refresh.
+     */
+    fun replace(widget: CatalogWidget) {
+        val c = catalogueState.value ?: return
+        val i = c.widgets.indexOfFirst { it.id == widget.id }
+        if (i < 0) return
+        catalogueState.value = c.copy(widgets = c.widgets.toMutableList().also { it[i] = widget })
+    }
+
+    /**
+     * `POST /api/widgets/:app/:name/action` (`{ action, value? }`) or `/refresh` (docs/app-spec.md#views-copy-and-actions):
+     * on success the card the Space read again is put in place of this one.
+     */
+    suspend fun postWidget(widget: CatalogWidget, what: String, action: String? = null, value: String? = null): WidgetAnswer {
+        val body = org.json.JSONObject()
+        action?.let { body.put("action", it) }
+        value?.let { body.put("value", it) }
+        val path = "/api/widgets/${Urls.encodeComponent(widget.app)}/${Urls.encodeComponent(widget.name)}/$what"
+        val answer = try {
+            val r = api.answer("POST", path, body, slow = true)
+            WidgetAnswer.decode(r.status, r.body)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            WidgetAnswer.Failed(e.localizedMessage ?: e.toString())
+        }
+        if (answer is WidgetAnswer.Ok) replace(answer.widget)
+        return answer
     }
 
     private suspend fun optional(path: String): String? = try {

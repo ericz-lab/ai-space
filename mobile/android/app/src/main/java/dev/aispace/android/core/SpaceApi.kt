@@ -120,6 +120,8 @@ class SpaceApi(
     client: OkHttpClient = sharedClient,
     /** Sent as `User-Agent` when set. */
     private val userAgent: String? = null,
+    /** The silence an ordinary call allows (tests shorten it). */
+    quietMs: Long = 30_000,
 ) {
     /** The Space's origin, `scheme://host[:port]/`. */
     val base: URI = ConnectionRules.origin(base) ?: base
@@ -131,11 +133,17 @@ class SpaceApi(
         .cache(null)
         .connectTimeout(30, TimeUnit.SECONDS)
         // The request timeout counts silence, as iOS's does.
-        .readTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(quietMs, TimeUnit.MILLISECONDS)
         .build()
 
     /** For event streams: a run may think for minutes between events. */
     private val streamClient: OkHttpClient = this.client.newBuilder().readTimeout(300, TimeUnit.SECONDS).build()
+
+    /**
+     * For a change that answers only when it is done (an app installed from the catalog, a build):
+     * the download and the build run before the first byte, for minutes.
+     */
+    private val slowClient: OkHttpClient = this.client.newBuilder().readTimeout(30, TimeUnit.MINUTES).build()
 
     /** For sockets: a shell at its prompt is silent, so silence must never end it. */
     private val socketClient: OkHttpClient = this.client.newBuilder()
@@ -176,9 +184,13 @@ class SpaceApi(
         }
     }
 
-    /** A write; the answer's text. */
-    suspend fun send(method: String, path: String, json: JSONObject): String {
-        val r = fetch(client, request(method, path, json))
+    /**
+     * A write; the answer's text. [slow] for a route that answers only once its work is done (a
+     * vendor called, a model run, a service restarted): read with the slow client's patience, since
+     * the Space may take longer than the 30 s of silence the default client allows.
+     */
+    suspend fun send(method: String, path: String, json: JSONObject, slow: Boolean = false): String {
+        val r = fetch(if (slow) slowClient else client, request(method, path, json))
         check(r.status, r.finalUrl, r.body, base)
         return String(r.body, StandardCharsets.UTF_8)
     }
@@ -186,14 +198,39 @@ class SpaceApi(
     data class Answer(val status: Int, val body: String)
 
     /**
+     * A write whose refusals are the Space's own words: a redirect or 401 means sign in; any other
+     * refusal, a 403 included (a route that is the owner's, an agent another app may not reach), is
+     * [SpaceApiError.Http] with the route's `error`, not a sign-in.
+     */
+    suspend fun call(method: String, path: String, json: JSONObject, slow: Boolean = false): String {
+        val a = answer(method, path, json, slow = slow)
+        refusal(a.status, a.body)?.let { throw it }
+        return a.body
+    }
+
+    /**
      * A write's bare answer, for a route whose 401 is its own and not the access layer's (the
      * terminal's passphrase). A redirect is returned as its 3xx status; one that ended off the
      * Space is still a sign-in.
      */
-    suspend fun answer(method: String, path: String, json: JSONObject, headers: Map<String, String> = emptyMap()): Answer {
+    suspend fun answer(method: String, path: String, json: JSONObject, headers: Map<String, String> = emptyMap(), slow: Boolean = false): Answer {
         val built = request(method, path, json).newBuilder()
         for ((name, value) in headers) built.header(name, value)
-        val r = fetch(client, built.build())
+        val r = fetch(if (slow) slowClient else client, built.build())
+        if (r.finalUrl != null && !ConnectionRules.sameOrigin(r.finalUrl, base)) throw SpaceApiError.AuthenticationRequired
+        return Answer(r.status, String(r.body, StandardCharsets.UTF_8))
+    }
+
+    /**
+     * Bytes as the whole body (a package, `POST /api/panel/packages`), with [headers]; the bare
+     * answer, as [answer] gives it. A write, so it names the Space's origin; read with the slow
+     * client's patience, since the Space answers once the package is installed.
+     */
+    suspend fun answerBytes(method: String, path: String, data: ByteArray, contentType: String, headers: Map<String, String> = emptyMap()): Answer {
+        val b = request(method, path).newBuilder().method(method, data.toRequestBody(contentType.toMediaType()))
+        ConnectionRules.originHeader(url(path))?.let { b.header("Origin", it) }
+        for ((name, value) in headers) b.header(name, value)
+        val r = fetch(slowClient, b.build())
         if (r.finalUrl != null && !ConnectionRules.sameOrigin(r.finalUrl, base)) throw SpaceApiError.AuthenticationRequired
         return Answer(r.status, String(r.body, StandardCharsets.UTF_8))
     }
@@ -364,6 +401,13 @@ class SpaceApi(
                     throw SpaceApiError.Http(status, message ?: reason(status))
                 }
             }
+        }
+
+        /** What a write's bare answer is when it is not a success: see [call]. */
+        fun refusal(status: Int, body: String): SpaceApiError? = when {
+            status in 200..299 -> null
+            status in 300..399 || status == 401 -> SpaceApiError.AuthenticationRequired
+            else -> SpaceApiError.Http(status, Json.obj(body)?.str("error") ?: reason(status))
         }
 
         fun check(status: Int, finalUrl: URI?, body: String, expected: URI) =

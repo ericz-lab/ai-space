@@ -10,8 +10,14 @@ final class OmniboxStore: ObservableObject {
     @Published private(set) var resolving = false
     @Published private(set) var preview: ShortcutResult?
     @Published var error: String?
+    /// The model's reading of a longer sentence (docs/shortcuts.md#model-interpretation): shown
+    /// last, never run by itself; `guessedText` is the text it is for.
+    @Published private(set) var guess: ShortcutInterpretation?
+    @Published private(set) var guessedText = ""
+    @Published private(set) var guessing = false
     private let send: (String, [String: Any]) async throws -> Data
     private var generation = 0
+    private var guessGeneration = 0
     private var previews: [String: (Date, ShortcutResult)] = [:]
     init(api: SpaceAPI, send: ((String, [String: Any]) async throws -> Data)? = nil) {
         self.api = api
@@ -20,8 +26,31 @@ final class OmniboxStore: ObservableObject {
 
     func clear() {
         generation += 1
+        guessGeneration += 1
         resolution = nil; resolvedText = ""; preview = nil; error = nil; resolving = false
+        guess = nil; guessedText = ""; guessing = false
         previews.removeAll()
+    }
+
+    /// In parallel with `resolve`: a sentence of six units or more (four words in English) also
+    /// goes to the basic-tier model, 600 ms after typing stops. Typing on cancels the request, which
+    /// cancels the model call on the Space; a failure, a skip or no answer shows nothing.
+    func interpret(_ text: String) async {
+        guessGeneration += 1
+        let generation = guessGeneration
+        guess = nil; guessedText = ""
+        guessing = ShortcutsRules.wantsInterpretation(text)
+        guard guessing else { return }
+        defer { if generation == guessGeneration { guessing = false } }
+        do {
+            try await Task.sleep(nanoseconds: UInt64(ShortcutsRules.guessDelay * 1_000_000_000))
+            let data = try await send("/api/shortcuts/interpret", ["text": text, "timezone": TimeZone.current.identifier])
+            guard !Task.isCancelled, generation == guessGeneration else { return }
+            guess = ShortcutInterpretation.read(data)
+            guessedText = text
+        } catch {
+            // A Space without a model service (503), or one older than the route, offers no guess.
+        }
     }
 
     func resolve(_ text: String) async {
@@ -66,7 +95,7 @@ final class ShortcutExecution: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var error: String?
     private let send: (String, [String: Any]) async throws -> Data
-    private let requestID = UUID().uuidString
+    private var requestID = UUID().uuidString
     private var submittedBody: [String: Any]?
     private var work: Task<Void, Never>?
 
@@ -90,6 +119,13 @@ final class ShortcutExecution: ObservableObject {
         perform(path: "/api/shortcuts/runs", body: submittedBody!)
     }
     var hasSubmitted: Bool { submittedBody != nil }
+    /// New: the form again for another submission, with a request id of its own.
+    func reset() {
+        guard !busy, run?.status != "running" else { return }
+        work?.cancel()
+        run = nil; error = nil; submittedBody = nil
+        requestID = UUID().uuidString
+    }
     func retry() {
         guard canRetry, let run else { return }
         perform(path: "/api/shortcuts/runs/\(run.id)/retry", body: [:])

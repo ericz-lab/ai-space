@@ -8,8 +8,9 @@ import java.time.format.DateTimeParseException
 
 /** The API's instants: ISO 8601 in UTC, with or without fractional seconds (docs/time.md). */
 object ISO8601 {
+    /** An instant of the API; null when it cannot be read or lies past what milliseconds count (`toEpochMilli` would throw). */
     fun parse(text: String): Instant? = try {
-        OffsetDateTime.parse(text, DateTimeFormatter.ISO_OFFSET_DATE_TIME).toInstant()
+        OffsetDateTime.parse(text, DateTimeFormatter.ISO_OFFSET_DATE_TIME).toInstant().takeIf { Nums.millisFit(it) }
     } catch (e: DateTimeParseException) {
         null
     }
@@ -30,7 +31,9 @@ object Times {
 
     /** Milliseconds since 1970 as an instant (task runs, backups, terminal rows). */
     fun fromMillis(ms: Double): Instant {
-        val whole = Math.floor(ms)
+        // NaN or infinite is no time at all: the epoch, as a missing time reads elsewhere.
+        if (!ms.isFinite()) return Instant.EPOCH
+        val whole = Math.floor(ms.coerceIn(-Nums.MAX_SAFE.toDouble(), Nums.MAX_SAFE.toDouble()))
         return Instant.ofEpochMilli(whole.toLong()).plusNanos(((ms - whole) * 1_000_000).toLong())
     }
 

@@ -8,7 +8,7 @@ import { createPeerServeRoutes } from "../peers/serve.ts";
 import { terminalWebSocket } from "../terminal/api.ts";
 import { DESKTOP_PASSPHRASE_HEADER, createDesktopRoutes } from "./api.ts";
 import { type DesktopConfig, loadDesktopConfig, parseBitrate } from "./config.ts";
-import { KIND_PICTURE, KIND_VIDEO, codecFromAnnexB, decodeFrame, encodeFrame } from "./protocol.ts";
+import { KIND_PICTURE, KIND_VIDEO, Reassembler, chunkFrame, codecFromAnnexB, decodeFrame, encodeFrame } from "./protocol.ts";
 import type { ScreenLock } from "./screen-lock.ts";
 import { DesktopService, type DesktopServiceOptions, REASON_TOO_LARGE, boundSources, cursorEvent } from "./service.ts";
 import { DesktopStore } from "./store.ts";
@@ -17,7 +17,7 @@ import { DesktopStore } from "./store.ts";
 
 const FAKE = [process.execPath, join(import.meta.dir, "fake_helper.ts")];
 // No relock grace here: a socket closed without `bye` locks at once, as every close did before the grace; the grace has its own tests.
-const CONFIG: DesktopConfig = { enabled: true, modes: ["video", "pictures"], maxWidth: 1920, widthCap: null, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 0, maxSessions: 2, unlock: false, relockGraceMs: 0, sources: ["displays", "windows"] };
+const CONFIG: DesktopConfig = { enabled: true, modes: ["video", "pictures"], maxWidth: 1920, widthCap: null, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 0, maxSessions: 2, unlock: false, relockGraceMs: 0, sources: ["displays", "windows"], udp: false, stun: [] };
 const PROBE = { capture: true, source: "portal" as const, encoder: "x264enc", missing: [] };
 /** A Mac's helper: it lists and switches sources. */
 const MAC_PROBE = { capture: true, source: "screencapturekit" as const, encoder: "videotoolbox", missing: [], sources: true, program: "AI Space Screen" };
@@ -121,7 +121,7 @@ const wsUrl = (base: string, path: string, ticket: string) => `${base.replace(/^
 describe("config and protocol", () => {
   test("off by default, with safe defaults", () => {
     const { config, warnings } = loadDesktopConfig({});
-    expect(config).toEqual({ enabled: false, modes: ["video", "pictures"], maxWidth: 1920, widthCap: null, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 30 * 60_000, maxSessions: 2, unlock: false, relockGraceMs: 30_000, sources: ["displays", "windows"] });
+    expect(config).toEqual({ enabled: false, modes: ["video", "pictures"], maxWidth: 1920, widthCap: null, fps: 30, bitrateKbps: 8000, viewOnly: false, passphrase: "", idleMs: 30 * 60_000, maxSessions: 2, unlock: false, relockGraceMs: 30_000, sources: ["displays", "windows"], udp: false, stun: [] });
     expect(loadDesktopConfig({ SPACE_DESKTOP_UNLOCK: "1" }).config.unlock).toBe(true);
     expect(warnings).toEqual([]);
   });
@@ -144,6 +144,14 @@ describe("config and protocol", () => {
     expect(bad.config.relockGraceMs).toBe(30_000);
     expect(bad.warnings.join()).toContain("SPACE_DESKTOP_RELOCK_GRACE");
     expect(loadDesktopConfig({ SPACE_DESKTOP_RELOCK_GRACE: "1h" }).warnings.join()).toContain("longer than 10m");
+  });
+
+  test("the UDP path and its STUN servers", () => {
+    expect(loadDesktopConfig({ SPACE_DESKTOP_UDP: "1", SPACE_DESKTOP_STUN: "stun:hub.example.net:3478, stun:[2001:db8::1]:3478" }).config).toMatchObject({ udp: true, stun: ["stun:hub.example.net:3478", "stun:[2001:db8::1]:3478"] });
+    const bad = loadDesktopConfig({ SPACE_DESKTOP_STUN: "turn:relay.example.net" });
+    expect(bad.config.stun).toEqual([]);
+    expect(bad.warnings.join()).toContain("SPACE_DESKTOP_STUN");
+    expect(loadDesktopConfig({ SPACE_DESKTOP_STUN: "stun:a,stun:b,stun:c,stun:d,stun:e" }).config.stun).toEqual([]);
   });
 
   test("the sources a viewer may pick", () => {
@@ -195,6 +203,28 @@ describe("config and protocol", () => {
     expect(cursorEvent({ ...shape, id: "../x" })).toBeUndefined();
     expect(cursorEvent({ ...shape, width: 5000 })).toBeUndefined();
     expect(cursorEvent({ ...shape, hotX: -1 })).toBeUndefined();
+  });
+
+  test("a frame in chunks comes back whole; a chunk that never came abandons its frame and says how many were lost", () => {
+    const frame = (n: number, size: number) => encodeFrame({ kind: KIND_VIDEO, key: n === 1, num: n, time: 1, data: new Uint8Array(size).fill(n) });
+    const r = new Reassembler();
+    const one = chunkFrame(1, frame(1, 150_000));
+    expect(one).toHaveLength(3);
+    expect(r.push(one[0]!)).toEqual({ lost: 0 });
+    expect(r.push(one[1]!)).toEqual({ lost: 0 });
+    const whole = r.push(one[2]!);
+    expect(decodeFrame(whole.frame!)).toMatchObject({ num: 1, key: true });
+    expect(decodeFrame(whole.frame!)!.data.byteLength).toBe(150_000);
+    // Frame 2 loses its second chunk; frame 3 arrives: 2 was lost.
+    const two = chunkFrame(2, frame(2, 70_000));
+    expect(r.push(two[0]!).lost).toBe(0);
+    const three = r.push(chunkFrame(3, frame(3, 10))[0]!);
+    expect(three.lost).toBe(1);
+    expect(decodeFrame(three.frame!)!.num).toBe(3);
+    // A late chunk of an abandoned frame, or a frame already done, is ignored; 4 and 5 never came.
+    expect(r.push(two[1]!)).toEqual({ lost: 0 });
+    expect(r.push(chunkFrame(6, frame(6, 10))[0]!).lost).toBe(2);
+    expect(r.push(new Uint8Array(3))).toEqual({ lost: 0 });
   });
 
   test("bitrates", () => {
@@ -764,6 +794,103 @@ describe("a dropped viewer, a hidden page, native pixels", () => {
       h.stop();
     }
   });
+
+  test("the UDP path: a data channel from the viewer carries the frames in chunks, acknowledged on it; closed, back to the socket", async () => {
+    const { RTCPeerConnection } = await import("werift");
+    const h = host(logFile, dir, { config: { udp: true } });
+    const pc = new RTCPeerConnection({});
+    try {
+      const { v } = await h.open({}, { ack: true });
+      const r = await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+      expect(r.udp).toEqual({ iceServers: [] });
+      const dc = pc.createDataChannel("desktop", { ordered: true, maxPacketLifeTime: 300 });
+      const chunks = new Reassembler();
+      const onUdp: NonNullable<ReturnType<typeof decodeFrame>>[] = [];
+      dc.onMessage.subscribe((m) => {
+        if (typeof m === "string") return;
+        const got = chunks.push(new Uint8Array(m));
+        const f = got.frame && decodeFrame(got.frame);
+        if (!f) return;
+        onUdp.push(f);
+        dc.send(JSON.stringify({ type: "ack", num: f.num, bytes: f.data.byteLength }));
+      });
+      await pc.setLocalDescription(await pc.createOffer());
+      await v.until(() => pc.iceGatheringState === "complete" || undefined, "the viewer's candidates");
+      v.send({ type: "rtc", sdp: pc.localDescription!.sdp });
+      const answer = await v.until(() => v.controls.find((c) => c.type === "rtc"), "the answer", 8000);
+      await pc.setRemoteDescription({ type: "answer", sdp: String(answer.sdp) });
+      await v.until(() => v.controls.find((c) => c.type === "via" && c.via === "udp"), "via udp", 12_000);
+      // A second offer in the same session is ignored.
+      v.send({ type: "rtc", sdp: pc.localDescription!.sdp });
+      const onSocket = v.frames.length;
+      await v.until(() => onUdp.length >= 20 || undefined, "frames on the data channel", 8000);
+      // From a keyframe, numbered on from the socket's, and acknowledged there: the helper is not held.
+      expect(onUdp[0]!.key).toBe(true);
+      expect(onUdp[0]!.num).toBeGreaterThan(v.frames.at(-1)?.num ?? 0);
+      expect(v.frames.length - onSocket).toBeLessThanOrEqual(2);
+      expect(v.controls.filter((c) => c.type === "rtc")).toHaveLength(1);
+      expect(logLines(logFile).filter((l) => l.type === "hold")).toEqual([]);
+      // The viewer's channel goes: the host says so and the frames come on the socket again, from a keyframe.
+      void pc.close();
+      const back = await v.until(() => v.controls.find((c) => c.type === "via" && c.via === "ws"), "back on the socket", 12_000);
+      expect(String(back.reason)).toStartWith("udp: ");
+      const from = v.framesAt[v.controls.indexOf(back)]!;
+      await v.until(() => v.frames.length > from + 5 || undefined, "frames on the socket again");
+      expect(v.frames[from]!.key).toBe(true);
+      expect(h.service.list()).toHaveLength(1);
+      v.ws.close();
+      await v.closed;
+    } finally {
+      void pc.close();
+      h.stop();
+    }
+  }, 30_000);
+
+  test("the UDP path is not offered unless the host turns it on, and an offer is then ignored", async () => {
+    let asked = 0;
+    const h = host(logFile, dir, { udp: async () => { asked++; throw new Error("not to be called"); } });
+    try {
+      const { v } = await h.open();
+      const r = await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+      expect(r).not.toHaveProperty("udp");
+      v.send({ type: "rtc", sdp: "v=0" });
+      v.send({ type: "ping" });
+      await v.until(() => v.controls.find((c) => c.type === "pong"), "pong");
+      expect(asked).toBe(0);
+      expect(v.controls.filter((c) => c.type === "rtc" || c.type === "via")).toEqual([]);
+      v.ws.close();
+      await v.closed;
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a UDP path that stops delivering is left for the socket without the viewer doing anything", async () => {
+    let closedWith = "";
+    // A path that opens, takes every chunk and delivers none of them.
+    const udp: DesktopServiceOptions["udp"] = async (_sdp, _stun, ev) => {
+      setTimeout(ev.onOpen, 50);
+      return { answer: "v=0 fake", send: () => true, buffered: () => 0, route: () => "udp fake", close: () => void (closedWith = "closed") };
+    };
+    const h = host(logFile, dir, { config: { udp: true, stun: ["stun:stun.example.net:3478"] }, udp, statsMs: 200 });
+    try {
+      const { v } = await h.open();
+      const r = await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+      expect(r.udp).toEqual({ iceServers: [{ urls: "stun:stun.example.net:3478" }] });
+      v.send({ type: "rtc", sdp: "v=0 viewer" });
+      await v.until(() => v.controls.find((c) => c.type === "via" && c.via === "udp"), "via udp");
+      const back = await v.until(() => v.controls.find((c) => c.type === "via" && c.via === "ws"), "back on the socket", 8000);
+      expect(back.reason).toBe("udp: stalled");
+      expect(closedWith).toBe("closed");
+      const from = v.framesAt[v.controls.indexOf(back)]!;
+      await v.until(() => v.frames.length > from + 3 || undefined, "frames on the socket again");
+      expect(v.frames[from]!.key).toBe(true);
+      v.ws.close();
+      await v.closed;
+    } finally {
+      h.stop();
+    }
+  }, 20_000);
 
   test("an unknown message is ignored, as an older host ignores visible and bye", async () => {
     const h = host(logFile, dir);
