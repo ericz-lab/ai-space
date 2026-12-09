@@ -102,6 +102,12 @@ export class TurnBuilder {
   private streaming: string | null = null;
   private serial = 0;
   private readonly tools = new Map<string, ToolStep>();
+  /**
+   * The last line was the results of the agent's tool calls: the agent is between two calls of one
+   * turn. A person's message read there was added to the running turn (Claude Code reads such a
+   * message once the running call ends and records it as a plain user line), not a new turn.
+   */
+  private betweenCalls = false;
 
   /** A turn of the person's (or the agent's, with `null`) begins. */
   start(person: string | null, at?: number, id?: string): DevTurn {
@@ -109,6 +115,18 @@ export class TurnBuilder {
     const turn: DevTurn = { id: id ?? `turn:${this.list.length}`, person, steps: [], end: "running", ...(at !== undefined ? { startedAt: at } : {}) };
     this.list.push(turn);
     return turn;
+  }
+
+  /** A person's message: added to the running turn when the agent is between calls, else a turn of its own. */
+  private person(text: string, at?: number) {
+    const last = this.list.at(-1);
+    if (this.betweenCalls && last && last.end === "running") {
+      this.betweenCalls = false;
+      last.steps.push({ kind: "steer", id: `steer:${++this.serial}`, text });
+      return this.stamp(last, at);
+    }
+    this.betweenCalls = false;
+    this.start(text, at);
   }
 
   private current(at?: number): DevTurn {
@@ -181,7 +199,7 @@ export class TurnBuilder {
         const notice = taskNotice(content);
         if (notice) return void this.current(at).steps.push({ kind: "notice", id: `notice:${++this.serial}`, text: notice.line, detail: notice.detail });
         if (INTERRUPTED.test(content.trim())) return this.interrupted(at);
-        if (isPersonText(content)) this.start(content, at);
+        if (isPersonText(content)) this.person(content, at);
         return;
       }
       const blocks = list(content).map(rec).filter((b): b is Rec => !!b);
@@ -198,15 +216,17 @@ export class TurnBuilder {
         if (at !== undefined) step.endedAt = at;
         this.stamp(this.current(at), at);
       }
+      if (results.length && !parent) this.betweenCalls = true;
       if (results.length || parent) return;
       const text = blocks.filter((b) => b.type === "text").map((b) => str(b.text) ?? "").join("");
       if (INTERRUPTED.test(text.trim())) return this.interrupted(at);
       const pictures = blocks.filter((b) => b.type === "image").length;
-      if (isPersonText(text) || pictures) this.start(text || `[${pictures} image${pictures > 1 ? "s" : ""}]`, at);
+      if (isPersonText(text) || pictures) this.person(text || `[${pictures} image${pictures > 1 ? "s" : ""}]`, at);
       return;
     }
 
     if (type === "assistant") {
+      if (!parent) this.betweenCalls = false;
       const turn = this.current(at);
       this.stamp(turn, at);
       const model = str(message?.model);
@@ -313,6 +333,7 @@ export class TurnBuilder {
   }
 
   private interrupted(at: number | undefined) {
+    this.betweenCalls = false;
     const last = this.list.at(-1);
     if (!last) return;
     this.stamp(last, at);
