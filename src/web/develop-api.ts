@@ -92,3 +92,16 @@ export async function startTurn(s: Pick<SessionView, "id" | "model" | "permissio
 export async function steerTurn(runId: string, turn: Turn): Promise<void> {
   await sendJson("POST", `${developerBase}/runs/${encodeURIComponent(runId)}/steer`, { message: turn.message, ...(turn.images.length ? { images: turn.images } : {}) });
 }
+
+// ---- composer (part B2): `@` files and `/` commands (docs/develop.md#composer) ----
+
+/** A file or directory of a session's directory, relative to it, as `@` search answers it. */
+export type FileHit = { path: string; dir: boolean };
+export type FileSearch = { files: FileHit[]; source: "git" | "walk"; truncated: boolean };
+/** What a runtime's chat can do (`chatFeatures`), with its kind. */
+export type RuntimeFeatures = { kind: string; plan: boolean; effort: boolean; steer: boolean; fork: boolean };
+export type CommandsView = { skills: import("./develop-commands.ts").ProjectSkill[]; runtimes: Record<string, RuntimeFeatures> };
+
+export const searchFiles = (session: number, q: string) => getJson<FileSearch>(`/api/develop/sessions/${session}/files?q=${encodeURIComponent(q)}`);
+export const loadCommands = (session: number) => getJson<CommandsView>(`/api/develop/sessions/${session}/commands`);
+// ---- end composer ----

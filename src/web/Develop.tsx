@@ -177,7 +177,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 messages={session.sid ? messages : []}
                 run={run}
                 runError={runError}
-                queued={(queues[session.id] ?? []).map((q) => q.message)}
+                queued={[] /* composer (part B2): the queue shows, editable, above the box */}
                 onAnswer={(rid, decision, answers) => (session.runId ? postAnswer(developerBase, session.runId, rid, decision, answers).then((e) => (e === null ? null : t("chat.approval.failed", { error: e }))) : Promise.resolve(null))}
                 onStop={() => session.runId && (setStopping(true), void stopRunAt(developerBase, session.runId).catch((e: Error) => (setStopping(false), setErr(e.message))))}
                 stopping={stopping}
@@ -191,6 +191,15 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 onStop={() => session.runId && (setStopping(true), void stopRunAt(developerBase, session.runId).catch((e: Error) => (setStopping(false), setErr(e.message))))}
                 stopping={stopping}
                 onSettings={(patch) => void act(patchSession(session.id, patch))}
+                // ---- composer (part B2): the queue edited in place, ↑ history, /new ----
+                queue={queues[session.id] ?? []}
+                onQueueChange={(q) => setQueues((all) => ({ ...all, [session.id]: q }))}
+                prompts={(messages ?? []).flatMap((m) => (m.role === "user" ? [m.text] : []))}
+                onNewSession={() => {
+                  const p = projects?.find((x) => x.id === session.projectId);
+                  if (p) setMaking(p);
+                }}
+                // ---- end composer ----
               />
             </>
           ) : (
