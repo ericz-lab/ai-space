@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { type ProjectView, type SessionView, permissionMode } from "./develop-api.ts";
-import { crumbs, isRunning, linkedSession, showsUnread, sidebarGroups, STATE_GLYPH, whereOf } from "./develop-rules.ts";
+import { crumbs, isRunning, linkedSession, sessionPath, snapshotOf, showsUnread, sidebarGroups, STATE_GLYPH, whereOf } from "./develop-rules.ts";
 
 const project = (id: number, name: string, pinned = false): ProjectView => ({ id, path: `/code/${name}`, name, pinned, createdAt: "2026-12-01T00:00:00.000Z", missing: false, sessions: 0 });
 const session = (id: number, projectId: number, at: string, over: Partial<SessionView> = {}): SessionView => ({
@@ -49,4 +49,31 @@ test("the picker's crumbs, POSIX and Windows", () => {
   expect(crumbs("/home/u/code")).toEqual([{ name: "/", path: "/" }, { name: "home", path: "/home" }, { name: "u", path: "/home/u" }, { name: "code", path: "/home/u/code" }]);
   expect(crumbs("/")).toEqual([{ name: "/", path: "/" }]);
   expect(crumbs("C:\\Users\\u")).toEqual([{ name: "C:", path: "C:\\" }, { name: "Users", path: "C:\\Users" }, { name: "u", path: "C:\\Users\\u" }]);
+});
+
+test("a tool's file path opens in Files relative to the session's directory", () => {
+  expect(sessionPath("/code/app", "/code/app/src/a.ts")).toBe("src/a.ts");
+  expect(sessionPath("/code/app/", "/code/app/README.md")).toBe("README.md");
+  expect(sessionPath("C:\\code\\app", "C:\\code\\app\\src\\a.ts")).toBe("src/a.ts");
+  expect(sessionPath("/code/app", "src/a.ts")).toBe("src/a.ts");
+  // Not inside: passed on unchanged, for the panel to refuse.
+  expect(sessionPath("/code/app", "/code/apple/a.ts")).toBe("/code/apple/a.ts");
+  expect(sessionPath("/code/app", "/code/app")).toBe("");
+});
+
+test("a transcript turn reviews the snapshot taken as it began; an added message joins its turn's", () => {
+  const snaps = [
+    { n: 1, at: "2026-12-09T13:09:27.000Z" },
+    { n: 2, at: "2026-12-09T13:12:26.000Z" },
+    { n: 3, at: "2026-12-09T13:20:02.000Z" },
+  ];
+  const at = (iso: string) => Date.parse(iso);
+  expect(snapshotOf(snaps, at("2026-12-09T13:09:27.756Z"))).toBe(1);
+  expect(snapshotOf(snaps, at("2026-12-09T13:12:26.006Z"))).toBe(2);
+  // Messages added while turn 3 ran: the transcript shows them as turns, they review turn 3.
+  expect(snapshotOf(snaps, at("2026-12-09T13:20:04.100Z"))).toBe(3);
+  expect(snapshotOf(snaps, at("2026-12-09T13:25:00.000Z"))).toBe(3);
+  expect(snapshotOf(snaps, at("2026-12-09T13:00:00.000Z"))).toBeUndefined();
+  expect(snapshotOf(snaps, undefined)).toBeUndefined();
+  expect(snapshotOf([], at("2026-12-09T13:20:04.100Z"))).toBeUndefined();
 });

@@ -89,7 +89,7 @@ export function ChangesCard({ turn }: { turn: DevTurn }) {
   const shown = all || files.length <= CHANGES_MAX ? files : files.slice(0, CHANGES_SHOWN);
   const rel = (p: string) => (cwd && p.replace(/\\/g, "/").startsWith(`${cwd.replace(/\\/g, "/")}/`) ? p.slice(cwd.length + 1) : p);
   return (
-    <section className="develop-changes" aria-label={t("develop.t.changes", { n: files.length })}>
+    <section className="develop-changes" aria-label={t(files.length === 1 ? "develop.t.changes1" : "develop.t.changes", { n: files.length })}>
       <div className="develop-changes-head">
         <strong>{t(files.length === 1 ? "develop.t.changes1" : "develop.t.changes", { n: files.length })}</strong>
         <PlusMinus added={added} removed={removed} />

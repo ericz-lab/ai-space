@@ -62,6 +62,24 @@ describe("turns from Claude Code's transcript", () => {
   });
 });
 
+test("history: a message read between two tool calls joins the running turn, as the live run showed it", () => {
+  const at = (s: number) => new Date(Date.UTC(2026, 11, 9, 13, 0, s)).toISOString();
+  const lines = [
+    { type: "user", timestamp: at(0), message: { content: "work on it" } },
+    { type: "assistant", timestamp: at(1), message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }] } },
+    { type: "user", timestamp: at(2), message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "a" }] } },
+    // Read by the CLI once the call ended: recorded as a plain user line.
+    { type: "user", timestamp: at(3), message: { content: "also check the links" } },
+    { type: "assistant", timestamp: at(4), message: { content: [{ type: "text", text: "Done." }] } },
+    { type: "user", timestamp: at(9), message: { content: "next" } },
+    { type: "assistant", timestamp: at(10), message: { content: [{ type: "text", text: "ok" }] } },
+  ];
+  const turns = buildTurns(lines);
+  expect(turns.map((t) => t.person)).toEqual(["work on it", "next"]);
+  expect(turns[0]!.steps.map((s) => s.kind)).toEqual(["tool", "steer", "text"]);
+  expect(turnDuration(turns[0]!)).toBe(4000);
+});
+
 describe("the fold", () => {
   const turns = buildTurns(claudeHistory);
 

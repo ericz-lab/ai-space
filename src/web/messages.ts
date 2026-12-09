@@ -1737,7 +1737,7 @@ const en = {
   "develop.t.earlierLine1": "1 earlier line",
   "develop.t.earlierLines": "{n} earlier lines",
   "develop.t.exit": "exit {code}",
-  "develop.t.pm": "{added} lines added, {removed} removed",
+  "develop.t.pm": "Lines: {added} added, {removed} removed",
   "develop.t.lines": "{n} lines",
   "develop.t.found": "{n} found",
   "develop.t.in": "in {where}",

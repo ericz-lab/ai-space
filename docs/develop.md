@@ -1325,3 +1325,72 @@ Not verified:
 - A page reached from another device, mixed content, and a page that needs a sign-in cookie in
   the frame (the warnings and notes are covered by the rule tests only).
 - Safari and Firefox (headless Chrome only); Windows.
+
+## Integration pass
+
+The merged page used as a whole on an isolated Server (verify-space) with the terminal on, its
+Claude runtime pointed at `testing-live.ts` in `runtimes.yaml` (with `FAKE_LIVE_SESSION=unique` and
+`FAKE_LIVE_RECORD=1`, so each conversation has its own id and a record to read back) and a stand-in
+`gh` first on the `PATH`. The stand-in's `work` turn streams a thinking step, to-dos, a Read, a Bash
+and an edit that really changes a file, asks before the edit in the ask mode (with a rule for the
+session), and ends with usage, cost, the context window and a rate limit warning. Two git
+repositories of about 290 files each, with uncommitted, untracked, ignored and binary files and a
+symbolic link leading out.
+
+Walked, at 1440 px and, for the layout, at 375 px, in English and Chinese, light and dark:
+
+- Adding a project through the picker; a session on the checkout and one on a new worktree; a turn
+  with its last steps, the to-do bar, the waiting strip, "Allow for this session", the folded
+  summary, the footer and the changes card.
+- Review opening Changes at that turn; the three scopes; a line and a range comment sent as one
+  message.
+- "Open file" from a Read and an Edit row (at the line); the tree with an ignored folder, a binary
+  file and a link leading out (listed, not opened; the routes answer 404).
+- `@` and `/` (page commands, the agent's commands, the project's skills); ↑ through earlier
+  prompts; the draft across sessions and a reload; Enter adding to a running turn, Alt+Enter
+  queueing, a queued message edited, moved and sent now; Stop sending the rest; the ring and its
+  popover; effort, permission (plan) and model changed between turns and seen by the runtime.
+- The sidebar's states changing live, the "Needs you" filter and count, the tile's badge, the
+  tab's `(n)`, rename, pin, archive, "Show archived", search by title and by transcript text.
+- The worktree session's branch, its pull request with a failing check sent to it, the worktree
+  removed by hand, the notice and "Recreate worktree".
+- The terminal in the session's directory (`pwd`), kept across tabs, one per session; on a second
+  Server without it, the notice in both languages.
+- A Space budget of 1,000 tokens: the Developer's turn refused with the notice, the Space Assistant's
+  turn still answered; a ledger row per Developer turn (`space model calls`).
+- A turn needing the person while the page showed another session: the inbox thread, a reply that
+  reached the running turn, its link opening the session.
+- The Developer absent from `/api/agents`, Home and the team's choices; `/?page=develop`,
+  `#develop` and `#develop=<id>`.
+- Two sessions in two projects running at once, each with its own steps, state and queue.
+
+No uncaught error in the console; the failed requests were the ones caused on purpose (the budget's
+`429`, `…/commands` while the worktree was gone) and event streams cut by restarting the Server.
+
+Fixed:
+
+- "Open file" from a tool row sent the tool's absolute path, which Files refused; it now sends the
+  path relative to the session (`sessionPath`).
+- Review picked the snapshot by counting transcript turns, wrong once the two did not pair one to
+  one; it now takes the snapshot taken as the turn began (`snapshotOf`).
+- A message added to a running turn, recorded by Claude Code as a user line after the running
+  call's results, split the turn when the transcript was read back; it now stays a step of its
+  turn, as the live view shows it.
+- ↑ brought back an older prompt before a newer one sent from elsewhere (a review, an inbox reply).
+- The changes card's label and a diff's count read "1 files", "1 lines" to a screen reader.
+
+Still open:
+
+- A message added while the agent waits for an approval, if the CLI records it before the call's
+  result, still splits the turn in the history (not seen with a real CLI here; the stand-in now
+  reads it after the call, as Claude Code is documented to).
+- A past turn has no tokens or cost in its footer (the record has no `result` line); the session's
+  stored totals could fill the last one.
+- The pull request tab shows the checks as counts, not by name, so which check failed is only in
+  the message sent to the agent.
+- The new-session flow has no model step (the plan's "project, checkout or worktree, model"); the
+  model is chosen in the box before the first turn.
+- "Show archived" lists only the archived sessions, and an archived session open in the middle says
+  nothing of being archived.
+- The inbox's approval card has no "Allow for this session".
+- Not verified: a real model, real CLI records of added messages, Windows.

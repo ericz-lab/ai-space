@@ -108,6 +108,12 @@ export class TurnBuilder {
   private streaming: string | null = null;
   private serial = 0;
   private readonly tools = new Map<string, ToolStep>();
+  /**
+   * The last line was the results of the agent's tool calls: the agent is between two calls of one
+   * turn. A person's message read there was added to the running turn (Claude Code reads such a
+   * message once the running call ends and records it as a plain user line), not a new turn.
+   */
+  private betweenCalls = false;
 
   /** A turn of the person's (or the agent's, with `null`) begins. */
   start(person: string | null, at?: number, id?: string): DevTurn {
@@ -115,6 +121,19 @@ export class TurnBuilder {
     const turn: DevTurn = { id: id ?? `turn:${this.list.length}`, person, steps: [], end: "running", ...(at !== undefined ? { startedAt: at } : {}) };
     this.list.push(turn);
     return turn;
+  }
+
+  /** A person's message: added to the running turn when the agent is between calls, else a turn of its own. */
+  private person(text: string, at?: number): DevTurn | null {
+    const last = this.list.at(-1);
+    if (this.betweenCalls && last && last.end === "running") {
+      this.betweenCalls = false;
+      last.steps.push({ kind: "steer", id: `steer:${++this.serial}`, text });
+      this.stamp(last, at);
+      return null;
+    }
+    this.betweenCalls = false;
+    return this.start(text, at);
   }
 
   private current(at?: number): DevTurn {
@@ -187,7 +206,7 @@ export class TurnBuilder {
         const notice = taskNotice(content);
         if (notice) return void this.current(at).steps.push({ kind: "notice", id: `notice:${++this.serial}`, text: notice.line, detail: notice.detail });
         if (INTERRUPTED.test(content.trim())) return this.interrupted(at);
-        if (isPersonText(content)) this.mark(this.start(content, at), ev);
+        if (isPersonText(content)) this.markStarted(this.person(content, at), ev);
         return;
       }
       const blocks = list(content).map(rec).filter((b): b is Rec => !!b);
@@ -204,15 +223,17 @@ export class TurnBuilder {
         if (at !== undefined) step.endedAt = at;
         this.stamp(this.current(at), at);
       }
+      if (results.length && !parent) this.betweenCalls = true;
       if (results.length || parent) return;
       const text = blocks.filter((b) => b.type === "text").map((b) => str(b.text) ?? "").join("");
       if (INTERRUPTED.test(text.trim())) return this.interrupted(at);
       const pictures = blocks.filter((b) => b.type === "image").length;
-      if (isPersonText(text) || pictures) this.mark(this.start(text || `[${pictures} image${pictures > 1 ? "s" : ""}]`, at), ev);
+      if (isPersonText(text) || pictures) this.markStarted(this.person(text || `[${pictures} image${pictures > 1 ? "s" : ""}]`, at), ev);
       return;
     }
 
     if (type === "assistant") {
+      if (!parent) this.betweenCalls = false;
       const turn = this.current(at);
       this.stamp(turn, at);
       const model = str(message?.model);
@@ -319,6 +340,11 @@ export class TurnBuilder {
   }
 
   /** C1 rewind: the message's id and the snapshot the transcript route placed on it. */
+  /** A message that started a turn of its own carries that turn's marks; one added to a running turn carries none. */
+  private markStarted(turn: DevTurn | null, ev: Rec) {
+    if (turn) this.mark(turn, ev);
+  }
+
   private mark(turn: DevTurn, ev: Rec) {
     const uuid = str(ev.uuid);
     if (uuid) turn.uuid = uuid;
@@ -327,6 +353,7 @@ export class TurnBuilder {
   }
 
   private interrupted(at: number | undefined) {
+    this.betweenCalls = false;
     const last = this.list.at(-1);
     if (!last) return;
     this.stamp(last, at);

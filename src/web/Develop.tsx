@@ -3,7 +3,7 @@ import { type AgentInfo, getJson } from "./api.ts";
 import { Glyph } from "./ChatToolRow.tsx";
 import { DEVELOPER, type LimitView, type ProjectView, recreateWorktree, watchUrl, type SessionView, type Turn, closeCli, developerBase, forkSession, loadDevelop, loadRun, patchProject, patchSession, removeProject, startTurn, steerTurn } from "./develop-api.ts";
 import { CliBar, CliPane, CliSwitch, dropCliScreen } from "./develop-panels/Cli.tsx";
-import { isRunning, whereOf } from "./develop-rules.ts";
+import { isRunning, sessionPath, whereOf } from "./develop-rules.ts";
 import DevelopComposer from "./DevelopComposer.tsx";
 import DevelopConversation from "./DevelopConversation.tsx";
 import DevelopPanels, { type PanelTab, usePanelsApi } from "./DevelopPanels.tsx";
@@ -252,7 +252,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 }}
                 rewinds={rw.state?.rewinds}
                 {...(running || session.missing ? {} : { onRewind: setRewinding })}
-                onOpenFile={(path, line) => panelsApi.openFile(path, line)}
+                onOpenFile={(path, line) => panelsApi.openFile(sessionPath(session.cwd, path), line)}
                 onFork={() => void forkSession(session.id).then((d) => (openSession(d.session.id), reload()), (e: Error) => setErr(e.message))}
                 cliStretches={session.cli?.stretches}
               />

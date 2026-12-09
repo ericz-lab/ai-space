@@ -49,15 +49,26 @@ export function replaceToken(text: string, token: Pick<Token, "start" | "end">, 
 
 // ---------------------------------------------------------------- earlier prompts
 
-/** The prompts ↑ walks, oldest first: the transcript's, then the ones sent here, each once (the newest place wins), at most `max`. */
+/**
+ * The prompts ↑ walks, oldest first, at most `max`: the transcript's, each once at its newest place,
+ * then the ones sent here that the transcript does not hold yet (queued, or not read back). A prompt
+ * sent here that the transcript holds keeps the transcript's place: the sent list is in the order
+ * this page sent them, which says nothing of what the transcript got from elsewhere since (a review
+ * sent from Changes, a reply from the inbox).
+ */
 export function promptHistory(transcript: string[], sent: string[], max = 100): string[] {
   const out: string[] = [];
-  for (const raw of [...transcript, ...sent]) {
-    const p = raw.replace(/^〔Request time:[^〕]*〕\s*/, "").trim();
+  const clean = (raw: string) => raw.replace(/^〔Request time:[^〕]*〕\s*/, "").trim();
+  for (const raw of transcript) {
+    const p = clean(raw);
     if (!p) continue;
     const at = out.indexOf(p);
     if (at >= 0) out.splice(at, 1);
     out.push(p);
+  }
+  for (const raw of sent) {
+    const p = clean(raw);
+    if (p && !out.includes(p)) out.push(p);
   }
   return out.slice(-max);
 }
