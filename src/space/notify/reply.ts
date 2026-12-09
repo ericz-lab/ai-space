@@ -8,7 +8,8 @@ import { APPROVAL_DECISIONS, type ApprovalDecision, type QuestionAnswers } from 
  *
  * - A **reply target**: where a reply typed in the thread goes. `{ topic }` is an Orders topic (the
  *   reply becomes an order in it); `{ agent, session }` is a chat session of one of the sender's own
- *   agents (the reply becomes a message in it). The target also tells the inbox where to look for an
+ *   agents (the reply becomes a message in it); `{ develop }` is a session of the Develop page (the
+ *   reply is a message in it; ai-space's own notifications only). The target also tells the inbox where to look for an
  *   approval or a question the person can answer from the thread.
  * - **Actions**: up to three buttons the sender declares. An action with `reply` text sends that text
  *   to the target, as if typed; one without is published to the bus as `space/inbox.action` for the
@@ -18,7 +19,7 @@ import { APPROVAL_DECISIONS, type ApprovalDecision, type QuestionAnswers } from 
  * that does not know them ignores two more fields.
  */
 
-export type ReplyTarget = { kind: "topic"; topic: number } | { kind: "session"; agent: string; session: string };
+export type ReplyTarget = { kind: "topic"; topic: number } | { kind: "session"; agent: string; session: string } | { kind: "develop"; session: number };
 export type NotifyAction = { id: string; label: string; zh?: string; reply?: string };
 
 export const MAX_ACTIONS = 3;
@@ -80,6 +81,13 @@ export function parseReplyTarget(raw: unknown, app: string): ReplyTarget {
   const doc = fields(raw, "reply");
   const has = (k: string) => doc[k] !== undefined;
   if (has("topic") && (has("agent") || has("session"))) fail("reply", "names either a topic or an agent's session, not both");
+  if (has("develop")) {
+    if (has("topic") || has("agent") || has("session")) fail("reply", "names a Develop session alone");
+    if (app !== "space") fail("reply.develop", "is for ai-space's own notifications");
+    const id = doc.develop;
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) fail("reply.develop", "must be a Develop session id");
+    return { kind: "develop", session: id };
+  }
   if (has("topic")) {
     const topic = doc.topic;
     if (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic < 1) fail("reply.topic", "must be a topic id");
@@ -128,7 +136,8 @@ const storedTarget: Decoder<ReplyTarget> = (raw, path) => {
   const doc = fields(raw, path);
   if (doc.kind === "topic") return { kind: "topic", topic: int(1)(doc.topic, `${path}.topic`) };
   if (doc.kind === "session") return { kind: "session", agent: string(doc.agent, `${path}.agent`), session: string(doc.session, `${path}.session`) };
-  return fail(`${path}.kind`, "must be topic or session");
+  if (doc.kind === "develop") return { kind: "develop", session: int(1)(doc.session, `${path}.session`) };
+  return fail(`${path}.kind`, "must be topic, session or develop");
 };
 const storedActions = array(object({ id: string, label: string, zh: optional(string), reply: optional(string) }));
 

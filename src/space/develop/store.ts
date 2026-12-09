@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { type Decoder, decode, lenient, nullable, number, object, oneOf, string } from "../decode.ts";
 
 /**
  * The Develop page's records (docs/develop.md#data) in the Space's database: the directories the
@@ -117,6 +118,7 @@ export class DevelopStore {
     private readonly now: () => number = Date.now,
   ) {
     db.exec(SCHEMA);
+    migrateStatus(db);
   }
 
   projects(): Project[] {
@@ -208,5 +210,130 @@ export class DevelopStore {
 
   removeSession(id: number): boolean {
     return this.db.query("DELETE FROM develop_sessions WHERE id = ?").run(id).changes > 0;
+  }
+}
+
+// ------------------------------------------------------------------ usage and status (docs/develop.md#usage-and-status)
+
+/**
+ * A session's running totals over its turns: the four token kinds, the cost (reported, else priced;
+ * `unpriced` counts the turns with neither), the context after the last turn and its window, and the
+ * last turn on its own. What the composer's ring and the transcript's footer read.
+ */
+export type SessionUsage = {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costUsd: number | null;
+  unpriced: number;
+  turns: number;
+  contextTokens: number | null;
+  contextWindow: number | null;
+  model: string | null;
+  lastTurn: { tokens: number; costUsd: number | null; durationMs: number; model: string | null } | null;
+};
+
+/**
+ * Why the session cannot go on now, as the conversation shows it: the Space's budget refused its
+ * turn (`budget`), or a runtime's limit refused or cut off its last turn (`limit`); `resetsAt` (unix
+ * ms) when known. Cleared when a turn starts.
+ */
+export type SessionNotice = { kind: "budget" | "limit"; message: string; resetsAt: number | null; at: number };
+
+/** Who wrote the title: the first message's line (`auto`, a model title still to come), a model, the first line kept (`kept`), the person. */
+export type TitleBy = "auto" | "model" | "kept" | "person";
+
+/** The page's setting for notifications: every end too, only when a session needs the person, none. */
+export const NOTIFY_SETTINGS = ["all", "needs-you", "off"] as const;
+export type NotifySetting = (typeof NOTIFY_SETTINGS)[number];
+
+const STATUS_COLUMNS: [string, string][] = [
+  ["status", "TEXT NOT NULL DEFAULT 'idle'"],
+  ["usage", "TEXT"],
+  ["notice", "TEXT"],
+  ["title_by", "TEXT NOT NULL DEFAULT 'auto'"],
+];
+
+function migrateStatus(db: Database): void {
+  const have = new Set(db.query<{ name: string }, []>("PRAGMA table_info(develop_sessions)").all().map((c) => c.name));
+  for (const [name, type] of STATUS_COLUMNS) if (!have.has(name)) db.exec(`ALTER TABLE develop_sessions ADD COLUMN ${name} ${type}`);
+  db.exec("CREATE TABLE IF NOT EXISTS develop_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+}
+
+const usageDecoder: Decoder<SessionUsage> = object({
+  inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, costUsd: nullable(number), unpriced: number, turns: number,
+  contextTokens: nullable(number), contextWindow: nullable(number), model: nullable(string),
+  lastTurn: nullable(object({ tokens: number, costUsd: nullable(number), durationMs: number, model: nullable(string) })),
+});
+const noticeDecoder: Decoder<SessionNotice> = object({ kind: oneOf(["budget", "limit"] as const), message: string, resetsAt: nullable(number), at: number });
+
+const read = <T>(json: string | null, d: Decoder<T>, what: string): T | null => {
+  if (!json) return null;
+  try {
+    return decode(json, lenient(d), what) ?? null;
+  } catch {
+    return null;
+  }
+};
+
+export const EMPTY_USAGE: SessionUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: null, unpriced: 0, turns: 0, contextTokens: null, contextWindow: null, model: null, lastTurn: null };
+
+export type StatusRow = { status: string; usage: SessionUsage | null; notice: SessionNotice | null; titleBy: TitleBy };
+
+/** The usage and status columns of the sessions, beside the store's own (status.ts reads and writes them). */
+export class DevelopStatusStore {
+  constructor(private readonly db: Database) {
+    migrateStatus(db);
+  }
+
+  of(id: number): StatusRow | undefined {
+    const r = this.db.query<{ status: string; usage: string | null; notice: string | null; title_by: string }, [number]>("SELECT status, usage, notice, title_by FROM develop_sessions WHERE id = ?").get(id);
+    if (!r) return undefined;
+    const titleBy = (["auto", "model", "kept", "person"] as const).find((t) => t === r.title_by) ?? "auto";
+    return { status: r.status, usage: read(r.usage, usageDecoder, "develop session usage"), notice: read(r.notice, noticeDecoder, "develop session notice"), titleBy };
+  }
+
+  setStatus(id: number, status: string): boolean {
+    return this.db.query("UPDATE develop_sessions SET status = ? WHERE id = ? AND status != ?").run(status, id, status).changes > 0;
+  }
+
+  setUsage(id: number, usage: SessionUsage): void {
+    this.db.query("UPDATE develop_sessions SET usage = ? WHERE id = ?").run(JSON.stringify(usage), id);
+  }
+
+  setNotice(id: number, notice: SessionNotice | null): void {
+    this.db.query("UPDATE develop_sessions SET notice = ? WHERE id = ?").run(notice ? JSON.stringify(notice) : null, id);
+  }
+
+  setTitleBy(id: number, by: TitleBy): void {
+    this.db.query("UPDATE develop_sessions SET title_by = ? WHERE id = ?").run(by, id);
+  }
+
+  /** A model's title, only while the title is still the first message's line (`kept`): never over the person's. */
+  writeModelTitle(id: number, title: string): boolean {
+    return this.db.query("UPDATE develop_sessions SET title = ?, title_by = 'model' WHERE id = ? AND title_by = 'kept'").run(title, id).changes > 0;
+  }
+
+  /** How many sessions not archived show each status. */
+  counts(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const r of this.db.query<{ status: string; n: number }, []>("SELECT status, COUNT(*) AS n FROM develop_sessions WHERE archived = 0 GROUP BY status").all()) out[r.status] = r.n;
+    return out;
+  }
+
+  /** Sessions whose title holds every word (case ignored), newest first. */
+  byTitle(words: string[], limit: number): number[] {
+    const where = words.map(() => "title LIKE ? ESCAPE '\\'").join(" AND ");
+    const args = words.map((w) => `%${w.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+    return this.db.query<{ id: number }, (string | number)[]>(`SELECT id FROM develop_sessions WHERE ${where || "1"} ORDER BY last_active_at DESC LIMIT ?`).all(...args, limit).map((r) => r.id);
+  }
+
+  setting(key: string): string | undefined {
+    return this.db.query<{ value: string }, [string]>("SELECT value FROM develop_settings WHERE key = ?").get(key)?.value;
+  }
+
+  setSetting(key: string, value: string): void {
+    this.db.query("INSERT INTO develop_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
   }
 }

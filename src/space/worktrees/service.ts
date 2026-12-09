@@ -194,6 +194,24 @@ export class WorktreeService {
     });
   }
 
+  /**
+   * Make a worktree whose directory is gone again, at its path, on its branch (which removing it
+   * kept): for a Develop session whose worktree was removed (docs/develop.md#usage-and-status). Refused
+   * when the path is taken or the branch is gone.
+   */
+  async restore(id: number): Promise<Worktree> {
+    const w = this.store.get(id);
+    if (!w) throw new WorktreeError(404, `unknown worktree ${id}`);
+    return this.serial(w.repo, async () => {
+      if (await exists(w.path)) throw new WorktreeError(409, `${w.path} is there already`, "path-taken");
+      if (!(await this.branchExists(w.repo, w.branch))) throw new WorktreeError(409, `the branch ${w.branch} is gone from ${w.repo}`, "no-branch");
+      await git(w.repo, ["worktree", "prune"]);
+      const r = await git(w.repo, ["worktree", "add", "--end-of-options", w.path, w.branch]);
+      if (r.code !== 0) throw new WorktreeError(500, `git worktree add failed: ${gitError(r)}`, "git");
+      return this.store.markRestored(id)!;
+    });
+  }
+
   /** How the worktree stands: there or not, its tip, dirty files, ahead and behind its base ref, merged. */
   async status(w: Pick<Worktree, "repo" | "path" | "branch" | "baseRef" | "baseSha">): Promise<WorktreeStatus> {
     const [present, headR] = await Promise.all([exists(w.path), git(w.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${w.branch}^{commit}`])]);
