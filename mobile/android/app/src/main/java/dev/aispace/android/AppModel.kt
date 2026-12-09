@@ -22,6 +22,7 @@ import dev.aispace.android.live.AppAdmin
 import dev.aispace.android.live.CatalogChange
 import dev.aispace.android.live.CatalogStore
 import dev.aispace.android.core.ChatRoute
+import dev.aispace.android.core.ChatTurns
 import dev.aispace.android.core.Connection
 import dev.aispace.android.core.ConnectionRules
 import dev.aispace.android.core.ConnectionStore
@@ -1029,7 +1030,10 @@ class AppModel(private val context: Context) {
                 // The text is put in the field, never sent: any web page can open a link.
                 val text = link.text
                 if (entry != null && text != null) {
-                    ChatRoute.base(entry.ref, entry.peer)?.let { base -> chat(connection, base).draft.value = text }
+                    ChatRoute.base(entry.ref, entry.peer)?.let { base ->
+                        val draft = chat(connection, base).draft
+                        draft.value = ChatTurns.withDraft(draft.value, text)
+                    }
                 }
                 hubPage = HubPage.Chat(entry?.key)
             }

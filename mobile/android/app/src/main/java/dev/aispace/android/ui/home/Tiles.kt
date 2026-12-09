@@ -394,6 +394,9 @@ internal fun WidgetCard(
         msg = null
     }
     val failedText = stringResource(R.string.widget_action_failed, "%s")
+    val goneText = stringResource(R.string.widget_action_gone)
+    // The card as it is now: it may be read again while a confirm is asked.
+    val current by rememberUpdatedState(widget)
     fun fail(error: String) { msg = true to failedText.replace("%s", error) }
     suspend fun run(a: WidgetAction, value: String? = null): Boolean {
         if (!actLive || busy != null) return false
@@ -405,10 +408,15 @@ internal fun WidgetCard(
             asking = null
             if (!ok) return false
         }
+        // Only an action the card as it is now declares is sent.
+        if (!WidgetInteract.stillOffered(current, a)) {
+            msg = true to goneText
+            return false
+        }
         if (a.kind == WidgetAction.Kind.check) ticked = ticked + a.id
         busy = a.id
         val r = try {
-            writes!!.post(widget, "action", a.id, value)
+            writes!!.post(current, "action", a.id, value)
         } finally {
             busy = null
             if (a.kind == WidgetAction.Kind.check) ticked = ticked - a.id

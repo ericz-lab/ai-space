@@ -63,12 +63,17 @@ import dev.aispace.android.ui.theme.AiTheme
 internal fun ShortcutsPage(model: AppModel, connection: Connection, api: SpaceApi) {
     val scope = rememberCoroutineScope()
     val store = remember(api) { ShortcutsStore(api, scope) }
-    LaunchedEffect(store) {
-        store.refresh()
-        store.follow()
-    }
     var query by rememberSaveable { mutableStateOf("") }
     var selected by remember { mutableStateOf<ShortcutAction?>(null) }
+    LaunchedEffect(store) { store.refresh() }
+    // The runs are read while the list shows: an open action form holds the poll, and closing it
+    // reads them at once (the form may have started one).
+    val formOpen = selected != null
+    LaunchedEffect(store, formOpen) {
+        if (formOpen) return@LaunchedEffect
+        if (store.loaded) store.loadRuns()
+        store.follow()
+    }
     var openRun by rememberSaveable { mutableStateOf<Long?>(null) }
     val openTasks = {
         selected = null

@@ -166,4 +166,18 @@ class WidgetInteractTests {
         assertEquals(WidgetAnswer.Failed("HTTP 404"), WidgetAnswer.decode(404, "Not Found"))
         assertEquals(WidgetAnswer.Failed("HTTP 200"), WidgetAnswer.decode(200, """{"ok":true}"""))
     }
+
+    @Test fun aConfirmedActionGoesOnlyWhileTheCardAsItIsNowStillOffersIt() {
+        val before = widget(todo)
+        val rerun = before.cardActions.first { it.id == "rerun" }
+        assertTrue(WidgetInteract.stillOffered(before, rerun))
+        // The card was read again while its confirm was asked: the action is gone, or the card fails.
+        val after = widget(todo.replace("""{"id":"rerun","kind":"button","label":"Run","confirm":{"en":"Run now?"}},""", ""))
+        assertFalse(WidgetInteract.stillOffered(after, rerun))
+        val failing = widget(todo.replaceFirst("\"ok\":true", "\"ok\":false"))
+        assertFalse(WidgetInteract.stillOffered(failing, rerun))
+        // A block's action counts, in any view.
+        val week = before.cardViews!!.first { it.id == "week" }.blocks.first().action!!
+        assertTrue(WidgetInteract.stillOffered(before, week))
+    }
 }

@@ -141,6 +141,12 @@ sealed class WatchNews {
  * menu offers, what a turn is sent with, a team member's one permission.
  */
 object ChatTurns {
+    /**
+     * A linked draft (`aispace://chat?text=`) added to what the field already holds, never in its
+     * place (src/web/panel-link.ts `withDraft`): an unsent message is not lost to a link.
+     */
+    fun withDraft(current: String, text: String): String = if (current.isNotBlank()) "$current\n\n$text" else text
+
     /** How long after it ended a run still comes back when the chat opens (Chat.tsx `RESTORE_RECENT_S`). */
     const val RESTORE_RECENT_S = 1800
 

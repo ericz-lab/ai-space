@@ -11,6 +11,7 @@
     <string name="widget_page">Page %1$d of %2$d</string>
     <string name="widget_page_next">Next page</string>
     <string name="widget_page_previous">Previous page</string>
+    <string name="widget_action_gone">The card no longer offers this.</string>
     <string name="widget_action_failed">Failed: %1$s</string>
     <string name="widget_send">Send</string>
     <string name="widget_cancel">Cancel</string>

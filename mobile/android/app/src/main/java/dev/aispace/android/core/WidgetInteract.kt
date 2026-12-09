@@ -89,6 +89,13 @@ sealed class WidgetAnswer {
 enum class BlockChange { up, down, text }
 
 object WidgetInteract {
+    /**
+     * Whether [widget], as it is now, still offers [action]: a card read again while its confirm was
+     * asked may no longer declare it (or be failing), and then nothing is sent.
+     */
+    fun stillOffered(widget: CatalogWidget, action: WidgetAction): Boolean =
+        widget.ok != false && action.id in widget.declaredActions
+
     /** The point of a spark under the finger: each point owns a slot of equal width, as it is drawn. */
     fun nearestIndex(x: Double, width: Double, n: Int): Int {
         if (n <= 0 || width <= 0) return -1

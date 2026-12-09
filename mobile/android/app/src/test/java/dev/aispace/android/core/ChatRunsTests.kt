@@ -98,4 +98,10 @@ class ChatRunsTests {
         assertSame(steps, ChatJob.apply(steps, listOf(jobs[1])))
         assertEquals(ChatStepState.Stopped, ChatJob.endState("killed"))
     }
+
+    @Test fun aLinkedDraftJoinsWhatTheFieldHolds() {
+        assertEquals("hi", ChatTurns.withDraft("", "hi"))
+        assertEquals("hi", ChatTurns.withDraft("  ", "hi"))
+        assertEquals("first\n\nhi", ChatTurns.withDraft("first", "hi"))
+    }
 }
