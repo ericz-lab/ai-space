@@ -161,7 +161,8 @@ final class WidgetCardStore: ObservableObject {
     }
 
     private func perform(_ a: WidgetAction, value: String?, on w: CatalogWidget) async {
-        guard busy == nil else { return }
+        // The card may have changed while its confirmation was up: send only what it still has.
+        guard busy == nil, Self.acts(w), w.declaredActions.contains(a.id) else { return }
         if a.kind == .check { ticked.insert(a.id) }
         busy = a.id
         let answer = await post(WidgetRequest.path(app: w.app, name: w.name, "action"), WidgetRequest.actionBody(a.id, value: value))

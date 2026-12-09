@@ -210,7 +210,8 @@ final class OmniboxVoice: ObservableObject {
             guard converted.frameLength > 0, let samples = converted.int16ChannelData else { return }
             let data = Data(bytes: samples[0], count: Int(converted.frameLength) * 2)
             let (live, accepted) = held.withLock { h -> (Bool, Bool) in
-                if var clip = h.clip, clip.count + data.count <= VoiceRoutes.maxClip { clip.append(data); h.clip = clip }
+                // Appended in place: a copy taken out and put back would copy the whole clip per buffer.
+                if let n = h.clip?.count, n + data.count <= VoiceRoutes.maxClip { h.clip?.append(data) }
                 guard h.live else { return (false, true) }
                 guard h.backlog + data.count <= maxVoiceBacklog else { return (true, false) }
                 h.backlog += data.count

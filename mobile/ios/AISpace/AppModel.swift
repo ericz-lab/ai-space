@@ -823,8 +823,12 @@ final class AppModel: ObservableObject {
             page = nil
             showingWebPanel = false
             let entry = agent.flatMap { id in loaders[connection.id]?.catalogue?.agent("agent:\(id)") }
-            // The text is put in the field, never sent: any web page can open a link.
-            if let entry, let text, let base = ChatRoute.base(ref: entry.ref, peer: entry.peer) { chat(for: connection, base: base).draft = text }
+            // The text is added to the field, never sent (any web page can open a link), and an
+            // unsent draft there stays in front of it.
+            if let entry, let text, let base = ChatRoute.base(ref: entry.ref, peer: entry.peer) {
+                let c = chat(for: connection, base: base)
+                c.draft = DeepLink.draft(c.draft, adding: text)
+            }
             hubPage = .chat(agent: entry?.key)
         case .open(let app):
             // A built-in by name (`orders`, `builtin:orders`), as the desktop client opens it.

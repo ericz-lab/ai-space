@@ -57,8 +57,9 @@ struct ShortcutsPage: View {
             DebugLaunch.applyShortcuts(to: store)
             #endif
         }
-        .task(id: phase == .active) {
-            guard phase == .active else { return }
+        // The recent runs are followed while the page itself is on show: not under an action's form.
+        .task(id: phase == .active && store.current == nil) {
+            guard phase == .active, store.current == nil else { return }
             await store.follow()
         }
         .sheet(isPresented: Binding(get: { store.current != nil }, set: { if !$0 { store.selected = nil } })) {

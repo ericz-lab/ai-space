@@ -122,6 +122,18 @@ struct WidgetCardStoreTests {
         t.fire()
     }
 
+    @Test func aConfirmationForAnActionTheCardNoLongerHasSendsNothing() async {
+        var sent = 0
+        let s = WidgetCardStore(api: nil, defaults: defaults(), post: { _, _ in sent += 1; return .failed("x") }, sleep: { _ in })
+        let w = card()
+        await s.request(w.blocks!.elements[4].action!, on: w)
+        #expect(s.asking != nil)
+        // The card came back without the restart while the question was up.
+        let changed = card(WidgetInteractTests.todo.replacingOccurrences(of: #""id":"restart:api""#, with: #""id":"restart:gone""#))
+        await s.answer(true, on: changed)
+        #expect(sent == 0 && s.asking == nil)
+    }
+
     @Test func theInputSendsItsValueAndEmptiesOnSuccess() async {
         var bodies: [NSDictionary] = []
         let w = card()
