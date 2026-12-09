@@ -72,6 +72,7 @@
     "@xterm/xterm": "5.5.0",
     "croner": "^10.0.1",
     "react": "^19.2.8",
-    "react-dom": "^19.2.8"
+    "react-dom": "^19.2.8",
+    "werift": "0.29.3"
   }
 }

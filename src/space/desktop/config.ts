@@ -49,7 +49,14 @@ export type DesktopConfig = {
   relockGraceMs: number;
   /** The kinds of source a viewer may pick, where the host's helper can switch (macOS); empty = the main display only. */
   sources: SourceKind[];
+  /** Offer the video a UDP path (a WebRTC data channel, direct where the network allows), the socket staying the fallback (docs/desktop.md#the-udp-path). Off by default. */
+  udp: boolean;
+  /** STUN servers both ends ask for their public address on the UDP path (`stun:host:port`); none = addresses of this machine's own interfaces only. */
+  stun: string[];
 };
+
+/** A STUN server as WebRTC names one: `stun:` and a host name or address, with an optional port. */
+const STUN_URL = /^stun:(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(:\d{1,5})?$/;
 
 export const DEFAULT_DESKTOP_IDLE_MS = 30 * 60_000;
 export const DEFAULT_RELOCK_GRACE_MS = 30_000;
@@ -115,6 +122,14 @@ export function loadDesktopConfig(env: Record<string, string | undefined> = proc
     else warnings.push(`SPACE_DESKTOP_SOURCES "${rawSources.trim()}" names something other than displays and windows; using displays,windows`);
   }
 
+  let stun: string[] = [];
+  const rawStun = env.SPACE_DESKTOP_STUN?.trim();
+  if (rawStun) {
+    const list = rawStun.split(/[\s,]+/).filter(Boolean);
+    if (list.length <= 4 && list.every((u) => STUN_URL.test(u))) stun = [...new Set(list)];
+    else warnings.push(`SPACE_DESKTOP_STUN "${rawStun}" is not a list of up to four stun:host:port addresses; using none`);
+  }
+
   const maxWidthSet = Boolean(env.SPACE_DESKTOP_MAX_WIDTH?.trim());
   const maxWidth = int("SPACE_DESKTOP_MAX_WIDTH", env.SPACE_DESKTOP_MAX_WIDTH, 320, 7680, 1920);
   // A bad value is replaced by the default and caps nothing more than the unset variable would.
@@ -138,6 +153,8 @@ export function loadDesktopConfig(env: Record<string, string | undefined> = proc
       unlock: isOn(env.SPACE_DESKTOP_UNLOCK),
       relockGraceMs,
       sources,
+      udp: isOn(env.SPACE_DESKTOP_UDP),
+      stun,
     },
     warnings,
   };
