@@ -138,3 +138,42 @@
 "Copied" = "Copied";
 "Send" = "Send";
 "Cancel" = "Cancel";
+
+/* Chat: model, permission, background work, delegation */
+"Monitor" = "Monitor";
+"Running in background" = "Running in background";
+"Started by a background event" = "Started by a background event";
+"A background job reported back; the agent is replying…" = "A background job reported back; the agent is replying…";
+"⛔ %@ was refused for lack of permission" = "⛔ %@ was refused for lack of permission";
+"Grant and retry" = "Grant and retry";
+"I have granted more permissions. Please finish the step that was refused for lack of permission." = "I have granted more permissions. Please finish the step that was refused for lack of permission.";
+"The team's permission was not changed: %@" = "The team's permission was not changed: %@";
+"default model" = "default model";
+"haiku · fast" = "haiku · fast";
+"opus · strong" = "opus · strong";
+"fable · strongest" = "fable · strongest";
+"Basic" = "Basic";
+"Junior" = "Junior";
+"Intermediate" = "Intermediate";
+"Advanced" = "Advanced";
+"Model" = "Model";
+"Permission" = "Permission";
+"Runtime and model tier (full context)" = "Runtime and model tier (full context)";
+"Model (next message)" = "Model (next message)";
+"The team's permission for this member (Orders › Settings › Team): orders and delegations use it too" = "The team's permission for this member (Orders › Settings › Team): orders and delegations use it too";
+"Background jobs" = "Background jobs";
+"%lld in background" = "%lld in background";
+"Command" = "Command";
+"Agent" = "Agent";
+"Job" = "Job";
+"Running" = "Running";
+"Finished" = "Finished";
+"Stopped" = "Stopped";
+"The delegation could not be read: %@" = "The delegation could not be read: %@";
+"Delegation" = "Delegation";
+"Done" = "Done";
+
+/* Chat permissions */
+"Ask before changes" = "Ask before changes";
+"Edit files" = "Edit files";
+"All permissions" = "All permissions";

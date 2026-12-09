@@ -1542,3 +1542,32 @@
 "Refreshing…" = "正在刷新…";
 "Page %lld of %lld" = "第 %1$lld 页，共 %2$lld 页";
 "Failed: %@" = "失败：%@";
+
+/* Chat: model, permission, background work, delegation */
+"Monitor" = "监控";
+"Running in background" = "后台运行中";
+"Started by a background event" = "由后台事件触发";
+"A background job reported back; the agent is replying…" = "后台任务有了新消息，agent 正在回复…";
+"⛔ %@ was refused for lack of permission" = "⛔ %@ 因权限不足被拒绝";
+"Grant and retry" = "授权并重试";
+"I have granted more permissions. Please finish the step that was refused for lack of permission." = "我已授予更多权限，请完成刚才因权限不足被拒绝的步骤。";
+"The team's permission was not changed: %@" = "团队权限没有改成：%@";
+"default model" = "默认模型";
+"haiku · fast" = "haiku · 快";
+"opus · strong" = "opus · 强";
+"fable · strongest" = "fable · 最强";
+"Runtime and model tier (full context)" = "运行时与模型级别（完整上下文）";
+"Model (next message)" = "模型（下一条消息生效）";
+"The team's permission for this member (Orders › Settings › Team): orders and delegations use it too" = "团队里这位成员的权限（口谕 › 设置 › 团队）：口谕和委派也用它";
+"Background jobs" = "后台任务";
+"%lld in background" = "后台 %lld 个";
+"Command" = "命令";
+"Job" = "任务";
+"Finished" = "已结束";
+"The delegation could not be read: %@" = "读取委派失败：%@";
+"Delegation" = "委派";
+
+/* Chat permissions */
+"Ask before changes" = "改动前询问";
+"Edit files" = "可改文件";
+"All permissions" = "全部权限";

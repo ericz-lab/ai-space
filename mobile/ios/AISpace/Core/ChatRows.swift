@@ -6,7 +6,7 @@ import Foundation
 enum ChatRows {
     /// The kind of a tool call, which picks its glyph and title.
     enum Tool: Equatable {
-        case bash, read, write, edit, search, web, code, task, plan, other
+        case bash, read, write, edit, search, web, code, task, plan, monitor, other
     }
 
     private static let tools: [(Set<String>, Tool)] = [
@@ -19,6 +19,7 @@ enum ChatRows {
         (["run_code", "code"], .code),
         (["task", "agent", "subagent", "spawn_agent", "send_message", "wait_agent"], .task),
         (["todowrite", "todo_write", "update_plan"], .plan),
+        (["monitor"], .monitor),
     ]
 
     /// The kind of a tool by its name; an MCP tool (`mcp__<server>__<tool>`) by its own part.

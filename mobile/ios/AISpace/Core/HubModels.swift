@@ -1048,6 +1048,8 @@ struct ChatSessionInfo: Decodable, Hashable, Identifiable {
     /// Milliseconds since 1970.
     var ts: Double?
     var model: String?
+    /// The runtime the session ran on, from a Space that says.
+    var runtime: String? = nil
 
     var id: String { sid }
 }

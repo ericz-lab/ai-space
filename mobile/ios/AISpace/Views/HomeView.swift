@@ -423,7 +423,6 @@ struct OmniboxField: View {
     /// The results' store, for the dots that say actions are still being resolved.
     let store: OmniboxStore
     @StateObject private var voice = OmniboxVoice()
-    @Environment(\.scenePhase) private var scenePhase
     @Binding var voiceBusy: Bool
     var focused: FocusState<Bool>.Binding
     let submit: () -> Void
@@ -440,16 +439,8 @@ struct OmniboxField: View {
                 .onSubmit { if !voice.busy { submit() } }
                 .disabled(voice.busy)
             OmniboxResolving(store: store, shown: !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            Group {
-                Button { voice.toggle(api: api, prefix: query) { text in
-                    query = text
-                    focused.wrappedValue = true
-                } } label: {
-                    if voice.transcribing { ProgressView().controlSize(.small) }
-                    else { Image(systemName: voice.recording || voice.starting ? "stop.circle.fill" : "mic.fill") }
-                }.disabled(voice.transcribing)
-                    .accessibilityLabel(Text(voice.recording || voice.starting ? "Stop Recording" : "Voice Input"))
-            }
+            // Only where the Space can transcribe (GET /api/voice).
+            VoiceMic(voice: voice, api: api, text: $query, size: 19) { focused.wrappedValue = true }
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain)
@@ -473,13 +464,8 @@ struct OmniboxField: View {
         .modifier(LauncherCapsuleGlass())
         // The scrolling panel already supplies 16 pt; match Home's total 24 pt margin.
         .padding(.horizontal, 8)
-        .onChange(of: api.base) { _, _ in voice.cancel() }
-        .onChange(of: scenePhase) { _, phase in if phase == .background { voice.cancel() } }
         .onChange(of: voice.busy) { _, busy in voiceBusy = busy }
-        .onDisappear { voice.cancel(); voiceBusy = false }
-        .alert("Voice Input", isPresented: Binding(get: { voice.error != nil }, set: { if !$0 { voice.error = nil } })) {
-            Button("OK") { voice.error = nil }
-        } message: { Text(verbatim: voice.error ?? "") }
+        .onDisappear { voiceBusy = false }
     }
 }
 

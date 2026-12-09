@@ -119,6 +119,16 @@ enum Reach: Equatable {
 }
 
 /// What a tile's uninstall says and where it sends it (src/web/AppForms.tsx `UninstallForm`).
+/// What the chat needs of an agent beyond its tile: its app and name on its machine, its runtime,
+/// and the runtime/tier choices it advertises (`modelOptions` of `/api/agents`; nil from an older
+/// Space, whose agents take the shared Claude model pick).
+struct AgentFacts: Hashable {
+    var app: String
+    var name: String
+    var runtime: String?
+    var modelOptions: [ModelChoice]?
+}
+
 struct AppFacts: Hashable {
     /// The app's name on its machine (a peer's app is `<peer>/<name>` in the catalogue).
     var name: String
@@ -144,6 +154,8 @@ struct CatalogueEntry: Identifiable, Hashable {
     var reach: Reach
     /// An app's own facts, for uninstalling it from its tile (AppRemoval); nil for the rest.
     var app: AppFacts? = nil
+    /// An agent's chat facts; nil for anything else.
+    var agent: AgentFacts? = nil
 
     var id: String { key }
     var key: String { "\(kind.rawValue):\(ref)" }
@@ -238,6 +250,15 @@ struct Catalogue: Equatable {
 
     private struct AppsBody: Decodable { var ok: Bool?; var apps: Lossy<CatalogApp> }
     private struct AgentsBody: Decodable { var agents: Lossy<AgentInfo> }
+    /// Read apart from AgentInfo (which the share extension shares and keeps small); a malformed
+    /// `modelOptions` leaves the agent without choices rather than out of the catalogue.
+    private struct AgentFactsBody: Decodable {
+        struct Row: Decodable {
+            var id: String
+            var modelOptions: Lenient<Lossy<ModelChoice>>?
+        }
+        var agents: Lossy<Row>
+    }
     private struct WidgetsBody: Decodable { var widgets: Lossy<CatalogWidget>; var hidden: [String]? }
     private struct PeersBody: Decodable { var peers: Lossy<PeerStatus> }
     private struct LayoutBody: Decodable {
@@ -267,7 +288,13 @@ struct Catalogue: Equatable {
         out.apps = appsBody.apps.elements
             .filter { $0.hidden != true && $0.status != "archived" && !($0.url ?? "").isEmpty }
             .map { entry($0, offlinePeers: offline) }
-        out.agentGroups = AgentGroups.group(agentsBody.agents.elements.map { entry($0, offlinePeers: offline) })
+        let options = Dictionary(((try? decoder.decode(AgentFactsBody.self, from: payload.agents))?.agents.elements ?? [])
+            .map { ($0.id, $0.modelOptions?.value?.elements) }, uniquingKeysWith: { a, _ in a })
+        out.agentGroups = AgentGroups.group(agentsBody.agents.elements.map { a in
+            var e = entry(a, offlinePeers: offline)
+            e.agent = AgentFacts(app: a.app, name: a.name, runtime: a.runtime, modelOptions: options[a.id] ?? nil)
+            return e
+        })
         out.agents = out.agentGroups.map(\.primary)
         // Read apart: an older Space, or one whose icons are not strings, still has its apps.
         out.builtinIcons = (try? decoder.decode(BuiltinsBody.self, from: payload.apps))?.builtins ?? [:]

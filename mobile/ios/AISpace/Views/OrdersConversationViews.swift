@@ -260,6 +260,87 @@ struct OrdersImported: View {
     }
 }
 
+/// A delegation as the delegate's conversation (src/web/OrdersConversation.tsx): what the
+/// delegate read and answered, the messages added for it and how they fared, its live turn with
+/// Stop while it works, the stop and the held result after. The Orders page and the chat's
+/// delegation page draw it alike.
+struct DelegationConversation: View {
+    let d: DelegationView
+    let name: String
+    let delegator: String
+    /// The delegate's transcript; nil while it is read.
+    let messages: [ChatStored]?
+    let unread: Bool
+    @ObservedObject var run: RunFollower
+    let error: String?
+    let stopping: Bool
+    let stop: () -> Void
+
+    var body: some View {
+        let lang = Lang.current
+        let live = run.live && run.runID == d.to.runId
+        let history = live ? OrdersRules.historyBeforeRun(messages ?? [], message: run.message) : messages ?? []
+        let all = d.notes.filter { $0.kind == "say" }
+        let steers = live ? run.steps.filter { $0.kind == .steer }.map(\.text) : []
+        let says = OrdersRules.missingSays(all, history.filter { $0.role == "user" }.map { $0.text ?? "" } + steers + (live ? [run.message ?? ""] : []))
+        let fallback = messages != nil && history.isEmpty && !live
+        let sayAt = live ? -1 : history.last?.role == "ai" ? history.count - 1 : history.count
+        let waits = live && run.steps.contains { $0.kind == .approval && $0.state == .waiting }
+        let brief = d.notes.first { $0.kind == "brief" }
+        let stopNote = d.notes.first { $0.kind == "stop" }
+        let result = d.notes.last { $0.kind == "result" }
+        let added = ForEach(says, id: \.seq) { n in
+            OrdersPersonBubble(text: n.text, note: String(localized: "added by \(delegator) · ") + OrdersDelegationView.fate(n))
+        }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if let error = error ?? run.error { Text(verbatim: error).font(.footnote).foregroundStyle(Theme.danger) }
+                if !d.asking.isEmpty, !waits { OrdersAsking(lines: d.asking) }
+                if !d.ended, let since = d.unreachableSince {
+                    Text("\(d.to.machine) unreachable since \(OrdersRules.shortAgo(since, lang: lang)); this stays running and is settled when it answers again.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if messages == nil { ProgressView().frame(maxWidth: .infinity) }
+                ForEach(Array(history.enumerated()), id: \.offset) { i, m in
+                    if i == sayAt { added }
+                    OrdersHistoryMessage(message: m, known: [], open: nil, briefFrom: delegator)
+                }
+                if messages != nil, !fallback, sayAt == history.count { added }
+                if fallback {
+                    if let brief { OrdersPersonBubble(text: brief.text, from: String(localized: "Brief from \(delegator)")) }
+                    added
+                    if let result { ChatMarkdownText(text: result.text) }
+                    if unread {
+                        Text("The delegate's conversation cannot be read here; these are the brief and the result.").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                if live {
+                    if let message = run.message { OrdersUserLine(text: message, briefFrom: delegator) }
+                    added
+                    VStack(alignment: .leading, spacing: 10) {
+                        ChatStepList(steps: run.steps, asks: run.asks, answer: { rid, allow, answers in await run.answer(rid, allow: allow, answers: answers) },
+                                     steerBy: { text in all.contains { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == text.trimmingCharacters(in: .whitespacesAndNewlines) } ? delegator : nil })
+                        OrdersLiveFoot(name: name, waits: waits, step: waits ? "" : OrdersRules.stepLine(run.steps), stopping: stopping, stop: stop)
+                    }
+                } else if !d.ended {
+                    OrdersLiveFoot(name: name, waits: d.state == .waiting, step: "", stopping: stopping, stop: stop)
+                }
+                if let stopNote {
+                    let why = stopNote.reason == "person" ? String(localized: "Stopped by you") : stopNote.reason == "delegator" ? String(localized: "Stopped by the delegator") : String(localized: "Stopped")
+                    Text(verbatim: stopNote.text.isEmpty ? why : why + " · " + stopNote.text).font(.footnote).foregroundStyle(.secondary)
+                }
+                if d.delivered == "held" {
+                    Text("The result is held: too many results in a row without a word from you.").font(.footnote).foregroundStyle(.secondary)
+                }
+                Color.clear.frame(height: 1)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+        }
+        .defaultScrollAnchor(.bottom)
+        .scrollDismissesKeyboard(.interactively)
+    }
+}
+
 /// One delegation drawn as the delegate's own conversation (src/web/OrdersConversation.tsx
 /// `DelegationCentre`): its session, the brief as the delegator's message, its running turn followed
 /// (approvals and questions answered on the delegate's run, Stop stopping the delegation), what the
@@ -294,71 +375,10 @@ struct OrdersDelegationView: View {
         let delegator = d.from.agent == lead.agent ? lead.name(lang)
             : d.from.agent == OrdersRules.directorAgent ? String(localized: "Director") : d.from.agent
         let data = store.delegateData?.id == d.id ? store.delegateData : nil
-        let live = run.live && run.runID == d.to.runId
-        let messages = data?.messages
-        let history = live ? OrdersRules.historyBeforeRun(messages ?? [], message: run.message) : messages ?? []
-        let all = d.notes.filter { $0.kind == "say" }
-        let steers = live ? run.steps.filter { $0.kind == .steer }.map(\.text) : []
-        let says = OrdersRules.missingSays(all, history.filter { $0.role == "user" }.map { $0.text ?? "" } + steers + (live ? [run.message ?? ""] : []))
-        let fallback = messages != nil && history.isEmpty && !live
-        let sayAt = live ? -1 : history.last?.role == "ai" ? history.count - 1 : history.count
-        let waits = live && run.steps.contains { $0.kind == .approval && $0.state == .waiting }
-        let brief = d.notes.first { $0.kind == "brief" }
-        let stop = d.notes.first { $0.kind == "stop" }
-        let result = d.notes.last { $0.kind == "result" }
-        let added = ForEach(says, id: \.seq) { n in
-            OrdersPersonBubble(text: n.text, note: String(localized: "added by \(delegator) · ") + Self.fate(n))
+        return DelegationConversation(d: d, name: name, delegator: delegator, messages: data?.messages, unread: data?.unread == true,
+                                      run: run, error: store.delegationError, stopping: store.stoppingDelegation == d.id) {
+            Task { await store.stopDelegation(d.id) }
         }
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                if let error = store.delegationError ?? run.error { Text(verbatim: error).font(.footnote).foregroundStyle(Theme.danger) }
-                if !d.asking.isEmpty, !waits { OrdersAsking(lines: d.asking) }
-                if !d.ended, let since = d.unreachableSince {
-                    Text("\(d.to.machine) unreachable since \(OrdersRules.shortAgo(since, lang: lang)); this stays running and is settled when it answers again.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                if messages == nil { ProgressView().frame(maxWidth: .infinity) }
-                ForEach(Array(history.enumerated()), id: \.offset) { i, m in
-                    if i == sayAt { added }
-                    OrdersHistoryMessage(message: m, known: [], open: nil, briefFrom: delegator)
-                }
-                if messages != nil, !fallback, sayAt == history.count { added }
-                if fallback {
-                    if let brief { OrdersPersonBubble(text: brief.text, from: String(localized: "Brief from \(delegator)")) }
-                    added
-                    if let result { ChatMarkdownText(text: result.text) }
-                    if data?.unread == true {
-                        Text("The delegate's conversation cannot be read here; these are the brief and the result.").font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                if live {
-                    if let message = run.message { OrdersUserLine(text: message, briefFrom: delegator) }
-                    added
-                    VStack(alignment: .leading, spacing: 10) {
-                        ChatStepList(steps: run.steps, asks: run.asks, answer: { rid, allow, answers in await run.answer(rid, allow: allow, answers: answers) },
-                                     steerBy: { text in all.contains { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == text.trimmingCharacters(in: .whitespacesAndNewlines) } ? delegator : nil })
-                        OrdersLiveFoot(name: name, waits: waits, step: waits ? "" : OrdersRules.stepLine(run.steps), stopping: store.stoppingDelegation == d.id) {
-                            Task { await store.stopDelegation(d.id) }
-                        }
-                    }
-                } else if !d.ended {
-                    OrdersLiveFoot(name: name, waits: d.state == .waiting, step: "", stopping: store.stoppingDelegation == d.id) {
-                        Task { await store.stopDelegation(d.id) }
-                    }
-                }
-                if let stop {
-                    let why = stop.reason == "person" ? String(localized: "Stopped by you") : stop.reason == "delegator" ? String(localized: "Stopped by the delegator") : String(localized: "Stopped")
-                    Text(verbatim: stop.text.isEmpty ? why : why + " · " + stop.text).font(.footnote).foregroundStyle(.secondary)
-                }
-                if d.delivered == "held" {
-                    Text("The result is held: too many results in a row without a word from you.").font(.footnote).foregroundStyle(.secondary)
-                }
-                Color.clear.frame(height: 1)
-            }
-            .padding(.horizontal, 14).padding(.vertical, 12)
-        }
-        .defaultScrollAnchor(.bottom)
-        .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) { foot(t, d) }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

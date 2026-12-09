@@ -11,6 +11,7 @@ struct OrdersComposer: View {
     @ObservedObject var run: RunFollower
     let topic: TopicView?
     @StateObject private var pick = OrdersPicturePick()
+    @StateObject private var voice = OmniboxVoice()
 
     struct Choice: Identifiable {
         var id: String
@@ -177,6 +178,7 @@ struct OrdersComposer: View {
                     }
                 }
             }
+            VoiceMic(voice: voice, api: store.api, text: binding, size: 15)
             sendButton
         }
     }
@@ -225,18 +227,9 @@ struct OrdersComposer: View {
     }
 
     private func pill(_ p: OrdersStore.Pill, icon: String, value: String?, active: Bool) -> some View {
-        Menu {
-            menuItems(choices(p), foot: foot(p))
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 11))
-                Text(verbatim: value ?? defaultLabel(p)).font(.caption).lineLimit(1)
-            }
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .foregroundStyle(active ? (p == .permission ? Theme.danger : Theme.link) : Color.secondary)
-            .background(active ? (p == .permission ? Theme.danger : Theme.link).opacity(0.14) : Theme.text.opacity(0.06), in: Capsule())
-        }
-        .accessibilityLabel(Text(verbatim: pillName(p) + ": " + (value ?? defaultLabel(p))))
+        ComposerPill(name: pillName(p), icon: icon, value: value ?? defaultLabel(p), active: active, danger: p == .permission,
+                     choices: choices(p).map { ComposerPill.Choice(id: $0.id, label: $0.label, hint: $0.hint, disabled: $0.disabled, selected: $0.selected, action: $0.action) },
+                     foot: foot(p))
     }
 
     @ViewBuilder private func menuItems(_ items: [Choice], foot: String?) -> some View {
@@ -444,5 +437,64 @@ final class OrdersPicturePick: ObservableObject {
         }
         error = nil
         return image
+    }
+}
+
+/// A composer's pill (src/web/OrdersComposer.tsx, and the chat's model and permission): a capsule
+/// naming the choice made, the menu of choices under it, a choice that cannot be picked greyed
+/// with why. Active pills are tinted; a permission that gives everything is tinted as a warning.
+struct ComposerPill: View {
+    struct Choice: Identifiable {
+        var id: String
+        var label: String
+        var hint: String = ""
+        var disabled = false
+        var selected = false
+        /// A heading the choice opens a group under (a runtime).
+        var section: String? = nil
+        var action: () -> Void
+    }
+
+    let name: String
+    let icon: String
+    let value: String
+    var active = false
+    var danger = false
+    let choices: [Choice]
+    var foot: String? = nil
+    var disabled = false
+
+    var body: some View {
+        Menu {
+            let sections = choices.reduce(into: [String?]()) { if !$0.contains($1.section) { $0.append($1.section) } }
+            ForEach(Array(sections.enumerated()), id: \.offset) { i, section in
+                Section {
+                    ForEach(choices.filter { $0.section == section }) { c in
+                        Button(action: c.action) {
+                            if c.selected {
+                                Label { Text(verbatim: c.hint.isEmpty ? c.label : "\(c.label) — \(c.hint)") } icon: { Image(systemName: "checkmark") }
+                            } else {
+                                Text(verbatim: c.hint.isEmpty ? c.label : "\(c.label) — \(c.hint)")
+                            }
+                        }
+                        .disabled(c.disabled)
+                    }
+                } header: {
+                    if let section { Text(verbatim: section) }
+                } footer: {
+                    if i == sections.count - 1, let foot { Text(verbatim: foot) }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 11))
+                Text(verbatim: value).font(.caption).lineLimit(1)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .foregroundStyle(active ? (danger ? Theme.danger : Theme.link) : Color.secondary)
+            .background(active ? (danger ? Theme.danger : Theme.link).opacity(0.14) : Theme.text.opacity(0.06), in: Capsule())
+        }
+        .disabled(disabled)
+        .accessibilityLabel(Text(verbatim: name + ": " + value))
     }
 }

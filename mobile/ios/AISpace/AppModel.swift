@@ -342,7 +342,7 @@ final class AppModel: ObservableObject {
         let key = "\(connection.id)|\(base)"
         if let s = chats[key] { return s }
         let loader = loader(for: connection)
-        let s = ChatStore(api: loader.api, base: base)
+        let s = ChatStore(api: loader.api, base: base, space: connection.id.uuidString)
         // An agent may have installed or changed an app: the catalogue catches up after each turn,
         // as the panel's does (docs/panel.md).
         s.onTurnSettled = { [weak loader] in Task { await loader?.refresh(afterCurrent: true) } }
