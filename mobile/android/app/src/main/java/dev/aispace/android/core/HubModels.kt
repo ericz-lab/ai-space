@@ -829,15 +829,31 @@ data class InboxThread(
     }
 }
 
-/** `GET /api/inbox`: the threads of a filter and the counts. */
-data class InboxPage(val items: List<InboxThread>? = null, val summary: InboxSummary? = null) {
+/**
+ * `GET /api/inbox`: the threads of a filter and the counts. [quiet] lists the apps set to alerts
+ * only; an older Space sends no such field (null), and then has no quiet apps to offer.
+ */
+data class InboxPage(val items: List<InboxThread>? = null, val summary: InboxSummary? = null, val quiet: List<String>? = null) {
     companion object : JsonReader<InboxPage> {
         override fun from(o: JSONObject) =
-            InboxPage(o.arr("items")?.let { Json.lossy(it, InboxThread) }, o.obj("summary")?.let { InboxSummary.from(it) })
+            InboxPage(
+                o.arr("items")?.let { Json.lossy(it, InboxThread) },
+                o.obj("summary")?.let { InboxSummary.from(it) },
+                o.strings("quiet"),
+            )
+    }
+}
+
+/** `POST /api/inbox/quiet`: the quiet apps after the change and the counts without them. */
+data class InboxQuietAnswer(val quiet: List<String>? = null, val summary: InboxSummary? = null) {
+    companion object : JsonReader<InboxQuietAnswer> {
+        override fun from(o: JSONObject) = InboxQuietAnswer(o.strings("quiet"), o.obj("summary")?.let { InboxSummary.from(it) })
     }
 }
 
 enum class InboxFilter {
+    /** Unread, or asking for something and not done: the default view. */
+    focus,
     all, unread, handle, done;
 
     val id: String get() = name
@@ -845,11 +861,24 @@ enum class InboxFilter {
     /** The query of `GET /api/inbox` (Inbox.tsx `QUERY`). */
     val query: String
         get() = when (this) {
+            focus -> "filter=focus"
             all -> "filter=all"
             unread -> "filter=unread"
             handle -> "filter=open&action=1"
             done -> "filter=done"
         }
+
+    companion object {
+        /**
+         * A Space older than the focus filter answers 400 "filter must be one of ..." to
+         * `filter=focus`; the page then shows All and stops offering the filter.
+         */
+        fun refusesFocus(error: Throwable): Boolean =
+            error is SpaceApiError.Http && error.code == 400 && error.msg.contains("filter must be one of")
+
+        /** The filters the page offers: all of them, or without focus once the Space refused it. */
+        fun offered(focusRefused: Boolean): List<InboxFilter> = if (focusRefused) entries.filter { it != focus } else entries
+    }
 }
 
 // Chat (docs/panel.md#chat)

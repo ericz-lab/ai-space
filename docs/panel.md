@@ -375,7 +375,7 @@ The settings open an Events window next to Tasks and Model usage: the bus's cata
 
 ## Inbox
 
-A built-in tile next to Terminal opens the Inbox: every app's notifications as threads, newest first, with a red badge for the unread ones. Filters for all, unread, to handle (`alert` and `warn` not yet done) and done, and one app. Opening a row marks it read and shows the full text, the link the notification carried and, for a repeated thread, how many times since when; it can be marked done, reopened or marked unread. A newer notification in a thread brings it back. The data and its rules are in [notify.md](notify.md#inbox); this machine's notifications only, not a peer's. The tile's badge is read on load, every minute while the page is visible, when the page is shown or its window focused again, and after every change the Inbox makes.
+A built-in tile next to Terminal opens the Inbox: every app's notifications as threads, newest first, with a red badge for the unread ones. Filters for new (the default: unread, or `alert` and `warn` not yet done), all, unread, to handle (`alert` and `warn` not yet done) and done, and one app. Opening a row marks it read and shows the full text, the link the notification carried and, for a repeated thread, how many times since when; it can be marked done, reopened or marked unread, and its app set to alerts only (or back): a quiet app shows only its alert and warn threads, stays in the app menu marked so, and picked there it shows everything with a line saying so and a button to undo it. A newer notification in a thread brings it back. The data and its rules are in [notify.md](notify.md#inbox); this machine's notifications only, not a peer's. The tile's badge is read on load, every minute while the page is visible, when the page is shown or its window focused again, and after every change the Inbox makes.
 
 ## Health
 
@@ -413,7 +413,7 @@ The panel probes `GET 127.0.0.1:<port><service.health>` (two-second timeout), ca
 | `GET /api/agents/runs`, `GET /api/agents/:app/:agent/runs[/:id[/events]]`, `POST /api/agents/:app/:agent/runs/:id/stop`, `…/steer`, `…/approvals/:rid` | chat runs: list, one, replay and follow, stop, add a message, answer an approval ([Background runs](#background-runs)) |
 | `GET /api/agents/:app/:agent/sessions[/:sid]` | recent sessions, restored transcript |
 | `POST /api/agents/cards/state`, `POST /api/agents/cards/action` | a chat card's current items and its Undo ([chat-cards.md](chat-cards.md)) |
-| `GET /api/inbox`, `POST /api/inbox/mark`, `POST /api/inbox/read-all` | the inbox: threads with read and done state, and changing it ([notify.md](notify.md#inbox)) |
+| `GET /api/inbox`, `POST /api/inbox/mark`, `POST /api/inbox/read-all`, `POST /api/inbox/quiet` | the inbox: threads with read and done state, changing it, and apps set to alerts only ([notify.md](notify.md#inbox)) |
 | `GET /api/peers`, `PATCH`/`DELETE /api/peers/:peer/apps/:app`, `/api/peers/:peer/…` | peer machines, hub-side hide, forwarded uninstall/icon/embed/chat/sessions ([peers.md](peers.md)) |
 | `GET /api/terminal`, `POST /api/terminal/sessions`, `DELETE /api/terminal/sessions/:id`, `GET /api/terminal/ws`, `/api/peers/:peer/terminal/…` | the web terminal: status and machines, open a session (one-time ticket), end one, the session socket; the same on a peer, forwarded and bridged ([terminal.md](terminal.md)) |
 | `/api/peer/…` | this space as a peer of a hub, bearer-guarded ([peers.md](peers.md)) |

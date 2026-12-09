@@ -107,6 +107,8 @@
 "run.error" = "Failed";
 "run.unknown" = "Unknown";
 "store.sourceDir" = "Source";
+/* "New" alone is translated for another screen */
+"New (inbox filter)" = "New";
 
 /* Orders: words the panel says the same in English but differently in Chinese */
 "Open (topics)" = "Open";

@@ -22,6 +22,7 @@ import dev.aispace.android.core.Gateway
 import dev.aispace.android.core.Hub
 import dev.aispace.android.core.InboxFilter
 import dev.aispace.android.core.InboxPage
+import dev.aispace.android.core.InboxQuietAnswer
 import dev.aispace.android.core.InboxSummary
 import dev.aispace.android.core.InboxThread
 import dev.aispace.android.core.Inventory
@@ -400,12 +401,22 @@ class EventsStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) {
 }
 
 class InboxStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) {
-    var filter by mutableStateOf(InboxFilter.all)
+    var filter by mutableStateOf(InboxFilter.focus)
         private set
     var items by mutableStateOf<List<InboxThread>>(emptyList())
         private set
     var summary by mutableStateOf<InboxSummary?>(null)
         private set
+
+    /** The Space refused `filter=focus` (older than it): All is shown and focus no longer offered, for this store's lifetime. */
+    var focusRefused by mutableStateOf(false)
+        private set
+
+    /** The apps set to alerts only, or null when the Space has no such setting (older than it). */
+    var quiet by mutableStateOf<List<String>?>(null)
+        private set
+
+    val filters: List<InboxFilter> get() = InboxFilter.offered(focusRefused)
 
     fun choose(filter: InboxFilter) {
         if (filter == this.filter) return
@@ -414,11 +425,41 @@ class InboxStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) {
     }
 
     override suspend fun load() {
-        val asked = filter
-        val body = Hub.decode(api.text("/api/inbox?${asked.query}&limit=200"), InboxPage)
+        var asked = filter
+        val text = try {
+            api.text("/api/inbox?${asked.query}&limit=200")
+        } catch (e: SpaceApiError.Http) {
+            if (asked != InboxFilter.focus || !InboxFilter.refusesFocus(e)) throw e
+            // An older Space: show everything instead, never the refusal.
+            focusRefused = true
+            if (filter == InboxFilter.focus) filter = InboxFilter.all
+            asked = InboxFilter.all
+            api.text("/api/inbox?${asked.query}&limit=200")
+        }
+        val body = Hub.decode(text, InboxPage)
         if (asked != filter) return
         items = body.items ?: emptyList()
         summary = body.summary ?: summary
+        quiet = body.quiet
+    }
+
+    /**
+     * Sets [app] to alerts only, or back to everything. The answer's counts are shown at once and
+     * the list read again. A Space without the setting (404) loses the controls instead of an error.
+     */
+    suspend fun setQuiet(app: String, quiet: Boolean) {
+        val body = JSONObject().put("app", app).put("quiet", quiet)
+        save {
+            try {
+                val answer = Hub.decode(api.send("POST", "/api/inbox/quiet", body), InboxQuietAnswer)
+                answer.quiet?.let { this.quiet = it }
+                answer.summary?.let { summary = it }
+            } catch (e: SpaceApiError.Http) {
+                if (e.code != 404) throw e
+                this.quiet = null
+            }
+        }
+        refresh()
     }
 
     fun item(thread: String): InboxThread? = items.firstOrNull { it.thread == thread }

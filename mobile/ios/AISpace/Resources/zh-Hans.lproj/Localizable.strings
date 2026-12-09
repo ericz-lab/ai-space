@@ -279,6 +279,13 @@
 "Open Link" = "打开链接";
 "Mark Done" = "标记为已完成";
 "Mark Unread" = "标记为未读";
+"New (inbox filter)" = "待看";
+"All caught up" = "都看完了";
+"Everything else is under All." = "其余消息都在“全部”里。";
+"Alerts only from this app" = "此应用只收告警";
+"Show everything from this app" = "恢复显示此应用全部消息";
+"Apps sending alerts only" = "只收告警的应用";
+"Show everything from %@" = "恢复显示 %@ 的全部消息";
 "This Space has no agents." = "这个 Space 没有智能体。";
 "Message" = "消息";
 "Send" = "发送";

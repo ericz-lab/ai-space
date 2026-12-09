@@ -179,6 +179,7 @@ struct InboxPage: View {
             Group {
                 Section {
                     Picker("Filter", selection: $store.filter) {
+                        if store.offersFocus { Text("New (inbox filter)").tag(InboxFilter.focus) }
                         Text("All").tag(InboxFilter.all)
                         Text("Unread").tag(InboxFilter.unread)
                         Text("To handle").tag(InboxFilter.handle)
@@ -187,7 +188,15 @@ struct InboxPage: View {
                     .pickerStyle(.segmented)
                     HubNotice(store: store)
                     if store.loaded && store.items.isEmpty {
-                        Text(verbatim: store.filter == .all ? String(localized: "Nothing has arrived yet.") : String(localized: "Nothing matches this filter.")).foregroundStyle(.secondary)
+                        if store.filter == .focus {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("All caught up").foregroundStyle(Theme.text)
+                                Text("Everything else is under All.").font(.footnote).foregroundStyle(.secondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                        } else {
+                            Text(verbatim: store.filter == .all ? String(localized: "Nothing has arrived yet.") : String(localized: "Nothing matches this filter.")).foregroundStyle(.secondary)
+                        }
                     }
                 } footer: {
                     if let s = store.summary { Text("\(s.unread) unread · \(s.open) open") }
@@ -210,6 +219,23 @@ struct InboxPage: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("Read All") { Task { await store.readAll() } }.disabled((store.summary?.unread ?? 0) == 0 || store.isSaving)
+            }
+            // The way back for an app sending alerts only, whose other threads the list leaves out.
+            if let quiet = store.quiet, !quiet.isEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Section("Apps sending alerts only") {
+                            ForEach(quiet, id: \.self) { app in
+                                Button { Task { await store.setQuiet(app, false) } } label: {
+                                    Label(String(localized: "Show everything from \(app)"), systemImage: "bell")
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("Apps sending alerts only", systemImage: "bell.slash")
+                    }
+                    .disabled(store.isSaving)
+                }
             }
         }
         .refreshable { await store.refresh() }
@@ -269,13 +295,24 @@ struct InboxDetail: View {
                     if now.done != true {
                         Button { Task { await store.mark(now.thread, read: false) } } label: { Label("Mark Unread", systemImage: "circle.fill") }
                     }
+                    if let quiet = store.quiet {
+                        let on = quiet.contains(now.app)
+                        Button { Task { await store.setQuiet(now.app, !on) } } label: {
+                            Label(on ? String(localized: "Show everything from this app") : String(localized: "Alerts only from this app"),
+                                  systemImage: on ? "bell" : "bell.slash")
+                        }
+                    }
                     if let reason = store.saveError { Text("The change was not saved: \(reason)").font(.footnote).foregroundStyle(Theme.danger) }
                 }
             }
             .hubRows()
         }
         .navigationTitle(Text(verbatim: now.app))
-        .task { if item.unread == true { await store.mark(item.thread, read: true) } }
+        .task {
+            store.reading = item.thread
+            if item.unread == true { await store.mark(item.thread, read: true) }
+        }
+        .onDisappear { if store.reading == item.thread { store.reading = nil } }
     }
 
     static func color(_ level: String?) -> Color {

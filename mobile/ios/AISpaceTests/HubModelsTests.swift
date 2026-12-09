@@ -270,8 +270,39 @@ struct HubModelsTests {
     @Test func readsTheInboxAndItsFilters() throws {
         let items = try Hub.rows(InboxThread.self, "items", from: Data(#"{"items":[{"thread":"n1","app":"trade","level":"alert","text":"first line\nsecond","count":3,"firstAt":"2026-10-13T03:33:34.175Z","lastAt":"2026-10-13T03:40:00.000Z","action":true,"unread":true,"done":false},{"thread":"n2","app":"trade","title":"Titled","text":"body"}]}"#.utf8))
         #expect(items.map(\.heading) == ["first line", "Titled"])
-        #expect(InboxFilter.allCases.map(\.query) == ["filter=all", "filter=unread", "filter=open&action=1", "filter=done"])
+        #expect(InboxFilter.allCases.map(\.query) == ["filter=focus", "filter=all", "filter=unread", "filter=open&action=1", "filter=done"])
         #expect(InboxThread.firstLine(String(repeating: "x", count: 200)).count == 140)
+    }
+
+    @Test func knowsAnOlderSpaceRefusingTheNewFilter() {
+        #expect(InboxRules.refusesFocus(SpaceAPIError.http(400, "filter must be one of all, unread, open, done")))
+        #expect(!InboxRules.refusesFocus(SpaceAPIError.http(500, "filter must be one of all, unread, open, done")))
+        #expect(!InboxRules.refusesFocus(SpaceAPIError.http(400, "limit is not a number")))
+        #expect(!InboxRules.refusesFocus(SpaceAPIError.authenticationRequired))
+        #expect(!InboxRules.refusesFocus(URLError(.timedOut)))
+    }
+
+    @Test func keepsTheThreadBeingReadUnderNewAndUnread() {
+        func t(_ id: String, unread: Bool = true) -> InboxThread { InboxThread(thread: id, app: "todo", text: id, unread: unread) }
+        let before = [t("a"), t("b"), t("c")]
+        let after = [t("a"), t("c")]
+        // Read while open: it stays where it was, read.
+        let kept = InboxRules.keeping("b", from: before, in: after, filter: .focus)
+        #expect(kept.map(\.thread) == ["a", "b", "c"])
+        #expect(kept[1].unread == false)
+        #expect(InboxRules.keeping("b", from: before, in: after, filter: .unread).map(\.thread) == ["a", "b", "c"])
+        // Other views, no thread open, or the Space still lists it: the Space's list as it is.
+        #expect(InboxRules.keeping("b", from: before, in: after, filter: .all).map(\.thread) == ["a", "c"])
+        #expect(InboxRules.keeping(nil, from: before, in: after, filter: .focus).map(\.thread) == ["a", "c"])
+        #expect(InboxRules.keeping("b", from: before, in: [t("b", unread: true)], filter: .focus).first?.unread == true)
+        // At the end when the list got shorter.
+        #expect(InboxRules.keeping("c", from: before, in: [t("a")], filter: .focus).map(\.thread) == ["a", "c"])
+    }
+
+    @Test func turnsAnAppQuietAndBack() {
+        #expect(InboxRules.quiet(["trade"], app: "news", true) == ["news", "trade"])
+        #expect(InboxRules.quiet(["news", "trade"], app: "news", true) == ["news", "trade"])
+        #expect(InboxRules.quiet(["news", "trade"], app: "news", false) == ["trade"])
     }
 
     @Test func findsAnAgentsChatRoute() {

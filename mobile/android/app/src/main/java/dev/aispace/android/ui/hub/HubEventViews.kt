@@ -15,6 +15,8 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Circle
 import androidx.compose.material.icons.filled.NorthEast
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -255,12 +257,19 @@ internal fun InboxListPage(model: AppModel, connection: Connection, api: SpaceAp
             val filter = store.filter
             val loaded = store.loaded
             val summary = store.summary
-            val filters = listOf(
-                InboxFilter.all.name to stringResource(R.string.hub_all),
-                InboxFilter.unread.name to stringResource(R.string.hub_unread),
-                InboxFilter.handle.name to stringResource(R.string.hub_to_handle),
-                InboxFilter.done.name to stringResource(R.string.hub_done),
-            )
+            val quiet = store.quiet.orEmpty()
+            val quietHeader = stringResource(R.string.hub_inbox_quiet_header)
+            val filters = store.filters.map { f ->
+                f.name to stringResource(
+                    when (f) {
+                        InboxFilter.focus -> R.string.hub_inbox_focus
+                        InboxFilter.all -> R.string.hub_all
+                        InboxFilter.unread -> R.string.hub_unread
+                        InboxFilter.handle -> R.string.hub_to_handle
+                        InboxFilter.done -> R.string.hub_done
+                    },
+                )
+            }
             HubList(padding, onRefresh = { store.refresh() }, state = listState) {
                 group(
                     key = "filter",
@@ -269,7 +278,16 @@ internal fun InboxListPage(model: AppModel, connection: Connection, api: SpaceAp
                     Segmented(filters, filter.name) { name -> store.choose(InboxFilter.valueOf(name)) }
                     HubNotice(store)
                     if (loaded && items.isEmpty()) {
-                        NoteCell(stringResource(if (filter == InboxFilter.all) R.string.hub_inbox_empty else R.string.hub_inbox_no_match))
+                        when (filter) {
+                            InboxFilter.focus -> Cell {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(stringResource(R.string.hub_inbox_caught_up), color = AiTheme.tokens.text, style = MaterialTheme.typography.bodyMedium)
+                                    Text(stringResource(R.string.hub_inbox_caught_up_hint), color = AiTheme.tokens.secondaryText, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            InboxFilter.all -> NoteCell(stringResource(R.string.hub_inbox_empty))
+                            else -> NoteCell(stringResource(R.string.hub_inbox_no_match))
+                        }
                     }
                 }
                 groupItems(items, key = { "thread:${it.thread}" }) { item ->
@@ -282,6 +300,25 @@ internal fun InboxListPage(model: AppModel, connection: Connection, api: SpaceAp
                                 contentDescription = stringResource(if (done) R.string.hub_reopen else R.string.hub_done),
                                 tint = ThemeTokens.success,
                             )
+                        }
+                    }
+                }
+                // The way back for an app whose threads are all left out: only while some app is quiet.
+                if (quiet.isNotEmpty()) {
+                    group(
+                        key = "quiet",
+                        header = quietHeader,
+                        footer = { Text(stringResource(R.string.hub_inbox_quiet_footer)) },
+                    ) {
+                        quiet.forEach { app ->
+                            Cell {
+                                Icon(Icons.Outlined.NotificationsOff, contentDescription = null, tint = AiTheme.tokens.secondaryText, modifier = Modifier.size(20.dp))
+                                Text(app, color = AiTheme.tokens.text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                TextButton(
+                                    onClick = { scope.launch { store.setQuiet(app, false) } },
+                                    enabled = !store.isSaving,
+                                ) { Text(stringResource(R.string.hub_inbox_quiet_restore)) }
+                            }
                         }
                     }
                 }
@@ -366,6 +403,14 @@ private fun InboxDetail(model: AppModel, connection: Connection, store: InboxSto
                 }
                 if (!done) {
                     ActionCell(Icons.Filled.Circle, stringResource(R.string.hub_mark_unread)) { scope.launch { store.mark(now.thread, read = false) } }
+                }
+                // Hidden on a Space without the setting (no `quiet` in its answer, or a 404 to the change).
+                store.quiet?.let { quiet ->
+                    val isQuiet = now.app in quiet
+                    ActionCell(
+                        if (isQuiet) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff,
+                        stringResource(if (isQuiet) R.string.hub_inbox_quiet_off else R.string.hub_inbox_quiet_on),
+                    ) { scope.launch { store.setQuiet(now.app, !isQuiet) } }
                 }
                 store.saveError?.let { NoteCell(stringResource(R.string.hub_not_saved, it), ThemeTokens.danger) }
             }

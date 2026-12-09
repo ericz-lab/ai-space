@@ -522,7 +522,7 @@ internal fun Segmented(options: List<Pair<String, String>>, selected: String, on
                 onClick = { onSelect(value) },
                 shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
                 icon = {},
-                label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelMedium) },
+                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium) },
             )
         }
     }

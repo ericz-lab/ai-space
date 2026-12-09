@@ -15,9 +15,11 @@ import { bodyFields } from "../decode.ts";
  *   POST /api/notify/channels/:name/test    send a test message to one channel (operator token only)
  *   GET  /api/notifications?app&limit       history, newest first, with deliveries
  *   GET  /api/notifications/:id             one notification and its deliveries
- *   GET  /api/inbox?app&filter&action&limit every app's notifications as threads, with read and done state
+ *   GET  /api/inbox?app&filter&action&limit every app's notifications as threads, with read and done state,
+ *                                           the summary and the quiet apps; filter: all, unread, open, done, focus
  *   POST /api/inbox/mark                    { threads, read?, done? }: set or clear read and done
  *   POST /api/inbox/read-all                { app? }: mark every unread thread read
+ *   POST /api/inbox/quiet                   { app, quiet }: set an app to alerts only, or back to everything
  *
  * The inbox routes carry no token, like the panel's layout: the panel's page is the caller and
  * the same-origin guard refuses another site's writes (docs/panel.md#trust-boundary).
@@ -120,7 +122,7 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
           const action = ["1", "true"].includes(url.searchParams.get("action") ?? "");
           const limit = Number(url.searchParams.get("limit") ?? 100);
           const { items, summary } = inbox.page({ app, filter, action, limit: Number.isFinite(limit) ? limit : 100 });
-          return json({ ok: true, items: items.map(inboxView), summary });
+          return json({ ok: true, items: items.map(inboxView), summary, quiet: inbox.quiet() });
         } catch (e) {
           return error(400, (e as Error).message ?? String(e));
         }
@@ -149,6 +151,17 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
         if (app !== undefined && (typeof app !== "string" || !APP_PATTERN.test(app))) return error(400, "invalid app");
         const changed = inbox.readAll(now(), app as string | undefined);
         return json({ ok: true, changed, summary: inbox.summary() });
+      },
+    },
+
+    "/api/inbox/quiet": {
+      POST: async (req) => {
+        const body = await bodyFields(req);
+        if (!body || typeof body !== "object") return error(400, "body must be a JSON object");
+        const { app, quiet } = body;
+        if (typeof app !== "string" || !APP_PATTERN.test(app)) return error(400, "invalid app");
+        if (typeof quiet !== "boolean") return error(400, "quiet must be a boolean");
+        return json({ ok: true, quiet: inbox.setQuiet(app, quiet, now()), summary: inbox.summary() });
       },
     },
 

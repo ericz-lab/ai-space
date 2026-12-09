@@ -375,7 +375,7 @@ Chat notifications:
 - `engine.ts` (outbox, workers, retries, dedup, caps)
 - `api.ts` (HTTP routes)
 - `tasks.ts` (scheduler hook)
-- `inbox.ts` (the panel's inbox: threads by app and key, read and done state)
+- `inbox.ts` (the panel's inbox: threads by app and key, read and done state, apps set to alerts only)
 - `testing.ts` (scripted fetch for tests).
 
 Design notes in `docs/notify.md`.
@@ -756,7 +756,7 @@ The web UI, bundled by Bun's HTML import:
 - `chat-request.ts` (captures runtime/model and permissions for each queued turn)
 - `Tasks.tsx` (scheduled tasks panel with per-task runtime/tier selection)
 - `Events.tsx` (the bus: catalogue, recent events and their deliveries)
-- `Inbox.tsx` (every app's notifications as threads, read and done)
+- `Inbox.tsx` (every app's notifications as threads, read and done, apps set to alerts only)
 - `Pages.tsx` (the W-Pages window: frames W-Pages' own view at `/pages/` with the panel's language, scheme and accent)
 - `pages/` (W-Pages' view, the app's DOM page moved: `index.html`, `app.ts`, `threads.ts`, `ui.ts`, `i18n.ts` with its own dictionaries, `styles.css` on Space Tiles; `kinds/<kind>/` each kind's viewer and public page, `shared/` the frames and canvas they share)
 - `Orders.tsx` (the Orders window, an agent command desk: what is open, the data it reads, the frame of three columns, the keys, the settings and the Team)
