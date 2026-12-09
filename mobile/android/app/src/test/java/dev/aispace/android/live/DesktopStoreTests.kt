@@ -193,4 +193,54 @@ class DesktopStoreTests {
         assertTrue(s.info?.note.orEmpty().contains("too many tries"))
         assertTrue(!s.live)
     }
+
+    @Test fun aComposedWordPasteAndLockGoToTheHost() = runBlocking {
+        answers["GET /api/desktop"] = json(status)
+        answers["POST /api/desktop/sessions"] = json("""{"ok":true,"id":"s2","ticket":"t2","expiresIn":30,"modes":["pictures"],"quality":"auto"}""")
+        answers["DELETE /api/desktop/sessions/s2"] = json("""{"ok":true}""")
+        answers["GET /api/desktop/ws"] = {
+            MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    webSocket.send("""{"type":"ready","mode":"pictures","modes":["pictures"],"width":640,"height":400,"input":true,"quality":"auto","path":"local","display":1}""")
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    sent.add(text)
+                    // The host locks its screen and ends the session, as src/space/desktop does.
+                    if (text.contains("\"lock\"")) {
+                        webSocket.send("""{"type":"closed","reason":"locked by the viewer"}""")
+                        webSocket.close(1000, "locked by the viewer")
+                    }
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {}
+            })
+        }
+        val store = store()
+        withContext(scope.coroutineContext) { store.refresh() }
+        until("the status") { store.status != null }
+        on { store.connect("here") }
+        val s = store.session!!
+        until("the host's ready") { s.info?.state == DeskInfo.State.open && s.info?.input == true }
+        // A composed word is one text message: no Latin keys, no Backspace.
+        on { store.typeText("你好") }
+        until("the word") { sent.any { it.contains("\"text\"") } }
+        assertEquals(listOf("你好"), sent.filter { it.contains("\"text\"") }.map { org.json.JSONObject(it).getString("text") })
+        assertTrue(sent.none { it.contains("\"key\"") })
+        // Paste: the clipboard's text typed by the host, said in a note; an empty clipboard sends nothing.
+        on { store.paste("hello world") }
+        until("the paste") { sent.count { it.contains("\"text\"") } == 2 }
+        assertEquals("hello world", org.json.JSONObject(sent.last { it.contains("\"text\"") }).getString("text"))
+        assertEquals(DeskNote.Kind.pasted, s.toast?.kind)
+        on { store.paste("") }
+        assertEquals(DeskNote.Kind.pasteEmpty, s.toast?.kind)
+        assertEquals(2, sent.count { it.contains("\"text\"") })
+        // Lock and disconnect: the host locks and closes with its reason, and the page says why; no retry.
+        on { store.lock() }
+        until("the close") { s.info?.state == DeskInfo.State.closed }
+        assertTrue(sent.any { it == """{"type":"lock"}""" })
+        assertEquals(dev.aispace.android.core.DeskWhy.lockedByViewer, dev.aispace.android.core.DeskRules.reason(s.info?.note).why)
+        delay(300)
+        assertEquals(1, requests.count { it.path!!.startsWith("/api/desktop/ws") })
+    }
 }

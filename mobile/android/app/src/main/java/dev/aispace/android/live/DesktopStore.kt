@@ -404,6 +404,12 @@ class DesktopStore(
         }
     }
 
+    /** A word an input method composed (你好), sent whole as `{type:"text"}`, never as the keys typed for it. */
+    fun typeText(text: String) {
+        if (!usable || text.isEmpty()) return
+        for (part in text.chunked(DeskRules.MAX_TEXT)) link?.send(DeskSend.text(part))
+    }
+
     /** The clipboard's text, typed by the host; cut at its limit. */
     fun paste(text: String?) {
         if (text.isNullOrEmpty()) return note(DeskNote.Kind.pasteEmpty)

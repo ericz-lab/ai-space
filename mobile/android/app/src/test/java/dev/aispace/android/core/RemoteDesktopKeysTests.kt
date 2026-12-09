@@ -3,7 +3,9 @@ package dev.aispace.android.core
 import dev.aispace.android.core.DeskKeys.Out
 import dev.aispace.android.core.DeskKeys.Stroke
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RemoteDesktopKeysTests {
@@ -71,5 +73,30 @@ class RemoteDesktopKeysTests {
         assertEquals(listOf("ArrowLeft", "ArrowUp", "ArrowDown", "ArrowRight"), DeskKeys.ARROWS.map { (it.kind as DeskKeys.Kind.Code).code })
         assert(DeskKeys.ARROWS.all { (it.kind as DeskKeys.Kind.Code).repeats })
         assertEquals(listOf("cad", "super", "alttab", "esc", "print", "taskmgr"), DeskKeys.COMBOS.map { it.id })
+    }
+
+    @Test fun aComposedWordGoesWholeAsTextOnceItsCompositionEnds() {
+        val c = DeskComposer()
+        // Pinyin: the letters stay on the phone while the input method composes.
+        c.compose("n")
+        c.compose("ni")
+        c.compose("nih")
+        assertTrue(c.isComposing)
+        assertEquals(DeskComposer.Out.Composed("你好"), c.commit("你好"))
+        assertFalse(c.isComposing)
+        // Text with no composition before it is typed as keys.
+        assertEquals(DeskComposer.Out.Typed("a"), c.commit("a"))
+        // An input method that ends the composition keeping the word: the word goes, once.
+        c.compose("にほん")
+        assertEquals(DeskComposer.Out.Composed("にほん"), c.finish())
+        assertNull(c.finish())
+        // A composition taken back to nothing, then committed empty, sends nothing.
+        c.compose("x")
+        c.compose("")
+        assertNull(c.commit(""))
+        // A keyboard that came back drops a half-composed word.
+        c.compose("zh")
+        c.reset()
+        assertNull(c.finish())
     }
 }

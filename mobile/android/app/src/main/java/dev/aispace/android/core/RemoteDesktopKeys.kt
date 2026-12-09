@@ -165,3 +165,51 @@ object DeskKeys {
     const val REPEAT_DELAY_MS = TerminalKeys.REPEAT_DELAY_MS
     const val REPEAT_INTERVAL_MS = TerminalKeys.REPEAT_INTERVAL_MS
 }
+
+/**
+ * What the soft keyboard's input connection turns into for the host. A word an input method is still
+ * composing (pinyin before it becomes 你好, a kana run before conversion) stays on the phone: nothing is
+ * sent while it changes, so the Latin letters typed for it never reach the host. Once the composition
+ * ends, by a commit or by the input method finishing it, the result goes as one `{type:"text"}`. Text
+ * committed with no composition before it is typed as keys where it has them ([DeskKeys.type]).
+ */
+class DeskComposer {
+    /** The word being composed now; "" when none. */
+    var composing: String = ""
+        private set
+
+    val isComposing: Boolean get() = composing.isNotEmpty()
+
+    /** What the host is sent for one input connection call. */
+    sealed class Out {
+        /** Typed as keys where it can be, as text where not. */
+        data class Typed(val text: String) : Out()
+        /** A composed result, sent whole as text. */
+        data class Composed(val text: String) : Out()
+    }
+
+    /** `setComposingText`: the word changed; nothing goes yet. */
+    fun compose(text: String) {
+        composing = text
+    }
+
+    /** `commitText`: the composition's result as text, or text typed without one. */
+    fun commit(text: String): Out? {
+        val composed = isComposing
+        composing = ""
+        if (text.isEmpty()) return null
+        return if (composed) Out.Composed(text) else Out.Typed(text)
+    }
+
+    /** `finishComposingText`: the input method keeps the word as it stands; it goes as text. */
+    fun finish(): Out? {
+        val word = composing
+        composing = ""
+        return if (word.isEmpty()) null else Out.Composed(word)
+    }
+
+    /** The connection was made again (the keyboard came back): a word left half composed is dropped. */
+    fun reset() {
+        composing = ""
+    }
+}

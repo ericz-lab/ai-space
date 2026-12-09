@@ -174,6 +174,11 @@ internal fun DesktopSessionView(store: DesktopStore, session: DeskSession) {
                         store.type(text, mods.value.toList())
                         mods.value = emptySet()
                     }
+                    // A composed word goes whole as text; held modifiers cannot apply to it.
+                    v.onComposed = { text ->
+                        store.typeText(text)
+                        mods.value = emptySet()
+                    }
                     v.onKey = { code, key, down ->
                         val held = mods.value.toList()
                         if (down && held.isNotEmpty() && code !in held) {
