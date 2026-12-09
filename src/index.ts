@@ -35,7 +35,7 @@ import { applyEnvOverrides, loopbackUrl } from "./space/defaults.ts";
 import { localMachine, syncGuide } from "./space/guide.ts";
 import { TerminalService, TerminalStore, createTerminalRoutes, terminalWebSocket } from "./space/terminal/index.ts";
 import { DesktopService, DesktopStore, createDesktopRoutes } from "./space/desktop/index.ts";
-import { WorktreeService, WorktreeStore, createWorktreeRoutes } from "./space/worktrees/index.ts";
+import { CommentService, CommentStore, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreeRoutes } from "./space/worktrees/index.ts";
 import { Router, createDirectProbeRoutes, createRouterRoutes, directOriginRule } from "./space/router/index.ts";
 import { createLogsRoutes } from "./space/logs/index.ts";
 import { APP_HEADER, ROUTER_KEY_HEADER, UsageService, UsageStore, createUsageRoutes } from "./space/usage/index.ts";
@@ -813,6 +813,15 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     topicArchived: (id) => ordersStore.topic(id)?.archived,
     publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
   });
+  // Comments on a worktree's diff, sent to its topic as one order (docs/worktrees.md#changes).
+  const worktreeComments = new CommentService(new CommentStore(store.db), {
+    order: async (topicId, text) => ({ order: (await orders.submit({ text, topicId, via: "review" })).order.id }),
+    topicState: (id) => ordersStore.topic(id)?.state,
+    runningDelegation: (id) => {
+      const d = delegations.view(id);
+      return d && (d.state === "running" || d.state === "waiting") ? { label: d.label, agent: d.to.agent } : undefined;
+    },
+  });
   // ai-space's own entry in the bus (docs/events.md#events-of-ai-space-itself): its events and the order target.
   bus.syncBuiltin(SPACE_APP, SPACE_BUS_SPEC, { order: captureHandler(orders) });
   orders.start();
@@ -1005,6 +1014,17 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
           return t.startsWith("srt_") ? "stale" : undefined;
         },
         owner: selfOwner("worktrees are the owner's or the turn's that works in them"),
+      })],
+      // A worktree's diff and the person's comments on it (docs/worktrees.md#changes), the same callers.
+      ["self", createChangesRoutes({
+        service: worktrees,
+        comments: worktreeComments,
+        runCaller: (t) => {
+          const run = runTokens.resolve(t);
+          if (run) return delegations.bindingOf(run);
+          return t.startsWith("srt_") ? "stale" : undefined;
+        },
+        owner: selfOwner("a worktree's changes are the owner's or the turn's that works in them"),
       })],
       ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: `tail -n {lines} {follow} '${join(ws.logs, "space.log").replace(/'/g, `'\\''`)}'` } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
       ["owner", createServiceRoutes({ supervisor, hasService: (app) => { const e = registry.get(app); return e ? Boolean(e.manifest.service) : undefined; }, manifest: (app) => registry.get(app)?.manifest })],
