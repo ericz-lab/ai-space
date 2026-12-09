@@ -13,7 +13,8 @@ import type { ModelChoice } from "./api.ts";
 import OrdersList from "./OrdersList.tsx";
 import OrdersRail from "./OrdersRail.tsx";
 import { TeamContext } from "./OrdersBits.tsx";
-import type { Member, Message, Selection, TopicView } from "./orders-rules.ts";
+import { GroupCentre, GroupComposer, GroupRail, NewGroupCentre } from "./OrdersGroup.tsx";
+import type { GroupMemberView, GroupMessageView, GroupView, Member, Message, Selection, TopicView } from "./orders-rules.ts";
 import type { LiveRun } from "./run-follow.ts";
 
 const view = (id: number, over: Partial<DelegationView> = {}): DelegationView => ({
@@ -43,7 +44,7 @@ test("the left column: views, New order, search, topics grouped needs you, worki
   expect([...html.matchAll(/role="tab" aria-selected="(true|false)"[^>]*>.*?<span class="seg-label">([^<]+)</g)].map((m) => `${m[2]}:${m[1]}`)).toEqual(["Topics:true", "Board:false", "Scheduled:false"]);
   expect(html).toContain(`type="search"`);
   const heads = [...html.matchAll(/orders-group-head">([^<]+)</g)].map((m) => m[1]);
-  expect(heads).toEqual(["Needs you", "Working", "Earlier"]);
+  expect(heads).toEqual(["Groups", "Needs you", "Working", "Earlier"]);
   const rows = [...html.matchAll(/orders-nav-name">([^<]+)</g)].map((m) => m[1]);
   // Each topic, then its running or waiting delegates; the ended one is not nested.
   expect(rows).toEqual(["Logs", "designer", "Header fix", "Engineer", "Old work"]);
@@ -400,4 +401,108 @@ test("the keys sheet lists the shortcuts in both languages", () => {
     expect(html).toContain(`role="dialog"`);
     expect(html.match(/<kbd>/g)!.length).toBeGreaterThan(8);
   }
+});
+
+// ---------------------------------------------------------------- groups (docs/orders.md#groups)
+
+const gm = (role: string, title: string, over: Partial<GroupMemberView> = {}): GroupMemberView => ({ role, agent: `space/${role}`, title, permission: "ask", status: "idle", sessionId: null, lead: false, ...over });
+const group = (over: Partial<GroupView> = {}): GroupView => ({
+  id: 7, kind: "group", title: "Launch page", state: "working", summary: "Designer: Drawn.", createdAt: "2026-12-01T09:00:00Z", lastActiveAt: "2026-12-01T12:30:00Z", archived: false, lead: "director", messages: 4,
+  members: [gm("director", "Director", { i18n: { zh: { title: "总管" } }, lead: true }), gm("engineer", "Engineer", { i18n: { zh: { title: "工程师" } }, status: "working", runId: "run-9", sessionId: "e1" }), gm("designer", "Designer", { status: "queued", permission: "full" })],
+  ...over,
+});
+const said: GroupMessageView[] = [
+  { id: 1, speaker: "person", text: "@designer draw it, @engineer build it", status: "said", createdAt: "2026-12-01T12:00:00Z" },
+  { id: 2, speaker: "director", text: "We need a **hero**.", status: "done", trigger: "person", cause: 1, createdAt: "2026-12-01T12:00:00Z", endedAt: "2026-12-01T12:01:00Z" },
+  { id: 3, speaker: "engineer", text: "", status: "running", trigger: "agent", cause: 2, runId: "run-9", createdAt: "2026-12-01T12:01:00Z" },
+  { id: 4, speaker: "designer", text: "", status: "pending", trigger: "person", cause: 1, createdAt: "2026-12-01T12:00:00Z" },
+];
+
+test("the left column lists the groups in their own section with New group, their members and what goes on", () => {
+  const html = list(null, "en", { groups: [group(), group({ id: 8, title: "Old room", state: "done", summary: "Engineer: Built.", members: [gm("director", "Director"), gm("engineer", "Engineer")] })] });
+  expect(html).toMatch(/orders-group groups" aria-label="Groups"/);
+  expect(html).toContain("New group");
+  const rows = [...html.matchAll(/orders-nav-name">([^<]+)</g)].map((m) => m[1]);
+  expect(rows.slice(0, 2)).toEqual(["Launch page", "Old room"]);
+  expect(html).toContain("Engineer is on it");
+  expect(html).toContain("Engineer: Built.");
+  expect(html).toContain("orders-ava-stack");
+  expect(list({ kind: "group", group: 7 }, "en", { groups: [group()] })).toMatch(/orders-grouprow working on" aria-current="page" title="Launch page"/);
+  expect(list({ kind: "newGroup" }, "en", { groups: [] })).toMatch(/orders-new-group on" aria-current="page"/);
+  const zh = list(null, "zh", { groups: [group()] });
+  expect(zh).toContain("群聊");
+  expect(zh).toContain("新群聊");
+  expect(zh).toContain("工程师 正在处理");
+});
+
+test("a group's conversation: the person on the right, each member under its name, the running turn with Stop, who is next, a held hand-over", () => {
+  const run: LiveRun = { steps: [{ kind: "text", id: "t1", text: "Building the page", state: "running" } as never], live: true, message: null, error: "", startedAt: Date.parse("2026-12-01T12:01:00Z") };
+  const html = render(h(GroupCentre, { group: group(), messages: said, run, stopping: false, onStop: noop, err: "", focusAt: null, head: headA, composer: null }), "en");
+  expect(html).toContain(`orders-msg person">@designer draw it, @engineer build it<`);
+  expect([...html.matchAll(/orders-speaker"><span class="orders-ava sm"[^>]*>.<\/span><b>([^<]+)</g)].map((m) => m[1])).toEqual(["Director", "Engineer"]);
+  expect(html).toContain("<strong>hero</strong>");
+  expect(html).toContain("from Director");
+  expect(html).toContain("Building the page");
+  expect(html).toContain("Engineer is working");
+  expect(html).toContain("orders-stop-pill");
+  expect(html).toContain("Designer is up next");
+  const held = render(h(GroupCentre, { group: group({ state: "needs-you" }), messages: [...said.slice(0, 2), { id: 5, speaker: "space", text: "engineer", status: "held", cause: 2, createdAt: "", endedAt: "" }], run: idle, stopping: false, onStop: noop, err: "", focusAt: null, head: headA, composer: null }), "zh");
+  expect(held).toContain("已暂停：总管 在连续 4 轮之后交给 工程师。你发一句话就继续。");
+  const failed = render(h(GroupCentre, { group: group({ state: "failed" }), messages: [{ id: 6, speaker: "engineer", text: "", status: "error", error: "no runtime", createdAt: "", endedAt: "2026-12-01T12:05:00Z" }], run: idle, stopping: false, onStop: noop, err: "", focusAt: null, head: headA, composer: null }));
+  expect(failed).toContain("Engineer could not answer: no runtime");
+  expect(render(h(GroupCentre, { group: group({ state: "done" }), messages: [], run: idle, stopping: false, onStop: noop, err: "", focusAt: null, head: headA, composer: null }))).toContain("No messages yet");
+});
+
+test("the group's box names members with @ at the caret, everyone last; it says who answers a message that names no one", () => {
+  const html = render(h(GroupComposer, { group: group(), onSent: noop, initialText: "thanks @e", initialCaret: 9 }));
+  expect(html).toContain(`role="listbox" aria-label="Members"`);
+  const options = [...html.matchAll(/role="option"[^>]*>.*?<span>([^<]+)<\/span><small>([^<]+)</g)].map((m) => `${m[1]} ${m[2]}`);
+  expect(options).toEqual(["Engineer @engineer", "Director @director", "Designer @designer", "Everyone every member, in turn"]);
+  expect(html).toContain("With no @, Director answers.");
+  const zh = render(h(GroupComposer, { group: group(), onSent: noop, initialText: "@", initialCaret: 1 }), "zh");
+  expect([...zh.matchAll(/role="option"[^>]*>.*?<span>([^<]+)<\/span>/g)].map((m) => m[1])).toEqual(["总管", "工程师", "Designer", "所有人"]);
+  expect(zh).toContain("不 @ 时由 总管 回答");
+  // No list where the caret is not in a mention; the archived group has no box.
+  expect(render(h(GroupComposer, { group: group(), onSent: noop, initialText: "hello", initialCaret: 5 }))).not.toContain("listbox");
+  expect(render(h(GroupComposer, { group: group({ archived: true }), onSent: noop }))).not.toContain("<textarea");
+  // While a turn runs and the box is empty, Send is Stop.
+  expect(render(h(GroupComposer, { group: group(), onSent: noop, running: { onStop: noop, stopping: false } }))).toContain("orders-stop");
+});
+
+test("the group's rail: each member's status, the lead, Make lead, its chat, Remove; add from the team; rename and archive", () => {
+  const team = [
+    { role: "director", title: "Director", i18n: { zh: { title: "总管" } }, agent: "space/director", summary: "", model: null, permission: "ask" as const, enabled: true, builtin: true, updatedAt: "" },
+    { role: "researcher", title: "Researcher", agent: "notes/researcher", summary: "", model: null, permission: "ask" as const, enabled: true, builtin: false, updatedAt: "" },
+    { role: "remote", title: "Remote", agent: "david/space/engineer", summary: "", model: null, permission: "ask" as const, enabled: true, builtin: false, updatedAt: "" },
+  ];
+  const html = render(h(GroupRail, { group: group(), team, act: noop, err: "", onHide: noop }));
+  expect([...html.matchAll(/orders-gmember (\w+)"/g)].map((m) => m[1])).toEqual(["idle", "working", "queued"]);
+  expect(html).toContain(`task-badge">Lead<`);
+  expect(html.match(/Make lead/g)).toHaveLength(2);
+  expect(html).toContain("/?page=chat&amp;agent=space%2Fengineer&amp;session=e1");
+  expect(html).toContain("Up next");
+  expect(html).toContain("full-mark");
+  // Only local, enabled members not in the group are offered.
+  expect(html).toContain("Researcher · @researcher");
+  expect(html).not.toContain("@remote");
+  expect(html).toContain(">Rename<");
+  expect(html).toContain(">Archive<");
+  // Two members: none can be removed.
+  const two = render(h(GroupRail, { group: group({ members: [gm("director", "Director", { lead: true }), gm("engineer", "Engineer")] }), team, act: noop, err: "", onHide: noop }));
+  expect(two).toContain(`title="A group keeps two members at least."`);
+});
+
+test("New group: a name, members picked from the team, the lead", () => {
+  const team = [
+    { role: "director", title: "Director", i18n: { zh: { title: "总管" } }, agent: "space/director", summary: "", model: null, permission: "ask" as const, enabled: true, builtin: true, updatedAt: "" },
+    { role: "engineer", title: "Engineer", i18n: { zh: { title: "工程师" } }, agent: "space/engineer", summary: "", model: null, permission: "edit" as const, enabled: true, builtin: true, updatedAt: "" },
+    { role: "off", title: "Off", agent: "x/off", summary: "", model: null, permission: "ask" as const, enabled: false, builtin: false, updatedAt: "" },
+  ];
+  const html = render(h(NewGroupCentre, { head: headA, team, onCreated: noop, initialPicked: ["engineer", "director"] }), "zh");
+  expect(html).toContain("新群聊");
+  expect([...html.matchAll(/orders-hero-to( on)?" aria-pressed="(true|false)"/g)].map((m) => m[2])).toEqual(["true", "true"]);
+  expect(html).not.toContain(">Off<");
+  // The Director leads when it is picked.
+  expect(html).toMatch(/<option value="director" selected="">总管<\/option>/);
+  expect(html).toContain("建群");
 });

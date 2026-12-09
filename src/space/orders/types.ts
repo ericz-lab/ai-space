@@ -49,6 +49,10 @@ export type Topic = {
    * session's own). A topic with a session takes only its session's runtime (docs/orders.md#the-model-of-a-topic).
    */
   model: string | null;
+  /** `group`: a chat of the person with several members (docs/orders.md#groups); `topic`: one lead's conversation. */
+  kind: "topic" | "group";
+  /** A group's lead, the role of one of its members; absent on a topic. */
+  groupLead?: string;
 };
 
 export type Order = {

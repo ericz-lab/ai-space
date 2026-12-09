@@ -10,10 +10,11 @@ import { Loading } from "./States.tsx";
 import OrdersBoard from "./OrdersBoard.tsx";
 import { Composer, type ComposerProps, type ModelPick, type ToOption, optionLabel } from "./OrdersComposer.tsx";
 import { DelegationCentre, NewCentre, OrdersHead, TopicCentre, type HeadActions, type ModelsView } from "./OrdersConversation.tsx";
+import { GroupCentre, GroupComposer, GroupRail, NewGroupCentre } from "./OrdersGroup.tsx";
 import OrdersList from "./OrdersList.tsx";
 import OrdersRail from "./OrdersRail.tsx";
 import OrdersSchedules from "./OrdersSchedules.tsx";
-import { type ChatFeatures, DIRECTOR_AGENT, type ImportedTranscript, type Member, type Message, type OrderView, type OrdersView, type Permission, SEEN_KEY, type SeenRecord, type Selection, type SlashCommand, type TopicView, defaultTopic, featuresOf, leadOf, leadRuntime, machineOf, markSeen, nameIn, neighbourTopic, nextNeedsYou, parseSeen, resolveSelection } from "./orders-rules.ts";
+import { type ChatFeatures, DIRECTOR_AGENT, type GroupMessageView, type GroupView, type ImportedTranscript, type Member, type Message, type OrderView, type OrdersView, type Permission, SEEN_KEY, type SeenRecord, type Selection, type SlashCommand, type TopicView, defaultTopic, featuresOf, leadOf, leadRuntime, machineOf, markSeen, nameIn, neighbourTopic, nextNeedsYou, parseSeen, resolveSelection } from "./orders-rules.ts";
 import { pollWhileVisible } from "./poll.ts";
 import { IconButton, Window } from "./Window.tsx";
 import { type LiveRun, agentPath, stopRunAt, useLiveRun } from "./run-follow.ts";
@@ -38,7 +39,7 @@ import { type LiveRun, agentPath, stopRunAt, useLiveRun } from "./run-follow.ts"
 export { liveWords, personWords } from "./orders-rules.ts";
 
 type Settings = { topicDays: number; notify: string };
-type ListView = { topics: TopicView[]; sorting: number; settings: Settings; channels: string[]; full: boolean; director?: ModelsView["director"]; capabilities?: Record<string, ChatFeatures> };
+type ListView = { topics: TopicView[]; groups?: GroupView[]; sorting: number; settings: Settings; channels: string[]; full: boolean; director?: ModelsView["director"]; capabilities?: Record<string, ChatFeatures> };
 /** An agent a member may be; a peer's carries its machine, whether it answers, why it cannot be used, and its machine's models. */
 type TeamAgent = { id: string; title: string; description: string; builtin?: boolean; peer?: string; offline?: boolean; unavailable?: string; models?: ModelChoice[] };
 type TeamView = { members: Member[]; options: ModelChoice[]; permissions: Permission[]; agents: TeamAgent[] };
@@ -135,6 +136,30 @@ function useDelegateData(d: DelegationView | null, onChanged: () => void): { mes
   return { messages, unread, run };
 }
 
+/** The open group's conversation, read again whenever the group changes (a turn started or ended, a message came in). */
+function useGroupData(group: GroupView | null) {
+  const [messages, setMessages] = useState<GroupMessageView[] | null>(null);
+  const [err, setErr] = useState("");
+  const [actErr, setActErr] = useState("");
+  const request = useRef(0);
+  const id = group?.id ?? null;
+  const load = () => {
+    if (!group) return;
+    const mine = ++request.current;
+    getJson<{ messages: GroupMessageView[] }>(`/api/orders/groups/${group.id}`)
+      .then((d) => { if (mine === request.current) { setMessages(d.messages); setErr(""); } })
+      .catch((e) => mine === request.current && setErr(String((e as Error).message || e)));
+  };
+  useEffect(() => {
+    setMessages(null);
+    setErr("");
+    setActErr("");
+  }, [id]);
+  const running = group?.members.find((m) => m.runId)?.runId ?? null;
+  useEffect(load, [id, group?.lastActiveAt, group?.state, running, group?.members.map((m) => m.status).join()]);
+  return { messages, err, setErr, actErr, setActErr, reload: load };
+}
+
 function readSeen(): SeenRecord {
   try {
     const raw = localStorage.getItem(SEEN_KEY);
@@ -163,7 +188,7 @@ function saveNewModel(v: string | null): void {
 /** Whether a key press happened while typing in a field. */
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 
-export default function Orders({ open, onClose, focus }: { open: boolean; onClose: () => void; focus?: { order: number; at: number } | null }) {
+export default function Orders({ open, onClose, focus }: { open: boolean; onClose: () => void; focus?: { order?: number; group?: number; at: number } | null }) {
   const { lang, t } = useLang();
   const [archived, setArchived] = useState(false);
   const [list, setList] = useState<ListView | null>(null);
@@ -266,9 +291,27 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
       })
       .catch((e) => setErr(String((e as Error).message || e)));
 
+  /** Open a group (a notification's link): in the archive when it is archived. */
+  const openGroup = (id: number, at = Date.now()) =>
+    getJson<{ group: GroupView }>(`/api/orders/groups/${id}`)
+      .then((d) => {
+        chosen.current = true;
+        setShowSettings(false);
+        setViewState("topics");
+        if (d.group.archived !== archived) {
+          setList(null);
+          setArchived(d.group.archived);
+        }
+        setSel({ kind: "group", group: d.group.id });
+        setRailOver(false);
+        setFocused({ topic: d.group.id, at });
+      })
+      .catch((e) => setErr(String((e as Error).message || e)));
+
   useEffect(() => {
     if (!open || !focus) return;
-    void openOrder(focus.order, focus.at);
+    if (focus.group) void openGroup(focus.group, focus.at);
+    else if (focus.order) void openOrder(focus.order, focus.at);
   }, [open, focus?.at]);
 
   // Once per opening a wide window opens the topic that most needs the person (with no topics at
@@ -282,12 +325,24 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
       else if (sel === null && first !== null && sizeOf(win.current?.clientWidth ?? 0) !== "phone") setSel({ kind: "topic", topic: first });
       return;
     }
-    const next = resolveSelection(sel, list.topics);
+    const next = resolveSelection(sel, list.topics, list.groups ?? []);
     if (next !== sel) setSel(next);
   }, [list]);
 
   const topics = list?.topics ?? [];
-  const topic = sel && sel.kind !== "new" ? topics.find((tp) => tp.id === sel.topic) ?? null : null;
+  const topic = sel && (sel.kind === "topic" || sel.kind === "delegation") ? topics.find((tp) => tp.id === sel.topic) ?? null : null;
+  const groups = list?.groups ?? [];
+  const group = sel?.kind === "group" ? groups.find((g) => g.id === sel.group) ?? null : null;
+  const gdata = useGroupData(group);
+  const groupRunner = group?.members.find((m) => m.runId) ?? null;
+  const groupRun = useLiveRun(groupRunner ? agentPath(groupRunner.agent) : null, groupRunner?.runId ?? null, !!groupRunner, () => { void load(); gdata.reload(); });
+  const [groupStopping, setGroupStopping] = useState(false);
+  useEffect(() => setGroupStopping(false), [groupRunner?.runId, group?.id]);
+  const stopGroup = () => {
+    if (!group) return;
+    setGroupStopping(true);
+    sendJson("POST", `/api/orders/groups/${group.id}/stop`).then(() => { void load(); gdata.reload(); }).catch((e) => { setGroupStopping(false); gdata.setErr(t("chat.stopFailed", { error: (e as Error).message })); });
+  };
   const data = useTopicData(topic, load);
   const shownDelegations = topic?.delegations ?? data.delegations ?? [];
   const delegation = sel?.kind === "delegation" ? shownDelegations.find((d) => d.id === sel.delegation) ?? null : null;
@@ -306,16 +361,17 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
 
   // An open topic is read: what it says now is seen (kept in the browser).
   useEffect(() => {
-    if (!topic || !seen || view !== "topics") return;
-    const next = markSeen(seen, topic);
+    const open = topic ?? group;
+    if (!open || !seen || view !== "topics") return;
+    const next = markSeen(seen, open);
     if (next === seen) return;
     setSeen(next);
     try {
       localStorage.setItem(SEEN_KEY, JSON.stringify(next));
     } catch { /* storage blocked */ }
-  }, [topic?.id, topic?.lastActiveAt, view, seen]);
+  }, [topic?.id, topic?.lastActiveAt, group?.id, group?.lastActiveAt, view, seen]);
 
-  const hasRail = view === "topics" && !!topic && !showSettings;
+  const hasRail = view === "topics" && (!!topic || !!group) && !showSettings;
   const railOn = size === "wide" ? !railHidden : railOver;
   const toggleRail = () => (size === "wide" ? setRailHidden((h) => !h) : setRailOver((o) => !o));
   const pane: Pane = showSettings || view !== "topics" ? "main" : railOver && hasRail ? "rail" : sel ? "main" : "list";
@@ -414,7 +470,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
     if (c === "board") return setView("board");
     if (c === "settings") return setShowSettings(true);
     if (c === "help") return setHelp(true);
-    if (c === "rename" && topic) {
+    if (c === "rename" && (topic || group)) {
       if (size === "wide") setRailHidden(false);
       else setRailOver(true);
       return setRenameAt(Date.now());
@@ -423,7 +479,9 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   };
 
   let composer: ReactNode = null;
-  if (topic && lead) {
+  if (group) {
+    composer = <GroupComposer key={`g${group.id}`} group={group} inputRef={box} running={groupRunner ? { onStop: stopGroup, stopping: groupStopping } : null} onSent={() => { void load(); gdata.reload(); }} />;
+  } else if (topic && lead) {
     const m = memberOf(lead.role);
     const name = nameIn(lang, lead) || lead.agent;
     const runtime = leadRuntime({ topicRuntime: topic.runtime, chosenModel: topic.model, memberModel: m?.model, director: lead.agent === DIRECTOR_AGENT, directorRuntime: list?.director?.runtime, agentRuntime: runtimes[lead.agent] });
@@ -482,7 +540,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   }
 
   const head: HeadActions = { onBack: () => (view !== "topics" ? setView("topics") : setSel(null)), rail: hasRail ? { on: railOn, toggle: toggleRail } : undefined };
-  const focusAt = topic && focused?.topic === topic.id ? focused.at : null;
+  const focusAt = (topic ?? group) && focused?.topic === (topic ?? group)!.id ? focused.at : null;
   const quick = members.filter((m) => m.enabled && !machineOf(m.agent)).map((m) => ({ role: m.role, name: nameIn(lang, m), on: m.role === newTo }));
   const main = showSettings ? (
     <>
@@ -497,6 +555,10 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
     <OrdersBoard topics={list ? list.topics : null} members={members} head={head} onOpenTopic={(id) => select({ kind: "topic", topic: id })} onOpenDelegation={(tp, d) => select({ kind: "delegation", topic: tp, delegation: d })} onNewTo={newOrderTo} onChanged={() => void load()} />
   ) : view === "scheduled" ? (
     <OrdersSchedules members={members} options={team?.options ?? []} head={head} onOpenOrder={(id) => void openOrder(id)} prefill={schedulePrefill} />
+  ) : sel?.kind === "newGroup" ? (
+    <NewGroupCentre key="new-group" head={head} team={members} onCreated={(id) => { void load().then(() => select({ kind: "group", group: id })); }} />
+  ) : group ? (
+    <GroupCentre key={`g${group.id}`} group={group} messages={gdata.messages} run={groupRun} stopping={groupStopping} onStop={stopGroup} err={gdata.err} focusAt={focusAt} head={head} composer={composer} />
   ) : topic && delegation ? (
     <DelegationCentre key={`d${delegation.id}`} topic={topic} d={delegation} messages={delegate.messages} unread={delegate.unread} run={delegate.run} focusAt={focusAt} onTopic={() => select({ kind: "topic", topic: topic.id })} onChanged={load} head={head} />
   ) : topic ? (
@@ -512,9 +574,9 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
         pane={pane}
         railHidden={railHidden}
         railOver={railOver}
-        side={<OrdersList topics={list?.topics ?? null} err={err} selection={sel} onSelect={select} archived={archived} onArchived={setArchived} sorting={list?.sorting ?? 0} settingsOn={showSettings} onSettings={() => setShowSettings((s) => !s)} view={view} onView={setView} seen={seen} query={query} onQuery={setQuery} searchRef={search} onRetry={() => void load()} />}
+        side={<OrdersList topics={list?.topics ?? null} groups={groups} err={err} selection={sel} onSelect={select} archived={archived} onArchived={setArchived} sorting={list?.sorting ?? 0} settingsOn={showSettings} onSettings={() => setShowSettings((s) => !s)} view={view} onView={setView} seen={seen} query={query} onQuery={setQuery} searchRef={search} onRetry={() => void load()} />}
         main={main}
-        rail={hasRail && topic ? <OrdersRail topic={topic} delegations={shownDelegations} orders={data.orders} picked={delegation?.id ?? null} onPick={(id) => select({ kind: "delegation", topic: topic.id, delegation: id })} act={data.act} onChanged={load} err={data.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} modelName={team?.options.find((o) => o.value === topic.model)?.model} /> : null}
+        rail={hasRail && group ? <GroupRail group={group} team={members} act={(p) => void p.then(() => { gdata.setActErr(""); void load(); gdata.reload(); }).catch((e) => gdata.setActErr(String((e as Error).message || e)))} err={gdata.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} /> : hasRail && topic ? <OrdersRail topic={topic} delegations={shownDelegations} orders={data.orders} picked={delegation?.id ?? null} onPick={(id) => select({ kind: "delegation", topic: topic.id, delegation: id })} act={data.act} onChanged={load} err={data.actErr} onHide={() => setRailOver(false)} renameAt={renameAt} modelName={team?.options.find((o) => o.value === topic.model)?.model} /> : null}
         overlay={help ? <ShortcutSheet onClose={() => setHelp(false)} /> : null}
       />
     </Window>

@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { GroupStore } from "./group-store.ts";
 import { ScheduleStore } from "./schedules.ts";
 import { DEFAULT_SETTINGS, EXT, MAX_TOPIC_DAYS, MIN_TOPIC_DAYS, type Order, type OrderVia, type OrdersSettings, type RoutedBy, type Topic, type TopicMode, type TopicState } from "./types.ts";
 
@@ -71,12 +72,17 @@ const ADDED: [table: string, column: string, decl: string][] = [
   ["order_topics", "effort", "TEXT"],
   ["orders", "queued", "INTEGER NOT NULL DEFAULT 0"],
   ["orders", "topic_settings", "TEXT"],
+  ["order_topics", "kind", "TEXT"],
+  ["order_topics", "group_lead", "TEXT"],
 ];
 
 /** The lead a topic without `agent` has. */
 const DIRECTOR = "space/director";
 
-type TopicRow = { id: number; title: string; session_id: string | null; run_id: string | null; created_at: number; last_active_at: number; state: string; summary: string; archived: number; model: string | null; agent: string | null; mode: string | null; effort: string | null };
+type TopicRow = { id: number; title: string; session_id: string | null; run_id: string | null; created_at: number; last_active_at: number; state: string; summary: string; archived: number; model: string | null; agent: string | null; mode: string | null; effort: string | null; kind: string | null; group_lead: string | null };
+
+/** The rows that are topics: every row but a group's (docs/orders.md#groups), whose `kind` is `group`. */
+const IS_TOPIC = "(kind IS NULL OR kind != 'group')";
 type OrderRow = { id: number; client_id: string; topic_id: number | null; text: string; via: string | null; image_path: string | null; image_mime: string | null; image_bytes: number | null; created_at: number; run_id: string | null; routed_by: string | null; model: string | null; queued: number | null; topic_settings: string | null };
 
 export type NewOrder = { clientId: string; text: string; via?: OrderVia; image?: { bytes: Uint8Array; mime: string }; model?: string; queued?: boolean; topicSettings?: Order["topicSettings"] };
@@ -85,6 +91,8 @@ export class OrdersStore {
   readonly imageDir: string;
   /** Scheduled orders (`order_schedules`, orders/schedules.ts). */
   readonly schedules: ScheduleStore;
+  /** The members and messages of groups (orders/group-store.ts); a group itself is an `order_topics` row of kind `group`. */
+  readonly groups: GroupStore;
   private readonly now: () => number;
 
   constructor(
@@ -100,6 +108,7 @@ export class OrdersStore {
     }
     db.exec(IMPORT_INDEXES);
     this.schedules = new ScheduleStore(db, { now: this.now });
+    this.groups = new GroupStore(db, { now: this.now });
   }
 
   // ---------------------------------------------------------------- orders
@@ -210,12 +219,27 @@ export class OrdersStore {
     return row ? topicOf(row) : undefined;
   }
 
-  /** Topics, most recently active first; archived ones only when asked; with `director`, only the Director's. */
+  /** Topics (never a group), most recently active first; archived ones only when asked; with `director`, only the Director's. */
   topics(opts: { archived?: boolean; since?: number; limit?: number; director?: boolean } = {}): Topic[] {
     const rows = this.db
-      .query<TopicRow, [number, number, number]>(`SELECT * FROM order_topics WHERE archived = ? AND last_active_at >= ?${opts.director ? " AND agent IS NULL" : ""} ORDER BY last_active_at DESC, id DESC LIMIT ?`)
+      .query<TopicRow, [number, number, number]>(`SELECT * FROM order_topics WHERE ${IS_TOPIC} AND archived = ? AND last_active_at >= ?${opts.director ? " AND agent IS NULL" : ""} ORDER BY last_active_at DESC, id DESC LIMIT ?`)
       .all(opts.archived ? 1 : 0, opts.since ?? 0, opts.limit ?? 500);
     return rows.map(topicOf);
+  }
+
+  /** A new group (docs/orders.md#groups): a topic row of kind `group`, led by the member `lead` (a role). */
+  addGroup(title: string, lead: string): Topic {
+    const now = this.now();
+    return topicOf(this.db.query<TopicRow, [string, number, number, string]>("INSERT INTO order_topics (title, created_at, last_active_at, state, kind, group_lead) VALUES (?, ?, ?, 'done', 'group', ?) RETURNING *").get(title, now, now, lead)!);
+  }
+
+  /** Groups, most recently active first; archived ones only when asked. */
+  groupTopics(opts: { archived?: boolean } = {}): Topic[] {
+    return this.db.query<TopicRow, [number]>("SELECT * FROM order_topics WHERE kind = 'group' AND archived = ? ORDER BY last_active_at DESC, id DESC LIMIT 500").all(opts.archived ? 1 : 0).map(topicOf);
+  }
+
+  setGroupLead(id: number, role: string): void {
+    this.db.query("UPDATE order_topics SET group_lead = ? WHERE id = ? AND kind = 'group'").run(role, id);
   }
 
   /** The topic a session of its lead belongs to. */
@@ -234,10 +258,11 @@ export class OrdersStore {
    * that leads the topic (`agent` given), or for any lead.
    */
   pinnedSessions(agent?: string): string[] {
+    const groups = this.groups.pinnedSessions(agent);
     const rows = agent === undefined
       ? this.db.query<{ session_id: string }, []>("SELECT session_id FROM order_topics WHERE archived = 0 AND session_id IS NOT NULL").all()
       : this.db.query<{ session_id: string }, [string]>("SELECT session_id FROM order_topics WHERE archived = 0 AND session_id IS NOT NULL AND COALESCE(agent, 'space/director') = ?").all(agent);
-    return rows.map((r) => r.session_id);
+    return [...rows.map((r) => r.session_id), ...groups];
   }
 
   patchTopic(id: number, patch: Partial<Pick<Topic, "title" | "sessionId" | "runId" | "state" | "summary" | "archived" | "lastActiveAt" | "model" | "mode" | "effort">>): Topic | undefined {
@@ -362,6 +387,8 @@ function topicOf(r: TopicRow): Topic {
     summary: r.summary ?? "",
     archived: r.archived === 1,
     model: r.model ?? null,
+    kind: r.kind === "group" ? "group" : "topic",
+    ...(r.kind === "group" ? { groupLead: r.group_lead ?? "" } : {}),
   };
 }
 
