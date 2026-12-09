@@ -1,0 +1,50 @@
+[
+  {
+    "product": "Ethiopia Guji",
+    "origin": "Guji Zone, Ethiopia",
+    "process": "Natural",
+    "roast": "Light",
+    "price_per_bag": 22,
+    "cupping_score": 88.5
+  },
+  {
+    "product": "Colombia Huila",
+    "origin": "Huila, Colombia",
+    "process": "Washed",
+    "roast": "Medium",
+    "price_per_bag": 18,
+    "cupping_score": 86
+  },
+  {
+    "product": "House Espresso",
+    "origin": "Brazil & Colombia blend",
+    "process": "Natural / Washed",
+    "roast": "Medium-dark",
+    "price_per_bag": 16,
+    "cupping_score": 84.5
+  },
+  {
+    "product": "Kenya Nyeri",
+    "origin": "Nyeri County, Kenya",
+    "process": "Washed",
+    "roast": "Light",
+    "price_per_bag": 24,
+    "cupping_score": 89
+  },
+  {
+    "product": "Decaf Swiss Water",
+    "origin": "Cauca, Colombia",
+    "process": "Swiss Water decaf",
+    "roast": "Medium",
+    "price_per_bag": 19,
+    "cupping_score": 84
+  },
+  {
+    "product": "Cold Brew Concentrate",
+    "origin": "House Espresso beans",
+    "process": "Cold steeped 18 h",
+    "roast": "Medium-dark",
+    "price_per_bag": 14,
+    "cupping_score": null
+  }
+]
