@@ -3,6 +3,8 @@ import { type AppInfo, dateTime, fmtDuration, getJson, relTime } from "./api.ts"
 import { type CallTrace, fallbackNote, traceLines } from "./call-trace.ts";
 import { type Key, type Lang, localized, useLang } from "./i18n.ts";
 import { Segmented } from "./Controls.tsx";
+import { fmtCost, fmtTokens } from "./usage-format.ts";
+import { Budgets, RuntimeLimits } from "./UsageBudgets.tsx";
 import { EmptyState, Loading, Notice } from "./States.tsx";
 import { pollWhileVisible } from "./poll.ts";
 
@@ -15,6 +17,7 @@ import { pollWhileVisible } from "./poll.ts";
 // - On a hub the peers' calls are in too: the app as `<peer>/<app>` (who started it), the model as
 //   `<machine>:<model>` when another machine ran it (docs/model-machines.md#ledger).
 // - A call that fell back says from which model; one with a trace opens to how it was placed (docs/model.md#trace).
+// - Above the window: the daily budgets and each runtime's limits (UsageBudgets.tsx).
 // Token figures are what the runtime reported; a call with none shows a dash, nothing is estimated.
 
 type Totals = { calls: number; errors: number; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number; tokens: number; costUsd: number; unpriced?: number; durationMs: number };
@@ -62,15 +65,6 @@ const WINDOWS = ["5h", "24h", "7d", "30d"] as const;
 /** The model with the machine that ran it, when that is not this one: `david:gpt-6-luna`. */
 export const modelOn = (r: { model: string; machine?: string }): string => (r.machine ? `${r.machine}:${r.model}` : r.model);
 
-/** 1234 → 1.2K, 1234567 → 1.23M, 2689400000 → 2.69B; a missing figure is a dash. */
-export const fmtTokens = (n: number | undefined): string => {
-  if (n === undefined) return "–";
-  if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 1 : 2)}M`;
-  if (n >= 1e3) return `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}K`;
-  return String(n);
-};
-
 /**
  * A sum of costs that may leave calls out: the built-in gateway's calls with no price are not free,
  * so a sum of only those reads "unpriced", and a sum with some says how many it left out.
@@ -78,13 +72,6 @@ export const fmtTokens = (n: number | undefined): string => {
 export const fmtCostOf = (x: { costUsd: number; unpriced?: number }, t: (k: "usage.unpriced" | "usage.plusUnpriced", v?: Record<string, string | number>) => string): string => {
   if (!x.unpriced) return fmtCost(x.costUsd);
   return x.costUsd ? `${fmtCost(x.costUsd)} ${t("usage.plusUnpriced", { n: x.unpriced })}` : t("usage.unpriced");
-};
-
-export const fmtCost = (usd: number | undefined): string => {
-  if (usd === undefined) return "–";
-  if (usd >= 100) return `$${usd.toFixed(0)}`;
-  if (usd >= 1) return `$${usd.toFixed(2)}`;
-  return `$${usd.toFixed(3)}`;
 };
 
 const DAY = 86400_000;
@@ -257,6 +244,9 @@ export default function Usage() {
               </Notice>
             ))}
           {usage === null && !err && <Loading />}
+          {/* A budget is this Space's own (docs/model.md#budgets): its apps, not a peer's `<peer>/<app>`. */}
+          <Budgets apps={Object.entries(apps).filter(([id]) => !id.includes("/")).map(([id]) => ({ id, title: label(id) })).sort((a, b) => a.title.localeCompare(b.title, lang))} />
+          <RuntimeLimits />
           {tot && (
             <div className="usage-cards">
               <div className="usage-card">

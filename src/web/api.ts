@@ -218,6 +218,8 @@ export type MachineCell = {
   lastError?: string;
   lastErrorKind?: "credit" | "quota" | "rate" | "auth" | "transport" | "other";
   lastOkAt?: string;
+  /** The last credit, quota or rate limit met here, kept after the next success; `until` is the end of the rest it caused. */
+  lastLimit?: { kind: "credit" | "quota" | "rate"; at: string; until: string; said?: boolean };
   used: boolean;
   problem?: "unreachable" | "not installed" | "not signed in" | "limited";
 };
