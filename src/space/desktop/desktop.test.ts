@@ -76,6 +76,14 @@ type Viewer = {
   framesAt: number[];
   send: (m: unknown) => void;
   until: <T>(probe: () => T | undefined, what: string, ms?: number) => Promise<T>;
+  /**
+   * Leave as Desktop.tsx does, `bye` and then the close, but close only once the host has read the `bye`
+   * (a `ping` after it came back). Bun's client `close()` shuts the socket's reading side and drops what it
+   * has not written yet; on Windows a shut reading side that still gets frames resets the connection, and
+   * the reset throws away what the host had not read: the `bye` is lost and the leave looks like a drop.
+   * A browser's close sends what was queued before it.
+   */
+  leave: () => Promise<{ code: number; reason: string }>;
   closed: Promise<{ code: number; reason: string }>;
 };
 
@@ -95,20 +103,30 @@ function view(url: string, opts: { ack?: boolean } = {}): Viewer {
     if (f && opts.ack !== false) ws.send(JSON.stringify({ type: "ack", num: f.num, bytes: f.data.byteLength }));
   };
   const closed = new Promise<{ code: number; reason: string }>((res) => (ws.onclose = (e) => res({ code: e.code, reason: e.reason })));
+  const until: Viewer["until"] = async (probe, what, ms = 5000) => {
+    const t0 = Date.now();
+    for (;;) {
+      const v = probe();
+      if (v !== undefined && v !== false) return v as never;
+      if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${what}; controls: ${JSON.stringify(controls)}; frames ${frames.length}`);
+      await Bun.sleep(15);
+    }
+  };
   return {
     ws,
     frames,
     controls,
     framesAt,
     send: (m) => ws.send(JSON.stringify(m)),
-    until: async (probe, what, ms = 5000) => {
-      const t0 = Date.now();
-      for (;;) {
-        const v = probe();
-        if (v !== undefined && v !== false) return v as never;
-        if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${what}; controls: ${JSON.stringify(controls)}; frames ${frames.length}`);
-        await Bun.sleep(15);
-      }
+    until,
+    leave: async () => {
+      const from = controls.length;
+      ws.send(JSON.stringify({ type: "bye" }));
+      // The host reads a socket's messages in order: its pong says the bye was read.
+      ws.send(JSON.stringify({ type: "ping" }));
+      await until(() => controls.slice(from).some((c) => c.type === "pong") || undefined, "the host to read the bye");
+      ws.close();
+      return closed;
     },
     closed,
   };
@@ -317,7 +335,9 @@ describe("on this machine", () => {
     expect(codecFromAnnexB(v.frames[0]!.data)).toBe("avc1.42E01F");
     expect(v.frames.slice(1, 5).every((f) => f!.kind === KIND_VIDEO && !f!.key)).toBe(true);
     expect(v.frames.map((f) => f!.num).slice(0, 5)).toEqual([1, 2, 3, 4, 5]);
-    const stats = await v.until(() => v.controls.find((c) => c.type === "stats"), "stats", 3000);
+    // The stats tick runs from the helper's start, so a slow start sends one before any frame (fps 0). The
+    // first stats after the first frame closes the window that frame was sent in: the socket keeps order.
+    const stats = await v.until(() => v.controls.find((c, i) => c.type === "stats" && v.framesAt[i]! > 0), "stats after a frame");
     expect(stats.fps).toBeGreaterThan(0);
     expect(typeof stats.delayMs).toBe("number");
     expect(stats.targetKbps).toBe(8000);
@@ -548,19 +568,15 @@ describe("a locked screen, paste and the bitrate", () => {
       await a.v.until(() => a.v.controls.find((c) => c.type === "ready"), "ready");
       // Desktop.tsx on a quality change: the new ticket first, then bye and close on the old socket.
       const t = await j(await post(h.base, "/api/desktop/sessions", { origin: h.base }, { quality: "smooth" }));
-      a.v.send({ type: "bye" });
-      a.v.ws.close();
-      await a.v.closed;
+      await a.v.leave();
       await Bun.sleep(50);
       expect(fake.calls.filter((c) => c === "lock")).toEqual([]);
       const b = view(wsUrl(h.base, "/api/desktop/ws", t.ticket!));
       expect(await b.until(() => b.controls.find((c) => c.type === "ready"), "ready")).toMatchObject({ quality: "smooth", unlocked: false });
       expect(fake.calls.filter((c) => c === "unlock")).toEqual(["unlock"]);
       // The new session's own deliberate end locks at once, the grace notwithstanding.
-      b.send({ type: "bye" });
-      b.ws.close();
-      await b.closed;
-      await b.until(() => fake.calls.includes("lock") || undefined, "lock after bye", 1000);
+      await b.leave();
+      await b.until(() => fake.calls.includes("lock") || undefined, "lock after bye");
     } finally {
       h.stop();
     }
@@ -661,9 +677,7 @@ describe("a locked screen, paste and the bitrate", () => {
       v.send({ type: "lock" });
       await Bun.sleep(100);
       expect(h.service.list()).toHaveLength(1);
-      v.send({ type: "bye" });
-      v.ws.close();
-      await v.closed;
+      await v.leave();
       await Bun.sleep(50);
       expect(fake.calls).toEqual([]);
     } finally {
@@ -745,10 +759,8 @@ describe("a dropped viewer, a hidden page, native pixels", () => {
     try {
       const { v } = await h.open();
       await ready(v);
-      v.send({ type: "bye" });
-      v.ws.close();
-      await v.closed;
-      await v.until(() => locks(fake.calls) === 1 || undefined, "lock at once", 1000);
+      await v.leave();
+      await v.until(() => locks(fake.calls) === 1 || undefined, "lock at once");
     } finally {
       h.stop();
     }
@@ -787,10 +799,8 @@ describe("a dropped viewer, a hidden page, native pixels", () => {
       expect(locks(fake.calls)).toBe(0);
       expect(fake.calls.filter((c) => c === "unlock")).toEqual(["unlock"]);
       // The screen stays ours to lock: the second session's deliberate leave locks it.
-      b.v.send({ type: "bye" });
-      b.v.ws.close();
-      await b.v.closed;
-      await b.v.until(() => locks(fake.calls) === 1 || undefined, "lock after bye", 1000);
+      await b.v.leave();
+      await b.v.until(() => locks(fake.calls) === 1 || undefined, "lock after bye");
     } finally {
       h.stop();
     }
@@ -857,7 +867,10 @@ describe("a dropped viewer, a hidden page, native pixels", () => {
   test("the UDP path: a data channel from the viewer carries the frames in chunks, acknowledged on it; closed, back to the socket", async () => {
     const { RTCPeerConnection } = await import("werift");
     const h = host(logFile, dir, { config: { udp: true } });
-    const pc = new RTCPeerConnection({});
+    // The servers the host's ready names (none), as Desktop.tsx passes them: werift otherwise asks
+    // stun.l.google.com, and its gathering completes only when the last of those queries is answered or
+    // times out at 5 s (seen on this Mac too): as long as the wait below.
+    const pc = new RTCPeerConnection({ iceServers: [], iceUseDefaultStunServer: false });
     try {
       const { v } = await h.open({}, { ack: true });
       const r = await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
