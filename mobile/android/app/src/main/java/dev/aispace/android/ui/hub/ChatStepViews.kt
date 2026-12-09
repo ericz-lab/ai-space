@@ -105,6 +105,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -799,7 +800,24 @@ internal fun DelegationCard(
             }
         }
     }
-    val d = delegation ?: fetched
+    // The stream's event names the delegate before its conversation exists, and no later event says
+    // when it does: while running without one, the delegation is read again until it has one, for Open.
+    val live = delegation ?: fetched
+    if (live != null && !live.ended && live.to.session == null && id != null && fetch != null) {
+        LaunchedEffect(id) {
+            while (true) {
+                delay(3000)
+                val next = runCatching { fetch(id) }.getOrNull() ?: continue
+                fetched = next
+                if (next.ended || next.to.session != null) break
+            }
+        }
+    }
+    val d = when {
+        delegation == null -> fetched
+        fetched != null && delegation.to.session == null && fetched!!.to.session != null -> delegation.copy(to = fetched!!.to)
+        else -> delegation
+    }
     val tone = Color(0xFF8B5CF6)
     WorkCard(tone, waiting = d?.state == "waiting", fill = 0.06f, edge = 0.3f) {
         if (d == null) {
