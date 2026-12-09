@@ -139,7 +139,7 @@ struct HomeView: View {
         // Settings can leave the widget cards off the screens; they stay pinned and stay in the library.
         let widgets = model.showsWidgets ? screen.items.compactMap { key in catalogue.widgets.first { "widget:\($0.id)" == key } } : []
         if !tiles.isEmpty { grid(tiles, catalogue, layout, on: screen.id) }
-        ForEach(widgets) { widgetCard($0, on: screen.id) }
+        widgetCards(widgets, layout, on: screen.id)
         if tiles.isEmpty && widgets.isEmpty {
             ContentUnavailableView {
                 Label("Nothing on this screen yet", systemImage: "square.grid.2x2")
@@ -177,7 +177,7 @@ struct HomeView: View {
         }
         if !widgets.isEmpty {
             if filter.titled { heading("Widgets", first: apps.isEmpty && agents.isEmpty) }
-            ForEach(widgets) { widgetCard($0, on: nil) }
+            widgetCards(widgets, layout, on: nil)
         }
         if apps.isEmpty && agents.isEmpty && widgets.isEmpty {
             if query.isEmpty && filter != .all {
@@ -237,12 +237,79 @@ struct HomeView: View {
         return copy
     }
 
-    private func widgetCard(_ widget: CatalogWidget, on screen: String?) -> some View {
+    /// The widget cards of a page. On a phone each is a row of the page's stack, sized by its content.
+    /// On a wide page (an iPad) they are a grid of three or four columns (WidgetGrid): each row of
+    /// cards is a row of the stack, so a card is still made when it is scrolled to, and every card of
+    /// a row is as tall as the tallest. A card's span is this device's (ScreenStore), set from its menu.
+    @ViewBuilder private func widgetCards(_ widgets: [CatalogWidget], _ layout: TileLayout, on screen: String?) -> some View {
+        let columns = WidgetGrid.columns(width: Double(layout.width))
+        if columns == 1 {
+            ForEach(widgets) { widgetCard($0, on: screen) }
+        } else {
+            let cells = widgets.map { WidgetCell(widget: $0, span: WidgetGrid.fitted(span(of: $0), columns: columns)) }
+            let rows = WidgetGrid.rows(cells.map(\.span.columns), columns: columns).map { $0.map { cells[$0] } }
+            // A row is known by its first card, as a row of tiles is by its first entry, and a card by
+            // its widget, so a card that moves to another row keeps nobody else's state.
+            ForEach(rows, id: \.first!.id) { row in
+                HStack(alignment: .top, spacing: layout.stackSpacing) {
+                    ForEach(row) { cell in
+                        widgetCard(cell.widget, on: screen, span: cell.span, columns: columns)
+                            .frame(width: WidgetGrid.width(span: cell.span.columns, columns: columns, total: Double(layout.width), gap: Double(layout.stackSpacing)))
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    /// A card's span on this device: the one given here, else what the Space's size or frame comes to.
+    private func span(of widget: CatalogWidget) -> WidgetSpan {
+        store.span(widget.id, connection.id) ?? WidgetGrid.initial(size: widget.size, frame: widget.storedFrame)
+    }
+
+    /// One card; `span` and `columns` are the grid's, nil in the phone's single column.
+    private func widgetCard(_ widget: CatalogWidget, on screen: String?, span: WidgetSpan? = nil, columns: Int = 1) -> some View {
         let entry = Catalogue.entry(widget)
         let loader = self.loader
-        return WidgetCard(widget: widget, icons: icons, api: loader.api, open: { url in open(url, widget: entry) },
-                          update: { loader.replace($0) })
-            .contextMenu { menu(entry, on: screen) }
+        return WidgetCard(widget: widget, icons: icons, api: loader.api, size: span.map(WidgetGrid.size), fills: span != nil,
+                          open: { url in open(url, widget: entry) }, update: { loader.replace($0) })
+            .contextMenu {
+                if let span { sizeMenu(widget, span, columns: columns) }
+                menu(entry, on: screen)
+            }
+    }
+
+    /// Resizing a card of the grid: how many columns it spans, and a standard or a tall card's rows.
+    private func sizeMenu(_ widget: CatalogWidget, _ span: WidgetSpan, columns: Int) -> some View {
+        let id = widget.id, space = connection.id
+        let stored = store.span(id, space)
+        return Menu {
+            Section("Width") {
+                ForEach(1...columns, id: \.self) { n in
+                    Button { withAnimation { store.setSpan(WidgetSpan(columns: n, rows: span.rows), widget: id, space) } } label: {
+                        let title = n == columns ? String(localized: "Full Width") : String(format: String(localized: "%lld of %lld columns"), n, columns)
+                        if n == span.columns { Label(title, systemImage: "checkmark") } else { Text(verbatim: title) }
+                    }
+                }
+            }
+            Section("Height") {
+                ForEach([1, 2], id: \.self) { r in
+                    // The width kept is the one chosen, not the one a narrower grid draws it at.
+                    Button { withAnimation { store.setSpan(WidgetSpan(columns: stored?.columns ?? span.columns, rows: r), widget: id, space) } } label: {
+                        let title = r == 1 ? String(localized: "Standard") : String(localized: "Tall")
+                        if r == span.rows { Label(title, systemImage: "checkmark") } else { Text(verbatim: title) }
+                    }
+                }
+            }
+            if stored != nil {
+                Button { withAnimation { store.setSpan(nil, widget: id, space) } } label: {
+                    Label("Reset Size", systemImage: "arrow.uturn.backward")
+                }
+            }
+        } label: {
+            Label("Size", systemImage: "arrow.up.left.and.arrow.down.right")
+        }
     }
 
     private func open(_ link: String?, widget entry: CatalogueEntry) {
@@ -357,6 +424,13 @@ private struct AgentRingPoller: View {
             await rings.poll()
         }
     }
+}
+
+/// A widget card in the grid of a wide page, with the span it is drawn at.
+private struct WidgetCell: Identifiable {
+    let widget: CatalogWidget
+    let span: WidgetSpan
+    var id: String { widget.id }
 }
 
 /// A page's tile columns, as many as fit the width, and the spacing of the stack the tile rows are rows of.

@@ -209,12 +209,19 @@ struct WidgetCard: View {
     /// The card the Space answered after a write, in place of this one.
     var update: (CatalogWidget) -> Void = { _ in }
     var api: SpaceAPI? = nil
+    /// The size whose rows the card shows, when this device resized it (WidgetGrid); nil for the Space's.
+    var size: String? = nil
+    /// In a row of the widget grid the card takes the row's height, the tallest card's.
+    var fills = false
     @StateObject private var card: WidgetCardStore
 
-    init(widget: CatalogWidget, icons: IconStore, api: SpaceAPI? = nil, open: @escaping (String?) -> Void, update: @escaping (CatalogWidget) -> Void = { _ in }) {
+    init(widget: CatalogWidget, icons: IconStore, api: SpaceAPI? = nil, size: String? = nil, fills: Bool = false,
+         open: @escaping (String?) -> Void, update: @escaping (CatalogWidget) -> Void = { _ in }) {
         self.widget = widget
         self.icons = icons
         self.api = api
+        self.size = size
+        self.fills = fills
         self.open = open
         self.update = update
         _card = StateObject(wrappedValue: WidgetCardStore(api: api, copyText: { UIPasteboard.general.string = $0 }))
@@ -254,6 +261,7 @@ struct WidgetCard: View {
             rows(blocks, key: key).padding(.horizontal, 14).padding(.top, 2).padding(.bottom, 12)
             foot.padding(.horizontal, 14)
         }
+        .frame(maxHeight: fills ? .infinity : nil, alignment: .top)
         .glass(bordered: false)
         .opacity(widget.stale == true ? 0.6 : 1)
         .onAppear { card.onUpdate = update; card.observe(blocks, key: key) }
@@ -317,7 +325,7 @@ struct WidgetCard: View {
             .buttonStyle(.plain)
         } else if !blocks.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                WidgetBlocksView(blocks: blocks, size: widget.size, card: card, widget: widget, viewKey: key, acts: acts, open: { open($0) })
+                WidgetBlocksView(blocks: blocks, size: size ?? widget.size, card: card, widget: widget, viewKey: key, acts: acts, open: { open($0) })
                 if widget.stale == true {
                     Text("Last known; its machine is offline.").font(.caption).foregroundStyle(.secondary)
                 }

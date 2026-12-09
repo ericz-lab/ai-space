@@ -9,6 +9,8 @@ final class ScreenStore: ObservableObject {
     struct Record: Codable, Equatable {
         var screens = [PanelScreen(id: Screens.home)]
         var seeded = false
+        /// The widget cards resized on this device, by widget id (WidgetGrid); nil in a file saved before there were any.
+        var spans: [String: WidgetSpan]?
     }
 
     @Published private(set) var records: [String: Record] = [:]
@@ -34,12 +36,12 @@ final class ScreenStore: ObservableObject {
         let copy = Self.copy(panel)
         // A panel with nothing pinned (its built-in tiles aside) is not a layout yet: wait for a catalogue that has one.
         guard copy.contains(where: { $0.items.contains { !$0.hasPrefix("builtin:") } }) else { return }
-        write(connection, Record(screens: copy, seeded: true))
+        write(connection, Record(screens: copy, seeded: true, spans: records[connection.uuidString]?.spans))
     }
 
     /// Replaces the phone's layout with the panel's as it is now, when the operator asks for it.
     func reset(_ connection: UUID, from panel: [PanelScreen]) {
-        write(connection, Record(screens: Self.copy(panel), seeded: true))
+        write(connection, Record(screens: Self.copy(panel), seeded: true, spans: records[connection.uuidString]?.spans))
     }
 
     /// Points every agent pinned once per machine at its group, so a screen shows the agent once
@@ -47,12 +49,25 @@ final class ScreenStore: ObservableObject {
     func merge(_ connection: UUID, groups: [AgentGroup]) {
         guard let record = records[connection.uuidString], !groups.isEmpty else { return }
         let screens = record.screens.map { s in PanelScreen(id: s.id, name: s.name, items: AgentGroups.canonical(s.items, groups)) }
-        write(connection, Record(screens: screens, seeded: record.seeded))
+        write(connection, Record(screens: screens, seeded: record.seeded, spans: record.spans))
     }
 
     func edit(_ connection: UUID, _ change: ([PanelScreen]) -> [PanelScreen]) {
         // A layout made by hand is never overwritten by a later copy.
-        write(connection, Record(screens: Self.normalized(change(screens(connection))), seeded: true))
+        write(connection, Record(screens: Self.normalized(change(screens(connection))), seeded: true, spans: records[connection.uuidString]?.spans))
+    }
+
+    /// The span a widget's card was given on this device; nil while it follows the Space's size.
+    func span(_ widget: String, _ connection: UUID) -> WidgetSpan? { records[connection.uuidString]?.spans?[widget] }
+
+    /// Resizes a widget's card on this device; nil gives it back to the Space's size. Whether the
+    /// screens were copied yet stays as it was, so a resize before the first catalogue does not stop the copy.
+    func setSpan(_ span: WidgetSpan?, widget: String, _ connection: UUID) {
+        var record = records[connection.uuidString] ?? Record()
+        var spans = record.spans ?? [:]
+        spans[widget] = span
+        record.spans = spans.isEmpty ? nil : spans
+        write(connection, record)
     }
 
     func forget(_ connection: UUID) {
