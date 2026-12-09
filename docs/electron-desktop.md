@@ -603,8 +603,8 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   shown.
 - **`--quick-chat`** opens [Quick Chat](#quick-chat) only: asked alone it shows no main window, at
   the first launch (the window is made hidden) and from a second launch.
-- **`--quick-order`** takes a screenshot and opens [Quick Order](#quick-order)'s box only, the
-  same way: asked alone it shows no main window.
+- **`--quick-order`** takes a screenshot and opens [Quick Order](#quick-order)'s editor (and then
+  its box) only, the same way: asked alone it shows no main window.
 - **`--dictate`** toggles voice input ([Voice in any app](#voice-in-any-app)). Asked alone it shows
   no window, at the first launch (the window is made hidden) and from a second launch, so the words
   go into the app in front; beside a link, `--route` or `--open` those still show it.
@@ -735,24 +735,61 @@ looked at, the client waits for the answer, for up to five seconds (`settingsPla
 ### Quick Order
 
 `src/main/features/quick-order.ts`, rules `src/shared/quick-order.ts`, page
-`src/renderer/quick-order/` (快捷口谕). A screenshot taken over any app, then a small box to write
-an order ([orders.md](orders.md)) with the picture attached.
+`src/renderer/quick-order/` (快捷口谕); the screenshot editor `src/main/shot-editor.ts`, rules
+`src/shared/shot-editor.ts`, page `src/renderer/shot-editor/`. A screenshot taken over any app,
+marked up in an editor, then a small box to write an order ([orders.md](orders.md)) with the
+picture attached.
 
-- **The screenshot** is taken at the press, before the box shows:
+- **The screenshot** is taken at the press:
   - macOS: the system's own selection (`screencapture -i -x`): drag a region, or press Space to
     pick a window. Esc there takes none, and nothing opens. The file goes to a temporary folder and
     is removed once read. Without Screen Recording it is not run: the system is asked once (as
-    voice asks), and the box opens without a picture, saying so, with Open Settings.
-  - Windows and Linux: the whole display under the pointer, as a spoken note's screenshot.
-  - Either way a JPEG stepped down to fit 3 MiB (the call is capped at 4 MiB).
-  - Pressed while the box is open: the box is hidden, a new screenshot replaces the picture, and
-    the words stay.
+    voice asks), and the box opens straight away without a picture, saying so, with Open Settings.
+  - Windows and Linux: the whole display under the pointer (at most 2560 px on its long side), as
+    a spoken note's screenshot. When it cannot be had the box opens without a picture, saying so.
+  - The picture goes to the editor as it was taken (a PNG, at full quality, with the display's
+    scale). Only what the editor sends on is stepped down to a JPEG that fits 3 MiB (the call is
+    capped at 4 MiB).
+- **The editor.** Frameless, always on top, on every desktop; it takes the keyboard. Its size is
+  the picture's at its natural size (pixels ÷ the display's scale) plus the toolbar, within 90 % of
+  the work area of the display under the pointer and at least 640 × 420, centred on it; a larger
+  picture is shown scaled down. The toolbar's empty parts drag it. It is the client's own page, in
+  the panel's tokens, following the client's theme and language.
+  - **Tools** (the key picks it when no words are being typed): Select and move (V: click a mark to
+    select it, drag to move it, Delete or Backspace removes it), Rectangle (R), Ellipse (O),
+    Arrow (A), Line (L), Pen (P), Marker (M, a wide see-through highlighter), Text (T), Mosaic (B,
+    a dragged region in blocks), Numbered step (N, circled numbers counting up in the order placed;
+    removing one renumbers the rest), Crop (C, a dragged region becomes the picture; undoable).
+    Shift makes a square or a circle, and a line or an arrow at a multiple of 45°.
+  - **Colours** red (the default), orange, yellow, green, blue, purple, black, white; **sizes**
+    small, medium, large (the stroke, the marker, the words, the step's circle, the mosaic's
+    block), scaled by the picture's scale so they look the same on any display.
+  - **Words** are typed in a real field over the picture at the click, so an input method works;
+    no key acts while it composes. Clicking elsewhere or Mod+Enter keeps them, Esc drops just these
+    words. A double-click on words (or a click with Text) edits them again. The flattened words are
+    drawn with the field's font, size, weight, line height and colour.
+  - **Undo / Redo**: Mod+Z, Shift+Mod+Z (Ctrl+Y too off macOS); each mark, move, removal and crop
+    is one step.
+  - **Send to Orders** (发给口谕; Enter or Mod+Enter when no words are being typed) flattens the
+    picture with its marks at its natural size (the crop applied), hides the editor and opens the
+    box with it. It is offered whatever the Space's state: the box says what is wrong.
+  - **Copy** (Mod+C) puts the flattened picture on the clipboard, **Save…** (Mod+S) asks where to
+    write it as a PNG (Downloads, `Screenshot 2026-12-09 at 14.03.22.png`, 截屏 … in Chinese); both
+    then close the editor as Cancel does, and a cancelled Save dialog leaves it open.
+  - **Cancel** (Esc, ×): back to the box as it was when it was open, else nothing at all (the
+    picture and the marks dropped).
+  - The page hands the main process only a PNG of at most 40 MiB, from its own top frame.
 - **The box.** 420 px wide, frameless, always on top, on every desktop, in the upper middle of the
   display under the pointer; it takes the keyboard. It is the client's own page (not the panel's
   chat), in the panel's tokens, following the client's theme and language. It shows "Order to
-  <Space>" (口谕 · <Space>), the picture with × to remove it, a field (Enter sends, Shift+Enter is
-  a new line, nothing while an input method composes), Send and a hint. Esc or × hides it and
-  drops the picture and the words; a click elsewhere does not hide it.
+  <Space>" (口谕 · <Space>), the picture with Edit (标注) and × to remove it, a field (Enter
+  sends, Shift+Enter is a new line, nothing while an input method composes), Send and a hint. Esc
+  or × hides it and drops the picture, the marks and the words; a click elsewhere does not hide it.
+- **Again.** Pressed while the box is open: the box is hidden and the new screenshot goes to the
+  editor; Send to Orders there replaces the picture and the words stay, Cancel brings the box back
+  as it was. Edit on the box's picture shows the editor again with its marks (kept while it is
+  hidden); Send to Orders replaces the picture, the words kept. Pressed while the editor is open:
+  the editor gets the new screenshot, its marks dropped.
 - **Where it goes.** The Space a spoken note goes to: the one on show. Its `GET /api/capture` must
   list `space/order`; with no Space, one to sign in to, one out of reach or one without Orders the
   box says so instead of offering Send.
@@ -773,6 +810,11 @@ an order ([orders.md](orders.md)) with the picture attached.
   - `--quick-order` (a second launch hands it to the running client), the Wayland way: bind it
     to a key in the desktop's settings;
   - the command `quickOrder.open` for other features.
+- **Developer runs** never read the real screen (the stand-in picture): `--quick-order-shot=<state>`
+  draws the box in a state, sent on through the editor untouched, or the editor itself with sample
+  marks on a mock app (`editor`); `--quick-order-drive=image|text|fallback` draws in the editor
+  with pointer events and sends it on with its own button before the box's flow
+  ([Testing](#testing), Quick Order pictures).
 
 ### Notifications
 
@@ -1303,12 +1345,17 @@ no fixture for.
   the one before, nor the one after, nor on the way between. Same needs as Flicker.
 - **Quick Order pictures** (`--only='^quick-order-'`, `--quick-order-shot=<state>`) show the box
   with the picture and words, without a picture (Screen Recording not allowed), sending, kept,
-  failed and on a Space without Orders, in light, dark and Chinese. The picture is the stand-in
-  screen: a hidden run never reads the real one, never runs `screencapture` and registers no
-  shortcut. `bun run voice --only=order` drives the box against the fake Space
-  (`--quick-order-drive=image|text|fallback`): words typed, the picture kept or removed, Send
-  clicked on the page; each run checks what `space/order` got (`via: screenshot` with the JPEG,
-  or `via: type`, also after a 413).
+  failed and on a Space without Orders, and the screenshot editor with sample marks (a rectangle, an arrow, words, a mosaic, numbered steps) on
+  a mock app (`editor`), in light, dark and Chinese. The picture is the stand-in screen: a hidden
+  run never reads the real one, never runs `screencapture`, registers no shortcut, never writes
+  the clipboard and asks for no file. `bun run voice --only=order` drives the editor and the box
+  against the fake Space (`--quick-order-drive=image|text|fallback`): a rectangle drawn on the
+  editor's canvas with pointer events and its Send to Orders clicked (printing the picture's size,
+  the marks and the flattened bytes); for `image` also Edit from the box (the marks kept, another
+  drawn, words typed with the text tool, the order's words kept) and a press while the box is
+  open followed by Cancel (the box back as it was); then words typed, the picture kept or
+  removed, Send clicked on the page; each run checks what `space/order` got (`via: screenshot`
+  with the JPEG, or `via: type`, also after a 413).
 - **Quick Chat pictures** (`--only='^quick-chat-'`) show it empty, with a draft, streaming, at an
   approval, replied, and with the agent list, in light and dark. They come from hidden runs that
   drive the real page against the fake Space's scripted chat ("slow" streams, "approval" asks).
@@ -1370,7 +1417,8 @@ no fixture for.
   the keyboard (a synthetic key event does not reach the system's menu), a link opened from another
   app, the system's microphone prompt, a real two-finger swipe on a trackpad, real full screen
   (the traffic lights gone), right ⌥ held on a Mac (the hook and the flags probe), Quick Order's shortcut pressed over
-  another app with the system's selection and its Screen Recording prompt, an AltGr layout
+  another app with the system's selection and its Screen Recording prompt, the editor with a real
+  mouse and an input method, its Copy (the clipboard) and Save… (the dialog), an AltGr layout
   and an elevated window on Windows, a real Wayland desktop's shortcut dialog (KDE Plasma 6,
   GNOME 48+), and a picture dragged from another app onto the ball.
 
