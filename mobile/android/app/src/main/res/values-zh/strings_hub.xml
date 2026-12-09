@@ -131,6 +131,14 @@
     <string name="hub_done">已完成</string>
     <string name="hub_inbox_empty">还没有通知。</string>
     <string name="hub_inbox_no_match">没有符合筛选的通知。</string>
+    <string name="hub_inbox_focus">待看</string>
+    <string name="hub_inbox_caught_up">都看完了</string>
+    <string name="hub_inbox_caught_up_hint">全部消息仍在“全部”里。</string>
+    <string name="hub_inbox_quiet_on">此应用只收告警</string>
+    <string name="hub_inbox_quiet_off">恢复显示此应用全部消息</string>
+    <string name="hub_inbox_quiet_header">只收告警</string>
+    <string name="hub_inbox_quiet_footer">这些应用只有告警和警告会进收件箱。</string>
+    <string name="hub_inbox_quiet_restore">恢复全部</string>
     <string name="hub_inbox_summary">%1$d 条未读 · %2$d 条待处理</string>
     <string name="hub_reopen">重新打开</string>
     <string name="hub_read_all">全部已读</string>

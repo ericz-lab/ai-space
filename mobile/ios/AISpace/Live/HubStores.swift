@@ -655,13 +655,21 @@ final class PackagesStore: HubStore {
 }
 
 final class InboxStore: HubStore {
-    @Published var filter = InboxFilter.all
+    @Published var filter = InboxFilter.focus
     @Published private(set) var items: [InboxThread] = []
     @Published private(set) var summary: InboxSummary?
+    /// The Space knows the "New" filter; an older one refused it, and this page lists everything
+    /// instead and stops offering it.
+    @Published private(set) var offersFocus = true
+    /// The apps that send alerts only; nil from a Space that has no such setting.
+    @Published private(set) var quiet: [String]?
+    /// The thread open in its own page, kept in the list while it is read.
+    var reading: String?
 
     private struct Body: Decodable {
         var items: Lossy<InboxThread>?
         var summary: InboxSummary?
+        var quiet: Lossy<String>?
     }
 
     private let fetch: (String) async throws -> Data
@@ -679,10 +687,23 @@ final class InboxStore: HubStore {
 
     override func load() async throws {
         let asked = filter
-        let body = try Hub.decode(Body.self, from: try await fetch("/api/inbox?\(asked.query)&limit=200"))
+        var shown = asked
+        let data: Data
+        do {
+            data = try await fetch("/api/inbox?\(asked.query)&limit=200")
+        } catch where asked == .focus && InboxRules.refusesFocus(error) {
+            shown = .all
+            data = try await fetch("/api/inbox?\(shown.query)&limit=200")
+        }
+        let body = try Hub.decode(Body.self, from: data)
         guard asked == filter else { return }
-        items = body.items?.elements ?? []
+        items = InboxRules.keeping(reading, from: items, in: body.items?.elements ?? [], filter: shown)
         summary = body.summary ?? summary
+        quiet = body.quiet?.elements
+        if shown != asked {
+            offersFocus = false
+            filter = shown
+        }
     }
 
     func item(_ thread: String) -> InboxThread? { items.first { $0.thread == thread } }
@@ -701,6 +722,19 @@ final class InboxStore: HubStore {
 
     func readAll() async {
         await change { try await self.post("/api/inbox/read-all", [:]) }
+    }
+
+    /// Turns an app to alerts only, or back to everything. A Space without the setting (404)
+    /// loses the controls rather than showing an error.
+    func setQuiet(_ app: String, _ on: Bool) async {
+        if let list = quiet { quiet = InboxRules.quiet(list, app: app, on) }
+        await change {
+            do {
+                try await self.post("/api/inbox/quiet", ["app": app, "quiet": on])
+            } catch SpaceAPIError.http(404, _) {
+                self.quiet = nil
+            }
+        }
     }
 
     /// Sends one change after those already on their way, then reads again once the last of them

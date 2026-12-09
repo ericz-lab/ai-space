@@ -1026,17 +1026,46 @@ struct InboxThread: Decodable, Hashable, Identifiable {
 }
 
 enum InboxFilter: String, CaseIterable, Identifiable {
-    case all, unread, handle, done
+    /// "New", the default: unread threads and those that ask for something and are not done.
+    case focus, all, unread, handle, done
 
     var id: String { rawValue }
     /// The query of `GET /api/inbox` (Inbox.tsx `QUERY`).
     var query: String {
         switch self {
+        case .focus: return "filter=focus"
         case .all: return "filter=all"
         case .unread: return "filter=unread"
         case .handle: return "filter=open&action=1"
         case .done: return "filter=done"
         }
+    }
+}
+
+enum InboxRules {
+    /// A Space from before the "New" filter refuses `filter=focus` with a 400
+    /// ("filter must be one of ..."); the page then lists everything instead.
+    static func refusesFocus(_ error: Error) -> Bool {
+        guard case .http(400, let text)? = error as? SpaceAPIError else { return false }
+        return text.contains("filter")
+    }
+
+    /// Under "New" and "Unread" the thread being read stays where it was: opening it marked it
+    /// read, and a refresh must not take it away from under the reader (Inbox.tsx `load`).
+    static func keeping(_ reading: String?, from previous: [InboxThread], in next: [InboxThread], filter: InboxFilter) -> [InboxThread] {
+        guard filter == .focus || filter == .unread, let reading, !next.contains(where: { $0.thread == reading }),
+              let at = previous.firstIndex(where: { $0.thread == reading }) else { return next }
+        var kept = previous[at]
+        kept.unread = false
+        var out = next
+        out.insert(kept, at: min(at, out.count))
+        return out
+    }
+
+    /// The quiet list after one app is turned to alerts only or back, shown at once until the
+    /// next read brings the Space's own list.
+    static func quiet(_ list: [String], app: String, _ on: Bool) -> [String] {
+        on ? (list.contains(app) ? list : (list + [app]).sorted()) : list.filter { $0 != app }
     }
 }
 
