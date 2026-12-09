@@ -274,9 +274,11 @@ missing.
   does not count; a `compact_boundary` clears it until the next call reports.
 - **The window**: the `result` line's `modelUsage[<model>].contextWindow` (Claude Code reports it
   per model, 1,000,000 for Sonnet 5.5 in the recording).
-- **Codex**: its app-server sends `thread/tokenUsage/updated` (with `modelContextWindow`), but the
-  live adapter drops it, so the ring stays hidden for Codex; likewise for DeepSeek Harness and
-  Antigravity, whose live events carry no usage.
+- **Codex**: its app-server's `thread/tokenUsage/updated` (`last.totalTokens`, and
+  `modelContextWindow`, which the schema allows to be null), passed on by the live adapter as
+  `system`/`context_usage` while the turn runs and as the result line's `context`. The window comes
+  only from Codex (no table in the repository holds model windows); when it names none, the ring
+  stays hidden. DeepSeek Harness and Antigravity: hidden, their live events carry no usage.
 - **The popover**: tokens used of the window, tokens left, the session's cost so far when the shell
   gives it (`usage.costUsd`; the usage part owns the session's totals; a process's
   `total_cost_usd` is per process, so it is not used), and Compact now (sends `/compact` as a turn;
@@ -576,7 +578,8 @@ Not verified:
   Server); the commands of a real CLI reaching the page (the CLI's answer was checked on its own).
 - Voice input (no speech provider in the isolated Server: the microphone stays hidden, as meant);
   pictures kept in a draft through a reload (covered by the unit tests only); Windows.
-- Codex's usage (`thread/tokenUsage/updated` is dropped by its adapter, so its ring stays hidden).
+- Codex's ring against the real app-server (the stand-in's notification shape, checked against
+  0.167's schema, only).
 
 
 ## Transcript
@@ -590,11 +593,40 @@ model in `src/web/develop-turns.ts`). It replaces the seam table's `TextStep`, `
 lines (and Codex's, as `codex-live.ts` maps them) into turns of steps: text, thinking, tools (a
 sub-agent's under its call, by `parent_tool_use_id`), approvals, steering, compaction. History
 comes from `GET /api/develop/sessions/:id/transcript`, which serves the session's Claude Code
-record trimmed (user, assistant and `compact_boundary` lines only, sub-agent side files left out,
-text clipped at 12k, a tool's input at 40k, the last 4,000 lines); another runtime's session falls
+record trimmed (user, assistant, `compact_boundary` and `queued_command` attachment lines only,
+sub-agent side files left out, text clipped at 12k, a message of the person's at 40k so picked
+elements stay whole, a tool's input at 40k, the last 4,000 lines); another runtime's session falls
 back to the agent's transcript route, with one-line tool inputs. The live run is the raw run
-stream (`useDevelopRun`). The record has no `result` line, so a past turn has no tokens or cost; a
-turn that just ended keeps them while the page stays open.
+stream (`useDevelopRun`).
+
+**A past turn's figures.** The record has no `result` line, so the Server keeps them: when a
+Developer run ends, `develop_turns` (`turn-log.ts`; `run_id`, `session_id`, `started_at`,
+`ended_at`, `status`, `model`, `usage`, `cost_usd`, `runtime_turn`; 2,000 a session, removed with
+the session) gets a row with what the usage part read from it. The transcript route puts them on
+the message that started the run as `turn`, by the mapping it uses for snapshots: the turn
+snapshot whose run id is the run's, else the first person line from the run's start to its end.
+The footer draws them as for a live turn. A turn with no row (run from the CLI, or before this)
+shows the duration its lines give and no numbers; nothing is estimated. For Codex, whose record
+the page reads through the agent's route, the route returns `marks` by Codex's turn id instead
+(below).
+
+**A message added while a turn ran** stays a step of that turn when read back:
+
+| Shape in the record | Evidence | Read as |
+| --- | --- | --- |
+| `type: "attachment"`, `attachment.type: "queued_command"`, `commandMode: "prompt"`, `prompt` a string or a list (text, picture), right after the running call's `tool_result` | seen in Claude Code 2.1.340 stream-json records (and the desktop app's), also while an approval waited; never written as a user line as well; `queue-operation` lines beside it (not drawn) | a steer step (`fixtures/steer-queued-command.jsonl`, `steer-queued-approval.jsonl`) |
+| the same with `commandMode: "task-notification"` | seen | a notice (a background task's report) |
+| a plain user line after the call's results | assumed (seen only in records whose cause is unclear) | a steer step (`steer-user-after-results.jsonl`) |
+| a plain user line while a call is open, before its result | assumed (not seen) | a steer step (`steer-user-open-call.jsonl`) |
+| a person line the CLI made its next turn of (a message that came as the turn ended), within one run | the adapter's own behaviour | joined by the run's window from `develop_turns`: the route marks it `steer` (`steer-end-of-turn.jsonl`) |
+
+Codex: each turn's id (`task_started`, `turn_context`) names its messages in the agent's route
+(`turnId`); a second message of the same turn is a steer.
+
+**Picked elements.** A message carrying a `<picked-elements>` block ([Preview](#preview)) shows its
+words and a chip per element ("‹button.primary›"); a chip opens its selector, page address, box,
+the visible text, the style table and the HTML (escaped, in a code block). The block is read
+strictly as `picksBlock` writes it (`develop-transcript/picked.ts`); anything else stays text.
 
 **The folded turn.** While running, the last 3 steps show and the earlier ones fold behind "N
 earlier steps". Once ended, the work folds behind one line: "Worked for 42s · read 3 files, changed
@@ -622,7 +654,7 @@ none, so the button is left out. `POST /api/agents/:app/:agent/runs/:id/approval
 `scope: "session"` with `allow` only.
 
 **Turn furniture.** A compaction divider ("Context compacted on request · 84k tokens before"); a
-footer with duration and model, plus tokens and cost from a live run's `result`; a changes card
+footer with duration and model, plus tokens and cost from a live run's `result` or the turn log; a changes card
 under a turn that changed files (+/−, 5 files then "Show N more" past 7, Review); Copy on every
 message; "Fork from here" on the last reply only, because the runtimes fork only from the latest
 point ([sessions.md](sessions.md)). `POST /api/develop/sessions/:id/fork` (201 `{ session }`, 409
@@ -654,6 +686,22 @@ Verified:
   blocks, English and Chinese) on recorded lines; `src/space/develop/transcript.test.ts` (the
   trimmed record, the route, fork from here through the chat route with the stand-in Claude Code);
   `live.test.ts` (the session scope offered and answered, both runtimes).
+- `src/space/develop/turn-log.test.ts`: the turn log (order, cap, removal); each steer fixture
+  through the route's trimming and the builder; figures placed by the snapshot's run in a git
+  repository and by time outside one, none for a turn without a row; Codex turn ids from a rollout
+  and the route's marks; the chat route with the stand-in Codex: ids kept, figures and snapshots
+  placed, a conversation rewind forking through the turn before. `picked.test.tsx`: the block's
+  round trip, hostile text, malformed blocks left as text, the chips in both languages.
+  `render.test.tsx`: a past turn's footer with and without figures.
+- The page on an isolated Server (verify-space) with both runtimes pointed at `testing-live.ts`
+  (`FAKE_LIVE_RECORD=1`, which records a message added to a `work` turn as a `queued_command`
+  attachment and writes Codex rollouts): a Claude Code turn with a message added while its
+  approval waited, then a turn reporting no usage; after a reload the first kept its tokens and
+  cost and the added message inside it, the second showed its duration and model only; a message
+  with two picked elements drawn as chips, one opened; a Codex session's ring and popover, its past
+  turns' figures after a reload, Rewind to here on the third turn (conversation), the next turn
+  answered through the second turn's id, the marker above it. At 1440 and 375, English and
+  Chinese, light and dark; the approval's answer read to its end (`network-log`); no uncaught error.
 - The page on an isolated Server (verify-space) with a seeded session whose record holds edits,
   commands (one failed), a search, a read, a fetch, an MCP call, to-dos, thinking, a sub-agent, a
   compaction, an interrupted turn and a failed one: at 1440 and 375 px, English and Chinese,
@@ -665,8 +713,8 @@ Not verified:
 - A live run against a real model (no sign-in on the isolated Server): the running turn, the
   approval card and the strip are covered by the render tests only; "Allow for this session" and
   fork from here against the real CLIs (covered by the stand-ins).
-- A past turn's tokens and cost (not in the record); a past sub-agent's nested steps; Codex
-  history beyond the agent transcript route's one-line inputs; Windows.
+- The two assumed steer shapes in a real record; a real run's logged figures; a past sub-agent's
+  nested steps; Codex history beyond the agent transcript route's one-line inputs; Windows.
 
 ## Usage and status
 
@@ -829,7 +877,7 @@ session's menu has "Restore points" for every point kept.
 | Runtime | Files | Conversation | Evidence |
 | --- | --- | --- | --- |
 | Claude Code | yes (our snapshots) | yes, as a copy | 2.1.340's binary has the hidden flags `--resume-session-at <message id>` (with `--resume`, print mode) and `--rewind-files <user message id>`, and a `rewind_files` control request. A probe without tokens (temporary HOME, a made-up key): `--resume S --resume-session-at <assistant uuid> --fork-session` wrote a new session file holding the first question and answer, their uuids and timestamps kept, then the new message; the original file was unchanged. |
-| Codex | yes (our snapshots) | no | 0.167's `codex app-server generate-json-schema` has `thread/fork` with `lastTurnId` and `thread/revert {threadId, beforeTurnId}`. Both take Codex's turn ids, which the page does not keep, so the dialog says the runtime cannot. |
+| Codex | yes (our snapshots) | yes, as a copy | 0.167's `codex app-server generate-json-schema` (stable) has `thread/fork` with `lastTurnId` (the copy goes through that turn) and `thread/revert {threadId, beforeTurnId}`, which cuts the thread in place and so is not used (Undo needs the original); `beforeTurnId` on `thread/fork` is experimental only. Turn ids come from `turn/start`'s answer (the adapter's `system`/`runtime_turn`), kept in `develop_turns`. |
 | DeepSeek Harness, Antigravity | yes (our snapshots) | no | neither can fork a conversation ([The chat route](#the-chat-route)). |
 
 Files never use a runtime's own checkpoints (`--rewind-files` needs Claude's file checkpointing,
@@ -893,11 +941,12 @@ Refused (the dialog greys the choice and says why; the route answers 409):
 
 ### What a conversation rewind does
 
-Claude Code only. The session forgets its conversation id and keeps the old one as its fork
-source with the fork point, the last assistant message before the turn; the next turn runs
-`--resume <old> --fork-session --resume-session-at <that message>`, so the new conversation holds
-what came before and the old one is kept. Before any assistant message it starts a new
-conversation. Until the next turn the transcript route stops at the fork point, and a marker
+Claude Code and Codex. The session forgets its conversation id and keeps the old one as its fork
+source with the fork point: for Claude Code the last assistant message before the turn, and the
+next turn runs `--resume <old> --fork-session --resume-session-at <that message>`; for Codex the
+turn before (its id), and the next turn opens with `thread/fork {threadId: <old>, lastTurnId}`. So
+the new conversation holds what came before and the old one is kept. Before any assistant message
+(Codex: before the first turn) it starts a new conversation. Until the next turn the transcript route stops at the fork point, and a marker
 shows where the rewind happened. Undo puts back the conversation id and fork source.
 
 ### Caps and housekeeping
@@ -945,7 +994,8 @@ Verified:
 Not verified:
 
 - A real Claude Code run after a conversation rewind with a signed-in model (only the token-free
-  probe and the stand-in); Codex, DeepSeek and Antigravity conversations (not offered).
+  probe and the stand-in); a Codex conversation rewind against the real app-server (the schema and
+  the stand-in only); DeepSeek and Antigravity conversations (not offered).
 - `sparse`, `submodule`, `conflicts` and `partial` refusals from a real repository; Windows
   (paths go through `join`; the symbolic-link and permission tests skip there).
 
@@ -1238,7 +1288,7 @@ Elements the person picked on a page in the Preview tab. They are data taken fro
 
 The fence is longer than any run of backticks in the HTML, a `</picked-elements` inside the page's
 text is broken up, and a `|` in a style value is escaped, so the page cannot close the block. The
-transcript shows the person's message as sent, block included.
+transcript shows the words and a chip per element ([Transcript](#transcript)).
 
 ### Screenshots
 
@@ -1381,11 +1431,6 @@ Fixed:
 
 Still open:
 
-- A message added while the agent waits for an approval, if the CLI records it before the call's
-  result, still splits the turn in the history (not seen with a real CLI here; the stand-in now
-  reads it after the call, as Claude Code is documented to).
-- A past turn has no tokens or cost in its footer (the record has no `result` line); the session's
-  stored totals could fill the last one.
 - The pull request tab shows the checks as counts, not by name, so which check failed is only in
   the message sent to the agent.
 - The new-session flow has no model step (the plan's "project, checkout or worktree, model"); the
@@ -1393,4 +1438,5 @@ Still open:
 - "Show archived" lists only the archived sessions, and an archived session open in the middle says
   nothing of being archived.
 - The inbox's approval card has no "Allow for this session".
-- Not verified: a real model, real CLI records of added messages, Windows.
+- Not verified: a real model; the two assumed shapes of an added message ([Transcript](#transcript));
+  Windows.
