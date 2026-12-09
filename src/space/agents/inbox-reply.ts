@@ -58,10 +58,12 @@ export function sessionReplyPort(opts: { chat: ChatHandler; runs: RunRegistry })
       await res.body?.cancel().catch(() => {});
       return { text: "a new turn started", how: "turn" };
     },
-    async answer(target, run, request, decision, answers) {
+    async answer(target, run, request, decision, answers, scope) {
       const { agent, session } = sessionOf(target);
-      if (!waiting(agent, session).some((p) => p.run === run && p.id === request)) return false;
-      return runs.respond(run, request, decision, answers);
+      if (!waiting(agent, session).some((p) => p.run === run && p.id === request && (!scope || p.scopes?.includes(scope)))) return false;
+      return scope ? runs.respond(run, request, decision, answers, scope) : runs.respond(run, request, decision, answers);
     },
+    // develop/fix-ui: "Allow for this session" from the thread, when the request offers it.
+    scoped: true,
   };
 }

@@ -51,3 +51,17 @@ test("what was sent and how it went, in both languages", () => {
     expect(resultWords(reply({ result: "queued" }), "Space", t)).toBe("queued");
   }
 });
+
+test("develop/fix-ui: Allow for this session shows exactly when the request offers it; its answer reads back", async () => {
+  const { ApprovalStep } = await import("./ChatWork.tsx");
+  const p = { run: "r1", id: "a1", tool: "Bash", title: "rm -rf old/", detail: "" };
+  const withScope = render(h(ApprovalStep, { step: stepOf({ ...p, scopes: ["session"] }), sessionScope: true, onAnswer: async () => null }));
+  expect(withScope.match(/<button/g)).toHaveLength(3);
+  expect(withScope).toContain(">Allow for this session</button>");
+  const without = render(h(ApprovalStep, { step: stepOf(p), onAnswer: async () => null }));
+  expect(without.match(/<button/g)).toHaveLength(2);
+  expect(without).not.toContain("this session");
+  expect(render(h(ApprovalStep, { step: stepOf(p), sessionScope: true, onAnswer: async () => null }), "zh")).toContain(">本会话内都允许</button>");
+  const t = (key: Key, vars?: Record<string, string | number>) => translate("en", key, vars);
+  expect(replyWords(reply({ kind: "answer", text: "allow:session" }), item(), "en", t)).toBe("allowed for this session");
+});

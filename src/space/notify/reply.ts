@@ -1,6 +1,6 @@
 import { type Decoder, array, decode, fail, fields, int, lenient, object, optional, string } from "../decode.ts";
 import { SESSION_ID_RE } from "../runtimes/transcripts.ts";
-import { APPROVAL_DECISIONS, type ApprovalDecision, type QuestionAnswers } from "../runtimes/types.ts";
+import { APPROVAL_DECISIONS, APPROVAL_SCOPES, type ApprovalDecision, type ApprovalScope, type QuestionAnswers } from "../runtimes/types.ts";
 
 /**
  * A way back from the inbox (docs/notify.md#replying-from-the-inbox): what a notification may carry
@@ -42,6 +42,8 @@ export type PendingRequest = {
   questions?: PendingQuestion[];
   /** Who asks, when it is not the target's own agent (a delegate: "Engineer"). */
   who?: string;
+  /** develop/fix-ui: how far an allow may reach besides once (`session`: "Allow for this session"), when the request offers it and the target takes it. */
+  scopes?: ApprovalScope[];
 };
 
 /** What the thread shows of its target, read when the thread is opened. */
@@ -65,8 +67,13 @@ export type ReplyPort = {
   /** The target now, or undefined when it no longer exists. */
   view(target: ReplyTarget): Promise<TargetView | undefined>;
   reply(target: ReplyTarget, text: string): Promise<ReplyOutcome>;
-  /** Answer a request of `view(target).waiting`; false when it no longer waits. */
-  answer(target: ReplyTarget, run: string, request: string, decision: ApprovalDecision, answers?: QuestionAnswers): Promise<boolean>;
+  /** Answer a request of `view(target).waiting`; false when it no longer waits. `scope` only where `scoped`. */
+  answer(target: ReplyTarget, run: string, request: string, decision: ApprovalDecision, answers?: QuestionAnswers, scope?: ApprovalScope): Promise<boolean>;
+  /**
+   * develop/fix-ui: the port passes an approval's scope on (a chat session's, a Develop session's run).
+   * Without it the thread offers Allow and Deny only, and a scope sent to it is refused.
+   */
+  scoped?: boolean;
 };
 
 export type ReplyPorts = Partial<Record<ReplyTarget["kind"], ReplyPort>>;
@@ -163,10 +170,15 @@ export function readActions(json: string | null | undefined): NotifyAction[] | u
 
 // ---------------------------------------------------------------- answers
 
-/** `decision` and `answers` of `POST /api/inbox/answer`, as the agents' approval route takes them. */
-export function parseAnswer(body: Record<string, unknown>): { decision: ApprovalDecision; answers?: QuestionAnswers } {
+/** `decision`, `answers` and `scope` of `POST /api/inbox/answer`, as the agents' approval route takes them. */
+export function parseAnswer(body: Record<string, unknown>): { decision: ApprovalDecision; answers?: QuestionAnswers; scope?: ApprovalScope } {
   const decision = body.decision;
   if (!(APPROVAL_DECISIONS as readonly unknown[]).includes(decision)) fail("decision", `must be one of ${APPROVAL_DECISIONS.join(", ")}`);
+  // develop/fix-ui: "Allow for this session", with allow only, as the agents' approval route takes it.
+  if (body.scope !== undefined && body.scope !== null) {
+    if (decision !== "allow" || !(APPROVAL_SCOPES as readonly unknown[]).includes(body.scope)) fail("scope", `must be one of ${APPROVAL_SCOPES.join(", ")}, with allow`);
+    return { decision: "allow", scope: body.scope as ApprovalScope };
+  }
   if (body.answers === undefined || body.answers === null) return { decision: decision as ApprovalDecision };
   const doc = fields(body.answers, "answers");
   const entries = Object.entries(doc);
@@ -187,6 +199,8 @@ const requestLine = object({
   tool: text0,
   title: text0,
   detail: text0,
+  // develop/fix-ui: the scopes the runtime's request offers; anything unknown dropped.
+  scopes: optional(lenient(array(string))),
   questions: optional(
     lenient(
       array(
@@ -206,7 +220,8 @@ const requestLine = object({
 export function pendingOf(run: string, line: string, who?: string): PendingRequest | undefined {
   try {
     const r = decode(line, requestLine, "approval request");
-    return { run, id: r.id, tool: r.tool, title: r.title, detail: r.detail, ...(r.questions?.length ? { questions: r.questions } : {}), ...(who ? { who } : {}) };
+    const scopes = (r.scopes ?? []).filter((x): x is ApprovalScope => (APPROVAL_SCOPES as readonly string[]).includes(x));
+    return { run, id: r.id, tool: r.tool, title: r.title, detail: r.detail, ...(r.questions?.length ? { questions: r.questions } : {}), ...(who ? { who } : {}), ...(scopes.length && !r.questions?.length ? { scopes } : {}) };
   } catch {
     return undefined;
   }

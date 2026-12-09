@@ -1401,6 +1401,7 @@ const en = {
   "develop.p.checkRunOf": "Open the run of {name}",
   "develop.p.sendTicked": "Send {n} ticked to the agent",
   "develop.p.tickHint": "Tick failing checks to send only those.",
+  "inbox.reply.allowedSession": "allowed for this session",
   // ---- end develop/fix-ui
   "develop.pickTitle": "Add a project",
   "develop.pickSub": "A folder on this machine. The picker lists folders only; the agent works only in the folder you add.",
@@ -3803,6 +3804,7 @@ const zh: Record<Key, string> = {
   "develop.p.checkRunOf": "打开 {name} 的运行记录",
   "develop.p.sendTicked": "把勾选的 {n} 项发给智能体",
   "develop.p.tickHint": "勾选失败的检查，就只发送勾选的。",
+  "inbox.reply.allowedSession": "本会话内都已允许",
   // ---- end develop/fix-ui
   "develop.pickTitle": "添加项目",
   "develop.pickSub": "本机上的一个文件夹。这里只列文件夹；助手只在你添加的文件夹里干活。",
