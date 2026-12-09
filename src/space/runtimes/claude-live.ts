@@ -346,7 +346,10 @@ export class ClaudeLive implements LiveProcess {
       return;
     }
     if (req.subtype === "can_use_tool") {
-      this.write({ type: "control_response", response: { subtype: "success", request_id: ev.request_id, response: { behavior: "deny", message: "No turn is running." } } });
+      const message = this.current?.stopping
+        ? "The person stopped this turn."
+        : "Nobody is following this turn, so this action cannot be approved now. Go on without it, and say in your reply what waits for the person's approval.";
+      this.write({ type: "control_response", response: { subtype: "success", request_id: ev.request_id, response: { behavior: "deny", message } } });
       return;
     }
     this.write({ type: "control_response", response: { subtype: "error", request_id: ev.request_id, error: `ai-space does not handle ${req.subtype ?? "this request"}` } });

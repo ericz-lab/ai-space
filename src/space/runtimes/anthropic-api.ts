@@ -185,6 +185,8 @@ async function runApi(input: CompleteInput, o: { apiKey: string; apiUrl: string;
     content?: { type: string; text?: string }[];
     usage?: { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number };
     error?: { message?: string };
+    stop_reason?: string;
+    stop_details?: { category?: string | null };
   };
   const served = res.headers.get("x-magpie-model")?.trim().slice(0, 200) || undefined;
   const upstream = served ? { served } : {};
@@ -202,8 +204,15 @@ async function runApi(input: CompleteInput, o: { apiKey: string; apiUrl: string;
     .map((c) => c.text!)
     .join("\n")
     .trim();
-  if (!text) return { ok: false, error: "empty answer", usage, costUsd, backend, ...upstream };
-  return { ok: true, text, usage, costUsd, backend, ...upstream };
+  const stop = body.stop_reason;
+  if (!text) {
+    // Thinking counts toward max_tokens: a reply can end there before any text.
+    const why = stop === "max_tokens" ? `no text before the output cap (maxTokens ${input.maxTokens}; thinking counts toward it)`
+      : stop === "refusal" ? `the model declined the request${body.stop_details?.category ? ` (${body.stop_details.category})` : ""}`
+      : `empty answer${stop ? ` (${stop})` : ""}`;
+    return { ok: false, error: why, usage, costUsd, backend, ...upstream };
+  }
+  return { ok: true, text, ...(stop === "max_tokens" ? { truncated: true } : {}), usage, costUsd, backend, ...upstream };
 }
 
 /**
