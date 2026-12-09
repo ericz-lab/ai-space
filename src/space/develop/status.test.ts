@@ -1,0 +1,361 @@
+import { Database } from "bun:sqlite";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createAgentRoutes } from "../agents/api.ts";
+import { RunRegistry } from "../agents/runs.ts";
+import { SessionStore } from "../agents/sessions.ts";
+import { LayoutStore } from "../panel/layout.ts";
+import { AppRegistry } from "../panel/registry.ts";
+import { RuntimeRegistry } from "../runtimes/registry.ts";
+import { fakeLiveBin } from "../runtimes/testing-live.ts";
+import { createTeamRoutes } from "../team/api.ts";
+import { DEVELOPER_AGENT, TeamStore, delegable, memberable } from "../team/store.ts";
+import { removeTemp } from "../testing.ts";
+import { workspacePaths } from "../workspace.ts";
+import { WorktreeService } from "../worktrees/service.ts";
+import { WorktreeStore } from "../worktrees/store.ts";
+import { createDevelopRoutes } from "./api.ts";
+import { developReplyPort } from "./inbox.ts";
+import { DevelopService, type SessionView } from "./service.ts";
+import { DEVELOP_TURN_TAG, DevelopStatus, type DevelopNotification, type TurnRow, addTurn, cleanTitle, turnCost } from "./status.ts";
+import { DevelopStatusStore, DevelopStore } from "./store.ts";
+import { limitOf, reportedCost, turnReport } from "./usage.ts";
+
+/**
+ * Usage and status of the Develop page (docs/develop.md#usage-and-status): what the runtimes'
+ * recorded lines say, the ledger row and the session's totals of a turn, the Space's budget before a
+ * turn, the states a session goes through and the notifications they send, the model title, the
+ * worktree made again, search, and the lists the Developer is kept out of.
+ */
+
+setDefaultTimeout(30_000);
+
+const FIXTURE = join(import.meta.dir, "..", "runtimes", "fixtures", "claude-background.jsonl");
+
+describe("what the runtimes report", () => {
+  test("a recorded Claude Code turn: the four token kinds, the model, the context and its window", async () => {
+    const lines = (await Bun.file(FIXTURE).text()).split("\n").filter(Boolean);
+    const firstTurn = lines.slice(0, lines.findIndex((l) => l.includes('"type":"result"')) + 1);
+    const r = turnReport(firstTurn);
+    expect(r.usage).toEqual({ inputTokens: 6, outputTokens: 358, cacheReadTokens: 110435, cacheWriteTokens: 21225 });
+    expect(r.model).toBe("claude-sonnet-5-5");
+    expect(r.contextWindow).toBe(1_000_000);
+    expect(r.contextTokens).toBeGreaterThan(40_000);
+    expect(r.results).toHaveLength(1);
+    expect(r.limits).toEqual([]);
+  });
+
+  test("Claude Code's cost is the process's running total: a turn gets its own share, or none when that cannot be told", async () => {
+    const results = (await Bun.file(FIXTURE).text()).split("\n").filter((l) => l.includes('"type":"result"') && l.includes("total_cost_usd"));
+    const [one, two] = results.map((l) => turnReport([l]).results[0]!);
+    const first = reportedCost([one!], undefined);
+    expect(first.costUsd).toBeCloseTo(0.0995355, 7);
+    const second = reportedCost([two!], first.after);
+    expect(second.costUsd).toBeCloseTo(0.1053469 - 0.0995355, 7);
+    // The same line without the earlier totals: its total is not its own, so no figure.
+    expect(reportedCost([two!], undefined).costUsd).toBeUndefined();
+    // Then the list price, when the model has one; else nothing.
+    const usage = { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    expect(turnCost({ usage }, "m", { input: 3, output: 15 })).toBe(3);
+    expect(turnCost({ usage }, "m", undefined)).toBeUndefined();
+    expect(turnCost({ usage, costUsd: 0.5 }, "m", { input: 3, output: 15 })).toBe(0.5);
+  });
+
+  test("a rate limit line: the window, how it stands, its reset in milliseconds", () => {
+    expect(limitOf({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", resetsAt: 1_765_000_000, rateLimitType: "five_hour", utilization: 0.91 } })).toEqual({ window: "five_hour", status: "warning", utilization: 0.91, resetsAt: 1_765_000_000_000 });
+    expect(limitOf({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "seven_day" } })).toEqual({ window: "seven_day", status: "rejected", utilization: null, resetsAt: null });
+    expect(limitOf({ type: "rate_limit_event", rate_limit_info: { status: "allowed" } })).toBeUndefined();
+  });
+
+  test("Codex's result line: usage and context as codex-live writes them; a runtime that reports nothing gives nothing", () => {
+    const codex = turnReport(['{"type":"result","session_id":"t","is_error":false,"usage":{"input_tokens":400,"cache_read_input_tokens":600,"cache_creation_input_tokens":0,"output_tokens":50},"context":{"tokens":1050,"window":258000}}']);
+    expect(codex).toMatchObject({ usage: { inputTokens: 400, cacheReadTokens: 600, outputTokens: 50 }, contextTokens: 1050, contextWindow: 258000 });
+    expect(reportedCost(codex.results, undefined).costUsd).toBeUndefined();
+    const bare = turnReport(['{"type":"result","session_id":"s","is_error":false,"result":""}']);
+    expect(bare.usage).toBeUndefined();
+    expect(bare.contextTokens).toBeUndefined();
+  });
+
+  test("a session's totals add up turn by turn; a turn without a cost leaves the cost and counts as unpriced", () => {
+    const one = addTurn(null, { usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 100, cacheWriteTokens: 0 }, costUsd: 0.25, model: "a", contextTokens: 110, contextWindow: 200_000, durationMs: 1000 });
+    const two = addTurn(one, { durationMs: 500 });
+    expect(two).toMatchObject({ inputTokens: 10, outputTokens: 5, cacheReadTokens: 100, costUsd: 0.25, unpriced: 1, turns: 2, contextTokens: 110, contextWindow: 200_000, model: "a", lastTurn: { tokens: 0, costUsd: null, durationMs: 500 } });
+  });
+
+  test("a model's title is one clean line", () => {
+    expect(cleanTitle('"Fix the cart total."\nsecond line')).toBe("Fix the cart total");
+    expect(cleanTitle("Title: 修复购物车")).toBe("修复购物车");
+    expect(cleanTitle("   ")).toBe("");
+  });
+});
+
+describe("a Developer turn's usage and status", () => {
+  let root = "";
+  let project = "";
+  let fixtures = "";
+  let base = "";
+  let server: ReturnType<typeof Bun.serve>;
+  const db = new Database(":memory:");
+  const sessions = new SessionStore(db);
+  const runs = new RunRegistry(db);
+  const rows: TurnRow[] = [];
+  const sent: DevelopNotification[] = [];
+  const titled: string[] = [];
+  let refusal: { message: string; resetsAt: number } | undefined;
+  let titleAnswer: string | undefined = "Look at the cart";
+  let develop: DevelopService;
+  let status: DevelopStatus;
+  let worktrees: WorktreeService;
+  let chatRoute: (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
+  const team = new TeamStore(db);
+
+  const git = async (cwd: string, ...args: string[]) => {
+    const p = Bun.spawn(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", ...args], { cwd, stdout: "pipe", stderr: "pipe", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } });
+    if ((await p.exited) !== 0) throw new Error(`git ${args.join(" ")}: ${await new Response(p.stderr).text()}`);
+  };
+
+  beforeAll(async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), "space-develop-status-")));
+    const ws = workspacePaths(join(root, "home"));
+    project = join(root, "code", "shop");
+    fixtures = join(root, "fixtures");
+    await mkdir(project, { recursive: true });
+    await mkdir(fixtures);
+    await git(project, "init", "-q");
+    await writeFile(join(project, "README.md"), "shop\n");
+    await git(project, "add", "README.md");
+    await git(project, "commit", "-q", "-m", "one");
+    const runtimes = new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: fakeLiveBin("claude"), chatArgs: [] }] });
+    worktrees = new WorktreeService({ store: new WorktreeStore(db), home: ws.home });
+    const store = new DevelopStore(db);
+    status = new DevelopStatus({
+      store,
+      status: new DevelopStatusStore(db),
+      runs,
+      ledger: (row) => rows.push(row),
+      budget: () => refusal,
+      price: () => undefined,
+      notify: async (n) => void sent.push(n),
+      title: async (message) => {
+        titled.push(message);
+        return titleAnswer;
+      },
+    });
+    develop = new DevelopService({
+      store,
+      runs,
+      hooks: status,
+      worktrees: {
+        add: async (repo, name) => {
+          const { worktree } = await worktrees.add({ repo, ...(name ? { name } : {}) }, { topicId: null, delegationId: null, agent: null });
+          return { id: worktree.id, path: worktree.path, branch: worktree.branch };
+        },
+        get: (id) => worktrees.get(id),
+        restore: (id) => worktrees.restore(id),
+      },
+    });
+    const agentRoutes = createAgentRoutes({ ws, registry: new AppRegistry(), layout: new LayoutStore(db), sessions, runtimes, runs, defaultModel: "sonnet", develop });
+    chatRoute = (agentRoutes["/api/agents/:app/:agent/chat"] as { POST: typeof chatRoute }).POST;
+    const teamRoutes = createTeamRoutes({ team, modelOptions: () => [], agents: () => [{ id: "space/director", title: "Director", description: "" }, { id: "space/engineer", title: "Engineer", description: "" }, { id: "space/developer", title: "Developer", description: "" }, { id: "david/space/developer", title: "Developer", description: "", peer: "david" }] });
+    server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: { ...agentRoutes, ...teamRoutes, ...createDevelopRoutes({ service: develop, status, heartbeatMs: 50 }) } });
+    base = `http://127.0.0.1:${server.port}`;
+  });
+
+  afterAll(async () => {
+    server.stop(true);
+    status.close();
+    develop.close();
+    await runs.shutdown(0);
+    db.close();
+    await removeTemp(root);
+  });
+
+  const call = async <T = Record<string, unknown>>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T }> => {
+    const r = await fetch(`${base}${path}`, { method, headers: { "content-type": "application/json" }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+    return { status: r.status, body: (await r.json()) as T };
+  };
+  const view = async (id: number) => (await call<{ session: SessionView }>("GET", `/api/develop/sessions/${id}`)).body.session;
+  const turn = async (id: number, message: string) => {
+    const r = await fetch(`${base}/api/agents/space/developer/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ develop: id, message, interactive: true }) });
+    const runId = r.headers.get("x-run-id");
+    if (runId) void r.body?.cancel();
+    return { status: r.status, runId, error: runId ? "" : await r.text() };
+  };
+  const until = async (id: number, ok: (s: SessionView) => boolean): Promise<SessionView> => {
+    for (let i = 0; i < 200; i++) {
+      const s = await view(id);
+      if (ok(s)) return s;
+      await Bun.sleep(20);
+    }
+    throw new Error(`session ${id} never got there: ${JSON.stringify(await view(id))}`);
+  };
+  /** A recorded turn the stand-in plays back. */
+  const fixture = async (name: string, sid: string, last: Record<string, unknown>, extra: Record<string, unknown>[] = []) => {
+    const path = join(fixtures, `${name}.jsonl`);
+    const lines = [
+      { type: "system", subtype: "init", session_id: sid, model: "claude-sonnet-5-5" },
+      { type: "user", message: { role: "user", content: `fixture:${path}` }, session_id: sid, isReplay: true },
+      ...extra,
+      { type: "assistant", message: { model: "claude-sonnet-5-5", content: [{ type: "text", text: "Read the cart." }], usage: { input_tokens: 3, cache_read_input_tokens: 9000, cache_creation_input_tokens: 1000, output_tokens: 40 } }, session_id: sid },
+      { type: "result", subtype: "success", session_id: sid, ...last },
+    ];
+    await writeFile(path, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+    return `fixture:${path}`;
+  };
+  const newSession = async () => (await call<{ session: SessionView }>("POST", "/api/develop/sessions", { project: projectId, mode: "checkout" })).body.session;
+
+  let projectId = 0;
+
+  test("a turn: one ledger row with what the runtime reported, the session's totals, the limit window it heard of, a model title", async () => {
+    projectId = (await call<{ project: { id: number } }>("POST", "/api/develop/projects", { path: project })).body.project.id;
+    const s = await newSession();
+    expect(s).toMatchObject({ usage: null, notice: null, state: "idle" });
+    const resets = Math.floor(Date.now() / 1000) + 7200;
+    const message = await fixture("one", "cafe0101-0000-4000-8000-000000000000", { is_error: false, result: "Read the cart.", total_cost_usd: 0.12, usage: { input_tokens: 3, cache_read_input_tokens: 9000, cache_creation_input_tokens: 1000, output_tokens: 40 }, modelUsage: { "claude-sonnet-5-5": { inputTokens: 3, outputTokens: 40, costUSD: 0.12, contextWindow: 1_000_000 } } }, [{ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", resetsAt: resets, rateLimitType: "five_hour", utilization: 0.91 }, session_id: "cafe0101-0000-4000-8000-000000000000" }]);
+    expect((await turn(s.id, message)).status).toBe(200);
+    const done = await until(s.id, (x) => x.state === "done" && x.usage !== null && x.title === "Look at the cart");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ app: "space", tag: DEVELOP_TURN_TAG, runtime: "claude", model: "claude-sonnet-5-5", backend: "agent:claude", origin: "run", status: "ok", usage: { inputTokens: 3, outputTokens: 40, cacheReadTokens: 9000, cacheWriteTokens: 1000 }, costUsd: 0.12 });
+    expect(done.usage).toMatchObject({ inputTokens: 3, outputTokens: 40, cacheReadTokens: 9000, cacheWriteTokens: 1000, costUsd: 0.12, turns: 1, contextTokens: 10003, contextWindow: 1_000_000, model: "claude-sonnet-5-5" });
+    expect(titled).toEqual([message]);
+    const page = await call<{ limits: { runtime: string; window: string; status: string; utilization: number; resetsAt: string }[]; summary: { done: number } }>("GET", "/api/develop");
+    expect(page.body.limits).toEqual([expect.objectContaining({ runtime: "claude", window: "five_hour", status: "warning", utilization: 0.91, resetsAt: new Date(resets * 1000).toISOString() })]);
+    expect(page.body.summary.done).toBe(1);
+    // The default setting tells only when a session needs the person.
+    expect(sent).toEqual([]);
+    // The person's title is never overwritten: a session they named gets no model title.
+    titled.length = 0;
+    const named = await newSession();
+    await call("PATCH", `/api/develop/sessions/${named.id}`, { title: "My name" });
+    await turn(named.id, await fixture("named", "cafe0102-0000-4000-8000-000000000000", { is_error: false, result: "ok" }));
+    expect((await until(named.id, (x) => x.state === "done")).title).toBe("My name");
+    expect(titled).toEqual([]);
+    // A title call that fails keeps the first line.
+    titleAnswer = undefined;
+    const kept = await newSession();
+    await turn(kept.id, await fixture("kept", "cafe0103-0000-4000-8000-000000000000", { is_error: false, result: "ok" }));
+    await until(kept.id, (x) => x.state === "done");
+    await Bun.sleep(20);
+    expect((await view(kept.id)).title.startsWith("fixture:")).toBe(true);
+  });
+
+  test("a turn a limit stopped says so with the reset time; it is in the ledger as an error", async () => {
+    const s = await newSession();
+    const at = Math.floor(Date.now() / 1000) + 3600;
+    await turn(s.id, await fixture("limit", "cafe0104-0000-4000-8000-000000000000", { is_error: true, result: `Claude AI usage limit reached|${at}` }));
+    const failed = await until(s.id, (x) => x.state === "failed" && x.notice !== null);
+    expect(failed.notice).toMatchObject({ kind: "limit", message: "Claude AI usage limit reached", resetsAt: new Date(at * 1000).toISOString() });
+    expect(rows.at(-1)).toMatchObject({ tag: DEVELOP_TURN_TAG, status: "error" });
+  });
+
+  test("states: working, needs you while an approval waits (told once, with the session as reply target), done; answered from the inbox", async () => {
+    const s = await newSession();
+    const watched: unknown[] = [];
+    const stream = await fetch(`${base}/api/develop/watch`);
+    const reader = stream.body!.getReader();
+    void (async () => {
+      for (;;) {
+        const r = await reader.read().catch(() => ({ done: true, value: undefined }));
+        if (r.done) return;
+        for (const frame of new TextDecoder().decode(r.value).split("\n\n")) if (frame.startsWith("data: ")) watched.push(JSON.parse(frame.slice(6)));
+      }
+    })();
+    const sentBefore = sent.length;
+    expect((await turn(s.id, "approve:rm -rf build")).status).toBe(200);
+    const waiting = await until(s.id, (x) => x.state === "needs-you");
+    expect(waiting.state).toBe("needs-you");
+    expect((await call<{ summary: { needsYou: number } }>("GET", "/api/develop/summary")).body.summary.needsYou).toBe(1);
+    await Bun.sleep(50);
+    expect(sent.slice(sentBefore)).toEqual([expect.objectContaining({ level: "warn", key: `develop:${s.id}:needs`, url: `/#develop=${s.id}`, session: s.id, text: "Bash: rm -rf build" })]);
+    expect(watched).toContainEqual({ type: "session", id: s.id });
+    expect(watched).toContainEqual({ type: "summary", summary: expect.objectContaining({ needsYou: 1 }) });
+    // From the inbox: the thread shows what waits and answers it.
+    const port = developReplyPort({ chat: chatRoute, runs, service: develop });
+    const target = await port.view({ kind: "develop", session: s.id });
+    const asked = { ...target!.waiting[0]! };
+    expect(target).toMatchObject({ state: "needs-you", url: `/#develop=${s.id}` });
+    expect(asked).toMatchObject({ tool: "Bash", title: "rm -rf build", run: waiting.runId! });
+    expect(await port.answer({ kind: "develop", session: s.id }, asked.run, asked.id, "allow")).toBe(true);
+    await until(s.id, (x) => x.state === "done");
+    await reader.cancel();
+    // A reply from the inbox is the session's next turn.
+    expect(await port.reply({ kind: "develop", session: s.id }, "and now?")).toMatchObject({ how: "turn" });
+    await until(s.id, (x) => x.state === "done" && (x.usage?.turns ?? 0) === 2);
+  });
+
+  test("a session open in a visible page is not notified; with `all`, an end elsewhere is", async () => {
+    const s = await newSession();
+    const before = sent.length;
+    const open = await fetch(`${base}/api/develop/watch?open=${s.id}`);
+    await turn(s.id, "approve:ls");
+    await until(s.id, (x) => x.state === "needs-you");
+    await Bun.sleep(30);
+    expect(sent.length).toBe(before);
+    void open.body?.cancel();
+    const run = (await view(s.id)).runId!;
+    runs.stop(run);
+    await until(s.id, (x) => x.state === "idle");
+    expect((await call("PATCH", "/api/develop/settings", { notify: "loud" })).status).toBe(400);
+    expect((await call<{ notify: string }>("PATCH", "/api/develop/settings", { notify: "all" })).body.notify).toBe("all");
+    await turn(s.id, "plain");
+    await until(s.id, (x) => x.state === "done");
+    await Bun.sleep(30);
+    expect(sent.at(-1)).toMatchObject({ level: "success", key: `develop:${s.id}:end`, session: s.id });
+    await call("PATCH", "/api/develop/settings", { notify: "off" });
+    expect((await call<{ notify: string }>("GET", "/api/develop/settings")).body.notify).toBe("off");
+  });
+
+  test("the Space's budget: checked before a Developer turn starts, refused as a state the conversation shows; other agents unchanged", async () => {
+    const s = await newSession();
+    refusal = { message: "budget exceeded: the daily budget of this Space is used up", resetsAt: Date.now() + 3_600_000 };
+    const rowsBefore = rows.length;
+    const r = await turn(s.id, "plain");
+    expect(r.status).toBe(429);
+    expect(r.error).toContain("budget exceeded");
+    expect((await view(s.id)).notice).toMatchObject({ kind: "budget", message: refusal.message });
+    expect(rows.length).toBe(rowsBefore);
+    // Space Assistant's turn is not asked about the budget, and writes no ledger row here.
+    const other = await fetch(`${base}/api/agents/space/assistant/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "plain", interactive: true }) });
+    expect(other.status).toBe(200);
+    await other.text();
+    await Bun.sleep(50);
+    expect(rows.length).toBe(rowsBefore);
+    refusal = undefined;
+    expect((await turn(s.id, "plain")).status).toBe(200);
+    expect((await until(s.id, (x) => x.state === "done")).notice).toBeNull();
+  });
+
+  test("search finds Develop sessions by title", async () => {
+    const hits = (await call<{ hits: { session: number; title: string }[] }>("GET", `/api/develop/search?q=${encodeURIComponent("my NAME")}`)).body.hits;
+    expect(hits.map((h) => h.title)).toEqual(["My name"]);
+    expect((await call("GET", "/api/develop/search?q=")).status).toBe(400);
+  });
+
+  test("a worktree removed under a session: missing, and made again on its branch", async () => {
+    const s = (await call<{ session: SessionView }>("POST", "/api/develop/sessions", { project: projectId, mode: "worktree", branch: "try-again" })).body.session;
+    await git(project, "worktree", "remove", s.cwd);
+    expect((await view(s.id)).missing).toBe(true);
+    const r = await call<{ session: SessionView }>("POST", `/api/develop/sessions/${s.id}/worktree`);
+    expect(r.status).toBe(200);
+    expect(r.body.session).toMatchObject({ missing: false, branch: "try-again" });
+    expect((await call("POST", `/api/develop/sessions/${s.id}/worktree`)).status).toBe(409);
+    await rm(s.cwd, { recursive: true, force: true });
+  });
+
+  test("the Developer is offered only on the Develop page: not in the agent list, not a team member, not a delegate", async () => {
+    const listed = (await call<{ agents: { id: string }[] }>("GET", "/api/agents")).body.agents.map((a) => a.id);
+    expect(listed).toContain("space/assistant");
+    expect(listed).not.toContain("space/developer");
+    expect((await call<{ agents: { id: string }[] }>("GET", "/api/agents?develop=1")).body.agents.map((a) => a.id)).toContain("space/developer");
+    const teamView = await call<{ agents: { id: string }[] }>("GET", "/api/team");
+    expect(teamView.body.agents.map((a) => a.id)).toEqual(["space/director", "space/engineer"]);
+    expect((await call("PUT", "/api/team", { members: [{ role: "dev", title: "Dev", agent: "space/developer" }] })).status).toBe(400);
+    expect(memberable(DEVELOPER_AGENT)).toBe(false);
+    expect(memberable("david/space/developer")).toBe(false);
+    expect(memberable("space/engineer")).toBe(true);
+    expect(delegable({ agent: DEVELOPER_AGENT })).toBe(false);
+    expect(delegable({ agent: "space/engineer" })).toBe(true);
+  });
+});

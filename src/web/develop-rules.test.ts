@@ -5,7 +5,7 @@ import { crumbs, isRunning, linkedSession, showsUnread, sidebarGroups, STATE_GLY
 const project = (id: number, name: string, pinned = false): ProjectView => ({ id, path: `/code/${name}`, name, pinned, createdAt: "2026-12-01T00:00:00.000Z", missing: false, sessions: 0 });
 const session = (id: number, projectId: number, at: string, over: Partial<SessionView> = {}): SessionView => ({
   id, projectId, projectName: "", cwd: "/code", kind: "checkout", worktreeId: null, branch: null, sid: null, title: `s${id}`, runtime: null, model: null,
-  permission: "ask", effort: null, state: "idle", runId: null, pinned: false, archived: false, unread: false, missing: false,
+  permission: "ask", effort: null, state: "idle", runId: null, pinned: false, archived: false, unread: false, missing: false, usage: null, notice: null,
   createdAt: at, lastActiveAt: at, ...over,
 });
 

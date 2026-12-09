@@ -4,7 +4,7 @@ import type { RunInfo, RunNews } from "../agents/runs.ts";
 import { CHAT_EFFORTS } from "../runtimes/types.ts";
 import { PathError, realDirectory } from "./paths.ts";
 import { DEVELOPER_AGENT } from "./prompt.ts";
-import { type DevelopSession, type DevelopStore, type EndedState, type Permission, PERMISSIONS, type Project } from "./store.ts";
+import { type DevelopSession, type DevelopStore, type EndedState, type Permission, PERMISSIONS, type Project, type SessionUsage } from "./store.ts";
 
 /**
  * The Develop page's service (docs/develop.md): projects (directories the owner added) and the
@@ -22,6 +22,8 @@ export type SessionState = "working" | "needs-you" | "done" | "failed" | "idle";
 export type WorktreePort = {
   add(repo: string, name?: string): Promise<{ id: number; path: string; branch: string }>;
   get(id: number): { path: string; branch: string; removedAt: number | null } | undefined;
+  /** Make a removed worktree again on its branch (usage and status: "Recreate worktree"). */
+  restore?(id: number): Promise<unknown>;
 };
 
 /** The run registry as this one needs it (agents/runs.ts). */
@@ -30,6 +32,21 @@ export type RunsPort = {
   waiting(): RunInfo[];
   watch(listener: (news: RunNews) => void): () => void;
 };
+
+// ---- usage and status (docs/develop.md#usage-and-status): what the service tells status.ts, and what it asks
+/** A session's notice in a view: instants as UTC ISO strings. */
+export type NoticeView = { kind: "budget" | "limit"; message: string; resetsAt: string | null; at: string };
+export type DevelopHooks = {
+  /** Before a turn starts: the refusal when the Space's budget is used up. */
+  gate(id: number): Extract<TurnDir, { ok: false }> | undefined;
+  started(id: number, run: Pick<RunInfo, "id">): void;
+  /** A Developer run started or ended; `session` null for one no session follows (a fork). */
+  runNews(run: RunInfo, session: number | null): void;
+  /** The person changed the session (read, renamed, …). */
+  changed(id: number, patch: { title?: string }): void;
+  viewOf(id: number): { usage: SessionUsage | null; notice: NoticeView | null };
+};
+// ---- end usage and status
 
 export type ProjectView = { id: number; path: string; name: string; pinned: boolean; createdAt: string; missing: boolean; sessions: number };
 
@@ -59,6 +76,12 @@ export type SessionView = {
   lastActiveAt: string;
   /** Made as a copy of another session (fork from here): the conversation its first turn forks, until it has its own. */
   forkOf: string | null;
+  // ---- usage and status (docs/develop.md#usage-and-status)
+  /** The running totals over the session's turns; null before its first turn ended. */
+  usage: SessionUsage | null;
+  /** Why it cannot go on now: the Space's budget refused its turn, or a limit stopped its last one. */
+  notice: NoticeView | null;
+  // ---- end usage and status
 };
 
 export class DevelopError extends Error {
@@ -107,6 +130,7 @@ export class DevelopService {
       worktrees: WorktreePort;
       runs: RunsPort;
       now?: () => number;
+      hooks?: DevelopHooks;
       // --- B3 panels: the snapshot before each turn (panels.ts, docs/develop.md#the-turn-snapshots)
       turns?: { before(s: DevelopSession): Promise<void>; started(id: number, runId: string): void };
       // --- end B3 panels
@@ -206,6 +230,7 @@ export class DevelopService {
       createdAt: new Date(s.createdAt).toISOString(),
       lastActiveAt: new Date(s.lastActiveAt).toISOString(),
       forkOf: s.sid ? null : s.forkSid,
+      ...(this.opts.hooks?.viewOf(s.id) ?? { usage: null, notice: null }),
     };
   }
 
@@ -229,13 +254,15 @@ export class DevelopService {
         throw new DevelopError(status, (e as Error).message);
       }
     }
-    return this.store.addSession({ projectId: p.id, cwd, worktreeId, title: input.title?.trim().slice(0, TITLE_MAX) ?? "", model: input.model ?? null, permission: input.permission ?? "ask", effort: input.effort ?? null });
+    const made = this.store.addSession({ projectId: p.id, cwd, worktreeId, title: input.title?.trim().slice(0, TITLE_MAX) ?? "", model: input.model ?? null, permission: input.permission ?? "ask", effort: input.effort ?? null });
+    if (made.title) this.opts.hooks?.changed(made.id, { title: made.title });
+    return made;
   }
 
   /** The owner's changes: title, pinned, archived, read, and the next turn's model, permission and effort. */
   updateSession(id: number, patch: { title?: string; pinned?: boolean; archived?: boolean; read?: boolean; model?: string | null; permission?: Permission; effort?: string | null }): DevelopSession {
     this.session(id);
-    return this.store.updateSession(id, {
+    const updated = this.store.updateSession(id, {
       ...(patch.title !== undefined ? { title: patch.title.trim().slice(0, TITLE_MAX) } : {}),
       ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
       ...(patch.archived !== undefined ? { archived: patch.archived } : {}),
@@ -244,6 +271,8 @@ export class DevelopService {
       ...(patch.permission !== undefined ? { permission: patch.permission } : {}),
       ...(patch.effort !== undefined ? { effort: patch.effort } : {}),
     })!;
+    this.opts.hooks?.changed(id, patch.title !== undefined ? { title: patch.title } : {});
+    return updated;
   }
 
   // ---------------------------------------------------------------- fork from here (docs/develop.md#transcript)
@@ -279,6 +308,8 @@ export class DevelopService {
     const p = this.store.project(s.projectId);
     if (!p) return { ok: false, status: 409, error: `the project of develop session #${id} was removed` };
     if (!(await isDir(s.cwd))) return { ok: false, status: 409, error: `the directory ${s.cwd} of develop session #${id} no longer exists` };
+    const refused = this.opts.hooks?.gate(id);
+    if (refused) return refused;
     // B3 panels: the files before the turn, kept once its run starts (`started`).
     await this.opts.turns?.before(s);
     return { ok: true, cwd: s.cwd, sid: s.sid, ...(!s.sid && s.forkSid ? { forkOf: s.forkSid } : {}) };
@@ -291,6 +322,7 @@ export class DevelopService {
     this.store.updateSession(id, { runId: run.id, runtime: s.runtime ?? run.runtime, lastActiveAt: this.now(), unread: false, ...(s.title ? {} : { title: titleFrom(run.message) }) });
     // B3 panels: the snapshot taken before this turn is kept under the session's next ref.
     this.opts.turns?.started(id, run.id);
+    this.opts.hooks?.started(id, run);
   }
 
   /** The runtime reported the turn's session: the next turn continues it. */
@@ -305,6 +337,11 @@ export class DevelopService {
 
   private onRunNews(run: RunInfo): void {
     const s = this.store.sessionOfRun(run.id, run.sid ?? run.sessionId);
+    this.followRun(run, s);
+    this.opts.hooks?.runNews(run, s?.id ?? null);
+  }
+
+  private followRun(run: RunInfo, s: DevelopSession | undefined): void {
     if (!s) return;
     if (run.status === "running") {
       // A turn the agent started by itself on the session's conversation is its newest run too.
@@ -316,6 +353,30 @@ export class DevelopService {
     // A turn that ended is unread until the page shows it (the page marks it read when it is open).
     this.store.updateSession(s.id, { state, unread: state !== "idle", lastActiveAt: this.now(), ...(run.sid ? { sid: run.sid } : {}) });
   }
+
+  // ---- usage and status (docs/develop.md#usage-and-status)
+  /** The session that continues a runtime session (a search hit's). */
+  sessionOfSid(sid: string): DevelopSession | undefined {
+    return this.store.sessionOfRun("", sid);
+  }
+
+  /** A worktree session whose directory was removed: make the worktree again on its branch, at the same path. */
+  async recreateWorktree(id: number): Promise<DevelopSession> {
+    const s = this.session(id);
+    if (s.worktreeId === null) throw new DevelopError(400, "this session works on the project's checkout, not a worktree");
+    if (await isDir(s.cwd)) throw new DevelopError(409, `${s.cwd} is there: nothing to recreate`);
+    if (!this.opts.worktrees.restore) throw new DevelopError(501, "worktrees cannot be recreated here");
+    try {
+      await this.opts.worktrees.restore(s.worktreeId);
+    } catch (e) {
+      const status = typeof (e as { status?: unknown }).status === "number" ? (e as { status: number }).status : 400;
+      throw new DevelopError(status, (e as Error).message);
+    }
+    if (!(await isDir(s.cwd))) throw new DevelopError(409, `the worktree is back, but ${s.cwd} is not in it`);
+    this.opts.hooks?.changed(id, {});
+    return this.session(id);
+  }
+  // ---- end usage and status
 }
 
 /** Effort and permission values a session takes. */

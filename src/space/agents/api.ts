@@ -652,7 +652,11 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         }
         agents.push(...(opts.peers?.agents(hidden) ?? []));
         const icons = opts.icons && new URL(req.url).searchParams.get("icons") !== "manifest" ? await opts.icons.overrides() : undefined;
-        const listed = orderBy(agents, lay.order.agents, (a) => a.id, (a) => (a.peer ? 1 : 0));
+        // The Developer works only on the Develop page (docs/develop.md#usage-and-status): not in the Chat window, not a
+        // tile of its own, not a peer's to a hub. The page asks for it with `develop=1`, this Space's own only.
+        const withDeveloper = new URL(req.url).searchParams.get("develop") === "1";
+        const offered = agents.filter((a) => !(a.app === SPACE_APP && a.name === DEVELOPER_AGENT) || (withDeveloper && !a.peer));
+        const listed = orderBy(offered, lay.order.agents, (a) => a.id, (a) => (a.peer ? 1 : 0));
         return json({ ok: true, agents: icons ? listed.map((a) => applyToAgent(icons, a)) : listed });
       },
     },

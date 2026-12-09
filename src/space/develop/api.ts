@@ -5,6 +5,8 @@ import { FileIndex } from "./files-search.ts";
 import { PathError, listDirs, typedPath } from "./paths.ts";
 import { DevelopError, type DevelopService, isEffort, isPermission } from "./service.ts";
 import { readSessionLines } from "./transcript.ts";
+import { type DevelopStatus, type StatusNews } from "./status.ts";
+import { NOTIFY_SETTINGS, type NotifySetting } from "./store.ts";
 
 /**
  * HTTP surface of the Develop page (docs/develop.md#routes), the owner's only: an app's token, a
@@ -27,6 +29,15 @@ import { readSessionLines } from "./transcript.ts";
  *   GET    /api/develop/sessions/:id/transcript   { events }: its Claude Code transcript lines as the page reads them; null when it has none
  *   POST   /api/develop/sessions/:id/fork     → 201 { session }: a new session on a copy of its conversation (fork from here)
  *
+ * Usage and status (docs/develop.md#usage-and-status):
+ *
+ *   GET    /api/develop/summary               { summary: { needsYou, working, failed, done } }: the tile's badge
+ *   GET    /api/develop/watch?open=<id>       server-sent events: `{type:"session",id}` and `{type:"summary",summary}` as sessions change; `open` is the session a visible page shows
+ *   GET    /api/develop/search?q=             { hits: [{ session, title, seq, role, snippet }] }: sessions by title, then by transcript text
+ *   GET    /api/develop/settings              { notify: all|needs-you|off }
+ *   PATCH  /api/develop/settings              { notify } → { notify }
+ *   POST   /api/develop/sessions/:id/worktree make a removed worktree again on its branch → { session }
+ *
  * `dirs` is the one route that looks outside the projects: it is how a project is chosen. It lists
  * directory names only, never a file or a file's contents.
  */
@@ -45,6 +56,13 @@ export type DevelopApiOptions = {
   /** What each runtime's chat can do, by runtime name (`chatFeatures`), for the composer's commands. */
   runtimes?: () => Record<string, RuntimeFeatures>;
   // ---- end composer ----
+  // ---- usage and status (docs/develop.md#usage-and-status)
+  status?: DevelopStatus;
+  /** The sessions index (agents/search.ts), the Developer's sessions only; absent: search by title only. */
+  search?: (q: string, limit: number) => Promise<{ sid: string; seq: number; role: "user" | "ai"; snippet: string }[]>;
+  /** SSE keepalive interval (tests). */
+  heartbeatMs?: number;
+  // ---- end usage and status
 };
 
 /** A runtime as the composer needs it: its kind and its chat features. */
@@ -140,7 +158,10 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
     "/api/develop": {
       GET: owner(async (req) => {
         const archived = new URL(req.url).searchParams.get("archived") === "1";
-        return json({ projects: await service.projectViews(), sessions: await service.views({ archived }) });
+        const sessions = await service.views({ archived });
+        // Usage and status: the limit windows known for the runtimes the sessions use, and the counts.
+        const status = opts.status ? { limits: opts.status.limits(sessions.flatMap((x) => (x.runtime ? [x.runtime] : []))), summary: opts.status.summary() } : {};
+        return json({ projects: await service.projectViews(), sessions, ...status });
       }),
     },
     "/api/develop/projects": {
@@ -220,5 +241,93 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
     "/api/develop/sessions/:id/fork": {
       POST: owner(async (req) => json({ session: await service.view(service.fork(idOf(req.params.id))) }, 201)),
     },
+    ...statusRoutes(opts, owner, body),
   };
+}
+
+// ------------------------------------------------------------------ usage and status (docs/develop.md#usage-and-status)
+
+const SEARCH_LIMIT = 30;
+
+function statusRoutes(opts: DevelopApiOptions, owner: (h: Handler) => Handler, body: (req: Request) => Promise<Record<string, unknown>>): Routes {
+  const { service } = opts;
+  const status = () => {
+    if (!opts.status) throw new DevelopError(501, "usage and status are not served here");
+    return opts.status;
+  };
+  return {
+    "/api/develop/summary": {
+      GET: owner(() => json({ summary: status().summary() })),
+    },
+    "/api/develop/watch": {
+      GET: owner((req) => {
+        const raw = new URL(req.url).searchParams.get("open");
+        const open = raw && /^[1-9]\d{0,9}$/.test(raw) ? Number(raw) : null;
+        return watchResponse(status(), open, opts.heartbeatMs);
+      }),
+    },
+    "/api/develop/search": {
+      GET: owner(async (req) => {
+        const q = (new URL(req.url).searchParams.get("q") ?? "").trim();
+        if (!q) return error(400, "q is required: the words to look for");
+        if (q.length > 200) return error(400, "q is longer than 200 characters");
+        const words = q.split(/\s+/).filter(Boolean).slice(0, 8);
+        const hits: { session: number; title: string; seq: number | null; role: "user" | "ai" | null; snippet: string | null }[] = [];
+        const seen = new Set<number>();
+        // By title first, then by what was said; a session once, at its first hit.
+        for (const id of opts.status ? opts.status.byTitle(words, SEARCH_LIMIT) : []) {
+          const s = service.session(id);
+          seen.add(id);
+          hits.push({ session: id, title: s.title, seq: null, role: null, snippet: null });
+        }
+        for (const h of opts.search ? await opts.search(q, SEARCH_LIMIT * 2).catch(() => []) : []) {
+          const s = service.sessionOfSid(h.sid);
+          if (!s || seen.has(s.id)) continue;
+          seen.add(s.id);
+          hits.push({ session: s.id, title: s.title, seq: h.seq, role: h.role, snippet: h.snippet });
+        }
+        return json({ hits: hits.slice(0, SEARCH_LIMIT) });
+      }),
+    },
+    "/api/develop/settings": {
+      GET: owner(() => json({ notify: status().notifySetting() })),
+      PATCH: owner(async (req) => {
+        const b = await body(req);
+        if (!(NOTIFY_SETTINGS as readonly unknown[]).includes(b.notify)) return error(400, `notify must be one of ${NOTIFY_SETTINGS.join(", ")}`);
+        status().setNotifySetting(b.notify as NotifySetting);
+        return json({ notify: status().notifySetting() });
+      }),
+    },
+    "/api/develop/sessions/:id/worktree": {
+      POST: owner(async (req) => json({ session: await service.view(await service.recreateWorktree(idOf(req.params.id))) })),
+    },
+  };
+}
+
+/** The page's watch stream: the summary at once, then each change; `open` is the session the page shows while it is visible. */
+function watchResponse(status: DevelopStatus, open: number | null, heartbeatMs = 20_000): Response {
+  const enc = new TextEncoder();
+  let stop: (() => void) | null = null;
+  let beat: ReturnType<typeof setInterval> | undefined;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const write = (chunk: string) => {
+        try {
+          controller.enqueue(enc.encode(chunk));
+        } catch {
+          clearInterval(beat);
+          stop?.();
+        }
+      };
+      const send = (news: StatusNews) => write(`data: ${JSON.stringify(news)}\n\n`);
+      beat = setInterval(() => write(": keepalive\n\n"), heartbeatMs);
+      send({ type: "summary", summary: status.summary() });
+      stop = status.watch(send, open);
+    },
+    cancel() {
+      clearInterval(beat);
+      stop?.();
+    },
+  });
+  return new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" } });
 }

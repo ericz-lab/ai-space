@@ -93,7 +93,7 @@ export function InboxThread({ item, appTitle, version = 0, onChange }: { item: I
     after(sendJson("POST", "/api/inbox/answer", { thread: item.thread, run: p.run, request: p.id, decision, ...(answers ? { answers } : {}) }));
 
   const target = view?.target;
-  const label = item.reply && t(item.reply.kind === "topic" ? "inbox.reply.topic" : "inbox.reply.session", { title: target?.title ?? (item.reply.kind === "topic" ? `#${item.reply.topic}` : item.reply.agent) });
+  const label = item.reply && t(item.reply.kind === "topic" ? "inbox.reply.topic" : item.reply.kind === "develop" ? "inbox.reply.develop" : "inbox.reply.session", { title: target?.title ?? (item.reply.kind === "topic" ? `#${item.reply.topic}` : item.reply.kind === "develop" ? `#${item.reply.session}` : item.reply.agent) });
   return (
     <div className="inbox-thread">
       {label && (

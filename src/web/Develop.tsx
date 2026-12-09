@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { type AgentInfo, getJson } from "./api.ts";
 import { Glyph } from "./ChatToolRow.tsx";
-import { DEVELOPER, type ProjectView, type SessionView, type Turn, developerBase, forkSession, loadDevelop, loadRun, patchProject, patchSession, removeProject, startTurn, steerTurn } from "./develop-api.ts";
+import { DEVELOPER, type LimitView, type ProjectView, recreateWorktree, watchUrl, type SessionView, type Turn, developerBase, forkSession, loadDevelop, loadRun, patchProject, patchSession, removeProject, startTurn, steerTurn } from "./develop-api.ts";
 import { isRunning, whereOf } from "./develop-rules.ts";
 import DevelopComposer from "./DevelopComposer.tsx";
 import DevelopConversation from "./DevelopConversation.tsx";
 import DevelopPanels, { type PanelTab, usePanelsApi } from "./DevelopPanels.tsx";
 import DevelopSidebar, { DirectoryPicker, NewSession } from "./DevelopSidebar.tsx";
 import { useLang } from "./i18n.ts";
-import { pollWhileVisible } from "./poll.ts";
+import { needsYou, withCount } from "./develop-status.ts";
+import { SessionNotice, revealMessage } from "./DevelopStatus.tsx";
+import { watchWhileVisible } from "./watch-stream.ts";
 import { DevelopWaitingStrip } from "./develop-transcript/ApprovalCard.tsx";
 import { useDevelopHistory, useDevelopRun, useTranscript } from "./develop-transcript/live.ts";
 import { DevelopTodoBar } from "./develop-transcript/TodoTool.tsx";
@@ -22,9 +24,6 @@ import { IconButton, Window, useConfirm } from "./Window.tsx";
  * request) on the right. The page holds what is open and the queued messages; the regions are their
  * own files. A turn names its session (`develop`) and the Space takes the directory from it.
  */
-
-/** Read again every few seconds while the page shows, for states a turn changes on its own. */
-const POLL_MS = 3_000;
 
 export default function Develop({ open, onClose, focus }: { open: boolean; onClose: () => void; focus?: { session?: number; at: number } | null }) {
   const { t } = useLang();
@@ -43,6 +42,9 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   const [queues, setQueues] = useState<Record<number, Turn[]>>({});
   const [stopping, setStopping] = useState(false);
   const [developer, setDeveloper] = useState<AgentInfo | null>(null);
+  // usage and status: the limit windows, and a search hit to scroll to once its transcript is in
+  const [limits, setLimits] = useState<LimitView[]>([]);
+  const [hit, setHit] = useState<{ id: number; seq: number } | null>(null);
   const confirm = useConfirm();
   const loads = useRef(0);
   // --- B3 panels: what the other regions may ask of the panels (openChanges, openFile, runInTerminal; DevelopPanels.tsx `PanelsApi`).
@@ -59,19 +61,22 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
       if (n !== loads.current) return;
       setProjects(d.projects);
       setSessions(d.sessions);
+      setLimits(d.limits ?? []);
       setErr("");
     } catch (e) {
       if (n === loads.current) setErr((e as Error).message);
     }
   };
+  // States reach the page over the watch stream (docs/develop.md#usage-and-status): any news reads
+  // the list again; the stream names the open session, so it is not notified while it shows.
   useEffect(() => {
     if (!open) return;
     void reload();
-    return pollWhileVisible(reload, POLL_MS);
-  }, [open, archived]);
+    return watchWhileVisible(watchUrl(openId), { news: () => void reload(), resync: () => void reload() });
+  }, [open, archived, openId]);
   useEffect(() => {
     if (!open || developer) return;
-    getJson<{ agents: AgentInfo[] }>("/api/agents").then((d) => setDeveloper(d.agents.find((a) => a.id === DEVELOPER && !a.peer) ?? null), () => {});
+    getJson<{ agents: AgentInfo[] }>("/api/agents?develop=1").then((d) => setDeveloper(d.agents.find((a) => a.id === DEVELOPER && !a.peer) ?? null), () => {});
   }, [open]);
   // A link (`#develop=<id>`) opens its session.
   useEffect(() => {
@@ -82,10 +87,22 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   }, [focus?.at]);
 
   const session = sessions.find((s) => s.id === openId) ?? null;
+  // The tab's title carries how many sessions need the person while the page is open.
+  const waiting = needsYou(sessions);
+  useEffect(() => {
+    if (!open) return;
+    document.title = withCount(document.title, waiting);
+    return () => void (document.title = withCount(document.title, 0));
+  }, [open, waiting]);
   const running = !!session && isRunning(session);
   // The transcript (docs/develop.md#transcript): the history and the running turn as turns.
   const run = useDevelopRun(developerBase, session?.runId ?? null, open && running, () => void reload());
   const transcript = useTranscript(session, useDevelopHistory(session, running), run);
+  // A search hit: scroll to its turn once the transcript is drawn.
+  useEffect(() => {
+    if (!hit || hit.id !== session?.id || !transcript.history) return;
+    if (revealMessage(document.querySelector(".develop .develop-col"), hit.seq)) setHit(null);
+  }, [hit, session?.id, transcript.history]);
 
   // Shown: no longer unread.
   useEffect(() => {
@@ -153,6 +170,8 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
           onRemoveProject={(p) => void removeOne(p)}
           onNewSession={setMaking}
           onAddProject={() => setPicking(true)}
+          limits={limits}
+          onOpenAt={(id, seq) => (openSession(id), setHit(seq === null ? null : { id, seq }))}
         />
         {drawer && <button type="button" className="develop-scrim" aria-label={t("develop.closeDrawer")} onClick={() => setDrawer(false)} />}
         <main className="develop-main">
@@ -172,6 +191,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
           {err && <p className="develop-err develop-top-err" role="alert">{err}</p>}
           {session ? (
             <>
+              <SessionNotice session={session} onRecreate={() => recreateWorktree(session.id).then(reload)} onArchive={() => void act(patchSession(session.id, { archived: true }))} />
               <DevelopConversation
                 session={session}
                 transcript={transcript}
@@ -201,6 +221,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 queue={queues[session.id] ?? []}
                 onQueueChange={(q) => setQueues((all) => ({ ...all, [session.id]: q }))}
                 prompts={(transcript.history ?? []).flatMap((turn) => (turn.person ? [turn.person] : []))}
+                usage={session.usage ? { costUsd: session.usage.costUsd ?? undefined, contextTokens: session.usage.contextTokens ?? undefined, contextWindow: session.usage.contextWindow ?? undefined } : undefined}
                 onNewSession={() => {
                   const p = projects?.find((x) => x.id === session.projectId);
                   if (p) setMaking(p);

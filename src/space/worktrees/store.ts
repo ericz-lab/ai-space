@@ -99,6 +99,12 @@ export class WorktreeStore {
     this.db.query("UPDATE worktrees SET removed_at = ? WHERE id = ? AND removed_at IS NULL").run(this.now(), id);
     return this.get(id);
   }
+  /** A removed worktree made again (WorktreeService `restore`): no longer removed. */
+  markRestored(id: number): Worktree | undefined {
+    this.db.query("UPDATE worktrees SET removed_at = NULL WHERE id = ?").run(id);
+    return this.get(id);
+  }
+
 }
 
 function worktreeOf(r: Row): Worktree {

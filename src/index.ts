@@ -8,7 +8,7 @@ import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, W
 import { ConnectionPeers, PeerHub, PeerLedgers, PeerStore, createAdoptHandler, createConnectionPeerServe, createMigrateRoutes, createPeerRoutes, createPeerServeHandlers, createPeerServeRoutes, loadPeers, peerMachines, peerRuntimes, renamePeer } from "./space/peers/index.ts";
 import { ModelBudgets, ModelService, ModelStore, RuntimeHealth, createBudgetRoutes, createModelRoutes, createPeerModelRoutes, createPeerUsageRoutes, recordAgentRun, refuseAgentTask } from "./space/model/index.ts";
 import { probeTargets, statusTable } from "./space/model/machines.ts";
-import { setActivePrices } from "./space/prices/index.ts";
+import { activePrices, setActivePrices } from "./space/prices/index.ts";
 import { availabilityOf, probeRuntime } from "./space/model/health.ts";
 import { ModelGateway, PriceBook, createGatewayRoutes, gatewayBase, loadGateway } from "./space/gateway/index.ts";
 import { createInventoryRoutes, machineRow, peerRow } from "./space/model/inventory.ts";
@@ -35,7 +35,7 @@ import { applyEnvOverrides, loopbackUrl } from "./space/defaults.ts";
 import { localMachine, syncGuide } from "./space/guide.ts";
 import { TerminalService, TerminalStore, createTerminalRoutes, terminalWebSocket } from "./space/terminal/index.ts";
 import { DesktopService, DesktopStore, createDesktopRoutes } from "./space/desktop/index.ts";
-import { DevelopService, DevelopStore, createDevelopRoutes } from "./space/develop/index.ts";
+import { DEVELOP_TITLE_TAG, DevelopService, DevelopStatus, DevelopStatusStore, DevelopStore, createDevelopRoutes, developReplyPort } from "./space/develop/index.ts";
 import { PanelService } from "./space/develop/panels.ts";
 import { createDevelopPanelRoutes } from "./space/develop/panels-api.ts";
 import { CommentService, CommentStore, WorktreePrs, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreePrRoutes, createWorktreeRoutes, raceWorktrees } from "./space/worktrees/index.ts";
@@ -672,6 +672,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     started: (id: number, run: { id: string; message: string; runtime: string }) => develop?.started(id, run),
     sessionStarted: (id: number, sid: string) => develop?.sessionStarted(id, sid),
   };
+  const sessionIndex = new SessionIndex(store.db);
   const agentRoutes = createAgentRoutes({ actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
     interpret: async (prompt, system, signal) => {
@@ -682,7 +683,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     callerApp, agentCallers: config.agentCallers, localViewer: isLocalViewer, teamModel: (agent) => team.byAgent(agent)?.model,
     runTokens, apiUrl: `http://${config.host === "0.0.0.0" || config.host === "::" ? "127.0.0.1" : config.host}:${config.port}`, teamRoster: () => team.list(),
     // Search over every agent's sessions (docs/sessions.md#search).
-    index: new SessionIndex(store.db),
+    index: sessionIndex,
     // Chat cards read and act on their app as the operator (docs/chat-cards.md).
     cardCall: async (app, capability, body) => {
       const r = await bus.call(SPACE_APP, app, capability, { body, contentType: "application/json", accept: "application/json" });
@@ -844,12 +845,48 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
     pr: (id) => worktreePrs.view(id),
   });
+  // Usage and status of the Develop page (docs/develop.md#usage-and-status): a ledger row per Developer turn, the
+  // Space's budget before one starts, the limit windows, notifications with the session as reply target, a model title.
+  const developStore = new DevelopStore(store.db);
+  const PRICE_VENDOR: Record<string, string> = { "claude-code": "anthropic", "codex-cli": "openai", "deepseek-harness": "deepseek" };
+  const developStatus = new DevelopStatus({
+    store: developStore,
+    status: new DevelopStatusStore(store.db),
+    runs: agentRuns,
+    ledger: (row) => void modelStore.add(row),
+    budget: () => {
+      const refused = model.overBudget(SPACE_APP);
+      return refused ? { message: refused.message, resetsAt: refused.budget.resetsAt } : undefined;
+    },
+    price: (runtime, name) => {
+      const vendor = PRICE_VENDOR[runtimes.get(runtime)?.kind ?? ""];
+      return vendor ? activePrices().forVendor(vendor, name)?.price : undefined;
+    },
+    rest: (runtime) => runtimeHealth.resting("", runtime),
+    notify: async (n) => {
+      await notify.send(SPACE_APP, { level: n.level, title: n.title, text: n.text, url: n.url, key: n.key, windowMs: 1, reply: { kind: "develop", session: n.session } }, { internal: true });
+    },
+    // A basic-tier call, slim: the Space's budget refuses it like any call of the Space's that runs on its own.
+    title: async (message) => {
+      const system = "You name a coding session from its first message. Answer with the title only: at most 8 words, in the message's language, no quotes, no period.";
+      const call = { prompt: message.slice(0, 4000), system, model: "basic", mode: "slim" as const, tag: DEVELOP_TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 };
+      const refused = model.overBudget(SPACE_APP);
+      if (refused) {
+        model.recordRefused(SPACE_APP, { tag: call.tag, model: call.model, mode: call.mode, promptChars: call.prompt.length }, refused);
+        return undefined;
+      }
+      const r = await model.run(SPACE_APP, call).catch(() => undefined);
+      return r?.outcome.ok ? r.outcome.text : undefined;
+    },
+    panelBase: config.router.panelHost ? `https://${config.router.panelHost}` : "",
+  });
   // A session made on a new worktree works in the worktree's copy of the project's directory (a project may be a sub-directory of its repository).
   // --- B3 panels: changes, files and the pull request of a Develop session, and the snapshot before each turn (docs/develop.md#panels).
   const developPanels = new PanelService({ db: store.db, session: (id) => develop!.session(id), worktree: (id) => worktrees.get(id), prs: { view: (id) => worktreePrs.view(id), refresh: (id) => worktreePrs.refresh(id) } });
   // --- end B3 panels
   develop = new DevelopService({
-    store: new DevelopStore(store.db),
+    store: developStore,
+    hooks: developStatus,
     runs: agentRuns,
     turns: { before: (s) => developPanels.beforeTurn(s), started: (id, runId) => void developPanels.turnStarted(id, runId) },
     worktrees: {
@@ -859,6 +896,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         return { id: worktree.id, path: join(worktree.path, relative(main, repo)), branch: worktree.branch };
       },
       get: (id) => worktrees.get(id),
+      restore: (id) => worktrees.restore(id),
     },
   });
   // Their pull requests (docs/worktrees.md#pull-requests): gh on a timer; failing checks and review comments sent to the topic on request.
@@ -1004,7 +1042,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         runNow: (id) => scheduler.runNow(id),
         apps: () => scheduler.apps().filter((app) => store.findTask(app, BACKUP_TASK)?.orphaned === false),
       })],
-      ["app", createNotifyRoutes({ notify, store: notifyStore, token: config.apiToken, appForToken: (t) => storage.appForToken(t), replies: { topic: topicReplyPort(orders, ordersStore), session: sessionReplyPort({ chat: chatRoute, runs: agentRuns }) }, publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }) })],
+      ["app", createNotifyRoutes({ notify, store: notifyStore, token: config.apiToken, appForToken: (t) => storage.appForToken(t), replies: { topic: topicReplyPort(orders, ordersStore), session: sessionReplyPort({ chat: chatRoute, runs: agentRuns }), develop: developReplyPort({ chat: chatRoute, runs: agentRuns, service: develop! }) }, publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }) })],
       ["owner", createInventoryRoutes({
         health: runtimeHealth,
         runtimes,
@@ -1121,7 +1159,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: `tail -n {lines} {follow} '${join(ws.logs, "space.log").replace(/'/g, `'\\''`)}'` } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
       ["owner", createServiceRoutes({ supervisor, hasService: (app) => { const e = registry.get(app); return e ? Boolean(e.manifest.service) : undefined; }, manifest: (app) => registry.get(app)?.manifest })],
       ["owner", agentRoutes],
-      ["owner", createDevelopRoutes({ service: develop!, callerApp, /* composer (part B2): */ runtimes: () => Object.fromEntries(runtimes.list().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])) })],
+      ["owner", createDevelopRoutes({ service: develop!, callerApp, /* composer (part B2): */ runtimes: () => Object.fromEntries(runtimes.list().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])), status: developStatus,
+        // Search in the Developer's sessions only (docs/sessions.md#search), through the agents' route in process.
+        search: async (q, limit) => (sessionIndex.available ? sessionIndex.search(q, { agent: "space/developer", limit }) : []) })],
       ["owner", createDevelopPanelRoutes({ panels: developPanels, callerApp })],
       // The agents' memory, for Settings › Memory and `space memory` (docs/app-spec.md#memory).
       ["owner", createMemoryRoutes({ ws, registry, builtinShared: Object.entries(BUILTIN_MEMORY).filter(([, m]) => m === "shared").map(([name]) => `${SPACE_APP}/${name}`) })],
