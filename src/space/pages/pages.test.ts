@@ -339,7 +339,7 @@ describe("admin side", () => {
 describe("origin", () => {
   test("from the environment, only what is there", () => {
     expect(originFromEnv({ CODEX_THREAD_ID: "01a2111c-096b" }, "/w", "page")).toEqual({ cwd: "/w", source: resolvePath("/w", "page"), codexThread: "01a2111c-096b" });
-    expect(originFromEnv({ CLAUDE_CODE_SESSION_ID: "c1d2e3f4-aa", SPACE_AGENT_ID: "notes/writer" }, "/w", "/abs/x.html")).toEqual({ cwd: "/w", source: "/abs/x.html", claudeSession: "c1d2e3f4-aa", spaceAgent: "notes/writer" });
+    expect(originFromEnv({ CLAUDE_CODE_SESSION_ID: "c1d2e3f4-aa", SPACE_AGENT_ID: "notes/writer" }, "/w", "/abs/x.html")).toEqual({ cwd: "/w", source: resolvePath("/w", "/abs/x.html"), claudeSession: "c1d2e3f4-aa", spaceAgent: "notes/writer" });
   });
   test("cleaned: bad ids and unknown fields dropped", () => {
     expect(cleanOrigin('{"claudeSession":"../etc","codexThread":"good-thread-1","spaceAgent":"Bad Agent","x":1}')).toEqual({ codexThread: "good-thread-1" });
