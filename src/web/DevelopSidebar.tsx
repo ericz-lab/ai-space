@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { type ModelChoice, relTime } from "./api.ts";
 import { Glyph } from "./ChatToolRow.tsx";
 import { type DirListing, type LimitView, PERMISSIONS, type Permission, type ProjectView, type RuntimeFeatures, type SessionView, addProject, createSession, listDirs } from "./develop-api.ts";
-import { type SessionChoice, choiceBody, choiceKey, decodeChoice, encodeChoice, fitChoice, modelGroups, runtimeOf } from "./develop-new-session.ts";
+import { type SessionChoice, type Where, choiceBody, choiceKey, decodeChoice, encodeChoice, fitChoice, modelGroups, runtimeOf } from "./develop-new-session.ts";
 import { PERMISSION_KEYS, STATE_GLYPH, STATE_KEYS, crumbs, showsUnread, sidebarGroups, whereOf } from "./develop-rules.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { reasonKey } from "./model-choices.tsx";
@@ -17,7 +17,8 @@ import { Dialog } from "./Window.tsx";
  * The Develop page's left column (docs/develop.md#the-page): pinned sessions, then each project with
  * its sessions, newest first. A row shows the session's state, its title (bold while unread) and its
  * branch; its menu renames, pins and archives it. "Add project" opens the directory picker; a
- * project's "New session" makes one on its checkout or a new worktree. On a phone it is a drawer.
+ * project's "New session" makes one on its checkout or a new worktree; the New session row at the top
+ makes one in the project kept from last time, its chooser beside it. On a phone it is a drawer.
  */
 
 type Patch = { title?: string; pinned?: boolean; archived?: boolean };
@@ -131,7 +132,27 @@ function SessionRow({ s, openId, onOpen, onPatch, onRename, onPoints }: { s: Ses
   );
 }
 
-export default function DevelopSidebar({ projects, sessions, openId, archived, onArchived, onOpen, onPatch, onProject, onRemoveProject, onNewSession, onAddProject, limits = [], onOpenAt, onRestorePoints }: {
+/**
+ * New session in the project kept from last time (docs/develop.md#the-page): the button, and beside it
+ * the project as a small chooser, one click to change; the sidebar's top and the empty page show it.
+ */
+export function NewSessionStart({ projects, start, onPick, onNew }: { projects: ProjectView[]; start: ProjectView | null; onPick: (id: number) => void; onNew: (p: ProjectView) => void }) {
+  const { t } = useLang();
+  const usable = projects.filter((p) => !p.missing);
+  if (!start || usable.length === 0) return null;
+  return (
+    <div className="develop-start">
+      <button type="button" className="btn2 sm primary develop-start-new" aria-label={t("develop.newSessionIn", { name: start.name })} onClick={() => onNew(start)}>
+        <Glyph name="plus" size={12} /> {t("develop.newSession")}
+      </button>
+      <select className="setselect develop-start-project" value={start.id} title={start.path} aria-label={t("develop.startProject")} onChange={(e) => onPick(Number(e.target.value))}>
+        {usable.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select>
+    </div>
+  );
+}
+
+export default function DevelopSidebar({ projects, sessions, openId, archived, onArchived, onOpen, onPatch, onProject, onRemoveProject, onNewSession, onAddProject, limits = [], onOpenAt, onRestorePoints, start = null, onStart }: {
   projects: ProjectView[] | null;
   sessions: SessionView[];
   openId: number | null;
@@ -148,6 +169,9 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
   onOpenAt?: (id: number, seq: number | null) => void;
   /** C1 rewind: open a session's Restore points. */
   onRestorePoints?: (id: number) => void;
+  /** The project New session starts in, and picking another (`NewSessionStart`). */
+  start?: ProjectView | null;
+  onStart?: (id: number) => void;
 }) {
   const { t } = useLang();
   const [renaming, setRenaming] = useState<Rename | null>(null);
@@ -161,6 +185,7 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
         <h2>{t("develop.title")}</h2>
         <button type="button" className="btn2 sm" onClick={onAddProject}><Glyph name="plus" size={12} /> {t("develop.addProject")}</button>
       </div>
+      {onStart && <NewSessionStart projects={projects} start={start} onPick={onStart} onNew={onNewSession} />}
       <div className="develop-side-tools">
         <SessionSearch archived={archived} onOpen={(id, seq) => (onOpenAt ? onOpenAt(id, seq) : onOpen(id))} />
         <NeedsYouFilter count={waiting} filter={filter} onFilter={setFilter} />
@@ -299,7 +324,8 @@ export function DirectoryPicker({ onAdded, onCancel }: { onAdded: (p: ProjectVie
 
 const EFFORT_KEY: Record<string, Key> = { low: "orders.effort.low", medium: "orders.effort.medium", high: "orders.effort.high", xhigh: "orders.effort.xhigh", max: "orders.effort.max" };
 
-const stored = {
+/** This browser's `localStorage`, where storage refused reads nothing and keeps nothing. */
+export const stored = {
   get: (key: string) => {
     try {
       return localStorage.getItem(key);
@@ -318,8 +344,9 @@ const stored = {
 
 /**
  * A new session on a project: on its checkout, or on a new worktree with a branch of its own; then
- * the model, with effort and permission under More: the composer's choices and defaults, the last
- * ones remembered per project (docs/develop.md#the-page).
+ * the model, with effort and permission under More: the composer's choices and defaults. The last
+ * where, model, effort and permission are remembered per project (docs/develop.md#the-page), so
+ * Start, focused, is all a session made as last time needs.
  */
 export function NewSession({ project, onMade, onCancel, models = [], defaultModel = "", runtimes }: {
   project: ProjectView;
@@ -333,13 +360,14 @@ export function NewSession({ project, onMade, onCancel, models = [], defaultMode
   runtimes?: Record<string, RuntimeFeatures>;
 }) {
   const { t } = useLang();
-  const [mode, setMode] = useState<"checkout" | "worktree">("checkout");
   const [branch, setBranch] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [choice, setChoice] = useState<SessionChoice>(() => decodeChoice(stored.get(choiceKey(project.id)), models));
   const features = runtimes?.[runtimeOf(choice.model, models, defaultModel)];
   const sent = fitChoice(choice, features);
+  const mode = choice.where;
+  const setMode = (where: Where) => setChoice({ ...choice, where });
   const make = async () => {
     setBusy(true);
     setErr("");
@@ -416,7 +444,8 @@ export function NewSession({ project, onMade, onCancel, models = [], defaultMode
       {err && <p className="develop-err" role="alert">{err}</p>}
       <div className="actions">
         <button type="button" className="btn2" data-cancel="" onClick={onCancel} disabled={busy}>{t("common.cancel")}</button>
-        <button type="button" className="btn2 primary" onClick={() => void make()} disabled={busy}>{t("develop.start")}</button>
+        {/* Everything is preselected from last time: Start takes the focus, Enter starts. */}
+        <button type="button" className="btn2 primary" autoFocus onClick={() => void make()} disabled={busy}>{t("develop.start")}</button>
       </div>
     </Dialog>
   );

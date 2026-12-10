@@ -3739,6 +3739,11 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-side { flex: 0 0 280px; min-width: 0; min-height: 0; display: flex; flex-direction: column; box-sizing: border-box; border-right: 1px solid var(--hairline); background: var(--panel); }
 .develop-side-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 52px; padding: 8px 10px 8px 16px; box-sizing: border-box; border-bottom: 1px solid var(--hairline); }
 .develop-side-head h2 { margin: 0; font-size: 15px; font-weight: 650; }
+/* New session in the project kept from last time, the project a chooser beside it (the sidebar's top, the empty page) */
+.develop-start { flex: none; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 8px 8px 0; }
+.develop-start-new { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+.develop-start-project { flex: 0 1 auto; min-width: 0; height: var(--ctl-s); border-color: var(--hairline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.develop-empty .develop-start { justify-content: center; padding: 4px 0 0; }
 .develop-side-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 8px 12px; }
 .develop-side-empty { padding: 12px 8px; }
 .develop-group { margin-top: 10px; }

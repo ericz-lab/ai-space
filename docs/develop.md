@@ -140,8 +140,17 @@ to open a session ([panel.md](panel.md#panel-links)). Three regions:
   name), then the model ("Default · <runtime>" or one of the composer's choices, grouped by
   runtime, an unavailable one shown disabled with why), and under a collapsed **More** the effort
   and permission (the composer's options and defaults; no effort for a runtime that takes none,
-  plan disabled for one without it). The choice is kept per project in this browser
-  (`develop.newSession.<id>`) and offered next time; the composer keeps its own pickers.
+  plan disabled for one without it). The choice, where included (not the branch name), is kept
+  per project in this browser (`develop.newSession.<id>`) and preselected next time; Start has the
+  focus, so Enter makes a session as last time. The composer keeps its own pickers.
+- **Chosen once, remembered** (as Claude Code and Codex keep their folder): the sidebar's top row,
+  and the page with no session open, have **New session** with the project it starts in beside it
+  as a small chooser (its path on hover), one click to change. That project is the one picked
+  there or the last one a session was made in (`develop.lastProject` in this browser); when it is
+  gone or its folder missing, the project of the session active last, else the first project
+  whose folder is there. The page also keeps the session open last (`develop.lastSession`) and,
+  shown again with none open (a reload, a new tab), opens it while the list has it; a
+  `#develop=<id>` link wins. Rules in `develop-new-session.ts`.
 - **An archived session open in the middle** says "Archived" in its head, and in place of the
   message box a bar says the session is archived with **Unarchive to continue**. The page keeps an
   open session the list leaves out (archived while "Show archived" is off) by reading it alone.
