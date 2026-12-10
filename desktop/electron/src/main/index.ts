@@ -18,7 +18,7 @@ import { type Key, pickLang, t as translate, type Vars } from "../shared/i18n.ts
 import { totalUnread } from "../shared/notifications.ts";
 import { buildMenu, type MenuSpec } from "../shared/menu.ts";
 import { parseQuickChatSettings } from "../shared/quick-chat.ts";
-import { builtinOf, builtinPage, type OpenAction, openEntry, type PanelPage, pageFragment, pageTabId, panelUrl, routeUrl, tabFragment } from "../shared/open.ts";
+import { type BuiltinPage, builtinOf, builtinPage, type OpenAction, openEntry, PAGE_WORDS, type PanelPage, pageFragment, pageTabId, panelUrl, reportedPage, routeUrl, tabFragment } from "../shared/open.ts";
 import { type Key as PageKey, translate as pageWords } from "../../../../src/web/messages.ts";
 import { CLIENT_PAGE_KEY, CLIENT_SECTIONS, type ClientSection, isClientSection, SETTINGS_TAB, settingsPlace, settingsRoute, tabSection } from "../shared/client-settings.ts";
 import { FILES, nativeDirs, userDataDirs } from "../shared/paths.ts";
@@ -414,11 +414,11 @@ function perform(a: OpenAction, connId = selected): void {
 
 /** A built-in's name in the bar, in the client's language (a chat page's becomes its agent's once loaded). */
 function pageTitle(page: PanelPage): string {
-  return page === "chat" ? t("chat") : page === "store" ? t("appStore") : page === "orders" ? t("ordersTitle") : t(page);
+  return t(PAGE_WORDS[page]);
 }
 
 /** A built-in's icon, the Space's (its icon pack's, else the panel's own picture of it); a chat's is a speech bubble. */
-function pageIcon(sp: Space, page: PanelPage): string {
+function pageIcon(sp: Space, page: string): string {
   return page === "chat" ? "💬" : (sp.monitor.builtinIcons[page] ?? `/${page}.svg`);
 }
 
@@ -837,8 +837,8 @@ ipc.handle("pages.report", (_e, conn, pages, front, doc) => {
   const titles = new Map(list.map((p) => [p.id, p]));
   views.setPages(sp.conn.id, list, (id) => {
     const p = titles.get(id);
-    const page = (id.startsWith("chat:") ? "chat" : id.slice("builtin:".length)) as PanelPage;
-    return { title: page === "chat" ? p?.title || pageTitle("chat") : pageTitle(page), icon: pageIcon(sp, page), url: p?.href ? new URL(p.href, sp.conn.url).href : "" };
+    const { page, title } = reportedPage(id, p?.title, pageTitle);
+    return { title, icon: pageIcon(sp, page), url: p?.href ? new URL(p.href, sp.conn.url).href : "" };
   });
   if (pagesSaid.get(key) === said) return;
   pagesSaid.set(key, said);
@@ -1355,7 +1355,8 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
     const others = () => new Set(BrowserWindow.getAllWindows().filter((w) => w !== win && !w.isDestroyed()).map((w) => w.id));
     const before = others();
     const stray = () => [...others()].filter((id) => !before.has(id)).length;
-    const builtins = ["settings", "inbox", "shortcuts", "terminal", "store", "orders"] as const;
+    // Every built-in the panel has (`BUILTIN_PAGES`); Orders, on screen 2, last.
+    const builtins = ["settings", "inbox", "shortcuts", "terminal", "store", "develop", "pages", "desktop", "orders"] as const satisfies readonly BuiltinPage[];
     // The panel's words in the language the flow runs in (src/web/messages.ts): every piece of one, around its {vars}, on the page.
     const says = (key: PageKey) =>
       `[${pageWords(lang(), key)
@@ -1372,6 +1373,10 @@ async function drive(name: string): Promise<{ ok: boolean; detail: string }> {
       terminal: says("term.idleAfter"),
       store: says("catalog.none"),
       orders: says("orders.empty"),
+      // The fake Space has no projects, pages or machines: their window shown is the page.
+      develop: `[...document.querySelectorAll('.develop')].some((e) => e.offsetParent !== null)`,
+      pages: `[...document.querySelectorAll('.pages-win')].some((e) => e.offsetParent !== null)`,
+      desktop: `[...document.querySelectorAll('.desk')].some((e) => e.offsetParent !== null)`,
       chat: `document.body.innerText.includes('Tidy up last week')`,
     };
     const out: string[] = [];
