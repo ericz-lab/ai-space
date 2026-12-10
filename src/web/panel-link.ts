@@ -20,7 +20,8 @@ export type PanelLink =
   | { open: "settings"; section?: string }
   | { open: "inbox" | "terminal" | "desktop" | "shortcuts" | "store" | "pages" };
 
-const WINDOWS = ["inbox", "terminal", "desktop", "settings", "shortcuts", "store", "orders", "develop", "pages"] as const;
+/** The windows a link or a page names; a desktop client keeps the same list (desktop/electron/src/shared/open.ts `BUILTIN_PAGES`, its test compares). */
+export const WINDOWS = ["inbox", "terminal", "desktop", "settings", "shortcuts", "store", "orders", "develop", "pages"] as const;
 
 /**
  * A built-in tile's own page (docs/panel.md#built-in-pages): `/?page=<name>` shows that window

@@ -68,6 +68,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Screen, seedScreens } from "../../../src/web/screens.ts";
+import { BUILTIN_PAGES } from "../src/shared/open.ts";
 import { type FakeFiles, spaceFileRoute, startFiles } from "./fake-files.ts";
 import { newVoiceState, type VoiceState, voiceRoute, voiceSocket, type WsData } from "./fake-voice.ts";
 
@@ -227,7 +228,7 @@ export const FIXTURE = {
       kind: "items",
       size: "medium",
       ok: true,
-      items: ["settings", "inbox", "shortcuts", "terminal", "store", "orders"].map((b, i) => ({ text: `Go to ${b}`, url: `/?page=${b}`, time: iso((i + 1) * 600_000) })),
+      items: BUILTIN_PAGES.map((b, i) => ({ text: `Go to ${b}`, url: `/?page=${b}`, time: iso((i + 1) * 600_000) })),
     },
   ],
 };

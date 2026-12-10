@@ -18,7 +18,7 @@ The window is the web panel (`src/web`), with a bar above it.
   (`src/web/main.tsx` and `styles.css`, unchanged) and shows it for the Space on show: its
   screens with edge navigation, the library, the command box, tiles, widgets, the floating chat
   and the windows its links open, its themes and its words; its built-in pages (Settings, Inbox,
-  Shortcuts, Terminal, App Store, Orders) open as tabs ([The panel's own pages](#the-panels-own-pages)). The client draws no launcher of its
+  Shortcuts, Terminal, App Store, Orders, Develop, W-Pages, Remote Desktop) open as tabs ([The panel's own pages](#the-panels-own-pages)). The client draws no launcher of its
   own; the library is the page left of home, and the bar's Panel tab brings the screens back
   ([The Library and the Panel](#the-library-and-the-panel)).
 - **The bar** is what a browser tab does not have:
@@ -143,7 +143,7 @@ in (`src/shared/open.ts` `panelUrl`, `routeUrl`, `openEntry`, `builtinPage`):
 
 | the address (on the Space's origin) | in a browser | in the client |
 | --- | --- | --- |
-| a built-in's page, `/?page=settings` (also `inbox`, `shortcuts`, `terminal`, `store`, `orders`) | a new tab of that page | that built-in's tab |
+| a built-in's page, `/?page=settings` (also `inbox`, `shortcuts`, `terminal`, `store`, `orders`, `develop`, `pages`, `desktop`: every window of `src/web/panel-link.ts` `WINDOWS`, which `src/shared/open.ts` `BUILTIN_PAGES` repeats and its test compares) | a new tab of that page | that built-in's tab |
 | a chat page, `/?page=chat&agent=…&session=…` (the floating chat's "Open in a new tab", Orders' Open in chat, the tray's running turn, Quick Chat's link) | a new tab of that page | that agent's chat tab, on that conversation |
 | a link into the panel, `/#order=12` (an Orders notification), `/#inbox`, `/#chat=…` | the launcher, with that window over it | the panel, which reads the fragment; `#orders=<topic>` (an Orders notification without an order) becomes `#orders`, the Orders window with no topic opened |
 | the page itself, `/` or `/index.html` | the launcher | the panel |
@@ -186,8 +186,10 @@ mode, socket shim and proxy, since it is the same document. It is never the Spac
 - **One per built-in per Space** (`builtin:<name>`; a chat's is one per agent, `chat:<agent>`).
   Opened again, it comes to the front as it is; only an address that says more (a shortcut to run,
   another conversation) mounts it afresh on that address, and a Settings section moves it there.
-- **Its name and icon** are the built-in's (the client's words, the Space's `builtinIcons` or
-  `/<name>.svg`; 💬 and the agent's name, as the panel reports it, for a chat).
+- **Its name and icon** are the built-in's (the client's words, `src/shared/open.ts` `PAGE_WORDS`,
+  the Space's `builtinIcons` or `/<name>.svg`; 💬 and the agent's name, as the panel reports it, for
+  a chat). A built-in the panel reports that this client does not know yet (a newer Space) keeps the
+  name the panel reported (`reportedPage`): it still gets its tab, and the report is never dropped.
 - **Back and Forward** are off. **Reload** mounts that page afresh (`#page-reload=<id>`), not the
   panel; **Open in Browser** opens the Space's `/?page=…`.
 - **Its links** are the panel's own: an app's link is an app's tab, a link into the panel

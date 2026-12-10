@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { Entry } from "../core/catalogue.ts";
-import { builtinOf, builtinPage, BUILTIN_PAGES, chatPath, isSpaceUrl, type OpenAction, openEntry, openLink, pageFragment, pageTabId, tabFragment, panelAddress, panelUrl, routeUrl } from "./open.ts";
+import { WINDOWS } from "../../../../src/web/panel-link.ts";
+import { t } from "./i18n.ts";
+import { builtinOf, builtinPage, BUILTIN_PAGES, chatPath, isSpaceUrl, type OpenAction, openEntry, openLink, PAGE_WORDS, pageFragment, pageTabId, reportedPage, tabFragment, panelAddress, panelUrl, routeUrl } from "./open.ts";
 
 
 describe("apps and agents", () => {
@@ -106,5 +108,40 @@ describe("a page's tab", () => {
   test("a page tab brought to the front as it is", () => {
     expect(tabFragment("builtin:inbox")).toBe("page=inbox");
     expect(tabFragment("chat:notes/writer")).toBe("page=chat&agent=notes%2Fwriter");
+  });
+});
+
+describe("the built-ins the panel has", () => {
+  test("the client knows every page of the panel, and none it lacks (src/web/panel-link.ts `WINDOWS`)", () => {
+    expect([...BUILTIN_PAGES].sort()).toEqual([...WINDOWS].sort());
+  });
+  test("each has its name in the bar in both languages", () => {
+    for (const lang of ["en", "zh"] as const)
+      for (const b of [...BUILTIN_PAGES, "chat"] as const) {
+        const word = t(lang, PAGE_WORDS[b]);
+        expect(word.length).toBeGreaterThan(0);
+        expect(word).not.toBe(PAGE_WORDS[b]);
+      }
+  });
+  test("each opens as its page from every way in", () => {
+    for (const b of BUILTIN_PAGES) {
+      expect(builtinOf(`builtin:${b}`)).toBe(b);
+      expect(panelUrl(`https://space.example/?page=${b}`, "https://space.example/")).toEqual(builtinPage(b));
+    }
+  });
+});
+
+describe("a page the panel reports open", () => {
+  const word = (p: string) => `<${p}>`;
+  test("a built-in the client knows is named in its own words", () => {
+    for (const b of BUILTIN_PAGES) expect(reportedPage(`builtin:${b}`, "Whatever", word)).toEqual({ page: b, title: `<${b}>` });
+  });
+  test("a chat is named after its agent, as the panel says", () => {
+    expect(reportedPage("chat:notes/writer", "Writer", word)).toEqual({ page: "chat", title: "Writer" });
+    expect(reportedPage("chat:notes/writer", "", word)).toEqual({ page: "chat", title: "<chat>" });
+  });
+  test("a built-in newer than the client keeps the panel's name, never failing the report", () => {
+    expect(reportedPage("builtin:gallery", "Gallery", word)).toEqual({ page: "gallery", title: "Gallery" });
+    expect(reportedPage("builtin:gallery", undefined, word)).toEqual({ page: "gallery", title: "gallery" });
   });
 });
