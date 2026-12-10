@@ -7,7 +7,8 @@ import { isRunning, sessionPath, whereOf } from "./develop-rules.ts";
 import DevelopComposer from "./DevelopComposer.tsx";
 import DevelopConversation from "./DevelopConversation.tsx";
 import DevelopPanels, { type PanelTab, usePanelsApi } from "./DevelopPanels.tsx";
-import DevelopSidebar, { DirectoryPicker, NewSession } from "./DevelopSidebar.tsx";
+import DevelopSidebar, { DirectoryPicker, NewSession, NewSessionStart, stored } from "./DevelopSidebar.tsx";
+import { LAST_PROJECT_KEY, LAST_SESSION_KEY, reopenSession, startProject, storedId } from "./develop-new-session.ts";
 import { useLang } from "./i18n.ts";
 import { needsYou, withCount } from "./develop-status.ts";
 import { SessionNotice, revealMessage } from "./DevelopStatus.tsx";
@@ -66,6 +67,9 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   const [runtimes, setRuntimes] = useState<Record<string, RuntimeFeatures> | undefined>(undefined);
   const [lone, setLone] = useState<SessionView | null>(null);
   const loads = useRef(0);
+  // Kept in this browser (docs/develop.md#the-page): the project New session starts in, and the session open last, reopened once.
+  const [startId, setStartId] = useState<number | null>(() => storedId(stored.get(LAST_PROJECT_KEY)));
+  const reopened = useRef(false);
   // --- B3 panels: what the other regions may ask of the panels (openChanges, openFile, runInTerminal; DevelopPanels.tsx `PanelsApi`).
   const { api: panelsApi, request: panelRequest } = usePanelsApi((next) => {
     setPanels(true);
@@ -116,6 +120,21 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
     };
   }, [openId, sessions, projects]);
   const session = sessions.find((s) => s.id === openId) ?? (lone?.id === openId ? lone : null);
+  // The page shown with no session open goes back to the one open last, once, when the list first arrives.
+  useEffect(() => {
+    if (reopened.current || !projects) return;
+    reopened.current = true;
+    const id = openId === null ? reopenSession(sessions, storedId(stored.get(LAST_SESSION_KEY))) : null;
+    if (id !== null) setOpenId(id);
+  }, [projects]);
+  useEffect(() => {
+    if (openId !== null) stored.set(LAST_SESSION_KEY, String(openId));
+  }, [openId]);
+  const start = projects ? startProject(projects, sessions, startId) : null;
+  const pickStart = (id: number) => {
+    setStartId(id);
+    stored.set(LAST_PROJECT_KEY, String(id));
+  };
   // develop/fix-ui: the phone's drawer takes the focus while open (the page behind it is inert) and gives it back to its button.
   const body = useRef<HTMLDivElement>(null);
   const drawerWas = useRef(false);
@@ -241,6 +260,8 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
           limits={limits}
           onOpenAt={(id, seq) => (openSession(id), setHit(seq === null ? null : { id, seq }))}
           onRestorePoints={(id) => (openSession(id), setPointsOf(id))}
+          start={start}
+          onStart={pickStart}
         />
         {drawer && <button type="button" className="develop-scrim" aria-label={t("develop.closeDrawer")} onClick={() => setDrawer(false)} />}
         <main className={`develop-main${cliMode ? " cli-mode" : ""}`} inert={drawer || undefined}>
@@ -331,13 +352,16 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
               )}
             </>
           ) : (
-            <EmptyState className="develop-empty" title={t(projects?.length ? "develop.pick" : "develop.welcome")} hint={t(projects?.length ? "develop.pickHint" : "develop.welcomeHint")} action={projects?.length ? undefined : { label: t("develop.addProject"), onClick: () => setPicking(true) }} />
+            <div className="develop-empty">
+              <EmptyState title={t(projects?.length ? "develop.pick" : "develop.welcome")} hint={t(projects?.length ? "develop.pickHint" : "develop.welcomeHint")} action={projects?.length ? undefined : { label: t("develop.addProject"), onClick: () => setPicking(true) }} />
+              {projects && <NewSessionStart projects={projects} start={start} onPick={pickStart} onNew={setMaking} />}
+            </div>
           )}
         </main>
         {panels && <DevelopPanels session={session} tab={tab} onTab={setTab} onClose={() => setPanels(false)} request={panelRequest} api={panelsApi} onSend={(message) => send({ message, images: [] })} />}
       </div>
       {picking && <DirectoryPicker onCancel={() => setPicking(false)} onAdded={(p) => (setPicking(false), setMaking(p), void reload())} />}
-      {making && <NewSession project={making} models={developer?.modelOptions ?? []} defaultModel={developer?.runtime ?? ""} runtimes={runtimes} onCancel={() => setMaking(null)} onMade={(s) => (setMaking(null), openSession(s.id), void reload())} />}
+      {making && <NewSession project={making} models={developer?.modelOptions ?? []} defaultModel={developer?.runtime ?? ""} runtimes={runtimes} onCancel={() => setMaking(null)} onMade={(s) => (setMaking(null), pickStart(s.projectId), openSession(s.id), void reload())} />}
       <StatusAnnouncer sessions={projects ? sessions : null} openId={openId} />
       {confirm.dialog}
       {session && rewinding && <RewindDialog session={session} turn={rewinding} onClose={() => setRewinding(null)} onDone={rewound} />}
