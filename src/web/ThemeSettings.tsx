@@ -5,6 +5,7 @@ import {
   type Mode,
   type Overrides,
   type ThemePreferences,
+  type WidgetStyle,
   MAX_IMPORT_BYTES,
   NUMBER_BOUNDS,
   PRESETS,
@@ -13,16 +14,18 @@ import {
   exportPreferences,
   hasOverrides,
   importPreferences,
+  isWidgetStyle,
   previewAppearance,
   samePreferences,
   saveAppearance,
   toHex,
   useAppearance,
+  WIDGET_STYLES,
 } from "./theme.ts";
 
 /**
- * The appearance rows of the settings (docs/panel.md#appearance). The mode is saved at once, like
- * the dark switch it replaces; the theme and the adjustments are edited as a draft that the page
+ * The appearance rows of the settings (docs/panel.md#appearance). The mode and the widget style are
+ * saved at once, the mode like the dark switch it replaces; the theme and the adjustments are edited as a draft that the page
  * previews live, then saved or cancelled. Adjustments belong to the scheme on screen, so light and
  * dark keep their own. Unsaved edits are dropped when the settings close.
  */
@@ -33,6 +36,7 @@ const MODES: { mode: Mode; key: Key }[] = [
   { mode: "dark", key: "appearance.dark" },
 ];
 const presetKey = (id: string) => `preset.${id}` as Key;
+const WIDGET_STYLE_KEY: Record<WidgetStyle, Key> = { color: "appearance.widgetColor", mono: "appearance.widgetMono" };
 
 export default function ThemeSettings() {
   const { t } = useLang();
@@ -68,6 +72,11 @@ export default function ThemeSettings() {
   const pickMode = (mode: Mode) => {
     save({ ...a.saved, mode });
     if (a.draft) previewAppearance({ ...a.draft, mode });
+  };
+  // The widget style too, and as the mode, an open draft takes it.
+  const pickWidgetStyle = (widgetStyle: WidgetStyle) => {
+    save({ ...a.saved, widgetStyle });
+    if (a.draft) previewAppearance({ ...a.draft, widgetStyle });
   };
   const pickPreset = (id: string, keep: boolean) => {
     setPendingPreset(null);
@@ -128,7 +137,7 @@ export default function ThemeSettings() {
       {a.problem && (
         <div className="setnote err setline" role="alert">
           <span>{t("appearance.unreadable", { error: issueText(a.problem.issues) })}</span>
-          <button className="btn2" onClick={() => save(defaultPreferences(a.saved.mode))}>
+          <button className="btn2" onClick={() => save({ ...defaultPreferences(a.saved.mode), widgetStyle: a.saved.widgetStyle })}>
             {t("appearance.resetNow")}
           </button>
         </div>
@@ -173,6 +182,16 @@ export default function ThemeSettings() {
           </div>
         </div>
       )}
+      <label className="setrow">
+        {t("appearance.widgetStyle")}
+        <select className="setselect" value={a.saved.widgetStyle} onChange={(e) => isWidgetStyle(e.target.value) && pickWidgetStyle(e.target.value)}>
+          {WIDGET_STYLES.map((w) => (
+            <option key={w} value={w}>
+              {t(WIDGET_STYLE_KEY[w])}
+            </option>
+          ))}
+        </select>
+      </label>
       <button className="setrow setlink" aria-expanded={open} onClick={() => setOpen((x) => !x)}>
         {t("appearance.customize")}
         <span className={`setchev${open ? " open" : ""}`}>›</span>
@@ -198,7 +217,7 @@ export default function ThemeSettings() {
             </button>
             <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => void upload(e.target.files?.[0])} />
             <span className="setbtns-gap" />
-            <button className="btn2" onClick={() => edit((p) => Object.assign(p, defaultPreferences(p.mode)))}>
+            <button className="btn2" onClick={() => edit((p) => Object.assign(p, { ...defaultPreferences(p.mode), widgetStyle: p.widgetStyle }))}>
               {t("appearance.reset")}
             </button>
           </div>

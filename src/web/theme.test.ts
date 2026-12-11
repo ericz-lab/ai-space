@@ -11,7 +11,9 @@ import {
   PRESETS,
   backdropOf,
   STORAGE_KEY,
+  WIDGET_STYLE_ATTR,
   accentParam,
+  applyWidgetStyle,
   bootRecord,
   contrastOn,
   defaultPreferences,
@@ -289,7 +291,7 @@ describe("persistence and migration", () => {
     // Saved Aurora, with or without an accent override, stays Aurora.
     const saved = { version: 1, mode: "light", presetId: "aurora", overrides: { light: { accent: "#0ea5e9" }, dark: {} } };
     const kept = loadPreferences(memory({ [STORAGE_KEY]: JSON.stringify(saved) })).prefs;
-    expect(kept).toEqual(saved as typeof kept);
+    expect(kept).toEqual({ ...saved, widgetStyle: "color" } as typeof kept);
     expect(resolveTokens(kept, "light").background).toBe(DEFAULT_THEME.light.background);
     // Stored data that names no preset meant Aurora when it was written.
     expect(loadPreferences(memory({ [STORAGE_KEY]: JSON.stringify({ version: 1, mode: "dark", overrides: { dark: { accent: "#22c55e" } } }) })).prefs.presetId).toBe("aurora");
@@ -357,9 +359,54 @@ describe("first paint with nothing stored", () => {
     return JSON.parse(m![1]!);
   };
   test.each(["index.html", "../../desktop/electron/src/renderer/panel/panel.html"])("%s", (file) => {
-    const { mode: _mode, ...record } = bootRecord(defaultPreferences());
+    // Neither is held: with nothing stored the mode is the system's and the widgets are color, which set nothing.
+    const { mode: _mode, widgetStyle, ...record } = bootRecord(defaultPreferences());
+    expect(widgetStyle).toBe("color");
     expect(first(file)).toEqual(record);
     expect(record.backdrop).toEqual({ light: "window", dark: "window" });
+  });
+});
+
+describe("widget style", () => {
+  const stored = (widgetStyle: unknown) => memory({ [STORAGE_KEY]: JSON.stringify({ version: 1, mode: "dark", presetId: "warm", overrides: { light: {}, dark: {} }, widgetStyle }) });
+
+  test("color by default, also for what earlier versions stored", () => {
+    expect(defaultPreferences().widgetStyle).toBe("color");
+    expect(loadPreferences(memory()).prefs.widgetStyle).toBe("color");
+    expect(loadPreferences(memory({ [STORAGE_KEY]: '{"version":1,"mode":"dark","presetId":"warm","overrides":{"light":{},"dark":{}}}' }))).toEqual({ prefs: { ...defaultPreferences("dark"), presetId: "warm" }, problem: null });
+  });
+
+  test("mono is kept and saved back unchanged", () => {
+    expect(loadPreferences(stored("mono"))).toEqual({ prefs: { ...defaultPreferences("dark"), presetId: "warm", widgetStyle: "mono" }, problem: null });
+    const kv = memory();
+    const prefs = { ...defaultPreferences("light"), widgetStyle: "mono" as const };
+    expect(savePreferences(kv, prefs)).toBe(true);
+    expect(loadPreferences(kv)).toEqual({ prefs, problem: null });
+    expect(bootRecord(prefs).widgetStyle).toBe("mono");
+  });
+
+  test("an unknown value falls back to color, the rest kept, and is reported", () => {
+    for (const bad of ["neon", "", 1, null, { mono: true }]) {
+      const r = loadPreferences(stored(bad));
+      expect(r.prefs).toEqual({ ...defaultPreferences("dark"), presetId: "warm" });
+      expect(r.problem?.issues).toEqual([{ code: "notWidgetStyle", path: "widgetStyle" }]);
+    }
+  });
+
+  test("the applier sets the attribute for mono and clears it for color", () => {
+    const attrs = new Map<string, string>();
+    const root = { setAttribute: (k: string, v: string) => void attrs.set(k, v), removeAttribute: (k: string) => void attrs.delete(k) };
+    applyWidgetStyle(root, "mono");
+    expect(attrs.get(WIDGET_STYLE_ATTR)).toBe("mono");
+    expect(WIDGET_STYLE_ATTR).toBe("data-widget-style");
+    applyWidgetStyle(root, "color");
+    expect(attrs.has(WIDGET_STYLE_ATTR)).toBe(false);
+  });
+
+  // The two inline boot scripts set it from the boot record before the stylesheet's first use.
+  test.each(["index.html", "../../desktop/electron/src/renderer/panel/panel.html"])("%s sets mono before the bundle", async (file) => {
+    const html = await Bun.file(join(import.meta.dir, file)).text();
+    expect(html).toContain(`if (boot.widgetStyle === "mono") root.setAttribute("${WIDGET_STYLE_ATTR}", "mono");`);
   });
 });
 
@@ -368,6 +415,11 @@ describe("import and export", () => {
 
   test("round trip", () => {
     expect(importPreferences(exportPreferences(prefs))).toEqual({ ok: true, prefs });
+    const mono = { ...prefs, widgetStyle: "mono" as const };
+    expect(importPreferences(exportPreferences(mono))).toEqual({ ok: true, prefs: mono });
+    // A file from before the widget style imports as color.
+    const { widgetStyle: _w, ...old } = JSON.parse(exportPreferences(mono));
+    expect(importPreferences(JSON.stringify(old))).toEqual({ ok: true, prefs });
   });
 
   test("refuses the whole file on any problem", () => {
@@ -383,6 +435,7 @@ describe("import and export", () => {
     expect(codes(file({ overrides: { light: { background: "url(https://x/y.png)" } } }))).toEqual(["notColor"]);
     expect(codes(file({ overrides: { dark: { blur: -1 } } }))).toEqual(["notNumber"]);
     expect(codes(file({ presetId: "../../etc" }))).toEqual(["unknownPreset"]);
+    expect(codes(file({ widgetStyle: "neon" }))).toEqual(["notWidgetStyle"]);
     expect(codes(file({ pad: "x".repeat(MAX_IMPORT_BYTES) }))).toEqual(["tooLarge"]);
   });
 });

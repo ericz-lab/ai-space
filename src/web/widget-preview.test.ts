@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { accentVars, previewAccent } from "./widget-preview-app.tsx";
 import { REL_COLOR_MATH_ATTR, REL_COLOR_MATH_TEST } from "./mono-accent.ts";
+import { WIDGET_STYLE_ATTR } from "./theme.ts";
 import { previewFeed, previewOpacity, previewPage, previewStyle, relColorMathScript } from "./widget-preview.tsx";
 
 test("preview defaults to 76 and bounds finite opacity inputs", () => {
@@ -52,14 +53,18 @@ test("the preview's sources: a check finishes a task, the bank call always fails
   expect(a.widget.blocks?.[0]).not.toEqual(b.widget.blocks?.[0]);
 });
 
-test("the preview opens in the mono card style unless asked for the default one", async () => {
+test("the preview opens in the mono card style unless asked for the color one", async () => {
   expect(previewStyle(null)).toBe("mono");
   expect(previewStyle("<b>")).toBe("mono");
-  expect(previewStyle("default")).toBe("default");
-  expect(await previewPage(new URL("http://localhost/"))).toContain('data-widget-style="mono"');
-  const plain = await previewPage(new URL("http://localhost/?style=default"));
-  expect(plain).not.toContain('data-widget-style="mono"');
-  expect(plain).toContain('data-style="default" aria-pressed="true"');
+  expect(previewStyle("color")).toBe("color");
+  // The earlier name of the color style, kept for bookmarked addresses.
+  expect(previewStyle("default")).toBe("color");
+  expect(await previewPage(new URL("http://localhost/"))).toContain(`${WIDGET_STYLE_ATTR}="mono"`);
+  for (const q of ["color", "default"]) {
+    const plain = await previewPage(new URL(`http://localhost/?style=${q}`));
+    expect(plain).not.toContain(`${WIDGET_STYLE_ATTR}="mono"`);
+    expect(plain).toContain('data-style="color" aria-pressed="true"');
+  }
 });
 
 test("the preview paints the picked accent, Aurora's without one, and lists a swatch per preset", async () => {
@@ -76,7 +81,7 @@ test("the preview paints the picked accent, Aurora's without one, and lists a sw
 });
 
 test("the preview tests relative-colour math in <head>, as the panel does, in either card style", async () => {
-  for (const style of ["mono", "default"]) {
+  for (const style of ["mono", "color"]) {
     const html = await previewPage(new URL(`http://localhost/?style=${style}`));
     const head = html.slice(0, html.indexOf('<link rel="stylesheet"'));
     expect(head).toContain(`<script>${relColorMathScript()}</script>`);
