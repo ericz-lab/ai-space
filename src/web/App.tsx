@@ -202,7 +202,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   const pagesLinger = useLinger(panel === "pages");
   const developLinger = useLinger(panel === "develop");
   // The chat opens on the space agent by default; an agent tile switches to that agent.
-  const [chatAgent, setChatAgent] = useState<AgentInfo>({ id: "space/assistant", app: "space", name: "assistant", title: "Space Assistant", i18n: { zh: { title: "空间助手" } }, avatar: "/assistant.svg", appIcon: "✨", runtime: "claude" });
+  const [chatAgent, setChatAgent] = useState<AgentInfo>(SPACE_ASSISTANT);
   const [prefs, setPrefs] = useState<Prefs>(() => {
     try {
       return (JSON.parse(localStorage.getItem("panel-prefs") || "{}") as Prefs) || {};
@@ -386,7 +386,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   const askAssistant = (text: string) => {
     const assistant = agents.find((a) => a.app === "space" && !a.peer);
     if (assistant) setChatAgent(assistant);
-    else setChatAgent((cur) => (cur.app === "space" && !cur.peer ? cur : { id: "space/assistant", app: "space", name: "assistant", title: "Space Assistant", i18n: { zh: { title: "空间助手" } }, avatar: "/assistant.svg", appIcon: "✨", runtime: "claude" }));
+    else setChatAgent((cur) => (cur.app === "space" && !cur.peer ? cur : SPACE_ASSISTANT));
     setAsk((cur) => ({ id: (cur?.id ?? 0) + 1, text }));
     setPanel("chat");
   };
