@@ -1,12 +1,12 @@
 import { isOperator } from "../auth.ts";
 import { bodyFields, boolean, lenient, object, string, unknown } from "../decode.ts";
+import { commentEnvText, editEnvFile, mask } from "../env-file.ts";
 import { type Connection, type Connections, connectionUrl } from "../packages/connections.ts";
-import { mask } from "../setup.ts";
 import { adoptHeadersEnv, adoptTokenEnv } from "./adopt.ts";
 import { ENV_PREFIX, nameToEnv, parseHeaders } from "./config.ts";
 import type { ConnectionPeerState } from "./connection-peers.ts";
 import type { PeerHub } from "./hub.ts";
-import { commentEnvText, editEnvFile, peerEnvKeys } from "./rename.ts";
+import { peerEnvKeys } from "./rename.ts";
 
 /** The peer's answer to the adopt request, read leniently: a field of the wrong type is left out; not an object, nothing. */
 const adoptAnswer = lenient(object({ error: lenient(string), created: lenient(boolean), raised: lenient(boolean), connection: lenient(object({ id: lenient(string) })) }));

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { basename, join, relative } from "node:path";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
-import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryRoutes, sessionReplyPort } from "./space/agents/index.ts";
+import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryRoutes, sessionReplyPort } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
 import { ConnectionPeers, PeerHub, PeerLedgers, PeerStore, createAdoptHandler, createConnectionPeerServe, createMigrateRoutes, createPeerRoutes, createPeerServeHandlers, createPeerServeRoutes, loadPeers, peerMachines, peerRuntimes, renamePeer } from "./space/peers/index.ts";
@@ -20,6 +20,7 @@ import { buildWidget } from "./web/chat-widget/build.ts";
 import { RuntimeRegistry, loadRuntimes } from "./space/runtimes/index.ts";
 import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
 import { chatFeatures } from "./space/runtimes/types.ts";
+import { kindTraits } from "./space/runtimes/kinds.ts";
 import { Bus, BusStore, Consumers, SPACE_BUS_SPEC, capabilityCaller, createBusRoutes, isConsumerKey } from "./space/bus/index.ts";
 import { Pages } from "./space/pages/index.ts";
 import { GOAL_TIMEOUT_MS, GroupService, IssueService, ORDERS_GOAL_TAG, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createIssueRoutes, createOrdersRoutes, topicReplyPort } from "./space/orders/index.ts";
@@ -632,8 +633,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       title: (agent) => {
         const builtin = builtinAgentViews().find((v) => v.id === agent);
         if (builtin) return { en: builtin.title, ...(builtin.i18n?.zh?.title ? { zh: builtin.i18n.zh.title } : {}) };
-        const [app, name] = agent.split("/");
-        const m = registry.get(app ?? "")?.manifest;
+        const { app, name } = agentParts(agent);
+        const m = registry.get(app)?.manifest;
         const a = m?.agents.find((x) => x.name === name);
         if (!m || !a) return undefined;
         const zh = m.i18n?.zh?.agents?.[a.name]?.title;
@@ -748,9 +749,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   sessions.exempt((agent) => [...ordersStore.pinnedSessions(agent), ...pages.store.pinnedSessions(agent), ...(develop?.pinnedSessions(agent) ?? [])]);
   /** An agent of this Space: a built-in one, or an app's (a delegate, a topic's lead). */
   const agentExists = (id: string) => {
-    const [app, name] = id.split("/");
+    const { app, name } = agentParts(id);
     if (app === SPACE_APP) return builtinAgentViews().some((v) => v.id === id);
-    return Boolean(registry.get(app ?? "")?.manifest.agents.some((a) => a.name === name));
+    return Boolean(registry.get(app)?.manifest.agents.some((a) => a.name === name));
   };
   // Delegation (docs/orders.md#delegation): a Director turn hands work to a team member through the same chat route.
   // A member on another machine runs through the peer client, in process (docs/orders.md#on-another-machine).
@@ -807,7 +808,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // A topic's goal check (docs/orders.md#goals): not the person's own call but a loop's, so the Space's daily budget may refuse it.
     evaluateGoal: (prompt, system, signal) => spaceCall(model, { prompt, system, model: appModels.resolve(SPACE_APP, ORDERS_GOAL_TAG).model, mode: "slim", tag: ORDERS_GOAL_TAG, tools: [], timeoutMs: GOAL_TIMEOUT_MS, maxTokens: 300, thinking: 0 }, { signal, budget: true }),
     messages: async (sid, agent) => {
-      const [app, name] = [agent.slice(0, agent.indexOf("/")), agent.slice(agent.indexOf("/") + 1)];
+      const { app, name } = agentParts(agent);
       return (await agents.sessionMessages(app, name, sid)) ?? [];
     },
     publish: publishSpace,
@@ -846,7 +847,6 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const developStore = new DevelopStore(store.db);
   // Each Developer turn's run and figures, for the transcript's past turns (docs/develop.md#transcript).
   const developTurnLog = new TurnLog(store.db);
-  const PRICE_VENDOR: Record<string, string> = { "claude-code": "anthropic", "codex-cli": "openai", "deepseek-harness": "deepseek" };
   const developStatus = new DevelopStatus({
     store: developStore,
     status: new DevelopStatusStore(store.db),
@@ -857,7 +857,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       return refused ? { message: refused.message, resetsAt: refused.budget.resetsAt } : undefined;
     },
     price: (runtime, name) => {
-      const vendor = PRICE_VENDOR[runtimes.get(runtime)?.kind ?? ""];
+      const vendor = kindTraits(runtimes.get(runtime)?.kind)?.priceVendor;
       return vendor ? activePrices().forVendor(vendor, name)?.price : undefined;
     },
     rest: (runtime) => runtimeHealth.resting("", runtime),

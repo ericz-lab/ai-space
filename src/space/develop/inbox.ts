@@ -1,10 +1,10 @@
-import { DEVELOPER_AGENT, DEVELOPER_NAME } from "../agents/builtin.ts";
+import { DEVELOPER_AGENT } from "../agents/builtin.ts";
+import { startTurn } from "../agents/turn.ts";
 import { RunStateError } from "../agents/runs.ts";
 import type { ApprovalScope } from "../runtimes/types.ts";
 import { type PendingRequest, type ReplyPort, type ReplyTarget, pendingOf } from "../notify/reply.ts";
 import type { DevelopService, RunsPort } from "./service.ts";
 import type { Handler as ChatHandler } from "../http.ts";
-import { SPACE_APP } from "../space-app.ts";
 
 /** The chat route's permission mode for a session's permission (docs/develop.md#the-agent). */
 const MODE: Record<string, string | undefined> = { ask: undefined, edit: "acceptEdits", plan: "plan", full: "bypassPermissions" };
@@ -60,20 +60,8 @@ export function developReplyPort(opts: { chat: ChatHandler; runs: RunsPort & { o
       }
       const mode = MODE[s.permission];
       const body = { develop: id, message: text, interactive: true, ...(s.model ? { model: s.model } : {}), ...(mode ? { permissionMode: mode } : {}), ...(s.effort ? { effort: s.effort } : {}) };
-      const req = Object.assign(new Request(`http://space.local/api/agents/${DEVELOPER_AGENT}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: { app: SPACE_APP, agent: DEVELOPER_NAME } });
-      const res = await chat(req);
-      if (!res.ok || !res.headers.get("x-run-id")) {
-        const raw = await res.text().catch(() => "");
-        let message = raw;
-        try {
-          const parsed: unknown = JSON.parse(raw);
-          if (parsed && typeof parsed === "object" && "error" in parsed && typeof parsed.error === "string") message = parsed.error;
-        } catch {
-          /* plain text */
-        }
-        throw Object.assign(new Error(message.slice(0, 300) || `HTTP ${res.status}`), { status: res.status });
-      }
-      await res.body?.cancel().catch(() => {});
+      const turn = await startTurn(chat, DEVELOPER_AGENT, body);
+      if (!turn.started) throw Object.assign(new Error(turn.reason.slice(0, 300) || `HTTP ${turn.status}`), { status: turn.status });
       return { text: "a new turn started", how: "turn", url: `/#develop=${id}` };
     },
     async answer(target, run, request, decision, answers, scope) {

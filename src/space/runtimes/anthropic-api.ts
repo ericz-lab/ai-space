@@ -34,10 +34,13 @@ export const API_MODELS: Record<string, string> = {
   opus: "claude-opus-5",
 };
 
+/** Whose list prices Claude's models are priced at (docs/prices.md); Claude Code's too (kinds.ts). */
+export const ANTHROPIC_VENDOR = "anthropic";
+
 /** Cost of one API call from its usage at Anthropic's list price (docs/prices.md); undefined when the model has none. */
 export function apiCost(model: string, u: Usage): number | undefined {
-  const found = activePrices().forVendor("anthropic", model);
-  return found ? costOf(found.price, pricedAnswer(`anthropic/${model}`, u)) : undefined;
+  const found = activePrices().forVendor(ANTHROPIC_VENDOR, model);
+  return found ? costOf(found.price, pricedAnswer(`${ANTHROPIC_VENDOR}/${model}`, u)) : undefined;
 }
 
 export function createAnthropicApi(spec: AnthropicApiSpec, deps: { fetch?: typeof fetch; gateway?: GatewayLink; vendorImage?: VendorImageDeps } = {}): RuntimeAdapter {

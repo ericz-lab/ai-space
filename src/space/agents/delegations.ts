@@ -7,6 +7,7 @@ import { DELEGATION_STATES, type DelegationNoteView, type DelegationState, type 
 import type { ChatImage } from "./images.ts";
 import { type RemoteMachines, peerAgentPath, readRunEvents, splitDelegate } from "./delegations-remote.ts";
 import { RunStateError, type RunRegistry } from "./runs.ts";
+import { type TurnStart, startTurn, turnAnswer } from "./turn.ts";
 import type { Handler as ChatHandler } from "../http.ts";
 
 /*
@@ -685,7 +686,6 @@ export class DelegationService {
     // A delegator running with Full passes Full on; the record holds what the delegate runs with.
     const permission = delegatePermission(this.opts.team.byAgent(caller.agent)?.permission, member.permission, context.plan === true);
     const d = this.store.create({ fromAgent: caller.agent, fromSession: session, fromRun: caller.runId, toAgent: where.agent, toMachine: where.machine, toRole: member.role, toTitle: member.title, permission, orderId: ids[0] ?? context.orderId, continued: earlier?.id ?? null, raceId: input.race?.id ?? null, model: input.model ?? null }, brief);
-    const [app, agent] = where.agent.split("/") as [string, string];
     const toSession = earlier ? this.sessionOfDelegate(earlier) : null;
     const permissionMode = PERMISSION_MODE[permission];
     const from = caller.agent === DIRECTOR_AGENT ? "the Director" : caller.agent;
@@ -699,9 +699,10 @@ export class DelegationService {
       ...(permissionMode ? { permissionMode } : {}),
       interactive: true,
     };
-    let res: Response;
+    let turn: TurnStart;
     if (where.machine) {
       // On the peer: its chat route, through the peer client (the hub's link is the owner there).
+      let res: Response;
       try {
         res = await this.opts.machines!.request(where.machine, peerAgentPath(where.agent, "/chat"), { method: "POST", headers: { "content-type": "application/json", accept: "text/event-stream" }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
       } catch (e) {
@@ -711,24 +712,19 @@ export class DelegationService {
         this.changed(d.id);
         throw new DelegationError(502, `${member.role}'s turn did not start: ${where.machine} did not answer (${reason})`, "machine-offline");
       }
+      turn = await turnAnswer(res);
     } else {
       // The delegate's turn gets a run token tied to this delegation, for `space worktree` (docs/worktrees.md).
-      const req = Object.assign(new Request(`http://space.local/api/agents/${app}/${agent}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: { app, agent }, spaceDelegation: d.id });
-      res = await this.opts.chat(req);
+      turn = await startTurn(this.opts.chat, where.agent, body, { delegation: d.id });
     }
-    const runId = res.headers.get("x-run-id");
-    if (!res.ok || !runId) {
-      let reason = await res.text().catch(() => "");
-      try {
-        reason = decode(reason, errorAnswer, "the turn's refusal").error ?? reason;
-      } catch { /* text */ }
-      reason = clip(reason || `HTTP ${res.status}`, 600);
+    if (!turn.started) {
+      const reason = clip(turn.reason || `HTTP ${turn.status}`, 600);
       this.store.note(d.id, "result", `The delegate's turn did not start: ${reason}`);
       this.store.patch(d.id, { state: "error", endedAt: this.now(), delivered: "skipped" });
       this.changed(d.id);
-      throw new DelegationError(res.status === 409 ? 409 : 502, `${member.role}'s turn did not start: ${reason}`, res.status === 409 ? "busy" : "not-started");
+      throw new DelegationError(turn.busy ? 409 : 502, `${member.role}'s turn did not start: ${reason}`, turn.busy ? "busy" : "not-started");
     }
-    await res.body?.cancel().catch(() => {});
+    const { runId } = turn;
     this.store.patch(d.id, { runId, ...(toSession ? { toSession } : {}) });
     this.publish("delegation.started", { id: d.id, ...(d.orderId !== null ? { order: d.orderId } : {}), ...(context.topicId !== null ? { topic: context.topicId } : {}), from: caller.agent, to: member.agent, role: member.role });
     if (where.machine) this.followRemote(d.id);
@@ -1170,23 +1166,15 @@ export class DelegationService {
         settle("held");
         return;
       }
-      const [app, agent] = fromAgent.split("/") as [string, string];
       const mode = this.delegatorMode(fromAgent);
-      const req = Object.assign(new Request(`http://space.local/api/agents/${app}/${agent}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message, sessionId: fromSession, interactive: true, ...(mode ? { permissionMode: mode } : {}) }) }), { params: { app, agent }, spaceTrigger: "delegation" as const });
-      const res = await this.opts.chat(req);
-      if (res.status === 409) {
-        await res.body?.cancel().catch(() => {});
-        continue; // a turn started on the session in between: add to it next round
-      }
-      const runId = res.headers.get("x-run-id");
-      if (!res.ok || !runId) {
-        const text = await res.text().catch(() => "");
-        this.log(`${label}: the result's turn did not start: ${clip(text, 300)}`);
+      const turn = await startTurn(this.opts.chat, fromAgent, { message, sessionId: fromSession, interactive: true, ...(mode ? { permissionMode: mode } : {}) }, { trigger: "delegation" });
+      if (!turn.started && turn.busy) continue; // a turn started on the session in between: add to it next round
+      if (!turn.started) {
+        this.log(`${label}: the result's turn did not start: ${clip(turn.text, 300)}`);
         settle("held");
         return;
       }
-      await res.body?.cancel().catch(() => {});
-      settle("turn", runId);
+      settle("turn", turn.runId);
       return;
     }
     this.log(`${label}: the delegator's session stayed busy; the result is not delivered`);

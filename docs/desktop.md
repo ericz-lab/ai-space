@@ -400,7 +400,7 @@ src/space/desktop/   index.ts (exports), config.ts (SPACE_DESKTOP_*), helper.ts 
                      JPEG, CGEvent, disclaiming its parent, sources), macos.ts (compile it into the "AI Space Screen"
                      bundle on first use and sign it, its probe; macos.test.ts),
                      protocol.ts (frame header, shared with the viewer),
-                     service.ts (tickets, sessions, cap, idle, passphrase, pacing, the lock around a session and
+                     service.ts (sessions, cap, idle, pacing, the lock around a session and
                      its grace after a drop, the background rate of a hidden page, the frame size limit, sources),
                      rate.ts (quality presets, bitrate adaptation; rate.test.ts), udp.ts (the UDP path: werift's answer
                      to the viewer's offer, the data channel), screen-lock.ts (loginctl;

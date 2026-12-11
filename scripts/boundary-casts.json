@@ -49,7 +49,7 @@
   "src/space/model/store.ts": 2,
   "src/space/notify/transports.ts": 7,
   "src/space/orders/schedules.ts": 1,
-  "src/space/orders/service.ts": 2,
+  "src/space/orders/service.ts": 1,
   "src/space/orders/store.ts": 2,
   "src/space/packages/app-catalog.ts": 3,
   "src/space/packages/install.ts": 1,

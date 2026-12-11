@@ -1,5 +1,6 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { ServerWebSocket } from "bun";
+import { type PassphraseCheck, PassphraseGate, TicketBook } from "../auth/passphrase.ts";
 import { type TerminalConfig, sessionEnv } from "./config.ts";
 import { type PtyBackend, type PtyHandle, clamp, detectPtyBackend, spawnPty } from "./pty.ts";
 import type { SessionRecord, TerminalStore } from "./store.ts";
@@ -54,8 +55,6 @@ export type TerminalStatus = {
   active: number;
 };
 
-export type PassphraseCheck = "ok" | "required" | "wrong" | "locked";
-
 type Session = {
   id: string;
   createdAt: number;
@@ -109,12 +108,19 @@ const MAX_BACKLOG = 4 * 1024 * 1024;
 export class TerminalService {
   readonly backend: PtyBackend | undefined;
   private readonly sessions = new Map<string, Session>();
-  private readonly byTicket = new Map<string, Session>();
+  private readonly tickets: TicketBook<Session>;
+  private readonly gate: PassphraseGate;
   private timer: ReturnType<typeof setInterval> | undefined;
-  private failures: number[] = [];
-  private lockedUntil = 0;
 
   constructor(private readonly opts: TerminalServiceOptions) {
+    this.tickets = new TicketBook({ ttlMs: opts.ticketTtlMs ?? TICKET_TTL_MS, now: () => this.now() });
+    this.gate = new PassphraseGate({
+      expected: () => this.opts.config.passphrase,
+      tries: PASSPHRASE_TRIES,
+      lockMs: PASSPHRASE_LOCK_MS,
+      now: () => this.now(),
+      onLock: () => this.log(`passphrase locked for ${PASSPHRASE_LOCK_MS / 1000}s after ${PASSPHRASE_TRIES} failures`),
+    });
     this.backend = opts.backend ?? (opts.config.enabled ? detectPtyBackend(opts.env ?? process.env) : undefined);
     if (opts.config.enabled) {
       this.timer = setInterval(() => this.sweep(), opts.sweepMs ?? SWEEP_MS);
@@ -145,27 +151,7 @@ export class TerminalService {
 
   /** Constant-time passphrase check with a lockout after repeated failures; `given` is the header value or null. */
   checkPassphrase(given: string | null): PassphraseCheck {
-    const expected = this.opts.config.passphrase;
-    if (!expected) return "ok";
-    const now = this.now();
-    if (now < this.lockedUntil) return "locked";
-    if (given === null || given === "") return "required";
-    const a = Buffer.from(given, "utf8");
-    const b = Buffer.from(expected, "utf8");
-    const ok = a.length === b.length && timingSafeEqual(a, b);
-    if (ok) {
-      this.failures = [];
-      return "ok";
-    }
-    this.failures = this.failures.filter((t) => now - t < PASSPHRASE_LOCK_MS);
-    this.failures.push(now);
-    if (this.failures.length >= PASSPHRASE_TRIES) {
-      this.lockedUntil = now + PASSPHRASE_LOCK_MS;
-      this.failures = [];
-      this.log(`passphrase locked for ${PASSPHRASE_LOCK_MS / 1000}s after ${PASSPHRASE_TRIES} failures`);
-      return "locked";
-    }
-    return "wrong";
+    return this.gate.check(given);
   }
 
   /**
@@ -179,15 +165,13 @@ export class TerminalService {
     if (this.sessions.size >= this.opts.config.maxSessions) throw new TooManySessions(this.opts.config.maxSessions);
     const now = this.now();
     const id = randomBytes(8).toString("hex");
-    const ticket = randomBytes(24).toString("base64url");
-    const ttl = this.opts.ticketTtlMs ?? TICKET_TTL_MS;
+    const ttl = this.tickets.ttlMs;
     const s: Session = {
       id,
       createdAt: now,
       cols: clamp(input.cols ?? 80),
       rows: clamp(input.rows ?? 24),
       agent: (input.agent ?? "").slice(0, 200),
-      ticket,
       ticketExpiresAt: now + ttl,
       lastInputAt: now,
       ...(input.cwd ? { cwd: input.cwd } : {}),
@@ -197,18 +181,19 @@ export class TerminalService {
       bytesOut: 0,
       ended: false,
     };
+    const { ticket } = this.tickets.issue(s, now);
+    s.ticket = ticket;
     this.sessions.set(id, s);
-    this.byTicket.set(ticket, s);
     return { id, ticket, expiresIn: ttl };
   }
 
   /** Exchange a ticket for its session, once. Undefined for an unknown, used or expired ticket. */
   redeem(ticket: string): { id: string } | undefined {
-    const s = this.byTicket.get(ticket);
-    if (!s) return undefined;
-    this.byTicket.delete(ticket);
+    const t = this.tickets.redeem(ticket);
+    if (!t) return undefined;
+    const s = t.value;
     s.ticket = undefined;
-    if (this.now() > s.ticketExpiresAt) {
+    if (t.expired) {
       this.drop(s, "expired");
       return undefined;
     }
@@ -345,7 +330,7 @@ export class TerminalService {
     if (s.ended) return;
     s.ended = true;
     this.sessions.delete(s.id);
-    if (s.ticket) this.byTicket.delete(s.ticket);
+    if (s.ticket) this.tickets.revoke(s.ticket);
     const ws = s.ws;
     s.ws = undefined;
     if (s.pty && reason !== "exit") s.pty.kill();
@@ -379,7 +364,7 @@ export class TerminalService {
   private drop(s: Session, reason: string): void {
     s.ended = true;
     this.sessions.delete(s.id);
-    if (s.ticket) this.byTicket.delete(s.ticket);
+    if (s.ticket) this.tickets.revoke(s.ticket);
     if (reason !== "expired") this.log(`session ${s.id} dropped: ${reason}`);
     this.told(s, reason, null);
   }

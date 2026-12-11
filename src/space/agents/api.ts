@@ -24,6 +24,7 @@ import type { Manifest, ManifestAgent } from "../scheduler/manifest.ts";
 import { loadAppEnv } from "../scheduler/targets.ts";
 import type { Workspace } from "../workspace.ts";
 import { MODEL_RE, SESSION_ID_RE, runResponse, watchResponse } from "./runtime.ts";
+import { kindTraits } from "../runtimes/kinds.ts";
 import { splitMachine } from "../runtimes/registry.ts";
 import { readClaudeTranscript } from "../runtimes/transcripts.ts";
 import { RunBusyError, RunClosedError, RunRegistry, RunStateError } from "./runs.ts";
@@ -36,7 +37,7 @@ import { type RosterMember, directorSystemPrompt, engineerSystemPrompt } from ".
 import { PAGE_EDITOR_TOOLS, pageEditorSystemPrompt } from "../pages/prompt.ts";
 import { developerSystemPrompt } from "../develop/prompt.ts";
 import type { RunTokens } from "./delegations.ts";
-import type { RunTrigger } from "./runs.ts";
+import { turnOptions } from "./turn.ts";
 import { bodyFields } from "../decode.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, DIRECTOR_TOOLS, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatOptions } from "./builtin.ts";
@@ -193,13 +194,13 @@ const MAX_MESSAGE = 20_000;
 const MAX_CONTEXT = 24_000;
 
 /**
- * Whether a chat turn may carry images. Claude Code and Codex take them on every turn;
- * DeepSeek Harness and Antigravity CLI only through their live ACP process, which advertises
- * image support.
+ * Whether a chat turn may carry images (`chatImages` in runtimes/kinds.ts). Claude Code and Codex
+ * take them on every turn; DeepSeek Harness and Antigravity CLI only through their live ACP process,
+ * which advertises image support.
  */
 export function supportsChatImages(kind: RuntimeKind, interactive: boolean): boolean {
-  if (kind === "claude-code" || kind === "codex-cli") return true;
-  return (kind === "deepseek-harness" || kind === "agy-cli") && interactive;
+  const images = kindTraits(kind)?.chatImages;
+  return images === "always" || (images === "interactive" && interactive);
 }
 
 /**
@@ -615,11 +616,12 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const runtime = configured;
         if (fork && !chatFeatures(runtime).fork) return error(501, `runtime ${runtime.name} cannot fork a conversation; start a new one instead`);
         // Claude Code's print mode, and Codex's app-server (a live turn: `thread/fork` through an earlier turn).
-        if (resumeAt && runtime.kind !== "claude-code" && !(runtime.kind === "codex-cli" && body.interactive === true)) return error(501, `runtime ${runtime.name} cannot resume a conversation at an earlier message`);
+        const traits = kindTraits(runtime.kind);
+        if (resumeAt && traits?.resumeAt !== "always" && !(traits?.resumeAt === "interactive" && body.interactive === true)) return error(501, `runtime ${runtime.name} cannot resume a conversation at an earlier message`);
         // The client answers approvals and may steer the turn: a live process (docs/runtimes.md#live-chat).
         const interactive = body.interactive === true;
         if (images.length && !supportsChatImages(runtime.kind, interactive)) {
-          return error(400, runtime.kind === "deepseek-harness" ? "DeepSeek Harness needs an interactive turn for chat images" : "This runtime does not support chat images");
+          return error(400, traits?.chatImagesRefusal ?? "This runtime does not support chat images");
         }
         // A tier the runtime has no model for (DeepSeek Harness) leaves the runtime's own default.
         const tier = (MODEL_TIERS as readonly string[]).includes(selected.slice(selectedName.length + 1));
@@ -638,16 +640,17 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         // A turn of an agent that may delegate gets its run token (docs/orders.md#who-may-call), and a delegate's turn
         // one for `space worktree` (docs/worktrees.md#who-may-call); no other turn does.
         delete env.SPACE_RUN_TOKEN;
-        // Set in process only (agents/delegations.ts): the delegation this turn works for.
-        const delegation = (req as { spaceDelegation?: number }).spaceDelegation;
-        // A group's turn (orders/groups.ts) asks for none, in process only: in a group a member hands over with @.
-        const minted = (req as { spaceNoRunToken?: boolean }).spaceNoRunToken === true ? undefined : opts.runTokens?.mint(agent.id, typeof delegation === "number" ? { delegation } : {});
+        // Set in process only (agents/turn.ts): the delegation this turn works for (agents/delegations.ts); a group's
+        // turn (orders/groups.ts) asks for no token: in a group a member hands over with @. And the run's trigger
+        // (a delegation's result); a request from outside cannot carry any of them.
+        const inProcess = turnOptions(req);
+        const delegation = inProcess.delegation;
+        const minted = inProcess.noRunToken ? undefined : opts.runTokens?.mint(agent.id, delegation !== undefined ? { delegation } : {});
         if (minted) {
           env.SPACE_RUN_TOKEN = minted.token;
           if (opts.apiUrl) env.SPACE_API_URL = opts.apiUrl;
         }
-        // Set in process only (a delegation's result, agents/delegations.ts); a request from outside cannot carry it.
-        const trigger = (req as { spaceTrigger?: RunTrigger }).spaceTrigger;
+        const trigger = inProcess.trigger;
         // What the person changed through the last turn's cards goes before the message (docs/chat-cards.md).
         const changes = cards.changesNote(agent.id, sessionId);
         let run;
@@ -660,7 +663,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
             ...(trigger ? { trigger } : {}),
             ...(changes || stamp ? { message } : {}),
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
-            turn: { message: [changes, stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: runtime.kind === "claude-code" ? agent.tools : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
+            turn: { message: [changes, stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: traits?.manifestTools ? agent.tools : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
             // A fork is a session of its own beside the one it copied, which it names as its parent.
             onSession: (sid) => {
               const cwd = developer ? agent.cwd : undefined;

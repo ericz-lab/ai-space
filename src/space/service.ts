@@ -3,6 +3,7 @@ import { lstat, mkdir, readdir, readlink, realpath, rm, stat } from "node:fs/pro
 import { homedir } from "node:os";
 import { basename, dirname, join, normalize, resolve, sep } from "node:path";
 import { SPACE_ROOT } from "./config.ts";
+import { ENV_FILE, parseEnvText } from "./env-file.ts";
 import { expandHome } from "./host-fs.ts";
 import { userToolDirs } from "./host-tools.ts";
 import { portOf } from "./port.ts";
@@ -440,11 +441,10 @@ export type ServiceInfo = {
   logs: string;
 };
 
-/** `SPACE_PORT` of a workspace's `.env` read by `portOf`: where its service answers. */
+/** `SPACE_PORT` of a workspace's `.env`, read as the Server reads it, through `portOf`: where its service answers. */
 export async function workspacePort(workspace: string): Promise<number> {
-  const text = await Bun.file(join(workspace, ".env")).text().catch(() => "");
-  const raw = /^SPACE_PORT=(.*)$/m.exec(text)?.[1]?.replace(/["'\s]/g, "") ?? "";
-  return portOf({ SPACE_PORT: raw });
+  const text = await Bun.file(join(workspace, ENV_FILE)).text().catch(() => "");
+  return portOf(parseEnvText(text));
 }
 
 /**
