@@ -9,6 +9,7 @@ import type { RunsPort } from "./service.ts";
 import { topOf } from "./snapshots.ts";
 import type { DevelopSession, DevelopStore } from "./store.ts";
 import { type TurnFigures, type TurnLog, figuresOf, placeTurns } from "./turn-log.ts";
+import { addMissingColumns } from "../sqlite.ts";
 
 /**
  * Checkpoints and rewind of a Develop session (docs/develop.md#checkpoints-and-rewind): going back to
@@ -108,7 +109,7 @@ export class RewindStore {
     private readonly now: () => number = Date.now,
   ) {
     db.exec(SCHEMA);
-    if (!db.query<{ name: string }, []>("PRAGMA table_info(develop_sessions)").all().some((c) => c.name === "fork_at")) db.exec("ALTER TABLE develop_sessions ADD COLUMN fork_at TEXT");
+    addMissingColumns(db, "develop_sessions", { fork_at: "TEXT" });
   }
 
   forkAt(id: number): string | null {

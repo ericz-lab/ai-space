@@ -1,7 +1,7 @@
-import { Database } from "bun:sqlite";
 import { AuthService } from "../space/auth/service.ts";
 import { AuthStore, OwnerExists } from "../space/auth/store.ts";
 import { operatorTokenPath } from "../space/auth/operator-token.ts";
+import { openSpaceDb } from "../space/sqlite.ts";
 import { noMore, parseArgs } from "./args.ts";
 import { confirm } from "./common.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";
@@ -17,9 +17,7 @@ const YES = { yes: { kind: "bool" as const, alias: "y" } };
 
 async function open(ctx: Ctx): Promise<{ service: AuthService; mode: string; home: string; close: () => void }> {
   const { ws, config } = await ctx.workspace();
-  const db = new Database(config.dbPath, { create: true });
-  db.exec("PRAGMA journal_mode = WAL");
-  db.exec("PRAGMA busy_timeout = 5000");
+  const db = openSpaceDb(config.dbPath);
   return { service: new AuthService(new AuthStore(db)), mode: config.auth, home: ws.home, close: () => db.close() };
 }
 

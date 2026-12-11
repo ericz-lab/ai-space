@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { addMissingColumns } from "../sqlite.ts";
 
 /**
  * Recent chat sessions per agent, so the panel can list and resume them.
@@ -35,11 +36,8 @@ export class SessionStore {
     private readonly now: () => number = Date.now,
   ) {
     db.exec(SCHEMA);
-    const columns = db.query<{ name: string }, []>("PRAGMA table_info(chat_sessions)").all();
     // `cwd`: the directory a session runs in when it is not its agent's own (a Develop session, docs/develop.md).
-    for (const name of ["runtime", "model", "intent_id", "intent_timezone", "parent_sid", "cwd"]) {
-      if (!columns.some((c) => c.name === name)) db.exec(`ALTER TABLE chat_sessions ADD COLUMN ${name} TEXT`);
-    }
+    addMissingColumns(db, "chat_sessions", { runtime: "TEXT", model: "TEXT", intent_id: "TEXT", intent_timezone: "TEXT", parent_sid: "TEXT", cwd: "TEXT" });
   }
 
   /** Sessions of an agent the retention never deletes, whatever their age (set once the owner of the pointers exists). */

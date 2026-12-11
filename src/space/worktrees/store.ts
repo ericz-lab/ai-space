@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { addMissingColumns } from "../sqlite.ts";
 
 /**
  * The record of the worktrees the platform made (docs/worktrees.md#record): one row per
@@ -67,8 +68,7 @@ export class WorktreeStore {
     private readonly now: () => number = Date.now,
   ) {
     db.exec(SCHEMA);
-    const columns = db.query<{ name: string }, []>("PRAGMA table_info(worktrees)").all();
-    for (const [column, decl] of ADDED) if (!columns.some((c) => c.name === column)) db.exec(`ALTER TABLE worktrees ADD COLUMN ${column} ${decl}`);
+    addMissingColumns(db, "worktrees", Object.fromEntries(ADDED));
   }
 
   create(w: Omit<Worktree, "id" | "createdAt" | "removedAt">): Worktree {

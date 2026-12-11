@@ -84,6 +84,16 @@ describe("rules", () => {
     })).toEqual(["test-code src/space/a.ts -> src/space/testing.ts", "layer src/space/a.ts -> src/web/w.ts"]);
   });
 
+  test("only the boot file and the service's own files import its barrel", () => {
+    expect(run({
+      "src/index.ts": 'import { a } from "./space/bus/index.ts";',
+      "src/space/bus/index.ts": 'export { a } from "./a.ts";',
+      "src/space/bus/a.ts": "export const a = 1;",
+      "src/space/bus/b.ts": 'import { a } from "./index.ts";',
+      "src/space/chat/c.ts": 'import { a } from "../bus/a.ts";\nimport type { a as A } from "../bus/index.ts";',
+    })).toEqual(["barrel src/space/chat/c.ts -> src/space/bus/index.ts"]);
+  });
+
   test("an exception that matches nothing is reported", () => {
     const v = { rule: "layer", from: "a", line: 1, to: "b", message: "" };
     expect(applyAllowed([v], [{ from: "a", to: "b", why: "x" }, { from: "c", to: "d", why: "y" }])).toEqual({ left: [], stale: [{ from: "c", to: "d", why: "y" }] });
