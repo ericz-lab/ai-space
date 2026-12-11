@@ -138,7 +138,7 @@ describe("docs/repository-map.md", () => {
     if (!tracked) return;
     const byHeading = new Map(parts.map((p) => [p.heading, p.body]));
     const unnamed = mustBeNamed(tracked, new Set(byHeading.keys())).filter((f) => {
-      if (byHeading.has(f)) return false; // a file with a section of its own (src/space/auth.ts)
+      if (byHeading.has(f)) return false; // a file with a section of its own (src/space/config.ts)
       const body = byHeading.get(f.slice(0, f.lastIndexOf("/") + 1)) ?? "";
       return !body.includes(`\`${f.slice(f.lastIndexOf("/") + 1)}\``) && !body.includes(f);
     });

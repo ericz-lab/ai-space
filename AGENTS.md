@@ -53,6 +53,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/` - source; entry `src/index.ts`; tests sit beside code as `*.test.ts`
 - `src/cli/` - the `space` command; docs/cli.md
 - `src/cli/__golden__/` - golden transcripts of the verbs; docs/testing.md
+- `src/cli/setup/` - the `space setup` wizard
 - `src/space/` - Space services, one directory or file each
 - `src/space/agents/` - chat with agents, runs, delegations, session fork and search; docs/chat-cards.md, docs/sessions.md
 - `src/space/auth/` - API callers, Host names, built-in sign-in; docs/auth.md
@@ -89,7 +90,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/web/` - the web panel (React); docs/panel.md, docs/i18n.md
 - `src/web/chat-widget/` - the chat widget apps embed; docs/chat.md
 - `src/web/develop-composer/` - the Develop page's message box; docs/develop.md
-- `src/web/develop-panels/` - the Develop page's panels (changes, files, terminal, pull request, preview); docs/develop.md
+- `src/web/develop-panels/` - the Develop page's panels; docs/develop.md
 - `src/web/feedback-widget/` - the Fix this button on app pages; docs/feedback.md
 - `src/web/develop-transcript/` - the Develop page's transcript renderers; docs/develop.md
 - `src/web/pages/` - W-Pages' view and its kinds' viewers; docs/pages.md

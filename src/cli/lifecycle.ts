@@ -1,16 +1,8 @@
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { SHARED_SKILLS } from "../space/paths.ts";
-import { cloneDefaultApps, describeInstalls, installDefaultApps, newPackagePort, newWorkspaceEnv, parseDefaultApps } from "../space/defaults.ts";
-import { freePort, portFree } from "../space/free-port.ts";
-import { portOf } from "../space/port.ts";
-import { RUNTIMES_FILE } from "../space/runtimes/config.ts";
-import { RUNTIME_ENV, type Runtimes, findRuntimes, renderRuntimesYaml } from "../space/runtimes/discover.ts";
-import { loadRouterConfig, renderCaddyfile } from "../space/router/index.ts";
 import { codexUpgrade } from "../space/runtimes/codex-upgrade.ts";
-import { EXTENSIONS, EXTENSION_TITLES, type Extension, SetupAborted, realDeps, runSetup, terminalIO } from "../space/setup.ts";
-import { describeSkillLinks, linkSkills } from "../space/skills.ts";
-import { discoverApps, ensureWorkspace, readWorkspaceEnv, resolveHome } from "../space/workspace.ts";
+import { EXTENSIONS, EXTENSION_TITLES, type Extension } from "./setup/extensions.ts";
+import { SetupAborted, realDeps, runSetup, terminalIO } from "./setup/setup.ts";
+import { resolveHome } from "../space/workspace.ts";
+import { initWorkspace } from "../space/workspace-init.ts";
 import { noMore, parseArgs } from "./args.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";
 import { WorkspaceBusy, acquireWorkspaceLock } from "../space/instance.ts";
@@ -23,63 +15,9 @@ import { EDITION } from "../space/identity.ts";
  * before the CLI, unchanged.
  */
 
-/** How `init` looks for the agent CLIs of a new workspace; tests replace it. */
-export const initDeps = { findRuntimes: (env: Record<string, string | undefined>) => findRuntimes(env, env.HOME?.trim() || homedir()) };
-
-/**
- * A new workspace (`init` creates its `.env`) starts usable without editing anything
- * (docs/install.md#a-new-workspace): the `.env` gets `newWorkspaceEnv`'s defaults, and
- * `runtimes.yaml` the agent CLIs found on this machine, when the workspace has no such file and
- * the environment names no runtime.
- */
-async function newWorkspace(home: string, env: Record<string, string | undefined>): Promise<{ envText: string; looked: boolean; runtimes?: { text: string; found: string[] } }> {
-  let runtimes: { text: string; found: string[] } | undefined;
-  const wanted = !RUNTIME_ENV.some((k) => env[k]?.trim()) && !(await Bun.file(join(home, RUNTIMES_FILE)).exists());
-  if (wanted) {
-    const r: Runtimes = await initDeps.findRuntimes(env);
-    const text = renderRuntimesYaml(r, ["# Written by init for this new workspace: the agent CLIs found on this machine (docs/runtimes.md).", "# Edit freely; init writes this file only when it creates the workspace's .env."]);
-    if (text) runtimes = { text, found: (Object.keys(r) as (keyof Runtimes)[]).filter((k) => r[k]) };
-  }
-  // SPACE_MODEL_DEFAULT's built-in `sonnet` names a Claude model; without Claude Code the default runtime's tier stands in for it.
-  // Skip when only agy was found: agy-cli has no `complete` capability so runtimes.yaml leaves `default:` unset.
-  const modelDefault = runtimes && !runtimes.found.includes("claude") && runtimes.found.some((k) => k !== "agy") ? "junior" : undefined;
-  return { envText: newWorkspaceEnv(env, { packagePort: newPackagePort(env, portFree, freePort), modelDefault }), looked: wanted, runtimes };
-}
-
 const init = (installDefaults: boolean) => async (ctx: Ctx, argv: string[]) => {
   noMore(parseArgs(argv, {}).positional, 0);
-  const err = ctx.io.err;
-  const home = resolveHome(ctx.io.env);
-  let fresh: Awaited<ReturnType<typeof newWorkspace>> | undefined;
-  const newEnv = installDefaults ? undefined : async () => (fresh = await newWorkspace(home, ctx.io.env)).envText;
-  const { ws, created, updated } = await ensureWorkspace(home, ctx.io.env, { newEnv });
-  for (const p of created) err(`[space] created ${p}`);
-  for (const p of updated) err(`[space] regenerated ${p}`);
-  if (fresh?.runtimes) {
-    await Bun.write(join(ws.home, RUNTIMES_FILE), fresh.runtimes.text);
-    err(`[space] runtimes: wrote ${join(ws.home, RUNTIMES_FILE)} with ${fresh.runtimes.found.join(", ")}`);
-  } else if (fresh?.looked) err("[space] runtimes: no agent CLI found (claude, codex, dsh, agy); add one later in Settings, Models");
-  // Default apps (src/space/defaults.ts): SPACE_DEFAULT_APPS from the environment or the workspace .env.
-  // `init` clones them; `install-defaults` runs their installers after boot, when their space.env exists.
-  const env = { ...(await readWorkspaceEnv(ws)), ...ctx.io.env };
-  try {
-    const apps = parseDefaultApps(env);
-    const log = (l: string) => err(`[space] default apps: ${l}`);
-    const reports = installDefaults ? await installDefaultApps(ws, apps, { log, supervisor: env.SPACE_SUPERVISOR?.trim() === "space" ? "space" : "operator" }) : await cloneDefaultApps(ws, apps, { log });
-    err(`[space] default apps: ${describeInstalls(reports)}`);
-  } catch (e) {
-    err(`[space] default apps: ${(e as Error).message}`);
-  }
-  if (installDefaults) return 0;
-  err(`[space] skills: ${describeSkillLinks(await linkSkills(ws.home, SHARED_SKILLS, await discoverApps(ws)))}`);
-  // With the router on, the caddy unit needs a file to start from before any app exists.
-  const router = loadRouterConfig(env).config;
-  const caddyfile = join(ws.run, "Caddyfile");
-  if (router.backend === "caddy" && !(await Bun.file(caddyfile).exists())) {
-    await Bun.write(caddyfile, renderCaddyfile([], { port: router.port, socket: join(ws.run, "caddy.sock"), logDir: join(ws.logs, "router"), spacePort: portOf(env), fallback: router.fallback }));
-    err(`[space] router: wrote ${caddyfile} with no routes yet; the caddy unit can start`);
-  }
-  err(`[space] workspace ready at ${ws.home}`);
+  await initWorkspace(resolveHome(ctx.io.env), ctx.io.env, { installDefaults, log: (l) => ctx.io.err(`[space] ${l}`) });
   return 0;
 };
 

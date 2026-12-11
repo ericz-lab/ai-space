@@ -1,19 +1,22 @@
-import { homedir, hostname } from "node:os";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { cfCommands, parseWhoami, renderCfScript } from "./cloudflare.ts";
-import { SETUP_HEADER, editEnvFile, isSecretKey, mask, setEnvText } from "./env-file.ts";
-import { SPACE_APP } from "./space-app.ts";
-import { TRANSPORTS, parseChannelUrl } from "./notify/index.ts";
-import type { Channel, ChannelKind } from "./notify/types.ts";
-import { PEER_NAME_RE } from "./peers/config.ts";
-import { DEFAULT_PORT, portOf } from "./port.ts";
-import { array, decodeValue, lenient, number, object, string, unknown } from "./decode.ts";
-import { RUNTIMES_FILE, parseRuntimesYaml } from "./runtimes/config.ts";
-import { addMagpieRuntimeText } from "./runtimes/edit.ts";
-import { type MagpieInfo, findMagpie, suggestMagpieTiers, usesGateway } from "./runtimes/magpie.ts";
-import { MODEL_TIERS, type ModelTier, type TierModels } from "./runtimes/types.ts";
-import type { Workspace } from "./workspace.ts";
+import { cfCommands, renderCfScript } from "./cloudflare.ts";
+import { EXTENSIONS, EXTENSION_TITLES, type Extension, type ExtensionState, checkExtensionTools, extensionEnabled, extensionReport, parseExtensionList } from "./extensions.ts";
+import { type Check, checkBasicTools, userLaunchd, userSystemd } from "./tools.ts";
+import { SETUP_HEADER, editEnvFile, isSecretKey, mask, setEnvText } from "../../space/env-file.ts";
+import { SPACE_APP } from "../../space/space-app.ts";
+import { TRANSPORTS, parseChannelUrl } from "../../space/notify/index.ts";
+import { CHANNEL_FORMS, FORM_KINDS } from "../../space/notify/forms.ts";
+import type { Channel, ChannelKind } from "../../space/notify/types.ts";
+import { PEER_NAME_RE } from "../../space/peers/config.ts";
+import { DEFAULT_PORT, portOf } from "../../space/port.ts";
+import { array, decodeValue, lenient, number, object, string, unknown } from "../../space/decode.ts";
+import { RUNTIMES_FILE, parseRuntimesYaml } from "../../space/runtimes/config.ts";
+import { addMagpieRuntimeText } from "../../space/runtimes/edit.ts";
+import { type MagpieInfo, findMagpie, suggestMagpieTiers, usesGateway } from "../../space/runtimes/magpie.ts";
+import { MODEL_TIERS, type ModelTier, type TierModels } from "../../space/runtimes/types.ts";
+import type { Workspace } from "../../space/workspace.ts";
 
 /**
  * `bun src/index.ts setup`: the interactive first-install walk-through.
@@ -80,308 +83,6 @@ export type SetupOutcome = {
   extensions: Partial<Record<Extension, ExtensionState>>;
   restarted: boolean;
 };
-
-/* ------------------------------------------------------------------------ */
-/* Channel URL building                                                     */
-/* ------------------------------------------------------------------------ */
-
-export const CHANNEL_KINDS: readonly ChannelKind[] = ["telegram", "feishu", "discord", "slack", "dingtalk", "wecom", "bark", "ntfy", "webhook"];
-
-type Field = { key: string; prompt: string; secret?: boolean; optional?: boolean; default?: string };
-
-/** What each kind asks for, in order, and how the answers become a channel URL. */
-export const CHANNEL_FORMS: Record<ChannelKind, { fields: Field[]; build: (a: Record<string, string>) => string; hint: string }> = {
-  telegram: {
-    hint: "@BotFather → /newbot gives the token; message the bot (or add it to a group) so the chat id can be looked up",
-    fields: [
-      { key: "token", prompt: "Bot token", secret: true },
-      { key: "chat", prompt: "Chat id (negative for groups; several separated by commas)" },
-      { key: "thread", prompt: "Topic (thread) id", optional: true },
-    ],
-    build: (a) => `telegram://${a.token}@${a.chat}${a.thread ? `?thread=${a.thread}` : ""}`,
-  },
-  feishu: {
-    hint: "group settings → Bots → Custom bot; enable signature verification for the secret",
-    fields: [
-      { key: "host", prompt: "Host (open.larksuite.com for Lark)", default: "open.feishu.cn" },
-      { key: "token", prompt: "Webhook token (the part after /hook/)", secret: true },
-      { key: "secret", prompt: "Signing secret", secret: true, optional: true },
-    ],
-    build: (a) => `feishu://${a.host}/open-apis/bot/v2/hook/${a.token}${a.secret ? `?secret=${a.secret}` : ""}`,
-  },
-  discord: {
-    hint: "channel → Integrations → Webhooks → copy the URL: https://discord.com/api/webhooks/<id>/<token>",
-    fields: [
-      { key: "id", prompt: "Webhook id" },
-      { key: "token", prompt: "Webhook token", secret: true },
-    ],
-    build: (a) => `discord://${a.id}/${a.token}`,
-  },
-  slack: {
-    hint: "Incoming webhook URL: https://hooks.slack.com/services/<a>/<b>/<c>",
-    fields: [{ key: "path", prompt: "The part after hooks.slack.com/services/", secret: true }],
-    build: (a) => `slack://hooks.slack.com/services/${a.path}`,
-  },
-  dingtalk: {
-    hint: "group → Robot → Custom; the webhook carries access_token, enable signing for the secret",
-    fields: [
-      { key: "token", prompt: "access_token", secret: true },
-      { key: "secret", prompt: "Signing secret", secret: true, optional: true },
-    ],
-    build: (a) => `dingtalk://oapi.dingtalk.com/robot/send?access_token=${a.token}${a.secret ? `&secret=${a.secret}` : ""}`,
-  },
-  wecom: {
-    hint: "group → Add group robot; the webhook carries key=",
-    fields: [{ key: "key", prompt: "Robot key", secret: true }],
-    build: (a) => `wecom://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=${a.key}`,
-  },
-  bark: {
-    hint: "the Bark app shows https://<host>/<device_key>",
-    fields: [
-      { key: "host", prompt: "Host", default: "api.day.app" },
-      { key: "key", prompt: "Device key", secret: true },
-    ],
-    build: (a) => `bark://${a.host}/${a.key}`,
-  },
-  ntfy: {
-    hint: "a topic on ntfy.sh or your own server",
-    fields: [
-      { key: "host", prompt: "Host", default: "ntfy.sh" },
-      { key: "topic", prompt: "Topic" },
-      { key: "token", prompt: "Access token", secret: true, optional: true },
-    ],
-    build: (a) => `ntfy://${a.host}/${a.topic}${a.token ? `?token=${a.token}` : ""}`,
-  },
-  webhook: {
-    hint: "any endpoint that accepts a JSON POST",
-    fields: [
-      { key: "host", prompt: "Host" },
-      { key: "path", prompt: "Path", default: "/" },
-      { key: "token", prompt: "Bearer token", secret: true, optional: true },
-    ],
-    build: (a) => `webhook://${a.host}${(a.path ?? "/").startsWith("/") ? a.path : `/${a.path}`}${a.token ? `?token=${a.token}` : ""}`,
-  },
-  stdout: { hint: "", fields: [], build: () => "stdout://" },
-};
-
-/* ------------------------------------------------------------------------ */
-/* Tool checks                                                              */
-/* ------------------------------------------------------------------------ */
-
-/** `optional`: a failure is shown with its hint but not counted as missing. */
-type Check = { name: string; ok: boolean; detail: string; hint?: string; optional?: boolean };
-
-/**
- * What the basic install needs: bun, one AI runtime that answers, and a user service manager when
- * the space runs the apps' services. Nothing here needs an account other than the runtime's, a
- * domain, or a network service. git is shown but optional: only developer work needs it (installing
- * an app from its source, `space app new`, the Fix Engineer), and a release install runs without it.
- */
-export async function checkBasicTools(d: SetupDeps): Promise<Check[]> {
-  const checks: Check[] = [];
-  const bun = await d.run(["bun", "--version"]);
-  checks.push({ name: "bun", ok: bun.code === 0, detail: bun.stdout.trim(), hint: "curl -fsSL https://bun.sh/install | bash" });
-  const git = await d.run(["git", "--version"]);
-  const gitHint = "optional: apps from source, space app new and the Fix Engineer need it";
-  checks.push({ name: "git", ok: git.code === 0, detail: git.code === 0 ? git.stdout.trim() : "not installed", hint: `apt-get install git (${gitHint})`, optional: true });
-  if (git.code === 0) {
-    const gitUser = await d.run(["git", "config", "--global", "user.email"]);
-    checks.push({
-      name: "git identity",
-      ok: gitUser.code === 0 && gitUser.stdout.trim() !== "",
-      detail: gitUser.stdout.trim(),
-      hint: `git config --global user.name "…" && git config --global user.email "…" (${gitHint})`,
-      optional: true,
-    });
-  }
-
-  // One runtime is enough: each is shown, and only "none answers" counts as missing.
-  const runtimes: Check[] = [];
-  const claudeBin = (d.env.SPACE_CHAT_BIN?.trim().split(/\s+/)[0] ?? "") || "claude";
-  if (await d.which(claudeBin)) {
-    const v = await d.run([claudeBin, "--version"]);
-    const smoke = await d.run([claudeBin, "-p", "Reply with the single word ok", "--output-format", "json", "--model", "haiku"], { timeoutMs: 90_000 });
-    const loggedIn = smoke.code === 0 && /"result"/.test(smoke.stdout);
-    runtimes.push({
-      name: "claude",
-      ok: loggedIn,
-      detail: loggedIn ? v.stdout.trim() : (smoke.stderr || smoke.stdout).trim().split("\n").slice(-1)[0] ?? "",
-      hint: "run `claude` once and /login (or put ANTHROPIC_API_KEY in the workspace .env)",
-      optional: true,
-    });
-  }
-  if (await d.which("codex")) {
-    const status = await d.run(["codex", "login", "status"], { timeoutMs: 30_000 });
-    const loggedIn = status.code === 0;
-    runtimes.push({ name: "codex", ok: loggedIn, detail: (status.stdout || status.stderr).trim().split("\n")[0] ?? "", hint: "codex login", optional: true });
-  }
-  if (await d.which("dsh")) {
-    // DeepSeek Harness: a key in its home, or its signed-in account (docs/runtimes.md#preparing-a-deepseek-harness).
-    const home = d.env.DSH_HOME?.trim() || `${d.env.HOME || homedir()}/.dsh`;
-    const key = await d.run(["sh", "-c", 'test -s "$1/.credentials.yaml" || grep -qs "^DEEPSEEK_API_KEY=." "$1/.env"', "sh", home]);
-    runtimes.push({ name: "dsh", ok: key.code === 0, detail: key.code === 0 ? "key or account in the harness home" : "no DeepSeek key or account", hint: "put DEEPSEEK_API_KEY in ~/.dsh/.env, or sign in to the DeepSeek Harness app", optional: true });
-  }
-  if (await d.which("agy")) {
-    const status = await d.run(["agy", "models"], { timeoutMs: 30_000 });
-    const loggedIn = status.code === 0;
-    const detail = loggedIn
-      ? ((await d.run(["agy", "--version"])).stdout.trim() || "signed in")
-      : `${status.stdout}\n${status.stderr}`.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !/^Fetching available models\b/i.test(l)) ?? "not signed in";
-    runtimes.push({ name: "agy", ok: loggedIn, detail, hint: "run `agy` once to sign in", optional: true });
-  }
-  checks.push(...runtimes);
-  if (!runtimes.some((r) => r.ok)) {
-    checks.push({
-      name: "AI runtime",
-      ok: false,
-      detail: runtimes.length ? "none logged in" : "no claude, codex, dsh or agy on PATH",
-      hint: "install and log in to one: curl -fsSL https://claude.ai/install.sh | bash, or Codex, or DeepSeek Harness, or Antigravity CLI (docs/runtimes.md)",
-    });
-  }
-
-  // Service supervision (docs/supervision.md) needs a user manager: systemd's outliving the login session, or launchd's GUI domain.
-  const sd = await userSystemd(d);
-  if (sd) checks.push({ name: "systemd user", ok: sd.ok, detail: sd.detail, hint: `sudo loginctl enable-linger ${d.env.USER ?? "$USER"} (SPACE_SUPERVISOR=space needs it; docs/supervision.md)` });
-  const ld = sd ? undefined : await userLaunchd(d);
-  if (ld) checks.push({ name: "launchd", ok: ld.ok, detail: ld.detail, hint: "log in on the Mac (automatic login keeps a session after a reboot); SPACE_SUPERVISOR=space needs it (docs/supervision.md#macos)" });
-  return checks;
-}
-
-/**
- * Whether this machine can run `SPACE_SUPERVISOR=space`: a systemd user manager that answers and
- * lingering on, so the units keep running with nobody logged in. Undefined without systemd at all.
- */
-export async function userSystemd(d: SetupDeps): Promise<{ ok: boolean; detail: string } | undefined> {
-  if (!(await d.which("systemctl"))) return undefined;
-  const manager = await d.run(["systemctl", "--user", "is-system-running"]);
-  if (!/^(running|degraded|starting|initializing|maintenance)/.test(manager.stdout.trim())) return { ok: false, detail: "no user manager answers (systemctl --user)" };
-  const linger = await d.run(["loginctl", "show-user", d.env.USER ?? "", "-p", "Linger"]);
-  if (linger.stdout.trim() !== "Linger=yes") return { ok: false, detail: "user manager up, lingering off: units stop at logout" };
-  return { ok: true, detail: "user manager, lingering on" };
-}
-
-/**
- * Whether this Mac can run `SPACE_SUPERVISOR=space`: a launchd GUI domain for the user, where the
- * space's LaunchAgents load now and at every login. Undefined without launchd at all.
- */
-export async function userLaunchd(d: SetupDeps): Promise<{ ok: boolean; detail: string } | undefined> {
-  if (!(await d.which("launchctl"))) return undefined;
-  const r = await d.run(["launchctl", "print", `gui/${process.getuid?.() ?? 0}`]);
-  if (r.code !== 0) return { ok: false, detail: "no GUI session for this user (launchctl print gui/<uid>)" };
-  return { ok: true, detail: "GUI session: LaunchAgents load now and at login" };
-}
-
-/* ------------------------------------------------------------------------ */
-/* Extensions                                                               */
-/* ------------------------------------------------------------------------ */
-
-/**
- * What a space can do beyond the basic install, each added on its own, after it and in any order
- * (`space setup <extension>`). None is needed to install, start or use a space on loopback.
- */
-export const EXTENSIONS = ["github", "ingress", "backup", "notifications", "peers"] as const;
-export type Extension = (typeof EXTENSIONS)[number];
-
-export const EXTENSION_TITLES: Record<Extension, string> = {
-  github: "GitHub: new apps get a repository under your account (gh)",
-  ingress: "Outside access: the panel and apps on a domain, through a tunnel and an access layer (e.g. Cloudflare)",
-  backup: "Backups: daily snapshots to an S3-compatible bucket (e.g. Cloudflare R2) or a directory",
-  notifications: "Notifications: a chat channel for task failures and app messages",
-  peers: "Peers: one panel over several machines",
-};
-
-/** `off`: not turned on; `on`: turned on and its tools pass; `incomplete`: turned on, something missing. */
-export type ExtensionState = "off" | "on" | "incomplete";
-export type ExtensionReport = { state: ExtensionState; checks: Check[] };
-
-/**
- * Where the tunnel's connector runs: the user unit of install.md, a system unit from
- * `cloudflared service install`, or any running cloudflared (a LaunchAgent on a Mac).
- */
-async function tunnelRunning(d: SetupDeps): Promise<string | undefined> {
-  if (!(await d.which("cloudflared"))) return undefined;
-  if ((await d.run(["systemctl", "--user", "is-active", "cloudflared"])).stdout.trim() === "active") return "tunnel user unit active";
-  if ((await d.run(["systemctl", "is-active", "cloudflared"])).stdout.trim() === "active") return "tunnel system unit active";
-  if ((await d.run(["pgrep", "-x", "cloudflared"])).code === 0) return "cloudflared running";
-  return undefined;
-}
-
-/** Whether the values in force turn an extension on (a running tunnel counts as outside access; an installed binary does not). */
-export async function extensionEnabled(d: SetupDeps, ext: Extension, env: Record<string, string | undefined>): Promise<boolean> {
-  const v = (k: string) => env[k]?.trim() ?? "";
-  switch (ext) {
-    case "github":
-      return Boolean(v("SPACE_GITHUB_OWNER"));
-    case "ingress":
-      return Boolean(v("SPACE_PANEL_HOST") || v("SPACE_DOMAIN") || v("SPACE_ROUTER") === "caddy" || (await tunnelRunning(d)));
-    case "backup":
-      return Boolean(v("SPACE_BACKUP_URL") || (v("SPACE_S3_ACCESS_KEY_ID") && v("SPACE_S3_SECRET_ACCESS_KEY") && v("SPACE_S3_BUCKET")));
-    case "notifications":
-      return Boolean(v("SPACE_NOTIFY_DEFAULT"));
-    case "peers":
-      return Boolean(v("SPACE_HUB_TOKEN") || Object.keys(env).some((k) => /^SPACE_PEER_[A-Z0-9_]+$/.test(k) && !/_(TOKEN|HEADERS|REFRESH)$/.test(k) && v(k)));
-  }
-}
-
-/** The tools an extension needs; asked only for an extension that is on. */
-export async function checkExtensionTools(d: SetupDeps, ext: Extension, env: Record<string, string | undefined>): Promise<Check[]> {
-  const checks: Check[] = [];
-  if (ext === "github") {
-    if (await d.which("gh")) {
-      const gh = await d.run(["gh", "auth", "status"]);
-      checks.push({ name: "gh", ok: gh.code === 0, detail: gh.code === 0 ? "logged in" : "not logged in", hint: "gh auth login --web && gh auth setup-git" });
-    } else {
-      checks.push({ name: "gh", ok: false, detail: "not on PATH", hint: "install GitHub CLI (https://cli.github.com), then gh auth login --web && gh auth setup-git" });
-    }
-  }
-  if (ext === "ingress") {
-    if (await d.which("cloudflared")) {
-      const running = await tunnelRunning(d);
-      checks.push({ name: "cloudflared", ok: Boolean(running), detail: running ?? "installed, not running", hint: "see docs/install.md (outside access)" });
-    } else {
-      checks.push({ name: "cloudflared", ok: false, detail: "not on PATH", hint: "see docs/install.md (outside access)" });
-    }
-    // cf makes the Cloudflare changes (docs/cloudflare.md); optional, since any machine with the login can run them.
-    if (await d.which("cf")) {
-      const who = parseWhoami((await d.run(["cf", "auth", "whoami"], { timeoutMs: 30_000 })).stdout);
-      checks.push({ name: "cf", ok: who.ok, detail: who.detail, hint: "cf auth login (or CLOUDFLARE_API_TOKEN); optional", optional: true });
-    } else {
-      checks.push({ name: "cf", ok: false, detail: "not on PATH", hint: "bun add -g cf (Node 22+; optional: Cloudflare changes, docs/cloudflare.md)", optional: true });
-    }
-    // The router (docs/router.md): checked when it is on, or when caddy is there anyway.
-    const caddy = await d.which("caddy");
-    if (env.SPACE_ROUTER?.trim() === "caddy" || caddy) {
-      const hint = "see docs/install.md (wildcard and router)";
-      if (!caddy) checks.push({ name: "caddy", ok: false, detail: "not on PATH", hint });
-      else if (!(await d.which("systemctl"))) checks.push({ name: "caddy", ok: true, detail: "installed (no systemd here; keep it running with a LaunchAgent)", hint });
-      else {
-        const unit = await d.run(["systemctl", "--user", "is-active", "caddy"]);
-        const active = unit.stdout.trim() === "active";
-        checks.push({ name: "caddy", ok: active, detail: active ? "router unit active" : "installed, user unit not active", hint });
-      }
-    }
-  }
-  if (ext === "backup") {
-    for (const tool of ["tar", "zstd"]) {
-      const found = await d.which(tool);
-      checks.push({ name: tool, ok: Boolean(found), detail: found ?? "not on PATH", hint: `apt-get install ${tool} (backups archive with it; see docs/backup.md)` });
-    }
-  }
-  return checks;
-}
-
-export async function extensionReport(d: SetupDeps, ext: Extension, env: Record<string, string | undefined>): Promise<ExtensionReport> {
-  if (!(await extensionEnabled(d, ext, env))) return { state: "off", checks: [] };
-  const checks = await checkExtensionTools(d, ext, env);
-  return { state: checks.every((c) => c.ok || c.optional) ? "on" : "incomplete", checks };
-}
-
-/** Parse the extensions picked at the prompt: names separated by commas or spaces; undefined when one is unknown. */
-export function parseExtensionList(raw: string): Extension[] | undefined {
-  const names = raw.split(/[\s,]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
-  if (names.some((n) => !(EXTENSIONS as readonly string[]).includes(n))) return undefined;
-  return EXTENSIONS.filter((e) => names.includes(e));
-}
 
 /* ------------------------------------------------------------------------ */
 /* The walk-through                                                         */
@@ -778,7 +479,7 @@ async function askNumber(io: SetupIO, q: string, def: string): Promise<string> {
 
 async function askChannel(d: SetupDeps): Promise<string | undefined> {
   const { io } = d;
-  const kind = (await io.ask(`Kind (${CHANNEL_KINDS.join(", ")}, or skip)`, { default: "telegram", choices: [...CHANNEL_KINDS, "skip"] })) as ChannelKind | "skip";
+  const kind = (await io.ask(`Kind (${FORM_KINDS.join(", ")}, or skip)`, { default: "telegram", choices: [...FORM_KINDS, "skip"] })) as ChannelKind | "skip";
   if (kind === "skip") return undefined;
   const form = CHANNEL_FORMS[kind];
   if (form.hint) io.say(`  ${form.hint}`);
@@ -1033,7 +734,7 @@ export function realDeps(io: SetupIO, ws: Workspace, env: Record<string, string 
     hostname: () => hostname().split(".")[0]!.toLowerCase(),
     findMagpie: () => findMagpie({ env }),
     async service() {
-      const { realServiceDeps, serviceRestart, serviceStatus } = await import("./services/server.ts");
+      const { realServiceDeps, serviceRestart, serviceStatus } = await import("../../space/services/server.ts");
       const d = { ...realServiceDeps(), env: { ...env, SPACE_HOME: ws.home } };
       const s = await serviceStatus(d);
       return { installed: s.installed, restart: async () => void (await serviceRestart(d)), logs: s.logs };

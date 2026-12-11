@@ -2,11 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mask } from "./env-file.ts";
-import { CHANNEL_FORMS, type SetupDeps, type SetupIO, parseExtensionList, runSetup } from "./setup.ts";
-import type { ChannelKind } from "./notify/types.ts";
-import { parseChannelUrl } from "./notify/channels.ts";
-import { ensureWorkspace } from "./workspace.ts";
+import { mask } from "../../space/env-file.ts";
+import { parseExtensionList } from "./extensions.ts";
+import { type SetupDeps, type SetupIO, runSetup } from "./setup.ts";
+import { CHANNEL_FORMS } from "../../space/notify/forms.ts";
+import type { ChannelKind } from "../../space/notify/types.ts";
+import { parseChannelUrl } from "../../space/notify/channels.ts";
+import { ensureWorkspace } from "../../space/workspace.ts";
 
 /**
  * A terminal that answers from a script: each entry is matched against the
@@ -181,7 +183,7 @@ describe("runSetup", () => {
     expect(log).toContain("group/intermediate  (routing group)");
     expect(log).toContain("Settings → Models");
     expect(log).toContain("runtimes.yaml: add runtime magpie (Claude Code through magpie)");
-    const { parseRuntimesYaml } = await import("./runtimes/config.ts");
+    const { parseRuntimesYaml } = await import("../../space/runtimes/config.ts");
     const config = parseRuntimesYaml(await Bun.file(join(d.ws.home, "runtimes.yaml")).text(), {}).config;
     expect(config.runtimes.find((r) => r.name === "magpie")).toMatchObject({ kind: "claude-code", bin: ["/opt/claude"], magpie: "http://127.0.0.1:3425", models: { basic: "zhipu/glm-4.5-air", junior: "zhipu/glm-4.6", intermediate: "group/intermediate" } });
 

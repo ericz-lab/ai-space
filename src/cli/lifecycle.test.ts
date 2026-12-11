@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { parseDefaultApps } from "../space/defaults.ts";
 import { parseRuntimesYaml } from "../space/runtimes/config.ts";
 import { readWorkspaceEnv, workspacePaths } from "../space/workspace.ts";
-import { initDeps } from "./lifecycle.ts";
+import { initDeps } from "../space/workspace-init.ts";
 import { runCli } from "./testing.ts";
 import type { Runtimes } from "../space/runtimes/discover.ts";
 

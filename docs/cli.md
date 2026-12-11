@@ -62,7 +62,7 @@ Rules:
 - **Same command anywhere.** On the machine it talks to loopback. From a task's `command:` it inherits `SPACE_API_URL` and `SPACE_APP_TOKEN` from `space.env`, so `space notify send` and `space event emit` need no `--app`. From the laptop it reaches a machine through a forwarded port (`SPACE_API_URL=http://127.0.0.1:8701`) or, simpler, `ssh <host> space ...`, since the binary is there. Peers are not addressed through the hub: a peer exposes `/api/peer/*` only, and its tasks, logs and backups stay on that machine ([peers.md](peers.md)).
 - **Readable by default, parseable on request.** Human output is a table with fixed columns, relative times and no color. `--json` prints exactly what the route returned, so an agent or a script gets the API's own shape and nothing invented by the CLI. Errors go to stderr as `space: <what>`; stdout carries only the result, so `eval "$(space app env x)"` and `space task ls --json | jq` stay clean.
 - **stdin only when asked.** A body or a prompt comes from the argument, from `--json-file`, or from stdin when the argument is `-`. The CLI never reads stdin on its own: inside a task or a hook, stdin may be a pipe nobody closes, and a command that waits on it hangs the run.
-- **Questions only on a terminal.** `app uninstall`, `task rm`, `consumer rotate`/`rm`, `connection rm` (and full trust), `app rollback`/`remove-package`, `auth revoke-sessions` and `auth device-revoke` ask before acting; `--yes` (or `-y`) skips the question, and without a terminal the question is a usage error rather than a silent default. Answering no prints `nothing done` and exits `1`.
+- **Questions only on a terminal.** `app uninstall`, `task rm`, `consumer rotate`/`rm`, `connection rm` (and full trust), `app rollback`/`remove-package`, `auth revoke-sessions` and `auth device-revoke` ask before acting, and `app install`/`upgrade` of a catalog app asks before trusting a publisher this Space does not trust yet; `--yes` (or `-y`) skips the question (`--trust` the publisher's), and without a terminal the question is a usage error rather than a silent default. Answering no prints `nothing done` and exits `1`.
 - **Say what happens.** A verb that changes something prints one sentence saying what it did (`connection ID removed`), not the route's JSON, unless `--json`. A request that takes a while (an install, a build, a restart) prints one progress line on stderr first; `-q` drops it. A mistyped command or verb names the nearest one (`did you mean: space status?`). When nothing answers, the error names the next step: `space service status`/`start` for this machine, `--url`/`SPACE_API_URL` for another; a `401` names `--token`/`SPACE_API_TOKEN`, and `space status` stops on it rather than showing an empty machine.
 - **Honest exit codes.** `0` done; `1` the operation failed (the server said no, a run failed, a delivery errored under `--wait`); `2` usage; `3` ai-space not reachable. The older `notify` returned `1` for both failure and unreachable; the scheduler's hooks only test for non-zero, so the split is safe.
 - **No new dependency.** Argument parsing is by hand, in `src/cli/args.ts` (every flag declared, an unknown one a usage error); there are some thirty nouns, not a hundred flags.
@@ -96,7 +96,7 @@ Rules:
 | `space app hide APP` / `unhide` | the panel's hidden flag | `PATCH /api/apps/:app` |
 | `space app uninstall APP [--yes] [--force]` | stop, remove, forget; asks unless `--yes`; refuses while a task of the app runs unless `--force` | `DELETE /api/apps/:app` |
 | `space app env APP` | `export` lines of the provisioned variables | disk (`storage.envFor`) |
-| `space app new NAME [--dir D] [--title T] [--port N] [--no-github]` | the `new-app` command of [app-spec.md](app-spec.md): the `space-app` template filled in, `git init`, first commit, a private repository under `SPACE_GITHUB_OWNER` when set and `gh` is on PATH (otherwise a warning, and the app stays local) | disk (`newapp.ts`) |
+| `space app new NAME [--dir D] [--title T] [--port N] [--no-github]` | the `new-app` command of [app-spec.md](app-spec.md): the `space-app` template filled in, `git init`, first commit, a private repository under `SPACE_GITHUB_OWNER` when set and `gh` is on PATH (otherwise a warning, and the app stays local) | disk (`app-new.ts`) |
 | `space task ls [--app APP] [--failing] [--all]` | task, schedule, enabled, last run, next run (`--all`: orphaned tasks too) | `GET /api/tasks` |
 | `space task show TASK` | effective view, state, last runs | `GET /api/tasks/:id`, `/runs?limit=5` |
 | `space task run TASK [--wait] [--timeout D]` | force a run; `--wait` polls the run history to its end, prints the output and exits with its status | `POST /api/tasks/:id/run`, then `GET .../runs` |
@@ -181,14 +181,16 @@ src/cli/args.ts           the flag parser (declared flags, `--k v`, `--k=v`, `-k
 src/cli/client.ts         url + token resolution (flags, then env, then <workspace>/.env), fetch with timeout,
                           JSON and SSE readers, `ApiError` for exit 1 and `Unreachable` for exit 3
 src/cli/output.ts         tables (widths from the rows, right-aligned numbers), relative times, sizes, tokens, money
-src/cli/common.ts         task lookup (<app>/<name>, bare name, id), schedule text, JSON bodies, confirmations
-src/cli/app.ts            `space app`; verbs in files of their own: deploy.ts (deploy), newapp.ts (new),
-                          studio.ts (create, build), catalog.ts (catalog, install, upgrade),
-                          package.ts (pack, inspect-package, release, keygen, packages, open, rollback, remove-package)
+src/cli/common.ts         JSON bodies, confirmations, progress lines, the app a command acts as
+src/cli/task-view.ts      task lookup (<app>/<name>, bare name, id), schedule and target text
+src/cli/app.ts            `space app`; verbs in files of their own: app-deploy.ts (deploy), app-new.ts (new),
+                          app-studio.ts (create, build), app-catalog.ts (catalog, install, upgrade),
+                          app-package.ts (pack, inspect-package, release, keygen, packages, open, rollback, remove-package)
 src/cli/orders.ts         `space orders`; orders-goal.ts (give, goal), orders-issues.ts (from-issue, issues)
 src/cli/worktree.ts       `space worktree`; worktree-pr.ts (pr), worktree-diff.ts (diff)
-src/cli/service.ts        `space service`, `upgrade`, `uninstall`, `open`
+src/cli/service.ts        `space service`; upgrade.ts, uninstall.ts and open.ts one bare noun each
 src/cli/lifecycle.ts      init, install-defaults, setup, codex-upgrade, start
+src/cli/setup/            setup's walk-through (setup.ts), its tool and extension checks, the Cloudflare plan
 src/cli/status.ts, auth.ts, task.ts, logs.ts, model.ts, usage.ts, notify.ts, backup.ts, chat.ts, delegate.ts,
         develop.ts, pages.ts, event.ts, consumer.ts, peer.ts, connection.ts, mesh.ts, memory.ts, router.ts,
         api.ts, completion.ts: one noun each
