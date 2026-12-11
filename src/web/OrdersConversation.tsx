@@ -9,6 +9,7 @@ import { Loading } from "./States.tsx";
 import { DelegationResult, DelegationStep, RunSteps, SayFate, isEnded, useScrollToWaiting } from "./ChatWork.tsx";
 import { type ModelChoice, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
+import { scrollBehavior } from "./motion.ts";
 import { Avatar, LeadChip, StatusGlyph, useDelegateName } from "./OrdersBits.tsx";
 import { SayBox } from "./OrdersComposer.tsx";
 import { type ImportedTranscript, type Message, type OrderView, type TopicState, type TopicView, DIRECTOR_AGENT, TOPIC_GLYPH, elapsed, leadOf, liveWords, missingSays, nameIn, parseBrief, personWords, stepLine, steeredOrders, isInterruptMark } from "./orders-rules.ts";
@@ -90,7 +91,7 @@ export function OrdersScroll({ resetKey, colRef, children }: { resetKey: string;
     const el = box.current;
     if (!el) return;
     atBottom.current = true;
-    el.scrollTo({ top: el.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    el.scrollTo({ top: el.scrollHeight, behavior: scrollBehavior() });
   };
   return (
     <div className="orders-scrollwrap">

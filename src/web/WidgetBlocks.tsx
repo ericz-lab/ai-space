@@ -3,6 +3,7 @@ import type { BlockAction, BlockText, Format, GaugeBlock, MetricBlock, ProgressB
 import { relTime } from "./format.ts";
 import { useDirectHref } from "./direct.ts";
 import { LOCALE, type Lang, useLang } from "./i18n.ts";
+import { reducedMotion } from "./motion.ts";
 import { type Change, copyText, nearestIndex, pagesOf, swipePage } from "./widget-interact.ts";
 import { rowsThatFit } from "./widget-layout.ts";
 
@@ -30,8 +31,6 @@ const INERT: BlockCtx = { live: false, acts: false, actLive: false, busy: null, 
 
 /** A value that changed since the last payload: flashes once (`n` restarts it). */
 export type Flash = { n: number; marks: (Change | undefined)[] };
-
-const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** A number counting up from 0 over about 600 ms when the block first mounts; later values show at once. */
 function useCountUp(target: number | null): number | null {

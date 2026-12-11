@@ -20,6 +20,7 @@ import { type ElementType, type ReactNode, type RefObject, useEffect, useId, use
 import { createPortal } from "react-dom";
 import { Glyph } from "./ChatToolRow.tsx";
 import { useLang } from "./i18n.ts";
+import { reducedMotion } from "./motion.ts";
 import { usePage } from "./page-context.ts";
 import { EXIT_MS, type Layer, type WindowSize, acceptsEscape, cycleTarget, escapeOutcome, scrimCloses, topLayer } from "./window-rules.ts";
 
@@ -100,7 +101,6 @@ function restoreNow(overlay: Element) {
   topLayer(layers)?.surface()?.focus({ preventScroll: true });
 }
 
-const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const isTouch = () => typeof matchMedia === "function" && matchMedia("(hover: none)").matches;
 
 /** Whether `open` was true a moment ago: keeps something mounted for the window's exit. */

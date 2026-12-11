@@ -5,6 +5,7 @@ import { QuestionStep } from "../ChatWork.tsx";
 import type { DevStep, DevTurn } from "../develop-turns.ts";
 import { waitingFor } from "../develop-turns.ts";
 import { useLang } from "../i18n.ts";
+import { scrollBehavior } from "../motion.ts";
 
 type Approval = Extract<DevStep, { kind: "approval" }>;
 
@@ -74,7 +75,7 @@ export function DevelopWaitingStrip({ live }: { live: DevTurn | null }) {
   const what = first.questions?.length ? first.questions[0]!.question : `${first.name}: ${first.title.split("\n")[0]}`;
   const jump = () => {
     const card = document.getElementById(askId(first.id));
-    card?.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    card?.scrollIntoView({ block: "center", behavior: scrollBehavior() });
     card?.querySelector<HTMLElement>("button:not(:disabled), textarea, input")?.focus({ preventScroll: true });
   };
   return (
