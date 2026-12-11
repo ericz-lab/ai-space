@@ -2,7 +2,7 @@ import { copyFile, mkdir, readdir, stat, truncate } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Manifest } from "../scheduler/manifest.ts";
-import { type RunResult, type Runner, type Scope, type ServiceManager, type UnitState, type Verb, lastLine, spawnCollect } from "./manager.ts";
+import { type RunResult, type Runner, type Scope, type ServiceManager, type UnitState, type Verb, defaultUnitDir, lastLine, spawnCollect } from "./manager.ts";
 import { PLIST_HEAD, launchLabel, plistString, renderPlist, renderShellEnv } from "./plist.ts";
 
 /**
@@ -61,7 +61,7 @@ export class Launchctl implements ServiceManager {
 
   constructor(opts: LaunchctlOptions) {
     this.run = opts.run ?? spawnCollect;
-    this.unitDir = opts.unitDir ?? join(homedir(), "Library", "LaunchAgents");
+    this.unitDir = opts.unitDir ?? defaultUnitDir(process.env, homedir(), "darwin");
     this.systemDir = opts.systemDir ?? "/Library/LaunchDaemons";
     this.logDir = opts.logDir;
     this.uid = opts.uid ?? process.getuid?.() ?? 0;

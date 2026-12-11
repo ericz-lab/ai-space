@@ -633,7 +633,8 @@ Design notes in `docs/scheduler.md`.
 ### src/space/services/
 
 - service supervision (docs/supervision.md), under `SPACE_SUPERVISOR=space`: `index.ts` (what the rest of ai-space imports)
-- `manager.ts` (the `ServiceManager` interface both backends implement)
+- `manager.ts` (the `ServiceManager` interface both backends implement, each manager's default unit directory)
+- `host.ts` (the host's manager built once at boot for the supervisor and the packages that run on their own, and its unit directory with `SPACE_SERVICE_UNITS` in front)
 - `unit.ts` (the `space-<app>.service` unit and its environment file, pure)
 - `systemd.ts` (`systemctl` with an injectable runner)
 - `plist.ts` (the macOS LaunchAgent `space.<app>`, its wrapper and shell environment file, pure)

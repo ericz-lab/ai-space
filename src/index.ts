@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { homedir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
 import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryRoutes, sessionReplyPort } from "./space/agents/index.ts";
@@ -56,7 +55,7 @@ import { APP_HEADER, ROUTER_KEY_HEADER, UsageService, UsageStore, createUsageRou
 import { FeedbackService, FeedbackStore, PeerFeedbackSync, createFeedbackPeerServeRoutes, createFeedbackRoutes, deployFromOrigin, fixOrders, fixerModels, fixerPort, localFixer, peerFixer, todoSinkFor } from "./space/feedback/index.ts";
 import { TODO_APP } from "./space/feedback/todo.ts";
 import { buildFeedbackScript } from "./web/feedback-widget/build.ts";
-import { Launchctl, Supervisor, Systemctl, createServiceRoutes } from "./space/services/index.ts";
+import { Launchctl, Supervisor, createServiceRoutes, hostManager } from "./space/services/index.ts";
 import { createWebRoutes } from "./web/routes.ts";
 import { EDITION, createIdentityRoutes } from "./space/identity.ts";
 import { SPACE_APP } from "./space/space-app.ts";
@@ -130,10 +129,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // An installed package (docs/app-packages.md), as opposed to a spec-1 app directory.
   const isPackage = (app: string) => Boolean(packageStore.installed(app));
   const appEnvFor = (app: string) => isPackage(app) ? packageEnvFor(app) : storage.envFor(app);
+  // The host's service manager (systemd, launchd), one for the supervisor below and for the packages that run on their own.
+  const manager = hostManager(env, ws);
   // An app the owner switched to run on its own is a service of the operating system (docs/app-packages.md#running-on-its-own).
-  const serviceUnitDir = env.SPACE_SERVICE_UNITS?.trim() || undefined;
   const standalone = new StandaloneServices({
-    manager: process.platform === "darwin" ? new Launchctl({ logDir: ws.logs, ...(serviceUnitDir ? { unitDir: serviceUnitDir } : {}) }) : new Systemctl({ unitDir: serviceUnitDir ?? join(env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config"), "systemd", "user") }),
+    manager,
     spaceId: packageStore.spaceId, envDir: join(ws.run, "env"), logDir: ws.logs,
   });
   const packageRuntime = new PackageRuntime({ envFor: packageEnvFor, logDir: ws.logs, standalone, settings: { get: (app) => packageStore.runtimeSetting(app), set: (app, setting) => packageStore.setRuntimeSetting(app, setting) } });
@@ -481,8 +481,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
 
   // Service supervision (docs/supervision.md): under SPACE_SUPERVISOR=space one user unit per app
   // (systemd on Linux, a LaunchAgent on macOS), kept in step with its manifest on every sync;
-  // under operator, the operator's units as before.
-  const manager = process.platform === "darwin" ? new Launchctl({ logDir: ws.logs }) : new Systemctl({ unitDir: join(env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config"), "systemd", "user") });
+  // under operator, the operator's units as before. The manager is the host's, made above.
   const supervisor = new Supervisor({
     mode: config.supervisor,
     envDir: join(ws.run, "env"),
