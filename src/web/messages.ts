@@ -10,7 +10,7 @@ export const LANGS: { code: Lang; label: string }[] = [
   { code: "en", label: "English" },
   { code: "zh", label: "中文" },
 ];
-/** The BCP 47 tag handed to `toLocaleString` for dates. */
+/** The BCP 47 tag handed to `toLocaleString` and `Intl` for dates and numbers: the panel's language, never the browser's. */
 export const LOCALE: Record<Lang, string> = { en: "en", zh: "zh-CN" };
 
 const en = {

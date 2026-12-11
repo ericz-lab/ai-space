@@ -10,7 +10,7 @@ import type { GoalView } from "./orders-goal.ts";
 import { ENDED_STATES, type DelegationView } from "../space/agents/delegation-view.ts";
 import { stripStatus } from "../space/orders/status.ts";
 import type { ChatStep, HistoryStep } from "./chat-steps.ts";
-import { type Key, type Lang, translate } from "./messages.ts";
+import { type Key, type Lang, LOCALE, translate } from "./messages.ts";
 
 export type TopicState = "working" | "needs-you" | "done" | "failed";
 export type Permission = "ask" | "edit" | "full";
@@ -340,7 +340,7 @@ export function shortAgo(iso: string, lang: Lang, now = Date.now()): string {
   if (h < 24) return translate(lang, "orders.ago.h", { n: h });
   const d = Math.floor(h / 24);
   if (d < 7) return translate(lang, "orders.ago.d", { n: d });
-  return new Date(time(iso)).toLocaleDateString(lang === "zh" ? "zh-CN" : "en", { month: "short", day: "numeric" });
+  return new Date(time(iso)).toLocaleDateString(LOCALE[lang], { month: "short", day: "numeric" });
 }
 
 /** A running turn's elapsed time as m:ss, or h:mm:ss past an hour. */

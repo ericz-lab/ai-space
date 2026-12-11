@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { type AppInfo, dateTime, fmtDuration, getJson, relTime } from "./api.ts";
 import { type CallTrace, fallbackNote, traceLines } from "./call-trace.ts";
-import { type Key, type Lang, localized, useLang } from "./i18n.ts";
+import { type Key, type Lang, LOCALE, localized, useLang } from "./i18n.ts";
 import { Segmented } from "./Controls.tsx";
 import { fmtCost, fmtTokens } from "./usage-format.ts";
 import { Budgets, RuntimeLimits } from "./UsageBudgets.tsx";
@@ -110,7 +110,7 @@ function History({ h, metric, setMetric }: { h: UsageInfo["history"]; metric: Me
   weeks.forEach((w, i) => {
     const m = new Date(w).getUTCMonth();
     if (m !== lastMonth) {
-      months.push({ col: i, label: new Date(w).toLocaleDateString(lang === "zh" ? "zh-CN" : "en", { month: "short", timeZone: "UTC" }) });
+      months.push({ col: i, label: new Date(w).toLocaleDateString(LOCALE[lang], { month: "short", timeZone: "UTC" }) });
       lastMonth = m;
     }
   });
