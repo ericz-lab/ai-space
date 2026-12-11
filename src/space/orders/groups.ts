@@ -1,4 +1,5 @@
 import type { RunInfo, RunRegistry } from "../agents/runs.ts";
+import { type TurnStart, startTurn } from "../agents/turn.ts";
 import { finalText } from "../feedback/prompt.ts";
 import { DIRECTOR_ROLE, PERMISSION_MODE, type TeamMember, type TeamStore } from "../team/store.ts";
 import { type GroupMember, type GroupMessage, PERSON, SPACE_SPEAKER } from "./group-store.ts";
@@ -449,30 +450,16 @@ export class GroupService {
       ...(permissionMode ? { permissionMode } : {}),
       interactive: true,
     };
-    const [app, name] = [team.agent.slice(0, team.agent.indexOf("/")), team.agent.slice(team.agent.indexOf("/") + 1)];
-    // In process only: a group's turns get no run token, so no member delegates from a group.
-    const req = Object.assign(new Request(`http://space.local/api/agents/${app}/${name}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: { app, agent: name }, spaceNoRunToken: true });
-    let res: Response;
+    let started: TurnStart;
     try {
-      res = await this.opts.chat(req);
+      // In process only: a group's turns get no run token, so no member delegates from a group.
+      started = await startTurn(this.opts.chat, team.agent, body, { noRunToken: true });
     } catch (e) {
       return fail((e as Error).message);
     }
-    const runId = res.headers.get("x-run-id");
-    if (res.status === 409) {
-      await res.body?.cancel().catch(() => {});
-      return fail(`${team.title}'s conversation of this group has a turn running elsewhere (its chat window); write again once it ended`);
-    }
-    if (!res.ok || !runId) {
-      const text = await res.text().catch(() => "");
-      let reason = text;
-      try {
-        const j: unknown = JSON.parse(text);
-        if (j && typeof j === "object" && "error" in j && typeof j.error === "string") reason = j.error;
-      } catch { /* plain text */ }
-      return fail(clip(reason || `HTTP ${res.status}`, MAX_SUMMARY));
-    }
-    await res.body?.cancel().catch(() => {});
+    if (!started.started && started.busy) return fail(`${team.title}'s conversation of this group has a turn running elsewhere (its chat window); write again once it ended`);
+    if (!started.started) return fail(clip(started.reason || `HTTP ${started.status}`, MAX_SUMMARY));
+    const { runId } = started;
     this.store.groups.started(turn.id, runId);
     const lastSeq = said.at(-1)?.seq;
     if (lastSeq) this.store.groups.setSeen(id, role, lastSeq);

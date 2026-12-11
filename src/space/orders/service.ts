@@ -1,6 +1,7 @@
 import { RunStateError, type RunInfo, type RunRegistry } from "../agents/runs.ts";
 import type { ChatImage } from "../agents/images.ts";
 import { DIRECTOR_AGENT } from "../agents/builtin.ts";
+import { startTurn } from "../agents/turn.ts";
 import { finalText } from "../feedback/prompt.ts";
 import { type PendingRequest, pendingOf } from "../notify/reply.ts";
 import { CHAT_EFFORTS, type ApprovalDecision, type ChatFeatures, type QuestionAnswers } from "../runtimes/types.ts";
@@ -773,29 +774,18 @@ export class OrdersService {
         ...(effort ? { effort } : {}),
         interactive: true,
       };
-      const [app, name] = splitAgent(lead.agent);
-      const req = Object.assign(new Request(`http://space.local/api/agents/${app}/${name}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: { app, agent: name } });
-      const res = await this.opts.chat(req);
-      if (res.status === 409) {
-        // Another turn on the session is running (one the person started in the chat): add to it next round.
-        await res.body?.cancel().catch(() => {});
-        continue;
-      }
-      const runId = res.headers.get("x-run-id");
-      if (!res.ok || !runId) {
-        const text = await res.text().catch(() => "");
-        let reason = text;
-        try {
-          reason = (JSON.parse(text) as { error?: string }).error ?? text;
-        } catch { /* plain text */ }
-        reason = clip(reason || `HTTP ${res.status}`, MAX_SUMMARY);
+      const turn = await startTurn(this.opts.chat, lead.agent, body);
+      // Another turn on the session is running (one the person started in the chat): add to it next round.
+      if (!turn.started && turn.busy) continue;
+      if (!turn.started) {
+        const reason = clip(turn.reason || `HTTP ${turn.status}`, MAX_SUMMARY);
         const who = lead.director ? "The Director" : this.leadView(topic).title;
         this.log(`topic ${topicId}: ${who}'s turn did not start: ${reason}`);
         // The orders stay waiting: the next order, or a resend from the page, tries again.
         this.setState(topicId, "failed", `${who}'s turn did not start: ${reason}`);
         return;
       }
-      await res.body?.cancel().catch(() => {});
+      const { runId } = turn;
       this.store.taken(waiting.map((o) => o.id), runId);
       if (room >= 1_000) this.store.transcriptGiven(topicId);
       this.store.patchTopic(topicId, { runId });
@@ -1173,11 +1163,6 @@ export class OrdersService {
     this.checkModel(raw, undefined);
     return raw;
   }
-}
-
-function splitAgent(agent: string): [string, string] {
-  const i = agent.indexOf("/");
-  return [agent.slice(0, i), agent.slice(i + 1)];
 }
 
 const orderLabelOf = (id: number) => `Order #${id}`;
