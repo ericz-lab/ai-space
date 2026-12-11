@@ -817,7 +817,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
     // The topic is the reply target: a reply in the inbox becomes an order in it (docs/notify.md#replying-from-the-inbox).
     notify: async (n) => {
-      await notify.send(SPACE_APP, { level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, windowMs: 1, ...(n.channel ? { channels: [n.channel] } : {}), ...(n.topic ? { reply: { kind: "topic", topic: n.topic } } : {}) }, { internal: true });
+      await notify.sendSpace({ level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}), ...(n.topic ? { reply: { kind: "topic", topic: n.topic } } : {}) });
     },
     panelBase: config.router.panelHost ? `https://${config.router.panelHost}` : "",
     channels: () => notify.channelViews().map((c) => c.name),
@@ -831,7 +831,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     agentExists,
     publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
     notify: async (n) => {
-      await notify.send(SPACE_APP, { level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, windowMs: 1, ...(n.channel ? { channels: [n.channel] } : {}) }, { internal: true });
+      await notify.sendSpace({ level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}) });
     },
     panelBase: config.router.panelHost ? `https://${config.router.panelHost}` : "",
   });
@@ -866,7 +866,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     },
     rest: (runtime) => runtimeHealth.resting("", runtime),
     notify: async (n) => {
-      await notify.send(SPACE_APP, { level: n.level, title: n.title, text: n.text, url: n.url, key: n.key, windowMs: 1, reply: { kind: "develop", session: n.session } }, { internal: true });
+      await notify.sendSpace({ level: n.level, title: n.title, text: n.text, url: n.url, key: n.key, reply: { kind: "develop", session: n.session } });
     },
     // A basic-tier call, slim: the Space's budget refuses it like any call of the Space's that runs on its own.
     title: async (message) => {
@@ -930,7 +930,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
     // The topic is the reply target, as for an order's needs-you (docs/notify.md#replying-from-the-inbox).
     notify: async (n) => {
-      await notify.send(SPACE_APP, { level: n.level, title: n.title, text: n.text, url: n.url, key: n.key, windowMs: 1, ...(n.topic ? { reply: { kind: "topic", topic: n.topic } } : {}) }, { internal: true });
+      await notify.sendSpace({ level: n.level, title: n.title, text: n.text, url: n.url, key: n.key, ...(n.topic ? { reply: { kind: "topic", topic: n.topic } } : {}) });
     },
     send: async (topicId, text) => (await orders.submit({ text, topicId, via: "pr" })).order.id,
   });
