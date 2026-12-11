@@ -44,7 +44,7 @@ export default function ThemeSettings() {
   const [note, setNote] = useState<{ err: boolean; text: string } | null>(null);
   const file = useRef<HTMLInputElement>(null);
 
-  // The draft outlives a look at another section; closing the settings drops it (App.tsx).
+  // The draft outlives a look at another section; closing the settings drops it (Settings.tsx `useSettings`).
 
   const issueText = (issues: Issue[]) =>
     issues

@@ -2,25 +2,15 @@ import type { AgentIntentView } from "../space/shortcuts/agent-intents.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type CatalogChange, CatalogWelcome } from "./AppCatalog.tsx";
 import { AddForm, UninstallForm } from "./AppForms.tsx";
-import MachineClis from "./MachineClis.tsx";
-import GatewaySettings from "./GatewaySettings.tsx";
-import ModelPreference from "./ModelPreference.tsx";
-import { AccountSettings, loadAuth } from "./Auth.tsx";
 import Chat, { type Ask, type Draft } from "./Chat.tsx";
-import { PAGE, chatHref, linkedAgent, pageAgent, pageHref, pageSection, pageSession, type PageLink, type PanelLink, parsePageLink, parsePanelLink } from "./panel-link.ts";
-import { HOST_EVENT, type HostSlot, hostGroups, hostItem, hostSlots, shownSection, slotKey } from "./settings-host.ts";
+import { PAGE, chatHref, linkedAgent, pageAgent, pageHref, pageSession, type PageLink, type PanelLink, parsePageLink, parsePanelLink } from "./panel-link.ts";
 import { type HostPage, type HostPageLink, hostPageSection, openHostPage, pageAddress, parseHostPageLink, reloadHostPage } from "./host-pages.ts";
 import { PageContext } from "./page-context.ts";
 import Pet, { BUILTIN, DEFAULT_PET } from "./Pet.tsx";
 import { agentRing, useSpaceMood } from "./space-mood.ts";
-import PetField from "./PetField.tsx";
 import Tasks from "./Tasks.tsx";
 import Terminal from "./Terminal.tsx";
 import Desktop from "./Desktop.tsx";
-import Usage from "./Usage.tsx";
-import Activity from "./Activity.tsx";
-import AppModels from "./AppModels.tsx";
-import Events from "./Events.tsx";
 import Inbox from "./Inbox.tsx";
 import Orders from "./Orders.tsx";
 import Pages from "./Pages.tsx";
@@ -29,24 +19,18 @@ import Develop from "./Develop.tsx";
 import Library, { libraryEntries } from "./Library.tsx";
 import Omnibox from "./Omnibox.tsx";
 import Shortcuts from "./Shortcuts.tsx";
-import Store, { BackRow } from "./Store.tsx";
-import { Window, useLinger } from "./Window.tsx";
+import Store from "./Store.tsx";
+import { useLinger } from "./Window.tsx";
 import Pager from "./Pager.tsx";
 import ScreenNav, { PhoneNav, ScreenEdges } from "./ScreenNav.tsx";
 import { BUILTINS, type Builtin, HOME, type Screen, addScreen, entryKey, move, parseKey, pin, removeScreen, seedScreens, unpin } from "./screens.ts";
 import { canonicalItems, groupAgents, groupById, groupOf, preferredMachine } from "./agent-groups.ts";
 import { BUILTIN_ICONS, getJson, recordOpen, repoUrl, sendJson, type AgentInfo, type AppInfo, type BuiltinIcons, type InboxSummary, type UsageKind, type UsageRow, type WidgetInfo } from "./api.ts";
 import { fmtDuration, relTime } from "./format.ts";
-import { LANGS, type Lang, localized, saveLang, useLang } from "./i18n.ts";
-import { loadVoiceLanguage, saveVoiceLanguage, VOICE_LANGUAGES, type VoiceLanguageSetting } from "./voice.ts";
-import SettingsStatus from "./SettingsStatus.tsx";
-import { SECTION_LABEL, type SettingsSection, SettingsNav, saveSection, savedSection } from "./SettingsNav.tsx";
-import Packages from "./Packages.tsx";
-import FeedbackSettings from "./FeedbackSettings.tsx";
-import MemorySettings from "./MemorySettings.tsx";
-import { backdropOf, previewAppearance, useAccentParam, useAppearance } from "./theme.ts";
-import { DirectContext, appHref, directLinks, loadDirectOpen, saveDirectOpen, useDirectSpaces } from "./direct.ts";
-import ThemeSettings from "./ThemeSettings.tsx";
+import { type Lang, localized, useLang } from "./i18n.ts";
+import Settings, { type Prefs, useSettings } from "./Settings.tsx";
+import { backdropOf, useAccentParam, useAppearance } from "./theme.ts";
+import { DirectContext, appHref, directLinks, loadDirectOpen, useDirectSpaces } from "./direct.ts";
 import { type DragProps, HEALTH, STATUS, Tile } from "./Tiles.tsx";
 import { WidgetArea } from "./WidgetArea.tsx";
 import { ConfirmButton, Toast } from "./Controls.tsx";
@@ -65,9 +49,6 @@ import { stored } from "./storage.ts";
 // Everything comes from the apps' manifests through the panel API; the browser holds no secrets.
 // Entries from peer machines say where they run in their hover details and are muted while that peer is down.
 // Every string the panel owns goes through `t` (i18n.ts); manifest text is picked with `localized`.
-
-/** `petBuiltin` is the chosen pet, a name in Pet.tsx `BUILTIN`. */
-type Prefs = { noPop?: boolean; noPet?: boolean; noWidget?: boolean; petBuiltin?: string };
 
 /** Floating panels over the page; one at a time. */
 type Panel = "settings" | "chat" | "tasks" | "terminal" | "desktop" | "inbox" | "shortcuts" | "store" | "orders" | "develop" | "pages";
@@ -101,31 +82,6 @@ function Backdrop() {
     </div>
   );
 }
-
-/**
- * A section a host draws (settings-host.ts): an empty element handed to the host while it is
- * shown, taken back when it goes. The panel puts nothing in it.
- */
-function HostSection({ section, asked, className = "sethost" }: { section: string; asked?: string; className?: string }) {
-  const el = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const host = window.__panelHost?.settings;
-    const node = el.current;
-    if (!host || !node) return;
-    try {
-      host.mount(node, section, asked && asked !== section ? asked : undefined);
-    } catch { /* the host's own failure leaves the section empty */ }
-    return () => {
-      try {
-        host.unmount(node);
-      } catch { /* as above */ }
-    };
-  }, [section, asked]);
-  return <div ref={el} className={className} data-section={section} />;
-}
-
-/** A host's rows in a place of a Space's own section (settings-host.ts `slots`), nothing when it fills none. */
-const HostRows = ({ slot, slots }: { slot: HostSlot; slots: HostSlot[] }) => (slots.includes(slot) ? <HostSection key={slot} section={slotKey(slot)} className="sethost-rows" /> : null);
 
 /** `onLang` changes the language of the whole page; the root (main.tsx) owns the value and provides it. */
 /**
@@ -214,68 +170,11 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     return n;
   };
   const togglePref = (k: "noPop" | "noPet" | "noWidget") => setPrefs((p) => savePrefs({ ...p, [k]: !p[k] }));
-  const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguageSetting>(loadVoiceLanguage);
   const pet = prefs.petBuiltin && BUILTIN[prefs.petBuiltin] ? prefs.petBuiltin : DEFAULT_PET;
   const setPet = (name: string) => setPrefs((p) => savePrefs({ ...p, petBuiltin: name }));
   // Settings is open as a window (over the launcher, or a browser's tab of its own) or as a host's page.
-  const setsFloating = panel === "settings";
-  const setsOpen = setsFloating || hostPages.some((p) => p.page === "settings");
-  // An appearance draft is previewed while the settings are open, whichever section is shown, and dropped when they close.
-  useEffect(() => {
-    if (!setsOpen) previewAppearance(null);
-  }, [setsOpen]);
-  // The account section exists only under built-in sign-in (docs/auth.md).
-  const [hasAccount, setHasAccount] = useState(false);
-  useEffect(() => {
-    if (setsOpen) void loadAuth().then((s) => setHasAccount(s.mode === "builtin" && !!s.signedIn)).catch(() => {});
-  }, [setsOpen]);
-  const setSections: SettingsSection[] = ["general", "appearance", "models", "gateway", "automation", "feedback", "memory", "usage", "status", "packages", ...(hasAccount ? ["account" as const] : [])];
-  // What a host adds to the navigation (settings-host.ts; the desktop client's own sections), none in a browser.
-  const [hostSets, setHostSets] = useState(hostGroups);
-  const [hostRows, setHostRows] = useState(hostSlots);
-  useEffect(() => {
-    const read = () => {
-      setHostSets(hostGroups());
-      setHostRows(hostSlots());
-    };
-    window.addEventListener(HOST_EVENT, read);
-    read();
-    return () => window.removeEventListener(HOST_EVENT, read);
-  }, []);
-  // The section asked for: the page's address (`?section=`, read once and dropped from it, so a
-  // reload shows the section shown last), else the one shown last; shown as `shownSection` decides.
-  const [setSectionPicked, setSetSection] = useState<string>(() => {
-    const asked = pageSection(location.search);
-    if (asked) {
-      const q = new URLSearchParams(location.search);
-      q.delete("section");
-      history.replaceState(history.state, "", `${location.pathname}?${q.toString()}${location.hash}`);
-    }
-    return asked ?? savedSection() ?? "general";
-  });
-  const setSection = shownSection(setSectionPicked, setSections, hostSets);
-  const hostShown = hostItem(hostSets, setSection);
-  const ownSection = (hostShown ? "general" : setSection) as SettingsSection;
-  const [settingsPage, setSettingsPageRaw] = useState<"appModels" | "tasks" | "events" | "usage" | "activity" | null>(null);
-  // The app whose model page Settings shows: the Models section lists the apps itself, and a click
-  // opens that app's page as the section's sub-page, so back returns to the list.
-  const [appModelsApp, setAppModelsApp] = useState<string | null>(null);
-  // The app whose tasks Settings shows, one level under the tasks page: back returns to the list of apps.
-  const [tasksApp, setTasksApp] = useState<string | null>(null);
-  const setSettingsPage = (p: typeof settingsPage) => {
-    setAppModelsApp(null);
-    setTasksApp(null);
-    setSettingsPageRaw(p);
-  };
-  const openAppModel = (app: string | null) => {
-    setAppModelsApp(app);
-    setSettingsPageRaw(app ? "appModels" : null);
-  };
-  const pickSection = (s: string) => {
-    setSettingsPage(null);
-    setSetSection(s);
-    saveSection(s);
-  };
+  const settings = useSettings(panel === "settings" || hostPages.some((p) => p.page === "settings"));
+  const pickSection = settings.pick;
   const openSettings = () => setPanel("settings");
   const openTerminal = () => setPanel("terminal");
   const openDesktop = () => setPanel("desktop");
@@ -1252,155 +1151,30 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     return found ? localized(lang, found).title : key;
   };
 
-  const pickLang = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const next = e.target.value as Lang;
-    saveLang(next);
-    onLang(next);
-  };
-
-  // A Settings page steps back to its section (an app's tasks to the task list first).
-  const settingsBack = () => (settingsPage === "tasks" && tasksApp ? setTasksApp(null) : setSettingsPage(null));
   /** The Settings window: over the launcher, the whole page in a browser's tab of its own, or a host's page (`shown` while in front). */
   const settingsWindow = (shown: boolean, onClose: () => void) => (
-          <Window open={shown} onClose={onClose} keepMounted size="l" className="panel settings" title={t("settings.title")} onEscape={() => (settingsPage ? (settingsBack(), true) : false)}>
-            <div className="setlayout">
-              <SettingsNav sections={setSections} current={setSection} onPick={pickSection} t={t} groups={hostSets} />
-              <div className="setbody" key={settingsPage ?? setSection}>
-                {settingsPage ? <>
-                  <BackRow label={settingsPage === "tasks" && tasksApp ? t("tasks.title") : t(SECTION_LABEL[ownSection])} onBack={settingsBack} />
-                  {settingsPage === "usage" && <Usage />}
-                  {settingsPage === "activity" && <Activity nameOf={nameOf} />}
-                  {settingsPage === "appModels" && <AppModels selected={appModelsApp} onSelect={openAppModel} />}
-                  {settingsPage === "tasks" && <Tasks open embedded onClose={close} selected={tasksApp} onSelect={setTasksApp} />}
-                  {settingsPage === "events" && <Events />}
-                </> : <>
-                <h3 className="setpage-title">{hostShown ? hostShown.item.title : t(SECTION_LABEL[ownSection])}</h3>
-                {hostShown && <HostSection key={setSection} section={setSection} asked={setSectionPicked} />}
-                {setSection === "general" && (
-                  <div className="setcard">
-                    <label className="setrow">
-                      {t("settings.hover")}
-                      <input type="checkbox" role="switch" checked={!prefs.noPop} onChange={() => togglePref("noPop")} />
-                    </label>
-                    <label className="setrow">
-                      {t("settings.pet")}
-                      <input type="checkbox" role="switch" checked={!prefs.noPet} onChange={() => togglePref("noPet")} />
-                    </label>
-                    {!prefs.noPet && <PetField pet={pet} onPet={setPet} />}
-                    <HostRows slot="general/pet" slots={hostRows} />
-                    <label className="setrow">
-                      {t("settings.widgets")}
-                      <input type="checkbox" role="switch" checked={!prefs.noWidget} onChange={() => togglePref("noWidget")} />
-                    </label>
-                    {hiddenWidgets.length > 0 && (
-                      <button className="setrow setlink" onClick={showHiddenWidgets}>
-                        {t("settings.hiddenWidgets", { n: hiddenWidgets.length })}
-                        <span>{t("settings.showAgain")}</span>
-                      </button>
-                    )}
-                    <label className="setrow">
-                      {t("settings.directOpen")}
-                      <input type="checkbox" role="switch" checked={directOpen} onChange={() => { saveDirectOpen(!directOpen); setDirectOpen(!directOpen); }} />
-                    </label>
-                    <p className="setnote">{t("settings.directOpenHelp")}</p>
-                    <label className="setrow">
-                      {t("settings.language")}
-                      <select className="setselect" value={lang} onChange={pickLang}>
-                        {LANGS.map((l) => (
-                          <option key={l.code} value={l.code}>
-                            {l.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="setrow">
-                      {t("settings.voiceLanguage")}
-                      <select
-                        className="setselect"
-                        value={voiceLanguage}
-                        onChange={(e) => {
-                          const next = e.target.value as VoiceLanguageSetting;
-                          saveVoiceLanguage(next);
-                          setVoiceLanguage(next);
-                        }}
-                      >
-                        <option value="">{t("settings.voiceLanguage.same")}</option>
-                        <option value="auto">{t("settings.voiceLanguage.auto")}</option>
-                        {VOICE_LANGUAGES.map((l) => (
-                          <option key={l.code} value={l.code}>
-                            {l.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <HostRows slot="general" slots={hostRows} />
-                  </div>
-                )}
-                {setSection === "appearance" && (
-                  <div className="setcard">
-                    <ThemeSettings />
-                  </div>
-                )}
-                {setSection === "models" && (
-                  <>
-                    <div className="setcard">
-                      <ModelPreference onSaved={() => {
-                        void getJson<{ agents: AgentInfo[] }>("/api/agents").then((d) => {
-                          setAgents(d.agents);
-                          setChatAgent((current) => d.agents.find((a) => a.id === current.id) ?? current);
-                        }).catch(() => {});
-                      }} />
-                    </div>
-                    <MachineClis onGateway={() => pickSection("gateway")} />
-                    <AppModels selected={null} onSelect={openAppModel} />
-                  </>
-                )}
-                {setSection === "gateway" && <GatewaySettings />}
-                {setSection === "automation" && (
-                  <div className="setcard">
-                    <button className="setrow setlink" onClick={() => setSettingsPage("tasks")}>
-                      {t("settings.tasks")}
-                      <span>›</span>
-                    </button>
-                    <button className="setrow setlink" onClick={() => setSettingsPage("events")}>
-                      {t("settings.events")}
-                      <span>›</span>
-                    </button>
-                  </div>
-                )}
-                {setSection === "usage" && (
-                  <div className="setcard">
-                    <button className="setrow setlink" onClick={() => setSettingsPage("usage")}>
-                      {t("settings.usage")}
-                      <span>›</span>
-                    </button>
-                    <button className="setrow setlink" onClick={() => setSettingsPage("activity")}>
-                      {t("settings.activity")}
-                      <span>›</span>
-                    </button>
-                  </div>
-                )}
-                {setSection === "feedback" && <FeedbackSettings />}
-                {setSection === "memory" && <MemorySettings />}
-                {setSection === "status" && (
-                  <div className="setcard">
-                    <SettingsStatus />
-                  </div>
-                )}
-                {setSection === "packages" && (
-                  <div className="setcard">
-                    <Packages onChange={reload} />
-                  </div>
-                )}
-                {setSection === "account" && (
-                  <div className="setcard">
-                    <AccountSettings />
-                  </div>
-                )}
-                </>}
-              </div>
-            </div>
-          </Window>
+    <Settings
+      state={settings}
+      open={shown}
+      onClose={onClose}
+      onLang={onLang}
+      prefs={prefs}
+      onTogglePref={togglePref}
+      pet={pet}
+      onPet={setPet}
+      hiddenWidgets={hiddenWidgets}
+      onShowHiddenWidgets={showHiddenWidgets}
+      directOpen={directOpen}
+      onDirectOpen={setDirectOpen}
+      onModelSaved={() => {
+        void getJson<{ agents: AgentInfo[] }>("/api/agents").then((d) => {
+          setAgents(d.agents);
+          setChatAgent((current) => d.agents.find((a) => a.id === current.id) ?? current);
+        }).catch(() => {});
+      }}
+      onPackagesChange={reload}
+      nameOf={nameOf}
+    />
   );
 
   // The pages of the row, without their frame: one at a time in a browser, all of them in a host's row (Pager.tsx).

@@ -886,6 +886,7 @@ The web UI, bundled by Bun's HTML import:
 - `AppForms.tsx` (add and uninstall dialogs, on `Dialog`)
 - `AppCatalog.tsx` (the app catalog's client side: `useCatalog` with install, upgrade, rebuild, uninstall and the owner's confirmations, and the home screen's first-use card)
 - `Store.tsx` (the App Store built-in page: discover, installed, updates, an app's details)
+- `Settings.tsx` (the Settings window: its section switch, a section's sub-pages with their back row, and `useSettings`, which section and sub-page it shows, kept once by `App.tsx` for every place the window is drawn)
 - `SettingsNav.tsx` (the settings' sections, their icons and the remembered section) with `settings-host.ts` (sections a host such as the desktop client adds to the navigation and draws itself, docs/panel.md#settings-of-the-host)
 - `ModelPreference.tsx` (the Space's default model), `MemorySettings.tsx` (Settings › Memory: the agents' memory files of a scope, read, edited or deleted), `FeedbackSettings.tsx` (Settings › Feedback: the Fix this button, the Fix Engineer's machine and model, which apps show it, recent feedback, the peers' apps)
 - `SettingsStatus.tsx` (the settings' services, backups, peers, runtimes and speech providers)

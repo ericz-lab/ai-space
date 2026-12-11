@@ -449,7 +449,7 @@ src/space/terminal/ the web terminal: PTY backends, tickets and sessions, audit 
 src/space/usage/    store.ts (usage_opens, usage_sessions), service.ts, api.ts, script.ts (the heartbeat script) (usage.md)
 src/space/agents/   runtime.ts (a run as SSE), runs.ts (background runs, agent_runs), sessions.ts (chat_sessions),
                     api.ts (routes, space agent)
-src/web/            index.html, main.tsx (language root), App.tsx, screens.ts (screen operations), panel-link.ts (links into the panel), Library.tsx, ScreenNav.tsx (edges, dock, phone row, hint), Pager.tsx and pager-rules.ts (the row in the desktop client), Activity.tsx (App usage), Chat.tsx, Tasks.tsx, Inbox.tsx, Orders.tsx, Terminal.tsx, Pet.tsx, PetField.tsx (the pet picker),
+src/web/            index.html, main.tsx (language root), App.tsx, Settings.tsx (the Settings window), screens.ts (screen operations), panel-link.ts (links into the panel), Library.tsx, ScreenNav.tsx (edges, dock, phone row, hint), Pager.tsx and pager-rules.ts (the row in the desktop client), Activity.tsx (App usage), Chat.tsx, Tasks.tsx, Inbox.tsx, Orders.tsx, Terminal.tsx, Pet.tsx, PetField.tsx (the pet picker),
                     theme.ts (appearance: presets, resolution, storage), ThemeSettings.tsx (its settings rows),
                     direct.ts (the direct origin's probe and link rewrite, router.md#the-direct-origin),
                     i18n.ts (dictionaries, language choice), styles.css, api.ts, routes.ts (HTML import + public files),

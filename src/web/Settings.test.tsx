@@ -1,0 +1,56 @@
+import { expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import Settings, { type SettingsState } from "./Settings.tsx";
+import { SECTION_LABEL, type SettingsSection } from "./SettingsNav.tsx";
+import { translate } from "./i18n.ts";
+
+const noop = () => {};
+const SECTIONS = Object.keys(SECTION_LABEL) as SettingsSection[];
+const state = (over: Partial<SettingsState> = {}): SettingsState => ({
+  sections: SECTIONS,
+  hostSets: [],
+  hostRows: [],
+  picked: "general",
+  page: null,
+  setPage: noop,
+  appModelsApp: null,
+  openAppModel: noop,
+  tasksApp: null,
+  setTasksApp: noop,
+  pick: noop,
+  ...over,
+});
+const render = (s: SettingsState) =>
+  renderToStaticMarkup(
+    <Settings state={s} open onClose={noop} onLang={noop} prefs={{}} onTogglePref={noop} pet="claude" onPet={noop} hiddenWidgets={["w"]} onShowHiddenWidgets={noop} directOpen={false} onDirectOpen={noop} onModelSaved={noop} onPackagesChange={noop} nameOf={(_k, key) => key} />,
+  );
+const title = (s: SettingsSection) => `<h3 class="setpage-title">${translate("en", SECTION_LABEL[s])}</h3>`;
+
+for (const section of SECTIONS) {
+  test(`Settings shows the ${section} section under its title, its entry current in the navigation`, () => {
+    const html = render(state({ picked: section }));
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain(title(section));
+    expect(html).toContain(`aria-current="page" data-section="${section}"`);
+  });
+}
+
+test("a section the panel does not offer shows General", () => {
+  const html = render(state({ picked: "gone", sections: ["general", "models"] }));
+  expect(html).toContain(title("general"));
+  expect(html).not.toContain('data-section="account"');
+});
+
+test("General holds the panel's own switches and the hidden widgets' row", () => {
+  const html = render(state());
+  for (const k of ["settings.hover", "settings.pet", "settings.widgets", "settings.directOpen", "settings.language", "settings.voiceLanguage"] as const) expect(html).toContain(translate("en", k));
+  expect(html).toContain(translate("en", "settings.hiddenWidgets", { n: 1 }));
+});
+
+test("a sub-page replaces the section with a back row named after it", () => {
+  const html = render(state({ picked: "automation", page: "events" }));
+  expect(html).not.toContain('class="setpage-title"');
+  expect(html).toContain(translate("en", SECTION_LABEL.automation));
+  const tasks = render(state({ picked: "automation", page: "tasks", tasksApp: "notes" }));
+  expect(tasks).toContain(translate("en", "tasks.title"));
+});
