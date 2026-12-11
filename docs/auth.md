@@ -120,6 +120,10 @@ Under `external` the routes other than `session` answer 404.
 | `space auth devices` | the live device credentials |
 | `space auth device-revoke <id>` | ends one |
 
+## The terminal's and the desktop's passphrase
+
+Not part of the sign-in, but kept beside it: `passphrase.ts` holds the optional passphrase check with its lockout (`PassphraseGate`) and the one-time socket tickets (`TicketBook`) that the [web terminal](terminal.md#trust-boundary) and the [remote desktop](desktop.md) put in front of a session. It works the same under every `SPACE_AUTH` mode; each service holds its own gate and its own tickets.
+
 ## Not done yet
 
 - **App hostnames.** Under the router ([router.md](router.md)) an app's own hostname goes from the proxy straight to the app's port, without passing ai-space. The built-in sign-in does not protect those yet, so a space that publishes app hostnames still needs Access in front of them. Stage 2 adds a check route for the proxy (`forward_auth`) and a cookie the app hostnames share. Until then this document does not claim a space can go without an access layer.

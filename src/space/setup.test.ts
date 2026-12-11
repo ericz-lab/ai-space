@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CHANNEL_FORMS, type SetupDeps, type SetupIO, isSecretKey, mask, parseExtensionList, quoteEnvValue, runSetup, updateEnvText } from "./setup.ts";
+import { mask } from "./env-file.ts";
+import { CHANNEL_FORMS, type SetupDeps, type SetupIO, parseExtensionList, runSetup } from "./setup.ts";
 import type { ChannelKind } from "./notify/types.ts";
 import { parseChannelUrl } from "./notify/channels.ts";
 import { ensureWorkspace } from "./workspace.ts";
@@ -64,26 +65,6 @@ async function deps(io: SetupIO, env: Record<string, string | undefined>, over: 
   };
 }
 
-describe("updateEnvText", () => {
-  test("replaces in place, uncomments, appends the rest under one header", () => {
-    const text = ["# header", "SPACE_PORT=8700", "# SPACE_CHAT_MODEL=sonnet", "SPACE_API_TOKEN=", "MY_APP=1", ""].join("\n");
-    const out = updateEnvText(text, { SPACE_PORT: "9000", SPACE_CHAT_MODEL: "opus", SPACE_API_TOKEN: "t", SPACE_NAME: "box" });
-    expect(out).toBe(["# header", "SPACE_PORT=9000", "SPACE_CHAT_MODEL=opus", "SPACE_API_TOKEN=t", "MY_APP=1", "", "# Added by `bun src/index.ts setup`", "SPACE_NAME=box", ""].join("\n"));
-  });
-
-  test("quotes values with spaces and reads back through the workspace loader", async () => {
-    expect(quoteEnvValue("a b")).toBe('"a b"');
-    expect(quoteEnvValue("plain")).toBe("plain");
-    expect(quoteEnvValue("")).toBe('""');
-    const out = updateEnvText("", { SPACE_PEER_X_HEADERS: "CF-Access-Client-Id: a; CF-Access-Client-Secret: b" });
-    expect(out).toContain('SPACE_PEER_X_HEADERS="CF-Access-Client-Id: a; CF-Access-Client-Secret: b"');
-  });
-
-  test("empty file gets no leading blank line", () => {
-    expect(updateEnvText("", { A: "1" })).toBe("# Added by `bun src/index.ts setup`\nA=1\n");
-  });
-});
-
 describe("channel forms", () => {
   test("every kind builds a URL the channel parser accepts", () => {
     const sample: Record<string, string> = { token: "abc-123", chat: "-100", thread: "", secret: "s", id: "42", path: "T/B/C", key: "k", host: "h.example.com", topic: "t" };
@@ -92,16 +73,6 @@ describe("channel forms", () => {
       const url = form.build(kind === "telegram" ? { ...sample, token: "123:ABC" } : sample);
       expect(parseChannelUrl("default", url).kind).toBe(kind as ChannelKind);
     }
-  });
-
-  test("secret keys are masked", () => {
-    expect(isSecretKey("SPACE_API_TOKEN")).toBe(true);
-    expect(isSecretKey("SPACE_NOTIFY_DEFAULT")).toBe(true);
-    expect(isSecretKey("SPACE_PORT")).toBe(false);
-    expect(isSecretKey("SPACE_NOTIFY_TASKS")).toBe(false);
-    expect(isSecretKey("SPACE_NOTIFY_OPS_ENABLED")).toBe(false);
-    expect(mask("abcdefghijkl")).toBe("abcd…ijkl");
-    expect(mask("short")).toBe("*****");
   });
 });
 
