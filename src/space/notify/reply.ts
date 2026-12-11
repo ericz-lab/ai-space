@@ -1,4 +1,5 @@
 import { type Decoder, array, decode, fail, fields, int, lenient, object, optional, string } from "../decode.ts";
+import { SPACE_APP } from "../space-app.ts";
 import { SESSION_ID_RE } from "../runtimes/transcripts.ts";
 import { APPROVAL_DECISIONS, APPROVAL_SCOPES, type ApprovalDecision, type ApprovalScope, type QuestionAnswers } from "../runtimes/types.ts";
 
@@ -90,7 +91,7 @@ export function parseReplyTarget(raw: unknown, app: string): ReplyTarget {
   if (has("topic") && (has("agent") || has("session"))) fail("reply", "names either a topic or an agent's session, not both");
   if (has("develop")) {
     if (has("topic") || has("agent") || has("session")) fail("reply", "names a Develop session alone");
-    if (app !== "space") fail("reply.develop", "is for ai-space's own notifications");
+    if (app !== SPACE_APP) fail("reply.develop", "is for ai-space's own notifications");
     const id = doc.develop;
     if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) fail("reply.develop", "must be a Develop session id");
     return { kind: "develop", session: id };
@@ -102,7 +103,7 @@ export function parseReplyTarget(raw: unknown, app: string): ReplyTarget {
   }
   const agent = typeof doc.agent === "string" ? doc.agent.trim() : "";
   if (!AGENT_ID.test(agent)) fail("reply.agent", 'must be "<app>/<agent>"');
-  if (app !== "space" && agent.slice(0, agent.indexOf("/")) !== app) fail("reply.agent", `must be one of ${app}'s own agents`);
+  if (app !== SPACE_APP && agent.slice(0, agent.indexOf("/")) !== app) fail("reply.agent", `must be one of ${app}'s own agents`);
   const session = typeof doc.session === "string" ? doc.session.trim() : "";
   if (!SESSION_ID_RE.test(session)) fail("reply.session", "must be a session id");
   return { kind: "session", agent, session };

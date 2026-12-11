@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
-import { BUILTIN_MEMORY, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, builtinAgentViews, callerAppOf, createAgentRoutes, createDelegationRoutes, createMemoryRoutes, sessionReplyPort } from "./space/agents/index.ts";
+import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, builtinAgentViews, callerAppOf, createAgentRoutes, createDelegationRoutes, createMemoryRoutes, sessionReplyPort } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
 import { ConnectionPeers, PeerHub, PeerLedgers, PeerStore, createAdoptHandler, createConnectionPeerServe, createMigrateRoutes, createPeerRoutes, createPeerServeHandlers, createPeerServeRoutes, loadPeers, peerMachines, peerRuntimes, renamePeer } from "./space/peers/index.ts";
@@ -22,13 +22,13 @@ import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
 import { chatFeatures } from "./space/runtimes/types.ts";
 import { Bus, BusStore, Consumers, SPACE_BUS_SPEC, capabilityCaller, createBusRoutes, isConsumerKey } from "./space/bus/index.ts";
 import { Pages } from "./space/pages/index.ts";
-import { DIRECTOR_ID, GOAL_TIMEOUT_MS, GroupService, IssueService, ORDERS_GOAL_TAG, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createIssueRoutes, createOrdersRoutes, topicReplyPort } from "./space/orders/index.ts";
+import { GOAL_TIMEOUT_MS, GroupService, IssueService, ORDERS_GOAL_TAG, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createIssueRoutes, createOrdersRoutes, topicReplyPort } from "./space/orders/index.ts";
 import { TeamStore } from "./space/team/store.ts";
 import { createTeamRoutes } from "./space/team/api.ts";
 import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
 import { type Manifest, Scheduler, Store, createPeerTaskRoutes, createRoutes, effectiveEnabled, loadManifest, runTarget } from "./space/scheduler/index.ts";
 import { createStorageRoutes, parseStorageSpec } from "./space/storage/index.ts";
-import { BACKUP_TASK, SPACE_APP, backupTask, createBackupRoutes, parseBackupSpec, spaceManifest } from "./space/storage/backup/index.ts";
+import { BACKUP_TASK, backupTask, createBackupRoutes, parseBackupSpec, spaceManifest } from "./space/storage/backup/index.ts";
 import { type Workspace, discoverApps } from "./space/workspace.ts";
 import { describeSkillLinks, linkSkills } from "./space/skills.ts";
 import { applyEnvOverrides, loopbackUrl } from "./space/defaults.ts";
@@ -59,6 +59,7 @@ import { buildFeedbackScript } from "./web/feedback-widget/build.ts";
 import { Launchctl, Supervisor, Systemctl, createServiceRoutes } from "./space/services/index.ts";
 import { createWebRoutes } from "./web/routes.ts";
 import { EDITION, createIdentityRoutes } from "./space/identity.ts";
+import { SPACE_APP } from "./space/space-app.ts";
 import { UptimeStore, createUptimeRoutes } from "./space/uptime.ts";
 import { readRevision, readVersion } from "./space/version.ts";
 import { logsToFile } from "./space/service.ts";
@@ -234,7 +235,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     appFetch: (app) => packageRuntime.get(app)?.manifest.launch?.kind === "process" ? (path, init) => packageGateway.request(app, path, init) : undefined,
     onDead: (d, event) =>
       void notify
-        .send(isConsumerKey(d.app) ? "space" : d.app, { level: "alert", title: `event ${d.event} not delivered${isConsumerKey(d.app) ? ` to ${d.app}` : ""}`, text: `Delivery #${d.id} (${d.kind}) gave up after ${d.attempts} attempt(s): ${d.lastError ?? "no error text"}${event ? `\nEvent #${event.id} from ${event.app} at ${new Date(event.at).toISOString()}` : ""}`, key: `bus:${d.app}:${d.event}`, windowMs: 3_600_000 })
+        .send(isConsumerKey(d.app) ? SPACE_APP : d.app, { level: "alert", title: `event ${d.event} not delivered${isConsumerKey(d.app) ? ` to ${d.app}` : ""}`, text: `Delivery #${d.id} (${d.kind}) gave up after ${d.attempts} attempt(s): ${d.lastError ?? "no error text"}${event ? `\nEvent #${event.id} from ${event.app} at ${new Date(event.at).toISOString()}` : ""}`, key: `bus:${d.app}:${d.event}`, windowMs: 3_600_000 })
         .catch((e) => console.error(`[bus] ${d.app}: dead-delivery notification rejected: ${(e as Error).message}`)),
   });
   // External consumers (docs/events.md#external-consumers): loaded into the bus now, so their deliveries resume.
@@ -606,7 +607,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // "Add an app from a link" reads the page on whichever runtime this space has, as every other
     // model call does: a machine with only Codex has no `claude` to spawn.
     resolveLink: async (link) => {
-      const r = await model.run("space", { prompt: linkPrompt(link), system: "You answer one request from an application. Reply with exactly what it asks for and nothing else.", model: "basic", mode: "full", tag: "app-link", tools: ["WebFetch"], timeoutMs: 180_000, maxTokens: 1000 });
+      const r = await model.run(SPACE_APP, { prompt: linkPrompt(link), system: "You answer one request from an application. Reply with exactly what it asks for and nothing else.", model: "basic", mode: "full", tag: "app-link", tools: ["WebFetch"], timeoutMs: 180_000, maxTokens: 1000 });
       if (!r.outcome.ok) throw new Error(r.outcome.error);
       return parseLinkAnswer(r.outcome.text);
     },
@@ -688,7 +689,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const agentRoutes = createAgentRoutes({ actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
     interpret: async (prompt, system, signal) => {
-      const r = await model.run("space", { prompt, system, model: "basic", mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, signal).catch(() => undefined);
+      const r = await model.run(SPACE_APP, { prompt, system, model: "basic", mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, signal).catch(() => undefined);
       return r?.outcome.ok ? r.outcome.text : undefined;
     },
     shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
@@ -913,7 +914,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     db: store.db,
     store: developStore,
     dataDir: ws.data,
-    target: (s) => chatTarget(runtimes, builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === "space/developer")?.runtime ?? "claude", s),
+    target: (s) => chatTarget(runtimes, builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DEVELOPER_AGENT)?.runtime ?? "claude", s),
     running: (s) => !!s.runId && agentRuns.get(s.runId)?.status === "running",
     chatEnv: () => ({ ...process.env }),
     terminalEnv: () => sessionEnv(env, { SPACE_HOME: ws.home }),
@@ -921,8 +922,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     terminal: { write: (id, data) => terminal.write(id, data), kill: (id, reason) => terminal.kill(id, reason) },
     systemPrompt: developerSystemPrompt,
     snapshot: { before: (s) => developPanels.beforeTurn(s), started: (id, runId) => void developPanels.turnStarted(id, runId) },
-    record: (sid, prev, title, runtime, model, cwd) => sessions.record("space/developer", sid, prev, title, runtime, model, undefined, undefined, cwd),
-    index: (sid, messages) => sessionIndex.available && sessionIndex.put("space/developer", sid, messages),
+    record: (sid, prev, title, runtime, model, cwd) => sessions.record(DEVELOPER_AGENT, sid, prev, title, runtime, model, undefined, undefined, cwd),
+    index: (sid, messages) => sessionIndex.available && sessionIndex.put(DEVELOPER_AGENT, sid, messages),
     changed: (id) => developStatus.changed(id, {}),
   });
   // ---- end chat or CLI
@@ -1150,7 +1151,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["public", createDirectProbeRoutes({ spaceId: packageStore.spaceId, routerKey, allowed: directOriginRule({ connections: () => packageConnections.list(), panelHost: config.router.panelHost, extra: config.router.direct?.origins }) })],
       ["owner", feedbackRoutes],
       ["owner", pages.routes],
-      ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_ID)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])), groups: orderGroups })],
+      ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_AGENT)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])), groups: orderGroups })],
       ["owner", createIssueRoutes({ issues: orderIssues, orders, store: ordersStore, callerApp })],
       ["owner", createTeamRoutes({
         team,
@@ -1210,7 +1211,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", agentRoutes],
       ["owner", createDevelopRoutes({ service: develop!, callerApp, /* composer (part B2): */ runtimes: () => Object.fromEntries(runtimes.list().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])), status: developStatus,
         // Search in the Developer's sessions only (docs/sessions.md#search), through the agents' route in process.
-        search: async (q, limit) => (sessionIndex.available ? sessionIndex.search(q, { agent: "space/developer", limit }) : []), rewind: developRewind })],
+        search: async (q, limit) => (sessionIndex.available ? sessionIndex.search(q, { agent: DEVELOPER_AGENT, limit }) : []), rewind: developRewind })],
       ["owner", createDevelopPanelRoutes({ panels: developPanels, callerApp })],
       ["owner", createDevelopCliRoutes({ cli: developCli, service: develop!, callerApp })],
       // --- C3 preview: the Preview tab's address, the app the session is the source of, the frame's token and a look at a page's headers;

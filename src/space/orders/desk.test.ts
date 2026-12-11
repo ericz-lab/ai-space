@@ -10,7 +10,8 @@ import { removeTemp } from "../testing.ts";
 import { createOrdersRoutes } from "./api.ts";
 import { directorSystemPrompt } from "./prompt.ts";
 import { isInstant, parseOrderSchedule, parseProposal, proposePrompt, scheduleClientId, scheduleTopicTitle } from "./schedules.ts";
-import { DIRECTOR_ID, OrdersService } from "./service.ts";
+import { DIRECTOR_AGENT } from "../agents/builtin.ts";
+import { OrdersService } from "./service.ts";
 import { endsWithQuestion, statusLine } from "./status.ts";
 import { OrdersStore } from "./store.ts";
 
@@ -59,7 +60,7 @@ function harness(opts: { decide?: (prompt: string) => string | undefined; propos
   const team = new TeamStore(db);
   const runs = new RunRegistry(db);
   const turns: Turn[] = [];
-  let starting = DIRECTOR_ID;
+  let starting: string = DIRECTOR_AGENT;
   const runtime = scripted(turns, () => starting);
   const bodies: (Record<string, unknown> & { path: string })[] = [];
   const prompts: string[] = [];
@@ -193,7 +194,7 @@ describe("a topic led by a team member", () => {
     await h.service.idle();
     expect(h.store.topic(1)).toMatchObject({ state: "done", sessionId: "sid-eng", summary: "Fixed both." });
     expect(h.store.pinnedSessions(engineer)).toEqual(["sid-eng"]);
-    expect(h.store.pinnedSessions(DIRECTOR_ID)).toEqual([]);
+    expect(h.store.pinnedSessions(DIRECTOR_AGENT)).toEqual([]);
     // The next order in the topic continues its session; a status line is not the member's to write.
     await h.service.submit({ clientId: uuid(), text: "deploy it", topicId: 1 });
     await h.service.idle();
@@ -318,7 +319,7 @@ describe("mode and effort", () => {
   });
 
   test("plan replaces the lead's permission and effort goes as asked, each left out when the runtime cannot take it", async () => {
-    const h = harness({ sessionRuntimes: { "sid-dsh": "dsh" }, agentRuntimes: { [engineer]: "claude", [DIRECTOR_ID]: "mystery" } });
+    const h = harness({ sessionRuntimes: { "sid-dsh": "dsh" }, agentRuntimes: { [engineer]: "claude", [DIRECTOR_AGENT]: "mystery" } });
     // Claude (from the agent list): both.
     await h.service.submit({ clientId: uuid(), text: "a", to: "engineer", mode: "plan", effort: "high" });
     await h.service.idle();

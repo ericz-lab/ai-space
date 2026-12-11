@@ -217,7 +217,8 @@ Chat with agents:
 - `delegation-view.ts` (the shapes and labels the web shares)
 - `races.ts` (a race, docs/orders.md#race: `delegation_races`, the model check, one racer per model with its lane, the one message once all ended, stop, pick, restart) with `race-view.ts` (the shapes the web shares)
 - `inbox-reply.ts` (a chat session as an inbox reply target: a reply is a message in it, its turn's approvals answered from the thread; docs/notify.md#replying-from-the-inbox)
-- `api.ts` (HTTP routes, the space agent and the built-in agents' identities, which of them keep memory)
+- `builtin.ts` (the built-in agents, the one place they are defined: each one's name and full id `space/<name>`, their views, the tools the Director and the Engineer run without an approval, which of them keep memory), `builtin.test.ts` (pins the ids, a stored contract)
+- `api.ts` (HTTP routes, Space Assistant's prompt, a turn's agent resolved)
 - `memory.ts` (an agent's memory, docs/app-spec.md#memory: the directory of a scope, the prompt section with the capped index, the guarded file reads and writes)
 - `memory-api.ts` (`/api/memory*`)
 - `testing-chat.ts` (the claude CLI stand-ins the agents tests run).
@@ -755,6 +756,10 @@ Ai-space's own background service on this machine, the one place that knows the 
 The interactive `setup` command: the basic install (bun, one logged-in runtime, the user service manager; git optional; magpie offered as a runtime when its gateway answers; core values; who runs the services), then the optional extensions `github`, `ingress`, `backup`, `notifications`, `peers`, each also `setup <extension>` and its tools (`gh`, the tunnel's `cloudflared` unit, the optional `cf` login, `caddy`, `tar`/`zstd`) checked only when it is on; verification (test message, S3 list, peer snapshot), in-place `.env` update, and a closing report of the basic install and each extension's state.
 
 Procedure in `docs/install.md`.
+
+### src/space/space-app.ts
+
+`SPACE_APP` (`space`), the app name ai-space itself acts under and the one place it is defined: the operator's bus caller, the app of its own notifications, model calls, backups and logs, the app of the built-in agents. Reserved for it; a leaf with no imports, so the panel's bundles may read it.
 
 ### src/space/studio.ts
 

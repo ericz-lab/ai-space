@@ -1,8 +1,10 @@
+import { FIXER_NAME } from "../agents/builtin.ts";
 import type { RunRegistry } from "../agents/runs.ts";
 import { decode, decodeValue, lenient, nullable, object, string } from "../decode.ts";
 import { finalText } from "./prompt.ts";
 import type { FixerPort, RunEnd } from "./service.ts";
 import type { ModelChoice } from "./types.ts";
+import { SPACE_APP } from "../space-app.ts";
 
 /**
  * How the feedback service reaches the Fix Engineer (`space/ui-fixer`): on this machine through the
@@ -10,7 +12,7 @@ import type { ModelChoice } from "./types.ts";
  * lists; on a peer through the peer's `/api/peer/agents/...` routes, polled until the run ends.
  */
 
-export const FIXER_ID = { app: "space", agent: "ui-fixer" } as const;
+export const FIXER_ID = { app: SPACE_APP, agent: FIXER_NAME } as const;
 
 type OfferedModel = ModelChoice & { unavailable?: string };
 

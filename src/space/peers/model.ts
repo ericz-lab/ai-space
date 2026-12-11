@@ -1,5 +1,6 @@
 import { type Fields, fieldsOrNull, lenient, number, object, string, withDefault } from "../decode.ts";
 import { availabilityOf } from "../model/health.ts";
+import { SPACE_APP } from "../space-app.ts";
 import type { RemoteRuntimes } from "../runtimes/registry.ts";
 import { RUNTIME_KINDS, Unsupported, type Backend, type CompleteFile, type CompleteInput, type CompleteOutcome, type ImageInput, type ImageOutcome, type OnDelta, type RuntimeAdapter, type RuntimeKind, type Usage } from "../runtimes/types.ts";
 import type { PeerClient } from "./client.ts";
@@ -59,7 +60,7 @@ export function createPeerRuntime(client: PeerClient, hub: string, runtime: { na
   const backend: Backend = `peer:${client.name}`;
   const log = opts.log ?? ((line: string) => console.error(line));
   const fail = (error: string, call?: Call): CompleteOutcome => ({ ok: false, error, backend, ...figures(call) });
-  const callerOf = (input: { caller?: string }) => `${hub}/${input.caller ?? "space"}`;
+  const callerOf = (input: { caller?: string }) => `${hub}/${input.caller ?? SPACE_APP}`;
   const post = (path: string, input: { caller?: string; timeoutMs: number }, body: Record<string, unknown>, signal?: AbortSignal, timeoutMs = input.timeoutMs + LINK_MS) =>
     client.request(path, {
       method: "POST",

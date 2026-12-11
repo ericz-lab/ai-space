@@ -32,12 +32,14 @@ import { type SessionIndex, SessionIndexer } from "./search.ts";
 import { CardBook, parseCard, parseItemStates, transcriptCards, withoutChangesNote } from "./cards.ts";
 import { resolveLink } from "../panel/view.ts";
 import { fixerSystemPrompt } from "../feedback/prompt.ts";
-import { DIRECTOR_AGENT, ENGINEER_AGENT, type RosterMember, directorSystemPrompt, engineerSystemPrompt } from "../orders/prompt.ts";
+import { type RosterMember, directorSystemPrompt, engineerSystemPrompt } from "../orders/prompt.ts";
 import { PAGE_EDITOR_TOOLS, pageEditorSystemPrompt } from "../pages/prompt.ts";
-import { DEVELOPER_AGENT, developerSystemPrompt } from "../develop/prompt.ts";
+import { developerSystemPrompt } from "../develop/prompt.ts";
 import type { RunTokens } from "./delegations.ts";
 import type { RunTrigger } from "./runs.ts";
 import { bodyFields } from "../decode.ts";
+import { SPACE_APP } from "../space-app.ts";
+import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, DIRECTOR_TOOLS, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatOptions } from "./builtin.ts";
 import { type MemoryScope, mountMemory, scopeOf } from "./memory.ts";
 
 /**
@@ -161,160 +163,6 @@ export type DevelopTurns = {
   sessionStarted(id: number, sid: string): void;
 };
 
-/**
- * What the Director may run without an approval besides reading (Claude Code's allowed-tools syntax):
- * its own delegation commands. What a delegate may do is the delegate's permission setting.
- */
-export const DIRECTOR_TOOLS = ["Bash(space delegate:*)"] as const;
-
-/**
- * What the Engineer may run without an approval besides reading: making, listing and reading its
- * worktrees (docs/worktrees.md). Removing one stays under its permission setting.
- */
-export const ENGINEER_TOOLS = ["Bash(space worktree add:*)", "Bash(space worktree ls:*)", "Bash(space worktree show:*)", "Bash(space worktree pr:*)"] as const;
-
-/** The space's own agent: the default chat identity, working in the workspace root. */
-export const SPACE_APP = "space";
-export const SPACE_AGENT = "assistant";
-
-export function spaceAgentView(runtimes?: RuntimeRegistry, defaultModel?: string): AgentView {
-  return {
-    id: `${SPACE_APP}/${SPACE_AGENT}`,
-    app: SPACE_APP,
-    name: SPACE_AGENT,
-    title: "Space Assistant",
-    description: "The workspace assistant: knows the apps, reads their manifests and files, helps operate the space.",
-    i18n: { zh: { title: "空间助手", description: "工作区助手：了解各个应用，读取它们的清单和文件，协助运维这个空间。" } },
-    avatar: "/assistant.svg",
-    appIcon: "✨",
-    runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
-    ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
-  };
-}
-
-/**
- * The space's Fix Engineer (docs/feedback.md): fixes an app from feedback sent with the button on its
- * page. It works in the workspace root and changes one app's source checkout per run; the feedback
- * service starts it, and the person can chat with it like any agent.
- */
-export const FIXER_AGENT = "ui-fixer";
-
-export function fixerAgentView(runtimes?: RuntimeRegistry, defaultModel?: string): AgentView {
-  return {
-    id: `${SPACE_APP}/${FIXER_AGENT}`,
-    app: SPACE_APP,
-    name: FIXER_AGENT,
-    title: "Fix Engineer",
-    description: "Fixes apps from what people send with the Fix this button on their pages: changes only that app's source, runs its checks, deploys, and hands the result back for review.",
-    i18n: { zh: { title: "修复工程师", description: "处理 app 页面上「随手改」按钮发来的问题：只改这个 app 的源码，跑检查、部署，再交回给你验收。" } },
-    avatar: "/assistant.svg",
-    appIcon: "🛠",
-    runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
-    ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
-  };
-}
-
-/**
- * The space's Director (docs/orders.md#the-built-in-director): takes every order, spoken or typed,
- * one conversation per topic. The orders service starts its turns; the person can chat with it too.
- */
-export { DIRECTOR_AGENT };
-
-export function directorAgentView(runtimes?: RuntimeRegistry, defaultModel?: string): AgentView {
-  return {
-    id: `${SPACE_APP}/${DIRECTOR_AGENT}`,
-    app: SPACE_APP,
-    name: DIRECTOR_AGENT,
-    title: "Director",
-    description: "Takes your orders, spoken or typed, one conversation per topic: answers, looks things up, records to-dos, and asks you when an order needs more.",
-    i18n: { zh: { title: "总管", description: "接你的口谕（说的或打的），一个话题一个对话：回答、查资料、记待办，需要你拿主意时会问你。" } },
-    avatar: "/assistant.svg",
-    appIcon: "📜",
-    runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
-    ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
-  };
-}
-
-/**
- * The space's Engineer (docs/orders.md#built-in-members): changes an app's source in app-src/<app>/,
- * runs its checks and deploys it through the app's own channel, briefed by the Director.
- */
-export { ENGINEER_AGENT };
-
-export function engineerAgentView(runtimes?: RuntimeRegistry, defaultModel?: string): AgentView {
-  return {
-    id: `${SPACE_APP}/${ENGINEER_AGENT}`,
-    app: SPACE_APP,
-    name: ENGINEER_AGENT,
-    title: "Engineer",
-    description: "Changes an app's source in app-src/<app>/ as the Director briefs it, runs the app's checks and deploys it through the app's own channel.",
-    i18n: { zh: { title: "工程师", description: "按总管的交代改一个 app 的源码（app-src/<app>/），跑它的检查，再按它自己的渠道部署。" } },
-    avatar: "/assistant.svg",
-    appIcon: "🧰",
-    runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
-    ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
-  };
-}
-
-/**
- * The space's page editor (docs/pages.md#the-editor): changes a page published in W-Pages when the
- * conversation that published it cannot be continued, on the page's files exported under
- * `data/pages/work/<name>/`. The pages service starts its turns; the person can chat with it too.
- */
-export const PAGE_EDITOR_AGENT = "page-editor";
-
-export function pageEditorAgentView(runtimes?: RuntimeRegistry, defaultModel?: string): AgentView {
-  return {
-    id: `${SPACE_APP}/${PAGE_EDITOR_AGENT}`,
-    app: SPACE_APP,
-    name: PAGE_EDITOR_AGENT,
-    title: "Page Editor",
-    description: "Changes one page in W-Pages: edits its exported files, publishes them again under the same name and says what changed.",
-    i18n: { zh: { title: "网页编辑", description: "改 W-Pages 里的一个网页：编辑导出的文件，按原名重新发布，并说明改了什么。" } },
-    avatar: "/assistant.svg",
-    appIcon: "🌐",
-    runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
-    ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
-  };
-}
-
-/**
- * The space's Developer (docs/develop.md#the-agent): the coding agent of the Develop page. Each of its
- * conversations is a Develop session and runs in that session's directory, which the chat route takes
- * from the session row; a turn without a session is refused.
- */
-export { DEVELOPER_AGENT };
-
-export function developerAgentView(runtimes?: RuntimeRegistry, defaultModel?: string): AgentView {
-  return {
-    id: `${SPACE_APP}/${DEVELOPER_AGENT}`,
-    app: SPACE_APP,
-    name: DEVELOPER_AGENT,
-    title: "Developer",
-    description: "Works with you in a directory of this machine on the Develop page: reads, changes and runs the code there, following the repository's own instructions.",
-    i18n: { zh: { title: "开发助手", description: "在「开发」页面里和你一起在这台机器的某个目录中工作：读、改、运行那里的代码，遵循仓库自己的约定。" } },
-    avatar: "/assistant.svg",
-    appIcon: "💻",
-    runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
-    ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
-  };
-}
-
-/** The space's own agents, in the order the agent list shows them. */
-export function builtinAgentViews(runtimes?: RuntimeRegistry, defaultModel?: string): AgentView[] {
-  return [spaceAgentView(runtimes, defaultModel), directorAgentView(runtimes, defaultModel), engineerAgentView(runtimes, defaultModel), fixerAgentView(runtimes, defaultModel), pageEditorAgentView(runtimes, defaultModel), developerAgentView(runtimes, defaultModel)];
-}
-
-/** The runtime/tier values any agent's chat may pick. */
-function chatOptions(runtimes: RuntimeRegistry): NonNullable<AgentView["modelOptions"]> {
-  return runtimes.tierOptions().filter((o) => o.capabilities.chat).map(({ value, runtime, tier, model, unavailable }) => ({ value, runtime, tier, model, ...(unavailable ? { unavailable } : {}) }));
-}
-
-function baseRuntime(runtimes: RuntimeRegistry, defaultModel?: string): string {
-  if (defaultModel?.includes("/")) return defaultModel.split("/")[0]!;
-  return runtimes.get("claude")?.capabilities.chat ? "claude" : runtimes.list().find((r) => r.capabilities.chat)?.name ?? runtimes.default?.name ?? runtimes.list()[0]!.name;
-}
-
 function spaceAgentPrompt(ws: Workspace): string {
   return [
     `You are the assistant of an ai-space workspace at ${ws.home}.`,
@@ -337,13 +185,6 @@ type ResolvedAgent = {
   /** The memory directory the turn mounts (docs/app-spec.md#memory); its section is already in `systemPrompt`. */
   memoryDir?: string;
 };
-
-/**
- * What the built-in agents remember (docs/app-spec.md#memory): Space Assistant and the Director talk
- * with the person and keep the workspace memory; the engineers and the page editor work from a brief,
- * and what they learn about an app belongs in its AGENTS.md, where it travels with the source.
- */
-export const BUILTIN_MEMORY: Record<string, "shared" | "none"> = { [SPACE_AGENT]: "shared", [DIRECTOR_AGENT]: "shared", [ENGINEER_AGENT]: "none", [FIXER_AGENT]: "none", [PAGE_EDITOR_AGENT]: "none", [DEVELOPER_AGENT]: "none" };
 
 type Handler = (req: Request & { params: Record<string, string> }, server?: unknown) => Response | Promise<Response>;
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST", Handler>>>;
@@ -495,37 +336,37 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
   };
 
   const resolveBare = async (app: string, name: string): Promise<ResolvedAgent> => {
-    if (app === SPACE_APP && name === SPACE_AGENT) {
-      return { id: `${SPACE_APP}/${SPACE_AGENT}`, runtime: baseRuntime(opts.runtimes, baseDefault()), cwd: opts.ws.home, systemPrompt: withCatalogue(spaceAgentPrompt(opts.ws), SPACE_APP), tools: [], app: SPACE_APP };
+    if (app === SPACE_APP && name === ASSISTANT_NAME) {
+      return { id: ASSISTANT_AGENT, runtime: baseRuntime(opts.runtimes, baseDefault()), cwd: opts.ws.home, systemPrompt: withCatalogue(spaceAgentPrompt(opts.ws), SPACE_APP), tools: [], app: SPACE_APP };
     }
-    if (app === SPACE_APP && name === FIXER_AGENT) {
+    if (app === SPACE_APP && name === FIXER_NAME) {
       const skillDir = opts.sharedSkills ? join(opts.sharedSkills, "app-fix") : undefined;
       const skill = skillDir ? await Bun.file(join(skillDir, "SKILL.md")).text().catch(() => "") : "";
       const prompt = [fixerSystemPrompt(opts.ws.home, skillDir ? join(skillDir, "scope.ts") : undefined), skill ? `--- The app-fix skill ---\n${skill.slice(0, MAX_CONTEXT)}` : ""].filter(Boolean).join("\n\n");
-      return { id: `${SPACE_APP}/${FIXER_AGENT}`, runtime: baseRuntime(opts.runtimes, baseDefault()), cwd: opts.ws.home, systemPrompt: prompt, tools: [], app: SPACE_APP };
+      return { id: FIXER_AGENT, runtime: baseRuntime(opts.runtimes, baseDefault()), cwd: opts.ws.home, systemPrompt: prompt, tools: [], app: SPACE_APP };
     }
-    if (app === SPACE_APP && name === DIRECTOR_AGENT) {
-      const model = opts.teamModel?.(`${SPACE_APP}/${DIRECTOR_AGENT}`) ?? undefined;
-      return { id: `${SPACE_APP}/${DIRECTOR_AGENT}`, runtime: model?.includes("/") ? model.slice(0, model.indexOf("/")) : baseRuntime(opts.runtimes, baseDefault()), ...(model ? { model } : {}), cwd: opts.ws.home, systemPrompt: withCatalogue(directorSystemPrompt(opts.ws.home, opts.teamRoster?.() ?? []), SPACE_APP), tools: opts.runTokens ? [...DIRECTOR_TOOLS] : [], app: SPACE_APP };
+    if (app === SPACE_APP && name === DIRECTOR_NAME) {
+      const model = opts.teamModel?.(DIRECTOR_AGENT) ?? undefined;
+      return { id: DIRECTOR_AGENT, runtime: model?.includes("/") ? model.slice(0, model.indexOf("/")) : baseRuntime(opts.runtimes, baseDefault()), ...(model ? { model } : {}), cwd: opts.ws.home, systemPrompt: withCatalogue(directorSystemPrompt(opts.ws.home, opts.teamRoster?.() ?? []), SPACE_APP), tools: opts.runTokens ? [...DIRECTOR_TOOLS] : [], app: SPACE_APP };
     }
-    if (app === SPACE_APP && name === ENGINEER_AGENT) {
-      const model = opts.teamModel?.(`${SPACE_APP}/${ENGINEER_AGENT}`) ?? undefined;
+    if (app === SPACE_APP && name === ENGINEER_NAME) {
+      const model = opts.teamModel?.(ENGINEER_AGENT) ?? undefined;
       const skillDir = opts.sharedSkills ? join(opts.sharedSkills, "app-fix") : undefined;
       const skill = skillDir ? await Bun.file(join(skillDir, "SKILL.md")).text().catch(() => "") : "";
       const prompt = [engineerSystemPrompt(opts.ws.home, skillDir ? join(skillDir, "scope.ts") : undefined), skill ? `--- The app-fix skill (how the Fix Engineer changes an app; a brief from the Director replaces the Fix this request, your rules above replace its Source, Scope, Commit and Ship steps where they differ, and the RESULT line is optional) ---\n${skill.slice(0, MAX_CONTEXT)}` : ""].filter(Boolean).join("\n\n");
-      return { id: `${SPACE_APP}/${ENGINEER_AGENT}`, runtime: model?.includes("/") ? model.slice(0, model.indexOf("/")) : baseRuntime(opts.runtimes, baseDefault()), ...(model ? { model } : {}), cwd: opts.ws.home, systemPrompt: withCatalogue(prompt, SPACE_APP), tools: opts.runTokens ? [...ENGINEER_TOOLS] : [], app: SPACE_APP };
+      return { id: ENGINEER_AGENT, runtime: model?.includes("/") ? model.slice(0, model.indexOf("/")) : baseRuntime(opts.runtimes, baseDefault()), ...(model ? { model } : {}), cwd: opts.ws.home, systemPrompt: withCatalogue(prompt, SPACE_APP), tools: opts.runTokens ? [...ENGINEER_TOOLS] : [], app: SPACE_APP };
     }
-    if (app === SPACE_APP && name === PAGE_EDITOR_AGENT) {
+    if (app === SPACE_APP && name === PAGE_EDITOR_NAME) {
       // Its prompt, then the publish-page skill it publishes with; it works in the pages' work directory.
       const cwd = join(opts.ws.data, "pages", "work");
       await mkdir(cwd, { recursive: true });
       const skill = opts.sharedSkills ? await Bun.file(join(opts.sharedSkills, "publish-page", "SKILL.md")).text().catch(() => "") : "";
       const prompt = [pageEditorSystemPrompt(cwd), skill ? `--- The publish-page skill (its kinds/ files are in ${join(opts.sharedSkills!, "publish-page", "kinds")}) ---\n${skill.slice(0, MAX_CONTEXT)}` : ""].filter(Boolean).join("\n\n");
-      return { id: `${SPACE_APP}/${PAGE_EDITOR_AGENT}`, runtime: baseRuntime(opts.runtimes, baseDefault()), cwd, systemPrompt: prompt, tools: [...PAGE_EDITOR_TOOLS], app: SPACE_APP };
+      return { id: PAGE_EDITOR_AGENT, runtime: baseRuntime(opts.runtimes, baseDefault()), cwd, systemPrompt: prompt, tools: [...PAGE_EDITOR_TOOLS], app: SPACE_APP };
     }
-    if (app === SPACE_APP && name === DEVELOPER_AGENT) {
+    if (app === SPACE_APP && name === DEVELOPER_NAME) {
       // Its directory and prompt are the Develop session's, set by the chat route; this is the agent before a session names one.
-      return { id: `${SPACE_APP}/${DEVELOPER_AGENT}`, runtime: baseRuntime(opts.runtimes, baseDefault()), cwd: opts.ws.home, systemPrompt: developerSystemPrompt(opts.ws.home), tools: [], app: SPACE_APP };
+      return { id: DEVELOPER_AGENT, runtime: baseRuntime(opts.runtimes, baseDefault()), cwd: opts.ws.home, systemPrompt: developerSystemPrompt(opts.ws.home), tools: [], app: SPACE_APP };
     }
     const entry = registry.get(app);
     const a = entry?.manifest.agents.find((x) => x.name === name);
@@ -547,7 +388,7 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
   /** A session's transcript from the runtime that ran it; `home` (tests) reads Claude Code's from elsewhere. */
   const transcriptOf = async (agent: ResolvedAgent, sid: string): Promise<TranscriptMessage[] | null> => {
     const previous = sessions.get(agent.id, sid);
-    const isBase = agent.id === `${SPACE_APP}/${SPACE_AGENT}`;
+    const isBase = agent.id === ASSISTANT_AGENT;
     const runtime = opts.runtimes.get(previous?.runtime ?? (isBase ? (previous ? "claude" : agent.runtime!) : agent.runtime ?? "claude"));
     // A session with a directory of its own (a Develop session's) is filed under that directory.
     const cwd = sessions.cwdOf(agent.id, sid) ?? agent.cwd;
@@ -655,7 +496,7 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         // The Developer works only on the Develop page (docs/develop.md#usage-and-status): not in the Chat window, not a
         // tile of its own, not a peer's to a hub. The page asks for it with `develop=1`, this Space's own only.
         const withDeveloper = new URL(req.url).searchParams.get("develop") === "1";
-        const offered = agents.filter((a) => !(a.app === SPACE_APP && a.name === DEVELOPER_AGENT) || (withDeveloper && !a.peer));
+        const offered = agents.filter((a) => !(a.app === SPACE_APP && a.name === DEVELOPER_NAME) || (withDeveloper && !a.peer));
         const listed = orderBy(offered, lay.order.agents, (a) => a.id, (a) => (a.peer ? 1 : 0));
         return json({ ok: true, agents: icons ? listed.map((a) => applyToAgent(icons, a)) : listed });
       },
@@ -676,7 +517,7 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         let fork = body.fork === true;
         // A Developer turn runs in the directory of the Develop session it names, on that session's
         // conversation: both come from the session row, never from the body (docs/develop.md#the-chat-route).
-        const developer = agent.id === `${SPACE_APP}/${DEVELOPER_AGENT}`;
+        const developer = agent.id === DEVELOPER_AGENT;
         let developId: number | undefined;
         let developFork = false;
         // C1 rewind (docs/develop.md#checkpoints-and-rewind): a rewound conversation forks at an earlier message.
@@ -723,7 +564,7 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         if (onMachine) return error(400, `a chat runs where its app lives; open ${onMachine.machine}/${agent.id} for ${onMachine.machine}'s runtimes`);
         if (body.model !== undefined && (typeof body.model !== "string" || !MODEL_RE.test(body.model))) return error(400, "invalid model");
         const reqModel = typeof body.model === "string" && MODEL_RE.test(body.model) ? body.model : undefined;
-        const isBase = agent.id === `${SPACE_APP}/${SPACE_AGENT}`;
+        const isBase = agent.id === ASSISTANT_AGENT;
         const previous = sessionId ? sessions.get(agent.id, sessionId) : null;
         // A session recorded before runtimes were stored ran on Space Assistant's Claude or the agent's manifest runtime.
         const legacyRuntime = isBase ? "claude" : agent.runtime ?? "claude";

@@ -1,4 +1,5 @@
 import { OPERATOR, bearer, identify, isOwner, sameOrigin } from "../auth.ts";
+import { SPACE_APP } from "../space-app.ts";
 import { wantsWebSocket } from "../terminal/api.ts";
 import { type Connect, liveAttachment } from "./live.ts";
 import { MAX_SPEAK_CHARS, type SpeechService } from "./service.ts";
@@ -50,9 +51,9 @@ export function createSpeechRoutes(opts: SpeechApiOptions): Routes {
 
   /** The calling app, `space` for the operator and the panel; undefined for a token that names nobody. */
   const callerOf = async (req: Request): Promise<string | undefined> => {
-    if (isOwner(req) || !bearer(req)) return "space";
+    if (isOwner(req) || !bearer(req)) return SPACE_APP;
     const who = await identify(req, { token, ...(opts.appForToken ? { appForToken: opts.appForToken } : {}) });
-    return who === undefined ? undefined : who === OPERATOR ? "space" : who.app;
+    return who === undefined ? undefined : who === OPERATOR ? SPACE_APP : who.app;
   };
 
   /**

@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import type { AppCapabilities, CallRequest, CallResult } from "../bus/bus.ts";
 import type { Capability } from "../bus/types.ts";
 import type { Run as TaskRun, Task } from "../scheduler/types.ts";
+// SPACE_APP: the caller the bus records for the operator's own calls, and the app of the built-in actions.
+import { SPACE_APP } from "../space-app.ts";
 import { BACKUP_TASK, VERIFY_TASK } from "../storage/backup/tasks.ts";
 import { CalcError, evaluate, format } from "./calc.ts";
 import type { ShortcutStore } from "./store.ts";
@@ -23,8 +25,6 @@ import { type Action, type ActionInput, type ActionSpec, MAX_ITEMS, type ListIte
  * when the provider declares it idempotent (the same key answers the first result).
  */
 
-/** The caller name the bus records for the operator's own calls. */
-export const OPERATOR = "space";
 /** The error of a run the previous process never finished. */
 export const INTERRUPTED = "interrupted: Space restarted while the run was in progress";
 /** How long the starting request waits for a run before answering it as still running. */
@@ -143,14 +143,14 @@ export class Shortcuts {
       {
         ...CALC,
         id: "space/calc",
-        app: OPERATOR,
+        app: SPACE_APP,
         builtin: true,
         available: true,
       },
       {
         ...CONVERT,
         id: "space/convert",
-        app: OPERATOR,
+        app: SPACE_APP,
         builtin: true,
         available: ratesHere || ratesPeer,
         ...(ratesHere || ratesPeer ? {} : { reason: `no ${this.rates.app}/${this.rates.capability} capability on this space or its peers` }),
@@ -159,7 +159,7 @@ export class Shortcuts {
         ...RUN_TASK,
         inputs: [{ ...RUN_TASK.inputs[0]!, options: tasks.map((t) => ({ value: t.id, label: `${t.app} · ${t.name}` })) }],
         id: "space/run-task",
-        app: OPERATOR,
+        app: SPACE_APP,
         builtin: true,
         available: !!this.opts.scheduler && tasks.length > 0,
         ...(this.opts.scheduler && tasks.length ? {} : { reason: "no scheduler tasks on this space" }),
@@ -370,7 +370,7 @@ export class Shortcuts {
     } else {
       let r: CallResult;
       try {
-        r = await this.opts.bus.call(OPERATOR, app, capability, { body, contentType: "application/json", accept: "application/json" });
+        r = await this.opts.bus.call(SPACE_APP, app, capability, { body, contentType: "application/json", accept: "application/json" });
       } catch (e) {
         const msg = (e as Error).message ?? String(e);
         const rec = (e as { record?: { id: number } }).record;
@@ -427,7 +427,7 @@ export class Shortcuts {
     let text: string;
     let status: number;
     if (this.opts.bus.capability(app, capability)) {
-      const r = await this.opts.bus.call(OPERATOR, app, capability, { body: "{}", contentType: "application/json" });
+      const r = await this.opts.bus.call(SPACE_APP, app, capability, { body: "{}", contentType: "application/json" });
       status = r.status;
       text = new TextDecoder().decode(r.body);
     } else {
@@ -588,7 +588,7 @@ function missingTemplate(t: Template): Action {
   const slot = SLOTS[t as keyof typeof SLOTS];
   return {
     id: `space/${t}`,
-    app: OPERATOR,
+    app: SPACE_APP,
     builtin: true,
     title: slot.title,
     keywords: [],

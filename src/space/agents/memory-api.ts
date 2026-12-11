@@ -21,7 +21,7 @@ import { type MemoryScope, INDEX_MAX_CHARS, INDEX_MAX_LINES, MEMORY_FILE_MAX_BYT
 export type MemoryApiOptions = {
   ws: Pick<Workspace, "home" | "data">;
   registry: AppRegistry;
-  /** The built-in agents that keep the workspace memory, by id (agents/api.ts `BUILTIN_MEMORY`). */
+  /** The built-in agents that keep the workspace memory, by id (agents/builtin.ts `BUILTIN_MEMORY`). */
   builtinShared: string[];
 };
 

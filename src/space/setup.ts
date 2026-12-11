@@ -3,6 +3,7 @@ import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { cfCommands, parseWhoami, renderCfScript } from "./cloudflare.ts";
+import { SPACE_APP } from "./space-app.ts";
 import { TRANSPORTS, parseChannelUrl } from "./notify/index.ts";
 import type { Channel, ChannelKind } from "./notify/types.ts";
 import { PEER_NAME_RE } from "./peers/config.ts";
@@ -1071,7 +1072,7 @@ export function realDeps(io: SetupIO, ws: Workspace, env: Record<string, string 
           appTitle: "space",
           notification: {
             id: `setup-${Date.now()}`,
-            app: "space",
+            app: SPACE_APP,
             level: "success",
             title: "ai-space setup",
             text: `Channel "${name}" on ${hostname()} works.`,

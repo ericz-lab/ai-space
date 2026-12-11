@@ -1,7 +1,9 @@
+import { DEVELOPER_AGENT, DEVELOPER_NAME } from "../agents/builtin.ts";
 import { RunStateError } from "../agents/runs.ts";
 import type { ApprovalScope } from "../runtimes/types.ts";
 import { type PendingRequest, type ReplyPort, type ReplyTarget, pendingOf } from "../notify/reply.ts";
 import type { DevelopService, RunsPort } from "./service.ts";
+import { SPACE_APP } from "../space-app.ts";
 
 type ChatHandler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 
@@ -59,7 +61,7 @@ export function developReplyPort(opts: { chat: ChatHandler; runs: RunsPort & { o
       }
       const mode = MODE[s.permission];
       const body = { develop: id, message: text, interactive: true, ...(s.model ? { model: s.model } : {}), ...(mode ? { permissionMode: mode } : {}), ...(s.effort ? { effort: s.effort } : {}) };
-      const req = Object.assign(new Request("http://space.local/api/agents/space/developer/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: { app: "space", agent: "developer" } });
+      const req = Object.assign(new Request(`http://space.local/api/agents/${DEVELOPER_AGENT}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: { app: SPACE_APP, agent: DEVELOPER_NAME } });
       const res = await chat(req);
       if (!res.ok || !res.headers.get("x-run-id")) {
         const raw = await res.text().catch(() => "");
