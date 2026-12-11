@@ -140,7 +140,7 @@ The workspace is `~/.ai-space` unless `SPACE_HOME` is set for the install: `SPAC
 
 ### A new workspace
 
-When `init` creates the workspace's `.env` (the first install, or `SPACE_HOME` pointing at an empty directory), it writes a few defaults after the starter values, so the panel works without editing anything (`src/cli/lifecycle.ts`, `newWorkspaceEnv` in `src/space/defaults.ts`):
+When `init` creates the workspace's `.env` (the first install, or `SPACE_HOME` pointing at an empty directory), it writes a few defaults after the starter values, so the panel works without editing anything (`src/space/workspace-init.ts`, `newWorkspaceEnv` in `src/space/defaults.ts`):
 
 - `SPACE_DEFAULT_APPS=none`: nothing is cloned with git. Apps come from the app catalog, from the panel's first-use card or Add ([app-catalog.md](app-catalog.md)), and run as packages. A value given in the environment of that first `init` (`SPACE_DEFAULT_APPS=<clone URLs> bash deploy/install.sh`) is written instead.
 - `SPACE_PACKAGE_PORT`: the loopback gateway packaged apps open through ([app-packages.md](app-packages.md#application-entry-gateway)). It is `SPACE_PORT` + 2 (8702) when that port is free, any free port otherwise, or the value in the environment; keep it stable afterwards, since an app's origin, and so its browser storage, depends on it.

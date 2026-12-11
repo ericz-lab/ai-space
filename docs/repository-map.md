@@ -218,6 +218,8 @@ One directory per service.
 
 `workspace.ts` defines the `~/.ai-space` layout, creates it, discovers apps and loads the workspace `.env`.
 
+`workspace-init.ts` is what `space init` and `install-defaults` do to a workspace: create it with a new `.env` and the `runtimes.yaml` of the agent CLIs found, clone the default apps (or run their installers), link the skills, write the router's first Caddyfile.
+
 `skills.ts` links the shared skills and every app's skills into `<workspace>/.claude/skills/` on boot, `init` and each workspace sync.
 
 `guide.ts` generates the workspace `AGENTS.md` (template with a "This machine" section from `SPACE_NAME`, hostname, user and workspace path, plus the operator's `AGENTS.local.md`, written once) and links `CLAUDE.md` to it, on boot, `init` and each workspace sync, for sessions of any agent tool started by hand there.
