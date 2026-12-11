@@ -450,7 +450,7 @@ Only real machines can confirm: a delegate run on another machine under the real
 
 ## The command desk as built
 
-Code: `src/space/orders/service.ts` (leads, mode and effort at a turn's start, queue, the schedules' ticker and proposal), `store.ts` (the columns), `schedules.ts` (`order_schedules`, the schedule's checks, the topic title, the proposal's prompt and answer), `api.ts` (the routes), `prompt.ts` (`plainTurnMessage`, the Director's checkpoint rule), `status.ts` (`endsWithQuestion`), `src/space/runtimes/types.ts` (`chatFeatures`), `src/cli/orders.ts` (`space orders schedule`). Tests: `src/space/orders/desk.test.ts` (scripted turns), `director.test.ts` (a topic led by the Engineer on the real chat route with the live stand-in), `src/cli/orders.test.ts`. The page that uses it: [The command desk page as built](#the-command-desk-page-as-built). This is what runs.
+Code: `src/space/orders/service.ts` (leads, mode and effort at a turn's start, queue), `scheduled-orders.ts` (the schedules' ticker and proposal), `store.ts` (the columns), `schedules.ts` (`order_schedules`, the schedule's checks, the topic title, the proposal's prompt and answer), `api.ts` (the routes), `prompt.ts` (`plainTurnMessage`, the Director's checkpoint rule), `status.ts` (`endsWithQuestion`), `src/space/runtimes/types.ts` (`chatFeatures`), `src/cli/orders.ts` (`space orders schedule`). Tests: `src/space/orders/desk.test.ts` (scripted turns), `director.test.ts` (a topic led by the Engineer on the real chat route with the live stand-in), `src/cli/orders.test.ts`. The page that uses it: [The command desk page as built](#the-command-desk-page-as-built). This is what runs.
 
 ### A topic's lead
 
