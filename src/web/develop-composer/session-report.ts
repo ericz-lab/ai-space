@@ -28,7 +28,7 @@ export function useSessionReport(session: number, runId: string | null): Session
         save(session, next);
         if (!ctrl.signal.aborted) setReport(next);
       },
-      ctrl.signal,
+      { signal: ctrl.signal },
     ).catch(() => {});
     return () => ctrl.abort();
   }, [session, runId]);

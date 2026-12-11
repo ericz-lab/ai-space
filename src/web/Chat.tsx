@@ -4,7 +4,7 @@ import { applyJobs, ChatSteps, historySteps, ReplyActivity, stepGroups, submitsC
 import { JobsBadge, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
 import { Glyph } from "./Glyph.tsx";
 import { ApprovalStep, DelegationResult, DelegationStep, QuestionStep } from "./ChatWork.tsx";
-import { agentPath, historyBeforeRun, postAnswer, SseParser } from "./run-follow.ts";
+import { agentPath, followRun, historyBeforeRun, postAnswer, steerRun, stopRunAt } from "./run-follow.ts";
 import { parseResultHeader } from "../space/agents/delegation-view.ts";
 import { cardApp, ChatCards, type ShownCard } from "./ChatCards.tsx";
 import type { Card } from "../space/agents/cards.ts";
@@ -93,20 +93,21 @@ type Runner = { queue: QueuedChatTurn[]; attach: { base: string; source: TurnSou
 type TurnSource = { kind: "new"; turn: QueuedChatTurn } | { kind: "attach"; runId: string; background?: boolean; elsewhere?: boolean };
 /** What `GET …/watch` sends (docs/runtimes.md#background-work). */
 type WatchNews = { type: "run"; run: ChatRun } | { type: "jobs"; agent?: string; sessionId: string; jobs: ChatJob[] };
-const RECONNECT_TRIES = 5;
 /** Runs that ended this long ago (seconds) still come back after a page load. */
 const RESTORE_RECENT_S = 1800;
 /** After a watch stream reopens, how long its replay of the job lists has to arrive (it is sent first, at once). */
 const RESYNC_SETTLE_MS = 2000;
 
-/** Stop a run on the server; before the server has named it, the stop is sent as soon as it does. */
-/** Rejects when the stop did not reach the server: the caller that shows it says so. */
+/**
+ * Stop a run on the server; before the server has named it, the stop is sent as soon as it does.
+ * Rejects when the stop did not reach the server: the caller that shows it says so.
+ */
 async function stopRun(a: Active): Promise<void> {
   if (!a.runId) {
     a.stopRequested = true;
     return;
   }
-  await fetch(`${a.base}/runs/${encodeURIComponent(a.runId)}/stop`, { method: "POST" }).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); });
+  await stopRunAt(a.base, a.runId);
 }
 
 /** A question from the home screen's box; a new `id` sends `text` once. */
@@ -345,8 +346,6 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     const setSid = (sid: string) => patch(turnKey, (v) => ({ ...v, sid, forkOf: undefined }));
     let acc = ""; // finished text of this turn (tool calls split it into several assistant messages)
     let streamed = ""; // delta of the current message
-    const parser = new SseParser(); // its lastSeq is the run's last event seen, to reattach after it
-    let finished = false; // the stream said "done"
     const seenTools = new Set<string>();
     const toolNames = new Map<string, string>();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -409,62 +408,32 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
       } else if (ev.type === "error") {
         const note = ev.status === "stopped" ? tRef.current("chat.interrupted") : `⚠️ ${ev.error}`;
         setNote(note);
-      } else if (ev.type === "done") finished = true;
-    };
-    const open = async (): Promise<Response> => {
-      if (!active.runId && source.kind === "new") {
-        return fetch(`${chatBase}/chat`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ ...source.turn, ...turnSession(convsRef.current[turnKey]) }),
-          signal: ctrl.signal,
-        });
       }
-      return fetch(`${chatBase}/runs/${encodeURIComponent(active.runId!)}/events?after=${parser.lastSeq}`, { signal: ctrl.signal });
     };
-    let retries = 0;
+    // A dropped stream reattaches after the last event seen (followRun), the status saying so.
     try {
-      while (!finished) {
-        let r: Response;
-        try {
-          r = await open();
-        } catch (e) {
-          // The network blinked before the stream opened: reattach to a run we know of, a few times.
-          if ((e as Error).name === "AbortError" || !active.runId || retries >= RECONNECT_TRIES) throw e;
-          retries++;
-          upd((x) => ({ ...x, status: tRef.current("chat.reconnecting") }));
-          await new Promise((res) => setTimeout(res, 1000 * retries));
-          continue;
-        }
-        if (!r.ok || !r.body) {
-          const j = (await r.json().catch(() => ({}))) as { error?: string };
-          throw new Error(j.error || `HTTP ${r.status}`);
-        }
-        active.runId ||= r.headers.get("x-run-id");
-        // This window's own turn: its news on the watch stream is not a turn started elsewhere.
-        if (active.runId) attachedRef.current.add(active.runId);
-        if (active.stopRequested) void stopRun(active).catch(() => {});
-        const reader = r.body.getReader();
-        const dec = new TextDecoder();
-        parser.reset();
-        try {
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            retries = 0;
-            for (const ev of parser.push(dec.decode(value, { stream: true }))) handle(ev);
-          }
-        } catch (e) {
-          if ((e as Error).name === "AbortError" || !active.runId || retries >= RECONNECT_TRIES) throw e;
-        }
-        // Ended without "done": the connection dropped, the run goes on; reattach after the last event.
-        if (!finished) {
-          if (!active.runId || retries >= RECONNECT_TRIES) throw new Error(tRef.current("chat.streamLost"));
-          retries++;
-          upd((x) => ({ ...x, status: tRef.current("chat.reconnecting") }));
-          await new Promise((res) => setTimeout(res, 500 * retries));
-        }
-      }
+      await followRun(chatBase, active.runId, handle, {
+        signal: ctrl.signal,
+        ...(source.kind === "new"
+          ? {
+              start: (signal) =>
+                fetch(`${chatBase}/chat`, {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({ ...source.turn, ...turnSession(convsRef.current[turnKey]) }),
+                  signal,
+                }),
+            }
+          : {}),
+        onResponse: (runId) => {
+          active.runId ||= runId;
+          // This window's own turn: its news on the watch stream is not a turn started elsewhere.
+          if (active.runId) attachedRef.current.add(active.runId);
+          if (active.stopRequested) void stopRun(active).catch(() => {});
+        },
+        onRetry: () => upd((x) => ({ ...x, status: tRef.current("chat.reconnecting") })),
+        lost: () => tRef.current("chat.streamLost"),
+      });
     } catch (e) {
       const err = e as Error;
       if (err.name === "AbortError") setNote(tRef.current("chat.detached"));
@@ -712,14 +681,8 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
         return { ...v, msgs };
       });
     mark((p) => [...p, label]);
-    let ok = false;
-    try {
-      const r = await fetch(`${a.base}/runs/${encodeURIComponent(a.runId!)}/steer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: text, images }) });
-      ok = r.ok;
-    } catch {
-      /* network: send it as the next message */
-    }
-    if (ok) return;
+    // Refused, or the network failed: it goes as the next message.
+    if ((await steerRun(a.base, a.runId!, text, images)) === null) return;
     mark((p) => { const i = p.lastIndexOf(label); return i < 0 ? p : p.filter((_, j) => j !== i); });
     if (runner(k).active === a || runner(k).running) {
       patch(k, (v) => ({ ...v, msgs: [...v.msgs, { role: "user", text, images }] }));

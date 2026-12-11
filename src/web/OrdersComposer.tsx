@@ -10,6 +10,7 @@ import { type GoalDraft, draftBody } from "./orders-goal.ts";
 import { EFFORT_KEY, PERM_KEY } from "./run-options.ts";
 import { EFFORTS, type LeadView, type OrderView, type Permission, type SlashCommand, atMatches, atQuery, nameIn, sendWhen, slashMatches, slashQuery, slashWithText } from "./orders-rules.ts";
 import { requestId } from "./request-id.ts";
+import { steerRun } from "./run-follow.ts";
 
 /**
  * The Orders window's message box (docs/orders.md#the-command-desk-page-as-built), one component for
@@ -491,20 +492,12 @@ export function SayBox({ base, runId }: { base: string; runId: string }) {
     const message = text.trim();
     if (!message || busy) return;
     setBusy(true);
-    try {
-      const r = await fetch(`${base}/runs/${encodeURIComponent(runId)}/steer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message }) });
-      if (r.ok) {
-        setText("");
-        setErr("");
-      } else {
-        const j = (await r.json().catch(() => ({}))) as { error?: string };
-        setErr(t("orders.sayFailed", { error: j.error || `HTTP ${r.status}` }));
-      }
-    } catch (e) {
-      setErr(t("orders.sayFailed", { error: (e as Error).message }));
-    } finally {
-      setBusy(false);
-    }
+    const error = await steerRun(base, runId, message);
+    if (error === null) {
+      setText("");
+      setErr("");
+    } else setErr(t("orders.sayFailed", { error }));
+    setBusy(false);
   };
   return (
     <div className="orders-compose">

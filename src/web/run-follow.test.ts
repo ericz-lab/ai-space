@@ -1,5 +1,5 @@
-import { afterEach, expect, test } from "bun:test";
-import { agentPath, followRun, historyBeforeRun, postAnswer, SseParser, stopRunAt } from "./run-follow.ts";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { agentPath, followRun, historyBeforeRun, postAnswer, SseParser, steerRun, stopRunAt } from "./run-follow.ts";
 
 test("the parser joins split chunks, skips comments and drops events already seen", () => {
   const p = new SseParser();
@@ -70,4 +70,181 @@ test("the transcript before a running turn is cut at the run's own message, wher
   // A turn the agent started by itself has no message: nothing is cut.
   expect(historyBeforeRun(before, "")).toEqual(before);
   expect(historyBeforeRun(before, null)).toEqual(before);
+});
+
+// ------------------------------------------------------------------ a chat turn's stream (Chat.tsx)
+
+/**
+ * What the chat window needs of a followed turn (pinned against Chat.tsx's own loop before followRun
+ * took it over): an optional first request (the `POST /chat` that
+ * starts it; the run's id from its `x-run-id`), every event, each good response with the run's id
+ * (to mark the run as its own and send a stop asked before the id was known), a status line before
+ * each retry, and its own words when the stream is lost. Resolves with the run's id.
+ */
+type ChatFollow = (o: { base: string; runId: string | null; start?: (signal: AbortSignal) => Promise<Response>; onEvent: (ev: Record<string, unknown>) => void; onResponse: (runId: string | null) => void; onRetry: () => void; lost: string; signal: AbortSignal }) => Promise<string | null>;
+
+const abortError = () => Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
+/** A stream that sends `text`, then stays open until the request is aborted. */
+const hanging = (text: string, signal: AbortSignal, headers: Record<string, string> = {}) =>
+  new Response(
+    new ReadableStream({
+      start(c) {
+        c.enqueue(new TextEncoder().encode(text));
+        signal.addEventListener("abort", () => c.error(abortError()));
+      },
+    }),
+    { headers },
+  );
+
+function chatCases(name: string, follow: ChatFollow) {
+  describe(`a chat turn's stream, ${name}`, () => {
+    const realTimeout = globalThis.setTimeout;
+    let waits: number[] = [];
+    beforeEach(() => {
+      waits = [];
+      // The backoff is recorded, not waited for.
+      globalThis.setTimeout = ((fn: () => void, ms: number) => { waits.push(ms); return realTimeout(fn, 0); }) as unknown as typeof setTimeout;
+    });
+    afterEach(() => { globalThis.setTimeout = realTimeout; });
+
+    const run = (o: { runId?: string | null; start?: (signal: AbortSignal) => Promise<Response>; ctrl?: AbortController }) => {
+      const seen: unknown[] = [];
+      const responses: (string | null)[] = [];
+      let retries = 0;
+      const ctrl = o.ctrl ?? new AbortController();
+      const done = follow({ base: "/api/agents/space/assistant", runId: o.runId ?? null, start: o.start, onEvent: (ev) => seen.push(ev), onResponse: (id) => responses.push(id), onRetry: () => retries++, lost: "stream lost", signal: ctrl.signal });
+      return { done, seen, responses, retries: () => retries };
+    };
+    const urls: string[] = [];
+    const answer = (list: (Response | Error)[]) => {
+      urls.length = 0;
+      globalThis.fetch = (async (url: string, init?: RequestInit) => {
+        urls.push(url);
+        if (init?.signal?.aborted) throw abortError();
+        const next = list.shift();
+        if (!next) throw new Error("no more answers");
+        if (next instanceof Error) throw next;
+        return next;
+      }) as unknown as typeof fetch;
+    };
+    const post = (r: Response) => async () => r;
+
+    test("a new turn: the first request's run id is kept, its events read until done", async () => {
+      answer([]);
+      const t = run({ start: post(new Response(sse("id: 1\ndata: {\"type\":\"a\"}\n\nid: 2\ndata: {\"type\":\"done\"}\n\n").body, { headers: { "x-run-id": "r1" } })) });
+      expect(await t.done).toBe("r1");
+      expect(t.seen).toEqual([{ type: "a" }, { type: "done" }]);
+      expect(t.responses).toEqual(["r1"]);
+      expect(urls).toEqual([]);
+      expect(t.retries()).toBe(0);
+    });
+
+    test("dropped mid-stream: reattached after the last seq, replayed events skipped, each good answer reported", async () => {
+      answer([sse("id: 1\ndata: {\"type\":\"a\"}\n\nid: 2\ndata: {\"type\":\"b\"}\n\nid: 3\ndata: {\"type\":\"c\"}\n\ndata: {\"type\":\"done\"}\n\n")]);
+      const t = run({ start: post(new Response(sse("id: 1\ndata: {\"type\":\"a\"}\n\nid: 2\ndata: {\"type\":\"b\"}\n\n").body, { headers: { "x-run-id": "r 1" } })) });
+      expect(await t.done).toBe("r 1");
+      expect(urls).toEqual(["/api/agents/space/assistant/runs/r%201/events?after=2"]);
+      expect(t.seen).toEqual([{ type: "a" }, { type: "b" }, { type: "c" }, { type: "done" }]);
+      expect(t.responses).toEqual(["r 1", "r 1"]);
+      expect(t.retries()).toBe(1);
+      expect(waits).toEqual([500]);
+    });
+
+    test("an attached run reads its events from the start; failures back off 1 s, 2 s, … and recover", async () => {
+      answer([new TypeError("network"), new TypeError("network"), sse("id: 1\ndata: {\"type\":\"a\"}\n\n"), new TypeError("network"), sse("data: {\"type\":\"done\"}\n\n")]);
+      const t = run({ runId: "r1" });
+      expect(await t.done).toBe("r1");
+      expect(urls).toEqual(["/api/agents/space/assistant/runs/r1/events?after=0", "/api/agents/space/assistant/runs/r1/events?after=0", "/api/agents/space/assistant/runs/r1/events?after=0", "/api/agents/space/assistant/runs/r1/events?after=1", "/api/agents/space/assistant/runs/r1/events?after=1"]);
+      // Two failed opens, then a stream with data (the count starts again) that ends early, then one more failed open.
+      expect(waits).toEqual([1000, 2000, 500, 2000]);
+      expect(t.retries()).toBe(4);
+      expect(t.seen).toEqual([{ type: "a" }, { type: "done" }]);
+    });
+
+    test("five failed opens in a row are retried, the sixth rejects with its own error", async () => {
+      answer(Array.from({ length: 6 }, (_, i) => new TypeError(`network ${i + 1}`)));
+      const t = run({ runId: "r1" });
+      await expect(t.done).rejects.toThrow("network 6");
+      expect(waits).toEqual([1000, 2000, 3000, 4000, 5000]);
+      expect(t.retries()).toBe(5);
+    });
+
+    test("a stream that keeps ending with nothing new is lost after five reattaches", async () => {
+      answer(Array.from({ length: 6 }, () => new Response(new ReadableStream({ start: (c) => c.close() }))));
+      const t = run({ runId: "r1" });
+      await expect(t.done).rejects.toThrow("stream lost");
+      expect(urls).toHaveLength(6);
+      expect(waits).toEqual([500, 1000, 1500, 2000, 2500]);
+    });
+
+    test("a refused first request (409 busy) rejects with the Space's reason, without a retry", async () => {
+      answer([]);
+      const t = run({ start: post(Response.json({ ok: false, error: "the agent is busy" }, { status: 409 })) });
+      await expect(t.done).rejects.toThrow("the agent is busy");
+      expect(t.responses).toEqual([]);
+      expect(t.retries()).toBe(0);
+      expect(urls).toEqual([]);
+    });
+
+    test("a refused reattach without a reason rejects with its status", async () => {
+      answer([new Response("oops", { status: 502 })]);
+      await expect(run({ runId: "r1" }).done).rejects.toThrow("HTTP 502");
+    });
+
+    test("before the run has an id nothing is retried: a failed first request or a dropped first stream rejects", async () => {
+      answer([]);
+      await expect(run({ start: async () => { throw new TypeError("offline"); } }).done).rejects.toThrow("offline");
+      const t = run({ start: post(sse("data: {\"type\":\"a\"}\n\n")) });
+      await expect(t.done).rejects.toThrow("stream lost");
+      expect(t.responses).toEqual([null]);
+      expect(t.seen).toEqual([{ type: "a" }]);
+      expect(urls).toEqual([]);
+      expect(waits).toEqual([]);
+    });
+
+    test("an abort while reading rejects with an AbortError and is not retried", async () => {
+      const ctrl = new AbortController();
+      answer([]);
+      const t = run({ ctrl, start: async (signal) => hanging("id: 1\ndata: {\"type\":\"a\"}\n\n", signal, { "x-run-id": "r1" }) });
+      await new Promise((res) => realTimeout(res, 10));
+      ctrl.abort();
+      const e = await t.done.catch((x: Error) => x);
+      expect((e as Error).name).toBe("AbortError");
+      expect(t.seen).toEqual([{ type: "a" }]);
+      expect(t.retries()).toBe(0);
+      expect(urls).toEqual([]);
+    });
+
+    test("an abort while waiting to reattach rejects with an AbortError at the next open", async () => {
+      const ctrl = new AbortController();
+      answer([new TypeError("network")]);
+      const t = run({ ctrl, runId: "r1" });
+      ctrl.abort();
+      const e = await t.done.catch((x: Error) => x);
+      expect((e as Error).name).toBe("AbortError");
+      expect(urls).toHaveLength(2);
+    });
+  });
+}
+
+chatCases("by followRun", ({ base, runId, start, onEvent, onResponse, onRetry, lost, signal }) => followRun(base, runId, onEvent, { signal, ...(start ? { start: (s) => start(s ?? signal) } : {}), onResponse, onRetry, lost: () => lost }));
+
+test("a steer posts the message, and its pictures when there are any; null when it went through, else why not", async () => {
+  const bodies: unknown[] = [];
+  const sent: Response[] = [];
+  const answers = [Response.json({ ok: true }), Response.json({ ok: true }), Response.json({ ok: false, error: "the turn has ended" }, { status: 409 }), new Response("", { status: 500 })];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    bodies.push({ url, body: JSON.parse(String(init.body)) });
+    const r = answers.shift()!;
+    sent.push(r);
+    return r;
+  }) as unknown as typeof fetch;
+  expect(await steerRun("/api/x", "r 1", "also this")).toBeNull();
+  expect(await steerRun("/api/x", "r 1", "", [{ name: "a.png" }])).toBeNull();
+  expect(await steerRun("/api/x", "r 1", "late")).toBe("the turn has ended");
+  expect(await steerRun("/api/x", "r 1", "late")).toBe("HTTP 500");
+  expect(bodies.slice(0, 2)).toEqual([{ url: "/api/x/runs/r%201/steer", body: { message: "also this" } }, { url: "/api/x/runs/r%201/steer", body: { message: "", images: [{ name: "a.png" }] } }]);
+  expect(sent.every((r) => r.bodyUsed)).toBe(true);
+  globalThis.fetch = (async () => { throw new TypeError("offline"); }) as unknown as typeof fetch;
+  expect(await steerRun("/api/x", "r", "x")).toBe("offline");
 });

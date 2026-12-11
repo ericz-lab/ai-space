@@ -46,7 +46,7 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
         steps.apply(ev as Parameters<ChatSteps["apply"]>[0]);
         events.push({ ev, at: Date.now() });
         if (!gone) setState((s) => ({ ...s, steps: steps.snapshot(), events: [...events] }));
-      }, ctrl.signal);
+      }, { signal: ctrl.signal });
       steps.finish();
       if (gone) return;
       const status = await loadRun(runId).then((d) => d.run.status, () => undefined);
