@@ -1,7 +1,7 @@
 /**
  * The `bar-tint` flow (`--drive=bar-tint`, dev/bar-tint.ts; docs/electron-desktop.md#the-bar-follows-the-app):
  * whether the bar changes colour together with the page under it, measured on the window as the
- * system draws it (the recorder of src/main/flicker.ts, the bar kept in the picture). In the fake
+ * system draws it (the recorder of src/main/drive/flicker.ts, the bar kept in the picture). In the fake
  * Space's Todo tab, the page's own light/dark switch is turned (`data-theme` on `<html>`, as the
  * real Todo's button does), at once and with the page's 0.4 s fade; in its Notes tab, the client's
  * theme turns (the page follows `prefers-color-scheme`); then one tab to the other, and the Panel.
@@ -10,7 +10,7 @@
  * `LAG_MS` apart on any turn, or the bar shows a frame of a colour that is neither the one before,
  * nor the one after, nor on the way between them. */
 import { type BrowserWindow, screen, type WebContents } from "electron";
-import type { TabView } from "../shared/state.ts";
+import type { TabView } from "../../shared/state.ts";
 import { record } from "./flicker.ts";
 
 export type BarTintDeps = {

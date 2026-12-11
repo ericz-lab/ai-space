@@ -43,6 +43,8 @@ src/core/                    rules with no Electron and no DOM: connections, URL
 src/shared/                  pure rules (no Electron): settings, menu, scheme, open, live, i18n, …
 src/main/                    the main process: index.ts wires it; spaces, proxy, monitor, views, …
 src/main/features/           the features, one file each, listed in features/index.ts
+src/main/drive/              what only test runs use: the driven flows (--drive=<flow>, flows.ts), the screenshot,
+                             the recorders (flicker, bar tint, the ball's), --selftest, the desktop self-test's hooks
 src/main/{mac,win,linux}/    per-system pieces with injected dependencies: macOS's key-release probe, Windows'
                              elevated-window watch, Linux's XWayland relaunch, D-Bus and GlobalShortcuts portal
 src/preload/index.ts         window.space: invoke(<feature>.<call>, …) and on("state")

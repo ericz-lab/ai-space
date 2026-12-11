@@ -140,6 +140,6 @@ export const previewFeature: Feature = {
   },
 };
 
-/** The views, for a driven flow (src/main/preview-drive.ts). */
+/** The views, for a driven flow (src/main/drive/preview.ts). */
 export let previewViews: PreviewViews | null = null;
 

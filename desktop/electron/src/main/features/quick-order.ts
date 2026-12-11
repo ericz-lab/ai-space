@@ -55,6 +55,7 @@ import {
   statusOfFailure,
 } from "../../shared/quick-order.ts";
 import type { Ctx, Feature } from "../ctx.ts";
+import { devDrive } from "../drive/selftest-hooks.ts";
 import { ShotEditor, type ShotPicture } from "../shot-editor.ts";
 import { postForm } from "../voice-space.ts";
 import { ask, fakeScreen, jpegWithin, openPane, permissions, screenImage } from "../voice-system.ts";
@@ -73,7 +74,7 @@ export type QuickOrderState = { shortcut: OrderShortcutId; accelerator: string |
 const NAME = "quick-order";
 const PARTITION = "quick-order";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const drive = process.env.AI_SPACE_DEV_DRIVE === "1";
+const drive = devDrive();
 const argValue = (n: string) => process.argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
 
 export const quickOrderFeature: Feature = {

@@ -50,8 +50,8 @@ import {
 import { circleStrips, type OrnamentShot, overlaySupport, overlayUsable, parseOrnamentShot, type Rect } from "../../shared/overlay.ts";
 import type { Ctx, Feature } from "../ctx.ts";
 import { createOverlay, onCall, onMessage, passThrough, setInputShape, showOverlay } from "../overlay-window.ts";
-import { desktopSelftest, selftestHooks } from "../selftest-hooks.ts";
-import { driveBallFlicker } from "./ball-flicker.ts";
+import { desktopSelftest, selftestHooks } from "../drive/selftest-hooks.ts";
+import { driveBallFlicker } from "../drive/ball-flicker.ts";
 
 declare module "../../shared/ipc.ts" {
   interface Invokes {

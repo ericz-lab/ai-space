@@ -17,8 +17,8 @@
 import { app, type BrowserWindow, BrowserWindow as Win, nativeImage, screen, session, type WebContents, type WebFrameMain } from "electron";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Frame, judge, summary, type Transition } from "../shared/flicker.ts";
-import type { TabView } from "../shared/state.ts";
+import { type Frame, judge, summary, type Transition } from "../../shared/flicker.ts";
+import type { TabView } from "../../shared/state.ts";
 
 export type FlickerDeps = {
   win: BrowserWindow;
@@ -44,7 +44,7 @@ const WIDTH = 192;
 
 type Recorder = { take: (from: number) => Promise<Frame[]>; stop: () => void; size: { width: number; height: number } };
 
-/** The window's composited frames from now on, scaled to WIDTH, the bar cut off (`barPts` 0: only the top row; src/main/bar-tint.ts). */
+/** The window's composited frames from now on, scaled to WIDTH, the bar cut off (`barPts` 0: only the top row; src/main/drive/bar-tint.ts). */
 export async function record(win: BrowserWindow, barPts: number): Promise<Recorder> {
   const ses = session.fromPartition("flicker-recorder");
   ses.setPermissionRequestHandler((_wc, _p, cb) => cb(true));

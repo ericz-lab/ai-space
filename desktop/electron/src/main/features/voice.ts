@@ -38,7 +38,7 @@ import type { PortalState } from "../linux/global-shortcuts.ts";
 import { PortalKeys } from "../linux/portal-keys.ts";
 import { macFlagsProbe } from "../mac/flags-probe.ts";
 import { ForegroundWatch } from "../win/foreground.ts";
-import { selftestHooks } from "../selftest-hooks.ts";
+import { devDrive, selftestHooks } from "../drive/selftest-hooks.ts";
 import type { Result } from "../../shared/ipc.ts";
 import { wavTo16k } from "../../shared/audio.ts";
 import type { Ctx, Feature } from "../ctx.ts";
@@ -88,7 +88,7 @@ declare module "../../shared/ipc.ts" {
 }
 
 const NAME = "voice";
-const drive = process.env.AI_SPACE_DEV_DRIVE === "1";
+const drive = devDrive();
 const argValue = (n: string) => process.argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
 
 export const voiceFeature: Feature = {

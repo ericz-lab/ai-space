@@ -15,7 +15,7 @@ import { type TrayActions, type TrayModel, trayTemplate } from "./tray-menu.ts";
 export type { TrayActions, TrayModel };
 
 export class AppTray {
-  /** The icon shown, and its menu, for a self-test run (src/main/selftest.ts) to look at and click. */
+  /** The icon shown, and its menu, for a self-test run (src/main/drive/selftest.ts) to look at and click. */
   static current: { tray: Tray; menu: Menu; size: { width: number; height: number } } | null = null;
   private size = { width: 0, height: 0 };
   private tray: Tray | null = null;
