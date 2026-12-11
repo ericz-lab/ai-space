@@ -265,7 +265,8 @@ Chat with agents:
 - `turn.ts` (a chat turn started in process, the one way orders, groups, delegations, inbox replies and the Fix Engineer start one: the request to the chat route, the in-process options the route reads back (delegation, no run token, trigger), the run id or the refusal; an agent id's `app/name` parts)
 - `builtin.ts` (the built-in agents, the one place they are defined: each one's name and full id `space/<name>`, their views, the tools the Director and the Engineer run without an approval, which of them keep memory), `builtin.test.ts` (pins the ids, a stored contract)
 - `api.ts` (HTTP routes, Space Assistant's prompt, a turn's agent resolved)
-- `memory.ts` (an agent's memory, docs/app-spec.md#memory: the directory of a scope, the prompt section with the capped index, the guarded file reads and writes)
+- `memory.ts` (an agent's memory, docs/app-spec.md#memory: the directory of a scope, the prompt section with the capped index, the index generated from the files' frontmatter per machine, the guarded file reads and writes)
+- `memory-sync.ts` (the workspace memory on every machine, docs/app-spec.md#memory-on-several-machines: the peer routes, the hub's rounds with conflicts kept as copies, the check that holds machine-specific facts and secrets back, the git history)
 - `memory-api.ts` (`/api/memory*`)
 - `testing-chat.ts` (the claude CLI stand-ins the agents tests run) with `testing-no.env` (empty on purpose: a stand-in run by Bun reads it instead of the `.env` of its directory).
 

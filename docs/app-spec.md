@@ -183,20 +183,30 @@ An agent keeps what it learns between conversations as plain Markdown files, whi
 | `app` | `<workspace>/data/<app>/memory/` | the app's agents with `memory: app` |
 | `none` | nothing | |
 
-An app's memory sits beside its data, not in its deployed tree (`apps/<app>/`, which a deploy replaces): a deploy leaves it alone, the app's [backup](#backup) snapshots it with the rest of `data/<app>/`, and the app's own service can read it as `$SPACE_APP_DATA_DIR/memory/`. The workspace memory is outside every app's data and is not in a backup snapshot yet.
+An app's memory sits beside its data, not in its deployed tree (`apps/<app>/`, which a deploy replaces): a deploy leaves it alone, the app's [backup](#backup) snapshots it with the rest of `data/<app>/`, and the app's own service can read it as `$SPACE_APP_DATA_DIR/memory/`. The workspace memory is outside every app's data; ai-space's own `space` snapshot carries it ([backup.md](backup.md)), and it is the one memory that travels between machines ([below](#memory-on-several-machines)).
 
-The directory holds an index and one file per fact:
+The directory holds one file per fact and an index generated from them:
 
 ```text
-<dir>/MEMORY.md               - [Prefers Chinese](prefers-zh.md) — answer in Chinese unless asked otherwise
+<dir>/MEMORY.md               <!-- Generated from each file's frontmatter (name, description, machine). … -->
+                              - [Prefers Chinese](prefers-zh.md) — the language of answers
 <dir>/prefers-zh.md           ---
                               name: Prefers Chinese
                               description: the language of answers
                               ---
                               Answer in Chinese. Why: said so on 2026-12-01; code and identifiers stay English.
+<dir>/gpu.md                  ---
+                              name: GPU
+                              description: what runs on the card
+                              machine: box
+                              ---
+                              …
+<dir>/local/<fact>.md         a fact of this machine alone
 ```
 
-Every turn's system prompt gets a `--- Memory ---` section after the skills: where the directory is and who shares it, the rules for keeping it (one fact per file with a `name`/`description` frontmatter; one index line per file; save what cannot be looked up again: what the person asks to remember, preferences, corrections, facts about their setup no file holds; not what the code, the files or the conversation already hold; update the file on the subject instead of adding a second; delete what turned out wrong; never secrets; check a memory against the current state before acting on it; write only inside the directory), then `MEMORY.md` itself, cut at **200 lines and 12,000 characters** with a line saying how long the whole index is. The directory is made on the first turn; an empty index is shown as "no memories yet". Because the index is in the system prompt, a turn after the memory changed starts without the prompt cache, and a [live process](runtimes.md#live-chat) restarts on its session.
+`MEMORY.md` is never written by hand: before every turn, and after every write through the routes or the sync, `refreshIndex` (`memory.ts`) writes it from the files' frontmatter, one line per fact (`- [name](file) — description`, the first heading when there is no `name`), the facts of `local/` last. A fact whose `machine:` names another machine is left out of this machine's index and counted on one closing line with the machines' names (an agent reads such a file when it works on that machine). The routes refuse to write or delete `MEMORY.md`; a hand-written index from before is replaced on the next turn.
+
+Every turn's system prompt gets a `--- Memory ---` section after the skills: where the directory is and who shares it, the rules for keeping it (one fact per file with a `name`/`description` frontmatter; `MEMORY.md` is generated, not written; for the workspace memory, which travels to every machine: a fact that names an absolute path, a port, a hostname, a service unit, hardware or a tool's version carries `machine: <name>` (the prompt names this machine), a fact without it is written machine-neutrally (`<workspace>/apps/x`) and names models by tier (basic, junior, intermediate), and a fact that must never leave the machine goes in `local/`; save what cannot be looked up again: what the person asks to remember, preferences, corrections, facts about their setup no file holds; not what the code, the files or the conversation already hold; update the file on the subject instead of adding a second; delete what turned out wrong; never secrets; check a memory against the current state before acting on it; write only inside the directory), then `MEMORY.md` itself, cut at **200 lines and 12,000 characters** with a line saying how long the whole index is. The directory is made on the first turn; an empty index is shown as "no memories yet". Because the index is in the system prompt, a turn after the memory changed starts without the prompt cache, and a [live process](runtimes.md#live-chat) restarts on its session.
 
 What the runtime may do with the directory (`ChatTurn.addDirs`):
 
@@ -214,18 +224,34 @@ The panel and the command reach the files through owner routes (`src/space/agent
 
 ```text
 GET    /api/memory                         the scopes: shared, then each app whose agents keep memory: app or that has files
-GET    /api/memory/shared                  its files (index first): name, size, modifiedAt, title, description, indexed; and the limits
-GET    /api/memory/shared/:file            { name, text }
-PUT    /api/memory/shared/:file            { text }: the file written whole, at most 64 KB
-DELETE /api/memory/shared/:file            the file, and its line in MEMORY.md
+GET    /api/memory/shared                  its files (index first, local/ last): name, size, modifiedAt, title, description,
+                                           machine, local, indexed (on this machine); this machine's name; the limits
+GET    /api/memory/shared/:file            { name, text }; local%2F<name>.md for one of local/
+PUT    /api/memory/shared/:file            { text }: the file written whole, at most 64 KB, then the index; not MEMORY.md
+DELETE /api/memory/shared/:file            the file, then the index; not MEMORY.md
        /api/memory/apps/:app[/:file]       the same for an app's own memory
+GET    /api/memory/sync                    on a hub: the sync with each peer, the files held back, the conflicts; elsewhere hub: false
+POST   /api/memory/sync                    a round now, then the same
+POST   /api/memory/sync/approve            { file }: the held-back versions of the file travel as they are
 ```
 
-A file is a flat name ending in `.md` (letters, digits, `.`, `_`, `-`; no leading dot, no `..`), never a path; an entry that is a link or a directory is neither listed nor opened, so nothing outside the directory is reachable. The memory directory itself may be a link (to a synced folder, say).
+A file is a flat name ending in `.md` (letters, digits, `.`, `_`, `-`; no leading dot, no `..`), or such a name under `local/`, never another path; an entry that is a link or a directory (a `local/` that is a link too) is neither listed nor opened, so nothing outside the directory is reachable. The memory directory itself may be a link (to a synced folder, say). Settings › Memory shows each fact's `machine:` and opens `MEMORY.md` read-only.
+
+##### Memory on several machines
+
+Each machine keeps its own `<workspace>/memory/`; a fact learnt on one machine would otherwise be unknown on the others. The workspace memory is therefore the one narrow exception to "nothing is shared" between peers ([peers.md](peers.md#shape)): the hub (a Space that lists peers) keeps the merged copy in its own directory and brings each peer in line with it over the peer channel, never over git or ssh (a peer may have neither). An app's own memory stays on its machine, like the app. `src/space/agents/memory-sync.ts`:
+
+- **The peer side** is four routes under the `memory` [scope](app-packages.md#peer-scopes): `GET /api/peer/memory` lists the facts with their sha256 (flat files only: never `MEMORY.md`, never `local/`), `GET /api/peer/memory/:file` reads one, `PUT /api/peer/memory/:file { text, base }` and `DELETE /api/peer/memory/:file?base=` change one only while its hash is still `base` (`""`: absent), else 409. After a change the peer writes its own index again. A peer that does not grant `memory` is listed as `not-granted`, an older one as `unsupported`; neither stops the others.
+- **A round** runs on the hub every 30 s (the peers' refresh period), a few seconds after start, for every peer whose snapshot answers, one peer after the other; `space memory sync --now` runs one at once. Per file it compares three hashes: the peer's, the hub's and the one both had after the last round (kept per peer in `<workspace>/data/memory-sync.json`). One side changed: its version (or its deletion) goes to the other. Both changed alike: nothing. One changed and one deleted: the change wins. Both changed apart: **no merge**: the hub keeps its version under the name, the peer's goes in beside it as `<name>-<peer>.md` (then `-2`, …), both travel everywhere, and `GET /api/memory/sync` lists the conflict until the person merges and deletes the copy. A change the hub pulls in reaches the next peer in the same round and the earlier ones in the next, so a fact is on every machine within two rounds. A write that loses a race with an agent on the peer (409) is left for the next round.
+- **Scope by fact.** No `machine:`: the fact holds everywhere, synced and indexed everywhere. `machine: <name>`: synced, indexed only on that machine (names compare without case; the name is `SPACE_NAME`, the one the hub lists the peer under). `local/`: never synced.
+- **The check before a file travels** (`syncCheck`): a fact without `machine:` that names a home directory (`/home/…`, `/Users/…`), a loopback port (`127.0.0.1:<port>`, `localhost:<port>`), a systemd or LaunchAgent unit, or a machine the hub knows (its own name and its peers', three letters or more) is **held back**: it stays where it is and is listed under `held` with the reasons, for the person to fix (add `machine:`, or write it machine-neutrally) or approve as it is (`space memory approve FILE`, that version only: a later change is checked again). Anything that looks like a secret (a private key, `sk-…`, a GitHub or AWS or Slack token, a bearer token, `password:`/`token=`… with a value) is held back with `machine:` too.
+- **History.** On the hub the directory is a git repository (made on the first round, `MEMORY.md` ignored); every round that changed it, the hub's own agents' edits included, is one commit (`memory sync: <peer> in N out M`), so any fact can be rolled back with git. No git on the PATH: no history, the sync goes on. The `space` [backup](backup.md) snapshots `<workspace>/memory/` whole on every machine, the history with it.
+
+`MEMORY.md` is generated on each machine for that machine, so it never travels and is never a conflict.
 
 The panel shows memory as a Settings section per scope, not inside an agent's view, because one memory is shared by several agents. Memory is part 5 of the development capabilities ([orders.md](orders.md#background-development-capabilities)). Where the shape came from (read, nothing copied): `stablyai/orca` (MIT), whose bots keep `MEMORY.md` as an index with details in one file per topic, never store secrets, load only the first 200 index lines per session and are told where their memory is: taken are the 200-line cap, the index plus files and the rules in the prompt; left out are its `SOUL.md` (an agent's manifest `prompt` already says who it is), its nightly model-run tidy-up with undo, its re-add guard and its `forget` command with provenance (each needs a scheduled model run or a history store; a tidy-up could come later as a scheduler task). `earendil-works/pi` (MIT) loads context files into named prompt sections that carry their path: taken is one named section that states its path; left out are the ancestor walk and extensions (an agent's directory is fixed by its manifest). The plain-file convention of an index line per memory pointing at one Markdown file per fact, as Claude Code's own memory directories keep it, gave the directory's shape and the frontmatter.
 
-Verified: the routes, the path guards, the prompt section and the arguments each runtime gets, by tests beside the code; Claude Code writing the mounted directory in the read-only default and being refused its working directory, by hand; Settings › Memory on an isolated Server (list, open, edit, add, delete, switch scope; both widths, languages and themes). Not verified: Codex writing the directory (its sandbox could not start where this was built), DeepSeek Harness and Antigravity CLI, a model's use of its memory over several conversations, peers (memory is per machine) and the desktop and phone clients.
+Verified: the routes, the path guards, the prompt section and the arguments each runtime gets, by tests beside the code; Claude Code writing the mounted directory in the read-only default and being refused its working directory, by hand; Settings › Memory on an isolated Server (list, open, edit, add, delete, switch scope; both widths, languages and themes). Not verified: Codex writing the directory (its sandbox could not start where this was built), DeepSeek Harness and Antigravity CLI, a model's use of its memory over several conversations and the desktop and phone clients. The sync between machines (`memory-sync.test.ts`: stub peers behind the real peer handlers and connection scope check, temporary directories, conflicts, deletions, held-back files, approvals, races, restarts, git history) and the generated index per machine are verified by tests only, not yet between real machines; the read-only generated index and the `machine:` line in Settings › Memory on an isolated Server (1440 English light, 375 Chinese dark).
 
 Scheduled agent runs are not agents. They are tasks with an `agent` target (see [`tasks`](#tasks)); a task may reuse a declared agent's configuration with `run: { agent: { use: assistant, prompt: prompts/daily.md } }`.
 

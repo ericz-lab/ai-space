@@ -1,6 +1,8 @@
 export { callerAppOf, createAgents } from "./api.ts";
 export { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, builtinAgentViews } from "./builtin.ts";
 export { createMemoryRoutes } from "./memory-api.ts";
+export { memoryDir } from "./memory.ts";
+export { MemorySync, createMemoryPeerRoutes } from "./memory-sync.ts";
 export { DelegationService } from "./delegations.ts";
 export { DelegationStore } from "./delegation-store.ts";
 export { RunTokens } from "./run-tokens.ts";

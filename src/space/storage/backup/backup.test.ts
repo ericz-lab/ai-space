@@ -167,6 +167,28 @@ describe.skipIf(NO_ARCHIVE)("runBackup", () => {
     expect(sidecar.entries.map((e) => e.path)).toEqual(["databases/space.db"]);
   });
 
+  test("the space app's snapshot carries the workspace memory, its history too, and a restore puts it back under memory/", async () => {
+    const memory = join(ws.home, "memory");
+    await Bun.write(join(memory, "prefers-zh.md"), "---\nname: Zh\n---\nAnswer in Chinese.\n");
+    await Bun.write(join(memory, "local", "ports.md"), "mine");
+    await Bun.write(join(memory, ".git", "HEAD"), "ref: refs/heads/main\n");
+    await Bun.write(join(memory, "index.lock"), "x");
+    const storage = await StorageService.open({ ws, db, log: () => {} });
+    const job = await jobFor(SPACE_APP, { ws, storage, appDirs: async () => [] });
+    expect(job.extra).toEqual([{ dir: memory, as: "memory" }]);
+    const r = await runBackup(deps, job);
+    const sidecar = (await readSidecar(deps.target, r.key))!;
+    expect(sidecar.entries.map((e) => e.path)).toEqual(["databases/space.db", "files/memory/.git/HEAD", "files/memory/local/ports.md", "files/memory/prefers-zh.md"]);
+    const out = join(ws.home, "restored");
+    await restoreSnapshot(deps, { app: SPACE_APP, to: out });
+    expect(await Bun.file(join(out, "memory", "prefers-zh.md")).text()).toContain("Answer in Chinese.");
+    await expect(restoreSnapshot(deps, { app: SPACE_APP, inPlace: true })).rejects.toThrow("space.db and the workspace memory");
+    // No memory yet: noted, not an error.
+    await rm(memory, { recursive: true });
+    const again = await runBackup(deps, job);
+    expect(again.skipped).toContain(`memory/: ${memory} does not exist`);
+  });
+
   test("a failed run leaves an error row and no half objects", async () => {
     const dataDir = await seedApp("keep");
     const broken: BackupDeps = { ...deps, target: { ...deps.target, url: deps.target.url, kind: "file", put: async () => { throw new Error("bucket unreachable"); } } as typeof deps.target };
