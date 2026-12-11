@@ -20,6 +20,7 @@ import type { Session } from "./store.ts";
  * Writes go through the same-origin check of the whole table (src/space/auth.ts).
  */
 
+// Not http.ts's json(): these answers have always been application/json without a charset, so moving would change their headers.
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
 const iso = (ms: number) => new Date(ms).toISOString();
 

@@ -383,6 +383,7 @@ function envRuntimesText(config: RuntimesConfig): string {
   return out.join("\n") + "\n";
 }
 
+// Response.json, not http.ts: its content-type is application/json;charset=utf-8, so moving would change these answers' headers.
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
 export function createInventoryRoutes(opts: InventoryOptions) {

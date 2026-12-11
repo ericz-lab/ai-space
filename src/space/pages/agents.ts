@@ -9,6 +9,7 @@
  */
 
 import { array, decodeValue, number, object, optional, string } from "../decode.ts";
+import type { Handler as RouteHandler } from "../http.ts";
 
 /** What the agents' routes answer, as far as pages reads it; other fields are dropped. */
 const AGENTS = object({ agents: optional(array(object({ id: string, app: string, name: string, peer: optional(string) }))) });
@@ -67,8 +68,6 @@ export async function* sseEvents(body: ReadableStream<Uint8Array>): AsyncIterabl
 
 /** A fetch over the agents' route table, in process: the routes the client below calls, and nothing else. */
 export type AgentRouteTable = Record<string, unknown>;
-
-type RouteHandler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 
 const ROUTES: [RegExp, string, string[]][] = [
   [/^\/api\/agents$/, "/api/agents", []],

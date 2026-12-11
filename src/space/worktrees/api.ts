@@ -2,6 +2,7 @@ import { bearer } from "../auth.ts";
 import { bodyFields } from "../decode.ts";
 import type { Worktree } from "./store.ts";
 import { type WorktreeBinding, WorktreeError, type WorktreeService } from "./service.ts";
+import { error, json, type Handler } from "../http.ts";
 
 /**
  * The worktree routes (docs/worktrees.md#routes). The owner (the panel, the operator's token) reads
@@ -18,8 +19,6 @@ import { type WorktreeBinding, WorktreeError, type WorktreeService } from "./ser
  * Under the gate's `self` policy, like the delegation routes: a run token is not a credential the
  * gate knows, and an app's token is refused here.
  */
-
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 
 /** A run token's turn, as the routes need it: what it may reach and what it binds. */
 export type WorktreeCaller = WorktreeBinding;
@@ -131,12 +130,4 @@ export function createWorktreeRoutes(opts: WorktreeApiOptions): Record<string, P
 /** Whether a worktree is the run's: same topic, or same delegation. */
 export function mine(caller: WorktreeCaller, w: Worktree): boolean {
   return (caller.topicId !== null && w.topicId === caller.topicId) || (caller.delegationId !== null && w.delegationId === caller.delegationId);
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

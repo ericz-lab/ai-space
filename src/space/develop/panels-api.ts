@@ -6,6 +6,7 @@ import { commentView } from "./comments.ts";
 import type { PanelService } from "./panels.ts";
 import { PathError } from "./paths.ts";
 import { DevelopError } from "./service.ts";
+import { json as routeJson, type Handler } from "../http.ts";
 
 /**
  * The routes of the Develop page's panels (docs/develop.md#panels), the owner's only like the page's
@@ -29,8 +30,6 @@ import { DevelopError } from "./service.ts";
  * sent, which is what makes it a steer while a turn runs and the next turn otherwise.
  */
 
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
-
 /** The failing checks the person ticked to send. */
 const picksDecoder = array(object({ name: string, workflow: optional(string) }));
 type Routes = Record<string, Partial<Record<"GET" | "POST" | "PATCH" | "DELETE", Handler>>>;
@@ -41,8 +40,9 @@ export type DevelopPanelApiOptions = {
   callerApp?: (req: Request) => Promise<string | null>;
 };
 
+// Every develop answer carries `ok`, false from status 400 on (docs/develop.md).
 function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify({ ok: status < 400, ...(body as object) }), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+  return routeJson({ ok: status < 400, ...(body as object) }, status);
 }
 const error = (status: number, message: string, reason?: string) => json({ error: message, ...(reason ? { reason } : {}) }, status);
 

@@ -4,6 +4,7 @@ import { decode, decodeValue, lenient, nullable, object, string } from "../decod
 import { finalText } from "./prompt.ts";
 import type { FixerPort, RunEnd } from "./service.ts";
 import type { ModelChoice } from "./types.ts";
+import type { Handler as ChatHandler } from "../http.ts";
 import { SPACE_APP } from "../space-app.ts";
 
 /**
@@ -31,7 +32,6 @@ const errorAnswer = object({ error: lenient(string) });
 /** A peer's run, polled for its end: a field of another shape reads as not there. */
 const runAnswer = object({ run: lenient(object({ status: lenient(string), error: lenient(nullable(string)) })) });
 
-type ChatHandler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 type PeerRequest = (path: string, init?: RequestInit & { headers?: Record<string, string> }) => Promise<Response>;
 
 /** Start a turn through a chat route's answer: its `x-run-id`, the stream itself let go (the run goes on). */

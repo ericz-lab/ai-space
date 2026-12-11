@@ -3,9 +3,8 @@ import { RunStateError } from "../agents/runs.ts";
 import type { ApprovalScope } from "../runtimes/types.ts";
 import { type PendingRequest, type ReplyPort, type ReplyTarget, pendingOf } from "../notify/reply.ts";
 import type { DevelopService, RunsPort } from "./service.ts";
+import type { Handler as ChatHandler } from "../http.ts";
 import { SPACE_APP } from "../space-app.ts";
-
-type ChatHandler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 
 /** The chat route's permission mode for a session's permission (docs/develop.md#the-agent). */
 const MODE: Record<string, string | undefined> = { ask: undefined, edit: "acceptEdits", plan: "plan", full: "bypassPermissions" };

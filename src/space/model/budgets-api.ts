@@ -1,6 +1,7 @@
 import { bodyFields, decodeValue, mapping, nullable, number, string } from "../decode.ts";
 import type { BudgetLimits, BudgetState, ModelBudgets } from "./budgets.ts";
 import { APP_PATTERN } from "./types.ts";
+import { error, json } from "../http.ts";
 
 /**
  * Daily budgets over HTTP (docs/model.md#budgets):
@@ -74,12 +75,4 @@ export function createBudgetRoutes(opts: BudgetRoutesOptions) {
     "/api/model/budgets/space": { PUT: (req: Req) => put(req, undefined), DELETE: (req: Req) => del(req, undefined) },
     "/api/model/budgets/apps/:app": { PUT: (req: Req) => put(req, req.params.app ?? ""), DELETE: (req: Req) => del(req, req.params.app ?? "") },
   };
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

@@ -55,6 +55,7 @@ export type MediaOptions = {
   log?: (line: string) => void;
 };
 
+// Response.json, not http.ts: its content-type is application/json;charset=utf-8, so moving would change these answers' headers.
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const ROLES = ["asr", "tts"] as const;
 const TEST_TEXT = "Hello from ai-space.";

@@ -2,6 +2,7 @@ import { bodyFields } from "../decode.ts";
 import type { AppRegistry } from "../panel/registry.ts";
 import type { Workspace } from "../workspace.ts";
 import { type MemoryScope, INDEX_MAX_CHARS, INDEX_MAX_LINES, MEMORY_FILE_MAX_BYTES, MEMORY_INDEX, MemoryError, deleteMemory, listMemory, memoryDir, readMemory, writeMemory } from "./memory.ts";
+import { error, json, type Handler } from "../http.ts";
 
 /**
  * HTTP surface of the agents' memory (docs/app-spec.md#memory), shaped as a Bun.serve `routes` table.
@@ -27,8 +28,6 @@ export type MemoryApiOptions = {
 
 /** One scope as `GET /api/memory` lists it. */
 export type MemoryScopeView = { scope: "shared" | "app"; app?: string; title?: string; i18n?: Record<string, { title?: string }>; dir: string; files: number; agents: string[] };
-
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 
 export function createMemoryRoutes(opts: MemoryApiOptions): Record<string, Partial<Record<"GET" | "PUT" | "DELETE", Handler>>> {
   const { ws, registry } = opts;
@@ -97,12 +96,4 @@ export function createMemoryRoutes(opts: MemoryApiOptions): Record<string, Parti
     "/api/memory/apps/:app": { GET: wrap(scopeView) },
     "/api/memory/apps/:app/:file": file,
   };
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

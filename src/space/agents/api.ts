@@ -41,6 +41,7 @@ import { bodyFields } from "../decode.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, DIRECTOR_TOOLS, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatOptions } from "./builtin.ts";
 import { type MemoryScope, mountMemory, scopeOf } from "./memory.ts";
+import { error, json, type Handler } from "../http.ts";
 
 /**
  * HTTP surface for agents, shaped as a Bun.serve `routes` table.
@@ -186,7 +187,6 @@ type ResolvedAgent = {
   memoryDir?: string;
 };
 
-type Handler = (req: Request & { params: Record<string, string> }, server?: unknown) => Response | Promise<Response>;
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST", Handler>>>;
 
 const MAX_MESSAGE = 20_000;
@@ -841,12 +841,4 @@ export function parseAnswers(raw: unknown): QuestionAnswers | undefined | false 
     answers[id] = list as string[];
   }
   return answers;
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

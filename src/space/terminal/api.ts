@@ -3,6 +3,7 @@ import type { PeerHub } from "../peers/hub.ts";
 import { type TerminalService, TooManySessions, type WsAttachment, type WsData } from "./service.ts";
 import { sameOrigin } from "../auth.ts";
 import { bodyFields } from "../decode.ts";
+import { error, json } from "../http.ts";
 
 export { sameOrigin };
 
@@ -290,11 +291,3 @@ export function bridgeTo(open: () => WebSocket, target: string): WsAttachment {
 
 /** Whether a request asks for a WebSocket. */
 export const wantsWebSocket = (req: Request): boolean => req.headers.get("upgrade")?.toLowerCase() === "websocket";
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
-}

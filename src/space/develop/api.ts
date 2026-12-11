@@ -7,6 +7,7 @@ import { DevelopError, type DevelopService, isEffort, isPermission } from "./ser
 import { readSessionLines } from "./transcript.ts";
 import { type DevelopStatus, type StatusNews } from "./status.ts";
 import { type DevelopSession, NOTIFY_SETTINGS, type NotifySetting } from "./store.ts";
+import { json as routeJson, type Handler } from "../http.ts";
 
 /**
  * HTTP surface of the Develop page (docs/develop.md#routes), the owner's only: an app's token, a
@@ -42,7 +43,6 @@ import { type DevelopSession, NOTIFY_SETTINGS, type NotifySetting } from "./stor
  * directory names only, never a file or a file's contents.
  */
 
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 type Method = "GET" | "POST" | "PATCH" | "DELETE";
 type Routes = Record<string, Partial<Record<Method, Handler>>>;
 
@@ -75,8 +75,9 @@ export type RuntimeFeatures = ChatFeatures & { kind: string };
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
 const NAME_MAX = 80;
 
+// Every develop answer carries `ok`, false from status 400 on (docs/develop.md).
 function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify({ ok: status < 400, ...(body as object) }), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+  return routeJson({ ok: status < 400, ...(body as object) }, status);
 }
 const error = (status: number, message: string) => json({ error: message }, status);
 
