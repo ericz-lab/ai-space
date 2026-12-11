@@ -5,7 +5,7 @@ import ActionRunner, { ValueCard } from "./ActionRunner.tsx";
 import { getJson, recordOpen, sendJson } from "./api.ts";
 import { useLang } from "./i18n.ts";
 import type { Entry } from "./Library.tsx";
-import { opensByDefault, rank } from "./omnibox.ts";
+import { opensByDefault, rank } from "../space/shortcuts/ranking.ts";
 import { parseKey } from "./screens.ts";
 import { type Intent, type RunResult, type RunView, actionText, browserZone, complete } from "./shortcuts.ts";
 import { LiveVoice, loadVoiceLanguage, voiceLanguage, type VoiceState } from "./voice.ts";

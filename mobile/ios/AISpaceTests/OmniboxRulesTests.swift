@@ -4,7 +4,7 @@ import Testing
 @testable import AISpace
 #endif
 
-/// The Home command box ranks as the web panel's (src/web/omnibox.test.ts has the same cases).
+/// The Home command box ranks as the web panel's (src/space/shortcuts/ranking.test.ts has the same cases).
 struct OmniboxRulesTests {
     func entry(_ ref: String, _ title: String, zh: String, detail: String) -> CatalogueEntry {
         CatalogueEntry(kind: .app, ref: ref, title: title, detail: detail, i18n: ["zh": LocalizedText(title: zh, description: nil)],

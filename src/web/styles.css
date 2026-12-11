@@ -156,7 +156,7 @@ h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 
 .omni-mic.recording { background: var(--danger); color: #fff; animation: omni-pulse 1.2s ease-in-out infinite; }
 .omni-mic:disabled { cursor: progress; opacity: 0.6; }
 @keyframes omni-pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--danger) 30%, transparent); } }
-.omni-error { margin: 8px 18px 0; font-size: 13px; color: var(--danger); }
+.omni-error { margin: 8px 18px 0; }
 .omni-list {
   position: absolute; left: 0; right: 0; top: 100%; margin: 0; padding: 6px; list-style: none;
   background: var(--glass-strong); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
@@ -641,7 +641,7 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 .run-line .status { font-size: 11px; width: 64px; }
 .run-time { color: var(--muted); }
 .run-dur { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
-.run-err { margin-top: 4px; font-size: 12px; color: var(--danger); word-break: break-word; }
+.run-err { margin-top: 4px; word-break: break-word; }
 .run-out {
   margin: 4px 0 2px; padding: 6px 8px; border-radius: 8px; max-height: 160px; overflow: auto;
   background: var(--code-bg); border: 1px solid var(--glass-border);
@@ -1749,7 +1749,6 @@ html:has(.overlay:not(.off)) { overflow: hidden; }
 .cat-check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
 .cat-link { font-size: 13px; margin-left: auto; }
 .cat-mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; word-break: break-all; }
-.cat-trust { margin-top: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--glass-border); background: var(--glass-strong); font-size: 13px; }
 .cat-welcome {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
   width: min(640px, calc(100% - 32px)); margin: 12px auto 56px; padding: 14px 16px;
@@ -1819,12 +1818,12 @@ html:has(.overlay:not(.off)) { overflow: hidden; }
 /* Selection, pattern 1: a nav item or a list row that chooses what the pane shows. A neutral fill
    on hover, a stronger one and weight 600 when chosen (aria-current or aria-selected); never the
    accent, never a raised plate. Its ring sits inside (the list clips). */
-:is(.navrow, .setnav button, .chat-side-item, .orders-nav, .hist-item, .omni-list li, .orders-menu-opt, .orders-slash-opt, .desk-mi) {
+:is(.setnav button, .chat-side-item, .orders-nav, .hist-item, .omni-list li, .orders-menu-opt, .orders-slash-opt, .desk-mi) {
   border-radius: var(--radius-xs); transition: background-color var(--dur-1) ease, color var(--dur-1) ease;
 }
-:is(.navrow, .setnav button, .chat-side-item, .orders-nav, .hist-item, .orders-menu-opt, .orders-slash-opt, .desk-mi):hover:not(:disabled) { background: var(--fill-hover); }
-:is(.navrow, .setnav button, .chat-side-item, .orders-nav, .hist-item, .omni-list li, .orders-menu-opt, .orders-slash-opt, .desk-mi):is(.on, [aria-current="page"], [aria-current="true"], [aria-selected="true"], [aria-checked="true"]) { background: var(--fill-on); color: var(--text); font-weight: 600; }
-:is(.navrow, .setnav button, .chat-side-item, .orders-nav, .hist-item, .orders-menu-opt, .orders-slash-opt, .desk-mi, .task-main, .ev-toggle, .setlink, .store-card-main, .desk-rrow, .chat-tool-row, .chat-tool-group-head, .orders-work-open, .orders-rail-card-head):focus-visible { outline-offset: -2px; }
+:is(.setnav button, .chat-side-item, .orders-nav, .hist-item, .orders-menu-opt, .orders-slash-opt, .desk-mi):hover:not(:disabled) { background: var(--fill-hover); }
+:is(.setnav button, .chat-side-item, .orders-nav, .hist-item, .omni-list li, .orders-menu-opt, .orders-slash-opt, .desk-mi):is(.on, [aria-current="page"], [aria-current="true"], [aria-selected="true"], [aria-checked="true"]) { background: var(--fill-on); color: var(--text); font-weight: 600; }
+:is(.setnav button, .chat-side-item, .orders-nav, .hist-item, .orders-menu-opt, .orders-slash-opt, .desk-mi, .task-main, .ev-toggle, .setlink, .store-card-main, .desk-rrow, .chat-tool-row, .chat-tool-group-head, .orders-work-open, .orders-rail-card-head):focus-visible { outline-offset: -2px; }
 
 /* Selection, pattern 2: a segmented control that switches a view (Controls.tsx `Segmented`,
    role=tablist). One track, 34 px with its inset; the chosen tab a raised plate in weight 600. */
@@ -2383,7 +2382,6 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .wl-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 16px; }
 .wl-toolbar .btn2.on { background: var(--fill-on); }
 .wl-undo { margin-left: auto; }
-.wl-error { font-size: 13px; color: var(--danger); }
 
 /* Health dot on an app tile (service declared a health path). */
 
@@ -3219,7 +3217,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-live-step::before { content: "· "; }
 .orders-warn { flex: none; margin: 0; padding: 8px 18px; font-size: 12px; color: var(--tone-warning); border-bottom: 1px solid var(--hairline); }
 .orders-warn-line { margin: 0; font-size: 12px; color: var(--tone-warning); }
-.orders-err { margin: 6px 0 0; font-size: 12px; color: var(--danger); }
+.orders-err { margin: 6px 0 0; }
 .orders-failed { color: var(--tone-negative); }
 
 /* The composer: the picture on top, the words, a footer row inside the box (attach and quiet pills, Send). */
@@ -3838,7 +3836,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-msg-wrap.person { align-items: flex-end; }
 .develop-agent { width: 100%; max-width: 100%; box-sizing: border-box; }
 .develop-agent.msg.ai { gap: 10px; }
-.develop-mono, .develop-cmd, .develop-out pre, .develop-diff-lines, .develop-code pre, .develop-footer { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.develop-cmd, .develop-out pre, .develop-diff-lines, .develop-code pre, .develop-footer { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
 /* The summary line that opens a turn's work; it keeps its place on the screen when it opens or closes. */
 .develop-fold {
   display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 3px 8px 3px 4px; box-sizing: border-box;
@@ -4074,7 +4072,6 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-tab.on { background: var(--fill-on); color: var(--text); font-weight: 600; }
 .develop-panels-x { display: none; }
 .develop-tabbody { flex: 1; min-height: 0; overflow: auto; }
-.develop-panel-empty { padding: 24px 18px; }
 .develop-panel-title { margin: 0 0 6px; font-weight: 600; }
 .develop-panel-where { margin: 12px 0 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .develop-panel-none { padding: 24px 18px; }

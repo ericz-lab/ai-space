@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { opensByDefault, rank, score, SCORE } from "./omnibox.ts";
+import { opensByDefault, rank, score, SCORE } from "./ranking.ts";
 
 const notes = { names: ["AI Notes", "AI 笔记", "ai-notes"], text: "AI Notes Write and search notes AI 笔记 ai-notes" };
 const todo = { names: ["Todo", "待办", "ai-todo"], text: "Todo Plan the day; notes on tasks 待办 ai-todo" };

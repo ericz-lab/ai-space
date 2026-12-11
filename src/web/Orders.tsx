@@ -38,8 +38,6 @@ import { stored } from "./storage.ts";
 // Keys: Ctrl/⌘+K search, Alt+N new order, Alt+A the next topic that needs you, Alt+↑/↓ the topic
 // before or after, Alt+1/2/3 the views, `/` the box, `?` the keys; none while an IME composes.
 
-export { liveWords, personWords } from "./orders-rules.ts";
-
 type Settings = { topicDays: number; notify: string };
 type ListView = { topics: TopicView[]; groups?: GroupView[]; sorting: number; settings: Settings; channels: string[]; full: boolean; director?: ModelsView["director"]; capabilities?: Record<string, ChatFeatures> };
 /** An agent a member may be; a peer's carries its machine, whether it answers, why it cannot be used, and its machine's models. */

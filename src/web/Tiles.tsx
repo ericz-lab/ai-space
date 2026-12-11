@@ -6,7 +6,8 @@ import { type Key, localized, useLang, type Vars } from "./i18n.ts";
 import { useAccentParam } from "./theme.ts";
 import { type BlockCtx, Blocks, type Flash, isOutdated, txt } from "./WidgetBlocks.tsx";
 import { onTabKeys } from "./Controls.tsx";
-import { blockChanges, loadView, postWidget, saveView } from "./widget-interact.ts";
+import { loadView, postWidget, saveView } from "./widget-interact.ts";
+import { blockChanges } from "./widget-rules.ts";
 import { Spinner } from "./States.tsx";
 
 // The panel's building blocks: app and agent tiles with their hover pop-over, and widget cards.
