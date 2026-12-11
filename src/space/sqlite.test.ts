@@ -116,6 +116,7 @@ describe("addMissingColumns replaces the stores' hand-rolled copies", () => {
   const statusCols: [string, string][] = [["status", "TEXT NOT NULL DEFAULT 'idle'"], ["usage", "TEXT"], ["notice", "TEXT"], ["title_by", "TEXT NOT NULL DEFAULT 'auto'"]];
   const connectionCols = { scopes: "TEXT NOT NULL DEFAULT '[]'", fullTrust: "INTEGER NOT NULL DEFAULT 0", alias: "TEXT", remoteName: "TEXT", headersEnv: "TEXT", fallback: "TEXT" };
   const sessionNames = ["runtime", "model", "intent_id", "intent_timezone", "parent_sid", "cwd"];
+  const delegationCols: [string, string][] = [["to_seq", "INTEGER NOT NULL DEFAULT 0"], ["unreachable_since", "INTEGER"], ["race_id", "INTEGER"], ["model", "TEXT"]];
 
   const sites: Site[] = [
     listSite("scheduler/store.ts", scheduler),
@@ -204,6 +205,15 @@ describe("addMissingColumns replaces the stores' hand-rolled copies", () => {
         if (!columns.some((c) => c.name === "trigger")) db.exec("ALTER TABLE agent_runs ADD COLUMN trigger TEXT NOT NULL DEFAULT 'user'");
       },
       now: (db) => addMissingColumns(db, "agent_runs", { trigger: "TEXT NOT NULL DEFAULT 'user'" }),
+    },
+    {
+      site: "agents/delegation-store.ts",
+      entries: pairs("delegations", delegationCols),
+      old: (db) => {
+        const columns = db.query<{ name: string }, []>("PRAGMA table_info(delegations)").all();
+        for (const [column, decl] of delegationCols) if (!columns.some((c) => c.name === column)) db.exec(`ALTER TABLE delegations ADD COLUMN ${column} ${decl}`);
+      },
+      now: (db) => addMissingColumns(db, "delegations", Object.fromEntries(delegationCols)),
     },
     {
       site: "feedback/store.ts",

@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import type { TeamPermission } from "../team/store.ts";
+import { addMissingColumns } from "../sqlite.ts";
 import { DELEGATION_STATES, type DelegationState, type NoteKind } from "./delegation-view.ts";
 
 /*
@@ -116,8 +117,7 @@ export class DelegationStore {
     private readonly now: () => number = Date.now,
   ) {
     db.exec(SCHEMA);
-    const columns = db.query<{ name: string }, []>("PRAGMA table_info(delegations)").all();
-    for (const [column, decl] of ADDED) if (!columns.some((c) => c.name === column)) db.exec(`ALTER TABLE delegations ADD COLUMN ${column} ${decl}`);
+    addMissingColumns(db, "delegations", Object.fromEntries(ADDED));
   }
 
   /** `toAgent` is the agent on its machine (`<app>/<agent>`); `toMachine` the peer it runs on, empty for this Space. */
