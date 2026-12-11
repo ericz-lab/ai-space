@@ -1,6 +1,6 @@
 # Worktrees: the platform knows where a piece of work happens
 
-Status: implemented (`src/space/worktrees/`, `src/cli/worktree.ts`, `src/web/OrdersWorktrees.tsx`). Part 1 of the ADE plan ([dev/ade.md](dev/ade.md)). A race across models (part 10) gives each racer a worktree of its own and compares them, as [Races](#races) describes. Pull request tracking (part 7) is built as [Pull requests](#pull-requests) describes. The Changes view (part 6: the diff, comments on its lines, sent to the agent) is built as [Changes](#changes) describes.
+Status: implemented (`src/space/worktrees/`, `src/cli/worktree.ts`, `src/web/OrdersWorktrees.tsx`). Part 1 of the development capabilities ([orders.md](orders.md#background-development-capabilities): why, the reference projects, what was left out). A race across models (part 10) gives each racer a worktree of its own and compares them, as [Races](#races) describes. Pull request tracking (part 7) is built as [Pull requests](#pull-requests) describes. The Changes view (part 6: the diff, comments on its lines, sent to the agent) is built as [Changes](#changes) describes.
 
 ## Problem
 
@@ -145,12 +145,12 @@ A topic's worktrees are a chip row under its title bar in Orders (`OrdersWorktre
 Read for behaviour; no code copied.
 
 - **`generalaction/emdash`** (Apache-2.0; `packages/core/src/runtimes/workspace-registry/node/create-worktree.ts`, `delete-worktree.ts`, `runtimes/git/node/repository/git-repository.ts`): `--no-track` on the new branch; `--end-of-options` before paths and refs, and refusing a ref that starts with `-`; a targeted fetch of one remote branch into its remote-tracking ref, without tags, `FETCH_HEAD` or auto maintenance; never prompting (`GIT_TERMINAL_PROMPT=0`, empty askpass, `GCM_INTERACTIVE=never`) and the C locale; the remote's default branch from `refs/remotes/<remote>/HEAD`, verified to resolve; pruning a stale registration before adding; checking git lists the worktree after creating it and rolling back what the attempt made when not; before removing, checking the path is a registered worktree of that repository, and pruning after. Left out: its stage pipeline, path-identity registry, adoption of worktrees made outside it, concurrency budgets and per-project preserve patterns (one Server and a handful of worktrees need none of it); its "stale is fine, fetch only when the ref does not resolve" (the Engineer's rule has always been to fetch first, so a branch starts from the current default branch); its removal without a dirty check (here the Server refuses a dirty tree, since the caller may be an agent and not a person looking at a confirmation).
-- **`stablyai/orca`** (MIT; `docs/site/content/docs/model/worktrees.mdx`, `src/main/git/worktrees/creation/`, `removal/`): a worktree per task with a base ref (usually `origin/main`) and a start-from ref that may be another branch, a commit or a remote branch fetched first (`--base`); the branch kept when the directory goes, with its commits ("preserved branches"); worktrees tied to their task and shown on it; cleanup that previews before anything is removed (here the sweep only lists, and removal is always the person's or the turn's own call). Left out: background creation with a progress row (an agent needs the path before it can go on, and creation takes seconds); shared or copied gitignored paths (`.worktreeinclude`, shared `node_modules`): copying `.env` into worktrees is what the Engineer is told never to do; automatic cleanup rules (the plan says nothing is removed by itself); deleting the branch with the worktree; the check for ignored files a removal would lose (an Engineer's worktree holds no copied secrets, and `node_modules` is regenerable).
+- **`stablyai/orca`** (MIT; `docs/site/content/docs/model/worktrees.mdx`, `src/main/git/worktrees/creation/`, `removal/`): a worktree per task with a base ref (usually `origin/main`) and a start-from ref that may be another branch, a commit or a remote branch fetched first (`--base`); the branch kept when the directory goes, with its commits ("preserved branches"); worktrees tied to their task and shown on it; cleanup that previews before anything is removed (here the sweep only lists, and removal is always the person's or the turn's own call). Left out: background creation with a progress row (an agent needs the path before it can go on, and creation takes seconds); shared or copied gitignored paths (`.worktreeinclude`, shared `node_modules`): copying `.env` into worktrees is what the Engineer is told never to do; automatic cleanup rules (nothing is removed by itself here); deleting the branch with the worktree; the check for ignored files a removal would lose (an Engineer's worktree holds no copied secrets, and `node_modules` is regenerable).
 
-## Departures from the plan
+## Departures from the first design
 
-- **`POST /api/worktrees`** is a route of its own: the plan names only `GET` and `DELETE`, but `space worktree add` needs a route by the CLI's rule (one implementation, in the service).
-- **`--name` is also the branch.** The plan leaves the branch's name open; one name for both keeps the directory and the branch matched.
+- **`POST /api/worktrees`** is a route of its own: the first design named only `GET` and `DELETE`, but `space worktree add` needs a route by the CLI's rule (one implementation, in the service).
+- **`--name` is also the branch.** The first design left the branch's name open; one name for both keeps the directory and the branch matched.
 - **`space worktree sweep` and `GET /api/worktrees/sweep`** are where the sweep is listed; the panel offers Remove on the chips of the worktrees the sweep would list.
 - **A delegate's turn now gets a run token.** `docs/orders.md` said a delegated run gets none. Binding a worktree to the caller's delegation needs one; the delegation routes refuse it, so a delegate still cannot delegate.
 - **`merged` misses a squash merge.** Part 7's pull request state covers it.
@@ -172,7 +172,7 @@ Read for behaviour; no code copied.
 
 ## Pull requests
 
-Part 7 of the ADE plan. The platform follows the pull request of each live worktree's branch, shows it on the topic, tells the person when its checks fail or it is merged, and sends the failing checks or the unresolved review comments back to the topic's agent when the person asks. Merging and deploying stay with the Engineer's rule 6 ([orders.md](orders.md#phase-2-as-built)): there is no merge button. Code: `src/space/worktrees/pr.ts` (`gh`, its answers, the messages), `pr-service.ts` (the timer, the row, events, notifications, sends), `pr-api.ts` (routes), `src/cli/worktree-pr.ts`, `src/web/WorktreePr.tsx`.
+Part 7 of the development capabilities ([orders.md](orders.md#background-development-capabilities)). The platform follows the pull request of each live worktree's branch, shows it on the topic, tells the person when its checks fail or it is merged, and sends the failing checks or the unresolved review comments back to the topic's agent when the person asks. Merging and deploying stay with the Engineer's rule 6 ([orders.md](orders.md#phase-2-as-built)): there is no merge button. Code: `src/space/worktrees/pr.ts` (`gh`, its answers, the messages), `pr-service.ts` (the timer, the row, events, notifications, sends), `pr-api.ts` (routes), `src/cli/worktree-pr.ts`, `src/web/WorktreePr.tsx`.
 
 ### Finding it
 
@@ -237,7 +237,7 @@ Read for behaviour; no code copied.
 
 ## Changes
 
-Part 6 of the ADE plan: the person reads what a worktree changed, comments on lines of it, and sends the comments to the agent as one message. Code: `src/space/worktrees/diff.ts` (the diff), `comments.ts` (the comments, the message), `changes-api.ts` (the routes), `src/cli/worktree-diff.ts` (`space worktree diff`), `src/web/OrdersChanges.tsx` and `changes-rules.ts` (the view).
+Part 6 of the development capabilities ([orders.md](orders.md#background-development-capabilities)): the person reads what a worktree changed, comments on lines of it, and sends the comments to the agent as one message. Code: `src/space/worktrees/diff.ts` (the diff), `comments.ts` (the comments, the message), `changes-api.ts` (the routes), `src/cli/worktree-diff.ts` (`space worktree diff`), `src/web/OrdersChanges.tsx` and `changes-rules.ts` (the view).
 
 ### The diff
 
@@ -342,7 +342,7 @@ Read for behaviour (both MIT); no code copied.
 
 ## Races
 
-Part 10 of the ADE plan; the race itself, its record and its routes are in [orders.md](orders.md#race). What it takes from worktrees:
+Part 10 of the development capabilities ([orders.md](orders.md#background-development-capabilities)); the race itself, its record and its routes are in [orders.md](orders.md#race). What it takes from worktrees:
 
 - **One worktree per racer**, made by the racer's own turn with `space worktree add <repo> --name race-<race>-<lane>`: the name is the platform's, given in the racer's lane, so two racers never ask for the same directory or branch (a name taken is still refused, 409 `path-taken` / `branch-taken`, and the racer reports it). The worktree is bound to the racer's delegation and the topic, as any delegate's is ([Who may call](#who-may-call)); the name is not enforced by the route.
 - **The diff stat** of each racer is `readDiff` of every worktree its delegation made (`raceWorktrees` in `src/space/worktrees/race-stats.ts`): files, additions and deletions in all and per file, or why it could not be read (409 `gone`). It is read when the race's message is made and whenever the race is shown, never stored.

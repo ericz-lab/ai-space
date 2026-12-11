@@ -249,7 +249,7 @@ Not in this version: events in the inbox (they are machine-to-machine signals, n
 
 ## Replying from the inbox
 
-A notification that asks the person something can say where the answer goes. The inbox thread then has a reply box, shows what the target waits on (an approval, a question) with the chat's own cards, and keeps what was sent and how it went. An app can also put up to three buttons on it. Both are optional: a sender that sets neither, and a panel that does not know them, work as before.
+A notification that asks the person something can say where the answer goes. The inbox thread then has a reply box, shows what the target waits on (an approval, a question) with the chat's own cards, and keeps what was sent and how it went. An app can also put up to three buttons on it. Both are optional: a sender that sets neither, and a panel that does not know them, work as before. This is part 3 of the development capabilities ([orders.md](orders.md#background-development-capabilities)).
 
 ### The contract
 

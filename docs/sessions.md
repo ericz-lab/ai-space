@@ -5,7 +5,8 @@ A chat session is a conversation with an agent as the runtime keeps it (Claude C
 keeps a row per session in `chat_sessions` (`src/space/agents/sessions.ts`) and reads the
 transcript back from the runtime when the panel opens one ([runtimes.md](runtimes.md),
 [panel.md](panel.md#chat)). This doc adds two things to that: a conversation can be **forked**, and
-every agent's sessions can be **searched**.
+every agent's sessions can be **searched**. It is part 2 of the development capabilities
+([orders.md](orders.md#background-development-capabilities)).
 
 ## Why
 
@@ -18,7 +19,10 @@ every agent's sessions can be **searched**.
 ## Fork
 
 A chat turn with `fork: true` and the `sessionId` of an existing session runs on a copy of that
-session's history up to now, under a new session id; the session it copied is not touched.
+session's history up to now, under a new session id; the session it copied is not touched. The fork
+is a field of the turn, not a route of its own, because a fork only exists once a turn runs on it:
+Codex's `exec fork` and Claude Code's `--fork-session` both take the turn's prompt. The panel arms
+it, and the next message carries it.
 
 ```
 POST /api/agents/:app/:agent/chat  { message, sessionId: <the session to copy>, fork: true, … }

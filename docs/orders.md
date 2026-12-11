@@ -1,6 +1,6 @@
 # Orders: a spoken order handled by a built-in Director, who may delegate
 
-Status: phases 1 and 2 ([Phases](#phases)) are implemented as [Phase 1 as built](#phase-1-as-built) and [Phase 2 as built](#phase-2-as-built) describe: the capture target, the orders store, topics, the Director, the `space/order.*` events, the notification and the Orders page (phase 1); the team table and its page section, the built-in Engineer, delegation with its run token, routes, CLI, record, result delivery, chat step and `space/delegation.*` events (phase 2); delegation to an agent on another machine (phase 4) and the import of the old path's history (the import half of phase 3), as [Cross-machine and import as built](#cross-machine-and-import-as-built) describes. Retiring the old path (switching the client's default target, removing `decree`, `hive`'s order pieces and `agent-org`) is still a proposal. The command desk's server side is built as [The command desk as built](#the-command-desk-as-built) describes: a topic led by a team member other than the Director, plan mode and effort per topic, an order queued for the next turn instead of steered into the running one, and scheduled orders; the page that uses it is built as [The command desk page as built](#the-command-desk-page-as-built) describes. Groups, a conversation of the person with several team members, are built as [Groups](#groups) describes. A race, the same brief on two or three models with the results compared and one picked, is built as [Race](#race) describes. It builds on [panel.md](panel.md) (agent runs, sessions, approvals, steering), [runtimes.md](runtimes.md) (what a live turn can do per runtime), [events.md](events.md#capture) (capture targets), [electron-desktop.md](electron-desktop.md#a-spoken-note) (the capture key and its screenshot) and [peers.md](peers.md) (agents on other machines). It replaces a path that today runs through three apps: `decree`, `hive` and `agent-org`. The person's decisions of 2026-11-27 are built in: one Director per Space, a built-in Engineer and a built-in team (the roster `agent-org` holds today), events on the bus, a permission setting per team member up to full permission, and a notification when a topic waits for the person.
+Status: phases 1 and 2 ([Phases](#phases)) are implemented as [Phase 1 as built](#phase-1-as-built) and [Phase 2 as built](#phase-2-as-built) describe: the capture target, the orders store, topics, the Director, the `space/order.*` events, the notification and the Orders page (phase 1); the team table and its page section, the built-in Engineer, delegation with its run token, routes, CLI, record, result delivery, chat step and `space/delegation.*` events (phase 2); delegation to an agent on another machine (phase 4) and the import of the old path's history (the import half of phase 3), as [Cross-machine and import as built](#cross-machine-and-import-as-built) describes. Retiring the old path (switching the client's default target, removing `decree`, `hive`'s order pieces and `agent-org`) is still a proposal. The command desk's server side is built as [The command desk as built](#the-command-desk-as-built) describes: a topic led by a team member other than the Director, plan mode and effort per topic, an order queued for the next turn instead of steered into the running one, and scheduled orders; the page that uses it is built as [The command desk page as built](#the-command-desk-page-as-built) describes. Groups, a conversation of the person with several team members, are built as [Groups](#groups) describes. Topics opened from GitHub issues, goals a topic is checked against, and a race, the same brief on two or three models with the results compared and one picked, are built as [Issues](#issues), [Goals](#goals) and [Race](#race) describe; why, and how they fit with the worktrees, sessions, inbox replies, budgets and memory built with them, is in [Background: development capabilities](#background-development-capabilities). It builds on [panel.md](panel.md) (agent runs, sessions, approvals, steering), [runtimes.md](runtimes.md) (what a live turn can do per runtime), [events.md](events.md#capture) (capture targets), [electron-desktop.md](electron-desktop.md#a-spoken-note) (the capture key and its screenshot) and [peers.md](peers.md) (agents on other machines). It replaces a path that today runs through three apps: `decree`, `hive` and `agent-org`. The person's decisions of 2026-11-27 are built in: one Director per Space, a built-in Engineer and a built-in team (the roster `agent-org` holds today), events on the bus, a permission setting per team member up to full permission, and a notification when a topic waits for the person.
 
 ## Problem
 
@@ -736,7 +736,7 @@ Not verified: the loop against a real model (a met or not-met verdict from a rea
 
 ## Race
 
-The same brief given to one team member on two or three models at once, one delegation per model, each in its own worktree; the results come back to the Director together, the person compares them in the topic, and one is picked. Part 10 of the ADE plan ([dev/ade.md](dev/ade.md)). Code: `src/space/agents/races.ts` (the record, the checks, the lanes, the one message, stop, pick, restart), `race-view.ts` (the shapes), the hooks in `delegations.ts` (a racer's model and lane, the race told when a racer ends, the delivery shared with a delegation's result), `src/space/worktrees/race-stats.ts` (a racer's worktrees with their diff counted), `src/cli/delegate.ts` (`space delegate race`), `src/web/OrdersRace.tsx` and `race-rules.ts` (the block on a topic).
+The same brief given to one team member on two or three models at once, one delegation per model, each in its own worktree; the results come back to the Director together, the person compares them in the topic, and one is picked. Part 10 of the development capabilities ([Background](#background-development-capabilities)). Code: `src/space/agents/races.ts` (the record, the checks, the lanes, the one message, stop, pick, restart), `race-view.ts` (the shapes), the hooks in `delegations.ts` (a racer's model and lane, the race told when a racer ends, the delivery shared with a delegation's result), `src/space/worktrees/race-stats.ts` (a racer's worktrees with their diff counted), `src/cli/delegate.ts` (`space delegate race`), `src/web/OrdersRace.tsx` and `race-rules.ts` (the block on a topic).
 
 ### Contract
 
@@ -775,7 +775,7 @@ A topic with a race shows it as a block under its worktree chips (`OrdersRace.ts
 
 ### Decisions
 
-- **Racers on another machine are refused** (400 `other-machine`). The worktrees, their diffs and the comparison are this Space's record ([worktrees.md](worktrees.md#departures-from-the-plan): a delegate on another machine records its worktrees on that machine), so a remote racer could not be compared; it did not fall out cleanly.
+- **Racers on another machine are refused** (400 `other-machine`). The worktrees, their diffs and the comparison are this Space's record ([worktrees.md](worktrees.md#departures-from-the-first-design): a delegate on another machine records its worktrees on that machine), so a remote racer could not be compared; it did not fall out cleanly.
 - **A racer that fails** (its turn errors, times out, or does not start) ends that racer, not the race: the race waits for the others and its message names the failure. A race with no racer started ends at once and answers 502.
 - **A racer that needs an approval or asks a question** waits as any delegate: the topic is `needs-you`, the person answers on the Orders page (or the inbox, for a delegate on this Space), and the race's message waits for it to end.
 - **Budgets.** A racer's turn goes through the agents' chat route, which no model budget counts or refuses ([model.md](model.md#budgets), part 4); so a budget cannot refuse a racer today. Whatever refuses a racer's turn to start (a runtime not configured, a busy session, a budget refusal should one come to the chat route) ends that racer as `error`, not the race.
@@ -789,7 +789,7 @@ A topic with a race shows it as a block under its worktree chips (`OrdersRace.ts
 
 Read for behaviour, nothing copied or run (shallow clones and `gh api`):
 
-- **`openchamber/openchamber`** (MIT; `packages/docs/content/docs/multi-run.mdx`, `packages/ui/src/lib/multirun/`, `components/multirun/RunOverview.tsx`, `RunLaneCard.tsx`): Multi-run starts one prompt on several models, each lane in its own worktree and session; an overview has a card per lane with its status, last reply and diff size; a finished lane is drawn neutral, never green, because a completed turn does not establish its quality; lanes that fail to start do not stop the others; "Keep this" names the winner. Taken: the lanes and their per-model worktrees, the card per lane with the diff size, the neutral ended state, a failed lane not stopping the run, a pick with a confirmation. Left out: Fusion (a judge model that merges the lanes in a fresh worktree; a further model run per race, and its prompt's quality is not something a test here can show), prompt variants per lane, adding a lane later, and its Keep removing the losers' worktrees (the plan keeps them for the person).
+- **`openchamber/openchamber`** (MIT; `packages/docs/content/docs/multi-run.mdx`, `packages/ui/src/lib/multirun/`, `components/multirun/RunOverview.tsx`, `RunLaneCard.tsx`): Multi-run starts one prompt on several models, each lane in its own worktree and session; an overview has a card per lane with its status, last reply and diff size; a finished lane is drawn neutral, never green, because a completed turn does not establish its quality; lanes that fail to start do not stop the others; "Keep this" names the winner. Taken: the lanes and their per-model worktrees, the card per lane with the diff size, the neutral ended state, a failed lane not stopping the run, a pick with a confirmation. Left out: Fusion (a judge model that merges the lanes in a fresh worktree; a further model run per race, and its prompt's quality is not something a test here can show), prompt variants per lane, adding a lane later, and its Keep removing the losers' worktrees (here they are kept for the person).
 - **`generalaction/emdash`** (Apache-2.0; Best-of-N as of v0.4.35, `docs/content/docs/best-of-n.mdx`, `src/renderer/lib/taskCreationService.ts`; no longer in its current main): several agents or one agent several times on one task, a worktree and branch per variant from the same base, named `<task>-<agent>[-N]`, the advice to keep it to two or three ("more than that gets hard to compare"), the person merging the best branch and discarding the rest by hand. Taken: two or three, the same base, a name per lane given by the platform (`race-<race>-<lane>`). Left out: its cap of four, one input bar typing the same follow-up into every variant (here `say` per racer is the Director's), and the rollback of every worktree when one fails to be made (a racer makes its own).
 - **`stablyai/orca`** (MIT; `docs/site/content/docs/recipes/parallel-agents.mdx`): a recipe, not a feature: three worktrees from the same start point, one agent CLI in each with the same prompt, the person reviewing each diff and deleting the losers; where the agents agree the answer is likely right, where they split is the hard part. Taken: the comparison of which files each touched (the side-by-side table shows agreement and splits). Left out: nothing to build beyond that; the losers' removal stays the person's.
 - None of the three tells its agents they are racing or forbids a push; here each racer is told its lane, because a racer is an Engineer whose standing rules open a pull request, and two pull requests for one piece of work is what a race must not make.
@@ -805,6 +805,64 @@ Read for behaviour, nothing copied or run (shallow clones and `gh api`):
 - A race against real models: no Claude Code or Codex turn ran as a racer, so neither that a racer follows its lane (its own worktree under the given name, no push or pull request, a report) nor that the Director races only when asked, compares, picks and continues the winner, is shown; nor a real result-triggered turn reading the one message.
 - The race's message steered into a real Director turn under Claude Code or Codex, and a held race at the limit of result-triggered turns (the shared delivery is tested for delegations).
 - A racer's approval answered in the panel while its race runs (the delegate's approval path is tested for delegations), the Electron and phone clients.
+
+## Background: development capabilities
+
+[Issues](#issues), [Goals](#goals) and [Race](#race) above were built as parts of one piece of work that gave the platform what agentic development environments (ADEs) start with. Its ten parts, numbered as the service docs still name them ("part 6"), and where each is described now:
+
+| Part | What | Wave | Where it is described |
+| --- | --- | --- | --- |
+| 1 | Worktrees: the platform makes and records the git worktree of a piece of work | 1 | [worktrees.md](worktrees.md) |
+| 2 | Session fork and search | 1 | [sessions.md](sessions.md) |
+| 3 | A way back from the inbox: a reply target and actions on a notification | 1 | [notify.md](notify.md#replying-from-the-inbox) |
+| 4 | Limits and budgets: a daily budget per app or for the Space, the runtimes' last limits | 1 | [model.md](model.md#budgets) |
+| 5 | Agent memory: `memory:` applied | 1 | [app-spec.md](app-spec.md#memory) |
+| 6 | Changes: a worktree's diff, comments on its lines sent to the agent | 2 | [worktrees.md](worktrees.md#changes) |
+| 7 | Pull requests and checks followed on the topic | 2 | [worktrees.md](worktrees.md#pull-requests) |
+| 8 | Orders from GitHub issues | 2 | [Issues](#issues) |
+| 9 | Goals: a topic checked against a goal, with rounds | 2 | [Goals](#goals) |
+| 10 | Race: one brief on two or three models | 3 | [Race](#race), [worktrees.md](worktrees.md#races) |
+
+Wave 1's parts stood alone; wave 2 built on wave 1 (Changes and Pull requests on Worktrees); the race on Worktrees and Changes. Each doc keeps its part's contract, the departures from the first design and the reference reading for that part; this section keeps what they share.
+
+### Why
+
+ai-space already had what most ADEs lack: a Director that delegates to a team, groups, a scheduler, several machines, a usage ledger. It lacked what every ADE starts with: the platform knowing which repository and branch a piece of work happens in, showing its diff, taking comments on its lines back to the agent, and following its pull request. Before, that was a rule in the Engineer's prompt (`src/space/orders/prompt.ts`), and the platform knew nothing about the worktree, the branch or the pull request ([worktrees.md](worktrees.md#problem)).
+
+The projects read for how they solve it (for behaviour; no code is copied, and the AGPL ones were read for behaviour only):
+
+| Project | Licence | Read for |
+| --- | --- | --- |
+| `stablyai/orca` | MIT | worktree per task, diff notes back to the agent, pull request checks, usage limits, bots' Markdown memory |
+| `generalaction/emdash` | Apache-2.0 | worktrees, issue tracker intake, CI checks and merge in the app |
+| `ParadevAI/Paradev` | MIT | diff line feedback, pull request checks, automations on events |
+| `earendil-works/pi` | MIT | the session tree: fork, clone, branch summary, searchable resume |
+| `openchamber/openchamber` | MIT | session goals, multi-run on several models, usage and provider limits |
+| `slopus/happy`, `getpaseo/paseo` | MIT / custom | answering an agent from a notification |
+| `RunMaestro/Maestro` | AGPL (behaviour only) | finding and searching sessions, Auto Run |
+| `gastownhall/gastown` | MIT | escalation, querying earlier sessions |
+
+What each part took from them, and what it left out, is in the part's own doc ("What came from where", "Where the ideas came from").
+
+### How it fits ai-space
+
+ai-space is not a developer's IDE and does not become one. The unit stays the **topic** (an order and the conversation about it), the worker stays a **team member** the Director delegates to, and the repository stays an app's `app-src/<app>/` or the platform's checkout. The additions hang on those: a topic gets worktrees, a worktree gets a diff, comments and a pull request, a topic gets a goal, a session gets a fork. Nothing asks the person to manage branches. The Develop page ([develop.md](develop.md)) is where a person works in a repository hands on; it reuses these parts.
+
+Rules each part kept, binding for a new part in this area (the general ones, a service directory with its doc and map lines, no new dependency without a reason, the panel proved in both languages, themes and widths, are in [AGENTS.md](../AGENTS.md)):
+
+- State goes in the Space's own SQLite database, its table created by its store as the existing stores do; columns added later are added in place (the store's `ADDED` list).
+- A person reaches it in the panel and with the `space` command; an agent reaches it with the `space` command under its run token.
+- Git and `gh` run in the Server's process (`Bun.spawn`, no shell, no prompt); `gh` missing or signed out is a state the part reports (`gh-missing`, `signed-out`), not an error it throws.
+- Each part's doc ends with what was verified and what was not.
+
+### Left out
+
+- **Design Mode** (picking an element of a page for the agent): Fix this already picks elements with their selector and cleaned HTML ([feedback.md](feedback.md)), and the Develop page's Preview does it for a project's page ([develop.md](develop.md#picking-an-element)).
+- **iOS push**: it needs an Apple key and a Mac; the inbox and the chat channels carry the notifications.
+- **Containers and cloud sandboxes**: the roadmap keeps a sandbox per app out ([roadmap.md](roadmap.md#not-on-this-list)).
+- **A kanban board**: the projects that led with one were moving away from it; topics and their states are the board.
+- **Trackers other than GitHub** for orders from issues.
+- **Chat transports that receive** (a reply through the Feishu bridge or Telegram): replies go through the panel's inbox ([notify.md](notify.md#two-way-later)).
 
 ## Decided
 
