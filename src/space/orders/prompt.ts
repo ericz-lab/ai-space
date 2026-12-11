@@ -1,4 +1,5 @@
 import { statusLine } from "./status.ts";
+import { DIRECTOR_AGENT } from "../agents/builtin.ts";
 import { delegable } from "../team/store.ts";
 import { type Order, orderLabel } from "./types.ts";
 
@@ -9,9 +10,6 @@ import { type Order, orderLabel } from "./types.ts";
  * are written into the Director's prompt from the team table (docs/orders.md#team).
  */
 
-export const DIRECTOR_AGENT = "director";
-export const ENGINEER_AGENT = "engineer";
-
 /** A member as the Director's prompt lists it. */
 export type RosterMember = { role: string; title: string; agent: string; summary: string; permission: "ask" | "edit" | "full"; enabled: boolean };
 
@@ -19,7 +17,7 @@ const PERMISSION_WORDS = { ask: "asks the person before anything beyond reading"
 
 /** The team section: who can be delegated to, one line each. */
 export function rosterSection(team: RosterMember[]): string {
-  const members = team.filter((m) => m.enabled && m.agent !== `space/${DIRECTOR_AGENT}` && delegable(m));
+  const members = team.filter((m) => m.enabled && m.agent !== DIRECTOR_AGENT && delegable(m));
   if (!members.length) return "Your team has no one to delegate to now: handle the order yourself or ask the person.";
   const where = (agent: string) => (agent.split("/").length === 3 ? `${agent}, on the machine ${agent.split("/")[0]}: it works on that machine's files and apps, not this one's` : agent);
   return ["Your team (delegate by role):", ...members.map((m) => `- ${m.role} (${m.title}, ${where(m.agent)}; ${PERMISSION_WORDS[m.permission]}): ${m.summary || "no summary"}`)].join("\n");

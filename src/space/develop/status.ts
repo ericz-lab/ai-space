@@ -1,6 +1,7 @@
 import type { RunInfo, RunListener } from "../agents/runs.ts";
 import { fieldsOrNull } from "../decode.ts";
 import { classifyFailure } from "../model/failure.ts";
+import { SPACE_APP } from "../space-app.ts";
 import { pendingOf } from "../notify/reply.ts";
 import { type Price, costOf, pricedAnswer } from "../prices/price.ts";
 import type { Usage } from "../runtimes/types.ts";
@@ -32,7 +33,7 @@ export const DEVELOP_TITLE_TAG = "develop.title";
 
 /** One ledger row (model/store.ts `add`), as this writes it. */
 export type TurnRow = {
-  app: "space";
+  app: typeof SPACE_APP;
   tag: string;
   model: string;
   runtime: string;
@@ -295,7 +296,7 @@ export class DevelopStatus implements DevelopHooks {
     // The ledger has every Developer turn, a session's or a fork's (docs/model.md#develop-turns).
     try {
       this.opts.ledger?.({
-        app: "space", tag: DEVELOP_TURN_TAG, model: model ?? run.runtime, runtime: run.runtime, backend: `agent:${run.runtime}`, origin: "run",
+        app: SPACE_APP, tag: DEVELOP_TURN_TAG, model: model ?? run.runtime, runtime: run.runtime, backend: `agent:${run.runtime}`, origin: "run",
         status: run.status === "done" ? "ok" : "error", ...(run.status !== "done" ? { error: run.error ?? run.status } : {}),
         startedAt: run.startedAt, durationMs, promptChars: run.message.length,
         ...(report.outputChars !== undefined ? { outputChars: report.outputChars } : {}), ...(report.usage ? { usage: report.usage } : {}), ...(cost !== undefined ? { costUsd: cost } : {}),

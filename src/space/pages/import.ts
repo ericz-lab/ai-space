@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { siteUrl, type Config } from "./config.ts";
 import { PageError } from "./errors.ts";
 import { cleanOrigin } from "./origin.ts";
+import { PAGE_EDITOR_AGENT } from "../agents/builtin.ts";
 import type { Files, Store } from "./store.ts";
 
 /** The app's own address for its pages, as its manifest set it (`WPAGES_SITE_PORT: 9191`). */
@@ -208,7 +209,7 @@ export async function importWpages(opts: { store: Store; config: Config; from: s
           const site = String(b.site);
           if (!wanted(site)) continue;
           if (b.agent === WPAGES_EDITOR) {
-            report.skipped.push({ item: `binding of ${site}`, reason: `${WPAGES_EDITOR} publishes into the app; the next message starts space/page-editor` });
+            report.skipped.push({ item: `binding of ${site}`, reason: `${WPAGES_EDITOR} publishes into the app; the next message starts ${PAGE_EDITOR_AGENT}` });
             continue;
           }
           const here = db.query<{ session: string }, [string]>("SELECT session FROM pages_bindings WHERE site = ?").get(site);

@@ -1,6 +1,7 @@
 import { APP_RE, type LogsProcess, type LogsRequest, spawnLogs } from "./logs.ts";
 import { isOperator } from "../auth.ts";
 import type { Handler } from "../http.ts";
+import { SPACE_APP } from "../space-app.ts";
 
 /**
  * HTTP surface of the logs, shaped as a Bun.serve `routes` table.
@@ -35,7 +36,7 @@ export type LogsApiOptions = {
 
 export function createLogsRoutes(opts: LogsApiOptions): Record<string, { GET: Handler }> {
   const token = opts.token?.trim() ?? "";
-  const spawn = opts.spawn ?? ((req: LogsRequest) => spawnLogs(req.app === "space" ? (opts.spaceTemplate ?? opts.template) : (opts.appTemplate ?? opts.template), req));
+  const spawn = opts.spawn ?? ((req: LogsRequest) => spawnLogs(req.app === SPACE_APP ? (opts.spaceTemplate ?? opts.template) : (opts.appTemplate ?? opts.template), req));
 
   return {
     "/api/apps/:app/logs": {
@@ -43,12 +44,12 @@ export function createLogsRoutes(opts: LogsApiOptions): Record<string, { GET: Ha
         if (!isOperator(req, token)) return error(401, "unauthorized");
         const app = req.params.app ?? "";
         if (!APP_RE.test(app)) return error(400, "invalid app name");
-        if (app !== "space" && !opts.knownApp(app)) return error(404, `unknown app: ${app}`);
+        if (app !== SPACE_APP && !opts.knownApp(app)) return error(404, `unknown app: ${app}`);
         const q = new URL(req.url).searchParams;
         const lines = Number(q.get("lines") ?? 100);
         if (!Number.isFinite(lines) || lines < 1) return error(400, "lines must be a positive number");
         const follow = q.get("follow") === "1";
-        const unit = app === "space" ? undefined : opts.unitOf?.(app);
+        const unit = app === SPACE_APP ? undefined : opts.unitOf?.(app);
         const proc = spawn({ app, lines, follow, ...(unit ? { unit } : {}) });
         if (!follow) {
           const out: string[] = [];

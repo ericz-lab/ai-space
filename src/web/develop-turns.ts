@@ -89,12 +89,11 @@ export type DevTurn = {
   usage?: TurnUsage;
   costUsd?: number;
   error?: string;
-  // ---- C1 rewind (docs/develop.md#checkpoints-and-rewind)
+  // Rewind (docs/develop.md#checkpoints-and-rewind)
   /** The id of the person's message that started the turn (Claude Code's record), what a rewind names. */
   uuid?: string;
   /** The session's snapshot of the files before this turn, as the transcript route placed it. */
   snapshot?: number;
-  // ---- end C1 rewind
 };
 
 // ------------------------------------------------------------------ the builder
@@ -386,7 +385,7 @@ export class TurnBuilder {
     if (type === "notice" && typeof ev.text === "string") return void this.current(at).steps.push({ kind: "notice", id: `notice:${++this.serial}`, text: ev.text, detail: "" });
   }
 
-  /** C1 rewind: the message's id and the snapshot the transcript route placed on it. */
+  /** Rewind: the message's id and the snapshot the transcript route placed on it. */
   /** A message that started a turn of its own carries that turn's marks; one added to a running turn carries none. */
   private markStarted(turn: DevTurn | null, ev: Rec) {
     if (turn) this.mark(turn, ev);
@@ -782,23 +781,6 @@ export function turnDuration(turn: Pick<DevTurn, "durationMs" | "startedAt" | "e
   if (turn.startedAt === undefined) return undefined;
   const end = now ?? turn.endedAt;
   return end !== undefined && end >= turn.startedAt ? end - turn.startedAt : undefined;
-}
-
-/** `42s`, `3m 05s`, `1h 02m`; Chinese `42 秒`, `3 分 5 秒`, `1 小时 2 分`. */
-export function formatDuration(ms: number, lang: "en" | "zh" = "en"): string {
-  const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return lang === "zh" ? `${s} 秒` : `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return lang === "zh" ? `${m} 分 ${s % 60} 秒` : `${m}m ${String(s % 60).padStart(2, "0")}s`;
-  const h = Math.floor(m / 60);
-  return lang === "zh" ? `${h} 小时 ${m % 60} 分` : `${h}h ${String(m % 60).padStart(2, "0")}m`;
-}
-
-/** `950`, `12.3k`, `1.2M`. */
-export function formatTokens(n: number): string {
-  if (n < 1000) return String(n);
-  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
-  return `${(n / 1_000_000).toFixed(1)}M`;
 }
 
 // ------------------------------------------------------------------ the fold

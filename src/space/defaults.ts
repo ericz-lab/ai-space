@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { hostShell, whichUsable } from "./host-tools.ts";
+import { portOf } from "./port.ts";
 import type { Manifest } from "./scheduler/manifest.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -84,8 +85,7 @@ export function newWorkspaceEnv(env: Record<string, string | undefined>, opts: {
 export function newPackagePort(env: Record<string, string | undefined>, free: (port: number) => boolean, any: () => number): number {
   const given = Number(env.SPACE_PACKAGE_PORT?.trim());
   if (Number.isInteger(given) && given >= 1 && given <= 65535) return given;
-  const base = Number(env.SPACE_PORT?.trim() || 8700);
-  const next = Number.isInteger(base) ? base + 2 : 8702;
+  const next = portOf(env) + 2;
   return next >= 1 && next <= 65535 && free(next) ? next : any();
 }
 

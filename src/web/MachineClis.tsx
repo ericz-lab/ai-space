@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
-import { getJson, relTime, sendJson, type CliInfo, type GatewayTiers, type MachineInventory, type MagpieInfo, type MagpiePins, type MagpieTiers } from "./api.ts";
+import { getJson, sendJson, type CliInfo, type GatewayTiers, type MachineInventory, type MagpieInfo, type MagpiePins, type MagpieTiers } from "./api.ts";
+import { relTime } from "./format.ts";
 import { useLang } from "./i18n.ts";
 import { Loading } from "./States.tsx";
 import type { Key } from "./messages.ts";

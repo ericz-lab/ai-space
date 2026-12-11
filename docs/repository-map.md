@@ -219,7 +219,8 @@ Chat with agents:
 - `delegation-view.ts` (the shapes and labels the web shares)
 - `races.ts` (a race, docs/orders.md#race: `delegation_races`, the model check, one racer per model with its lane, the one message once all ended, stop, pick, restart) with `race-view.ts` (the shapes the web shares)
 - `inbox-reply.ts` (a chat session as an inbox reply target: a reply is a message in it, its turn's approvals answered from the thread; docs/notify.md#replying-from-the-inbox)
-- `api.ts` (HTTP routes, the space agent and the built-in agents' identities, which of them keep memory)
+- `builtin.ts` (the built-in agents, the one place they are defined: each one's name and full id `space/<name>`, their views, the tools the Director and the Engineer run without an approval, which of them keep memory), `builtin.test.ts` (pins the ids, a stored contract)
+- `api.ts` (HTTP routes, Space Assistant's prompt, a turn's agent resolved)
 - `memory.ts` (an agent's memory, docs/app-spec.md#memory: the directory of a scope, the prompt section with the capped index, the guarded file reads and writes)
 - `memory-api.ts` (`/api/memory*`)
 - `testing-chat.ts` (the claude CLI stand-ins the agents tests run).
@@ -710,9 +711,13 @@ The workspace `.env` and the environment read into one `Config` (`loadConfig`), 
 
 The apps a space comes with (`SPACE_DEFAULT_APPS`: cloned by `init`, their installers run by `install-defaults` once ai-space is up), what `init` writes into a new workspace's `.env` (`newWorkspaceEnv`: no default apps, the package gateway's port; docs/install.md#a-new-workspace) and the per-machine `SPACE_APP_URL_<NAME>` override of a manifest's `url`.
 
+### src/space/free-port.ts
+
+Loopback ports nothing listens on: `freePort` (one the system picks) for a package's process, the package pilot and a new workspace's package gateway, and `portFree` (whether one given port can be bound) for that gateway's preferred port.
+
 ### src/space/host-fs.ts
 
-File operations whose guarantees differ by host: moving a staged directory to a destination that must be absent (`renameToAbsent`), making a directory's entries durable (`syncDirectory`), replacing a file by rename (`replaceFileSync`; Windows refuses while another handle is open, so it is tried again for up to two seconds), and whether a file's mode can agree with a recorded executable flag (`executableAgrees`; Windows keeps no such bit).
+File operations whose guarantees differ by host: moving a staged directory to a destination that must be absent (`renameToAbsent`), making a directory's entries durable (`syncDirectory`), replacing a file by rename (`replaceFileSync`; Windows refuses while another handle is open, so it is tried again for up to two seconds), writing a file whole through a temporary file beside it on top of that rename, with an exact mode when one is given (`writeFileAtomic`, `writeFileAtomicSync`: runtimes.yaml, gateway.yaml, the workspace `.env`, price caches, agents' memory, W-Pages' objects), whether a file's mode can agree with a recorded executable flag (`executableAgrees`; Windows keeps no such bit), and a leading `~` made the home directory (`expandHome`: `~`, `~/` and the Windows `~\`, never `~name`), the one expansion `SPACE_HOME`, `SPACE_APPS`, a `file://` backup target, the Develop page and the `space` command's path arguments use.
 
 ### src/space/host-tools.ts
 
@@ -734,6 +739,14 @@ One service per workspace: `start` holds an exclusive lock on `<workspace>/run/s
 
 Links in the workspace on a host that may refuse them: a directory link is a junction on Windows, and a file link Windows refuses (no Developer Mode) becomes a copy its caller keeps current (`CLAUDE.md` in `guide.ts`).
 
+### src/space/port.ts
+
+`SPACE_PORT` read by one rule (docs/install.md): `DEFAULT_PORT` (8700) when unset or blank, `listenPortOf` for the Server (0 to 65535, anything else refused) and `portOf` for every other reader (0 and a malformed value read as 8700). It imports nothing, so the command line and AI Space Desktop take it without the Server.
+
+### src/space/release-names.ts
+
+Where releases are published (`RELEASE_REPO`, `MIRROR_HOST`, `RELEASE_MIRROR`) and what a Server archive is called (`releaseOs`, `serverArchiveStem`, `SERVER_ARCHIVE`): one copy for `release/server.ts`, `manifest.ts`, `mirror.ts` and `space upgrade`, which may not import `release/`. It imports nothing; its test checks that `release/get.sh` and `get.ps1`, which run before Bun is there, keep the same repository and mirror.
+
 ### src/space/service.ts
 
 Ai-space's own background service on this machine, the one place that knows the service manager (docs/release.md#the-background-service): the systemd user unit rendered from `deploy/ai-space.service`, the LaunchAgent `ai.space.server` and on Windows the Task Scheduler task `ai-space`, `serviceInstall`/`Start`/`Stop`/`Restart`/`Remove`/`Status` over `services/systemd.ts` and `services/launchd.ts`, the workspace of the installed unit, `serviceInfo` (`space service info --json`: the unit, whether it runs, its root and `source` release/checkout/unknown, read only; AI Space Desktop decides by it what it may manage), and the plan and run of `space uninstall`.
@@ -745,6 +758,10 @@ Ai-space's own background service on this machine, the one place that knows the 
 The interactive `setup` command: the basic install (bun, one logged-in runtime, the user service manager; git optional; magpie offered as a runtime when its gateway answers; core values; who runs the services), then the optional extensions `github`, `ingress`, `backup`, `notifications`, `peers`, each also `setup <extension>` and its tools (`gh`, the tunnel's `cloudflared` unit, the optional `cf` login, `caddy`, `tar`/`zstd`) checked only when it is on; verification (test message, S3 list, peer snapshot), in-place `.env` update, and a closing report of the basic install and each extension's state.
 
 Procedure in `docs/install.md`.
+
+### src/space/space-app.ts
+
+`SPACE_APP` (`space`), the app name ai-space itself acts under and the one place it is defined: the operator's bus caller, the app of its own notifications, model calls, backups and logs, the app of the built-in agents. Reserved for it; a leaf with no imports, so the panel's bundles may read it.
 
 ### src/space/studio.ts
 
@@ -760,6 +777,10 @@ How long this Space's service has run across restarts (docs/usage.md#uptime): `u
 
 The one version of ai-space: `package.json`'s, the copies the phone clients' projects and the Electron client's `package.json` keep, and `bun run set-version <x.y.z>` that rewrites them all (docs/editions.md).
 
+### src/space/version-compare.ts
+
+`newerVersion`, the one comparison of two versions (`major.minor.patch` by number, a leading `v` and any suffix ignored) that `space upgrade`, the app catalog, the app studio and AI Space Desktop's first launch use; it imports nothing, so the desktop client's main process takes it without the Server.
+
 ## src/web/
 
 ### src/web/
@@ -773,6 +794,7 @@ The web UI, bundled by Bun's HTML import:
 - `States.tsx` (a pane's states: `EmptyState`, `Loading` with the one `Spinner`, `Notice`), the CSS primitives beside them in `styles.css` (`.btn2`, `.linkbtn`, `.chip`, `.seg`, `.field`, `.search`, `.composer`, `.switch`; design-guidelines.md 10.2 "Controls")
 - `styles.test.ts` (one spinner keyframe, no outline taken away without a ring)
 - `screens.ts` (screen operations: seed, pin, unpin, move, add, rename, remove, search match)
+- `storage.ts` (this browser's `localStorage` behind one guard: `stored.get`/`set`/`remove` and `getJson`/`setJson`, where refused storage reads nothing and keeps nothing; `browserStorage()` for code that takes a storage to test with; every key keeps the name it was first saved under)
 - `panel-link.ts` (links that open one of the panel's windows by the address's fragment, `#inbox`, `#chat=<app>/<agent>&text=`, as the desktop client opens them)
 - `Library.tsx` (every app, agent and widget with search, kind filter and Add)
 - `ScreenNav.tsx` (the edges, the dock, a phone's row of the same buttons at the top of the page, and the first-use hint)
@@ -820,6 +842,7 @@ The web UI, bundled by Bun's HTML import:
 - `OrdersRace.tsx` (a topic's race: a row per racer, the racers' Changes, the files side by side, Pick) with `race-rules.ts` (its rules without React)
 - `orders-rules.ts` (its rules without React: grouping, unread, search, row lines, the lead's runtime, the commands, the board's cards, what opens first)
 - `orders-schedule.ts` (a schedule's presets, zones and words)
+- `run-options.ts` (the run options Orders and Develop share and their names: `EFFORTS`, `EFFORT_KEY`, `PERM_KEY`)
 - `orders-goal.ts` (a goal's view, draft and a round's words read back)
 - `Desktop.tsx` (the Remote Desktop window: another machine's screen; its data, requests and player) with `DesktopViews.tsx` (what it draws, props only: the home's machine cards and recent sessions, a session's stage, toolbar, menus and cards)
 - `desktop-icons.tsx` (its line icons and the systems' glyphs)
@@ -833,14 +856,16 @@ The web UI, bundled by Bun's HTML import:
 - `GatewaySettings.tsx` (Settings → Gateway: the built-in model gateway's providers, keys, models, test, groups, tiers and runtimes, and magpie)
 - `model-choices.tsx` (how every model picker shows a greyed or no longer offered choice)
 - `call-trace.ts` (a model call's fallback and trace as text, without React)
-- `UsageBudgets.tsx` (Model usage's daily budgets, with their form, and each runtime's limits) with `usage-format.ts` (its figures as text and the form's token count, without React)
+- `UsageBudgets.tsx` (Model usage's daily budgets, with their form, and each runtime's limits) with `usage-format.ts` (its cost as text and the form's token count, without React)
 - `Activity.tsx` (App usage: opens and time in use)
 - `PetField.tsx` (pet picker)
 - `Pet.tsx` (desk pet; the bundled pets, Claude at present)
 - `space-mood.ts` (the one loop that reads the Space's mood for the pet and the agent tiles' rings)
 - `messages.ts` (the English and Chinese dictionaries and `translate`, without React, so the desktop client's own pages share them)
 - `i18n.ts` (language detection, `useLang`, `localized` for manifest text)
-- `styles.css`, `api.ts` (client types, time helpers that take the language)
+- `motion.ts` (`reducedMotion()`, the system's reduced-motion setting, and `scrollBehavior()` for a scroll the panel starts)
+- `format.ts` (time and number text without React, in the panel's language: relative times, a row's short time, dates, durations, a task's schedule, token counts for a usage table and for a transcript, the browser's zone)
+- `styles.css`, `api.ts` (client types and fetch helpers: `getJson`, `sendJson`, `peerApi` for a route on this Space or through a peer, `loadPeer` for one peer's answer where an older core may lack the route)
 - `routes.ts` (page and public files)
 - `public/` (PWA shell, pet sprite, App Store, orders, W-Pages, settings, terminal, inbox and shortcuts icons, the Space Assistant agent avatar, `backdrops/` with the artwork of the presets that have one).
 

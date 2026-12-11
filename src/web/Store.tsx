@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { relTime } from "./api.ts";
+import { relTime } from "./format.ts";
 import { type Catalog, type CatalogChange, type CatalogEntry, type CatalogView, loc, useCatalog } from "./AppCatalog.tsx";
 import { type Key, type Lang, LOCALE, useLang } from "./i18n.ts";
 import { matches } from "./screens.ts";

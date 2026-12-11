@@ -5,7 +5,8 @@ import { type AppCapabilities, type Bus, CallError } from "./bus.ts";
 import { ConsumerError, type Consumers, consumerView, parseConsumerInput } from "./consumers.ts";
 import type { BusStore } from "./store.ts";
 import { CAPTURE_KINDS, type CallRecord, type CaptureKind, type Consumer, type Delivery, type DeliveryStatus, MAX_CALL_BODY_BYTES, MAX_CALL_TIMEOUT_MS, MAX_CONSUMER_STREAMS, consumerKey } from "./types.ts";
-import { OPERATOR as SPACE_OPERATOR, bearer, identify as identifyCaller, isOperator } from "../auth.ts";
+import { OPERATOR, bearer, identify as identifyCaller, isOperator } from "../auth.ts";
+import { SPACE_APP } from "../space-app.ts";
 import { bodyFields } from "../decode.ts";
 import { error as routeError, json as routeJson, type Handler } from "../http.ts";
 
@@ -97,8 +98,6 @@ export type RemotePeer = {
 
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST" | "DELETE", Handler>>>;
 
-/** The operator, when a call comes with the operator token. */
-export const OPERATOR = "space";
 const KEEPALIVE_MS = 20_000;
 
 /**
@@ -165,10 +164,10 @@ export function createBusRoutes(opts: BusApiOptions): Routes {
   const token = opts.token?.trim() ?? "";
   const keepaliveMs = opts.keepaliveMs ?? KEEPALIVE_MS;
 
-  /** The app behind the token, or OPERATOR for the operator token; undefined = not authorized. */
+  /** The app behind the token, or SPACE_APP for the operator token (the operator calls as `space`); undefined = not authorized. */
   const identify = async (req: Request): Promise<string | undefined> => {
     const caller = await identifyCaller(req, { token, appForToken: opts.appForToken });
-    return caller === undefined ? undefined : caller === SPACE_OPERATOR ? OPERATOR : caller.app;
+    return caller === undefined ? undefined : caller === OPERATOR ? SPACE_APP : caller.app;
   };
 
   /** The external consumer behind the presented credential, when the token is not an app's or the operator's. */
@@ -200,7 +199,7 @@ export function createBusRoutes(opts: BusApiOptions): Routes {
   const forwardAsOperator = (req: Request, cap: { app: string; capability: string }): Promise<Response> | Response => {
     const at = providerAt(cap);
     if (!at) return error(503, `no ${cap.app}/${cap.capability} on this space or its peers`);
-    return at === "local" ? callLocal(req, OPERATOR, cap.app, cap.capability) : callRemote(req, OPERATOR, at, cap.app, cap.capability);
+    return at === "local" ? callLocal(req, SPACE_APP, cap.app, cap.capability) : callRemote(req, SPACE_APP, at, cap.app, cap.capability);
   };
   const imageCapturer = opts.imageCapturer ?? IMAGE_CAPTURER;
   /** Every capability that keeps a capture of this kind: this space's first, then each peer's. */
@@ -220,9 +219,9 @@ export function createBusRoutes(opts: BusApiOptions): Routes {
       const other = CAPTURE_KINDS.filter((k) => k !== kind).some((k) => captureTargets(k).some((t) => t.id === to));
       return error(404, other ? `${to} does not take ${kind} (GET /api/capture lists what each target takes)` : `${to} is not a capture target here or on a peer (GET /api/capture lists them)`);
     }
-    if (!target.peer) return callLocal(req, OPERATOR, target.app, target.capability);
+    if (!target.peer) return callLocal(req, SPACE_APP, target.app, target.capability);
     const peer = opts.remote?.get(target.peer);
-    return peer ? callRemote(req, OPERATOR, peer, target.app, target.capability) : error(503, `peer ${target.peer} is not connected`);
+    return peer ? callRemote(req, SPACE_APP, peer, target.app, target.capability) : error(503, `peer ${target.peer} is not connected`);
   };
 
   return {
@@ -282,7 +281,7 @@ export function createBusRoutes(opts: BusApiOptions): Routes {
           if (bus.streams(key) >= MAX_CONSUMER_STREAMS) return error(429, `consumer ${consumer.name} already holds ${MAX_CONSUMER_STREAMS} streams`);
           return streamResponse(bus, key, keepaliveMs, req.signal);
         }
-        if (app === OPERATOR) return error(400, "the stream is per app: use the app's SPACE_APP_TOKEN");
+        if (app === SPACE_APP) return error(400, "the stream is per app: use the app's SPACE_APP_TOKEN");
         return streamResponse(bus, app, keepaliveMs, req.signal);
       },
     },
@@ -293,7 +292,7 @@ export function createBusRoutes(opts: BusApiOptions): Routes {
         const consumer = identified ? undefined : consumerOf(req);
         const app = identified ?? (consumer ? consumerKey(consumer.name) : undefined);
         if (!app) return error(401, "unauthorized");
-        if (app === OPERATOR) return error(400, "acks come from the app that received the delivery");
+        if (app === SPACE_APP) return error(400, "acks come from the app that received the delivery");
         const body = await bodyFields(req);
         const id = Number(body?.delivery);
         if (!Number.isInteger(id) || id <= 0) return error(400, "delivery must be a delivery id");

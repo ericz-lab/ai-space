@@ -25,13 +25,7 @@ export type RunView = {
 };
 
 /** The operator's zone, sent with every run: relative dates resolve in it, never in the server's. */
-export function browserZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  } catch {
-    return "UTC";
-  }
-}
+export { browserZone } from "./format.ts";
 
 /** The action's display text in `lang`, with its inputs' and options' labels. */
 export function actionText(a: Action, lang: Lang): { title: string; description?: string; input: (i: ActionInput) => string; option: (value: string, fallback: string) => string } {

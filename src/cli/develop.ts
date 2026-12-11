@@ -1,5 +1,6 @@
 import { isAbsolute, resolve } from "node:path";
 import type { ProjectView, SessionView } from "../space/develop/service.ts";
+import { expandHome } from "../space/host-fs.ts";
 import { need, noMore, parseArgs } from "./args.ts";
 import { ago } from "./output.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";
@@ -18,8 +19,7 @@ const idOf = (raw: string, what: string): number => {
 
 /** A path as typed, made absolute where it was typed (`~` is the home directory). */
 function pathArg(ctx: Ctx, raw: string): string {
-  const home = ctx.io.env.HOME ?? "";
-  const expanded = (raw === "~" || raw.startsWith("~/")) && home ? `${home}${raw.slice(1)}` : raw;
+  const expanded = expandHome(raw, ctx.io.env.HOME ?? "");
   return isAbsolute(expanded) ? expanded : resolve(ctx.io.cwd, expanded);
 }
 
@@ -134,7 +134,7 @@ const sessionsArchive = async (ctx: Ctx, argv: string[]) => {
   return 0;
 };
 
-// ---------------------------------------------------------------- C1 rewind: snapshots (docs/develop.md#checkpoints-and-rewind)
+// ---------------------------------------------------------------- rewind: snapshots (docs/develop.md#checkpoints-and-rewind)
 
 type PointView = { id: string; kind: "turn" | "undo"; n: number; at: string; trigger: string | null; branch?: string | null; head: string | null };
 type PlanView = { files: { path: string; action: "change" | "remove" | "restore" }[]; counts: { change: number; remove: number; restore: number }; staged: string[]; commitsAfter: number; now: string; prefix: string };
@@ -208,8 +208,6 @@ const snapshots = async (ctx: Ctx, argv: string[]) => {
   if (!run) throw new UsageError(`space develop snapshots takes ${Object.keys(SNAPSHOT_VERBS).join(", ")}${verb ? `, not ${verb}` : ""}`);
   return run(ctx, rest);
 };
-
-// ---------------------------------------------------------------- end C1 rewind
 
 const SESSION_VERBS: Record<string, (ctx: Ctx, argv: string[]) => Promise<number>> = { ls: sessionsLs, new: sessionsNew, show: sessionsShow, archive: sessionsArchive };
 

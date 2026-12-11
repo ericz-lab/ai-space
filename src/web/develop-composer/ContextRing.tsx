@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { contextFill, ringDash, shortCount } from "../develop-composer-rules.ts";
-import { useLang } from "../i18n.ts";
+import { LOCALE, useLang } from "../i18n.ts";
 
 /**
  * The context ring at the composer's edge (docs/develop.md#composer): how full the context window
@@ -34,7 +34,7 @@ export default function ContextRing({ tokens, window, costUsd, onCompact, compac
   const fill = contextFill(tokens, window);
   if (!fill) return null;
   const pct = Math.round(fill.ratio * 100);
-  const fmt = (n: number) => n.toLocaleString(lang === "zh" ? "zh-CN" : "en-US");
+  const fmt = (n: number) => n.toLocaleString(LOCALE[lang]);
   const label = t("develop.ring.label", { pct });
   return (
     <div className="develop-ring-wrap" ref={wrap}>

@@ -1,5 +1,6 @@
 import { RunStateError, type RunInfo, type RunRegistry } from "../agents/runs.ts";
 import type { ChatImage } from "../agents/images.ts";
+import { DIRECTOR_AGENT } from "../agents/builtin.ts";
 import { finalText } from "../feedback/prompt.ts";
 import { type PendingRequest, pendingOf } from "../notify/reply.ts";
 import { CHAT_EFFORTS, type ApprovalDecision, type ChatFeatures, type QuestionAnswers } from "../runtimes/types.ts";
@@ -8,7 +9,7 @@ import { isTimezone } from "../shortcuts/time.ts";
 import { DIRECTOR_ROLE, PERMISSION_MODE, type TeamMember, type TeamStore } from "../team/store.ts";
 import { type Evaluate, GoalLoop, parseGoalInput } from "./goals.ts";
 import { transcriptPrompt } from "./import.ts";
-import { DIRECTOR_AGENT, plainTurnMessage, turnMessage } from "./prompt.ts";
+import { plainTurnMessage, turnMessage } from "./prompt.ts";
 import { MAX_SCHEDULES, PROPOSE_SYSTEM, PROPOSE_TIMEOUT_MS, SCHEDULE_INTO, SCHEDULE_TICK_MS, type OrderSchedule, type Proposal, type ScheduleInto, checkScheduleText, parseOrderSchedule, parseProposal, proposePrompt, scheduleClientId, scheduleTopicTitle } from "./schedules.ts";
 import { type Candidate, SORT_SYSTEM, fallbackTitle, parseDecision, sortPrompt } from "./sort.ts";
 import { endsWithQuestion, lastWords, parseStatus, stripStatus } from "./status.ts";
@@ -54,7 +55,6 @@ import type { Handler as ChatHandler } from "../http.ts";
  * instead of steered into the running one, and orders may be given on a schedule (a ticker here).
  */
 
-export const DIRECTOR_ID = `space/${DIRECTOR_AGENT}`;
 
 export type OrdersServiceOptions = {
   store: OrdersStore;
@@ -271,7 +271,7 @@ export class OrdersService {
 
   /** A topic's lead: the Director, or the member whose agent the topic names. */
   lead(topic: Pick<Topic, "agent">): Lead {
-    if (!topic.agent || topic.agent === DIRECTOR_ID) return { agent: DIRECTOR_ID, member: this.opts.team.director(), director: true };
+    if (!topic.agent || topic.agent === DIRECTOR_AGENT) return { agent: DIRECTOR_AGENT, member: this.opts.team.director(), director: true };
     return { agent: topic.agent, member: this.opts.team.byAgent(topic.agent), director: false };
   }
 
@@ -295,7 +295,7 @@ export class OrdersService {
     const member = this.opts.team.get(role);
     const roles = () => this.opts.team.list().filter((m) => m.enabled).map((m) => m.role).join(", ");
     if (!member) throw new OrdersError(400, `${role} is not a role of the team; the team has ${roles() || "no one"}`);
-    const agent = member.role === DIRECTOR_ROLE || member.agent === DIRECTOR_ID ? null : member.agent;
+    const agent = member.role === DIRECTOR_ROLE || member.agent === DIRECTOR_AGENT ? null : member.agent;
     if (filed) {
       if ((filed.agent ?? null) !== agent) throw new OrdersError(400, `topic ${filed.id} is led by ${this.leadView(filed).title}; an order for it goes to its lead (leave to out)`);
       return agent;
@@ -1107,7 +1107,7 @@ export class OrdersService {
   /** Give a schedule's order: into its topic (`same`, while it is there, open and led by the same lead), else a new topic of its own. */
   private async runScheduled(s: OrderSchedule, clientId: string, at: number): Promise<Order> {
     const leadAgent = s.to ? (this.opts.team.get(s.to)?.agent ?? null) : null;
-    const lead = leadAgent === DIRECTOR_ID ? null : leadAgent;
+    const lead = leadAgent === DIRECTOR_AGENT ? null : leadAgent;
     const kept = s.into === "same" && s.topicId !== null ? this.store.topic(s.topicId) : undefined;
     const topic = kept && !kept.archived && (kept.agent ?? null) === lead ? kept : undefined;
     // A model of another runtime than the kept topic's conversation is left out: the session cannot switch.

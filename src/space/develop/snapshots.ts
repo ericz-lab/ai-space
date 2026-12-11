@@ -28,7 +28,7 @@ export const SNAPSHOT_REFS = "refs/space/develop";
 export type Snapshot = { n: number; ref: string; commit: string; tree: string; head: string | null; runId: string | null; at: string };
 
 /** A tree written and the HEAD it sat on, waiting for its turn's run id. */
-export type Prepared = { top: string; tree: string; head: string | null; at: number; /** C1 rewind: the branch HEAD named (`refs/heads/…`), null when detached; undefined when not read. */ branch?: string | null };
+export type Prepared = { top: string; tree: string; head: string | null; at: number; /** Rewind: the branch HEAD named (`refs/heads/…`), null when detached; undefined when not read. */ branch?: string | null };
 
 const SNAPSHOT_TIMEOUT_MS = 120_000;
 /** Who the snapshot commits are by: a name of the Space's own, so no git identity is needed. */
@@ -98,14 +98,14 @@ export async function prepare(cwd: string, now = Date.now): Promise<Prepared | n
   return { top, tree, head, at, branch };
 }
 
-/** C1 rewind (docs/develop.md#checkpoints-and-rewind): the branch HEAD names, or null when it is detached. */
+/** Rewind (docs/develop.md#checkpoints-and-rewind): the branch HEAD names, or null when it is detached. */
 export async function branchOf(top: string): Promise<string | null> {
   const r = await git(top, ["symbolic-ref", "--quiet", "HEAD"]);
   return r.code === 0 && r.out ? r.out : null;
 }
 
 /**
- * C1 rewind: what a snapshot's message body carries for a rewind, as git trailers: the instant to the
+ * Rewind: what a snapshot's message body carries for a rewind, as git trailers: the instant to the
  * millisecond (the commit's date has seconds only; it places a snapshot among the transcript's turns)
  * and the branch HEAD named then (a rewind is refused on another branch).
  */

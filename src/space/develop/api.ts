@@ -52,25 +52,21 @@ export type DevelopApiOptions = {
   claudeHome?: string;
   /** `null` for the owner; anything else is refused. Absent: everyone is the owner. */
   callerApp?: (req: Request) => Promise<string | null>;
-  // ---- composer (part B2) ----
+  // Composer
   /** What each runtime's chat can do, by runtime name (`chatFeatures`), for the composer's commands. */
   runtimes?: () => Record<string, RuntimeFeatures>;
-  // ---- end composer ----
-  // ---- usage and status (docs/develop.md#usage-and-status)
+  // Usage and status (docs/develop.md#usage-and-status)
   status?: DevelopStatus;
   /** The sessions index (agents/search.ts), the Developer's sessions only; absent: search by title only. */
   search?: (q: string, limit: number) => Promise<{ sid: string; seq: number; role: "user" | "ai"; snippet: string }[]>;
   /** SSE keepalive interval (tests). */
   heartbeatMs?: number;
-  // ---- end usage and status
-  // ---- C1 rewind (docs/develop.md#checkpoints-and-rewind): each turn's snapshot, and a rewound conversation cut where it resumes
+  // Rewind (docs/develop.md#checkpoints-and-rewind): each turn's snapshot, and a rewound conversation cut where it resumes
   rewind?: {
     annotate(s: DevelopSession, lines: Record<string, unknown>[] | null): Promise<Record<string, unknown>[] | null>;
-    // ---- transcript figures (docs/develop.md#transcript): a Codex conversation's turns by their ids
+    // Transcript figures (docs/develop.md#transcript): a Codex conversation's turns by their ids
     runtimeMarks?(s: DevelopSession): Promise<{ marks: Record<string, unknown>; cutAfter?: string } | null>;
-    // ---- end transcript figures
   };
-  // ---- end C1 rewind
 };
 
 /** A runtime as the composer needs it: its kind and its chat features. */
@@ -136,7 +132,7 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
     return v;
   };
 
-  // ---- composer (part B2): `@` files and `/` commands (docs/develop.md#composer) ----
+  // Composer: `@` files and `/` commands (docs/develop.md#composer)
   const files = new FileIndex();
   /** A session's directory as a search root; 409 when it is gone. */
   const sessionDir = async (raw: string | undefined): Promise<string> => {
@@ -160,18 +156,17 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
       }),
     },
   };
-  // ---- end composer ----
 
   return {
     ...composerRoutes,
     "/api/develop": {
       GET: owner(async (req) => {
-        // develop/fix-ui: `?archived=all` lists the archived sessions with the others ("Show archived"); `=1` still lists only them.
+        // `?archived=all` lists the archived sessions with the others ("Show archived"); `=1` still lists only them.
         const raw = new URL(req.url).searchParams.get("archived");
         const sessions = await service.views(raw === "all" ? {} : { archived: raw === "1" });
         // Usage and status: the limit windows known for the runtimes the sessions use, and the counts.
         const status = opts.status ? { limits: opts.status.limits(sessions.flatMap((x) => (x.runtime ? [x.runtime] : []))), summary: opts.status.summary() } : {};
-        // develop/fix-ui: what each runtime's chat can do, for the new-session dialog's effort and plan.
+        // What each runtime's chat can do, for the new-session dialog's effort and plan.
         const runtimes = opts.runtimes ? { runtimes: opts.runtimes() } : {};
         return json({ projects: await service.projectViews(), sessions, ...status, ...runtimes });
       }),
@@ -248,10 +243,9 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
         // A session made as a copy shows the conversation it copies until its first turn.
         const sid = s.sid ?? s.forkSid;
         const events = sid ? await readSessionLines(s.cwd, sid, opts.claudeHome) : [];
-        // C1 rewind: each message of the person's carries its turn's snapshot (`snapshot`), and the figures of its run (`turn`).
-        // ---- transcript figures: a conversation the page reads elsewhere (Codex) gets its turns' marks by turn id.
+        // Rewind: each message of the person's carries its turn's snapshot (`snapshot`), and the figures of its run (`turn`).
+        // Transcript figures: a conversation the page reads elsewhere (Codex) gets its turns' marks by turn id.
         const marks = events === null && opts.rewind?.runtimeMarks ? await opts.rewind.runtimeMarks(s) : null;
-        // ---- end transcript figures
         return json({ events: opts.rewind ? await opts.rewind.annotate(s, events) : events, ...(marks ?? {}) });
       }),
     },
@@ -289,7 +283,7 @@ function statusRoutes(opts: DevelopApiOptions, owner: (h: Handler) => Handler, b
         if (!q) return error(400, "q is required: the words to look for");
         if (q.length > 200) return error(400, "q is longer than 200 characters");
         const words = q.split(/\s+/).filter(Boolean).slice(0, 8);
-        // develop/fix-ui: archived sessions only with `archived=1` (the sidebar's "Show archived").
+        // Archived sessions only with `archived=1` (the sidebar's "Show archived").
         const withArchived = new URL(req.url).searchParams.get("archived") === "1";
         const hits: { session: number; title: string; seq: number | null; role: "user" | "ai" | null; snippet: string | null; archived: boolean }[] = [];
         const seen = new Set<number>();

@@ -1,5 +1,6 @@
-import { mkdir, rename } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { writeFileAtomic } from "../host-fs.ts";
 import anthropic from "./tables/anthropic.json" with { type: "json" };
 import deepseek from "./tables/deepseek.json" with { type: "json" };
 import minimax from "./tables/minimax.json" with { type: "json" };
@@ -257,8 +258,7 @@ export class CatalogueFeed {
   private async save(): Promise<void> {
     if (!this.cache || !this.fetched) return;
     await mkdir(dirname(this.cache), { recursive: true });
-    await Bun.write(`${this.cache}.tmp`, JSON.stringify(this.fetched));
-    await rename(`${this.cache}.tmp`, this.cache);
+    await writeFileAtomic(this.cache, JSON.stringify(this.fetched));
   }
 }
 
