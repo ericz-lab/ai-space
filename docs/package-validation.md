@@ -42,7 +42,7 @@ Provision a reviewed Caddy executable outside the repository, then run:
 SPACE_TEST_CADDY=/absolute/path/to/caddy bun run package-check-edge
 ```
 
-This explicit lane creates a temporary self-signed certificate and a loopback HTTPS Caddy instance. It disables Caddy's admin and automatic HTTPS services, uses a temporary home/config directory, and never adds a certificate to the system trust store. Certificate verification is disabled only on fixture requests. The fixture checks Host preservation, Secure app-session cookies, deep-link entry, HTTP and WebSocket forwarding, then terminates Caddy.
+This explicit lane creates a temporary self-signed certificate and a loopback HTTPS Caddy instance. It disables Caddy's admin and automatic HTTPS services, uses a temporary home/config directory, and never adds a certificate to the system trust store. Certificate verification is disabled only on fixture requests. The fixture checks Host preservation, Secure app-session cookies, deep-link entry, HTTP and WebSocket forwarding, then terminates Caddy. The same run loads the router's rendered direct sites into a real Caddy with a self-signed certificate made by `openssl` and fetched with `curl` (`src/space/router/router.test.ts`).
 
 The lane passed with Caddy 2.11.7 on macOS; the downloaded official artifact's SHA-512 matched its published checksum. It does not validate production wildcard DNS, CA issuance, Cloudflare configuration or an operator's existing Caddyfile. Those remain deployment checks for the selected host. Local and peer-forwarded paths pass without Caddy.
 
