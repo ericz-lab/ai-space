@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { SHARED_SKILLS } from "../space/config.ts";
 import { cloneDefaultApps, describeInstalls, installDefaultApps, newPackagePort, newWorkspaceEnv, parseDefaultApps } from "../space/defaults.ts";
+import { freePort, portFree } from "../space/free-port.ts";
 import { portOf } from "../space/port.ts";
 import { RUNTIMES_FILE } from "../space/runtimes/config.ts";
 import { RUNTIME_ENV, type Runtimes, findRuntimes, renderRuntimesYaml } from "../space/runtimes/discover.ts";
@@ -24,24 +25,6 @@ import { EDITION } from "../space/identity.ts";
 
 /** How `init` looks for the agent CLIs of a new workspace; tests replace it. */
 export const initDeps = { findRuntimes: (env: Record<string, string | undefined>) => findRuntimes(env, env.HOME?.trim() || homedir()) };
-
-/** Whether nothing listens on the loopback port. */
-export function portFree(port: number): boolean {
-  try {
-    Bun.serve({ port, hostname: "127.0.0.1", fetch: () => new Response() }).stop(true);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** A loopback port nothing listens on now. */
-export function freePort(): number {
-  const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
-  const port = s.port!;
-  s.stop(true);
-  return port;
-}
 
 /**
  * A new workspace (`init` creates its `.env`) starts usable without editing anything

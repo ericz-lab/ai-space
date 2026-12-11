@@ -708,6 +708,10 @@ The workspace `.env` and the environment read into one `Config` (`loadConfig`), 
 
 The apps a space comes with (`SPACE_DEFAULT_APPS`: cloned by `init`, their installers run by `install-defaults` once ai-space is up), what `init` writes into a new workspace's `.env` (`newWorkspaceEnv`: no default apps, the package gateway's port; docs/install.md#a-new-workspace) and the per-machine `SPACE_APP_URL_<NAME>` override of a manifest's `url`.
 
+### src/space/free-port.ts
+
+Loopback ports nothing listens on: `freePort` (one the system picks) for a package's process, the package pilot and a new workspace's package gateway, and `portFree` (whether one given port can be bound) for that gateway's preferred port.
+
 ### src/space/host-fs.ts
 
 File operations whose guarantees differ by host: moving a staged directory to a destination that must be absent (`renameToAbsent`), making a directory's entries durable (`syncDirectory`), replacing a file by rename (`replaceFileSync`; Windows refuses while another handle is open, so it is tried again for up to two seconds), writing a file whole through a temporary file beside it on top of that rename, with an exact mode when one is given (`writeFileAtomic`, `writeFileAtomicSync`: runtimes.yaml, gateway.yaml, the workspace `.env`, price caches, agents' memory, W-Pages' objects), whether a file's mode can agree with a recorded executable flag (`executableAgrees`; Windows keeps no such bit), and a leading `~` made the home directory (`expandHome`: `~`, `~/` and the Windows `~\`, never `~name`), the one expansion `SPACE_HOME`, `SPACE_APPS`, a `file://` backup target, the Develop page and the `space` command's path arguments use.
