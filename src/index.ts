@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
-import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, builtinAgentViews, callerAppOf, createAgentRoutes, createDelegationRoutes, createMemoryRoutes, sessionReplyPort } from "./space/agents/index.ts";
+import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryRoutes, sessionReplyPort } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
 import { ConnectionPeers, PeerHub, PeerLedgers, PeerStore, createAdoptHandler, createConnectionPeerServe, createMigrateRoutes, createPeerRoutes, createPeerServeHandlers, createPeerServeRoutes, loadPeers, peerMachines, peerRuntimes, renamePeer } from "./space/peers/index.ts";
@@ -689,7 +689,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     sessionStarted: (id: number, sid: string) => develop?.sessionStarted(id, sid),
   };
   const sessionIndex = new SessionIndex(store.db);
-  const agentRoutes = createAgentRoutes({ actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
+  const agents = createAgents({ actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
     interpret: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: "basic", mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, { signal })),
     shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
@@ -702,6 +702,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       const r = await bus.call(SPACE_APP, app, capability, { body, contentType: "application/json", accept: "application/json" });
       return { status: r.status, body: new TextDecoder().decode(r.body) };
     } });
+  const agentRoutes = agents.routes;
   // Feedback from app pages, and the Fix Engineer (`space/ui-fixer`) it hands the fixes to (docs/feedback.md).
   const chatRoute = (agentRoutes["/api/agents/:app/:agent/chat"] as { POST: Parameters<typeof localFixer>[0] }).POST;
   const todoPlaces = {
@@ -747,14 +748,12 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Pages (docs/pages.md): W-Pages built in; a page's conversation is reached through the agents' routes in process.
   const pages = new Pages({ db: store.db, data: ws.data, serverPort: config.port, env, agentRoutes });
   sessions.exempt((agent) => [...ordersStore.pinnedSessions(agent), ...pages.store.pinnedSessions(agent), ...(develop?.pinnedSessions(agent) ?? [])]);
-  const sessionRoute = (agentRoutes["/api/agents/:app/:agent/sessions/:sid"] as { GET: Parameters<typeof localFixer>[0] }).GET;
   /** An agent of this Space: a built-in one, or an app's (a delegate, a topic's lead). */
   const agentExists = (id: string) => {
     const [app, name] = id.split("/");
     if (app === SPACE_APP) return builtinAgentViews().some((v) => v.id === id);
     return Boolean(registry.get(app ?? "")?.manifest.agents.some((a) => a.name === name));
   };
-  const agentsRoute = (agentRoutes["/api/agents"] as { GET: (r: Request) => Promise<Response> }).GET;
   // Delegation (docs/orders.md#delegation): a Director turn hands work to a team member through the same chat route.
   // A member on another machine runs through the peer client, in process (docs/orders.md#on-another-machine).
   const delegateMachines = peerMachines(peers, () => connectionPeers.status());
@@ -796,10 +795,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // A topic led by a member (docs/orders.md#the-command-desk-as-built): its agent must be here; the runtime its
     // new conversation starts on is what the agent list says, and each runtime's chat features grey plan and effort.
     agentExists,
-    agentRuntime: async (agent) => {
-      const res = await agentsRoute(new Request("http://space.local/api/agents?icons=manifest"));
-      return res.ok ? ((await res.json()) as { agents: { id: string; runtime?: string }[] }).agents.find((a) => a.id === agent)?.runtime : undefined;
-    },
+    agentRuntime: (agent) => agents.runtimeOf(agent),
     chatFeatures: (runtime) => {
       const r = runtimes.get(runtime);
       return r ? chatFeatures(r) : undefined;
@@ -814,8 +810,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     evaluateGoal: (prompt, system, signal) => spaceCall(model, { prompt, system, model: appModels.resolve(SPACE_APP, ORDERS_GOAL_TAG).model, mode: "slim", tag: ORDERS_GOAL_TAG, tools: [], timeoutMs: GOAL_TIMEOUT_MS, maxTokens: 300, thinking: 0 }, { signal, budget: true }),
     messages: async (sid, agent) => {
       const [app, name] = [agent.slice(0, agent.indexOf("/")), agent.slice(agent.indexOf("/") + 1)];
-      const res = await sessionRoute(Object.assign(new Request(`http://space.local/api/agents/${agent}/sessions/${encodeURIComponent(sid)}`), { params: { app, agent: name, sid } }));
-      return res.ok ? ((await res.json()) as { messages: { role: string; text: string }[] }).messages : [];
+      return (await agents.sessionMessages(app, name, sid)) ?? [];
     },
     publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
     // The topic is the reply target: a reply in the inbox becomes an order in it (docs/notify.md#replying-from-the-inbox).
