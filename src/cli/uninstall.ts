@@ -1,4 +1,4 @@
-import { ServiceError, planUninstall, runUninstall } from "../space/service.ts";
+import { ServiceError, planUninstall, runUninstall } from "../space/services/server.ts";
 import { noMore, parseArgs } from "./args.ts";
 import { deps } from "./service.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";

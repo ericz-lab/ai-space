@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { SHARED_SKILLS, loadSupervisor } from "./config.ts";
+import { loadSupervisor } from "./config.ts";
+import { SHARED_SKILLS } from "./paths.ts";
 import { cloneDefaultApps, describeInstalls, installDefaultApps, newPackagePort, newWorkspaceEnv, parseDefaultApps } from "./defaults.ts";
 import { freePort, portFree } from "./free-port.ts";
 import { portOf } from "./port.ts";

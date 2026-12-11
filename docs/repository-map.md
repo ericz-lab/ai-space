@@ -518,7 +518,7 @@ Application packages:
 - `panel.ts` (browser management and local/remote catalogues) with `catalogue.ts` (another Space's catalogue of shared apps read and checked, the peer scopes it grants, a package's icon as it travels)
 - `release.ts` (a source checkout's `build:` run in a scratch copy and packed into the bundle and source packages)
 - `app-catalog.ts` (the app catalog: reading `catalog.json`, package and source installs and upgrades, owner-confirmed publishers, `/api/app-catalog/*`)
-- `studio.ts` (apps made and changed inside ai-space, docs/app-studio.md: a source in `<workspace>/app-src/<app>/` from the package template, packed and installed or upgraded through the package installer and lifecycle, `/api/studio/*`; `src/cli/studio.ts` is `space app create` and `space app build`)
+- `studio.ts` (apps made and changed inside ai-space, docs/app-studio.md: a source in `<workspace>/app-src/<app>/` from the package template, packed and installed or upgraded through the package installer and lifecycle, `/api/studio/*`; `src/cli/app-studio.ts` is `space app create` and `space app build`)
 - `source-copy.ts` (the editable copy of an installed app's source in `app-src/`, its record of what was copied, and what a new release may replace)
 - `catalog-sources.ts` (`SPACE_APP_CATALOG`)
 - `publishers.ts` with `publishers.json` (the publisher keys ai-space trusts).
@@ -803,7 +803,7 @@ The workspace `.env` and the environment read into one `Config` (`loadConfig`), 
 
 ### src/space/defaults.ts
 
-The apps a space comes with (`SPACE_DEFAULT_APPS`: cloned by `init`, their installers run by `install-defaults` once ai-space is up) and what `init` writes into a new workspace's `.env` (`newWorkspaceEnv`: no default apps, the package gateway's port; docs/install.md#a-new-workspace). The per-machine `SPACE_APP_URL_<NAME>` override of a manifest's `url` is `router/app-url.ts`.
+The apps a space comes with (`SPACE_DEFAULT_APPS`: cloned by `init`, their installers run by `install-defaults` once ai-space is up) and what `init` writes into a new workspace's `.env` (`newWorkspaceEnv`: no default apps, the package gateway's port; docs/install.md#a-new-workspace); `workspace-init.ts` runs them. The per-machine `SPACE_APP_URL_<NAME>` override of a manifest's `url` is `router/app-url.ts`.
 
 ### src/space/env-file.ts
 

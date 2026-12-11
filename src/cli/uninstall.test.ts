@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SERVER_LABEL, SERVER_UNIT } from "../space/service.ts";
+import { SERVER_LABEL, SERVER_UNIT } from "../space/services/server.ts";
 import { runCli } from "./testing.ts";
 import { EXIT } from "./types.ts";
 
