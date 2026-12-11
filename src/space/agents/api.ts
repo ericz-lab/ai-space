@@ -99,6 +99,8 @@ export type AgentsApiOptions = {
   holdApp?: (app: string) => Promise<(() => void) | undefined>;
   /** Home directory for transcripts; default: the process's. */
   home?: string;
+  /** This machine's name (SPACE_NAME): a turn's memory index lists the facts whose `machine:` names it (docs/app-spec.md#memory). */
+  machine?: string;
   /** Other machines whose agents this panel lists; chat with them is forwarded by the peer routes. */
   peers?: PeerHub;
   /** The panel's icon packs: the active one's icons replace avatars and corner icons in the list. */
@@ -348,7 +350,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     const agent = await resolveBare(app, name);
     const scope: MemoryScope | null = app === SPACE_APP ? (BUILTIN_MEMORY[name] === "shared" ? { kind: "shared" } : null) : scopeOf(app, registry.get(app)?.manifest.agents.find((x) => x.name === name)?.memory ?? "none");
     if (!scope) return agent;
-    const memory = await mountMemory(opts.ws, scope);
+    const memory = await mountMemory(opts.ws, scope, opts.machine);
     return { ...agent, systemPrompt: [agent.systemPrompt, memory.prompt].filter(Boolean).join("\n\n"), memoryDir: memory.dir };
   };
 

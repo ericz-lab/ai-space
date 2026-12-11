@@ -29,6 +29,8 @@ export type BackupJob = {
   spec: BackupSpec;
   appDir?: string;
   shallow?: boolean;
+  /** More directories, copied whole as plain files under `files/<as>/` (ai-space's: the workspace memory, `files/memory/`). */
+  extra?: { dir: string; as: string }[];
   postgres?: { name: string; url: string }[];
   blobUrl?: string;
   /** false skips retention after the upload: the spec is a fallback, not the app's declared `keep:`. */
@@ -66,7 +68,7 @@ export async function runBackup(deps: BackupDeps, job: BackupJob): Promise<Backu
     const stageDir = join(appRoot, stamp(now));
     const archivePath = `${stageDir}.tar.zst`;
 
-    const manifest = await stageSnapshot({ app: job.app, dataDir: job.dataDir, stageDir, spec: job.spec, appDir: job.appDir, shallow: job.shallow, postgres: job.postgres, blobUrl: job.blobUrl, now });
+    const manifest = await stageSnapshot({ app: job.app, dataDir: job.dataDir, stageDir, spec: job.spec, appDir: job.appDir, shallow: job.shallow, extra: job.extra, postgres: job.postgres, blobUrl: job.blobUrl, now });
     log(`${job.app}: staged ${manifest.entries.length} entries`);
     const archive = await createArchive(stageDir, archivePath);
     await rm(stageDir, { recursive: true, force: true });

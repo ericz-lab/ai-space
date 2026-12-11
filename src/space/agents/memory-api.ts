@@ -2,6 +2,7 @@ import { bodyFields } from "../decode.ts";
 import type { AppRegistry } from "../panel/registry.ts";
 import type { Workspace } from "../workspace.ts";
 import { type MemoryScope, INDEX_MAX_CHARS, INDEX_MAX_LINES, MEMORY_FILE_MAX_BYTES, MEMORY_INDEX, MemoryError, deleteMemory, listMemory, memoryDir, readMemory, writeMemory } from "./memory.ts";
+import type { MemorySync } from "./memory-sync.ts";
 import { error, json, type Handler } from "../http.ts";
 
 /**
@@ -10,13 +11,17 @@ import { error, json, type Handler } from "../http.ts";
  *
  *   GET    /api/memory                          the scopes: shared, then each app whose agents keep `memory: app` or
  *                                               that has a memory directory; with the directory, file count and agents
- *   GET    /api/memory/shared                   the scope's files (index first) and limits
- *   GET    /api/memory/shared/:file             { name, text }
- *   PUT    /api/memory/shared/:file             { text } → write the file whole (at most 64 KB)
- *   DELETE /api/memory/shared/:file             delete it and its line in MEMORY.md
+ *   GET    /api/memory/shared                   the scope's files (index first, local/ last) and limits
+ *   GET    /api/memory/shared/:file             { name, text }; `:file` may be `local%2F<name>.md`
+ *   PUT    /api/memory/shared/:file             { text } → write the file whole (at most 64 KB); MEMORY.md is generated, refused
+ *   DELETE /api/memory/shared/:file             delete it; the index is generated again
  *   …and the same under /api/memory/apps/:app for an app's own memory.
+ *   GET    /api/memory/sync                     the workspace memory's sync with the peers (memory-sync.ts): peers, held, conflicts
+ *   POST   /api/memory/sync                     run a round now and answer its status
+ *   POST   /api/memory/sync/approve             { file } → let the held versions of the file travel as they are
  *
- * A file is a flat `.md` name in the directory, never a path, and never a link (memory.ts `memoryPath`).
+ * A file is a flat `.md` name in the directory or under its `local/`, never another path, and never a link
+ * (memory.ts `memoryPath`).
  */
 
 export type MemoryApiOptions = {
@@ -24,13 +29,17 @@ export type MemoryApiOptions = {
   registry: AppRegistry;
   /** The built-in agents that keep the workspace memory, by id (agents/builtin.ts `BUILTIN_MEMORY`). */
   builtinShared: string[];
+  /** This machine's name (`SPACE_NAME`): the index lists the facts whose `machine:` names it, or none. */
+  machine?: string;
+  /** The hub's sync of the workspace memory; absent on a Space without peers. */
+  sync?: MemorySync;
 };
 
 /** One scope as `GET /api/memory` lists it. */
 export type MemoryScopeView = { scope: "shared" | "app"; app?: string; title?: string; i18n?: Record<string, { title?: string }>; dir: string; files: number; agents: string[] };
 
-export function createMemoryRoutes(opts: MemoryApiOptions): Record<string, Partial<Record<"GET" | "PUT" | "DELETE", Handler>>> {
-  const { ws, registry } = opts;
+export function createMemoryRoutes(opts: MemoryApiOptions): Record<string, Partial<Record<"GET" | "PUT" | "POST" | "DELETE", Handler>>> {
+  const { ws, registry, machine } = opts;
 
   /** The scope a request names; a 404 for an app this space does not have. */
   const scopeOf = (req: Request & { params: Record<string, string> }): MemoryScope => {
@@ -67,7 +76,7 @@ export function createMemoryRoutes(opts: MemoryApiOptions): Record<string, Parti
   const scopeView = async (req: Request & { params: Record<string, string> }) => {
     const scope = scopeOf(req);
     const dir = memoryDir(ws, scope);
-    return json({ ok: true, scope: scope.kind, ...(scope.kind === "app" ? { app: scope.app } : {}), dir, index: MEMORY_INDEX, limits: { indexLines: INDEX_MAX_LINES, indexChars: INDEX_MAX_CHARS, fileBytes: MEMORY_FILE_MAX_BYTES }, files: await listMemory(dir) });
+    return json({ ok: true, scope: scope.kind, ...(scope.kind === "app" ? { app: scope.app } : {}), dir, index: MEMORY_INDEX, ...(machine ? { machine } : {}), limits: { indexLines: INDEX_MAX_LINES, indexChars: INDEX_MAX_CHARS, fileBytes: MEMORY_FILE_MAX_BYTES }, files: await listMemory(dir, machine) });
   };
 
   const file: Partial<Record<"GET" | "PUT" | "DELETE", Handler>> = {
@@ -79,18 +88,35 @@ export function createMemoryRoutes(opts: MemoryApiOptions): Record<string, Parti
       const body = await bodyFields(req);
       if (typeof body?.text !== "string") return error(400, "text is required");
       const name = req.params.file ?? "";
-      await writeMemory(memoryDir(ws, scopeOf(req)), name, body.text);
+      await writeMemory(memoryDir(ws, scopeOf(req)), name, body.text, machine);
       return json({ ok: true, name });
     }),
     DELETE: wrap(async (req) => {
       const name = req.params.file ?? "";
-      await deleteMemory(memoryDir(ws, scopeOf(req)), name);
+      await deleteMemory(memoryDir(ws, scopeOf(req)), name, machine);
       return json({ ok: true, name });
     }),
   };
 
+  /** Not a hub: the routes say so instead of a 404, so `space memory sync` can tell the two apart. */
+  const noSync = () => json({ ok: true, hub: false, machine: machine ?? "", dir: memoryDir(ws, { kind: "shared" }), peers: [], held: [], conflicts: [] });
+
   return {
     "/api/memory": { GET: wrap(async () => json({ ok: true, scopes: await scopes() })) },
+    "/api/memory/sync": {
+      GET: wrap(async () => (opts.sync ? json({ ok: true, ...(await opts.sync.status()) }) : noSync())),
+      POST: wrap(async () => (opts.sync ? json({ ok: true, ...(await opts.sync.sync()) }) : noSync())),
+    },
+    "/api/memory/sync/approve": {
+      POST: wrap(async (req) => {
+        const body = await bodyFields(req);
+        if (typeof body?.file !== "string" || !body.file) return error(400, "file is required");
+        if (!opts.sync) return error(409, "this Space syncs no memory: it lists no peers");
+        const approved = await opts.sync.approve(body.file);
+        if (!approved) return error(404, `${body.file} is not held back`);
+        return json({ ok: true, file: body.file, approved });
+      }),
+    },
     "/api/memory/shared": { GET: wrap(scopeView) },
     "/api/memory/shared/:file": file,
     "/api/memory/apps/:app": { GET: wrap(scopeView) },

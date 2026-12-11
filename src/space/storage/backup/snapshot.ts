@@ -1,4 +1,4 @@
-import { mkdir, readdir, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { Database } from "bun:sqlite";
 import { hashFile } from "./archive.ts";
@@ -12,6 +12,7 @@ import { type BackupSpec, DEFAULT_EXCLUDES, type SnapshotEntry, type SnapshotMan
  *   databases/<name>.pgdump pg_dump -Fc of every provisioned postgres database
  *   files/<rel>            every other file in the data dir, minus excludes
  *   blobs/<rel>            the filesystem blob store, when `include` names blobs
+ *   files/memory/<rel>     ai-space's own snapshot: the workspace memory (`extra`)
  *   space.yaml             the app manifest at snapshot time
  *   manifest.json          what is in here, with sizes and hashes
  */
@@ -25,6 +26,8 @@ export type SnapshotInput = {
   appDir?: string;
   /** Top-level files only (ai-space's own data dir, whose subdirectories are the apps). */
   shallow?: boolean;
+  /** More directories, copied whole as plain files under `files/<as>/` (ai-space's: the workspace memory, `files/memory/`). */
+  extra?: { dir: string; as: string }[];
   postgres?: { name: string; url: string }[];
   blobUrl?: string;
   now?: Date;
@@ -86,6 +89,28 @@ export async function stageSnapshot(input: SnapshotInput): Promise<SnapshotManif
     }
   };
   await walk(dataDir, "");
+
+  // A directory outside the data dir, whole (its git history too), as plain files; links are not followed.
+  for (const extra of input.extra ?? []) {
+    if (!(await isDir(extra.dir))) {
+      manifest.skipped.push(`${extra.as}/: ${extra.dir} does not exist`);
+      continue;
+    }
+    const copyTree = async (dir: string, rel: string) => {
+      for (const name of (await readdir(dir)).sort()) {
+        const path = join(dir, name);
+        const relPath = rel ? `${rel}/${name}` : name;
+        const s = await lstat(path).catch(() => undefined);
+        if (!s) continue;
+        if (s.isDirectory()) {
+          if (!matcher(relPath, true)) await copyTree(path, relPath);
+        } else if (s.isFile() && !matcher(relPath, false)) {
+          manifest.entries.push(await copyEntry("file", path, join(stageDir, STAGE_FILES, extra.as, relPath), `${STAGE_FILES}/${extra.as}/${relPath}`));
+        }
+      }
+    };
+    await copyTree(extra.dir, "");
+  }
 
   if (wantDatabases) {
     for (const pg of input.postgres ?? []) {

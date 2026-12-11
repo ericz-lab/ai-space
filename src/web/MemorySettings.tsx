@@ -12,7 +12,7 @@ import { useConfirm } from "./Window.tsx";
  */
 
 export type ScopeView = { scope: "shared" | "app"; app?: string; title?: string; i18n?: I18n; dir: string; files: number; agents: string[] };
-export type FileView = { name: string; size: number; modifiedAt: number; title: string; description: string; indexed: boolean };
+export type FileView = { name: string; size: number; modifiedAt: number; title: string; description: string; indexed: boolean; machine?: string };
 type ScopeFiles = { dir: string; index: string; limits: { indexLines: number; indexChars: number; fileBytes: number }; files: FileView[] };
 
 /** The scope's key in the menu and its API path. */
@@ -92,7 +92,7 @@ export default function MemorySettings() {
   };
   const remove = async () => {
     if (!draft || draft.isNew) return;
-    const ok = await ask({ title: t("memory.deleteTitle", { name: draft.name }), body: t(draft.name === "MEMORY.md" ? "memory.deleteIndexBody" : "memory.deleteBody"), confirmLabel: t("memory.delete"), danger: true });
+    const ok = await ask({ title: t("memory.deleteTitle", { name: draft.name }), body: t("memory.deleteBody"), confirmLabel: t("memory.delete"), danger: true });
     if (!ok) return;
     setBusy(true);
     setError("");
@@ -109,6 +109,8 @@ export default function MemorySettings() {
 
   if (!scopes) return error ? <p className="setnote err" role="alert">{error}</p> : <Loading />;
   const dirty = !!draft && (draft.isNew ? !!draft.name.trim() || !!draft.text : draft.text !== draft.saved);
+  // The index is generated from the files' frontmatter (memory.ts `refreshIndex`): read only.
+  const index = !!draft && !draft.isNew && draft.name === "MEMORY.md";
 
   return <>
     <div className="setcard">
@@ -136,6 +138,7 @@ export default function MemorySettings() {
             <small className="setsub">
               {f.name === "MEMORY.md" ? t("memory.index") : f.description || (f.indexed ? "" : t("memory.notIndexed"))}
               {f.name !== "MEMORY.md" && f.description && !f.indexed ? ` · ${t("memory.notIndexed")}` : ""}
+              {f.machine ? ` · ${t("memory.machine", { name: f.machine })}` : ""}
             </small>
           </span>
           <small className="setsub memory-when">{relTime(f.modifiedAt, lang)}</small>
@@ -151,17 +154,18 @@ export default function MemorySettings() {
     {draft && <div className="setcard memory-editor" ref={editor}>
       <p className="sethead">{draft.isNew ? t("memory.newTitle") : t("memory.editing")}</p>
       {!draft.isNew && <p className="setnote"><code>{draft.name}</code></p>}
+      {index && <p className="setnote">{t("memory.generated")}</p>}
       {draft.isNew && <div className="setfield">
         <input className="field" aria-label={t("memory.name")} placeholder={t("memory.namePlaceholder")} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} autoFocus />
       </div>}
       <div className="setfield">
-        <textarea className="field memory-area" aria-label={t("memory.text")} spellCheck={false} value={draft.text} placeholder={draft.isNew ? t("memory.textPlaceholder") : ""} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
+        <textarea className="field memory-area" aria-label={t("memory.text")} spellCheck={false} readOnly={index} value={draft.text} placeholder={draft.isNew ? t("memory.textPlaceholder") : ""} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
       </div>
       <div className="setbtns">
-        {!draft.isNew && <button className="btn2 danger" disabled={busy} onClick={() => void remove()}>{t("memory.delete")}</button>}
+        {!draft.isNew && !index && <button className="btn2 danger" disabled={busy} onClick={() => void remove()}>{t("memory.delete")}</button>}
         <span className="setbtns-gap" />
         <button className="btn2" disabled={busy} onClick={() => setDraft(null)}>{t("memory.close")}</button>
-        <button className="btn2 primary" disabled={busy || !dirty} onClick={() => void save()}>{t("memory.save")}</button>
+        {!index && <button className="btn2 primary" disabled={busy || !dirty} onClick={() => void save()}>{t("memory.save")}</button>}
       </div>
     </div>}
     {error && <p className="setnote err" role="alert">{error}</p>}
