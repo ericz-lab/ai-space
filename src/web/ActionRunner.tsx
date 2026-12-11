@@ -3,8 +3,10 @@ import { format as formatNumber } from "../space/shortcuts/calc.ts";
 import { dateIn, resolveDate, resolvePeriod } from "../space/shortcuts/time.ts";
 import { PERIODS } from "../space/shortcuts/types.ts";
 import { getJson, sendJson } from "./api.ts";
+import { useCopied } from "./clipboard.ts";
 import { type Key, LOCALE, type Lang, useLang } from "./i18n.ts";
-import { type Action, type ActionInput, type RunResult, type RunView, actionText, browserZone, requestId } from "./shortcuts.ts";
+import { type Action, type ActionInput, type RunResult, type RunView, actionText, browserZone } from "./shortcuts.ts";
+import { requestId } from "./request-id.ts";
 
 // One action's form, its run and its result (docs/shortcuts.md): shared by the command box and the
 // Shortcuts window, so both validate, preview and show results the same way. The form shows how
@@ -312,18 +314,13 @@ function Result({ result, tz, onOpenTasks }: { result: RunResult; tz?: string; o
 
 export function ValueCard({ result, when }: { result: Extract<RunResult, { kind: "value" }>; when?: (iso: string) => string }) {
   const { t } = useLang();
-  const [copied, setCopied] = useState(false);
-  const copy = () => {
-    void navigator.clipboard?.writeText(typeof result.value === "number" ? formatNumber(result.value) : String(result.value)).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1200);
-    }, () => {});
-  };
+  const { copied, copy: copyValue } = useCopied(1200);
+  const copy = () => void copyValue(typeof result.value === "number" ? formatNumber(result.value) : String(result.value));
   return (
     <div className="sc-value">
       <span className="sc-big">{result.text}</span>
       <button className="linkbtn" onClick={copy}>
-        {copied ? t("sc.copied") : t("sc.copy")}
+        {copied !== null ? t("sc.copied") : t("sc.copy")}
       </button>
       {result.detail && <span className="sc-sub">{result.detail}</span>}
       {(result.source || result.asOf) && (

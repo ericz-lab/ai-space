@@ -9,6 +9,7 @@ import { GoalForm, emptyDraft } from "./OrdersGoal.tsx";
 import { type GoalDraft, draftBody } from "./orders-goal.ts";
 import { EFFORT_KEY, PERM_KEY } from "./run-options.ts";
 import { EFFORTS, type LeadView, type OrderView, type Permission, type SlashCommand, atMatches, atQuery, nameIn, sendWhen, slashMatches, slashQuery, slashWithText } from "./orders-rules.ts";
+import { requestId } from "./request-id.ts";
 
 /**
  * The Orders window's message box (docs/orders.md#the-command-desk-page-as-built), one component for
@@ -194,7 +195,7 @@ export function Composer(p: ComposerProps) {
     if (whole && (whole.command === "schedule" || whole.command === "queue") && words === text) return runCommand(whole.command, whole.rest);
     setBusy(true);
     try {
-      const body: Record<string, unknown> = { text: message, id: crypto.randomUUID(), ...(image ? { image: { mediaType: image.mediaType, data: image.data } } : {}) };
+      const body: Record<string, unknown> = { text: message, id: requestId(), ...(image ? { image: { mediaType: image.mediaType, data: image.data } } : {}) };
       if (inTopic) body.topic = p.topic;
       else {
         if (p.to && p.to.value && p.to.value !== "director") body.to = p.to.value;

@@ -3,8 +3,8 @@ import type { BlockAction, BlockText, Format, GaugeBlock, MetricBlock, ProgressB
 import { relTime } from "./format.ts";
 import { useDirectHref } from "./direct.ts";
 import { LOCALE, type Lang, useLang } from "./i18n.ts";
+import { useCopied } from "./clipboard.ts";
 import { reducedMotion } from "./motion.ts";
-import { copyText } from "./widget-interact.ts";
 import { type Change, nearestIndex, pagesOf, swipePage } from "./widget-rules.ts";
 import { rowsThatFit } from "./widget-layout.ts";
 
@@ -318,12 +318,8 @@ function ActButton({ a, ctx, lang }: { a: BlockAction; ctx: BlockCtx; lang: Lang
 /** Copies the block's `copy` text and says so in place for 1.5 s. */
 function Copy({ text, live }: { text: string; live: boolean }) {
   const { t } = useLang();
-  const [done, setDone] = useState(false);
-  useEffect(() => {
-    if (!done) return;
-    const h = setTimeout(() => setDone(false), 1500);
-    return () => clearTimeout(h);
-  }, [done]);
+  const { copied, copy } = useCopied(1500);
+  const done = copied !== null;
   const label = done ? t("widget.copied") : t("widget.copy");
   return (
     <button
@@ -334,7 +330,7 @@ function Copy({ text, live }: { text: string; live: boolean }) {
       disabled={!live}
       onClick={(e) => {
         stop(e);
-        void copyText(text).then((ok) => ok && setDone(true));
+        void copy(text);
       }}
     >
       {done ? (
