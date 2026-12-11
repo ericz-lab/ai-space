@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { type ModelChoice, relTime } from "./api.ts";
+import { type ModelChoice } from "./api.ts";
 import { Glyph } from "./ChatToolRow.tsx";
 import { type DirListing, type LimitView, PERMISSIONS, type Permission, type ProjectView, type RuntimeFeatures, type SessionView, addProject, createSession, listDirs } from "./develop-api.ts";
 import { type SessionChoice, type Where, choiceBody, choiceKey, decodeChoice, encodeChoice, fitChoice, modelGroups, runtimeOf } from "./develop-new-session.ts";
 import { PERMISSION_KEYS, STATE_GLYPH, STATE_KEYS, crumbs, showsUnread, sidebarGroups, whereOf } from "./develop-rules.ts";
-import { type Key, useLang } from "./i18n.ts";
+import { useLang } from "./i18n.ts";
 import { reasonKey } from "./model-choices.tsx";
-import { EFFORTS } from "./orders-rules.ts";
+import { EFFORT_KEY, EFFORTS } from "./run-options.ts";
+import { relTime } from "./format.ts";
 import { StatusGlyph } from "./OrdersBits.tsx";
 import { type SideFilter, filterSessions, needsYou } from "./develop-status.ts";
 import { LimitMeter, NeedsYouFilter, NotifyChoice, SessionSearch } from "./DevelopStatus.tsx";
 import { Loading } from "./States.tsx";
+import { stored } from "./storage.ts";
 import { Dialog } from "./Window.tsx";
 
 /**
@@ -321,26 +323,6 @@ export function DirectoryPicker({ onAdded, onCancel }: { onAdded: (p: ProjectVie
     </Dialog>
   );
 }
-
-const EFFORT_KEY: Record<string, Key> = { low: "orders.effort.low", medium: "orders.effort.medium", high: "orders.effort.high", xhigh: "orders.effort.xhigh", max: "orders.effort.max" };
-
-/** This browser's `localStorage`, where storage refused reads nothing and keeps nothing. */
-export const stored = {
-  get: (key: string) => {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  },
-  set: (key: string, value: string) => {
-    try {
-      localStorage.setItem(key, value);
-    } catch {
-      // Refused storage: the choice is not remembered, the session is still made with it.
-    }
-  },
-};
 
 /**
  * A new session on a project: on its checkout, or on a new worktree with a branch of its own; then

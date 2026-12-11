@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fmtDuration } from "../api.ts";
+import { fmtDuration } from "../format.ts";
 import { Glyph } from "../ChatToolRow.tsx";
 import type { PanelProps } from "../DevelopPanels.tsx";
 import { type Key, useLang } from "../i18n.ts";

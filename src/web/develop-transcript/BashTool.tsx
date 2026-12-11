@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { exitCode, formatDuration, lastLines, type ToolStep } from "../develop-turns.ts";
+import { exitCode, lastLines, type ToolStep } from "../develop-turns.ts";
+import { fmtDuration } from "../format.ts";
 import { useLang } from "../i18n.ts";
 import { useKeepPlace } from "./context.ts";
 import { Row } from "./Row.tsx";
@@ -21,7 +22,7 @@ export default function BashTool({ step }: { step: ToolStep }) {
   const meta = (
     <>
       {code !== null && step.state !== "background" && <span className={`develop-exit${code === 0 ? "" : " bad"}`}>{t("develop.t.exit", { code })}</span>}
-      {took !== undefined && took >= 1000 && <span className="develop-took">{formatDuration(took, lang)}</span>}
+      {took !== undefined && took >= 1000 && <span className="develop-took">{fmtDuration(took, lang)}</span>}
     </>
   );
   const first = command.split("\n")[0] ?? "";

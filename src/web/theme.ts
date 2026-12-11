@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { type KV, browserStorage } from "./storage.ts";
 
 /**
  * The panel's appearance (docs/panel.md#appearance): a preset (a ThemeDefinition with light and dark
@@ -616,8 +617,6 @@ export const samePreferences = (a: ThemePreferences, b: ThemePreferences) => JSO
 
 // ---- persistence ----------------------------------------------------------------------------
 
-export type KV = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-
 /** Why the stored appearance was not used as is; the settings offer a reset. */
 export type LoadProblem = { issues: Issue[] };
 
@@ -719,13 +718,6 @@ export type Appearance = {
   resolved: ResolvedTokens;
 };
 
-const storage = (): KV | null => {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-};
 const systemQuery = () => (typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null);
 
 let state: Appearance | null = null;
@@ -759,7 +751,7 @@ function set(next: Appearance) {
 /** Loads, paints and starts listening; main.tsx calls it before the first render. Idempotent. */
 export function initAppearance(): Appearance {
   if (state) return state;
-  const kv = storage();
+  const kv = browserStorage();
   const { prefs, problem } = loadPreferences(kv);
   if (problem) console.warn("panel appearance unreadable, using defaults:", problem.issues);
   set(compute(prefs, null, problem));
@@ -771,7 +763,7 @@ export function initAppearance(): Appearance {
   if (typeof window !== "undefined")
     window.addEventListener("storage", (e) => {
       if (e.key !== STORAGE_KEY && e.key !== null) return;
-      const r = loadPreferences(storage());
+      const r = loadPreferences(browserStorage());
       if (state) set(compute(r.prefs, state.draft, r.problem));
     });
   writeBoot(prefs);
@@ -780,7 +772,7 @@ export function initAppearance(): Appearance {
 
 function writeBoot(prefs: ThemePreferences) {
   try {
-    storage()?.setItem(BOOT_KEY, JSON.stringify(bootRecord(prefs)));
+    browserStorage()?.setItem(BOOT_KEY, JSON.stringify(bootRecord(prefs)));
   } catch {
     /* the next load paints after the bundle runs instead */
   }
@@ -794,7 +786,7 @@ export function previewAppearance(draft: ThemePreferences | null) {
 
 /** Saves and applies; false when the browser would not store it (it still applies for this page). */
 export function saveAppearance(prefs: ThemePreferences): boolean {
-  const ok = savePreferences(storage(), prefs);
+  const ok = savePreferences(browserStorage(), prefs);
   if (ok) writeBoot(prefs);
   set(compute(prefs, null, ok ? null : (state?.problem ?? null)));
   return ok;

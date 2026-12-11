@@ -784,23 +784,6 @@ export function turnDuration(turn: Pick<DevTurn, "durationMs" | "startedAt" | "e
   return end !== undefined && end >= turn.startedAt ? end - turn.startedAt : undefined;
 }
 
-/** `42s`, `3m 05s`, `1h 02m`; Chinese `42 秒`, `3 分 5 秒`, `1 小时 2 分`. */
-export function formatDuration(ms: number, lang: "en" | "zh" = "en"): string {
-  const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return lang === "zh" ? `${s} 秒` : `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return lang === "zh" ? `${m} 分 ${s % 60} 秒` : `${m}m ${String(s % 60).padStart(2, "0")}s`;
-  const h = Math.floor(m / 60);
-  return lang === "zh" ? `${h} 小时 ${m % 60} 分` : `${h}h ${String(m % 60).padStart(2, "0")}m`;
-}
-
-/** `950`, `12.3k`, `1.2M`. */
-export function formatTokens(n: number): string {
-  if (n < 1000) return String(n);
-  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
-  return `${(n / 1_000_000).toFixed(1)}M`;
-}
-
 // ------------------------------------------------------------------ the fold
 
 /** Steps a running turn shows below its fold. */

@@ -13,6 +13,7 @@ import { type Key, useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
 import { IconButton } from "./Window.tsx";
 import { onTabKeys } from "./Controls.tsx";
+import { stored } from "./storage.ts";
 
 /**
  * The Develop page's right panel (docs/develop.md#panels): a tab strip over one tab's body. Each
@@ -88,12 +89,8 @@ const FACTS_MS = 5_000;
 const WIDTH_KEY = "space.develop.panelsWidth";
 
 function storedWidth(): number {
-  try {
-    const n = Number(localStorage.getItem(WIDTH_KEY));
-    return n > 0 ? n : PANEL_WIDTH.initial;
-  } catch {
-    return PANEL_WIDTH.initial;
-  }
+  const n = Number(stored.get(WIDTH_KEY));
+  return n > 0 ? n : PANEL_WIDTH.initial;
 }
 
 export default function DevelopPanels({ session, tab, onTab, onClose, request = null, api, onSend }: { session: SessionView | null; tab: PanelTab; onTab: (tab: PanelTab) => void; onClose: () => void; request?: PanelRequest | null; api?: PanelsApi; onSend?: (text: string) => Promise<string | null> }) {
@@ -126,11 +123,7 @@ export default function DevelopPanels({ session, tab, onTab, onClose, request = 
   const page = () => aside.current?.parentElement?.clientWidth ?? window.innerWidth;
   const keep = (w: number) => {
     setWidth(w);
-    try {
-      localStorage.setItem(WIDTH_KEY, String(w));
-    } catch {
-      /* private mode */
-    }
+    stored.set(WIDTH_KEY, String(w));
   };
   const drag = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();

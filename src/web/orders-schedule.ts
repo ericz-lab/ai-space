@@ -4,7 +4,8 @@
  * language. Follows docs/time.md: a cron carries its IANA zone (the browser's), an `at` is a UTC
  * instant resolved from a local date and time in that zone, an `every` is milliseconds.
  */
-import { type Lang, translate } from "./messages.ts";
+import { browserZone } from "./format.ts";
+import { type Lang, LOCALE, translate } from "./messages.ts";
 
 export type Schedule = { kind: "cron"; expr: string; tz?: string } | { kind: "at"; at: string } | { kind: "every"; everyMs: number; anchorMs?: number };
 
@@ -19,15 +20,6 @@ export const PRESET_KINDS = ["daily", "weekdays", "weekly", "hours", "once"] as 
 
 const HOUR = 3600_000;
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
-
-/** The browser's IANA zone, or UTC when it gives none. */
-export const browserZone = () => {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  } catch {
-    return "UTC";
-  }
-};
 
 const hm = (time: string) => {
   const m = TIME_RE.exec(time);
@@ -96,7 +88,7 @@ export const dayName = (day: number, lang: Lang) => translate(lang, DAY_KEYS[((d
 
 /** A date and time in the language's words, in `zone`. */
 export const zonedDateTime = (iso: string, lang: Lang, zone?: string) =>
-  new Date(iso).toLocaleString(lang === "zh" ? "zh-CN" : "en", { ...(zone ? { timeZone: zone } : {}), year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, weekday: "short" });
+  new Date(iso).toLocaleString(LOCALE[lang], { ...(zone ? { timeZone: zone } : {}), year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, weekday: "short" });
 
 /**
  * A schedule in plain words: "Every weekday at 09:00 (Asia/Seoul)", "每周一 09:00（Asia/Seoul）",

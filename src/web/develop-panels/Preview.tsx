@@ -11,6 +11,7 @@ import type { PreviewView, ProbeResult } from "../../space/develop/preview.ts";
 import NativePreview from "./NativePreview.tsx";
 import { addPick, setPicks, usePicks } from "./picks.ts";
 import { inDesktop, nativePreview } from "./preview-native.ts";
+import { stored } from "../storage.ts";
 
 /**
  * The Develop page's Preview tab (docs/develop.md#preview): a page in a frame, with an address
@@ -52,12 +53,8 @@ const REASON_KEY: Record<AddressReason, Key> = {
 const at = (id: number) => `/api/develop/sessions/${id}/preview`;
 
 function storedSize(): Size {
-  try {
-    const s = localStorage.getItem(SIZE_KEY);
-    return s === "phone" || s === "tablet" || s === "full" ? s : "full";
-  } catch {
-    return "full";
-  }
+  const s = stored.get(SIZE_KEY);
+  return s === "phone" || s === "tablet" || s === "full" ? s : "full";
 }
 
 export default function PreviewPanel(props: PanelProps) {
@@ -244,11 +241,7 @@ function FramedPreview({ session }: PanelProps) {
   };
   const pickSize = (s: Size) => {
     setSize(s);
-    try {
-      localStorage.setItem(SIZE_KEY, s);
-    } catch {
-      /* private mode */
-    }
+    stored.set(SIZE_KEY, s);
   };
 
   const warning = src ? addressWarning(src, panelOrigin) : null;

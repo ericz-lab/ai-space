@@ -35,7 +35,8 @@ import Pager from "./Pager.tsx";
 import ScreenNav, { PhoneNav, ScreenEdges } from "./ScreenNav.tsx";
 import { BUILTINS, type Builtin, HOME, type Screen, addScreen, entryKey, move, parseKey, pin, removeScreen, seedScreens, unpin } from "./screens.ts";
 import { canonicalItems, groupAgents, groupById, groupOf, preferredMachine } from "./agent-groups.ts";
-import { BUILTIN_ICONS, fmtDuration, getJson, recordOpen, relTime, repoUrl, sendJson, type AgentInfo, type AppInfo, type BuiltinIcons, type InboxSummary, type UsageKind, type UsageRow, type WidgetInfo } from "./api.ts";
+import { BUILTIN_ICONS, getJson, recordOpen, repoUrl, sendJson, type AgentInfo, type AppInfo, type BuiltinIcons, type InboxSummary, type UsageKind, type UsageRow, type WidgetInfo } from "./api.ts";
+import { fmtDuration, relTime } from "./format.ts";
 import { LANGS, type Lang, localized, saveLang, useLang } from "./i18n.ts";
 import { loadVoiceLanguage, saveVoiceLanguage, VOICE_LANGUAGES, type VoiceLanguageSetting } from "./voice.ts";
 import SettingsStatus from "./SettingsStatus.tsx";
@@ -50,6 +51,7 @@ import { type DragProps, HEALTH, STATUS, Tile } from "./Tiles.tsx";
 import { WidgetArea } from "./WidgetArea.tsx";
 import { ConfirmButton, Toast } from "./Controls.tsx";
 import { type Align, type LayoutWrite, applyWrite } from "./widget-layout.ts";
+import { stored } from "./storage.ts";
 
 // Launcher-style panel: App and Agent tiles with hover details, widget cards, a chat window.
 // The page is a row of screens (docs/panel.md#screens): the library with everything on the left,
@@ -204,14 +206,11 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   // The chat opens on the space agent by default; an agent tile switches to that agent.
   const [chatAgent, setChatAgent] = useState<AgentInfo>({ id: "space/assistant", app: "space", name: "assistant", title: "Space Assistant", i18n: { zh: { title: "空间助手" } }, avatar: "/assistant.svg", appIcon: "✨", runtime: "claude" });
   const [prefs, setPrefs] = useState<Prefs>(() => {
-    try {
-      return (JSON.parse(localStorage.getItem("panel-prefs") || "{}") as Prefs) || {};
-    } catch {
-      return {};
-    }
+    const saved = stored.getJson("panel-prefs");
+    return saved && typeof saved === "object" ? (saved as Prefs) : {};
   });
   const savePrefs = (n: Prefs) => {
-    localStorage.setItem("panel-prefs", JSON.stringify(n));
+    stored.setJson("panel-prefs", n);
     return n;
   };
   const togglePref = (k: "noPop" | "noPet" | "noWidget") => setPrefs((p) => savePrefs({ ...p, [k]: !p[k] }));

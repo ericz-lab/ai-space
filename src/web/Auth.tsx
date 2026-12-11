@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJson, sendJson } from "./api.ts";
-import { useLang } from "./i18n.ts";
+import { LOCALE, useLang } from "./i18n.ts";
 import { Dialog } from "./Window.tsx";
 
 /**
@@ -152,7 +152,7 @@ export function AccountSettings() {
     }
     void refresh();
   };
-  const when = (iso: string) => new Date(iso).toLocaleString(lang === "zh" ? "zh-CN" : "en-US", { dateStyle: "medium", timeStyle: "short" });
+  const when = (iso: string) => new Date(iso).toLocaleString(LOCALE[lang], { dateStyle: "medium", timeStyle: "short" });
 
   return (
     <>

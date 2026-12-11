@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { fmtDuration, getJson, relTime, sendJson, untilTime, type BackupInfo, type MachineCell, type PeerInfo, type ServiceInfo, type SpeechCell, type SpeechStatus } from "./api.ts";
+import { getJson, sendJson, type BackupInfo, type MachineCell, type PeerInfo, type ServiceInfo, type SpeechCell, type SpeechStatus } from "./api.ts";
+import { fmtDuration, relTime, untilTime } from "./format.ts";
 import { failureText } from "./call-trace.ts";
 import { localized, useLang } from "./i18n.ts";
 import { LOCALE, type Key } from "./messages.ts";

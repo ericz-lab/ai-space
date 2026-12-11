@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { sendJson, type AppInfo } from "./api.ts";
+import { peerApi, sendJson, type AppInfo } from "./api.ts";
 import { localized, useLang } from "./i18n.ts";
 import { Segmented } from "./Controls.tsx";
 import { Dialog } from "./Window.tsx";
@@ -142,7 +142,7 @@ export function UninstallForm({ app, onClose, onDone }: { app: AppInfo; onClose:
   const { lang, t } = useLang();
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const path = app.peer ? `/api/peers/${encodeURIComponent(app.peer)}/apps/${encodeURIComponent(app.name)}` : `/api/apps/${encodeURIComponent(app.name)}`;
+  const path = peerApi(app.peer, `/apps/${encodeURIComponent(app.name)}`);
   const run = async () => {
     setErr("");
     setBusy(true);

@@ -1,7 +1,7 @@
 import type { GatewayModelChoice, ModelChoice } from "./api.ts";
 import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type AppInfo, getJson, isImgIcon, sendJson } from "./api.ts";
+import { type AppInfo, getJson, isImgIcon, loadPeer, peerApi, sendJson } from "./api.ts";
 import { EmptyState, Loading, Notice } from "./States.tsx";
 import { type Key, type Lang, localized, useLang } from "./i18n.ts";
 
@@ -39,24 +39,12 @@ export function summarize(rows: Row[]): { app: Row | undefined; differ: number }
 
 /** Sets (`value`) or clears (empty) the override of an app, or of one of its tags (`tag` null = the app). */
 export function saveAppModel(app: string, tag: string | null, value: string, peer?: string): Promise<AppRows> {
-  const path = peer ? `/api/peers/${encodeURIComponent(peer)}/apps/${encodeURIComponent(app)}/model` : `/api/panel/apps/${encodeURIComponent(app)}/model`;
+  const path = peer ? peerApi(peer, `/apps/${encodeURIComponent(app)}/model`) : `/api/panel/apps/${encodeURIComponent(app)}/model`;
   return sendJson<AppRows>("PATCH", path, { ...(tag === null ? {} : { tag }), model: value || null });
 }
 
 /** A peer's rows; a peer whose core has no such route (404) is marked old rather than failed. */
-export async function loadPeerModels(peer: string): Promise<PeerModels> {
-  try {
-    const r = await fetch(`/api/peers/${encodeURIComponent(peer)}/model/apps`);
-    if (r.status === 404 && !/^unknown peer/.test(((await r.clone().json().catch(() => ({}))) as { error?: string }).error ?? "")) return { peer, old: true };
-    // An older core answers a path it does not know with its page, not JSON.
-    if (r.ok && !r.headers.get("content-type")?.includes("json")) return { peer, old: true };
-    const d = (await r.json()) as { ok: boolean; error?: string; apps?: AppRows[]; options?: Option[] };
-    if (!d.ok) return { peer, error: d.error || `HTTP ${r.status}` };
-    return { peer, apps: d.apps ?? [], options: d.options ?? [] };
-  } catch (e) {
-    return { peer, error: String((e as Error).message || e) };
-  }
-}
+export const loadPeerModels = (peer: string): Promise<PeerModels> => loadPeer(peer, "/model/apps", (d) => ({ apps: (d.apps ?? []) as AppRows[], options: (d.options ?? []) as Option[] }));
 
 function Ico({ icon }: { icon: string }) {
   const [broken, setBroken] = useState(false);
@@ -233,7 +221,7 @@ export default function AppModels({ selected, onSelect: select }: {
     const keyOf = (app: string) => (peer ? `${peer}/${app}` : app);
     const label = (key: string, app: string) => (labels[key] ? localized(lang, labels[key]).title : app);
     // A peer app the hub's list leaves out (one with the same link as a local app) still has its icon on the peer.
-    const iconOf = (app: string) => labels[keyOf(app)]?.icon || (peer ? `/api/peers/${encodeURIComponent(peer)}/apps/${encodeURIComponent(app)}/icon` : "📦");
+    const iconOf = (app: string) => labels[keyOf(app)]?.icon || (peer ? peerApi(peer, `/apps/${encodeURIComponent(app)}/icon`) : "📦");
     return apps.map((a) => ({ ...a, key: keyOf(a.app), ...(peer ? { peer } : {}), title: label(keyOf(a.app), a.app), icon: iconOf(a.app) })).sort((a, b) => a.title.localeCompare(b.title, lang as Lang));
   };
   const groups = useMemo(() => toGroups(data?.apps ?? []), [data, labels, lang]);

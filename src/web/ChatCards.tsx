@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import type { Card, CardIcon, CardItem, CardItemState, CardStyle, CardTag } from "../space/agents/cards.ts";
 import { type AgentInfo, type AppInfo, isImgIcon } from "./api.ts";
 import { useDirectHref } from "./direct.ts";
-import { type Key, type Lang, localized, useLang, type Vars } from "./i18n.ts";
+import { type Key, type Lang, LOCALE, localized, useLang, type Vars } from "./i18n.ts";
 
 /**
  * The cards under an agent's reply (docs/chat-cards.md): what its tools did this turn, in a narrow
@@ -96,7 +96,7 @@ export function drawnStyle(card: Pick<Card, "kind" | "style" | "items">): CardSt
 export function agendaDate(date: string, lang: Lang, today: Date = new Date()): { key: string; day: number; weekday: string; month?: string; time?: string } {
   const [y, m, d] = date.slice(0, 10).split("-").map(Number) as [number, number, number];
   const at = new Date(Date.UTC(y, m - 1, d));
-  const locale = lang === "zh" ? "zh-CN" : "en";
+  const locale = LOCALE[lang];
   const weekday = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" }).format(at);
   const other = y !== today.getFullYear() || m !== today.getMonth() + 1;
   return { key: date.slice(0, 10), day: d, weekday, ...(other ? { month: new Intl.DateTimeFormat(locale, { month: "short", timeZone: "UTC" }).format(at) } : {}), ...(date.length > 10 ? { time: date.slice(11, 16) } : {}) };
