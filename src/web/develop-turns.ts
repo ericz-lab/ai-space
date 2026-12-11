@@ -89,12 +89,11 @@ export type DevTurn = {
   usage?: TurnUsage;
   costUsd?: number;
   error?: string;
-  // ---- C1 rewind (docs/develop.md#checkpoints-and-rewind)
+  // Rewind (docs/develop.md#checkpoints-and-rewind)
   /** The id of the person's message that started the turn (Claude Code's record), what a rewind names. */
   uuid?: string;
   /** The session's snapshot of the files before this turn, as the transcript route placed it. */
   snapshot?: number;
-  // ---- end C1 rewind
 };
 
 // ------------------------------------------------------------------ the builder
@@ -386,7 +385,7 @@ export class TurnBuilder {
     if (type === "notice" && typeof ev.text === "string") return void this.current(at).steps.push({ kind: "notice", id: `notice:${++this.serial}`, text: ev.text, detail: "" });
   }
 
-  /** C1 rewind: the message's id and the snapshot the transcript route placed on it. */
+  /** Rewind: the message's id and the snapshot the transcript route placed on it. */
   /** A message that started a turn of its own carries that turn's marks; one added to a running turn carries none. */
   private markStarted(turn: DevTurn | null, ev: Rec) {
     if (turn) this.mark(turn, ev);

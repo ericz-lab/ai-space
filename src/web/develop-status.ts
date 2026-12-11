@@ -53,7 +53,7 @@ export function shownLimits(limits: LimitView[]): LimitView[] {
   return [...limits].sort((a, b) => rank(a) - rank(b) || (b.utilization ?? 0) - (a.utilization ?? 0)).slice(0, 3);
 }
 
-// ---- develop/fix-ui: what the page's live region says (docs/develop.md#usage-and-status)
+// What the page's live region says (docs/develop.md#usage-and-status)
 
 /** What a live region says about a change of state; `title` is the session's, empty for an untitled one. */
 export type Announcement = { kind: "ended" | "failed" | "needs"; title: string };
@@ -77,4 +77,3 @@ export function announcements(before: ReadonlyMap<number, SessionView["state"]>,
   }
   return out;
 }
-// ---- end develop/fix-ui

@@ -45,7 +45,7 @@ g.case("sessions show: one session", ["develop", "sessions", "show", "7"], (t) =
 g.case("sessions archive and back", ["develop", "sessions", "archive", "7", "--undo"], (t) => t.scripted.reply({ status: 200, body: { ok: true, session: session() } }));
 g.case("sessions: an unknown verb", ["develop", "sessions", "fork", "7"]);
 
-// C1 rewind (docs/develop.md#checkpoints-and-rewind): a session's restore points from a terminal.
+// Rewind (docs/develop.md#checkpoints-and-rewind): a session's restore points from a terminal.
 const points = [
   { id: "undo:2", kind: "undo", n: 2, at: before(60_000), trigger: "rewind to before turn 2", branch: "refs/heads/try-cart", head: "c1" },
   { id: "turn:3", kind: "turn", n: 3, at: before(600_000), trigger: null, branch: "refs/heads/try-cart", head: "c1" },

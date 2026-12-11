@@ -679,7 +679,7 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         const developer = agent.id === `${SPACE_APP}/${DEVELOPER_AGENT}`;
         let developId: number | undefined;
         let developFork = false;
-        // C1 rewind (docs/develop.md#checkpoints-and-rewind): a rewound conversation forks at an earlier message.
+        // Rewind (docs/develop.md#checkpoints-and-rewind): a rewound conversation forks at an earlier message.
         let resumeAt: string | undefined;
         if (developer) {
           if (!opts.develop) return error(501, "the Developer works on the Develop page, which this Space does not serve");

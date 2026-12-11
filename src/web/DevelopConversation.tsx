@@ -8,7 +8,7 @@ import type { Transcript } from "./develop-transcript/live.ts";
 import { AgentTurn, PersonMessage, useNow, useSummary } from "./develop-transcript/Turn.tsx";
 import { useLang } from "./i18n.ts";
 import { StatusGlyph } from "./OrdersBits.tsx";
-// C1 rewind (docs/develop.md#checkpoints-and-rewind)
+// Rewind (docs/develop.md#checkpoints-and-rewind)
 import type { RewindRecord } from "./develop-rewind-api.ts";
 import { RewindMarker, placeMarkers } from "./DevelopRewind.tsx";
 import { Loading } from "./States.tsx";
@@ -56,7 +56,7 @@ function EndedTurn({ session, error }: { session: SessionView; error: string | n
 
 function TurnView({ turn, onAnswer, onFork, last, onRewind }: { turn: DevTurn; onAnswer?: Answer; onFork?: () => void; last: boolean; onRewind?: (turn: DevTurn) => void }) {
   const { t } = useLang();
-  // C1 rewind: "Rewind to here" on a message of the person's that the record names.
+  // Rewind: "Rewind to here" on a message of the person's that the record names.
   const rewind = onRewind && turn.uuid ? <button type="button" className="develop-copy" title={t("develop.rw.hereHint")} onClick={() => onRewind(turn)}>{t("develop.rw.here")}</button> : null;
   return (
     <>
@@ -86,7 +86,7 @@ export default function DevelopConversation({ session, transcript, runError, que
   onFork?: () => void;
   /** Chat or CLI: the stretches spent in the CLI, marked where they fall among the turns. */
   cliStretches?: Stretch[];
-  /** C1 rewind: the session's rewinds (markers), and "Rewind to here" on a message (absent: not offered, as while a turn runs). */
+  /** Rewind: the session's rewinds (markers), and "Rewind to here" on a message (absent: not offered, as while a turn runs). */
   rewinds?: RewindRecord[];
   onRewind?: (turn: DevTurn) => void;
 }) {

@@ -1392,7 +1392,7 @@ const en = {
   "develop.branch": "Branch",
   "develop.branchAuto": "Named for you when empty",
   "develop.start": "Start session",
-  // ---- develop/fix-ui: the new-session dialog's model, archived sessions, checks by name, a11y
+  // Develop: the new-session dialog's model, archived sessions, checks by name, a11y
   "develop.ns.default": "Default · {model}",
   "develop.ns.kept": "Remembered for this project. The message box can change it later.",
   "develop.ns.more": "More",
@@ -1415,7 +1415,6 @@ const en = {
   "develop.p.sendTicked": "Send {n} ticked to the agent",
   "develop.p.tickHint": "Tick failing checks to send only those.",
   "inbox.reply.allowedSession": "allowed for this session",
-  // ---- end develop/fix-ui
   "develop.pickTitle": "Add a project",
   "develop.pickSub": "A folder on this machine. The picker lists folders only; the agent works only in the folder you add.",
   "develop.path": "Folder",
@@ -1428,7 +1427,7 @@ const en = {
   "develop.panelsOpen": "Show panels",
   "develop.panelsClose": "Hide panels",
   "develop.panelsNone": "Open a session to see its changes, files and terminal.",
-  // --- B3 panels (docs/develop.md#panels)
+  // Develop: panels (docs/develop.md#panels)
   "develop.p.resize": "Panel width: drag, or use the arrow keys; double-click resets it",
   "develop.p.changedBadge": "{n} files changed",
   "develop.p.failingBadge": "checks failing",
@@ -1470,7 +1469,7 @@ const en = {
   "develop.p.termOff": "The terminal is off on this machine",
   "develop.p.termOffHint": "Add this line to the workspace .env on this machine and restart ai-space; a passphrase is optional:",
   "develop.p.termOffMore": "The shell then opens here in the session's folder. Settings › Terminal has the same shells for the whole machine.",
-  // ---- chat or CLI (docs/develop.md#chat-or-cli)
+  // Develop: chat or CLI (docs/develop.md#chat-or-cli)
   "develop.cli.switch": "Use this session as",
   "develop.cli.chat": "Chat",
   "develop.cli.cli": "CLI",
@@ -1491,7 +1490,6 @@ const en = {
   "develop.cli.stretchOpen": "In the CLI since {from}",
   "develop.cli.usageUnknown": "usage unknown",
   "develop.cli.usageWhy": "Turns run in the CLI have no usage row and no snapshot of their own; nothing is estimated.",
-  // ---- end chat or CLI
   "develop.p.termRestart": "New shell",
   "develop.p.noGithub": "not a GitHub repository",
   "develop.p.prWorktree": "worktree · followed on a timer",
@@ -1505,7 +1503,6 @@ const en = {
   "develop.p.sendCommentsHint": "The unresolved review comments as one message to this session",
   "develop.p.sentChecks": "The failing checks went to the session ({n}).",
   "develop.p.sentComments": "The review comments went to the session ({n}).",
-  // --- end B3 panels
   "develop.tab.changes": "Changes",
   "develop.tab.changesSoon": "The session's changes will show here: files, hunks, staging and a commit.",
   "develop.tab.files": "Files",
@@ -1514,7 +1511,7 @@ const en = {
   "develop.tab.terminalSoon": "A shell in the session's folder will open here.",
   "develop.tab.pr": "Pull request",
   "develop.tab.prSoon": "The branch's pull request will show here, with its checks and review comments.",
-  // --- C3 preview (docs/develop.md#preview)
+  // Develop: preview (docs/develop.md#preview)
   "develop.tab.preview": "Preview",
   "develop.preview.phone": "Phone",
   "develop.preview.tablet": "Tablet",
@@ -1556,8 +1553,7 @@ const en = {
   "develop.preview.unknown": "The Space could not ask this page whether it may be embedded; if the box stays blank, open it in a new tab.",
   "develop.preview.frame": "The previewed page",
   "develop.preview.opening": "Asking the page whether it may be shown here…",
-  // --- end C3 preview
-  // --- C3 preview in the desktop client (docs/electron-desktop.md#the-develop-preview)
+  // Develop: preview in the desktop client (docs/electron-desktop.md#the-develop-preview)
   "develop.preview.desktopHint": "In the desktop app this tab shows any page, picks an element on any page and takes pictures of it.",
   "develop.preview.stop": "Stop",
   "develop.preview.browser": "Open in the browser",
@@ -1585,7 +1581,6 @@ const en = {
   "develop.preview.failedWhy": "The browser says {error}.",
   "develop.preview.err.space": "That is the Space's own address: it is not previewed.",
   "develop.preview.err.loopback": "This address is on this computer's loopback, but the Space runs on another machine. Press Enter in the address field to open it here anyway.",
-  // --- end C3 preview in the desktop client
   "develop.state.working": "Working",
   "develop.state.needs-you": "Needs you",
   "develop.state.done": "Done",
@@ -1612,7 +1607,7 @@ const en = {
   "develop.failed": "The last turn failed.",
   "develop.missing": "This session's folder is gone ({path}); it cannot take a turn.",
   "develop.first": "This session works in {path}. Say what to do.",
-  // ---- usage and status (docs/develop.md#usage-and-status)
+  // Develop: usage and status (docs/develop.md#usage-and-status)
   "develop.badge": "{n} need you",
   "develop.search": "Search sessions",
   "develop.searchHits": "Matching sessions",
@@ -1639,12 +1634,11 @@ const en = {
   "develop.notice.goneWhy": "Make it again on branch {branch} to go on, or archive the session.",
   "develop.recreate": "Recreate worktree",
   "develop.worktreeGone": "worktree removed",
-  // ---- end usage and status
   "develop.pick": "Open a session",
   "develop.pickHint": "Pick a session on the left, or start a new one in a project.",
   "develop.welcome": "Work on code here",
   "develop.welcomeHint": "Add a folder of this machine as a project, then start a session on its checkout or on a new worktree.",
-  // ---- Develop composer (part B2) ----
+  // Develop: composer
   "develop.mention.title": "Files",
   "develop.mention.none": "No file or folder matches",
   "develop.mention.loading": "Searching…",
@@ -1692,7 +1686,6 @@ const en = {
   "develop.ring.compact": "Compact now",
   "develop.ring.noCompact": "This runtime reported no compact command.",
   "develop.ring.busy": "Compact when the turn has ended.",
-  // ---- end Develop composer ----
   // Develop: the transcript (docs/develop.md#transcript)
   "develop.t.worked": "Worked for {time}",
   "develop.t.workedNoTime": "Worked",
@@ -1730,7 +1723,7 @@ const en = {
   "develop.t.review": "Review",
   "develop.t.moreFiles": "Show {n} more",
   "develop.t.copy": "Copy",
-  // ---- picked elements in the transcript (docs/develop.md#transcript)
+  // Develop: picked elements in the transcript (docs/develop.md#transcript)
   "develop.picked.one": "1 element picked in the Preview tab",
   "develop.picked.many": "{n} elements picked in the Preview tab",
   "develop.picked.selector": "Selector",
@@ -1741,13 +1734,12 @@ const en = {
   "develop.picked.text": "Text",
   "develop.picked.property": "Property",
   "develop.picked.value": "Value",
-  // ---- end picked elements
   "develop.t.copied": "Copied",
   "develop.t.code": "code",
   "develop.t.fork": "Fork from here",
   "develop.t.forkHint": "A new session that goes on from a copy of this conversation; this one stays as it is",
   "develop.t.forked": "This session is a copy of the conversation above. Your first message goes on from where it ended, in a conversation of its own.",
-  // ---- C1 rewind (docs/develop.md#checkpoints-and-rewind)
+  // Develop: rewind (docs/develop.md#checkpoints-and-rewind)
   "develop.rw.here": "Rewind to here",
   "develop.rw.hereHint": "Go back to before this message: the files, the conversation or both. Undo brings everything back",
   "develop.rw.title": "Rewind to before this message",
@@ -1795,7 +1787,6 @@ const en = {
   "develop.rw.back": "Back",
   "develop.rw.restoreGo": "Restore files",
   "develop.rw.undid": "Undone: everything is as it was before the rewind.",
-  // ---- end C1 rewind
   "develop.t.openFile": "Open file",
   "develop.t.diffOf": "Changes to {path}",
   "develop.t.allLines": "Show all {n} lines",
@@ -3849,7 +3840,7 @@ const zh: Record<Key, string> = {
   "develop.branch": "分支",
   "develop.branchAuto": "留空则自动命名",
   "develop.start": "开始会话",
-  // ---- develop/fix-ui: the new-session dialog's model, archived sessions, checks by name, a11y
+  // Develop: the new-session dialog's model, archived sessions, checks by name, a11y
   "develop.ns.default": "默认 · {model}",
   "develop.ns.kept": "会记住为这个项目的选择，之后可在输入框里更改。",
   "develop.ns.more": "更多",
@@ -3872,7 +3863,6 @@ const zh: Record<Key, string> = {
   "develop.p.sendTicked": "把勾选的 {n} 项发给智能体",
   "develop.p.tickHint": "勾选失败的检查，就只发送勾选的。",
   "inbox.reply.allowedSession": "本会话内都已允许",
-  // ---- end develop/fix-ui
   "develop.pickTitle": "添加项目",
   "develop.pickSub": "本机上的一个文件夹。这里只列文件夹；助手只在你添加的文件夹里干活。",
   "develop.path": "文件夹",
@@ -3885,7 +3875,7 @@ const zh: Record<Key, string> = {
   "develop.panelsOpen": "显示面板",
   "develop.panelsClose": "隐藏面板",
   "develop.panelsNone": "打开一个会话，查看它的改动、文件和终端。",
-  // --- B3 panels (docs/develop.md#panels)
+  // Develop: panels (docs/develop.md#panels)
   "develop.p.resize": "面板宽度：拖动或用方向键调整，双击恢复",
   "develop.p.changedBadge": "{n} 个文件有改动",
   "develop.p.failingBadge": "检查未通过",
@@ -3927,7 +3917,7 @@ const zh: Record<Key, string> = {
   "develop.p.termOff": "这台机器没有启用终端",
   "develop.p.termOffHint": "在这台机器的工作区 .env 里加上这一行并重启 ai-space；口令可选：",
   "develop.p.termOffMore": "之后终端会在这里打开，位于会话的文件夹。设置 › 终端里是整台机器的终端。",
-  // ---- chat or CLI (docs/develop.md#chat-or-cli)
+  // Develop: chat or CLI (docs/develop.md#chat-or-cli)
   "develop.cli.switch": "以何种方式使用此会话",
   "develop.cli.chat": "对话",
   "develop.cli.cli": "命令行",
@@ -3948,7 +3938,6 @@ const zh: Record<Key, string> = {
   "develop.cli.stretchOpen": "从 {from} 起在命令行中",
   "develop.cli.usageUnknown": "用量未知",
   "develop.cli.usageWhy": "在命令行里运行的轮次没有用量记录，也没有各自的快照；不做估算。",
-  // ---- end chat or CLI
   "develop.p.termRestart": "新开 shell",
   "develop.p.noGithub": "不是 GitHub 仓库",
   "develop.p.prWorktree": "工作树 · 定时跟踪",
@@ -3962,7 +3951,6 @@ const zh: Record<Key, string> = {
   "develop.p.sendCommentsHint": "把未解决的评审意见合成一条消息发给这个会话",
   "develop.p.sentChecks": "已把 {n} 项失败的检查发给会话。",
   "develop.p.sentComments": "已把 {n} 条评审意见发给会话。",
-  // --- end B3 panels
   "develop.tab.changes": "改动",
   "develop.tab.changesSoon": "这里将显示会话的改动：文件、片段、暂存和提交。",
   "develop.tab.files": "文件",
@@ -3971,7 +3959,7 @@ const zh: Record<Key, string> = {
   "develop.tab.terminalSoon": "这里将打开会话文件夹里的终端。",
   "develop.tab.pr": "拉取请求",
   "develop.tab.prSoon": "这里将显示分支的拉取请求、检查和评审意见。",
-  // --- C3 preview (docs/develop.md#preview)
+  // Develop: preview (docs/develop.md#preview)
   "develop.tab.preview": "预览",
   "develop.preview.phone": "手机",
   "develop.preview.tablet": "平板",
@@ -4013,8 +4001,7 @@ const zh: Record<Key, string> = {
   "develop.preview.unknown": "Space 没能问到这个页面是否允许嵌入；如果一直空白，请在新标签页打开。",
   "develop.preview.frame": "预览中的页面",
   "develop.preview.opening": "正在问这个页面能否在这里显示…",
-  // --- end C3 preview
-  // --- C3 preview in the desktop client (docs/electron-desktop.md#the-develop-preview)
+  // Develop: preview in the desktop client (docs/electron-desktop.md#the-develop-preview)
   "develop.preview.desktopHint": "在桌面客户端里，这里能显示任何网页，在任何网页上选元素，也能截图。",
   "develop.preview.stop": "停止",
   "develop.preview.browser": "在浏览器中打开",
@@ -4042,7 +4029,6 @@ const zh: Record<Key, string> = {
   "develop.preview.failedWhy": "浏览器说：{error}。",
   "develop.preview.err.space": "这是空间自己的地址，不做预览。",
   "develop.preview.err.loopback": "这个地址在本机回环上，但空间运行在另一台机器上。在地址栏按回车即可在这里打开。",
-  // --- end C3 preview in the desktop client
   "develop.state.working": "进行中",
   "develop.state.needs-you": "等你处理",
   "develop.state.done": "已完成",
@@ -4069,7 +4055,7 @@ const zh: Record<Key, string> = {
   "develop.failed": "上一轮失败了。",
   "develop.missing": "这个会话的文件夹不在了（{path}），无法继续。",
   "develop.first": "这个会话在 {path} 里干活。说说要做什么。",
-  // ---- usage and status (docs/develop.md#usage-and-status)
+  // Develop: usage and status (docs/develop.md#usage-and-status)
   "develop.badge": "{n} 个在等你",
   "develop.search": "搜索会话",
   "develop.searchHits": "匹配的会话",
@@ -4096,12 +4082,11 @@ const zh: Record<Key, string> = {
   "develop.notice.goneWhy": "在分支 {branch} 上重新创建后可继续，或归档这个会话。",
   "develop.recreate": "重新创建工作树",
   "develop.worktreeGone": "工作树已删除",
-  // ---- end usage and status
   "develop.pick": "打开一个会话",
   "develop.pickHint": "从左边选一个会话，或在项目里新建一个。",
   "develop.welcome": "在这里写代码",
   "develop.welcomeHint": "把本机的一个文件夹添加为项目，然后在主检出或新工作树上开始会话。",
-  // ---- Develop composer (part B2) ----
+  // Develop: composer
   "develop.mention.title": "文件",
   "develop.mention.none": "没有匹配的文件或文件夹",
   "develop.mention.loading": "正在搜索…",
@@ -4149,7 +4134,6 @@ const zh: Record<Key, string> = {
   "develop.ring.compact": "现在压缩",
   "develop.ring.noCompact": "这个运行时没有报告压缩命令。",
   "develop.ring.busy": "等这轮结束后再压缩。",
-  // ---- end Develop composer ----
   // 开发：对话记录（docs/develop.md#transcript）
   "develop.t.worked": "工作了 {time}",
   "develop.t.workedNoTime": "已完成",
@@ -4187,7 +4171,7 @@ const zh: Record<Key, string> = {
   "develop.t.review": "查看改动",
   "develop.t.moreFiles": "再显示 {n} 个",
   "develop.t.copy": "复制",
-  // ---- picked elements in the transcript (docs/develop.md#transcript)
+  // Develop: picked elements in the transcript (docs/develop.md#transcript)
   "develop.picked.one": "在预览中选取的 1 个元素",
   "develop.picked.many": "在预览中选取的 {n} 个元素",
   "develop.picked.selector": "选择器",
@@ -4198,13 +4182,12 @@ const zh: Record<Key, string> = {
   "develop.picked.text": "文字",
   "develop.picked.property": "属性",
   "develop.picked.value": "值",
-  // ---- end picked elements
   "develop.t.copied": "已复制",
   "develop.t.code": "代码",
   "develop.t.fork": "从这里分叉",
   "develop.t.forkHint": "新开一个会话，从这段对话的副本接着做；这个会话保持不变",
   "develop.t.forked": "这个会话是上面那段对话的副本。你发的第一条消息会从它结束的地方接着做，成为一段独立的对话。",
-  // ---- C1 rewind (docs/develop.md#checkpoints-and-rewind)
+  // Develop: rewind (docs/develop.md#checkpoints-and-rewind)
   "develop.rw.here": "回退到这里",
   "develop.rw.hereHint": "回到这条消息之前：文件、对话或两者。撤销可以全部恢复",
   "develop.rw.title": "回退到这条消息之前",
@@ -4252,7 +4235,6 @@ const zh: Record<Key, string> = {
   "develop.rw.back": "返回",
   "develop.rw.restoreGo": "恢复文件",
   "develop.rw.undid": "已撤销：一切回到回退之前。",
-  // ---- end C1 rewind
   "develop.t.openFile": "打开文件",
   "develop.t.diffOf": "{path} 的改动",
   "develop.t.allLines": "显示全部 {n} 行",

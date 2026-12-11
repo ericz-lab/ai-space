@@ -42,11 +42,10 @@ import { DevelopCli, chatTarget } from "./space/develop/cli.ts";
 import { createDevelopCliRoutes } from "./space/develop/cli-api.ts";
 import { developerSystemPrompt } from "./space/develop/prompt.ts";
 import { sessionEnv } from "./space/terminal/config.ts";
-// --- C3 preview (docs/develop.md#preview)
+// The Develop page's preview (docs/develop.md#preview)
 import { PreviewService } from "./space/develop/preview.ts";
 import { createDevelopPreviewRoutes, createPreviewCheckRoutes } from "./space/develop/preview-api.ts";
 import { manifestFor } from "./space/panel/registry.ts";
-// --- end C3 preview
 import { createDevelopRewindRoutes } from "./space/develop/rewind-api.ts";
 import { RewindService, RewindStore } from "./space/develop/rewind-service.ts";
 import { CommentService, CommentStore, WorktreePrs, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreePrRoutes, createWorktreeRoutes, raceWorktrees } from "./space/worktrees/index.ts";
@@ -895,9 +894,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     turns: developTurnLog,
   });
   // A session made on a new worktree works in the worktree's copy of the project's directory (a project may be a sub-directory of its repository).
-  // --- B3 panels: changes, files and the pull request of a Develop session, and the snapshot before each turn (docs/develop.md#panels).
-  const developPanels = new PanelService({ db: store.db, session: (id) => develop!.session(id), worktree: (id) => worktrees.get(id), prs: { view: (id) => worktreePrs.view(id), refresh: (id) => worktreePrs.refresh(id), /* develop/fix-ui: the checks by name */ refreshChecks: (id) => worktreePrs.refreshChecks(id) } });
-  // --- C3 preview (docs/develop.md#preview): what the Preview tab shows; it carries no page's traffic.
+  // Panels: changes, files and the pull request of a Develop session, and the snapshot before each turn (docs/develop.md#panels).
+  const developPanels = new PanelService({ db: store.db, session: (id) => develop!.session(id), worktree: (id) => worktrees.get(id), prs: { view: (id) => worktreePrs.view(id), refresh: (id) => worktreePrs.refresh(id), /* the checks by name */ refreshChecks: (id) => worktreePrs.refreshChecks(id) } });
+  // Preview (docs/develop.md#preview): what the Preview tab shows; it carries no page's traffic.
   const developPreview = new PreviewService({
     db: store.db,
     session: (id) => develop!.session(id),
@@ -905,9 +904,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     apps: (local) => registry.list().map((e) => { const m = manifestFor(e, local); return { name: m.app, title: m.title ?? m.app, url: m.url }; }),
     spacePorts: () => [config.port],
   });
-  // --- end C3 preview
-  // --- end B3 panels
-  // ---- chat or CLI (docs/develop.md#chat-or-cli): a session opened as its runtime's own CLI in the terminal, and back.
+  // Chat or CLI (docs/develop.md#chat-or-cli): a session opened as its runtime's own CLI in the terminal, and back.
   const developCli = new DevelopCli({
     db: store.db,
     store: developStore,
@@ -924,10 +921,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     index: (sid, messages) => sessionIndex.available && sessionIndex.put("space/developer", sid, messages),
     changed: (id) => developStatus.changed(id, {}),
   });
-  // ---- end chat or CLI
-  // --- C1 rewind: going back to before a turn, in the files and the conversation, and its undo (docs/develop.md#checkpoints-and-rewind).
+  // Rewind: going back to before a turn, in the files and the conversation, and its undo (docs/develop.md#checkpoints-and-rewind).
   const developRewind = new RewindService({ store: developStore, rewinds: new RewindStore(store.db), runs: agentRuns, runtimeKind: (name) => runtimes.get(name)?.kind, turns: developTurnLog });
-  // --- end C1 rewind
   develop = new DevelopService({
     store: developStore,
     hooks: developStatus,
@@ -1030,7 +1025,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   if (config.terminal.enabled && !terminal.backend) console.error("[terminal] enabled, but this runtime has no Bun.Terminal and no python3 on PATH; sessions cannot open");
   // A Develop session's terminal starts in the session's directory, resolved here from its id (docs/terminal.md#working-directory).
   const terminalRoutes = createTerminalRoutes({ service: terminal, name: config.name, hub: peers, developCwd: async (id) => { try { const s = develop!.session(id); return (await develop!.view(s)).missing ? null : s.cwd; } catch { return null; } },
-    // ---- chat or CLI: the session's runtime CLI instead of a shell, made ready by the Develop side
+    // Chat or CLI: the session's runtime CLI instead of a shell, made ready by the Develop side
     developCli: async (id) => { try { const s = develop!.session(id); return (await develop!.view(s)).missing ? { ok: false, status: 404, error: `no Develop session #${id} with a directory on this machine` } : await developCli.start(s); } catch (e) { return { ok: false, status: (e as { status?: number }).status ?? 404, error: (e as Error).message }; } } });
   // This machine's screen, opt-in like the terminal (docs/desktop.md); offered to a hub while enabled here.
   const desktop = new DesktopService({ config: config.desktop, dataDir: ws.data, store: new DesktopStore(store.db), env });
@@ -1207,16 +1202,15 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: `tail -n {lines} {follow} '${join(ws.logs, "space.log").replace(/'/g, `'\\''`)}'` } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
       ["owner", createServiceRoutes({ supervisor, hasService: (app) => { const e = registry.get(app); return e ? Boolean(e.manifest.service) : undefined; }, manifest: (app) => registry.get(app)?.manifest })],
       ["owner", agentRoutes],
-      ["owner", createDevelopRoutes({ service: develop!, callerApp, /* composer (part B2): */ runtimes: () => Object.fromEntries(runtimes.list().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])), status: developStatus,
+      ["owner", createDevelopRoutes({ service: develop!, callerApp, runtimes: () => Object.fromEntries(runtimes.list().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])), status: developStatus,
         // Search in the Developer's sessions only (docs/sessions.md#search), through the agents' route in process.
         search: async (q, limit) => (sessionIndex.available ? sessionIndex.search(q, { agent: "space/developer", limit }) : []), rewind: developRewind })],
       ["owner", createDevelopPanelRoutes({ panels: developPanels, callerApp })],
       ["owner", createDevelopCliRoutes({ cli: developCli, service: develop!, callerApp })],
-      // --- C3 preview: the Preview tab's address, the app the session is the source of, the frame's token and a look at a page's headers;
+      // Preview: the Preview tab's address, the app the session is the source of, the frame's token and a look at a page's headers;
       // and the token check a page in the frame makes, public (docs/develop.md#preview).
       ["owner", createDevelopPreviewRoutes({ preview: developPreview, callerApp, localViewer: isLocalViewer })],
       ["public", createPreviewCheckRoutes(developPreview)],
-      // --- end C3 preview
       ["owner", createDevelopRewindRoutes({ rewind: developRewind, callerApp })],
       // The agents' memory, for Settings › Memory and `space memory` (docs/app-spec.md#memory).
       ["owner", createMemoryRoutes({ ws, registry, builtinShared: Object.entries(BUILTIN_MEMORY).filter(([, m]) => m === "shared").map(([name]) => `${SPACE_APP}/${name}`) })],
@@ -1254,7 +1248,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       "/pages/overlay.js": "public",
       // Probed from another Space's panel before any sign-in and with no access layer in front; it only names this Space.
       "/_space/direct": "public",
-      // C3 preview: a page in the Develop page's frame checks the panel's token; it answers only the origin the token was made for.
+      // Preview: a page in the Develop page's frame checks the panel's token; it answers only the origin the token was made for.
       "/_space/preview/check": "public",
       // Checked by the connection's own token and the remote space's id.
       "/api/connections/channel": "self",

@@ -31,7 +31,7 @@ import { DevelopError } from "./service.ts";
 
 type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 
-/** develop/fix-ui: the failing checks the person ticked to send. */
+/** The failing checks the person ticked to send. */
 const picksDecoder = array(object({ name: string, workflow: optional(string) }));
 type Routes = Record<string, Partial<Record<"GET" | "POST" | "PATCH" | "DELETE", Handler>>>;
 
@@ -162,7 +162,7 @@ export function createDevelopPanelRoutes(opts: DevelopPanelApiOptions): Routes {
       POST: owner(async (req, id) => {
         const b = await body(req);
         if (b.what !== "checks" && b.what !== "comments") return error(400, 'the body must be JSON { what: "checks" | "comments" }');
-        // develop/fix-ui: `checks: [{ name, workflow? }]` sends only those failing checks (the ones ticked).
+        // `checks: [{ name, workflow? }]` sends only those failing checks (the ones ticked).
         let picks: CheckPick[] | undefined;
         if (b.checks !== undefined) {
           if (b.what !== "checks") return error(400, 'checks goes with what: "checks"');

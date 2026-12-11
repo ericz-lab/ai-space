@@ -4,9 +4,8 @@ import ChangesPanel from "./develop-panels/Changes.tsx";
 import FilesPanel from "./develop-panels/Files.tsx";
 import PullRequestPanel from "./develop-panels/PullRequest.tsx";
 import TerminalPanel from "./develop-panels/Terminal.tsx";
-// --- C3 preview (docs/develop.md#preview)
+// Preview (docs/develop.md#preview)
 import PreviewPanel from "./develop-panels/Preview.tsx";
-// --- end C3 preview
 import { type Facts, type Scope, loadFacts } from "./develop-panels/api.ts";
 import { PANEL_WIDTH, clampWidth } from "./develop-panels/rules.ts";
 import { type Key, useLang } from "./i18n.ts";
@@ -21,7 +20,7 @@ import { onTabKeys } from "./Controls.tsx";
  * own functions and the page's send. On a phone the panel is a sheet over the page; on a wide one
  * its width is dragged at its left edge and remembered.
  */
-export type PanelTab = "changes" | "files" | "terminal" | "pr" | /* C3 preview */ "preview";
+export type PanelTab = "changes" | "files" | "terminal" | "pr" | "preview";
 
 /**
  * What the other regions may ask of the panels: the transcript's "Review" button, a tool row's
@@ -80,7 +79,7 @@ const TABS: { id: PanelTab; label: Key; Body: ComponentType<PanelProps> }[] = [
   { id: "files", label: "develop.tab.files", Body: FilesPanel },
   { id: "terminal", label: "develop.tab.terminal", Body: TerminalPanel },
   { id: "pr", label: "develop.tab.pr", Body: PullRequestPanel },
-  // --- C3 preview: a page of the project in a frame, with picking an element for the agent
+  // Preview: a page of the project in a frame, with picking an element for the agent
   { id: "preview", label: "develop.tab.preview", Body: PreviewPanel },
 ];
 
@@ -115,7 +114,7 @@ export default function DevelopPanels({ session, tab, onTab, onClose, request = 
     reloadFacts();
     return pollWhileVisible(reloadFacts, FACTS_MS);
   }, [session?.id]);
-  // A turn that ends changes the files: read again at once (C1 rewind: so does a rewind, which marks the session active).
+  // A turn that ends changes the files: read again at once (so does a rewind, which marks the session active).
   useEffect(() => {
     if (session) reloadFacts();
   }, [session?.state, session?.lastActiveAt]);
@@ -160,7 +159,7 @@ export default function DevelopPanels({ session, tab, onTab, onClose, request = 
     <aside className="develop-panels" aria-label={t("develop.panels")} ref={aside} style={{ "--develop-panels-w": `${clampWidth(width, typeof window === "undefined" ? 1440 : page())}px` } as React.CSSProperties}>
       <div className="dp-resize" role="separator" aria-orientation="vertical" aria-label={t("develop.p.resize")} aria-valuenow={width} aria-valuemin={PANEL_WIDTH.min} aria-valuemax={PANEL_WIDTH.max} tabIndex={0} onPointerDown={drag} onDoubleClick={() => keep(PANEL_WIDTH.initial)} onKeyDown={nudge} />
       <div className="develop-tabs" ref={strip}>
-        {/* develop/fix-ui: the tab list holds the tabs only (the close button stands beside it), labelled, each tab tied to the panel */}
+        {/* The tab list holds the tabs only (the close button stands beside it), labelled, each tab tied to the panel */}
         <div className="develop-tablist" role="tablist" aria-label={t("develop.panels")} onKeyDown={onKey}>
         {TABS.map((x) => (
           <button key={x.id} type="button" role="tab" id={`develop-tab-${x.id}`} aria-controls="develop-tabpanel" data-tab={x.id} aria-selected={x.id === current.id} tabIndex={x.id === current.id ? 0 : -1} className={`develop-tab${x.id === current.id ? " on" : ""}`} onClick={() => onTab(x.id)}>

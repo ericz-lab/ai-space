@@ -537,7 +537,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   // The inbox tile's badge: unread threads, once on load, every minute while visible and when the
   // page is shown or focused again; the inbox window reports every change it makes.
   const [inbox, setInbox] = useState<InboxSummary | null>(null);
-  // ---- usage and status (docs/develop.md#usage-and-status): the Develop tile's badge, the sessions
+  // Usage and status (docs/develop.md#usage-and-status): the Develop tile's badge, the sessions
   // that need the person; read like the inbox's, and again when the Develop window closes.
   const [developWaiting, setDevelopWaiting] = useState(0);
   useEffect(() => {
@@ -554,7 +554,6 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       window.removeEventListener("focus", pull);
     };
   }, [panel === "develop"]);
-  // ---- end usage and status
   useEffect(() => {
     const pull = () => {
       if (!document.hidden)

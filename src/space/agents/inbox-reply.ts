@@ -63,7 +63,7 @@ export function sessionReplyPort(opts: { chat: ChatHandler; runs: RunRegistry })
       if (!waiting(agent, session).some((p) => p.run === run && p.id === request && (!scope || p.scopes?.includes(scope)))) return false;
       return scope ? runs.respond(run, request, decision, answers, scope) : runs.respond(run, request, decision, answers);
     },
-    // develop/fix-ui: "Allow for this session" from the thread, when the request offers it.
+    // "Allow for this session" from the thread, when the request offers it.
     scoped: true,
   };
 }

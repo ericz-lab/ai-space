@@ -132,7 +132,7 @@ export class WorktreePrs {
   }
 
   /**
-   * develop/fix-ui: `refresh`, also answering the head commit's checks one by one, which the row does
+   * `refresh`, also answering the head commit's checks one by one, which the row does
    * not keep (it keeps the counts). For a page that lists them on demand: the timer never reads the list.
    * `checks` is null when the lookup found no pull request or could not look.
    */
