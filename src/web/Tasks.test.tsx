@@ -2,10 +2,13 @@ import { afterEach, expect, test } from "bun:test";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { TaskInfo } from "./api.ts";
-import { TaskAppList, type TaskGroup, counts, loadPeerTasks, modelPath, modelsPath, runsPath } from "./Tasks.tsx";
+import { AppGroupList } from "./AppGroupList.tsx";
+import { type TaskGroup, counts, taskSummary, loadPeerTasks, modelPath, modelsPath, runsPath } from "./Tasks.tsx";
 import { translate } from "./messages.ts";
 
 const t = (key: Parameters<typeof translate>[1], vars?: Record<string, string | number>) => translate("en", key, vars);
+/** The tasks page's list as Tasks draws it. */
+const TaskAppList = (p: { groups: TaskGroup[]; onOpen: (key: string) => void; t: typeof t; heading?: string; note?: string }) => AppGroupList({ ...p, summary: taskSummary(p.t) });
 const task = (app: string, name: string, over: Partial<TaskInfo> = {}, lastStatus?: "ok" | "error"): TaskInfo => ({
   id: `${app}.${name}`, app, name, source: "manifest", orphaned: false, enabled: true, schedule: { kind: "manual" }, target: { kind: "command" }, timeoutMs: 1000, triggers: [], overrides: {},
   state: { consecutiveErrors: 0, ...(lastStatus ? { lastStatus } : {}) },

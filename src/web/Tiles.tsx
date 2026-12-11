@@ -17,8 +17,10 @@ export const HEALTH: Record<string, Key | undefined> = { ok: "status.up", down: 
 
 export type DragProps = Partial<Record<"draggable" | "onDragStart" | "onDragOver" | "onDragEnd" | "data-drop", unknown>> | undefined;
 
+/** An icon: a picture (its fallback when it fails to load, tried again when the icon changes), else the emoji or text itself, else the fallback. */
 export function Icon({ icon, fallback }: { icon: string; fallback: string }) {
   const [broken, setBroken] = useState(false);
+  useEffect(() => setBroken(false), [icon]);
   if (isImgIcon(icon) && !broken) return <img src={icon} alt="" loading="lazy" onError={() => setBroken(true)} />;
   return <>{isImgIcon(icon) ? fallback : icon || fallback}</>;
 }

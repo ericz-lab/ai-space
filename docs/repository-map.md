@@ -940,7 +940,7 @@ The web UI, bundled by Bun's HTML import:
 - `develop-composer/` (the box's parts: `ContextRing.tsx`, `QueueList.tsx`, `VoiceButton.tsx`, `session-report.ts`) and `develop-panels/` (one file per tab: `Changes.tsx`, `Files.tsx`, `Terminal.tsx`, `PullRequest.tsx`, `Preview.tsx` and `NativePreview.tsx`, `Cli.tsx`; `api.ts` their routes, and their rules without React)
 - `Terminal.tsx` (terminal panel: xterm.js over the terminal routes) with `TerminalKeyRow.tsx` and `terminal-keys.ts` (the key row on a phone and its table, kept the same as the iPhone and Android clients')
 - `Auth.tsx` (built-in sign-in card, the signed-out watch, the settings' account rows)
-- `AppModels.tsx` (per-app and per-tag model overrides)
+- `AppModels.tsx` (per-app and per-tag model overrides) with `AppGroupList.tsx` (one machine's apps as lines that open an app's page, the list it shares with `Tasks.tsx`, each giving its own summary)
 - `MachineClis.tsx` (Settings → Models: the agent CLIs on each machine and a link to Settings → Gateway; the shared tier pickers and magpie's row)
 - `GatewaySettings.tsx` (Settings → Gateway: the built-in model gateway's providers, keys, models, test, groups, tiers and runtimes, and magpie) with `GatewayMedia.tsx` (its Speech and Image groups: the providers in order for ASR and TTS, the picture tier, a test picture)
 - `model-choices.tsx` (how every model picker shows a greyed or no longer offered choice)
