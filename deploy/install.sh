@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install (or refresh) ai-space as a background service of this user: a systemd user unit on
-# Linux, a LaunchAgent on a Mac (`space service install`, src/space/service.ts).
+# Linux, a LaunchAgent on a Mac (`space service install`, src/space/services/server.ts).
 # Run from the checkout: bash deploy/install.sh. A release archive runs it through its own
 # install.sh (release/install.sh), with BUN set to the Bun inside the release.
 # Idempotent: creates the workspace, writes the unit, restarts, waits for the health check.

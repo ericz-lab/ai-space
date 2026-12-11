@@ -1,10 +1,10 @@
 import { mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { SPACE_ROOT } from "../space/config.ts";
+import { SPACE_ROOT } from "../space/paths.ts";
 import { RELEASE_MIRROR, RELEASE_REPO, releaseOs, serverArchiveStem } from "../space/release-names.ts";
 import { newerVersion as newer } from "../space/version-compare.ts";
-import { type ReleaseInfo, type ServicePlatform, ServiceError, type ServiceStatus, installedBy, ownedByLocalApp, planUninstall, readRelease, realServiceDeps, releasePrefix, runUninstall, releaseInstaller, serviceInfo, serviceInstall, serviceRemove, serviceRestart, serviceStart, serviceStatus, serviceStop, serviceWorkspace } from "../space/service.ts";
+import { type ReleaseInfo, type ServicePlatform, ServiceError, type ServiceStatus, installedBy, ownedByLocalApp, planUninstall, readRelease, realServiceDeps, releasePrefix, runUninstall, releaseInstaller, serviceInfo, serviceInstall, serviceRemove, serviceRestart, serviceStart, serviceStatus, serviceStop, serviceWorkspace } from "../space/services/server.ts";
 import { noMore, parseArgs } from "./args.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";
 

@@ -7,7 +7,7 @@ import { Systemctl } from "./systemd.ts";
  * The host's service manager as the Space uses it, built once at boot: the supervisor's units of
  * spec-1 apps (docs/supervision.md) and the services of packages that run on their own
  * (docs/app-packages.md#running-on-its-own) are written by the same manager into the same
- * directory, the one `space service` and `space uninstall` read (src/space/service.ts).
+ * directory, the one `space service` and `space uninstall` read (src/space/services/server.ts).
  */
 
 /** Where ai-space's units live: `SPACE_SERVICE_UNITS` when set (tests move it into their temporary home), else the manager's user directory. */

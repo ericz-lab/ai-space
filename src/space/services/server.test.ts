@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SPACE_ROOT } from "./config.ts";
+import { SPACE_ROOT } from "../paths.ts";
 import {
   LOCAL_MANAGED_BY,
   OWNERSHIP_FILE,
@@ -25,11 +25,11 @@ import {
   serviceWorkspace,
   userPathScript,
   workspaceOfUnit,
-} from "./service.ts";
-import { PLIST_HEAD, plistString } from "./services/plist.ts";
-import type { RunResult } from "./services/manager.ts";
-import { expectGolden } from "./testing-golden.ts";
-import { CAN_SYMLINK, WINDOWS } from "./testing.ts";
+} from "./server.ts";
+import { PLIST_HEAD, plistString } from "./plist.ts";
+import type { RunResult } from "./manager.ts";
+import { expectGolden } from "../testing-golden.ts";
+import { CAN_SYMLINK, WINDOWS } from "../testing.ts";
 
 /**
  * ai-space's own background service: what is written for systemd and for launchd, and the

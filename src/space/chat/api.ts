@@ -3,7 +3,7 @@ import { APP_PATTERN, type ModelCall } from "../model/types.ts";
 import { type ChatService, Locked, Refused, type TurnResult } from "./service.ts";
 import { parseScope, parseTitle, parseTurnInput } from "./spec.ts";
 import { MAX_ATTACHMENT_BYTES, type Attachment, type Message, type Thread, type TurnRecord } from "./types.ts";
-import { OPERATOR, Unauthorized, identify } from "../auth.ts";
+import { OPERATOR, Unauthorized, identify } from "../auth/caller.ts";
 import { bodyFields } from "../decode.ts";
 import { error as routeError, json as routeJson, type Handler, type RouteRequest as Req } from "../http.ts";
 

@@ -2,6 +2,8 @@
 
 Status: implemented (`src/space/services/`) for systemd and, on macOS, launchd, with `setup` asking
 the question. Handing the running machines over is the next step; see [Rollout](#rollout).
+ai-space's own background service shares the directory and its managers (`services/server.ts`,
+docs/release.md#the-background-service); it is not an app's service and this page is not about it.
 
 An app's `service` is a long-running process. Somebody has to start it at boot, restart it when it
 crashes, stop it when the app is paused or uninstalled, and say where its log is. Until now that was

@@ -1,4 +1,4 @@
-import { OPERATOR, bearer, identify, isOwner, sameOrigin } from "../auth.ts";
+import { OPERATOR, bearer, identify, isOwner, sameOrigin } from "../auth/caller.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { wantsWebSocket } from "../terminal/api.ts";
 import { type Connect, liveAttachment } from "./live.ts";

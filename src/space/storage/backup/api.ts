@@ -1,6 +1,6 @@
 import type { BackupStore, BackupSummary } from "./store.ts";
 import type { BackupTarget } from "./target.ts";
-import { isOperator } from "../../auth.ts";
+import { isOperator } from "../../auth/caller.ts";
 import { error as routeError, json as routeJson, type Handler } from "../../http.ts";
 
 /**

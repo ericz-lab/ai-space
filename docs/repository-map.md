@@ -158,6 +158,8 @@ The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (
 
 `mutate.ts` (`bun run mutate`: mutation testing, docs/dev/mutation-testing.md) with `mutate/`: `mutators.ts` (the mutation sites of a file on its syntax tree), `typecheck.ts` (whether a mutant still compiles), `graph.ts` (the import graph and the tests that reach a file), `planner.ts` (each file's sample, in a worker thread), `runner.ts` (scratch copies and one `bun test` per mutant), `report.ts` (scores and per-case kill counts), `focus.ts` (the second look at a case that killed nothing), and their tests.
 
+`package-pilot.ts` (`bun run package-pilot <keep checkout>`: repeatable migration evidence for application packages, the keep app's spec-1 checkout packed, installed, upgraded and rolled back in a fresh temporary workspace, `evidence.json`; docs/package-validation.md).
+
 `agents-map.test.ts` keeps AGENTS.md's Repository Map and this file in step with the tree, and AGENTS.md under its size limit. `verify-space.test.ts` imports the verify-space skill's tests so the root `bun test` runs them.
 
 ### skills/
@@ -211,13 +213,13 @@ One directory per service.
 
 `guide.ts` generates the workspace `AGENTS.md` (template with a "This machine" section from `SPACE_NAME`, hostname, user and workspace path, plus the operator's `AGENTS.local.md`, written once) and links `CLAUDE.md` to it, on boot, `init` and each workspace sync, for sessions of any agent tool started by hand there.
 
-`decode.ts` is the decoder kit for data that crosses a trust boundary (request bodies, other machines' answers, files people edit, CLI output): composable decoders that take `unknown`, return typed values and throw a `DecodeError` naming the source and the path; `decode(json, decoder, source)` parses and decodes in one step, `bodyFields` reads a JSON body's fields. Pure, so the panel may import it.
+`decode.ts` is the decoder kit for data that crosses a trust boundary (request bodies, other machines' answers, files people edit, CLI output): composable decoders that take `unknown`, return typed values and throw a `DecodeError` naming the source and the path; `decode(json, decoder, source)` parses and decodes in one step, `bodyFields` reads a JSON body's fields, `isFields` is the one test for a plain mapping the hand-written parsers use. Pure, so the panel may import it.
 
 `http.ts` is how a Space route answers: the route `Handler` type (`RouteRequest`, Bun's request with the path's params) and `json(body, status | { status, pretty, headers })` / `error(status, message)` (`{ ok: false, error }`), compact JSON with `application/json; charset=utf-8` and `cache-control: no-store`; the services' routes answer through it, and an answer that differs on purpose keeps its own helper with a comment saying why.
 
 `testing-gen.ts` is for tests only: a seeded PRNG and `checkSequences`, which runs generated operation sequences against a model and the real code and shrinks a failing one; CI runs fixed seeds, `SPACE_TEST_SEEDS=N` runs seeds 1..N.
 
-`testing-golden.ts` is for tests only: `expectGolden` compares a generated file another program reads with its copy in `__golden__/` beside the test (`__golden__/ai-space.service` and `ai.space.server.plist` here, the unit and LaunchAgent `space service install` writes; `services/__golden__/`, `packages/__golden__/` for the apps' units and LaunchAgents).
+`testing-golden.ts` is for tests only: `expectGolden` compares a generated file another program reads with its copy in `__golden__/` beside the test (`services/__golden__/` for the unit and LaunchAgent `space service install` writes, `ai-space.service` and `ai.space.server.plist`, and for the apps' units and LaunchAgents, with `packages/__golden__/`).
 
 `testing.ts` is for tests only: what they need from the host and Windows gives differently (`removeTemp` for a scratch directory, `CAN_SYMLINK`, `WINDOWS`, `rejection` for a promise that settles on socket traffic, where `expect().rejects` would hang); a test of something Windows does not have skips itself there with a one-line reason.
 
@@ -252,12 +254,14 @@ Chat with agents:
 
 ### src/space/auth/
 
-- built-in sign-in under `SPACE_AUTH=builtin` (docs/auth.md): `index.ts` (what the rest of ai-space imports)
+- who may call the Space API, and the built-in sign-in under `SPACE_AUTH=builtin` (docs/auth.md): `index.ts` (what the rest of ai-space imports of the sign-in)
 - `store.ts` (bun:sqlite: `auth_owner`, `auth_sessions` by token hash)
 - `service.ts` (Argon2id password, init/reset/change, sessions, failed sign-in limits)
 - `gate.ts` (route policies `public`/`self`/`app`/`app-read`/`owner`, `composeRoutes`, `gateRoutes`, the session cookie, device credentials as the owner)
 - `api.ts` (`/api/auth/*`)
 - `operator-token.ts` (`run/operator-token` when no `SPACE_API_TOKEN` is set)
+- `caller.ts` (who may call the Space API, in either mode: bearer parsing, constant-time token comparison, `isOperator`, `identify` (operator, the owner's session marked by the gate, or the app behind its `SPACE_APP_TOKEN`), `sameOrigin`, and `guardBrowserWrites`, which refuses a tokenless write from another site's page across the whole route table (docs/panel.md#trust-boundary); every API module checks tokens through it and imports it directly)
+- `hosts.ts` (which `Host` names the Space API answers (IPs, localhost, `SPACE_PANEL_HOST`, `SPACE_DOMAIN`, `SPACE_ALLOWED_HOSTS`): a request for any other name without a credential is a 421, against DNS rebinding (docs/auth.md#host-names))
 - `passphrase.ts` (`PassphraseGate`, the constant-time passphrase check with its lockout, and `TicketBook`, the one-time socket tickets: one definition for the terminal and the desktop, each with its own numbers) with `passphrase.test.ts`.
 
 The panel's side is `src/web/Auth.tsx`; the CLI's is `src/cli/auth.ts`.
@@ -393,6 +397,12 @@ An app's log through the operator's command template (`SPACE_SERVICE_LOGS`, `jou
 
 Design in `docs/cli.md`.
 
+### src/space/manifest/
+
+An app's `space.yaml` (docs/app-spec.md): `manifest.ts` (the `Manifest` type every service reads, `loadManifest`, and the spec-1 parser: identity, `service:`, `agents:`, `widgets:`, `i18n:`, `tasks:`; each service's own section is parsed by its `spec.ts`, such as `bus/spec.ts`, `checks/spec.ts`, `src/space/deploy/spec.ts`, and a task's schedule and triggers by `scheduler/schedule.ts` and `scheduler/events.ts`) with `manifest.test.ts`.
+
+A spec-2 manifest, a package's, is validated by `packages/manifest.ts`.
+
 ### src/space/mesh/
 
 The private network (docs/mesh.md):
@@ -494,10 +504,10 @@ Application packages:
 - `panel.ts` (browser management and local/remote catalogues) with `catalogue.ts` (another Space's catalogue of shared apps read and checked, the peer scopes it grants, a package's icon as it travels)
 - `release.ts` (a source checkout's `build:` run in a scratch copy and packed into the bundle and source packages)
 - `app-catalog.ts` (the app catalog: reading `catalog.json`, package and source installs and upgrades, owner-confirmed publishers, `/api/app-catalog/*`)
+- `studio.ts` (apps made and changed inside ai-space, docs/app-studio.md: a source in `<workspace>/app-src/<app>/` from the package template, packed and installed or upgraded through the package installer and lifecycle, `/api/studio/*`; `src/cli/studio.ts` is `space app create` and `space app build`)
 - `source-copy.ts` (the editable copy of an installed app's source in `app-src/`, its record of what was copied, and what a new release may replace)
 - `catalog-sources.ts` (`SPACE_APP_CATALOG`)
-- `publishers.ts` with `publishers.json` (the publisher keys ai-space trusts)
-- `pilot.ts` (`bun run package-pilot <keep checkout>`: repeatable migration evidence, the keep app's spec-1 checkout packed, installed, upgraded and rolled back in a fresh temporary workspace, `evidence.json`; docs/package-validation.md).
+- `publishers.ts` with `publishers.json` (the publisher keys ai-space trusts).
 
 Design and implementation boundary in `docs/app-packages.md`; the catalog in `docs/app-catalog.md`.
 
@@ -586,9 +596,8 @@ A hostname for every app without a per-app registration (docs/router.md):
 - `router.ts` (coalesced sync after every registry change, last result)
 - `api.ts` (`GET /api/router`, `POST /api/router/sync`)
 - `direct.ts` (`GET /_space/direct`, docs/router.md#the-direct-origin: the probe a panel page on another Space makes to learn whether an app's direct name reaches this Space from its browser; CORS for allowed origins only)
-- `index.ts` (what the rest of ai-space imports).
-
-The manifest's path form of `url` resolves in `src/space/defaults.ts`.
+- `index.ts` (what the rest of ai-space imports)
+- `app-url.ts` (a manifest's `url` on this machine: the `SPACE_APP_URL_<NAME>` override, a path `url` resolved against `SPACE_DOMAIN` or the service's loopback port, and its loopback form for a viewer here; applied in `src/index.ts` before the panel's registry gets the manifest).
 
 ### src/space/runtimes/
 
@@ -628,7 +637,6 @@ Scheduled and event-driven tasks:
 - `events.ts` (event names, trigger matching, run payload)
 - `store.ts` (bun:sqlite: tasks, runs, events)
 - `targets.ts` (http/command/agent runners)
-- `manifest.ts` (`space.yaml` parsing)
 - `scheduler.ts` (engine: ticks, publish, pending delivery)
 - `api.ts` (HTTP routes).
 
@@ -646,7 +654,14 @@ Design notes in `docs/scheduler.md`.
 - `schtasks.ts` (Windows: ai-space's own service as a Task Scheduler task started at logon, its launcher and `schtasks.exe` with an injectable runner; it supervises no app yet)
 - `supervisor.ts` (reconciles each app's unit with its manifest on every sync, removal, conflicts with the operator's units, hand-over)
 - `api.ts` (`GET`/`POST /api/apps/:app/service`)
+- `server.ts` (ai-space's own background service, not an app's: see below)
 - `testing-systemd.ts` (the in-memory systemd behind `Systemctl` the supervisor tests drive); `supervisor.test.ts` checks the supervisor as a state machine, every world reachable from four starts to a depth of 8, with the contract checked on each step and a way back to running from each.
+
+`server.ts` is ai-space's own background service on this machine, the one place that knows the service manager (docs/release.md#the-background-service): the systemd user unit rendered from `deploy/ai-space.service`, the LaunchAgent `ai.space.server` and on Windows the Task Scheduler task `ai-space`, `serviceInstall`/`Start`/`Stop`/`Restart`/`Remove`/`Status` over `systemd.ts`, `launchd.ts` and `schtasks.ts`, the workspace of the installed unit, `serviceInfo` (`space service info --json`: the unit, whether it runs, its root and `source` release/checkout/unknown, read only; AI Space Desktop decides by it what it may manage), and the plan and run of `space uninstall`.
+
+`deploy/install.sh` calls it; `install`, `remove` and `uninstall` refuse a workspace the retired Local edition's app marked as its own (`installation.json` with `"managedBy": "ai-space-local"`).
+
+`__golden__/` holds the files `server.test.ts` pins (`ai-space.service`, `ai.space.server.plist`) and `launchd.test.ts` pins (`space.demo.plist`).
 
 ### src/space/shortcuts/
 
@@ -768,12 +783,6 @@ The git worktree of a piece of work, made and recorded by the platform (docs/wor
 
 What the Space is doing right now (tasks, model calls, agent turns, terminals, package operations), so an update can wait for a quiet moment instead of cutting the work off: `GET /api/space/activity`, the owner's only.
 
-### src/space/auth.ts
-
-Who may call the Space API: bearer parsing, constant-time token comparison, `isOperator`, `identify` (operator, the owner's session marked by the gate, or the app behind its `SPACE_APP_TOKEN`), `sameOrigin`, and `guardBrowserWrites`, which refuses a tokenless write from another site's page across the whole route table (docs/panel.md#trust-boundary).
-
-Every API module checks tokens through it.
-
 ### src/space/cloudflare.ts
 
 The Cloudflare objects a space needs (tunnel, ingress, DNS, Access, R2 bucket, peer service token) and the `cf` CLI commands that create them, in order; `setup` prints them.
@@ -782,11 +791,11 @@ Inventory in `docs/cloudflare.md`.
 
 ### src/space/config.ts
 
-The workspace `.env` and the environment read into one `Config` (`loadConfig`), plus the openers the entry point and the CLI share (`openStorage`, `openBackups`, `backupTaskDefaults`) and the checkout paths (`SPACE_ROOT`, `SHARED_SKILLS`, `ENTRY`).
+The workspace `.env` and the environment read into one `Config` (`loadConfig`), plus the openers the entry point and the CLI share (`openStorage`, `openBackups`, `backupTaskDefaults`). The checkout paths are `paths.ts`.
 
 ### src/space/defaults.ts
 
-The apps a space comes with (`SPACE_DEFAULT_APPS`: cloned by `init`, their installers run by `install-defaults` once ai-space is up), what `init` writes into a new workspace's `.env` (`newWorkspaceEnv`: no default apps, the package gateway's port; docs/install.md#a-new-workspace) and the per-machine `SPACE_APP_URL_<NAME>` override of a manifest's `url`.
+The apps a space comes with (`SPACE_DEFAULT_APPS`: cloned by `init`, their installers run by `install-defaults` once ai-space is up) and what `init` writes into a new workspace's `.env` (`newWorkspaceEnv`: no default apps, the package gateway's port; docs/install.md#a-new-workspace). The per-machine `SPACE_APP_URL_<NAME>` override of a manifest's `url` is `router/app-url.ts`.
 
 ### src/space/env-file.ts
 
@@ -800,13 +809,11 @@ Loopback ports nothing listens on: `freePort` (one the system picks) for a packa
 
 File operations whose guarantees differ by host: moving a staged directory to a destination that must be absent (`renameToAbsent`), making a directory's entries durable (`syncDirectory`), replacing a file by rename (`replaceFileSync`; Windows refuses while another handle is open, so it is tried again for up to two seconds), writing a file whole through a temporary file beside it on top of that rename, with an exact mode when one is given (`writeFileAtomic`, `writeFileAtomicSync`: runtimes.yaml, gateway.yaml, the workspace `.env`, price caches, agents' memory, W-Pages' objects), whether a file's mode can agree with a recorded executable flag (`executableAgrees`; Windows keeps no such bit), and a leading `~` made the home directory (`expandHome`: `~`, `~/` and the Windows `~\`, never `~name`), the one expansion `SPACE_HOME`, `SPACE_APPS`, a `file://` backup target, the Develop page and the `space` command's path arguments use.
 
+And links in the workspace on a host that may refuse them (`hostLinking`, `linkDirectory`): a directory link is a junction on Windows, and a file link Windows refuses (no Developer Mode) becomes a copy its caller keeps current (`CLAUDE.md` in `guide.ts`).
+
 ### src/space/host-tools.ts
 
 Programs found deliberately on the host: a macOS Command Line Tools stub (`/usr/bin/git`, `python3`, ...) counts as missing and is never started, and the user tool directories (`~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin`, ...) where agent CLIs are installed, which the Server's LaunchAgent puts on the bare PATH launchd gives it; the search path's separator and the spelling of its variable on Windows (`pathOf`, `withPath`); `hostShell`, the POSIX shell every command string runs in (the caller's `sh` or `bash`; on Windows the one Git for Windows ships, or `SPACE_SHELL`).
-
-### src/space/hosts.ts
-
-Which `Host` names the Space API answers (IPs, localhost, `SPACE_PANEL_HOST`, `SPACE_DOMAIN`, `SPACE_ALLOWED_HOSTS`): a request for any other name without a credential is a 421, against DNS rebinding (docs/auth.md#host-names).
 
 ### src/space/identity.ts
 
@@ -816,9 +823,9 @@ Which `Host` names the Space API answers (IPs, localhost, `SPACE_PANEL_HOST`, `S
 
 One service per workspace: `start` holds an exclusive lock on `<workspace>/run/service.lock` (through `bun:ffi`: `flock`, or on Windows a handle opened with no sharing) for its life, and a second one exits saying who holds it (`run/service.json`).
 
-### src/space/links.ts
+### src/space/paths.ts
 
-Links in the workspace on a host that may refuse them: a directory link is a junction on Windows, and a file link Windows refuses (no Developer Mode) becomes a copy its caller keeps current (`CLAUDE.md` in `guide.ts`).
+The checkout's paths (`SPACE_ROOT`, `SHARED_SKILLS`, `ENTRY`), from this file's place in the tree. It imports only `node:path`, so `version.ts` (and through it the release builds), the command line and the services that need a path in the checkout read them without loading what `config.ts` opens.
 
 ### src/space/port.ts
 
@@ -827,12 +834,6 @@ Links in the workspace on a host that may refuse them: a directory link is a jun
 ### src/space/release-names.ts
 
 Where releases are published (`RELEASE_REPO`, `MIRROR_HOST`, `RELEASE_MIRROR`) and what a Server archive is called (`releaseOs`, `serverArchiveStem`, `SERVER_ARCHIVE`): one copy for `release/server.ts`, `manifest.ts`, `mirror.ts` and `space upgrade`, which may not import `release/`. It imports nothing; its test checks that `release/get.sh` and `get.ps1`, which run before Bun is there, keep the same repository and mirror.
-
-### src/space/service.ts
-
-Ai-space's own background service on this machine, the one place that knows the service manager (docs/release.md#the-background-service): the systemd user unit rendered from `deploy/ai-space.service`, the LaunchAgent `ai.space.server` and on Windows the Task Scheduler task `ai-space`, `serviceInstall`/`Start`/`Stop`/`Restart`/`Remove`/`Status` over `services/systemd.ts` and `services/launchd.ts`, the workspace of the installed unit, `serviceInfo` (`space service info --json`: the unit, whether it runs, its root and `source` release/checkout/unknown, read only; AI Space Desktop decides by it what it may manage), and the plan and run of `space uninstall`.
-
-`deploy/install.sh` calls it; `install`, `remove` and `uninstall` refuse a workspace the retired Local edition's app marked as its own (`installation.json` with `"managedBy": "ai-space-local"`).
 
 ### src/space/setup.ts
 
@@ -843,12 +844,6 @@ Procedure in `docs/install.md`.
 ### src/space/space-app.ts
 
 `SPACE_APP` (`space`), the app name ai-space itself acts under and the one place it is defined: the operator's bus caller, the app of its own notifications, model calls, backups and logs, the app of the built-in agents. Reserved for it; a leaf with no imports, so the panel's bundles may read it.
-
-### src/space/studio.ts
-
-Apps made and changed inside ai-space (docs/app-studio.md): a source in `<workspace>/app-src/<app>/` from the package template, packed and installed or upgraded through the package installer and lifecycle, `/api/studio/*`.
-
-`src/cli/studio.ts` is `space app create` and `space app build`.
 
 ### src/space/ui-kit.ts
 

@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 // An app made and changed inside ai-space, against a real service: create from the template,
 // open it through the package gateway, change the source, build, see the new version answer.
 
-const REPO = resolve(import.meta.dir, "..", "..");
+const REPO = resolve(import.meta.dir, "..", "..", "..");
 const TOKEN = "studio-test-token";
 let root = "";
 let base = "";

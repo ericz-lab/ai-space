@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SPACE_ROOT } from "./config.ts";
+import { SPACE_ROOT } from "./paths.ts";
 import { VERSION_COPIES, readRevision, readVersion, setVersion, versionsIn } from "./version.ts";
 
 describe("the version", () => {

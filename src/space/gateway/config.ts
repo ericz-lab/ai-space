@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { GATEWAY_AUTH, GATEWAY_KINDS, GATEWAY_MODEL_PATTERN, GATEWAY_NAME_PATTERN, GATEWAY_TIERS, type GatewayAuth, type GatewayConfig, type GatewayKind, type GatewayProvider, type GatewayTier, type GatewayTiers } from "./types.ts";
+import { isFields } from "../decode.ts";
 
 /**
  * The built-in model gateway's configuration: `<workspace>/gateway.yaml` (docs/model-gateway.md#configuration).
@@ -77,11 +78,11 @@ export function parseGatewayYaml(text: string, env: Record<string, string | unde
   } catch (e) {
     throw new Error(`${GATEWAY_FILE}: invalid YAML: ${(e as Error).message}`);
   }
-  if (!isRecord(doc)) throw new Error(`${GATEWAY_FILE}: must be a mapping`);
+  if (!isFields(doc)) throw new Error(`${GATEWAY_FILE}: must be a mapping`);
   for (const key of Object.keys(doc)) if (key !== "providers" && key !== "groups" && key !== "tiers") throw new Error(`${GATEWAY_FILE}: unknown key "${key}"`);
   // No provider yet (the last one removed in Settings): the gateway is on and answers nothing.
   if (doc.providers === undefined || doc.providers === null) doc.providers = {};
-  if (!isRecord(doc.providers)) throw new Error(`${GATEWAY_FILE}: providers must be a mapping`);
+  if (!isFields(doc.providers)) throw new Error(`${GATEWAY_FILE}: providers must be a mapping`);
 
   const warnings: string[] = [];
   const off: Record<string, string> = {};
@@ -104,7 +105,7 @@ export function parseGatewayYaml(text: string, env: Record<string, string | unde
 function parseProvider(name: string, raw: unknown, env: Record<string, string | undefined>): GatewayProvider {
   const ctx = `${GATEWAY_FILE}: provider ${name}`;
   if (!GATEWAY_NAME_PATTERN.test(name)) throw new Error(`${GATEWAY_FILE}: invalid provider name "${name}" (lowercase letters, digits and -)`);
-  if (!isRecord(raw)) throw new Error(`${ctx} must be a mapping`);
+  if (!isFields(raw)) throw new Error(`${ctx} must be a mapping`);
   for (const key of Object.keys(raw)) if (!["preset", "messages", "openai", "auth", "apiKeyEnv", "models", "disabled", "kinds"].includes(key)) throw new Error(`${ctx} has unknown key "${key}"`);
   const presetName = optionalString(raw.preset, `${ctx}: preset`);
   const preset = presetName === undefined ? undefined : GATEWAY_PRESETS[presetName];
@@ -139,7 +140,7 @@ function parseProvider(name: string, raw: unknown, env: Record<string, string | 
  */
 function parseKinds(raw: unknown, models: string[], ctx: string): Record<string, GatewayKind> | undefined {
   if (raw === undefined || raw === null) return undefined;
-  if (!isRecord(raw)) throw new Error(`${ctx}: kinds must map a model to ${GATEWAY_KINDS.join(", ")}`);
+  if (!isFields(raw)) throw new Error(`${ctx}: kinds must map a model to ${GATEWAY_KINDS.join(", ")}`);
   const out: Record<string, GatewayKind> = {};
   for (const [model, kind] of Object.entries(raw)) {
     if (!models.includes(model)) throw new Error(`${ctx}: kinds names ${model}, which is not in its models`);
@@ -151,7 +152,7 @@ function parseKinds(raw: unknown, models: string[], ctx: string): Record<string,
 
 function parseGroups(raw: unknown, providers: GatewayProvider[]): Record<string, string[]> {
   if (raw === undefined || raw === null) return {};
-  if (!isRecord(raw)) throw new Error(`${GATEWAY_FILE}: groups must map a name to a list of provider/model`);
+  if (!isFields(raw)) throw new Error(`${GATEWAY_FILE}: groups must map a name to a list of provider/model`);
   const out: Record<string, string[]> = {};
   for (const [name, list] of Object.entries(raw)) {
     const ctx = `${GATEWAY_FILE}: group ${name}`;
@@ -188,7 +189,7 @@ export const IMAGE_TIER_IGNORED = `${GATEWAY_FILE}: tiers.image is ignored: the 
  */
 function parseTiers(raw: unknown, providers: GatewayProvider[], groups: Record<string, string[]>, warnings: string[]): GatewayTiers {
   if (raw === undefined || raw === null) return {};
-  if (!isRecord(raw)) throw new Error(`${GATEWAY_FILE}: tiers must map ${GATEWAY_TIERS.join(", ")} to a model or a group`);
+  if (!isFields(raw)) throw new Error(`${GATEWAY_FILE}: tiers must map ${GATEWAY_TIERS.join(", ")} to a model or a group`);
   const out: GatewayTiers = {};
   for (const [tier, value] of Object.entries(raw)) {
     if (!(GATEWAY_TIERS as readonly string[]).includes(tier)) throw new Error(`${GATEWAY_FILE}: tiers has unknown key "${tier}" (${GATEWAY_TIERS.join(", ")})`);
@@ -301,10 +302,6 @@ function baseUrl(v: unknown, ctx: string): string | undefined {
   }
   if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.hostname || u.search || u.hash || u.username || u.password) throw new Error(`${ctx} must be an http(s) URL without a query, fragment or credentials`);
   return s.replace(/\/+$/, "");
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 function optionalString(v: unknown, ctx: string): string | undefined {

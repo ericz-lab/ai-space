@@ -49,7 +49,7 @@ Output that a person or another program reads is pinned whole, in a checked-in f
 After a deliberate change, write them again and read the diff, which is what a user or a machine would see change:
 
 ```bash
-bun run test:golden src/cli src/space/service.test.ts   # or any test files that use them
+bun run test:golden src/cli src/space/services/server.test.ts   # or any test files that use them
 ```
 
 (`SPACE_TEST_UPDATE_GOLDEN=1 bun test <files>`; the variable passes the temporary home's filter, as every `SPACE_TEST_*` does.)

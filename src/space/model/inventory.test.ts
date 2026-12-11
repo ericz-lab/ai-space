@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { markOwner } from "../auth.ts";
+import { markOwner } from "../auth/caller.ts";
 import { parseRuntimesYaml } from "../runtimes/config.ts";
 import { RuntimeRegistry, type OptionAvailability } from "../runtimes/registry.ts";
 import { WINDOWS } from "../testing.ts";

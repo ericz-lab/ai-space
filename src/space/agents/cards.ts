@@ -1,6 +1,7 @@
 import type { TranscriptMessage } from "../runtimes/types.ts";
 import { CARD_LINE_MAX, CARD_LINE_PREFIX, CARDS_PER_REPLY } from "../runtimes/tool-text.ts";
 import type { RunInfo, RunRegistry } from "./runs.ts";
+import { isFields } from "../decode.ts";
 
 /**
  * Chat cards (docs/chat-cards.md): what an app agent's tool did this turn, shown under the reply.
@@ -73,7 +74,6 @@ export type CardItemState = { id: string; status: "active" | "done" | "removed";
 const CAPABILITY_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 const ITEM_STATUSES = ["active", "done", "removed"] as const;
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 /** A one-line text of at most `max` characters, or undefined when absent; `false` when it is not one. */
 const line = (v: unknown, max: number): string | undefined | false => {
   if (v === undefined || v === null) return undefined;
@@ -112,7 +112,7 @@ function parseFields(raw: Record<string, unknown>): CardItemFields | false {
     if (!Array.isArray(raw.tags) || raw.tags.length > MAX_CARD_TAGS) return false;
     const tags: CardTag[] = [];
     for (const t of raw.tags) {
-      if (!isRecord(t)) return false;
+      if (!isFields(t)) return false;
       const text = line(t.text, 24);
       if (!text || (t.tone !== undefined && typeof t.tone !== "string")) return false;
       tags.push({ text, ...((CARD_TONES as readonly unknown[]).includes(t.tone) ? { tone: t.tone as CardTone } : {}) });
@@ -136,7 +136,7 @@ function parseFields(raw: Record<string, unknown>): CardItemFields | false {
 }
 
 function parseItem(raw: unknown): CardItem | null {
-  if (!isRecord(raw)) return null;
+  if (!isFields(raw)) return null;
   const id = typeof raw.id === "number" && Number.isInteger(raw.id) ? String(raw.id) : raw.id;
   if (typeof id !== "string" || !id.trim() || id.length > 100) return null;
   const title = line(raw.title, 300);
@@ -151,7 +151,7 @@ function parseItem(raw: unknown): CardItem | null {
 
 /** A card as the spec allows it, or null: a card that breaks a rule is dropped whole, never repaired. */
 export function parseCard(raw: unknown): Card | null {
-  if (!isRecord(raw) || raw.v !== 1 || !(CARD_KINDS as readonly unknown[]).includes(raw.kind)) return null;
+  if (!isFields(raw) || raw.v !== 1 || !(CARD_KINDS as readonly unknown[]).includes(raw.kind)) return null;
   const kind = raw.kind as CardKind;
   // A style is a name: not a string drops the card, a name this version does not know is left out.
   if (raw.style !== undefined && typeof raw.style !== "string") return null;
@@ -173,7 +173,7 @@ export function parseCard(raw: unknown): Card | null {
   if (raw.state !== undefined && (typeof raw.state !== "string" || !CAPABILITY_RE.test(raw.state))) return null;
   let actions: Card["actions"];
   if (raw.actions !== undefined) {
-    if (!isRecord(raw.actions) || kind !== "receipt") return null;
+    if (!isFields(raw.actions) || kind !== "receipt") return null;
     for (const [name, capability] of Object.entries(raw.actions)) {
       if (typeof capability !== "string" || !CAPABILITY_RE.test(capability)) return null;
       if ((CARD_ACTIONS as readonly string[]).includes(name)) (actions ??= {})[name as CardAction] = capability;
@@ -231,7 +231,7 @@ export function parseItemStates(raw: unknown, resolve: (url: string) => string):
   if (!Array.isArray(raw)) return [];
   const out: CardItemState[] = [];
   for (const r of raw.slice(0, MAX_CARD_ITEMS * 2)) {
-    if (!isRecord(r) || !(ITEM_STATUSES as readonly unknown[]).includes(r.status)) continue;
+    if (!isFields(r) || !(ITEM_STATUSES as readonly unknown[]).includes(r.status)) continue;
     const id = typeof r.id === "number" && Number.isInteger(r.id) ? String(r.id) : r.id;
     if (typeof id !== "string" || !id || id.length > 100) continue;
     const title = line(r.title, 300);
@@ -248,7 +248,7 @@ export function parseItemStates(raw: unknown, resolve: (url: string) => string):
 /** Every text in a tool result's content (a string, or a list of text blocks), each through `fn`. */
 function mapResultText(content: unknown, fn: (text: string) => string): unknown {
   if (typeof content === "string") return fn(content);
-  if (Array.isArray(content)) return content.map((b) => (isRecord(b) && b.type === "text" && typeof b.text === "string" ? { ...b, text: fn(b.text) } : b));
+  if (Array.isArray(content)) return content.map((b) => (isFields(b) && b.type === "text" && typeof b.text === "string" ? { ...b, text: fn(b.text) } : b));
   return content;
 }
 
@@ -256,7 +256,7 @@ function mapResultText(content: unknown, fn: (text: string) => string): unknown 
 function stripDeep(v: unknown): unknown {
   if (typeof v === "string") return v.includes(CARD_LINE_PREFIX) ? extractCards(v).text : v;
   if (Array.isArray(v)) return v.map(stripDeep);
-  if (isRecord(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, stripDeep(x)]));
+  if (isFields(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, stripDeep(x)]));
   return v;
 }
 
@@ -341,16 +341,16 @@ export class CardBook {
     } catch {
       return null;
     }
-    if (!isRecord(ev)) return null;
+    if (!isFields(ev)) return null;
     const found: Card[] = [];
-    const content = isRecord(ev.message) ? ev.message.content : undefined;
+    const content = isFields(ev.message) ? ev.message.content : undefined;
     if (ev.type === "user" && Array.isArray(content)) {
       ev = {
         ...ev,
         message: {
           ...(ev.message as Record<string, unknown>),
           content: content.map((b) => {
-            if (!isRecord(b) || b.type !== "tool_result" || b.is_error === true) return b;
+            if (!isFields(b) || b.type !== "tool_result" || b.is_error === true) return b;
             return {
               ...b,
               content: mapResultText(b.content, (text) => {

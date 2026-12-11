@@ -1,7 +1,7 @@
 import { copyFile, mkdir, readdir, stat, truncate } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Manifest } from "../scheduler/manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 import { type RunResult, type Runner, type Scope, type ServiceManager, type UnitState, type Verb, defaultUnitDir, lastLine, spawnCollect } from "./manager.ts";
 import { PLIST_HEAD, launchLabel, plistString, renderPlist, renderShellEnv } from "./plist.ts";
 

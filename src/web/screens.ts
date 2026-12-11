@@ -35,7 +35,7 @@ export const BUILTIN_PAGES: Record<Builtin, BuiltinPage> = {
   settings: { title: "settings.title", blurb: "settings.blurb", fallback: "⚙️" },
 };
 
-/** The widget sizes a card can take; the server's list is `WIDGET_SIZES` in scheduler/manifest.ts, kept out of the page's bundle. */
+/** The widget sizes a card can take; the server's list is `WIDGET_SIZES` in manifest/manifest.ts, kept out of the page's bundle. */
 export const WIDGET_SIZES = ["1x1", "2x1", "1x2", "2x2"] as const;
 
 export const entryKey = (kind: EntryKind, id: string) => `${kind}:${id}`;

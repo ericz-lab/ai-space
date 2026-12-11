@@ -1,4 +1,4 @@
-import { bearer, markOwner, tokenEquals } from "../auth.ts";
+import { bearer, markOwner, tokenEquals } from "./caller.ts";
 import type { AuthService } from "./service.ts";
 
 /**

@@ -1,4 +1,4 @@
-import type { Manifest, ManifestTask } from "../../scheduler/manifest.ts";
+import type { Manifest, ManifestTask } from "../../manifest/manifest.ts";
 import { scheduleFor } from "./spec.ts";
 import { SPACE_APP } from "../../space-app.ts";
 import { type BackupSpec, DEFAULT_SPEC } from "./types.ts";

@@ -1,16 +1,16 @@
 import { appendFile, cp, mkdir, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { isOperator } from "./auth.ts";
-import { SPACE_ROOT } from "./config.ts";
-import { whichUsable } from "./host-tools.ts";
-import type { PackageInstaller } from "./packages/install.ts";
-import type { PackageLifecycle } from "./packages/lifecycle.ts";
-import { parsePackageManifest } from "./packages/manifest.ts";
-import { buildRelease, readSourceManifest, ReleaseError, SOURCE_EXCLUDE } from "./packages/release.ts";
-import type { PackageStore } from "./packages/store.ts";
-import { newerVersion } from "./version-compare.ts";
-import type { Workspace } from "./workspace.ts";
-import { bodyFields } from "./decode.ts";
+import { isOperator } from "../auth/caller.ts";
+import { SPACE_ROOT } from "../paths.ts";
+import { whichUsable } from "../host-tools.ts";
+import type { PackageInstaller } from "./install.ts";
+import type { PackageLifecycle } from "./lifecycle.ts";
+import { parsePackageManifest } from "./manifest.ts";
+import { buildRelease, readSourceManifest, ReleaseError, SOURCE_EXCLUDE } from "./release.ts";
+import type { PackageStore } from "./store.ts";
+import { newerVersion } from "../version-compare.ts";
+import type { Workspace } from "../workspace.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * Apps made and changed inside ai-space (docs/app-studio.md): no GitHub, no coding tool outside

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Manifest } from "./manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 import { INTERRUPTED, MAX_EVENT_REDELIVERIES, type Runner, Scheduler } from "./scheduler.ts";
 import { Store } from "./store.ts";
 import type { Task } from "./types.ts";

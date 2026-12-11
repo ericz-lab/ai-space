@@ -352,7 +352,7 @@ Afterwards, on the machine:
 ## The background service
 
 One installer serves both systems; what differs is the service manager that keeps ai-space
-running, and that difference lives in one place: `space service` (`src/space/service.ts`), which
+running, and that difference lives in one place: `space service` (`src/space/services/server.ts`), which
 `deploy/install.sh` calls instead of writing a unit itself.
 
 | | Linux | Mac |

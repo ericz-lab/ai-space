@@ -2,18 +2,18 @@ import { readFileSync } from "node:fs";
 import { lstat, mkdir, readdir, readlink, realpath, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, normalize, resolve, sep } from "node:path";
-import { SPACE_ROOT } from "./config.ts";
-import { ENV_FILE, parseEnvText } from "./env-file.ts";
-import { expandHome } from "./host-fs.ts";
-import { userToolDirs } from "./host-tools.ts";
-import { portOf } from "./port.ts";
-import { Launchctl } from "./services/launchd.ts";
-import { hostUnitDir } from "./services/host.ts";
-import { type Runner, type ServiceManager, type UnitState, spawnCollect } from "./services/manager.ts";
-import { plistString } from "./services/plist.ts";
-import { LAUNCHER_HEAD, TASK_NAME, TaskScheduler, renderLauncher, renderTask, taskFileBytes, workspaceOfLauncher } from "./services/schtasks.ts";
-import { Systemctl } from "./services/systemd.ts";
-import { readHolder, workspaceLocked } from "./instance.ts";
+import { SPACE_ROOT } from "../paths.ts";
+import { ENV_FILE, parseEnvText } from "../env-file.ts";
+import { expandHome } from "../host-fs.ts";
+import { userToolDirs } from "../host-tools.ts";
+import { portOf } from "../port.ts";
+import { Launchctl } from "./launchd.ts";
+import { hostUnitDir } from "./host.ts";
+import { type Runner, type ServiceManager, type UnitState, spawnCollect } from "./manager.ts";
+import { plistString } from "./plist.ts";
+import { LAUNCHER_HEAD, TASK_NAME, TaskScheduler, renderLauncher, renderTask, taskFileBytes, workspaceOfLauncher } from "./schtasks.ts";
+import { Systemctl } from "./systemd.ts";
+import { readHolder, workspaceLocked } from "../instance.ts";
 
 /**
  * ai-space's own background service on this machine (docs/release.md#the-background-service): the

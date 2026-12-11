@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { renderLogsCommand } from "../logs/logs.ts";
-import type { Manifest } from "../scheduler/manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 import { Launchctl, parseLstart, parsePrint } from "./launchd.ts";
 import type { RunResult } from "./manager.ts";
 import { LAUNCH_SCRIPT, PLIST_HEAD, renderPlist, renderShellEnv } from "./plist.ts";

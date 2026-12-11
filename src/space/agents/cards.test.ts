@@ -8,7 +8,7 @@ import { AppRegistry } from "../panel/registry.ts";
 import { claudeOnly } from "../runtimes/registry.ts";
 import { clipOutput } from "../runtimes/tool-text.ts";
 import { claudeProjectDir } from "../runtimes/transcripts.ts";
-import { loadManifest } from "../scheduler/manifest.ts";
+import { loadManifest } from "../manifest/manifest.ts";
 import { workspacePaths } from "../workspace.ts";
 import { createAgentRoutes } from "./api.ts";
 import { CARD_ICONS, CARD_STYLES, CARD_TONES, CHANGES_NOTE_PREFIX, extractCards, parseCard, parseItemStates, resolveCard, transcriptCards, withoutChangesNote } from "./cards.ts";

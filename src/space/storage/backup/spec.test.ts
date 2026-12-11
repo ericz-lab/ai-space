@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseManifest } from "../../scheduler/manifest.ts";
+import { parseManifest } from "../../manifest/manifest.ts";
 import { backupMinute, parseBackupSpec, scheduleFor } from "./spec.ts";
 import { DEFAULT_INCLUDE, DEFAULT_KEEP } from "./types.ts";
 

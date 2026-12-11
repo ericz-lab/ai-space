@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SERVER_LABEL, SERVER_UNIT } from "../space/service.ts";
+import { SERVER_LABEL, SERVER_UNIT } from "../space/services/server.ts";
 import { WINDOWS } from "../space/testing.ts";
 import { Printer } from "./output.ts";
 import { DESKTOP_UPGRADES, downloadBases, opener, serverArchiveName, upgradeAt } from "./service.ts";
@@ -12,7 +12,7 @@ import { type Ctx, EXIT, UsageError } from "./types.ts";
 /**
  * `space service`, `upgrade`, `uninstall` and `open` as commands. The workspace and the unit
  * directory are temporary, and nothing here starts, stops or removes a real service: the verbs
- * that would are covered with a fake runner in src/space/service.test.ts.
+ * that would are covered with a fake runner in src/space/services/server.test.ts.
  */
 
 let root = "";

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { lstat, mkdir, mkdtemp, readlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { linkDirectory } from "./links.ts";
+import { linkDirectory } from "./host-fs.ts";
 import { appSkills, collectSkills, describeSkillLinks, linkSkills, listSkills, skillLinkDir } from "./skills.ts";
 
 async function skill(dir: string, name: string): Promise<string> {

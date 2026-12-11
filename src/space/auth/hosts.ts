@@ -1,9 +1,9 @@
-import type { Policy } from "./auth/gate.ts";
+import type { Policy } from "./gate.ts";
 
 /**
  * Which `Host` names the Space API answers (docs/auth.md#host-names).
  *
- * The same-origin check (src/space/auth.ts) compares `Origin` with `Host`, and with no
+ * The same-origin check (src/space/auth/caller.ts) compares `Origin` with `Host`, and with no
  * `SPACE_API_TOKEN` a request without a token is the operator. A page on another site whose
  * name its owner points at 127.0.0.1 (DNS rebinding) passes both: its `Origin` and `Host` are
  * its own name. So a request for a name this space does not know is refused unless it carries

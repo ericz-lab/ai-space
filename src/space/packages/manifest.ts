@@ -1,4 +1,4 @@
-import { manifestFromDocument, type Manifest } from "../scheduler/manifest.ts";
+import { manifestFromDocument, type Manifest } from "../manifest/manifest.ts";
 import { parseStorageSpec } from "../storage/spec.ts";
 import { parseBackupSpec } from "../storage/backup/spec.ts";
 import { parseNotifySpec } from "../notify/spec.ts";

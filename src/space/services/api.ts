@@ -1,4 +1,4 @@
-import type { Manifest } from "../scheduler/manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 import type { Supervisor } from "./supervisor.ts";
 import { SupervisorError } from "./supervisor.ts";
 import { bodyFields } from "../decode.ts";

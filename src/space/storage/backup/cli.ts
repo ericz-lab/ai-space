@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { parsePackageManifest } from "../../packages/manifest.ts";
-import { MANIFEST_FILE, loadManifest } from "../../scheduler/manifest.ts";
+import { MANIFEST_FILE, loadManifest } from "../../manifest/manifest.ts";
 import { runStopCommand } from "../../panel/index.ts";
 import type { Workspace } from "../../workspace.ts";
 import { openDatabase, sqliteUrl } from "../db.ts";

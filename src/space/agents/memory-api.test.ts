@@ -7,7 +7,7 @@ import { removeTemp } from "../testing.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import { LayoutStore } from "../panel/layout.ts";
 import { claudeOnly } from "../runtimes/registry.ts";
-import { loadManifest } from "../scheduler/manifest.ts";
+import { loadManifest } from "../manifest/manifest.ts";
 import { workspacePaths } from "../workspace.ts";
 import { createAgentRoutes } from "./api.ts";
 import { createMemoryRoutes } from "./memory-api.ts";

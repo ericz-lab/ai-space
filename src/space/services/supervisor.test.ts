@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Manifest } from "../scheduler/manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 import { type ApplyResult, type HandoverResult, Supervisor, SupervisorError } from "./supervisor.ts";
 import { Systemctl } from "./systemd.ts";
 import { type FakeUnit, fakeSystemd } from "./testing-systemd.ts";

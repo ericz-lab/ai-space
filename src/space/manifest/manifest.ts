@@ -7,11 +7,10 @@ import { type AppModelSpec, parseAppModelSpec } from "../model/app-models.ts";
 import { type ManifestPet, parsePetSpec } from "../panel/pet-spec.ts";
 import { type AppSpeechSpec, parseAppSpeechSpec } from "../speech/spec.ts";
 import { PERMISSION_MODES, type PermissionMode, RUNTIME_NAME_PATTERN } from "../runtimes/types.ts";
-import { parseTriggers } from "./events.ts";
-import { assertSchedule, parseDuration } from "./schedule.ts";
-
-export { parseTriggers };
-import { assertTaskModel, DEFAULT_TIMEOUT_MS, type EventTrigger, TASK_NOTIFY_EVENTS, type Schedule, type Target, type TaskNotify, type TaskNotifyEvent } from "./types.ts";
+import { parseTriggers } from "../scheduler/events.ts";
+import { assertSchedule, parseDuration } from "../scheduler/schedule.ts";
+import { assertTaskModel, DEFAULT_TIMEOUT_MS, type EventTrigger, TASK_NOTIFY_EVENTS, type Schedule, type Target, type TaskNotify, type TaskNotifyEvent } from "../scheduler/types.ts";
+import { isFields } from "../decode.ts";
 
 /**
  * App manifest (`space.yaml`) parsing.
@@ -174,7 +173,7 @@ export function parseManifest(yaml: string, dir: string): Manifest {
 /** The checks of parseManifest on a document already parsed (a package's components, for one). */
 export function manifestFromDocument(doc: unknown, dir: string): Manifest {
   if (doc === null || doc === undefined) doc = {};
-  if (!isRecord(doc)) throw new Error("manifest must be a mapping");
+  if (!isFields(doc)) throw new Error("manifest must be a mapping");
   for (const key of Object.keys(doc)) if (!TOP_LEVEL_KEYS.includes(key)) throw new Error(`unknown top-level key "${key}"`);
 
   const spec = doc.spec === undefined ? SPEC_VERSION : doc.spec;
@@ -255,7 +254,7 @@ export function manifestFromDocument(doc: unknown, dir: string): Manifest {
 // ---------------------------------------------------------------- top-level sections
 
 function parseService(raw: unknown): ManifestService {
-  if (!isRecord(raw)) throw new Error("service must be a mapping with command / port");
+  if (!isFields(raw)) throw new Error("service must be a mapping with command / port");
   for (const key of Object.keys(raw)) if (!["command", "port", "health", "env"].includes(key)) throw new Error(`service has unknown key "${key}"`);
   if (typeof raw.command !== "string" || !raw.command.trim()) throw new Error("service.command must be a string");
   const port = raw.port;
@@ -271,23 +270,23 @@ function parseService(raw: unknown): ManifestService {
  * widgets', checks' and pets' text. Only declared names may be translated, so a rename cannot leave a stale entry.
  */
 function parseI18n(raw: unknown, agents: ManifestAgent[], widgets: ManifestWidget[], checks: ManifestCheck[], pets: ManifestPet[]): ManifestI18n | undefined {
-  if (!isRecord(raw)) throw new Error("i18n must map language tags to mappings");
+  if (!isFields(raw)) throw new Error("i18n must map language tags to mappings");
   const out: ManifestI18n = {};
   for (const [lang, entry] of Object.entries(raw)) {
     if (!LANG_TAG_RE.test(lang)) throw new Error(`i18n: "${lang}" is not a language tag (like zh, zh-Hant, pt-BR)`);
     const ctx = `i18n.${lang}`;
-    if (!isRecord(entry)) throw new Error(`${ctx} must be a mapping`);
+    if (!isFields(entry)) throw new Error(`${ctx} must be a mapping`);
     for (const key of Object.keys(entry)) if (!["title", "description", "agents", "widgets", "checks", "pets"].includes(key)) throw new Error(`${ctx} has unknown key "${key}"`);
     const text = parseI18nText(entry, ctx, true);
     const byName = <T extends { name: string }>(section: "agents" | "widgets" | "checks" | "pets", items: T[], withDescription: boolean) => {
       if (entry[section] === undefined) return undefined;
       const rawMap = entry[section];
-      if (!isRecord(rawMap)) throw new Error(`${ctx}.${section} must map names to mappings`);
+      if (!isFields(rawMap)) throw new Error(`${ctx}.${section} must map names to mappings`);
       const map: Record<string, I18nText> = {};
       for (const [name, t] of Object.entries(rawMap)) {
         if (!items.some((it) => it.name === name)) throw new Error(`${ctx}.${section}: no ${section.slice(0, -1)} named "${name}"`);
         const where = `${ctx}.${section}.${name}`;
-        if (!isRecord(t)) throw new Error(`${where} must be a mapping`);
+        if (!isFields(t)) throw new Error(`${where} must be a mapping`);
         for (const key of Object.keys(t)) if (!(withDescription ? ["title", "description"] : ["title"]).includes(key)) throw new Error(`${where} has unknown key "${key}"`);
         const parsed = parseI18nText(t, where, withDescription);
         if (Object.keys(parsed).length) map[name] = parsed;
@@ -332,7 +331,7 @@ function parseRuntimeName(v: unknown, ctx: string): string {
 }
 
 function parseAgent(raw: unknown, where: string): ManifestAgent {
-  if (!isRecord(raw)) throw new Error(`${where} must be a mapping`);
+  if (!isFields(raw)) throw new Error(`${where} must be a mapping`);
   const keys = ["name", "title", "description", "avatar", "runtime", "model", "prompt", "cwd", "tools", "skills", "memory"];
   for (const key of Object.keys(raw)) if (!keys.includes(key)) throw new Error(`${where} has unknown key "${key}"`);
   const name = typeof raw.name === "string" ? raw.name.trim() : "";
@@ -367,7 +366,7 @@ function parseAgent(raw: unknown, where: string): ManifestAgent {
 const MIN_REFRESH_MS = 15_000;
 
 function parseWidget(raw: unknown, where: string): ManifestWidget {
-  if (!isRecord(raw)) throw new Error(`${where} must be a mapping`);
+  if (!isFields(raw)) throw new Error(`${where} must be a mapping`);
   const keys = ["name", "title", "kind", "source", "link", "size", "refresh"];
   for (const key of Object.keys(raw)) if (!keys.includes(key)) throw new Error(`${where} has unknown key "${key}"`);
   const name = typeof raw.name === "string" ? raw.name.trim() : "";
@@ -391,7 +390,7 @@ function parseWidget(raw: unknown, where: string): ManifestWidget {
 
 function parseTask(raw: unknown, index: number): ManifestTask {
   const where = `tasks[${index}]`;
-  if (!isRecord(raw)) throw new Error(`${where} must be a mapping`);
+  if (!isFields(raw)) throw new Error(`${where} must be a mapping`);
   const name = typeof raw.name === "string" ? raw.name.trim() : "";
   if (!NAME_RE.test(name)) throw new Error(`${where}: invalid or missing name`);
   const ctx = `task "${name}"`;
@@ -418,7 +417,7 @@ function parseTask(raw: unknown, index: number): ManifestTask {
  */
 export function parseTaskNotify(raw: unknown, ctx: string): TaskNotify {
   if (raw === true) return { when: ["error"] };
-  if (!isRecord(raw)) throw new Error(`${ctx}: notify must be a mapping with when / channel`);
+  if (!isFields(raw)) throw new Error(`${ctx}: notify must be a mapping with when / channel`);
   for (const key of Object.keys(raw)) if (key !== "when" && key !== "channel") throw new Error(`${ctx}: notify has unknown key "${key}"`);
   const when = raw.when === undefined ? ["error"] : Array.isArray(raw.when) ? raw.when : [raw.when];
   if (when.length === 0) throw new Error(`${ctx}: notify.when must name at least one of ${TASK_NOTIFY_EVENTS.join(", ")}`);
@@ -449,7 +448,7 @@ function parseSchedule(raw: Record<string, unknown>, ctx: string, hasTriggers: b
 }
 
 function parseTarget(run: unknown, ctx: string): Target {
-  if (!isRecord(run)) throw new Error(`${ctx}: run must be a mapping with http / command / agent`);
+  if (!isFields(run)) throw new Error(`${ctx}: run must be a mapping with http / command / agent`);
   const kinds = ["http", "command", "agent"].filter((k) => run[k] !== undefined);
   if (kinds.length !== 1) throw new Error(`${ctx}: run must declare exactly one of http / command / agent`);
 
@@ -462,7 +461,7 @@ function parseTarget(run: unknown, ctx: string): Target {
 
   if (run.http !== undefined) {
     const h = run.http;
-    if (!isRecord(h) || typeof h.url !== "string") throw new Error(`${ctx}: run.http needs a url`);
+    if (!isFields(h) || typeof h.url !== "string") throw new Error(`${ctx}: run.http needs a url`);
     const method = String(h.method ?? "POST").toUpperCase();
     if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method)) throw new Error(`${ctx}: unsupported method ${method}`);
     if (h.headers !== undefined && !isStringMap(h.headers)) throw new Error(`${ctx}: run.http.headers must map strings to strings`);
@@ -476,7 +475,7 @@ function parseTarget(run: unknown, ctx: string): Target {
   }
 
   const a = run.agent;
-  if (!isRecord(a) || typeof a.prompt !== "string") throw new Error(`${ctx}: run.agent needs a prompt path`);
+  if (!isFields(a) || typeof a.prompt !== "string") throw new Error(`${ctx}: run.agent needs a prompt path`);
   const runtime = parseRuntimeName(a.runtime, `${ctx}: run.agent.runtime`);
   if (a.model !== undefined && typeof a.model !== "string") throw new Error(`${ctx}: run.agent.model must be a string`);
   const permissionMode = parsePermissionMode(a.permissionMode, `${ctx}: run.agent.permissionMode`);
@@ -506,11 +505,6 @@ function stringList(v: unknown, what: string): string[] {
   return v.map((x: string) => x.trim());
 }
 
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
 function isStringMap(v: unknown): v is Record<string, string> {
-  return isRecord(v) && Object.values(v).every((x) => typeof x === "string");
+  return isFields(v) && Object.values(v).every((x) => typeof x === "string");
 }

@@ -1,6 +1,6 @@
 import type { Server } from "bun";
 import { randomBytes } from "node:crypto";
-import { isOperator } from "../auth.ts";
+import { isOperator } from "../auth/caller.ts";
 import { terminalWebSocket } from "../terminal/api.ts";
 import type { WsData } from "../terminal/service.ts";
 import { array, boolean, decodeValue, type Fields, fieldsOrNull, lenient, mapping, object, string, text } from "../decode.ts";

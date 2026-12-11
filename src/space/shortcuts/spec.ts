@@ -1,5 +1,6 @@
 import { validatePatterns } from "./pattern.ts";
 import { type ActionI18n, type ActionInput, type ActionOption, type ActionSpec, type Effect, INPUT_TYPES, type InputType, PERIODS, RELATIVE_DATES, RESULT_KINDS, type ResultKind, TEMPLATES, TEMPLATE_RESULTS, type Template } from "./types.ts";
+import { isFields } from "../decode.ts";
 
 /**
  * The `action:` block of a capability (docs/shortcuts.md#app-actions): the opt-in that puts the
@@ -34,7 +35,7 @@ const LANG_RE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function parseActionSpec(raw: unknown, ctx: string): ActionSpec {
-  if (!isRecord(raw)) throw new Error(`${ctx} must be a mapping with title / effect / result / inputs`);
+  if (!isFields(raw)) throw new Error(`${ctx} must be a mapping with title / effect / result / inputs`);
   for (const key of Object.keys(raw)) if (!ACTION_KEYS.includes(key)) throw new Error(`${ctx} has unknown key "${key}"`);
   const title = requiredString(raw.title, `${ctx}.title`);
   const description = optionalString(raw.description, `${ctx}.description`);
@@ -77,7 +78,7 @@ function parseInputs(raw: unknown, ctx: string): ActionInput[] {
   let queries = 0;
   const out = raw.map((item, i) => {
     const where = `${ctx}[${i}]`;
-    if (!isRecord(item)) throw new Error(`${where} must be a mapping with name / type / label`);
+    if (!isFields(item)) throw new Error(`${where} must be a mapping with name / type / label`);
     for (const key of Object.keys(item)) if (!INPUT_KEYS.includes(key)) throw new Error(`${where} has unknown key "${key}"`);
     const name = requiredString(item.name, `${where}.name`);
     if (!NAME_RE.test(name) || ["timezone", "now", "idempotencyKey"].includes(name)) throw new Error(`${where}.name "${name}" is not an input name (a letter, then letters, digits, underscores; not timezone, now or idempotencyKey)`);
@@ -98,7 +99,7 @@ function parseInputs(raw: unknown, ctx: string): ActionInput[] {
       if (!Array.isArray(item.options) || !item.options.length) throw new Error(`${where}.options must list the choices`);
       options = item.options.map((o, j) => {
         if (typeof o === "string" && o.trim()) return { value: o.trim(), label: o.trim() };
-        if (isRecord(o) && typeof o.value === "string" && o.value.trim()) return { value: o.value.trim(), label: optionalString(o.label, `${where}.options[${j}].label`) ?? o.value.trim() };
+        if (isFields(o) && typeof o.value === "string" && o.value.trim()) return { value: o.value.trim(), label: optionalString(o.label, `${where}.options[${j}].label`) ?? o.value.trim() };
         throw new Error(`${where}.options[${j}] must be a value or { value, label }`);
       });
     } else if (item.options !== undefined) throw new Error(`${where}.options apply to a choice`);
@@ -148,12 +149,12 @@ function checkDefault(input: ActionInput, d: string | number): string | undefine
 }
 
 function parseI18n(raw: unknown, inputs: ActionInput[], ctx: string): ActionI18n {
-  if (!isRecord(raw)) throw new Error(`${ctx} must map language tags to mappings`);
+  if (!isFields(raw)) throw new Error(`${ctx} must map language tags to mappings`);
   const out: ActionI18n = {};
   for (const [lang, v] of Object.entries(raw)) {
     const where = `${ctx}.${lang}`;
     if (!LANG_RE.test(lang)) throw new Error(`${ctx}: "${lang}" is not a language tag`);
-    if (!isRecord(v)) throw new Error(`${where} must be a mapping`);
+    if (!isFields(v)) throw new Error(`${where} must be a mapping`);
     for (const key of Object.keys(v)) if (!["title", "description", "keywords", "inputs", "options"].includes(key)) throw new Error(`${where} has unknown key "${key}"`);
     const t: ActionI18n[string] = {};
     const title = optionalString(v.title, `${where}.title`);
@@ -162,7 +163,7 @@ function parseI18n(raw: unknown, inputs: ActionInput[], ctx: string): ActionI18n
     if (description) t.description = description;
     if (v.keywords !== undefined) t.keywords = stringList(v.keywords, `${where}.keywords`);
     if (v.inputs !== undefined) {
-      if (!isRecord(v.inputs)) throw new Error(`${where}.inputs must map input names to labels`);
+      if (!isFields(v.inputs)) throw new Error(`${where}.inputs must map input names to labels`);
       t.inputs = {};
       for (const [name, label] of Object.entries(v.inputs)) {
         if (!inputs.some((i) => i.name === name)) throw new Error(`${where}.inputs: no input "${name}"`);
@@ -170,7 +171,7 @@ function parseI18n(raw: unknown, inputs: ActionInput[], ctx: string): ActionI18n
       }
     }
     if (v.options !== undefined) {
-      if (!isRecord(v.options)) throw new Error(`${where}.options must map choice values to labels`);
+      if (!isFields(v.options)) throw new Error(`${where}.options must map choice values to labels`);
       t.options = {};
       for (const [value, label] of Object.entries(v.options)) t.options[value] = requiredString(label, `${where}.options.${value}`);
     }
@@ -195,9 +196,5 @@ function optionalString(v: unknown, what: string): string | undefined {
   if (v === undefined || v === null) return undefined;
   if (typeof v !== "string" || !v.trim()) throw new Error(`${what} must be a non-empty string`);
   return v.trim();
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
