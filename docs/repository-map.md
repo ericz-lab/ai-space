@@ -12,7 +12,7 @@ Shared development launch configuration; local worktrees remain ignored.
 
 ### .claude/skills/verify-space/
 
-The `verify-space` skill for proving a panel change: `control-space.ts` (`bun run control-space`: an isolated Server and headless Chrome, driven like a user, with screenshots and console and network evidence), `SKILL.md`, and `features/` (a card per panel area: how a person reaches it and the drive commands, run live).
+The `verify-space` skill for proving a panel change: `control-space.ts` (`bun run control-space`: an isolated Server and headless Chrome, driven like a user, with screenshots and console and network evidence), `SKILL.md`, `features/` (a card per panel area: how a person reaches it and the drive commands, run live), and `e2e/`, the panel's base-feature regression suite (`bun run e2e`, [testing.md](testing.md#panel-regression-suite)): `cases.yaml` (the case list), `cases.ts` (its shape and checks, `cases.test.ts`) and `run.ts` (one throwaway Server with the stand-in Claude runtime and one Chrome, or the Electron client, driven over the DevTools protocol, cases in parallel browser contexts, a report with screenshots of failures).
 
 ### .githooks/
 

@@ -100,6 +100,10 @@ bun run control-space down                 # add --session <name> for others
 - `control-space.test.ts` - `bun test ./.claude/skills/verify-space/` (the test preload gives it a temporary home); add `CONTROL_SPACE_E2E=1` for the real up/doctor/type/down run.
 - State lives in `<tmp>/control-space/<session>.json` (`CONTROL_SPACE_DIR` moves it).
 
+## Regression suite
+
+`bun run e2e` runs the panel's base-feature case list (`e2e/cases.yaml`) in one go: its own throwaway Server with the stand-in Claude runtime (a chat answers `echo: <text>`, no model, no cost) and one headless Chrome, cases in parallel browser contexts, about 8 s in all, a report with a screenshot of each failure. Run it after a larger change, before the targeted proof above; [docs/testing.md](../../../docs/testing.md#panel-regression-suite) has the step vocabulary and how to add a case.
+
 ## Feature map
 
 `features/README.md` beside this file lists the panel's features, how a user reaches each and the end state that proves it; walk it for a broad regression sweep.
