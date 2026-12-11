@@ -1,4 +1,5 @@
 import { parseDuration } from "../scheduler/schedule.ts";
+import { isFields } from "../decode.ts";
 
 /**
  * The `checks:` section of space.yaml: what an app declares a space's operator should inspect each
@@ -47,7 +48,7 @@ export function parseChecksSpec(raw: unknown, ctx = "checks"): ManifestCheck[] {
   const seen = new Set<string>();
   return raw.map((item, i) => {
     const where = `${ctx}[${i}]`;
-    if (!isRecord(item)) throw new Error(`${where} must be a mapping with name / http / done`);
+    if (!isFields(item)) throw new Error(`${where} must be a mapping with name / http / done`);
     for (const key of Object.keys(item)) if (!KEYS.includes(key)) throw new Error(`${where} has unknown key "${key}"`);
     const name = typeof item.name === "string" ? item.name.trim() : "";
     if (!NAME_RE.test(name)) throw new Error(`${where}: name must be letters, digits, '.', '_' or '-'`);
@@ -55,7 +56,7 @@ export function parseChecksSpec(raw: unknown, ctx = "checks"): ManifestCheck[] {
     seen.add(name);
     const title = optionalString(item.title, `${where}.title`);
     const description = optionalString(item.description, `${where}.description`);
-    if (!isRecord(item.http)) throw new Error(`${where}.http must be a mapping with path`);
+    if (!isFields(item.http)) throw new Error(`${where}.http must be a mapping with path`);
     for (const key of Object.keys(item.http)) if (key !== "path") throw new Error(`${where}.http has unknown key "${key}" (checks are GET on the app's service)`);
     const path = typeof item.http.path === "string" ? item.http.path.trim() : "";
     if (!path.startsWith("/") || path.startsWith("//") || path.length > 500) throw new Error(`${where}.http.path must start with / (a path on the app's service)`);
@@ -87,7 +88,7 @@ function parseAssertions(raw: unknown, ctx: string): CheckAssertion[] {
   if (raw.length > MAX_ASSERTIONS) throw new Error(`${ctx}: at most ${MAX_ASSERTIONS} assertions`);
   return raw.map((a, i) => {
     const where = `${ctx}[${i}]`;
-    if (!isRecord(a)) throw new Error(`${where} must be a mapping such as { path: $.done, eq: true }`);
+    if (!isFields(a)) throw new Error(`${where} must be a mapping such as { path: $.done, eq: true }`);
     const path = typeof a.path === "string" ? a.path.trim() : "";
     if (!PATH_RE.test(path) || path.length > 200) throw new Error(`${where}.path must be a field path such as $.latest.status or $.items[0].count`);
     const ops = Object.keys(a).filter((k) => k !== "path");
@@ -129,6 +130,3 @@ function optionalString(v: unknown, ctx: string): string | undefined {
   return v.trim();
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}

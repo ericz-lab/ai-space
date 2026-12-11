@@ -1,3 +1,5 @@
+import { isFields } from "../decode.ts";
+
 /**
  * Widget blocks (docs/app-spec.md#blocks-a-state-card-instead-of-a-list): the structured values an
  * `items` widget may send next to its list. Only the contract's fields pass, with their types
@@ -46,14 +48,13 @@ const TONES = new Set<string>(["positive", "negative", "warning", "neutral"]);
 const FORMATS = new Set<string>(["number", "compact", "currency", "percent"]);
 
 type Raw = Record<string, unknown>;
-const isObj = (v: unknown): v is Raw => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 /** A number, or `null` for a value the app could not obtain; undefined when it is neither. */
 const numOrNull = (v: unknown): number | null | undefined => (v === null ? null : num(v));
 
 function text(v: unknown): BlockText | undefined {
   if (typeof v === "string") return v.trim() ? v.slice(0, MAX_TEXT) : undefined;
-  if (!isObj(v)) return undefined;
+  if (!isFields(v)) return undefined;
   const out: Record<string, string> = {};
   for (const [k, s] of Object.entries(v)) if (/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/.test(k) && typeof s === "string" && s.trim()) out[k] = s.slice(0, MAX_TEXT);
   return Object.keys(out).length ? out : undefined;
@@ -78,7 +79,7 @@ function common(r: Raw): Common | undefined {
 }
 
 function blockAction(v: unknown): BlockAction | undefined {
-  if (!isObj(v) || typeof v.id !== "string" || !ACTION_ID.test(v.id) || (v.kind !== "check" && v.kind !== "button")) return undefined;
+  if (!isFields(v) || typeof v.id !== "string" || !ACTION_ID.test(v.id) || (v.kind !== "check" && v.kind !== "button")) return undefined;
   const label = text(v.label);
   if (!label) return undefined;
   return opt({ id: v.id, kind: v.kind as BlockAction["kind"], label, confirm: text(v.confirm) });
@@ -97,7 +98,7 @@ function numeric(r: Raw): Numeric {
 const isoish = (v: unknown): v is string => typeof v === "string" && v.length <= 40 && !Number.isNaN(Date.parse(v));
 
 export function sanitizeBlock(r: unknown): WidgetBlock | undefined {
-  if (!isObj(r)) return undefined;
+  if (!isFields(r)) return undefined;
   const c = common(r);
   if (!c) return undefined;
   switch (r.type) {
@@ -105,7 +106,7 @@ export function sanitizeBlock(r: unknown): WidgetBlock | undefined {
       const value = numOrNull(r.value);
       if (value === undefined) return undefined;
       let delta: MetricBlock["delta"];
-      if (isObj(r.delta) && num(r.delta.value) !== undefined) {
+      if (isFields(r.delta) && num(r.delta.value) !== undefined) {
         const d = r.delta;
         delta = opt({ value: num(d.value) as number, ...numeric(d), label: text(d.label), tone: typeof d.tone === "string" && TONES.has(d.tone) ? (d.tone as Tone) : undefined });
       }
@@ -115,7 +116,7 @@ export function sanitizeBlock(r: unknown): WidgetBlock | undefined {
       if (!Array.isArray(r.points)) return undefined;
       const points: TrendBlock["points"] = [];
       for (const p of r.points) {
-        if (!isObj(p) || !isoish(p.t)) continue;
+        if (!isFields(p) || !isoish(p.t)) continue;
         const v = numOrNull(p.v);
         points.push({ t: p.t, v: v === undefined ? null : v });
       }
@@ -135,7 +136,7 @@ export function sanitizeBlock(r: unknown): WidgetBlock | undefined {
       const zones = Array.isArray(r.zones)
         ? r.zones
             .slice(0, MAX_ZONES)
-            .filter((z): z is Raw => isObj(z) && num(z.to) !== undefined && typeof z.tone === "string" && TONES.has(z.tone))
+            .filter((z): z is Raw => isFields(z) && num(z.to) !== undefined && typeof z.tone === "string" && TONES.has(z.tone))
             .map((z) => opt({ to: z.to as number, tone: z.tone as Tone, label: text(z.label) }))
             .sort((a, b) => a.to - b.to)
         : undefined;
@@ -145,7 +146,7 @@ export function sanitizeBlock(r: unknown): WidgetBlock | undefined {
       if (!Array.isArray(r.tanks)) return undefined;
       const tanks: Tank[] = [];
       for (const k of r.tanks) {
-        if (!isObj(k)) continue;
+        if (!isFields(k)) continue;
         const label = text(k.label);
         const value = numOrNull(k.value);
         const max = num(k.max) ?? 100;
@@ -188,7 +189,7 @@ export function sanitizeActions(v: unknown): CardAction[] | undefined {
   const seen = new Set<string>();
   for (const r of v) {
     if (out.length >= MAX_CARD_ACTIONS) break;
-    if (!isObj(r) || typeof r.id !== "string" || !ACTION_ID.test(r.id) || seen.has(r.id)) continue;
+    if (!isFields(r) || typeof r.id !== "string" || !ACTION_ID.test(r.id) || seen.has(r.id)) continue;
     if (r.kind !== "input" && r.kind !== "button") continue;
     if (r.kind === "input" && out.some((a) => a.kind === "input")) continue;
     const label = text(r.label);
@@ -208,7 +209,7 @@ export function sanitizeViews(v: unknown): WidgetViewDef[] | undefined {
   const out: WidgetViewDef[] = [];
   for (const r of v) {
     if (out.length >= MAX_VIEWS) break;
-    if (!isObj(r) || typeof r.id !== "string" || !VIEW_ID.test(r.id) || out.some((x) => x.id === r.id)) continue;
+    if (!isFields(r) || typeof r.id !== "string" || !VIEW_ID.test(r.id) || out.some((x) => x.id === r.id)) continue;
     const label = text(r.label);
     const blocks = sanitizeBlocks(r.blocks);
     if (!label || !blocks?.length) continue;
