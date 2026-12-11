@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { workspacePaths } from "../workspace.ts";
-import { AppCatalog, CatalogError, createAppCatalogRoutes, downloadsUrl, parseCatalog, parseDownloads } from "./app-catalog.ts";
+import { AppCatalog, CatalogError, createAppCatalogRoutes } from "./app-catalog.ts";
 import { catalogSources, DEFAULT_CATALOG_URL } from "./catalog-sources.ts";
 import { PackageInstaller } from "./install.ts";
 import { PackageLifecycle } from "./lifecycle.ts";
@@ -300,7 +300,7 @@ describe("app catalog", () => {
   });
 });
 
-describe("catalog sources and format", () => {
+describe("catalog sources and the cache", () => {
   test("SPACE_APP_CATALOG", () => {
     expect(DEFAULT_CATALOG_URL).toBe("https://ai-space.me/store/index.json");
     expect(catalogSources(undefined, "/ws")).toEqual([DEFAULT_CATALOG_URL]);
@@ -314,28 +314,6 @@ describe("catalog sources and format", () => {
     expect(catalogSources("http://127.0.0.1:9000/c.json", "/ws")).toEqual(["http://127.0.0.1:9000/c.json"]);
     expect(() => catalogSources("http://example.com/c.json", "/ws")).toThrow();
     expect(() => catalogSources("ftp://example.com/c.json", "/ws")).toThrow();
-  });
-
-  test("a catalog is checked strictly where it matters and read leniently where it grows", () => {
-    const k = keypair();
-    const base = () => ({ catalog: 1, publishers: [{ id: "p", name: "P", keyId: k.keyId, publicKey: k.public }], apps: [{ name: "a", publisher: "p", title: "A", description: "a", repo: "https://example.com/a", license: "MIT", future: { anything: true } }] });
-    expect(parseCatalog(base()).apps[0]).toMatchObject({ name: "a", title: { en: "A" }, recommended: false, needs: [], online: [] });
-    const bad: ((c: ReturnType<typeof base>) => void)[] = [
-      (c) => { (c as Record<string, unknown>).catalog = 2; },
-      (c) => { c.publishers[0]!.keyId = "0".repeat(64); },
-      (c) => { c.apps[0]!.publisher = "nobody"; },
-      (c) => { c.apps.push({ ...c.apps[0]! }); },
-      (c) => { c.apps[0]!.name = "Bad Name"; },
-      (c) => { c.apps[0]!.repo = "http://example.com/a"; },
-      (c) => { (c.apps[0] as Record<string, unknown>).latest = { version: "1.0", tag: "v1", package: { url: "a.spaceapp", sha256: "0".repeat(64) }, requires: { spaceApi: 1 } }; },
-      (c) => { (c.apps[0] as Record<string, unknown>).latest = { version: "1.0.0", tag: "v1", package: { url: "a.spaceapp", sha256: "XYZ" }, requires: { spaceApi: 1 } }; },
-      (c) => { (c.apps[0] as Record<string, unknown>).needs = ["Model!"]; },
-    ];
-    for (const change of bad) {
-      const c = base();
-      change(c);
-      expect(() => parseCatalog(c)).toThrow();
-    }
   });
 
   test("a fetched catalog is cached for hours and kept when the network fails", async () => {
@@ -417,15 +395,6 @@ describe("catalog sources and format", () => {
 });
 
 describe("download counts", () => {
-  test("downloads.json is read beside the default catalog only, and entries that are not counts are left out", () => {
-    expect(downloadsUrl(DEFAULT_CATALOG_URL)).toBe("https://ai-space.me/store/downloads.json");
-    expect(downloadsUrl("https://example.com/store/index.json")).toBeUndefined();
-    expect(downloadsUrl("file:///ws/catalog.json")).toBeUndefined();
-    expect([...parseDownloads({ since: "2026-12-08", updatedAt: "2026-12-08T08:00:00Z", apps: { "ai-todo": 12, zero: 0, neg: -1, half: 1.5, text: "3", "Bad Name": 4, ok: 12000 } })]).toEqual([["ai-todo", 12], ["ok", 12000]]);
-    expect(() => parseDownloads({})).toThrow();
-    expect(() => parseDownloads([1])).toThrow();
-  });
-
   async function setup(fetchCounts: () => Response | Promise<Response>, sources = [DEFAULT_CATALOG_URL]) {
     const root = await mkdtemp(join(tmpdir(), "space-app-catalog-counts-"));
     cleanup.push(() => removeTemp(root));

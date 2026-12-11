@@ -1,7 +1,9 @@
 export { callerAppOf, createAgents } from "./api.ts";
 export { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, builtinAgentViews } from "./builtin.ts";
 export { createMemoryRoutes } from "./memory-api.ts";
-export { DelegationService, DelegationStore, RunTokens } from "./delegations.ts";
+export { DelegationService } from "./delegations.ts";
+export { DelegationStore } from "./delegation-store.ts";
+export { RunTokens } from "./run-tokens.ts";
 export { createDelegationRoutes } from "./delegations-api.ts";
 export { RaceService, RaceStore } from "./races.ts";
 export { RunRegistry } from "./runs.ts";
