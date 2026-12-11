@@ -28,7 +28,7 @@ import { createTeamRoutes } from "./space/team/api.ts";
 import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
 import { type Manifest, Scheduler, Store, createPeerTaskRoutes, createRoutes, effectiveEnabled, loadManifest, runTarget } from "./space/scheduler/index.ts";
 import { createStorageRoutes, parseStorageSpec } from "./space/storage/index.ts";
-import { BACKUP_TASK, SPACE_APP, backupTask, createBackupRoutes, parseBackupSpec, spaceManifest } from "./space/storage/backup/index.ts";
+import { BACKUP_TASK, backupTask, createBackupRoutes, parseBackupSpec, spaceManifest } from "./space/storage/backup/index.ts";
 import { type Workspace, discoverApps } from "./space/workspace.ts";
 import { describeSkillLinks, linkSkills } from "./space/skills.ts";
 import { applyEnvOverrides, loopbackUrl } from "./space/defaults.ts";
@@ -59,6 +59,7 @@ import { buildFeedbackScript } from "./web/feedback-widget/build.ts";
 import { Launchctl, Supervisor, Systemctl, createServiceRoutes } from "./space/services/index.ts";
 import { createWebRoutes } from "./web/routes.ts";
 import { EDITION, createIdentityRoutes } from "./space/identity.ts";
+import { SPACE_APP } from "./space/space-app.ts";
 import { UptimeStore, createUptimeRoutes } from "./space/uptime.ts";
 import { readRevision, readVersion } from "./space/version.ts";
 import { logsToFile } from "./space/service.ts";
@@ -233,7 +234,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     appFetch: (app) => packageRuntime.get(app)?.manifest.launch?.kind === "process" ? (path, init) => packageGateway.request(app, path, init) : undefined,
     onDead: (d, event) =>
       void notify
-        .send(isConsumerKey(d.app) ? "space" : d.app, { level: "alert", title: `event ${d.event} not delivered${isConsumerKey(d.app) ? ` to ${d.app}` : ""}`, text: `Delivery #${d.id} (${d.kind}) gave up after ${d.attempts} attempt(s): ${d.lastError ?? "no error text"}${event ? `\nEvent #${event.id} from ${event.app} at ${new Date(event.at).toISOString()}` : ""}`, key: `bus:${d.app}:${d.event}`, windowMs: 3_600_000 })
+        .send(isConsumerKey(d.app) ? SPACE_APP : d.app, { level: "alert", title: `event ${d.event} not delivered${isConsumerKey(d.app) ? ` to ${d.app}` : ""}`, text: `Delivery #${d.id} (${d.kind}) gave up after ${d.attempts} attempt(s): ${d.lastError ?? "no error text"}${event ? `\nEvent #${event.id} from ${event.app} at ${new Date(event.at).toISOString()}` : ""}`, key: `bus:${d.app}:${d.event}`, windowMs: 3_600_000 })
         .catch((e) => console.error(`[bus] ${d.app}: dead-delivery notification rejected: ${(e as Error).message}`)),
   });
   // External consumers (docs/events.md#external-consumers): loaded into the bus now, so their deliveries resume.
@@ -605,7 +606,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // "Add an app from a link" reads the page on whichever runtime this space has, as every other
     // model call does: a machine with only Codex has no `claude` to spawn.
     resolveLink: async (link) => {
-      const r = await model.run("space", { prompt: linkPrompt(link), system: "You answer one request from an application. Reply with exactly what it asks for and nothing else.", model: "basic", mode: "full", tag: "app-link", tools: ["WebFetch"], timeoutMs: 180_000, maxTokens: 1000 });
+      const r = await model.run(SPACE_APP, { prompt: linkPrompt(link), system: "You answer one request from an application. Reply with exactly what it asks for and nothing else.", model: "basic", mode: "full", tag: "app-link", tools: ["WebFetch"], timeoutMs: 180_000, maxTokens: 1000 });
       if (!r.outcome.ok) throw new Error(r.outcome.error);
       return parseLinkAnswer(r.outcome.text);
     },
@@ -687,7 +688,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const agentRoutes = createAgentRoutes({ actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
     interpret: async (prompt, system, signal) => {
-      const r = await model.run("space", { prompt, system, model: "basic", mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, signal).catch(() => undefined);
+      const r = await model.run(SPACE_APP, { prompt, system, model: "basic", mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, signal).catch(() => undefined);
       return r?.outcome.ok ? r.outcome.text : undefined;
     },
     shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,

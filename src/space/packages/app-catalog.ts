@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isOperator } from "../auth.ts";
 import { whichUsable } from "../host-tools.ts";
+import { SPACE_APP } from "../space-app.ts";
 import { buildSource, sourceDir, StudioError, type StudioDeps } from "../studio.ts";
 import { DEFAULT_ARCHIVE_LIMIT } from "./archive.ts";
 import { allowedLocation, DEFAULT_CATALOG_URL } from "./catalog-sources.ts";
@@ -136,7 +137,7 @@ export function parseCatalog(raw: unknown): Catalog {
   const apps = list(doc.apps, "apps", 1000).map((raw, i): CatalogApp => {
     const at = `apps[${i}]`, a = obj(raw, at);
     const name = str(a.name, `${at}.name`, 64);
-    if (!NAME_RE.test(name) || name === "space") throw new Error(`${at}.name is not a valid app name`);
+    if (!NAME_RE.test(name) || name === SPACE_APP) throw new Error(`${at}.name is not a valid app name`);
     if (names.has(name)) throw new Error(`${at}: ${name} is listed twice`);
     names.add(name);
     const publisher = str(a.publisher, `${at}.publisher`, 64);

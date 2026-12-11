@@ -744,6 +744,10 @@ The interactive `setup` command: the basic install (bun, one logged-in runtime, 
 
 Procedure in `docs/install.md`.
 
+### src/space/space-app.ts
+
+`SPACE_APP` (`space`), the app name ai-space itself acts under and the one place it is defined: the operator's bus caller, the app of its own notifications, model calls, backups and logs, the app of the built-in agents. Reserved for it; a leaf with no imports, so the panel's bundles may read it.
+
 ### src/space/studio.ts
 
 Apps made and changed inside ai-space (docs/app-studio.md): a source in `<workspace>/app-src/<app>/` from the package template, packed and installed or upgraded through the package installer and lifecycle, `/api/studio/*`.

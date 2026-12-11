@@ -1,6 +1,7 @@
 import { mkdir, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SPACE_APP } from "../space-app.ts";
 import type { NotifyStore } from "./store.ts";
 import { type Fetch, newProgress, TRANSPORTS, TransportError } from "./transports.ts";
 import {
@@ -45,8 +46,6 @@ export const CAP_WINDOW_MS = 10 * 60_000;
 const RETRY_DELAYS_MS = [1_000, 3_000, 10_000];
 const MAX_RATE_WAITS = 5;
 const MAX_RATE_WAIT_MS = 60_000;
-/** App name used for ai-space's own messages (channel tests, task reports carry the task's app). */
-export const SPACE_APP = "space";
 
 export type NotifyOptions = {
   store: NotifyStore;

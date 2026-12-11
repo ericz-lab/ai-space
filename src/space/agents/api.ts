@@ -38,6 +38,7 @@ import { DEVELOPER_AGENT, developerSystemPrompt } from "../develop/prompt.ts";
 import type { RunTokens } from "./delegations.ts";
 import type { RunTrigger } from "./runs.ts";
 import { bodyFields } from "../decode.ts";
+import { SPACE_APP } from "../space-app.ts";
 import { type MemoryScope, mountMemory, scopeOf } from "./memory.ts";
 
 /**
@@ -174,7 +175,6 @@ export const DIRECTOR_TOOLS = ["Bash(space delegate:*)"] as const;
 export const ENGINEER_TOOLS = ["Bash(space worktree add:*)", "Bash(space worktree ls:*)", "Bash(space worktree show:*)", "Bash(space worktree pr:*)"] as const;
 
 /** The space's own agent: the default chat identity, working in the workspace root. */
-export const SPACE_APP = "space";
 export const SPACE_AGENT = "assistant";
 
 export function spaceAgentView(runtimes?: RuntimeRegistry, defaultModel?: string): AgentView {

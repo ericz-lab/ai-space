@@ -1,6 +1,7 @@
 import type { Manifest, ManifestTask } from "../../scheduler/manifest.ts";
 import { scheduleFor } from "./spec.ts";
-import { type BackupSpec, DEFAULT_SPEC, SPACE_APP } from "./types.ts";
+import { SPACE_APP } from "../../space-app.ts";
+import { type BackupSpec, DEFAULT_SPEC } from "./types.ts";
 
 /**
  * Backups are scheduler tasks. Each app gets a `backup` command task that runs
