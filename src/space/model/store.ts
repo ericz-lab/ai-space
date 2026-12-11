@@ -1,8 +1,9 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { repriceBasis, type Price } from "../prices/price.ts";
 import type { PriceBasis } from "../runtimes/types.ts";
 import { modelCostSql } from "../prices/gpt.ts";
 import { type CallStatus, type CallTrace, type ModelCall, type ModelCallInput, type Origin, type Usage, type UsageTotals } from "./types.ts";
+import { addMissingColumns, openSpaceDb } from "../sqlite.ts";
 
 /**
  * The ledger: one row per model call, in ai-space's own database next to the
@@ -148,15 +149,10 @@ export class ModelStore {
   private historyCache: { version: string; byScope: Map<string, LedgerHistory> } = { version: "", byScope: new Map() };
 
   constructor(path: string, opts: { retentionDays?: number } = {}) {
-    this.db = new Database(path, { create: true });
-    this.db.exec("PRAGMA journal_mode = WAL");
-    // Several stores share space.db: wait for another connection's write instead of failing at once.
-    this.db.exec("PRAGMA busy_timeout = 5000");
+    // Several stores share space.db: WAL, and a 5 s busy timeout to wait for another connection's write.
+    this.db = openSpaceDb(path);
     this.db.exec(SCHEMA);
-    for (const { table, column, ddl } of ADDED_COLUMNS) {
-      const cols = this.db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all();
-      if (!cols.some((c) => c.name === column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
-    }
+    for (const { table, column, ddl } of ADDED_COLUMNS) addMissingColumns(this.db, table, { [column]: ddl });
     const days = opts.retentionDays ?? DEFAULT_RETENTION_DAYS;
     this.retentionMs = days > 0 ? days * 86400_000 : 0;
   }

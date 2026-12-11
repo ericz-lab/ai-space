@@ -1,7 +1,7 @@
-import { Database } from "bun:sqlite";
 import { mkdir, mkdtemp, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { openSpaceDb } from "../src/space/sqlite.ts";
 import { freePort } from "../src/space/free-port.ts";
 import { workspacePaths } from "../src/space/workspace.ts";
 import { PackageInstaller } from "../src/space/packages/install.ts";
@@ -35,7 +35,8 @@ export async function keepPilot(source: string): Promise<string> {
   const database = join(ws.data, "keep", "keep.db");
   const oldPort = freePort();
   const oldProcess = Bun.spawn([process.execPath, "server.mjs"], { cwd: oldDir, env: { PATH: process.env.PATH, PORT: String(oldPort), DATABASE_URL_KEEP: `sqlite://${database}` }, stdout: "ignore", stderr: "pipe" });
-  const db = new Database(join(ws.data, "space.db"));
+  // Opened as before this used openSpaceDb: no journal mode or busy timeout of its own.
+  const db = openSpaceDb(join(ws.data, "space.db"), { journal: null, busyTimeoutMs: null });
   const store = new PackageStore(db), installer = new PackageInstaller(ws, store);
   const runtime = new PackageRuntime({ logDir: ws.logs, envFor: async () => ({ DATABASE_URL_KEEP: `sqlite://${database}` }) });
   const lifecycle = new PackageLifecycle(installer, { suspend: (app) => runtime.suspend(app), remove: (app) => runtime.remove(app), activate: async (app) => runtime.register(await installer.load(app)), verify: (app) => runtime.verify(app) });

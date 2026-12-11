@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { type Decoder, decode, lenient, nullable, number, object, oneOf, string } from "../decode.ts";
+import { addMissingColumns } from "../sqlite.ts";
 
 /**
  * The Develop page's records (docs/develop.md#data) in the Space's database: the directories the
@@ -123,7 +124,7 @@ export class DevelopStore {
   ) {
     db.exec(SCHEMA);
     // Fork from here (docs/develop.md#transcript): a column added after the first version.
-    if (!db.query<{ name: string }, []>("PRAGMA table_info(develop_sessions)").all().some((c) => c.name === "fork_sid")) db.exec("ALTER TABLE develop_sessions ADD COLUMN fork_sid TEXT");
+    addMissingColumns(db, "develop_sessions", { fork_sid: "TEXT" });
     migrateStatus(db);
   }
 
@@ -262,8 +263,7 @@ const STATUS_COLUMNS: [string, string][] = [
 ];
 
 function migrateStatus(db: Database): void {
-  const have = new Set(db.query<{ name: string }, []>("PRAGMA table_info(develop_sessions)").all().map((c) => c.name));
-  for (const [name, type] of STATUS_COLUMNS) if (!have.has(name)) db.exec(`ALTER TABLE develop_sessions ADD COLUMN ${name} ${type}`);
+  addMissingColumns(db, "develop_sessions", Object.fromEntries(STATUS_COLUMNS));
   db.exec("CREATE TABLE IF NOT EXISTS develop_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
 }
 

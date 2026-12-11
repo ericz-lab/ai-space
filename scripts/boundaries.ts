@@ -15,9 +15,11 @@
  *    linked or copied into an app's workspace, where nothing else of this checkout is beside it.
  * 5. The Electron client's tests run under the root `bun test` too (Bun 1.3 cannot leave a folder out
  *    of discovery), so what they reach imports only Bun, Node and the root's dependencies.
+ * 6. A service's barrel (`src/space/<dir>/index.ts`) is what `src/index.ts` boots from; everyone else
+ *    imports the file that defines the name (docs/repository-map.md#srcspace).
  *
- * A known exception goes in `ALLOWED` with its reason; an entry that no longer matches fails too, so
- * the list only shrinks.
+ * A known exception goes in `ALLOWED` (rule 6: `BARREL_IMPORTERS`) with its reason; an entry that no
+ * longer matches fails too, so the lists only shrink.
  */
 import { builtinModules } from "node:module";
 import { join, posix, resolve } from "node:path";
@@ -41,6 +43,21 @@ export const LAYERS: Record<Layer, { may: Layer[]; why: string }> = {
 
 /** Known exceptions: `from` and `to` are repository paths; `why` is required. */
 export const ALLOWED: { from: string; to: string; why: string }[] = [];
+
+/** Rule 6's importers from before the rule, through a barrel instead of the defining file: only shrinks. */
+export const BARREL_IMPORTERS: { from: string; to: string; why: string }[] = [
+  ...["src/space/gateway/index.ts", "src/space/gateway/service.ts", "src/space/runtimes/anthropic-api.ts", "src/space/runtimes/codex-upgrade.ts", "src/space/runtimes/deepseek-harness.ts", "src/space/gateway/gateway.test.ts", "src/space/model/api.test.ts", "src/space/speech/gateway.test.ts"].map((from) => ({ from, to: "src/space/prices/index.ts", why: "before rule 6" })),
+  { from: "src/cli/chat.ts", to: "src/space/chat/index.ts", why: "before rule 6" },
+  { from: "src/cli/model.ts", to: "src/space/model/index.ts", why: "before rule 6" },
+  { from: "src/space/peers/ledgers.ts", to: "src/space/model/index.ts", why: "before rule 6" },
+  { from: "src/cli/setup/setup.ts", to: "src/space/notify/index.ts", why: "before rule 6" },
+  { from: "src/space/config.ts", to: "src/space/storage/index.ts", why: "before rule 6" },
+  { from: "src/space/config.ts", to: "src/space/terminal/index.ts", why: "before rule 6" },
+  { from: "src/space/config.ts", to: "src/space/router/index.ts", why: "before rule 6" },
+  { from: "src/space/workspace-init.ts", to: "src/space/router/index.ts", why: "before rule 6" },
+  { from: "src/space/storage/backup/cli.ts", to: "src/space/panel/index.ts", why: "before rule 6" },
+  { from: "src/space/speech/api.test.ts", to: "src/space/bus/index.ts", why: "before rule 6" },
+];
 
 /** Entries whose bundle runs in a browser (Bun.build or an HTML import). */
 export const BROWSER_ENTRIES = [
@@ -181,6 +198,11 @@ export function check(graph: Graph, rootPackages: Set<string>): Violation[] {
     for (const i of imports) {
       const to = i.target;
       if (!to) continue;
+      // Rule 6: a service's barrel is the boot file's; any other file imports the defining file.
+      const barrel = /^(src\/space\/[^/]+\/)index\.tsx?$/.exec(to);
+      if (barrel && from !== "src/index.ts" && !from.startsWith(barrel[1]!)) {
+        out.push({ rule: "barrel", from, line: i.line, to, message: "only src/index.ts imports a service's index.ts; import the file that defines the name" });
+      }
       // Rule 2: production code never reaches into tests.
       if (!testSide && (isTest(to) || isTestHelper(to))) {
         out.push({ rule: "test-code", from, line: i.line, to, message: "production code imports a test file or test helper" });
@@ -244,9 +266,13 @@ async function main(): Promise<number> {
   }
   const pkg = (await Bun.file(join(root, "package.json")).json()) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
   const rootPackages = new Set([...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})]);
-  const { left, stale } = applyAllowed(check(buildGraph(files), rootPackages), ALLOWED);
+  const all = check(buildGraph(files), rootPackages);
+  const layers = applyAllowed(all.filter((v) => v.rule !== "barrel"), ALLOWED);
+  const barrels = applyAllowed(all.filter((v) => v.rule === "barrel"), BARREL_IMPORTERS);
+  const left = [...layers.left, ...barrels.left];
+  const stale = [...layers.stale, ...barrels.stale];
   for (const v of left) console.error(`${v.from}:${v.line}: [${v.rule}] imports ${v.to}: ${v.message}`);
-  for (const a of stale) console.error(`scripts/boundaries.ts: ALLOWED entry ${a.from} -> ${a.to} matches nothing; remove it`);
+  for (const a of stale) console.error(`scripts/boundaries.ts: exception ${a.from} -> ${a.to} matches nothing; remove it`);
   if (left.length || stale.length) {
     console.error(`\n${left.length} boundary violation(s), ${stale.length} stale exception(s). The rules are at the top of scripts/boundaries.ts.`);
     return 1;

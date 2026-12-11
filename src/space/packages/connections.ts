@@ -3,6 +3,7 @@ import type { Database } from "bun:sqlite";
 import { PEER_SCOPES, parseScopes, type PeerScope } from "../peers/scopes.ts";
 import { mapping, text } from "../decode.ts";
 import { type SpaceId, spaceId } from "./contract.ts";
+import { addMissingColumns } from "../sqlite.ts";
 
 /**
  * One connection to another Space, and what THIS Space grants it: `apps` (local apps it may open or call),
@@ -62,10 +63,7 @@ export class Connections {
       url TEXT, tokenEnv TEXT, token_hash TEXT, apps TEXT NOT NULL DEFAULT '[]', enabled INTEGER NOT NULL DEFAULT 1
     )`);
     // Added with peer scopes; a table from before gets them with nothing granted.
-    const columns = new Set((db.query("PRAGMA table_info(package_connections)").all() as { name: string }[]).map((c) => c.name));
-    for (const [name, decl] of [["scopes", "TEXT NOT NULL DEFAULT '[]'"], ["fullTrust", "INTEGER NOT NULL DEFAULT 0"], ["alias", "TEXT"], ["remoteName", "TEXT"], ["headersEnv", "TEXT"], ["fallback", "TEXT"]] as const) {
-      if (!columns.has(name)) db.exec(`ALTER TABLE package_connections ADD COLUMN ${name} ${decl}`);
-    }
+    addMissingColumns(db, "package_connections", { scopes: "TEXT NOT NULL DEFAULT '[]'", fullTrust: "INTEGER NOT NULL DEFAULT 0", alias: "TEXT", remoteName: "TEXT", headersEnv: "TEXT", fallback: "TEXT" });
   }
 
   list(): Connection[] { return (this.db.query("SELECT * FROM package_connections ORDER BY id").all() as Row[]).map(view); }

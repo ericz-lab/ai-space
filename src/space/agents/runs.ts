@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import type { ApprovalDecision, ApprovalScope, BackgroundJob, ChatCallbacks, ChatHandle, ChatTurn, QuestionAnswers, RuntimeAdapter, SteerInput } from "../runtimes/types.ts";
+import { addMissingColumns } from "../sqlite.ts";
 
 /**
  * Chat turns as background runs (docs/panel.md#chat). A turn belongs to the server, not to the
@@ -174,8 +175,7 @@ export class RunRegistry {
     this.now = options.now ?? Date.now;
     this.hooks = { onRunStart: options.onRunStart, onRunEnd: options.onRunEnd };
     db.exec(SCHEMA);
-    const columns = db.query<{ name: string }, []>("PRAGMA table_info(agent_runs)").all();
-    if (!columns.some((c) => c.name === "trigger")) db.exec("ALTER TABLE agent_runs ADD COLUMN trigger TEXT NOT NULL DEFAULT 'user'");
+    addMissingColumns(db, "agent_runs", { trigger: "TEXT NOT NULL DEFAULT 'user'" });
     // A run the previous process left running died with it.
     db.query("UPDATE agent_runs SET status = 'interrupted', error = 'ai-space restarted during the turn', finished_at = COALESCE(finished_at, ?) WHERE status = 'running'").run(this.now());
   }

@@ -218,6 +218,8 @@ Space layer services shared by every app.
 
 One directory per service.
 
+Barrels: a service directory's `index.ts`, where there is one, only re-exports the names `src/index.ts` wires at boot (`pages/index.ts`, the `Pages` service itself, is the one with code). It is the boot file's view of the service, not a gate: every other file (another service, the command line, the panel, scripts, tests) imports the file that defines the name, which keeps the panel's bundle off a barrel's Bun-only neighbours and makes the import say where the name lives. A directory that `src/index.ts` does not boot from needs no `index.ts` (`checks/`, `deploy/`, `manifest/`, `mesh/`, `packages/`, `team/`). `bun run boundaries` enforces the import side (rule 6 in `scripts/boundaries.ts`); its `BARREL_IMPORTERS` lists the importers from before the rule and only shrinks.
+
 `workspace.ts` defines the `~/.ai-space` layout, creates it, discovers apps and loads the workspace `.env`.
 
 `workspace-init.ts` is what `space init` and `install-defaults` do to a workspace: create it with a new `.env` and the `runtimes.yaml` of the agent CLIs found, clone the default apps (or run their installers), link the skills, write the router's first Caddyfile.
@@ -227,6 +229,8 @@ One directory per service.
 `guide.ts` generates the workspace `AGENTS.md` (template with a "This machine" section from `SPACE_NAME`, hostname, user and workspace path, plus the operator's `AGENTS.local.md`, written once) and links `CLAUDE.md` to it, on boot, `init` and each workspace sync, for sessions of any agent tool started by hand there.
 
 `decode.ts` is the decoder kit for data that crosses a trust boundary (request bodies, other machines' answers, files people edit, CLI output): composable decoders that take `unknown`, return typed values and throw a `DecodeError` naming the source and the path; `decode(json, decoder, source)` parses and decodes in one step, `bodyFields` reads a JSON body's fields, `isFields` is the one test for a plain mapping the hand-written parsers use. Pure, so the panel may import it.
+
+`sqlite.ts` is how ai-space opens and migrates its own `bun:sqlite` databases: `openSpaceDb(path, options)` opens the file (or `:memory:`) with the pragmas the stores sharing `space.db` agree on (WAL, a 5 s busy timeout) unless the options say otherwise, and `addMissingColumns(db, table, { column: decl })` is the stores' one migration step. Not the apps' database client, which is `storage/db.ts`.
 
 `http.ts` is how a Space route answers: the route `Handler` type (`RouteRequest`, Bun's request with the path's params) and `json(body, status | { status, pretty, headers })` / `error(status, message)` (`{ ok: false, error }`), compact JSON with `application/json; charset=utf-8` and `cache-control: no-store`; the services' routes answer through it, and an answer that differs on purpose keeps its own helper with a comment saying why.
 
@@ -250,7 +254,9 @@ Chat with agents:
 - `search.ts` (the full-text index of every agent's sessions: `session_messages` and its FTS5 table, fed as turns end and backfilled once; docs/sessions.md#search)
 - `skill-context.ts` (bounded app-owned skill loading)
 - `cards.ts` (chat cards: card lines out of tool results, checked, the tokens of their actions; docs/chat-cards.md)
-- `delegations.ts` (delegation, docs/orders.md#delegation: `delegations` and `delegation_notes`, the run tokens, start, say, stop, following the delegate here or on another machine, result delivery, restart)
+- `delegations.ts` (delegation, docs/orders.md#delegation: start, say, stop, following the delegate here or on another machine, result delivery, restart)
+- `delegation-store.ts` (the record: `delegations` and `delegation_notes`)
+- `run-tokens.ts` (the run tokens: which agents delegate, a token minted per turn and bound to its run)
 - `delegations-remote.ts` (what delegation needs of the peers, a run's event stream read)
 - `delegations-api.ts` (`/api/delegations*`, races included)
 - `delegation-view.ts` (the shapes and labels the web shares)
@@ -488,7 +494,8 @@ Orders for the built-in Director and the command desk (docs/orders.md, phases 1,
 - `goals.ts` (a topic's goal, docs/orders.md#goals: `order_goals` and `order_goal_checks`, the check's prompt and verdict, the loop that starts a round, its restart)
 - `prompt.ts` (`space/director`'s prompt with the team's roster and delegation, `space/engineer`'s prompt, an order's turn message, a member lead's plain one)
 - `status.ts` (the reply's status line, a last line that asks)
-- `service.ts` (submit, sorting, a topic's lead, turns through the chat route with plan mode and effort, steering and the queue, state, events, notification, the schedules' ticker and proposal)
+- `service.ts` (submit, sorting, a topic's lead, turns through the chat route with plan mode and effort, steering and the queue, state, events, notification)
+- `scheduled-orders.ts` (scheduled orders' service side: their routes' checks, the ticker that gives a due order through `service.ts`, the proposal call)
 - `groups.ts` (a group, docs/orders.md#groups: the person and several members in one chat, `@` mentions, one member's turn at a time, hand-overs and their bound) with `group-store.ts` (`order_group_members`, `order_group_messages`; the group itself is an `order_topics` row)
 - `inbox.ts` (a topic as an inbox reply target: a reply is an order in it, its approvals and questions answered from the thread)
 - `import.ts` (`space orders import decree|hive`: the old path's history from a copy of the apps' db, only added)
@@ -517,7 +524,7 @@ Application packages:
 - `lifecycle.ts` (journaled upgrades, retained code rollback and data-preserving removal)
 - `panel.ts` (browser management and local/remote catalogues) with `catalogue.ts` (another Space's catalogue of shared apps read and checked, the peer scopes it grants, a package's icon as it travels)
 - `release.ts` (a source checkout's `build:` run in a scratch copy and packed into the bundle and source packages)
-- `app-catalog.ts` (the app catalog: reading `catalog.json`, package and source installs and upgrades, owner-confirmed publishers, `/api/app-catalog/*`)
+- `app-catalog.ts` (the app catalog: fetching and caching `catalog.json`, package and source installs and upgrades, owner-confirmed publishers, `/api/app-catalog/*`) with `app-catalog-format.ts` (the `catalog.json` and `downloads.json` documents: their types and strict checks; pure)
 - `studio.ts` (apps made and changed inside ai-space, docs/app-studio.md: a source in `<workspace>/app-src/<app>/` from the package template, packed and installed or upgraded through the package installer and lifecycle, `/api/studio/*`; `src/cli/app-studio.ts` is `space app create` and `space app build`)
 - `source-copy.ts` (the editable copy of an installed app's source in `app-src/`, its record of what was copied, and what a new release may replace)
 - `catalog-sources.ts` (`SPACE_APP_CATALOG`)

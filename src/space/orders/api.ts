@@ -335,25 +335,25 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
 
     // Scheduled orders (docs/orders.md#scheduled-orders). Literal paths, so they never read as an order's id.
     "/api/orders/schedules": {
-      GET: owner(() => json({ ok: true, schedules: service.schedules().map(scheduleView) })),
-      POST: owner(async (req) => json({ ok: true, schedule: scheduleView(await service.createSchedule(await body(req))) }, 201)),
+      GET: owner(() => json({ ok: true, schedules: service.scheduled.schedules().map(scheduleView) })),
+      POST: owner(async (req) => json({ ok: true, schedule: scheduleView(await service.scheduled.createSchedule(await body(req))) }, 201)),
     },
     "/api/orders/schedules/propose": {
       POST: owner(async (req) => {
         const b = await body(req);
-        const p = await service.propose(b.text, b.timezone);
+        const p = await service.scheduled.propose(b.text, b.timezone);
         return json({ ok: true, proposal: { title: p.title, text: p.text, schedule: p.schedule, nextAt: new Date(p.nextAt).toISOString() } });
       }),
     },
     "/api/orders/schedules/:id": {
-      PATCH: owner(async (req) => json({ ok: true, schedule: scheduleView(await service.patchSchedule(idOf(req), await body(req))) })),
+      PATCH: owner(async (req) => json({ ok: true, schedule: scheduleView(await service.scheduled.patchSchedule(idOf(req), await body(req))) })),
       DELETE: owner((req) => {
-        service.removeSchedule(idOf(req));
+        service.scheduled.removeSchedule(idOf(req));
         return json({ ok: true });
       }),
     },
     "/api/orders/schedules/:id/run": {
-      POST: owner(async (req) => json({ ok: true, order: orderView(await service.runSchedule(idOf(req))) })),
+      POST: owner(async (req) => json({ ok: true, order: orderView(await service.scheduled.runSchedule(idOf(req))) })),
     },
 
     // Groups (docs/orders.md#groups). Literal `groups`, so it never reads as an order's id.

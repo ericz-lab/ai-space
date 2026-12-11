@@ -1,5 +1,6 @@
 import { bearer } from "../auth/caller.ts";
-import { DelegationError, type DelegationService, type RunCaller, type RunTokens } from "./delegations.ts";
+import { DelegationError, type DelegationService } from "./delegations.ts";
+import type { RunCaller, RunTokens } from "./run-tokens.ts";
 import { bodyFields } from "../decode.ts";
 import type { RaceService } from "./races.ts";
 import { error, json, type Handler } from "../http.ts";
