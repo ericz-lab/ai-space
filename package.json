@@ -21,7 +21,7 @@
     "new-app": "bun src/index.ts app new",
     "codex-upgrade": "bun src/index.ts codex-upgrade run",
     "space": "bun src/index.ts",
-    "package-pilot": "bun src/space/packages/pilot.ts",
+    "package-pilot": "bun scripts/package-pilot.ts",
     "package-check-edge": "test -n \"$SPACE_TEST_CADDY\" && bun test src/space/packages/gateway.test.ts",
     "set-version": "bun src/space/version.ts",
     "sync-prices": "bun scripts/sync-model-watch-prices.ts",

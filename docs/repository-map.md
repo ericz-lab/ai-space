@@ -158,6 +158,8 @@ The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (
 
 `mutate.ts` (`bun run mutate`: mutation testing, docs/dev/mutation-testing.md) with `mutate/`: `mutators.ts` (the mutation sites of a file on its syntax tree), `typecheck.ts` (whether a mutant still compiles), `graph.ts` (the import graph and the tests that reach a file), `planner.ts` (each file's sample, in a worker thread), `runner.ts` (scratch copies and one `bun test` per mutant), `report.ts` (scores and per-case kill counts), `focus.ts` (the second look at a case that killed nothing), and their tests.
 
+`package-pilot.ts` (`bun run package-pilot <keep checkout>`: repeatable migration evidence for application packages, the keep app's spec-1 checkout packed, installed, upgraded and rolled back in a fresh temporary workspace, `evidence.json`; docs/package-validation.md).
+
 `agents-map.test.ts` keeps AGENTS.md's Repository Map and this file in step with the tree, and AGENTS.md under its size limit. `verify-space.test.ts` imports the verify-space skill's tests so the root `bun test` runs them.
 
 ### skills/
@@ -505,8 +507,7 @@ Application packages:
 - `studio.ts` (apps made and changed inside ai-space, docs/app-studio.md: a source in `<workspace>/app-src/<app>/` from the package template, packed and installed or upgraded through the package installer and lifecycle, `/api/studio/*`; `src/cli/studio.ts` is `space app create` and `space app build`)
 - `source-copy.ts` (the editable copy of an installed app's source in `app-src/`, its record of what was copied, and what a new release may replace)
 - `catalog-sources.ts` (`SPACE_APP_CATALOG`)
-- `publishers.ts` with `publishers.json` (the publisher keys ai-space trusts)
-- `pilot.ts` (`bun run package-pilot <keep checkout>`: repeatable migration evidence, the keep app's spec-1 checkout packed, installed, upgraded and rolled back in a fresh temporary workspace, `evidence.json`; docs/package-validation.md).
+- `publishers.ts` with `publishers.json` (the publisher keys ai-space trusts).
 
 Design and implementation boundary in `docs/app-packages.md`; the catalog in `docs/app-catalog.md`.
 

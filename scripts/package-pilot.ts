@@ -2,13 +2,13 @@ import { Database } from "bun:sqlite";
 import { mkdir, mkdtemp, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { freePort } from "../free-port.ts";
-import { workspacePaths } from "../workspace.ts";
-import { PackageInstaller } from "./install.ts";
-import { PackageLifecycle } from "./lifecycle.ts";
-import { inspectPackage, packApplication, readPackageFile } from "./pack.ts";
-import { PackageRuntime } from "./runtime.ts";
-import { PackageStore } from "./store.ts";
+import { freePort } from "../src/space/free-port.ts";
+import { workspacePaths } from "../src/space/workspace.ts";
+import { PackageInstaller } from "../src/space/packages/install.ts";
+import { PackageLifecycle } from "../src/space/packages/lifecycle.ts";
+import { inspectPackage, packApplication, readPackageFile } from "../src/space/packages/pack.ts";
+import { PackageRuntime } from "../src/space/packages/runtime.ts";
+import { PackageStore } from "../src/space/packages/store.ts";
 
 /** Repeatable migration evidence against a source checkout, always in a fresh temporary workspace. */
 export async function keepPilot(source: string): Promise<string> {
