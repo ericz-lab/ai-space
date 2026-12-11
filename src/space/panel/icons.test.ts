@@ -7,6 +7,7 @@ import { loadManifest } from "../scheduler/manifest.ts";
 import { workspacePaths } from "../workspace.ts";
 import { createPanelRoutes } from "./api.ts";
 import { HealthProbe } from "./health.ts";
+import { BUILTIN_ICONS } from "./builtin-icons.ts";
 import { IconPacks, applyToAgent, applyToApp } from "./icons.ts";
 import { LayoutStore } from "./layout.ts";
 import { AppRegistry } from "./registry.ts";
@@ -108,10 +109,21 @@ describe("icon packs", () => {
     expect((await call("/api/apps")).body.apps.find((a: Body) => a.name === "docs").icon).toBe("📚");
     expect((await notes("?icons=manifest")).icon).toBe("/api/apps/notes/icon");
     // The panel's own tiles are covered by space/<name>.
-    expect((await call("/api/apps")).body.builtins).toEqual({ store: "/store.svg", orders: "/orders.svg", develop: "/develop.svg", inbox: "/inbox.svg", shortcuts: "/shortcuts.svg", terminal: "/terminal.svg", desktop: "/desktop.svg", settings: "/settings.svg" });
+    expect((await call("/api/apps")).body.builtins).toEqual(BUILTIN_ICONS);
     const gear = (await put("/api/panel/icons/clean/app?id=space/settings", SVG, "image/svg+xml")).body.icon.url;
-    expect((await call("/api/apps")).body.builtins).toEqual({ store: "/store.svg", orders: "/orders.svg", develop: "/develop.svg", inbox: "/inbox.svg", shortcuts: "/shortcuts.svg", terminal: "/terminal.svg", desktop: "/desktop.svg", settings: gear });
+    expect((await call("/api/apps")).body.builtins).toEqual({ ...BUILTIN_ICONS, settings: gear });
     expect((await call("/api/panel/icons/clean/app?id=space/settings", { method: "DELETE" })).status).toBe(200);
+    // Every built-in, W-Pages included, takes the pack's file, which is served like any other.
+    for (const name of Object.keys(BUILTIN_ICONS) as (keyof typeof BUILTIN_ICONS)[]) {
+      const url = (await put(`/api/panel/icons/clean/app?id=space/${name}`, SVG, "image/svg+xml")).body.icon.url;
+      expect(url).toStartWith(`/api/panel/icons/clean/app?id=space%2F${name}&v=`);
+      expect((await call("/api/apps")).body.builtins[name]).toBe(url);
+      const served = await fetch(base + url);
+      expect(served.status).toBe(200);
+      expect(await served.text()).toBe(SVG);
+      expect((await call(`/api/panel/icons/clean/app?id=space/${name}`, { method: "DELETE" })).status).toBe(200);
+      expect((await call("/api/apps")).body.builtins[name]).toBe(BUILTIN_ICONS[name]);
+    }
 
     const file = await fetch(base + n.icon);
     expect(file.status).toBe(200);

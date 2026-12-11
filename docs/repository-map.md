@@ -518,7 +518,7 @@ The panel's server side:
 - `index.ts` (what the rest of ai-space imports)
 - `registry.ts` (registered manifests)
 - `layout.ts` (order, hidden set, widget sizes and screens in `space.db`)
-- `icons.ts` (icon packs: the panel's own icons over the manifests', under `<workspace>/icons/`)
+- `icons.ts` (icon packs: the panel's own icons over the manifests', under `<workspace>/icons/`) with `builtin-icons.ts` (the built-in tiles' default icons, which a pack's `space/<name>` replaces; pure, shared with the panel)
 - `health.ts` (service probe)
 - `widgets.ts` (widget feed and cache)
 - `pet-spec.ts` and `pets.ts` (the `pets:` manifest section, the pet list, sheet and mood proxy)

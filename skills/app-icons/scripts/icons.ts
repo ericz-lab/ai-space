@@ -24,10 +24,16 @@ type Kind = "app" | "agent";
 type Tile = { kind: Kind; id: string; file: string; title: string; description?: string; app?: string; peer?: string; icon: string; builtin?: boolean };
 
 const TYPES: Record<string, string> = { svg: "image/svg+xml", png: "image/png", webp: "image/webp" };
+/** The panel's built-in tiles, in its order (src/space/panel/builtin-icons.ts `BUILTIN_ICONS`; this skill stays self-contained). */
 const BUILTINS: { id: string; title: string; description: string }[] = [
+  { id: "space/store", title: "App Store · 应用商店", description: "Find, install, update and uninstall apps from the app catalog." },
+  { id: "space/orders", title: "Orders · 口谕", description: "What you told your Space to do, by topic, and what the Director made of it." },
+  { id: "space/develop", title: "Develop · 开发", description: "Work in a repository on this machine with a coding agent." },
+  { id: "space/pages", title: "W-Pages", description: "Web pages your agents published on this machine." },
   { id: "space/inbox", title: "Inbox · 收件箱", description: "The panel's inbox: every app's notifications as threads." },
   { id: "space/shortcuts", title: "Shortcuts · 快捷方式", description: "The panel's shortcuts: quick actions, conversions and calculations from the command box." },
   { id: "space/terminal", title: "Terminal · 终端", description: "A shell on the machine, in the browser." },
+  { id: "space/desktop", title: "Remote Desktop · 远程桌面", description: "The screen of this machine and of the peers that offer theirs." },
   { id: "space/settings", title: "Settings · 设置", description: "The panel's settings: appearance, services, backups, peers." },
 ];
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { BUILTIN_ICONS } from "./api.ts";
+import { BUILTIN_ICONS } from "../space/panel/builtin-icons.ts";
 import { createWebRoutes } from "./routes.ts";
 
 test("backdrop documents revalidate while other public assets keep their cache lifetime", async () => {

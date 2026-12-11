@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { isImgIcon, recordOpen, type AgentInfo, type AppInfo, type BuiltinIcons, type UsageRow, type WidgetInfo } from "./api.ts";
+import type { BuiltinIcons } from "../space/panel/builtin-icons.ts";
+import { isImgIcon, recordOpen, type AgentInfo, type AppInfo, type UsageRow, type WidgetInfo } from "./api.ts";
 import { appHref, useDirectHref } from "./direct.ts";
 import { type Key, type Lang, localized, searchKeyText, searchText, useLang } from "./i18n.ts";
 import { pageHref } from "./panel-link.ts";

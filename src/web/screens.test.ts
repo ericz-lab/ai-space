@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { WIDGET_SIZES as SERVER_SIZES } from "../space/scheduler/manifest.ts";
+import { BUILTIN_ICONS } from "../space/panel/builtin-icons.ts";
 import { translate } from "./messages.ts";
 import { WINDOWS, parsePanelPage } from "./panel-link.ts";
 import { BUILTIN_PAGES, BUILTINS, HOME, WIDGET_SIZES, addScreen, isBuiltin, matches, move, parseKey, pin, removeScreen, screensOf, seedScreens, unpin } from "./screens.ts";
@@ -72,6 +73,9 @@ describe("built-in pages", () => {
   });
   test("the titles differ, so no two tiles or tabs share a name", () => {
     for (const lang of ["en", "zh"] as const) expect(new Set(BUILTINS.map((b) => translate(lang, BUILTIN_PAGES[b].title))).size).toBe(BUILTINS.length);
+  });
+  test("every built-in has a default icon an icon pack can replace, and nothing else has", () => {
+    expect(Object.keys(BUILTIN_ICONS)).toEqual([...BUILTINS]);
   });
   test("every built-in is a window a link or a page can name, and nothing else is", () => {
     expect([...WINDOWS]).toEqual([...BUILTINS]);
