@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ANGLE, isPictureType, offer, sectionAt } from "../../core/floating-ball.ts";
 import { checkPicture, type DialItem, DIAL_DIAMETER, DIAMETER, HUB_DIAMETER, hubLabel, OPEN_DELAY_MS, onShape, type Point, SECTIONS, type Section } from "../../shared/floating-ball.ts";
-import type { OverlayBridge } from "../../shared/overlay.ts";
+import { BALL, type OverlayBridge } from "../../shared/overlay.ts";
 import { spaceImage } from "../shell/bridge.ts";
 import "../../../../../src/web/styles.css";
 import "./overlay.css";
@@ -63,7 +63,7 @@ function Ball() {
   const shotHighlight = useRef(false);
 
   useEffect(() => {
-    const off = bridge.on("ball.state", (p) => {
+    const off = bridge.on(BALL.state, (p) => {
       const next = p as View;
       // The main process takes the pointer itself when the dial opens or closes (and then sends the
       // state): the next hit test is sent whatever it says, or a "through" the page sent before would
@@ -72,11 +72,11 @@ function Ball() {
       if (!next.open && !shotHighlight.current) setHighlight(undefined);
       setV(next);
     });
-    const offShot = bridge.on("ball.shot", (p) => {
+    const offShot = bridge.on(BALL.shot, (p) => {
       shotHighlight.current = true;
       setHighlight((p as { highlight?: Section }).highlight);
     });
-    void bridge.invoke("ball.ready");
+    void bridge.invoke(BALL.ready);
     return () => {
       off();
       offShot();
@@ -95,7 +95,7 @@ function Ball() {
         return () => clearTimeout(t);
       }
       // Two frames: the empty one has been handed to the system, not only laid out.
-      raf = requestAnimationFrame(() => (raf = requestAnimationFrame(() => bridge.send("ball.hidden", hide))));
+      raf = requestAnimationFrame(() => (raf = requestAnimationFrame(() => bridge.send(BALL.hidden, hide))));
       return () => cancelAnimationFrame(raf);
     }
     if (phase === "shown") return;
@@ -123,7 +123,7 @@ function Ball() {
     const pass = (t: boolean, why: "move" | "leave") => {
       if (!forward || through.current === t) return;
       through.current = t;
-      bridge.send("ball.pass", t, why);
+      bridge.send(BALL.pass, t, why);
     };
     const move = (e: MouseEvent) => {
       const s = view.current;
@@ -141,7 +141,7 @@ function Ball() {
       else if (on && !opening.current)
         opening.current = setTimeout(() => {
           opening.current = undefined;
-          void bridge.invoke("ball.expand");
+          void bridge.invoke(BALL.expand);
         }, OPEN_DELAY_MS);
       else if (!on && opening.current) {
         clearTimeout(opening.current);
@@ -168,7 +168,7 @@ function Ball() {
     pressed.current = false;
     const s = view.current;
     const section = s?.open ? sectionAt({ x: e.clientX, y: e.clientY }, s.center) : undefined;
-    void bridge.invoke("ball.release", section ?? null);
+    void bridge.invoke(BALL.release, section ?? null);
   };
 
   const down = (e: React.PointerEvent) => {
@@ -179,7 +179,7 @@ function Ball() {
     opening.current = undefined;
     pressed.current = true;
     (e.target as Element).setPointerCapture?.(e.pointerId);
-    void bridge.invoke("ball.press");
+    void bridge.invoke(BALL.press);
   };
 
   const say = (text: string) => {
@@ -205,7 +205,7 @@ function Ball() {
       e.dataTransfer.dropEffect = "none";
       return;
     }
-    if (!s.open || !s.dragging) void bridge.invoke("ball.expand", true);
+    if (!s.open || !s.dragging) void bridge.invoke(BALL.expand, true);
     const sec = s.open ? sectionAt({ x: e.clientX, y: e.clientY }, s.center) : undefined;
     setHighlight(sec);
     e.dataTransfer.dropEffect = sec && !s.items[sec].usable ? "none" : "copy";
@@ -213,20 +213,20 @@ function Ball() {
   const dragLeave = (e: React.DragEvent) => {
     if (e.clientX > 0 && e.clientY > 0 && e.clientX < innerWidth && e.clientY < innerHeight) return;
     setHighlight(undefined);
-    bridge.send("ball.dragEnd");
+    bridge.send(BALL.dragEnd);
   };
   const drop = async (e: React.DragEvent) => {
     e.preventDefault();
     const s = view.current;
     if (!s) return;
     const section = s.open ? sectionAt({ x: e.clientX, y: e.clientY }, s.center) : undefined;
-    if (section && !s.items[section].usable) return bridge.send("ball.dragEnd");
+    if (section && !s.items[section].usable) return bridge.send(BALL.dragEnd);
     const files = [...e.dataTransfer.files];
     let image: { name: string; type: string; dataUrl: string } | undefined;
     if (files.length) {
       const verdict = checkPicture(files, isPictureType);
       if (verdict !== "ok") {
-        bridge.send("ball.dragEnd");
+        bridge.send(BALL.dragEnd);
         return say(verdict === "several" ? s.words.several : verdict === "too-large" ? s.words.tooLarge : s.words.notAPicture);
       }
       const f = files[0]!;
@@ -242,10 +242,10 @@ function Ball() {
       if (/^data:image\//i.test(uri)) image = { name: "Image", type: uri.slice(5, uri.indexOf(";")), dataUrl: uri };
     }
     if (!image) {
-      bridge.send("ball.dragEnd");
+      bridge.send(BALL.dragEnd);
       return say(s.words.unreadable);
     }
-    const r = (await bridge.invoke("ball.drop", section ?? null, image)) as { ok: boolean; reason?: string };
+    const r = (await bridge.invoke(BALL.drop, section ?? null, image)) as { ok: boolean; reason?: string };
     if (!r.ok) say(s.words.unreadable);
   };
 
@@ -259,7 +259,7 @@ function Ball() {
       onPointerUp={release}
       onContextMenu={(e) => {
         e.preventDefault();
-        void bridge.invoke("ball.menu");
+        void bridge.invoke(BALL.menu);
       }}
       onDragEnter={dragOver}
       onDragOver={dragOver}

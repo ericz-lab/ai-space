@@ -9,7 +9,7 @@ import { app, nativeTheme } from "electron";
 import { NATIVE_COMMANDS, type NativeCommand, type NativeEvent, type NativeLog, type NativeShot, type NativeView, isSessionId, parsePlace } from "../../../../../src/space/develop/preview-native.ts";
 import type { Feature } from "../ctx.ts";
 import type { Result } from "../../shared/ipc.ts";
-import { isString } from "../ipc.ts";
+import { isString, push } from "../ipc.ts";
 import { PreviewViews, readPickScript } from "../preview-views.ts";
 
 type Shell = "clear" | "covered" | "hidden";
@@ -64,10 +64,7 @@ export const previewFeature: Feature = {
           windowShown: !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized(),
         };
       },
-      push: (conn, event) => {
-        const win = ctx.windows.main();
-        if (win && !win.isDestroyed()) win.webContents.send("preview", { conn, event });
-      },
+      push: (conn, event) => push(ctx.windows.main(), "preview", { conn, event }),
       userAgent: plainUserAgent,
     });
     previewViews = views;

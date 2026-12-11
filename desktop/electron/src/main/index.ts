@@ -29,7 +29,7 @@ import { Connections } from "./connections.ts";
 import type { Command, Ctx, PanelCommand } from "./ctx.ts";
 import { FEATURES } from "./features/index.ts";
 import { JsonFile } from "./files.ts";
-import { Ipc } from "./ipc.ts";
+import { Ipc, push } from "./ipc.ts";
 import { FileLog } from "./log.ts";
 import { AutostartLoginItem, DryLoginItem, ElectronLoginItem, type LoginItem } from "./login.ts";
 import { panelScript } from "./panel-commands.ts";
@@ -951,9 +951,7 @@ async function start(): Promise<void> {
   if (selected) void spaces.get(selected)?.monitor.look();
   // Started at login (`--hidden`): the window is made but stays hidden until asked for.
   openMainWindow();
-  hub.onChange((s) => {
-    if (win && !win.isDestroyed()) win.webContents.send("state", s);
-  });
+  hub.onChange((s) => push(win, "state", s));
   go(start === "/signin" ? "/" : start);
   if (start === "/signin") whenLooked((sp) => (views.signIn(sp), go("/signin")));
   if (flags.open) openKey(flags.open);

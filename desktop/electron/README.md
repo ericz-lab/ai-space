@@ -117,7 +117,10 @@ The rest of a feature lives beside it under the same name:
 
 - **Bridge types**: declare its channels in its file by merging into `Invokes` (and `Events`):
   `declare module "../../shared/ipc.ts" { interface Invokes { "notes.list": () => Result<Note[]> } }`.
-  The preload passes any `<feature>.<call>` name; the handler checks its arguments.
+  The preload passes any `<feature>.<call>` name; the handler checks its arguments. A push (`Events`)
+  is also named in `EVENTS_LISTED` (`src/shared/ipc.ts`), the preload's list, and sent with `push`
+  (`src/main/ipc.ts`). A window of its own with its own preload names its channels once in
+  `src/shared/<name>.ts` (`BALL`, `PET` in `overlay.ts`, `VO` in `voice-overlay.ts`, `QC`, `QO`, `SE`).
 - **A page**: one entry in `ROUTES` (`src/renderer/routes.tsx`), drawn over the panel
   (`over: true`) or instead of it; go there with `ctx.nav.go("/notes")`.
 - **Words**: `src/shared/strings/<name>.ts` exporting `en` and `zh` (same keys, the type checks),
