@@ -2,14 +2,14 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { bearer, isOperator, tokenEquals } from "../auth.ts";
 import { writeFileAtomic } from "../host-fs.ts";
-import { addGatewayRuntimeText } from "../model/inventory.ts";
-import { editEnvFile } from "../peers/rename.ts";
+import { addGatewayRuntimeText } from "../runtimes/edit.ts";
+import { editEnvFile, removeEnvText, setEnvText } from "../env-file.ts";
 import { RUNTIMES_FILE, parseRuntimesYaml } from "../runtimes/config.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
 import type { RuntimeSpec } from "../runtimes/types.ts";
 import { readWorkspaceEnv } from "../workspace.ts";
 import { GATEWAY_FILE, GATEWAY_PRESETS, parseGatewayYaml, runtimeClash, setGatewayTiersText, splitModelId, tierProblem } from "./config.ts";
-import { GatewayEditError, PAGE_KEY_PREFIX, type ProviderEntry, editProblem, pageKeyVar, removeEnvKeysText, setEnvKeyText, setGroupsText, setProviderText } from "./edit.ts";
+import { GatewayEditError, PAGE_KEY_BLOCK, PAGE_KEY_PREFIX, type ProviderEntry, editProblem, pageKeyVar, setGroupsText, setProviderText } from "./edit.ts";
 import type { ModelGateway } from "./service.ts";
 import { GATEWAY_AUTH, GATEWAY_KINDS, type GatewayKind, GATEWAY_MODEL_PATTERN, GATEWAY_NAME_PATTERN, GATEWAY_TIERS, type GatewayAuth, type GatewayConfig, type GatewayProvider, type GatewayTier, type GatewayTiers } from "./types.ts";
 import { PRICES_FILE } from "../prices/price.ts";
@@ -96,7 +96,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     return (await f.exists()) ? await f.text() : undefined;
   };
 
-  const workspaceEnv = () => readWorkspaceEnv({ envFile: o.envFile } as Parameters<typeof readWorkspaceEnv>[0]);
+  const workspaceEnv = () => readWorkspaceEnv({ envFile: o.envFile });
 
   async function keyState(variable: string | undefined): Promise<KeyState> {
     if (!variable) return { state: "none", page: false };
@@ -132,12 +132,12 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
   }
 
   function setKey(variable: string, value: string): void {
-    editEnvFile(o.envFile, (text) => setEnvKeyText(text, variable, value), { create: true });
+    editEnvFile(o.envFile, (text) => setEnvText(text, { [variable]: value }, PAGE_KEY_BLOCK), { create: true });
     o.env[variable] = value;
   }
   function deleteKey(variable: string): void {
     try {
-      editEnvFile(o.envFile, (text) => removeEnvKeysText(text, [variable]));
+      editEnvFile(o.envFile, (text) => removeEnvText(text, [variable], PAGE_KEY_BLOCK));
     } catch { /* no .env */ }
     delete o.env[variable];
   }

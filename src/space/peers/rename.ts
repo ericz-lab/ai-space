@@ -1,6 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { readFileSync, statSync } from "node:fs";
-import { writeFileAtomicSync } from "../host-fs.ts";
+import { EnvFileError, editEnvFile, renameEnvKeysText } from "../env-file.ts";
 import { ENV_PREFIX, nameToEnv } from "./config.ts";
 import type { PeerHub } from "./hub.ts";
 
@@ -53,18 +52,8 @@ const PEER_SUFFIXES = ["", "_TOKEN", "_HEADERS", "_REFRESH"];
  */
 export function renameEnvText(text: string, from: string, to: string): string {
   const keys = new Map(PEER_SUFFIXES.map((s) => [`${ENV_PREFIX}${nameToEnv(from)}${s}`, `${ENV_PREFIX}${nameToEnv(to)}${s}`]));
-  return text
-    .split("\n")
-    .map((line) => {
-      const m = /^(\s*(?:export\s+)?)([A-Z][A-Z0-9_]*)(\s*=)(.*)$/.exec(line);
-      if (!m) return line;
-      const [, lead, key, eq, value] = m as unknown as [string, string, string, string, string];
-      const renamed = keys.get(key);
-      if (renamed) return `${lead}${renamed}${eq}${value}`;
-      if (MODEL_KEYS.includes(key)) return `${lead}${key}${eq}${value.replace(new RegExp(`^(\\s*["']?)${escape(from)}:`), `$1${to}:`)}`;
-      return line;
-    })
-    .join("\n");
+  const machine = new RegExp(`^(\\s*["']?)${escape(from)}:`);
+  return renameEnvKeysText(text, keys, (key, value) => (MODEL_KEYS.includes(key) ? value.replace(machine, `$1${to}:`) : value));
 }
 
 /** The environment map with the peer's keys renamed and its model values following, as the `.env` rewrite does. */
@@ -177,58 +166,22 @@ function renameIds(v: unknown, from: string, to: string, hit: () => void): unkno
   return walk(v);
 }
 
-/** Rewrite the workspace `.env` atomically (a temporary file renamed over it). */
+/** Rewrite the workspace `.env` atomically (env-file.ts `editEnvFile`); a file that cannot be read refuses the rename. */
 export function rewriteEnvFile(path: string, from: string, to: string): void {
-  editEnvFile(path, (text) => {
-    const next = renameEnvText(text, from, to);
-    if (next === text) throw new RenameError(`${ENV_PREFIX}${nameToEnv(from)} is not in ${path}; rename it where it is set`);
-    return next;
-  });
-}
-
-/**
- * The one way the running service changes the workspace `.env`: read it, let `edit` return the new text,
- * write that to a temporary file and rename it over the old one, keeping its mode (600 for a new file).
- * `create` starts from an empty file when there is none. An edit that changes nothing writes nothing.
- * The line rules are those of `renameEnvText` here and setup.ts `updateEnvText`; this only does the write.
- */
-export function editEnvFile(path: string, edit: (text: string) => string, opts: { create?: boolean } = {}): void {
-  let text = "";
-  let mode = 0o600;
   try {
-    text = readFileSync(path, "utf8");
-    mode = statSync(path).mode & 0o777;
+    editEnvFile(path, (text) => {
+      const next = renameEnvText(text, from, to);
+      if (next === text) throw new RenameError(`${ENV_PREFIX}${nameToEnv(from)} is not in ${path}; rename it where it is set`);
+      return next;
+    });
   } catch (e) {
-    if (!opts.create || (e as NodeJS.ErrnoException).code !== "ENOENT") throw new RenameError(`cannot read ${path}: ${(e as Error).message}`);
+    throw e instanceof EnvFileError ? new RenameError(e.message) : e;
   }
-  const next = edit(text);
-  if (next === text) return;
-  writeFileAtomicSync(path, next, { mode });
 }
 
 /** The peer's own `.env` keys: `SPACE_PEER_<NAME>` and its `_TOKEN`, `_HEADERS`, `_REFRESH`. */
 export function peerEnvKeys(name: string): string[] {
   return PEER_SUFFIXES.map((s) => `${ENV_PREFIX}${nameToEnv(name)}${s}`);
-}
-
-/**
- * The `.env` text with the given keys' lines commented out in place (`# KEY=value`), a `note` line put
- * once above the first of them, so the owner can put them back by removing the `#`. Every other line,
- * and a line already commented, stays as it is. `found` lists the keys that had a line.
- */
-export function commentEnvText(text: string, keys: string[], note: string): { text: string; found: { key: string; value: string }[] } {
-  const wanted = new Set(keys);
-  const found: { key: string; value: string }[] = [];
-  const out: string[] = [];
-  for (const line of text.split("\n")) {
-    const m = /^(\s*(?:export\s+)?)([A-Z][A-Z0-9_]*)(\s*=)(.*)$/.exec(line);
-    if (m && wanted.has(m[2]!)) {
-      if (!found.length) out.push(`# ${note}`);
-      found.push({ key: m[2]!, value: m[4]!.trim() });
-      out.push(`# ${line}`);
-    } else out.push(line);
-  }
-  return { text: out.join("\n"), found };
 }
 
 function escape(s: string): string {

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { homedir, hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { quoteEnvValue } from "./env-file.ts";
 import { discoverApps, ensureWorkspace, loadWorkspaceEnv, resolveHome, workspacePaths } from "./workspace.ts";
 
 describe("workspace", () => {
@@ -66,7 +67,6 @@ describe("workspace", () => {
 });
 
 test("a value setup quoted reads back as it was written", async () => {
-  const { quoteEnvValue } = await import("./setup.ts");
   const home = await mkdtemp(join(tmpdir(), "space-env-"));
   const ws = workspacePaths(home);
   const values = { A: 'pa"ss word', B: "back\\slash here", C: "plain", D: "it's" };

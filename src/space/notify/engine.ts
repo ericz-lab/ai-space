@@ -234,6 +234,15 @@ export class NotifyService {
     return { notification, deliveries };
   }
 
+  /**
+   * ai-space's own notice (an order that needs the person, a Develop session, a pull request): sent as
+   * the Space past the app rules, its key threading it in the inbox without holding back a repeat
+   * (a one-millisecond window), whatever the Space's notify spec says.
+   */
+  sendSpace(input: Omit<NotificationInput, "windowMs">): Promise<SendResult> {
+    return this.send(SPACE_APP, { ...input, windowMs: 1 }, { internal: true });
+  }
+
   /** Send a test message to one channel, bypassing app rules. Resolves with the delivery result. */
   async testChannel(name: string): Promise<SendResult> {
     if (!this.channels.has(name)) throw new Error(this.channelErrors.get(name) ?? `unknown channel: ${name}`);

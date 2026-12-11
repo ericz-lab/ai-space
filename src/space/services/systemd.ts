@@ -1,7 +1,6 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
 import type { Manifest } from "../scheduler/manifest.ts";
-import { type Runner, type Scope, type ServiceManager, type UnitState, type Verb, lastLine, spawnCollect } from "./manager.ts";
+import { type Runner, type Scope, type ServiceManager, type UnitState, type Verb, defaultUnitDir, lastLine, spawnCollect } from "./manager.ts";
 import { UNIT_MARKER, environmentFileLine, renderEnvFile, renderUnitFor, unitName } from "./unit.ts";
 
 /**
@@ -24,7 +23,7 @@ export class Systemctl implements ServiceManager {
   /** `unitDir` defaults to `$XDG_CONFIG_HOME/systemd/user`, `~/.config/systemd/user` without it. */
   constructor(opts: { run?: Runner; unitDir?: string } = {}) {
     this.run = opts.run ?? spawnCollect;
-    this.unitDir = opts.unitDir ?? join(process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config"), "systemd", "user");
+    this.unitDir = opts.unitDir ?? defaultUnitDir(process.env, homedir(), "linux");
   }
 
   unitName(app: string): string {

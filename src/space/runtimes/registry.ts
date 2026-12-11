@@ -4,6 +4,7 @@ import { createAnthropicApi } from "./anthropic-api.ts";
 import { createClaudeCode } from "./claude-code.ts";
 import { createCodexCli } from "./codex-cli.ts";
 import { createDeepseekHarness } from "./deepseek-harness.ts";
+import { KIND_TRAITS } from "./kinds.ts";
 import { overGatewayTiers } from "./magpie.ts";
 import { MACHINE_NAME_PATTERN, MODEL_TIERS, RUNTIME_NAME_PATTERN, type MachineSpec, type ModelTier, type TierModels, type RuntimeAdapter, type RuntimeSpec, type RuntimesConfig } from "./types.ts";
 
@@ -45,12 +46,9 @@ export type TierOption = { value: string; runtime: string; tier: ModelTier; mode
 /** A model choice on another machine: `machine:runtime/tier`. */
 export type MachineTierOption = TierOption & { machine: string };
 
-/** Kinds whose answers can run over ssh. */
-const SSH_KINDS = new Set<RuntimeSpec["kind"]>(["claude-code", "codex-cli", "deepseek-harness"]);
-
 /** Whether a runtime's answers can run on another machine's login: its kind can, and it does not go through a model gateway here. */
 function runsOverSsh(spec: RuntimeSpec): boolean {
-  return SSH_KINDS.has(spec.kind) && !(spec.kind === "claude-code" && (spec.magpie || spec.gateway));
+  return KIND_TRAITS[spec.kind].overSsh && !(spec.kind === "claude-code" && (spec.magpie || spec.gateway));
 }
 
 /** `machine:runtime/model` → its parts; `undefined` when the string names no machine. */

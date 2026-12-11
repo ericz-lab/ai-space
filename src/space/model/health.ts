@@ -5,6 +5,7 @@ import { pathOf, whichUsable, withUserToolDirs } from "../host-tools.ts";
 import { dshAppCandidates, isHarnessAppCli } from "../runtimes/discover.ts";
 import { findMagpie } from "../runtimes/magpie.ts";
 import { spawnCollect } from "../runtimes/process.ts";
+import { CLI_KINDS, KIND_TRAITS } from "../runtimes/kinds.ts";
 import type { OptionAvailability } from "../runtimes/registry.ts";
 import type { RuntimeSpec } from "../runtimes/types.ts";
 import { classifyFailure, type Failure, type FailureKind, REST_MS, restFor } from "./failure.ts";
@@ -239,12 +240,7 @@ export function problemOf(c: HealthCell, now = Date.now()): string | undefined {
 }
 
 /** The agent CLIs the inventory looks for on every machine, by their command name. */
-export const AGENT_CLIS = [
-  { cli: "claude", kind: "claude-code" },
-  { cli: "codex", kind: "codex-cli" },
-  { cli: "dsh", kind: "deepseek-harness" },
-  { cli: "agy", kind: "agy-cli" },
-] as const satisfies readonly { cli: string; kind: RuntimeSpec["kind"] }[];
+export const AGENT_CLIS = CLI_KINDS.map((kind) => ({ cli: KIND_TRAITS[kind].cli.bin, kind }));
 
 /**
  * Whether a model choice on this cell is offered (docs/model-machines.md#inventory): a CLI that is
@@ -327,8 +323,8 @@ function timedOut(what: string): ProbeResult {
   return { probeTimedOut: true, detail: `${what}: no answer within ${PROBE_TIMEOUT_MS / 1000}s` };
 }
 
-function defaultBin(kind: RuntimeSpec["kind"]): string {
-  return kind === "claude-code" ? "claude" : kind === "codex-cli" ? "codex" : kind === "agy-cli" ? "agy" : "dsh";
+function defaultBin(kind: (typeof CLI_KINDS)[number]): string {
+  return KIND_TRAITS[kind].cli.bin;
 }
 
 /** A CLI by name on the service's PATH and the user's tool directories; the harness also in its desktop app. */
@@ -349,8 +345,9 @@ async function localVersion(spawn: Spawn, bin: string[], env: Record<string, str
   }
 }
 
-function statusArgs(kind: RuntimeSpec["kind"]): string[] {
-  return kind === "claude-code" ? ["auth", "status"] : kind === "agy-cli" ? ["models"] : ["login", "status"];
+/** The kind's sign-in command; DeepSeek Harness has none and is read from its home before this is asked. */
+function statusArgs(kind: (typeof CLI_KINDS)[number]): readonly string[] {
+  return KIND_TRAITS[kind].cli.statusArgs ?? [];
 }
 
 /** `claude auth status` prints JSON with `loggedIn`; `codex login status` and `agy models` exit 0 when signed in. */
