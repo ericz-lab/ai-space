@@ -24,6 +24,7 @@ import type { Manifest, ManifestAgent } from "../scheduler/manifest.ts";
 import { loadAppEnv } from "../scheduler/targets.ts";
 import type { Workspace } from "../workspace.ts";
 import { MODEL_RE, SESSION_ID_RE, runResponse, watchResponse } from "./runtime.ts";
+import { kindTraits } from "../runtimes/kinds.ts";
 import { splitMachine } from "../runtimes/registry.ts";
 import { readClaudeTranscript } from "../runtimes/transcripts.ts";
 import { RunBusyError, RunClosedError, RunRegistry, RunStateError } from "./runs.ts";
@@ -193,13 +194,13 @@ const MAX_MESSAGE = 20_000;
 const MAX_CONTEXT = 24_000;
 
 /**
- * Whether a chat turn may carry images. Claude Code and Codex take them on every turn;
- * DeepSeek Harness and Antigravity CLI only through their live ACP process, which advertises
- * image support.
+ * Whether a chat turn may carry images (`chatImages` in runtimes/kinds.ts). Claude Code and Codex
+ * take them on every turn; DeepSeek Harness and Antigravity CLI only through their live ACP process,
+ * which advertises image support.
  */
 export function supportsChatImages(kind: RuntimeKind, interactive: boolean): boolean {
-  if (kind === "claude-code" || kind === "codex-cli") return true;
-  return (kind === "deepseek-harness" || kind === "agy-cli") && interactive;
+  const images = kindTraits(kind)?.chatImages;
+  return images === "always" || (images === "interactive" && interactive);
 }
 
 /**
@@ -584,11 +585,12 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         const runtime = configured;
         if (fork && !chatFeatures(runtime).fork) return error(501, `runtime ${runtime.name} cannot fork a conversation; start a new one instead`);
         // Claude Code's print mode, and Codex's app-server (a live turn: `thread/fork` through an earlier turn).
-        if (resumeAt && runtime.kind !== "claude-code" && !(runtime.kind === "codex-cli" && body.interactive === true)) return error(501, `runtime ${runtime.name} cannot resume a conversation at an earlier message`);
+        const traits = kindTraits(runtime.kind);
+        if (resumeAt && traits?.resumeAt !== "always" && !(traits?.resumeAt === "interactive" && body.interactive === true)) return error(501, `runtime ${runtime.name} cannot resume a conversation at an earlier message`);
         // The client answers approvals and may steer the turn: a live process (docs/runtimes.md#live-chat).
         const interactive = body.interactive === true;
         if (images.length && !supportsChatImages(runtime.kind, interactive)) {
-          return error(400, runtime.kind === "deepseek-harness" ? "DeepSeek Harness needs an interactive turn for chat images" : "This runtime does not support chat images");
+          return error(400, traits?.chatImagesRefusal ?? "This runtime does not support chat images");
         }
         // A tier the runtime has no model for (DeepSeek Harness) leaves the runtime's own default.
         const tier = (MODEL_TIERS as readonly string[]).includes(selected.slice(selectedName.length + 1));
@@ -629,7 +631,7 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
             ...(trigger ? { trigger } : {}),
             ...(changes || stamp ? { message } : {}),
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
-            turn: { message: [changes, stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: runtime.kind === "claude-code" ? agent.tools : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
+            turn: { message: [changes, stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: traits?.manifestTools ? agent.tools : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
             // A fork is a session of its own beside the one it copied, which it names as its parent.
             onSession: (sid) => {
               const cwd = developer ? agent.cwd : undefined;

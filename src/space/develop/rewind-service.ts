@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { homedir } from "node:os";
 import { sep } from "node:path";
 import { decode, lenient, nullable, number, object, string } from "../decode.ts";
+import { kindTraits } from "../runtimes/kinds.ts";
 import { claudeTranscriptPath, readCodexTurns } from "../runtimes/transcripts.ts";
 import { type Plan, type RestorePoint, RewindError, dropAll, isPersonLine, listPoints, plan, pointOf, prune, restore, snapshotsOfLines } from "./rewind.ts";
 import type { RunsPort } from "./service.ts";
@@ -343,9 +344,9 @@ export class RewindService {
   /** Can the conversation go back to before the person's message `uuid`; where it resumes then. */
   private async conversationAbility(s: DevelopSession, uuid: string | null): Promise<{ ability: Ability & { how?: "fork" | "new" }; resumeAt: string | null; text: string; lines: Line[] | null }> {
     const no = (reason: string, message: string) => ({ ability: { ok: false as const, reason, message }, resumeAt: null, text: "", lines: null });
-    const kind = s.runtime ? this.opts.runtimeKind(s.runtime) : undefined;
+    const rewind = s.runtime ? kindTraits(this.opts.runtimeKind(s.runtime))?.rewind : undefined;
     if (!this.source(s)) return no("no-conversation", "this session has no conversation yet");
-    if (kind === "codex-cli") {
+    if (rewind === "codex-turns") {
       // Codex names a turn by its id; the copy goes through the turn before it (`thread/fork` with `lastTurnId`).
       if (!uuid) return no("no-turn", "pick a message of yours to go back to");
       const turns = await this.codexTurns(s);
@@ -355,7 +356,7 @@ export class RewindService {
       const resumeAt = i > 0 ? turns[i - 1]!.id : null;
       return { ability: { ok: true, how: resumeAt ? "fork" : "new" }, resumeAt, text: turns[i]!.text.trim().slice(0, 200), lines: null };
     }
-    if (kind !== "claude-code") return no("runtime", `${s.runtime ?? "this runtime"} cannot resume a conversation at an earlier message; only Claude Code and Codex can`);
+    if (rewind !== "claude-lines") return no("runtime", `${s.runtime ?? "this runtime"} cannot resume a conversation at an earlier message; only Claude Code and Codex can`);
     if (!uuid) return no("no-turn", "pick a message of yours to go back to");
     const lines = await this.rawLines(s);
     if (!lines) return no("no-transcript", "the conversation's record cannot be read");
@@ -375,7 +376,7 @@ export class RewindService {
   /** The snapshot of the turn the person's message `uuid` starts, from the same mapping the transcript route gives. */
   private async snapshotOfTurn(s: DevelopSession, top: string, uuid: string, lines: Line[] | null): Promise<number | null> {
     // Codex: the turn's run, by the turn id the turn log kept, and that run's snapshot.
-    if (s.runtime && this.opts.runtimeKind(s.runtime) === "codex-cli") {
+    if (s.runtime && kindTraits(this.opts.runtimeKind(s.runtime))?.rewind === "codex-turns") {
       const run = this.opts.turns?.of(s.id).find((t) => t.runtimeTurn === uuid)?.runId;
       return run ? ((await listPoints(top, s.id)).find((p) => p.kind === "turn" && p.runId === run)?.n ?? null) : null;
     }

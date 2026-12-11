@@ -20,6 +20,7 @@ import { buildWidget } from "./web/chat-widget/build.ts";
 import { RuntimeRegistry, loadRuntimes } from "./space/runtimes/index.ts";
 import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
 import { chatFeatures } from "./space/runtimes/types.ts";
+import { kindTraits } from "./space/runtimes/kinds.ts";
 import { Bus, BusStore, Consumers, SPACE_BUS_SPEC, capabilityCaller, createBusRoutes, isConsumerKey } from "./space/bus/index.ts";
 import { Pages } from "./space/pages/index.ts";
 import { GOAL_TIMEOUT_MS, GroupService, IssueService, ORDERS_GOAL_TAG, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createIssueRoutes, createOrdersRoutes, topicReplyPort } from "./space/orders/index.ts";
@@ -862,7 +863,6 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const developStore = new DevelopStore(store.db);
   // Each Developer turn's run and figures, for the transcript's past turns (docs/develop.md#transcript).
   const developTurnLog = new TurnLog(store.db);
-  const PRICE_VENDOR: Record<string, string> = { "claude-code": "anthropic", "codex-cli": "openai", "deepseek-harness": "deepseek" };
   const developStatus = new DevelopStatus({
     store: developStore,
     status: new DevelopStatusStore(store.db),
@@ -873,7 +873,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       return refused ? { message: refused.message, resetsAt: refused.budget.resetsAt } : undefined;
     },
     price: (runtime, name) => {
-      const vendor = PRICE_VENDOR[runtimes.get(runtime)?.kind ?? ""];
+      const vendor = kindTraits(runtimes.get(runtime)?.kind)?.priceVendor;
       return vendor ? activePrices().forVendor(vendor, name)?.price : undefined;
     },
     rest: (runtime) => runtimeHealth.resting("", runtime),
