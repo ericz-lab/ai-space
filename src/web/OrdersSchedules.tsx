@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { Glyph } from "./ChatToolRow.tsx";
 import { type ModelChoice, dateTime, getJson, relTime, sendJson, untilTime } from "./api.ts";
+import { browserZone } from "./format.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { Avatar } from "./OrdersBits.tsx";
 import { ConfirmButton } from "./Controls.tsx";
 import { EmptyState, Loading } from "./States.tsx";
 import { type HeadActions, OrdersHead } from "./OrdersConversation.tsx";
 import { type Member, machineOf, nameIn } from "./orders-rules.ts";
-import { DEFAULT_PRESET, PRESET_KINDS, type Preset, type Schedule, browserZone, dayName, presetToSchedule, scheduleToPreset, scheduleWords, tomorrowAtNine, zonedDateTime } from "./orders-schedule.ts";
+import { DEFAULT_PRESET, PRESET_KINDS, type Preset, type Schedule, dayName, presetToSchedule, scheduleToPreset, scheduleWords, tomorrowAtNine, zonedDateTime } from "./orders-schedule.ts";
 
 /**
  * Scheduled orders (定时, docs/orders.md#scheduled-orders), in place of the centre and the rail. On

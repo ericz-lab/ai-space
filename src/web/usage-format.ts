@@ -27,8 +27,3 @@ export function parseTokens(raw: string): number | undefined {
   const n = Math.round(Number(m[1]) * unit);
   return Number.isSafeInteger(n) && n >= 1 ? n : undefined;
 }
-
-/** The zone a new budget's day is counted in: this browser's (docs/time.md: the person's detected zone), else UTC. */
-export function budgetZone(): string {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-}

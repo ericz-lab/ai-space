@@ -839,6 +839,7 @@ The web UI, bundled by Bun's HTML import:
 - `space-mood.ts` (the one loop that reads the Space's mood for the pet and the agent tiles' rings)
 - `messages.ts` (the English and Chinese dictionaries and `translate`, without React, so the desktop client's own pages share them)
 - `i18n.ts` (language detection, `useLang`, `localized` for manifest text)
+- `format.ts` (time and number text without React: the browser's zone)
 - `styles.css`, `api.ts` (client types, time helpers that take the language)
 - `routes.ts` (page and public files)
 - `public/` (PWA shell, pet sprite, App Store, orders, W-Pages, settings, terminal, inbox and shortcuts icons, the Space Assistant agent avatar, `backdrops/` with the artwork of the presets that have one).
