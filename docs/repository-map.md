@@ -923,6 +923,7 @@ The web UI, bundled by Bun's HTML import:
 - `OrdersGroup.tsx` (a group, docs/orders.md#groups: the person and several members in one conversation, `@` names in the box, the members in the rail, New group)
 - `OrdersIssues.tsx` (a topic's GitHub issue as a link, New order's "From a GitHub issue" line, the watched repositories in Settings)
 - `OrdersChanges.tsx` (a worktree's Changes, opened from its chip: files, hunks with line numbers, comments on lines, Send to agent) with `changes-rules.ts` (its rules without React: selection, the range sent, where a comment is drawn)
+- `ChangesParts.tsx` (what a worktree's Changes and the Develop page's Changes tab draw alike: a file's hunks with line numbers and comments, the comment box, a comment's card; each passes its own data and requests)
 - `OrdersRace.tsx` (a topic's race: a row per racer, the racers' Changes, the files side by side, Pick) with `race-rules.ts` (its rules without React)
 - `orders-rules.ts` (its rules without React: grouping, unread, search, row lines, the lead's runtime, the commands, the board's cards, what opens first)
 - `orders-schedule.ts` (a schedule's presets, zones and words)

@@ -1,8 +1,8 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Glyph } from "../ChatToolRow.tsx";
-import { ConfirmButton } from "../Controls.tsx";
+import { CommentCard, Composer, FileDiff } from "../ChangesParts.tsx";
 import { type PanelProps, peekRequest, takeRequest } from "../DevelopPanels.tsx";
-import { type Selection, STATUS_LETTER, placeComments, rangeOf, selected, splitPath, tap } from "../changes-rules.ts";
+import { type Selection, STATUS_LETTER, rangeOf, splitPath, tap } from "../changes-rules.ts";
 import { LOCALE, useLang } from "../i18n.ts";
 import { type DevelopCommentView, type Scope, type SessionDiff, addComment, commentsMessage, commentsSent, deleteComment, editComment, loadComments, loadDiff } from "./api.ts";
 import { inSession } from "./rules.ts";
@@ -24,7 +24,6 @@ const SCOPES: { id: Scope; label: "develop.p.scope.uncommitted" | "develop.p.sco
   { id: "base", label: "develop.p.scope.base" },
   { id: "turn", label: "develop.p.scope.turn" },
 ];
-const SIGN = { context: " ", add: "+", del: "−" } as const;
 
 const anchor = (session: number, path: string) => `dpc-${session}-${Array.from(new TextEncoder().encode(path), (b) => b.toString(16).padStart(2, "0")).join("")}`;
 
@@ -193,15 +192,26 @@ export default function ChangesPanel({ session, facts, request, api, onSend, rel
                 <FileDiff
                   key={f.path}
                   id={anchor(session.id, f.path)}
+                  className="dp-file"
                   t={t}
                   file={f}
                   limitMb={Math.round(diff.limits.totalBytes / 1024 / 1024)}
                   comments={here}
                   sel={sel}
                   onTap={(hunk, index) => setSel(tap(sel, { path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}), hunk, index }))}
-                  onOpen={open === null ? null : () => api.openFile(open, firstLine(f))}
-                  composer={sel?.path === f.path ? <Composer t={t} file={f} sel={sel} text={draft} busy={busy} onText={setDraft} onAdd={() => add(f)} onCancel={() => setSel(null)} /> : null}
-                  card={(c) => <CommentCard key={c.id} t={t} c={c} onSave={(body) => editComment(session.id, c.id, body).then((x) => setComments((cs) => cs.map((y) => (y.id === x.id ? x : y))), fail)} onDelete={() => deleteComment(session.id, c.id).then(() => setComments((cs) => cs.filter((y) => y.id !== c.id)), fail)} />}
+                  action={open === null ? null : <button type="button" className="btn2 sm ghost dp-open" onClick={() => api.openFile(open, firstLine(f))}>{t("develop.p.openFile")}</button>}
+                  composer={sel?.path === f.path ? <Composer t={t} idPrefix="dpc-c-" file={f} sel={sel} text={draft} busy={busy} onText={setDraft} onAdd={() => add(f)} onCancel={() => setSel(null)} /> : null}
+                  card={(c) => (
+                    <CommentCard
+                      key={c.id}
+                      t={t}
+                      c={c}
+                      stateLabel={c.state === "sent" ? t("develop.p.commentSent") : t("changes.draft")}
+                      onSave={(body) => editComment(session.id, c.id, body).then((x) => setComments((cs) => cs.map((y) => (y.id === x.id ? x : y))))}
+                      onDelete={() => deleteComment(session.id, c.id).then(() => setComments((cs) => cs.filter((y) => y.id !== c.id)))}
+                      onError={fail}
+                    />
+                  )}
                 />
               );
             })}
@@ -231,130 +241,6 @@ function Head({ t, facts }: { t: T; facts: PanelProps["facts"] }) {
         <span className="develop-quiet">{t("develop.p.noUpstream")}</span>
       )}
       {facts.base ? <span className="develop-quiet" title={facts.baseNote ?? facts.base.sha}>{t("develop.p.base", { ref: facts.base.ref, sha: facts.base.sha.slice(0, 7) })}</span> : <span className="develop-quiet" title={facts.baseNote ?? ""}>{t("develop.p.noBase")}</span>}
-    </div>
-  );
-}
-
-function FileDiff({ id, t, file, limitMb, comments, sel, onTap, onOpen, composer, card }: { id: string; t: T; file: DiffFile; limitMb: number; comments: DevelopCommentView[]; sel: Selection | null; onTap: (hunk: number, index: number) => void; onOpen: (() => void) | null; composer: React.ReactNode; card: (c: DevelopCommentView) => React.ReactNode }) {
-  const { at, elsewhere } = placeComments(file, comments);
-  const range = sel?.path === file.path ? rangeOf(file, sel) : undefined;
-  let omitted = "";
-  if (file.omitted === "binary") omitted = t("changes.binary");
-  else if (file.omitted === "large") omitted = file.additions !== null && file.deletions !== null ? t("changes.large", { n: file.additions + file.deletions }) : t("changes.largeBytes");
-  else if (file.omitted === "budget") omitted = t("changes.budget", { mb: limitMb });
-  else if (!file.hunks.length) omitted = t("changes.noHunks");
-  return (
-    <section className="chg-file dp-file" id={id}>
-      <h3 className="chg-file-head">
-        <span className={`chg-st ${file.status}`}>{STATUS_LETTER[file.status]}</span>
-        <span className="chg-path">{file.path}</span>
-        {file.oldPath && <span className="chg-quiet">{t("changes.renamedFrom", { path: file.oldPath })}</span>}
-        {file.untracked && <span className="chg-tag">{t("changes.untracked")}</span>}
-        {file.additions !== null && <span className="chg-counts"><span className="chg-plus">+{file.additions}</span> <span className="chg-minus">−{file.deletions ?? 0}</span></span>}
-        {onOpen && <button type="button" className="btn2 sm ghost dp-open" onClick={onOpen}>{t("develop.p.openFile")}</button>}
-      </h3>
-      {elsewhere.length > 0 && (
-        <div className="chg-elsewhere">
-          <p className="chg-quiet">{t("changes.elsewhere")}</p>
-          {elsewhere.map(card)}
-        </div>
-      )}
-      {omitted && <p className="chg-quiet chg-omitted">{omitted}</p>}
-      {file.hunks.map((h, hi) => (
-        <div className="chg-hunk" key={hi}>
-          <div className="chg-hunk-head">{h.header}</div>
-          {h.lines.map((l, i) => {
-            const on = selected(sel, file.path, hi, i);
-            const cards = at.get(`${hi}:${i}`);
-            return (
-              <Fragment key={i}>
-                <div className={`chg-row ${l.kind}${on ? " sel" : ""}`}>
-                  <button type="button" className="chg-gutter" aria-pressed={on} aria-label={l.kind === "del" ? t("changes.commentOnOld", { n: l.old ?? "" }) : t("changes.commentOn", { n: l.new ?? "" })} onClick={() => onTap(hi, i)}>
-                    <span className="chg-no">{l.old ?? ""}</span>
-                    <span className="chg-no">{l.new ?? ""}</span>
-                  </button>
-                  <span className="chg-sign" aria-hidden="true">{SIGN[l.kind]}</span>
-                  <code className="chg-code">{l.text || " "}{l.noEol && <span className="chg-noeol" title={t("changes.noEol")}>⊘</span>}</code>
-                </div>
-                {cards && <div className="chg-cards">{cards.map(card)}</div>}
-                {range && sel?.hunk === hi && range.to === i && composer}
-              </Fragment>
-            );
-          })}
-        </div>
-      ))}
-    </section>
-  );
-}
-
-function rangeLabel(t: T, side: "old" | "new", start: number, end: number): string {
-  const one = start === end;
-  if (side === "old") return one ? t("changes.oldLine", { start }) : t("changes.oldLineRange", { start, end });
-  return one ? t("changes.line", { start }) : t("changes.lineRange", { start, end });
-}
-
-function Composer({ t, file, sel, text, busy, onText, onAdd, onCancel }: { t: T; file: DiffFile; sel: Selection | null; text: string; busy: boolean; onText: (s: string) => void; onAdd: () => void; onCancel: () => void }) {
-  const r = sel && rangeOf(file, sel);
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => ref.current?.focus(), [sel?.anchor, sel?.hunk]);
-  if (!r) return null;
-  const fieldId = `dpc-c-${file.path}`;
-  return (
-    <div className="chg-composer">
-      <label className="chg-quiet" htmlFor={fieldId}>{rangeLabel(t, r.side, r.start, r.end)}</label>
-      <textarea
-        id={fieldId}
-        ref={ref}
-        rows={3}
-        value={text}
-        placeholder={t("changes.placeholder")}
-        onChange={(e) => onText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            onAdd();
-          }
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            onCancel();
-          }
-        }}
-      />
-      <div className="chg-actions">
-        <button type="button" className="btn2 sm" onClick={onCancel}>{t("changes.cancel")}</button>
-        <button type="button" className="btn2 sm primary" disabled={busy || !text.trim()} onClick={onAdd}>{t("changes.add")}</button>
-      </div>
-    </div>
-  );
-}
-
-function CommentCard({ t, c, onSave, onDelete }: { t: T; c: DevelopCommentView; onSave: (body: string) => Promise<unknown>; onDelete: () => void }) {
-  const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(c.body);
-  const where = rangeLabel(t, c.side, c.startLine, c.endLine);
-  return (
-    <div className={`chg-card ${c.state}`}>
-      <div className="chg-card-head">
-        <span className={`chg-state ${c.state}`}>{c.state === "sent" ? t("develop.p.commentSent") : t("changes.draft")}</span>
-        <span className="chg-quiet">{where}</span>
-        {!editing && (
-          <span className="chg-card-actions">
-            <button type="button" className="btn2 sm ghost" aria-label={`${t("changes.edit")} · ${where}`} onClick={() => (setText(c.body), setEditing(true))}>{t("changes.edit")}</button>
-            <ConfirmButton className="btn2 sm ghost" label={t("changes.delete")} ask={t("changes.deleteAsk")} onConfirm={onDelete} />
-          </span>
-        )}
-      </div>
-      {editing ? (
-        <>
-          <textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} aria-label={t("changes.edit")} />
-          <div className="chg-actions">
-            <button type="button" className="btn2 sm" onClick={() => setEditing(false)}>{t("changes.cancel")}</button>
-            <button type="button" className="btn2 sm primary" disabled={!text.trim()} onClick={() => void onSave(text).then(() => setEditing(false))}>{t("changes.save")}</button>
-          </div>
-        </>
-      ) : (
-        <p className="chg-card-body">{c.body}</p>
-      )}
     </div>
   );
 }
