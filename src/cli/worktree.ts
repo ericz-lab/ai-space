@@ -1,5 +1,6 @@
 import { isAbsolute, resolve } from "node:path";
 import type { WorktreeView } from "../space/worktrees/service.ts";
+import { expandHome } from "../space/host-fs.ts";
 import { need, noMore, parseArgs } from "./args.ts";
 import { Client } from "./client.ts";
 import { ago } from "./output.ts";
@@ -30,8 +31,7 @@ const idOf = (raw: string): number => {
 /** An app's name stays a name; a path (with a slash, `.` or `~`) is made absolute here, where it was typed. */
 function repoArg(ctx: Ctx, raw: string): string {
   if (!/[/\\]/.test(raw) && raw !== "." && raw !== ".." && !raw.startsWith("~")) return raw;
-  const home = ctx.io.env.HOME ?? "";
-  const expanded = raw.startsWith("~") && home ? `${home}${raw.slice(1)}` : raw;
+  const expanded = expandHome(raw, ctx.io.env.HOME ?? "");
   return isAbsolute(expanded) ? expanded : resolve(ctx.io.cwd, expanded);
 }
 

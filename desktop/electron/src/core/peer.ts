@@ -1,3 +1,5 @@
+import { portOf } from "../../../../src/space/port.ts";
+
 /**
  * Making this computer a peer of a remote Space (docs/peers.md): the hub calls the peer, so this
  * computer's Space needs `SPACE_HUB_TOKEN` (and `SPACE_NAME`) in its workspace `.env`, an address
@@ -74,13 +76,12 @@ export function updateEnvText(text: string, updates: Record<string, string>): st
 export type PeerSide = { enabled: boolean; token: string; name: string; terminal: boolean; port: number };
 
 export function readPeerSide(env: Record<string, string>): PeerSide {
-  const port = Number(env.SPACE_PORT ?? 8700);
   return {
     enabled: Boolean(env.SPACE_HUB_TOKEN?.trim()),
     token: env.SPACE_HUB_TOKEN?.trim() ?? "",
     name: env.SPACE_NAME?.trim() ?? "",
     terminal: /^(1|true|yes|on)$/i.test(env.SPACE_TERMINAL_ENABLED?.trim() ?? ""),
-    port: Number.isInteger(port) && port > 0 && port < 65536 ? port : 8700,
+    port: portOf(env),
   };
 }
 

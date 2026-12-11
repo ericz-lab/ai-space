@@ -708,9 +708,13 @@ The workspace `.env` and the environment read into one `Config` (`loadConfig`), 
 
 The apps a space comes with (`SPACE_DEFAULT_APPS`: cloned by `init`, their installers run by `install-defaults` once ai-space is up), what `init` writes into a new workspace's `.env` (`newWorkspaceEnv`: no default apps, the package gateway's port; docs/install.md#a-new-workspace) and the per-machine `SPACE_APP_URL_<NAME>` override of a manifest's `url`.
 
+### src/space/free-port.ts
+
+Loopback ports nothing listens on: `freePort` (one the system picks) for a package's process, the package pilot and a new workspace's package gateway, and `portFree` (whether one given port can be bound) for that gateway's preferred port.
+
 ### src/space/host-fs.ts
 
-File operations whose guarantees differ by host: moving a staged directory to a destination that must be absent (`renameToAbsent`), making a directory's entries durable (`syncDirectory`), replacing a file by rename (`replaceFileSync`; Windows refuses while another handle is open, so it is tried again for up to two seconds), and whether a file's mode can agree with a recorded executable flag (`executableAgrees`; Windows keeps no such bit).
+File operations whose guarantees differ by host: moving a staged directory to a destination that must be absent (`renameToAbsent`), making a directory's entries durable (`syncDirectory`), replacing a file by rename (`replaceFileSync`; Windows refuses while another handle is open, so it is tried again for up to two seconds), writing a file whole through a temporary file beside it on top of that rename, with an exact mode when one is given (`writeFileAtomic`, `writeFileAtomicSync`: runtimes.yaml, gateway.yaml, the workspace `.env`, price caches, agents' memory, W-Pages' objects), whether a file's mode can agree with a recorded executable flag (`executableAgrees`; Windows keeps no such bit), and a leading `~` made the home directory (`expandHome`: `~`, `~/` and the Windows `~\`, never `~name`), the one expansion `SPACE_HOME`, `SPACE_APPS`, a `file://` backup target, the Develop page and the `space` command's path arguments use.
 
 ### src/space/host-tools.ts
 
@@ -731,6 +735,14 @@ One service per workspace: `start` holds an exclusive lock on `<workspace>/run/s
 ### src/space/links.ts
 
 Links in the workspace on a host that may refuse them: a directory link is a junction on Windows, and a file link Windows refuses (no Developer Mode) becomes a copy its caller keeps current (`CLAUDE.md` in `guide.ts`).
+
+### src/space/port.ts
+
+`SPACE_PORT` read by one rule (docs/install.md): `DEFAULT_PORT` (8700) when unset or blank, `listenPortOf` for the Server (0 to 65535, anything else refused) and `portOf` for every other reader (0 and a malformed value read as 8700). It imports nothing, so the command line and AI Space Desktop take it without the Server.
+
+### src/space/release-names.ts
+
+Where releases are published (`RELEASE_REPO`, `MIRROR_HOST`, `RELEASE_MIRROR`) and what a Server archive is called (`releaseOs`, `serverArchiveStem`, `SERVER_ARCHIVE`): one copy for `release/server.ts`, `manifest.ts`, `mirror.ts` and `space upgrade`, which may not import `release/`. It imports nothing; its test checks that `release/get.sh` and `get.ps1`, which run before Bun is there, keep the same repository and mirror.
 
 ### src/space/service.ts
 
@@ -757,6 +769,10 @@ How long this Space's service has run across restarts (docs/usage.md#uptime): `u
 ### src/space/version.ts
 
 The one version of ai-space: `package.json`'s, the copies the phone clients' projects and the Electron client's `package.json` keep, and `bun run set-version <x.y.z>` that rewrites them all (docs/editions.md).
+
+### src/space/version-compare.ts
+
+`newerVersion`, the one comparison of two versions (`major.minor.patch` by number, a leading `v` and any suffix ignored) that `space upgrade`, the app catalog, the app studio and AI Space Desktop's first launch use; it imports nothing, so the desktop client's main process takes it without the Server.
 
 ## src/web/
 

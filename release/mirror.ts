@@ -34,9 +34,8 @@ import { $ } from "bun";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MIRROR_HOST, RELEASE_REPO } from "../src/space/release-names.ts";
 
-export const REPO = "ericz-lab/ai-space";
-export const HOST = "bucket.ai-space.me";
 /** The files copied to latest/ last, in this order, after everything else. */
 export const LAST = ["SHA256SUMS", "manifest.json", "install.sh", "install.ps1"];
 /** latest/'s objects are replaced by each release: the CDN keeps one five minutes at most. */
@@ -135,19 +134,19 @@ async function purge(env: Record<string, string | undefined>): Promise<void> {
   const token = env.CLOUDFLARE_API_TOKEN?.trim();
   const zone = env.CLOUDFLARE_ZONE_ID?.trim();
   if (!token || !zone) {
-    log(`cache purge of ${HOST}/releases/ not done here (no CLOUDFLARE_API_TOKEN / CLOUDFLARE_ZONE_ID): latest/ objects carry "${LATEST_CACHE}", so the CDN serves the new ones within five minutes; purge now to be sure`);
+    log(`cache purge of ${MIRROR_HOST}/releases/ not done here (no CLOUDFLARE_API_TOKEN / CLOUDFLARE_ZONE_ID): latest/ objects carry "${LATEST_CACHE}", so the CDN serves the new ones within five minutes; purge now to be sure`);
     return;
   }
   const r = await fetch(`https://api.cloudflare.com/client/v4/zones/${zone}/purge_cache`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ prefixes: [`${HOST}/releases/`] }),
+    body: JSON.stringify({ prefixes: [`${MIRROR_HOST}/releases/`] }),
   }).catch((e: Error) => e);
-  log(r instanceof Response && r.ok ? `purged the cache of ${HOST}/releases/` : `cache purge failed (latest/ may be served stale for up to five minutes): ${r instanceof Response ? `HTTP ${r.status} ${await r.text()}` : r.message}`);
+  log(r instanceof Response && r.ok ? `purged the cache of ${MIRROR_HOST}/releases/` : `cache purge failed (latest/ may be served stale for up to five minutes): ${r instanceof Response ? `HTTP ${r.status} ${await r.text()}` : r.message}`);
 }
 
 export async function mirror(tag: string, o: { dryRun?: boolean; repo?: string; env?: Record<string, string | undefined> } = {}): Promise<void> {
-  const repo = o.repo ?? REPO;
+  const repo = o.repo ?? RELEASE_REPO;
   const env = o.env ?? process.env;
   const rel = JSON.parse(await $`gh release view ${tag} -R ${repo} --json tagName,isDraft,isPrerelease,assets`.text()) as Release;
   if (rel.isDraft) throw new Error(`${tag} is a draft: only a published release is mirrored`);
@@ -178,7 +177,7 @@ export async function mirror(tag: string, o: { dryRun?: boolean; repo?: string; 
     } else {
       console.log(`\ndelete (R2 not listed: no R2 credentials in this environment):\n  every key under releases/latest/ that is not one of the ${plan.length} above\n  every key under releases/v*/ that is not under releases/${tag}/`);
     }
-    console.log(`\nthen: the cache purge of ${HOST}/releases/ (${env.CLOUDFLARE_API_TOKEN && env.CLOUDFLARE_ZONE_ID ? "here" : "not here: no Cloudflare token; the Mac job's"})`);
+    console.log(`\nthen: the cache purge of ${MIRROR_HOST}/releases/ (${env.CLOUDFLARE_API_TOKEN && env.CLOUDFLARE_ZONE_ID ? "here" : "not here: no Cloudflare token; the Mac job's"})`);
     return;
   }
 
@@ -201,7 +200,7 @@ export async function mirror(tag: string, o: { dryRun?: boolean; repo?: string; 
     const now = await s.list(`releases/${tag}/`);
     const short = names.filter((n) => now.get(`releases/${tag}/${n}`) !== sizes.get(n));
     if (short.length) throw new Error(`releases/${tag}/ is not complete after the upload: ${short.join(", ")}`);
-    log(`https://${HOST}/releases/${tag}/ complete`);
+    log(`https://${MIRROR_HOST}/releases/${tag}/ complete`);
     if (!isLatest) return;
     for (const c of plan) {
       await retry(`copy of ${c.from} to latest/${c.to}`, () =>
@@ -215,7 +214,7 @@ export async function mirror(tag: string, o: { dryRun?: boolean; repo?: string; 
       log(r.exitCode === 0 ? "removed" : `could not remove (${r.stderr.toString().trim()})`, key);
     }
     await purge(env);
-    log(`latest/ is ${tag}: https://${HOST}/releases/latest/`);
+    log(`latest/ is ${tag}: https://${MIRROR_HOST}/releases/latest/`);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

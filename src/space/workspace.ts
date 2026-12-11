@@ -2,6 +2,8 @@ import { chmod, mkdir, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { localMachine, syncGuide } from "./guide.ts";
+import { expandHome } from "./host-fs.ts";
+import { DEFAULT_PORT } from "./port.ts";
 import { MANIFEST_FILE } from "./scheduler/manifest.ts";
 
 /**
@@ -40,7 +42,7 @@ export const DEFAULT_HOME = join(homedir(), ".ai-space");
 export function resolveHome(env: Record<string, string | undefined> = process.env): string {
   const raw = env.SPACE_HOME?.trim();
   if (!raw) return DEFAULT_HOME;
-  return resolve(raw.replace(/^~(?=$|\/)/, homedir()));
+  return resolve(expandHome(raw, homedir()));
 }
 
 export function workspacePaths(home: string): Workspace {
@@ -59,7 +61,7 @@ const ENV_TEMPLATE = `# ai-space workspace configuration. Loaded on boot; values
 # their space.yaml, so app secrets the scheduler must present go here too.
 
 SPACE_HOST=127.0.0.1
-SPACE_PORT=8700
+SPACE_PORT=${DEFAULT_PORT}
 # Bearer token for mutating API routes. Empty = no check (127.0.0.1 only).
 SPACE_API_TOKEN=
 SPACE_MAX_CONCURRENCY=2

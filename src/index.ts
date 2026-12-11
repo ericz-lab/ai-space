@@ -123,6 +123,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const packageInstaller = new PackageInstaller(ws, packageStore);
   await packageInstaller.recover();
   const version = await readVersion();
+  const dev = env.SPACE_DEV === "1";
   const revision = await readRevision();
   // Publishers ai-space ships with (packages/publishers.json), then the operator's own keys.
   const packageTrustKeys = [...BUILTIN_PUBLISHERS.map((p) => p.publicKey), ...await Promise.all(config.packageTrustKeys.map((path) => Bun.file(path).text()))];
@@ -281,7 +282,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // A chat turn the last process did not live to finish is closed here, with the text it had saved (docs/chat.md#turn).
   chat.settleInterrupted();
   // The widget apps embed is bundled once at boot; SPACE_DEV=1 rebuilds it on every request.
-  const widget = buildWidget({ dev: process.env.SPACE_DEV === "1" });
+  const widget = buildWidget({ dev });
   // Agent tasks run on their runtime from the scheduler; their usage reaches the ledger from the run result.
   const recordAgent = recordAgentRun(model);
   const scheduler = new Scheduler({
@@ -991,8 +992,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   delegations.start();
   races.start();
   pages.start();
-  const feedbackScript = buildFeedbackScript({ dev: process.env.SPACE_DEV === "1" });
-  const uiKit = loadUiKit({ dev: process.env.SPACE_DEV === "1" });
+  const feedbackScript = buildFeedbackScript({ dev });
+  const uiKit = loadUiKit({ dev });
   packageGateway.uiKit = (req) => uiKitResponse(req, uiKit);
   const feedbackLists = {
     service: feedback,
@@ -1318,7 +1319,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // call; 255 s is the maximum, and the chat heartbeat (20 s) keeps proxies in between alive.
     idleTimeout: 255,
     // The web UI is bundled once at boot; SPACE_DEV=1 turns on Bun's dev server (hot reload) instead.
-    development: process.env.SPACE_DEV === "1",
+    development: dev,
     routes: served as never,
     websocket: terminalWebSocket,
     fetch: () => new Response(JSON.stringify({ ok: false, error: "not found" }), { status: 404, headers: { "content-type": "application/json" } }),

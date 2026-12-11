@@ -145,6 +145,8 @@ Rules:
 
 Global flags, before or after the noun: `--json`, `--url <api url>`, `--token <token>`, `-q` (no table header), `--help` at every level. One exception: after `notify send`, `--url` is the notification's link, so the API's address goes before `notify` there. `space` alone and `space <noun>` alone print the help of that level; a noun whose only verb takes no argument (`status`, `init`, `setup`, `start`) runs it.
 
+A duration flag (`--every`, `--timeout`) is read as a duration in `space.yaml` is (`parseDuration` in `src/space/scheduler/schedule.ts`): a number with `ms`, `s`, `m`, `h` or `d` in any case (`30m`, `1.5h`, `1H`), or plain milliseconds, rounded down to whole milliseconds and at least 1; `0` is refused.
+
 Two aggregate views deserve one line each. `space status` is composed in the CLI from six existing routes rather than from a new `/api/status`, because it is the only reader and the routes already answer in milliseconds from the health cache. `space model usage` prints the same table the panel does; the CLI is the place to check a bill from a task or a cron mail without opening a browser.
 
 ## The one new route: logs
