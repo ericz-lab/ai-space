@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
-import { Glyph } from "./ChatToolRow.tsx";
+import { Glyph } from "./Glyph.tsx";
 import { useLang } from "./i18n.ts";
 import { type Glyphish, type LeadView, type Member, delegateLabel, monogram, nameIn } from "./orders-rules.ts";
 

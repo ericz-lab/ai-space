@@ -866,6 +866,7 @@ The web UI, bundled by Bun's HTML import:
 - `App.tsx` (launcher: the row of screens, the library on the left, home by default; one floating panel open at a time)
 - `Window.tsx` (the one window shell every floating window uses: `Window` with its head, sizes, scrim, motion, the single Escape and Tab listener and focus return; `Dialog`, `ConfirmDialog` and `useConfirm` for confirmations and small forms; `IconButton`; `useLinger` for the exit) with `window-rules.ts` (its rules without React or the DOM: which layer takes the keys, what Escape does, the scrim click, the Tab cycle, the sizes)
 - `Controls.tsx` (the shared controls with behaviour of their own: `ConfirmButton`, the second-click confirm for small or reversible actions; `SearchField`; `Segmented` and `onTabKeys`; `Toast`)
+- `Glyph.tsx` (`Glyph`, the panel's line icons on a 16px grid: window controls, composers, a chat's tool rows, Orders and Develop)
 - `States.tsx` (a pane's states: `EmptyState`, `Loading` with the one `Spinner`, `Notice`), the CSS primitives beside them in `styles.css` (`.btn2`, `.linkbtn`, `.chip`, `.seg`, `.field`, `.search`, `.composer`, `.switch`; design-guidelines.md 10.2 "Controls")
 - `styles.test.ts` (one spinner keyframe, no outline taken away without a ring)
 - `screens.ts` (screen operations: seed, pin, unpin, move, add, rename, remove, search match; the built-ins, `BUILTINS`, and `BUILTIN_PAGES`, each one's title, blurb and fallback icon)

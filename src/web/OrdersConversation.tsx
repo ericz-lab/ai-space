@@ -3,7 +3,8 @@ import { parseResultHeader, type DelegationView } from "../space/agents/delegati
 import { stripStatus } from "../space/orders/status.ts";
 import { mdHtml } from "./chat-markdown.ts";
 import { historySteps, stepGroups } from "./chat-steps.ts";
-import { Glyph, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
+import { NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
+import { Glyph } from "./Glyph.tsx";
 import { IconButton } from "./Window.tsx";
 import { Loading } from "./States.tsx";
 import { DelegationResult, DelegationStep, RunSteps, SayFate, isEnded, useScrollToWaiting } from "./ChatWork.tsx";

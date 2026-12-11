@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Glyph } from "../ChatToolRow.tsx";
+import { Glyph } from "../Glyph.tsx";
 import type { Turn } from "../develop-api.ts";
 import { editItem, moveItem, removeItem } from "../develop-composer-rules.ts";
 import { useLang } from "../i18n.ts";

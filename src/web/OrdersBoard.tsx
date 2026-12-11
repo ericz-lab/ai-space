@@ -1,4 +1,4 @@
-import { Glyph } from "./ChatToolRow.tsx";
+import { Glyph } from "./Glyph.tsx";
 import { sendJson } from "./api.ts";
 import { useLang } from "./i18n.ts";
 import { Avatar, StatusGlyph, useDelegateName } from "./OrdersBits.tsx";

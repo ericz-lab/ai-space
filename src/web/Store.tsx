@@ -3,7 +3,7 @@ import { relTime } from "./format.ts";
 import { type Catalog, type CatalogChange, type CatalogEntry, type CatalogView, loc, useCatalog } from "./AppCatalog.tsx";
 import { type Key, type Lang, LOCALE, useLang } from "./i18n.ts";
 import { matches } from "./screens.ts";
-import { Glyph } from "./ChatToolRow.tsx";
+import { Glyph } from "./Glyph.tsx";
 import { ConfirmDialog, Window, keyboardOnly } from "./Window.tsx";
 import { SearchField, Segmented } from "./Controls.tsx";
 import { EmptyState, Loading, Notice } from "./States.tsx";
