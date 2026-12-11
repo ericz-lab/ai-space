@@ -22,7 +22,7 @@
  * (`[voice] …`), never pasting (`--voice-hold=<ms>` how long the key is held, `--voice-cookie=
  * <name>=<value>` a cookie put in the Space's session first, `tap` a press too short to count);
  * `--voice-shots=<dir>` saves the overlay in each of its states. With `--desktop-selftest`
- * (src/main/desktop-selftest.ts) the keys are real (the native hook, or the portal under Wayland)
+ * (src/main/features/desktop-selftest.ts) the keys are real (the native hook, or the portal under Wayland)
  * while the microphone is the WAV and nothing is pasted or put on the clipboard.
  */
 import { app, clipboard, powerMonitor } from "electron";

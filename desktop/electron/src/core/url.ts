@@ -1,7 +1,8 @@
 /**
- * URL rules, written without the WHATWG `URL` class (they were the retired GJS Linux client's, which
- * had none). They are the iPhone's `ConnectionRules` (mobile/ios/AISpace/Shared/Connection.swift):
- * HTTPS anywhere, plain HTTP only to this computer's loopback.
+ * URL rules on a small parser of their own (`parseUrl`), which keeps an address's parts as they were
+ * written apart from the lower-cased scheme and host. A Space's address follows the iPhone's
+ * `ConnectionRules` (mobile/ios/AISpace/Shared/Connection.swift): HTTPS anywhere, plain HTTP only to
+ * this computer's loopback.
  */
 
 export type ParsedUrl = {
@@ -118,7 +119,7 @@ export function resolveUrl(ref: string, base: string): string | undefined {
   return o + dir + r;
 }
 
-/** One path segment, escaped as the Mac's `SpacePath.escape`: letters, digits and `-._~` stay. */
+/** One path segment, escaped: letters, digits and `-._~` stay, everything else is percent-encoded. */
 export function escapeSegment(s: string): string {
   return encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 }

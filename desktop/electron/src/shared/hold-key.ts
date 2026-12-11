@@ -3,13 +3,12 @@
  * "talk". Pure: src/main/voice-keys.ts feeds it what the native key hook (uiohook-napi, libuiohook)
  * sees and runs its timer; the tests check the decisions.
  *
- * The keys are the retired native clients' where libuiohook can see them:
+ * The keys are ones libuiohook can see:
  *
- * - **macOS**: the native Mac client held fn, but libuiohook reports no event for fn (its `flagsChanged`
- *   handler knows only ⇧ ⌃ ⌥ ⌘ on either side and Caps Lock), so fn cannot be used here. Voice
- *   input holds **right ⌘** by default (or right ⌥); a spoken note holds **right ⌥** (the Mac's
- *   key), or right ⌘.
- * - **Windows**: **Right Ctrl** (default) or Right Alt, as the native Windows client had them.
+ * - **macOS**: not fn, for which libuiohook reports no event (its `flagsChanged` handler knows only
+ *   ⇧ ⌃ ⌥ ⌘ on either side and Caps Lock). Voice input holds **right ⌘** by default (or right ⌥);
+ *   a spoken note holds **right ⌥** by default, or right ⌘.
+ * - **Windows**: **Right Ctrl** (default) or Right Alt.
  * - **Linux (X11)**: Right Ctrl (default), Right Alt, Right Super, Menu, Pause or Scroll Lock. Under
  *   Wayland no app sees another's keys: `ai-space --dictate`, bound to a shortcut, toggles instead.
  *
@@ -39,7 +38,7 @@ export const HOOK_CODE: Record<HoldKeyId, number> = {
 export const HOOK_V = 0x002f;
 export const HOOK_CTRL = 0x001d;
 export const HOOK_META = 0x0e5b;
-/** Tapped on Windows when a hold starts, so letting go of Alt alone does not open a menu bar (the native Windows client typed 0xE8). */
+/** Tapped on Windows when a hold starts, so letting go of Alt alone does not open a menu bar. */
 export const HOOK_F24 = 0x0076;
 
 /** The keys offered on each system, the default first. */

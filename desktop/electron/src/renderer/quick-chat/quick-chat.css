@@ -49,7 +49,7 @@ html, body.qc-body { background: transparent !important; overflow: hidden; min-h
 .qc .chat .chat-opts .chat-model { width: auto; max-width: 100%; font-size: 11px; padding: 3px 8px; white-space: nowrap; }
 
 /* The conversation: as long as its content, scrolling past the window's 420 px. An empty one shows
-   no greeting, only the header and the field (the Mac's 96 pt panel). */
+   no greeting, only the header and the field, 96 px in all. */
 .qc .chat .chat-body { flex: 0 1 auto; min-height: 0; padding: 10px 14px 12px; gap: 8px; }
 .qc .chat-body:has(> .chat-hello:only-child) { display: none; }
 .qc .chat .chat-input { padding: 8px 10px 10px; }

@@ -1,6 +1,6 @@
 /**
- * The tray's menu as data (src/main/tray.ts shows it), as the Mac's menu bar window and the Windows
- * notification area menu: each saved Space with its state (Sign In, Offline, "N working"), up to
+ * The tray's menu as data (src/main/tray.ts shows it), for the macOS menu bar and the Windows
+ * notification area: each saved Space with its state (Sign In, Offline, "N working"), up to
  * three running turns (each opens its conversation) and up to four unread threads (each opens its
  * link or the Inbox) with the Inbox and its count; then Quick Chat, Open, Settings, Quit. No
  * Electron here.

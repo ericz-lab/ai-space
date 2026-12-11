@@ -1,6 +1,5 @@
 /**
- * Quick Chat's rules (docs/electron-desktop.md#quick-chat; the Mac's `QuickChat.swift`,
- * `Settings.Shortcut`): the global shortcut's choices, where the window goes and how it grows,
+ * Quick Chat's rules (docs/electron-desktop.md#quick-chat): the global shortcut's choices, where the window goes and how it grows,
  * what it remembers, and what a caller may ask of it (`quickChat.open`). Pure; the window is
  * src/main/features/quick-chat.ts, its page src/renderer/quick-chat/.
  */
@@ -16,7 +15,7 @@ export const MAX_IMAGES = 4;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
 
-/** The shortcut's choices, the Mac's: Off, ⌥Space (the default), ⌃⌥Space, ⇧⌘Space; Alt and Ctrl elsewhere. */
+/** The shortcut's choices: Off, ⌥Space (the default), ⌃⌥Space, ⇧⌘Space; Alt and Ctrl elsewhere. */
 export const SHORTCUTS = ["off", "alt-space", "ctrl-alt-space", "mod-shift-space"] as const;
 export type ShortcutId = (typeof SHORTCUTS)[number];
 export const DEFAULT_SHORTCUT: ShortcutId = "alt-space";

@@ -1,5 +1,5 @@
 /**
- * The floating ball (docs/electron-desktop.md#the-floating-ball; the Mac's Desktop/FloatingBall.swift):
+ * The floating ball (docs/electron-desktop.md#the-floating-ball):
  * a small round window over every app. Resting the pointer on it opens a dial of four sections
  * (Keep, Space Assistant, Todo and Design Studio by default; each Space sets its own in Settings,
  * and a section may be empty). A click on a section opens Quick Chat on its agent beside the ball;

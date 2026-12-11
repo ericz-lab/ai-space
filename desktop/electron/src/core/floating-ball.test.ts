@@ -5,7 +5,7 @@ import {
   origin, refFor, resolveDial, sectionAt, setting, slot, withLead,
 } from "./floating-ball.ts";
 
-// The Mac's FloatingBallRulesTests, with y pointing down: a 1440 × 900 screen under a 25-point
+// With y pointing down: a 1440 × 900 screen under a 25-point
 // top bar, above a 70-point dock.
 const visible: Rect = { x: 0, y: 25, width: 1440, height: 805 };
 const size = { width: 52, height: 52 };

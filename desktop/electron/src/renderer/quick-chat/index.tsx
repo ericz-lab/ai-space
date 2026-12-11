@@ -10,7 +10,7 @@
  *   saved Spaces when there are several, drawn with the panel's sidebar rows;
  * - what the main process hands over: an agent, text for the field (never sent), pictures (given
  *   to the chat as a drop, so the panel's own checks apply);
- * - the keys of the Mac's Quick Chat: ⌘N a new conversation, ⌘O the conversation in the main window.
+ * - its keys: ⌘N a new conversation, ⌘O the conversation in the main window.
  */
 // The panel page's WebSocket stand-in first (src/renderer/panel/ws-install.ts): the chat runs on the
 // same origin, so a socket it opens reaches the Space through the same bridge.
@@ -162,7 +162,7 @@ function QuickChat() {
     if (agent) bridge.agent(agent.id);
   }, [agent?.id]);
 
-  // The agent's name in the chat's header opens the list; the Mac's keys.
+  // The agent's name in the chat's header opens the list; ⌘N and ⌘O as above.
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       const el = e.target as HTMLElement | null;

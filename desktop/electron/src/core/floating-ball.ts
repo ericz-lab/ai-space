@@ -4,8 +4,8 @@ import { entriesByKey } from "./catalogue.ts";
 /**
  * The floating ball: a small round window over every app that takes a dropped picture and opens
  * into a dial of four sections, each handing text and pictures to an agent through Quick Chat.
- * These are its rules without Electron, so `bun test` runs them; they were ported from the retired
- * native Mac client's `FloatingBallRules.swift`. Coordinates are the screen's, y pointing down.
+ * These are its rules without Electron, so `bun test` runs them. Coordinates are the screen's, y
+ * pointing down.
  * The ball's window and page are src/main/features/floating-ball.ts and
  * src/renderer/overlay/ball.tsx (docs/electron-desktop.md#the-floating-ball).
  */
@@ -201,7 +201,7 @@ export function resolveDial(catalogue: Catalogue | undefined, slots: string[] | 
   return out;
 }
 
-// Quick Chat beside the ball (the Mac's `QuickChat.position`)
+// Quick Chat beside the ball
 
 /** Quick Chat's width (Design Studio's spec, design 12); it is 96 high while empty and grows up to 420 (`QUICK_CHAT`, src/shared/quick-chat.ts). */
 export const CHAT_WIDTH = 380;

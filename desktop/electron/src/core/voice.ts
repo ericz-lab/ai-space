@@ -2,8 +2,7 @@ import { VOICE_LANGUAGES, voiceLanguage } from "../../../../src/web/voice.ts";
 
 /**
  * Voice input's rules without Electron, so `bun test` runs them (docs/electron-desktop.md#voice-in-any-app).
- * They were the retired native Mac client's (`LiveVoice.swift`, `DictationRules.swift`) and are the
- * iPhone's (`VoiceLanguage`, `VoiceTranscript`, `VoicePCMFrames`): the language sent,
+ * They are the iPhone's too (`VoiceLanguage`, `VoiceTranscript`, `VoicePCMFrames`): the language sent,
  * the live protocol's messages (docs/speech.md#live-protocol), frames of at most 100 ms, the
  * transcript built from `partial` and `final` events, a WAV for the upload, and `LiveSession`, the
  * state of one recording from the first sample to the text. The main process's side
@@ -75,7 +74,7 @@ function wide(c: string | undefined): boolean {
 
 /**
  * Segments are joined by a space, which is wrong inside Chinese or Japanese text: a space between
- * two such characters is dropped, one beside a Latin word or a digit stays (the Mac's `tidy`).
+ * two such characters is dropped, one beside a Latin word or a digit stays.
  */
 export function tidy(text: string): string {
   const chars = [...text];
@@ -243,7 +242,7 @@ export type VoiceIO = {
 };
 
 /**
- * One recording, the Mac's LiveVoice without its threads. Recording starts at once; what is said
+ * One recording, without threads: the caller feeds it and acts on what it asks. Recording starts at once; what is said
  * before the transcriber answers `ready` is held (up to 50 s) and sent first. Until `ready` the
  * whole recording is also kept, so when the live socket is refused, fails or never gets ready, it
  * goes up on the stop as a WAV clip instead. The stop sends what is left and `stop`; the text goes

@@ -120,7 +120,7 @@ describe("catalogue", () => {
     expect(() => decodeCatalogue({ ...CATALOGUE, apps: { nope: 1 } })).toThrow(NotASpaceError);
   });
 
-  test("an icon is cut as the Mac cuts it: a corner of 0.26 of its side, a circle for an agent", () => {
+  test("an icon is cut to a corner of 0.26 of its side, a circle for an agent", () => {
     expect([22, 28, 56, 72].map((size) => iconShape(size))).toEqual(["icon-r6", "icon-r7", "icon-r15", "icon-r19"]);
     expect(iconShape(56, true)).toBe("icon-round");
     // No size leaves the classes the stylesheet writes.

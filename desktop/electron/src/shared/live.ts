@@ -1,7 +1,7 @@
 /**
- * What the 30-second refresh keeps of a Space (the Mac's `SpaceLive`): the inbox's open and unread
- * counts and the agents running now, and the badge they make (the Dock or taskbar count and the
- * tray). Pure; src/main/live.ts does the requests.
+ * What the 30-second refresh keeps of a Space: the inbox's open and unread counts and the agents
+ * running now, and the badge they make (the Dock or taskbar count and the tray). Pure;
+ * src/main/monitor.ts does the requests.
  */
 import { decodeInbox, type InboxItem } from "../core/desktop.ts";
 

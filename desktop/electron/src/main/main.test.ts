@@ -229,7 +229,7 @@ describe("connections", () => {
     expect(c.setAside).toBe(join(d, "connections.unreadable.json"));
     expect(await readFile(c.setAside!, "utf8")).toBe("{not json");
   });
-  test("ids are upper-case UUIDs, as the Mac writes them", () => {
+  test("ids are upper-case UUIDs, as the retired native clients wrote them in the same file", () => {
     expect(newConnectionId()).toMatch(/^[0-9A-F]{8}-[0-9A-F]{4}-/);
   });
   test("the remote form's check", async () => {

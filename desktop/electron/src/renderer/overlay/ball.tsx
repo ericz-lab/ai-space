@@ -1,6 +1,6 @@
 /**
  * The floating ball's page (src/main/features/floating-ball.ts owns the window): the ball, or the
- * open dial around it, drawn to Design Studio's spec (design 11, as the Mac's FloatingDial: a
+ * open dial around it, drawn to Design Studio's spec (design 11: a
  * 168 px disc, four sections around a 60 px hub that names the one under the pointer, 28 px icons,
  * the hovered section tinted, an empty one a dashed circle with a plus, sections that cannot take
  * a dragged picture faded and grey) in the panel's tokens (src/web/styles.css). It hit-tests the
@@ -312,7 +312,7 @@ function Dial({ v, highlight, label, closing }: { v: View; highlight: Section | 
   );
 }
 
-/** The section's line symbols when the Space has no entry for it (the Mac's SF Symbols, drawn as the panel's 16 px icons). */
+/** The section's line symbols when the Space has no entry for it (drawn as the panel's 16 px icons). */
 const SYMBOL: Record<Section, React.ReactNode> = {
   keep: <path d="M4.5 2.5H11.5V13.5L8 11L4.5 13.5Z" />,
   assistant: <path d="M8 2.2L9.3 6.7L13.8 8L9.3 9.3L8 13.8L6.7 9.3L2.2 8L6.7 6.7Z" />,
