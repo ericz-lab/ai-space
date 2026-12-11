@@ -162,7 +162,7 @@ private fun elapsedOf(startedAt: Long?, live: Boolean, inFront: Boolean): String
 }
 
 /**
- * A topic's conversation (src/web/OrdersConversation.tsx `TopicCentre`): what it asks, the imported
+ * A topic's conversation (src/web/orders/OrdersConversation.tsx `TopicCentre`): what it asks, the imported
  * room, the lead's transcript, its running turn followed (steps, approvals and questions, delegations,
  * Stop), the orders not handed to the lead yet, and the box. Details and the orders are in the rail sheet.
  */
@@ -350,7 +350,7 @@ private fun UserLine(text: String, from: String? = null) {
     }
 }
 
-/** One message of the lead's transcript (src/web/OrdersConversation.tsx `HistoryMessageView`). */
+/** One message of the lead's transcript (src/web/orders/OrdersConversation.tsx `HistoryMessageView`). */
 @Composable
 private fun HistoryMessage(m: ChatStored, known: List<DelegationView>, fetch: suspend (Long) -> DelegationView?, open: (DelegationView) -> Unit) {
     val t = AiTheme.tokens
@@ -412,7 +412,7 @@ internal fun StopPill(stopping: Boolean, onStop: () -> Unit) {
 }
 
 /**
- * One delegation drawn as the delegate's own conversation (src/web/OrdersConversation.tsx
+ * One delegation drawn as the delegate's own conversation (src/web/orders/OrdersConversation.tsx
  * `DelegationCentre`): the brief as the delegator's message, the delegate's transcript, its running
  * turn followed (approvals answered on the delegate's run, Stop stopping the delegation), the added
  * messages and how they fared, the stop, the held result; while it runs a line can be added to it.
@@ -644,7 +644,7 @@ private fun SayBox(run: LiveRun, key: Long) {
 }
 
 /**
- * New order (src/web/OrdersConversation.tsx `NewCentre`): the headline, one sentence, the team as
+ * New order (src/web/orders/OrdersConversation.tsx `NewCentre`): the headline, one sentence, the team as
  * quick To chips, example orders (the last one opens the schedule form), and the box with its pills.
  * The first send opens the order's topic in its place.
  */

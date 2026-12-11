@@ -6,7 +6,7 @@
  * topics, search, the board's cards and counts, the composer's commands, the lead's runtime and
  * what it can take, short times. `Orders.tsx` and the window's parts draw them.
  */
-import type { GoalView } from "./orders-goal.ts";
+import type { GoalView } from "./orders/orders-goal.ts";
 import { ENDED_STATES, type DelegationView } from "../space/agents/delegation-view.ts";
 import type { LeadView } from "../space/orders/service.ts";
 import { stripStatus } from "../space/orders/status.ts";

@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { type ChatImage, imageURL, readChatImages } from "./chat-images.ts";
-import { Glyph } from "./Glyph.tsx";
-import { type ModelChoice, sendJson } from "./api.ts";
-import { type Key, useLang } from "./i18n.ts";
-import { reasonKey } from "./model-choices.tsx";
-import { Avatar, type MenuItem, PillMenu } from "./OrdersBits.tsx";
+import { type ChatImage, imageURL, readChatImages } from "../chat-images.ts";
+import { Glyph } from "../Glyph.tsx";
+import { type ModelChoice, sendJson } from "../api.ts";
+import { type Key, useLang } from "../i18n.ts";
+import { reasonKey } from "../model-choices.tsx";
+import { Avatar, type MenuItem, PillMenu } from "../OrdersBits.tsx";
 import { GoalForm, emptyDraft } from "./OrdersGoal.tsx";
 import { type GoalDraft, draftBody } from "./orders-goal.ts";
-import { EFFORT_KEY, PERM_KEY } from "./run-options.ts";
-import { EFFORTS, type LeadView, type OrderView, type Permission, type SlashCommand, atMatches, atQuery, nameIn, sendWhen, slashMatches, slashQuery, slashWithText } from "./orders-rules.ts";
-import { requestId } from "./request-id.ts";
-import { steerRun } from "./run-follow.ts";
+import { EFFORT_KEY, PERM_KEY } from "../run-options.ts";
+import { EFFORTS, type LeadView, type OrderView, type Permission, type SlashCommand, atMatches, atQuery, nameIn, sendWhen, slashMatches, slashQuery, slashWithText } from "../orders-rules.ts";
+import { requestId } from "../request-id.ts";
+import { steerRun } from "../run-follow.ts";
 
 /**
  * The Orders window's message box (docs/orders.md#the-command-desk-page-as-built), one component for

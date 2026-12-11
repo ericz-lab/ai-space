@@ -67,7 +67,7 @@ sealed class Preset {
 class ScheduleError(message: String) : Exception(message)
 
 /**
- * Scheduled orders on the page (src/web/orders-schedule.ts): the form's presets to the server's
+ * Scheduled orders on the page (src/web/orders/orders-schedule.ts): the form's presets to the server's
  * schedule and back, local times in a zone to instants and back, and a schedule in plain words.
  */
 object OrdersSchedule {

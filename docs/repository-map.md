@@ -919,25 +919,11 @@ The web UI, bundled by Bun's HTML import:
 - `InboxThread.tsx` (an opened thread's reply target, its approvals and questions, what was sent and the reply box; the declared actions)
 - `Pages.tsx` (the W-Pages window: frames W-Pages' own view at `/pages/` with the panel's language, scheme and accent)
 - `pages/` (W-Pages' view, the app's DOM page moved: `index.html`, `app.ts`, `threads.ts`, `ui.ts`, `i18n.ts` with its own dictionaries, `styles.css` on Space Tiles; `kinds/<kind>/` each kind's viewer and public page, `shared/` the frames and canvas they share)
-- `Orders.tsx` (the Orders window, an agent command desk: what is open, the data it reads, the frame of three columns, the keys, the settings and the Team)
-- `OrdersList.tsx` (its left column: the views, New order, search, the topics by needs you / working / ended with unread and their running delegations nested, the Open / Archived switch and Settings)
-- `OrdersConversation.tsx` (its centre: a topic's conversation with its lead and its running turn, a delegation followed, the New order hero)
-- `OrdersComposer.tsx` (the message box: To / Mode / Model / Effort / Permission pills, `/` and `@` menus, steer and queue, queued chips; the delegate's one-line box)
-- `OrdersBits.tsx` (the status glyph, monogram, lead chip and the pill menu)
-- `OrdersBoard.tsx` (the board: team strip and Needs you / Working / Done columns)
-- `OrdersSchedules.tsx` (scheduled orders: proposal, form, list)
-- `OrdersGoal.tsx` (a topic's goal: the band, its form, a round in the conversation)
-- `OrdersRail.tsx` (its right rail: folding cards for the delegations, the orders and the topic)
-- `OrdersWorktrees.tsx` (a topic's worktrees as a chip row under its title bar) with `WorktreePr.tsx` (a worktree's pull request as a chip: state, checks, refresh, sending the failing checks or review comments; no merge button)
-- `OrdersGroup.tsx` (a group, docs/orders.md#groups: the person and several members in one conversation, `@` names in the box, the members in the rail, New group)
-- `OrdersIssues.tsx` (a topic's GitHub issue as a link, New order's "From a GitHub issue" line, the watched repositories in Settings)
-- `OrdersChanges.tsx` (a worktree's Changes, opened from its chip: files, hunks with line numbers, comments on lines, Send to agent) with `changes-rules.ts` (its rules without React: selection, the range sent, where a comment is drawn)
-- `ChangesParts.tsx` (what a worktree's Changes and the Develop page's Changes tab draw alike: a file's hunks with line numbers and comments, the comment box, a comment's card; each passes its own data and requests)
-- `OrdersRace.tsx` (a topic's race: a row per racer, the racers' Changes, the files side by side, Pick) with `race-rules.ts` (its rules without React)
-- `orders-rules.ts` (its rules without React: grouping, unread, search, row lines, the lead's runtime, the commands, the board's cards, what opens first)
-- `orders-schedule.ts` (a schedule's presets, zones and words)
+- `orders/` (the Orders window, its own section below)
+- `OrdersBits.tsx` (the status glyph, monogram, lead chip and the pill menu; Orders and Develop draw them)
+- `ChangesParts.tsx` (what a worktree's Changes and the Develop page's Changes tab draw alike: a file's hunks with line numbers and comments, the comment box, a comment's card; each passes its own data and requests) with `changes-rules.ts` (their rules without React: selection, the range sent, where a comment is drawn)
+- `orders-rules.ts` (the Orders window's rules without React, some of them Develop's too: grouping, unread, search, row lines, the lead's runtime, the commands, the board's cards, what opens first)
 - `run-options.ts` (the run options Orders and Develop share and their names: `EFFORTS`, `EFFORT_KEY`, `PERM_KEY`)
-- `orders-goal.ts` (a goal's view, draft and a round's words read back)
 - `Desktop.tsx` (the Remote Desktop window: another machine's screen; its data, requests and player) with `DesktopViews.tsx` (what it draws, props only: the home's machine cards and recent sessions, a session's stage, toolbar, menus and cards)
 - `desktop-icons.tsx` (its line icons and the systems' glyphs)
 - `desktop-rules.ts` (its rules without the DOM: a machine's state, end reasons, the recent list, the ⌘ mapping, the picture's size, the choices kept per machine)
@@ -975,6 +961,26 @@ The web UI, bundled by Bun's HTML import:
 `bun run dev` serves it with hot reload.
 
 Every user-visible string goes through `t()`; add the key to both dictionaries in `messages.ts` (design in `docs/i18n.md`).
+
+### src/web/orders/
+
+The Orders window, an agent command desk (docs/orders.md); the launcher opens `Orders.tsx` from `App.tsx`. What it shares with the Develop page stays in `src/web/`: `OrdersBits.tsx`, `orders-rules.ts` (it reads `orders-goal.ts` here), `run-options.ts`, `ChangesParts.tsx` with `changes-rules.ts`, and the chat's `ChatWork.tsx`.
+
+- `Orders.tsx` (the Orders window, an agent command desk: what is open, the data it reads, the frame of three columns, the keys, the settings and the Team)
+- `OrdersList.tsx` (its left column: the views, New order, search, the topics by needs you / working / ended with unread and their running delegations nested, the Open / Archived switch and Settings)
+- `OrdersConversation.tsx` (its centre: a topic's conversation with its lead and its running turn, a delegation followed, the New order hero)
+- `OrdersComposer.tsx` (the message box: To / Mode / Model / Effort / Permission pills, `/` and `@` menus, steer and queue, queued chips; the delegate's one-line box)
+- `OrdersBoard.tsx` (the board: team strip and Needs you / Working / Done columns)
+- `OrdersSchedules.tsx` (scheduled orders: proposal, form, list)
+- `OrdersGoal.tsx` (a topic's goal: the band, its form, a round in the conversation)
+- `OrdersRail.tsx` (its right rail: folding cards for the delegations, the orders and the topic)
+- `OrdersWorktrees.tsx` (a topic's worktrees as a chip row under its title bar) with `WorktreePr.tsx` (a worktree's pull request as a chip: state, checks, refresh, sending the failing checks or review comments; no merge button)
+- `OrdersGroup.tsx` (a group, docs/orders.md#groups: the person and several members in one conversation, `@` names in the box, the members in the rail, New group)
+- `OrdersIssues.tsx` (a topic's GitHub issue as a link, New order's "From a GitHub issue" line, the watched repositories in Settings)
+- `OrdersChanges.tsx` (a worktree's Changes, opened from its chip: files, hunks with line numbers, comments on lines, Send to agent) (its rules are `changes-rules.ts` in `src/web/`)
+- `OrdersRace.tsx` (a topic's race: a row per racer, the racers' Changes, the files side by side, Pick) with `race-rules.ts` (its rules without React)
+- `orders-schedule.ts` (a schedule's presets, zones and words)
+- `orders-goal.ts` (a goal's view, draft and a round's words read back)
 
 ### src/web/develop/
 

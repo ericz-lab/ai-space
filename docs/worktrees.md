@@ -1,6 +1,6 @@
 # Worktrees: the platform knows where a piece of work happens
 
-Status: implemented (`src/space/worktrees/`, `src/cli/worktree.ts`, `src/web/OrdersWorktrees.tsx`). Part 1 of the development capabilities ([orders.md](orders.md#background-development-capabilities): why, the reference projects, what was left out). A race across models (part 10) gives each racer a worktree of its own and compares them, as [Races](#races) describes. Pull request tracking (part 7) is built as [Pull requests](#pull-requests) describes. The Changes view (part 6: the diff, comments on its lines, sent to the agent) is built as [Changes](#changes) describes.
+Status: implemented (`src/space/worktrees/`, `src/cli/worktree.ts`, `src/web/orders/OrdersWorktrees.tsx`). Part 1 of the development capabilities ([orders.md](orders.md#background-development-capabilities): why, the reference projects, what was left out). A race across models (part 10) gives each racer a worktree of its own and compares them, as [Races](#races) describes. Pull request tracking (part 7) is built as [Pull requests](#pull-requests) describes. The Changes view (part 6: the diff, comments on its lines, sent to the agent) is built as [Changes](#changes) describes.
 
 ## Problem
 
@@ -172,7 +172,7 @@ Read for behaviour; no code copied.
 
 ## Pull requests
 
-Part 7 of the development capabilities ([orders.md](orders.md#background-development-capabilities)). The platform follows the pull request of each live worktree's branch, shows it on the topic, tells the person when its checks fail or it is merged, and sends the failing checks or the unresolved review comments back to the topic's agent when the person asks. Merging and deploying stay with the Engineer's rule 6 ([orders.md](orders.md#phase-2-as-built)): there is no merge button. Code: `src/space/worktrees/pr.ts` (`gh`, its answers, the messages), `pr-service.ts` (the timer, the row, events, notifications, sends), `pr-api.ts` (routes), `src/cli/worktree-pr.ts`, `src/web/WorktreePr.tsx`.
+Part 7 of the development capabilities ([orders.md](orders.md#background-development-capabilities)). The platform follows the pull request of each live worktree's branch, shows it on the topic, tells the person when its checks fail or it is merged, and sends the failing checks or the unresolved review comments back to the topic's agent when the person asks. Merging and deploying stay with the Engineer's rule 6 ([orders.md](orders.md#phase-2-as-built)): there is no merge button. Code: `src/space/worktrees/pr.ts` (`gh`, its answers, the messages), `pr-service.ts` (the timer, the row, events, notifications, sends), `pr-api.ts` (routes), `src/cli/worktree-pr.ts`, `src/web/orders/WorktreePr.tsx`.
 
 ### Finding it
 
@@ -237,7 +237,7 @@ Read for behaviour; no code copied.
 
 ## Changes
 
-Part 6 of the development capabilities ([orders.md](orders.md#background-development-capabilities)): the person reads what a worktree changed, comments on lines of it, and sends the comments to the agent as one message. Code: `src/space/worktrees/diff.ts` (the diff), `comments.ts` (the comments, the message), `changes-api.ts` (the routes), `src/cli/worktree-diff.ts` (`space worktree diff`), `src/web/OrdersChanges.tsx` and `changes-rules.ts` (the view).
+Part 6 of the development capabilities ([orders.md](orders.md#background-development-capabilities)): the person reads what a worktree changed, comments on lines of it, and sends the comments to the agent as one message. Code: `src/space/worktrees/diff.ts` (the diff), `comments.ts` (the comments, the message), `changes-api.ts` (the routes), `src/cli/worktree-diff.ts` (`space worktree diff`), `src/web/orders/OrdersChanges.tsx` and `changes-rules.ts` (the view).
 
 ### The diff
 
@@ -330,7 +330,7 @@ Read for behaviour (both MIT); no code copied.
 ### Verified
 
 - `src/space/worktrees/changes.test.ts`, on real repositories in a temporary folder: committed (an edit, a rename, a deletion, a binary change, a file over the line limit), staged, unstaged (without a final newline) and untracked files (text, binary, over the size limit; an ignored file not shown) with their statuses, counts and both line numbers; `only` with a rename; the 2 MiB total cutting later files to `budget`; a removed worktree's branch diff, and 409 `gone` once the branch is deleted; excerpts with context and a long range cut in the middle; comments on a range, on a removed line and on an untracked file, refused outside one hunk; a send as one order with the message's lines, sent state, no drafts, an edit back to a draft, the running delegation's wording, no topic; the fence and the 19,000-character cut; the routes under Bun's own router (`/comments/send` is not taken for a comment id) for the owner, a token of its topic, of another topic and an ended one.
-- `src/cli/worktree-diff.test.ts` (output, `--stat`, `--path`, the run token, a refusal); `src/web/orders-changes.test.tsx` (selection, range and placement rules; the view rendered in English and Chinese).
+- `src/cli/worktree-diff.test.ts` (output, `--stat`, `--path`, the run token, a refusal); `src/web/orders/orders-changes.test.tsx` (selection, range and placement rules; the view rendered in English and Chinese).
 - The panel on an isolated Server (`verify-space`), with a real repository and a topic: a worktree made through `POST /api/worktrees`, one commit (an edit, a deletion) and uncommitted work (an edit, a new untracked test file, an untracked binary). The chip's Changes opened the sheet with five files and their counts, the binary named; tapping line 10 and then line 8 selected 8–10, a comment was added, then one on a removed line; the comments route held both drafts with their excerpts; Edit saved new words; Send to agent (2) made order #2 in the topic with `via: review` (its turn failed only because no runtime is signed in there), both comments showed "Sent · order #2", the rail listed the order as "comments on its changes"; Escape closed the sheet. At 375 a draft was added by tapping a line number and deleted after the second tap on Delete. Screenshots at 1440 and 375, English and Chinese, light and dark. The console had no error besides the event streams the Server's restarts cut. `space worktree diff 1 --stat` and `--path` printed the same diff; after removing the worktree with force it printed the branch's two committed files.
 
 ### Not verified

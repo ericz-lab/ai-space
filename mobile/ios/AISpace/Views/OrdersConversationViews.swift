@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A topic's conversation (src/web/OrdersConversation.tsx `TopicCentre`): what it asks, the imported
+/// A topic's conversation (src/web/orders/OrdersConversation.tsx `TopicCentre`): what it asks, the imported
 /// room, the lead's conversation with the orders added while a turn ran, the running turn followed
 /// (steps, approvals and questions answered here, Stop), and the orders not handed to the lead yet;
 /// never blank. The box is at the bottom, the rail is a sheet from the head.
@@ -260,7 +260,7 @@ struct OrdersImported: View {
     }
 }
 
-/// A delegation as the delegate's conversation (src/web/OrdersConversation.tsx): what the
+/// A delegation as the delegate's conversation (src/web/orders/OrdersConversation.tsx): what the
 /// delegate read and answered, the messages added for it and how they fared, its live turn with
 /// Stop while it works, the stop and the held result after. The Orders page and the chat's
 /// delegation page draw it alike.
@@ -341,7 +341,7 @@ struct DelegationConversation: View {
     }
 }
 
-/// One delegation drawn as the delegate's own conversation (src/web/OrdersConversation.tsx
+/// One delegation drawn as the delegate's own conversation (src/web/orders/OrdersConversation.tsx
 /// `DelegationCentre`): its session, the brief as the delegator's message, its running turn followed
 /// (approvals and questions answered on the delegate's run, Stop stopping the delegation), what the
 /// transcript lacks (messages added and how they fared, the stop, a held result, an unreachable

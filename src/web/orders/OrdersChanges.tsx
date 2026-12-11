@@ -1,13 +1,13 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import type { CommentView } from "../space/worktrees/comments.ts";
-import type { DiffFile, WorktreeDiff } from "../space/worktrees/diff.ts";
-import type { WorktreeView } from "../space/worktrees/service.ts";
-import { Glyph } from "./Glyph.tsx";
-import { CommentCard, Composer, FileDiff } from "./ChangesParts.tsx";
-import { IconButton } from "./Window.tsx";
-import { getJson, sendJson } from "./api.ts";
-import { type Selection, STATUS_LETTER, fileAnchor, rangeOf, splitPath, tap } from "./changes-rules.ts";
-import { useLang } from "./i18n.ts";
+import type { CommentView } from "../../space/worktrees/comments.ts";
+import type { DiffFile, WorktreeDiff } from "../../space/worktrees/diff.ts";
+import type { WorktreeView } from "../../space/worktrees/service.ts";
+import { Glyph } from "../Glyph.tsx";
+import { CommentCard, Composer, FileDiff } from "../ChangesParts.tsx";
+import { IconButton } from "../Window.tsx";
+import { getJson, sendJson } from "../api.ts";
+import { type Selection, STATUS_LETTER, fileAnchor, rangeOf, splitPath, tap } from "../changes-rules.ts";
+import { useLang } from "../i18n.ts";
 
 /**
  * A worktree's Changes (docs/worktrees.md#in-the-panel-1), a sheet over the Orders window opened

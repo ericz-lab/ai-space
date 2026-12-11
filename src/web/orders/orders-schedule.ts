@@ -4,8 +4,8 @@
  * language. Follows docs/time.md: a cron carries its IANA zone (the browser's), an `at` is a UTC
  * instant resolved from a local date and time in that zone, an `every` is milliseconds.
  */
-import { browserZone } from "./format.ts";
-import { type Lang, LOCALE, translate } from "./messages.ts";
+import { browserZone } from "../format.ts";
+import { type Lang, LOCALE, translate } from "../messages.ts";
 
 export type Schedule = { kind: "cron"; expr: string; tz?: string } | { kind: "at"; at: string } | { kind: "every"; everyMs: number; anchorMs?: number };
 

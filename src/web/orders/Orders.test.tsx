@@ -1,21 +1,21 @@
 import { expect, test } from "bun:test";
 import { createElement as h, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { DelegationView } from "../space/agents/delegation-view.ts";
-import { LangContext } from "./i18n.ts";
+import type { DelegationView } from "../../space/agents/delegation-view.ts";
+import { LangContext } from "../i18n.ts";
 import { OrdersLayout, ShortcutSheet } from "./Orders.tsx";
-import { translate } from "./messages.ts";
+import { translate } from "../messages.ts";
 import { DelegationCentre, NewCentre, TopicCentre, TopicFacts } from "./OrdersConversation.tsx";
 import OrdersBoard from "./OrdersBoard.tsx";
 import { Composer, ModelMenu, type ComposerProps, type ToOption } from "./OrdersComposer.tsx";
 import OrdersSchedules, { type ScheduleView } from "./OrdersSchedules.tsx";
-import type { ModelChoice } from "./api.ts";
+import type { ModelChoice } from "../api.ts";
 import OrdersList from "./OrdersList.tsx";
 import OrdersRail from "./OrdersRail.tsx";
-import { TeamContext } from "./OrdersBits.tsx";
+import { TeamContext } from "../OrdersBits.tsx";
 import { GroupCentre, GroupComposer, GroupRail, NewGroupCentre } from "./OrdersGroup.tsx";
-import type { GroupMemberView, GroupMessageView, GroupView, Member, Message, Selection, TopicView } from "./orders-rules.ts";
-import type { LiveRun } from "./run-follow.ts";
+import type { GroupMemberView, GroupMessageView, GroupView, Member, Message, Selection, TopicView } from "../orders-rules.ts";
+import type { LiveRun } from "../run-follow.ts";
 
 const view = (id: number, over: Partial<DelegationView> = {}): DelegationView => ({
   id, label: `Delegation #${id}`, from: { agent: "space/director", session: "s1" },

@@ -4,7 +4,7 @@ import Testing
 @testable import AISpace
 #endif
 
-/// src/web/orders-schedule.test.ts, ported. docs/time.md: a time the person says is local to their
+/// src/web/orders/orders-schedule.test.ts, ported. docs/time.md: a time the person says is local to their
 /// zone; the server keeps instants (UTC) and zoned crons.
 struct OrdersScheduleTests {
     typealias S = OrdersSchedules

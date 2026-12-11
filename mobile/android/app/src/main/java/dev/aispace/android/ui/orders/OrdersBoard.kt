@@ -53,7 +53,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * The board (src/web/OrdersBoard.tsx) fitted to a phone: the counts, the team as a strip that scrolls
+ * The board (src/web/orders/OrdersBoard.tsx) fitted to a phone: the counts, the team as a strip that scrolls
  * sideways (a tap gives a member a new order), then Needs you, Working and Done (24 h) one under the
  * other. The first eight working cards follow their runs for their latest step while the board is on show.
  */

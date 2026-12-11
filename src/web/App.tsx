@@ -12,7 +12,7 @@ import Tasks from "./Tasks.tsx";
 import Terminal from "./Terminal.tsx";
 import Desktop from "./Desktop.tsx";
 import Inbox from "./Inbox.tsx";
-import Orders from "./Orders.tsx";
+import Orders from "./orders/Orders.tsx";
 import Pages from "./Pages.tsx";
 import Develop from "./develop/Develop.tsx";
 import Library, { libraryEntries } from "./Library.tsx";

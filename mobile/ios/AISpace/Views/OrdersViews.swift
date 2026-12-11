@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Orders, the agent command desk (docs/orders.md#the-command-desk-page-as-built, src/web/Orders.tsx),
+/// Orders, the agent command desk (docs/orders.md#the-command-desk-page-as-built, src/web/orders/Orders.tsx),
 /// as a phone navigation stack: the list (Topics, Board or Scheduled, with New order, the search,
 /// the topics grouped by what they need and the delegations running under them, the Open / Archived
 /// switch, the count being sorted and Settings) is the root; a topic's conversation, a delegation's,

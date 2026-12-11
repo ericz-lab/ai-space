@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Glyph } from "./Glyph.tsx";
-import { ConfirmButton } from "./Controls.tsx";
-import { sendJson } from "./api.ts";
-import { dateTime, relTime } from "./format.ts";
-import { useLang } from "./i18n.ts";
+import { Glyph } from "../Glyph.tsx";
+import { ConfirmButton } from "../Controls.tsx";
+import { sendJson } from "../api.ts";
+import { dateTime, relTime } from "../format.ts";
+import { useLang } from "../i18n.ts";
 import { DEFAULT_ROUNDS, type GoalCheckView, type GoalDraft, type GoalView, MAX_GOAL_TEXT, MAX_ROUNDS, draftBody, draftOk, goalLive, lastCheck } from "./orders-goal.ts";
 
 /**

@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
 import { createElement as h, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { roundMessage } from "../space/orders/goals.ts";
-import { turnMessage } from "../space/orders/prompt.ts";
-import { LangContext } from "./i18n.ts";
+import { roundMessage } from "../../space/orders/goals.ts";
+import { turnMessage } from "../../space/orders/prompt.ts";
+import { LangContext } from "../i18n.ts";
 import { Composer } from "./OrdersComposer.tsx";
 import { TopicCentre } from "./OrdersConversation.tsx";
 import { GoalCheckNote, GoalStrip } from "./OrdersGoal.tsx";
 import { type GoalView, draftOk, parseGoalCheck } from "./orders-goal.ts";
-import type { TopicView } from "./orders-rules.ts";
+import type { TopicView } from "../orders-rules.ts";
 
 /** A topic's goal on the Orders page (docs/orders.md#goals): the strip, the form, a round in the conversation, the box's Goal pill. */
 

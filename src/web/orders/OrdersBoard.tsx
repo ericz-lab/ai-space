@@ -1,13 +1,13 @@
-import { Glyph } from "./Glyph.tsx";
-import { sendJson } from "./api.ts";
-import { useLang } from "./i18n.ts";
-import { Avatar, StatusGlyph, useDelegateName } from "./OrdersBits.tsx";
-import { ConfirmButton } from "./Controls.tsx";
-import { EmptyState, Loading } from "./States.tsx";
+import { Glyph } from "../Glyph.tsx";
+import { sendJson } from "../api.ts";
+import { useLang } from "../i18n.ts";
+import { Avatar, StatusGlyph, useDelegateName } from "../OrdersBits.tsx";
+import { ConfirmButton } from "../Controls.tsx";
+import { EmptyState, Loading } from "../States.tsx";
 import { type HeadActions, OrdersHead } from "./OrdersConversation.tsx";
-import { type BoardCard, type BoardColumn, DELEGATION_GLYPH, KEY, type Member, TOPIC_GLYPH, type TopicView, boardCards, boardCounts, elapsed, firstWords, leadOf, liveKeys, machineOf, plainWords, memberState, nameIn, resultLine, stepLine } from "./orders-rules.ts";
-import { dateTime, shortAgo } from "./format.ts";
-import { agentPath, stopRunAt, useLiveRun } from "./run-follow.ts";
+import { type BoardCard, type BoardColumn, DELEGATION_GLYPH, KEY, type Member, TOPIC_GLYPH, type TopicView, boardCards, boardCounts, elapsed, firstWords, leadOf, liveKeys, machineOf, plainWords, memberState, nameIn, resultLine, stepLine } from "../orders-rules.ts";
+import { dateTime, shortAgo } from "../format.ts";
+import { agentPath, stopRunAt, useLiveRun } from "../run-follow.ts";
 
 /**
  * The board (调度台, docs/orders.md#the-command-desk-page-as-built): all the work in view at once, in

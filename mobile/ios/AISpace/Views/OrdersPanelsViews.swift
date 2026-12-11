@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: The rail
 
-/// A topic's rail as a sheet from its head (src/web/OrdersRail.tsx): Agents, its delegations (each
+/// A topic's rail as a sheet from its head (src/web/orders/OrdersRail.tsx): Agents, its delegations (each
 /// opens the delegate's conversation; a running one shows its latest step); Orders, how each came
 /// and Move to a new topic, Send again, Delete; Topic, its lead, model, mode, effort and permission,
 /// and Rename, Archive.
@@ -181,7 +181,7 @@ struct OrdersDelegationCard: View {
 
 // MARK: The board
 
-/// The board (调度台, src/web/OrdersBoard.tsx) in a phone layout: the team as a strip (each member
+/// The board (调度台, src/web/orders/OrdersBoard.tsx) in a phone layout: the team as a strip (each member
 /// idle, working on n things or waiting for the person; a local one opens New order to it), the
 /// counts, then Needs you, Working and Done (24 h) one under another, each card a topic's lead turn
 /// or a delegation; a working card follows its run (at most 8 at once) and has Stop.
@@ -355,7 +355,7 @@ struct OrdersWorkCard: View {
 
 // MARK: Scheduled orders
 
-/// Scheduled orders (src/web/OrdersSchedules.tsx, docs/time.md): the person's words read as a
+/// Scheduled orders (src/web/orders/OrdersSchedules.tsx, docs/time.md): the person's words read as a
 /// schedule by the Space (a proposal to create or edit; a time it cannot read opens the form), the
 /// form with the cadence presets in the phone's zone, and the list with each one's switch, cadence,
 /// next and last run, Run now, Edit and Delete.
@@ -613,7 +613,7 @@ struct OrdersScheduleForm: View {
 
 // MARK: Settings and the team
 
-/// The two settings and the team (src/web/Orders.tsx `OrdersSettings`, `TeamSection`): both routes
+/// The two settings and the team (src/web/orders/Orders.tsx `OrdersSettings`, `TeamSection`): both routes
 /// are the owner's; a refusal shows them read-only, and a team that cannot be read is left out.
 struct OrdersSettingsView: View {
     @ObservedObject var store: OrdersStore

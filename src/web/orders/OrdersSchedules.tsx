@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
-import { Glyph } from "./Glyph.tsx";
-import { type ModelChoice, getJson, sendJson } from "./api.ts";
-import { browserZone, dateTime, relTime, untilTime } from "./format.ts";
-import { type Key, useLang } from "./i18n.ts";
-import { Avatar } from "./OrdersBits.tsx";
-import { ConfirmButton } from "./Controls.tsx";
-import { EmptyState, Loading } from "./States.tsx";
+import { Glyph } from "../Glyph.tsx";
+import { type ModelChoice, getJson, sendJson } from "../api.ts";
+import { browserZone, dateTime, relTime, untilTime } from "../format.ts";
+import { type Key, useLang } from "../i18n.ts";
+import { Avatar } from "../OrdersBits.tsx";
+import { ConfirmButton } from "../Controls.tsx";
+import { EmptyState, Loading } from "../States.tsx";
 import { type HeadActions, OrdersHead } from "./OrdersConversation.tsx";
-import { type Member, machineOf, nameIn } from "./orders-rules.ts";
+import { type Member, machineOf, nameIn } from "../orders-rules.ts";
 import { DEFAULT_PRESET, PRESET_KINDS, type Preset, type Schedule, dayName, presetToSchedule, scheduleToPreset, scheduleWords, tomorrowAtNine, zonedDateTime } from "./orders-schedule.ts";
 
 /**

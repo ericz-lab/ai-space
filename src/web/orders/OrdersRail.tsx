@@ -1,20 +1,20 @@
 import { useState, type ReactNode } from "react";
-import type { DelegationView } from "../space/agents/delegation-view.ts";
-import { Glyph } from "./Glyph.tsx";
-import { IconButton } from "./Window.tsx";
-import { isEnded } from "./ChatWork.tsx";
-import { sendJson } from "./api.ts";
-import { type Key, useLang } from "./i18n.ts";
-import { Avatar, LeadChip, StatusGlyph, useDelegateName } from "./OrdersBits.tsx";
+import type { DelegationView } from "../../space/agents/delegation-view.ts";
+import { Glyph } from "../Glyph.tsx";
+import { IconButton } from "../Window.tsx";
+import { isEnded } from "../ChatWork.tsx";
+import { sendJson } from "../api.ts";
+import { type Key, useLang } from "../i18n.ts";
+import { Avatar, LeadChip, StatusGlyph, useDelegateName } from "../OrdersBits.tsx";
 import { IssueLink } from "./OrdersIssues.tsx";
-import { ConfirmButton } from "./Controls.tsx";
-import { Loading } from "./States.tsx";
-import { DELEGATION_GLYPH, type OrderView, type TopicView, leadOf, orderDelegations, resultLine, stepLine } from "./orders-rules.ts";
-import { dateTime, relTime } from "./format.ts";
-import { chatHref } from "./panel-link.ts";
-import { agentPath, useLiveRun } from "./run-follow.ts";
-import { EFFORT_KEY, PERM_KEY } from "./run-options.ts";
-import { stored } from "./storage.ts";
+import { ConfirmButton } from "../Controls.tsx";
+import { Loading } from "../States.tsx";
+import { DELEGATION_GLYPH, type OrderView, type TopicView, leadOf, orderDelegations, resultLine, stepLine } from "../orders-rules.ts";
+import { dateTime, relTime } from "../format.ts";
+import { chatHref } from "../panel-link.ts";
+import { agentPath, useLiveRun } from "../run-follow.ts";
+import { EFFORT_KEY, PERM_KEY } from "../run-options.ts";
+import { stored } from "../storage.ts";
 
 /**
  * The Orders window's right rail (docs/orders.md#the-command-desk-page-as-built): a stack of titled

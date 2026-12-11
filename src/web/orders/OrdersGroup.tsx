@@ -1,20 +1,20 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { mdHtml } from "./chat-markdown.ts";
-import { Glyph } from "./Glyph.tsx";
-import { FullMark, RunSteps, useScrollToWaiting } from "./ChatWork.tsx";
-import { sendJson } from "./api.ts";
-import { type Key, useLang } from "./i18n.ts";
-import { Avatar, StatusGlyph } from "./OrdersBits.tsx";
-import { ConfirmButton } from "./Controls.tsx";
-import { Loading } from "./States.tsx";
+import { mdHtml } from "../chat-markdown.ts";
+import { Glyph } from "../Glyph.tsx";
+import { FullMark, RunSteps, useScrollToWaiting } from "../ChatWork.tsx";
+import { sendJson } from "../api.ts";
+import { type Key, useLang } from "../i18n.ts";
+import { Avatar, StatusGlyph } from "../OrdersBits.tsx";
+import { ConfirmButton } from "../Controls.tsx";
+import { Loading } from "../States.tsx";
 import { OrdersHead, OrdersScroll, type HeadActions } from "./OrdersConversation.tsx";
 import { RailCard, useFolded } from "./OrdersRail.tsx";
-import { type GroupMemberStatus, type GroupMessageView, type GroupView, type Glyphish, type Member, DIRECTOR_AGENT, TOPIC_GLYPH, groupMemberName, insertMention, liveWords, machineOf, mentionOptions, mentionQuery, nameIn, speakerName, stepLine } from "./orders-rules.ts";
-import { dateTime, relTime } from "./format.ts";
-import { chatHref } from "./panel-link.ts";
-import { requestId } from "./request-id.ts";
-import { IconButton } from "./Window.tsx";
-import { type LiveRun, agentPath, postAnswer } from "./run-follow.ts";
+import { type GroupMemberStatus, type GroupMessageView, type GroupView, type Glyphish, type Member, DIRECTOR_AGENT, TOPIC_GLYPH, groupMemberName, insertMention, liveWords, machineOf, mentionOptions, mentionQuery, nameIn, speakerName, stepLine } from "../orders-rules.ts";
+import { dateTime, relTime } from "../format.ts";
+import { chatHref } from "../panel-link.ts";
+import { requestId } from "../request-id.ts";
+import { IconButton } from "../Window.tsx";
+import { type LiveRun, agentPath, postAnswer } from "../run-follow.ts";
 
 /**
  * Groups in the Orders window (docs/orders.md#groups): the person and several team members in one

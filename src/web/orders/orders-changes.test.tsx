@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { CommentView } from "../space/worktrees/comments.ts";
-import type { DiffFile, WorktreeDiff } from "../space/worktrees/diff.ts";
-import type { WorktreeView } from "../space/worktrees/service.ts";
-import { placeComments, rangeOf, selected, splitPath, tap } from "./changes-rules.ts";
-import { LangContext } from "./i18n.ts";
+import type { CommentView } from "../../space/worktrees/comments.ts";
+import type { DiffFile, WorktreeDiff } from "../../space/worktrees/diff.ts";
+import type { WorktreeView } from "../../space/worktrees/service.ts";
+import { placeComments, rangeOf, selected, splitPath, tap } from "../changes-rules.ts";
+import { LangContext } from "../i18n.ts";
 import { ChangesView } from "./OrdersChanges.tsx";
 
 /** The Changes view's rules, and its static render in both languages (docs/worktrees.md#in-the-panel-1). */

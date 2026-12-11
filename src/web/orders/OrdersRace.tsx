@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { RaceView, RacerView } from "../space/agents/race-view.ts";
-import type { WorktreeView } from "../space/worktrees/service.ts";
-import { Glyph } from "./Glyph.tsx";
-import { ConfirmButton } from "./Controls.tsx";
-import { StatusGlyph, useDelegateName } from "./OrdersBits.tsx";
+import type { RaceView, RacerView } from "../../space/agents/race-view.ts";
+import type { WorktreeView } from "../../space/worktrees/service.ts";
+import { Glyph } from "../Glyph.tsx";
+import { ConfirmButton } from "../Controls.tsx";
+import { StatusGlyph, useDelegateName } from "../OrdersBits.tsx";
 import { ChangesView } from "./OrdersChanges.tsx";
-import { getJson, sendJson } from "./api.ts";
-import { useLang } from "./i18n.ts";
+import { getJson, sendJson } from "../api.ts";
+import { useLang } from "../i18n.ts";
 import { canPick, compareFiles, racerGlyph, racerStat } from "./race-rules.ts";
 
 /**

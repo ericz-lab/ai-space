@@ -1,12 +1,12 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { WorktreeView } from "../space/worktrees/service.ts";
-import { Glyph } from "./Glyph.tsx";
-import { ConfirmButton } from "./Controls.tsx";
+import type { WorktreeView } from "../../space/worktrees/service.ts";
+import { Glyph } from "../Glyph.tsx";
+import { ConfirmButton } from "../Controls.tsx";
 import { WorktreePrChip } from "./WorktreePr.tsx";
 import { ChangesView } from "./OrdersChanges.tsx";
-import { getJson, sendJson } from "./api.ts";
-import { useLang } from "./i18n.ts";
+import { getJson, sendJson } from "../api.ts";
+import { useLang } from "../i18n.ts";
 
 /**
  * A topic's worktrees as a row of chips under its title bar (docs/worktrees.md#in-the-panel): the

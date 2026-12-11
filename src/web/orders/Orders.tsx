@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { DelegationView } from "../space/agents/delegation-view.ts";
-import { Glyph } from "./Glyph.tsx";
-import { FullMark, isEnded } from "./ChatWork.tsx";
-import { type ModelChoice, getJson, sendJson } from "./api.ts";
-import { type Key, useLang } from "./i18n.ts";
-import { TeamContext } from "./OrdersBits.tsx";
-import { ConfirmButton } from "./Controls.tsx";
-import { Loading } from "./States.tsx";
+import type { DelegationView } from "../../space/agents/delegation-view.ts";
+import { Glyph } from "../Glyph.tsx";
+import { FullMark, isEnded } from "../ChatWork.tsx";
+import { type ModelChoice, getJson, sendJson } from "../api.ts";
+import { type Key, useLang } from "../i18n.ts";
+import { TeamContext } from "../OrdersBits.tsx";
+import { ConfirmButton } from "../Controls.tsx";
+import { Loading } from "../States.tsx";
 import OrdersBoard from "./OrdersBoard.tsx";
 import { Composer, type ComposerProps, type ModelPick, type ToOption, optionLabel } from "./OrdersComposer.tsx";
 import { DelegationCentre, NewCentre, OrdersHead, TopicCentre, type HeadActions, type ModelsView } from "./OrdersConversation.tsx";
@@ -15,11 +15,11 @@ import { GroupCentre, GroupComposer, GroupRail, NewGroupCentre } from "./OrdersG
 import OrdersList from "./OrdersList.tsx";
 import OrdersRail from "./OrdersRail.tsx";
 import OrdersSchedules from "./OrdersSchedules.tsx";
-import { type ChatFeatures, DIRECTOR_AGENT, type GroupMessageView, type GroupView, type ImportedTranscript, type Member, type Message, type OrderView, type OrdersView, type Permission, SEEN_KEY, type SeenRecord, type Selection, type SlashCommand, type TopicView, canFinish, defaultTopic, featuresOf, leadOf, leadRuntime, machineOf, markSeen, nameIn, neighbourTopic, nextNeedsYou, parseSeen, resolveSelection } from "./orders-rules.ts";
-import { pollWhileVisible } from "./poll.ts";
-import { IconButton, Window } from "./Window.tsx";
-import { type LiveRun, agentPath, stopRunAt, useLiveRun } from "./run-follow.ts";
-import { stored } from "./storage.ts";
+import { type ChatFeatures, DIRECTOR_AGENT, type GroupMessageView, type GroupView, type ImportedTranscript, type Member, type Message, type OrderView, type OrdersView, type Permission, SEEN_KEY, type SeenRecord, type Selection, type SlashCommand, type TopicView, canFinish, defaultTopic, featuresOf, leadOf, leadRuntime, machineOf, markSeen, nameIn, neighbourTopic, nextNeedsYou, parseSeen, resolveSelection } from "../orders-rules.ts";
+import { pollWhileVisible } from "../poll.ts";
+import { IconButton, Window } from "../Window.tsx";
+import { type LiveRun, agentPath, stopRunAt, useLiveRun } from "../run-follow.ts";
+import { stored } from "../storage.ts";
 
 // Orders window (docs/orders.md#the-page and #the-command-desk-page-as-built): every order the person
 // gave, by topic, laid out as an agent command desk.

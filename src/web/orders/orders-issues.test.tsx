@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { createElement as h, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { LangContext } from "./i18n.ts";
+import { LangContext } from "../i18n.ts";
 import { TopicFacts } from "./OrdersConversation.tsx";
 import { FromIssue, IssueLink, IssueWatchSection } from "./OrdersIssues.tsx";
 import OrdersRail from "./OrdersRail.tsx";
-import type { TopicView } from "./orders-rules.ts";
+import type { TopicView } from "../orders-rules.ts";
 
 /** Orders from GitHub issues in the panel (docs/orders.md#issues): static renders in both languages. */
 

@@ -65,7 +65,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
- * Scheduled orders (src/web/OrdersSchedules.tsx, docs/orders.md#scheduled-orders): say one in your
+ * Scheduled orders (src/web/orders/OrdersSchedules.tsx, docs/orders.md#scheduled-orders): say one in your
  * words and the Space reads the time out of them (in the phone's zone, docs/time.md) into a proposal
  * to create or take to the form; or set one up by hand. Each schedule shows its cadence in words,
  * its next and last run, on or off, run now, edit and delete.

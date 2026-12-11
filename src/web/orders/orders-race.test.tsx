@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { RaceView, RacerView } from "../space/agents/race-view.ts";
-import { DelegationResult } from "./ChatWork.tsx";
-import { LangContext } from "./i18n.ts";
+import type { RaceView, RacerView } from "../../space/agents/race-view.ts";
+import { DelegationResult } from "../ChatWork.tsx";
+import { LangContext } from "../i18n.ts";
 import { RaceBlock } from "./OrdersRace.tsx";
 import { canPick, compareFiles, racerGlyph, racerStat } from "./race-rules.ts";
 

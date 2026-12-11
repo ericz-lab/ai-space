@@ -1,4 +1,4 @@
-import type { GoalView } from "../space/orders/goals.ts";
+import type { GoalView } from "../../space/orders/goals.ts";
 
 /**
  * A topic's goal on the Orders page (docs/orders.md#goals), without React: the shape the routes give

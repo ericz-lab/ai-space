@@ -1,6 +1,6 @@
-import type { DelegationState } from "../space/agents/delegation-view.ts";
-import type { RaceFileStat, RaceView, RacerView } from "../space/agents/race-view.ts";
-import type { Glyphish } from "./orders-rules.ts";
+import type { DelegationState } from "../../space/agents/delegation-view.ts";
+import type { RaceFileStat, RaceView, RacerView } from "../../space/agents/race-view.ts";
+import type { Glyphish } from "../orders-rules.ts";
 
 /**
  * The rules of a race's block on a topic (docs/orders.md#race), without React: the glyph of a racer,

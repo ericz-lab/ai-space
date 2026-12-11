@@ -1,9 +1,9 @@
 import { useState } from "react";
-import type { PrView } from "../space/worktrees/pr-service.ts";
-import type { WorktreeView } from "../space/worktrees/service.ts";
-import { Glyph } from "./Glyph.tsx";
-import { sendJson } from "./api.ts";
-import { type Key, useLang } from "./i18n.ts";
+import type { PrView } from "../../space/worktrees/pr-service.ts";
+import type { WorktreeView } from "../../space/worktrees/service.ts";
+import { Glyph } from "../Glyph.tsx";
+import { sendJson } from "../api.ts";
+import { type Key, useLang } from "../i18n.ts";
 
 /**
  * A worktree's pull request as a chip beside the worktree's own (docs/worktrees.md#in-the-panel):
