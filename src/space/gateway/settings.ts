@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { bearer, isOperator, tokenEquals } from "../auth.ts";
 import { writeFileAtomic } from "../host-fs.ts";
-import { addGatewayRuntimeText } from "../model/inventory.ts";
+import { addGatewayRuntimeText } from "../runtimes/edit.ts";
 import { editEnvFile } from "../peers/rename.ts";
 import { RUNTIMES_FILE, parseRuntimesYaml } from "../runtimes/config.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";

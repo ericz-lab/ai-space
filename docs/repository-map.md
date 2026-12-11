@@ -423,7 +423,7 @@ Model calls for apps and agent tasks:
 - `preferences.ts` (the space's default model)
 - `health.ts` (the status table's cells: token-free sign-in and version probes, rests by cause from call errors, each cell's last credit, quota or rate limit, the agent CLIs found on each machine, which choices that leaves)
 - `machines.ts` (the table across machines and peers, which cells are used)
-- `inventory.ts` (the agent CLIs by machine: `/api/model/inventory`, re-probing, adding a CLI found here to `runtimes.yaml`)
+- `inventory.ts` (the agent CLIs by machine: `/api/model/inventory`, re-probing, the routes that add a CLI found here or magpie to `runtimes.yaml` and set a runtime's tier pins; the text edits are `src/space/runtimes/edit.ts`)
 - `app-models.ts` (the manifest's `model:` section, per-app and per-tag panel overrides, the layer order a call without a model resolves through)
 - `vendor-image.ts` (the only URL fetch: a picture a vendor answered as a link through the built-in gateway, https and public addresses only, pinned, capped).
 
@@ -601,12 +601,13 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `deepseek-harness.ts` (`dsh --profile headless`; a `deepseek-account` provider uses the signed-in account)
 - `agy-cli.ts` (Antigravity CLI: local `agent` and `chat` via headless stream-json and `agy acp`, never `complete`)
 - `anthropic-api.ts` (answers with images as base64 blocks; with `gateway: space`, answers and pictures through the built-in model gateway)
-- `magpie.ts` (find magpie, an external model gateway, on this machine and its models; the environment a Claude Code process gets to answer through a model gateway, magpie or the built-in one: `gateway:` or `magpie:` in `runtimes.yaml`)
+- `magpie.ts` (find magpie, an external model gateway, on this machine and its models, which runtimes answer through it (`usesGateway`); the environment a Claude Code process gets to answer through a model gateway, magpie or the built-in one: `gateway:` or `magpie:` in `runtimes.yaml`)
 - `transcripts.ts` (past chat sessions from each runtime's records) with `tool-text.ts` (how a tool call reads in a chat, shared with the live stream's `src/web/chat-steps.ts`; pure)
 - `cli-handoff.ts` (the runtimes' own interactive CLIs on a Develop session's conversation, docs/develop.md#chat-or-cli: each one's command line, and the conversation it wrote found afterwards)
 - `tar.ts` (a ustar archive built in memory: the prompt and images the claude-code adapter sends over ssh in one stdin stream)
 - `discover.ts` (the agent CLIs installed on this machine, found by their `--version`, and the `runtimes.yaml` `init` writes for them)
 - `config.ts` (`runtimes.yaml` and the `.env` fallback)
+- `edit.ts` (the comment-keeping text edits of `runtimes.yaml` ai-space makes itself: a runtime added for a CLI found here, for magpie or for the built-in model gateway, and a runtime's tier pins; each result parsed before it is written)
 - `registry.ts` (by name, `runtime/model` resolution and four capability tiers: basic/基础 = Haiku/Luna/DeepSeek Flash/Gemini 4 Hydrogen, junior/初级 = Sonnet/Terra/DeepSeek Flash/Gemini 4 Carbon, intermediate/中级 = Opus/Sol/DeepSeek Flash/Gemini 4 Neon High, advanced/高级 = Fable/Astra/DeepSeek V4 Pro/Gemini 4 Neon XHigh)
 - `codex-upgrade.ts` (codex tiers from the installed CLI's `codex debug models` at boot; `space codex-upgrade` updates the CLI and restarts)
 - `testing.ts` / `testing-dsh.ts` / `testing-dsh-acp.ts` / `testing-agy.ts` / `testing-live.ts` / `testing-codex.ts` / `testing-codex-stream.ts` (the CLI stand-ins tests use); `fixtures/` (recorded runtime lines).

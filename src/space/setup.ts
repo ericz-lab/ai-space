@@ -9,9 +9,9 @@ import type { Channel, ChannelKind } from "./notify/types.ts";
 import { PEER_NAME_RE } from "./peers/config.ts";
 import { DEFAULT_PORT, portOf } from "./port.ts";
 import { array, decodeValue, lenient, number, object, string, unknown } from "./decode.ts";
-import { addMagpieRuntimeText, usesGateway } from "./model/inventory.ts";
 import { RUNTIMES_FILE, parseRuntimesYaml } from "./runtimes/config.ts";
-import { type MagpieInfo, findMagpie, suggestMagpieTiers } from "./runtimes/magpie.ts";
+import { addMagpieRuntimeText } from "./runtimes/edit.ts";
+import { type MagpieInfo, findMagpie, suggestMagpieTiers, usesGateway } from "./runtimes/magpie.ts";
 import { MODEL_TIERS, type ModelTier, type TierModels } from "./runtimes/types.ts";
 import type { Workspace } from "./workspace.ts";
 
