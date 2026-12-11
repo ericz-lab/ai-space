@@ -126,12 +126,16 @@ describe("inbox, notifications and tray against the fake Space", () => {
     await ready.monitor.look();
     const signin = { conn: { id: "B", name: "Office", url: "https://office.invalid", isDefault: false }, monitor: { status: { kind: "signin", via: "access" }, live: { unread: 0, open: 0, running: [] } } };
     const offline = { conn: { id: "C", name: "Lab", url: "https://lab.invalid", isDefault: false }, monitor: { status: { kind: "unreachable", detail: "x" }, live: { unread: 9, open: 9, running: [] } } };
-    const all = [ready, signin, offline] as never[];
+    const busy = { conn: { id: "D", name: "Feeds", url: "https://feeds.invalid", isDefault: false }, monitor: { status: { kind: "ready" }, live: { unread: 240, open: 0, running: [] } } };
+    const all = [ready, signin, offline, busy] as never[];
     const m = trayModel({ brand: "AI Space", i18n: { t: en }, connections: { all: () => all.map((s: { conn: { id: string } }) => s.conn) }, spaces: { selected: () => ready as never, get: (id) => all.find((s: { conn: { id: string } }) => s.conn.id === id) } }, { accelerator: "Option+Space" }, undefined, { accelerator: "Command+Shift+A" });
-    // Only reachable Spaces count: the offline one's last count is not added.
+    // The title is the Space on show's count, as its Inbox tile: not another Space's 240 nor the offline one's last count.
     expect(m.title).toBe(String(ready.monitor.live.unread));
     expect(m.working).toBe(true);
-    expect(m.tooltip).toContain("unread");
+    expect(m.tooltip).toContain(`${ready.monitor.live.unread + 240} unread`);
+    // With that Space on show the title is its own count, capped.
+    const shownBusy = trayModel({ brand: "AI Space", i18n: { t: en }, connections: { all: () => all.map((s: { conn: { id: string } }) => s.conn) }, spaces: { selected: () => busy as never, get: (id) => all.find((s: { conn: { id: string } }) => s.conn.id === id) } });
+    expect(shownBusy.title).toBe("99+");
     const noop = () => {};
     const items = trayTemplate(m, { open: noop, select: noop, signIn: noop, run: noop, thread: noop, inbox: noop, quickChat: noop, quickOrder: noop, startLocal: noop, localSettings: noop, preferences: noop, quit: noop });
     const labels = items.map((i) => i.label ?? i.type);
