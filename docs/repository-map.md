@@ -218,6 +218,8 @@ Space layer services shared by every app.
 
 One directory per service.
 
+Barrels: a service directory's `index.ts`, where there is one, only re-exports the names `src/index.ts` wires at boot (`pages/index.ts`, the `Pages` service itself, is the one with code). It is the boot file's view of the service, not a gate: every other file (another service, the command line, the panel, scripts, tests) imports the file that defines the name, which keeps the panel's bundle off a barrel's Bun-only neighbours and makes the import say where the name lives. A directory that `src/index.ts` does not boot from needs no `index.ts` (`checks/`, `deploy/`, `manifest/`, `mesh/`, `packages/`, `team/`). `bun run boundaries` enforces the import side (rule 6 in `scripts/boundaries.ts`); its `BARREL_IMPORTERS` lists the importers from before the rule and only shrinks.
+
 `workspace.ts` defines the `~/.ai-space` layout, creates it, discovers apps and loads the workspace `.env`.
 
 `workspace-init.ts` is what `space init` and `install-defaults` do to a workspace: create it with a new `.env` and the `runtimes.yaml` of the agent CLIs found, clone the default apps (or run their installers), link the skills, write the router's first Caddyfile.
