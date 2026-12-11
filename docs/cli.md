@@ -187,7 +187,7 @@ src/cli/app.ts            `space app`; verbs in files of their own: app-deploy.t
                           app-package.ts (pack, inspect-package, release, keygen, packages, open, rollback, remove-package)
 src/cli/orders.ts         `space orders`; orders-goal.ts (give, goal), orders-issues.ts (from-issue, issues)
 src/cli/worktree.ts       `space worktree`; worktree-pr.ts (pr), worktree-diff.ts (diff)
-src/cli/service.ts        `space service`, `upgrade`, `uninstall`, `open`
+src/cli/service.ts        `space service`; upgrade.ts, uninstall.ts and open.ts one bare noun each
 src/cli/lifecycle.ts      init, install-defaults, setup, codex-upgrade, start
 src/cli/setup/            setup's walk-through (setup.ts), its tool and extension checks, the Cloudflare plan
 src/cli/status.ts, auth.ts, task.ts, logs.ts, model.ts, usage.ts, notify.ts, backup.ts, chat.ts, delegate.ts,
