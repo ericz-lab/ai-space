@@ -3,7 +3,8 @@ import { isOperator } from "./auth.ts";
 /**
  * What the Space is doing right now, so an update can wait for it instead of cutting it off. A
  * restart drains this work anyway (SIGTERM, SPACE_DRAIN_SECONDS); this lets the one restarting
- * choose a moment when there is nothing to drain. The retired Local edition's app was its caller.
+ * choose a moment when there is nothing to drain. Its caller is the Electron desktop client, before it
+ * upgrades the Server it manages (desktop/electron/src/main/local-space.ts, `activity`).
  *
  *   GET /api/space/activity   owner: { busy, items: [{ kind, label, since? }] }
  */

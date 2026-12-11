@@ -772,7 +772,7 @@ export function turnCounts(steps: DevStep[]): TurnCounts {
   return c;
 }
 
-/** The order the summary names the kinds in (the plan's "read 3 files, changed 2, ran 4 commands"). */
+/** The order the summary names the kinds in ("read 3 files, changed 2, ran 4 commands", docs/develop.md#what-the-other-apps-show). */
 export const COUNT_ORDER: (keyof TurnCounts)[] = ["read", "changed", "commands", "searches", "web", "agents", "tools"];
 
 /** How long a turn took: the runtime's own figure, else from its first to its last line. */

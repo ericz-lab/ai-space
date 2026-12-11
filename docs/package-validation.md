@@ -1,6 +1,6 @@
 # Package release validation
 
-This records the first package implementation's acceptance lanes. It is evidence for the implementation, not a claim that existing production apps or ingress have been migrated. Run `bun install`, `bun run typecheck` and `bun test` before pushing; `bun run check` combines the latter two.
+This records the first package implementation's acceptance lanes. It is evidence for the implementation, not a claim that existing production apps or ingress have been migrated. The checks to run before pushing are in [AGENTS.md](../AGENTS.md#validation) (`bun run check`).
 
 Final full local validation, including the explicit Caddy lane: 863 tests passed across 103 files, with type checking and frozen dependency installation passing.
 

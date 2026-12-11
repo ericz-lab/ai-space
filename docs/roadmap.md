@@ -45,11 +45,14 @@ out to be an event bus.
    running machines over app by app.
 2. **Metrics and tracing.** With tens of apps, "what was running when that restart happened, and
    what did it cost" has to be answerable from one place. The log routes are the start; per-app rates and a trace with cost are the rest.
-3. **Budgets.** The ledger without a limit only tells you afterwards what a loop cost.
+3. **Budgets.** The ledger without a limit only tells you afterwards what a loop cost. A daily
+   budget per app and for the Space is in ([model.md](model.md#budgets)); what remains is in the
+   Quotas row above.
 4. **Shared memory and global search.** The difference between a system and a pile of sites.
 5. **Dependencies and replies.** Declared dependencies between apps (versions, upgrades and
-   rollback are in, [app-packages.md](app-packages.md)); and a reply from the inbox that reaches
-   the agent that sent the message.
+   rollback are in, [app-packages.md](app-packages.md)); a reply from the inbox reaches the topic or
+   session that asked ([notify.md](notify.md#replying-from-the-inbox)), and replies through the chat
+   apps themselves remain.
 
 ## Not on this list
 

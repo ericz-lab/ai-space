@@ -1,9 +1,8 @@
 # Develop
 
 A built-in page, **Develop** (开发), beside Orders, Inbox and Terminal: the person picks a directory
-on this machine, talks to a coding agent that works in it, and sees the work. The plan, with what
-other agent apps show and the order the parts are built in, is [dev/develop.md](dev/develop.md);
-this doc says what is built.
+on this machine, talks to a coding agent that works in it, and sees the work: the changes, the
+files, a terminal, a preview.
 
 | Page | What it is for | The person is |
 | --- | --- | --- |
@@ -11,10 +10,81 @@ this doc says what is built.
 | Orders | an order the Director hands to the team and follows | the one who orders |
 | Develop | working in a repository with a coding agent, hands on | the developer |
 
-Status: part A of the plan (the foundation): projects and sessions with their routes and
-`space develop` verbs, the per-session directory in the chat pipeline, the Developer agent, the page
-with its three regions and phone layout, a working conversation and a plain composer. This machine's
-directories only (no peers), no link to Orders, owner only.
+Status: implemented (`src/space/develop/`, `src/cli/develop.ts`, `src/web/Develop*.tsx`,
+`src/web/develop-*`). Every part of the [build order](#build-order) is built, followed by an
+[integration pass](#integration-pass) and a [fix-up pass](#fix-up-pass). This machine's directories
+only (no peers), no link to Orders (a topic's worktree is not opened here, a session here is not
+handed to the Director), owner only.
+
+## Background and decisions
+
+### Build order
+
+The sections below name the part they were built as.
+
+- **A. Foundation** (everything else stands on it): the service, projects and sessions with their
+  routes and `space develop` verbs, the per-session directory in the chat pipeline, the Developer
+  agent, the tile and page with its three regions and phone layout, the new-session flow, a
+  working conversation and a plain composer: [Data](#data) to [The page](#the-page).
+- **B, in parallel on A**, each in files of its own: B1 [Transcript](#transcript), B2
+  [Composer](#composer), B3 [Panels](#panels), B4 [Usage and status](#usage-and-status).
+- **C, on B**: C1 [Checkpoints and rewind](#checkpoints-and-rewind), C2 [Chat or CLI](#chat-or-cli),
+  C3 [Preview](#preview).
+
+### What the other apps show
+
+Read on 2026-12-09 in the code and docs of Orca, t3code, emdash, OpenChamber, Paradev, Paseo and
+Happy (no code copied; Warp, Maestro and cmux for behaviour only). What at least three of them
+show, which is what this page shows:
+
+- **Layout.** A sidebar grouped by project with sessions (and worktrees) under each; a pinned
+  section; one status glyph per row; unread in bold; branch, diff `+/-` and a pull request badge on
+  the row; the conversation in the centre; a right panel with tabs; on a phone the sidebar is a
+  drawer and the panels are sheets.
+- **Transcript.** A turn's work folded into "Worked for 42s · read 3 files, changed 2, ran 4
+  commands" (while it runs: the last few steps); a row per tool that expands; live, clamped bash
+  output; an edit as an inline diff with `+/-` and "open file"; the plan or to-do list inline and
+  pinned above the composer; an approval as an inline card (Allow, Allow for this session, Deny);
+  a question in the same place; sub-agent rows; a divider where the context was compacted; a
+  footer per turn (duration, tokens, cost, model); per message: copy, fork from here, rewind to
+  here (with the files).
+- **Composer.** `@` finds files; `/` lists commands and skills; a model and effort picker that can
+  change in the middle of a session; a permission pill (ask, edit, plan, full); paste and attach
+  images; Enter while a turn runs adds to it and Alt+Enter queues, with the queue shown, editable
+  and reorderable; Stop; voice input; ↑ for earlier prompts; a draft kept per session; a ring that
+  shows how full the context is.
+- **Panels.** Changes (scopes; comments on lines sent to the agent), Files, Terminal, Preview (with
+  picking an element for the agent), Pull request and checks.
+- **Lifecycle.** New session: project, then its checkout or a new worktree, then model; a title
+  written from the first message; rename, pin, archive, search; fork; the same session as chat or
+  as the raw CLI in a terminal; a notification when a session needs the person or ends.
+- **Status.** working, needs you, done (unread), failed, idle; the runtime's limit windows where
+  the runtime reports them.
+
+Each part's section says in detail what it took from which project and what it left out.
+
+Where they differ, this page takes:
+
+| Decision | Taken | Why |
+| --- | --- | --- |
+| Sidebar grouping | by project, with Pinned on top and a "Needs you" filter | the most common; the filter is what a phone wants first |
+| Approvals | inline card, plus a strip above the composer that jumps to it | inline is the habit; the strip keeps it in thumb reach |
+| A running turn | the last steps while it runs, counts by kind once it ended | quiet while reading, a summary afterwards |
+| Edits | inline diff in the row, and a changes card under the turn with Review | Review opens Changes at "this turn" |
+| Send while running | Enter adds to the turn, Alt+Enter queues | what Orders already does |
+| Cost and tokens | turn footer and the ring's popover | no separate page: the usage window exists |
+| Phone | the same page: drawer and sheets | the panel is one web page for every client |
+
+### How it fits ai-space
+
+The page is a service of its own (`src/space/develop/`) with its state in the Space's SQLite
+database, and it reuses what the platform has rather than its own copies: the run registry, event
+stream, approvals, steer and stop routes; the chat's drawing pieces; worktrees, their diff and
+comments, and the pull request tracker ([worktrees.md](worktrees.md)); the web terminal (behind its own
+gate, `SPACE_TERMINAL_ENABLED`, [terminal.md](terminal.md)); session fork and search
+([sessions.md](sessions.md)); the inbox's reply target ([notify.md](notify.md#replying-from-the-inbox));
+the usage ledger and budgets ([model.md](model.md#budgets)). Nothing outside an added project is
+read, listed or written by its routes ([Paths](#paths)).
 
 ## Data
 
@@ -171,7 +241,7 @@ a drawer behind the head's sessions button and the panels a sheet from the botto
 
 ## Composer
 
-Part B2 of the plan: the message box (`DevelopComposer.tsx`, its pieces in `develop-composer/`, pure
+Part B2: the message box (`DevelopComposer.tsx`, its pieces in `develop-composer/`, pure
 rules in `develop-composer-rules.ts` and `develop-commands.ts`, the server side in
 `src/space/develop/files-search.ts` and `commands.ts`).
 
@@ -895,7 +965,6 @@ Not verified:
 
 ## Checkpoints and rewind
 
-<!-- C1 rewind -->
 
 A person message's "Rewind to here" puts the session's files, its conversation, or both, back to
 what they were before that message's turn. Rule above all others: a rewind never loses anything
@@ -1032,7 +1101,7 @@ Not verified:
 
 ## Chat or CLI
 
-Part C2 of the plan: one session used either as the structured chat or as its runtime's own
+Part C2: one session used either as the structured chat or as its runtime's own
 interactive CLI in a terminal, and back. Server: `src/space/develop/cli.ts` (`DevelopCli`, the
 `develop_cli` table), `cli-launch.ts` (the launcher), `cli-api.ts` (Back to chat); in the runtimes,
 `interactiveCli` and `closeLiveSession` on the adapter (`types.ts`) with `cli-handoff.ts`; in the
@@ -1376,7 +1445,6 @@ once. Not possible here: picking on a page that does not cooperate, screenshots 
 a frame's history; the token handshake is what a web page needs instead of the control those apps
 have.
 
-<!-- C3 preview in the desktop client -->
 ### In the desktop client
 
 In the desktop client ([electron-desktop.md](electron-desktop.md#the-develop-preview)) the Preview
@@ -1426,7 +1494,6 @@ desktop app can show any page.
 
 What neither can do: show a dev server on another device's loopback (a remote Space's machine), keep
 a pick across a reload of the panel, or record a video of the page.
-<!-- end C3 preview in the desktop client -->
 
 ### Verified / Not verified
 
@@ -1450,7 +1517,6 @@ Verified:
   the address kept across a Server restart and a reload, a page with `X-Frame-Options: DENY`
   showing the notice, a page without the script with Pick off and its explanation; at 1440 and
   375, English and Chinese, light and dark.
-<!-- C3 preview in the desktop client -->
 - The desktop client's Preview: `src/space/develop/preview-native.test.ts` (the console's lines,
   their block and its cap, the place the page reports) and `desktop/electron/src/shared/preview.test.ts`
   (the loopback rule, the requests refused, show, freeze or hide, the layout and emulation, eviction,
@@ -1471,15 +1537,12 @@ Verified:
   - the view gone on the Changes tab and back on Preview.
 
   English and Chinese, light and dark; the pictures looked at.
-<!-- end C3 preview in the desktop client -->
 
 Not verified:
 
-<!-- C3 preview in the desktop client -->
 - In the desktop client: macOS and Windows; a remote Space (the loopback refusal is covered by the
   rule tests only); a page asking for a permission, a download or a pop-up; a certificate error;
   DevTools and Open in the browser (pressed in no run); phone and tablet emulation seen on screen.
-<!-- end C3 preview in the desktop client -->
 - An app behind the router loading the script from its own origin (the isolated Server has no
   router), and the access layer in front of the check (no Cloudflare there); a package app.
 - A page reached from another device, mixed content, and a page that needs a sign-in cookie in

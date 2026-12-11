@@ -121,14 +121,45 @@ describe("docs/repository-map.md", () => {
   });
 
   test("names only paths that exist", () => {
-    // Each heading is a path, except the ignored folders that exist only on a running machine.
-    const ignored = new Set([".ai-space/app-src/", "data/"]);
+    // Each heading is a path, except the ignored folder that exists only on a running machine.
+    const ignored = new Set(["data/"]);
     const missing: string[] = [];
     for (const { heading, body } of parts) {
       if (!ignored.has(heading) && !existsSync(join(ROOT, heading))) missing.push(heading);
       for (const p of namedPaths(body, top)) if (!exists(p, heading)) missing.push(`${heading}: ${p}`);
       if (tracked) for (const f of namedFiles(body)) if (!tracked.some((t) => t === f || t.endsWith(`/${f}`))) missing.push(`${heading}: ${f}`);
+      // The docs sections are the index of the docs: a doc they list by its bare name is in that folder.
+      if (heading.startsWith("docs/")) for (const m of body.matchAll(/`([\w-]+\.md)`/g)) if (!existsSync(join(ROOT, heading, m[1]!))) missing.push(`${heading}: ${m[1]}`);
     }
     expect(missing).toEqual([]);
   });
+
+  test("names every doc, and every source file of a folder it has a section for", () => {
+    if (!tracked) return;
+    const byHeading = new Map(parts.map((p) => [p.heading, p.body]));
+    const unnamed = mustBeNamed(tracked, new Set(byHeading.keys())).filter((f) => {
+      if (byHeading.has(f)) return false; // a file with a section of its own (src/space/auth.ts)
+      const body = byHeading.get(f.slice(0, f.lastIndexOf("/") + 1)) ?? "";
+      return !body.includes(`\`${f.slice(f.lastIndexOf("/") + 1)}\``) && !body.includes(f);
+    });
+    expect(unnamed).toEqual([]);
+  });
 });
+
+/**
+ * The files docs/repository-map.md must name one by one, each in the section of its own folder (by its
+ * bare name, `api.ts`, or its path) or in a section of its own: every doc under docs/ (those sections
+ * are the only complete index of them), and every source file of src/cli/, src/space/ and src/web/
+ * whose folder has a section. A folder without one (src/web/pages/kinds/, src/space/develop/fixtures/)
+ * is described as a whole in its parent's section, so its files are not listed. Tests (`*.test.ts`)
+ * are left out: a section names the tests worth knowing, not every one.
+ */
+function mustBeNamed(files: string[], headings: Set<string>): string[] {
+  const source = /\.(ts|tsx|css|py|swift|html)$/;
+  return files.filter((f) => {
+    const dir = f.slice(0, f.lastIndexOf("/") + 1);
+    if (f.startsWith("docs/")) return f.endsWith(".md");
+    if (!/^src\/(cli|space|web)\//.test(f) || !source.test(f) || /\.test\.tsx?$/.test(f)) return false;
+    return headings.has(dir);
+  });
+}

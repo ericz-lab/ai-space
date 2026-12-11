@@ -45,7 +45,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `bin/` - launcher of the `space` command
 - `deploy/` - systemd unit, `install.sh`, git-push hook, Feishu bridge; docs/install.md
 - `desktop/` - Electron desktop client; docs/electron-desktop.md
-- `docs/` - design docs, one per service; `dev/` engineering notes
+- `docs/` - design docs, one per service, indexed by topic in docs/repository-map.md; `dev/` engineering notes
 - `mobile/` - iPhone and Android clients; `mobile/ios/README.md`, `mobile/android/README.md`
 - `release/` - Server archives, installers, desktop builds; docs/release.md
 - `scripts/` - repository scripts and checks; docs/prices.md

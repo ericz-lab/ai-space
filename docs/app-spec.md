@@ -6,7 +6,7 @@ Spec version: `1`. An app states the version it targets with `spec: 1` at the to
 
 Time-related fields and behavior follow [Time and timezone conventions](time.md): distinguish instants from calendar dates, declare schedule zones, and use consistent user-timezone context across web, CLI and AI inputs. The document separates requirements for new work from existing implementation gaps.
 
-Status: the `tasks`, `storage` and `notify` sections, the top-level identity fields, `agents` (chat), `widgets`, the panel, the workspace layout and the `space.env` hand-over are implemented. `skills` mounting, the JSON Schema and `validate` are specified here first and implemented next; the [status table](#implementation-status) at the end tracks it.
+Status: implemented except where the [status table](#implementation-status) at the end says otherwise. Still to come: the JSON Schema, `validate` and `/api/spec`, the managed blob API, and skills for scheduled agent tasks (skills are linked for hand-started sessions and indexed in an agent's chat prompt).
 
 ## What an app is
 
@@ -208,7 +208,7 @@ What the runtime may do with the directory (`ChatTurn.addDirs`):
 
 An agent that cannot write its memory in a turn is told to say what it would have saved. Reading the directory works everywhere: Codex's sandboxes read the whole disk, and Claude Code reads what `--add-dir` names.
 
-The built-in agents: Space Assistant and the Director keep the workspace memory (they are the ones the person talks to); the Engineer, the Fix Engineer and the Page Editor keep none, since they work from a brief and what they learn about an app belongs in its `AGENTS.md`, where it travels with the source (`BUILTIN_MEMORY` in `src/space/agents/builtin.ts`). Scheduled agent tasks mount no memory.
+The built-in agents: Space Assistant and the Director keep the workspace memory (they are the ones the person talks to); the Engineer, the Fix Engineer, the Page Editor and the Developer ([develop.md](develop.md#the-agent)) keep none, since they work from a brief and what they learn about an app belongs in its `AGENTS.md`, where it travels with the source (`BUILTIN_MEMORY` in `src/space/agents/builtin.ts`). Scheduled agent tasks mount no memory.
 
 The panel and the command reach the files through owner routes (`src/space/agents/memory-api.ts`):
 
@@ -222,6 +222,8 @@ DELETE /api/memory/shared/:file            the file, and its line in MEMORY.md
 ```
 
 A file is a flat name ending in `.md` (letters, digits, `.`, `_`, `-`; no leading dot, no `..`), never a path; an entry that is a link or a directory is neither listed nor opened, so nothing outside the directory is reachable. The memory directory itself may be a link (to a synced folder, say).
+
+The panel shows memory as a Settings section per scope, not inside an agent's view, because one memory is shared by several agents. Memory is part 5 of the development capabilities ([orders.md](orders.md#background-development-capabilities)). Where the shape came from (read, nothing copied): `stablyai/orca` (MIT), whose bots keep `MEMORY.md` as an index with details in one file per topic, never store secrets, load only the first 200 index lines per session and are told where their memory is: taken are the 200-line cap, the index plus files and the rules in the prompt; left out are its `SOUL.md` (an agent's manifest `prompt` already says who it is), its nightly model-run tidy-up with undo, its re-add guard and its `forget` command with provenance (each needs a scheduled model run or a history store; a tidy-up could come later as a scheduler task). `earendil-works/pi` (MIT) loads context files into named prompt sections that carry their path: taken is one named section that states its path; left out are the ancestor walk and extensions (an agent's directory is fixed by its manifest). The plain-file convention of an index line per memory pointing at one Markdown file per fact, as Claude Code's own memory directories keep it, gave the directory's shape and the frontmatter.
 
 Verified: the routes, the path guards, the prompt section and the arguments each runtime gets, by tests beside the code; Claude Code writing the mounted directory in the read-only default and being refused its working directory, by hand; Settings › Memory on an isolated Server (list, open, edit, add, delete, switch scope; both widths, languages and themes). Not verified: Codex writing the directory (its sandbox could not start where this was built), DeepSeek Harness and Antigravity CLI, a model's use of its memory over several conversations, peers (memory is per machine) and the desktop and phone clients.
 

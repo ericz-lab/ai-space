@@ -383,7 +383,7 @@ export function NewSession({ project, onMade, onCancel, models = [], defaultMode
           <input id="develop-branch" value={branch} placeholder={t("develop.branchAuto")} spellCheck={false} onChange={(e) => setBranch(e.target.value)} />
         </div>
       )}
-      {/* The dialog's third step, the model; effort and permission under More */}
+      {/* The dialog's third step, the model (docs/develop.md#what-the-other-apps-show); effort and permission under More */}
       <div className="field develop-ns-model">
         <label htmlFor="develop-ns-model">{t("orders.team.model")}</label>
         <select id="develop-ns-model" value={choice.model ?? ""} aria-describedby="develop-ns-kept" onChange={(e) => setChoice({ ...choice, model: e.target.value || null })}>

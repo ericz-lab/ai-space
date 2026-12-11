@@ -19,7 +19,7 @@ One executable, `space`, on `PATH` on every machine that runs ai-space, and on t
 ```
 space status                          the machine at a glance
 space auth    status | init | reset-password | revoke-sessions | device-add | devices | device-revoke
-space app     ls | show | sync | deploy | service | start | stop | restart | supervise | hide | unhide | uninstall | env | new
+space app     ls | show | sync | deploy | service | start | stop | restart | mode | supervise | hide | unhide | uninstall | env | new
               create | build | catalog | release | keygen | pack | inspect-package | install | upgrade | packages | open | rollback | remove-package
 space task    ls | show | run | runs | enable | disable | create | rm
 space logs    <app> [-n 100] [-f]     an app's log, or `space logs space` for ai-space itself
@@ -28,18 +28,23 @@ space usage   [--window 30d] [--kind app|agent|builtin]
 space notify  send | ls | channels | test
 space backup  run | ls | verify | restore
 space chat    ls | import | search
-space worktree add | ls | show | rm | sweep | pr | diff
+space delegate start | say | stop | show | ls | race
+space worktree add | ls | show | rm | pr | sweep | diff
+space develop ls | add | rm | sessions | snapshots
+space orders  give | goal | fork | group | from-issue | issues | schedule | import
 space pages   publish | ls | show | versions | rollback | export | rm | import
 space event   ls | emit
 space consumer ls | show | add | rotate | rm
 space peer    ls | rename | migrate
-space connection ls | create | grant | enable | disable | rm
+space connection ls | create | grant | scopes | alias | fallback | enable | disable | rm
 space mesh    status
+space memory  ls | show | write | rm
 space router  show | sync
 space api     <METHOD> <path> [body]  the escape hatch: one raw call with the token added
 space service status | info | install | start | stop | restart | remove | workspace
 space upgrade | uninstall | open
-space init | setup | start | install-defaults | codex-upgrade
+space setup   [github | ingress | backup | notifications | peers]
+space init | start | install-defaults | codex-upgrade
 space completion zsh | bash
 ```
 
@@ -60,8 +65,8 @@ Rules:
 - **Questions only on a terminal.** `app uninstall`, `task rm`, `consumer rotate`/`rm`, `connection rm` (and full trust), `app rollback`/`remove-package`, `auth revoke-sessions` and `auth device-revoke` ask before acting; `--yes` (or `-y`) skips the question, and without a terminal the question is a usage error rather than a silent default. Answering no prints `nothing done` and exits `1`.
 - **Say what happens.** A verb that changes something prints one sentence saying what it did (`connection ID removed`), not the route's JSON, unless `--json`. A request that takes a while (an install, a build, a restart) prints one progress line on stderr first; `-q` drops it. A mistyped command or verb names the nearest one (`did you mean: space status?`). When nothing answers, the error names the next step: `space service status`/`start` for this machine, `--url`/`SPACE_API_URL` for another; a `401` names `--token`/`SPACE_API_TOKEN`, and `space status` stops on it rather than showing an empty machine.
 - **Honest exit codes.** `0` done; `1` the operation failed (the server said no, a run failed, a delivery errored under `--wait`); `2` usage; `3` ai-space not reachable. The older `notify` returned `1` for both failure and unreachable; the scheduler's hooks only test for non-zero, so the split is safe.
-- **No new dependency.** Argument parsing is by hand, as `parseNotifyArgs` does today; there are two dozen nouns, not a hundred flags.
-- **The old spellings keep working.** `bun src/index.ts backup <app>` is what the backup task spawns and what the older docs say. `main.ts` keeps them as aliases (`env` → `app env`, `backup` → `backup run`, `backup-verify` → `backup verify`, `backups` → `backup ls`, `restore` → `backup restore`, `model-import` → `model import`, `chat-import` → `chat import`; `notify …` is `notify send …` because `send` is that noun's default verb). Nothing outside the checkout changed on the day the CLI landed.
+- **No new dependency.** Argument parsing is by hand, in `src/cli/args.ts` (every flag declared, an unknown one a usage error); there are some thirty nouns, not a hundred flags.
+- **The old spellings keep working.** `bun src/index.ts backup <app>` is what the backup task spawns and what the older docs say. `main.ts` keeps them as aliases (`env` → `app env`, `new-app` → `app new`, `backup` → `backup run`, `backup-verify` → `backup verify`, `backups` → `backup ls`, `restore` → `backup restore`, `model-import` → `model import`, `chat-import` → `chat import`; `notify …` is `notify send …` because `send` is that noun's default verb). Nothing outside the checkout changed on the day the CLI landed.
 
 ## Commands
 
@@ -171,14 +176,24 @@ bin/space                 exec bun <checkout>/src/index.ts "$@"
 src/index.ts              boot() and the services; every command word goes to src/cli/main.ts with boot injected
 src/space/config.ts       loadConfig, openStorage, openBackups: what the entry point and the CLI share
 src/cli/main.ts           global flags, nouns, aliases, help at every level, errors → exit codes
+src/cli/types.ts          Ctx, Noun, Verb, the exit codes, UsageError, ApiError, Unreachable
 src/cli/args.ts           the flag parser (declared flags, `--k v`, `--k=v`, `-k v`, `--`)
 src/cli/client.ts         url + token resolution (flags, then env, then <workspace>/.env), fetch with timeout,
                           JSON and SSE readers, `ApiError` for exit 1 and `Unreachable` for exit 3
 src/cli/output.ts         tables (widths from the rows, right-aligned numbers), relative times, sizes, tokens, money
 src/cli/common.ts         task lookup (<app>/<name>, bare name, id), schedule text, JSON bodies, confirmations
-src/cli/status.ts, app.ts (+ newapp.ts), task.ts, logs.ts, model.ts, notify.ts, backup.ts, chat.ts, event.ts, consumer.ts,
-        peer.ts, router.ts, api.ts, lifecycle.ts (init, setup, start, install-defaults, codex-upgrade), completion.ts
+src/cli/app.ts            `space app`; verbs in files of their own: deploy.ts (deploy), newapp.ts (new),
+                          studio.ts (create, build), catalog.ts (catalog, install, upgrade),
+                          package.ts (pack, inspect-package, release, keygen, packages, open, rollback, remove-package)
+src/cli/orders.ts         `space orders`; orders-goal.ts (give, goal), orders-issues.ts (from-issue, issues)
+src/cli/worktree.ts       `space worktree`; worktree-pr.ts (pr), worktree-diff.ts (diff)
+src/cli/service.ts        `space service`, `upgrade`, `uninstall`, `open`
+src/cli/lifecycle.ts      init, install-defaults, setup, codex-upgrade, start
+src/cli/status.ts, auth.ts, task.ts, logs.ts, model.ts, usage.ts, notify.ts, backup.ts, chat.ts, delegate.ts,
+        develop.ts, pages.ts, event.ts, consumer.ts, peer.ts, connection.ts, mesh.ts, memory.ts, router.ts,
+        api.ts, completion.ts: one noun each
 src/cli/testing.ts        runCli(): the CLI against a scripted fetch, stdout and stderr collected
+src/cli/testing-golden.ts golden transcripts: each case runs the real verb, compared with __golden__/<test file>.txt
 src/cli/*.test.ts         every verb: the call it makes, the table it prints, the code it exits with
 ```
 

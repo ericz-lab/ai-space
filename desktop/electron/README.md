@@ -11,7 +11,7 @@ bun run electron:check       # typecheck + tests
 bun run electron:shots       # PNGs of every page into dist/shots, and the driven flows
 bun run ornament-shots       # (here) PNGs of the floating ball and the desk pet into dist/shots/ornaments
 bun run electron:package     # installers into release/ (--dir for an unpacked app), each with the Server inside
-bun run release:electron     # (from the root) a release's files for this system into dist/ (docs/release.md#ai-space-desktop)
+bun release/electron.ts      # (from the root) a release's files for this system into dist/ (docs/release.md#ai-space-desktop)
 bun release/electron.ts --dir                       # (from the root) the unpacked app; builds and checks its Server payload
 bun release/electron.ts --check-payload desktop/electron/release   # only the check of the Server inside a package
 bun dev/fake-space.ts --mode=access   # a stand-in Space on :8790 (modes: ready, access, builtin, not-a-space; --local, --app-origin, --files)
