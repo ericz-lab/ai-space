@@ -36,7 +36,7 @@ import { type RosterMember, directorSystemPrompt, engineerSystemPrompt } from ".
 import { PAGE_EDITOR_TOOLS, pageEditorSystemPrompt } from "../pages/prompt.ts";
 import { developerSystemPrompt } from "../develop/prompt.ts";
 import type { RunTokens } from "./delegations.ts";
-import type { RunTrigger } from "./runs.ts";
+import { turnOptions } from "./turn.ts";
 import { bodyFields } from "../decode.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, DIRECTOR_TOOLS, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatOptions } from "./builtin.ts";
@@ -607,16 +607,17 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         // A turn of an agent that may delegate gets its run token (docs/orders.md#who-may-call), and a delegate's turn
         // one for `space worktree` (docs/worktrees.md#who-may-call); no other turn does.
         delete env.SPACE_RUN_TOKEN;
-        // Set in process only (agents/delegations.ts): the delegation this turn works for.
-        const delegation = (req as { spaceDelegation?: number }).spaceDelegation;
-        // A group's turn (orders/groups.ts) asks for none, in process only: in a group a member hands over with @.
-        const minted = (req as { spaceNoRunToken?: boolean }).spaceNoRunToken === true ? undefined : opts.runTokens?.mint(agent.id, typeof delegation === "number" ? { delegation } : {});
+        // Set in process only (agents/turn.ts): the delegation this turn works for (agents/delegations.ts); a group's
+        // turn (orders/groups.ts) asks for no token: in a group a member hands over with @. And the run's trigger
+        // (a delegation's result); a request from outside cannot carry any of them.
+        const inProcess = turnOptions(req);
+        const delegation = inProcess.delegation;
+        const minted = inProcess.noRunToken ? undefined : opts.runTokens?.mint(agent.id, delegation !== undefined ? { delegation } : {});
         if (minted) {
           env.SPACE_RUN_TOKEN = minted.token;
           if (opts.apiUrl) env.SPACE_API_URL = opts.apiUrl;
         }
-        // Set in process only (a delegation's result, agents/delegations.ts); a request from outside cannot carry it.
-        const trigger = (req as { spaceTrigger?: RunTrigger }).spaceTrigger;
+        const trigger = inProcess.trigger;
         // What the person changed through the last turn's cards goes before the message (docs/chat-cards.md).
         const changes = cards.changesNote(agent.id, sessionId);
         let run;

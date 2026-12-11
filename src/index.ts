@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
-import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, builtinAgentViews, callerAppOf, createAgentRoutes, createDelegationRoutes, createMemoryRoutes, sessionReplyPort } from "./space/agents/index.ts";
+import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, agentParts, builtinAgentViews, callerAppOf, createAgentRoutes, createDelegationRoutes, createMemoryRoutes, sessionReplyPort } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
 import { ConnectionPeers, PeerHub, PeerLedgers, PeerStore, createAdoptHandler, createConnectionPeerServe, createMigrateRoutes, createPeerRoutes, createPeerServeHandlers, createPeerServeRoutes, loadPeers, peerMachines, peerRuntimes, renamePeer } from "./space/peers/index.ts";
@@ -632,8 +632,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       title: (agent) => {
         const builtin = builtinAgentViews().find((v) => v.id === agent);
         if (builtin) return { en: builtin.title, ...(builtin.i18n?.zh?.title ? { zh: builtin.i18n.zh.title } : {}) };
-        const [app, name] = agent.split("/");
-        const m = registry.get(app ?? "")?.manifest;
+        const { app, name } = agentParts(agent);
+        const m = registry.get(app)?.manifest;
         const a = m?.agents.find((x) => x.name === name);
         if (!m || !a) return undefined;
         const zh = m.i18n?.zh?.agents?.[a.name]?.title;
@@ -749,9 +749,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const sessionRoute = (agentRoutes["/api/agents/:app/:agent/sessions/:sid"] as { GET: Parameters<typeof localFixer>[0] }).GET;
   /** An agent of this Space: a built-in one, or an app's (a delegate, a topic's lead). */
   const agentExists = (id: string) => {
-    const [app, name] = id.split("/");
+    const { app, name } = agentParts(id);
     if (app === SPACE_APP) return builtinAgentViews().some((v) => v.id === id);
-    return Boolean(registry.get(app ?? "")?.manifest.agents.some((a) => a.name === name));
+    return Boolean(registry.get(app)?.manifest.agents.some((a) => a.name === name));
   };
   const agentsRoute = (agentRoutes["/api/agents"] as { GET: (r: Request) => Promise<Response> }).GET;
   // Delegation (docs/orders.md#delegation): a Director turn hands work to a team member through the same chat route.
@@ -822,7 +822,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       return r.outcome.ok ? { ok: true, text: r.outcome.text } : { ok: false, error: r.outcome.error };
     },
     messages: async (sid, agent) => {
-      const [app, name] = [agent.slice(0, agent.indexOf("/")), agent.slice(agent.indexOf("/") + 1)];
+      const { app, name } = agentParts(agent);
       const res = await sessionRoute(Object.assign(new Request(`http://space.local/api/agents/${agent}/sessions/${encodeURIComponent(sid)}`), { params: { app, agent: name, sid } }));
       return res.ok ? ((await res.json()) as { messages: { role: string; text: string }[] }).messages : [];
     },
