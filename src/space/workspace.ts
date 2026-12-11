@@ -5,7 +5,7 @@ import { localMachine, syncGuide } from "./guide.ts";
 import { ENV_FILE, parseEnvText } from "./env-file.ts";
 import { expandHome } from "./host-fs.ts";
 import { DEFAULT_PORT } from "./port.ts";
-import { MANIFEST_FILE } from "./scheduler/manifest.ts";
+import { MANIFEST_FILE } from "./manifest/manifest.ts";
 
 /**
  * The ai-space workspace: one directory, default `~/.ai-space`, that holds

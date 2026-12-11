@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Manifest } from "../scheduler/manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 import { CaddyBackend, type Runner } from "./caddy.ts";
 import { CADDYFILE_HEADER, renderCaddyfile } from "./caddyfile.ts";
 import { loadRouterConfig, panelOrigin } from "./config.ts";

@@ -27,7 +27,8 @@ import { GOAL_TIMEOUT_MS, GroupService, IssueService, ORDERS_GOAL_TAG, ORDERS_SC
 import { TeamStore } from "./space/team/store.ts";
 import { createTeamRoutes } from "./space/team/api.ts";
 import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
-import { type Manifest, Scheduler, Store, createPeerTaskRoutes, createRoutes, effectiveEnabled, loadManifest, runTarget } from "./space/scheduler/index.ts";
+import { type Manifest, loadManifest } from "./space/manifest/manifest.ts";
+import { Scheduler, Store, createPeerTaskRoutes, createRoutes, effectiveEnabled, runTarget } from "./space/scheduler/index.ts";
 import { createStorageRoutes, parseStorageSpec } from "./space/storage/index.ts";
 import { BACKUP_TASK, backupTask, createBackupRoutes, parseBackupSpec, spaceManifest } from "./space/storage/backup/index.ts";
 import { type Workspace, discoverApps } from "./space/workspace.ts";

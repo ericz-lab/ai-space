@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadManifest } from "../scheduler/manifest.ts";
+import { loadManifest } from "../manifest/manifest.ts";
 import { workspacePaths } from "../workspace.ts";
 import { createPanelRoutes } from "./api.ts";
 import { HealthProbe } from "./health.ts";

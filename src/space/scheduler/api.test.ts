@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRoutes } from "./api.ts";
-import { loadManifest } from "./manifest.ts";
+import { loadManifest } from "../manifest/manifest.ts";
 import { Scheduler } from "./scheduler.ts";
 import { Store } from "./store.ts";
 

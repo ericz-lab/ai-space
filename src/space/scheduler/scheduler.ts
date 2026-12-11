@@ -1,5 +1,5 @@
 import { assertMaxWait, assertTriggerEvent, matchingTriggers, triggerMaxWait } from "./events.ts";
-import type { Manifest, ManifestTask } from "./manifest.ts";
+import type { Manifest, ManifestTask } from "../manifest/manifest.ts";
 import { assertSchedule, nextRunAt } from "./schedule.ts";
 import type { Store } from "./store.ts";
 import { type RunContext, type RunResult, runTarget } from "./targets.ts";

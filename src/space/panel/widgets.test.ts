@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { parseManifest } from "../scheduler/manifest.ts";
+import { parseManifest } from "../manifest/manifest.ts";
 import { WidgetFeed } from "./widgets.ts";
 import { parsePackageManifest } from "../packages/manifest.ts";
 

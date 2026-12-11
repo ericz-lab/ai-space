@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import type { Manifest } from "../scheduler/manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 import { type Runner, type Scope, type ServiceManager, type UnitState, type Verb, defaultUnitDir, lastLine, spawnCollect } from "./manager.ts";
 import { UNIT_MARKER, environmentFileLine, renderEnvFile, renderUnitFor, unitName } from "./unit.ts";
 

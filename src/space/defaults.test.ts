@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_APPS, applyEnvOverrides, cloneDefaultApps, describeInstalls, installDefaultApps, loopbackUrl, newPackagePort, newWorkspaceEnv, parseDefaultApps, urlOverrideKey, withManifestQuery } from "./defaults.ts";
-import { loadManifest } from "./scheduler/manifest.ts";
+import { loadManifest } from "./manifest/manifest.ts";
 import { WINDOWS } from "./testing.ts";
 import { workspacePaths } from "./workspace.ts";
 

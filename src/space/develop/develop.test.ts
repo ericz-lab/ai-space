@@ -134,7 +134,7 @@ describe("projects, sessions and the Developer's turns", () => {
     await writeFile(join(appDir, "space.yaml"), "name: notes\ntitle: Notes\nagents:\n  - { name: librarian }\n");
     await writeFile(join(appDir, ".env"), "APP_OWN_SETTING=kept\n");
     const registry = new AppRegistry();
-    const { loadManifest } = await import("../scheduler/manifest.ts");
+    const { loadManifest } = await import("../manifest/manifest.ts");
     await registry.set(await loadManifest(appDir));
     const runtimes = new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: withoutDotenv(fakeChatBin("echo")), chatArgs: [] }] });
     worktrees = new WorktreeService({ store: new WorktreeStore(db), home: ws.home });

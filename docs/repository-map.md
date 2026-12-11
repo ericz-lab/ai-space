@@ -395,6 +395,12 @@ An app's log through the operator's command template (`SPACE_SERVICE_LOGS`, `jou
 
 Design in `docs/cli.md`.
 
+### src/space/manifest/
+
+An app's `space.yaml` (docs/app-spec.md): `manifest.ts` (the `Manifest` type every service reads, `loadManifest`, and the spec-1 parser: identity, `service:`, `agents:`, `widgets:`, `i18n:`, `tasks:`; each service's own section is parsed by its `spec.ts`, such as `bus/spec.ts`, `checks/spec.ts`, `src/space/deploy/spec.ts`, and a task's schedule and triggers by `scheduler/schedule.ts` and `scheduler/events.ts`) with `manifest.test.ts`.
+
+A spec-2 manifest, a package's, is validated by `packages/manifest.ts`.
+
 ### src/space/mesh/
 
 The private network (docs/mesh.md):
@@ -630,7 +636,6 @@ Scheduled and event-driven tasks:
 - `events.ts` (event names, trigger matching, run payload)
 - `store.ts` (bun:sqlite: tasks, runs, events)
 - `targets.ts` (http/command/agent runners)
-- `manifest.ts` (`space.yaml` parsing)
 - `scheduler.ts` (engine: ticks, publish, pending delivery)
 - `api.ts` (HTTP routes).
 

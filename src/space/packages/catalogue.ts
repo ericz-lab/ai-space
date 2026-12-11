@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { decodeValue, object, unknown } from "../decode.ts";
 import { ICON_TYPES, MAX_ICON_BYTES } from "../panel/icons.ts";
 import type { AppView } from "../panel/view.ts";
-import type { Manifest } from "../scheduler/manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 import { PEER_SCOPES, type PeerScope } from "../peers/scopes.ts";
 import { peerLabel } from "./connections.ts";
 import type { PackageLinks, SharedApp } from "./links.ts";

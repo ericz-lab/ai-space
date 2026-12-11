@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { Manifest } from "../scheduler/manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 
 /**
  * The apps ai-space currently knows: every manifest that passed validation on

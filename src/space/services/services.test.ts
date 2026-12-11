@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadSupervisor } from "../config.ts";
 import { renderLogsCommand } from "../logs/logs.ts";
-import type { Manifest } from "../scheduler/manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 import { createServiceRoutes } from "./api.ts";
 import { Supervisor } from "./supervisor.ts";
 import { parseTimestamp, Systemctl } from "./systemd.ts";

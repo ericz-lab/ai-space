@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { parseManifest } from "../scheduler/manifest.ts";
+import { parseManifest } from "../manifest/manifest.ts";
 import { RuntimeRegistry } from "../runtimes/registry.ts";
 import { fakeModelBin } from "../runtimes/testing.ts";
 import { fakeCodexBin } from "../runtimes/testing-codex.ts";

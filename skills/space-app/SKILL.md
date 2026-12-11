@@ -80,7 +80,7 @@ To remove one: `curl -sS -X DELETE "$API/api/apps/<name>"`. For an app with code
 6. **Validate the manifest** from an ai-space checkout before deploying, so a rejected app never reaches the host:
 
    ```bash
-   APP_DIR=/path/to/my-app bun -e 'import { loadManifest } from "./src/space/scheduler/manifest.ts"; const m = await loadManifest(process.env.APP_DIR!); console.log("ok", m.app)'
+   APP_DIR=/path/to/my-app bun -e 'import { loadManifest } from "./src/space/manifest/manifest.ts"; const m = await loadManifest(process.env.APP_DIR!); console.log("ok", m.app)'
    ```
 
    Any error means the whole app would be skipped at sync; fix it here. This replaces `bun run validate` until that command exists.

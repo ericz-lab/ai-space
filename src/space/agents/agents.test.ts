@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import { type RuntimeRegistry, claudeOnly } from "../runtimes/registry.ts";
-import { loadManifest } from "../scheduler/manifest.ts";
+import { loadManifest } from "../manifest/manifest.ts";
 import { workspacePaths } from "../workspace.ts";
 import { type Agents, createAgentRoutes, createAgents, supportsChatImages } from "./api.ts";
 import { runResponse } from "./runtime.ts";

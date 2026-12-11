@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { builtinSpeech, loadSpeech, parseProvidersYaml } from "./config.ts";
 import { parseAppSpeechSpec } from "./spec.ts";
 import { speechContext } from "./types.ts";
-import { parseManifest } from "../scheduler/manifest.ts";
+import { parseManifest } from "../manifest/manifest.ts";
 
 const FULL = `
 speech:

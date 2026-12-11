@@ -7,11 +7,9 @@ import { type AppModelSpec, parseAppModelSpec } from "../model/app-models.ts";
 import { type ManifestPet, parsePetSpec } from "../panel/pet-spec.ts";
 import { type AppSpeechSpec, parseAppSpeechSpec } from "../speech/spec.ts";
 import { PERMISSION_MODES, type PermissionMode, RUNTIME_NAME_PATTERN } from "../runtimes/types.ts";
-import { parseTriggers } from "./events.ts";
-import { assertSchedule, parseDuration } from "./schedule.ts";
-
-export { parseTriggers };
-import { assertTaskModel, DEFAULT_TIMEOUT_MS, type EventTrigger, TASK_NOTIFY_EVENTS, type Schedule, type Target, type TaskNotify, type TaskNotifyEvent } from "./types.ts";
+import { parseTriggers } from "../scheduler/events.ts";
+import { assertSchedule, parseDuration } from "../scheduler/schedule.ts";
+import { assertTaskModel, DEFAULT_TIMEOUT_MS, type EventTrigger, TASK_NOTIFY_EVENTS, type Schedule, type Target, type TaskNotify, type TaskNotifyEvent } from "../scheduler/types.ts";
 
 /**
  * App manifest (`space.yaml`) parsing.

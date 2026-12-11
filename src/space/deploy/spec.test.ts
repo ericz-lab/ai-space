@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseManifest } from "../scheduler/manifest.ts";
+import { parseManifest } from "../manifest/manifest.ts";
 import { installCommands, parseDeploySpec } from "./spec.ts";
 
 test("deploy: one command or a list, install only when declared", () => {

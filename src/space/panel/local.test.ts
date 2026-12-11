@@ -12,7 +12,7 @@ import { localViewer } from "../auth/hosts.ts";
 import type { PeerHub } from "../peers/hub.ts";
 import { mergeApps } from "../peers/merge.ts";
 import { createPeerServeRoutes } from "../peers/serve.ts";
-import { loadManifest } from "../scheduler/manifest.ts";
+import { loadManifest } from "../manifest/manifest.ts";
 import { workspacePaths } from "../workspace.ts";
 import { createPanelRoutes } from "./api.ts";
 import { HealthProbe } from "./health.ts";

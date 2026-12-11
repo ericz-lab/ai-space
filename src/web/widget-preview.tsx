@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
-import { parseManifest } from "../space/scheduler/manifest.ts";
+import { parseManifest } from "../space/manifest/manifest.ts";
 import type { AppRegistry } from "../space/panel/registry.ts";
 import { WidgetFeed, type WidgetView } from "../space/panel/widgets.ts";
 import { LayoutStore, orderBy, withLayout } from "../space/panel/layout.ts";

@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { hostShell, whichUsable } from "./host-tools.ts";
 import { portOf } from "./port.ts";
-import type { Manifest } from "./scheduler/manifest.ts";
+import type { Manifest } from "./manifest/manifest.ts";
 import type { Workspace } from "./workspace.ts";
 
 /**

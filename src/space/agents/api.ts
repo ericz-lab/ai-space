@@ -20,7 +20,7 @@ import { type AgentView, agentView } from "../panel/view.ts";
 import type { PeerHub } from "../peers/hub.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
 import { APPROVAL_DECISIONS, APPROVAL_SCOPES, CHAT_EFFORTS, MODEL_TIERS, chatFeatures, type ApprovalDecision, type ApprovalScope, type ChatEffort, type QuestionAnswers, type RuntimeKind, type TranscriptMessage } from "../runtimes/types.ts";
-import type { Manifest, ManifestAgent } from "../scheduler/manifest.ts";
+import type { Manifest, ManifestAgent } from "../manifest/manifest.ts";
 import { loadAppEnv } from "../scheduler/targets.ts";
 import type { Workspace } from "../workspace.ts";
 import { MODEL_RE, SESSION_ID_RE, runResponse, watchResponse } from "./runtime.ts";
