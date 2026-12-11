@@ -50,7 +50,7 @@ import { manifestFor } from "./space/panel/registry.ts";
 import { createDevelopRewindRoutes } from "./space/develop/rewind-api.ts";
 import { RewindService, RewindStore } from "./space/develop/rewind-service.ts";
 import { CommentService, CommentStore, WorktreePrs, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreePrRoutes, createWorktreeRoutes, raceWorktrees } from "./space/worktrees/index.ts";
-import { Router, createDirectProbeRoutes, createRouterRoutes, directOriginRule } from "./space/router/index.ts";
+import { Router, createDirectProbeRoutes, createRouterRoutes, directOriginRule, panelOrigin } from "./space/router/index.ts";
 import { createLogsRoutes } from "./space/logs/index.ts";
 import { APP_HEADER, ROUTER_KEY_HEADER, UsageService, UsageStore, createUsageRoutes } from "./space/usage/index.ts";
 import { FeedbackService, FeedbackStore, PeerFeedbackSync, createFeedbackPeerServeRoutes, createFeedbackRoutes, deployFromOrigin, fixOrders, fixerModels, fixerPort, localFixer, peerFixer, todoSinkFor } from "./space/feedback/index.ts";
@@ -464,6 +464,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     },
     log: (m) => console.log(`[shortcuts] ${m}`),
   });
+  // The panel's public address, for the links in notices and fix reports; empty without SPACE_PANEL_HOST.
+  const panelBase = panelOrigin(config.router);
   // The proxy's configuration follows the registry (docs/router.md); a failed write never stops a sync.
   // Caddy sends this with every app's `/_space/*`; ai-space trusts `X-Space-App` only with it (usage/api.ts routerApp).
   const routerKey = randomBytes(24).toString("hex");
@@ -719,7 +721,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     name: config.name,
     orders: { start: (o) => fixDesk!.start(o), conclude: (topic, state, summary) => fixDesk!.conclude(topic, state, summary) },
     imageDir: join(ws.data, "feedback", "images"),
-    panelBase: config.router.panelHost ? `https://${config.router.panelHost}` : "",
+    panelBase,
     app: (app) => {
       const m = registry.get(app)?.manifest;
       return m ? { title: m.title ?? m.app, ...(m.i18n?.zh?.title ? { zhTitle: m.i18n.zh.title } : {}), ...(m.repo ? { repo: m.repo } : {}), hasDeployCheck: Boolean(m.deploy?.check.length) } : undefined;
@@ -819,7 +821,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     notify: async (n) => {
       await notify.sendSpace({ level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}), ...(n.topic ? { reply: { kind: "topic", topic: n.topic } } : {}) });
     },
-    panelBase: config.router.panelHost ? `https://${config.router.panelHost}` : "",
+    panelBase,
     channels: () => notify.channelViews().map((c) => c.name),
   });
   // Groups in Orders (docs/orders.md#groups): the person and several team members in one chat, turns through the same chat route.
@@ -833,7 +835,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     notify: async (n) => {
       await notify.sendSpace({ level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}) });
     },
-    panelBase: config.router.panelHost ? `https://${config.router.panelHost}` : "",
+    panelBase,
   });
   // Orders from GitHub issues (docs/orders.md#issues): one issue by hand, and a watcher of the repositories the person adds (off until one is).
   const orderIssues = new IssueService({ db: store.db, orders, store: ordersStore });
@@ -873,7 +875,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       const system = "You name a coding session from its first message. Answer with the title only: at most 8 words, in the message's language, no quotes, no period.";
       return answerText(await spaceCall(model, { prompt: message.slice(0, 4000), system, model: "basic", mode: "slim", tag: DEVELOP_TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 }, { budget: true }));
     },
-    panelBase: config.router.panelHost ? `https://${config.router.panelHost}` : "",
+    panelBase,
     turns: developTurnLog,
   });
   // A session made on a new worktree works in the worktree's copy of the project's directory (a project may be a sub-directory of its repository).
@@ -1190,7 +1192,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", terminalRoutes],
       ["owner", desktopRoutes],
       // `space peer migrate` on a hub (docs/peers.md#moving-a-legacy-peer); the peer's side is the adopt route below.
-      ["owner", createMigrateRoutes({ token: config.apiToken, deps: { hub: peers, connections: packageConnections, links: packageLinks, connectionPeers, catalogue: packageCatalogue, envFile: ws.envFile, env, ...(config.router.panelHost ? { hubUrl: `https://${config.router.panelHost}` } : {}), ...(config.router.domain ? { domain: config.router.domain } : {}) } })],
+      ["owner", createMigrateRoutes({ token: config.apiToken, deps: { hub: peers, connections: packageConnections, links: packageLinks, connectionPeers, catalogue: packageCatalogue, envFile: ws.envFile, env, ...(panelBase ? { hubUrl: panelBase } : {}), ...(config.router.domain ? { domain: config.router.domain } : {}) } })],
       // The built-in model gateway: its own token check (ai-space's issued tokens) and loopback only (docs/model-gateway.md).
       ["self", createGatewayRoutes(modelGateway)],
       ["self", createPeerServeRoutes({ token: config.hubToken, ...peerServe, adopt: createAdoptHandler({ connections: packageConnections, links: packageLinks, env, envFile: ws.envFile, isPeer: (id) => peers.names().some((n) => peers.get(n)?.config.spaceId === id || peers.get(n)?.snapshot?.id === id), log: (l) => console.log(l) }) })],
