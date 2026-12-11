@@ -1,6 +1,6 @@
 import Foundation
 
-/// Orders, the agent command desk (docs/orders.md, src/web/Orders.tsx), on the phone: the topics
+/// Orders, the agent command desk (docs/orders.md, src/web/orders/Orders.tsx), on the phone: the topics
 /// and what the page has open, read as the web page reads them (the list every 5 s while the page
 /// is on screen and the app in front; the open topic again whenever the list says it changed), the
 /// lead's and a delegate's running turns followed, and every change the desk makes: orders sent,

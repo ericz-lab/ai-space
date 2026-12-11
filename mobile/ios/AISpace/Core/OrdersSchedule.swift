@@ -1,7 +1,7 @@
 import Foundation
 
 /// Scheduled orders on the page (docs/orders.md#scheduled-orders), without a view
-/// (src/web/orders-schedule.ts, its tests ported to AISpaceTests/OrdersScheduleTests.swift): the
+/// (src/web/orders/orders-schedule.ts, its tests ported to AISpaceTests/OrdersScheduleTests.swift): the
 /// form's cadence presets to the server's schedule and back, and a schedule in plain words. Follows
 /// docs/time.md: a cron carries its IANA zone (the phone's), an `at` is a UTC instant resolved from
 /// a local date and time in that zone, an `every` is milliseconds.

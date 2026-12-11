@@ -16,8 +16,8 @@
         "src/web/main.tsx",
         "src/web/chat-widget/widget.ts",
         "src/web/feedback-widget/widget.ts",
-        "src/web/desktop-preview-client.tsx",
-        "src/web/widget-preview-client.tsx",
+        "src/web/remote-desktop/desktop-preview-client.tsx",
+        "src/web/widgets/widget-preview-client.tsx",
         // W-Pages' page (src/web/pages/index.html's script) and its kinds' public pages, bundled at run time.
         "src/web/pages/app.ts",
         "src/web/pages/kinds/*/public.ts",

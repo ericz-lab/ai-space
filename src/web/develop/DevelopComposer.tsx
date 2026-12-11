@@ -1,0 +1,528 @@
+import { useEffect, useRef, useState } from "react";
+import type { ModelChoice } from "../api.ts";
+import { type ChatImage, imageURL, readChatImages } from "../chat-images.ts";
+import { Glyph } from "../Glyph.tsx";
+import { type CommandsView, type FileHit, PERMISSIONS, type Permission, type SessionView, type Turn, loadCommands, searchFiles } from "./develop-api.ts";
+import { type CommandItem, type PageCommand, allCommands, insertFor, matchCommands } from "./develop-commands.ts";
+import ContextRing from "./composer/ContextRing.tsx";
+import QueueList from "./composer/QueueList.tsx";
+import { useSessionReport } from "./composer/session-report.ts";
+import VoiceButton from "./composer/VoiceButton.tsx";
+import { type Token, type Walk, decodeDraft, decodeSent, draftKey, encodeDraft, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
+import { PERMISSION_KEYS, isRunning } from "./develop-rules.ts";
+import { type Key, useLang } from "../i18n.ts";
+import { EFFORT_KEY, EFFORTS } from "../run-options.ts";
+import { stored } from "../storage.ts";
+import { type MenuItem, PillMenu } from "../OrdersBits.tsx";
+import { sendWhen } from "../orders-rules.ts";
+import { reasonKey } from "../model-choices.tsx";
+// Preview: elements picked in the Preview tab ride with the next message (docs/develop.md#preview)
+import { setConsoleNote, setPicks, takeOffered, useConsoleNote, useOffered, usePicks } from "./panels/picks.ts";
+import { pickLabel, withPicks } from "../../space/develop/preview-rules.ts";
+import { withLogs } from "../../space/develop/preview-native.ts";
+
+/**
+ * The Develop page's message box (docs/develop.md#composer): words, pasted or attached pictures,
+ * and the session's model, effort and permission, each kept on the session. `@` finds the session's
+ * files and folders and writes their relative path; `/` as the first word lists the page's commands,
+ * the runtime's own slash commands and the project's skills. While a turn runs, Enter adds the
+ * message to it (where the runtime takes that) and Alt+Enter queues it; the queue shows above the
+ * box, editable. ↑ in an empty box walks this session's earlier prompts; the draft is kept per
+ * session. A microphone where the Space can dictate, and the context ring where the runtime
+ * reported its context.
+ */
+
+const PAGE_KEY: Record<PageCommand, Key> = {
+  new: "develop.cmd.new",
+  fork: "develop.cmd.fork",
+  compact: "develop.cmd.compact",
+  "clear-queue": "develop.cmd.clear-queue",
+  stop: "develop.cmd.stop",
+  model: "develop.cmd.model",
+  effort: "develop.cmd.effort",
+  permission: "develop.cmd.permission",
+  plan: "develop.cmd.plan",
+};
+/** How long the box waits after a key before asking for files. */
+const SEARCH_DEBOUNCE_MS = 120;
+/** Prompts sent from this page kept per session for ↑. */
+const SENT_MAX = 50;
+
+/** The session's totals the shell may give (the usage part owns them); every field optional, nothing shown that is absent. */
+export type ComposerUsage = { costUsd?: number | null; contextTokens?: number; contextWindow?: number };
+
+type PillName = "model" | "effort" | "perm";
+
+export default function DevelopComposer({
+  session,
+  models,
+  defaultModel,
+  onSend,
+  onQueue,
+  onStop,
+  stopping,
+  onSettings,
+  queue = [],
+  onQueueChange,
+  prompts = [],
+  onNewSession,
+  onFork,
+  usage,
+}: {
+  session: SessionView;
+  models: ModelChoice[];
+  /** What Default stands for: the Developer's own runtime. */
+  defaultModel: string;
+  /** Send now: a new turn, or words added to the running one. Resolves to an error, or null. */
+  onSend: (turn: Turn) => Promise<string | null>;
+  /** Keep for when the running turn ends. */
+  onQueue: (turn: Turn) => void;
+  onStop: () => void;
+  stopping: boolean;
+  onSettings: (patch: { model?: string | null; permission?: Permission; effort?: string | null }) => void;
+  /** The session's queued messages (the page sends them when the turn ends), and their edits. */
+  queue?: Turn[];
+  onQueueChange?: (queue: Turn[]) => void;
+  /** The person's messages of the session's transcript, oldest first, for ↑. */
+  prompts?: string[];
+  /** `/new`: the page's new-session flow for this project. Absent: not offered. */
+  onNewSession?: () => void;
+  /** `/fork`: a new session on a copy of this conversation. Absent: not offered. */
+  onFork?: () => void;
+  /** The session's stored totals; absent until the usage part gives them. */
+  usage?: ComposerUsage;
+}) {
+  const { t } = useLang();
+  const [text, setText] = useState("");
+  const [images, setImages] = useState<ChatImage[]>([]);
+  const [lostImages, setLostImages] = useState(0);
+  const [loadedFor, setLoadedFor] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [drag, setDrag] = useState(false);
+  const [caret, setCaret] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [active, setActive] = useState(0);
+  const [pill, setPill] = useState<PillName | null>(null);
+  const [walk, setWalk] = useState<Walk>({ index: -1, draft: "" });
+  const [sent, setSent] = useState<string[]>([]);
+  const [files, setFiles] = useState<{ q: string; hits: FileHit[]; partial: boolean; error: string } | null>(null);
+  const [view, setView] = useState<CommandsView | null>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const pick = useRef<HTMLInputElement>(null);
+  const running = isRunning(session);
+  const report = useSessionReport(session.id, session.runId);
+  const picks = usePicks(session.id); // elements picked in the Preview tab
+  // Preview (desktop client): a picture of the page and its console, handed over by the Preview tab
+  const consoleNote = useConsoleNote(session.id);
+  const offered = useOffered(session.id);
+
+  // The draft and the prompts sent from here: read when the session opens, written as they change.
+  useEffect(() => {
+    const d = decodeDraft(stored.get(draftKey(session.id)));
+    setText(d.text);
+    setImages(d.images);
+    setLostImages(d.lostImages);
+    setCaret(d.text.length);
+    setSent(decodeSent(stored.get(sentKey(session.id))));
+    setWalk({ index: -1, draft: "" });
+    setErr("");
+    setFiles(null);
+    setLoadedFor(session.id);
+  }, [session.id]);
+  useEffect(() => {
+    if (loadedFor !== session.id) return;
+    const timer = setTimeout(() => {
+      const draft = encodeDraft({ text, images, lostImages });
+      if (draft === null) stored.remove(draftKey(session.id));
+      else stored.set(draftKey(session.id), draft);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [text, images, lostImages, loadedFor, session.id]);
+  // The project's skills and what each runtime can do.
+  useEffect(() => {
+    setView(null);
+    let gone = false;
+    loadCommands(session.id).then((v) => !gone && setView(v), () => {});
+    return () => {
+      gone = true;
+    };
+  }, [session.id]);
+
+  // The runtime the conversation is on (fixed once it has a runtime session), and what it can do.
+  const chosen = session.model ? models.find((m) => m.value === session.model) : undefined;
+  const nextRuntime = chosen?.runtime ?? (session.model ? session.model.split("/")[0]! : defaultModel);
+  const locked = session.sid ? (session.runtime ?? nextRuntime) : null;
+  const runtimeName = locked ?? nextRuntime;
+  const features = view?.runtimes[runtimeName];
+  const canSteer = features?.steer ?? true;
+
+  // The token under the caret, unless the person closed its menu at this very text.
+  const token: Token | null = dismissed === `${caret}:${text}` ? null : tokenAt(text, caret);
+  const atQuery = token?.kind === "@" ? token.query : null;
+  useEffect(() => {
+    if (atQuery === null) return;
+    let gone = false;
+    const timer = setTimeout(() => {
+      searchFiles(session.id, atQuery).then(
+        (r) => !gone && setFiles({ q: atQuery, hits: r.files, partial: r.truncated, error: "" }),
+        (e: Error) => !gone && setFiles({ q: atQuery, hits: [], partial: false, error: e.message }),
+      );
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, [atQuery, session.id]);
+  const pageState = { running, queued: queue.length, features, canNew: !!onNewSession, canFork: !!onFork, runtime: report.commands };
+  const commands = token?.kind === "/" ? matchCommands(allCommands(pageState, view?.skills ?? []), token.query, (c) => (c.kind === "page" ? t(PAGE_KEY[c.name]) : c.description)) : [];
+  const fileHits = token?.kind === "@" && files ? files.hits : [];
+  const menu: "@" | "/" | null = token?.kind === "/" ? "/" : token?.kind === "@" ? "@" : null;
+  const count = menu === "/" ? commands.length : fileHits.length;
+  useEffect(() => setActive(0), [token?.kind, token?.query]);
+
+  const put = (next: string, at: number) => {
+    setText(next);
+    setCaret(at);
+    requestAnimationFrame(() => {
+      const el = input.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(at, at);
+    });
+  };
+  const pickFile = (hit: FileHit) => {
+    if (!token) return;
+    const r = replaceToken(text, token, mentionText(hit.path, hit.dir));
+    put(r.text, r.caret);
+  };
+  const runPage = (name: PageCommand) => {
+    if (token) put(`${text.slice(0, token.start)}${text.slice(token.end)}`.trimStart(), 0);
+    if (name === "new") return onNewSession?.();
+    if (name === "fork") return onFork?.();
+    if (name === "compact") return void compact();
+    if (name === "clear-queue") return onQueueChange?.([]);
+    if (name === "stop") return onStop();
+    if (name === "model") return setPill("model");
+    if (name === "effort") return setPill("effort");
+    if (name === "permission") return setPill("perm");
+    if (name === "plan") return onSettings({ permission: session.permission === "plan" ? "ask" : "plan" });
+  };
+  const pickCommand = (c: CommandItem) => {
+    if (c.kind === "page") return c.why ? undefined : runPage(c.name);
+    if (!token) return;
+    const insert = insertFor(c, features?.kind);
+    const rest = text.slice(token.end).replace(/^ /, "");
+    put(`${insert}${rest}`, insert.length);
+  };
+  const choose = (i: number) => {
+    if (menu === "/") {
+      const c = commands[Math.min(i, commands.length - 1)];
+      if (c) pickCommand(c);
+    } else {
+      const f = fileHits[Math.min(i, fileHits.length - 1)];
+      if (f) pickFile(f);
+    }
+  };
+
+  const take = async (picked: File[]) => {
+    try {
+      setImages(await readChatImages(picked, images));
+    } catch {
+      setErr(t("chat.imageError"));
+    }
+  };
+  // Preview (desktop client): a picture the Preview tab took goes in as an attached file would.
+  useEffect(() => {
+    if (offered.length) void take(takeOffered(session.id));
+  }, [offered]);
+  const remember = (message: string) => {
+    if (!message) return;
+    const next = [...sent.filter((s) => s !== message), message].slice(-SENT_MAX);
+    setSent(next);
+    stored.set(sentKey(session.id), JSON.stringify(next));
+  };
+  const compact = async () => {
+    if (running || busy) return;
+    setBusy(true);
+    const failed = await onSend({ message: "/compact", images: [] });
+    setBusy(false);
+    if (failed) setErr(failed);
+  };
+  const submit = async (alt: boolean) => {
+    const message = text.trim();
+    if ((!message && !images.length && !picks.length && !consoleNote) || busy || session.missing) return;
+    const turn = { message: withLogs(withPicks(message, picks), consoleNote?.block ?? null), images }; // Preview: the picked elements' block after the words, then the console's
+    setErr("");
+    if (sendWhen(running, canSteer, alt) === "queue") {
+      onQueue(turn);
+    } else {
+      setBusy(true);
+      const failed = await onSend(turn);
+      setBusy(false);
+      if (failed) return setErr(failed);
+    }
+    remember(message);
+    setText("");
+    setImages([]);
+    setPicks(session.id, []);
+    setConsoleNote(session.id, null);
+    setLostImages(0);
+    setCaret(0);
+    setWalk({ index: -1, draft: "" });
+    stored.remove(draftKey(session.id));
+    input.current?.focus();
+  };
+  const sendQueued = async (turn: Turn, i: number) => {
+    onQueueChange?.(queue.filter((_, j) => j !== i));
+    const failed = await onSend(turn);
+    if (failed) setErr(failed);
+  };
+
+  const history = promptHistory(prompts, sent);
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (menu && count > 0) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setActive((a) => (a + (e.key === "ArrowDown" ? 1 : count - 1)) % count);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        choose(active);
+        return;
+      }
+    }
+    if (menu && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      setDismissed(`${caret}:${text}`);
+      return;
+    }
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && walksHistory(text, walk, history)) {
+      const step = walkHistory(history, walk, text, e.key === "ArrowUp" ? "up" : "down");
+      if (!step) return;
+      e.preventDefault();
+      setWalk(step.walk);
+      put(step.text, step.text.length);
+      return;
+    }
+    if (e.key !== "Enter" || e.shiftKey) return;
+    e.preventDefault();
+    void submit(e.altKey);
+  };
+
+  // The pills. A model of another runtime cannot take over a conversation: shown, not chosen, with why.
+  const pillProps = (name: PillName) => ({ open: pill === name, onOpen: (o: boolean) => setPill(o ? name : pill === name ? null : pill) });
+  const runtimes = [...new Set(models.map((o) => o.runtime))];
+  const otherRuntime = (rt: string) => (locked && rt !== locked ? t("develop.model.otherRuntime") : "");
+  const modelItems: MenuItem[] = [
+    { key: "", label: t("orders.model.default"), hint: otherRuntime(defaultModel) || defaultModel, disabled: !!otherRuntime(defaultModel), selected: !session.model },
+    ...models.map((o) => {
+      const why = otherRuntime(o.runtime) || (o.unavailable ? t(reasonKey(o.unavailable)) : "");
+      return { key: o.value, label: o.model, hint: why ? `${t(`modelTier.${o.tier}`)} · ${why}` : t(`modelTier.${o.tier}`), disabled: !!why, selected: o.value === session.model, group: runtimes.length > 1 ? o.runtime : undefined };
+    }),
+    ...(session.model && !chosen ? [{ key: `missing:${session.model}`, label: session.model, hint: t("models.savedMissing"), disabled: true, selected: true }] : []),
+  ];
+  const modelFoot = session.sid ? [t("develop.model.nextTurn"), ...(runtimes.length > 1 && locked ? [t("develop.model.locked", { runtime: locked })] : [])] : [];
+  const effortItems = [{ key: "", label: t("orders.model.default"), selected: !session.effort }, ...EFFORTS.map((e) => ({ key: e, label: t(EFFORT_KEY[e]!), selected: session.effort === e }))];
+  const permItems = PERMISSIONS.map((p) => ({ key: p, label: t(PERMISSION_KEYS[p].label), hint: p === "plan" && features && !features.plan ? t("develop.cmd.why.noPlan") : t(PERMISSION_KEYS[p].hint), disabled: p === "plan" && !!features && !features.plan, selected: session.permission === p }));
+
+  const hasCompact = report.commands?.some((c) => c.name === "compact") ?? false;
+  const listOpen = menu !== null && (menu === "/" ? true : files !== null || atQuery !== null);
+  return (
+    <div className="develop-compose">
+      {onQueueChange && <QueueList queue={queue} running={running} onChange={onQueueChange} onSendNow={(turn, i) => (running && !canSteer ? undefined : void sendQueued(turn, i))} />}
+      <div
+        className={`composer orders-composer develop-composer${drag ? " drag" : ""}${running ? " running" : ""}`}
+        onDragOver={(e) => {
+          if ([...e.dataTransfer.items].some((i) => i.kind === "file")) {
+            e.preventDefault();
+            setDrag(true);
+          }
+        }}
+        onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDrag(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDrag(false);
+          void take([...e.dataTransfer.files]);
+        }}
+      >
+        {listOpen && (
+          <div className="orders-slash develop-picker" role="listbox" id={`develop-picker-${session.id}`} aria-label={t(menu === "/" ? "develop.cmd.title" : "develop.mention.title")}>
+            {menu === "/" ? <CommandList items={commands} active={active} onPick={pickCommand} t={t} idOf={(i) => `develop-opt-${session.id}-${i}`} /> : <FileList hits={fileHits} active={active} onPick={pickFile} loading={!files || files.q !== atQuery} error={files?.error ?? ""} partial={!!files?.partial} t={t} idOf={(i) => `develop-opt-${session.id}-${i}`} />}
+          </div>
+        )}
+        {/* Preview: a chip per picked element, removable */}
+        {picks.length > 0 && (
+          <div className="orders-chips develop-pick-chips">
+            {picks.map((p, i) => {
+              const l = pickLabel(p);
+              const label = t("develop.preview.chip", { name: l.name, path: l.path });
+              return (
+                <span key={`${p.url}#${p.selector}`} className="develop-pick-chip" title={`${p.selector}\n${p.url}`}>
+                  <span>{label}</span>
+                  <button type="button" className="orders-chip-x" title={t("develop.preview.remove", { name: l.name })} aria-label={t("develop.preview.remove", { name: l.name })} onClick={() => setPicks(session.id, picks.filter((_, j) => j !== i))}>
+                    <Glyph name="close" size={10} weight={1.6} />
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+        )}
+        {/* Preview (desktop client): the page's console, sent after the words */}
+        {consoleNote && (
+          <div className="orders-chips develop-pick-chips">
+            <span className="develop-pick-chip" title={consoleNote.block.slice(0, 600)}>
+              <span>{consoleNote.label}</span>
+              <button type="button" className="orders-chip-x" title={t("develop.preview.removeConsole")} aria-label={t("develop.preview.removeConsole")} onClick={() => setConsoleNote(session.id, null)}>
+                <Glyph name="close" size={10} weight={1.6} />
+              </button>
+            </span>
+          </div>
+        )}
+        {images.length > 0 && (
+          <div className="orders-chips">
+            {images.map((im, i) => (
+              <span key={i} className="orders-chip-img">
+                <img src={imageURL(im)} alt="" />
+                <button type="button" className="orders-chip-x" title={t("orders.removeImage")} aria-label={t("orders.removeImage")} onClick={() => setImages(images.filter((_, j) => j !== i))}>
+                  <Glyph name="close" size={10} weight={1.6} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        <textarea
+          ref={input}
+          rows={1}
+          value={text}
+          disabled={session.missing}
+          placeholder={t(running ? "develop.sayRunning" : "develop.say")}
+          aria-label={t("develop.say")}
+          aria-autocomplete="list"
+          aria-expanded={listOpen}
+          aria-controls={listOpen ? `develop-picker-${session.id}` : undefined}
+          // The highlighted option of the `/` or `@` list is announced as ↑/↓ move it
+          aria-activedescendant={listOpen && count > 0 ? `develop-opt-${session.id}-${active}` : undefined}
+          onChange={(e) => {
+            setText(e.target.value);
+            setCaret(e.target.selectionStart ?? e.target.value.length);
+            if (walk.index >= 0) setWalk({ index: -1, draft: "" });
+          }}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
+          onBlur={() => setDismissed(`${caret}:${text}`)}
+          onFocus={() => setDismissed(null)}
+          onPaste={(e) => {
+            const pasted = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+            if (pasted.length) {
+              e.preventDefault();
+              void take(pasted);
+            }
+          }}
+          onKeyDown={onKeyDown}
+        />
+        <input ref={pick} type="file" accept="image/*" multiple hidden onChange={(e) => (void take([...(e.target.files ?? [])]), (e.target.value = ""))} />
+        <div className="orders-composer-bar">
+          <div className="orders-composer-tools">
+            <button type="button" className="chat-attach" title={t("orders.attach")} aria-label={t("orders.attach")} onClick={() => pick.current?.click()}>
+              <Glyph name="attach" size={16} />
+            </button>
+            <VoiceButton text={text} onText={(v) => put(v, v.length)} onError={setErr} disabled={session.missing} />
+            <PillMenu {...pillProps("model")} name={t("orders.team.model")} icon={<Glyph name="task" size={13} />} value={session.model ? (chosen?.model ?? session.model) : t("orders.model.pill")} title={chosen ? `${chosen.runtime} · ${chosen.model}` : (session.model ?? defaultModel)} items={modelItems} onPick={(k) => k !== (session.model ?? "") && onSettings({ model: k || null })} foot={modelFoot} className="orders-pill-model" />
+            {features?.effort !== false && <PillMenu {...pillProps("effort")} name={t("develop.effort")} icon={<Glyph name="gear" size={13} />} value={session.effort ? t(EFFORT_KEY[session.effort] ?? "orders.model.default") : t("develop.effort")} items={effortItems} onPick={(k) => onSettings({ effort: k || null })} className="orders-pill-effort" />}
+            <PillMenu {...pillProps("perm")} name={t("develop.permission")} icon={<Glyph name="shield" size={13} />} value={t(PERMISSION_KEYS[session.permission].label)} items={permItems} onPick={(k) => onSettings({ permission: k as Permission })} className={`orders-pill-perm${session.permission === "full" ? " lit" : ""}`} />
+          </div>
+          <div className="orders-composer-send">
+            <ContextRing tokens={report.contextTokens ?? usage?.contextTokens} window={report.contextWindow ?? usage?.contextWindow} costUsd={usage?.costUsd} onCompact={hasCompact ? () => void compact() : undefined} compactWhy={running ? t("develop.ring.busy") : undefined} />
+            {running && (
+              <button type="button" className="chat-send orders-stop" title={t("develop.stop")} aria-label={t("develop.stop")} disabled={stopping} onClick={onStop}>
+                <Glyph name="stop" size={14} weight={1.6} />
+              </button>
+            )}
+            <button type="button" className="chat-send" title={t(running ? (canSteer ? "develop.add" : "develop.queued") : "develop.send")} aria-label={t(running ? (canSteer ? "develop.add" : "develop.queued") : "develop.send")} disabled={(!text.trim() && !images.length && !picks.length && !consoleNote) || busy || session.missing} onClick={() => void submit(false)}>
+              <Glyph name="send" size={16} weight={1.6} />
+            </button>
+          </div>
+        </div>
+      </div>
+      {lostImages > 0 && (
+        <p className="develop-hint develop-draft-lost">
+          {t("develop.draft.lost", { n: lostImages })}{" "}
+          <button type="button" className="linkish" onClick={() => setLostImages(0)}>
+            <Glyph name="close" size={9} weight={1.6} />
+          </button>
+        </p>
+      )}
+      {err && <p className="develop-err" role="alert">{err}</p>}
+      <p className="develop-hint">{t(running ? "develop.hintRunning" : "develop.hint")}</p>
+    </div>
+  );
+}
+
+type T = ReturnType<typeof useLang>["t"];
+
+/** The `/` list: the page's commands, the runtime's, the project's skills, each group headed. */
+function CommandList({ items, active, onPick, t, idOf }: { items: CommandItem[]; active: number; onPick: (c: CommandItem) => void; t: T; idOf: (i: number) => string }) {
+  if (!items.length) return <p className="develop-picker-empty">{t("develop.cmd.none")}</p>;
+  const head: Record<CommandItem["kind"], Key> = { page: "develop.cmd.page", runtime: "develop.cmd.runtime", skill: "develop.cmd.skills" };
+  return (
+    <>
+      {items.map((c, i) => (
+        <div key={`${c.kind}:${c.name}`} role="presentation">
+          {(i === 0 || items[i - 1]!.kind !== c.kind) && <div className="orders-menu-head develop-picker-head">{t(head[c.kind])}</div>}
+          <button
+            type="button"
+            role="option"
+            id={idOf(i)}
+            tabIndex={-1}
+            aria-selected={i === active}
+            aria-disabled={c.kind === "page" && !!c.why}
+            className={`orders-slash-opt develop-cmd${i === active ? " on" : ""}${c.kind === "page" && c.why ? " off" : ""}`}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onPick(c)}
+          >
+            <code>/{c.name}</code>
+            <span>{c.kind === "page" ? t(PAGE_KEY[c.name]) : c.description}</span>
+            {c.kind === "page" && c.why && <small>{t(`develop.cmd.why.${c.why}`)}</small>}
+            {c.kind === "runtime" && c.argumentHint && <small>{c.argumentHint}</small>}
+          </button>
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** The `@` list: each match's name, with its folder beside it. */
+function FileList({ hits, active, onPick, loading, error, partial, t, idOf }: { hits: FileHit[]; active: number; onPick: (h: FileHit) => void; loading: boolean; error: string; partial: boolean; t: T; idOf: (i: number) => string }) {
+  if (error) return <p className="develop-picker-empty">{error}</p>;
+  if (!hits.length) return <p className="develop-picker-empty">{t(loading ? "develop.mention.loading" : "develop.mention.none")}</p>;
+  return (
+    <>
+      <div className="orders-menu-head develop-picker-head">{t("develop.mention.title")}</div>
+      {hits.map((h, i) => {
+        const cut = h.path.lastIndexOf("/");
+        const name = h.path.slice(cut + 1);
+        const dir = cut > 0 ? h.path.slice(0, cut) : "";
+        return (
+          <button key={h.path} type="button" role="option" id={idOf(i)} tabIndex={-1} aria-selected={i === active} className={`orders-slash-opt develop-file${i === active ? " on" : ""}`} title={h.path} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(h)}>
+            {h.dir ? (
+              <svg className="develop-file-icon" width="14" height="14" viewBox="0 0 16 16" aria-label={t("develop.mention.folder")}>
+                <path d="M2 4.2C2 3.5 2.5 3 3.2 3H6.3L7.8 4.6H12.8C13.5 4.6 14 5.1 14 5.8V11.8C14 12.5 13.5 13 12.8 13H3.2C2.5 13 2 12.5 2 11.8Z" fill="none" stroke="currentColor" strokeWidth="1.3" />
+              </svg>
+            ) : (
+              <Glyph name="read" size={14} />
+            )}
+            <span className="develop-file-name">
+              {name}
+              {h.dir ? "/" : ""}
+            </span>
+            {dir && <small className="develop-file-dir">{dir}</small>}
+          </button>
+        );
+      })}
+      {partial && <p className="develop-picker-empty">{t("develop.mention.partial")}</p>}
+    </>
+  );
+}

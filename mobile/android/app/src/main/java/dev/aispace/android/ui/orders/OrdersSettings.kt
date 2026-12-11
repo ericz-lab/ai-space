@@ -43,7 +43,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * The desk's two settings and the team (src/web/Orders.tsx `OrdersSettings`, `TeamSection`). Both
+ * The desk's two settings and the team (src/web/orders/Orders.tsx `OrdersSettings`, `TeamSection`). Both
  * are the owner's: when the Space refuses them the page shows what it has read-only, and the team
  * not at all when it could not be read.
  */

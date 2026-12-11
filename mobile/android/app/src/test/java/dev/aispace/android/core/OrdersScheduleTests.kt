@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 
-/** src/web/orders-schedule.test.ts, ported (docs/time.md: a time the person says is local to their zone). */
+/** src/web/orders/orders-schedule.test.ts, ported (docs/time.md: a time the person says is local to their zone). */
 class OrdersScheduleTests {
     private val S = OrdersSchedule
 

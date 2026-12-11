@@ -1192,7 +1192,7 @@ knows the true address and title, picks on any page, takes pictures and reads th
 - **Files.** The pure rules are `src/shared/preview.ts`. The views are `src/main/preview-views.ts`;
   their IPC is `src/main/features/preview.ts`. The picker put into the page is
   `src/renderer/preview-pick/world.ts`, bundled to `dist/preview-pick.js`. The page's side is
-  `src/web/develop-panels/NativePreview.tsx` and `preview-native.ts`, and
+  `src/web/develop/panels/NativePreview.tsx` and `preview-native.ts`, and
   `src/space/develop/preview-native.ts` is shared by both.
 - **One view per Develop session.** It is a `WebContentsView` the main process places on the window
   over the tab's stage. At most three are kept across the window; past that, the one shown longest

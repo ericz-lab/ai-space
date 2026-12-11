@@ -9,7 +9,7 @@ import kotlin.math.min
 /*
  * What a widget card does when it is touched (docs/app-spec.md#views-copy-and-actions): the
  * payload's views, copy text and write-back actions as the Space sends them, and the pure rules of
- * the web panel's src/web/widget-rules.ts and widget-interact.ts (the spark's nearest point, paging,
+ * the web panel's src/web/widgets/widget-rules.ts and widget-interact.ts (the spark's nearest point, paging,
  * the swipe, what changed between two payloads, the chosen view per widget). The iPhone's
  * WidgetInteract.swift is the same port. A field this version cannot read is dropped, never fatal.
  */

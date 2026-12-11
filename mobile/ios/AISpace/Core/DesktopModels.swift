@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Remote Desktop page's data and rules, the phone's side of src/web/desktop-rules.ts
+/// The Remote Desktop page's data and rules, the phone's side of src/web/remote-desktop/desktop-rules.ts
 /// (docs/desktop.md#the-viewer): the machines and their states, the status of each, the routes,
 /// the answer to opening a session, why one ended, the recent sessions of every machine, the
 /// remembered choices per machine. Foundation only; DesktopModelsTests pins it.

@@ -3,7 +3,7 @@ package dev.aispace.android.core
 import org.json.JSONObject
 
 /**
- * The Remote Desktop page's rules that need no view, ported from src/web/desktop-rules.ts (and its
+ * The Remote Desktop page's rules that need no view, ported from src/web/remote-desktop/desktop-rules.ts (and its
  * tests): what a machine's card says, an ended session's reason in words, the recent sessions of
  * every machine as one list, the picture's size on the stage, the sources a host offers, the body of
  * a session's request, and the choices remembered per machine. The words are the UI's; here they

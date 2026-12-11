@@ -10,8 +10,8 @@
   },
   "scripts": {
     "dev": "SPACE_DEV=1 bun --hot src/index.ts",
-    "preview:widgets": "bun --hot src/web/widget-preview.tsx",
-    "preview:desktop": "bun src/web/desktop-preview.tsx",
+    "preview:widgets": "bun --hot src/web/widgets/widget-preview.tsx",
+    "preview:desktop": "bun src/web/remote-desktop/desktop-preview.tsx",
     "start": "bun src/index.ts",
     "test": "bun scripts/test.ts",
     "test:serial": "bun test",

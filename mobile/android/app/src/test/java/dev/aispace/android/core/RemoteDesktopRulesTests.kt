@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The panel's rules (src/web/desktop-rules.ts and its tests), as the phone keeps them. */
+/** The panel's rules (src/web/remote-desktop/desktop-rules.ts and its tests), as the phone keeps them. */
 class RemoteDesktopRulesTests {
     private val on = DeskMachine("mac", enabled = true)
 

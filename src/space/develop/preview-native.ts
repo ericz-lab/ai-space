@@ -3,7 +3,7 @@ import { cleanUrl, redact } from "../feedback/context.ts";
 /**
  * The Preview tab inside the desktop client (docs/develop.md#preview, docs/electron-desktop.md#the-develop-preview):
  * the words the panel and the client exchange, and what the panel may hand the agent of a previewed
- * page's console. Pure: the panel bundles it (src/web/develop-panels/NativePreview.tsx) and so does
+ * page's console. Pure: the panel bundles it (src/web/develop/panels/NativePreview.tsx) and so does
  * the client's main process (desktop/electron/src/main/preview-views.ts).
  *
  * The panel calls `preview.<call>` through the window's page, which adds the panel's Space and turns

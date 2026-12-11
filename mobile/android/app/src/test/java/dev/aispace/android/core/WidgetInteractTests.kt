@@ -6,7 +6,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 /**
- * A card's interactions: the web panel's src/web/widget-rules.test.ts and widget-interact.test.ts case for case (and the
+ * A card's interactions: the web panel's src/web/widgets/widget-rules.test.ts and widget-interact.test.ts case for case (and the
  * iPhone's WidgetInteractTests.swift), then what the phone reads from the payload (views, copy,
  * actions, frames) and how it stays whole when a Space sends none of it or sends it malformed.
  */

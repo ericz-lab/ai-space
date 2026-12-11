@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A widget's blocks as a state card, as the panel draws them (src/web/WidgetBlocks.tsx): the
+/// A widget's blocks as a state card, as the panel draws them (src/web/widgets/WidgetBlocks.tsx): the
 /// first block is the hero, the rest compact rows, as many as the card's size holds on a page; more
 /// rows are paged, with dots under them, a swipe across the rows moving one page
 /// (`WidgetInteract.swipePage`). Each block carries what the card's store says of it: a check or a

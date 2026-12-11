@@ -8,7 +8,7 @@ import java.time.Instant
 /**
  * Remote Desktop: another machine's screen as a stream (docs/desktop.md). The shapes of its
  * routes and its socket, as src/space/desktop/protocol.ts and api.ts send them and the panel's
- * viewer (src/web/Desktop.tsx, desktop-rules.ts) reads them. Fields a host that predates them
+ * viewer (src/web/remote-desktop/Desktop.tsx, desktop-rules.ts) reads them. Fields a host that predates them
  * leaves out are optional.
  */
 

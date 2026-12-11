@@ -1,0 +1,122 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChatSteps } from "../../chat-steps.ts";
+import { loadDevelopTranscript, loadRun, loadTranscript, type SessionView } from "../develop-api.ts";
+import { buildLiveTurn, buildTurns, messagesToEvents, turnsBeforeRun, type DevTurn, type TurnEnd } from "../develop-turns.ts";
+import { followRun, type LiveRun } from "../../run-follow.ts";
+
+/**
+ * The Develop page's transcript as the shell holds it (docs/develop.md#transcript): the session's
+ * history (its Claude Code transcript lines, else the agent's transcript route), the running turn
+ * built from its event stream, and both as turns.
+ */
+
+/** A followed run: what `useLiveRun` knows, plus its raw events (each with when the page saw it) and how it ended. */
+export type DevelopRun = LiveRun & { events: { ev: unknown; at: number }[]; ended: DevTurn | null };
+
+const endOf = (status: string | undefined): Exclude<TurnEnd, "running"> => (status === "done" ? "done" : status === "stopped" || status === "interrupted" ? "interrupted" : "failed");
+
+/**
+ * Follow a run while `active` and it runs on the server, as `useLiveRun` does, keeping its events.
+ * When it ends, `ended` keeps the turn it was (with the result line's duration, tokens and cost,
+ * which a transcript does not record) until another run is followed.
+ */
+export function useDevelopRun(base: string | null, runId: string | null, active: boolean, onEnd?: () => void): DevelopRun {
+  const [state, setState] = useState<DevelopRun>({ steps: [], live: false, message: null, error: "", events: [], ended: null });
+  const endRef = useRef(onEnd);
+  endRef.current = onEnd;
+  useEffect(() => {
+    if (!base || !runId || !active) {
+      setState((s) => ({ steps: [], live: false, message: null, error: "", events: [], ended: s.ended }));
+      return;
+    }
+    setState({ steps: [], live: false, message: null, error: "", events: [], ended: null });
+    const ctrl = new AbortController();
+    let gone = false;
+    (async () => {
+      const r = await fetch(`${base}/runs/${encodeURIComponent(runId)}`, { signal: ctrl.signal });
+      const j: unknown = await r.json().catch(() => null);
+      const run = j && typeof j === "object" && "run" in j && j.run && typeof j.run === "object" ? (j.run as Record<string, unknown>) : null;
+      if (gone || run?.status !== "running") return;
+      const message = typeof run.message === "string" ? run.message : null;
+      const startedAt = typeof run.startedAt === "number" ? run.startedAt : null;
+      const steps = new ChatSteps();
+      const events: { ev: unknown; at: number }[] = [];
+      setState({ steps: [], live: true, message, error: "", startedAt, events: [], ended: null });
+      await followRun(base, runId, (ev) => {
+        steps.apply(ev as Parameters<ChatSteps["apply"]>[0]);
+        events.push({ ev, at: Date.now() });
+        if (!gone) setState((s) => ({ ...s, steps: steps.snapshot(), events: [...events] }));
+      }, { signal: ctrl.signal });
+      steps.finish();
+      if (gone) return;
+      const status = await loadRun(runId).then((d) => d.run.status, () => undefined);
+      const ended = buildLiveTurn(message, startedAt ?? undefined, events, endOf(status));
+      setState((s) => ({ ...s, steps: steps.snapshot(), live: false, ended }));
+      endRef.current?.();
+    })().catch((e) => {
+      if (gone || (e as Error).name === "AbortError") return;
+      setState((s) => ({ ...s, live: false, error: (e as Error).message || String(e) }));
+    });
+    return () => {
+      gone = true;
+      ctrl.abort();
+    };
+  }, [base, runId, active]);
+  return state;
+}
+
+/**
+ * The session's history as events: read when the session opens and again when a turn ends (the
+ * same moments the foundation read its messages). A session made as a copy shows the conversation
+ * it copies. Null while it is read.
+ */
+export function useDevelopHistory(session: SessionView | null, running: boolean): unknown[] | null {
+  const [events, setEvents] = useState<unknown[] | null>(null);
+  const sid = session?.sid ?? session?.forkOf ?? null;
+  useEffect(() => {
+    setEvents(null);
+    if (!session || !sid) return;
+    let gone = false;
+    (async () => {
+      const own = await loadDevelopTranscript(session.id).catch(() => null);
+      if (own?.events) return own.events;
+      // Another runtime's conversation: the agent's transcript route, in the same shapes, with the marks
+      // the develop route keeps by the runtime's turn id (Codex).
+      return loadTranscript(sid).then((d) => messagesToEvents(d.messages, own?.marks, own?.cutAfter), () => []);
+    })().then((e) => !gone && setEvents(e), () => !gone && setEvents([]));
+    return () => {
+      gone = true;
+    };
+  }, [session?.id, sid, running ? "running" : session?.lastActiveAt]);
+  return events;
+}
+
+/** What the conversation, the waiting strip and the to-do bar draw. */
+export type Transcript = {
+  /** The turns before the running one; null while the history is read. */
+  history: DevTurn[] | null;
+  /** The running turn. */
+  live: DevTurn | null;
+};
+
+/** The history and the running turn as turns. A turn that just ended keeps its result line's figures. */
+export function useTranscript(session: SessionView | null, history: unknown[] | null, run: DevelopRun): Transcript {
+  const all = useMemo(() => (history ? buildTurns(history, session?.state === "failed" ? "failed" : undefined) : null), [history, session?.state]);
+  const live = useMemo(() => (run.live ? buildLiveTurn(run.message, run.startedAt ?? undefined, run.events) : null), [run.live, run.events, run.message, run.startedAt]);
+  return useMemo(() => {
+    if (!all) return { history: null, live };
+    if (live) return { history: turnsBeforeRun(all, run.message), live };
+    return { history: withResult(all, run.ended), live: null };
+  }, [all, live, run.ended, run.message]);
+}
+
+/** The newest history turn of the run that just ended takes its duration, tokens and cost. */
+function withResult(turns: DevTurn[], ended: DevTurn | null): DevTurn[] {
+  if (!ended || (ended.durationMs === undefined && !ended.usage && ended.costUsd === undefined)) return turns;
+  const own = ended.person?.trim();
+  const at = own ? turns.findLastIndex((t) => t.person?.includes(own)) : turns.length - 1;
+  if (at < 0 || at !== turns.length - 1) return turns;
+  const t = turns[at]!;
+  const merged: DevTurn = { ...t, ...(ended.durationMs !== undefined ? { durationMs: ended.durationMs } : {}), ...(ended.usage ? { usage: ended.usage } : {}), ...(ended.costUsd !== undefined ? { costUsd: ended.costUsd } : {}), ...(t.model || !ended.model ? {} : { model: ended.model }) };
+  return [...turns.slice(0, at), merged];
+}

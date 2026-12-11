@@ -56,7 +56,7 @@ interface SeenStorage {
  * Orders, the agent command desk (docs/orders.md#the-command-desk-page-as-built): the topics of the
  * open list or the archive, the team, the runtimes of this Space's agents, the settings, and every
  * change the desk makes. The page polls [refresh] every five seconds while it is on show and the
- * app in front (src/web/Orders.tsx `pollWhileVisible`); nothing runs otherwise.
+ * app in front (src/web/orders/Orders.tsx `pollWhileVisible`); nothing runs otherwise.
  */
 class OrdersStore(api: SpaceApi, scope: CoroutineScope, private val seenStorage: SeenStorage? = null) : HubStore(api, scope) {
     var list by mutableStateOf<OrdersListView?>(null)
@@ -392,7 +392,7 @@ class LiveRun(private val api: SpaceApi, private val scope: CoroutineScope, priv
 }
 
 /**
- * The open topic (src/web/Orders.tsx `useTopicData`): its orders, delegations and imported room, the
+ * The open topic (src/web/orders/Orders.tsx `useTopicData`): its orders, delegations and imported room, the
  * lead's transcript, and the lead's running turn followed. Read again whenever the topic changes in
  * the list (a turn ended, an order came in, one was queued).
  */
@@ -456,7 +456,7 @@ class TopicConversation(val api: SpaceApi, private val scope: CoroutineScope, va
 }
 
 /**
- * An open delegation drawn as the delegate's own conversation (src/web/Orders.tsx `useDelegateData`):
+ * An open delegation drawn as the delegate's own conversation (src/web/orders/Orders.tsx `useDelegateData`):
  * the delegate's session, read from its agent's route (through the peer route on another machine),
  * read again when the delegation's state, run or session changes and when its followed run ends;
  * its running turn followed.

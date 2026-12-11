@@ -127,7 +127,7 @@ data class DeskNote(val kind: Kind, val detail: String? = null, val n: Int = 0) 
 }
 
 /**
- * Remote Desktop on this phone (docs/desktop.md#the-viewer, src/web/Desktop.tsx): the machines whose
+ * Remote Desktop on this phone (docs/desktop.md#the-viewer, src/web/remote-desktop/Desktop.tsx): the machines whose
  * screens can be viewed with their states, the recent sessions, and the one session on show. Opening a
  * session is the terminal's two requests: a one-time ticket (same origin, optional passphrase), then
  * a socket with the profile's cookies and the Space's origin. Binary frames go to the page's [sink];

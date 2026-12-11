@@ -1,7 +1,7 @@
 import type { AgentInfo } from "./api.ts";
 import { groupKeyOf } from "./agent-groups.ts";
 import { isSectionName } from "./settings-host.ts";
-import { linkedSession } from "./develop-rules.ts";
+import { linkedSession } from "./develop/develop-rules.ts";
 import { BUILTINS } from "./screens.ts";
 
 /**

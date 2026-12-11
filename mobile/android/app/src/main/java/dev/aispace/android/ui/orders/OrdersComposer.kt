@@ -112,7 +112,7 @@ internal class ComposerSpec(
 private const val ORDER_IMAGE_BYTES = 4 * 1024 * 1024
 
 /**
- * The Orders message box (src/web/OrdersComposer.tsx) laid out for a phone: queued orders as chips
+ * The Orders message box (src/web/orders/OrdersComposer.tsx) laid out for a phone: queued orders as chips
  * above it, the picture, the words, a row of quiet pills (To, Mode, Model, Effort, Permission) that
  * scrolls sideways, and attach, the microphone and Send. `/` at the start of the box lists commands
  * and `@` the members to give a new order to. While the lead's turn runs, Send adds the words to it

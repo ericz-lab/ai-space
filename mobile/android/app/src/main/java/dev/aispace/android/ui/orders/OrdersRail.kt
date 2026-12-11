@@ -63,7 +63,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
- * The topic's rail as a sheet from the conversation's head (src/web/OrdersRail.tsx): its delegations
+ * The topic's rail as a sheet from the conversation's head (src/web/orders/OrdersRail.tsx): its delegations
  * (each opens the delegate's conversation), its orders (move to a new topic, send again, delete), and
  * its details: the title, the lead, mode, effort and model for the next turn, and archiving.
  */

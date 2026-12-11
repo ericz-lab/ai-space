@@ -10,8 +10,8 @@ files, a terminal, a preview.
 | Orders | an order the Director hands to the team and follows | the one who orders |
 | Develop | working in a repository with a coding agent, hands on | the developer |
 
-Status: implemented (`src/space/develop/`, `src/cli/develop.ts`, `src/web/Develop*.tsx`,
-`src/web/develop-*`). Every part of the [build order](#build-order) is built, followed by an
+Status: implemented (`src/space/develop/`, `src/cli/develop.ts`,
+`src/web/develop/`). Every part of the [build order](#build-order) is built, followed by an
 [integration pass](#integration-pass) and a [fix-up pass](#fix-up-pass). This machine's directories
 only (no peers), no link to Orders (a topic's worktree is not opened here, a session here is not
 handed to the Director), owner only.
@@ -241,7 +241,7 @@ a drawer behind the head's sessions button and the panels a sheet from the botto
 
 ## Composer
 
-Part B2: the message box (`DevelopComposer.tsx`, its pieces in `develop-composer/`, pure
+Part B2: the message box (`DevelopComposer.tsx`, its pieces in `develop/composer/`, pure
 rules in `develop-composer-rules.ts` and `develop-commands.ts`, the server side in
 `src/space/develop/files-search.ts` and `commands.ts`).
 
@@ -418,7 +418,7 @@ a window (OpenChamber falls back to 200k).
 
 Part B3. The four tabs beside the conversation, each about the open session's directory and
 nothing else. Server: `src/space/develop/` (`panels.ts` the service, `panels-api.ts` the routes,
-`changes.ts`, `snapshots.ts`, `files.ts`, `comments.ts`); page: `src/web/develop-panels/`.
+`changes.ts`, `snapshots.ts`, `files.ts`, `comments.ts`); page: `src/web/develop/panels/`.
 Nothing here commits, pushes, stages, stashes or switches a branch.
 
 ### Routes
@@ -519,7 +519,7 @@ under 1,100 px they keep their overlay, on a phone a sheet.
 
 ### For other parts: `PanelsApi`
 
-`usePanelsApi(show)` in `src/web/DevelopPanels.tsx` returns `{ api, request }`; `Develop.tsx` passes
+`usePanelsApi(show)` in `src/web/develop/DevelopPanels.tsx` returns `{ api, request }`; `Develop.tsx` passes
 both to `DevelopPanels`. The `api`:
 
 ```ts
@@ -585,7 +585,7 @@ The files and the seams parts B and C build on:
 | The page's shell | `Develop.tsx`: what is open, the queue, the polling; regions are their own files |
 | One turn, one step kind | `DevelopConversation.tsx`: `PersonTurn`, `AgentTurn`, `LiveTurn`, `EndedTurn`; `TextStep`, `ToolSteps`, `ApprovalView`, `SteerStep` (a diff in an edit step replaces `ToolSteps`' row) |
 | The box | `DevelopComposer.tsx`: `/` commands and `@` files go here |
-| A panel tab | `develop-panels/<Tab>.tsx` (`Changes`, `Files`, `Terminal`, `PullRequest`), given `PanelProps` (`{ session, facts, request, api, onSend, reloadFacts }`); listed in `TABS` in `DevelopPanels.tsx` |
+| A panel tab | `develop/panels/<Tab>.tsx` (`Changes`, `Files`, `Terminal`, `PullRequest`), given `PanelProps` (`{ session, facts, request, api, onSend, reloadFacts }`); listed in `TABS` in `DevelopPanels.tsx` |
 | Pure rules | `develop-rules.ts` with `develop-rules.test.ts` |
 | Fetches and types | `develop-api.ts` (mirrors `SessionView`; the page's bundle does not import the server) |
 | CSS | `styles.css`, the "Develop" block: sections layout, sidebar, picker and new session, conversation, composer, panels, phone |
@@ -656,7 +656,7 @@ Verified:
   the project's skills read safely (one line, a linked skill from outside left out).
 - `bun test src/space/runtimes/claude-live.test.ts`: the `initialize` answer's commands checked and
   carried by the first and a later turn, the account never passed on.
-- `bun test src/web/develop-composer-rules.test.ts`: the token under the caret, mentions and
+- `bun test src/web/develop/develop-composer-rules.test.ts`: the token under the caret, mentions and
   insertion, history walk, queue edits, the ring's numbers from recorded event shapes, drafts and
   their stored forms, the command merge and what a pick inserts.
 - The installed Claude Code 2.1.340 answers `initialize` with `commands` (a token-free probe).
@@ -684,10 +684,10 @@ Not verified:
 
 ## Transcript
 
-The conversation column (`src/web/DevelopConversation.tsx`, `src/web/develop-transcript/`, the turn
-model in `src/web/develop-turns.ts`). It replaces the seam table's `TextStep`, `ToolSteps`,
+The conversation column (`src/web/develop/DevelopConversation.tsx`, `src/web/develop/transcript/`, the turn
+model in `src/web/develop/develop-turns.ts`). It replaces the seam table's `TextStep`, `ToolSteps`,
 `ApprovalView` and `SteerStep`; `PersonTurn`/`AgentTurn` are now `PersonMessage`/`AgentTurn` in
-`develop-transcript/Turn.tsx`.
+`develop/transcript/Turn.tsx`.
 
 **One model for history and the live run.** `TurnBuilder` reads Claude Code's records and stream
 lines (and Codex's, as `codex-live.ts` maps them) into turns of steps: text, thinking, tools (a
@@ -726,7 +726,7 @@ Codex: each turn's id (`task_started`, `turn_context`) names its messages in the
 **Picked elements.** A message carrying a `<picked-elements>` block ([Preview](#preview)) shows its
 words and a chip per element ("‹button.primary›"); a chip opens its selector, page address, box,
 the visible text, the style table and the HTML (escaped, in a code block). The block is read
-strictly as `picksBlock` writes it (`develop-transcript/picked.ts`); anything else stays text.
+strictly as `picksBlock` writes it (`develop/transcript/picked.ts`); anything else stays text.
 
 **The folded turn.** While running, the last 3 steps show and the earlier ones fold behind "N
 earlier steps". Once ended, the work folds behind one line: "Worked for 42s · read 3 files, changed
@@ -781,7 +781,7 @@ the same screen position.
 Verified:
 
 - `develop-turns.test.ts` (every pure function: turns from history and from live Claude Code and
-  Codex lines, counts, the fold, diffs, to-dos, waiting); `develop-transcript/render.test.tsx`
+  Codex lines, counts, the fold, diffs, to-dos, waiting); `develop/transcript/render.test.tsx`
   (each renderer, the turn, approvals with and without the session scope, the strip and bar, code
   blocks, English and Chinese) on recorded lines; `src/space/develop/transcript.test.ts` (the
   trimmed record, the route, fork from here through the chat route with the stand-in Claude Code);
@@ -1106,7 +1106,7 @@ interactive CLI in a terminal, and back. Server: `src/space/develop/cli.ts` (`De
 `develop_cli` table), `cli-launch.ts` (the launcher), `cli-api.ts` (Back to chat); in the runtimes,
 `interactiveCli` and `closeLiveSession` on the adapter (`types.ts`) with `cli-handoff.ts`; in the
 terminal, a command and an end callback on a session (`service.ts`) and `cli: true` on its route.
-Page: `develop-panels/Cli.tsx`, `CliMark.tsx`, `cli-rules.ts`.
+Page: `develop/panels/Cli.tsx`, `CliMark.tsx`, `cli-rules.ts`.
 
 ### The command
 
@@ -1225,7 +1225,7 @@ Verified:
   re-read, recorded, indexed, the id given to a fresh conversation and a renamed one adopted, Codex's
   id from its rollout; refused while a turn runs and over the hub's mirror; the live stand-in's
   process stopped by `closeLiveSession`; why the switch cannot open (terminal off, DeepSeek Harness,
-  Antigravity, Windows). `develop-panels/cli-rules.test.ts`: the switch's reasons, where a stretch is
+  Antigravity, Windows). `develop/panels/cli-rules.test.ts`: the switch's reasons, where a stretch is
   marked, its clock, the mark in both languages.
 - An isolated Server (verify-space) with the terminal on and Claude Code pointed at a stand-in
   (live chat for `-p`, `testing-cli.ts` otherwise): a chat turn, CLI from the switch (`--resume`
@@ -1246,7 +1246,7 @@ Not verified:
 ## Preview
 
 Part C3: a tab of the panels that shows a page of the project in a frame, and lets the person pick
-an element of it for the agent. Page: `src/web/develop-panels/Preview.tsx` (and `picks.ts`, the
+an element of it for the agent. Page: `src/web/develop/panels/Preview.tsx` (and `picks.ts`, the
 elements waiting for the next message); Server: `src/space/develop/preview.ts` (the service) and
 `preview-api.ts` (the routes); pure and shared by both: `preview-rules.ts` (addresses, framing,
 cleaning, the message block) and `preview-protocol.ts` (the messages); in the page being previewed:
@@ -1652,13 +1652,13 @@ Fixed in the dialogs, menus and sheets (375 px, Chinese, keyboard):
 - An open archived session's "Archived" tag was cut off at 375 px; the branch label gives way now.
 - A skipped check showed "0 ms"; a check that did not run has no duration.
 
-Verified: `src/web/develop-new-session.test.ts` (the choice's rules and the dialog's markup),
+Verified: `src/web/develop/develop-new-session.test.ts` (the choice's rules and the dialog's markup),
 `src/space/develop/sidebar.test.ts` (`archived=all`, search with and without archived, `runtimes`,
 a session made with the dialog's choice), `src/space/develop/pr-checks.test.ts` (a stand-in `gh`
 answering in the shapes `gh` printed for public pull requests: each check's state and times, the
 zero time GitHub gives an unfinished check, the tracker's row unchanged and no list from the timer,
 signed out and rate limited kept as states, picks through the route),
-`src/web/develop-panels/pr-rules.test.ts`, the scope through the route and both scoped ports
+`src/web/develop/panels/pr-rules.test.ts`, the scope through the route and both scoped ports
 (`notify/api.test.ts`, `agents/inbox-reply.test.ts`), the inbox's third button
 (`InboxThread.test.tsx`), the live region's rules (`develop-status.test.ts`). On an isolated Server
 with the stand-in runtimes and a stand-in `gh` first on the `PATH`, at 1440 and 375 px, English and

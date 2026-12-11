@@ -1,7 +1,7 @@
 import PhotosUI
 import SwiftUI
 
-/// The Orders message box (src/web/OrdersComposer.tsx), one for New order and inside a topic: the
+/// The Orders message box (src/web/orders/OrdersComposer.tsx), one for New order and inside a topic: the
 /// queued orders as chips (Send now, remove), the `/` commands and `@` members listed as they are
 /// typed, a picture, the words, and a row of pills (To, Mode, Model, Effort, Permission) with
 /// Queue, attach and Send. While the lead's turn runs Send adds the words to it unless its runtime
@@ -440,7 +440,7 @@ final class OrdersPicturePick: ObservableObject {
     }
 }
 
-/// A composer's pill (src/web/OrdersComposer.tsx, and the chat's model and permission): a capsule
+/// A composer's pill (src/web/orders/OrdersComposer.tsx, and the chat's model and permission): a capsule
 /// naming the choice made, the menu of choices under it, a choice that cannot be picked greyed
 /// with why. Active pills are tinted; a permission that gives everything is tinted as a warning.
 struct ComposerPill: View {

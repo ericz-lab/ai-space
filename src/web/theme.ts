@@ -822,7 +822,7 @@ const subscribe = (l: () => void) => {
 const snapshot = () => state ?? initAppearance();
 
 /** The current appearance, re-rendering on every change (preview, save, other tab, OS scheme). */
-// The third argument lets the widget preview render cards on the server (src/web/widget-preview.tsx).
+// The third argument lets the widget preview render cards on the server (src/web/widgets/widget-preview.tsx).
 export const useAppearance = (): Appearance => useSyncExternalStore(subscribe, snapshot, snapshot);
 
 /** For non-React code (the terminal): called with every change. */
