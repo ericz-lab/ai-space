@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { isOperator } from "../auth/caller.ts";
 import { whichUsable } from "../host-tools.ts";
 import { SPACE_APP } from "../space-app.ts";
-import { buildSource, sourceDir, StudioError, type StudioDeps } from "../studio.ts";
+import { buildSource, sourceDir, StudioError, type StudioDeps } from "./studio.ts";
 import { DEFAULT_ARCHIVE_LIMIT } from "./archive.ts";
 import { allowedLocation, DEFAULT_CATALOG_URL } from "./catalog-sources.ts";
 import { integer } from "../decode.ts";

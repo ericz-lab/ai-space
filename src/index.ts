@@ -66,7 +66,7 @@ import { readRevision, readVersion } from "./space/version.ts";
 import { logsToFile } from "./space/services/server.ts";
 import { createPackageRoutes } from "./space/packages/api.ts";
 import { BUILTIN_PUBLISHERS } from "./space/packages/publishers.ts";
-import { createStudioRoutes } from "./space/studio.ts";
+import { createStudioRoutes } from "./space/packages/studio.ts";
 import { AppCatalog, createAppCatalogRoutes } from "./space/packages/app-catalog.ts";
 import { createUiKitRoutes, loadUiKit, uiKitResponse } from "./space/ui-kit.ts";
 import { createActivityRoutes } from "./space/activity.ts";

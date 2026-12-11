@@ -1,6 +1,6 @@
 # Apps made inside ai-space
 
-Status: implemented (`src/space/studio.ts`, `space app create` / `build`, the panel's New app,
+Status: implemented (`src/space/packages/studio.ts`, `space app create` / `build`, the panel's New app,
 the `app-studio` skill). Step 5 of [editions.md](editions.md#the-work-in-order): an app without
 GitHub and without a coding tool outside the product.
 

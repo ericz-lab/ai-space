@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { fillTemplate } from "./studio.ts";
 
 // The words people type for a new app reach space.yaml, a script and a page; each must still read.
-const TEMPLATE = resolve(import.meta.dir, "..", "..", "skills", "space-app", "package-template");
+const TEMPLATE = resolve(import.meta.dir, "..", "..", "..", "skills", "space-app", "package-template");
 const v = { name: "board", title: `Mood: "board" #1 <b>`, description: "A canvas: click an item; it zooms. #tags & more" };
 
 test("space.yaml keeps title and description with colons and hashes", async () => {

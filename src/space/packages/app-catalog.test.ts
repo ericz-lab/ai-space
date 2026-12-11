@@ -13,7 +13,7 @@ import { PackageLifecycle } from "./lifecycle.ts";
 import { keyIdOf } from "./publishers.ts";
 import { buildRelease } from "./release.ts";
 import { readSourceRecord, sourceCondition } from "./source-copy.ts";
-import { buildSource } from "../studio.ts";
+import { buildSource } from "./studio.ts";
 import { PackageRuntime } from "./runtime.ts";
 import { PackageStore } from "./store.ts";
 import { WINDOWS, removeTemp, spawnSyncSteady } from "../testing.ts";

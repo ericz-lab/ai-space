@@ -502,6 +502,7 @@ Application packages:
 - `panel.ts` (browser management and local/remote catalogues) with `catalogue.ts` (another Space's catalogue of shared apps read and checked, the peer scopes it grants, a package's icon as it travels)
 - `release.ts` (a source checkout's `build:` run in a scratch copy and packed into the bundle and source packages)
 - `app-catalog.ts` (the app catalog: reading `catalog.json`, package and source installs and upgrades, owner-confirmed publishers, `/api/app-catalog/*`)
+- `studio.ts` (apps made and changed inside ai-space, docs/app-studio.md: a source in `<workspace>/app-src/<app>/` from the package template, packed and installed or upgraded through the package installer and lifecycle, `/api/studio/*`; `src/cli/studio.ts` is `space app create` and `space app build`)
 - `source-copy.ts` (the editable copy of an installed app's source in `app-src/`, its record of what was copied, and what a new release may replace)
 - `catalog-sources.ts` (`SPACE_APP_CATALOG`)
 - `publishers.ts` with `publishers.json` (the publisher keys ai-space trusts)
@@ -841,12 +842,6 @@ Procedure in `docs/install.md`.
 ### src/space/space-app.ts
 
 `SPACE_APP` (`space`), the app name ai-space itself acts under and the one place it is defined: the operator's bus caller, the app of its own notifications, model calls, backups and logs, the app of the built-in agents. Reserved for it; a leaf with no imports, so the panel's bundles may read it.
-
-### src/space/studio.ts
-
-Apps made and changed inside ai-space (docs/app-studio.md): a source in `<workspace>/app-src/<app>/` from the package template, packed and installed or upgraded through the package installer and lifecycle, `/api/studio/*`.
-
-`src/cli/studio.ts` is `space app create` and `space app build`.
 
 ### src/space/ui-kit.ts
 
