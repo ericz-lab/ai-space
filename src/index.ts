@@ -8,6 +8,7 @@ import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, W
 import { ConnectionPeers, PeerHub, PeerLedgers, PeerStore, createAdoptHandler, createConnectionPeerServe, createMigrateRoutes, createPeerRoutes, createPeerServeHandlers, createPeerServeRoutes, loadPeers, peerMachines, peerRuntimes, renamePeer } from "./space/peers/index.ts";
 import { ModelBudgets, ModelService, ModelStore, RuntimeHealth, createBudgetRoutes, createModelRoutes, createPeerModelRoutes, createPeerUsageRoutes, recordAgentRun, refuseAgentTask } from "./space/model/index.ts";
 import { probeTargets, statusTable } from "./space/model/machines.ts";
+import { answerText, spaceCall } from "./space/model/space-call.ts";
 import { activePrices, setActivePrices } from "./space/prices/index.ts";
 import { availabilityOf, probeRuntime } from "./space/model/health.ts";
 import { ModelGateway, PriceBook, createGatewayRoutes, gatewayBase, loadGateway } from "./space/gateway/index.ts";
@@ -606,9 +607,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // "Add an app from a link" reads the page on whichever runtime this space has, as every other
     // model call does: a machine with only Codex has no `claude` to spawn.
     resolveLink: async (link) => {
-      const r = await model.run(SPACE_APP, { prompt: linkPrompt(link), system: "You answer one request from an application. Reply with exactly what it asks for and nothing else.", model: "basic", mode: "full", tag: "app-link", tools: ["WebFetch"], timeoutMs: 180_000, maxTokens: 1000 });
-      if (!r.outcome.ok) throw new Error(r.outcome.error);
-      return parseLinkAnswer(r.outcome.text);
+      const r = await spaceCall(model, { prompt: linkPrompt(link), system: "You answer one request from an application. Reply with exactly what it asks for and nothing else.", model: "basic", mode: "full", tag: "app-link", tools: ["WebFetch"], timeoutMs: 180_000, maxTokens: 1000 });
+      if (!r.ok) throw new Error(r.error);
+      return parseLinkAnswer(r.text);
     },
     sharedApps: (hidden) => packageCatalogue.views(hidden),
     sharedIcon: (connection, app) => packageCatalogue.icon(connection, app),
@@ -687,10 +688,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const sessionIndex = new SessionIndex(store.db);
   const agentRoutes = createAgentRoutes({ actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
-    interpret: async (prompt, system, signal) => {
-      const r = await model.run(SPACE_APP, { prompt, system, model: "basic", mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, signal).catch(() => undefined);
-      return r?.outcome.ok ? r.outcome.text : undefined;
-    },
+    interpret: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: "basic", mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, { signal })),
     shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
     callerApp, agentCallers: config.agentCallers, localViewer: isLocalViewer, teamModel: (agent) => team.byAgent(agent)?.model,
     runTokens, apiUrl: `http://${config.host === "0.0.0.0" || config.host === "::" ? "127.0.0.1" : config.host}:${config.port}`, teamRoster: () => team.list(),
@@ -803,29 +801,14 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       const r = runtimes.get(runtime);
       return r ? chatFeatures(r) : undefined;
     },
-    propose: async (prompt, system, signal) => {
-      const r = await model.run(SPACE_APP, { prompt, system, model: appModels.resolve(SPACE_APP, ORDERS_SCHEDULE_TAG).model, mode: "slim", tag: ORDERS_SCHEDULE_TAG, tools: [], timeoutMs: PROPOSE_TIMEOUT_MS, maxTokens: 400, thinking: 0 }, signal).catch(() => undefined);
-      return r?.outcome.ok ? r.outcome.text : undefined;
-    },
+    propose: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: appModels.resolve(SPACE_APP, ORDERS_SCHEDULE_TAG).model, mode: "slim", tag: ORDERS_SCHEDULE_TAG, tools: [], timeoutMs: PROPOSE_TIMEOUT_MS, maxTokens: 400, thinking: 0 }, { signal })),
     store: ordersStore,
     team,
     runs: agentRuns,
     chat: chatRoute,
-    decide: async (prompt, system, signal) => {
-      const r = await model.run(SPACE_APP, { prompt, system, model: appModels.resolve(SPACE_APP, ORDERS_TOPIC_TAG).model, mode: "slim", tag: ORDERS_TOPIC_TAG, tools: [], timeoutMs: SORT_TIMEOUT_MS, maxTokens: 300, thinking: 0 }, signal).catch(() => undefined);
-      return r?.outcome.ok ? r.outcome.text : undefined;
-    },
+    decide: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: appModels.resolve(SPACE_APP, ORDERS_TOPIC_TAG).model, mode: "slim", tag: ORDERS_TOPIC_TAG, tools: [], timeoutMs: SORT_TIMEOUT_MS, maxTokens: 300, thinking: 0 }, { signal })),
     // A topic's goal check (docs/orders.md#goals): not the person's own call but a loop's, so the Space's daily budget may refuse it.
-    evaluateGoal: async (prompt, system, signal) => {
-      const tagModel = appModels.resolve(SPACE_APP, ORDERS_GOAL_TAG).model;
-      const refusal = model.overBudget(SPACE_APP);
-      if (refusal) {
-        model.recordRefused(SPACE_APP, { tag: ORDERS_GOAL_TAG, model: tagModel, mode: "slim", promptChars: prompt.length }, refusal);
-        return { ok: false, error: refusal.message, budget: true };
-      }
-      const r = await model.run(SPACE_APP, { prompt, system, model: tagModel, mode: "slim", tag: ORDERS_GOAL_TAG, tools: [], timeoutMs: GOAL_TIMEOUT_MS, maxTokens: 300, thinking: 0 }, signal).catch((e: Error) => ({ outcome: { ok: false as const, error: e.message } }));
-      return r.outcome.ok ? { ok: true, text: r.outcome.text } : { ok: false, error: r.outcome.error };
-    },
+    evaluateGoal: (prompt, system, signal) => spaceCall(model, { prompt, system, model: appModels.resolve(SPACE_APP, ORDERS_GOAL_TAG).model, mode: "slim", tag: ORDERS_GOAL_TAG, tools: [], timeoutMs: GOAL_TIMEOUT_MS, maxTokens: 300, thinking: 0 }, { signal, budget: true }),
     messages: async (sid, agent) => {
       const [app, name] = [agent.slice(0, agent.indexOf("/")), agent.slice(agent.indexOf("/") + 1)];
       const res = await sessionRoute(Object.assign(new Request(`http://space.local/api/agents/${agent}/sessions/${encodeURIComponent(sid)}`), { params: { app, agent: name, sid } }));
@@ -888,14 +871,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // A basic-tier call, slim: the Space's budget refuses it like any call of the Space's that runs on its own.
     title: async (message) => {
       const system = "You name a coding session from its first message. Answer with the title only: at most 8 words, in the message's language, no quotes, no period.";
-      const call = { prompt: message.slice(0, 4000), system, model: "basic", mode: "slim" as const, tag: DEVELOP_TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 };
-      const refused = model.overBudget(SPACE_APP);
-      if (refused) {
-        model.recordRefused(SPACE_APP, { tag: call.tag, model: call.model, mode: call.mode, promptChars: call.prompt.length }, refused);
-        return undefined;
-      }
-      const r = await model.run(SPACE_APP, call).catch(() => undefined);
-      return r?.outcome.ok ? r.outcome.text : undefined;
+      return answerText(await spaceCall(model, { prompt: message.slice(0, 4000), system, model: "basic", mode: "slim", tag: DEVELOP_TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 }, { budget: true }));
     },
     panelBase: config.router.panelHost ? `https://${config.router.panelHost}` : "",
     turns: developTurnLog,
