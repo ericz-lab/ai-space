@@ -2,7 +2,7 @@ import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import type { CommentView } from "../space/worktrees/comments.ts";
 import type { DiffFile, DiffHunk, WorktreeDiff } from "../space/worktrees/diff.ts";
 import type { WorktreeView } from "../space/worktrees/service.ts";
-import { Glyph } from "./ChatToolRow.tsx";
+import { Glyph } from "./Glyph.tsx";
 import { ConfirmButton } from "./Controls.tsx";
 import { IconButton } from "./Window.tsx";
 import { getJson, sendJson } from "./api.ts";

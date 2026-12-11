@@ -11,7 +11,7 @@
  * - `Toast`: the one short message at the bottom centre, above the dock and the first-use hint.
  */
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { Glyph } from "./ChatToolRow.tsx";
+import { Glyph } from "./Glyph.tsx";
 import { useLang } from "./i18n.ts";
 import { Spinner } from "./States.tsx";
 

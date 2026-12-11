@@ -1,9 +1,10 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { isImgIcon, recordOpen, type AgentInfo, type AppInfo, type BuiltinIcons, type UsageRow, type WidgetInfo } from "./api.ts";
+import type { BuiltinIcons } from "../space/panel/builtin-icons.ts";
+import { isImgIcon, recordOpen, type AgentInfo, type AppInfo, type UsageRow, type WidgetInfo } from "./api.ts";
 import { appHref, useDirectHref } from "./direct.ts";
 import { type Key, type Lang, localized, searchKeyText, searchText, useLang } from "./i18n.ts";
 import { pageHref } from "./panel-link.ts";
-import { BUILTINS, type Builtin, WIDGET_SIZES, type EntryKind, type Screen, entryKey, matches, parseKey } from "./screens.ts";
+import { BUILTIN_PAGES, BUILTINS, WIDGET_SIZES, type EntryKind, type Screen, entryKey, matches, parseKey } from "./screens.ts";
 import { Icon, Tile, Widget } from "./Tiles.tsx";
 import { SearchField, Toast } from "./Controls.tsx";
 import { EmptyState } from "./States.tsx";
@@ -24,17 +25,6 @@ const FILTERS: { value: Filter; label: Key }[] = [
   { value: "agent", label: "library.agents" },
   { value: "widget", label: "library.widgets" },
 ];
-const BUILTIN_TEXT: Record<Builtin, { title: Key; blurb: Key; fallback: string }> = {
-  store: { title: "store.title", blurb: "store.blurb", fallback: "🛍️" },
-  orders: { title: "orders.title", blurb: "orders.blurb", fallback: "📜" },
-  develop: { title: "develop.title", blurb: "develop.blurb", fallback: "💻" },
-  pages: { title: "pages.title", blurb: "pages.blurb", fallback: "🌐" },
-  inbox: { title: "inbox.title", blurb: "inbox.blurb", fallback: "📥" },
-  shortcuts: { title: "sc.title", blurb: "sc.blurb", fallback: "⚡" },
-  terminal: { title: "term.title", blurb: "term.blurb", fallback: "⌨️" },
-  desktop: { title: "desk.title", blurb: "desk.blurb", fallback: "🖥️" },
-  settings: { title: "settings.title", blurb: "settings.blurb", fallback: "⚙️" },
-};
 
 /**
  * `text` is what the search reads besides the peer: the title and description in every language, and
@@ -56,7 +46,7 @@ export function libraryEntries(lists: { apps: AppInfo[]; agents: AgentInfo[]; wi
     out.push({ key: entryKey("app", a.id), kind: "app", icon: a.icon, fallback: "📦", title: shown.title, names: [...titles(a), a.id], text: [searchText(a), a.id].join(" "), kindLabel: t("library.kindApp"), peer: a.peer, href: a.url ? open(a.url) : undefined });
   }
   for (const b of BUILTINS) {
-    const x = BUILTIN_TEXT[b];
+    const x = BUILTIN_PAGES[b];
     out.push({ key: entryKey("builtin", b), kind: "builtin", icon: lists.builtins[b], fallback: x.fallback, title: t(x.title), names: [...searchKeyText(x.title).split(" "), b], text: [searchKeyText(x.title, x.blurb), b].join(" "), kindLabel: t("status.builtIn"), href: lists.builtinPages ? pageHref(b) : undefined });
   }
   for (const a of lists.agents) {

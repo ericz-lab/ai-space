@@ -1,7 +1,9 @@
 import type { GatewayModelChoice, ModelChoice } from "./api.ts";
 import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type AppInfo, getJson, isImgIcon, loadPeer, peerApi, sendJson } from "./api.ts";
+import { type AppInfo, getJson, loadPeer, peerApi, sendJson } from "./api.ts";
+import { type AppLabel, AppGroupList, type AppSummary, type T } from "./AppGroupList.tsx";
+import { Icon } from "./Tiles.tsx";
 import { EmptyState, Loading, Notice } from "./States.tsx";
 import { type Key, type Lang, localized, useLang } from "./i18n.ts";
 
@@ -25,11 +27,9 @@ export type AppRows = { app: string; rows: Row[] };
 /** A runtime/tier choice, or a model of the built-in model gateway (no runtime). */
 export type Option = ModelChoice | GatewayModelChoice;
 const isGateway = (o: Option): o is GatewayModelChoice => "gateway" in o;
-type AppLabel = { title: string; i18n?: AppInfo["i18n"]; icon: string };
 export type AppGroup = AppRows & { key: string; peer?: string; title: string; icon: string };
 /** One peer's part of the page: its rows and choices, or why there are none. */
 export type PeerModels = { peer: string; apps?: AppRows[]; options?: Option[]; error?: string; old?: boolean };
-type T = (key: Key, vars?: Record<string, string | number>) => string;
 
 /** The app-wide row, and how many tags run on a model other than it. */
 export function summarize(rows: Row[]): { app: Row | undefined; differ: number } {
@@ -46,50 +46,19 @@ export function saveAppModel(app: string, tag: string | null, value: string, pee
 /** A peer's rows; a peer whose core has no such route (404) is marked old rather than failed. */
 export const loadPeerModels = (peer: string): Promise<PeerModels> => loadPeer(peer, "/model/apps", (d) => ({ apps: (d.apps ?? []) as AppRows[], options: (d.options ?? []) as Option[] }));
 
-function Ico({ icon }: { icon: string }) {
-  const [broken, setBroken] = useState(false);
-  useEffect(() => setBroken(false), [icon]);
-  if (isImgIcon(icon) && !broken) return <img src={icon} alt="" loading="lazy" onError={() => setBroken(true)} />;
-  return <>{isImgIcon(icon) ? "📦" : icon || "📦"}</>;
-}
-
-/** One line per app, for reading; a click opens the app's page. */
-export function AppModelList({ groups, onOpen, t, heading, note }: { groups: AppGroup[]; onOpen: (key: string) => void; t: T; heading?: string; note?: string }) {
-  if (groups.length === 0 && !note) return null;
-  return (
-    <section className="task-group app-model-list">
-      {heading && (
-        <div className="task-app">
-          <span className="svc-name">{heading}</span>
-        </div>
-      )}
-      {note && <p className="task-note">{note}</p>}
-      {groups.map((g) => {
-        const { app, differ } = summarize(g.rows);
-        return (
-          <div key={g.key} className="taskrow">
-            <button className="task-main app-model-row" data-app={g.key} onClick={() => onOpen(g.key)}>
-              <span className="svc-ico">
-                <Ico icon={g.icon} />
-              </span>
-              <span className="task-text">
-                <span className="task-line">
-                  <span className="task-name">{g.title}</span>
-                  {app && <span className="task-sched">{app.model}</span>}
-                </span>
-                <span className="task-meta">
-                  {app && <span>{t(`appModels.source.${app.source}` as Key)}</span>}
-                  {differ > 0 && <span className="task-badge">{differ === 1 ? t("appModels.differOne") : t("appModels.differ", { n: differ })}</span>}
-                </span>
-              </span>
-              <span className="app-model-chev" aria-hidden="true">›</span>
-            </button>
-          </div>
-        );
-      })}
-    </section>
-  );
-}
+/** An app's line in the list (AppGroupList.tsx): the model its calls run on now, the layer that chose it, and how many purposes run on another. */
+export const modelSummary = (t: T) => (g: AppGroup): AppSummary => {
+  const { app, differ } = summarize(g.rows);
+  return {
+    after: app && <span className="task-sched">{app.model}</span>,
+    meta: (
+      <>
+        {app && <span>{t(`appModels.source.${app.source}` as Key)}</span>}
+        {differ > 0 && <span className="task-badge">{differ === 1 ? t("appModels.differOne") : t("appModels.differ", { n: differ })}</span>}
+      </>
+    ),
+  };
+};
 
 function ModelRow({ app, peer, row, options, onSaved }: { app: string; peer?: string; row: Row; options: Option[]; onSaved: (rows: AppRows) => void }) {
   const { t } = useLang();
@@ -241,7 +210,7 @@ export default function AppModels({ selected, onSelect: select }: {
         <div className="task-head">
           {selected && group && (
             <span className="svc-ico">
-              <Ico icon={group.icon} />
+              <Icon icon={group.icon} fallback="📦" />
             </span>
           )}
           <b>{selected ? (group?.title ?? selected) : t("appModels.title")}</b>
@@ -252,14 +221,14 @@ export default function AppModels({ selected, onSelect: select }: {
           {data === null && !err && <Loading />}
           {data !== null && !selected && all.length === 0 && peers.length === 0 && <EmptyState title={t("appModels.empty")} />}
           {data !== null && selected && !group && !peerGroups.some(loading) && <EmptyState title={t("appModels.missing")} />}
-          {!selected && <AppModelList groups={groups} onOpen={select} t={t} {...(peers.length ? { heading: t("appModels.here") } : {})} />}
+          {!selected && <AppGroupList groups={groups} onOpen={select} summary={modelSummary(t)} {...(peers.length ? { heading: t("appModels.here") } : {})} />}
           {!selected &&
             peerGroups.map((p) => (
-              <AppModelList
+              <AppGroupList
                 key={p.peer}
                 groups={p.groups}
                 onOpen={select}
-                t={t}
+                summary={modelSummary(t)}
                 heading={t("appModels.onPeer", { peer: p.peer })}
                 {...(loading(p) ? { note: t("common.loading") } : p.old ? { note: t("appModels.peerOld", { peer: p.peer }) } : p.error ? { note: t("appModels.peerDown", { peer: p.peer, error: p.error }) } : p.groups.length === 0 ? { note: t("appModels.empty") } : {})}
               />

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { fmtDuration } from "../format.ts";
-import { Glyph } from "../ChatToolRow.tsx";
+import { Glyph } from "../Glyph.tsx";
 import type { PanelProps } from "../DevelopPanels.tsx";
 import { type Key, useLang } from "../i18n.ts";
 import { type SessionPr, loadPr, prMessage, refreshPr } from "./api.ts";

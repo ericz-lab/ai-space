@@ -1,7 +1,8 @@
 import { mdHtml, BARE_URL, trimUrl } from "./chat-markdown.ts";
 import { readChatImages, imageURL, type ChatImage } from "./chat-images.ts";
 import { applyJobs, ChatSteps, historySteps, ReplyActivity, stepGroups, submitsChat, type ChatJob, type ChatStep, type HistoryStep } from "./chat-steps.ts";
-import { Glyph, JobsBadge, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
+import { JobsBadge, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
+import { Glyph } from "./Glyph.tsx";
 import { ApprovalStep, DelegationResult, DelegationStep, QuestionStep } from "./ChatWork.tsx";
 import { agentPath, historyBeforeRun, postAnswer, SseParser } from "./run-follow.ts";
 import { parseResultHeader } from "../space/agents/delegation-view.ts";

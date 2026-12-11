@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { getJson, sendJson } from "../api.ts";
-import { Glyph } from "../ChatToolRow.tsx";
+import { Glyph } from "../Glyph.tsx";
 import type { PanelProps } from "../DevelopPanels.tsx";
 import { type Key, useLang, withLang } from "../i18n.ts";
 import { withAccent } from "../theme.ts";

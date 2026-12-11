@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Glyph } from "../ChatToolRow.tsx";
+import { Glyph } from "../Glyph.tsx";
 import type { ChatStep } from "../chat-steps.ts";
 import { QuestionStep } from "../ChatWork.tsx";
 import type { DevStep, DevTurn } from "../develop-turns.ts";

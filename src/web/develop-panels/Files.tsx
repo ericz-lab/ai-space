@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Glyph } from "../ChatToolRow.tsx";
+import { Glyph } from "../Glyph.tsx";
 import { type PanelProps, peekRequest, takeRequest } from "../DevelopPanels.tsx";
 import { useLang } from "../i18n.ts";
 import { IconButton } from "../Window.tsx";

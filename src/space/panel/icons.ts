@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { BUILTIN_ICONS, type BuiltinIcons, builtinIconId } from "./builtin-icons.ts";
 import type { AgentView, AppView, ServiceView } from "./view.ts";
 
 /**
@@ -167,13 +168,10 @@ export class IconPacks {
 
 export type Overrides = Record<IconKind, Map<string, string>>;
 
-/** The panel's own tiles, by name: their default icons and the pack ids that cover them (`space/<name>`). */
-export const BUILTIN_ICONS = { store: "/store.svg", orders: "/orders.svg", develop: "/develop.svg", inbox: "/inbox.svg", shortcuts: "/shortcuts.svg", terminal: "/terminal.svg", desktop: "/desktop.svg", settings: "/settings.svg" } as const;
-export type BuiltinIcons = Record<keyof typeof BUILTIN_ICONS, string>;
-
+/** The panel's own tiles' icons (builtin-icons.ts): the active pack's `space/<name>` over each default. */
 export function builtinIcons(o: Overrides): BuiltinIcons {
-  const out = { ...BUILTIN_ICONS } as BuiltinIcons;
-  for (const k of Object.keys(out) as (keyof BuiltinIcons)[]) out[k] = o.app.get(`space/${k}`) ?? out[k];
+  const out: BuiltinIcons = { ...BUILTIN_ICONS };
+  for (const k of Object.keys(out) as (keyof BuiltinIcons)[]) out[k] = o.app.get(builtinIconId(k)) ?? out[k];
   return out;
 }
 

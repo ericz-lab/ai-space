@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { type AgentInfo, getJson } from "./api.ts";
-import { Glyph } from "./ChatToolRow.tsx";
+import { Glyph } from "./Glyph.tsx";
 import { DEVELOPER, type LimitView, type ProjectView, recreateWorktree, watchUrl, type SessionView, type Turn, closeCli, developerBase, forkSession, loadDevelop, loadRun, patchProject, patchSession, removeProject, startTurn, steerTurn } from "./develop-api.ts";
 import { CliBar, CliPane, CliSwitch, dropCliScreen } from "./develop-panels/Cli.tsx";
 import { isRunning, sessionPath, whereOf } from "./develop-rules.ts";

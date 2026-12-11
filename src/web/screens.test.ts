@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { WIDGET_SIZES as SERVER_SIZES } from "../space/scheduler/manifest.ts";
-import { HOME, WIDGET_SIZES, addScreen, matches, move, parseKey, pin, removeScreen, screensOf, seedScreens, unpin } from "./screens.ts";
+import { BUILTIN_ICONS } from "../space/panel/builtin-icons.ts";
+import { translate } from "./messages.ts";
+import { WINDOWS, parsePanelPage } from "./panel-link.ts";
+import { BUILTIN_PAGES, BUILTINS, HOME, WIDGET_SIZES, addScreen, isBuiltin, matches, move, parseKey, pin, removeScreen, screensOf, seedScreens, unpin } from "./screens.ts";
 
 describe("screens", () => {
   test("a first home screen takes the panel's own tiles and the head of each list", () => {
@@ -52,4 +55,33 @@ describe("screens", () => {
 });
 test("the page's widget sizes are the manifest's", () => {
   expect([...WIDGET_SIZES]).toEqual([...SERVER_SIZES]);
+});
+
+describe("built-in pages", () => {
+  test("every built-in has one entry, in the order of BUILTINS", () => {
+    expect(Object.keys(BUILTIN_PAGES)).toEqual([...BUILTINS]);
+  });
+  test("each names a title and a blurb both languages translate, and a fallback icon", () => {
+    for (const b of BUILTINS) {
+      const p = BUILTIN_PAGES[b];
+      for (const lang of ["en", "zh"] as const) {
+        expect(translate(lang, p.title)).not.toBe(p.title);
+        expect(translate(lang, p.blurb)).not.toBe(p.blurb);
+      }
+      expect(p.fallback.length).toBeGreaterThan(0);
+    }
+  });
+  test("the titles differ, so no two tiles or tabs share a name", () => {
+    for (const lang of ["en", "zh"] as const) expect(new Set(BUILTINS.map((b) => translate(lang, BUILTIN_PAGES[b].title))).size).toBe(BUILTINS.length);
+  });
+  test("every built-in has a default icon an icon pack can replace, and nothing else has", () => {
+    expect(Object.keys(BUILTIN_ICONS)).toEqual([...BUILTINS]);
+  });
+  test("every built-in is a window a link or a page can name, and nothing else is", () => {
+    expect([...WINDOWS]).toEqual([...BUILTINS]);
+    for (const b of BUILTINS) expect(parsePanelPage(`?page=${b}`)).toBe(b);
+    expect(isBuiltin("store")).toBe(true);
+    expect(isBuiltin("chat")).toBe(false);
+    expect(isBuiltin("toString")).toBe(false);
+  });
 });

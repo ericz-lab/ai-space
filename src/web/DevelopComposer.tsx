@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ModelChoice } from "./api.ts";
 import { type ChatImage, imageURL, readChatImages } from "./chat-images.ts";
-import { Glyph } from "./ChatToolRow.tsx";
+import { Glyph } from "./Glyph.tsx";
 import { type CommandsView, type FileHit, PERMISSIONS, type Permission, type SessionView, type Turn, loadCommands, searchFiles } from "./develop-api.ts";
 import { type CommandItem, type PageCommand, allCommands, insertFor, matchCommands } from "./develop-commands.ts";
 import ContextRing from "./develop-composer/ContextRing.tsx";
