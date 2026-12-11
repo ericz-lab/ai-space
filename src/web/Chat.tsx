@@ -3,14 +3,14 @@ import { readChatImages, imageURL, type ChatImage } from "./chat-images.ts";
 import { applyJobs, ChatSteps, historySteps, ReplyActivity, stepGroups, submitsChat, type ChatJob, type ChatStep, type HistoryStep } from "./chat-steps.ts";
 import { Glyph, JobsBadge, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
 import { ApprovalStep, DelegationResult, DelegationStep, QuestionStep } from "./ChatWork.tsx";
-import { historyBeforeRun, postAnswer, SseParser } from "./run-follow.ts";
+import { agentPath, historyBeforeRun, postAnswer, SseParser } from "./run-follow.ts";
 import { parseResultHeader } from "../space/agents/delegation-view.ts";
 import { cardApp, ChatCards, type ShownCard } from "./ChatCards.tsx";
 import type { Card } from "../space/agents/cards.ts";
 import { browserZone } from "./shortcuts.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AgentGroup, conversationTabs, groupAgents, groupKeyOf, groupOf, preferredMachine, rememberMachine } from "./agent-groups.ts";
-import { agentBase, type AgentInfo, type AppInfo, type ChatSession, getJson, isImgIcon, sendJson, type ChatRun, type MachineInventory, type SessionHit } from "./api.ts";
+import { type AgentInfo, type AppInfo, type ChatSession, getJson, isImgIcon, peerApi, sendJson, type ChatRun, type MachineInventory, type SessionHit } from "./api.ts";
 import { relTime } from "./format.ts";
 import { ChatSearch } from "./ChatSearch.tsx";
 import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
@@ -264,7 +264,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   };
   const conv = convs[key] || EMPTY_CONV;
   const patch = (k: string, fn: (v: Conv) => Conv) => setConvs((c) => ({ ...c, [k]: fn(c[k] || { ...EMPTY_CONV }) }));
-  const base = agentBase(agent);
+  const base = agentPath(`${agent.app}/${agent.name}`, agent.peer);
   const selectedBaseModel = baseChoices[key] ?? baseChoice(key);
   const pickBaseModel = (value: string) => {
     const previousRuntime = (selectedBaseModel || agent.runtime).split("/")[0];
@@ -507,7 +507,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     const sources = [undefined, ...peers];
     const found = await Promise.all(
       sources.map((peer) =>
-        getJson<{ runs: ChatRun[] }>(`${peer ? `/api/peers/${encodeURIComponent(peer)}` : "/api"}/agents/runs?recent=${RESTORE_RECENT_S}`)
+        getJson<{ runs: ChatRun[] }>(peerApi(peer, `/agents/runs?recent=${RESTORE_RECENT_S}`))
           .then((j) => j.runs.map((run) => ({ peer, run })))
           .catch(() => []),
       ),
@@ -520,7 +520,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     for (const { agent: a, run } of latest.values()) {
       const k = a.id;
       if (runner(k).running || convsRef.current[k]?.msgs.length) continue;
-      const b = agentBase(a);
+      const b = agentPath(`${a.app}/${a.name}`, a.peer);
       let history: Msg[] = [];
       if (run.sessionId) {
         try {
@@ -573,7 +573,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     const sid = conv.sid;
     if (run.sessionId !== sid && run.sid !== sid) return;
     if (attachedRef.current.has(run.id)) return;
-    const b = agentBase(a);
+    const b = agentPath(`${a.app}/${a.name}`, a.peer);
     if (run.status !== "running") {
       // A turn on this conversation that started and ended without this window following it (its
       // start went by unseen): the transcript, which now holds it, replaces what is shown.
@@ -636,7 +636,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
         patch(k, (v) => ({ ...v, jobs: undefined }));
       }
     }, RESYNC_SETTLE_MS);
-    void getJson<{ runs: ChatRun[] }>(`${peer ? `/api/peers/${encodeURIComponent(peer)}` : "/api"}/agents/runs?recent=${gapS + 5}`)
+    void getJson<{ runs: ChatRun[] }>(peerApi(peer, `/agents/runs?recent=${gapS + 5}`))
       .then((j) => {
         for (const run of j.runs.slice().reverse()) if (run.status !== "running") newsRef.current(peer, { type: "run", run });
       })
@@ -654,7 +654,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   const shownPeer = agent.peer;
   useEffect(() => {
     if (!shownPeer || !open) return;
-    return watchWhileVisible(`${agentBase(agent)}/watch`, { news: (n) => newsRef.current(shownPeer, n as WatchNews), resync: (s) => resyncRef.current(shownPeer, s) });
+    return watchWhileVisible(`${agentPath(`${agent.app}/${agent.name}`, agent.peer)}/watch`, { news: (n) => newsRef.current(shownPeer, n as WatchNews), resync: (s) => resyncRef.current(shownPeer, s) });
   }, [shownPeer, open, key]);
 
   const send = (text: string, intentId?: string, images?: ChatImage[]) => {
@@ -1071,7 +1071,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
                   {m.tools.length > 0 && <div className="chat-tools">{m.tools.map((tool, index) => <WorkStep key={index} step={{ id: String(index), kind: "tool", name: tool.name, text: tool.hint, output: "", state: "incomplete" }} />)}</div>}
                   <div className={`md ${m.live ? "live" : ""}`} dangerouslySetInnerHTML={{ __html: mdHtml(m.text) }} />
                 </>}
-                {m.cards?.length ? <ChatCards cards={m.cards} apiBase={agent.peer ? `/api/peers/${encodeURIComponent(agent.peer)}` : "/api"} agent={`${agent.app}/${agent.name}`} app={cardApp(agent, apps, lang)} actionable={!conv.msgs.slice(i + 1).some((x) => x.role === "user")} /> : null}
+                {m.cards?.length ? <ChatCards cards={m.cards} apiBase={peerApi(agent.peer)} agent={`${agent.app}/${agent.name}`} app={cardApp(agent, apps, lang)} actionable={!conv.msgs.slice(i + 1).some((x) => x.role === "user")} /> : null}
                 {m.pending?.map((p, j) => <div key={`pending:${j}`} className="chat-steer pending"><b>↳ {t("chat.steerYou")}</b> {linkNodes(p)} <small>· {t("chat.steerPending")}</small></div>)}
                 {m.note && <div className="msg-note" role="status">{m.note}</div>}
               </> : <><div className="chat-images">{m.images?.map((image, i) => <a key={i} href={imageURL(image)} download={image.name}><img src={imageURL(image)} alt={image.name} /></a>)}</div>{linkNodes(m.text)}</>}

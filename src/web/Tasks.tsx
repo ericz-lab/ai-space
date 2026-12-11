@@ -1,7 +1,7 @@
 import type { ModelChoice } from "./api.ts";
 import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type AppInfo, type RunInfo, type TaskInfo, getJson, isImgIcon, sendJson } from "./api.ts";
+import { type AppInfo, type RunInfo, type TaskInfo, getJson, isImgIcon, peerApi, sendJson } from "./api.ts";
 import { dateTime, fmtDuration, relTime, scheduleText, untilTime } from "./format.ts";
 import { type Key, type Lang, localized, useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
@@ -29,7 +29,7 @@ export type TaskGroup = { key: string; app: string; peer?: string; title: string
 export type PeerTasks = { peer: string; tasks?: TaskInfo[]; error?: string; old?: boolean };
 
 /** The task routes of this machine, or of a peer through the hub. */
-const tasksBase = (peer?: string) => (peer ? `/api/peers/${encodeURIComponent(peer)}/tasks` : "/api/tasks");
+const tasksBase = (peer?: string) => peerApi(peer, "/tasks");
 export const runsPath = (id: string, peer?: string) => `${tasksBase(peer)}/${encodeURIComponent(id)}/runs?limit=20`;
 export const modelsPath = (peer?: string) => `${tasksBase(peer)}/models`;
 export const modelPath = (id: string, peer?: string) => (peer ? `${tasksBase(peer)}/${encodeURIComponent(id)}/model` : `/api/panel/tasks/${encodeURIComponent(id)}/model`);
@@ -338,7 +338,7 @@ export default function Tasks({ open, onClose, onBack, embedded = false, selecte
     for (const task of list) byApp.set(task.app, [...(byApp.get(task.app) || []), task]);
     const title = (app: string) => (labels[keyOf(app)] ? localized(lang, labels[keyOf(app)]!).title : app);
     // A peer app the hub's list leaves out (one with the same link as a local app) still has its icon on the peer.
-    const iconOf = (app: string) => labels[keyOf(app)]?.icon || (peer ? `/api/peers/${encodeURIComponent(peer)}/apps/${encodeURIComponent(app)}/icon` : "📦");
+    const iconOf = (app: string) => labels[keyOf(app)]?.icon || (peer ? peerApi(peer, `/apps/${encodeURIComponent(app)}/icon`) : "📦");
     return [...byApp.entries()]
       .map(([app, of]) => ({ key: keyOf(app), app, ...(peer ? { peer } : {}), title: title(app), icon: iconOf(app), list: of.sort((a, b) => a.name.localeCompare(b.name)) }))
       .sort((a, b) => a.title.localeCompare(b.title, lang as Lang));

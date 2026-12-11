@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { getJson } from "./api.ts";
+import { getJson, peerApi } from "./api.ts";
 import { DesktopPlayer, type PlayerInfo } from "./desktop-player.ts";
 import { type DeskStatus, type Machine, type Prefs, type Quality, RECONNECT_DELAYS_MS, type SourceRef, isMacViewer, loadPrefs, machineState, mergeRecent, offersMetaAsCtrl, reconnects, savePrefs, sessionBody, sourceReasonKey } from "./desktop-rules.ts";
 import { DesktopHome, DesktopSession, type MachineView, type Overlay } from "./DesktopViews.tsx";
@@ -24,7 +24,7 @@ import { Window } from "./Window.tsx";
 //   is remembered per machine and asked for when a session opens, and a reopened session keeps the source.
 // - The drawing lives in DesktopViews.tsx (props only); the rules without the DOM in desktop-rules.ts.
 
-const baseOf = (m: Machine) => (m.peer ? `/api/peers/${encodeURIComponent(m.peer)}/desktop` : "/api/desktop");
+const baseOf = (m: Machine) => peerApi(m.peer, "/desktop");
 /** A path slower than this in video switches to pictures once (docs/desktop.md#two-modes). */
 const SLOW_MS = 150;
 /** After this long connecting, say that someone at the machine may have to allow sharing. */

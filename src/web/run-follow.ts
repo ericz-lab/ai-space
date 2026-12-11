@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { peerApi } from "./api.ts";
 import { ChatSteps, type ChatStep } from "./chat-steps.ts";
 
 /**
@@ -124,10 +125,10 @@ export async function postAnswer(base: string, runId: string, requestId: string,
   }
 }
 
-/** The route base of `<app>/<agent>` on this Space, or on the peer `machine` names. */
+/** The route base of `<app>/<agent>`'s chat on this Space, or on the peer `machine` names. */
 export const agentPath = (agent: string, machine?: string | null) => {
   const [app = "", name = ""] = agent.split("/");
-  return `${machine ? `/api/peers/${encodeURIComponent(machine)}` : "/api"}/agents/${encodeURIComponent(app)}/${encodeURIComponent(name)}`;
+  return peerApi(machine, `/agents/${encodeURIComponent(app)}/${encodeURIComponent(name)}`);
 };
 
 /**

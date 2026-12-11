@@ -311,6 +311,12 @@ export async function getJson<T>(path: string): Promise<T> {
   return j;
 }
 
+/**
+ * A panel route on this Space, or the same route forwarded to the peer `peer` names (docs/peers.md):
+ * `peerApi(undefined, "/tasks")` is `/api/tasks`, `peerApi("hub", "/tasks")` `/api/peers/hub/tasks`.
+ */
+export const peerApi = (peer: string | null | undefined, path = "") => `${peer ? `/api/peers/${encodeURIComponent(peer)}` : "/api"}${path}`;
+
 export async function sendJson<T>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const j = (await r.json()) as T & { ok: boolean; error?: string };
@@ -345,10 +351,6 @@ export const repoUrl = (r: string) => {
   const m = r.match(/^git@([^:]+):(.+?)(\.git)?$/);
   return m ? `https://${m[1]}/${m[2]}` : r;
 };
-
-/** The route base of an agent's chat: local, or forwarded to the peer that owns it. */
-export const agentBase = (a: { peer?: string; app: string; name: string }) =>
-  `${a.peer ? `/api/peers/${encodeURIComponent(a.peer)}` : "/api"}/agents/${encodeURIComponent(a.app)}/${encodeURIComponent(a.name)}`;
 
 // ---------------------------------------------------------------- scheduler
 
