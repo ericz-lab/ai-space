@@ -1,7 +1,7 @@
 /**
  * The client's words in English and Chinese, one table merged from three sources:
  *
- * - core's table (src/core/i18n.ts), the words every desktop client shares;
+ * - core's table (src/core/i18n.ts), the base words that need neither Electron nor a DOM;
  * - the client's own (strings/client.ts), for the window, the menus and the tray;
  * - each feature's own file under strings/, listed in `FEATURE_STRINGS` (one line per feature).
  *

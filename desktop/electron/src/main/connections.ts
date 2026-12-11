@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { rename } from "node:fs/promises";
 import { join } from "node:path";
 import { type Connection, ConnectionList, decodeConnections, displayName, encodeConnections } from "../core/connections.ts";
-import { ConnectionUrlError, normalizeConnectionUrl, sameOrigin } from "../core/url.ts";
+import { normalizeConnectionUrl, sameOrigin } from "../core/url.ts";
 import { JsonFile } from "./files.ts";
 
 export type { Connection };
@@ -109,5 +109,3 @@ export class Connections {
   }
 }
 
-/** The words for what is wrong with an address (core's `url.*` keys). */
-export const urlErrorKey = (e: unknown) => (e instanceof ConnectionUrlError ? (`url.${e.code}` as const) : undefined);

@@ -27,6 +27,7 @@ import {
   type InstallStage,
   type LocalKind,
   outputTail,
+  parseEnvText,
   parseServiceInfo,
   payloadIsNewer,
   type Probe,
@@ -35,7 +36,6 @@ import {
   waitForLocalSpace,
   workspaceEnvFile,
 } from "../core/first-launch.ts";
-import { parseEnvText } from "../core/peer.ts";
 import { installCommand, installPath } from "../shared/install.ts";
 import type { LocalSpaceView, LocalUpdate } from "../shared/local-space.ts";
 import type { Platform } from "../shared/platform.ts";

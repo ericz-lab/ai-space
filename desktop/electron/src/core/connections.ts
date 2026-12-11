@@ -1,4 +1,4 @@
-import { hostOf, isLoopback, sameOrigin } from "./url.ts";
+import { hostOf, sameOrigin } from "./url.ts";
 
 /**
  * The saved Spaces, as the retired native clients kept them (and the iPhone's `ConnectionStore.swift`): one JSON file under
@@ -14,8 +14,6 @@ export type Connection = {
 };
 
 export const LOCAL_DEFAULT_URL = "http://127.0.0.1:8700/";
-
-export const isLocalConnection = (c: Connection) => isLoopback(hostOf(c.url));
 
 export function displayName(name: string, url: string): string {
   return name.trim() || hostOf(url) || url;

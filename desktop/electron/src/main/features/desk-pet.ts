@@ -1,5 +1,5 @@
 /**
- * The desk pet (docs/electron-desktop.md#the-desk-pet; the Mac's Desktop/DeskPet.swift). In the
+ * The desk pet (docs/electron-desktop.md#the-desk-pet). In the
  * window it is the web panel's own pet, which the panel draws inside its frame. On the desktop it
  * walks and rests along the bottom of the screen in a transparent window over every app that takes
  * the pointer only over the sprite (src/renderer/overlay/pet.tsx). Either way it shows the selected

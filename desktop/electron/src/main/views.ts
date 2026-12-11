@@ -1,5 +1,5 @@
 /**
- * Pages of a Space shown inside the window (the Mac's app tabs, `PanelSession` with a home): one
+ * Pages of a Space shown inside the window (its app tabs and the panel): one
  * `WebContentsView` per tab, laid over the rectangle the window's page reports under its bar, and
  * the Space's own sign-in page the same way. Each view runs in its Space's session
  * (src/main/spaces.ts), sandboxed, with context isolation, no Node and no preload, so a page has no
@@ -11,8 +11,7 @@
  * takes the view in front away, as the Panel does; the main process tells the panel which page to
  * show, and the panel tells which ones are open (`setPages`).
  *
- * Where a link goes is core's `decideNavigation` (src/core/navigation.ts, the Mac's
- * NavigationPolicy) over the tab's own origins (app-view.ts `tabOrigins`: the origin it was opened
+ * Where a link goes is core's `decideNavigation` (src/core/navigation.ts) over the tab's own origins (app-view.ts `tabOrigins`: the origin it was opened
  * at and the app's own origin the Space's package gateway redirected it to): the page stays in its
  * tab, a link the person clicks to another origin leaves it, to that app's tab when it is one of
  * the Space's apps (`openLink`) or else to the system browser; a redirect or script navigation stays, so an access layer's sign-in can complete. A page

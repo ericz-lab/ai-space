@@ -83,7 +83,7 @@ export const entryKey = (e: Pick<Entry, "kind" | "ref">) => `${e.kind}:${e.ref}`
 /** The widest corner the stylesheet has a class for (`.icon-r1` … `.icon-r<max>`, app/style.ts). */
 export const ICON_RADIUS_MAX = 32;
 
-/** The style class of the shape an icon's picture is cut to, as the Mac's EntryIcon: a circle for an agent, a rounded square with a corner of 0.26 of its side for the rest. */
+/** The style class of the shape an icon's picture is cut to: a circle for an agent, a rounded square with a corner of 0.26 of its side for the rest. */
 export function iconShape(size: number, round = false): string {
   return round ? "icon-round" : `icon-r${Math.min(ICON_RADIUS_MAX, Math.max(1, Math.round(size * 0.26)))}`;
 }
@@ -278,17 +278,6 @@ export function pageUrl(link: string | undefined, space: string, lang: string): 
   return url && /^https?:\/\//i.test(url) ? url : undefined;
 }
 
-/**
- * The icon and name heading an agent's chat cards (web `cardApp`): the agent's `appIcon` over its
- * app's icon, and the title of its app on the same machine. An app the client has no entry for
- * (the Space's own agents) gets no name.
- */
-export function cardApp(c: Pick<Catalogue, "apps"> | undefined, agent: Pick<Agent, "app" | "peer" | "appIcon">, lang: string): { icon?: string; name?: string } {
-  const app = c?.apps.find((e) => (e.peer ?? "") === (agent.peer ?? "") && (e.ref === agent.app || e.ref === `${agent.peer}/${agent.app}`));
-  const icon = agent.appIcon || app?.icon;
-  return { ...(icon ? { icon } : {}), ...(app ? { name: pickText(app.title, app.i18n, "title", lang) } : {}) };
-}
-
 /** The route base of an agent's chat: local, or forwarded to the peer that owns it. */
 export function agentBase(a: Pick<Agent, "app" | "name" | "peer">): string {
   const prefix = a.peer ? `/api/peers/${escapeSegment(a.peer)}` : "/api";
@@ -296,7 +285,7 @@ export function agentBase(a: Pick<Agent, "app" | "name" | "peer">): string {
 }
 
 // Search: every word of the query in the title, description or id, in every language of the entry
-// (CatalogueSearch.swift), and the command box's ranking shared with the web panel (ranking.ts).
+// (as the iPhone's CatalogueSearch), and the command box's ranking shared with the web panel (ranking.ts).
 
 export function fold(s: string): string {
   return s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLocaleLowerCase();
@@ -308,7 +297,7 @@ function candidate(e: Entry): Candidate & { entry: Entry } {
   return { names, text, ...(e.peer ? { peer: e.peer } : {}), entry: e };
 }
 
-/** The matching entries, best names first (the web panel's and the Mac's omnibox rules). */
+/** The matching entries, best names first (the web panel's omnibox rules). */
 export function search(query: string, entries: Entry[], limit = 50): Entry[] {
   return rank(fold(query), entries.map(candidate), limit).map((c) => c.entry);
 }

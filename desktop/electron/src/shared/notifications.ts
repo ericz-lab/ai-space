@@ -1,6 +1,5 @@
 /**
- * Inbox threads as system notifications (docs/electron-desktop.md#notifications; the Mac's
- * `Notifier.swift` and `InboxSeen`): which threads deserve one (core's `InboxSeen`: unread ones new
+ * Inbox threads as system notifications (docs/electron-desktop.md#notifications): which threads deserve one (core's `InboxSeen`: unread ones new
  * or changed since the last look, and nothing on the first look at a Space), what one says, what its
  * click and its buttons do, and the unread count every badge shows. The seen record is kept per
  * Space in a file, so a restart does not post the same threads again. Pure.
@@ -12,7 +11,7 @@ import type { LiveView } from "./live.ts";
 export type NotifySettings = { enabled: boolean };
 export const parseNotifySettings = (v: unknown): NotifySettings => ({ enabled: !(v && typeof v === "object" && (v as { enabled?: unknown }).enabled === false) });
 
-/** At most this many notifications from one look (the Mac posts five). */
+/** At most this many notifications from one look. */
 export const MAX_PER_LOOK = 5;
 
 /** The seen record of every Space, as kept in `inbox-seen.json`. */
@@ -93,8 +92,8 @@ export function clickTarget(item: Pick<InboxItem, "url">, spaceUrl: string): { k
 }
 
 export type MarkAction = "read" | "done";
-/** `POST /api/inbox/mark`'s body for a button: Mark as Read, or Done (which reads it too, as the Mac's). */
+/** `POST /api/inbox/mark`'s body for a button: Mark as Read, or Done (which reads it too). */
 export const markBody = (thread: string, action: MarkAction) => (action === "done" ? { threads: [thread], read: true, done: true } : { threads: [thread], read: true });
 
-/** The unread count of every saved Space together: the Dock, taskbar and tray count (the Mac's `setBadge`). */
+/** The unread count of every saved Space together: the Dock, taskbar and tray count. */
 export const totalUnread = (lives: (LiveView | undefined)[]) => lives.reduce((n, l) => n + Math.max(0, l?.unread ?? 0), 0);

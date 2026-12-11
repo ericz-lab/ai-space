@@ -1,5 +1,5 @@
 /**
- * What the desktop self-test (src/main/desktop-selftest.ts) reaches inside the features: each
+ * What the desktop self-test (src/main/features/desktop-selftest.ts) reaches inside the features: each
  * feature puts its part here only in that run (`AI_SPACE_DEV_DRIVE=1` and `--desktop-selftest`), so
  * nothing of it exists in a person's client.
  */

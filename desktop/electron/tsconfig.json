@@ -1,6 +1,6 @@
 {
   // The desktop client's own typecheck (`bun run electron:check` at the root). The root
-  // tsconfig excludes this folder: it needs this folder's node_modules (electron, marked).
+  // tsconfig excludes this folder: it needs this folder's node_modules (electron, react).
   "compilerOptions": {
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "target": "ESNext",

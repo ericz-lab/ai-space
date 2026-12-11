@@ -27,7 +27,7 @@ import { dotBitmap, withDot } from "./tray-icon.ts";
 const work = { x: 0, y: 25, width: 1440, height: 875 };
 
 describe("quick chat", () => {
-  test("the shortcut's choices are the Mac's, Alt+Space by default, Off registers nothing", () => {
+  test("the shortcut's choices: Alt+Space by default, Off registers nothing", () => {
     expect(SHORTCUTS).toEqual(["off", "alt-space", "ctrl-alt-space", "mod-shift-space"]);
     expect(DEFAULT_SHORTCUT).toBe("alt-space");
     expect(shortcutAccelerator("alt-space", "darwin")).toBe("Option+Space");

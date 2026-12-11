@@ -1,8 +1,8 @@
 /**
  * The floating ball's rules in this client (docs/electron-desktop.md#the-floating-ball), on top of
  * core's (src/core/floating-ball.ts: the ball's and the dial's geometry, the four
- * sections, the slots, which agent takes a section's work, what a drag offers), which are the
- * Mac's `FloatingBallRules.swift` and are used here as they are. What is added: the windows around
+ * sections, the slots, which agent takes a section's work, what a drag offers), used here as they
+ * are. What is added: the windows around
  * the ball and the dial, the saved settings, the drag, what the page draws per section, and the
  * Quick Chat request a click or a drop makes. No Electron here; coordinates are the screen's, y
  * pointing down, in DIP.
@@ -32,7 +32,7 @@ export { DIAL_DIAMETER, DIAL_WINDOW, DIAMETER, HUB_DIAMETER, SECTIONS, type Poin
 /** Room around the ball for its shadow: the ball's window is this much bigger on every side. */
 export const BALL_PAD = 10;
 export const BALL_WINDOW = DIAMETER + 2 * BALL_PAD;
-/** A press that moves this far (|dx| + |dy|) is a drag, not a click (the Mac's rule). */
+/** A press that moves this far (|dx| + |dy|) is a drag, not a click. */
 export const DRAG_SLOP = 3;
 /** The dial closes once the pointer has been this far out of the disc for `CLOSE_TICKS` looks, 100 ms apart. */
 export const CLOSE_SLACK = 6;
@@ -50,7 +50,7 @@ export type BallSettings = { enabled: boolean; origin?: Point; slots: Record<str
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-/** The saved settings, every field checked on its own; the ball is off until turned on, as on the Mac. */
+/** The saved settings, every field checked on its own; the ball is off until turned on. */
 export function parseBallSettings(raw: unknown): BallSettings {
   const o = isObj(raw) ? raw : {};
   const p = isObj(o.origin) && isNum(o.origin.x) && isNum(o.origin.y) ? { x: Math.round(o.origin.x), y: Math.round(o.origin.y) } : undefined;
@@ -204,9 +204,8 @@ export function sectionRequest(spaceId: string, d: DialEntry, lead: string, anch
 }
 
 /**
- * A picture dropped on the hub. The Mac opens Share Picture there (pick the app that keeps it,
- * `POST /api/capture/image`); this client has no picture-share flow and the web panel has no such
- * page, so the hub hands the picture to Space Assistant through Quick Chat, as a section without
+ * A picture dropped on the hub. This client has no picture-share flow (pick the app that keeps it,
+ * `POST /api/capture/image`) and the web panel has no such page, so the hub hands the picture to Space Assistant through Quick Chat, as a section without
  * an agent of its own does.
  */
 export function hubRequest(spaceId: string, assistant: string | undefined, anchor: Rect, image: QuickChatImage): QuickChatRequest {
