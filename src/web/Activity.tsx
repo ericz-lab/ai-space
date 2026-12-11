@@ -1,7 +1,8 @@
 import type { DeviceUsageRow } from "../space/usage/types.ts";
 import { Fragment, useEffect, useState } from "react";
 import { activityBars, activityRange, type UsageWindow } from "./activity-range.ts";
-import { dateTime, fmtDuration, getJson, relTime, type UsageKind, type UsageRow } from "./api.ts";
+import { getJson, type UsageKind, type UsageRow } from "./api.ts";
+import { dateTime, fmtDuration, relTime } from "./format.ts";
 import { type Key, LOCALE, useLang } from "./i18n.ts";
 import { Segmented } from "./Controls.tsx";
 import { EmptyState, Loading, Notice } from "./States.tsx";

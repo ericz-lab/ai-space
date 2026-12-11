@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { claudeHistory, claudeLive, claudeLiveEnd, codexLive } from "./develop-transcript/testing-streams.ts";
 import {
-  buildLiveTurn, buildTurns, editDiff, exitCode, foldTurn, formatDuration, formatTokens, lastLines, latestTodos, lineDiff, messagesToEvents, parseApplyPatch, parseUnifiedDiff,
+  buildLiveTurn, buildTurns, editDiff, exitCode, foldTurn, formatDuration, lastLines, latestTodos, lineDiff, messagesToEvents, parseApplyPatch, parseUnifiedDiff,
   resultCount, shortPath, todoItems, todoProgress, toolKind, turnChanges, turnCounts, turnDuration, turnsBeforeRun, waitingFor, type DevStep, type ToolStep,
 } from "./develop-turns.ts";
 
@@ -199,13 +199,12 @@ describe("small rules", () => {
     );
   });
 
-  test("exit status, the last lines, durations and tokens", () => {
+  test("exit status, the last lines and durations", () => {
     expect(exitCode({ output: "Exit code 2\nboom", state: "failed" })).toBe(2);
     expect(exitCode({ output: "ok", state: "completed" })).toBe(0);
     expect(exitCode({ output: "", state: "running" })).toBeNull();
     expect(lastLines("1\n2\n3\n4\n", 2)).toEqual({ hidden: 2, lines: ["3", "4"] });
     expect([formatDuration(42_000), formatDuration(185_000), formatDuration(3_720_000), formatDuration(185_000, "zh")]).toEqual(["42s", "3m 05s", "1h 02m", "3 分 5 秒"]);
-    expect([formatTokens(950), formatTokens(1250), formatTokens(42_400), formatTokens(1_200_000)]).toEqual(["950", "1.3k", "42k", "1.2M"]);
   });
 
   test("a path inside the session's directory reads relative to it, with either separator", () => {

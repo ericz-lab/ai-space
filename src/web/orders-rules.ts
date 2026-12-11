@@ -10,7 +10,7 @@ import type { GoalView } from "./orders-goal.ts";
 import { ENDED_STATES, type DelegationView } from "../space/agents/delegation-view.ts";
 import { stripStatus } from "../space/orders/status.ts";
 import type { ChatStep, HistoryStep } from "./chat-steps.ts";
-import { type Key, type Lang, LOCALE, translate } from "./messages.ts";
+import { type Key, type Lang, translate } from "./messages.ts";
 
 export type TopicState = "working" | "needs-you" | "done" | "failed";
 export type Permission = "ask" | "edit" | "full";
@@ -328,20 +328,6 @@ export function topicLine(topic: TopicView, lang: Lang, members: Parameters<type
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-
-/** A short relative time for a row's corner: now, 5m, 3h, 2d, then the date. */
-export function shortAgo(iso: string, lang: Lang, now = Date.now()): string {
-  const ms = now - time(iso);
-  if (!Number.isFinite(ms) || !time(iso)) return "";
-  const m = Math.floor(ms / 60_000);
-  if (m < 1) return translate(lang, "orders.ago.now");
-  if (m < 60) return translate(lang, "orders.ago.m", { n: m });
-  const h = Math.floor(m / 60);
-  if (h < 24) return translate(lang, "orders.ago.h", { n: h });
-  const d = Math.floor(h / 24);
-  if (d < 7) return translate(lang, "orders.ago.d", { n: d });
-  return new Date(time(iso)).toLocaleDateString(LOCALE[lang], { month: "short", day: "numeric" });
-}
 
 /** A running turn's elapsed time as m:ss, or h:mm:ss past an hour. */
 export function elapsed(startMs: number, now = Date.now()): string {

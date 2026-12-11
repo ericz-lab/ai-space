@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { type ModelChoice, relTime } from "./api.ts";
+import { type ModelChoice } from "./api.ts";
 import { Glyph } from "./ChatToolRow.tsx";
 import { type DirListing, type LimitView, PERMISSIONS, type Permission, type ProjectView, type RuntimeFeatures, type SessionView, addProject, createSession, listDirs } from "./develop-api.ts";
 import { type SessionChoice, type Where, choiceBody, choiceKey, decodeChoice, encodeChoice, fitChoice, modelGroups, runtimeOf } from "./develop-new-session.ts";
@@ -7,6 +7,7 @@ import { PERMISSION_KEYS, STATE_GLYPH, STATE_KEYS, crumbs, showsUnread, sidebarG
 import { type Key, useLang } from "./i18n.ts";
 import { reasonKey } from "./model-choices.tsx";
 import { EFFORTS } from "./orders-rules.ts";
+import { relTime } from "./format.ts";
 import { StatusGlyph } from "./OrdersBits.tsx";
 import { type SideFilter, filterSessions, needsYou } from "./develop-status.ts";
 import { LimitMeter, NeedsYouFilter, NotifyChoice, SessionSearch } from "./DevelopStatus.tsx";

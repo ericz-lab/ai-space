@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Glyph } from "./ChatToolRow.tsx";
-import { type ModelChoice, dateTime, getJson, relTime, sendJson, untilTime } from "./api.ts";
-import { browserZone } from "./format.ts";
+import { type ModelChoice, getJson, sendJson } from "./api.ts";
+import { browserZone, dateTime, relTime, untilTime } from "./format.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { Avatar } from "./OrdersBits.tsx";
 import { ConfirmButton } from "./Controls.tsx";

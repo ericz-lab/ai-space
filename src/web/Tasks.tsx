@@ -1,7 +1,8 @@
 import type { ModelChoice } from "./api.ts";
 import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type AppInfo, type RunInfo, type TaskInfo, dateTime, fmtDuration, getJson, isImgIcon, relTime, scheduleText, sendJson, untilTime } from "./api.ts";
+import { type AppInfo, type RunInfo, type TaskInfo, getJson, isImgIcon, sendJson } from "./api.ts";
+import { dateTime, fmtDuration, relTime, scheduleText, untilTime } from "./format.ts";
 import { type Key, type Lang, localized, useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
 import { EmptyState, Loading, Notice } from "./States.tsx";

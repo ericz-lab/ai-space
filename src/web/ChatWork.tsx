@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { ENDED_STATES, parseResultHeader, type DelegationNoteView, type DelegationView } from "../space/agents/delegation-view.ts";
-import { dateTime, getJson, relTime } from "./api.ts";
+import { getJson } from "./api.ts";
+import { dateTime, relTime } from "./format.ts";
 import { mdHtml } from "./chat-markdown.ts";
 import { stepGroups, type ChatQuestion, type ChatStep } from "./chat-steps.ts";
 import { Glyph, NoticeStep, WorkStep } from "./ChatToolRow.tsx";

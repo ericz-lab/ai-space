@@ -1,6 +1,5 @@
 import { recordDeviceAppOpen } from "./device-usage.ts";
 import type { I18n } from "./i18n.ts";
-import { LOCALE, type Lang, translate } from "./messages.ts";
 
 /** Types of the panel API as the browser sees them, plus tiny fetch helpers. */
 
@@ -351,22 +350,6 @@ export const repoUrl = (r: string) => {
 export const agentBase = (a: { peer?: string; app: string; name: string }) =>
   `${a.peer ? `/api/peers/${encodeURIComponent(a.peer)}` : "/api"}/agents/${encodeURIComponent(a.app)}/${encodeURIComponent(a.name)}`;
 
-// The time helpers take the panel language (i18n.ts); English is the default so scripts and tests
-// need not pass one.
-
-export const relTime = (iso: string | number, lang: Lang = "en") => {
-  const ms = typeof iso === "number" ? iso : new Date(iso).getTime();
-  const m = Math.round((Date.now() - ms) / 60000);
-  if (Number.isNaN(m)) return "";
-  if (m < 1) return translate(lang, "time.justNow");
-  if (m < 60) return translate(lang, "time.minAgo", { n: m });
-  const h = Math.round(m / 60);
-  return h < 24 ? translate(lang, "time.hAgo", { n: h }) : translate(lang, "time.dAgo", { n: Math.round(h / 24) });
-};
-
-/** A date and time in the language's locale. */
-export const dateTime = (iso: string | number, lang: Lang = "en") => new Date(iso).toLocaleString(LOCALE[lang]);
-
 // ---------------------------------------------------------------- scheduler
 
 export type Schedule = { kind: "manual" } | { kind: "at"; at: string } | { kind: "every"; everyMs: number } | { kind: "cron"; expr: string; tz?: string };
@@ -407,38 +390,6 @@ export type TaskInfo = {
 
 /** One run as `GET /api/tasks/:id/runs` shows it (epoch milliseconds). */
 export type RunInfo = { id: number; taskId: string; startedAt: number; endedAt: number; status: RunStatus; error?: string; output?: string; trigger: RunTrigger; eventIds?: number[] };
-
-export const fmtDuration = (ms: number, lang: Lang = "en") => {
-  const t = (key: Parameters<typeof translate>[1], vars: Record<string, number>) => translate(lang, key, vars);
-  if (ms < 1000) return t("time.ms", { n: Math.max(0, Math.round(ms)) });
-  const s = Math.round(ms / 1000);
-  if (s < 60) return t("time.s", { s });
-  const m = Math.floor(s / 60);
-  if (m < 60) return s % 60 ? t("time.ms_", { m, s: s % 60 }) : t("time.m", { m });
-  const h = Math.floor(m / 60);
-  if (h < 24) return m % 60 ? t("time.hm", { h, m: m % 60 }) : t("time.h", { h });
-  const d = Math.floor(h / 24);
-  return h % 24 ? t("time.dh", { d, h: h % 24 }) : t("time.d", { d });
-};
-
-export const scheduleText = (s: Schedule, lang: Lang = "en") => {
-  if (s.kind === "manual") return translate(lang, "time.manual");
-  if (s.kind === "every") return translate(lang, "time.every", { duration: fmtDuration(s.everyMs, lang) });
-  if (s.kind === "cron") return s.tz ? `${s.expr} (${s.tz})` : s.expr;
-  return translate(lang, "time.onceAt", { date: dateTime(s.at, lang) });
-};
-
-/** Forward-looking counterpart of relTime. */
-export const untilTime = (iso: string, lang: Lang = "en") => {
-  const ms = new Date(iso).getTime() - Date.now();
-  if (Number.isNaN(ms)) return "";
-  if (ms < 30_000) return translate(lang, "time.now");
-  const m = Math.round(ms / 60000);
-  if (m < 1) return translate(lang, "time.inLessMin");
-  if (m < 60) return translate(lang, "time.inMin", { n: m });
-  const h = Math.round(m / 60);
-  return h < 24 ? translate(lang, "time.inH", { n: h }) : translate(lang, "time.inD", { n: Math.round(h / 24) });
-};
 
 export type DeliveryInfo = {
   id: number;

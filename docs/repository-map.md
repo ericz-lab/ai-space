@@ -832,15 +832,15 @@ The web UI, bundled by Bun's HTML import:
 - `GatewaySettings.tsx` (Settings → Gateway: the built-in model gateway's providers, keys, models, test, groups, tiers and runtimes, and magpie)
 - `model-choices.tsx` (how every model picker shows a greyed or no longer offered choice)
 - `call-trace.ts` (a model call's fallback and trace as text, without React)
-- `UsageBudgets.tsx` (Model usage's daily budgets, with their form, and each runtime's limits) with `usage-format.ts` (its figures as text and the form's token count, without React)
+- `UsageBudgets.tsx` (Model usage's daily budgets, with their form, and each runtime's limits) with `usage-format.ts` (its cost as text and the form's token count, without React)
 - `Activity.tsx` (App usage: opens and time in use)
 - `PetField.tsx` (pet picker)
 - `Pet.tsx` (desk pet; the bundled pets, Claude at present)
 - `space-mood.ts` (the one loop that reads the Space's mood for the pet and the agent tiles' rings)
 - `messages.ts` (the English and Chinese dictionaries and `translate`, without React, so the desktop client's own pages share them)
 - `i18n.ts` (language detection, `useLang`, `localized` for manifest text)
-- `format.ts` (time and number text without React: the browser's zone)
-- `styles.css`, `api.ts` (client types, time helpers that take the language)
+- `format.ts` (time and number text without React, in the panel's language: relative times, a row's short time, dates, durations, a task's schedule, token counts for a usage table and for a transcript, the browser's zone)
+- `styles.css`, `api.ts` (client types and fetch helpers)
 - `routes.ts` (page and public files)
 - `public/` (PWA shell, pet sprite, App Store, orders, W-Pages, settings, terminal, inbox and shortcuts icons, the Space Assistant agent avatar, `backdrops/` with the artwork of the presets that have one).
 

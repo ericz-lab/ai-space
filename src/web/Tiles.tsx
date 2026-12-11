@@ -1,5 +1,6 @@
 import { type CSSProperties, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { type BlockAction, type CardAction, isImgIcon, relTime, type WidgetBlock, type WidgetInfo } from "./api.ts";
+import { type BlockAction, type CardAction, isImgIcon, type WidgetBlock, type WidgetInfo } from "./api.ts";
+import { relTime } from "./format.ts";
 import { appHref, useDirectHref } from "./direct.ts";
 import { type Key, localized, useLang, type Vars } from "./i18n.ts";
 import { useAccentParam } from "./theme.ts";

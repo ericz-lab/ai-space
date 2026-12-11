@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BlockAction, BlockText, Format, GaugeBlock, MetricBlock, ProgressBlock, Tank, TanksBlock, Tone, TrendBlock, WidgetBlock } from "../space/panel/blocks.ts";
-import { relTime } from "./api.ts";
+import { relTime } from "./format.ts";
 import { useDirectHref } from "./direct.ts";
 import { LOCALE, type Lang, useLang } from "./i18n.ts";
 import { type Change, copyText, nearestIndex, pagesOf, swipePage } from "./widget-interact.ts";

@@ -794,13 +794,6 @@ export function formatDuration(ms: number, lang: "en" | "zh" = "en"): string {
   return lang === "zh" ? `${h} 小时 ${m % 60} 分` : `${h}h ${String(m % 60).padStart(2, "0")}m`;
 }
 
-/** `950`, `12.3k`, `1.2M`. */
-export function formatTokens(n: number): string {
-  if (n < 1000) return String(n);
-  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
-  return `${(n / 1_000_000).toFixed(1)}M`;
-}
-
 // ------------------------------------------------------------------ the fold
 
 /** Steps a running turn shows below its fold. */

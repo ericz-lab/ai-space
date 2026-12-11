@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PendingRequest } from "../space/notify/reply.ts";
-import { type InboxItem, type InboxReplyView, type InboxSummary, type InboxThreadView, getJson, relTime, sendJson } from "./api.ts";
+import { type InboxItem, type InboxReplyView, type InboxSummary, type InboxThreadView, getJson, sendJson } from "./api.ts";
+import { relTime } from "./format.ts";
 import type { ChatStep } from "./chat-steps.ts";
 import { ApprovalStep, QuestionStep } from "./ChatWork.tsx";
 import { useDirectHref } from "./direct.ts";

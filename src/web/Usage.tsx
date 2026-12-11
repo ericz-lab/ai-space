@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { type AppInfo, dateTime, fmtDuration, getJson, relTime } from "./api.ts";
+import { type AppInfo, getJson } from "./api.ts";
 import { type CallTrace, fallbackNote, traceLines } from "./call-trace.ts";
 import { type Key, type Lang, LOCALE, localized, useLang } from "./i18n.ts";
 import { Segmented } from "./Controls.tsx";
-import { fmtCost, fmtTokens } from "./usage-format.ts";
+import { fmtCost } from "./usage-format.ts";
+import { dateTime, fmtDuration, fmtTokens, relTime } from "./format.ts";
 import { Budgets, RuntimeLimits } from "./UsageBudgets.tsx";
 import { EmptyState, Loading, Notice } from "./States.tsx";
 import { pollWhileVisible } from "./poll.ts";

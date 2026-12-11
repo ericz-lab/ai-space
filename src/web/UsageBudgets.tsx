@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { dateTime, getJson, type MachineCell, relTime, sendJson, untilTime } from "./api.ts";
+import { getJson, type MachineCell, sendJson } from "./api.ts";
 import { failureText } from "./call-trace.ts";
 import { type Lang, useLang } from "./i18n.ts";
 import { Notice } from "./States.tsx";
 import { pollWhileVisible } from "./poll.ts";
-import { browserZone } from "./format.ts";
-import { fmtCost, fmtTokens, parseTokens } from "./usage-format.ts";
+import { browserZone, dateTime, fmtTokens, relTime, untilTime } from "./format.ts";
+import { fmtCost, parseTokens } from "./usage-format.ts";
 
 // Two sections at the top of Model usage (docs/model.md#budgets, docs/model-machines.md#status):
 // - Daily budgets: each budget with what its day has used, set, changed and removed here. The

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { type CapabilityApp, type DeliveryInfo, type EventInfo, dateTime, getJson, relTime } from "./api.ts";
+import { type CapabilityApp, type DeliveryInfo, type EventInfo, getJson } from "./api.ts";
+import { dateTime, relTime } from "./format.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { EmptyState, Loading, Notice } from "./States.tsx";
 import { pollWhileVisible } from "./poll.ts";

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { COUNT_ORDER, foldTurn, formatDuration, formatTokens, turnChanges, turnCounts, turnDuration, type DevTurn, type TurnCounts } from "../develop-turns.ts";
+import { COUNT_ORDER, foldTurn, formatDuration, turnChanges, turnCounts, turnDuration, type DevTurn, type TurnCounts } from "../develop-turns.ts";
+import { fmtTokensShort } from "../format.ts";
 import { useLang } from "../i18n.ts";
 import type { Key } from "../messages.ts";
 import type { Answer } from "./ApprovalCard.tsx";
@@ -126,7 +127,7 @@ export function TurnFooter({ turn }: { turn: DevTurn }) {
   const bits: string[] = [];
   if (ms !== undefined) bits.push(formatDuration(ms, lang));
   if (turn.model) bits.push(turn.model);
-  if (turn.usage) bits.push(t("develop.t.tokens", { in: formatTokens(turn.usage.input + turn.usage.cacheRead + turn.usage.cacheWrite), out: formatTokens(turn.usage.output) }));
+  if (turn.usage) bits.push(t("develop.t.tokens", { in: fmtTokensShort(turn.usage.input + turn.usage.cacheRead + turn.usage.cacheWrite), out: fmtTokensShort(turn.usage.output) }));
   if (turn.costUsd !== undefined) bits.push(`$${turn.costUsd < 0.01 ? turn.costUsd.toFixed(4) : turn.costUsd.toFixed(2)}`);
   if (!bits.length) return null;
   return <span className="develop-footer">{bits.join(" · ")}</span>;
