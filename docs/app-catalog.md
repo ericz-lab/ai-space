@@ -1,7 +1,7 @@
 # The app catalog
 
-Status: implemented in the Space (`src/space/packages/app-catalog.ts`, `release.ts`,
-`publishers.ts`, `catalog-sources.ts`; `space app catalog|install|upgrade|release|keygen`; the
+Status: implemented in the Space (`src/space/packages/app-catalog.ts`, `app-catalog-format.ts`,
+`release.ts`, `publishers.ts`, `catalog-sources.ts`; `space app catalog|install|upgrade|release|keygen`; the
 panel's App Store tile and the home screen's first-use card). The catalog itself is the
 [ai-space-apps](https://github.com/ericz-lab/ai-space-apps) repository. Which ai-space apps are in it
 and released is tracked there, not here.

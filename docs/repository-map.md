@@ -520,7 +520,7 @@ Application packages:
 - `lifecycle.ts` (journaled upgrades, retained code rollback and data-preserving removal)
 - `panel.ts` (browser management and local/remote catalogues) with `catalogue.ts` (another Space's catalogue of shared apps read and checked, the peer scopes it grants, a package's icon as it travels)
 - `release.ts` (a source checkout's `build:` run in a scratch copy and packed into the bundle and source packages)
-- `app-catalog.ts` (the app catalog: reading `catalog.json`, package and source installs and upgrades, owner-confirmed publishers, `/api/app-catalog/*`)
+- `app-catalog.ts` (the app catalog: fetching and caching `catalog.json`, package and source installs and upgrades, owner-confirmed publishers, `/api/app-catalog/*`) with `app-catalog-format.ts` (the `catalog.json` and `downloads.json` documents: their types and strict checks; pure)
 - `studio.ts` (apps made and changed inside ai-space, docs/app-studio.md: a source in `<workspace>/app-src/<app>/` from the package template, packed and installed or upgraded through the package installer and lifecycle, `/api/studio/*`; `src/cli/app-studio.ts` is `space app create` and `space app build`)
 - `source-copy.ts` (the editable copy of an installed app's source in `app-src/`, its record of what was copied, and what a new release may replace)
 - `catalog-sources.ts` (`SPACE_APP_CATALOG`)
