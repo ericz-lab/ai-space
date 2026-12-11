@@ -10,7 +10,8 @@ import { TeamStore } from "../team/store.ts";
 import { captureHandler, createOrdersRoutes } from "./api.ts";
 import { topicReplyPort } from "./inbox.ts";
 import { directorSystemPrompt, engineerSystemPrompt, turnMessage } from "./prompt.ts";
-import { DIRECTOR_ID, OrdersService } from "./service.ts";
+import { DIRECTOR_AGENT } from "../agents/builtin.ts";
+import { OrdersService } from "./service.ts";
 import { fallbackTitle, parseDecision, sortPrompt } from "./sort.ts";
 import { lastWords, parseStatus, statusLine, stripStatus } from "./status.ts";
 import { OrdersStore } from "./store.ts";
@@ -70,7 +71,7 @@ function harness(opts: { decide?: (prompt: string) => Promise<string | undefined
     bodies.push(body);
     expect(req.params).toEqual({ app: "space", agent: "director" });
     try {
-      const run = runs.start({ agent: DIRECTOR_ID, runtime, turn: { message: String(body.message), images: (body.images as never) ?? [], sessionId: body.sessionId as string | undefined, permissionMode: body.permissionMode as string | undefined, interactive: body.interactive === true, cwd: "/" } });
+      const run = runs.start({ agent: DIRECTOR_AGENT, runtime, turn: { message: String(body.message), images: (body.images as never) ?? [], sessionId: body.sessionId as string | undefined, permissionMode: body.permissionMode as string | undefined, interactive: body.interactive === true, cwd: "/" } });
       return new Response("data: {}\n\n", { headers: { "x-run-id": run.id } });
     } catch (e) {
       if (e instanceof RunBusyError) return Response.json({ ok: false, error: e.message }, { status: 409 });
@@ -393,7 +394,7 @@ describe("director turns", () => {
     expect(h.store.topic(1)!.state).toBe("needs-you");
     // The person answers in the chat: the topic follows that turn.
     const person = scripted();
-    const chatRun = h.runs.start({ agent: DIRECTOR_ID, runtime: person.runtime, turn: { message: "from the chat", sessionId: "sid-p", cwd: "/" } });
+    const chatRun = h.runs.start({ agent: DIRECTOR_AGENT, runtime: person.runtime, turn: { message: "from the chat", sessionId: "sid-p", cwd: "/" } });
     expect(h.store.topic(1)!.runId).toBe(chatRun.id);
     person.turns[0]!.end(`ok\n${statusLine("done")}`, "sid-p");
     await h.service.idle();
@@ -406,7 +407,7 @@ describe("director turns", () => {
       if (!raced) {
         raced = true;
         h.service.stop(); // not adopted by the watch: only the busy answer tells
-        h.runs.start({ agent: DIRECTOR_ID, runtime: person.runtime, turn: { message: "raced", sessionId: "sid-p", cwd: "/" } });
+        h.runs.start({ agent: DIRECTOR_AGENT, runtime: person.runtime, turn: { message: "raced", sessionId: "sid-p", cwd: "/" } });
       }
       return chat(r);
     };

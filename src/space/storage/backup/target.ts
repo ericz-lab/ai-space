@@ -2,6 +2,7 @@ import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { S3Client } from "bun";
+import { expandHome } from "../../host-fs.ts";
 import type { S3Config } from "../types.ts";
 
 const WINDOWS = process.platform === "win32";
@@ -35,7 +36,7 @@ export function parseTargetUrl(url: string): { kind: "file"; dir: string } | { k
   if (file) {
     // On Windows the path of file:///C:/backups/ is C:/backups/, without the slash before the drive.
     const path = WINDOWS ? file[1]!.replace(/^\/(?=[A-Za-z]:)/, "") : file[1]!;
-    return { kind: "file", dir: resolve(path.replace(/^~(?=$|\/)/, process.env.HOME ?? homedir())) };
+    return { kind: "file", dir: resolve(expandHome(path, process.env.HOME ?? homedir())) };
   }
   const s3 = /^s3:\/\/([^/]+)\/?(.*)$/.exec(u);
   if (s3) {

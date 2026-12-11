@@ -122,6 +122,7 @@ export function createUsageRoutes(opts: UsageApiOptions): Routes {
   };
 }
 
+// Not http.ts: application/json without a charset or no-store, as these answers have always been; moving would change their headers.
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }

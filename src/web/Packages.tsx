@@ -5,6 +5,7 @@ import { useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
 import { requestId } from "./request-id.ts";
 import { Loading } from "./States.tsx";
+import { stored } from "./storage.ts";
 import { useConfirm } from "./Window.tsx";
 
 type Runtime = { state: string; kind: string; mode?: string; declaredMode?: string; unit?: string; pid?: number; startedAt?: string; error?: string };
@@ -44,12 +45,13 @@ export default function Packages({ onChange }: { onChange?: () => void }) {
   const [direction, setDirection] = useState("outgoing"), [remote, setRemote] = useState(""), [endpoint, setEndpoint] = useState(""), [credential, setCredential] = useState("");
   const [invite, setInvite] = useState("");
   const [pending, setPending] = useState<{ id: string; upgrade: boolean } | null>(() => {
-    try { return JSON.parse(localStorage.getItem("package-operation") ?? "null"); } catch { return null; }
+    const saved = stored.getJson("package-operation");
+    return saved && typeof saved === "object" ? (saved as { id: string; upgrade: boolean }) : null;
   });
   const [progress, setProgress] = useState("");
   const remember = (operation: { id: string; upgrade: boolean } | null) => {
     setPending(operation);
-    if (operation) localStorage.setItem("package-operation", JSON.stringify(operation)); else localStorage.removeItem("package-operation");
+    if (operation) stored.setJson("package-operation", operation); else stored.remove("package-operation");
   };
   const load = useCallback(async () => {
     const [catalogue, peers, packages] = await Promise.all([

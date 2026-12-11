@@ -1,6 +1,6 @@
 import { type CSSProperties, Fragment, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { fmtDuration, relTime } from "./api.ts";
 import { useCopied } from "./clipboard.ts";
+import { fmtDuration, relTime } from "./format.ts";
 import { Icon, type IconName, OsGlyph } from "./desktop-icons.tsx";
 import type { PlayerInfo } from "./desktop-player.ts";
 import {

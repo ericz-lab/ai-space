@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
-import { replaceFileSync } from "../host-fs.ts";
+import { readFileSync, statSync } from "node:fs";
+import { writeFileAtomicSync } from "../host-fs.ts";
 import { ENV_PREFIX, nameToEnv } from "./config.ts";
 import type { PeerHub } from "./hub.ts";
 
@@ -203,9 +203,7 @@ export function editEnvFile(path: string, edit: (text: string) => string, opts: 
   }
   const next = edit(text);
   if (next === text) return;
-  const tmp = `${path}.edit-${process.pid}`;
-  writeFileSync(tmp, next, { mode });
-  replaceFileSync(tmp, path);
+  writeFileAtomicSync(path, next, { mode });
 }
 
 /** The peer's own `.env` keys: `SPACE_PEER_<NAME>` and its `_TOKEN`, `_HEADERS`, `_REFRESH`. */

@@ -42,7 +42,7 @@ Surfaces seen while writing these cards, with their main file, for a later pass:
 
 - Home screen, screens and dock: `src/web/App.tsx`, `src/web/ScreenNav.tsx`, `src/web/screens.ts` (← →, Escape, `#screen=`, swipe).
 - Library and add mode: `src/web/Library.tsx`.
-- Command box (omnibox), actions and voice input: `src/web/Omnibox.tsx`, `src/web/omnibox.ts`, `src/web/ActionRunner.tsx` (Cmd/Ctrl+K).
+- Command box (omnibox), actions and voice input: `src/web/Omnibox.tsx`, `src/space/shortcuts/ranking.ts`, `src/web/ActionRunner.tsx` (Cmd/Ctrl+K).
 - Shortcuts window: `src/web/Shortcuts.tsx`.
 - Inbox: `src/web/Inbox.tsx` (`#inbox`).
 - Terminal: `src/web/Terminal.tsx`, `src/web/TerminalKeyRow.tsx` (`#terminal`; off unless `SPACE_TERMINAL_ENABLED=1`).

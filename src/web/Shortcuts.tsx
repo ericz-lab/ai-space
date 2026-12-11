@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import ActionRunner, { RunCard } from "./ActionRunner.tsx";
-import { getJson, relTime, sendJson } from "./api.ts";
+import { getJson, sendJson } from "./api.ts";
+import { relTime } from "./format.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { type Action, type Intent, type RunView, actionKey, actionText, browserZone, intentToRun, runParam } from "./shortcuts.ts";
 import { usePage } from "./page-context.ts";

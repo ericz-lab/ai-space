@@ -11,6 +11,7 @@ import { cleanPick, pickLabel } from "../../space/develop/preview-rules.ts";
 import type { PreviewView } from "../../space/develop/preview.ts";
 import { addPick, offerImages, setConsoleNote, setPicks, usePicks } from "./picks.ts";
 import { hostCall, hostTell, useNativeEvents, usePlacement } from "./preview-native.ts";
+import { stored } from "../storage.ts";
 
 /**
  * The Preview tab inside the desktop client (docs/develop.md#preview,
@@ -44,12 +45,8 @@ const REASON_KEY: Record<string, Key> = {
 };
 
 function storedSize(): Size {
-  try {
-    const s = localStorage.getItem(SIZE_KEY);
-    return s === "phone" || s === "tablet" || s === "full" ? s : "full";
-  } catch {
-    return "full";
-  }
+  const s = stored.get(SIZE_KEY);
+  return s === "phone" || s === "tablet" || s === "full" ? s : "full";
 }
 
 const shotFile = (s: NativeShot): File => {
@@ -219,11 +216,7 @@ export default function NativePreview({ session }: PanelProps) {
   }
   const pickSize = (s: Size) => {
     setSize(s);
-    try {
-      localStorage.setItem(SIZE_KEY, s);
-    } catch {
-      /* private mode */
-    }
+    stored.set(SIZE_KEY, s);
   };
 
   const app = info?.app;

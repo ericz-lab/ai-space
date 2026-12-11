@@ -1,6 +1,7 @@
 import type { ChatStep } from "../chat-steps.ts";
 import { NoticeStep } from "../ChatToolRow.tsx";
-import { formatTokens, toolKind, type DevStep, type ToolStep } from "../develop-turns.ts";
+import { toolKind, type DevStep, type ToolStep } from "../develop-turns.ts";
+import { fmtTokensShort } from "../format.ts";
 import { useLang } from "../i18n.ts";
 import AgentTool from "./AgentTool.tsx";
 import ApprovalCard, { type Answer } from "./ApprovalCard.tsx";
@@ -44,7 +45,7 @@ export function CompactDivider({ step }: { step: Extract<DevStep, { kind: "compa
     <div className="develop-compact" role="separator" aria-label={t("develop.t.compacted")}>
       <span>
         {t(step.trigger === "manual" ? "develop.t.compactedAsked" : "develop.t.compacted")}
-        {step.preTokens !== undefined && ` · ${t("develop.t.compactedFrom", { n: formatTokens(step.preTokens) })}`}
+        {step.preTokens !== undefined && ` · ${t("develop.t.compactedFrom", { n: fmtTokensShort(step.preTokens) })}`}
       </span>
     </div>
   );

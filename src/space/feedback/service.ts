@@ -2,6 +2,7 @@ import { clientOf, clientLabel } from "./client.ts";
 import { parseContext, parseImages, redact } from "./context.ts";
 import { type FixResult, type FixTarget, fixMessage, parseResult, todoPlan, todoTitle } from "./prompt.ts";
 import { join } from "node:path";
+import { FIXER_AGENT } from "../agents/builtin.ts";
 import { FixStartError, type FixOrders } from "./orders.ts";
 import { FeedbackStore, recentView } from "./store.ts";
 import type { TodoSink } from "./todo.ts";
@@ -432,7 +433,7 @@ export class FeedbackService {
   private fixerLine(r: FeedbackRow, s = this.settings()): string {
     const machine = this.machineOf(r, s);
     const model = this.modelOf(r, s);
-    return `Fix Engineer: space/ui-fixer${machine ? ` on ${machine}` : ""}${model ? ` (${model})` : ""}.`;
+    return `Fix Engineer: ${FIXER_AGENT}${machine ? ` on ${machine}` : ""}${model ? ` (${model})` : ""}.`;
   }
 
   /** The default the button shows: Settings' machine while it is still a peer, else this one. */

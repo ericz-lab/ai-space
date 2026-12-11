@@ -5,8 +5,6 @@
  * session's directory is not the agent's own (the chat route takes it from the session row).
  */
 
-export const DEVELOPER_AGENT = "developer";
-
 /** The Developer's standing instructions for a turn in `cwd`. */
 export function developerSystemPrompt(cwd: string): string {
   return [

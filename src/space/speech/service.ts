@@ -1,6 +1,7 @@
 import type { GatewayLink } from "../gateway/types.ts";
 import { classifyFailure, type Failure, REST_KINDS } from "../model/failure.ts";
 import { RuntimeHealth } from "../model/health.ts";
+import { SPACE_APP } from "../space-app.ts";
 import { MinimaxAdapter } from "./minimax.ts";
 import { OpenAiAdapter } from "./openai.ts";
 import type { SpeechStore, SpeechUsage, SpeechWindow } from "./store.ts";
@@ -150,7 +151,7 @@ export class SpeechService {
     if (!first) throw new SpeechError(503, config.providers.length ? `no ${role} provider: set speech.default.${role} in providers.yaml` : `no speech provider is set up on this space: add one in Settings → Gateway → Speech, or in providers.yaml`, undefined, "no_provider");
     if (!this.adapters.has(first)) throw new SpeechError(404, `no speech provider named ${first}`, undefined, "no_provider");
     const names = pinned ? [first] : [first, ...(config.fallback[role] ?? []).filter((n) => n !== first)];
-    const localOnly = caller.app !== "space" && Boolean(this.opts.localOnly?.(caller.app));
+    const localOnly = caller.app !== SPACE_APP && Boolean(this.opts.localOnly?.(caller.app));
     const trace: CandidateTrace[] = [];
     const ready: Candidate<T>[] = [];
     const later: Candidate<T>[] = [];

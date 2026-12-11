@@ -4,11 +4,13 @@ import type { PeerHub } from "./hub.ts";
 import { peerId } from "./merge.ts";
 import { RenameError, type PeerRenamed, type RenameCounts } from "./rename.ts";
 import { sameOrigin } from "../auth.ts";
+import { SPACE_APP } from "../space-app.ts";
 import { bridgeTo, wantsWebSocket } from "../terminal/api.ts";
 import { EMBED_HEADERS } from "../panel/widgets.ts";
 import { upgradeToChannelSocket } from "../packages/gateway.ts";
 import type { WsData } from "../terminal/service.ts";
 import { bodyFields } from "../decode.ts";
+import { error, json } from "../http.ts";
 
 /**
  * The hub side of peers, shaped as a Bun.serve `routes` table.
@@ -161,7 +163,7 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
       if (opts.callerApp) {
         const caller = await opts.callerApp(req);
         const target = req.params.app;
-        const granted = !!caller && !!target && target !== "space" && !!opts.agentCallers?.includes(caller);
+        const granted = !!caller && !!target && target !== SPACE_APP && !!opts.agentCallers?.includes(caller);
         if (caller !== null && !granted) return error(403, "an app may reach a peer's agents only when the operator lists it in SPACE_AGENT_CALLERS");
       }
       return proxy(timeoutMs)(req, server);
@@ -380,12 +382,4 @@ function relayed(res: Response): Response {
     },
   });
   return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

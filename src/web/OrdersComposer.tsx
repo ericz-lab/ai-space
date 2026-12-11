@@ -7,6 +7,7 @@ import { reasonKey } from "./model-choices.tsx";
 import { Avatar, type MenuItem, PillMenu } from "./OrdersBits.tsx";
 import { GoalForm, emptyDraft } from "./OrdersGoal.tsx";
 import { type GoalDraft, draftBody } from "./orders-goal.ts";
+import { EFFORT_KEY, PERM_KEY } from "./run-options.ts";
 import { EFFORTS, type LeadView, type OrderView, type Permission, type SlashCommand, atMatches, atQuery, nameIn, sendWhen, slashMatches, slashQuery, slashWithText } from "./orders-rules.ts";
 import { requestId } from "./request-id.ts";
 
@@ -68,8 +69,6 @@ const SLASH_KEY: Record<SlashCommand, Key> = {
   new: "orders.cmd.new", plan: "orders.cmd.plan", model: "orders.cmd.model", effort: "orders.cmd.effort", to: "orders.cmd.to", stop: "orders.cmd.stop", queue: "orders.cmd.queue",
   schedule: "orders.cmd.schedule", rename: "orders.cmd.rename", archive: "orders.cmd.archive", done: "orders.cmd.done", board: "orders.cmd.board", settings: "orders.cmd.settings", help: "orders.cmd.help",
 };
-const EFFORT_KEY: Record<string, Key> = { low: "orders.effort.low", medium: "orders.effort.medium", high: "orders.effort.high", xhigh: "orders.effort.xhigh", max: "orders.effort.max" };
-const PERM_KEY: Record<Permission, Key> = { ask: "orders.perm.ask", edit: "orders.perm.edit", full: "orders.perm.full" };
 const PERM_HINT: Record<Permission, Key> = { ask: "orders.permAsk", edit: "orders.permEdit", full: "orders.perm.fullHint" };
 
 export type ComposerProps = {

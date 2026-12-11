@@ -5,6 +5,7 @@ import { type GroupMember, type GroupMessage, PERSON, SPACE_SPEAKER } from "./gr
 import { endsWithQuestion, lastWords, stripStatus } from "./status.ts";
 import type { OrdersStore } from "./store.ts";
 import { MAX_ORDER_TEXT, MAX_SUMMARY, MAX_TITLE, OrdersError, type Topic, type TopicState } from "./types.ts";
+import type { Handler as ChatHandler } from "../http.ts";
 
 /**
  * Groups in Orders (docs/orders.md#groups): the person chats with several team members at once.
@@ -138,8 +139,6 @@ export function groupTurnMessage(x: { title: string; me: { role: string; name: s
 }
 
 // ---------------------------------------------------------------- the service
-
-type ChatHandler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 
 export type GroupServiceOptions = {
   store: OrdersStore;

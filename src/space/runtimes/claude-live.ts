@@ -73,7 +73,7 @@ export function addDirArgs(t: Pick<ChatTurn, "addDirs" | "allowedTools">): strin
 }
 
 /** A user message line for the CLI's stdin. */
-// ---- slash commands (Develop composer, docs/develop.md#composer) ----
+// Slash commands (Develop composer, docs/develop.md#composer)
 
 /** A slash command or skill the CLI reported in its `initialize` answer: its name, one line about it, the argument it takes. */
 export type RuntimeCommand = { name: string; description: string; argumentHint: string };
@@ -102,8 +102,6 @@ export function reportedCommands(response: unknown): RuntimeCommand[] | null {
 
 /** The event a turn carries with the commands: `{"type":"commands","commands":[…]}`. */
 export const commandsLine = (commands: RuntimeCommand[]) => JSON.stringify({ type: "commands", commands });
-
-// ---- end slash commands ----
 
 export function claudeUserLine(input: SteerInput): string {
   const content = input.images?.length

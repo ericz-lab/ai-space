@@ -1,10 +1,11 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BlockAction, BlockText, Format, GaugeBlock, MetricBlock, ProgressBlock, Tank, TanksBlock, Tone, TrendBlock, WidgetBlock } from "../space/panel/blocks.ts";
-import { relTime } from "./api.ts";
+import { relTime } from "./format.ts";
 import { useDirectHref } from "./direct.ts";
 import { LOCALE, type Lang, useLang } from "./i18n.ts";
 import { useCopied } from "./clipboard.ts";
-import { type Change, nearestIndex, pagesOf, swipePage } from "./widget-interact.ts";
+import { reducedMotion } from "./motion.ts";
+import { type Change, nearestIndex, pagesOf, swipePage } from "./widget-rules.ts";
 import { rowsThatFit } from "./widget-layout.ts";
 
 // A widget's blocks as a state card (docs/app-spec.md#blocks-a-state-card-instead-of-a-list): the
@@ -31,8 +32,6 @@ const INERT: BlockCtx = { live: false, acts: false, actLive: false, busy: null, 
 
 /** A value that changed since the last payload: flashes once (`n` restarts it). */
 export type Flash = { n: number; marks: (Change | undefined)[] };
-
-const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** A number counting up from 0 over about 600 ms when the block first mounts; later values show at once. */
 function useCountUp(target: number | null): number | null {

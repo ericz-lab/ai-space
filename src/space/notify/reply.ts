@@ -1,4 +1,5 @@
 import { type Decoder, array, decode, fail, fields, int, lenient, object, optional, string } from "../decode.ts";
+import { SPACE_APP } from "../space-app.ts";
 import { SESSION_ID_RE } from "../runtimes/transcripts.ts";
 import { APPROVAL_DECISIONS, APPROVAL_SCOPES, type ApprovalDecision, type ApprovalScope, type QuestionAnswers } from "../runtimes/types.ts";
 
@@ -42,7 +43,7 @@ export type PendingRequest = {
   questions?: PendingQuestion[];
   /** Who asks, when it is not the target's own agent (a delegate: "Engineer"). */
   who?: string;
-  /** develop/fix-ui: how far an allow may reach besides once (`session`: "Allow for this session"), when the request offers it and the target takes it. */
+  /** How far an allow may reach besides once (`session`: "Allow for this session"), when the request offers it and the target takes it. */
   scopes?: ApprovalScope[];
 };
 
@@ -70,7 +71,7 @@ export type ReplyPort = {
   /** Answer a request of `view(target).waiting`; false when it no longer waits. `scope` only where `scoped`. */
   answer(target: ReplyTarget, run: string, request: string, decision: ApprovalDecision, answers?: QuestionAnswers, scope?: ApprovalScope): Promise<boolean>;
   /**
-   * develop/fix-ui: the port passes an approval's scope on (a chat session's, a Develop session's run).
+   * The port passes an approval's scope on (a chat session's, a Develop session's run).
    * Without it the thread offers Allow and Deny only, and a scope sent to it is refused.
    */
   scoped?: boolean;
@@ -90,7 +91,7 @@ export function parseReplyTarget(raw: unknown, app: string): ReplyTarget {
   if (has("topic") && (has("agent") || has("session"))) fail("reply", "names either a topic or an agent's session, not both");
   if (has("develop")) {
     if (has("topic") || has("agent") || has("session")) fail("reply", "names a Develop session alone");
-    if (app !== "space") fail("reply.develop", "is for ai-space's own notifications");
+    if (app !== SPACE_APP) fail("reply.develop", "is for ai-space's own notifications");
     const id = doc.develop;
     if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) fail("reply.develop", "must be a Develop session id");
     return { kind: "develop", session: id };
@@ -102,7 +103,7 @@ export function parseReplyTarget(raw: unknown, app: string): ReplyTarget {
   }
   const agent = typeof doc.agent === "string" ? doc.agent.trim() : "";
   if (!AGENT_ID.test(agent)) fail("reply.agent", 'must be "<app>/<agent>"');
-  if (app !== "space" && agent.slice(0, agent.indexOf("/")) !== app) fail("reply.agent", `must be one of ${app}'s own agents`);
+  if (app !== SPACE_APP && agent.slice(0, agent.indexOf("/")) !== app) fail("reply.agent", `must be one of ${app}'s own agents`);
   const session = typeof doc.session === "string" ? doc.session.trim() : "";
   if (!SESSION_ID_RE.test(session)) fail("reply.session", "must be a session id");
   return { kind: "session", agent, session };
@@ -174,7 +175,7 @@ export function readActions(json: string | null | undefined): NotifyAction[] | u
 export function parseAnswer(body: Record<string, unknown>): { decision: ApprovalDecision; answers?: QuestionAnswers; scope?: ApprovalScope } {
   const decision = body.decision;
   if (!(APPROVAL_DECISIONS as readonly unknown[]).includes(decision)) fail("decision", `must be one of ${APPROVAL_DECISIONS.join(", ")}`);
-  // develop/fix-ui: "Allow for this session", with allow only, as the agents' approval route takes it.
+  // "Allow for this session", with allow only, as the agents' approval route takes it.
   if (body.scope !== undefined && body.scope !== null) {
     if (decision !== "allow" || !(APPROVAL_SCOPES as readonly unknown[]).includes(body.scope)) fail("scope", `must be one of ${APPROVAL_SCOPES.join(", ")}, with allow`);
     return { decision: "allow", scope: body.scope as ApprovalScope };
@@ -199,7 +200,7 @@ const requestLine = object({
   tool: text0,
   title: text0,
   detail: text0,
-  // develop/fix-ui: the scopes the runtime's request offers; anything unknown dropped.
+  // The scopes the runtime's request offers; anything unknown dropped.
   scopes: optional(lenient(array(string))),
   questions: optional(
     lenient(
