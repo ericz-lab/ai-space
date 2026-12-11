@@ -3,7 +3,7 @@
  * take the panel language (docs/i18n.md) and read their words from messages.ts; English is the
  * default so scripts and tests need not pass one.
  */
-import type { Schedule } from "./api.ts";
+import type { Schedule } from "../space/scheduler/types.ts";
 import { LOCALE, type Lang, translate } from "./messages.ts";
 
 // ---------------------------------------------------------------- zone

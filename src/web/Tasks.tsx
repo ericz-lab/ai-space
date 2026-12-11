@@ -1,7 +1,8 @@
+import type { Run } from "../space/scheduler/types.ts";
 import type { ModelChoice } from "./api.ts";
 import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type AppInfo, type RunInfo, type TaskInfo, getJson, isImgIcon, loadPeer, peerApi, sendJson } from "./api.ts";
+import { type AppInfo, type TaskInfo, getJson, isImgIcon, loadPeer, peerApi, sendJson } from "./api.ts";
 import { dateTime, fmtDuration, relTime, scheduleText, untilTime } from "./format.ts";
 import { type Key, type Lang, localized, useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
@@ -66,17 +67,17 @@ function rowStatus(t: TaskInfo): { cls: string; key: Key; n?: number } {
   }
 }
 
-const RUN_STATUS: Record<RunInfo["status"], Key> = { ok: "status.ok", error: "tasks.error", skipped: "tasks.skipped" };
+const RUN_STATUS: Record<Run["status"], Key> = { ok: "status.ok", error: "tasks.error", skipped: "tasks.skipped" };
 
 function Runs({ taskId, peer }: { taskId: string; peer?: string }) {
   const { lang, t } = useLang();
-  const [runs, setRuns] = useState<RunInfo[] | null>(null);
+  const [runs, setRuns] = useState<Run[] | null>(null);
   const [err, setErr] = useState("");
   const [tries, setTries] = useState(0);
   useEffect(() => {
     setRuns(null);
     setErr("");
-    getJson<{ runs: RunInfo[] }>(runsPath(taskId, peer))
+    getJson<{ runs: Run[] }>(runsPath(taskId, peer))
       .then((d) => setRuns(d.runs || []))
       .catch((e) => setErr(String((e as Error).message || e)));
   }, [taskId, peer, tries]);

@@ -1,3 +1,11 @@
+import type { RuntimeFeatures } from "../space/develop/api.ts";
+import type { CliUnavailable, CliView } from "../space/develop/cli.ts";
+import type { FileHit, FileSearch } from "../space/develop/files-search.ts";
+import type { ProjectSkill } from "../space/develop/commands.ts";
+import type { DirListing } from "../space/develop/paths.ts";
+import type { ProjectView, SessionState, SessionView } from "../space/develop/service.ts";
+import type { LimitView, StatusSummary } from "../space/develop/status.ts";
+import type { NotifySetting, Permission } from "../space/develop/store.ts";
 import type { ChatImage } from "./chat-images.ts";
 import { getJson, sendJson } from "./api.ts";
 import { agentPath } from "./run-follow.ts";
@@ -5,81 +13,19 @@ import { agentPath } from "./run-follow.ts";
 /**
  * The Develop page's reads and writes (docs/develop.md#routes): its own routes under
  * `/api/develop/*`, and the Developer's chat routes, where a turn names its Develop session
- * (`develop`) and the Space takes the directory from it. Types mirror the server's views
- * (src/space/develop/service.ts), kept here so the page's bundle does not import the server.
+ * (`develop`) and the Space takes the directory from it. The views' types come from the server
+ * (src/space/develop/) as type-only imports, so the page's bundle carries none of its code.
  */
 
-export type SessionState = "working" | "needs-you" | "done" | "failed" | "idle";
-export type Permission = "ask" | "edit" | "plan" | "full";
+export type { CliUnavailable, CliView, DirListing, FileHit, LimitView, NotifySetting, Permission, ProjectView, RuntimeFeatures, SessionState, SessionView, StatusSummary };
 export const PERMISSIONS: Permission[] = ["ask", "edit", "plan", "full"];
 
-export type ProjectView = { id: number; path: string; name: string; pinned: boolean; createdAt: string; missing: boolean; sessions: number };
-
-export type SessionView = {
-  id: number;
-  projectId: number;
-  projectName: string;
-  cwd: string;
-  kind: "checkout" | "worktree";
-  worktreeId: number | null;
-  branch: string | null;
-  sid: string | null;
-  title: string;
-  runtime: string | null;
-  model: string | null;
-  permission: Permission;
-  effort: string | null;
-  state: SessionState;
-  runId: string | null;
-  pinned: boolean;
-  archived: boolean;
-  unread: boolean;
-  missing: boolean;
-  createdAt: string;
-  lastActiveAt: string;
-  /** Made as a copy of another session: the conversation its first turn forks, until it has its own. */
-  forkOf?: string | null;
-  // Usage and status (docs/develop.md#usage-and-status)
-  /** The running totals over the session's turns; null before its first turn ended. */
-  usage: SessionUsage | null;
-  /** Why it cannot go on now: the Space's budget refused its turn, or a limit stopped its last one. */
-  notice: SessionNotice | null;
-  // Chat or CLI (docs/develop.md#chat-or-cli)
-  cli?: CliView;
-};
-
-// Chat or CLI (docs/develop.md#chat-or-cli): mirrors src/space/develop/cli.ts
-export type CliUnavailable = "terminal-off" | "no-resume" | "windows" | "no-runtime";
-/** Open now, since when, the runtime, why it cannot open, and the stretches spent there (`to` null while open). */
-export type CliView = { open: boolean; since: string | null; runtime: string | null; unavailable: CliUnavailable | null; stretches: { from: string; to: string | null }[] };
+// Chat or CLI (docs/develop.md#chat-or-cli)
 /** Back to chat: the CLI ends and the chat catches up before this answers. */
 export const closeCli = (id: number) => sendJson<{ session: SessionView }>("POST", `/api/develop/sessions/${id}/cli/close`);
 
-// Usage and status (docs/develop.md#usage-and-status): mirrors src/space/develop/store.ts and status.ts
+// Usage and status (docs/develop.md#usage-and-status)
 
-/**
- * A session's totals: the four token kinds, the cost (reported, else at list price; `unpriced` turns
- * had neither), the context after the last turn and the model's window, and the last turn alone.
- * What the composer's ring and the transcript's footer read.
- */
-export type SessionUsage = {
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadTokens: number;
-  cacheWriteTokens: number;
-  costUsd: number | null;
-  unpriced: number;
-  turns: number;
-  contextTokens: number | null;
-  contextWindow: number | null;
-  model: string | null;
-  lastTurn: { tokens: number; costUsd: number | null; durationMs: number; model: string | null } | null;
-};
-export type SessionNotice = { kind: "budget" | "limit"; message: string; resetsAt: string | null; at: string };
-/** A limit window the sidebar's meter shows; `rest` is the runtime resting after a limit it met. */
-export type LimitView = { runtime: string; window: string; status: "allowed" | "warning" | "rejected"; utilization: number | null; resetsAt: string | null; at: string; kind?: string };
-export type StatusSummary = { needsYou: number; working: number; failed: number; done: number };
-export type NotifySetting = "all" | "needs-you" | "off";
 /** A search hit: a session by its title (`seq` null), or a message of its transcript. */
 export type SearchHit = { session: number; title: string; seq: number | null; role: "user" | "ai" | null; snippet: string | null; archived?: boolean };
 
@@ -91,8 +37,6 @@ export const searchSessions = (q: string, archived = false) => getJson<{ hits: S
 export const recreateWorktree = (id: number) => sendJson<{ session: SessionView }>("POST", `/api/develop/sessions/${id}/worktree`);
 /** The page's watch stream; `open` is the session the page shows while it is visible. */
 export const watchUrl = (open: number | null) => `/api/develop/watch${open ? `?open=${open}` : ""}`;
-
-export type DirListing = { path: string; parent: string | null; git: boolean; entries: { name: string; hidden: boolean; git: boolean }[]; truncated: boolean };
 
 /** A transcript message as `GET …/sessions/:sid` answers it. */
 export type HistoryMessage = { role: "user"; text: string; /** Codex: the turn it belongs to. */ turnId?: string } | { role: "ai"; text: string; steps?: import("./chat-steps.ts").HistoryStep[] };
@@ -158,12 +102,7 @@ export async function steerTurn(runId: string, turn: Turn): Promise<void> {
 
 // Composer: `@` files and `/` commands (docs/develop.md#composer)
 
-/** A file or directory of a session's directory, relative to it, as `@` search answers it. */
-export type FileHit = { path: string; dir: boolean };
-export type FileSearch = { files: FileHit[]; source: "git" | "walk"; truncated: boolean };
-/** What a runtime's chat can do (`chatFeatures`), with its kind. */
-export type RuntimeFeatures = { kind: string; plan: boolean; effort: boolean; steer: boolean; fork: boolean };
-export type CommandsView = { skills: import("./develop-commands.ts").ProjectSkill[]; runtimes: Record<string, RuntimeFeatures> };
+export type CommandsView = { skills: ProjectSkill[]; runtimes: Record<string, RuntimeFeatures> };
 
 export const searchFiles = (session: number, q: string) => getJson<FileSearch>(`/api/develop/sessions/${session}/files?q=${encodeURIComponent(q)}`);
 export const loadCommands = (session: number) => getJson<CommandsView>(`/api/develop/sessions/${session}/commands`);
