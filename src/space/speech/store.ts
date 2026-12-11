@@ -1,7 +1,8 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { repriceBasis, type Price } from "../prices/price.ts";
 import type { PriceBasis } from "../runtimes/types.ts";
 import type { SpeechCall, SpeechCallInput, SpeechTotals, SpeechTrace } from "./types.ts";
+import { openSpaceDb } from "../sqlite.ts";
 
 /**
  * The speech ledger (docs/speech.md#ledger): one row per call in ai-space's own database, next to the
@@ -69,8 +70,8 @@ export class SpeechStore {
   readonly db: Database;
 
   constructor(path: string | Database) {
-    this.db = typeof path === "string" ? new Database(path, { create: true }) : path;
-    if (typeof path === "string") this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+    // A database handed in keeps its owner's pragmas.
+    this.db = typeof path === "string" ? openSpaceDb(path) : path;
     this.db.exec(SCHEMA);
     // Added later, nullable (docs/speech.md#ledger): the gateway's answer, to price the call again.
     if (!this.db.query<{ name: string }, []>("PRAGMA table_info(speech_calls)").all().some((c) => c.name === "price_basis")) this.db.exec("ALTER TABLE speech_calls ADD COLUMN price_basis TEXT");

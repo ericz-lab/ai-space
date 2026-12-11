@@ -1,6 +1,7 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { readActions, readTarget } from "./reply.ts";
 import { type Delivery, type DeliveryStatus, type Level, type Notification } from "./types.ts";
+import { openSpaceDb } from "../sqlite.ts";
 
 /**
  * SQLite persistence for notifications and their deliveries, in ai-space's own
@@ -95,10 +96,8 @@ export class NotifyStore {
   }
 
   constructor(path: string) {
-    this.db = new Database(path, { create: true });
-    this.db.exec("PRAGMA journal_mode = WAL");
-    // Several stores share space.db: wait for another connection's write instead of failing at once.
-    this.db.exec("PRAGMA busy_timeout = 5000");
+    // Several stores share space.db: WAL, and a 5 s busy timeout to wait for another connection's write.
+    this.db = openSpaceDb(path);
     this.db.exec(SCHEMA);
     for (const { table, column, ddl } of ADDED_COLUMNS) {
       const cols = this.db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all();

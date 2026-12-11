@@ -1,5 +1,6 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import type { EventInput, Run, RunStatus, RunTrigger, SpaceEvent, Task, TaskState } from "./types.ts";
+import { openSpaceDb } from "../sqlite.ts";
 
 /**
  * SQLite persistence for tasks, their run history and the events apps publish.
@@ -106,11 +107,8 @@ export class Store {
 
   constructor(path: string, opts: StoreOptions = {}) {
     this.eventRetentionMs = Math.max(60_000, opts.eventRetentionMs ?? DEFAULT_EVENT_RETENTION_MS);
-    this.db = new Database(path, { create: true });
-    this.db.exec("PRAGMA journal_mode = WAL");
-    // Several stores share space.db: wait for another connection's write instead of failing at once.
-    this.db.exec("PRAGMA busy_timeout = 5000");
-    this.db.exec("PRAGMA foreign_keys = ON");
+    // Several stores share space.db: WAL, and a 5 s busy timeout to wait for another connection's write.
+    this.db = openSpaceDb(path, { foreignKeys: true });
     this.db.exec(SCHEMA);
     this.migrate();
   }
