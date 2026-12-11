@@ -2,6 +2,7 @@ import { chmod, mkdir, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { localMachine, syncGuide } from "./guide.ts";
+import { DEFAULT_PORT } from "./port.ts";
 import { MANIFEST_FILE } from "./scheduler/manifest.ts";
 
 /**
@@ -59,7 +60,7 @@ const ENV_TEMPLATE = `# ai-space workspace configuration. Loaded on boot; values
 # their space.yaml, so app secrets the scheduler must present go here too.
 
 SPACE_HOST=127.0.0.1
-SPACE_PORT=8700
+SPACE_PORT=${DEFAULT_PORT}
 # Bearer token for mutating API routes. Empty = no check (127.0.0.1 only).
 SPACE_API_TOKEN=
 SPACE_MAX_CONCURRENCY=2

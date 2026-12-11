@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, normalize, resolve, sep } from "node:path";
 import { SPACE_ROOT } from "./config.ts";
 import { userToolDirs } from "./host-tools.ts";
+import { portOf } from "./port.ts";
 import { Launchctl } from "./services/launchd.ts";
 import { type Runner, type ServiceManager, type UnitState, spawnCollect } from "./services/manager.ts";
 import { plistString } from "./services/plist.ts";
@@ -437,17 +438,16 @@ export type ServiceInfo = {
   /** With `source: release`: who installed the program directory (`<prefix>/installed-by`), when one said. */
   installedBy?: InstalledBy;
   workspace: string;
-  /** The port the workspace's `.env` names, else 8700. */
+  /** The port the workspace's `.env` names, else 8700 (`portOf`). */
   port: number;
   logs: string;
 };
 
-/** `SPACE_PORT` of a workspace's `.env`, else 8700: where its service answers. */
+/** `SPACE_PORT` of a workspace's `.env` read by `portOf`: where its service answers. */
 export async function workspacePort(workspace: string): Promise<number> {
   const text = await Bun.file(join(workspace, ".env")).text().catch(() => "");
   const raw = /^SPACE_PORT=(.*)$/m.exec(text)?.[1]?.replace(/["'\s]/g, "") ?? "";
-  const port = Number(raw);
-  return /^\d{1,5}$/.test(raw) && port >= 1 && port <= 65535 ? port : 8700;
+  return portOf({ SPACE_PORT: raw });
 }
 
 /**

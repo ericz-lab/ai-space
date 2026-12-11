@@ -732,6 +732,10 @@ One service per workspace: `start` holds an exclusive lock on `<workspace>/run/s
 
 Links in the workspace on a host that may refuse them: a directory link is a junction on Windows, and a file link Windows refuses (no Developer Mode) becomes a copy its caller keeps current (`CLAUDE.md` in `guide.ts`).
 
+### src/space/port.ts
+
+`SPACE_PORT` read by one rule (docs/install.md): `DEFAULT_PORT` (8700) when unset or blank, `listenPortOf` for the Server (0 to 65535, anything else refused) and `portOf` for every other reader (0 and a malformed value read as 8700). It imports nothing, so the command line and AI Space Desktop take it without the Server.
+
 ### src/space/service.ts
 
 Ai-space's own background service on this machine, the one place that knows the service manager (docs/release.md#the-background-service): the systemd user unit rendered from `deploy/ai-space.service`, the LaunchAgent `ai.space.server` and on Windows the Task Scheduler task `ai-space`, `serviceInstall`/`Start`/`Stop`/`Restart`/`Remove`/`Status` over `services/systemd.ts` and `services/launchd.ts`, the workspace of the installed unit, `serviceInfo` (`space service info --json`: the unit, whether it runs, its root and `source` release/checkout/unknown, read only; AI Space Desktop decides by it what it may manage), and the plan and run of `space uninstall`.

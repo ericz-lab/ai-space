@@ -1,3 +1,4 @@
+import { DEFAULT_PORT } from "../../../../src/space/port.ts";
 import { newerVersion } from "../../../../src/space/version-compare.ts";
 import { parseEnvText } from "./peer.ts";
 
@@ -11,7 +12,7 @@ import { parseEnvText } from "./peer.ts";
  */
 
 /** The port a standard installation listens on (docs/release.md#the-background-service). */
-export const STANDARD_PORT = 8700;
+export const STANDARD_PORT = DEFAULT_PORT;
 
 /** How long the service gets to answer after its installer ended, and how often it is asked. */
 export const START_TIMEOUT_MS = 30_000;

@@ -8,6 +8,7 @@ import { type TerminalConfig, loadTerminalConfig } from "./terminal/index.ts";
 import { type DesktopConfig, loadDesktopConfig } from "./desktop/config.ts";
 import { type RouterConfig, loadRouterConfig } from "./router/index.ts";
 import { catalogSources } from "./packages/catalog-sources.ts";
+import { listenPortOf } from "./port.ts";
 
 /**
  * ai-space configuration: the workspace `.env` (and the process environment)
@@ -140,6 +141,8 @@ export function loadConfig(ws: Workspace, env: Record<string, string | undefined
   const router = loadRouterConfig(env);
   for (const w of router.warnings) console.warn(`[router] ${w}`);
   const supervisor = loadSupervisor(env);
+  const port = listenPortOf(env);
+  if (port === undefined) throw new Error("SPACE_PORT must be an integer from 0 to 65535");
   const packagePort = env.SPACE_PACKAGE_PORT?.trim() ? Number(env.SPACE_PACKAGE_PORT) : undefined;
   if (packagePort !== undefined && (!Number.isInteger(packagePort) || packagePort < 1 || packagePort > 65535)) throw new Error("SPACE_PACKAGE_PORT must be an integer from 1 to 65535");
   return {
@@ -150,7 +153,7 @@ export function loadConfig(ws: Workspace, env: Record<string, string | undefined
     backupMaxAgeMs: Math.max(1, Number(env.SPACE_BACKUP_MAX_AGE_HOURS ?? 48) || 48) * 3600_000,
     backupTimeoutMs: Math.max(1, Number(env.SPACE_BACKUP_TIMEOUT_MIN ?? 30) || 30) * 60_000,
     host: env.SPACE_HOST?.trim() || "127.0.0.1",
-    port: Number(env.SPACE_PORT ?? 8700),
+    port,
     dbPath: resolve(env.SPACE_DB?.trim() || join(ws.data, "space.db")),
     auth: parseAuthMode(env.SPACE_AUTH),
     extraAppDirs: (env.SPACE_APPS ?? "")

@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { SHARED_SKILLS } from "../space/config.ts";
 import { cloneDefaultApps, describeInstalls, installDefaultApps, newPackagePort, newWorkspaceEnv, parseDefaultApps } from "../space/defaults.ts";
+import { portOf } from "../space/port.ts";
 import { RUNTIMES_FILE } from "../space/runtimes/config.ts";
 import { RUNTIME_ENV, type Runtimes, findRuntimes, renderRuntimesYaml } from "../space/runtimes/discover.ts";
 import { loadRouterConfig, renderCaddyfile } from "../space/router/index.ts";
@@ -92,7 +93,7 @@ const init = (installDefaults: boolean) => async (ctx: Ctx, argv: string[]) => {
   const router = loadRouterConfig(env).config;
   const caddyfile = join(ws.run, "Caddyfile");
   if (router.backend === "caddy" && !(await Bun.file(caddyfile).exists())) {
-    await Bun.write(caddyfile, renderCaddyfile([], { port: router.port, socket: join(ws.run, "caddy.sock"), logDir: join(ws.logs, "router"), spacePort: Number(env.SPACE_PORT ?? 8700), fallback: router.fallback }));
+    await Bun.write(caddyfile, renderCaddyfile([], { port: router.port, socket: join(ws.run, "caddy.sock"), logDir: join(ws.logs, "router"), spacePort: portOf(env), fallback: router.fallback }));
     err(`[space] router: wrote ${caddyfile} with no routes yet; the caddy unit can start`);
   }
   err(`[space] workspace ready at ${ws.home}`);
