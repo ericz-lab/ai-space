@@ -3,7 +3,7 @@ import { getJson, sendJson } from "./api.ts";
 import { useDirectHref } from "./direct.ts";
 import { useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
-import { requestId } from "./shortcuts.ts";
+import { requestId } from "./request-id.ts";
 import { Loading } from "./States.tsx";
 import { useConfirm } from "./Window.tsx";
 

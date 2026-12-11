@@ -45,11 +45,6 @@ export function actionText(a: Action, lang: Lang): { title: string; description?
   };
 }
 
-/** A fresh id for one submission; the server answers a repeat with the first run. */
-export function requestId(): string {
-  return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-}
-
 /**
  * The Shortcuts page opened on the action a sentence names (`/?page=shortcuts&run=<text>`): what a
  * client's own command box can open (the retired native desktop clients' did), the Space having read

@@ -3,7 +3,8 @@ import type { BlockAction, BlockText, Format, GaugeBlock, MetricBlock, ProgressB
 import { relTime } from "./api.ts";
 import { useDirectHref } from "./direct.ts";
 import { LOCALE, type Lang, useLang } from "./i18n.ts";
-import { type Change, copyText, nearestIndex, pagesOf, swipePage } from "./widget-interact.ts";
+import { useCopied } from "./clipboard.ts";
+import { type Change, nearestIndex, pagesOf, swipePage } from "./widget-interact.ts";
 import { rowsThatFit } from "./widget-layout.ts";
 
 // A widget's blocks as a state card (docs/app-spec.md#blocks-a-state-card-instead-of-a-list): the
@@ -318,12 +319,8 @@ function ActButton({ a, ctx, lang }: { a: BlockAction; ctx: BlockCtx; lang: Lang
 /** Copies the block's `copy` text and says so in place for 1.5 s. */
 function Copy({ text, live }: { text: string; live: boolean }) {
   const { t } = useLang();
-  const [done, setDone] = useState(false);
-  useEffect(() => {
-    if (!done) return;
-    const h = setTimeout(() => setDone(false), 1500);
-    return () => clearTimeout(h);
-  }, [done]);
+  const { copied, copy } = useCopied(1500);
+  const done = copied !== null;
   const label = done ? t("widget.copied") : t("widget.copy");
   return (
     <button
@@ -334,7 +331,7 @@ function Copy({ text, live }: { text: string; live: boolean }) {
       disabled={!live}
       onClick={(e) => {
         stop(e);
-        void copyText(text).then((ok) => ok && setDone(true));
+        void copy(text);
       }}
     >
       {done ? (
