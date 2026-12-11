@@ -568,8 +568,11 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
 
   Then come this computer's Space's status line (and Start while the client's own Server is
   stopped; [This computer's Space](#settings--this-computers-space)), Quick Chat and Screenshot
-  Order… ([Quick Order](#quick-order)), each with its shortcut, Open, Settings and Quit. The title (macOS) and the
-  tooltip carry the unread count of every Space. While an agent works anywhere, the icon has a dot,
+  Order… ([Quick Order](#quick-order)), each with its shortcut, Open, Settings and Quit. The title (macOS)
+  carries the unread count of the Space on show, the number its Inbox tile has (quiet apps' feeds
+  left out, [notify.md](notify.md#inbox)), so another Space's backlog does not fill the menu bar; the
+  tooltip carries the unread count of every Space. The macOS icon is a template image whose mark
+  fills 16 of its 18 points, the size of the menu bar's other icons. While an agent works anywhere, the icon has a dot,
   drawn on the icon's own pixels (`src/shared/tray-icon.ts`).
 - **Badge.** It shows the unread count of every reachable Space together:
   - the Dock badge on macOS;

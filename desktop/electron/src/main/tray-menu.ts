@@ -2,12 +2,14 @@
  * The tray's menu as data (src/main/tray.ts shows it), for the macOS menu bar and the Windows
  * notification area: each saved Space with its state (Sign In, Offline, "N working"), up to
  * three running turns (each opens its conversation) and up to four unread threads (each opens its
- * link or the Inbox) with the Inbox and its count; then Quick Chat, Open, Settings, Quit. No
+ * link or the Inbox) with the Inbox and its count; then Quick Chat, Open, Settings, Quit. Beside
+ * the macOS icon stands the unread count of the Space on show, as its Inbox tile has it. No
  * Electron here.
  */
 import type { MenuItemConstructorOptions } from "electron";
 import type { Key, Vars } from "../shared/i18n.ts";
 import { type LocalSpaceView, localTrayLine } from "../shared/local-space.ts";
+import { badgeCount, badgeText } from "../shared/live.ts";
 import { totalUnread } from "../shared/notifications.ts";
 import type { Ctx } from "./ctx.ts";
 import type { Space } from "./spaces.ts";
@@ -28,7 +30,11 @@ export type TraySpace = {
 
 export type TrayModel = {
   tooltip: string;
-  /** The text beside the icon in the macOS menu bar: the unread count of every Space, or "". */
+  /**
+   * The text beside the icon in the macOS menu bar: the unread count of the Space on show, the
+   * number its Inbox tile and the bar's Panel tab carry, or "". Each Space's own count is in the
+   * menu and the sum of all in the tooltip, so other Spaces' feeds do not fill the menu bar.
+   */
   title: string;
   /** An agent works on some Space: the icon carries a dot. */
   working: boolean;
@@ -95,7 +101,7 @@ export function trayModel(ctx: { brand: string; i18n: Pick<Ctx["i18n"], "t">; co
   const tip = [ctx.brand, ...(unread ? [t("unread", { n: unread })] : []), ...(working ? [t("agentsWorking", { n: working })] : [])];
   return {
     tooltip: tip.join(" · "),
-    title: unread ? String(unread > 99 ? "99+" : unread) : "",
+    title: badgeText(sel ? shownUnread(ctx.spaces.get(sel.conn.id)) : 0),
     working: working > 0,
     spacesLabel: t("traySpaces"),
     spaces: spaces.map((sp) => traySpace(t, sp, sp.conn.id === sel?.conn.id)),
@@ -107,6 +113,9 @@ export function trayModel(ctx: { brand: string; i18n: Pick<Ctx["i18n"], "t">; co
     quit: t("trayQuit", { brand: ctx.brand }),
   };
 }
+
+/** The unread count of a Space while it answers; 0 while it is offline, signed out or connecting. */
+const shownUnread = (sp: Pick<Space, "monitor"> | undefined) => (sp?.monitor.status.kind === "ready" ? badgeCount(sp.monitor.live) : 0);
 
 /** A line of the menu at most this long, with an ellipsis. */
 export const clip = (s: string, n = 56) => {
