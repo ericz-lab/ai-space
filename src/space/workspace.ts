@@ -2,6 +2,7 @@ import { chmod, mkdir, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { localMachine, syncGuide } from "./guide.ts";
+import { expandHome } from "./host-fs.ts";
 import { DEFAULT_PORT } from "./port.ts";
 import { MANIFEST_FILE } from "./scheduler/manifest.ts";
 
@@ -41,7 +42,7 @@ export const DEFAULT_HOME = join(homedir(), ".ai-space");
 export function resolveHome(env: Record<string, string | undefined> = process.env): string {
   const raw = env.SPACE_HOME?.trim();
   if (!raw) return DEFAULT_HOME;
-  return resolve(raw.replace(/^~(?=$|\/)/, homedir()));
+  return resolve(expandHome(raw, homedir()));
 }
 
 export function workspacePaths(home: string): Workspace {

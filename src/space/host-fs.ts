@@ -95,3 +95,14 @@ export function settleWorkingDirectory(platform: string = process.platform, cwd:
     /* a directory that cannot be resolved is left as it is */
   }
 }
+
+/**
+ * A path with a leading `~` made the home directory: `~` alone, `~/…`, and `~\…` as a Windows user
+ * types it (on every system, so a path typed on one machine reads the same on another). `~name` is
+ * not this user's home and stays as written, as does every path when `home` is empty.
+ */
+export function expandHome(path: string, home: string): string {
+  if (!home || !path.startsWith("~")) return path;
+  if (path === "~") return home;
+  return path[1] === "/" || path[1] === "\\" ? home + path.slice(1) : path;
+}

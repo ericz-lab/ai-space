@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { executableAgrees, renameToAbsent, replaceFileSync, settleWorkingDirectory, syncDirectory } from "./host-fs.ts";
+import { executableAgrees, expandHome, renameToAbsent, replaceFileSync, settleWorkingDirectory, syncDirectory } from "./host-fs.ts";
 
 const dirs: string[] = [];
 const tmp = async () => {
@@ -93,4 +93,17 @@ test("replaceFileSync puts the new file in place of the old one", async () => {
   replaceFileSync(join(dir, "new"), join(dir, "old"));
   expect(await Bun.file(join(dir, "old")).text()).toBe("new");
   expect(await readdir(dir)).toEqual(["old"]);
+});
+
+test("expandHome: ~, ~/ and ~\\ are the home directory; nothing else is", () => {
+  expect(expandHome("~", "/home/u")).toBe("/home/u");
+  expect(expandHome("~/apps", "/home/u")).toBe("/home/u/apps");
+  // Only the Develop page's copy knew the Windows separator.
+  expect(expandHome("~\\apps", "C:\\Users\\u")).toBe("C:\\Users\\u\\apps");
+  // `space worktree` read `~bob` as `<home>bob`.
+  expect(expandHome("~bob/x", "/home/u")).toBe("~bob/x");
+  expect(expandHome("/abs/~/x", "/home/u")).toBe("/abs/~/x");
+  expect(expandHome("rel", "/home/u")).toBe("rel");
+  // The command's copies left the path alone without a HOME; the Server's always had one.
+  expect(expandHome("~/apps", "")).toBe("~/apps");
 });

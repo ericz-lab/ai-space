@@ -8,6 +8,7 @@ import { type TerminalConfig, loadTerminalConfig } from "./terminal/index.ts";
 import { type DesktopConfig, loadDesktopConfig } from "./desktop/config.ts";
 import { type RouterConfig, loadRouterConfig } from "./router/index.ts";
 import { catalogSources } from "./packages/catalog-sources.ts";
+import { expandHome } from "./host-fs.ts";
 import { listenPortOf } from "./port.ts";
 
 /**
@@ -160,7 +161,7 @@ export function loadConfig(ws: Workspace, env: Record<string, string | undefined
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean)
-      .map((p) => resolve(p.replace(/^~(?=$|\/)/, process.env.HOME ?? homedir()))),
+      .map((p) => resolve(expandHome(p, process.env.HOME ?? homedir()))),
     apiToken: env.SPACE_API_TOKEN?.trim() ?? "",
     packageTrustKeys: (env.SPACE_PACKAGE_TRUST_KEYS ?? "").split(",").map((s) => s.trim()).filter(Boolean).map((p) => resolve(ws.home, p)),
     appCatalogs: catalogSources(env.SPACE_APP_CATALOG, ws.home),
