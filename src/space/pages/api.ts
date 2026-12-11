@@ -17,15 +17,11 @@ import { injectOverlay, OVERLAY_JS, OVERLAY_PATH } from "./overlay.ts";
 import { BASE_HEADERS, notFound, resolve, serveFile, serveKindPath } from "./sites.ts";
 import type { Site, Store, Upload, Visibility } from "./store.ts";
 import { isZip, readZip, ZipError } from "./zip.ts";
+import { json, type Handler, type RouteRequest as Req } from "../http.ts";
 
 /** A JSON body that is an object, else null (the route answers bad_request). */
 const jsonObject = (raw: unknown): Record<string, unknown> | null => (raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null);
 
-type Req = Request & { params: Record<string, string> };
-type Handler = (req: Req) => Promise<Response> | Response;
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 export const fail = (e: PageError) => json({ ok: false, error: e.code, ...(e.detail ? { detail: e.detail } : {}) }, e.status);
 
 function view(site: Site, config: Config) {

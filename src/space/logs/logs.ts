@@ -10,6 +10,7 @@
  */
 
 import { hostShell } from "../host-tools.ts";
+import { SPACE_APP } from "../space-app.ts";
 
 export const SPACE_UNIT = "ai-space";
 export const APP_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -20,7 +21,7 @@ export type LogsRequest = { app: string; lines: number; follow: boolean; unit?: 
 
 /** The unit behind an app name: the space's own service for `space`, the app itself otherwise. */
 export function unitFor(app: string): string {
-  return app === "space" ? SPACE_UNIT : app;
+  return app === SPACE_APP ? SPACE_UNIT : app;
 }
 
 export function renderLogsCommand(template: string, req: LogsRequest): string {

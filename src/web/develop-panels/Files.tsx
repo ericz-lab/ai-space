@@ -5,6 +5,7 @@ import { useLang } from "../i18n.ts";
 import { IconButton } from "../Window.tsx";
 import { type FileView, type TreeListing, loadFile, loadTree, rawUrl } from "./api.ts";
 import { changedMarks, sizeWords } from "./rules.ts";
+import { stored } from "../storage.ts";
 
 /**
  * The Develop page's Files tab (docs/develop.md#files), read-only: the session's directory as a tree
@@ -101,13 +102,7 @@ export default function FilesPanel({ session, facts, request }: PanelProps) {
 function Viewer({ t, session, path, line, changed, onBack }: { t: T; session: number; path: string; line?: number | undefined; changed: boolean; onBack: () => void }) {
   const [f, setF] = useState<FileView | null>(null);
   const [err, setErr] = useState("");
-  const [wrap, setWrap] = useState(() => {
-    try {
-      return localStorage.getItem("space.develop.wrap") === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [wrap, setWrap] = useState(() => stored.get("space.develop.wrap") === "1");
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setF(null);
@@ -121,11 +116,7 @@ function Viewer({ t, session, path, line, changed, onBack }: { t: T; session: nu
   }, [f, line]);
   const setWrapKept = (w: boolean) => {
     setWrap(w);
-    try {
-      localStorage.setItem("space.develop.wrap", w ? "1" : "0");
-    } catch {
-      /* private mode */
-    }
+    stored.set("space.develop.wrap", w ? "1" : "0");
   };
   const lines = f?.text !== null && f?.text !== undefined ? (f.text.endsWith("\n") ? f.text.slice(0, -1) : f.text).split("\n") : [];
   return (

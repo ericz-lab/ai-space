@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLang } from "./i18n.ts";
+import { browserStorage, stored } from "./storage.ts";
 
 // Ways between the screens: an edge on either side that shows its button under the pointer (a faint
 // handle stays visible so the way is there without hovering), a dock at the bottom with the
@@ -14,13 +15,8 @@ import { useLang } from "./i18n.ts";
 const HINT_KEY = "panel-screens-hint";
 /** How close to the bottom of the window, in px, the pointer brings the dock up. */
 const DOCK_ZONE = 110;
-const hintSeen = () => {
-  try {
-    return localStorage.getItem(HINT_KEY) === "1";
-  } catch {
-    return true;
-  }
-};
+/** Without storage the hint counts as seen: it could never be put away for good. */
+const hintSeen = () => browserStorage() === null || stored.get(HINT_KEY) === "1";
 
 type NavProps = {
   pos: number;
@@ -35,11 +31,7 @@ export default function ScreenNav({ pos, names, onGo, onNew, onSearch }: NavProp
   const [hint, setHint] = useState(() => !hintSeen());
   const dismiss = () => {
     setHint(false);
-    try {
-      localStorage.setItem(HINT_KEY, "1");
-    } catch {
-      /* the hint shows again next time */
-    }
+    stored.set(HINT_KEY, "1");
   };
   const [near, setNear] = useState(false);
   useEffect(() => {

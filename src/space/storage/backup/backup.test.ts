@@ -16,7 +16,8 @@ import { excludeMatcher, splitPassword } from "./snapshot.ts";
 import { parseBackupSpec } from "./spec.ts";
 import { BackupStore } from "./store.ts";
 import { FileTarget, openBackupTarget, parseTargetUrl } from "./target.ts";
-import { DEFAULT_SPEC, SPACE_APP, archiveKey, parseKey, sidecarKey, stamp } from "./types.ts";
+import { SPACE_APP } from "../../space-app.ts";
+import { DEFAULT_SPEC, archiveKey, parseKey, sidecarKey, stamp } from "./types.ts";
 import { verifyApp } from "./verify.ts";
 import { WINDOWS, removeTemp } from "../../testing.ts";
 

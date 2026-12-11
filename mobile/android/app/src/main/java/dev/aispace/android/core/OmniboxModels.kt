@@ -307,7 +307,7 @@ data class ShortcutRun(
 }
 
 /**
- * The Home command box's rules (docs/panel.md#omnibox), as the web panel's `src/web/omnibox.ts`
+ * The Home command box's rules (docs/panel.md#omnibox), as the web panel's `src/space/shortcuts/ranking.ts`
  * and the Mac's OmniboxRules.swift: how well an entry's name fits the query, and whether Search
  * opens the best match or asks Space Assistant. Keep them in step.
  */

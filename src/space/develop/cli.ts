@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { type CliLaunch, MODEL_TIERS, type RuntimeAdapter, type TranscriptMessage } from "../runtimes/types.ts";
 import type { DevelopCliStart } from "../terminal/api.ts";
 import { type Launcher, sweepLaunchers, writeLauncher } from "./cli-launch.ts";
-import { DEVELOPER_ID } from "./service.ts";
+import { DEVELOPER_AGENT } from "../agents/builtin.ts";
 import type { DevelopSession, DevelopStore } from "./store.ts";
 
 /**
@@ -215,7 +215,7 @@ export class DevelopCli {
         ...(MODE[s.permission] ? { permissionMode: MODE[s.permission] } : {}),
         ...(s.effort ? { effort: s.effort } : {}),
         systemPrompt: this.opts.systemPrompt(s.cwd),
-        env: { ...this.opts.chatEnv(), SPACE_AGENT_ID: DEVELOPER_ID },
+        env: { ...this.opts.chatEnv(), SPACE_AGENT_ID: DEVELOPER_AGENT },
       });
       if ("error" in launch) return no(503, launch.error);
       const startedAt = this.now();

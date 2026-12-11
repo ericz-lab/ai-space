@@ -70,12 +70,11 @@ type Session = {
   lastInputAt: number;
   /** Where the shell starts when it is not the workspace root: a Develop session's directory, as the Space resolved it. */
   cwd?: string;
-  // ---- Develop: chat or CLI (docs/develop.md#chat-or-cli)
+  // Develop: chat or CLI (docs/develop.md#chat-or-cli)
   /** The command instead of the shell: a Develop session's CLI launcher, made by the Space. */
   cmd?: string[];
   /** Told once when the session ends or is dropped, with how and the exit code. */
   onEnd?: (reason: string, code: number | null) => void;
-  // ---- end Develop: chat or CLI
   bytesIn: number;
   bytesOut: number;
   ended: boolean;
@@ -239,7 +238,7 @@ export class TerminalService {
     return true;
   }
 
-  // ---- Develop: chat or CLI (docs/develop.md#chat-or-cli)
+  // Develop: chat or CLI (docs/develop.md#chat-or-cli)
   /** Type into an open session as the browser would (the CLI's own exit keys); false when it is not open. */
   write(id: string, data: Uint8Array): boolean {
     const s = this.sessions.get(id);
@@ -247,7 +246,6 @@ export class TerminalService {
     s.pty.write(data);
     return true;
   }
-  // ---- end Develop: chat or CLI
 
   list(): SessionView[] {
     return [...this.sessions.values()].map((s) => ({

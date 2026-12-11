@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { type AppInfo, type InboxItem, type InboxSummary, dateTime, getJson, relTime, sendJson } from "./api.ts";
+import { type AppInfo, type InboxItem, type InboxSummary, getJson, sendJson } from "./api.ts";
+import { dateTime, relTime } from "./format.ts";
 import { useDirectHref } from "./direct.ts";
 import { type Key, localized, useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";

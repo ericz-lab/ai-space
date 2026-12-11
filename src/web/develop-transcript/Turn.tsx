@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { COUNT_ORDER, foldTurn, formatDuration, formatTokens, turnChanges, turnCounts, turnDuration, type DevTurn, type TurnCounts } from "../develop-turns.ts";
+import { COUNT_ORDER, foldTurn, turnChanges, turnCounts, turnDuration, type DevTurn, type TurnCounts } from "../develop-turns.ts";
+import { fmtDuration, fmtTokensShort } from "../format.ts";
 import { useLang } from "../i18n.ts";
 import type { Key } from "../messages.ts";
 import type { Answer } from "./ApprovalCard.tsx";
@@ -28,7 +29,7 @@ const COUNT_KEY: Record<keyof TurnCounts, [Key, Key]> = {
 export function useSummary(turn: DevTurn, now?: number): string {
   const { t, lang } = useLang();
   const ms = turnDuration(turn, turn.end === "running" ? now : undefined);
-  const time = ms !== undefined ? formatDuration(ms, lang) : "";
+  const time = ms !== undefined ? fmtDuration(ms, lang) : "";
   const head = turn.end === "running" ? (time ? t("develop.t.working", { time }) : t("develop.t.workingNoTime"))
     : turn.end === "interrupted" ? (time ? t("develop.t.interrupted", { time }) : t("develop.t.interruptedNoTime"))
     : turn.end === "failed" ? (time ? t("develop.t.failed", { time }) : t("develop.t.failedNoTime"))
@@ -61,7 +62,7 @@ export function useNow(on: boolean): number {
 }
 
 /** The person's message, with Copy on hover or focus (a long press on a phone). */
-export function PersonMessage({ text, queued, extra }: { text: string; queued?: boolean; /** C1 rewind: more message actions ("Rewind to here"). */ extra?: ReactNode }) {
+export function PersonMessage({ text, queued, extra }: { text: string; queued?: boolean; /** Rewind: more message actions ("Rewind to here"). */ extra?: ReactNode }) {
   const { t } = useLang();
   // Elements picked in the Preview tab travel as a block after the words: drawn as chips.
   const picked = useMemo(() => parsePicked(text), [text]);
@@ -124,9 +125,9 @@ export function TurnFooter({ turn }: { turn: DevTurn }) {
   const { t, lang } = useLang();
   const ms = turnDuration(turn);
   const bits: string[] = [];
-  if (ms !== undefined) bits.push(formatDuration(ms, lang));
+  if (ms !== undefined) bits.push(fmtDuration(ms, lang));
   if (turn.model) bits.push(turn.model);
-  if (turn.usage) bits.push(t("develop.t.tokens", { in: formatTokens(turn.usage.input + turn.usage.cacheRead + turn.usage.cacheWrite), out: formatTokens(turn.usage.output) }));
+  if (turn.usage) bits.push(t("develop.t.tokens", { in: fmtTokensShort(turn.usage.input + turn.usage.cacheRead + turn.usage.cacheWrite), out: fmtTokensShort(turn.usage.output) }));
   if (turn.costUsd !== undefined) bits.push(`$${turn.costUsd < 0.01 ? turn.costUsd.toFixed(4) : turn.costUsd.toFixed(2)}`);
   if (!bits.length) return null;
   return <span className="develop-footer">{bits.join(" · ")}</span>;

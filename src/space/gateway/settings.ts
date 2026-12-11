@@ -1,7 +1,8 @@
-import { rename, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { bearer, isOperator, tokenEquals } from "../auth.ts";
-import { addGatewayRuntimeText, writeAtomic } from "../model/inventory.ts";
+import { writeFileAtomic } from "../host-fs.ts";
+import { addGatewayRuntimeText } from "../model/inventory.ts";
 import { editEnvFile } from "../peers/rename.ts";
 import { RUNTIMES_FILE, parseRuntimesYaml } from "../runtimes/config.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
@@ -69,6 +70,7 @@ export type GatewaySettingsOptions = {
 /** A provider's key as the page sees it: never the value. */
 export type KeyState = { state: "workspace" | "environment" | "none"; last4?: string; page: boolean; variable?: string };
 
+// Response.json, not http.ts: its content-type is application/json;charset=utf-8, so moving would change these answers' headers.
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 type Req = Request & { params?: Record<string, string> };
 
@@ -113,7 +115,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     try {
       mode = (await stat(file)).mode & 0o777;
     } catch { /* a new file */ }
-    await writeAtomic(file, text, mode);
+    await writeFileAtomic(file, text, { mode });
     reload(text);
     // Speech through the gateway checks its providers at load (one removed or turned off is off there too).
     await o.reloadSpeech?.().catch((e) => log(`speech did not reload: ${(e as Error).message}`));
@@ -561,9 +563,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
       return json({ ok: false, error: (e as Error).message }, 409);
     }
     const spec = parseRuntimesYaml(next.text, o.env).config.runtimes.find((r) => r.name === next.name)!;
-    const tmp = `${runtimesFile}.${process.pid}.tmp`;
-    await Bun.write(tmp, next.text);
-    await rename(tmp, runtimesFile);
+    await writeFileAtomic(runtimesFile, next.text);
     let applied = false;
     try {
       applied = o.runtimes.add(spec);

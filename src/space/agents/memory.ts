@@ -1,5 +1,6 @@
-import { lstat, mkdir, readdir, rename, unlink } from "node:fs/promises";
+import { lstat, mkdir, readdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import { writeFileAtomic } from "../host-fs.ts";
 import type { Workspace } from "../workspace.ts";
 
 /**
@@ -176,9 +177,7 @@ export async function writeMemory(dir: string, name: string, text: string): Prom
   const path = await memoryPath(dir, name);
   if (new TextEncoder().encode(text).length > MEMORY_FILE_MAX_BYTES) throw new MemoryError(`a memory file is at most ${MEMORY_FILE_MAX_BYTES / 1024} KB`, 413);
   await mkdir(dir, { recursive: true });
-  const tmp = join(dir, `.${name}.${process.pid}.${Date.now()}.tmp`);
-  await Bun.write(tmp, text);
-  await rename(tmp, path);
+  await writeFileAtomic(path, text);
 }
 
 /**

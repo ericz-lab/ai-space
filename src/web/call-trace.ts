@@ -1,5 +1,5 @@
 import type { CallTrace } from "../space/model/types.ts";
-import { dateTime, fmtDuration } from "./api.ts";
+import { dateTime, fmtDuration } from "./format.ts";
 import { type Key, type Lang, translate } from "./messages.ts";
 
 /**

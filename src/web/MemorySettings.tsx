@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getJson, relTime, sendJson } from "./api.ts";
+import { getJson, sendJson } from "./api.ts";
+import { relTime } from "./format.ts";
 import { type I18n, localized, useLang } from "./i18n.ts";
 import { Loading } from "./States.tsx";
 import { useConfirm } from "./Window.tsx";

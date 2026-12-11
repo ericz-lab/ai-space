@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import type { KV } from "./storage.ts";
 import {
   BOOT_KEY,
   COLOR_VARS,
   DEFAULT_PRESET_ID,
   DEFAULT_THEME,
-  type KV,
   LEGACY_KEY,
   MAX_IMPORT_BYTES,
   PRESETS,

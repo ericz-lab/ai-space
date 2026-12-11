@@ -8,6 +8,7 @@ import type { PackageLifecycle } from "./packages/lifecycle.ts";
 import { parsePackageManifest } from "./packages/manifest.ts";
 import { buildRelease, readSourceManifest, ReleaseError, SOURCE_EXCLUDE } from "./packages/release.ts";
 import type { PackageStore } from "./packages/store.ts";
+import { newerVersion } from "./version-compare.ts";
 import type { Workspace } from "./workspace.ts";
 import { bodyFields } from "./decode.ts";
 
@@ -151,7 +152,7 @@ export async function buildSource(d: StudioDeps, app: string): Promise<BuildResu
   let { manifest } = source;
   if (manifest.app !== app) throw new StudioError(`space.yaml names the app ${manifest.app}, not ${app}`);
   const installed = d.store.installed(app);
-  if (installed && !newer(manifest.version, installed.version)) {
+  if (installed && !newerVersion(manifest.version, installed.version)) {
     const version = nextPatch(installed.version);
     const yaml = source.yaml.replace(/^version:\s*\S+/m, `version: ${version}`);
     await Bun.write(source.file, yaml);
@@ -185,13 +186,6 @@ export async function buildSource(d: StudioDeps, app: string): Promise<BuildResu
   return { app, version: manifest.version, action: "installed", package: output };
 }
 
-function newer(a: string, b: string): boolean {
-  const pa = a.split(".").map(Number);
-  const pb = b.split(".").map(Number);
-  for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
-  return false;
-}
-
 export type StudioApp = { app: string; title: string; version: string; installed: string | null; changed: boolean; dir: string };
 
 /** Spec-2 sources under app-src, with what is installed and whether the source moved on since. */
@@ -223,6 +217,7 @@ export async function listSources(d: StudioDeps): Promise<StudioApp[]> {
   return out;
 }
 
+// Response.json without no-store, not http.ts: moving would change these answers' headers.
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 
 export function createStudioRoutes(d: StudioDeps & { token: string }) {

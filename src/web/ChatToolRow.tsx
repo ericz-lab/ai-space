@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { allCommands, toolSummary, toolVariant, type ChatJob, type ChatStep, type ToolVariant } from "./chat-steps.ts";
-import { useLang } from "./i18n.ts";
+import { LOCALE, useLang } from "./i18n.ts";
 
 /** Line glyphs on a 16px grid, drawn in the row's text color (after DeepSeek Harness's tool rows). */
 const GLYPHS: Record<ToolVariant | "chevron" | "shield" | "question" | "history" | "compose" | "popout" | "stop" | "send" | "down" | "attach" | "notice" | "plus" | "close" | "gear" | "check" | "board" | "topics" | "calendar" | "rail" | "queue" | "keyboard" | "back" | "refresh" | "group" | "branch" | "fork" | "goal", ReactNode> = {
@@ -119,7 +119,7 @@ export function JobsBadge({ jobs }: { jobs: ChatJob[] }) {
   }, [open]);
   if (!jobs.length) return null;
   const running = jobs.filter((j) => j.status === "running").length;
-  const time = (ms: number) => new Date(ms).toLocaleTimeString(lang === "zh" ? "zh-CN" : "en", { hour: "2-digit", minute: "2-digit" });
+  const time = (ms: number) => new Date(ms).toLocaleTimeString(LOCALE[lang], { hour: "2-digit", minute: "2-digit" });
   return <span className="chat-jobs" ref={root}>
     <button ref={badge} type="button" className={`chat-jobs-badge${running ? " running" : ""}`} aria-expanded={open} title={t("chat.jobs")} onClick={() => setOpen(!open)}>
       <Glyph name="monitor" size={13} weight={1.3} />{running ? t("chat.jobs.count", { n: running }) : t("chat.jobs")}

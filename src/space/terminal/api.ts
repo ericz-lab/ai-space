@@ -3,6 +3,7 @@ import type { PeerHub } from "../peers/hub.ts";
 import { type TerminalService, TooManySessions, type WsAttachment, type WsData } from "./service.ts";
 import { sameOrigin } from "../auth.ts";
 import { bodyFields } from "../decode.ts";
+import { error, json } from "../http.ts";
 
 export { sameOrigin };
 
@@ -41,14 +42,13 @@ export type TerminalApiOptions = {
    * session starts somewhere other than the workspace root: the browser names a session, never a path.
    */
   developCwd?: (session: number) => Promise<string | null>;
-  // ---- Develop: chat or CLI (docs/develop.md#chat-or-cli)
+  // Develop: chat or CLI (docs/develop.md#chat-or-cli)
   /**
    * The session's runtime CLI instead of a shell (`cli: true` beside `develop`): the Develop side
    * makes it ready (no chat turn running, the live process stopped, a snapshot, the launcher) and
    * says the command; or why not. The browser still names only the session.
    */
   developCli?: (session: number) => Promise<DevelopCliStart | { ok: false; status: number; error: string }>;
-  // ---- end Develop: chat or CLI
 };
 
 /** A Develop session's CLI, ready to start in a terminal session. */
@@ -115,7 +115,7 @@ export function createTerminalRoutes(opts: TerminalApiOptions): Routes {
         if (pass === "locked") return error(429, "too many wrong passphrases; try again in a minute");
         const body = (await bodyFields(req)) ?? {};
         let cwd: string | undefined;
-        // ---- Develop: chat or CLI
+        // Develop: chat or CLI
         if (body.cli !== undefined) {
           if (body.cli !== true || typeof body.develop !== "number" || !Number.isSafeInteger(body.develop) || body.develop <= 0) return error(400, "cli needs develop: a Develop session's id");
           // This machine's own panel only: the hub's mirror (/api/peer/terminal/…) never starts one.
@@ -132,7 +132,6 @@ export function createTerminalRoutes(opts: TerminalApiOptions): Routes {
           cli.started(t.id);
           return json({ ok: true, ...t });
         }
-        // ---- end Develop: chat or CLI
         if (body.develop !== undefined) {
           if (typeof body.develop !== "number" || !Number.isSafeInteger(body.develop) || body.develop <= 0) return error(400, "develop must be a Develop session's id");
           const dir = opts.developCwd ? await opts.developCwd(body.develop) : null;
@@ -292,11 +291,3 @@ export function bridgeTo(open: () => WebSocket, target: string): WsAttachment {
 
 /** Whether a request asks for a WebSocket. */
 export const wantsWebSocket = (req: Request): boolean => req.headers.get("upgrade")?.toLowerCase() === "websocket";
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
-}

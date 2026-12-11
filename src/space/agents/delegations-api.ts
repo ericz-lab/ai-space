@@ -2,6 +2,7 @@ import { bearer } from "../auth.ts";
 import { DelegationError, type DelegationService, type RunCaller, type RunTokens } from "./delegations.ts";
 import { bodyFields } from "../decode.ts";
 import type { RaceService } from "./races.ts";
+import { error, json, type Handler } from "../http.ts";
 
 /**
  * The delegation routes (docs/orders.md#routes-and-commands). A delegating agent's run reaches them
@@ -25,8 +26,6 @@ import type { RaceService } from "./races.ts";
  * The routes check their callers themselves (the gate's `self` policy): a run token is not one of
  * the credentials the gate knows, and an app's token is refused here.
  */
-
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 
 export type DelegationApiOptions = {
   service: DelegationService;
@@ -132,12 +131,4 @@ export function createDelegationRoutes(opts: DelegationApiOptions): Record<strin
       POST: route(false, async (req, caller) => json({ ok: true, ...(await opts.service.halt(caller, idOf(req))) })),
     },
   };
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

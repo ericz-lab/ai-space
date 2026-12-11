@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isOperator } from "../auth.ts";
 import { whichUsable } from "../host-tools.ts";
+import { SPACE_APP } from "../space-app.ts";
 import { buildSource, sourceDir, StudioError, type StudioDeps } from "../studio.ts";
 import { DEFAULT_ARCHIVE_LIMIT } from "./archive.ts";
 import { allowedLocation, DEFAULT_CATALOG_URL } from "./catalog-sources.ts";
@@ -13,6 +14,7 @@ import { releaseVersion } from "./contract.ts";
 import { inspectPackage, readPackageFile, sha256 } from "./pack.ts";
 import { keyIdOf } from "./publishers.ts";
 import { buildEnv } from "./release.ts";
+import { newerVersion } from "../version-compare.ts";
 import { placeSource, sourceCondition, type SourceOutcome } from "./source-copy.ts";
 import { bodyFields } from "../decode.ts";
 
@@ -136,7 +138,7 @@ export function parseCatalog(raw: unknown): Catalog {
   const apps = list(doc.apps, "apps", 1000).map((raw, i): CatalogApp => {
     const at = `apps[${i}]`, a = obj(raw, at);
     const name = str(a.name, `${at}.name`, 64);
-    if (!NAME_RE.test(name) || name === "space") throw new Error(`${at}.name is not a valid app name`);
+    if (!NAME_RE.test(name) || name === SPACE_APP) throw new Error(`${at}.name is not a valid app name`);
     if (names.has(name)) throw new Error(`${at}: ${name} is listed twice`);
     names.add(name);
     const publisher = str(a.publisher, `${at}.publisher`, 64);
@@ -189,13 +191,6 @@ export function parseDownloads(raw: unknown): Map<string, number> {
 /** Where the download counts of a catalog are: only the default catalog has them, beside it. */
 export function downloadsUrl(catalog: string): string | undefined {
   return catalog === DEFAULT_CATALOG_URL ? new URL("downloads.json", catalog).href : undefined;
-}
-
-/** True when `a` is a later major.minor.patch than `b`. */
-export function newerVersion(a: string, b: string): boolean {
-  const pa = a.split(".").map(Number), pb = b.split(".").map(Number);
-  for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
-  return false;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -704,6 +699,7 @@ export class AppCatalog {
   }
 }
 
+// Response.json, not http.ts: its content-type is application/json;charset=utf-8, so moving would change these answers' headers.
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
 
 /**

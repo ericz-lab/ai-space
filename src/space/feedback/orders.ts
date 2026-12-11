@@ -1,7 +1,8 @@
 import type { OrdersService } from "../orders/service.ts";
 import type { OrdersStore } from "../orders/store.ts";
 import { OrdersError } from "../orders/types.ts";
-import { FIXER_AGENT, type TeamStore } from "../team/store.ts";
+import { FIXER_AGENT } from "../agents/builtin.ts";
+import type { TeamStore } from "../team/store.ts";
 
 /**
  * Fix this through Orders (docs/feedback.md#through-orders): a fix that runs on this machine is an

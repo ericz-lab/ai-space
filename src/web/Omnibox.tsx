@@ -3,9 +3,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CalcError, evaluate, format } from "../space/shortcuts/calc.ts";
 import ActionRunner, { ValueCard } from "./ActionRunner.tsx";
 import { getJson, recordOpen, sendJson } from "./api.ts";
+import { copyText } from "./clipboard.ts";
 import { useLang } from "./i18n.ts";
 import type { Entry } from "./Library.tsx";
-import { opensByDefault, rank } from "./omnibox.ts";
+import { opensByDefault, rank } from "../space/shortcuts/ranking.ts";
 import { parseKey } from "./screens.ts";
 import { type Intent, type RunResult, type RunView, actionText, browserZone, complete } from "./shortcuts.ts";
 import { LiveVoice, loadVoiceLanguage, voiceLanguage, type VoiceState } from "./voice.ts";
@@ -48,6 +49,7 @@ export default function Omnibox({ entries, onOpen, onAsk, focusSignal, onOpenSho
   const [q, setQ] = useState(draftText);
   useEffect(() => { draftText = q; }, [q]);
   const [focused, setFocused] = useState(false);
+  const blurTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [sel, setSel] = useState(0);
   const field = useRef<HTMLTextAreaElement>(null);
   const [resolution, setResolution] = useState<{ query: string; intents: Intent[]; agentIntents: AgentIntentView[]; ambiguous: boolean } | null>(null);
@@ -165,9 +167,7 @@ export default function Omnibox({ entries, onOpen, onAsk, focusSignal, onOpenSho
   const runIntent = (intent: Intent) => {
     if (intent.kind === "calc") {
       try {
-        const copy = navigator.clipboard?.writeText(format(evaluate(intent.expression)));
-        if (!copy) setAgentError(t("omni.copyFailed"));
-        else void copy.then(() => setCopied(true)).catch(() => setAgentError(t("omni.copyFailed")));
+        void copyText(format(evaluate(intent.expression))).then((ok) => (ok ? setCopied(true) : setAgentError(t("omni.copyFailed"))));
       } catch {
         // an expression that does not evaluate has nothing to copy
       }
@@ -282,11 +282,15 @@ export default function Omnibox({ entries, onOpen, onAsk, focusSignal, onOpenSho
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={onKey}
           onFocus={() => {
+            clearTimeout(blurTimer.current);
             setFocused(true);
             refresh();
           }}
-          // A click on a row lands before the blur hides the list.
-          onBlur={() => setTimeout(() => setFocused(false), 150)}
+          // A click on a row lands before the blur hides the list. Focus that comes straight back (copying
+          // over plain http selects a hidden textarea for a moment) keeps it open.
+          onBlur={() => {
+            blurTimer.current = setTimeout(() => setFocused(false), 150);
+          }}
         />
         {resolving && showList && (
           <span className="omni-resolving" role="status">

@@ -1,5 +1,6 @@
-import { realpathSync, renameSync } from "node:fs";
-import { mkdir, open, rename, rmdir } from "node:fs/promises";
+import { chmodSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmod, mkdir, open, rename, rm, rmdir } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 
 /**
  * File operations whose guarantees differ by host, next to `links.ts`. Callers state what they
@@ -93,5 +94,52 @@ export function settleWorkingDirectory(platform: string = process.platform, cwd:
     if (there !== here) cwd.set(there);
   } catch {
     /* a directory that cannot be resolved is left as it is */
+  }
+}
+
+/**
+ * A path with a leading `~` made the home directory: `~` alone, `~/…`, and `~\…` as a Windows user
+ * types it (on every system, so a path typed on one machine reads the same on another). `~name` is
+ * not this user's home and stays as written, as does every path when `home` is empty.
+ */
+export function expandHome(path: string, home: string): string {
+  if (!home || !path.startsWith("~")) return path;
+  if (path === "~") return home;
+  return path[1] === "/" || path[1] === "\\" ? home + path.slice(1) : path;
+}
+
+let atomicSeq = 0;
+/** The temporary file a write goes through: hidden, beside the target so the rename stays on one filesystem, unique per write. */
+const atomicTemp = (path: string) => join(dirname(path), `.${basename(path)}.${process.pid}.${++atomicSeq}.tmp`);
+
+/**
+ * Writes a file whole, so a reader sees the old content or the new and never half of it: the data
+ * goes to a temporary file beside it, which `replaceFileSync` renames over the target (retried on
+ * Windows while another handle is open). `mode` is the file's permission bits, exactly (0o600
+ * for a file holding secrets); without it the file is made as any new file is, whatever mode the
+ * one it replaces had. No fsync: a crash may lose the write, never half-write the file.
+ */
+export async function writeFileAtomic(path: string, data: string | Uint8Array, o: { mode?: number } = {}): Promise<void> {
+  const tmp = atomicTemp(path);
+  try {
+    await Bun.write(tmp, data, o.mode === undefined ? {} : { mode: o.mode });
+    if (o.mode !== undefined) await chmod(tmp, o.mode); // the umask may have taken bits away
+    replaceFileSync(tmp, path);
+  } catch (e) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw e;
+  }
+}
+
+/** `writeFileAtomic` for synchronous callers. */
+export function writeFileAtomicSync(path: string, data: string | Uint8Array, o: { mode?: number } = {}): void {
+  const tmp = atomicTemp(path);
+  try {
+    writeFileSync(tmp, data, o.mode === undefined ? {} : { mode: o.mode });
+    if (o.mode !== undefined) chmodSync(tmp, o.mode);
+    replaceFileSync(tmp, path);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
   }
 }

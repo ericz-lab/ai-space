@@ -20,25 +20,23 @@ import { agentPath } from "./run-follow.ts";
 export type { CliUnavailable, CliView, DirListing, FileHit, LimitView, NotifySetting, Permission, ProjectView, RuntimeFeatures, SessionState, SessionView, StatusSummary };
 export const PERMISSIONS: Permission[] = ["ask", "edit", "plan", "full"];
 
-// ---- chat or CLI (docs/develop.md#chat-or-cli)
+// Chat or CLI (docs/develop.md#chat-or-cli)
 /** Back to chat: the CLI ends and the chat catches up before this answers. */
 export const closeCli = (id: number) => sendJson<{ session: SessionView }>("POST", `/api/develop/sessions/${id}/cli/close`);
-// ---- end chat or CLI
 
-// ---- usage and status (docs/develop.md#usage-and-status)
+// Usage and status (docs/develop.md#usage-and-status)
 
 /** A search hit: a session by its title (`seq` null), or a message of its transcript. */
-export type SearchHit = { session: number; title: string; seq: number | null; role: "user" | "ai" | null; snippet: string | null; /* develop/fix-ui */ archived?: boolean };
+export type SearchHit = { session: number; title: string; seq: number | null; role: "user" | "ai" | null; snippet: string | null; archived?: boolean };
 
 export const loadSummary = () => getJson<{ summary: StatusSummary }>("/api/develop/summary");
 export const loadSettings = () => getJson<{ notify: NotifySetting }>("/api/develop/settings");
 export const saveSettings = (notify: NotifySetting) => sendJson<{ notify: NotifySetting }>("PATCH", "/api/develop/settings", { notify });
-/** develop/fix-ui: archived sessions only with `archived` (the sidebar's Show archived). */
+/** Archived sessions only with `archived` (the sidebar's Show archived). */
 export const searchSessions = (q: string, archived = false) => getJson<{ hits: SearchHit[] }>(`/api/develop/search?q=${encodeURIComponent(q)}${archived ? "&archived=1" : ""}`);
 export const recreateWorktree = (id: number) => sendJson<{ session: SessionView }>("POST", `/api/develop/sessions/${id}/worktree`);
 /** The page's watch stream; `open` is the session the page shows while it is visible. */
 export const watchUrl = (open: number | null) => `/api/develop/watch${open ? `?open=${open}` : ""}`;
-// ---- end usage and status
 
 /** A transcript message as `GET …/sessions/:sid` answers it. */
 export type HistoryMessage = { role: "user"; text: string; /** Codex: the turn it belongs to. */ turnId?: string } | { role: "ai"; text: string; steps?: import("./chat-steps.ts").HistoryStep[] };
@@ -50,22 +48,21 @@ export type RunView = { id: string; status: "running" | "done" | "error" | "stop
 export const DEVELOPER = "space/developer";
 export const developerBase = agentPath(DEVELOPER);
 
-/** develop/fix-ui: with `archived`, the archived sessions come with the others (`?archived=all`); `runtimes` is what each runtime's chat can do. */
+/** With `archived`, the archived sessions come with the others (`?archived=all`); `runtimes` is what each runtime's chat can do. */
 export const loadDevelop = (archived = false) => getJson<{ projects: ProjectView[]; sessions: SessionView[]; limits?: LimitView[]; summary?: StatusSummary; runtimes?: Record<string, RuntimeFeatures> }>(`/api/develop${archived ? "?archived=all" : ""}`);
 export const addProject = (path: string, name?: string) => sendJson<{ project: ProjectView }>("POST", "/api/develop/projects", { path, ...(name ? { name } : {}) });
 export const patchProject = (id: number, patch: { name?: string; pinned?: boolean }) => sendJson<{ project: ProjectView }>("PATCH", `/api/develop/projects/${id}`, patch);
 export const removeProject = (id: number) => sendJson<{ sessions: number }>("DELETE", `/api/develop/projects/${id}`);
 export const listDirs = (path?: string | null) => getJson<DirListing>(`/api/develop/dirs${path ? `?path=${encodeURIComponent(path)}` : ""}`);
 export const createSession = (body: { project: number; mode: "checkout" | "worktree"; branch?: string; model?: string | null; permission?: Permission; effort?: string | null }) => sendJson<{ session: SessionView }>("POST", "/api/develop/sessions", body);
-/** develop/fix-ui: one session, for an open one the list leaves out (archived). */
+/** One session, for an open one the list leaves out (archived). */
 export const loadSession = (id: number) => getJson<{ session: SessionView }>(`/api/develop/sessions/${id}`);
 export const patchSession = (id: number, patch: { title?: string; pinned?: boolean; archived?: boolean; read?: boolean; model?: string | null; permission?: Permission; effort?: string | null }) => sendJson<{ session: SessionView }>("PATCH", `/api/develop/sessions/${id}`, patch);
 export const loadTranscript = (sid: string) => getJson<{ messages: HistoryMessage[] }>(`${developerBase}/sessions/${encodeURIComponent(sid)}`);
 // ---------------------------------------------------------------- the transcript (docs/develop.md#transcript)
 /** The session's Claude Code transcript lines; `events: null` when it keeps none (read the agent's route then). */
-// ---- transcript figures: `marks` (a Codex turn's snapshot and figures by its id) and `cutAfter` when `events` is null
+// Transcript figures: `marks` (a Codex turn's snapshot and figures by its id) and `cutAfter` when `events` is null
 export const loadDevelopTranscript = (id: number) => getJson<{ events: unknown[] | null; marks?: Record<string, unknown>; cutAfter?: string }>(`/api/develop/sessions/${id}/transcript`);
-// ---- end transcript figures
 /** Fork from here: a new session on a copy of this one's conversation. */
 export const forkSession = (id: number) => sendJson<{ session: SessionView }>("POST", `/api/develop/sessions/${id}/fork`);
 
@@ -103,10 +100,9 @@ export async function steerTurn(runId: string, turn: Turn): Promise<void> {
   await sendJson("POST", `${developerBase}/runs/${encodeURIComponent(runId)}/steer`, { message: turn.message, ...(turn.images.length ? { images: turn.images } : {}) });
 }
 
-// ---- composer (part B2): `@` files and `/` commands (docs/develop.md#composer) ----
+// Composer: `@` files and `/` commands (docs/develop.md#composer)
 
 export type CommandsView = { skills: ProjectSkill[]; runtimes: Record<string, RuntimeFeatures> };
 
 export const searchFiles = (session: number, q: string) => getJson<FileSearch>(`/api/develop/sessions/${session}/files?q=${encodeURIComponent(q)}`);
 export const loadCommands = (session: number) => getJson<CommandsView>(`/api/develop/sessions/${session}/commands`);
-// ---- end composer ----
