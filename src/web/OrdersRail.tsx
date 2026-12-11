@@ -13,6 +13,7 @@ import { DELEGATION_GLYPH, type OrderView, type TopicView, leadOf, orderDelegati
 import { dateTime, relTime } from "./format.ts";
 import { chatHref } from "./panel-link.ts";
 import { agentPath, useLiveRun } from "./run-follow.ts";
+import { EFFORT_KEY, PERM_KEY } from "./run-options.ts";
 import { stored } from "./storage.ts";
 
 /**
@@ -24,8 +25,6 @@ import { stored } from "./storage.ts";
  */
 
 const VIA_KEY: Record<string, Key> = { voice: "orders.viaVoice", type: "orders.viaType", screenshot: "orders.viaScreenshot", share: "orders.viaShare", pick: "orders.viaPick", paste: "orders.viaPaste", schedule: "orders.viaSchedule", fix: "orders.viaFix", inbox: "orders.viaInbox", pr: "orders.viaPr", issue: "orders.viaIssue", review: "orders.viaReview", race: "orders.viaRace" };
-const PERM_KEY = { ask: "orders.perm.ask", edit: "orders.perm.edit", full: "orders.perm.full" } as const;
-const EFFORT_KEY: Record<string, Key> = { low: "orders.effort.low", medium: "orders.effort.medium", high: "orders.effort.high", xhigh: "orders.effort.xhigh", max: "orders.effort.max" };
 const FOLD_KEY = "orders-rail-folded";
 
 function readFolded(): string[] {

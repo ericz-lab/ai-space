@@ -11,9 +11,10 @@ import VoiceButton from "./develop-composer/VoiceButton.tsx";
 import { type Token, type Walk, decodeDraft, decodeSent, draftKey, encodeDraft, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
 import { PERMISSION_KEYS, isRunning } from "./develop-rules.ts";
 import { type Key, useLang } from "./i18n.ts";
+import { EFFORT_KEY, EFFORTS } from "./run-options.ts";
 import { stored } from "./storage.ts";
 import { type MenuItem, PillMenu } from "./OrdersBits.tsx";
-import { EFFORTS, sendWhen } from "./orders-rules.ts";
+import { sendWhen } from "./orders-rules.ts";
 import { reasonKey } from "./model-choices.tsx";
 // --- C3 preview: elements picked in the Preview tab ride with the next message (docs/develop.md#preview)
 import { setConsoleNote, setPicks, takeOffered, useConsoleNote, useOffered, usePicks } from "./develop-panels/picks.ts";
@@ -32,7 +33,6 @@ import { withLogs } from "../space/develop/preview-native.ts";
  * reported its context.
  */
 
-const EFFORT_KEY: Record<string, Key> = { low: "orders.effort.low", medium: "orders.effort.medium", high: "orders.effort.high", xhigh: "orders.effort.xhigh", max: "orders.effort.max" };
 const PAGE_KEY: Record<PageCommand, Key> = {
   new: "develop.cmd.new",
   fork: "develop.cmd.fork",
