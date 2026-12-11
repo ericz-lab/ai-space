@@ -14,7 +14,6 @@ import Desktop from "./Desktop.tsx";
 import Inbox from "./Inbox.tsx";
 import Orders from "./Orders.tsx";
 import Pages from "./Pages.tsx";
-import { loadSummary } from "./develop-api.ts";
 import Develop from "./Develop.tsx";
 import Library, { libraryEntries } from "./Library.tsx";
 import Omnibox from "./Omnibox.tsx";
@@ -25,7 +24,7 @@ import Pager from "./Pager.tsx";
 import ScreenNav, { PhoneNav, ScreenEdges } from "./ScreenNav.tsx";
 import { BUILTINS, type Builtin, HOME, type Screen, addScreen, entryKey, move, parseKey, pin, removeScreen, seedScreens, unpin } from "./screens.ts";
 import { canonicalItems, groupAgents, groupById, groupOf, preferredMachine } from "./agent-groups.ts";
-import { BUILTIN_ICONS, getJson, recordOpen, repoUrl, sendJson, type AgentInfo, type AppInfo, type BuiltinIcons, type InboxSummary, type UsageKind, type UsageRow, type WidgetInfo } from "./api.ts";
+import { BUILTIN_ICONS, getJson, recordOpen, repoUrl, sendJson, type AgentInfo, type AppInfo, type BuiltinIcons, type UsageKind, type WidgetInfo } from "./api.ts";
 import { fmtDuration, relTime } from "./format.ts";
 import { type Lang, localized, useLang } from "./i18n.ts";
 import Settings, { type Prefs, useSettings } from "./Settings.tsx";
@@ -36,6 +35,7 @@ import { WidgetArea } from "./WidgetArea.tsx";
 import { ConfirmButton, Toast } from "./Controls.tsx";
 import { type Align, type LayoutWrite, applyWrite } from "./widget-layout.ts";
 import { stored } from "./storage.ts";
+import { useLauncherBadges } from "./launcher-badges.ts";
 
 // Launcher-style panel: App and Agent tiles with hover details, widget cards, a chat window.
 // The page is a row of screens (docs/panel.md#screens): the library with everything on the left,
@@ -406,111 +406,8 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     };
   }, []);
 
-  // Widgets: once on load, then every 5 minutes while visible; the server caches per widget refresh.
-  const [widgets, setWidgets] = useState<WidgetInfo[]>([]);
-  // Ids of the widgets removed from the panel; the settings can show them again.
-  const [hiddenWidgets, setHiddenWidgets] = useState<string[]>([]);
-  const [widgetsTried, setWidgetsTried] = useState(false);
-  const pullWidgets = () =>
-    getJson<{ widgets: WidgetInfo[]; hidden?: string[] }>("/api/widgets")
-      .then((d) => {
-        setWidgets(d.widgets || []);
-        setHiddenWidgets(d.hidden || []);
-      })
-      .catch(() => {})
-      .finally(() => setWidgetsTried(true));
-  useEffect(() => {
-    const pull = () => {
-      if (!document.hidden) void pullWidgets();
-    };
-    pull();
-    const t = setInterval(pull, 300_000);
-    document.addEventListener("visibilitychange", pull);
-    return () => {
-      clearInterval(t);
-      document.removeEventListener("visibilitychange", pull);
-    };
-  }, []);
-
-  // The inbox tile's badge: unread threads, once on load, every minute while visible and when the
-  // page is shown or focused again; the inbox window reports every change it makes.
-  const [inbox, setInbox] = useState<InboxSummary | null>(null);
-  // Usage and status (docs/develop.md#usage-and-status): the Develop tile's badge, the sessions
-  // that need the person; read like the inbox's, and again when the Develop window closes.
-  const [developWaiting, setDevelopWaiting] = useState(0);
-  useEffect(() => {
-    const pull = () => {
-      if (!document.hidden) loadSummary().then((d) => setDevelopWaiting(d.summary.needsYou), () => {});
-    };
-    pull();
-    const timer = setInterval(pull, 60_000);
-    document.addEventListener("visibilitychange", pull);
-    window.addEventListener("focus", pull);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", pull);
-      window.removeEventListener("focus", pull);
-    };
-  }, [panel === "develop"]);
-  useEffect(() => {
-    const pull = () => {
-      if (!document.hidden)
-        getJson<{ summary: InboxSummary }>("/api/inbox?filter=unread&limit=1")
-          .then((d) => setInbox(d.summary))
-          .catch(() => {});
-    };
-    pull();
-    const t = setInterval(pull, 60_000);
-    document.addEventListener("visibilitychange", pull);
-    // Back from another window or tab (threads read there): no visibility change, so on focus too.
-    window.addEventListener("focus", pull);
-    return () => {
-      clearInterval(t);
-      document.removeEventListener("visibilitychange", pull);
-      window.removeEventListener("focus", pull);
-    };
-  }, []);
-
-  // The App Store tile's badge: installed apps with a newer release, counted by the server from the
-  // catalogs it has cached (it never waits for the network); on load, every 5 minutes while visible,
-  // and after each change made in the store.
-  const [storeUpdates, setStoreUpdates] = useState(0);
-  const pullStoreUpdates = () =>
-    getJson<{ count: number }>("/api/app-catalog/updates")
-      .then((d) => setStoreUpdates(d.count))
-      .catch(() => {});
-  useEffect(() => {
-    const pull = () => {
-      if (!document.hidden) void pullStoreUpdates();
-    };
-    pull();
-    const t = setInterval(pull, 300_000);
-    document.addEventListener("visibilitychange", pull);
-    return () => {
-      clearInterval(t);
-      document.removeEventListener("visibilitychange", pull);
-    };
-  }, []);
-
-  // The last 30 days of use (docs/usage.md), for the hover line and the library's "Most used"
-  // order: on load, every 5 minutes while visible, and each time the library opens.
-  const [usage, setUsage] = useState<Map<string, UsageRow>>(new Map());
-  const pullUsage = () =>
-    getJson<{ usage: UsageRow[] }>("/api/usage?window=30d")
-      .then((d) => setUsage(new Map(d.usage.map((r) => [entryKey(r.kind, r.key), r]))))
-      .catch(() => {});
-  useEffect(() => {
-    const pull = () => {
-      if (!document.hidden) void pullUsage();
-    };
-    pull();
-    const t = setInterval(pull, 300_000);
-    document.addEventListener("visibilitychange", pull);
-    return () => {
-      clearInterval(t);
-      document.removeEventListener("visibilitychange", pull);
-    };
-  }, []);
+  // The widget cards, the built-in tiles' badges and the use counts, read in the background (launcher-badges.ts).
+  const { widgets, setWidgets, hiddenWidgets, setHiddenWidgets, widgetsTried, pullWidgets, inbox, setInbox, developWaiting, storeUpdates, pullStoreUpdates, usage, pullUsage } = useLauncherBadges({ developOpen: panel === "develop" });
   const usageHint = (key: string) => {
     const u = usage.get(key);
     if (!u || (!u.opens && !u.activeMs)) return null;

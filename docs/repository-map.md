@@ -948,7 +948,7 @@ The web UI, bundled by Bun's HTML import:
 - `Usage.tsx` (Model usage: the open Space's ledger by app, tag and model, its peers' calls on a hub, a call's fallback and trace)
 - `Activity.tsx` (App usage: opens and time in use) with `activity-range.ts` (its windows and daily bars)
 - `device-usage.ts` (this browser's device identity, its app opens and foreground beats for the usage service)
-- `poll.ts` (`pollWhileVisible`: a period that stops while the tab is hidden)
+- `poll.ts` (`pollWhileVisible`: a period that stops while the tab is hidden, optionally read again on the window's focus) with `launcher-badges.ts` (`useLauncherBadges`: the launcher's background reads on it, the widget cards, the Inbox, Develop and App Store badges and the use counts)
 - `direct.ts` (opening this computer's apps on their direct origin when the browser opted in, docs/router.md#the-direct-origin)
 - `Pager.tsx` (the row of pages inside the desktop client: one scroller, sideways between pages and down the one in front) with `pager-rules.ts` (its wheel gestures, swipes and pull, without the page)
 - `host-pages.ts` (built-in pages kept mounted inside a host's running panel, steered by the address's fragment) with `page-context.ts` (the page a window is shown as)
