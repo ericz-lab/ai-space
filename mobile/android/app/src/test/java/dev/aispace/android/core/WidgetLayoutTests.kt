@@ -8,7 +8,7 @@ import kotlin.math.min
 import kotlin.math.round
 
 /**
- * The stepless widget layout, case for case as the web panel's src/web/widget-layout.test.ts (and the
+ * The stepless widget layout, case for case as the web panel's src/web/widgets/widget-layout.test.ts (and the
  * iPhone's WidgetLayoutTests.swift), so the web and the phone place the same cards in the same boxes.
  */
 class WidgetLayoutTests {

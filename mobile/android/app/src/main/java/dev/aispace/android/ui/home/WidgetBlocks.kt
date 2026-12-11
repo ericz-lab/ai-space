@@ -98,7 +98,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /*
- * A widget's blocks as a state card, as the panel draws them (src/web/WidgetBlocks.tsx): the first
+ * A widget's blocks as a state card, as the panel draws them (src/web/widgets/WidgetBlocks.tsx): the first
  * block is the hero, the rest compact rows, as many as the card's size holds per page; more rows are
  * paged, a clear sideways swipe or a dot under them moving between pages (widget-rules.ts
  * `swipePage`). A block may carry a copy control and a write-back control (a round check in place of

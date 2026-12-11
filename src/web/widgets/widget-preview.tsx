@@ -1,13 +1,13 @@
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
-import { parseManifest } from "../space/manifest/manifest.ts";
-import type { AppRegistry } from "../space/panel/registry.ts";
-import { WidgetFeed, type WidgetView } from "../space/panel/widgets.ts";
-import { LayoutStore, orderBy, withLayout } from "../space/panel/layout.ts";
-import type { WidgetInfo } from "./api.ts";
-import { translate } from "./i18n.ts";
-import { type WidgetStyle, WIDGET_STYLE_ATTR } from "./theme.ts";
+import { parseManifest } from "../../space/manifest/manifest.ts";
+import type { AppRegistry } from "../../space/panel/registry.ts";
+import { WidgetFeed, type WidgetView } from "../../space/panel/widgets.ts";
+import { LayoutStore, orderBy, withLayout } from "../../space/panel/layout.ts";
+import type { WidgetInfo } from "../api.ts";
+import { translate } from "../i18n.ts";
+import { type WidgetStyle, WIDGET_STYLE_ATTR } from "../theme.ts";
 import { REL_COLOR_MATH_ATTR, REL_COLOR_MATH_TEST } from "./mono-accent.ts";
 import { PreviewSources, liveCards, previewCards } from "./widget-preview-fixtures.ts";
 import { accentVars, type PreviewData, PreviewApp, presetAccents, previewAccent } from "./widget-preview-app.tsx";
@@ -17,7 +17,7 @@ import { accentVars, type PreviewData, PreviewApp, presetAccents, previewAccent 
  * are the production `Widget` component, fed by the real `WidgetFeed` (sanitizing, actions,
  * refresh) over in-memory sources, so what responds here is what responds on the panel.
  *
- *   bun src/web/widget-preview.tsx          http://127.0.0.1:18937/?theme=dark|light&lang=en|zh&opacity=0-100&style=mono|color&accent=<hex>
+ *   bun src/web/widgets/widget-preview.tsx          http://127.0.0.1:18937/?theme=dark|light&lang=en|zh&opacity=0-100&style=mono|color&accent=<hex>
  *
  * The cards sit in the panel's widget area (WidgetArea.tsx); the control bar's Edit button turns on
  * its edit mode. The layout (frames, alignment, order) lives in this process's memory behind the
@@ -200,9 +200,9 @@ async function bundleClient(): Promise<string> {
 
 if (import.meta.main) {
   const files: Record<string, string> = {
-    "/styles.css": `${import.meta.dir}/styles.css`,
+    "/styles.css": `${import.meta.dir}/../styles.css`,
     "/preview.css": `${import.meta.dir}/widget-preview.css`,
-    "/orbit": `${import.meta.dir}/public/backdrops/orbit.html`,
+    "/orbit": `${import.meta.dir}/../public/backdrops/orbit.html`,
   };
   const js = await bundleClient();
   const preview = previewFeed();

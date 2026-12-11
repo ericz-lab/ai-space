@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { initAppearance } from "./theme.ts";
+import { initAppearance } from "../theme.ts";
 import { accentVars, type PreviewData, PreviewApp } from "./widget-preview-app.tsx";
 
 // The preview page's script (bundled by widget-preview.tsx): mounts the real cards over the

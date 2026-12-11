@@ -1,6 +1,6 @@
 import { rank, opensByDefault, type Candidate } from "../../../../src/space/shortcuts/ranking.ts";
 import { type CardAction, type WidgetBlock, type WidgetViewDef, dedupeActionIds, sanitizeActions, sanitizeBlocks, sanitizeViews } from "../../../../src/space/panel/blocks.ts";
-import type { Align, Frame } from "../../../../src/web/widget-layout.ts";
+import type { Align, Frame } from "../../../../src/web/widgets/widget-layout.ts";
 import type { Screen } from "../../../../src/space/panel/layout.ts";
 import { seedScreens } from "../../../../src/web/screens.ts";
 import { type AgentGroup, groupAgents, primaryIds } from "./agents.ts";

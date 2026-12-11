@@ -32,9 +32,9 @@ import Settings, { type Prefs, useSettings } from "./Settings.tsx";
 import { backdropOf, useAccentParam, useAppearance } from "./theme.ts";
 import { DirectContext, appHref, directLinks, loadDirectOpen, useDirectSpaces } from "./direct.ts";
 import { type DragProps, HEALTH, STATUS, Tile } from "./Tiles.tsx";
-import { WidgetArea } from "./WidgetArea.tsx";
+import { WidgetArea } from "./widgets/WidgetArea.tsx";
 import { ConfirmButton, Toast } from "./Controls.tsx";
-import { type Align, type LayoutWrite, applyWrite } from "./widget-layout.ts";
+import { type Align, type LayoutWrite, applyWrite } from "./widgets/widget-layout.ts";
 import { stored } from "./storage.ts";
 import { useLauncherBadges } from "./launcher-badges.ts";
 

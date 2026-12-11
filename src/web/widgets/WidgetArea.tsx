@@ -1,9 +1,9 @@
 import { type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { WidgetInfo } from "./api.ts";
-import { useLang } from "./i18n.ts";
-import { reducedMotion } from "./motion.ts";
-import { type DragProps, Widget } from "./Tiles.tsx";
-import { ConfirmButton } from "./Controls.tsx";
+import type { WidgetInfo } from "../api.ts";
+import { useLang } from "../i18n.ts";
+import { reducedMotion } from "../motion.ts";
+import { type DragProps, Widget } from "../Tiles.tsx";
+import { ConfirmButton } from "../Controls.tsx";
 import {
   type Align,
   type Box,

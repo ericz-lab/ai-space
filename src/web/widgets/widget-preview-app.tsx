@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import type { WidgetInfo } from "./api.ts";
-import { LangContext, type Lang, translate } from "./i18n.ts";
-import { DEFAULT_THEME, defaultPreferences, PRESETS, resolveTokens, type Scheme, toHex } from "./theme.ts";
+import type { WidgetInfo } from "../api.ts";
+import { LangContext, type Lang, translate } from "../i18n.ts";
+import { DEFAULT_THEME, defaultPreferences, PRESETS, resolveTokens, type Scheme, toHex } from "../theme.ts";
 import { WidgetArea } from "./WidgetArea.tsx";
 import { postWidget } from "./widget-interact.ts";
 import { type Align, type LayoutWrite, applyWrite } from "./widget-layout.ts";

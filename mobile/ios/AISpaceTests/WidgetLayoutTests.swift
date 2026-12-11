@@ -4,7 +4,7 @@ import Testing
 @testable import AISpace
 #endif
 
-/// The stepless widget layout, case for case as the web panel's src/web/widget-layout.test.ts, so the
+/// The stepless widget layout, case for case as the web panel's src/web/widgets/widget-layout.test.ts, so the
 /// web and the phone place the same cards in the same boxes.
 
 private typealias L = WidgetLayout

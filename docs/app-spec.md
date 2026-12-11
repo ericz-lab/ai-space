@@ -872,7 +872,7 @@ notify:
 | Built-in model gateway, `/api/model-gateway/*` | Implemented (`src/space/gateway/`): passthrough of Anthropic Messages, OpenAI audio and OpenAI Images for ai-space's own runtimes and speech, never for apps ([model-gateway.md](model-gateway.md)) |
 | Speech service, `/api/speech/*`, `speech` | Implemented (`src/space/speech/`): `voice-studio`, `speech-server`, `openai-compatible` and `minimax` providers; `dashscope`, live through an API and `clone` later ([speech.md](speech.md#later)) |
 | Chat service, `/api/chat/*`, the widget | Implemented (`src/space/chat/`, `src/web/chat-widget/`) |
-| `widgets`, `/api/widgets` | Implemented (`src/space/panel/`); views, copy, actions and refresh on the web panel (`src/web/WidgetBlocks.tsx`, `src/web/Tiles.tsx`), which the desktop client shows; the iPhone client ports them (`mobile/ios/AISpace/Core/WidgetInteract.swift`) |
+| `widgets`, `/api/widgets` | Implemented (`src/space/panel/`); views, copy, actions and refresh on the web panel (`src/web/widgets/WidgetBlocks.tsx`, `src/web/Tiles.tsx`), which the desktop client shows; the iPhone client ports them (`mobile/ios/AISpace/Core/WidgetInteract.swift`) |
 | `pets`, `/api/pets` | Implemented (`src/space/panel/pet-spec.ts`, `src/space/panel/pets.ts`, `src/web/Pet.tsx`); this space only, not across peers; not in package manifests |
 | Space mood, `/api/pets/mood` | Implemented (`src/space/panel/mood.ts`); read by the panel's Claude pet, the desktop client's pet on the desktop and the iPhone client's pet, and its `agents` by the panel's agent tiles (`src/space/panel/agent-states.ts`); this machine's turns only |
 | `checks`, `/api/checks` | Implemented (`src/space/checks/`, `src/space/panel/api.ts`); the inspection page is space-ops |

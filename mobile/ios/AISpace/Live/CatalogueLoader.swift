@@ -117,7 +117,7 @@ final class CatalogueLoader: ObservableObject {
         catalogue = c
     }
 
-    /// A layout write drawn at once, before the Space has stored it (src/web/widget-layout.ts
+    /// A layout write drawn at once, before the Space has stored it (src/web/widgets/widget-layout.ts
     /// `applyWrite`): frames and sizes by widget id, a size alone dropping the frame, and the alignment.
     func apply(_ write: LayoutWrite) {
         guard var c = catalogue else { return }

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { contrast, deepen, MONO_MIX, MONO_SURFACES, type MonoSurface, markRelColorMath, monoAccent, monoOn, REL_COLOR_MATH_ATTR, REL_COLOR_MATH_TEST } from "./mono-accent.ts";
-import { defaultPreferences, luminance, PRESETS, resolveTokens, toHex } from "./theme.ts";
+import { defaultPreferences, luminance, PRESETS, resolveTokens, toHex } from "../theme.ts";
 
 const accentOf = (id: string, scheme: "light" | "dark") => toHex(resolveTokens({ ...defaultPreferences(scheme), presetId: id }, scheme).accent);
 const surfaces = Object.keys(MONO_SURFACES) as MonoSurface[];
@@ -52,7 +52,7 @@ test("the mark is black or white by the deepened accent, not the theme's on-acce
 });
 
 test("styles.css mixes with the same percentages as MONO_MIX", async () => {
-  const css = await Bun.file(new URL("./styles.css", import.meta.url)).text();
+  const css = await Bun.file(new URL("../styles.css", import.meta.url)).text();
   const mono = css.slice(css.indexOf("Mono widget style"));
   const at = (re: RegExp) => Number(re.exec(mono)?.[1]);
   expect(at(/:root\[data-widget-style="mono"\] \.widget \{[^}]*--c-mix: (\d+)%/)).toBe(MONO_MIX.light);
@@ -65,7 +65,7 @@ test("styles.css mixes with the same percentages as MONO_MIX", async () => {
 });
 
 test("the black-or-white mark is gated on data-rel-color-math, set from the same test string", async () => {
-  const css = await Bun.file(new URL("./styles.css", import.meta.url)).text();
+  const css = await Bun.file(new URL("../styles.css", import.meta.url)).text();
   const rule = /:root\[data-widget-style="mono"\]\[data-rel-color-math\] \.widget \{\s*--on-accent: color\(from var\(--accent\) xyz-d65 clamp\(0, \(0\.179 - y\) \* 1e6/;
   expect(css).toMatch(rule);
   expect(REL_COLOR_MATH_ATTR).toBe("data-rel-color-math");

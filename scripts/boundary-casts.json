@@ -108,7 +108,7 @@
   "src/web/remote-desktop/desktop-preview-client.tsx": 1,
   "src/web/remote-desktop/desktop-rules.ts": 1,
   "src/web/run-follow.ts": 3,
-  "src/web/widget-interact.ts": 1,
-  "src/web/widget-preview-client.tsx": 1,
-  "src/web/widget-preview.tsx": 3
+  "src/web/widgets/widget-interact.ts": 1,
+  "src/web/widgets/widget-preview-client.tsx": 1,
+  "src/web/widgets/widget-preview.tsx": 3
 }

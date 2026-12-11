@@ -4,7 +4,7 @@ import Testing
 @testable import AISpace
 #endif
 
-/// A card's interactions: the web panel's src/web/widget-rules.test.ts and widget-interact.test.ts case for case, then what the
+/// A card's interactions: the web panel's src/web/widgets/widget-rules.test.ts and widget-interact.test.ts case for case, then what the
 /// native clients read from the payload (views, copy, actions, frames) and how they stay whole when a
 /// Space sends none of it or sends it malformed.
 

@@ -2,7 +2,7 @@ import Foundation
 
 /// What a widget card does when it is touched (docs/app-spec.md#views-copy-and-actions): the
 /// payload's views, copy text and write-back actions as the Space sends them, and the pure rules of
-/// the web panel's src/web/widget-interact.ts (the spark's nearest point, paging, what changed
+/// the web panel's src/web/widgets/widget-interact.ts (the spark's nearest point, paging, what changed
 /// between two payloads, the chosen view per widget). Foundation only, so the tests run it on a
 /// Mac; a field this version cannot read is dropped, never fatal.
 
@@ -238,7 +238,7 @@ enum WidgetViewChoice {
     }
 }
 
-/// The two writes a card makes (src/web/widget-interact.ts `postWidget`): an action with its value,
+/// The two writes a card makes (src/web/widgets/widget-interact.ts `postWidget`): an action with its value,
 /// or a refresh, both `POST` to the Space's own widget routes. A peer's card makes neither.
 enum WidgetRequest {
     static func path(app: String, name: String, _ what: String) -> String {

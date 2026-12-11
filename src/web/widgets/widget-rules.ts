@@ -1,4 +1,4 @@
-import type { WidgetBlock } from "../space/panel/blocks.ts";
+import type { WidgetBlock } from "../../space/panel/blocks.ts";
 
 // The pure rules of a widget card's interactions (docs/app-spec.md#views-copy-and-actions): no DOM,
 // no browser globals, so the tests (widget-rules.test.ts) run them as they are.

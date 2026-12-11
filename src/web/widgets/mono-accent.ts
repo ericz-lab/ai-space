@@ -1,4 +1,4 @@
-import { formatColor, luminance, parseColor } from "./theme.ts";
+import { formatColor, luminance, parseColor } from "../theme.ts";
 
 // The mono widget style's accent (styles.css, "Mono widget style"): the theme's accent made
 // deeper with `color-mix(in oklab, <accent> N%, #000)`, N per card surface. The stylesheet does

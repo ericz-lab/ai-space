@@ -365,8 +365,8 @@ describe("a drag from the press (startResize, resizeTo) and the keys (nudge, key
 });
 
 test("a placed card never scrolls inside: its content and an app's frame are cut, not scrolled", async () => {
-  const css = await Bun.file(new URL("./styles.css", import.meta.url)).text();
+  const css = await Bun.file(new URL("../styles.css", import.meta.url)).text();
   expect(css).toContain(".widget.framed > .wb { overflow: clip; }");
   expect(css).toContain(".widget.framed > .widget-list { flex: 1; min-height: 0; overflow: clip; }");
-  expect(await Bun.file(new URL("./Tiles.tsx", import.meta.url)).text()).toContain('sandbox="allow-scripts" loading="lazy" scrolling="no"');
+  expect(await Bun.file(new URL("../Tiles.tsx", import.meta.url)).text()).toContain('sandbox="allow-scripts" loading="lazy" scrolling="no"');
 });

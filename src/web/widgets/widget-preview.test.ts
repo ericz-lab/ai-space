@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { accentVars, previewAccent } from "./widget-preview-app.tsx";
 import { REL_COLOR_MATH_ATTR, REL_COLOR_MATH_TEST } from "./mono-accent.ts";
-import { WIDGET_STYLE_ATTR } from "./theme.ts";
+import { WIDGET_STYLE_ATTR } from "../theme.ts";
 import { previewFeed, previewOpacity, previewPage, previewStyle, relColorMathScript } from "./widget-preview.tsx";
 
 test("preview defaults to 76 and bounds finite opacity inputs", () => {

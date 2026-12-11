@@ -3,7 +3,7 @@ import { createElement as h, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { translate } from "./messages.ts";
 import { WidgetError } from "./Tiles.tsx";
-import { postWidget } from "./widget-interact.ts";
+import { postWidget } from "./widgets/widget-interact.ts";
 
 const en = (k: Parameters<typeof translate>[1], v?: Parameters<typeof translate>[2]) => translate("en", k, v);
 const zh = (k: Parameters<typeof translate>[1], v?: Parameters<typeof translate>[2]) => translate("zh", k, v);

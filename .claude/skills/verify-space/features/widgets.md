@@ -6,15 +6,15 @@ Apps' widget cards on a screen: block state cards, lists and embeds, with views,
 
 - widget-feed: `GET /api/widgets`, every `items` source fetched and cached server-side, blocks validated, `src/space/panel/widgets.ts`, `src/space/panel/blocks.ts`
 - widget-card: head (icon, title link, peer, as-of), body, `src/web/Tiles.tsx` (`Widget`)
-- block-card: hero plus rows, paging dots, trends, deltas, `src/web/WidgetBlocks.tsx`
+- block-card: hero plus rows, paging dots, trends, deltas, `src/web/widgets/WidgetBlocks.tsx`
 - embed-card: the app's page in a sandboxed iframe via `/api/widgets/:app/:name/embed?theme=&lang=`, `src/web/Tiles.tsx`
-- views-copy-actions: segmented views (kept per widget), copy buttons, write-back buttons and inputs, `src/web/widget-interact.ts`; `POST /api/widgets/:app/:name/action`
+- views-copy-actions: segmented views (kept per widget), copy buttons, write-back buttons and inputs, `src/web/widgets/widget-interact.ts`; `POST /api/widgets/:app/:name/action`
 - refresh: the as-of time is a button on a local card, `POST /api/widgets/:app/:name/refresh`, `src/web/Tiles.tsx`; a failed local card has a Reload button beside its error that calls the same route (`WidgetError`)
-- widget-area: stepless rows, frames `{w, h}`, one column below 700 px, `src/web/WidgetArea.tsx`, `src/web/widget-layout.ts`
-- edit-layout: resize handles (width, row height, both), snapping, toolbar Align / Center / Split evenly / Reset, Undo for 8 s, unpin ✕, drag to reorder, `src/web/WidgetArea.tsx`; saved by `PUT /api/panel/layout` (`src/space/panel/layout.ts`)
+- widget-area: stepless rows, frames `{w, h}`, one column below 700 px, `src/web/widgets/WidgetArea.tsx`, `src/web/widgets/widget-layout.ts`
+- edit-layout: resize handles (width, row height, both), snapping, toolbar Align / Center / Split evenly / Reset, Undo for 8 s, unpin ✕, drag to reorder, `src/web/widgets/WidgetArea.tsx`; saved by `PUT /api/panel/layout` (`src/space/panel/layout.ts`)
 - library-previews: every widget as a live preview in the library with a size menu and Add, `src/web/Library.tsx`
 - widgets-switch: Settings → General → Widgets hides every card in this browser, `src/web/App.tsx` (`prefs.noWidget`)
-- widget-preview: fixed-data local review page, `bun run preview:widgets` (`src/web/widget-preview.tsx`)
+- widget-preview: fixed-data local review page, `bun run preview:widgets` (`src/web/widgets/widget-preview.tsx`)
 
 ## How to get to it (user POV)
 

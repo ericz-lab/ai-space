@@ -886,11 +886,7 @@ The web UI, bundled by Bun's HTML import:
 - `ActionRunner.tsx` (one action's form, run and result card, shared by the box and the window)
 - `Shortcuts.tsx` (the Shortcuts window: catalogue and recent runs)
 - `Tiles.tsx` (app and agent tiles, widget cards)
-- `WidgetArea.tsx` (a screen's widget area: cards placed in stepless rows, edit-mode handles, reorder, the layout toolbar and undo; shared with the widget preview) with `widget-layout.ts` (its arithmetic without the DOM: frames, rows, drags, snapping, align, split, the nearest classic size, rows per page; the iPhone client ports it)
-- `WidgetBlocks.tsx` (a widget's blocks as a state card: hero, rows per size, formatting)
-- `widget-interact.ts` (a card's chosen view and the action and refresh calls) with `widget-rules.ts` (the rules that need no browser: the spark's nearest point, pages, changed values, swipes)
-- `widget-preview.tsx` with `widget-preview.css`, `widget-preview-fixtures.ts`, `widget-preview-app.tsx` (the page: its accent and the preset accents, the cards) and `widget-preview-client.tsx` (its script, mounting the real cards over the server's markup) (local visual review with fixed data, a Mono / Color card style switch, an opacity slider and an Edit toggle over an in-memory layout, `bun run preview:widgets`)
-- `mono-accent.ts` (the mono widget style's accent: the stylesheet's `color-mix` arithmetic per card surface, for the tests and the preview; the style itself is a setting in `theme.ts`, `WidgetStyle`)
+- `widgets/` (a screen's widget cards, their layout and the widget preview, its own section below)
 - `AppForms.tsx` (add and uninstall dialogs, on `Dialog`)
 - `AppCatalog.tsx` (the app catalog's client side: `useCatalog` with install, upgrade, rebuild, uninstall and the owner's confirmations, and the home screen's first-use card)
 - `Store.tsx` (the App Store built-in page: discover, installed, updates, an app's details)
@@ -958,6 +954,26 @@ The web UI, bundled by Bun's HTML import:
 
 Every user-visible string goes through `t()`; add the key to both dictionaries in `messages.ts` (design in `docs/i18n.md`).
 
+### src/web/develop/
+
+The Develop page (docs/develop.md); the launcher opens `Develop.tsx` from `App.tsx`. What it shares with Orders stays in `src/web/`: `OrdersBits.tsx`, `orders-rules.ts`, `run-options.ts`, `ChangesParts.tsx` with `changes-rules.ts`, `ChatWork.tsx`.
+
+- `Develop.tsx` (the Develop page, docs/develop.md#the-page: what is open and the queued messages; its regions are `DevelopSidebar.tsx` (projects and sessions, pinned first, a drawer on a phone), `DevelopConversation.tsx` (the session's turns, the running one with Stop), `DevelopComposer.tsx` (the message box: pictures, model, effort, permission, `@` files, `/` commands, the queue) and `DevelopPanels.tsx` (the right panel's tab strip), with `DevelopRewind.tsx` (Rewind to here, Undo, Restore points) and `DevelopStatus.tsx` (session search, Needs you, the limit meter, why a session cannot go on))
+- its rules and reads without React: `develop-api.ts` (the page's routes and the Server's view types), `develop-rewind-api.ts` (rewind's), `develop-rules.ts` (the sidebar's grouping and order, a row's words), `develop-status.ts` (the Needs you count, the meter, resets), `develop-commands.ts` (the `/` list), `develop-composer-rules.ts` (the `@` and `/` token, earlier prompts, the queue, the context ring, drafts), `develop-new-session.ts` (the new-session dialog's choices and the remembered project and session), `develop-turns.ts` (the transcript as turns, live or restored)
+- `composer/` (the box's parts: `ContextRing.tsx`, `QueueList.tsx`, `VoiceButton.tsx`, `session-report.ts`) and `panels/` (one file per tab: `Changes.tsx`, `Files.tsx`, `Terminal.tsx`, `PullRequest.tsx`, `Preview.tsx` and `NativePreview.tsx`, `Cli.tsx`; `panels/xterm-live.ts`, the live xterm the Terminal tab and the CLI screen share: its connection to the terminal routes, theme and key row; `api.ts` their routes, and their rules without React)
+
+
+### src/web/develop/transcript/
+
+The Develop page's conversation (docs/develop.md#transcript); the turn model itself is `src/web/develop/develop-turns.ts`, without React:
+- `live.ts` (the session's history and its live run as raw events, `useTranscript`)
+- `context.ts` (the shell's callbacks, keeping the reader's place when a fold opens)
+- `Turn.tsx` (a turn: its summary line, changes card, footer, actions), `Steps.tsx` (the renderer for each tool by name)
+- `EditTool.tsx`, `BashTool.tsx`, `LookTool.tsx`, `WebTool.tsx`, `TodoTool.tsx`, `ThinkingRow.tsx`, `AgentTool.tsx`, `McpTool.tsx`, `ApprovalCard.tsx`, `Markdown.tsx`, `Row.tsx`
+- `picked.ts` (the Preview tab's `<picked-elements>` block read back out of a person's message, strictly; pure) with `PickedElements.tsx` (those elements as chips that open to their selector, page, box, text, styles and escaped HTML)
+- `testing-streams.ts` (recorded Claude Code and Codex lines for the tests), `render.test.tsx`
+
+
 ### src/web/orders/
 
 The Orders window, an agent command desk (docs/orders.md); the launcher opens `Orders.tsx` from `App.tsx`. What it shares with the Develop page stays in `src/web/`: `OrdersBits.tsx`, `orders-rules.ts` (it reads `orders-goal.ts` here), `run-options.ts`, `ChangesParts.tsx` with `changes-rules.ts`, and the chat's `ChatWork.tsx`.
@@ -978,6 +994,7 @@ The Orders window, an agent command desk (docs/orders.md); the launcher opens `O
 - `orders-schedule.ts` (a schedule's presets, zones and words)
 - `orders-goal.ts` (a goal's view, draft and a round's words read back)
 
+
 ### src/web/remote-desktop/
 
 The Remote Desktop window: another machine's screen in the panel (docs/desktop.md; its server side is `src/space/desktop/`). Named apart from the desktop client (`desktop/electron/`), which hosts the whole panel; the launcher opens `Desktop.tsx` from `App.tsx`.
@@ -988,27 +1005,19 @@ The Remote Desktop window: another machine's screen in the panel (docs/desktop.m
 - `desktop-player.ts` (WebCodecs or pictures to a canvas, input, acknowledgements)
 - `desktop-preview.tsx` with `desktop-preview-client.tsx` and `desktop-preview-fixtures.ts` (local visual review with fixed data, `bun run preview:desktop`)
 
-### src/web/develop/
-
-The Develop page (docs/develop.md); the launcher opens `Develop.tsx` from `App.tsx`. What it shares with Orders stays in `src/web/`: `OrdersBits.tsx`, `orders-rules.ts`, `run-options.ts`, `ChangesParts.tsx` with `changes-rules.ts`, `ChatWork.tsx`.
-
-- `Develop.tsx` (the Develop page, docs/develop.md#the-page: what is open and the queued messages; its regions are `DevelopSidebar.tsx` (projects and sessions, pinned first, a drawer on a phone), `DevelopConversation.tsx` (the session's turns, the running one with Stop), `DevelopComposer.tsx` (the message box: pictures, model, effort, permission, `@` files, `/` commands, the queue) and `DevelopPanels.tsx` (the right panel's tab strip), with `DevelopRewind.tsx` (Rewind to here, Undo, Restore points) and `DevelopStatus.tsx` (session search, Needs you, the limit meter, why a session cannot go on))
-- its rules and reads without React: `develop-api.ts` (the page's routes and the Server's view types), `develop-rewind-api.ts` (rewind's), `develop-rules.ts` (the sidebar's grouping and order, a row's words), `develop-status.ts` (the Needs you count, the meter, resets), `develop-commands.ts` (the `/` list), `develop-composer-rules.ts` (the `@` and `/` token, earlier prompts, the queue, the context ring, drafts), `develop-new-session.ts` (the new-session dialog's choices and the remembered project and session), `develop-turns.ts` (the transcript as turns, live or restored)
-- `composer/` (the box's parts: `ContextRing.tsx`, `QueueList.tsx`, `VoiceButton.tsx`, `session-report.ts`) and `panels/` (one file per tab: `Changes.tsx`, `Files.tsx`, `Terminal.tsx`, `PullRequest.tsx`, `Preview.tsx` and `NativePreview.tsx`, `Cli.tsx`; `panels/xterm-live.ts`, the live xterm the Terminal tab and the CLI screen share: its connection to the terminal routes, theme and key row; `api.ts` their routes, and their rules without React)
-
-### src/web/develop/transcript/
-
-The Develop page's conversation (docs/develop.md#transcript); the turn model itself is `src/web/develop/develop-turns.ts`, without React:
-- `live.ts` (the session's history and its live run as raw events, `useTranscript`)
-- `context.ts` (the shell's callbacks, keeping the reader's place when a fold opens)
-- `Turn.tsx` (a turn: its summary line, changes card, footer, actions), `Steps.tsx` (the renderer for each tool by name)
-- `EditTool.tsx`, `BashTool.tsx`, `LookTool.tsx`, `WebTool.tsx`, `TodoTool.tsx`, `ThinkingRow.tsx`, `AgentTool.tsx`, `McpTool.tsx`, `ApprovalCard.tsx`, `Markdown.tsx`, `Row.tsx`
-- `picked.ts` (the Preview tab's `<picked-elements>` block read back out of a person's message, strictly; pure) with `PickedElements.tsx` (those elements as chips that open to their selector, page, box, text, styles and escaped HTML)
-- `testing-streams.ts` (recorded Claude Code and Codex lines for the tests), `render.test.tsx`
-
 ### src/web/ui-kit/kit.css
 
 Space Tiles, the built-in apps' stylesheet (docs/ui-kit.md); `src/space/ui-kit.ts` serves it at `/_space/ui.css`, and the package gateway answers the same path.
+
+### src/web/widgets/
+
+The widget cards of the launcher's screens (docs/panel.md#widgets): `App.tsx` places `WidgetArea.tsx`, `Tiles.tsx` draws a card with `WidgetBlocks.tsx`, and the desktop client reads `widget-layout.ts` and `mono-accent.ts`.
+
+- `WidgetArea.tsx` (a screen's widget area: cards placed in stepless rows, edit-mode handles, reorder, the layout toolbar and undo; shared with the widget preview) with `widget-layout.ts` (its arithmetic without the DOM: frames, rows, drags, snapping, align, split, the nearest classic size, rows per page; the iPhone client ports it)
+- `WidgetBlocks.tsx` (a widget's blocks as a state card: hero, rows per size, formatting)
+- `widget-interact.ts` (a card's chosen view and the action and refresh calls) with `widget-rules.ts` (the rules that need no browser: the spark's nearest point, pages, changed values, swipes)
+- `widget-preview.tsx` with `widget-preview.css`, `widget-preview-fixtures.ts`, `widget-preview-app.tsx` (the page: its accent and the preset accents, the cards) and `widget-preview-client.tsx` (its script, mounting the real cards over the server's markup) (local visual review with fixed data, a Mono / Color card style switch, an opacity slider and an Edit toggle over an in-memory layout, `bun run preview:widgets`)
+- `mono-accent.ts` (the mono widget style's accent: the stylesheet's `color-mix` arithmetic per card surface, for the tests and the preview; the style itself is a setting in `theme.ts`, `WidgetStyle`)
 
 ## Clients: desktop/ and mobile/
 
@@ -1053,7 +1062,7 @@ The native Android client (mobile/android/README.md), a port of the iPhone clien
 
 The native iPhone client (mobile/ios/README.md): a SwiftUI client of an existing Space: pages swiped side by side (Home with the library of its catalogue and one search, then screens of its own, copied from the panel once and kept on the phone, then Settings in the panel's sections: the phone's display choices, the panel's themes with per-mode adjustments and theme files, the Space's default model, the built-in model gateway and magpie, status with the mesh, runtimes, speech and service controls, and the account's password and sessions), widget state cards, the Space's own pages drawn natively from its routes (inbox, chat, tasks, model and app usage, app models, events, packages with install, rollback, removal and connection management; a hub's peers' tasks), a native terminal (SwiftTerm over the terminal routes, on the Space's machine or a peer), a native Remote Desktop (VideoToolbox decoding, touch and trackpad input, a key row), the App Store (install, update, rebuild and uninstall from the app catalog, with the updates badge and Add App), Shortcuts (actions, recent runs, and the model's reading in universal search) and Orders (the command desk: topics, board, scheduled orders, a topic's conversation and composer, the rail as a sheet, settings and team), chat with per-turn model and permission, delegations, background work and restored runs, and app pages and the web panel in WKWebView.
 
-- `AISpace/` (`AISpaceApp.swift` app, quick actions and `aispace://` links, `AppModel.swift` saved Spaces, sessions and link routing, `Shared/` Foundation and WebKit code the app, the share extension and the tests compile (connections and their store, the Space API and its models, the chat's stream, pictures and Markdown, the omnibox, inbox and desk-pet rules, the navigation policy, the cookie session), `Core/` Foundation-only catalogue decoding, search and omnibox contracts, host list and navigation rule, screens and their store, widget blocks, the stepless widget layout's rules and the card interactions' payloads (`WidgetLayout.swift` and `WidgetInteract.swift`, ports of src/web/widget-layout.ts and widget-interact.ts), the Space's settings and the shapes of its pages, cache, the terminal's key table (`TerminalKeys.swift`), the remote desktop's protocol, H.264 parsing, rules and input mapping (`Desktop*.swift`), the command desk's shapes and rules (`Orders*.swift`, ports of src/web/orders-rules.ts and orders-schedule.ts), `Live/` the catalogue and settings loaders, native omnibox resolution/execution and voice capture, the stores of the Space's pages and icons, `Web/` web view sessions, `Views/` SwiftUI screens and the panel's theme tokens, `Resources/` mark, icon and strings)
+- `AISpace/` (`AISpaceApp.swift` app, quick actions and `aispace://` links, `AppModel.swift` saved Spaces, sessions and link routing, `Shared/` Foundation and WebKit code the app, the share extension and the tests compile (connections and their store, the Space API and its models, the chat's stream, pictures and Markdown, the omnibox, inbox and desk-pet rules, the navigation policy, the cookie session), `Core/` Foundation-only catalogue decoding, search and omnibox contracts, host list and navigation rule, screens and their store, widget blocks, the stepless widget layout's rules and the card interactions' payloads (`WidgetLayout.swift` and `WidgetInteract.swift`, ports of src/web/widgets/widget-layout.ts and widget-interact.ts), the Space's settings and the shapes of its pages, cache, the terminal's key table (`TerminalKeys.swift`), the remote desktop's protocol, H.264 parsing, rules and input mapping (`Desktop*.swift`), the command desk's shapes and rules (`Orders*.swift`, ports of src/web/orders-rules.ts and orders-schedule.ts), `Live/` the catalogue and settings loaders, native omnibox resolution/execution and voice capture, the stores of the Space's pages and icons, `Web/` web view sessions, `Views/` SwiftUI screens and the panel's theme tokens, `Resources/` mark, icon and strings)
 - `AISpaceTests/` (swift-testing)
 - `scripts/` (`test.sh` and a Mac Catalyst `build.sh` with `swiftc`, `swiftterm.sh` which fetches SwiftTerm's sources at a pinned commit into `build/deps`, `device.sh` which builds, re-signs and installs over the copy on a paired iPhone, `test-sim.sh` which runs the whole suite, UIKit tests included, on a Simulator, `icons.swift`)
 - `project.yml` (XcodeGen spec of `AISpace.xcodeproj`, which is generated and git-ignored).

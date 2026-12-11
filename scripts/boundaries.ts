@@ -48,7 +48,7 @@ export const BROWSER_ENTRIES = [
   "src/web/chat-widget/widget.ts",
   "src/web/feedback-widget/widget.ts",
   "src/web/remote-desktop/desktop-preview-client.tsx",
-  "src/web/widget-preview-client.tsx",
+  "src/web/widgets/widget-preview-client.tsx",
   "src/web/pages/app.ts",
   "src/web/pages/kinds/data/public.ts",
   "src/web/pages/kinds/design/public.ts",

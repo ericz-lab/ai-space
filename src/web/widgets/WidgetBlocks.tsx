@@ -1,10 +1,10 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { BlockAction, BlockText, Format, GaugeBlock, MetricBlock, ProgressBlock, Tank, TanksBlock, Tone, TrendBlock, WidgetBlock } from "../space/panel/blocks.ts";
-import { relTime } from "./format.ts";
-import { useDirectHref } from "./direct.ts";
-import { LOCALE, type Lang, useLang } from "./i18n.ts";
-import { useCopied } from "./clipboard.ts";
-import { reducedMotion } from "./motion.ts";
+import type { BlockAction, BlockText, Format, GaugeBlock, MetricBlock, ProgressBlock, Tank, TanksBlock, Tone, TrendBlock, WidgetBlock } from "../../space/panel/blocks.ts";
+import { relTime } from "../format.ts";
+import { useDirectHref } from "../direct.ts";
+import { LOCALE, type Lang, useLang } from "../i18n.ts";
+import { useCopied } from "../clipboard.ts";
+import { reducedMotion } from "../motion.ts";
 import { type Change, nearestIndex, pagesOf, swipePage } from "./widget-rules.ts";
 import { rowsThatFit } from "./widget-layout.ts";
 

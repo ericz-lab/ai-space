@@ -89,7 +89,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/space/worktrees/` - the git worktree of a piece of work; docs/worktrees.md
 - `src/web/` - the web panel (React); docs/panel.md, docs/i18n.md
 - `src/web/chat-widget/` - the chat widget apps embed; docs/chat.md
-- `src/web/develop/` - the Develop page: regions, rules, message box, panels, transcript; docs/develop.md
+- `src/web/develop/` - the Develop page; docs/develop.md
 - `src/web/feedback-widget/` - the Fix this button on app pages; docs/feedback.md
 - `src/web/orders/` - the Orders window; docs/orders.md
 - `src/web/pages/` - W-Pages' view and its kinds' viewers; docs/pages.md
@@ -97,6 +97,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/web/public/` - PWA shell, icons, backdrops
 - `src/web/remote-desktop/` - the Remote Desktop window; docs/desktop.md
 - `src/web/ui-kit/` - Space Tiles stylesheet; docs/ui-kit.md
+- `src/web/widgets/` - widget cards, layout, preview; docs/panel.md
 
 ## Commit Format
 

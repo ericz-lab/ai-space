@@ -1,5 +1,5 @@
-import type { WidgetInfo } from "./api.ts";
-import { stored } from "./storage.ts";
+import type { WidgetInfo } from "../api.ts";
+import { stored } from "../storage.ts";
 
 // What a widget card does when it is touched (docs/app-spec.md#views-copy-and-actions). The rules
 // that need no browser live in widget-rules.ts, the copy in clipboard.ts; the rest is here.

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { WidgetBlock } from "../space/panel/blocks.ts";
+import type { WidgetBlock } from "../../space/panel/blocks.ts";
 import { blockChanges, nearestIndex, pagesOf, swipePage } from "./widget-rules.ts";
 
 test("nearestIndex: the slot under the pointer, clamped; one point alone owns the first slot", () => {

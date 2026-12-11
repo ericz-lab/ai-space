@@ -11,7 +11,7 @@ import kotlin.math.min
 
 /*
  * The widget area's layout without any view (docs/panel.md#resize-a-widget), ported from the web
- * panel's src/web/widget-layout.ts with the same constants and rules (the iPhone's
+ * panel's src/web/widgets/widget-layout.ts with the same constants and rules (the iPhone's
  * WidgetLayout.swift is the same port), so every client places the same cards in the same boxes: a
  * flow of cards with a fixed gap, wrapped into rows. Each card has a frame `{ w, h }`: `w` a fraction
  * of the area's width, `h` a height. A card `w` wide is `w * (W + gap) - gap` in an area `W` wide, so
