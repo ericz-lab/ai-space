@@ -156,7 +156,7 @@ h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 
 .omni-mic.recording { background: var(--danger); color: #fff; animation: omni-pulse 1.2s ease-in-out infinite; }
 .omni-mic:disabled { cursor: progress; opacity: 0.6; }
 @keyframes omni-pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--danger) 30%, transparent); } }
-.omni-error { margin: 8px 18px 0; font-size: 13px; color: var(--danger); }
+.omni-error { margin: 8px 18px 0; }
 .omni-list {
   position: absolute; left: 0; right: 0; top: 100%; margin: 0; padding: 6px; list-style: none;
   background: var(--glass-strong); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
@@ -641,7 +641,7 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 .run-line .status { font-size: 11px; width: 64px; }
 .run-time { color: var(--muted); }
 .run-dur { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
-.run-err { margin-top: 4px; font-size: 12px; color: var(--danger); word-break: break-word; }
+.run-err { margin-top: 4px; word-break: break-word; }
 .run-out {
   margin: 4px 0 2px; padding: 6px 8px; border-radius: 8px; max-height: 160px; overflow: auto;
   background: var(--code-bg); border: 1px solid var(--glass-border);
@@ -1749,7 +1749,6 @@ html:has(.overlay:not(.off)) { overflow: hidden; }
 .cat-check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
 .cat-link { font-size: 13px; margin-left: auto; }
 .cat-mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; word-break: break-all; }
-.cat-trust { margin-top: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--glass-border); background: var(--glass-strong); font-size: 13px; }
 .cat-welcome {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
   width: min(640px, calc(100% - 32px)); margin: 12px auto 56px; padding: 14px 16px;
@@ -1819,12 +1818,12 @@ html:has(.overlay:not(.off)) { overflow: hidden; }
 /* Selection, pattern 1: a nav item or a list row that chooses what the pane shows. A neutral fill
    on hover, a stronger one and weight 600 when chosen (aria-current or aria-selected); never the
    accent, never a raised plate. Its ring sits inside (the list clips). */
-:is(.navrow, .setnav button, .chat-side-item, .orders-nav, .hist-item, .omni-list li, .orders-menu-opt, .orders-slash-opt, .desk-mi) {
+:is(.setnav button, .chat-side-item, .orders-nav, .hist-item, .omni-list li, .orders-menu-opt, .orders-slash-opt, .desk-mi) {
   border-radius: var(--radius-xs); transition: background-color var(--dur-1) ease, color var(--dur-1) ease;
 }
-:is(.navrow, .setnav button, .chat-side-item, .orders-nav, .hist-item, .orders-menu-opt, .orders-slash-opt, .desk-mi):hover:not(:disabled) { background: var(--fill-hover); }
-:is(.navrow, .setnav button, .chat-side-item, .orders-nav, .hist-item, .omni-list li, .orders-menu-opt, .orders-slash-opt, .desk-mi):is(.on, [aria-current="page"], [aria-current="true"], [aria-selected="true"], [aria-checked="true"]) { background: var(--fill-on); color: var(--text); font-weight: 600; }
-:is(.navrow, .setnav button, .chat-side-item, .orders-nav, .hist-item, .orders-menu-opt, .orders-slash-opt, .desk-mi, .task-main, .ev-toggle, .setlink, .store-card-main, .desk-rrow, .chat-tool-row, .chat-tool-group-head, .orders-work-open, .orders-rail-card-head):focus-visible { outline-offset: -2px; }
+:is(.setnav button, .chat-side-item, .orders-nav, .hist-item, .orders-menu-opt, .orders-slash-opt, .desk-mi):hover:not(:disabled) { background: var(--fill-hover); }
+:is(.setnav button, .chat-side-item, .orders-nav, .hist-item, .omni-list li, .orders-menu-opt, .orders-slash-opt, .desk-mi):is(.on, [aria-current="page"], [aria-current="true"], [aria-selected="true"], [aria-checked="true"]) { background: var(--fill-on); color: var(--text); font-weight: 600; }
+:is(.setnav button, .chat-side-item, .orders-nav, .hist-item, .orders-menu-opt, .orders-slash-opt, .desk-mi, .task-main, .ev-toggle, .setlink, .store-card-main, .desk-rrow, .chat-tool-row, .chat-tool-group-head, .orders-work-open, .orders-rail-card-head):focus-visible { outline-offset: -2px; }
 
 /* Selection, pattern 2: a segmented control that switches a view (Controls.tsx `Segmented`,
    role=tablist). One track, 34 px with its inset; the chosen tab a raised plate in weight 600. */
@@ -2383,7 +2382,6 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .wl-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 16px; }
 .wl-toolbar .btn2.on { background: var(--fill-on); }
 .wl-undo { margin-left: auto; }
-.wl-error { font-size: 13px; color: var(--danger); }
 
 /* Health dot on an app tile (service declared a health path). */
 
@@ -3219,7 +3217,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-live-step::before { content: "· "; }
 .orders-warn { flex: none; margin: 0; padding: 8px 18px; font-size: 12px; color: var(--tone-warning); border-bottom: 1px solid var(--hairline); }
 .orders-warn-line { margin: 0; font-size: 12px; color: var(--tone-warning); }
-.orders-err { margin: 6px 0 0; font-size: 12px; color: var(--danger); }
+.orders-err { margin: 6px 0 0; }
 .orders-failed { color: var(--tone-negative); }
 
 /* The composer: the picture on top, the words, a footer row inside the box (attach and quiet pills, Send). */
@@ -3780,13 +3778,13 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-menu button:hover { background: var(--fill-hover); }
 .develop-menu button:focus-visible { background: var(--fill-hover); outline: 2px solid var(--focus); outline-offset: -2px; }
 .develop-menu button.danger { color: var(--tone-negative); }
-.develop-menu.up { top: auto; bottom: calc(100% + 4px); } /* develop/fix-ui: near the list's foot it opens upwards */
-/* develop/fix-ui: the tab list inside the strip; it scrolls itself, so a tab that does not fit stops short of the window's close button instead of running under it. */
+.develop-menu.up { top: auto; bottom: calc(100% + 4px); } /* Near the list's foot it opens upwards */
+/* The tab list inside the strip; it scrolls itself, so a tab that does not fit stops short of the window's close button instead of running under it. */
 .develop-tablist { display: flex; align-items: center; gap: inherit; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .develop-side-foot { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 16px; border-top: 1px solid var(--hairline); font-size: 12px; color: var(--muted); }
-/* ---- develop/fix-ui: archived sessions with the others, the new session's model, the checks by name */
+/* Archived sessions with the others, the new session's model, the checks by name */
 .develop-tag { flex: none; display: inline-block; margin-inline: 2px 4px; padding: 0 5px; border-radius: 5px; background: var(--fill-on); color: var(--muted); font-size: 10px; font-weight: 600; line-height: 16px; font-family: inherit; white-space: nowrap; vertical-align: 1px; }
-.develop-head-sub > .develop-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* develop/fix-ui: a long branch gives way, so the Archived tag after it stays whole at 375 px */
+.develop-head-sub > .develop-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* A long branch gives way, so the Archived tag after it stays whole at 375 px */
 .develop-row.archived .develop-row-title, .develop-row.archived .develop-row-sub > :not(.develop-tag) { opacity: 0.62; }
 .develop-row.archived .develop-row-main > .orders-glyph { opacity: 0.62; }
 .develop-ns-more-body > .field { margin-top: 0; }
@@ -3795,7 +3793,6 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-ns-more summary { cursor: pointer; padding: 4px 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; border-radius: var(--radius-xs); -webkit-tap-highlight-color: transparent; }
 .develop-ns-more summary .develop-quiet { font-weight: 400; font-size: 12px; }
 .develop-ns-more-body { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; }
-/* ---- end develop/fix-ui */
 
 /* ---------- Develop: picker and new session ---------- */
 .develop-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 4px 0 8px; font-size: 12px; }
@@ -3839,7 +3836,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-msg-wrap.person { align-items: flex-end; }
 .develop-agent { width: 100%; max-width: 100%; box-sizing: border-box; }
 .develop-agent.msg.ai { gap: 10px; }
-.develop-mono, .develop-cmd, .develop-out pre, .develop-diff-lines, .develop-code pre, .develop-footer { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.develop-cmd, .develop-out pre, .develop-diff-lines, .develop-code pre, .develop-footer { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
 /* The summary line that opens a turn's work; it keeps its place on the screen when it opens or closes. */
 .develop-fold {
   display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 3px 8px 3px 4px; box-sizing: border-box;
@@ -3956,7 +3953,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   .develop-tool .chat-tool-title { max-width: 40%; }
 }
 @media (prefers-reduced-motion: reduce) { .develop-fold-chevron, .develop-actions { transition: none; } }
-/* ---- C1 rewind: the dialog, the strip, the marker, Restore points (docs/develop.md#checkpoints-and-rewind) ---- */
+/* ---- Rewind: the dialog, the strip, the marker, Restore points (docs/develop.md#checkpoints-and-rewind) ---- */
 .develop-rw-dialog { max-width: 520px; }
 .develop-rw-quote { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .develop-rw-choice { display: grid; gap: 6px; margin: 0 0 10px; padding: 0; border: 0; }
@@ -3998,11 +3995,10 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 @container develop (max-width: 700px) {
   .develop-rw-strip, .develop-rw-done { width: calc(100% - 20px); }
 }
-/* ---- end C1 rewind ---- */
 /* ---------- Develop: composer ---------- */
 .develop-compose { flex: none; width: 100%; max-width: 760px; margin: 0 auto; padding: 0 24px max(12px, env(safe-area-inset-bottom)); box-sizing: border-box; }
 .develop-hint { margin: 6px 4px 0; font-size: 11px; color: var(--muted); }
-/* ---- composer (part B2): menus, queue, ring, mic (docs/develop.md#composer) ---- */
+/* ---- Composer: menus, queue, ring, mic (docs/develop.md#composer) ---- */
 .develop-composer { position: relative; }
 .develop-picker { max-height: 340px; }
 .develop-picker-head { margin: 6px 10px 2px; }
@@ -4067,7 +4063,6 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   .develop-queued-now { padding: 2px 4px; }
   .develop-hint.develop-draft-lost { display: flex; }
 }
-/* ---- end composer ---- */
 
 /* ---------- Develop: panels ---------- */
 .develop-panels { flex: 0 0 360px; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--hairline); background: var(--panel); }
@@ -4077,11 +4072,10 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-tab.on { background: var(--fill-on); color: var(--text); font-weight: 600; }
 .develop-panels-x { display: none; }
 .develop-tabbody { flex: 1; min-height: 0; overflow: auto; }
-.develop-panel-empty { padding: 24px 18px; }
 .develop-panel-title { margin: 0 0 6px; font-weight: 600; }
 .develop-panel-where { margin: 12px 0 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .develop-panel-none { padding: 24px 18px; }
-/* ---------- Develop: the panels' tabs (B3, docs/develop.md#panels; develop-panels/*.tsx) ----------
+/* ---------- Develop: the panels' tabs (docs/develop.md#panels; develop-panels/*.tsx) ----------
    The width is dragged at the left edge on a wide page (--develop-panels-w, kept in this browser);
    narrower, the panel lies over the centre or is a sheet and keeps the foundation's size. The Changes
    tab reuses the worktree diff's .chg-* rows; .dp-* is the rest. */
@@ -4186,7 +4180,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .dp-checks .pass { color: var(--tone-positive); }
 .dp-checks .zero { color: var(--muted); }
 .dp-pr-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-/* develop/fix-ui: the checks by name */
+/* The checks by name */
 .dp-checklist { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--hairline); }
 .dp-check { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 5px 0; border-bottom: 1px solid var(--hairline); font-size: 12px; }
 .dp-check input { flex: none; margin: 0; width: 15px; height: 15px; }
@@ -4205,8 +4199,7 @@ label.dp-check-name { cursor: pointer; }
 .dp-pr .chg-note { padding: 8px 0; border: 0; }
 @media (prefers-reduced-motion: reduce) { .dp-icon.spinning svg { animation: none; } .dp-chev, .dp-files .chg-files-chev { transition: none; } }
 @container develop (max-width: 1100px) { .dp-resize { display: none; } }
-/* ---------- end of Develop: the panels' tabs ---------- */
-/* ---------- C3 preview (docs/develop.md#preview; develop-panels/Preview.tsx) ----------
+/* ---------- Develop: preview (docs/develop.md#preview; develop-panels/Preview.tsx) ----------
    The bar, the tools, then the stage that holds the frame; a frame wider than the stage is scaled
    down from its top-left corner (the size switch's 375 and 768 in a narrow panel or a phone sheet). */
 /* Five tabs in the panels' default 360 px: a little tighter, so the last is not under the window's close. */
@@ -4246,7 +4239,6 @@ label.dp-check-name { cursor: pointer; }
   .dp-pv-stage { min-height: 200px; }
   .dp-pv-address { font-size: 16px; }
 }
-/* ---------- end C3 preview ---------- */
 /* ---------- picked elements in the transcript (docs/develop.md#transcript) ---------- */
 .develop-picked-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; white-space: normal; }
 .develop-picked { max-width: 100%; }
@@ -4264,8 +4256,7 @@ label.dp-check-name { cursor: pointer; }
 .develop-picked-styles th { font-weight: 600; color: var(--muted); }
 .develop-picked-styles td:first-child { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
 .develop-picked-detail .develop-code { margin: 4px 0 0; }
-/* ---------- end picked elements ---------- */
-/* ---------- C3 preview in the desktop client (develop-panels/NativePreview.tsx; docs/electron-desktop.md#the-develop-preview) ---------- */
+/* ---------- Develop: preview in the desktop client (develop-panels/NativePreview.tsx; docs/electron-desktop.md#the-develop-preview) ---------- */
 .dp-pv-desk { flex: none; margin: 0 10px 8px; color: var(--muted); }
 .dp-pv-native .dp-pv-pick { margin-left: auto; }
 .dp-pv-native .dp-scope:disabled { opacity: var(--disabled); cursor: default; }
@@ -4288,7 +4279,6 @@ label.dp-check-name { cursor: pointer; }
 .dp-pv-logs .dp-pv-actions { position: sticky; top: -8px; z-index: 1; margin: -8px -10px 6px; padding: 8px 10px 6px; background: var(--solid); border-bottom: 1px solid var(--hairline); }
 .dp-pv-host { height: 100%; background: var(--solid); }
 .dp-pv-frozen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; user-select: none; pointer-events: none; }
-/* ---------- end C3 preview in the desktop client ---------- */
 /* With the panels open the window's close stands over them, so the centre's head needs no room for it. */
 .develop-body.has-panels .develop-head { padding-right: 16px; }
 @container develop (max-width: 1100px) {
@@ -4354,7 +4344,6 @@ label.dp-check-name { cursor: pointer; }
 .develop-hit { animation: develop-hit 2.4s var(--ease-out); }
 @keyframes develop-hit { 0%, 40% { box-shadow: 0 0 0 2px var(--focus); } 100% { box-shadow: 0 0 0 2px transparent; } }
 @media (prefers-reduced-motion: reduce) { .develop-hit { animation: none; outline: 2px solid var(--focus); } }
-/* ---- end Develop: usage and status ---- */
 /* ======================================== end of Develop ======================================== */
 
 /* ---- Develop: chat or CLI (docs/develop.md#chat-or-cli) ---- */
@@ -4390,4 +4379,3 @@ label.dp-check-name { cursor: pointer; }
   .dcli-switch button { padding: 3px 9px; }
   .dcli-bar .develop-quiet { display: none; }
 }
-/* ---- end Develop: chat or CLI ---- */

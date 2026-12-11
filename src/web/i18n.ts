@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo } from "react";
 
 import { LANGS, MESSAGES, translate, type Key, type Lang, type Vars } from "./messages.ts";
+import { stored } from "./storage.ts";
 
 export { LANGS, LOCALE, MESSAGES, translate, type Key, type Lang, type Vars } from "./messages.ts";
 
@@ -26,21 +27,13 @@ export function detectLang(tags: readonly string[]): Lang {
 
 /** The saved preference, else the browser's languages. Works without localStorage. */
 export function loadLang(): Lang {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (isLang(saved)) return saved;
-  } catch {
-    /* no storage: detect on every load */
-  }
+  const saved = stored.get(STORAGE_KEY);
+  if (isLang(saved)) return saved;
   return detectLang(typeof navigator === "undefined" ? [] : navigator.languages?.length ? navigator.languages : [navigator.language]);
 }
 
 export function saveLang(lang: Lang): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, lang);
-  } catch {
-    /* no storage: the choice lasts for this page */
-  }
+  stored.set(STORAGE_KEY, lang);
 }
 
 /** Translations the API sends next to a plain `title` / `description`, by language tag. */

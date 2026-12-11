@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { newer as cliNewer } from "../../../../src/cli/service.ts";
 import { LOCAL_DEFAULT_URL } from "./connections.ts";
 import {
   answersAsSpace,
@@ -13,10 +12,10 @@ import {
   InstallProgress,
   installStageOf,
   localSpaceUrl,
-  newer,
   parseServiceInfo,
   payloadIsNewer,
   outputTail,
+  parseEnvText,
   portFromEnv,
   type Probe,
   waitForLocalSpace,
@@ -56,6 +55,11 @@ describe("looking for a Space on this computer", () => {
     expect(workspaceEnvFile("/home/ada")).toBe("/home/ada/.ai-space/.env");
     expect(workspaceEnvFile("/home/ada/", "")).toBe("/home/ada/.ai-space/.env");
     expect(workspaceEnvFile("/home/ada", "/srv/space/")).toBe("/srv/space/.env");
+  });
+
+  test("the .env is read as the service reads it", () => {
+    const text = ["# workspace", "SPACE_PORT=8700", "# SPACE_HUB_TOKEN=x", 'export SPACE_NAME="old name"', "", "OTHER='x y'", "=nokey", "noequals", ""].join("\n");
+    expect(parseEnvText(text)).toEqual({ SPACE_PORT: "8700", SPACE_NAME: "old name", OTHER: "x y" });
   });
 
   test("SPACE_PORT is read from the .env text", () => {
@@ -180,10 +184,6 @@ describe("who has this computer's Space", () => {
     expect(parseServiceInfo('{"ok":false,"error":"x"}')).toBeUndefined();
     expect(parseServiceInfo("error: unknown verb info")).toBeUndefined();
     expect(parseServiceInfo("{not json")).toBeUndefined();
-  });
-
-  test("versions compare as the space command compares them", () => {
-    for (const [a, b] of [["0.10.0", "0.9.9"], ["v1.0.0", "1.0.0"], ["0.2.0", "0.2.1"], ["1.2.3-dev.abc", "1.2.2"], ["1.2.3", "1.2.3-dev.x"]] as const) expect([a, b, newer(a, b)]).toEqual([a, b, cliNewer(a, b)]);
   });
 
   test("the payload replaces a release only when it is newer, or the same version from another commit", () => {

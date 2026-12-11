@@ -1,4 +1,5 @@
 import type { AgentInfo } from "./api.ts";
+import { stored } from "./storage.ts";
 
 /**
  * One tile per agent, whatever the number of machines it runs on (docs/peers.md#agents-on-several-machines).
@@ -54,19 +55,11 @@ const MACHINE_KEY = "chat-machine:";
 
 /** The machine the person last chose for this agent, as the peer's name, or "" for this machine; unset when never chosen. */
 export function rememberedMachine(key: string): string | undefined {
-  try {
-    return localStorage.getItem(MACHINE_KEY + key) ?? undefined;
-  } catch {
-    return undefined;
-  }
+  return stored.get(MACHINE_KEY + key) ?? undefined;
 }
 
 export function rememberMachine(key: string, peer: string | undefined): void {
-  try {
-    localStorage.setItem(MACHINE_KEY + key, peer ?? "");
-  } catch {
-    /* a convenience only */
-  }
+  stored.set(MACHINE_KEY + key, peer ?? "");
 }
 
 /**

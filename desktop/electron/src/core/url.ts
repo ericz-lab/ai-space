@@ -1,7 +1,8 @@
 /**
- * URL rules, written without the WHATWG `URL` class (they were the retired GJS Linux client's, which
- * had none). They are the iPhone's `ConnectionRules` (mobile/ios/AISpace/Shared/Connection.swift):
- * HTTPS anywhere, plain HTTP only to this computer's loopback.
+ * URL rules on a small parser of their own (`parseUrl`), which keeps an address's parts as they were
+ * written apart from the lower-cased scheme and host. A Space's address follows the iPhone's
+ * `ConnectionRules` (mobile/ios/AISpace/Shared/Connection.swift): HTTPS anywhere, plain HTTP only to
+ * this computer's loopback.
  */
 
 export type ParsedUrl = {
@@ -42,12 +43,6 @@ export function isLoopback(host: string): boolean {
   const parts = h.split(".");
   if (parts.length !== 4 || !parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255)) return false;
   return parts[0] === "127";
-}
-
-/** A package app's isolated loopback origin (`<app>.localhost`, docs/app-packages.md). */
-export function isLocalhostName(host: string): boolean {
-  const h = host.toLowerCase();
-  return h === "localhost" || h.endsWith(".localhost");
 }
 
 export type UrlError = "empty" | "invalid" | "unsupported-scheme" | "credentials" | "insecure-remote";
@@ -106,10 +101,6 @@ export function hostOf(url: string): string {
   return parseUrl(url)?.host ?? "";
 }
 
-export function pathOf(url: string): string {
-  return parseUrl(url)?.path || "/";
-}
-
 /**
  * A reference resolved against a base, for the forms the Space hands out: an absolute URL, a
  * scheme-relative `//host/x`, an absolute path `/x`, or a relative `x` (against the base's directory).
@@ -128,17 +119,9 @@ export function resolveUrl(ref: string, base: string): string | undefined {
   return o + dir + r;
 }
 
-/** One path segment, escaped as the Mac's `SpacePath.escape`: letters, digits and `-._~` stay. */
+/** One path segment, escaped: letters, digits and `-._~` stay, everything else is percent-encoded. */
 export function escapeSegment(s: string): string {
   return encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-}
-
-/** `a=1&b=2`, each value escaped. */
-export function queryString(params: Record<string, string | number | undefined>): string {
-  return Object.entries(params)
-    .filter(([, v]) => v !== undefined)
-    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
-    .join("&");
 }
 
 /** The query of a URL as pairs, decoded; `+` is a space as in a form. */

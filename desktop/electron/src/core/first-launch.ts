@@ -1,4 +1,5 @@
-import { parseEnvText } from "./peer.ts";
+import { DEFAULT_PORT } from "../../../../src/space/port.ts";
+import { newerVersion } from "../../../../src/space/version-compare.ts";
 
 /**
  * The rules of AI Space Desktop's Space on this computer: two entries at the first launch, the AI
@@ -10,7 +11,7 @@ import { parseEnvText } from "./peer.ts";
  */
 
 /** The port a standard installation listens on (docs/release.md#the-background-service). */
-export const STANDARD_PORT = 8700;
+export const STANDARD_PORT = DEFAULT_PORT;
 
 /** How long the service gets to answer after its installer ended, and how often it is asked. */
 export const START_TIMEOUT_MS = 30_000;
@@ -20,6 +21,22 @@ export const START_EVERY_MS = 1_000;
 export function workspaceEnvFile(home: string, spaceHome?: string | null): string {
   const dir = (spaceHome?.trim() || `${home.replace(/\/+$/, "")}/.ai-space`).replace(/\/+$/, "");
   return `${dir}/.env`;
+}
+
+/** The workspace `.env` as a map, read as the service reads it (src/space/workspace.ts `readWorkspaceEnv`). */
+export function parseEnvText(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim().replace(/^export\s+/, "");
+    let value = line.slice(eq + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+    out[key] = value;
+  }
+  return out;
 }
 
 /** `SPACE_PORT` of a workspace `.env`, when it names a port. */
@@ -102,18 +119,10 @@ export function outputTail(lines: readonly string[], count = 12): string[] {
  */
 export type InstallOutcome = { ok: true; url: string } | { ok: false; reason: "payload" | "failed" | "silent"; code?: number; tail: string[] };
 
-/** Numeric comparison of `major.minor.patch`, anything after the numbers ignored: src/cli/service.ts `newer`. */
-export function newer(a: string, b: string): boolean {
-  const n = (v: string) => v.replace(/^v/, "").split(/[.+-]/).slice(0, 3).map((x) => Number(x) || 0);
-  const [x, y] = [n(a), n(b)];
-  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
-  return false;
-}
-
 /** Whether the client's payload should replace the installed release: a higher version, or the same version built from another commit. Never a downgrade. */
 export function payloadIsNewer(payload: { version: string; commit: string }, installed: { version: string; commit: string }): boolean {
-  if (newer(payload.version, installed.version)) return true;
-  if (newer(installed.version, payload.version)) return false;
+  if (newerVersion(payload.version, installed.version)) return true;
+  if (newerVersion(installed.version, payload.version)) return false;
   return payload.version.replace(/^v/, "") === installed.version.replace(/^v/, "") && payload.commit !== installed.commit;
 }
 

@@ -1,5 +1,5 @@
 /**
- * Quick Chat (docs/electron-desktop.md#quick-chat; the Mac's `QuickChat.swift`): a small window
+ * Quick Chat (docs/electron-desktop.md#quick-chat): a small window
  * over whatever app is in front, with one agent's chat. Its page (src/renderer/quick-chat/) is the
  * web panel's own chat (src/web/Chat.tsx) on the Space's own origin, `aispace-ui://space-<id>/`, so
  * it shares the panel's session, storage, conversations and looks; only the window is the client's.
@@ -149,7 +149,7 @@ class QuickChat {
       return;
     }
     // Opened from another app (the shortcut, a link, a second launch), the client takes the focus,
-    // as the Mac's panel does, so typing goes into the field at once.
+    // so typing goes into the field at once.
     if (this.ctx.platform === "darwin") app.focus({ steal: true });
     win.show();
     win.focus();
@@ -220,7 +220,7 @@ class QuickChat {
       skipTaskbar: true,
       alwaysOnTop: true,
       hasShadow: true,
-      // A panel takes the keyboard without bringing the app's other windows forward (the Mac's non-activating panel).
+      // A panel takes the keyboard without bringing the app's other windows forward (a non-activating panel).
       ...(mac ? { type: "panel" as const } : {}),
       title: this.ctx.i18n.t("quickChat"),
       paintWhenInitiallyHidden: true,

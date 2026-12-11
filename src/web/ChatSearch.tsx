@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { type AgentInfo, type SessionHit, getJson, relTime } from "./api.ts";
+import { type AgentInfo, type SessionHit, getJson } from "./api.ts";
+import { relTime } from "./format.ts";
 import { markWords, searchWords } from "./chat-search.ts";
 import { SearchField } from "./Controls.tsx";
 import { localized, useLang } from "./i18n.ts";

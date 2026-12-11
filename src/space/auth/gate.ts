@@ -71,6 +71,7 @@ export type GateOptions = {
   isAppCredential: (token: string) => Promise<boolean>;
 };
 
+// Not http.ts's json(): these answers have always been application/json without a charset, so moving would change their headers.
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
 
 const READS = new Set(["GET", "HEAD"]);

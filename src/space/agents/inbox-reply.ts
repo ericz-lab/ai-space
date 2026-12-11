@@ -1,7 +1,6 @@
 import { type PendingRequest, type ReplyPort, type ReplyTarget, pendingOf } from "../notify/reply.ts";
 import { RunStateError, type RunInfo, type RunRegistry } from "./runs.ts";
-
-type ChatHandler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
+import type { Handler as ChatHandler } from "../http.ts";
 
 /**
  * A chat session as a notification's reply target (docs/notify.md#replying-from-the-inbox): an app's
@@ -63,7 +62,7 @@ export function sessionReplyPort(opts: { chat: ChatHandler; runs: RunRegistry })
       if (!waiting(agent, session).some((p) => p.run === run && p.id === request && (!scope || p.scopes?.includes(scope)))) return false;
       return scope ? runs.respond(run, request, decision, answers, scope) : runs.respond(run, request, decision, answers);
     },
-    // develop/fix-ui: "Allow for this session" from the thread, when the request offers it.
+    // "Allow for this session" from the thread, when the request offers it.
     scoped: true,
   };
 }

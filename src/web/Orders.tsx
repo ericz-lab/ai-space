@@ -19,6 +19,7 @@ import { type ChatFeatures, DIRECTOR_AGENT, type GroupMessageView, type GroupVie
 import { pollWhileVisible } from "./poll.ts";
 import { IconButton, Window } from "./Window.tsx";
 import { type LiveRun, agentPath, stopRunAt, useLiveRun } from "./run-follow.ts";
+import { stored } from "./storage.ts";
 
 // Orders window (docs/orders.md#the-page and #the-command-desk-page-as-built): every order the person
 // gave, by topic, laid out as an agent command desk.
@@ -36,8 +37,6 @@ import { type LiveRun, agentPath, stopRunAt, useLiveRun } from "./run-follow.ts"
 // `#order=<id>` opens that order's topic (or its delegation that waits) on what waits for the person.
 // Keys: Ctrl/⌘+K search, Alt+N new order, Alt+A the next topic that needs you, Alt+↑/↓ the topic
 // before or after, Alt+1/2/3 the views, `/` the box, `?` the keys; none while an IME composes.
-
-export { liveWords, personWords } from "./orders-rules.ts";
 
 type Settings = { topicDays: number; notify: string };
 type ListView = { topics: TopicView[]; groups?: GroupView[]; sorting: number; settings: Settings; channels: string[]; full: boolean; director?: ModelsView["director"]; capabilities?: Record<string, ChatFeatures> };
@@ -162,28 +161,19 @@ function useGroupData(group: GroupView | null) {
 }
 
 function readSeen(): SeenRecord {
-  try {
-    const raw = localStorage.getItem(SEEN_KEY);
-    const seen = parseSeen(raw);
-    if (!raw) localStorage.setItem(SEEN_KEY, JSON.stringify(seen));
-    return seen;
-  } catch {
-    return parseSeen(null);
-  }
+  const raw = stored.get(SEEN_KEY);
+  const seen = parseSeen(raw);
+  if (!raw) stored.setJson(SEEN_KEY, seen);
+  return seen;
 }
 
 const NEW_MODEL_KEY = "orders-new-model";
 function savedNewModel(): string | null {
-  try {
-    return localStorage.getItem(NEW_MODEL_KEY) || null;
-  } catch { /* storage blocked, or no browser */ }
-  return null;
+  return stored.get(NEW_MODEL_KEY) || null;
 }
 function saveNewModel(v: string | null): void {
-  try {
-    if (v) localStorage.setItem(NEW_MODEL_KEY, v);
-    else localStorage.removeItem(NEW_MODEL_KEY);
-  } catch { /* storage blocked */ }
+  if (v) stored.set(NEW_MODEL_KEY, v);
+  else stored.remove(NEW_MODEL_KEY);
 }
 
 /** Whether a key press happened while typing in a field. */
@@ -369,9 +359,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
     const next = markSeen(seen, open);
     if (next === seen) return;
     setSeen(next);
-    try {
-      localStorage.setItem(SEEN_KEY, JSON.stringify(next));
-    } catch { /* storage blocked */ }
+    stored.setJson(SEEN_KEY, next);
   }, [topic?.id, topic?.lastActiveAt, group?.id, group?.lastActiveAt, view, seen]);
 
   const hasRail = view === "topics" && (!!topic || !!group) && !showSettings;

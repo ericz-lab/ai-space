@@ -1,8 +1,8 @@
 /**
  * Where a connection stands, and the errors of a native call. A port that answers is not
  * `ready`: the Space must say it is ai-space (`GET /api/space`, public, docs/editions.md#service-identity)
- * and its panel routes must answer this client's session (`GET /api/panel/layout`), as the Mac's
- * `SpaceCheck` classifies it.
+ * and its panel routes must answer this client's session (`GET /api/panel/layout`), as the iPhone's
+ * `SpaceCheck` classifies it (mobile/ios/AISpace/Shared/SpaceCheck.swift).
  */
 
 /** The highest API level of `GET /api/space` this client speaks (`API_LEVEL` in src/space/identity.ts). */
@@ -32,7 +32,7 @@ export class SpaceError extends Error {
   }
 }
 
-/** Maps an answer to an error, as the Mac's `SpaceAPI.check`. */
+/** Maps an answer to an error. */
 export function checkResponse(status: number, body: string, reason = ""): void {
   if (status >= 200 && status < 300) return;
   if ((status >= 300 && status < 400) || status === 401 || status === 403) throw new SpaceError("signin", "sign in required", status);

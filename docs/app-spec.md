@@ -208,7 +208,7 @@ What the runtime may do with the directory (`ChatTurn.addDirs`):
 
 An agent that cannot write its memory in a turn is told to say what it would have saved. Reading the directory works everywhere: Codex's sandboxes read the whole disk, and Claude Code reads what `--add-dir` names.
 
-The built-in agents: Space Assistant and the Director keep the workspace memory (they are the ones the person talks to); the Engineer, the Fix Engineer, the Page Editor and the Developer ([develop.md](develop.md#the-agent)) keep none, since they work from a brief and what they learn about an app belongs in its `AGENTS.md`, where it travels with the source (`BUILTIN_MEMORY` in `src/space/agents/api.ts`). Scheduled agent tasks mount no memory.
+The built-in agents: Space Assistant and the Director keep the workspace memory (they are the ones the person talks to); the Engineer, the Fix Engineer, the Page Editor and the Developer ([develop.md](develop.md#the-agent)) keep none, since they work from a brief and what they learn about an app belongs in its `AGENTS.md`, where it travels with the source (`BUILTIN_MEMORY` in `src/space/agents/builtin.ts`). Scheduled agent tasks mount no memory.
 
 The panel and the command reach the files through owner routes (`src/space/agents/memory-api.ts`):
 

@@ -9,6 +9,7 @@ import type { LeadView, OrdersService } from "./service.ts";
 import type { OrdersStore } from "./store.ts";
 import { MAX_IMAGE_BYTES, type Order, OrdersError, type Topic, orderLabel, orderUrl } from "./types.ts";
 import { bodyFields, type Fields, fieldsOrNull } from "../decode.ts";
+import { error, json, type Handler } from "../http.ts";
 
 /**
  * HTTP surface of the orders (docs/orders.md), the owner's only: an app's token or any other
@@ -47,7 +48,6 @@ import { bodyFields, type Fields, fieldsOrNull } from "../decode.ts";
  * (`captureHandler`), reached through `POST /api/capture/text|image?to=space/order` like any target.
  */
 
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 type Routes = Record<string, Partial<Record<Method, Handler>>>;
 
@@ -448,12 +448,4 @@ export function captureHandler(service: OrdersService): (req: Request) => Promis
       throw e;
     }
   };
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

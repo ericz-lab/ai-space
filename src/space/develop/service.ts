@@ -1,10 +1,10 @@
 import { basename } from "node:path";
 import { stat } from "node:fs/promises";
+import { DEVELOPER_AGENT } from "../agents/builtin.ts";
 import type { RunInfo, RunNews } from "../agents/runs.ts";
 import { CHAT_EFFORTS } from "../runtimes/types.ts";
 import { PathError, realDirectory } from "./paths.ts";
 import type { CliView } from "./cli.ts";
-import { DEVELOPER_AGENT } from "./prompt.ts";
 import { type DevelopSession, type DevelopStore, type EndedState, type Permission, PERMISSIONS, type Project, type SessionUsage } from "./store.ts";
 
 /**
@@ -13,8 +13,6 @@ import { type DevelopSession, type DevelopStore, type EndedState, type Permissio
  * for it. It is also the chat route's source of a Developer turn's directory (`turn`), and follows
  * the Developer's runs to keep each session's state, newest run and unread mark.
  */
-
-export const DEVELOPER_ID = `space/${DEVELOPER_AGENT}`;
 
 /** What the page shows of a session's state: from its newest run while it runs, else from how it ended. */
 export type SessionState = "working" | "needs-you" | "done" | "failed" | "idle";
@@ -34,7 +32,7 @@ export type RunsPort = {
   watch(listener: (news: RunNews) => void): () => void;
 };
 
-// ---- usage and status (docs/develop.md#usage-and-status): what the service tells status.ts, and what it asks
+// Usage and status (docs/develop.md#usage-and-status): what the service tells status.ts, and what it asks
 /** A session's notice in a view: instants as UTC ISO strings. */
 export type NoticeView = { kind: "budget" | "limit"; message: string; resetsAt: string | null; at: string };
 export type DevelopHooks = {
@@ -47,7 +45,6 @@ export type DevelopHooks = {
   changed(id: number, patch: { title?: string }): void;
   viewOf(id: number): { usage: SessionUsage | null; notice: NoticeView | null };
 };
-// ---- end usage and status
 
 export type ProjectView = { id: number; path: string; name: string; pinned: boolean; createdAt: string; missing: boolean; sessions: number };
 
@@ -77,15 +74,13 @@ export type SessionView = {
   lastActiveAt: string;
   /** Made as a copy of another session (fork from here): the conversation its first turn forks, until it has its own. */
   forkOf: string | null;
-  // ---- usage and status (docs/develop.md#usage-and-status)
+  // Usage and status (docs/develop.md#usage-and-status)
   /** The running totals over the session's turns; null before its first turn ended. */
   usage: SessionUsage | null;
   /** Why it cannot go on now: the Space's budget refused its turn, or a limit stopped its last one. */
   notice: NoticeView | null;
-  // ---- end usage and status
-  // ---- chat or CLI (docs/develop.md#chat-or-cli): open now, the stretches spent there, why it cannot open
+  // Chat or CLI (docs/develop.md#chat-or-cli): open now, the stretches spent there, why it cannot open
   cli?: CliView;
-  // ---- end chat or CLI
 };
 
 export class DevelopError extends Error {
@@ -98,7 +93,7 @@ export class DevelopError extends Error {
 }
 
 /** A turn's directory for the chat route, or why there is none. */
-export type TurnDir = { ok: true; cwd: string; sid: string | null; forkOf?: string; /** C1 rewind: the message of `forkOf` the fork ends at (`--resume-session-at`). */ forkAt?: string } | { ok: false; status: number; error: string };
+export type TurnDir = { ok: true; cwd: string; sid: string | null; forkOf?: string; /** Rewind: the message of `forkOf` the fork ends at (`--resume-session-at`). */ forkAt?: string } | { ok: false; status: number; error: string };
 
 const TITLE_MAX = 80;
 /** A title from a first message: its first line, cut at a word when it is long. */
@@ -135,19 +130,16 @@ export class DevelopService {
       runs: RunsPort;
       now?: () => number;
       hooks?: DevelopHooks;
-      // --- B3 panels: the snapshot before each turn (panels.ts, docs/develop.md#the-turn-snapshots)
+      // Panels: the snapshot before each turn (panels.ts, docs/develop.md#the-turn-snapshots)
       turns?: { before(s: DevelopSession): Promise<void>; started(id: number, runId: string): void };
-      // --- end B3 panels
-      // ---- chat or CLI (cli.ts, docs/develop.md#chat-or-cli): the CLI holds the conversation while open
+      // Chat or CLI (cli.ts, docs/develop.md#chat-or-cli): the CLI holds the conversation while open
       cli?: { isOpen(id: number): boolean; viewOf(s: DevelopSession): CliView };
-      // ---- end chat or CLI
-      // --- C1 rewind (docs/develop.md#checkpoints-and-rewind): no turn while a rewind changes the files, where a rewound conversation resumes
+      // Rewind (docs/develop.md#checkpoints-and-rewind): no turn while a rewind changes the files, where a rewound conversation resumes
       rewind?: { busy(s: DevelopSession): string | null; forkAt(id: number): string | null; started(id: number): void; removed(s: DevelopSession): Promise<void> };
-      // --- end C1 rewind
     },
   ) {
     this.stopWatching = opts.runs.watch((news) => {
-      if (news.type === "run" && news.run.agent === DEVELOPER_ID) this.onRunNews(news.run);
+      if (news.type === "run" && news.run.agent === DEVELOPER_AGENT) this.onRunNews(news.run);
     });
   }
 
@@ -201,7 +193,7 @@ export class DevelopService {
   /** Forget a project and its sessions; its files, and any worktree made for it, stay on disk. */
   removeProject(id: number): { sessions: number } {
     this.project(id);
-    // C1 rewind: the sessions' snapshots go with them.
+    // Rewind: the sessions' snapshots go with them.
     for (const s of this.store.sessions({ projectId: id })) void this.opts.rewind?.removed(s);
     return this.store.removeProject(id);
   }
@@ -306,7 +298,7 @@ export class DevelopService {
   /** Forget a session's row; its directory (a worktree too) and its transcript stay. */
   removeSession(id: number): void {
     const s = this.session(id);
-    // C1 rewind: its snapshots and undo points go with it.
+    // Rewind: its snapshots and undo points go with it.
     void this.opts.rewind?.removed(s);
     this.store.removeSession(id);
   }
@@ -327,10 +319,10 @@ export class DevelopService {
     if (this.opts.cli?.isOpen(id)) return { ok: false, status: 409, error: "This session is open in the CLI" };
     const refused = this.opts.hooks?.gate(id);
     if (refused) return refused;
-    // C1 rewind: not while a rewind is changing the files.
+    // Rewind: not while a rewind is changing the files.
     const busy = this.opts.rewind?.busy(s);
     if (busy) return { ok: false, status: 409, error: busy };
-    // B3 panels: the files before the turn, kept once its run starts (`started`).
+    // Panels: the files before the turn, kept once its run starts (`started`).
     await this.opts.turns?.before(s);
     const forkAt = !s.sid && s.forkSid ? this.opts.rewind?.forkAt(id) : null;
     return { ok: true, cwd: s.cwd, sid: s.sid, ...(!s.sid && s.forkSid ? { forkOf: s.forkSid } : {}), ...(forkAt ? { forkAt } : {}) };
@@ -341,9 +333,9 @@ export class DevelopService {
     const s = this.store.session(id);
     if (!s) return;
     this.store.updateSession(id, { runId: run.id, runtime: s.runtime ?? run.runtime, lastActiveAt: this.now(), unread: false, ...(s.title ? {} : { title: titleFrom(run.message) }) });
-    // B3 panels: the snapshot taken before this turn is kept under the session's next ref.
+    // Panels: the snapshot taken before this turn is kept under the session's next ref.
     this.opts.turns?.started(id, run.id);
-    // C1 rewind: the last rewind's Undo strip closes.
+    // Rewind: the last rewind's Undo strip closes.
     this.opts.rewind?.started(id);
     this.opts.hooks?.started(id, run);
   }
@@ -355,7 +347,7 @@ export class DevelopService {
 
   /** The chat sessions the retention keeps for the Developer: every one a Develop session continues. */
   pinnedSessions(agent: string): string[] {
-    return agent === DEVELOPER_ID ? this.store.sids() : [];
+    return agent === DEVELOPER_AGENT ? this.store.sids() : [];
   }
 
   private onRunNews(run: RunInfo): void {
@@ -377,7 +369,7 @@ export class DevelopService {
     this.store.updateSession(s.id, { state, unread: state !== "idle", lastActiveAt: this.now(), ...(run.sid ? { sid: run.sid } : {}) });
   }
 
-  // ---- usage and status (docs/develop.md#usage-and-status)
+  // Usage and status (docs/develop.md#usage-and-status)
   /** The session that continues a runtime session (a search hit's). */
   sessionOfSid(sid: string): DevelopSession | undefined {
     return this.store.sessionOfRun("", sid);
@@ -399,7 +391,6 @@ export class DevelopService {
     this.opts.hooks?.changed(id, {});
     return this.session(id);
   }
-  // ---- end usage and status
 }
 
 /** Effort and permission values a session takes. */

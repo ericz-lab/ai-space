@@ -124,7 +124,7 @@ one with the built-in agent **`space/page-editor`** (Page Editor, 网页编辑) 
 exported to `data/pages/work/<name>/`, and the page is bound to it. The run's reply and steps stream
 to the view (`/api/pages/sites/<name>/live`); its new version reloads the frame.
 
-`space/page-editor` (`agents/api.ts`, `pageEditorAgentView`) runs in `data/pages/work/`, with the
+`space/page-editor` (`agents/builtin.ts`, `pageEditorAgentView`) runs in `data/pages/work/`, with the
 publish-page skill in its system prompt and tools limited to reading and editing files and
 `space pages …`. It replaces the app's `wpages/editor`.
 

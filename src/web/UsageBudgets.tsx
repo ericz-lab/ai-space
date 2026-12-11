@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { dateTime, getJson, type MachineCell, relTime, sendJson, untilTime } from "./api.ts";
+import { getJson, type MachineCell, sendJson } from "./api.ts";
 import { failureText } from "./call-trace.ts";
 import { type Lang, useLang } from "./i18n.ts";
 import { Notice } from "./States.tsx";
 import { pollWhileVisible } from "./poll.ts";
-import { budgetZone, fmtCost, fmtTokens, parseTokens } from "./usage-format.ts";
+import { browserZone, dateTime, fmtTokens, relTime, untilTime } from "./format.ts";
+import { fmtCost, parseTokens } from "./usage-format.ts";
 
 // Two sections at the top of Model usage (docs/model.md#budgets, docs/model-machines.md#status):
 // - Daily budgets: each budget with what its day has used, set, changed and removed here. The
@@ -71,7 +72,7 @@ export function Budgets({ apps }: { apps: { id: string; title: string }[] }) {
     setDraft(
       b
         ? { app: b.app ?? "", tokens: b.tokens !== undefined ? String(b.tokens) : "", cost: b.costUsd !== undefined ? String(b.costUsd) : "", timezone: b.timezone, editing: true }
-        : { app: (budgets ?? []).some((x) => !x.app) ? (apps.find((a) => !(budgets ?? []).some((x) => x.app === a.id))?.id ?? "") : "", tokens: "", cost: "", timezone: budgetZone(), editing: false },
+        : { app: (budgets ?? []).some((x) => !x.app) ? (apps.find((a) => !(budgets ?? []).some((x) => x.app === a.id))?.id ?? "") : "", tokens: "", cost: "", timezone: browserZone(), editing: false },
     );
   };
 

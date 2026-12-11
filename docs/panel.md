@@ -70,7 +70,7 @@ An agent's tile on a screen shows what the agent is doing as a ring around its a
 
 ## Omnibox
 
-The home screen starts with one field, the command box (`src/web/Omnibox.tsx`, its rules in `src/web/omnibox.ts`): it finds anything the library holds, and it hands everything else to Space Assistant. It is the way into the space for a task as much as for an app, so it sits on home only, above the tiles, and edit mode hides it.
+The home screen starts with one field, the command box (`src/web/Omnibox.tsx`, its rules in `src/space/shortcuts/ranking.ts`): it finds anything the library holds, and it hands everything else to Space Assistant. It is the way into the space for a task as much as for an app, so it sits on home only, above the tiles, and edit mode hides it.
 
 - **Finding.** While the operator types, a list under the field shows up to six apps, built-in tiles, agents and widgets the library search would show, ranked by how the query fits a name (a title in any language, or the id): equal, a prefix, a word's prefix, inside the name, then a match in the description only. The last row is always "Ask Space Assistant: …" with what was typed.
 - **Enter.** Enter acts on the highlighted row. A new query highlights the first match when its name holds the whole query, and the ask row otherwise, so a sentence goes to the assistant and a name opens. ↑ and ↓ move the highlight, ⌘/Ctrl+Enter always asks, Shift+Enter breaks the line, Escape clears the field and then leaves it. An app or widget opens as a link in a new tab, an agent's chat and the built-in windows in the page, as from the library; app and built-in opens count as panel opens ([usage.md](usage.md)).

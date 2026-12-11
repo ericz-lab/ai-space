@@ -7,12 +7,6 @@ const Svg = ({ children, size = 16 }: { children: ReactNode; size?: number }) =>
   </svg>
 );
 
-export const IconHome = () => (
-  <Svg>
-    <path d="M2.4 7.2L8 2.6L13.6 7.2" />
-    <path d="M3.8 6.2V13.2H12.2V6.2" />
-  </Svg>
-);
 export const IconBack = () => (
   <Svg>
     <path d="M10 3L5 8L10 13" />
@@ -44,13 +38,6 @@ export const IconClose = ({ size = 12 }: { size?: number }) => (
 export const IconChevron = () => (
   <Svg size={12}>
     <path d="M4 6L8 10L12 6" />
-  </Svg>
-);
-export const IconLink = () => (
-  <Svg>
-    <path d="M6.6 9.4L9.4 6.6" />
-    <path d="M7.4 4.6L8.6 3.4A2.6 2.6 0 0 1 12.6 7.4L11.4 8.6" />
-    <path d="M8.6 11.4L7.4 12.6A2.6 2.6 0 0 1 3.4 8.6L4.6 7.4" />
   </Svg>
 );
 export const IconComputer = () => (

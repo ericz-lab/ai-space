@@ -3,9 +3,11 @@ import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { cfCommands, parseWhoami, renderCfScript } from "./cloudflare.ts";
+import { SPACE_APP } from "./space-app.ts";
 import { TRANSPORTS, parseChannelUrl } from "./notify/index.ts";
 import type { Channel, ChannelKind } from "./notify/types.ts";
 import { PEER_NAME_RE } from "./peers/config.ts";
+import { DEFAULT_PORT, portOf } from "./port.ts";
 import { array, decodeValue, lenient, number, object, string, unknown } from "./decode.ts";
 import { addMagpieRuntimeText, usesGateway } from "./model/inventory.ts";
 import { RUNTIMES_FILE, parseRuntimesYaml } from "./runtimes/config.ts";
@@ -487,7 +489,7 @@ export async function runSetup(d: SetupDeps, opts: SetupOptions = {}): Promise<S
     /* 2. core */
     io.say("[2/3] Core");
     set("SPACE_HOST", await io.ask("Bind address (keep loopback; outside access goes through a tunnel)", { default: current("SPACE_HOST") || "127.0.0.1" }));
-    set("SPACE_PORT", await askNumber(io, "Port", current("SPACE_PORT") || "8700"));
+    set("SPACE_PORT", await askNumber(io, "Port", current("SPACE_PORT") || String(DEFAULT_PORT)));
     const token = current("SPACE_API_TOKEN");
     if (token) {
       io.say(`  SPACE_API_TOKEN is set (${mask(token)}); kept.`);
@@ -657,7 +659,7 @@ async function sectionMagpie({ d, set, merged }: Section): Promise<RuntimesAdd |
 
 /** Without outside access: how to open the panel and the apps from another machine. */
 function sayLocalAccess(io: SetupIO, env: Record<string, string | undefined>): void {
-  const port = Number(env.SPACE_PORT?.trim() || 8700);
+  const port = portOf(env);
   io.say(`The panel is on http://127.0.0.1:${port}, on this machine only. From another machine:`);
   io.say(`  ssh -L ${port}:127.0.0.1:${port} <this host>     then open http://127.0.0.1:${port}`);
   io.say("  An app with its own port needs that port forwarded the same way (-L <port>:127.0.0.1:<port>);");
@@ -790,7 +792,7 @@ const SECTIONS: Record<Extension, (sec: Section) => Promise<void>> = {
 async function sayEdgePlan(d: SetupDeps, env: Record<string, string | undefined>): Promise<void> {
   const { io } = d;
   const v = (k: string) => env[k]?.trim() ?? "";
-  const port = Number(v("SPACE_PORT") || 8700);
+  const port = portOf(env);
   const domain = v("SPACE_DOMAIN").replace(/\.$/, "");
   const panelHost = v("SPACE_PANEL_HOST") || (domain ? `space.${domain}` : "");
   const zone = domain || panelHost.split(".").slice(1).join(".");
@@ -1070,7 +1072,7 @@ export function realDeps(io: SetupIO, ws: Workspace, env: Record<string, string 
           appTitle: "space",
           notification: {
             id: `setup-${Date.now()}`,
-            app: "space",
+            app: SPACE_APP,
             level: "success",
             title: "ai-space setup",
             text: `Channel "${name}" on ${hostname()} works.`,

@@ -4,8 +4,8 @@ import { entriesByKey } from "./catalogue.ts";
 /**
  * The floating ball: a small round window over every app that takes a dropped picture and opens
  * into a dial of four sections, each handing text and pictures to an agent through Quick Chat.
- * These are its rules without Electron, so `bun test` runs them; they were ported from the retired
- * native Mac client's `FloatingBallRules.swift`. Coordinates are the screen's, y pointing down.
+ * These are its rules without Electron, so `bun test` runs them. Coordinates are the screen's, y
+ * pointing down.
  * The ball's window and page are src/main/features/floating-ball.ts and
  * src/renderer/overlay/ball.tsx (docs/electron-desktop.md#the-floating-ball).
  */
@@ -201,25 +201,10 @@ export function resolveDial(catalogue: Catalogue | undefined, slots: string[] | 
   return out;
 }
 
-// The two processes' messages, one JSON object per line.
+// Quick Chat beside the ball
 
-/** What the dial draws in one section, worked out by the app: the ball process knows no Space. */
-export type DialSection = {
-  title: string;
-  /** An emoji, or the path of a PNG on this computer; absent draws the section's symbol. */
-  icon?: string;
-  round?: boolean;
-  /** It has an agent: a click opens it and a picture may be dropped on it. */
-  usable: boolean;
-  hidden: boolean;
-};
-
-/** App → ball. */
-// Quick Chat beside the ball (the Mac's `QuickChat.position`)
-
-/** Quick Chat's width (Design Studio's spec, design 12); it is 96 high while empty and grows up to `CHAT_MAX_HEIGHT`. */
+/** Quick Chat's width (Design Studio's spec, design 12); it is 96 high while empty and grows up to 420 (`QUICK_CHAT`, src/shared/quick-chat.ts). */
 export const CHAT_WIDTH = 380;
-export const CHAT_MAX_HEIGHT = 420;
 
 /**
  * Where Quick Chat stands (its top-left) when the ball opened it: 12 beside the ball, on its left
@@ -234,61 +219,6 @@ export function chatOrigin(ball: Rect, size: Size, visible: Rect): Point {
   x = Math.min(Math.max(x, visible.x + edge), visible.x + visible.width - size.width - edge);
   y = Math.min(Math.max(y, visible.y + edge), visible.y + visible.height - size.height - edge);
   return { x: Math.round(x), y: Math.round(y) };
-}
-
-export type ToBall =
-  | { type: "init"; origin?: Point; markIcon?: string }
-  /** Put the app's X11 window `xid` (Quick Chat) beside the ball and above other windows. */
-  | { type: "place"; xid: number; width: number; height: number }
-  | { type: "dial"; sections: Record<Section, DialSection>; dark: boolean; labels: { addInSettings: string; sendTo: string; hub: string; menu: { quickChat: string; settings: string; hide: string } } }
-  | { type: "quit" };
-
-/** Ball → app. A dropped picture comes as a file: one the person dragged, or one the ball wrote under the runtime directory (`temporary`). */
-export type FromBall =
-  | { type: "ready"; x11: boolean }
-  | { type: "open"; section: Section; startupId?: string }
-  | { type: "drop"; section?: Section; file: string; temporary: boolean; startupId?: string }
-  | { type: "refuse"; reason: "several" | "not-a-picture" | "unreadable" }
-  | { type: "moved"; origin: Point }
-  | { type: "menu"; action: "quick-chat" | "settings" | "hide"; startupId?: string };
-
-const SECTION_SET = new Set<string>(SECTIONS);
-const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-const isPoint = (v: unknown): v is Point => typeof v === "object" && v !== null && isNum((v as Point).x) && isNum((v as Point).y);
-const optString = (v: unknown) => v === undefined || typeof v === "string";
-
-/** A line from the ball, checked: anything malformed is dropped, so the app trusts no field blindly. */
-export function decodeFromBall(line: string): FromBall | undefined {
-  let m: Record<string, unknown>;
-  try {
-    m = JSON.parse(line) as Record<string, unknown>;
-  } catch {
-    return undefined;
-  }
-  if (typeof m !== "object" || m === null) return undefined;
-  switch (m.type) {
-    case "ready":
-      return { type: "ready", x11: m.x11 === true };
-    case "open":
-      return typeof m.section === "string" && SECTION_SET.has(m.section) && optString(m.startupId) ? { type: "open", section: m.section as Section, ...(m.startupId ? { startupId: m.startupId as string } : {}) } : undefined;
-    case "drop":
-      if (typeof m.file !== "string" || !m.file.startsWith("/") || !optString(m.startupId)) return undefined;
-      if (m.section !== undefined && !(typeof m.section === "string" && SECTION_SET.has(m.section))) return undefined;
-      return { type: "drop", file: m.file, temporary: m.temporary === true, ...(m.section ? { section: m.section as Section } : {}), ...(m.startupId ? { startupId: m.startupId as string } : {}) };
-    case "refuse":
-      return m.reason === "several" || m.reason === "not-a-picture" || m.reason === "unreadable" ? { type: "refuse", reason: m.reason } : undefined;
-    case "moved":
-      return isPoint(m.origin) ? { type: "moved", origin: { x: Math.round(m.origin.x), y: Math.round(m.origin.y) } } : undefined;
-    case "menu":
-      return (m.action === "quick-chat" || m.action === "settings" || m.action === "hide") && optString(m.startupId) ? { type: "menu", action: m.action, ...(m.startupId ? { startupId: m.startupId as string } : {}) } : undefined;
-  }
-  return undefined;
-}
-
-/** A temporary drop the app may read and delete: a file of the ball's own folder, nothing else. */
-export function isOwnDrop(file: string, folder: string): boolean {
-  const base = folder.endsWith("/") ? folder : `${folder}/`;
-  return file.startsWith(base) && !file.slice(base.length).includes("/") && !file.includes("..");
 }
 
 /** The lead put before the message when an app without an agent hands its work to Space Assistant (once). */

@@ -1,5 +1,5 @@
 /**
- * The tray icon (the menu bar on macOS), as the Mac's menu bar extra: the saved Spaces with their
+ * The tray icon (the menu bar on macOS): the saved Spaces with their
  * state, the turns running and the unread threads, Quick Chat, Open, Settings, Quit
  * (src/main/tray-menu.ts). On macOS the unread count of every Space stands beside the icon; the
  * tooltip says it everywhere. While an agent works the icon carries a dot (src/shared/tray-icon.ts).

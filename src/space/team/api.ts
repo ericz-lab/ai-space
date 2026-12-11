@@ -1,4 +1,6 @@
+import { DIRECTOR_AGENT } from "../agents/builtin.ts";
 import { DIRECTOR_ROLE, MAX_MEMBER_TITLE, MAX_MEMBERS, MAX_SUMMARY, type MemberPatch, ROLE_RE, TEAM_PERMISSIONS, type TeamMember, type TeamPermission, type TeamStore, memberable } from "./store.ts";
+import { error, json, type Handler } from "../http.ts";
 
 /**
  * GET /api/team    { ok, members, options, permissions, agents }: every member, the model values a
@@ -36,8 +38,6 @@ export type TeamApiOptions = {
   callerApp?: (req: Request) => Promise<string | null>;
 };
 
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
-
 export type TeamChange = { kind: "update"; role: string; patch: MemberPatch } | { kind: "add"; member: Omit<TeamMember, "updatedAt" | "builtin"> } | { kind: "remove"; role: string };
 
 export function createTeamRoutes(opts: TeamApiOptions): Record<string, Partial<Record<"GET" | "PUT", Handler>>> {
@@ -49,7 +49,7 @@ export function createTeamRoutes(opts: TeamApiOptions): Record<string, Partial<R
   const choices = async () => (await opts.agents()).filter((a) => memberable(a.id));
   const view = async () => {
     const agents = await choices();
-    return { ok: true, members: opts.team.list().map(memberView), options: opts.modelOptions(), permissions: TEAM_PERMISSIONS, agents: agents.filter((a) => !(a.peer && a.id === `${a.peer}/space/director`)) };
+    return { ok: true, members: opts.team.list().map(memberView), options: opts.modelOptions(), permissions: TEAM_PERMISSIONS, agents: agents.filter((a) => !(a.peer && a.id === `${a.peer}/${DIRECTOR_AGENT}`)) };
   };
   return {
     "/api/team": {
@@ -136,7 +136,7 @@ export function parseTeamUpdate(body: unknown, team: TeamStore, models: string[]
       if (typeof m.agent !== "string") throw new Error(`${at}: agent must be <app>/<agent>`);
       if (cur?.builtin && m.agent !== cur.agent) throw new Error(`${at}: ${m.role} is built in; its agent stays ${cur.agent}`);
       agent = checkAgent(m.agent, agents, at, m.agent !== cur?.agent);
-      if (m.agent === "space/director" && m.role !== DIRECTOR_ROLE) throw new Error(`${at}: the Director is a member once, as director`);
+      if (m.agent === DIRECTOR_AGENT && m.role !== DIRECTOR_ROLE) throw new Error(`${at}: the Director is a member once, as director`);
       patch.agent = m.agent;
     }
     if ("model" in m) {
@@ -178,7 +178,7 @@ export function parseTeamUpdate(body: unknown, team: TeamStore, models: string[]
 function checkAgent(id: string, agents: TeamAgentInfo[], at: string, fresh = true): TeamAgentInfo {
   const found = agents.find((a) => a.id === id);
   if (found?.peer) {
-    if (id === `${found.peer}/space/director`) throw new Error(`${at}: ${id} is ${found.peer}'s own Director; the Director of this Space delegates, a peer's Director is not a member`);
+    if (id === `${found.peer}/${DIRECTOR_AGENT}`) throw new Error(`${at}: ${id} is ${found.peer}'s own Director; the Director of this Space delegates, a peer's Director is not a member`);
     if (found.unavailable) throw new Error(`${at}: ${id} runs on ${found.peer}, and ${found.unavailable}`);
     if (fresh && found.offline) throw new Error(`${at}: ${found.peer} does not answer now; add ${id} when it does`);
     return found;
@@ -207,12 +207,4 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…`
 
 export function memberView(m: TeamMember) {
   return { role: m.role, title: m.title, i18n: m.i18n, agent: m.agent, summary: m.summary, model: m.model, permission: m.permission, enabled: m.enabled, builtin: m.builtin, updatedAt: new Date(m.updatedAt).toISOString() };
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

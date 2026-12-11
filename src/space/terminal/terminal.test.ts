@@ -409,7 +409,7 @@ describe("through a hub", () => {
   });
 });
 
-// --- B3 panels: a Develop session's terminal (docs/terminal.md#working-directory)
+// Panels: a Develop session's terminal (docs/terminal.md#working-directory)
 describe("a Develop session's working directory", () => {
   test("named by the session's id, resolved by the Space; a path or an unknown session is refused", async () => {
     const dir = await realpath(await mkdtemp(join(tmpdir(), "space-term-develop-")));
@@ -439,4 +439,3 @@ describe("a Develop session's working directory", () => {
     }
   });
 });
-// --- end B3 panels

@@ -1,11 +1,11 @@
 import { useContext, useState, type RefObject } from "react";
 import { Glyph } from "./ChatToolRow.tsx";
-import { dateTime } from "./api.ts";
+import { dateTime, shortAgo } from "./format.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { Avatar, StatusGlyph, TeamContext } from "./OrdersBits.tsx";
 import { SearchField, Segmented } from "./Controls.tsx";
 import { EmptyState, Loading, Notice } from "./States.tsx";
-import { DELEGATION_GLYPH, delegateLabel, DIRECTOR_AGENT, EARLIER_FOLD, TOPIC_GLYPH, type GroupView, type OrdersView, type SeenRecord, type Selection, type TopicView, endedSplit, groupLine, groupMemberName, isUnread, leadOf, nameIn, runningDelegations, searchGroups, searchTopics, shortAgo, topicGroups, topicLine } from "./orders-rules.ts";
+import { DELEGATION_GLYPH, delegateLabel, DIRECTOR_AGENT, EARLIER_FOLD, TOPIC_GLYPH, type GroupView, type OrdersView, type SeenRecord, type Selection, type TopicView, endedSplit, groupLine, groupMemberName, isUnread, leadOf, nameIn, runningDelegations, searchGroups, searchTopics, topicGroups, topicLine } from "./orders-rules.ts";
 
 /**
  * The Orders window's left column (docs/orders.md#the-command-desk-page-as-built): the title, the

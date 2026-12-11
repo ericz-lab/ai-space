@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { DEVELOPER_AGENT, DIRECTOR_AGENT, ENGINEER_AGENT, FIXER_AGENT } from "../agents/builtin.ts";
 
 /**
  * The team (docs/orders.md#team): who does the work behind an order and with what rights, one row
@@ -36,18 +37,12 @@ export type TeamMember = {
 export const DIRECTOR_ROLE = "director";
 export const ENGINEER_ROLE = "engineer";
 export const FIXER_ROLE = "fixer";
-/** The Fix Engineer: the agent behind Fix this on an app's page (src/space/feedback). */
-export const FIXER_AGENT = "space/ui-fixer";
-
 /**
  * Whether the Director may be offered a member and delegate to it. The Fix Engineer is not: its
  * rules are written for a request from an app's page, it runs with full permission by default, and
  * app work the Director hands out is the Engineer's (docs/orders.md#built-in-members).
  */
 export const delegable = (m: Pick<TeamMember, "agent">): boolean => m.agent !== FIXER_AGENT && memberable(m.agent);
-
-/** The Developer: the Develop page's coding agent (docs/develop.md), whose turns need a Develop session. */
-export const DEVELOPER_AGENT = "space/developer";
 
 /**
  * Whether an agent may be a member of the team: not the Developer, of this Space or a peer's, which
@@ -67,7 +62,7 @@ export const SEED: Omit<TeamMember, "updatedAt">[] = [
     role: DIRECTOR_ROLE,
     title: "Director",
     i18n: { zh: { title: "总管" } },
-    agent: "space/director",
+    agent: DIRECTOR_AGENT,
     summary: "Takes every order: answers, looks things up, records to-dos, delegates to the team and asks the person when an order needs more.",
     model: null,
     permission: "ask",
@@ -78,7 +73,7 @@ export const SEED: Omit<TeamMember, "updatedAt">[] = [
     role: ENGINEER_ROLE,
     title: "Engineer",
     i18n: { zh: { title: "工程师" } },
-    agent: "space/engineer",
+    agent: ENGINEER_AGENT,
     summary: "Changes an app's source in app-src/<app>/, runs its checks and deploys it through the app's own channel. Give it one app per brief.",
     model: null,
     permission: "edit",

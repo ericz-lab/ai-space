@@ -4,7 +4,7 @@ import { git } from "../worktrees/git.ts";
 import { reviewMessageOf } from "../worktrees/comments.ts";
 import type { PrView } from "../worktrees/pr-service.ts";
 import { type GhRunner, type PrFound, checksState, failingChecks, failingChecksMessage, lookupPr, reviewComments, reviewCommentsMessage, runGh, summarize } from "../worktrees/pr.ts";
-// develop/fix-ui: the checks by name (docs/develop.md#panels)
+// The checks by name (docs/develop.md#panels)
 import { type CheckPick, type CheckView, type PrCheck, checkViews, pickedFailing } from "../worktrees/pr.ts";
 import type { Worktree } from "../worktrees/store.ts";
 import { ChangesError, type ChangesTarget, type GitFacts, type Scope, gitFacts, sessionDiff } from "./changes.ts";
@@ -25,7 +25,7 @@ export const MAX_COMMENT = 4_000;
 const MAX_RANGE = 500;
 
 /** The pull request tracker as this one needs it (worktrees/pr-service.ts). */
-export type PrTrackerPort = { view(id: number): PrView | undefined; refresh(id: number): Promise<PrView>; /** develop/fix-ui: the refresh with the checks one by one; absent: the tab lists none. */ refreshChecks?(id: number): Promise<{ view: PrView; checks: PrCheck[] | null }> };
+export type PrTrackerPort = { view(id: number): PrView | undefined; refresh(id: number): Promise<PrView>; /** The refresh with the checks one by one; absent: the tab lists none. */ refreshChecks?(id: number): Promise<{ view: PrView; checks: PrCheck[] | null }> };
 
 export type PanelServiceOptions = {
   db: Database;
@@ -39,7 +39,7 @@ export type PanelServiceOptions = {
 };
 
 /** A session's pull request as the tab shows it: from the tracker for a worktree, looked up the same way for a checkout. */
-export type SessionPr = { kind: "worktree" | "checkout"; branch: string | null; pr: PrView | null; /** develop/fix-ui: the checks by name, as the tab's last refresh read them (`at`); absent before one. */ checkList?: { at: string; checks: CheckView[] } };
+export type SessionPr = { kind: "worktree" | "checkout"; branch: string | null; pr: PrView | null; /** The checks by name, as the tab's last refresh read them (`at`); absent before one. */ checkList?: { at: string; checks: CheckView[] } };
 
 /** A snapshot that takes longer than this lets the turn start without one. */
 const SNAPSHOT_WAIT_MS = 15_000;
@@ -52,7 +52,7 @@ export class PanelService {
   private readonly pending = new Map<number, Prepared>();
   /** The last lookup of a checkout session's pull request (a worktree's is on its row). */
   private readonly prs = new Map<number, PrView>();
-  /** develop/fix-ui: the checks by name a refresh read, per session; read again only on the tab's refresh, never by a timer. */
+  /** The checks by name a refresh read, per session; read again only on the tab's refresh, never by a timer. */
   private readonly checkLists = new Map<number, { at: string; checks: CheckView[] }>();
 
   constructor(private readonly opts: PanelServiceOptions) {
@@ -223,7 +223,7 @@ export class PanelService {
     return { kind, branch: t.worktreeRecord?.branch ?? (await this.branchOf(t.cwd)), pr: this.knownPr(t.session), ...(list ? { checkList: list } : {}) };
   }
 
-  /** develop/fix-ui: keep the list a lookup read; none when it found no pull request; the last one when it could not look. */
+  /** Keep the list a lookup read; none when it found no pull request; the last one when it could not look. */
   private keepChecks(id: number, lookup: string, checks: PrCheck[] | null): { checkList?: { at: string; checks: CheckView[] } } {
     if (checks) this.checkLists.set(id, { at: new Date(this.now()).toISOString(), checks: checkViews(checks) });
     else if (lookup === "none") this.checkLists.delete(id);
@@ -254,7 +254,7 @@ export class PanelService {
 
   /**
    * The failing checks, or the unresolved review comments, as one message for this session.
-   * develop/fix-ui: `picks` sends only those failing checks (the ones the person ticked); absent, all of them.
+   * `picks` sends only those failing checks (the ones the person ticked); absent, all of them.
    */
   async prMessage(id: number, what: "checks" | "comments", picks?: CheckPick[]): Promise<{ message: string; count: number }> {
     const t = this.target(id);

@@ -1,11 +1,13 @@
 import type { Database } from "bun:sqlite";
 import { array, decode, decodeValue, fields, fieldsOrNull, lenient, nullable, object, string, unknown } from "../decode.ts";
 import { finalText } from "../feedback/prompt.ts";
+import { DIRECTOR_AGENT } from "./builtin.ts";
 import { PERMISSION_MODE, type TeamMember, type TeamPermission, type TeamStore, delegable } from "../team/store.ts";
 import { DELEGATION_STATES, type DelegationNoteView, type DelegationState, type DelegationView, ENDED_STATES, type NoteKind, delegationLabel, raceLabel, resultHeader } from "./delegation-view.ts";
 import type { ChatImage } from "./images.ts";
 import { type RemoteMachines, peerAgentPath, readRunEvents, splitDelegate } from "./delegations-remote.ts";
 import { RunStateError, type RunRegistry } from "./runs.ts";
+import type { Handler as ChatHandler } from "../http.ts";
 
 /*
  * What a delegate's run sends back, decoded where it arrives: another machine's answers and the run's
@@ -52,7 +54,7 @@ const stepLine = object({ type: lenient(string), title: unknown, tool: unknown, 
  */
 
 /** Agents whose turns get a run token and may delegate. */
-export const DELEGATORS = ["space/director"] as const;
+export const DELEGATORS = [DIRECTOR_AGENT] as const;
 /** Result-triggered turns in a row on one session before the person is asked. */
 export const MAX_RESULT_TURNS = 4;
 /** The delegate's final reply in the delivered result, at most. */
@@ -348,8 +350,6 @@ export class RunTokens {
 }
 
 // ---------------------------------------------------------------------------- service
-
-type ChatHandler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 
 export class DelegationError extends Error {
   constructor(
@@ -676,7 +676,7 @@ export class DelegationService {
     const [app, agent] = where.agent.split("/") as [string, string];
     const toSession = earlier ? this.sessionOfDelegate(earlier) : null;
     const permissionMode = PERMISSION_MODE[permission];
-    const from = caller.agent === "space/director" ? "the Director" : caller.agent;
+    const from = caller.agent === DIRECTOR_AGENT ? "the Director" : caller.agent;
     // A racer's header names its race and lane, and its lane's words go before the brief (the brief stays last).
     const header = input.race ? `〔${delegationLabel(d.id)} · from ${from} · ${raceLabel(input.race.id)}, racer ${input.race.lane} of ${input.race.of} on ${input.model ?? "its model"}〕` : `〔${delegationLabel(d.id)} · from ${from}〕`;
     const model = input.model ?? member.model;

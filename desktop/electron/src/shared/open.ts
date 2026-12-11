@@ -1,7 +1,7 @@
 /**
  * What opening something of a Space does outside the panel's own launcher (a tile's link, a widget's
- * or a notification's link, an `aispace://open` link, `--open`, a link leaving a page), as the Mac's
- * `AppModel.open` and `openLink`. The one rule, the same as the web panel's in a browser
+ * or a notification's link, an `aispace://open` link, `--open`, a link leaving a page). The one
+ * rule, the same as the web panel's in a browser
  * (docs/electron-desktop.md#the-panels-own-pages):
  *
  * - an app becomes a tab of the window, a plain link to another site goes to the browser, an agent
@@ -77,7 +77,7 @@ export type OpenContext = {
   name?: string;
 };
 
-/** The Space's own origin, or an app host under the domain its router serves (the Mac's `isSpace`). */
+/** The Space's own origin, or an app host under the domain its router serves. */
 export function isSpaceUrl(url: string, ctx: Pick<OpenContext, "space" | "domain">): boolean {
   if (sameOrigin(url, ctx.space)) return true;
   const host = hostOf(url);
@@ -109,7 +109,7 @@ export function openEntry(entry: Entry, ctx: OpenContext): OpenAction {
   return { kind: "tab", id: `app:${entry.ref}`, title: entry.title, ...(entry.icon ? { icon: entry.icon } : {}), url };
 }
 
-/** A link leaving a page: an app of the Space opens in its tab, anything else in the browser (the Mac's `openLink`). */
+/** A link leaving a page: an app of the Space opens in its tab, anything else in the browser. */
 export function openLink(url: string, ctx: OpenContext): OpenAction {
   const app = appForUrl(url, ctx.apps, ctx.space, ctx.lang);
   if (app) return { kind: "tab", id: `app:${app.ref}`, title: app.title, ...(app.icon ? { icon: app.icon } : {}), url };

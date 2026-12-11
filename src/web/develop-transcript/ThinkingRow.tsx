@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { formatDuration, type DevStep } from "../develop-turns.ts";
+import { type DevStep } from "../develop-turns.ts";
+import { fmtDuration } from "../format.ts";
 import { useLang } from "../i18n.ts";
 
 /**
@@ -10,7 +11,7 @@ export default function ThinkingRow({ step }: { step: Extract<DevStep, { kind: "
   const { t, lang } = useLang();
   const [open, setOpen] = useState(false);
   const text = step.text.trim();
-  const label = step.ms !== undefined && step.ms >= 1000 ? t("develop.t.thoughtFor", { time: formatDuration(step.ms, lang) }) : t("develop.t.thought");
+  const label = step.ms !== undefined && step.ms >= 1000 ? t("develop.t.thoughtFor", { time: fmtDuration(step.ms, lang) }) : t("develop.t.thought");
   return (
     <div className={`develop-thinking${open ? " open" : ""}`}>
       <button type="button" className="develop-thinking-row" disabled={!text} aria-expanded={text ? open : undefined} onClick={() => setOpen(!open)}>

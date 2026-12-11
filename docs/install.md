@@ -216,6 +216,8 @@ SPACE_SUPERVISOR=space                      # ai-space runs each app's service a
 SPACE_NAME=<short machine name>             # what this space calls itself (machines.md)
 ```
 
+`SPACE_PORT` unset or empty is 8700, the same for the service, the `space` command, `setup` and AI Space Desktop (`src/space/port.ts`). Anything but digits from 0 to 65535 is refused: the service does not start and says so. `0` lets the system pick a free port, for tests; the `space` command and other readers, which cannot know that port, try 8700.
+
 `SPACE_SUPERVISOR=space` needs the lingering that `install.sh` enabled; `setup` checks it and offers only `operator` without it. On a Mac the apps run as LaunchAgents (`~/Library/LaunchAgents/space.<app>.plist`) instead, which needs the user logged in at the Mac (automatic login after a reboot) rather than lingering; `setup` checks that instead ([supervision.md](supervision.md#macos)). An app the operator already runs from its own LaunchAgent labelled after it moves over with `space app supervise <app>`. With `operator` (the default when the line is absent) the apps' services are units you install yourself, and two more lines tell the space how to handle them:
 
 ```bash

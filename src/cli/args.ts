@@ -1,3 +1,4 @@
+import { parseDuration as parseScheduleDuration } from "../space/scheduler/schedule.ts";
 import { UsageError } from "./types.ts";
 
 /**
@@ -72,13 +73,13 @@ export function noMore(positional: string[], count: number): void {
   if (positional.length > count) throw new UsageError(`unexpected argument: ${positional[count]}`);
 }
 
-/** `30m`, `2h`, `90s`, `1d`, or plain milliseconds. */
+/** `30m`, `2h`, `90s`, `1d`, or plain milliseconds: the manifest's grammar (scheduler/schedule.ts), as a usage error. */
 export function parseDuration(raw: string, what = "duration"): number {
-  const m = /^(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)?$/.exec(raw.trim());
-  if (!m) throw new UsageError(`${what} must look like 30m, 2h, 90s or 1d`);
-  const n = Number(m[1]);
-  const unit = m[2] ?? "ms";
-  return Math.round(n * { ms: 1, s: 1000, m: 60_000, h: 3600_000, d: 86_400_000 }[unit]!);
+  try {
+    return parseScheduleDuration(raw);
+  } catch {
+    throw new UsageError(`${what} must look like 30m, 2h, 90s or 1d`);
+  }
 }
 
 export function parseCount(raw: string | undefined, fallback: number, what = "count"): number {

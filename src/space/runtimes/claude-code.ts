@@ -149,7 +149,7 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
 
     transcript: (cwd, sid) => readClaudeTranscript(cwd, sid, spec.transcriptHome),
 
-    // ---- Develop: chat or CLI (docs/develop.md#chat-or-cli): the same binary, gateway and environment as a chat turn's
+    // Develop: chat or CLI (docs/develop.md#chat-or-cli): the same binary, gateway and environment as a chat turn's
     interactiveCli(s) {
       // Local whatever `ssh` says, as chat is.
       const r = route();
@@ -162,7 +162,6 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
       };
     },
     closeLiveSession: (sid) => live.closeSession(sid),
-    // ---- end Develop: chat or CLI
   };
 }
 

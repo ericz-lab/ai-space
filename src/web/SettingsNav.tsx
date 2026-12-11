@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { Key } from "./i18n.ts";
 import { type HostGroup, hostKey, isSectionName } from "./settings-host.ts";
+import { stored } from "./storage.ts";
 
 // The settings dialog's sections: a list on the left, one section's cards on the right.
 export type SettingsSection = "general" | "appearance" | "models" | "gateway" | "automation" | "feedback" | "memory" | "usage" | "status" | "packages" | "account";
@@ -48,14 +49,11 @@ const STORE = "settings-section";
  * it is still there is `shownSection`'s to decide, so a section that went away falls back sanely.
  */
 export function savedSection(): string | null {
-  try {
-    const s = localStorage.getItem(STORE);
-    if (isSectionName(s)) return s;
-  } catch { /* storage blocked */ }
-  return null;
+  const s = stored.get(STORE);
+  return isSectionName(s) ? s : null;
 }
 export function saveSection(s: string): void {
-  try { localStorage.setItem(STORE, s); } catch { /* storage blocked */ }
+  stored.set(STORE, s);
 }
 
 const hostIcon = (icon?: string) => (icon ? <span className="setnav-icon" aria-hidden="true" style={{ WebkitMaskImage: `url("${icon}")`, maskImage: `url("${icon}")` }} /> : <span className="setnav-icon blank" aria-hidden="true" />);

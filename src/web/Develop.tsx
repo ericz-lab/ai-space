@@ -7,12 +7,13 @@ import { isRunning, sessionPath, whereOf } from "./develop-rules.ts";
 import DevelopComposer from "./DevelopComposer.tsx";
 import DevelopConversation from "./DevelopConversation.tsx";
 import DevelopPanels, { type PanelTab, usePanelsApi } from "./DevelopPanels.tsx";
-import DevelopSidebar, { DirectoryPicker, NewSession, NewSessionStart, stored } from "./DevelopSidebar.tsx";
+import DevelopSidebar, { DirectoryPicker, NewSession, NewSessionStart } from "./DevelopSidebar.tsx";
+import { stored } from "./storage.ts";
 import { LAST_PROJECT_KEY, LAST_SESSION_KEY, reopenSession, startProject, storedId } from "./develop-new-session.ts";
 import { useLang } from "./i18n.ts";
 import { needsYou, withCount } from "./develop-status.ts";
 import { SessionNotice, revealMessage } from "./DevelopStatus.tsx";
-// develop/fix-ui: an archived session open in the middle, the page's live region, the new-session dialog's runtimes
+// An archived session open in the middle, the page's live region, the new-session dialog's runtimes
 import { ArchivedBar, StatusAnnouncer } from "./DevelopStatus.tsx";
 import { type RuntimeFeatures, loadSession } from "./develop-api.ts";
 import { watchWhileVisible } from "./watch-stream.ts";
@@ -21,7 +22,7 @@ import { useDevelopHistory, useDevelopRun, useTranscript } from "./develop-trans
 import { DevelopTodoBar } from "./develop-transcript/TodoTool.tsx";
 import { postAnswer, stopRunAt } from "./run-follow.ts";
 import { EmptyState } from "./States.tsx";
-// C1 rewind (docs/develop.md#checkpoints-and-rewind)
+// Rewind (docs/develop.md#checkpoints-and-rewind)
 import type { DevTurn } from "./develop-turns.ts";
 import { RestorePoints, RewindDialog, RewindStrip, useRewindState } from "./DevelopRewind.tsx";
 import { undoRewind, type RewindDone } from "./develop-rewind-api.ts";
@@ -58,24 +59,23 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   const [cliWant, setCliWant] = useState<number | null>(null);
   const [cliBusy, setCliBusy] = useState(false);
   const confirm = useConfirm();
-  // C1 rewind: the dialog of a message, Restore points of a session, the strip's Undo, what the last one did
+  // Rewind: the dialog of a message, Restore points of a session, the strip's Undo, what the last one did
   const [rewinding, setRewinding] = useState<DevTurn | null>(null);
   const [pointsOf, setPointsOf] = useState<number | null>(null);
   const [undoing, setUndoing] = useState(false);
   const [rwNote, setRwNote] = useState("");
-  // develop/fix-ui: what each runtime's chat can do (the new-session dialog), and the open session when the list leaves it out (archived)
+  // What each runtime's chat can do (the new-session dialog), and the open session when the list leaves it out (archived)
   const [runtimes, setRuntimes] = useState<Record<string, RuntimeFeatures> | undefined>(undefined);
   const [lone, setLone] = useState<SessionView | null>(null);
   const loads = useRef(0);
   // Kept in this browser (docs/develop.md#the-page): the project New session starts in, and the session open last, reopened once.
   const [startId, setStartId] = useState<number | null>(() => storedId(stored.get(LAST_PROJECT_KEY)));
   const reopened = useRef(false);
-  // --- B3 panels: what the other regions may ask of the panels (openChanges, openFile, runInTerminal; DevelopPanels.tsx `PanelsApi`).
+  // Panels: what the other regions may ask of the panels (openChanges, openFile, runInTerminal; DevelopPanels.tsx `PanelsApi`).
   const { api: panelsApi, request: panelRequest } = usePanelsApi((next) => {
     setPanels(true);
     setTab(next);
   });
-  // --- end B3 panels
 
   const reload = async () => {
     const n = ++loads.current;
@@ -110,7 +110,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
     }
   }, [focus?.at]);
 
-  // develop/fix-ui: a session the list leaves out (archived while "Show archived" is off) stays open, read on its own.
+  // A session the list leaves out (archived while "Show archived" is off) stays open, read on its own.
   useEffect(() => {
     if (openId === null || !projects || sessions.some((s) => s.id === openId)) return void setLone(null);
     let gone = false;
@@ -135,7 +135,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
     setStartId(id);
     stored.set(LAST_PROJECT_KEY, String(id));
   };
-  // develop/fix-ui: the phone's drawer takes the focus while open (the page behind it is inert) and gives it back to its button.
+  // The phone's drawer takes the focus while open (the page behind it is inert) and gives it back to its button.
   const body = useRef<HTMLDivElement>(null);
   const drawerWas = useRef(false);
   useEffect(() => {
@@ -154,7 +154,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
     return () => void (document.title = withCount(document.title, 0));
   }, [open, waiting]);
   const running = !!session && isRunning(session);
-  // ---- chat or CLI: the CLI holds the conversation while the Space says so, or while this page opens it
+  // Chat or CLI: the CLI holds the conversation while the Space says so, or while this page opens it
   const cliMode = !!session && (!!session.cli?.open || cliWant === session.id);
   useEffect(() => {
     if (session && !cliMode) dropCliScreen(session.id);
@@ -172,7 +172,6 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
       void reload();
     }
   };
-  // ---- end chat or CLI
   const rw = useRewindState(session);
   const rewound = (d: RewindDone) => {
     setRewinding(null);
@@ -288,11 +287,11 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 session={session}
                 transcript={transcript}
                 runError={runError}
-                queued={[] /* composer (part B2): the queue shows, editable, above the box */}
+                queued={[] /* the queue shows, editable, above the box */}
                 onAnswer={(rid, decision, answers, scope) => (session.runId ? postAnswer(developerBase, session.runId, rid, decision, answers, scope).then((e) => (e === null ? null : t("chat.approval.failed", { error: e }))) : Promise.resolve(null))}
                 onStop={() => session.runId && (setStopping(true), void stopRunAt(developerBase, session.runId).catch((e: Error) => (setStopping(false), setErr(e.message))))}
                 stopping={stopping}
-                // C1 rewind: a turn's snapshot is the one the transcript route placed on its message (by time, per session);
+                // Rewind: a turn's snapshot is the one the transcript route placed on its message (by time, per session);
                 // the running turn is the newest snapshot; a turn without one (before snapshots, a fork's copied history) shows the uncommitted changes.
                 onReview={(turnId) => {
                   const snap = transcript.history?.find((x) => x.id === turnId)?.snapshot;
@@ -315,7 +314,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 <>
               {/* Develop transcript: what waits for the person, and the pinned to-do list, above the box. */}
               <DevelopWaitingStrip live={transcript.live} />
-              {/* C1 rewind: Undo while no turn started since the last rewind. */}
+              {/* Rewind: Undo while no turn started since the last rewind. */}
               {rw.state?.open && !running && (
                 <RewindStrip
                   record={rw.state.open}
@@ -337,7 +336,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 onStop={() => session.runId && (setStopping(true), void stopRunAt(developerBase, session.runId).catch((e: Error) => (setStopping(false), setErr(e.message))))}
                 stopping={stopping}
                 onSettings={(patch) => void act(patchSession(session.id, patch))}
-                // ---- composer (part B2): the queue edited in place, ↑ history, /new ----
+                // Composer: the queue edited in place, ↑ history, /new
                 queue={queues[session.id] ?? []}
                 onQueueChange={(q) => setQueues((all) => ({ ...all, [session.id]: q }))}
                 prompts={(transcript.history ?? []).flatMap((turn) => (turn.person ? [turn.person] : []))}
@@ -346,7 +345,6 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                   const p = projects?.find((x) => x.id === session.projectId);
                   if (p) setMaking(p);
                 }}
-                // ---- end composer ----
               />
                 </>
               )}

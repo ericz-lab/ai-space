@@ -1,7 +1,7 @@
 import { parseUrl, sameOrigin } from "./url.ts";
 
 /**
- * What a web view does with a navigation (the Mac's `NavigationPolicy`): the page stays in its
+ * What a web view does with a navigation (as the iPhone's `NavigationPolicy`): the page stays in its
  * tab; everything else goes to the default browser, or to the app's own tab when the link is an
  * app's (the caller checks `appForUrl` on `external`). A redirect or script navigation away from
  * the page's origin stays, so an access layer's sign-in can complete, but a link the person

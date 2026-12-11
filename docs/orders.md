@@ -93,7 +93,7 @@ These are the rules `hive` runs today; they move unchanged.
 
 ### The built-in Director
 
-A third built-in agent, `space/director`, next to `space/assistant` and `space/ui-fixer`. The precedent is the Fix Engineer: a view function, a branch in `resolveAgent`, and the two places that list built-in agents (`src/space/agents/api.ts`, `src/index.ts`).
+A third built-in agent, `space/director`, next to `space/assistant` and `space/ui-fixer`. The precedent is the Fix Engineer: a view function, a branch in `resolveAgent`, and the two places that list built-in agents (`src/space/agents/builtin.ts`, `src/index.ts`). Their names and ids (`DIRECTOR_NAME` `director`, `DIRECTOR_AGENT` `space/director`) are defined once, in `src/space/agents/builtin.ts`.
 
 - **Prompt**: in `src/space/orders/prompt.ts`, with the capability catalogue appended (`withCatalogue`, as for Space Assistant). It carries the rules the person set:
   - Restate the order in one line, then take exactly one path: handle it (answer a question, research, record a to-do through a capability), delegate it, or ask first.

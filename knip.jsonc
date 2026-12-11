@@ -35,15 +35,30 @@
       ],
       "project": ["**/*.{ts,tsx}", ".claude/skills/**/*.ts", "!mobile/**"]
     },
-    // The desktop client imports the panel and the Server's shared modules: every one of its files is an
-    // entry, so what it uses counts here. Its own dead code is not checked yet.
+    // The desktop client: what build.ts bundles, the scripts it and package.ts run, and the dev tools
+    // (dev/lifecycle.ts and the others are run by hand or by package.json). The test files are found
+    // by knip itself. It also imports the panel and the Server's shared modules, which count as used here.
     "desktop/electron": {
-      "entry": ["**/*.{ts,tsx}"],
-      "project": ["**/*.{ts,tsx}"],
+      "entry": [
+        "src/main/index.ts",
+        "src/preload/*.ts",
+        "src/renderer/shell/index.tsx",
+        "src/renderer/panel/entry.ts",
+        "src/renderer/quick-chat/index.tsx",
+        "src/renderer/quick-order/index.tsx",
+        "src/renderer/shot-editor/index.tsx",
+        "src/renderer/voice/overlay.tsx",
+        "src/renderer/overlay/{ball,pet}.tsx",
+        "src/renderer/preview-pick/world.ts",
+        "dev/*.ts",
+        "scripts/*.cjs"
+      ],
+      "project": ["**/*.{ts,tsx,cjs}"],
       // build.ts resolves the panel's packages from this folder (they are bundled into the client).
-      // `marked` has no importer at all: left for a change to the client, which owns its lockfile.
+      // react and react-dom: tsconfig.json maps them to this folder's @types, so once its node_modules
+      // are installed knip no longer sees them imported.
       // `electron` is the binary of the package of that name.
-      "ignoreDependencies": ["@xterm/addon-fit", "@xterm/xterm", "croner", "marked"],
+      "ignoreDependencies": ["@xterm/addon-fit", "@xterm/xterm", "croner", "react", "react-dom"],
       "ignoreBinaries": ["electron"]
     }
   },

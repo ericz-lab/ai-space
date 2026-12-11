@@ -5,6 +5,7 @@ import { type CommentService, commentView } from "./comments.ts";
 import { readDiff } from "./diff.ts";
 import { WorktreeError, type WorktreeService } from "./service.ts";
 import type { Worktree } from "./store.ts";
+import { error, json, type Handler } from "../http.ts";
 
 /**
  * The Changes routes (docs/worktrees.md#changes): a worktree's diff, and the person's comments on
@@ -20,8 +21,6 @@ import type { Worktree } from "./store.ts";
  * The diff is read like the worktree itself: the owner any, a turn's run token its topic's or its
  * delegation's. Comments are the person's: a run token is refused.
  */
-
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 
 export type ChangesApiOptions = {
   service: WorktreeService;
@@ -101,12 +100,4 @@ export function createChangesRoutes(opts: ChangesApiOptions): Record<string, Par
       }, true),
     },
   };
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

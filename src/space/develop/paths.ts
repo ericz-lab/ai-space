@@ -1,6 +1,7 @@
 import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { expandHome } from "../host-fs.ts";
 
 /**
  * Paths for the Develop page (docs/develop.md#paths). Two rules:
@@ -24,8 +25,7 @@ export class PathError extends Error {
 /** A path as typed: absolute, without NUL; `~` is the home directory. */
 export function typedPath(raw: string): string {
   if (raw.includes("\0")) throw new PathError(400, "a path cannot hold a NUL character");
-  const home = homedir();
-  const expanded = raw === "~" ? home : raw.startsWith("~/") || raw.startsWith("~\\") ? join(home, raw.slice(2)) : raw;
+  const expanded = expandHome(raw, homedir());
   if (!isAbsolute(expanded)) throw new PathError(400, "the path must be absolute");
   return resolve(expanded);
 }

@@ -8,8 +8,6 @@ export type Platform = "darwin" | "win32" | "linux";
 
 export const asPlatform = (p: string): Platform => (p === "darwin" || p === "win32" ? p : "linux");
 
-export const drawsOwnTitleBar = (platform: Platform) => platform !== "darwin";
-
 /**
  * A shortcut as the menus write it (`Mod+Shift+H`, `Mod+Alt+Left`) as Electron's accelerator for
  * this system: `Mod` is Cmd on macOS and Ctrl elsewhere, `Alt` is Option on macOS.
