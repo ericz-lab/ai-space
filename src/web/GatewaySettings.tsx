@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getJson, sendJson, untilTime, type GatewayInfo, type GatewayKind, type GatewayModelList, type GatewayPreset, type GatewayPrice, type GatewayProviderInfo, type GatewaySite, type GatewayTest, type GatewayTiers, type GatewayWatchStatus, type MagpieInfo, type MagpieTiers } from "./api.ts";
+import { getJson, sendJson, type GatewayInfo, type GatewayKind, type GatewayModelList, type GatewayPreset, type GatewayPrice, type GatewayProviderInfo, type GatewaySite, type GatewayTest, type GatewayTiers, type GatewayWatchStatus, type MagpieInfo, type MagpieTiers } from "./api.ts";
+import { untilTime } from "./format.ts";
 import { ImageCard, SpeechCard } from "./GatewayMedia.tsx";
 import { useLang } from "./i18n.ts";
 import { MagpieRow, TierPickers, type T } from "./MachineClis.tsx";

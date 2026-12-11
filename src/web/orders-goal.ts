@@ -1,12 +1,14 @@
+import type { GoalView } from "../space/orders/goals.ts";
+
 /**
- * A topic's goal on the Orders page (docs/orders.md#goals), without React: the shape the routes give,
+ * A topic's goal on the Orders page (docs/orders.md#goals), without React: the shape the routes give
+ * (the Server's `GoalView`, a type-only import),
  * the round's message read back so the conversation draws it as the goal check rather than the
  * person's words, and the line that says where the goal stands.
  */
 
-export type GoalStatus = "active" | "checking" | "met" | "stalled" | "paused" | "unchecked";
-export type GoalCheckView = { round: number; at: string; verdict: "met" | "not-met" | "error"; reason: string };
-export type GoalView = { text: string; doneWhen: string; maxRounds: number; rounds: number; status: GoalStatus; setAt: string; checks: GoalCheckView[] };
+export type { GoalView };
+export type GoalCheckView = GoalView["checks"][number];
 /** What the person types: the body of `PUT /api/orders/topics/:id/goal`, or `goal` of a new order. */
 export type GoalDraft = { text: string; doneWhen: string; maxRounds: number };
 

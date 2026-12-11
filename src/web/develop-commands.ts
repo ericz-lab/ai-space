@@ -1,3 +1,4 @@
+import type { ProjectSkill } from "../space/develop/commands.ts";
 import type { RuntimeCommand } from "./develop-composer-rules.ts";
 
 /**
@@ -14,8 +15,6 @@ export const PAGE_COMMANDS: PageCommand[] = ["new", "fork", "compact", "clear-qu
 /** Why a page command cannot act now: a message key's tail (`develop.cmd.why.<reason>`). */
 export type Reason = "running" | "noFork" | "noPlan" | "noCompact";
 
-/** A project skill as `GET …/commands` lists it. */
-export type ProjectSkill = { name: string; description: string; file: string };
 
 export type CommandItem =
   | { kind: "page"; name: PageCommand; why?: Reason }

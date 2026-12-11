@@ -2,7 +2,8 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
-import { dateTime, fmtDuration, getJson, relTime } from "./api.ts";
+import { getJson, peerApi } from "./api.ts";
+import { dateTime, fmtDuration, relTime } from "./format.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { type Appearance, currentAppearance, luminance, onAppearance } from "./theme.ts";
 import { pollWhileVisible } from "./poll.ts";
@@ -55,7 +56,7 @@ const CLOSED_REASON: Record<string, Key> = { idle: "term.closedIdle", killed: "t
 const dim = (s: string) => `\r\n\x1b[2m[${s}]\x1b[0m\r\n`;
 const red = (s: string) => `\r\n\x1b[31m${s}\x1b[0m\r\n`;
 
-const baseOf = (m: Machine) => (m.peer ? `/api/peers/${encodeURIComponent(m.peer)}/terminal` : "/api/terminal");
+const baseOf = (m: Machine) => peerApi(m.peer, "/terminal");
 
 export default function Terminal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { lang, t } = useLang();

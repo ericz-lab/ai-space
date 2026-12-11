@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { getJson } from "./api.ts";
+import { getJson, peerApi } from "./api.ts";
 import { DesktopPlayer, type PlayerInfo } from "./desktop-player.ts";
 import { type DeskStatus, type Machine, type Prefs, type Quality, RECONNECT_DELAYS_MS, type SourceRef, isMacViewer, loadPrefs, machineState, mergeRecent, offersMetaAsCtrl, reconnects, savePrefs, sessionBody, sourceReasonKey } from "./desktop-rules.ts";
 import { DesktopHome, DesktopSession, type MachineView, type Overlay } from "./DesktopViews.tsx";
 import { useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
+import { browserStorage } from "./storage.ts";
 import { Window } from "./Window.tsx";
 
 // Desktop window (a floating panel): another machine's screen, or this one's (docs/desktop.md#the-viewer).
@@ -23,20 +24,12 @@ import { Window } from "./Window.tsx";
 //   is remembered per machine and asked for when a session opens, and a reopened session keeps the source.
 // - The drawing lives in DesktopViews.tsx (props only); the rules without the DOM in desktop-rules.ts.
 
-const baseOf = (m: Machine) => (m.peer ? `/api/peers/${encodeURIComponent(m.peer)}/desktop` : "/api/desktop");
+const baseOf = (m: Machine) => peerApi(m.peer, "/desktop");
 /** A path slower than this in video switches to pictures once (docs/desktop.md#two-modes). */
 const SLOW_MS = 150;
 /** After this long connecting, say that someone at the machine may have to allow sharing. */
 const SLOW_CONNECT_MS = 3000;
 const TOAST_MS = 4000;
-
-const storage = (): Storage | undefined => {
-  try {
-    return localStorage;
-  } catch {
-    return undefined;
-  }
-};
 
 export default function Desktop({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useLang();
@@ -130,9 +123,9 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
   const views: MachineView[] = machines.map((m) => ({ machine: m, status: statusOf(m), state: machineState(m, statusOf(m)) }));
   const viewOf = (name: string) => views.find((v) => v.machine.name === name);
   const recent = mergeRecent(machines.map((m) => ({ machine: m.name, recent: statusOf(m)?.recent })));
-  const prefsOf = (name: string) => loadPrefs(storage(), name);
+  const prefsOf = (name: string) => loadPrefs(browserStorage() ?? undefined, name);
   const setPrefs = (name: string, p: Prefs) => {
-    savePrefs(storage(), name, p);
+    savePrefs(browserStorage() ?? undefined, name, p);
     setPrefsTick((n) => n + 1);
   };
   const macViewer = isMacViewer(typeof navigator === "undefined" ? undefined : (navigator as Navigator & { userAgentData?: { platform?: string } }));

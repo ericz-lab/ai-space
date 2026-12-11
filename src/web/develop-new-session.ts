@@ -1,7 +1,7 @@
 import { decodeValue, lenient, nullable, object, oneOf, optional, string } from "../space/decode.ts";
 import type { ModelChoice } from "./api.ts";
 import { PERMISSIONS, type Permission, type ProjectView, type RuntimeFeatures, type SessionView } from "./develop-api.ts";
-import { EFFORTS } from "./orders-rules.ts";
+import { EFFORTS } from "./run-options.ts";
 
 /**
  * The new-session dialog's where, model, effort and permission (docs/develop.md#the-page): the

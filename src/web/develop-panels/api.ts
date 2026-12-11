@@ -37,5 +37,5 @@ export const commentsSent = (id: number, ids: number[]) => sendJson<{ sent: numb
 
 export const loadPr = (id: number) => getJson<SessionPr>(`${at(id)}/pr`);
 export const refreshPr = (id: number) => sendJson<SessionPr>("POST", `${at(id)}/pr/refresh`);
-/** develop/fix-ui: `checks` sends only those failing checks (the ones ticked). */
+/** `checks` sends only those failing checks (the ones ticked). */
 export const prMessage = (id: number, what: "checks" | "comments", checks?: { name: string; workflow: string }[]) => sendJson<{ message: string; count: number }>("POST", `${at(id)}/pr/message`, { what, ...(checks?.length ? { checks } : {}) });

@@ -1,5 +1,5 @@
-import { useState } from "react";
 import { mdHtml } from "../chat-markdown.ts";
+import { useCopied } from "../clipboard.ts";
 import { useLang } from "../i18n.ts";
 
 /**
@@ -41,15 +41,10 @@ export function splitFences(source: string): Part[] {
 
 export function CopyButton({ text, label, className = "" }: { text: string; label: string; className?: string }) {
   const { t } = useLang();
-  const [done, setDone] = useState(false);
-  const copy = () =>
-    void navigator.clipboard?.writeText(text).then(() => {
-      setDone(true);
-      setTimeout(() => setDone(false), 1500);
-    }, () => {});
+  const { copied, copy } = useCopied(1500);
   return (
-    <button type="button" className={`develop-copy ${className}`} onClick={copy} aria-live="polite">
-      {done ? t("develop.t.copied") : label}
+    <button type="button" className={`develop-copy ${className}`} onClick={() => void copy(text)} aria-live="polite">
+      {copied !== null ? t("develop.t.copied") : label}
     </button>
   );
 }

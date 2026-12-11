@@ -2,6 +2,7 @@ import { parseActionSpec } from "../shortcuts/spec.ts";
 import { assertEventName, parseTriggers } from "../scheduler/events.ts";
 import { parseDuration } from "../scheduler/schedule.ts";
 import type { EventTrigger } from "../scheduler/types.ts";
+import { SPACE_APP } from "../space-app.ts";
 import { CAPTURE_KINDS, type Capability, type CaptureKind, type CaptureSpec, DEFAULT_CALL_TIMEOUT_MS, type EventConsumption, type EventPublication, type EventsSpec, HTTP_METHODS, type HttpMethod, MAX_CALL_TIMEOUT_MS } from "./types.ts";
 
 /**
@@ -134,10 +135,10 @@ export function parseProvidesSpec(raw: unknown, ctx = "provides"): Capability[] 
     }
     // A user-facing action (docs/shortcuts.md#app-actions); the operator runs it, so `callers` must let `space` in.
     const action = item.action === undefined ? undefined : parseActionSpec(item.action, `${where}.action`);
-    if (action && callers && !callers.includes("space")) throw new Error(`${where}: an action is called as space; add space to callers`);
+    if (action && callers && !callers.includes(SPACE_APP)) throw new Error(`${where}: an action is called as space; add space to callers`);
     // A place a client's capture can be kept (docs/events.md#capture); called as space too.
     const capture = item.capture === undefined ? undefined : parseCaptureSpec(item.capture, `${where}.capture`);
-    if (capture && callers && !callers.includes("space")) throw new Error(`${where}: a capture target is called as space; add space to callers`);
+    if (capture && callers && !callers.includes(SPACE_APP)) throw new Error(`${where}: a capture target is called as space; add space to callers`);
     if (capture && method !== "POST") throw new Error(`${where}: a capture target takes a POST`);
     return { name, ...(description !== undefined ? { description } : {}), method, path, timeoutMs, ...(callers ? { callers } : {}), ...(action ? { action } : {}), ...(capture ? { capture } : {}) };
   });

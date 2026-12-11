@@ -1,5 +1,6 @@
 import { type CSSProperties, Fragment, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { fmtDuration, relTime } from "./api.ts";
+import { useCopied } from "./clipboard.ts";
+import { fmtDuration, relTime } from "./format.ts";
 import { Icon, type IconName, OsGlyph } from "./desktop-icons.tsx";
 import type { PlayerInfo } from "./desktop-player.ts";
 import {
@@ -218,7 +219,7 @@ function MachineCard({ view, prefs, onPrefs, onConnect, initialOptions, initialH
   const { t } = useLang();
   const { machine: m, status: st, state } = view;
   const [opts, setOpts] = useState(!!initialOptions);
-  const [copied, setCopied] = useState<string | null>(null);
+  const { copied, copy: copyLine } = useCopied(1500);
   const optsBtn = useRef<HTMLButtonElement>(null);
   const can = connectable(state);
   // A virtual screen is not the one at the machine: it is never the screen being looked at.
@@ -230,15 +231,7 @@ function MachineCard({ view, prefs, onPrefs, onConnect, initialOptions, initialH
   const whereLine = [where ? t(where) : "", virtual ? t("desk.virtual") : ""].filter(Boolean).join(" · ");
   const qualities = st?.qualities?.length ? QUALITIES.filter((q) => st.qualities!.includes(q)) : [];
   const hostViewOnly = st?.viewOnly === true;
-  const copy = (line: string) => {
-    void navigator.clipboard
-      ?.writeText(line)
-      .then(() => {
-        setCopied(line);
-        setTimeout(() => setCopied(null), 1500);
-      })
-      .catch(() => {});
-  };
+  const copy = (line: string) => void copyLine(line);
   return (
     <li
       className={`desk-card${can && !here ? " can" : ""}${here ? " here" : ""}`}

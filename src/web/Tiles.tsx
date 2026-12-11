@@ -1,11 +1,13 @@
 import { type CSSProperties, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { type BlockAction, type CardAction, isImgIcon, relTime, type WidgetBlock, type WidgetInfo } from "./api.ts";
+import { type BlockAction, type CardAction, isImgIcon, peerApi, type WidgetBlock, type WidgetInfo } from "./api.ts";
+import { relTime } from "./format.ts";
 import { appHref, useDirectHref } from "./direct.ts";
 import { type Key, localized, useLang, type Vars } from "./i18n.ts";
 import { useAccentParam } from "./theme.ts";
 import { type BlockCtx, Blocks, type Flash, isOutdated, txt } from "./WidgetBlocks.tsx";
 import { onTabKeys } from "./Controls.tsx";
-import { blockChanges, loadView, postWidget, saveView } from "./widget-interact.ts";
+import { loadView, postWidget, saveView } from "./widget-interact.ts";
+import { blockChanges } from "./widget-rules.ts";
 import { Spinner } from "./States.tsx";
 
 // The panel's building blocks: app and agent tiles with their hover pop-over, and widget cards.
@@ -214,7 +216,7 @@ export function Widget({
   const accent = useAccentParam();
   const direct = useDirectHref();
   const title = localized(lang, w).title;
-  const embed = `${w.peer ? `/api/peers/${encodeURIComponent(w.peer)}` : "/api"}/widgets/${encodeURIComponent(w.app)}/${encodeURIComponent(w.name)}/embed?theme=${theme}&lang=${lang}`;
+  const embed = peerApi(w.peer, `/widgets/${encodeURIComponent(w.app)}/${encodeURIComponent(w.name)}/embed?theme=${theme}&lang=${lang}`);
   const link = w.link ? appHref(w.link, { lang, accent, direct }) : "";
   const size = frame?.sizeClass ?? w.size;
   const tall = size.endsWith("x2");

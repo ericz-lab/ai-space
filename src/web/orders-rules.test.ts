@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import type { ChatStep } from "./chat-steps.ts";
-import { canFinish, groupLine, insertMention, mentionOptions, mentionQuery, searchGroups, type GroupMemberView, type GroupView, plainWords, isInterruptMark, steeredOrders, parseBrief, missingSays, atMatches, delegateLabel, memberName, atQuery, boardCards, boardCounts, defaultTopic, elapsed, emptySeen, endedSplit, featuresOf, firstWords, isUnread, leadRuntime, liveKeys, markSeen, memberState, neighbourTopic, nextNeedsYou, orderDelegations, parseSeen, resolveSelection, resultLine, runningDelegations, searchTopics, SEEN_MAX, sendWhen, shortAgo, slashMatches, slashQuery, slashWithText, stepLine, topicGroups, topicLine, type TopicView } from "./orders-rules.ts";
+import { canFinish, groupLine, insertMention, mentionOptions, mentionQuery, searchGroups, type GroupMemberView, type GroupView, plainWords, isInterruptMark, steeredOrders, parseBrief, missingSays, atMatches, delegateLabel, memberName, atQuery, boardCards, boardCounts, defaultTopic, elapsed, emptySeen, endedSplit, featuresOf, firstWords, isUnread, leadRuntime, liveKeys, markSeen, memberState, neighbourTopic, nextNeedsYou, orderDelegations, parseSeen, resolveSelection, resultLine, runningDelegations, searchTopics, SEEN_MAX, sendWhen, slashMatches, slashQuery, slashWithText, stepLine, topicGroups, topicLine, type TopicView } from "./orders-rules.ts";
 
 let next = 0;
 const dlg = (over: Partial<DelegationView> = {}): DelegationView => ({
@@ -151,13 +151,8 @@ test("a row's second line: what it asks, who works on it, or how it ended", () =
   expect(topicLine({ ...topic(4, "done", "2026-12-01T10:00:00Z"), summary: "## Done\nAll good." }, "en")).toEqual({ kind: "ended", text: "Done" });
 });
 
-test("short times for the rows and the elapsed time of a running turn", () => {
+test("the elapsed time of a running turn", () => {
   const now = at("2026-12-07T12:00:00Z");
-  expect(shortAgo("2026-12-07T11:59:40Z", "en", now)).toBe("now");
-  expect(shortAgo("2026-12-07T11:55:00Z", "en", now)).toBe("5m");
-  expect(shortAgo("2026-12-07T09:00:00Z", "zh", now)).toBe("3 小时");
-  expect(shortAgo("2026-12-05T12:00:00Z", "en", now)).toBe("2d");
-  expect(shortAgo("bad", "en", now)).toBe("");
   expect(elapsed(now - 65_000, now)).toBe("1:05");
   expect(elapsed(now - 3_725_000, now)).toBe("1:02:05");
   expect(elapsed(now + 5000, now)).toBe("0:00");

@@ -71,7 +71,7 @@ function clipResult(raw: unknown): Rec | undefined {
   return out;
 }
 
-/** C1 rewind: a line's id, which names a message of the person's to rewind to (docs/develop.md#checkpoints-and-rewind). */
+/** Rewind: a line's id, which names a message of the person's to rewind to (docs/develop.md#checkpoints-and-rewind). */
 const uuidOf = (ev: Rec): { uuid?: string } => (typeof ev.uuid === "string" && /^[A-Za-z0-9-]{1,80}$/.test(ev.uuid) ? { uuid: ev.uuid } : {});
 
 /** One transcript line as the page reads it; null for a line it does not draw. */

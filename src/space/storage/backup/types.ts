@@ -32,9 +32,6 @@ export const DEFAULT_EXCLUDES = ["blobs/", "notify/", ".snapshot/", "space.env",
 
 export const DEFAULT_SPEC: BackupSpec = { enabled: true, keep: DEFAULT_KEEP, include: DEFAULT_INCLUDE, exclude: [] };
 
-/** ai-space's own data (`space.db`) is backed up under this app name. Reserved: no app may use it. */
-export const SPACE_APP = "space";
-
 export const ARCHIVE_EXT = ".tar.zst";
 export const SIDECAR_EXT = ".json";
 

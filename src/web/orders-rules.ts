@@ -8,14 +8,15 @@
  */
 import type { GoalView } from "./orders-goal.ts";
 import { ENDED_STATES, type DelegationView } from "../space/agents/delegation-view.ts";
+import type { LeadView } from "../space/orders/service.ts";
 import { stripStatus } from "../space/orders/status.ts";
+import type { TopicIssue, TopicState } from "../space/orders/types.ts";
+import { CHAT_EFFORTS, type ChatFeatures as RuntimeChatFeatures } from "../space/runtimes/types.ts";
 import type { ChatStep, HistoryStep } from "./chat-steps.ts";
 import { type Key, type Lang, translate } from "./messages.ts";
 
-export type TopicState = "working" | "needs-you" | "done" | "failed";
-export type Permission = "ask" | "edit" | "full";
-/** Who leads a topic: the Director's row, or the member it was given to (`role: ""` once that member was removed). */
-export type LeadView = { agent: string; role: string; title: string; i18n?: { zh?: { title?: string } }; permission: Permission };
+export type { LeadView, TopicState };
+export type Permission = LeadView["permission"];
 export type TopicView = { id: number; title: string; sessionId: string | null; runId: string | null; state: TopicState; summary: string; createdAt: string; lastActiveAt: string; archived: boolean; orders?: number; asking?: string[]; delegations?: DelegationView[]; full?: boolean;
   /** The topic's own model for its next turn; null: the lead's setting. */
   model?: string | null;
@@ -36,14 +37,16 @@ export type TopicView = { id: number; title: string; sessionId: string | null; r
   issue?: TopicIssue;
   /** Its goal, rounds and verdicts (docs/orders.md#goals). */
   goal?: GoalView };
-/** A topic's GitHub issue: its link, `owner/name` and number. */
-export type TopicIssue = { url: string; repo: string; number: number };
+export type { TopicIssue };
 export type OrderView = { id: number; label: string; topic: number | null; text: string; via: string | null; image?: { mime: string; bytes: number; url: string }; createdAt: string; routedBy: string | null; waiting: boolean; queued?: boolean; runId?: string | null };
 export type Message = { role: "user"; text: string } | { role: "ai"; text: string; steps?: HistoryStep[] };
 /** An imported room's conversation (hive): read-only; the first new turn in the topic was given it. */
 export type ImportedTranscript = { source: string; given: boolean; lines: { at: string; who: string; text: string }[] };
-/** What each runtime's chat takes (`GET /api/orders` → `capabilities`). */
-export type ChatFeatures = { plan: boolean; effort: boolean; steer: boolean };
+/**
+ * What each runtime's chat takes (`GET /api/orders` → `capabilities`): the three the Orders page reads.
+ * `fork` is left out on purpose: the page does not use it, and a Space from before it answers without it.
+ */
+export type ChatFeatures = Pick<RuntimeChatFeatures, "plan" | "effort" | "steer">;
 /** A team member as `GET /api/team` lists it. */
 export type Member = { role: string; title: string; i18n?: { zh?: { title?: string } }; agent: string; summary: string; model: string | null; permission: Permission; enabled: boolean; builtin: boolean; updatedAt: string };
 
@@ -329,20 +332,6 @@ export function topicLine(topic: TopicView, lang: Lang, members: Parameters<type
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-/** A short relative time for a row's corner: now, 5m, 3h, 2d, then the date. */
-export function shortAgo(iso: string, lang: Lang, now = Date.now()): string {
-  const ms = now - time(iso);
-  if (!Number.isFinite(ms) || !time(iso)) return "";
-  const m = Math.floor(ms / 60_000);
-  if (m < 1) return translate(lang, "orders.ago.now");
-  if (m < 60) return translate(lang, "orders.ago.m", { n: m });
-  const h = Math.floor(m / 60);
-  if (h < 24) return translate(lang, "orders.ago.h", { n: h });
-  const d = Math.floor(h / 24);
-  if (d < 7) return translate(lang, "orders.ago.d", { n: d });
-  return new Date(time(iso)).toLocaleDateString(lang === "zh" ? "zh-CN" : "en", { month: "short", day: "numeric" });
-}
-
 /** A running turn's elapsed time as m:ss, or h:mm:ss past an hour. */
 export function elapsed(startMs: number, now = Date.now()): string {
   const s = Math.max(0, Math.floor((now - startMs) / 1000));
@@ -367,7 +356,8 @@ export function leadRuntime(x: { topicRuntime?: string | null; chosenModel?: str
 /** What a runtime takes; a runtime the page does not know (or none) takes plan and effort, and an added message, as asked. */
 export const featuresOf = (caps: Record<string, ChatFeatures> | undefined, runtime: string | null): ChatFeatures => (runtime && caps?.[runtime]) || { plan: true, effort: true, steer: true };
 
-export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+/** Claude Code's effort levels, the Server's own list (runtimes/types.ts imports nothing at run time, so it is browser-safe). */
+export const EFFORTS = CHAT_EFFORTS;
 
 /** What Enter and Alt+Enter do with the box's words while a turn runs: add to it now, or queue for the next. */
 export function sendWhen(running: boolean, canSteer: boolean, alt: boolean): "now" | "queue" {

@@ -41,7 +41,7 @@ export type RestorePoint = {
   tree: string;
   /** HEAD when it was taken; null on a repository without a commit. */
   head: string | null;
-  /** The branch HEAD named (`refs/heads/main`), null when detached, undefined when not recorded (a snapshot from before C1). */
+  /** The branch HEAD named (`refs/heads/main`), null when detached, undefined when not recorded (a snapshot from before rewind existed). */
   branch?: string | null;
   runId: string | null;
   at: string;

@@ -1,5 +1,6 @@
 import type { DevelopCli } from "./cli.ts";
 import { DevelopError, type DevelopService } from "./service.ts";
+import { json as routeJson, type Handler } from "../http.ts";
 
 /**
  * The route of chat or CLI (docs/develop.md#chat-or-cli) besides the terminal's own: the owner's
@@ -9,11 +10,11 @@ import { DevelopError, type DevelopService } from "./service.ts";
  *   POST /api/develop/sessions/:id/cli/close   back to chat: the CLI ended, the chat caught up → { session }
  */
 
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 type Routes = Record<string, Partial<Record<"POST", Handler>>>;
 
+// Every develop answer carries `ok`, false from status 400 on (docs/develop.md).
 function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify({ ok: status < 400, ...(body as object) }), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+  return routeJson({ ok: status < 400, ...(body as object) }, status);
 }
 
 export function createDevelopCliRoutes(opts: { cli: DevelopCli; service: DevelopService; callerApp?: (req: Request) => Promise<string | null> }): Routes {

@@ -1,8 +1,11 @@
+import { FIXER_NAME } from "../agents/builtin.ts";
 import type { RunRegistry } from "../agents/runs.ts";
 import { decode, decodeValue, lenient, nullable, object, string } from "../decode.ts";
 import { finalText } from "./prompt.ts";
 import type { FixerPort, RunEnd } from "./service.ts";
 import type { ModelChoice } from "./types.ts";
+import type { Handler as ChatHandler } from "../http.ts";
+import { SPACE_APP } from "../space-app.ts";
 
 /**
  * How the feedback service reaches the Fix Engineer (`space/ui-fixer`): on this machine through the
@@ -10,7 +13,7 @@ import type { ModelChoice } from "./types.ts";
  * lists; on a peer through the peer's `/api/peer/agents/...` routes, polled until the run ends.
  */
 
-export const FIXER_ID = { app: "space", agent: "ui-fixer" } as const;
+export const FIXER_ID = { app: SPACE_APP, agent: FIXER_NAME } as const;
 
 type OfferedModel = ModelChoice & { unavailable?: string };
 
@@ -29,7 +32,6 @@ const errorAnswer = object({ error: lenient(string) });
 /** A peer's run, polled for its end: a field of another shape reads as not there. */
 const runAnswer = object({ run: lenient(object({ status: lenient(string), error: lenient(nullable(string)) })) });
 
-type ChatHandler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 type PeerRequest = (path: string, init?: RequestInit & { headers?: Record<string, string> }) => Promise<Response>;
 
 /** Start a turn through a chat route's answer: its `x-run-id`, the stream itself let go (the run goes on). */

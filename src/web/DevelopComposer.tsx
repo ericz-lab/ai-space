@@ -11,14 +11,15 @@ import VoiceButton from "./develop-composer/VoiceButton.tsx";
 import { type Token, type Walk, decodeDraft, decodeSent, draftKey, encodeDraft, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
 import { PERMISSION_KEYS, isRunning } from "./develop-rules.ts";
 import { type Key, useLang } from "./i18n.ts";
+import { EFFORT_KEY, EFFORTS } from "./run-options.ts";
+import { stored } from "./storage.ts";
 import { type MenuItem, PillMenu } from "./OrdersBits.tsx";
-import { EFFORTS, sendWhen } from "./orders-rules.ts";
+import { sendWhen } from "./orders-rules.ts";
 import { reasonKey } from "./model-choices.tsx";
-// --- C3 preview: elements picked in the Preview tab ride with the next message (docs/develop.md#preview)
+// Preview: elements picked in the Preview tab ride with the next message (docs/develop.md#preview)
 import { setConsoleNote, setPicks, takeOffered, useConsoleNote, useOffered, usePicks } from "./develop-panels/picks.ts";
 import { pickLabel, withPicks } from "../space/develop/preview-rules.ts";
 import { withLogs } from "../space/develop/preview-native.ts";
-// --- end C3 preview
 
 /**
  * The Develop page's message box (docs/develop.md#composer): words, pasted or attached pictures,
@@ -31,7 +32,6 @@ import { withLogs } from "../space/develop/preview-native.ts";
  * reported its context.
  */
 
-const EFFORT_KEY: Record<string, Key> = { low: "orders.effort.low", medium: "orders.effort.medium", high: "orders.effort.high", xhigh: "orders.effort.xhigh", max: "orders.effort.max" };
 const PAGE_KEY: Record<PageCommand, Key> = {
   new: "develop.cmd.new",
   fork: "develop.cmd.fork",
@@ -52,24 +52,6 @@ const SENT_MAX = 50;
 export type ComposerUsage = { costUsd?: number | null; contextTokens?: number; contextWindow?: number };
 
 type PillName = "model" | "effort" | "perm";
-
-const store = {
-  get: (key: string) => {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  },
-  set: (key: string, value: string | null) => {
-    try {
-      if (value === null) localStorage.removeItem(key);
-      else localStorage.setItem(key, value);
-    } catch {
-      // A full or refused storage keeps the draft for this page only.
-    }
-  },
-};
 
 export default function DevelopComposer({
   session,
@@ -130,20 +112,19 @@ export default function DevelopComposer({
   const pick = useRef<HTMLInputElement>(null);
   const running = isRunning(session);
   const report = useSessionReport(session.id, session.runId);
-  const picks = usePicks(session.id); // C3 preview
-  // --- C3 preview (desktop client): a picture of the page and its console, handed over by the Preview tab
+  const picks = usePicks(session.id); // elements picked in the Preview tab
+  // Preview (desktop client): a picture of the page and its console, handed over by the Preview tab
   const consoleNote = useConsoleNote(session.id);
   const offered = useOffered(session.id);
-  // --- end C3 preview (desktop client)
 
   // The draft and the prompts sent from here: read when the session opens, written as they change.
   useEffect(() => {
-    const d = decodeDraft(store.get(draftKey(session.id)));
+    const d = decodeDraft(stored.get(draftKey(session.id)));
     setText(d.text);
     setImages(d.images);
     setLostImages(d.lostImages);
     setCaret(d.text.length);
-    setSent(decodeSent(store.get(sentKey(session.id))));
+    setSent(decodeSent(stored.get(sentKey(session.id))));
     setWalk({ index: -1, draft: "" });
     setErr("");
     setFiles(null);
@@ -151,7 +132,11 @@ export default function DevelopComposer({
   }, [session.id]);
   useEffect(() => {
     if (loadedFor !== session.id) return;
-    const timer = setTimeout(() => store.set(draftKey(session.id), encodeDraft({ text, images, lostImages })), 250);
+    const timer = setTimeout(() => {
+      const draft = encodeDraft({ text, images, lostImages });
+      if (draft === null) stored.remove(draftKey(session.id));
+      else stored.set(draftKey(session.id), draft);
+    }, 250);
     return () => clearTimeout(timer);
   }, [text, images, lostImages, loadedFor, session.id]);
   // The project's skills and what each runtime can do.
@@ -247,7 +232,7 @@ export default function DevelopComposer({
       setErr(t("chat.imageError"));
     }
   };
-  // C3 preview (desktop client): a picture the Preview tab took goes in as an attached file would.
+  // Preview (desktop client): a picture the Preview tab took goes in as an attached file would.
   useEffect(() => {
     if (offered.length) void take(takeOffered(session.id));
   }, [offered]);
@@ -255,7 +240,7 @@ export default function DevelopComposer({
     if (!message) return;
     const next = [...sent.filter((s) => s !== message), message].slice(-SENT_MAX);
     setSent(next);
-    store.set(sentKey(session.id), JSON.stringify(next));
+    stored.set(sentKey(session.id), JSON.stringify(next));
   };
   const compact = async () => {
     if (running || busy) return;
@@ -267,7 +252,7 @@ export default function DevelopComposer({
   const submit = async (alt: boolean) => {
     const message = text.trim();
     if ((!message && !images.length && !picks.length && !consoleNote) || busy || session.missing) return;
-    const turn = { message: withLogs(withPicks(message, picks), consoleNote?.block ?? null), images }; // C3 preview: the picked elements' block after the words, then the console's
+    const turn = { message: withLogs(withPicks(message, picks), consoleNote?.block ?? null), images }; // Preview: the picked elements' block after the words, then the console's
     setErr("");
     if (sendWhen(running, canSteer, alt) === "queue") {
       onQueue(turn);
@@ -280,12 +265,12 @@ export default function DevelopComposer({
     remember(message);
     setText("");
     setImages([]);
-    setPicks(session.id, []); // C3 preview
-    setConsoleNote(session.id, null); // C3 preview (desktop client)
+    setPicks(session.id, []);
+    setConsoleNote(session.id, null);
     setLostImages(0);
     setCaret(0);
     setWalk({ index: -1, draft: "" });
-    store.set(draftKey(session.id), null);
+    stored.remove(draftKey(session.id));
     input.current?.focus();
   };
   const sendQueued = async (turn: Turn, i: number) => {
@@ -369,7 +354,7 @@ export default function DevelopComposer({
             {menu === "/" ? <CommandList items={commands} active={active} onPick={pickCommand} t={t} idOf={(i) => `develop-opt-${session.id}-${i}`} /> : <FileList hits={fileHits} active={active} onPick={pickFile} loading={!files || files.q !== atQuery} error={files?.error ?? ""} partial={!!files?.partial} t={t} idOf={(i) => `develop-opt-${session.id}-${i}`} />}
           </div>
         )}
-        {/* C3 preview: a chip per picked element, removable */}
+        {/* Preview: a chip per picked element, removable */}
         {picks.length > 0 && (
           <div className="orders-chips develop-pick-chips">
             {picks.map((p, i) => {
@@ -386,7 +371,7 @@ export default function DevelopComposer({
             })}
           </div>
         )}
-        {/* C3 preview (desktop client): the page's console, sent after the words */}
+        {/* Preview (desktop client): the page's console, sent after the words */}
         {consoleNote && (
           <div className="orders-chips develop-pick-chips">
             <span className="develop-pick-chip" title={consoleNote.block.slice(0, 600)}>
@@ -419,7 +404,7 @@ export default function DevelopComposer({
           aria-autocomplete="list"
           aria-expanded={listOpen}
           aria-controls={listOpen ? `develop-picker-${session.id}` : undefined}
-          // develop/fix-ui: the highlighted option of the `/` or `@` list is announced as ↑/↓ move it
+          // The highlighted option of the `/` or `@` list is announced as ↑/↓ move it
           aria-activedescendant={listOpen && count > 0 ? `develop-opt-${session.id}-${active}` : undefined}
           onChange={(e) => {
             setText(e.target.value);

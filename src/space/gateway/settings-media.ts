@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import { writeAtomic } from "../model/inventory.ts";
+import { writeFileAtomic } from "../host-fs.ts";
 import { gatewayImage } from "../runtimes/anthropic-api.ts";
 import { MINIMAX_DEFAULT_MODELS, PROVIDERS_FILE, builtinSpeech } from "../speech/config.ts";
 import { MinimaxAdapter } from "../speech/minimax.ts";
@@ -55,6 +55,7 @@ export type MediaOptions = {
   log?: (line: string) => void;
 };
 
+// Response.json, not http.ts: its content-type is application/json;charset=utf-8, so moving would change these answers' headers.
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const ROLES = ["asr", "tts"] as const;
 const TEST_TEXT = "Hello from ai-space.";
@@ -228,7 +229,7 @@ export function createGatewayMediaRoutes(o: MediaOptions, guarded: (h: (req: Req
     try {
       mode = (await stat(file)).mode & 0o777;
     } catch { /* a new file */ }
-    await writeAtomic(file, next.text, mode);
+    await writeFileAtomic(file, next.text, { mode });
     let applied = false;
     if (o.reloadSpeech) {
       await o.reloadSpeech();

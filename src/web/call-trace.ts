@@ -1,20 +1,14 @@
-import { dateTime, fmtDuration } from "./api.ts";
+import type { CallTrace } from "../space/model/types.ts";
+import { dateTime, fmtDuration } from "./format.ts";
 import { type Key, type Lang, translate } from "./messages.ts";
 
 /**
  * A model call's fallback and trace as text (docs/model.md#trace), for the panel's Model usage
- * window, without React. The shapes are the ones
- * `GET /api/model/calls` sends (src/space/model/types.ts `CallTrace`).
+ * window, without React. The shape is the one `GET /api/model/calls` sends: the Server's
+ * `CallTrace` (src/space/model/types.ts), a type-only import.
  */
 
-export type FailureKind = "credit" | "quota" | "rate" | "auth" | "transport" | "other";
-
-export type CallTrace = {
-  skippedLayers?: { source: string; model: string }[];
-  candidates?: { model: string; later?: "resting" | "signed-out" | "unreachable" | "not-installed"; restKind?: FailureKind; until?: string; skipped?: string }[];
-  tries: { runtime?: string; machine?: string; model: string; ok: boolean; error?: string; kind?: FailureKind; ms: number; streamed?: boolean; served?: string }[];
-  stop?: "answered" | "not-switched" | "streamed" | "no-time" | "exhausted" | "aborted" | "budget";
-};
+export type { CallTrace };
 
 const KINDS: ReadonlySet<string> = new Set(["credit", "quota", "rate", "auth", "transport", "other"]);
 

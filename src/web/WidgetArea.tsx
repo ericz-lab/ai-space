@@ -1,6 +1,7 @@
 import { type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { WidgetInfo } from "./api.ts";
 import { useLang } from "./i18n.ts";
+import { reducedMotion } from "./motion.ts";
 import { type DragProps, Widget } from "./Tiles.tsx";
 import { ConfirmButton } from "./Controls.tsx";
 import {
@@ -34,7 +35,6 @@ export type AreaCard = { key: string; w: WidgetInfo };
 
 const TWEEN = { duration: 240, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
 const UNDO_MS = 8000;
-const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function WidgetArea({
   cards,

@@ -18,6 +18,8 @@ import { sessionsOf } from "./origin.ts";
 import { continueMessage, editorMessage, parseEvent, PUBLISH_COMMAND, type PageFacts } from "./prompt.ts";
 import { findOwner, parseAgentId, SpaceError, type AgentRef, type RunStream, type Space } from "./agents.ts";
 import type { Chip, Message, Site, Store, Thread } from "./store.ts";
+import { PAGE_EDITOR_NAME } from "../agents/builtin.ts";
+import { SPACE_APP } from "../space-app.ts";
 
 export type LiveEvent =
   | { type: "message"; message: MessageView }
@@ -99,7 +101,7 @@ export function cleanChips(raw: unknown): Chip[] {
 type Target = { sessions: string[]; hint?: string; source?: string };
 
 /** The built-in agent a page's new conversation starts with (docs/pages.md#the-editor). */
-export const PAGE_EDITOR: AgentRef = { app: "space", agent: "page-editor" };
+export const PAGE_EDITOR: AgentRef = { app: SPACE_APP, agent: PAGE_EDITOR_NAME };
 
 export type ConversationsOptions = { store: Store; config: Config; space: Space | null; retryMs?: number; editor?: AgentRef; publish?: string };
 

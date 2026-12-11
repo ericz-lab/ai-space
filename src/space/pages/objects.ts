@@ -2,8 +2,9 @@
  * Where page files live: one file per object under a directory on local disk, named by its
  * sha256. Objects never change once written, so there is nothing to invalidate.
  */
-import { mkdirSync, renameSync, unlinkSync } from "node:fs";
+import { mkdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
+import { writeFileAtomic } from "../host-fs.ts";
 
 export interface ObjectStore {
   put(sha: string, bytes: Uint8Array): Promise<void>;
@@ -30,9 +31,7 @@ export class DiskObjects implements ObjectStore {
     return join(this.dir, sha);
   }
   async put(sha: string, bytes: Uint8Array) {
-    const tmp = `${this.path(sha)}.${process.pid}.tmp`;
-    await Bun.write(tmp, bytes);
-    renameSync(tmp, this.path(sha));
+    await writeFileAtomic(this.path(sha), bytes);
   }
   async get(sha: string) {
     const f = Bun.file(this.path(sha));

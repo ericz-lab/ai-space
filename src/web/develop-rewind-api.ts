@@ -1,49 +1,20 @@
+import type { FileAction, RestorePoint } from "../space/develop/rewind.ts";
+import type { Ability, RewindPreview as ServicePreview, RewindRecord, RewindService, RewindWhat } from "../space/develop/rewind-service.ts";
 import { getJson, sendJson } from "./api.ts";
 
 /**
- * Checkpoints and rewind (docs/develop.md#checkpoints-and-rewind): the page's reads and writes, and
- * the types mirroring the Server's (src/space/develop/rewind.ts, rewind-service.ts), kept here so the
- * page's bundle does not import the server.
+ * Checkpoints and rewind (docs/develop.md#checkpoints-and-rewind): the page's reads and writes. The
+ * types come from the Server (src/space/develop/rewind.ts, rewind-service.ts) as type-only imports,
+ * so the page's bundle carries none of its code.
  */
 
-export type RewindWhat = "files" | "conversation" | "both";
-export type FileAction = "change" | "remove" | "restore";
+export type { FileAction, RestorePoint, RewindRecord, RewindWhat };
 
-export type RestorePoint = { kind: "turn" | "undo"; n: number; id: string; head: string | null; branch?: string | null; runId: string | null; at: string; trigger: string | null };
+/** The preview as the route answers it: the service's, with the restore point it would go to (rewind-api.ts). */
+export type RewindPreview = ServicePreview & { target: Pick<RestorePoint, "id" | "kind" | "n" | "at" | "trigger"> | null };
 
-export type RewindRecord = {
-  id: number;
-  sessionId: number;
-  /** Unix ms. */
-  at: number;
-  turnUuid: string | null;
-  turnText: string;
-  point: string | null;
-  what: RewindWhat | "undo" | "restore";
-  undo: string | null;
-  commitsAfter: number;
-  counts: Record<FileAction, number> | null;
-  exact: boolean;
-  conversation: unknown;
-  open: boolean;
-  undoneAt: number | null;
-};
-
-export type Ability = { ok: true; how?: "fork" | "new" } | { ok: false; reason: string; message: string };
-
-export type PlannedFile = { path: string; action: FileAction; mode: string | null; oldMode: string | null; additions: number | null; deletions: number | null; binary: boolean };
-
-export type RewindPreview = {
-  turn: { uuid: string; text: string; snapshot: number | null } | null;
-  point: string | null;
-  files: Ability;
-  conversation: Ability;
-  plan: { prefix: string; now: string; files: PlannedFile[]; counts: Record<FileAction, number>; staged: string[]; commitsAfter: number; refusal: { reason: string; message: string } | null } | null;
-  target: { id: string; kind: "turn" | "undo"; n: number; at: string; trigger: string | null } | null;
-};
-
-export type RewindState = { git: boolean; points: RestorePoint[]; rewinds: RewindRecord[]; open: RewindRecord | null };
-export type RewindDone = { record: RewindRecord; exact: boolean; differ: string[] };
+export type RewindState = Awaited<ReturnType<RewindService["points"]>>;
+export type RewindDone = Awaited<ReturnType<RewindService["rewind"]>>;
 
 const base = (id: number) => `/api/develop/sessions/${id}`;
 export const loadRewind = (id: number) => getJson<RewindState>(`${base(id)}/rewind`);

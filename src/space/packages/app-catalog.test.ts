@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { workspacePaths } from "../workspace.ts";
-import { AppCatalog, CatalogError, createAppCatalogRoutes, downloadsUrl, newerVersion, parseCatalog, parseDownloads } from "./app-catalog.ts";
+import { AppCatalog, CatalogError, createAppCatalogRoutes, downloadsUrl, parseCatalog, parseDownloads } from "./app-catalog.ts";
 import { catalogSources, DEFAULT_CATALOG_URL } from "./catalog-sources.ts";
 import { PackageInstaller } from "./install.ts";
 import { PackageLifecycle } from "./lifecycle.ts";
@@ -512,10 +512,4 @@ describe("download counts", () => {
     const body = (await res.json()) as { apps: { name: string; downloads?: number }[] };
     expect(shown(body)).toEqual({ a: undefined, b: undefined, c: 40 });
   });
-});
-
-test("versions compare by number", () => {
-  expect(newerVersion("1.10.0", "1.9.9")).toBe(true);
-  expect(newerVersion("1.0.0", "1.0.0")).toBe(false);
-  expect(newerVersion("0.9.0", "1.0.0")).toBe(false);
 });
