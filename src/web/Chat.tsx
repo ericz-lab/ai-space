@@ -18,6 +18,7 @@ import { localized, useLang } from "./i18n.ts";
 import { chatHref, withDraft } from "./panel-link.ts";
 import { IconButton, Window } from "./Window.tsx";
 import { EmptyState, Notice } from "./States.tsx";
+import { stored } from "./storage.ts";
 import { watchWhileVisible } from "./watch-stream.ts";
 
 // Chat window (a floating panel). The server streams the runtime's stream-json events over SSE.
@@ -136,16 +137,16 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   const readingImagesRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const [stick, setStick] = useState(true); // stick to the bottom unless the user scrolled up
-  const [model, setModel] = useState(localStorage.getItem("chat-model") || "");
+  const [model, setModel] = useState(stored.get("chat-model") || "");
   const [baseChoices, setBaseChoices] = useState<Record<string, string>>({});
   const choicesRef = useRef<Record<string, string>>({});
-  const baseChoice = (id: string) => choicesRef.current[id] ?? localStorage.getItem(`chat-base-model:${id}`) ?? "";
+  const baseChoice = (id: string) => choicesRef.current[id] ?? stored.get(`chat-base-model:${id}`) ?? "";
   const saveBaseChoice = (id: string, value: string) => {
     choicesRef.current[id] = value;
     setBaseChoices({ ...choicesRef.current });
-    localStorage.setItem(`chat-base-model:${id}`, value);
+    stored.set(`chat-base-model:${id}`, value);
   };
-  const [perm, setPerm] = useState(localStorage.getItem("chat-perm") || ""); // '' read-only | acceptEdits | bypassPermissions
+  const [perm, setPerm] = useState(stored.get("chat-perm") || ""); // '' read-only | acceptEdits | bypassPermissions
   const [hist, setHist] = useState<ChatSession[] | null>(null); // null = history panel closed
   const histRef = useRef(hist);
   histRef.current = hist;
@@ -299,14 +300,14 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   const pickModel = (e: React.ChangeEvent<HTMLSelectElement>) => {
     setModel(e.target.value);
     modelRef.current = e.target.value;
-    localStorage.setItem("chat-model", e.target.value);
+    stored.set("chat-model", e.target.value);
   };
   const pickPerm = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const m = teamMemberOf(teamRef.current, agent);
     if (m) return void setMemberPerm(m, e.target.value);
     setPerm(e.target.value);
     permRef.current = e.target.value;
-    localStorage.setItem("chat-perm", e.target.value);
+    stored.set("chat-perm", e.target.value);
   };
 
   // One turn: append an AI bubble to the agent's conversation and fill it from the run's SSE stream.
@@ -781,7 +782,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     }
     setPerm(v);
     permRef.current = v;
-    localStorage.setItem("chat-perm", v);
+    stored.set("chat-perm", v);
     send(t("chat.retryMessage"));
   };
 

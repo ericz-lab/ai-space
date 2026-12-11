@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { withLang, type Lang } from "./i18n.ts";
+import { type KV, browserStorage } from "./storage.ts";
 import { withAccent } from "./theme.ts";
 
 /**
@@ -16,20 +17,13 @@ import { withAccent } from "./theme.ts";
 export type DirectSite = { url: string; space: string };
 /** What the module reads of an app view (api.ts `AppInfo`). */
 export type DirectApp = { url?: string; peer?: string; connection?: string; spaceId?: string; direct?: DirectSite };
-export type KV = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export const DIRECT_KEY = "space-direct-open";
 /** How long a probe's answer holds; after that a tab that becomes visible asks again. */
 export const PROBE_TTL_MS = 5 * 60_000;
 const PROBE_TIMEOUT_MS = 3000;
 
-const store = (): KV | undefined => {
-  try {
-    return typeof localStorage === "undefined" ? undefined : localStorage;
-  } catch {
-    return undefined;
-  }
-};
+const store = (): KV | undefined => browserStorage() ?? undefined;
 
 /** This browser's choice; off when unset or when storage is blocked. */
 export function loadDirectOpen(kv: KV | undefined = store()): boolean {

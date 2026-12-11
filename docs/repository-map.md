@@ -771,6 +771,7 @@ The web UI, bundled by Bun's HTML import:
 - `States.tsx` (a pane's states: `EmptyState`, `Loading` with the one `Spinner`, `Notice`), the CSS primitives beside them in `styles.css` (`.btn2`, `.linkbtn`, `.chip`, `.seg`, `.field`, `.search`, `.composer`, `.switch`; design-guidelines.md 10.2 "Controls")
 - `styles.test.ts` (one spinner keyframe, no outline taken away without a ring)
 - `screens.ts` (screen operations: seed, pin, unpin, move, add, rename, remove, search match)
+- `storage.ts` (this browser's `localStorage` behind one guard: `stored.get`/`set`/`remove` and `getJson`/`setJson`, where refused storage reads nothing and keeps nothing; `browserStorage()` for code that takes a storage to test with; every key keeps the name it was first saved under)
 - `panel-link.ts` (links that open one of the panel's windows by the address's fragment, `#inbox`, `#chat=<app>/<agent>&text=`, as the desktop client opens them)
 - `Library.tsx` (every app, agent and widget with search, kind filter and Add)
 - `ScreenNav.tsx` (the edges, the dock, a phone's row of the same buttons at the top of the page, and the first-use hint)

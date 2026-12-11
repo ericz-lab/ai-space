@@ -11,6 +11,7 @@ import VoiceButton from "./develop-composer/VoiceButton.tsx";
 import { type Token, type Walk, decodeDraft, decodeSent, draftKey, encodeDraft, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
 import { PERMISSION_KEYS, isRunning } from "./develop-rules.ts";
 import { type Key, useLang } from "./i18n.ts";
+import { stored } from "./storage.ts";
 import { type MenuItem, PillMenu } from "./OrdersBits.tsx";
 import { EFFORTS, sendWhen } from "./orders-rules.ts";
 import { reasonKey } from "./model-choices.tsx";
@@ -52,24 +53,6 @@ const SENT_MAX = 50;
 export type ComposerUsage = { costUsd?: number | null; contextTokens?: number; contextWindow?: number };
 
 type PillName = "model" | "effort" | "perm";
-
-const store = {
-  get: (key: string) => {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  },
-  set: (key: string, value: string | null) => {
-    try {
-      if (value === null) localStorage.removeItem(key);
-      else localStorage.setItem(key, value);
-    } catch {
-      // A full or refused storage keeps the draft for this page only.
-    }
-  },
-};
 
 export default function DevelopComposer({
   session,
@@ -138,12 +121,12 @@ export default function DevelopComposer({
 
   // The draft and the prompts sent from here: read when the session opens, written as they change.
   useEffect(() => {
-    const d = decodeDraft(store.get(draftKey(session.id)));
+    const d = decodeDraft(stored.get(draftKey(session.id)));
     setText(d.text);
     setImages(d.images);
     setLostImages(d.lostImages);
     setCaret(d.text.length);
-    setSent(decodeSent(store.get(sentKey(session.id))));
+    setSent(decodeSent(stored.get(sentKey(session.id))));
     setWalk({ index: -1, draft: "" });
     setErr("");
     setFiles(null);
@@ -151,7 +134,11 @@ export default function DevelopComposer({
   }, [session.id]);
   useEffect(() => {
     if (loadedFor !== session.id) return;
-    const timer = setTimeout(() => store.set(draftKey(session.id), encodeDraft({ text, images, lostImages })), 250);
+    const timer = setTimeout(() => {
+      const draft = encodeDraft({ text, images, lostImages });
+      if (draft === null) stored.remove(draftKey(session.id));
+      else stored.set(draftKey(session.id), draft);
+    }, 250);
     return () => clearTimeout(timer);
   }, [text, images, lostImages, loadedFor, session.id]);
   // The project's skills and what each runtime can do.
@@ -255,7 +242,7 @@ export default function DevelopComposer({
     if (!message) return;
     const next = [...sent.filter((s) => s !== message), message].slice(-SENT_MAX);
     setSent(next);
-    store.set(sentKey(session.id), JSON.stringify(next));
+    stored.set(sentKey(session.id), JSON.stringify(next));
   };
   const compact = async () => {
     if (running || busy) return;
@@ -285,7 +272,7 @@ export default function DevelopComposer({
     setLostImages(0);
     setCaret(0);
     setWalk({ index: -1, draft: "" });
-    store.set(draftKey(session.id), null);
+    stored.remove(draftKey(session.id));
     input.current?.focus();
   };
   const sendQueued = async (turn: Turn, i: number) => {

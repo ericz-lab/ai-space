@@ -12,6 +12,7 @@ import { Loading } from "./States.tsx";
 import { DELEGATION_GLYPH, type OrderView, type TopicView, leadOf, orderDelegations, resultLine, stepLine } from "./orders-rules.ts";
 import { chatHref } from "./panel-link.ts";
 import { agentPath, useLiveRun } from "./run-follow.ts";
+import { stored } from "./storage.ts";
 
 /**
  * The Orders window's right rail (docs/orders.md#the-command-desk-page-as-built): a stack of titled
@@ -27,12 +28,8 @@ const EFFORT_KEY: Record<string, Key> = { low: "orders.effort.low", medium: "ord
 const FOLD_KEY = "orders-rail-folded";
 
 function readFolded(): string[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(FOLD_KEY) ?? "[]") as unknown;
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
+  const v = stored.getJson(FOLD_KEY);
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 }
 
 /** Which of the rail's cards are folded, remembered in the browser, and the switch of one. */
@@ -41,9 +38,7 @@ export function useFolded(): [string[], (id: string) => void] {
   const fold = (id: string) => {
     const next = folded.includes(id) ? folded.filter((x) => x !== id) : [...folded, id];
     setFolded(next);
-    try {
-      localStorage.setItem(FOLD_KEY, JSON.stringify(next));
-    } catch { /* storage blocked */ }
+    stored.setJson(FOLD_KEY, next);
   };
   return [folded, fold];
 }

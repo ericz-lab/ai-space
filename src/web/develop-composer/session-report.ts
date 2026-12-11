@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { developerBase } from "../develop-api.ts";
 import { type SessionReport, decodeReport, readEvent, reportKey } from "../develop-composer-rules.ts";
 import { followRun } from "../run-follow.ts";
+import { stored } from "../storage.ts";
 
 /**
  * What a session's runs reported that the composer shows (docs/develop.md#composer): the runtime's
@@ -35,17 +36,9 @@ export function useSessionReport(session: number, runId: string | null): Session
 }
 
 function load(session: number): SessionReport {
-  try {
-    return decodeReport(localStorage.getItem(reportKey(session)));
-  } catch {
-    return { commands: null };
-  }
+  return decodeReport(stored.get(reportKey(session)));
 }
 
 function save(session: number, r: SessionReport): void {
-  try {
-    localStorage.setItem(reportKey(session), JSON.stringify(r));
-  } catch {
-    // A full or refused storage keeps the report for this page only.
-  }
+  stored.setJson(reportKey(session), r);
 }
