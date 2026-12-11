@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { guardBrowserWrites } from "../auth/caller.ts";
-import { linkDirectory } from "../links.ts";
+import { linkDirectory } from "../host-fs.ts";
 import { workspacePaths } from "../workspace.ts";
 import { createPackageRoutes } from "./api.ts";
 import { PackageInstaller } from "./install.ts";

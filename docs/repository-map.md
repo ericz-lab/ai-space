@@ -808,6 +808,8 @@ Loopback ports nothing listens on: `freePort` (one the system picks) for a packa
 
 File operations whose guarantees differ by host: moving a staged directory to a destination that must be absent (`renameToAbsent`), making a directory's entries durable (`syncDirectory`), replacing a file by rename (`replaceFileSync`; Windows refuses while another handle is open, so it is tried again for up to two seconds), writing a file whole through a temporary file beside it on top of that rename, with an exact mode when one is given (`writeFileAtomic`, `writeFileAtomicSync`: runtimes.yaml, gateway.yaml, the workspace `.env`, price caches, agents' memory, W-Pages' objects), whether a file's mode can agree with a recorded executable flag (`executableAgrees`; Windows keeps no such bit), and a leading `~` made the home directory (`expandHome`: `~`, `~/` and the Windows `~\`, never `~name`), the one expansion `SPACE_HOME`, `SPACE_APPS`, a `file://` backup target, the Develop page and the `space` command's path arguments use.
 
+And links in the workspace on a host that may refuse them (`hostLinking`, `linkDirectory`): a directory link is a junction on Windows, and a file link Windows refuses (no Developer Mode) becomes a copy its caller keeps current (`CLAUDE.md` in `guide.ts`).
+
 ### src/space/host-tools.ts
 
 Programs found deliberately on the host: a macOS Command Line Tools stub (`/usr/bin/git`, `python3`, ...) counts as missing and is never started, and the user tool directories (`~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin`, ...) where agent CLIs are installed, which the Server's LaunchAgent puts on the bare PATH launchd gives it; the search path's separator and the spelling of its variable on Windows (`pathOf`, `withPath`); `hostShell`, the POSIX shell every command string runs in (the caller's `sh` or `bash`; on Windows the one Git for Windows ships, or `SPACE_SHELL`).
@@ -819,10 +821,6 @@ Programs found deliberately on the host: a macOS Command Line Tools stub (`/usr/
 ### src/space/instance.ts
 
 One service per workspace: `start` holds an exclusive lock on `<workspace>/run/service.lock` (through `bun:ffi`: `flock`, or on Windows a handle opened with no sharing) for its life, and a second one exits saying who holds it (`run/service.json`).
-
-### src/space/links.ts
-
-Links in the workspace on a host that may refuse them: a directory link is a junction on Windows, and a file link Windows refuses (no Developer Mode) becomes a copy its caller keeps current (`CLAUDE.md` in `guide.ts`).
 
 ### src/space/port.ts
 
