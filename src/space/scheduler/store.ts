@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import type { EventInput, Run, RunStatus, RunTrigger, SpaceEvent, Task, TaskState } from "./types.ts";
-import { openSpaceDb } from "../sqlite.ts";
+import { addMissingColumns, openSpaceDb } from "../sqlite.ts";
 
 /**
  * SQLite persistence for tasks, their run history and the events apps publish.
@@ -114,10 +114,7 @@ export class Store {
   }
 
   private migrate(): void {
-    for (const { table, column, ddl } of ADDED_COLUMNS) {
-      const cols = this.db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all();
-      if (!cols.some((c) => c.name === column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
-    }
+    for (const { table, column, ddl } of ADDED_COLUMNS) addMissingColumns(this.db, table, { [column]: ddl });
   }
 
   close(): void {

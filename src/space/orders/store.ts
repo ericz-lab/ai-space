@@ -6,6 +6,7 @@ import { GoalStore } from "./goals.ts";
 import { GroupStore } from "./group-store.ts";
 import { ScheduleStore } from "./schedules.ts";
 import { DEFAULT_SETTINGS, EXT, MAX_TOPIC_DAYS, MIN_TOPIC_DAYS, type Order, type OrderVia, type OrdersSettings, type RoutedBy, type Topic, type TopicIssue, type TopicMode, type TopicState } from "./types.ts";
+import { addMissingColumns } from "../sqlite.ts";
 
 /**
  * The orders and their topics, in `space.db` (docs/orders.md#data): the shared handle,
@@ -112,10 +113,7 @@ export class OrdersStore {
     this.imageDir = join(opts.dataDir, "orders", "images");
     this.now = opts.now ?? Date.now;
     db.exec(SCHEMA);
-    for (const [table, column, decl] of ADDED) {
-      const columns = db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all();
-      if (!columns.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${decl}`);
-    }
+    for (const [table, column, decl] of ADDED) addMissingColumns(db, table, { [column]: decl });
     db.exec(IMPORT_INDEXES);
     this.schedules = new ScheduleStore(db, { now: this.now });
     this.groups = new GroupStore(db, { now: this.now });

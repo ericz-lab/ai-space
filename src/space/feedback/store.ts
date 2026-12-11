@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { array, decode, object, string } from "../decode.ts";
 import { APP_SWITCHES, type ClientInfo, DEFAULT_SETTINGS, EFFORTS, type FeedbackRow, type FeedbackSettings, MODEL_PATTERN, MODES, type PageContext, type RecentView, type Status, STATUSES, type StoredImage } from "./types.ts";
+import { addMissingColumns } from "../sqlite.ts";
 
 /**
  * Feedback in space.db (docs/feedback.md): the settings as one JSON value, and one row per piece of
@@ -127,13 +128,8 @@ export class FeedbackStore {
   constructor(private readonly db: Database, private readonly now: () => number = Date.now) {
     db.exec(SCHEMA);
     // Added after the first release: a space.db from then has no column for the person's machine or model.
-    const cols = new Set(db.query<{ name: string }, []>("PRAGMA table_info(feedback)").all().map((c) => c.name));
-    if (!cols.has("fix_machine")) db.exec("ALTER TABLE feedback ADD COLUMN fix_machine TEXT");
-    if (!cols.has("fix_model")) db.exec("ALTER TABLE feedback ADD COLUMN fix_model TEXT");
-    // Added when a fix on this machine began to go through Orders (docs/feedback.md#through-orders).
-    if (!cols.has("order_id")) db.exec("ALTER TABLE feedback ADD COLUMN order_id INTEGER");
-    if (!cols.has("topic_id")) db.exec("ALTER TABLE feedback ADD COLUMN topic_id INTEGER");
-    if (!cols.has("images")) db.exec("ALTER TABLE feedback ADD COLUMN images TEXT");
+    // order_id, topic_id and images: added when a fix on this machine began to go through Orders (docs/feedback.md#through-orders).
+    addMissingColumns(db, "feedback", { fix_machine: "TEXT", fix_model: "TEXT", order_id: "INTEGER", topic_id: "INTEGER", images: "TEXT" });
   }
 
   settings(): FeedbackSettings {

@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import type { Attachment, Message, MessageState, Role, Thread, TurnRecord, TurnStatus } from "./types.ts";
-import { openSpaceDb } from "../sqlite.ts";
+import { addMissingColumns, openSpaceDb } from "../sqlite.ts";
 
 /**
  * Threads, messages, turns and attachments, in ai-space's own database next
@@ -102,10 +102,7 @@ export class ChatStore {
     // Several stores share space.db: WAL, and a 5 s busy timeout to wait for another connection's write.
     this.db = openSpaceDb(path);
     this.db.exec(SCHEMA);
-    for (const { table, column, ddl } of ADDED_COLUMNS) {
-      const cols = this.db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all();
-      if (!cols.some((c) => c.name === column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
-    }
+    for (const { table, column, ddl } of ADDED_COLUMNS) addMissingColumns(this.db, table, { [column]: ddl });
   }
 
   close(): void {
