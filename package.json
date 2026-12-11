@@ -34,6 +34,7 @@
     "electron:package": "cd desktop/electron && bun run package",
     "electron:shots": "cd desktop/electron && bun run shots",
     "control-space": "bun .claude/skills/verify-space/control-space.ts",
+    "e2e": "bun .claude/skills/verify-space/e2e/run.ts",
     "typecheck": "tsc --noEmit",
     "lint": "bunx --bun biome lint",
     "boundaries": "bun scripts/boundaries.ts",

@@ -48,6 +48,10 @@ import { claudeProjectDir, claudeTranscriptPath } from "./transcripts.ts";
  *                             messages, `task_complete`), a fork's a copy through `lastTurnId`
  *
  * Codex: `thread/fork` with `lastTurnId` answers the fork's first turn with `[through <id>]`.
+ *
+ * Asked `--version`, `claude auth status` or `codex login status` (the health probe), it answers as
+ * a signed-in CLI, so a Server whose runtime is this stand-in offers its models: the panel's
+ * regression suite (`bun run e2e`, docs/testing.md#panel-regression-suite) runs on one.
  */
 
 export function fakeLiveBin(which: "claude" | "codex"): string[] {
@@ -519,6 +523,10 @@ async function codex(args: string[]): Promise<void> {
 
 if (import.meta.main) {
   const [which, ...args] = process.argv.slice(2);
-  if (which === "claude") await claude(args);
+  // The health probe's questions (model/health.ts), answered as a signed-in CLI does.
+  if (args[0] === "--version") console.log(`0.0.0-fake (${which} stand-in)`);
+  else if (which === "claude" && args[0] === "auth" && args[1] === "status") console.log(JSON.stringify({ loggedIn: true, authMethod: "fake" }));
+  else if (which === "codex" && args[0] === "login" && args[1] === "status") console.log("Logged in using a stand-in");
+  else if (which === "claude") await claude(args);
   else await codex(args);
 }
