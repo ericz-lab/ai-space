@@ -900,7 +900,7 @@ The web UI, bundled by Bun's HTML import:
 - `watch-stream.ts` (the chat's watch streams held only while the page is visible, so hidden tabs free their connections)
 - `voice.ts` (voice input: the live transcript, the capture worklet, the language setting, `LiveVoice` over the speech socket)
 - `ChatWork.tsx` (the chat's approval and question steps, the delegation step and a run's steps, shared with the Orders page)
-- `run-follow.ts` (a run's event stream read and followed, answers posted)
+- `run-follow.ts` (a run's event stream read and followed, the chat window's turns included (`followRun` with the request that starts one); answers, steers and stops posted)
 - `ChatToolRow.tsx` (a tool call as one line with its glyph, opening to its input and output)
 - `chat-request.ts` (captures runtime/model and permissions for each queued turn)
 - `ChatSearch.tsx`, `chat-search.ts` (the chat's search box over every agent's sessions and its marked snippets; docs/sessions.md#search)

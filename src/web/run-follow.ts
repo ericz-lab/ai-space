@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { fieldsOrNull } from "../space/decode.ts";
 import { peerApi } from "./api.ts";
 import { ChatSteps, type ChatStep } from "./chat-steps.ts";
 
@@ -53,22 +54,44 @@ export class SseParser {
 
 const RECONNECT_TRIES = 5;
 
+/** What a follower adds to `followRun` (all optional). */
+export type FollowOptions = {
+  signal?: AbortSignal;
+  /**
+   * The first request, in place of reading the run's events while the run has no id yet: the chat's
+   * `POST /chat` that starts a turn and answers with its stream. The run's id is then its `x-run-id`.
+   */
+  start?: (signal?: AbortSignal) => Promise<Response>;
+  /** After each good answer, the first and every reattach, with the run's id (null if `start`'s named none). */
+  onResponse?: (runId: string | null) => void;
+  /** Before each wait to reattach. */
+  onRetry?: () => void;
+  /** The error's words when the stream cannot be had again, read then (the page's language may have changed). */
+  lost?: () => string;
+};
+
 /**
  * Follow a run until its `done` event: every event to `onEvent`, a dropped connection reattached
- * after the last seq up to five times in a row. Rejects when the run is unknown or the stream
- * cannot be had again; an abort rejects with an `AbortError`.
+ * after the last seq up to five times in a row (1 s·n after a failed open, 500 ms·n after a stream
+ * that ended early; the count starts again once data arrives). Nothing is retried before the run
+ * has an id. Rejects when the run is unknown or refused (the Space's reason), or the stream cannot
+ * be had again; an abort rejects with an `AbortError`. Resolves with the run's id.
  */
-export async function followRun(base: string, runId: string, onEvent: (ev: Record<string, unknown>) => void, signal?: AbortSignal): Promise<void> {
+export async function followRun(base: string, runId: string | null, onEvent: (ev: Record<string, unknown>) => void, opts: FollowOptions = {}): Promise<string | null> {
+  const { signal, start, onResponse, onRetry } = opts;
   const parser = new SseParser();
+  let id = runId;
   let finished = false;
   let retries = 0;
+  const open = () => (id === null && start ? start(signal) : fetch(`${base}/runs/${encodeURIComponent(id ?? "")}/events?after=${parser.lastSeq}`, { signal }));
   while (!finished) {
     let r: Response;
     try {
-      r = await fetch(`${base}/runs/${encodeURIComponent(runId)}/events?after=${parser.lastSeq}`, { signal });
+      r = await open();
     } catch (e) {
-      if ((e as Error).name === "AbortError" || retries >= RECONNECT_TRIES) throw e;
+      if ((e as Error).name === "AbortError" || !id || retries >= RECONNECT_TRIES) throw e;
       retries++;
+      onRetry?.();
       await new Promise((res) => setTimeout(res, 1000 * retries));
       continue;
     }
@@ -76,6 +99,8 @@ export async function followRun(base: string, runId: string, onEvent: (ev: Recor
       const j = (await r.json().catch(() => ({}))) as { error?: string };
       throw new Error(j.error || `HTTP ${r.status}`);
     }
+    id ||= r.headers.get("x-run-id");
+    onResponse?.(id);
     parser.reset();
     const reader = r.body.getReader();
     const dec = new TextDecoder();
@@ -91,14 +116,16 @@ export async function followRun(base: string, runId: string, onEvent: (ev: Recor
         }
       }
     } catch (e) {
-      if ((e as Error).name === "AbortError" || retries >= RECONNECT_TRIES) throw e;
+      if ((e as Error).name === "AbortError" || !id || retries >= RECONNECT_TRIES) throw e;
     }
     if (!finished) {
-      if (retries >= RECONNECT_TRIES) throw new Error("the run's stream was lost");
+      if (!id || retries >= RECONNECT_TRIES) throw new Error(opts.lost?.() ?? "the run's stream was lost");
       retries++;
+      onRetry?.();
       await new Promise((res) => setTimeout(res, 500 * retries));
     }
   }
+  return id;
 }
 
 /** Stop a running turn; rejects when the stop did not reach the Space. */
@@ -107,6 +134,22 @@ export async function stopRunAt(base: string, runId: string): Promise<void> {
   // Read the answer to its end, so the request is finished for the browser and its tools.
   await r.arrayBuffer().catch(() => undefined);
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
+}
+
+/**
+ * Add a message to a running turn (the run's steer route); null when it went through, else why not.
+ * The runtime reports it as a `steer` event once it has read it.
+ */
+export async function steerRun(base: string, runId: string, message: string, images?: unknown[]): Promise<string | null> {
+  try {
+    const r = await fetch(`${base}/runs/${encodeURIComponent(runId)}/steer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message, ...(images ? { images } : {}) }) });
+    // Read either way, so the request is finished for the browser and its tools.
+    const error = fieldsOrNull(await r.json().catch(() => null))?.error;
+    if (r.ok) return null;
+    return (typeof error === "string" && error) || `HTTP ${r.status}`;
+  } catch (e) {
+    return (e as Error).message;
+  }
 }
 
 /**
@@ -170,7 +213,7 @@ export function useLiveRun(base: string | null, runId: string | null, active: bo
       await followRun(base, runId, (ev) => {
         steps.apply(ev as Parameters<ChatSteps["apply"]>[0]);
         if (!gone) setState((s) => ({ ...s, steps: steps.snapshot() }));
-      }, ctrl.signal);
+      }, { signal: ctrl.signal });
       steps.finish();
       if (gone) return;
       setState((s) => ({ ...s, steps: steps.snapshot(), live: false }));
