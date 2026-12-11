@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { WIDGET_SIZES as SERVER_SIZES } from "../space/scheduler/manifest.ts";
+import { WIDGET_SIZES as SERVER_SIZES } from "../space/manifest/manifest.ts";
 import { BUILTIN_ICONS } from "../space/panel/builtin-icons.ts";
 import { translate } from "./messages.ts";
 import { WINDOWS, parsePanelPage } from "./panel-link.ts";

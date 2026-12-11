@@ -10,22 +10,15 @@ import { type RouterConfig, loadRouterConfig } from "./router/index.ts";
 import { catalogSources } from "./packages/catalog-sources.ts";
 import { expandHome } from "./host-fs.ts";
 import { listenPortOf } from "./port.ts";
+import { ENTRY, SPACE_ROOT } from "./paths.ts";
 
 /**
  * ai-space configuration: the workspace `.env` (and the process environment)
- * read into one `Config`, plus the openers the entry point and the CLI share.
+ * read into one `Config`, plus the openers the entry point and the CLI share. The checkout's paths are
+ * `paths.ts`.
  * `src/index.ts` boots the services from it; `src/cli/` reads it for the
  * commands that work on the workspace without a running ai-space.
  */
-
-/** The shared skills apps reference as `space:<name>`: the checkout's `skills/` directory. */
-export const SHARED_SKILLS = resolve(import.meta.dir, "..", "..", "skills");
-
-/** The checkout root (where `bin/`, `skills/` and `src/` are). */
-export const SPACE_ROOT = resolve(import.meta.dir, "..", "..");
-
-/** The entry point the scheduler's tasks spawn (`bun src/index.ts backup <app>`). */
-export const ENTRY = resolve(import.meta.dir, "..", "index.ts");
 
 /** journalctl, the way apps run today (user units named after the app). */
 export const DEFAULT_SERVICE_LOGS = "journalctl --user -u {app} -n {lines} --no-pager {follow}";
@@ -96,7 +89,7 @@ export type Config = {
   hubToken: string;
   /** Runtimes other spaces may use through `/api/peer/model/*` (SPACE_PEER_MODEL, comma-separated, docs/model-machines.md); empty = none. */
   peerModel: string[];
-  /** More names this space answers besides IPs, localhost, the panel host and the router's domain (SPACE_ALLOWED_HOSTS, src/space/hosts.ts). */
+  /** More names this space answers besides IPs, localhost, the panel host and the router's domain (SPACE_ALLOWED_HOSTS, src/space/auth/hosts.ts). */
   allowedHosts: string;
   /** The web terminal (docs/terminal.md): off unless SPACE_TERMINAL_ENABLED is set. */
   terminal: TerminalConfig;

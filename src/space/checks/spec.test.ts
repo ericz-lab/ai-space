@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseManifest } from "../scheduler/manifest.ts";
+import { parseManifest } from "../manifest/manifest.ts";
 import { checkViews } from "../panel/api.ts";
 import { parseChecksSpec } from "./spec.ts";
 import { parsePackageManifest } from "../packages/manifest.ts";

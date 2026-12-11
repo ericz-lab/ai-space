@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { Policy } from "./auth/gate.ts";
-import { personsClient } from "./auth.ts";
+import type { Policy } from "./gate.ts";
+import { personsClient } from "./caller.ts";
 import { fromLoopback, guardHosts, hostAllowed, hostName, hostRules, localViewer } from "./hosts.ts";
 
 const rules = hostRules({ panelHost: "space.example.com", domain: "apps.example.net", allowed: "box.tail1234.ts.net, *.lan.example.org" });

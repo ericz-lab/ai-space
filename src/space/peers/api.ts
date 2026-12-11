@@ -3,7 +3,7 @@ import type { AppRegistry } from "../panel/registry.ts";
 import type { PeerHub } from "./hub.ts";
 import { peerId } from "./merge.ts";
 import { RenameError, type PeerRenamed, type RenameCounts } from "./rename.ts";
-import { sameOrigin } from "../auth.ts";
+import { sameOrigin } from "../auth/caller.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { bridgeTo, wantsWebSocket } from "../terminal/api.ts";
 import { EMBED_HEADERS } from "../panel/widgets.ts";

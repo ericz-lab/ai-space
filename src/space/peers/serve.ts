@@ -3,7 +3,7 @@ import { fieldsOrNull } from "../decode.ts";
 import { MAX_CALL_BODY_BYTES } from "../bus/types.ts";
 import { eventPayload } from "../scheduler/events.ts";
 import type { Store } from "../scheduler/store.ts";
-import { bearer, tokenEquals } from "../auth.ts";
+import { bearer, tokenEquals } from "../auth/caller.ts";
 import { bridge, wantsWebSocket } from "../terminal/api.ts";
 import { DESKTOP_PATH_HEADER } from "../desktop/api.ts";
 import type { MachineInventory } from "../model/inventory.ts";

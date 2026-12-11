@@ -1,4 +1,4 @@
-import { bearer, isOwner } from "../auth.ts";
+import { bearer, isOwner } from "./caller.ts";
 import { type AuthMode, SESSION_COOKIE, cookieValue } from "./gate.ts";
 import { type AuthService, PasswordRejected, SESSION_TTL_MS } from "./service.ts";
 import type { Session } from "./store.ts";
@@ -17,7 +17,7 @@ import type { Session } from "./store.ts";
  *   GET    /api/auth/devices                     owner: live device credentials
  *   DELETE /api/auth/devices/:id                 owner: revokes one device credential
  *
- * Writes go through the same-origin check of the whole table (src/space/auth.ts).
+ * Writes go through the same-origin check of the whole table (src/space/auth/caller.ts).
  */
 
 // Not http.ts's json(): these answers have always been application/json without a charset, so moving would change their headers.

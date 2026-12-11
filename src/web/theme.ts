@@ -63,7 +63,25 @@ export type Overrides = Tokens & { surfaceAlpha?: number };
  * while the glow is on.
  */
 export type ThemeDefinition = { version: 1; id: string; name: string; light: Tokens; dark: Tokens; backdrop?: string };
-export type ThemePreferences = { version: 1; mode: Mode; presetId: string; overrides: Record<Scheme, Overrides> };
+export type ThemePreferences = { version: 1; mode: Mode; presetId: string; overrides: Record<Scheme, Overrides>; widgetStyle: WidgetStyle };
+
+/**
+ * The look of the home screen's widget cards (docs/panel.md#appearance): `color`, the panel's own
+ * glass cards, or `mono`, near-black and near-white cards whose one colour is the theme's accent,
+ * deepened (styles.css, "Mono widget style"; mono-accent.ts). Mono is on while `data-widget-style`
+ * on <html> is "mono"; with `color` the attribute is absent, so nothing of the mono rules applies.
+ */
+export const WIDGET_STYLES = ["color", "mono"] as const;
+export type WidgetStyle = (typeof WIDGET_STYLES)[number];
+export const DEFAULT_WIDGET_STYLE: WidgetStyle = "color";
+export const WIDGET_STYLE_ATTR = "data-widget-style";
+export const isWidgetStyle = (v: unknown): v is WidgetStyle => WIDGET_STYLES.includes(v as WidgetStyle);
+
+/** Sets `data-widget-style="mono"` on the root for mono, removes it for color. */
+export function applyWidgetStyle(root: Pick<Element, "setAttribute" | "removeAttribute">, style: WidgetStyle): void {
+  if (style === "mono") root.setAttribute(WIDGET_STYLE_ATTR, "mono");
+  else root.removeAttribute(WIDGET_STYLE_ATTR);
+}
 
 export const PREFS_VERSION = 1;
 export const STORAGE_KEY = "panel-appearance";
@@ -430,7 +448,7 @@ export const DEFAULT_PRESET_ID = "window";
  */
 export const STORED_FALLBACK_PRESET_ID = DEFAULT_THEME.id;
 
-export const defaultPreferences = (mode: Mode = "system"): ThemePreferences => ({ version: 1, mode, presetId: DEFAULT_PRESET_ID, overrides: { light: {}, dark: {} } });
+export const defaultPreferences = (mode: Mode = "system"): ThemePreferences => ({ version: 1, mode, presetId: DEFAULT_PRESET_ID, overrides: { light: {}, dark: {} }, widgetStyle: DEFAULT_WIDGET_STYLE });
 /** What stored or imported data that names no usable preset resolves to (see STORED_FALLBACK_PRESET_ID). */
 const storedFallback = (mode: Mode = "system"): ThemePreferences => ({ ...defaultPreferences(mode), presetId: STORED_FALLBACK_PRESET_ID });
 
@@ -498,7 +516,7 @@ export const contrastOn = (s: string) => (luminance(s) > 0.4 ? "#0e1116" : "#fff
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** One problem found in stored or imported data; the settings translate `code` (i18n `themeIssue.*`). */
-export type IssueCode = "notJson" | "tooLarge" | "wrongFormat" | "version" | "notObject" | "unknownField" | "notColor" | "notNumber" | "notBoolean" | "notMode" | "unknownPreset";
+export type IssueCode = "notJson" | "tooLarge" | "wrongFormat" | "version" | "notObject" | "unknownField" | "notColor" | "notNumber" | "notBoolean" | "notMode" | "unknownPreset" | "notWidgetStyle";
 export type Issue = { code: IssueCode; path?: string; min?: number; max?: number };
 
 /** Checks a token set; known, valid fields are kept, everything else is reported in `issues`. */
@@ -537,11 +555,14 @@ export function validatePreferences(raw: unknown, extraKeys: string[] = []): { p
   if (raw.version !== PREFS_VERSION) return { prefs: storedFallback(), issues: [{ code: "version", path: "version" }] };
   const issues: Issue[] = [];
   const prefs = storedFallback();
-  for (const k of Object.keys(raw)) if (!["version", "mode", "presetId", "overrides", ...extraKeys].includes(k)) issues.push({ code: "unknownField", path: k });
+  for (const k of Object.keys(raw)) if (!["version", "mode", "presetId", "overrides", "widgetStyle", ...extraKeys].includes(k)) issues.push({ code: "unknownField", path: k });
   if (raw.mode === "system" || raw.mode === "light" || raw.mode === "dark") prefs.mode = raw.mode;
   else if (raw.mode !== undefined) issues.push({ code: "notMode", path: "mode" });
   if (typeof raw.presetId === "string" && presetById(raw.presetId)) prefs.presetId = raw.presetId;
   else if (raw.presetId !== undefined) issues.push({ code: "unknownPreset", path: "presetId" });
+  // Absent in what earlier versions stored and exported: the color cards they showed.
+  if (isWidgetStyle(raw.widgetStyle)) prefs.widgetStyle = raw.widgetStyle;
+  else if (raw.widgetStyle !== undefined) issues.push({ code: "notWidgetStyle", path: "widgetStyle" });
   if (raw.overrides !== undefined) {
     if (!isObj(raw.overrides)) issues.push({ code: "notObject", path: "overrides" });
     else
@@ -674,20 +695,21 @@ export function savePreferences(kv: KV | null, prefs: ThemePreferences): boolean
 
 /**
  * What index.html's inline script reads to paint the right colors before the bundle runs, and
- * `data-backdrop` so the field's halos and veil are right in the first frame. The same script holds
- * this record for defaultPreferences() inline, for a browser that stored nothing (a test keeps them equal).
+ * `data-backdrop` so the field's halos and veil are right in the first frame, and `data-widget-style`
+ * so mono cards never show as color ones first. The same script holds this record for
+ * defaultPreferences() inline, for a browser that stored nothing (a test keeps them equal).
  */
 export const bootRecord = (prefs: ThemePreferences) => {
   const light = resolveTokens(prefs, "light");
   const dark = resolveTokens(prefs, "dark");
   const backdrop = { light: backdropOf(prefs, light) ?? null, dark: backdropOf(prefs, dark) ?? null };
-  return { mode: prefs.mode, light: toCssVars(light), dark: toCssVars(dark), themeColor: { light: toHex(light.background), dark: toHex(dark.background) }, backdrop };
+  return { mode: prefs.mode, widgetStyle: prefs.widgetStyle, light: toCssVars(light), dark: toCssVars(dark), themeColor: { light: toHex(light.background), dark: toHex(dark.background) }, backdrop };
 };
 
 // ---- import and export ----------------------------------------------------------------------
 
 export function exportPreferences(prefs: ThemePreferences): string {
-  return JSON.stringify({ format: EXPORT_FORMAT, version: PREFS_VERSION, mode: prefs.mode, presetId: prefs.presetId, overrides: prefs.overrides }, null, 2);
+  return JSON.stringify({ format: EXPORT_FORMAT, version: PREFS_VERSION, mode: prefs.mode, presetId: prefs.presetId, overrides: prefs.overrides, widgetStyle: prefs.widgetStyle }, null, 2);
 }
 
 /** Strict: any unknown field, invalid color, out-of-range number or wrong version refuses the whole file. */
@@ -738,6 +760,7 @@ function paint(a: Appearance) {
   const backdrop = backdropOf(a.draft ?? a.saved, a.resolved);
   if (backdrop) root.dataset.backdrop = backdrop;
   else delete root.dataset.backdrop;
+  applyWidgetStyle(root, (a.draft ?? a.saved).widgetStyle);
   root.style.colorScheme = a.scheme;
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", toHex(a.resolved.background));
 }

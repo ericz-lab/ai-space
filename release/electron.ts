@@ -34,7 +34,7 @@
 import { copyFile, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { PAYLOAD_JSON, type PayloadInfo, sha256 } from "./server.ts";
-import { SPACE_ROOT } from "../src/space/config.ts";
+import { SPACE_ROOT } from "../src/space/paths.ts";
 import { readVersion } from "../src/space/version.ts";
 import { DESKTOP_PREFIX } from "./manifest.ts";
 

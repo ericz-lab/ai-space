@@ -1,6 +1,7 @@
 import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { deployRepo } from "../workspace.ts";
+import { ENTRY } from "../paths.ts";
 
 /**
  * After the Fix Engineer fixed an app on another machine and pushed the commit to the app's
@@ -39,7 +40,7 @@ const spawnRunner = (cmd: string[], env: Record<string, string>): Runner => asyn
 export const gitRunner: Runner = spawnRunner(["git"], { GIT_TERMINAL_PROMPT: "0" });
 
 /** The `space` CLI of this code, on the workspace `home`, with the Bun running this process. */
-export const spaceRunner = (home: string): Runner => spawnRunner([process.execPath, join(import.meta.dir, "..", "..", "index.ts")], { SPACE_HOME: home });
+export const spaceRunner = (home: string): Runner => spawnRunner([process.execPath, ENTRY], { SPACE_HOME: home });
 
 export type DeployOptions = {
   /** The manifest's `repo:`, cloned into app-src/<app> when the checkout is missing. */

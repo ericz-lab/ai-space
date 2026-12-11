@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { isOperator } from "../auth.ts";
+import { isOperator } from "../auth/caller.ts";
 import { ENV_FILE, SETUP_HEADER, editEnvFile, setEnvText } from "../env-file.ts";
 import { writeFileAtomic } from "../host-fs.ts";
 import { RUNTIMES_FILE, parseRuntimesYaml } from "../runtimes/config.ts";

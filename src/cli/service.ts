@@ -1,4 +1,4 @@
-import { ServiceError, type ServiceStatus, realServiceDeps, serviceInfo, serviceInstall, serviceRemove, serviceRestart, serviceStart, serviceStatus, serviceStop, serviceWorkspace } from "../space/service.ts";
+import { ServiceError, type ServiceStatus, realServiceDeps, serviceInfo, serviceInstall, serviceRemove, serviceRestart, serviceStart, serviceStatus, serviceStop, serviceWorkspace } from "../space/services/server.ts";
 import { noMore, parseArgs } from "./args.ts";
 import type { Ctx, Noun } from "./types.ts";
 

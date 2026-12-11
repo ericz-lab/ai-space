@@ -19,7 +19,7 @@ On 2026-10-12 the package suite passed on macOS arm64/Bun 1.3.0 and in a tempora
 
 ## Real application and offline lane
 
-`bun run package-pilot /path/to/keep/source` creates a fresh temporary workspace and writes an `evidence.json` file. Against keep revision `86ae79e6b3c7e5a597d8dc45c34a1c47c6ae7b67`, the pilot preserved a legacy API-created note through installation, background upgrade, rollback and a prebuilt Bun bundle; a note added after upgrade also survived rollback. The original source checkout remained unchanged. Worker, cloud model and remote archive behavior were not represented as offline features.
+`bun run package-pilot /path/to/keep/source` (`scripts/package-pilot.ts`) creates a fresh temporary workspace and writes an `evidence.json` file. Against keep revision `86ae79e6b3c7e5a597d8dc45c34a1c47c6ae7b67`, the pilot preserved a legacy API-created note through installation, background upgrade, rollback and a prebuilt Bun bundle; a note added after upgrade also survived rollback. The original source checkout remained unchanged. Worker, cloud model and remote archive behavior were not represented as offline features.
 
 On macOS, restrict only the test process and its children, leaving the host network untouched:
 

@@ -18,7 +18,7 @@
  *
  * `--local` (`{ local: true }`): the Space runs on this computer and its app Clock on a port of its
  * own, as with the router on (docs/router.md#a-viewer-at-this-machine): a viewer here (a request
- * from loopback with no forwarding header and no bearer, `localViewer` in src/space/hosts.ts) gets
+ * from loopback with no forwarding header and no bearer, `localViewer` in src/space/auth/hosts.ts) gets
  * the app's loopback address, anyone else its public one, and both get its `direct` site.
  * `--app-origin` (`{ appOrigin: true }`): one more package app, Decks, as the real Space's gateway
  * serves one (src/space/packages/gateway.ts, the owner's Web Slides): its catalogue address
@@ -42,7 +42,7 @@
  * Origin, so a test can check what the client sent.
  *
  * Its sockets, as the Space's (each refused unless `Origin` is the Space's own, as `sameOrigin` in
- * src/space/auth.ts, and behind the same sign-ins as the API); each is recorded in `sockets`:
+ * src/space/auth/caller.ts, and behind the same sign-ins as the API); each is recorded in `sockets`:
  *   /api/terminal/ws?ticket=   the terminal (a ticket from POST /api/terminal/sessions): binary comes
  *                              back as it was sent, as a shell's echo; text `close:<code>:<reason>`
  *                              closes with that code; other text comes back as `text:<it>`

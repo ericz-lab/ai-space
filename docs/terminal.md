@@ -167,7 +167,7 @@ The Android client (mobile/android/README.md) does the same with Termux's emulat
 ```
 src/space/terminal/   config.ts (SPACE_TERMINAL_*, the environment strip), pty.ts (forkpty helper, Bun.Terminal and python backends; pty_helper.py, pty_helper.c; conpty_helper.ts on Windows),
                       pty_helper.py, service.ts (sessions, cap, idle sweep), store.ts (audit rows),
-                      api.ts (routes, the websocket handler, the hub bridge; the same-origin check is in src/space/auth.ts), terminal.test.ts
+                      api.ts (routes, the websocket handler, the hub bridge; the same-origin check is in src/space/auth/caller.ts), terminal.test.ts
 src/space/auth/passphrase.ts   the passphrase lockout (PassphraseGate) and the one-time tickets (TicketBook), shared with the desktop
 src/web/Terminal.tsx  the panel (xterm.js, tabs, machine picker, passphrase, history)
 src/web/TerminalKeyRow.tsx, terminal-keys.ts   the key row on a phone and its table (Keys on a phone)

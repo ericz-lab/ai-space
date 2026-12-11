@@ -1,4 +1,4 @@
-import { isOperator } from "../auth.ts";
+import { isOperator } from "../auth/caller.ts";
 import { type Connection, type OutgoingConnection, peerLabel } from "../packages/connections.ts";
 import { meshNode, type MeshPath, type MeshStatus } from "./status.ts";
 

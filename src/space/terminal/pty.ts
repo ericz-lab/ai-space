@@ -2,6 +2,7 @@ import { accessSync, constants } from "node:fs";
 import { release } from "node:os";
 import { join, resolve } from "node:path";
 import { whichUsable } from "../host-tools.ts";
+import { SPACE_ROOT } from "../paths.ts";
 
 /**
  * A pseudo-terminal running one command, with two backends behind one
@@ -73,7 +74,7 @@ export function hasConPty(osRelease: string): boolean {
 }
 
 /** Where a release would carry the built helper: `<release>/runtime/space-pty`. */
-export const BUNDLED_PTY_HELPER = resolve(import.meta.dir, "..", "..", "..", "runtime", "space-pty");
+export const BUNDLED_PTY_HELPER = resolve(SPACE_ROOT, "runtime", "space-pty");
 
 /** The built forkpty helper, if one is there and executable: `SPACE_PTY_HELPER`, else the release's. */
 export function ptyHelper(env: Record<string, string | undefined> = process.env): string | undefined {

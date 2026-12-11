@@ -1,8 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { MODEL_TIERS } from "../runtimes/types.ts";
-import { sameOrigin } from "../auth.ts";
+import { sameOrigin } from "../auth/caller.ts";
 import { APP_PATTERN, MODEL_PATTERN, TAG_PATTERN } from "./types.ts";
-import { bodyFields } from "../decode.ts";
+import { bodyFields, isFields } from "../decode.ts";
 import { error, json } from "../http.ts";
 
 /**
@@ -38,12 +38,12 @@ export type ResolvedModel = { model: string; source: ModelSource; skipped?: { so
  */
 export function parseAppModelSpec(raw: unknown): AppModelSpec {
   if (typeof raw === "string") return { default: parseModel(raw, "model"), tags: {} };
-  if (!isRecord(raw)) throw new Error("model must be a model name or a mapping with default / tags");
+  if (!isFields(raw)) throw new Error("model must be a model name or a mapping with default / tags");
   for (const key of Object.keys(raw)) if (key !== "default" && key !== "tags") throw new Error(`model: unknown key "${key}"`);
   const spec: AppModelSpec = { tags: {} };
   if (raw.default !== undefined) spec.default = parseModel(raw.default, "model.default");
   if (raw.tags !== undefined) {
-    if (!isRecord(raw.tags)) throw new Error("model.tags must map tags to models");
+    if (!isFields(raw.tags)) throw new Error("model.tags must map tags to models");
     for (const [tag, value] of Object.entries(raw.tags)) {
       if (!TAG_PATTERN.test(tag)) throw new Error(`model.tags: invalid tag "${tag}"`);
       spec.tags[tag] = parseModel(value, `model.tags.${tag}`);
@@ -215,7 +215,7 @@ async function patchOverride(opts: AppModelRoutesOptions, req: Request & { param
   if (!opts.apps().includes(app)) return error(404, "unknown app");
   try {
     const body = await bodyFields(req);
-    if (!isRecord(body) || !("model" in body) || Object.keys(body).some((k) => k !== "model" && k !== "tag")) throw new Error("body must be {tag?, model}");
+    if (!isFields(body) || !("model" in body) || Object.keys(body).some((k) => k !== "model" && k !== "tag")) throw new Error("body must be {tag?, model}");
     const tag = body.tag === undefined || body.tag === null ? null : body.tag;
     if (tag !== null && typeof tag !== "string") throw new Error("tag must be a string");
     if (body.model !== null && typeof body.model !== "string") throw new Error("model must be a string or null");
@@ -226,6 +226,3 @@ async function patchOverride(opts: AppModelRoutesOptions, req: Request & { param
   }
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}

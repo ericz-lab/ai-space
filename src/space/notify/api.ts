@@ -4,7 +4,7 @@ import { MAX_REPLY_TEXT, type ReplyOutcome, type ReplyPorts, type ReplyTarget, p
 import { parseChannelName, parseNotificationInput } from "./spec.ts";
 import type { NotifyStore } from "./store.ts";
 import { APP_PATTERN, type Delivery, type Notification } from "./types.ts";
-import { OPERATOR, Unauthorized, identify, isOperator } from "../auth.ts";
+import { OPERATOR, Unauthorized, identify, isOperator } from "../auth/caller.ts";
 import { bodyFields } from "../decode.ts";
 import { error as routeError, json as routeJson, type Handler } from "../http.ts";
 

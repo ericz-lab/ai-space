@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { parseManifest } from "../scheduler/manifest.ts";
+import { parseManifest } from "../manifest/manifest.ts";
 import { LayoutStore, orderBy } from "./layout.ts";
 import { linkManifest, parseLinkApp } from "./links.ts";
 import { agentView, appView, iconUrl, resolveLink, serviceView } from "./view.ts";

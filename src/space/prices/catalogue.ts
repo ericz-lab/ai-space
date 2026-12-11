@@ -8,6 +8,7 @@ import modelWatch from "./tables/model-watch.json" with { type: "json" };
 import openai from "./tables/openai.json" with { type: "json" };
 import type { WatchFile } from "./model-watch.ts";
 import type { Price } from "./price.ts";
+import { isFields } from "../decode.ts";
 
 /**
  * ai-space's price catalogue (docs/prices.md#the-catalogue): one versioned JSON document built from
@@ -49,7 +50,6 @@ export function bundledCatalogue(): Catalogue {
   return { schema: CATALOGUE_SCHEMA, asOf, vendors, modelWatch: mw };
 }
 
-const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 /** A figure: USD per million tokens, per picture, per minute, per million characters. Above this it is a misreading. */
 const MAX_FIGURE = 100_000;
 const figure = (x: unknown) => typeof x === "number" && Number.isFinite(x) && x >= 0 && x <= MAX_FIGURE;
@@ -61,7 +61,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}([T ][0-9:.]+Z?)?$/;
 const short = (x: unknown, n = 2000) => typeof x === "string" && x.length <= n;
 
 function checkPrice(p: unknown, where: string): Price {
-  if (!isObject(p)) throw new Error(`${where}: not a price`);
+  if (!isFields(p)) throw new Error(`${where}: not a price`);
   for (const k of Object.keys(p)) if (!PRICE_KEYS.has(k)) throw new Error(`${where}: unknown key ${k}`);
   for (const k of ["input", "output", "cacheRead", "perImage", "perMinute", "perMillionChars"] as const) if (p[k] !== undefined && !figure(p[k])) throw new Error(`${where}: ${k} is not a price`);
   if (p.cacheWrite !== undefined && p.cacheWrite !== null && !figure(p.cacheWrite)) throw new Error(`${where}: cacheWrite is not a price`);
@@ -71,7 +71,7 @@ function checkPrice(p: unknown, where: string): Price {
   if (p.tiers !== undefined) {
     if (!Array.isArray(p.tiers) || p.tiers.length > 8 || p.input === undefined) throw new Error(`${where}: tiers`);
     for (const t of p.tiers) {
-      if (!isObject(t) || !(typeof t.over === "number" && t.over > 0 && t.over < 1e9) || !figure(t.input) || !figure(t.output) ||
+      if (!isFields(t) || !(typeof t.over === "number" && t.over > 0 && t.over < 1e9) || !figure(t.input) || !figure(t.output) ||
           (t.cacheRead !== undefined && !figure(t.cacheRead)) || (t.cacheWrite !== undefined && !figure(t.cacheWrite))) throw new Error(`${where}: a tier is not a price`);
       for (const k of Object.keys(t)) if (!["over", "input", "output", "cacheRead", "cacheWrite"].includes(k)) throw new Error(`${where}: tier key ${k}`);
     }
@@ -80,14 +80,14 @@ function checkPrice(p: unknown, where: string): Price {
 }
 
 function checkModelWatch(raw: unknown): WatchFile {
-  if (!isObject(raw) || !short(raw.syncedAt, 40) || !short(raw.from, 200) || !Array.isArray(raw.sources) || !Array.isArray(raw.prices) ||
+  if (!isFields(raw) || !short(raw.syncedAt, 40) || !short(raw.from, 200) || !Array.isArray(raw.sources) || !Array.isArray(raw.prices) ||
       raw.sources.length > 100 || raw.prices.length > 20_000) throw new Error("modelWatch: not Model Watch's prices");
   for (const s of raw.sources) {
-    if (!isObject(s) || !short(s.id, 64) || !short(s.name, 200) || !(s.site === null || short(s.site, 253)) || !(s.pricingUrl === null || short(s.pricingUrl, 500)) ||
+    if (!isFields(s) || !short(s.id, 64) || !short(s.name, 200) || !(s.site === null || short(s.site, 253)) || !(s.pricingUrl === null || short(s.pricingUrl, 500)) ||
         !Array.isArray(s.currencies) || !s.currencies.every((c) => short(c, 8)) || !(s.checkedAt === null || short(s.checkedAt, 40)) || !(s.error === null || short(s.error, 500))) throw new Error("modelWatch: a source");
   }
   for (const r of raw.prices) {
-    if (!isObject(r) || !short(r.source, 64) || !short(r.id, 200) || !short(r.name, 200) || !short(r.variant ?? "", 300) || !(r.currency === null || short(r.currency, 8)) || !(r.unit === null || short(r.unit, 40)) ||
+    if (!isFields(r) || !short(r.source, 64) || !short(r.id, 200) || !short(r.name, 200) || !short(r.variant ?? "", 300) || !(r.currency === null || short(r.currency, 8)) || !(r.unit === null || short(r.unit, 40)) ||
         ![r.input, r.cachedInput, r.output].every((x) => x === null || (typeof x === "number" && Number.isFinite(x) && x >= 0 && x <= 1e6))) throw new Error("modelWatch: a row");
   }
   return raw as unknown as WatchFile;
@@ -99,16 +99,16 @@ function checkModelWatch(raw: unknown): WatchFile {
  * Only the known fields are kept.
  */
 export function parseCatalogue(raw: unknown): Catalogue {
-  if (!isObject(raw) || raw.schema !== CATALOGUE_SCHEMA) throw new Error(`not a schema ${CATALOGUE_SCHEMA} price catalogue`);
+  if (!isFields(raw) || raw.schema !== CATALOGUE_SCHEMA) throw new Error(`not a schema ${CATALOGUE_SCHEMA} price catalogue`);
   if (typeof raw.asOf !== "string" || !DATE.test(raw.asOf)) throw new Error("asOf is not a date");
-  if (!isObject(raw.vendors) || Object.keys(raw.vendors).length > 50) throw new Error("vendors");
+  if (!isFields(raw.vendors) || Object.keys(raw.vendors).length > 50) throw new Error("vendors");
   const vendors: Record<string, VendorPrices> = {};
   let tokenPrices = 0;
   let nonZero = 0;
   for (const [id, v] of Object.entries(raw.vendors)) {
-    if (!VENDOR_ID.test(id) || !isObject(v)) throw new Error(`vendor ${id}`);
+    if (!VENDOR_ID.test(id) || !isFields(v)) throw new Error(`vendor ${id}`);
     if (!short(v.name, 100) || typeof v.asOf !== "string" || !DATE.test(v.asOf) || !short(v.source, 500) || !(v.note === undefined || short(v.note)) ||
-        !Array.isArray(v.hosts) || v.hosts.length > 20 || !v.hosts.every((h) => typeof h === "string" && HOST.test(h)) || !isObject(v.models) || Object.keys(v.models).length > 2000) throw new Error(`vendor ${id}: its fields`);
+        !Array.isArray(v.hosts) || v.hosts.length > 20 || !v.hosts.every((h) => typeof h === "string" && HOST.test(h)) || !isFields(v.models) || Object.keys(v.models).length > 2000) throw new Error(`vendor ${id}: its fields`);
     const models: Record<string, Price> = {};
     for (const [m, p] of Object.entries(v.models)) {
       if (!MODEL_ID.test(m)) throw new Error(`${id}: model id ${m.slice(0, 40)}`);

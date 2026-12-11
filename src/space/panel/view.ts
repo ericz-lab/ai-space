@@ -1,4 +1,4 @@
-import type { I18nText, Manifest, ManifestAgent, ManifestWidget } from "../scheduler/manifest.ts";
+import type { I18nText, Manifest, ManifestAgent, ManifestWidget } from "../manifest/manifest.ts";
 import type { Health } from "./health.ts";
 import { type RegisteredApp, manifestFor } from "./registry.ts";
 

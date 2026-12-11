@@ -1,5 +1,5 @@
-import { bearer } from "../auth.ts";
-import { LOOPBACK_IP, fromLoopback } from "../hosts.ts";
+import { bearer } from "../auth/caller.ts";
+import { LOOPBACK_IP, fromLoopback } from "../auth/hosts.ts";
 import type { GatewayOperation, ModelGateway } from "./service.ts";
 
 /**

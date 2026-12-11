@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { Manifest } from "../scheduler/manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 
 /**
  * The service manager behind the supervisor: systemd user units on Linux

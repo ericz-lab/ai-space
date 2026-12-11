@@ -126,7 +126,7 @@ export function payloadIsNewer(payload: { version: string; commit: string }, ins
   return payload.version.replace(/^v/, "") === installed.version.replace(/^v/, "") && payload.commit !== installed.commit;
 }
 
-/** What `space service info --json` says (src/space/service.ts `ServiceInfo`), as far as the client reads it. */
+/** What `space service info --json` says (src/space/services/server.ts `ServiceInfo`), as far as the client reads it. */
 export type ServiceInfo = {
   installed: boolean;
   running: boolean;

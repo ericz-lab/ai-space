@@ -16,7 +16,7 @@ import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import { WidgetFeed } from "../panel/widgets.ts";
 import { claudeOnly } from "../runtimes/registry.ts";
-import { loadManifest } from "../scheduler/manifest.ts";
+import { loadManifest } from "../manifest/manifest.ts";
 import { workspacePaths } from "../workspace.ts";
 import { createPeerRoutes } from "./api.ts";
 import { loadPeers, parseHeaders, parseRefresh } from "./config.ts";

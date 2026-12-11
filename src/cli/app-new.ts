@@ -1,6 +1,6 @@
 import { cp, mkdir, readdir, rename, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { SPACE_ROOT } from "../space/config.ts";
+import { SPACE_ROOT } from "../space/paths.ts";
 import { readWorkspaceEnv, resolveHome, workspacePaths } from "../space/workspace.ts";
 import { need, noMore, parseArgs, parseCount } from "./args.ts";
 import { type Ctx, UsageError } from "./types.ts";

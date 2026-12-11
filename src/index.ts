@@ -27,12 +27,12 @@ import { GOAL_TIMEOUT_MS, GroupService, IssueService, ORDERS_GOAL_TAG, ORDERS_SC
 import { TeamStore } from "./space/team/store.ts";
 import { createTeamRoutes } from "./space/team/api.ts";
 import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
-import { type Manifest, Scheduler, Store, createPeerTaskRoutes, createRoutes, effectiveEnabled, loadManifest, runTarget } from "./space/scheduler/index.ts";
+import { type Manifest, loadManifest } from "./space/manifest/manifest.ts";
+import { Scheduler, Store, createPeerTaskRoutes, createRoutes, effectiveEnabled, runTarget } from "./space/scheduler/index.ts";
 import { createStorageRoutes, parseStorageSpec } from "./space/storage/index.ts";
 import { BACKUP_TASK, backupTask, createBackupRoutes, parseBackupSpec, spaceManifest } from "./space/storage/backup/index.ts";
 import { type Workspace, discoverApps } from "./space/workspace.ts";
 import { describeSkillLinks, linkSkills } from "./space/skills.ts";
-import { applyEnvOverrides, loopbackUrl } from "./space/defaults.ts";
 import { localMachine, syncGuide } from "./space/guide.ts";
 import { TerminalService, TerminalStore, createTerminalRoutes, terminalWebSocket } from "./space/terminal/index.ts";
 import { DesktopService, DesktopStore, createDesktopRoutes } from "./space/desktop/index.ts";
@@ -50,7 +50,7 @@ import { manifestFor } from "./space/panel/registry.ts";
 import { createDevelopRewindRoutes } from "./space/develop/rewind-api.ts";
 import { RewindService, RewindStore } from "./space/develop/rewind-service.ts";
 import { CommentService, CommentStore, WorktreePrs, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreePrRoutes, createWorktreeRoutes, raceWorktrees } from "./space/worktrees/index.ts";
-import { Router, createDirectProbeRoutes, createRouterRoutes, directOriginRule, panelOrigin } from "./space/router/index.ts";
+import { Router, applyEnvOverrides, createDirectProbeRoutes, createRouterRoutes, directOriginRule, loopbackUrl, panelOrigin } from "./space/router/index.ts";
 import { createLogsRoutes } from "./space/logs/index.ts";
 import { APP_HEADER, ROUTER_KEY_HEADER, UsageService, UsageStore, createUsageRoutes } from "./space/usage/index.ts";
 import { FeedbackService, FeedbackStore, PeerFeedbackSync, createFeedbackPeerServeRoutes, createFeedbackRoutes, deployFromOrigin, fixOrders, fixerModels, fixerPort, localFixer, peerFixer, todoSinkFor } from "./space/feedback/index.ts";
@@ -62,10 +62,10 @@ import { EDITION, createIdentityRoutes } from "./space/identity.ts";
 import { SPACE_APP } from "./space/space-app.ts";
 import { UptimeStore, createUptimeRoutes } from "./space/uptime.ts";
 import { readRevision, readVersion } from "./space/version.ts";
-import { logsToFile } from "./space/service.ts";
+import { logsToFile } from "./space/services/server.ts";
 import { createPackageRoutes } from "./space/packages/api.ts";
 import { BUILTIN_PUBLISHERS } from "./space/packages/publishers.ts";
-import { createStudioRoutes } from "./space/studio.ts";
+import { createStudioRoutes } from "./space/packages/studio.ts";
 import { AppCatalog, createAppCatalogRoutes } from "./space/packages/app-catalog.ts";
 import { createUiKitRoutes, loadUiKit, uiKitResponse } from "./space/ui-kit.ts";
 import { createActivityRoutes } from "./space/activity.ts";
@@ -81,10 +81,11 @@ import { runPackageTask } from "./space/packages/tasks.ts";
 import { loadAppEnv } from "./space/scheduler/targets.ts";
 import { PackageLifecycle } from "./space/packages/lifecycle.ts";
 import { createPackagePanelRoutes } from "./space/packages/panel.ts";
-import { type Config, SHARED_SKILLS, backupTaskDefaults, openBackups, openStorage } from "./space/config.ts";
+import { type Config, backupTaskDefaults, openBackups, openStorage } from "./space/config.ts";
+import { SHARED_SKILLS } from "./space/paths.ts";
 import { run } from "./cli/main.ts";
-import { bearer, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth.ts";
-import { guardHosts, hostRules, localViewer } from "./space/hosts.ts";
+import { bearer, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth/caller.ts";
+import { guardHosts, hostRules, localViewer } from "./space/auth/hosts.ts";
 import { createMeshRoutes } from "./space/mesh/api.ts";
 import { MeshListener, type MeshRoutes } from "./space/mesh/listener.ts";
 import { MeshReader } from "./space/mesh/status.ts";
@@ -1259,10 +1260,10 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     },
   );
 
-  // Panel routes carry no token: a write from another site's page is refused (src/space/auth.ts).
+  // Panel routes carry no token: a write from another site's page is refused (src/space/auth/caller.ts).
   // Under SPACE_AUTH=builtin each route also needs the caller its policy names (src/space/auth/gate.ts).
   // Each module types its own table; the merged one is a plain record, hence the cast.
-  // A name this space does not know, without a credential, is refused (DNS rebinding; src/space/hosts.ts).
+  // A name this space does not know, without a credential, is refused (DNS rebinding; src/space/auth/hosts.ts).
   const served = guardHosts(guardBrowserWrites(gateRoutes(routes, policies, { mode: config.auth, auth, operatorToken: config.apiToken, isAppCredential: async (t) => Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)) })), policies, {
     rules: hostRules({ panelHost: config.router.panelHost, domain: config.router.domain, allowed: config.allowedHosts, ...(config.router.direct ? { direct: config.router.direct.domain } : {}) }),
     hasCredential: async (req) => {

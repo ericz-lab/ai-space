@@ -70,7 +70,7 @@ export type SetupDeps = {
   hostname(): string;
   /** magpie on this machine (docs/model-gateway.md#magpie): where it listens and what it offers. */
   findMagpie(): Promise<MagpieInfo>;
-  /** ai-space's own background service on this machine (src/space/service.ts): whether it is installed, how to restart it, where its log is. */
+  /** ai-space's own background service on this machine (src/space/services/server.ts): whether it is installed, how to restart it, where its log is. */
   service(): Promise<{ installed: boolean; restart(): Promise<void>; logs: string }>;
 };
 
@@ -734,7 +734,7 @@ export function realDeps(io: SetupIO, ws: Workspace, env: Record<string, string 
     hostname: () => hostname().split(".")[0]!.toLowerCase(),
     findMagpie: () => findMagpie({ env }),
     async service() {
-      const { realServiceDeps, serviceRestart, serviceStatus } = await import("../../space/service.ts");
+      const { realServiceDeps, serviceRestart, serviceStatus } = await import("../../space/services/server.ts");
       const d = { ...realServiceDeps(), env: { ...env, SPACE_HOME: ws.home } };
       const s = await serviceStatus(d);
       return { installed: s.installed, restart: async () => void (await serviceRestart(d)), logs: s.logs };

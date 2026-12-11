@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { MANIFEST_FILE } from "../scheduler/manifest.ts";
+import { MANIFEST_FILE } from "../manifest/manifest.ts";
 import type { Workspace } from "../workspace.ts";
 
 /**

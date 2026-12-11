@@ -40,7 +40,8 @@ export function fail(path: string, expected: string): never {
   throw new DecodeError(path, expected);
 }
 
-const isFields = (raw: unknown): raw is Fields => !!raw && typeof raw === "object" && !Array.isArray(raw);
+/** A plain mapping: an object that is not null and not an array. */
+export const isFields = (raw: unknown): raw is Fields => !!raw && typeof raw === "object" && !Array.isArray(raw);
 
 // Scalars.
 

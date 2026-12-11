@@ -1,4 +1,4 @@
-import { isOperator } from "./auth.ts";
+import { isOperator } from "./auth/caller.ts";
 
 /**
  * What the Space is doing right now, so an update can wait for it instead of cutting it off. A

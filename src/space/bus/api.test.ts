@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createRoutes } from "../scheduler/api.ts";
 import { Scheduler } from "../scheduler/scheduler.ts";
 import { Store } from "../scheduler/store.ts";
-import { guardBrowserWrites } from "../auth.ts";
+import { guardBrowserWrites } from "../auth/caller.ts";
 import { MAX_CAPTURE_TEXT_CHARS, createBusRoutes } from "./api.ts";
 import { Bus } from "./bus.ts";
 import { BusStore } from "./store.ts";

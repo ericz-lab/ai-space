@@ -7,7 +7,7 @@ import { join } from "node:path";
  * The Windows one-command installer (release/get.ps1). What it refuses is tested by running it,
  * on Windows only and never as far as the archive's own installer: that one registers a task and
  * belongs to a machine, not to a test run. The pieces shared with the CLI are tested on every system
- * (src/space/service.test.ts, release/release.test.ts).
+ * (src/space/services/server.test.ts, release/release.test.ts).
  */
 
 const windows = process.platform === "win32";

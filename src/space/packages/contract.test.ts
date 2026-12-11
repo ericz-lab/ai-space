@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { assertTarget, installationKey, MAX_UNPACKED_BYTES, packagePath, parsePackageIndex, releaseVersion, spaceId } from "./contract.ts";
 import { assertPackageCompatibility, parsePackageManifest } from "./manifest.ts";
-import { parseManifest } from "../scheduler/manifest.ts";
+import { parseManifest } from "../manifest/manifest.ts";
 
 const file = (path = "space.yaml", size = 1) => ({ path, size, sha256: "a".repeat(64), executable: false });
 const index = () => ({ format: 1, target: { os: "any", arch: "any" }, sourceIncluded: false, files: [file()] });

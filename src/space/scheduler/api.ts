@@ -1,10 +1,10 @@
 import { basename, join } from "node:path";
-import { eventPayload, parseEventInput } from "./events.ts";
-import { type Manifest, type ManifestTask, loadManifest, parsePermissionMode, parseTriggers } from "./manifest.ts";
+import { eventPayload, parseEventInput, parseTriggers } from "./events.ts";
+import { type Manifest, type ManifestTask, loadManifest, parsePermissionMode } from "../manifest/manifest.ts";
 import { Scheduler, type SyncSummary } from "./scheduler.ts";
 import type { Store } from "./store.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
-import { OPERATOR, Unauthorized, identify, isOperator, sameOrigin } from "../auth.ts";
+import { OPERATOR, Unauthorized, identify, isOperator, sameOrigin } from "../auth/caller.ts";
 import { type Schedule, type SpaceEvent, type Target, type Task, type TaskCreate, type TaskPatch, assertTaskModel, baseTaskModel, effectiveTaskModel, taskSupportsModel, effectiveEnabled, effectiveSchedule } from "./types.ts";
 import { bodyFields, type Decoder, type Fields, fail, fields, object, optional, record, string, tagged, unknown } from "../decode.ts";
 import type { PermissionMode } from "../runtimes/types.ts";

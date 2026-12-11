@@ -4,6 +4,7 @@ import { parseDuration } from "../scheduler/schedule.ts";
 import type { EventTrigger } from "../scheduler/types.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { CAPTURE_KINDS, type Capability, type CaptureKind, type CaptureSpec, DEFAULT_CALL_TIMEOUT_MS, type EventConsumption, type EventPublication, type EventsSpec, HTTP_METHODS, type HttpMethod, MAX_CALL_TIMEOUT_MS } from "./types.ts";
+import { isFields } from "../decode.ts";
 
 /**
  * The `events:` and `provides:` sections of space.yaml.
@@ -43,7 +44,7 @@ export const EMPTY_EVENTS_SPEC: EventsSpec = { publishes: [], consumes: [] };
 
 export function parseEventsSpec(raw: unknown, ctx = "events"): EventsSpec {
   if (raw === undefined || raw === null) return EMPTY_EVENTS_SPEC;
-  if (!isRecord(raw)) throw new Error(`${ctx} must be a mapping with publishes / consumes`);
+  if (!isFields(raw)) throw new Error(`${ctx} must be a mapping with publishes / consumes`);
   for (const key of Object.keys(raw)) if (key !== "publishes" && key !== "consumes") throw new Error(`${ctx} has unknown key "${key}"`);
   const publishes = parsePublishes(raw.publishes, `${ctx}.publishes`);
   const consumes = parseConsumes(raw.consumes, `${ctx}.consumes`);
@@ -57,7 +58,7 @@ function parsePublishes(raw: unknown, ctx: string): EventPublication[] {
   return raw.map((item, i) => {
     const where = `${ctx}[${i}]`;
     const p = typeof item === "string" ? { name: item } : item;
-    if (!isRecord(p)) throw new Error(`${where} must be an event name or a mapping with name / description / example`);
+    if (!isFields(p)) throw new Error(`${where} must be an event name or a mapping with name / description / example`);
     for (const key of Object.keys(p)) if (!["name", "description", "example"].includes(key)) throw new Error(`${where} has unknown key "${key}"`);
     const name = typeof p.name === "string" ? p.name.trim() : "";
     if (!name) throw new Error(`${where}: name is required`);
@@ -65,7 +66,7 @@ function parsePublishes(raw: unknown, ctx: string): EventPublication[] {
     if (seen.has(name)) throw new Error(`${ctx}: "${name}" is declared twice`);
     seen.add(name);
     const description = optionalString(p.description, `${where}.description`);
-    if (p.example !== undefined && !isRecord(p.example)) throw new Error(`${where}.example must be a mapping (the event's data)`);
+    if (p.example !== undefined && !isFields(p.example)) throw new Error(`${where}.example must be a mapping (the event's data)`);
     return { name, ...(description !== undefined ? { description } : {}), ...(p.example ? { example: p.example } : {}) };
   });
 }
@@ -76,7 +77,7 @@ function parseConsumes(raw: unknown, ctx: string): EventConsumption[] {
   return raw.map((item, i) => {
     const where = `${ctx}[${i}]`;
     const c = typeof item === "string" ? { event: item } : item;
-    if (!isRecord(c)) throw new Error(`${where} must be an event name or a mapping with event / filter / task / http`);
+    if (!isFields(c)) throw new Error(`${where} must be an event name or a mapping with event / filter / task / http`);
     for (const key of Object.keys(c)) if (!CONSUME_KEYS.includes(key)) throw new Error(`${where} has unknown key "${key}"`);
     // The event / filter / debounce / maxWait part is exactly a trigger.
     const [trigger] = parseTriggers(
@@ -117,11 +118,11 @@ export function triggersFromConsumes(spec: EventsSpec, taskNames: string[], ctx 
 
 export function parseProvidesSpec(raw: unknown, ctx = "provides"): Capability[] {
   if (raw === undefined || raw === null) return [];
-  if (!isRecord(raw)) throw new Error(`${ctx} must map capability names to mappings`);
+  if (!isFields(raw)) throw new Error(`${ctx} must map capability names to mappings`);
   return Object.entries(raw).map(([name, item]) => {
     const where = `${ctx}.${name}`;
     if (!NAME_RE.test(name)) throw new Error(`${ctx}: "${name}" is not a capability name (letters, digits, dots, dashes, underscores)`);
-    if (!isRecord(item)) throw new Error(`${where} must be a mapping with http / description / timeout / callers / action / capture`);
+    if (!isFields(item)) throw new Error(`${where} must be a mapping with http / description / timeout / callers / action / capture`);
     for (const key of Object.keys(item)) if (!["description", "http", "timeout", "callers", "action", "capture"].includes(key)) throw new Error(`${where} has unknown key "${key}"`);
     if (item.http === undefined) throw new Error(`${where}: http is required`);
     const { method, path } = parseHttp(item.http, `${where}.http`);
@@ -145,7 +146,7 @@ export function parseProvidesSpec(raw: unknown, ctx = "provides"): Capability[] 
 }
 
 function parseHttp(raw: unknown, ctx: string): { method: HttpMethod; path: string } {
-  if (!isRecord(raw)) throw new Error(`${ctx} must be a mapping with path (and method)`);
+  if (!isFields(raw)) throw new Error(`${ctx} must be a mapping with path (and method)`);
   for (const key of Object.keys(raw)) if (key !== "method" && key !== "path") throw new Error(`${ctx} has unknown key "${key}"`);
   const method = String(raw.method ?? "POST").toUpperCase();
   if (!(HTTP_METHODS as readonly string[]).includes(method)) throw new Error(`${ctx}: unsupported method ${method}`);
@@ -159,23 +160,19 @@ function optionalString(v: unknown, what: string): string | undefined {
   return v.trim();
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
 /** `capture: { kinds: [image | text, …], title, i18n?: { zh: { title } } }` on a capability. */
 export function parseCaptureSpec(raw: unknown, ctx: string): CaptureSpec {
-  if (!isRecord(raw)) throw new Error(`${ctx} must be a mapping with kinds / title / i18n`);
+  if (!isFields(raw)) throw new Error(`${ctx} must be a mapping with kinds / title / i18n`);
   for (const key of Object.keys(raw)) if (!["kinds", "title", "i18n"].includes(key)) throw new Error(`${ctx} has unknown key "${key}"`);
   if (!Array.isArray(raw.kinds) || !raw.kinds.length || !raw.kinds.every((k) => (CAPTURE_KINDS as readonly unknown[]).includes(k))) throw new Error(`${ctx}.kinds must list ${CAPTURE_KINDS.join(", ")}`);
   const title = typeof raw.title === "string" ? raw.title.trim() : "";
   if (!title) throw new Error(`${ctx}.title is required`);
   let i18n: Record<string, { title: string }> | undefined;
   if (raw.i18n !== undefined) {
-    if (!isRecord(raw.i18n)) throw new Error(`${ctx}.i18n must map languages to { title }`);
+    if (!isFields(raw.i18n)) throw new Error(`${ctx}.i18n must map languages to { title }`);
     i18n = {};
     for (const [lang, v] of Object.entries(raw.i18n)) {
-      if (!/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(lang) || !isRecord(v) || typeof v.title !== "string" || !v.title.trim() || Object.keys(v).some((k) => k !== "title")) throw new Error(`${ctx}.i18n.${lang} must be { title }`);
+      if (!/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(lang) || !isFields(v) || typeof v.title !== "string" || !v.title.trim() || Object.keys(v).some((k) => k !== "title")) throw new Error(`${ctx}.i18n.${lang} must be { title }`);
       i18n[lang] = { title: v.title.trim() };
     }
   }
