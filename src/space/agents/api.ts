@@ -30,7 +30,7 @@ import { readClaudeTranscript } from "../runtimes/transcripts.ts";
 import { RunBusyError, RunClosedError, RunRegistry, RunStateError } from "./runs.ts";
 import type { SessionStore } from "./sessions.ts";
 import { type SessionIndex, SessionIndexer } from "./search.ts";
-import { CardBook, parseCard, parseItemStates, transcriptCards, withoutChangesNote } from "./cards.ts";
+import { type Card, CardBook, parseCard, parseItemStates, transcriptCards, withoutChangesNote } from "./cards.ts";
 import { resolveLink } from "../panel/view.ts";
 import { fixerSystemPrompt } from "../feedback/prompt.ts";
 import { type RosterMember, directorSystemPrompt, engineerSystemPrompt } from "../orders/prompt.ts";
@@ -218,6 +218,22 @@ export async function callerAppOf(
 }
 
 export function createAgentRoutes(opts: AgentsApiOptions): Routes {
+  return createAgents(opts).routes;
+}
+
+/**
+ * The agent routes, and what two of them answer as functions for the services in this process
+ * (an order topic's runtime and its conversation), so they need no request and no JSON round trip.
+ */
+export type Agents = {
+  routes: Routes;
+  /** The runtime a new conversation with `agent` starts on, as `GET /api/agents` lists it; undefined for an agent not listed there. */
+  runtimeOf(agent: string): Promise<string | undefined>;
+  /** `GET /api/agents/:app/:agent/sessions/:sid` for a viewer elsewhere: the restored transcript, null where the route answers an error. */
+  sessionMessages(app: string, name: string, sid: string): Promise<(TranscriptMessage & { cards?: Card[] })[] | null>;
+};
+
+export function createAgents(opts: AgentsApiOptions): Agents {
   const { registry, layout, sessions } = opts;
   const runs = opts.runs ?? new RunRegistry(new Database(":memory:"));
   /** The `recent` and `limit` query of a run listing. */
@@ -427,7 +443,38 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
     }));
   };
 
-  return {
+  /** Every agent the list shows: the Space's own, the visible apps', the peers'; `develop` keeps the Developer (this Space's own), `icons` applies the icon packs. */
+  const listAgents = async (q: { icons: boolean; develop: boolean }): Promise<AgentView[]> => {
+    const lay = layout.read();
+    const hidden = new Set(lay.hidden);
+    const agents: AgentView[] = builtinAgentViews(opts.runtimes, baseDefault());
+    for (const { manifest } of registry.list()) {
+      if (hidden.has(manifest.app) || manifest.status === "archived") continue;
+      for (const a of manifest.agents) {
+        const model = agentDefault(manifest.app, a);
+        agents.push(agentView(manifest, a, { runtime: model.slice(0, model.indexOf("/")), modelOptions: chatOptions(opts.runtimes) }));
+      }
+    }
+    agents.push(...(opts.peers?.agents(hidden) ?? []));
+    const icons = opts.icons && q.icons ? await opts.icons.overrides() : undefined;
+    // The Developer works only on the Develop page (docs/develop.md#usage-and-status): not in the Chat window, not a
+    // tile of its own, not a peer's to a hub. The page asks for it with `develop=1`, this Space's own only.
+    const offered = agents.filter((a) => !(a.app === SPACE_APP && a.name === DEVELOPER_NAME) || (q.develop && !a.peer));
+    const listed = orderBy(offered, lay.order.agents, (a) => a.id, (a) => (a.peer ? 1 : 0));
+    return icons ? listed.map((a) => applyToAgent(icons, a)) : listed;
+  };
+
+  /** A session's restored transcript with its cards; null without a transcript. */
+  const sessionTranscript = async (agent: ResolvedAgent, sid: string, local: boolean): Promise<(TranscriptMessage & { cards?: Card[] })[] | null> => {
+    // The runtime that ran the session keeps its record.
+    const messages = await transcriptOf(agent, sid);
+    if (!messages) return null;
+    const cardsApp = cardApp(agent.id);
+    const shown = messages.map((m) => (m.role === "user" ? { ...m, text: withoutChangesNote(m.text) } : m));
+    return transcriptCards(shown, cardsApp ? cardLink(cardsApp, local) : null);
+  };
+
+  const routes: Routes = {
     "/api/shortcuts/resolve": {
       POST: wrap(async (req) => {
         const body = await req.json().catch(() => null);
@@ -482,24 +529,8 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
     },
     "/api/agents": {
       GET: async (req) => {
-        const lay = layout.read();
-        const hidden = new Set(lay.hidden);
-        const agents: AgentView[] = builtinAgentViews(opts.runtimes, baseDefault());
-        for (const { manifest } of registry.list()) {
-          if (hidden.has(manifest.app) || manifest.status === "archived") continue;
-          for (const a of manifest.agents) {
-            const model = agentDefault(manifest.app, a);
-            agents.push(agentView(manifest, a, { runtime: model.slice(0, model.indexOf("/")), modelOptions: chatOptions(opts.runtimes) }));
-          }
-        }
-        agents.push(...(opts.peers?.agents(hidden) ?? []));
-        const icons = opts.icons && new URL(req.url).searchParams.get("icons") !== "manifest" ? await opts.icons.overrides() : undefined;
-        // The Developer works only on the Develop page (docs/develop.md#usage-and-status): not in the Chat window, not a
-        // tile of its own, not a peer's to a hub. The page asks for it with `develop=1`, this Space's own only.
-        const withDeveloper = new URL(req.url).searchParams.get("develop") === "1";
-        const offered = agents.filter((a) => !(a.app === SPACE_APP && a.name === DEVELOPER_NAME) || (withDeveloper && !a.peer));
-        const listed = orderBy(offered, lay.order.agents, (a) => a.id, (a) => (a.peer ? 1 : 0));
-        return json({ ok: true, agents: icons ? listed.map((a) => applyToAgent(icons, a)) : listed });
+        const q = new URL(req.url).searchParams;
+        return json({ ok: true, agents: await listAgents({ icons: q.get("icons") !== "manifest", develop: q.get("develop") === "1" }) });
       },
     },
 
@@ -794,13 +825,25 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         const agent = await resolveAgent(req.params.app ?? "", req.params.agent ?? "");
         const sid = req.params.sid ?? "";
         if (!SESSION_ID_RE.test(sid)) return error(400, "invalid session id");
-        // The runtime that ran the session keeps its record.
-        const messages = await transcriptOf(agent, sid);
+        const messages = await sessionTranscript(agent, sid, isLocal(req, server));
         if (!messages) return error(404, "transcript not found");
-        const app = cardApp(agent.id);
-        const shown = messages.map((m) => (m.role === "user" ? { ...m, text: withoutChangesNote(m.text) } : m));
-        return json({ ok: true, messages: transcriptCards(shown, app ? cardLink(app, isLocal(req, server)) : null) });
+        return json({ ok: true, messages });
       }),
+    },
+  };
+
+  return {
+    routes,
+    // The icon packs change no runtime: left out, as `icons=manifest` does.
+    runtimeOf: async (agent) => (await listAgents({ icons: false, develop: false })).find((a) => a.id === agent)?.runtime,
+    // As the route answers: an unknown agent, a malformed session id or a failed read is no transcript.
+    sessionMessages: async (app, name, sid) => {
+      try {
+        const agent = await resolveAgent(app, name);
+        return SESSION_ID_RE.test(sid) ? await sessionTranscript(agent, sid, false) : null;
+      } catch {
+        return null;
+      }
     },
   };
 }

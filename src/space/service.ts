@@ -8,6 +8,7 @@ import { expandHome } from "./host-fs.ts";
 import { userToolDirs } from "./host-tools.ts";
 import { portOf } from "./port.ts";
 import { Launchctl } from "./services/launchd.ts";
+import { hostUnitDir } from "./services/host.ts";
 import { type Runner, type ServiceManager, type UnitState, spawnCollect } from "./services/manager.ts";
 import { plistString } from "./services/plist.ts";
 import { LAUNCHER_HEAD, TASK_NAME, TaskScheduler, renderLauncher, renderTask, taskFileBytes, workspaceOfLauncher } from "./services/schtasks.ts";
@@ -126,12 +127,7 @@ export type ServicePaths = {
   logs: string;
 };
 
-function unitDirOf(d: Pick<ServiceDeps, "env" | "home" | "platform">): string {
-  const config = d.env.XDG_CONFIG_HOME?.trim() || join(d.home, ".config");
-  if (d.env.SPACE_SERVICE_UNITS?.trim()) return d.env.SPACE_SERVICE_UNITS.trim();
-  if (d.platform === "win32") return join(d.env.LOCALAPPDATA?.trim() || join(d.home, "AppData", "Local"), "ai-space", "service");
-  return d.platform === "darwin" ? join(d.home, "Library", "LaunchAgents") : join(config, "systemd", "user");
-}
+const unitDirOf = (d: Pick<ServiceDeps, "env" | "home" | "platform">): string => hostUnitDir(d.env, d.home, d.platform);
 
 const unitFileName = (platform: ServicePlatform): string => (platform === "darwin" ? `${SERVER_LABEL}.plist` : platform === "win32" ? `${TASK_NAME}.xml` : SERVER_UNIT);
 

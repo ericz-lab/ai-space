@@ -33,7 +33,6 @@
   "src/cli/logs.ts": 1,
   "src/cli/model.ts": 2,
   "src/cli/service.ts": 1,
-  "src/index.ts": 2,
   "src/space/agents/runs.ts": 4,
   "src/space/bus/store.ts": 2,
   "src/space/cloudflare.ts": 1,

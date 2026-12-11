@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { loadConfig, parseNotifyArgs } from "./index.ts";
-import { workspacePaths } from "./space/workspace.ts";
+import { loadConfig } from "./config.ts";
+import { workspacePaths } from "./workspace.ts";
 
 const ws = workspacePaths("/ws");
 
@@ -77,23 +77,6 @@ test("loadConfig builds the s3 config only when both keys are present", () => {
 test("loadConfig reads the task notification channel", () => {
   expect(loadConfig(ws, {}).notifyTasks).toBe("");
   expect(loadConfig(ws, { SPACE_NOTIFY_TASKS: " ops " }).notifyTasks).toBe("ops");
-});
-
-test("parseNotifyArgs builds the request body from flags and text", () => {
-  expect(parseNotifyArgs(["--level", "warn", "--title", "Backup", "--channel", "ops", "--key", "bk", "--wait", "Restore", "check", "failed"], { SPACE_APP: "my-app" })).toEqual({
-    app: "my-app",
-    level: "warn",
-    title: "Backup",
-    channels: ["ops"],
-    key: "bk",
-    wait: true,
-    text: "Restore check failed",
-  });
-  expect(parseNotifyArgs(["--app", "other", "hi"], { SPACE_APP: "my-app" })).toEqual({ app: "other", text: "hi" });
-  expect(() => parseNotifyArgs(["hi"], {})).toThrow(/--app is required/);
-  expect(() => parseNotifyArgs(["--app", "a"], {})).toThrow(/text is required/);
-  expect(() => parseNotifyArgs(["--app", "a", "--title"], {})).toThrow(/needs a value/);
-  expect(() => parseNotifyArgs(["--app", "a", "--loud", "x"], {})).toThrow(/unknown option/);
 });
 
 test("loadConfig derives the backup target from the bucket and the machine name", () => {

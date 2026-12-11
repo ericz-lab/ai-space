@@ -427,6 +427,7 @@ Model calls for apps and agent tasks:
 - `machines.ts` (the table across machines and peers, which cells are used)
 - `inventory.ts` (the agent CLIs by machine: `/api/model/inventory`, re-probing, the routes that add a CLI found here or magpie to `runtimes.yaml` and set a runtime's tier pins; the text edits are `src/space/runtimes/edit.ts`)
 - `app-models.ts` (the manifest's `model:` section, per-app and per-tag panel overrides, the layer order a call without a model resolves through)
+- `space-call.ts` (the Space's own one-shot call: as the app `space`, the Space's budget checked first only when the caller asks)
 - `vendor-image.ts` (the only URL fetch: a picture a vendor answered as a link through the built-in gateway, https and public addresses only, pinned, capped).
 
 Design notes in `docs/model.md`.
@@ -636,7 +637,8 @@ Design notes in `docs/scheduler.md`.
 ### src/space/services/
 
 - service supervision (docs/supervision.md), under `SPACE_SUPERVISOR=space`: `index.ts` (what the rest of ai-space imports)
-- `manager.ts` (the `ServiceManager` interface both backends implement)
+- `manager.ts` (the `ServiceManager` interface both backends implement, each manager's default unit directory)
+- `host.ts` (the host's manager built once at boot for the supervisor and the packages that run on their own, and its unit directory with `SPACE_SERVICE_UNITS` in front)
 - `unit.ts` (the `space-<app>.service` unit and its environment file, pure)
 - `systemd.ts` (`systemctl` with an injectable runner)
 - `plist.ts` (the macOS LaunchAgent `space.<app>`, its wrapper and shell environment file, pure)
