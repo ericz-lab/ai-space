@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { kindTraits } from "../runtimes/kinds.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
 
 /** Workspace-wide model preference, shared by app calls and new Space Assistant chats. */
@@ -9,8 +10,7 @@ export class ModelPreferences {
 
   options() {
     return this.runtimes.tierOptions().filter((o) => {
-      const kind = this.runtimes.get(o.runtime)?.kind;
-      return (kind === "claude-code" || kind === "codex-cli") && o.capabilities.complete && o.capabilities.chat;
+      return kindTraits(this.runtimes.get(o.runtime)?.kind)?.defaultModelChoice === true && o.capabilities.complete && o.capabilities.chat;
     });
   }
 

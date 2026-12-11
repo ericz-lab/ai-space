@@ -1,4 +1,5 @@
 import { splitMachine, type RuntimeRegistry } from "../runtimes/registry.ts";
+import { KIND_TRAITS } from "../runtimes/kinds.ts";
 import type { RuntimeSpec } from "../runtimes/types.ts";
 import type { MachineCell } from "./api.ts";
 import { problemOf, type HealthCell, type ProbeTarget, type RuntimeHealth } from "./health.ts";
@@ -28,7 +29,7 @@ export function probeTargets(runtimes: RuntimeRegistry): ProbeTarget[] {
   for (const m of runtimes.machineList()) {
     for (const { name } of runtimes.list()) {
       const spec = runtimes.spec(name);
-      if (spec && spec.kind !== "anthropic-api" && spec.kind !== "agy-cli") out.push({ machine: m.name, spec: withoutSsh(spec), ssh: m.ssh });
+      if (spec && KIND_TRAITS[spec.kind].overSsh) out.push({ machine: m.name, spec: withoutSsh(spec), ssh: m.ssh });
     }
   }
   return out;

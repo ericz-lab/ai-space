@@ -125,7 +125,14 @@ A runtime can answer through a model gateway instead of the vendor its CLI was m
 
 ## Code
 
-`src/space/runtimes/`: `types.ts` (operations, specs, adapter interface), `process.ts` (spawn, collect, kill the process group on timeout), `claude-code.ts`, `live.ts` (live chat's process pool and events), `claude-live.ts`, `codex-live.ts`, `deepseek-live.ts` and `agy-live.ts` (live chat over each runtime's protocol), `deepseek-harness.ts`, `agy-cli.ts`, `anthropic-api.ts`, `magpie.ts` (finding [magpie](model-gateway.md#magpie) and a Claude Code process's environment for a model gateway, magpie or the built-in one), `transcripts.ts` (past sessions from each runtime's records), `config.ts` (`runtimes.yaml` and the environment fallback), `registry.ts` (by name, `runtime/model` resolution), `testing.ts`, `testing-dsh.ts`, `testing-dsh-acp.ts`, `testing-agy.ts` and `testing-live.ts` (the fake CLIs tests use).
+`src/space/runtimes/`: `types.ts` (operations, specs, adapter interface, `chatFeatures`), `kinds.ts` (what each kind can do: `KIND_TRAITS`), `process.ts` (spawn, collect, kill the process group on timeout), `claude-code.ts`, `live.ts` (live chat's process pool and events), `claude-live.ts`, `codex-live.ts`, `deepseek-live.ts` and `agy-live.ts` (live chat over each runtime's protocol), `deepseek-harness.ts`, `agy-cli.ts`, `anthropic-api.ts`, `magpie.ts` (finding [magpie](model-gateway.md#magpie) and a Claude Code process's environment for a model gateway, magpie or the built-in one), `transcripts.ts` (past sessions from each runtime's records), `config.ts` (`runtimes.yaml` and the environment fallback), `registry.ts` (by name, `runtime/model` resolution), `testing.ts`, `testing-dsh.ts`, `testing-dsh-acp.ts`, `testing-agy.ts` and `testing-live.ts` (the fake CLIs tests use).
+
+### Adding a kind
+
+A new kind is a name in `RUNTIME_KINDS` (`types.ts`), its spec and the keys `config.ts` accepts for it, an adapter and its case in `registry.ts`, and two per-kind tables that the compiler makes complete (each is a `Record<RuntimeKind, ...>`, so a kind missing from one is a type error):
+
+- `chatFeatures` in `types.ts`: what an interactive chat turn does with `plan`, `effort`, a steer and a fork. The panel imports this file, so it holds nothing server-only.
+- `KIND_TRAITS` in `kinds.ts`: the rest of what follows from the kind alone, which the modules that use runtimes ask instead of comparing kind names: the agent CLI's command and sign-in check (the model status table and the inventory), the vendor whose list prices price a chat turn (the Develop page's ledger), whether a chat turn takes images and may resume at an earlier message, how the Develop page's rewind names a turn, the answer options it takes (`full` mode, `serviceTier`, tools, files), whether an agent's manifest tool list applies, whether it can run on a `machines:` ssh login, and whether its tiers are offered as the workspace's default model. What also depends on a runtime's configuration (`gateway:`, `magpie:`, `provider:`) stays with the code that reads it. `kinds.test.ts` pins one row per kind.
 
 ## Follow-ups
 
