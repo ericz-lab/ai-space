@@ -3,6 +3,7 @@ import type { PeerHub } from "../peers/hub.ts";
 import { bridgeTo, sameOrigin } from "../terminal/api.ts";
 import type { WsData } from "../terminal/service.ts";
 import { type DesktopService, TooManyDesktops } from "./service.ts";
+import { error, json } from "../http.ts";
 
 /**
  * HTTP surface of the desktop (docs/desktop.md#routes), shaped as a Bun.serve `routes` table. The
@@ -158,12 +159,4 @@ async function jsonBody(req: Request): Promise<Record<string, unknown>> {
   } catch {
     return {};
   }
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

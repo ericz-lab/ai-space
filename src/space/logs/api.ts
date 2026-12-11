@@ -1,5 +1,6 @@
 import { APP_RE, type LogsProcess, type LogsRequest, spawnLogs } from "./logs.ts";
 import { isOperator } from "../auth.ts";
+import type { Handler } from "../http.ts";
 
 /**
  * HTTP surface of the logs, shaped as a Bun.serve `routes` table.
@@ -31,8 +32,6 @@ export type LogsApiOptions = {
   /** Keepalive period for the stream, ms. */
   keepaliveMs?: number;
 };
-
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 
 export function createLogsRoutes(opts: LogsApiOptions): Record<string, { GET: Handler }> {
   const token = opts.token?.trim() ?? "";
@@ -99,6 +98,7 @@ function stream(proc: LogsProcess, signal: AbortSignal, keepaliveMs: number): Re
   return new Response(body, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", connection: "keep-alive" } });
 }
 
+// Not http.ts's error(): the logs routes never sent no-store on a refusal, and moving would add it.
 function error(status: number, message: string): Response {
   return new Response(JSON.stringify({ ok: false, error: message }), { status, headers: { "content-type": "application/json; charset=utf-8" } });
 }

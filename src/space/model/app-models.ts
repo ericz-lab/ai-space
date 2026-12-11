@@ -3,6 +3,7 @@ import { MODEL_TIERS } from "../runtimes/types.ts";
 import { sameOrigin } from "../auth.ts";
 import { APP_PATTERN, MODEL_PATTERN, TAG_PATTERN } from "./types.ts";
 import { bodyFields } from "../decode.ts";
+import { error, json } from "../http.ts";
 
 /**
  * Which model an app's call runs on when the request names none (docs/model.md#app-models).
@@ -227,12 +228,4 @@ async function patchOverride(opts: AppModelRoutesOptions, req: Request & { param
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

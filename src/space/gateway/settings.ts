@@ -69,6 +69,7 @@ export type GatewaySettingsOptions = {
 /** A provider's key as the page sees it: never the value. */
 export type KeyState = { state: "workspace" | "environment" | "none"; last4?: string; page: boolean; variable?: string };
 
+// Response.json, not http.ts: its content-type is application/json;charset=utf-8, so moving would change these answers' headers.
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 type Req = Request & { params?: Record<string, string> };
 

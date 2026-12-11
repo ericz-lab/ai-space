@@ -6,6 +6,7 @@ import { DELEGATION_STATES, type DelegationNoteView, type DelegationState, type 
 import type { ChatImage } from "./images.ts";
 import { type RemoteMachines, peerAgentPath, readRunEvents, splitDelegate } from "./delegations-remote.ts";
 import { RunStateError, type RunRegistry } from "./runs.ts";
+import type { Handler as ChatHandler } from "../http.ts";
 
 /*
  * What a delegate's run sends back, decoded where it arrives: another machine's answers and the run's
@@ -348,8 +349,6 @@ export class RunTokens {
 }
 
 // ---------------------------------------------------------------------------- service
-
-type ChatHandler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 
 export class DelegationError extends Error {
   constructor(

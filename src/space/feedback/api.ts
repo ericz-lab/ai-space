@@ -4,6 +4,7 @@ import { PeerError, type PeerFeedbackSync } from "./peers.ts";
 import { FeedbackError, type FeedbackService } from "./service.ts";
 import { LIMITS } from "./types.ts";
 import { bodyFields } from "../decode.ts";
+import { error, json } from "../http.ts";
 
 /**
  * HTTP surface of feedback (docs/feedback.md), a Bun.serve `routes` table.
@@ -225,12 +226,4 @@ function guarded(h: (req: Request) => Response | Promise<Response>): Handler {
       return error(500, (e as Error).message);
     }
   };
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }
