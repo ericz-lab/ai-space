@@ -71,6 +71,8 @@ type Approval = { rpcId: number | string; options: Option[] };
 type Turn = {
   cb: ChatCallbacks;
   stopping: boolean;
+  /** The reply text streamed since the last tool call, sent whole as one message by `flushText`. */
+  text: string;
   stopTimer?: ReturnType<typeof setTimeout>;
 };
 
@@ -153,7 +155,7 @@ export class AgyLive implements LiveProcess {
   }
 
   turn(turn: ChatTurn, cb: ChatCallbacks): ChatHandle {
-    const t: Turn = { cb, stopping: false };
+    const t: Turn = { cb, stopping: false, text: "" };
     this.current = t;
     this.approvals = new PendingApprovals((event) => cb.onEvent(JSON.stringify(event)));
     void (async () => {
@@ -195,6 +197,7 @@ export class AgyLive implements LiveProcess {
       const result = await this.call("session/prompt", { sessionId: sid, prompt });
       if (this.current !== t) return;
       const reason = String(result.stopReason ?? "end_turn");
+      this.flushText(t);
       if (reason === "cancelled") {
         cb.onEvent(JSON.stringify({ type: "result", session_id: sid, is_error: false, subtype: "cancelled", result: "" }));
         return this.endTurn(t.stopping ? "stopped" : null);
@@ -351,11 +354,17 @@ export class AgyLive implements LiveProcess {
     const u = (params.update ?? {}) as Update;
     const emit = (event: unknown) => t.cb.onEvent(JSON.stringify(event));
     if (u.sessionUpdate === "agent_message_chunk") {
+      // A chunk is a piece of one message, often cut mid-line or mid-word: stream it as
+      // a delta and send the message whole later, since a whole `assistant` message is
+      // read as a separate paragraph (a blank line between two of them breaks Markdown).
       const text = acpContentText(u.content);
-      if (text) emit({ type: "assistant", message: { content: [{ type: "text", text }] } });
+      if (!text) return;
+      t.text += text;
+      emit({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
       return;
     }
     if (u.sessionUpdate === "tool_call" && u.toolCallId) {
+      this.flushText(t);
       const input = u.rawInput ?? {};
       this.tools.set(u.toolCallId, { title: String(u.title ?? u.name ?? "Tool"), ...(u.name ? { name: u.name } : {}), input });
       emit({ type: "assistant", message: { content: [{ type: "tool_use", id: u.toolCallId, name: u.name ?? u.title ?? "tool", input }] } });
@@ -369,9 +378,18 @@ export class AgyLive implements LiveProcess {
     }
   }
 
+  /** Send the text streamed so far as one `assistant` message, as Claude Code does after its deltas. */
+  private flushText(t: Turn): void {
+    if (!t.text) return;
+    const text = t.text;
+    t.text = "";
+    t.cb.onEvent(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } }));
+  }
+
   private endTurn(error: string | null): void {
     const t = this.current;
     if (!t) return;
+    this.flushText(t);
     clearTimeout(t.stopTimer);
     for (const id of this.approvals?.ids() ?? []) this.approvals?.take(id, "cancelled");
     this.current = null;

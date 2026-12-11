@@ -147,11 +147,27 @@ export function parseAgyStream(stdout: string): ParsedAgyRun {
   return out;
 }
 
+/** What `translateAgyEvent` carries from one line to the next. */
+type AgyStreamState = { sid?: string; failed?: string; seenTools: Set<string>; /** reply text streamed since the last tool call */ text?: string };
+
+/**
+ * The reply text streamed so far as one whole `assistant` message (none when there is
+ * none), clearing it: Claude Code's `stream-json` sends its text deltas, then the message.
+ */
+function flushAgyText(state: AgyStreamState): string[] {
+  const text = state.text;
+  state.text = "";
+  return text ? [JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } })] : [];
+}
+
 /**
  * Translate one headless `agy` `stream-json` line into Claude Code's `stream-json`
- * shapes that the panel reads.
+ * shapes that the panel reads. A text delta is a piece of one message, often cut
+ * mid-line or mid-word, so it goes out as a `stream_event` delta and the message
+ * whole before the next tool call or the result: the panel reads each `assistant`
+ * message as a paragraph of its own.
  */
-export function translateAgyEvent(line: string, state: { sid?: string; failed?: string; seenTools: Set<string> }): string[] {
+export function translateAgyEvent(line: string, state: AgyStreamState): string[] {
   const ev = parseLine(line);
   if (!ev) return [];
   if (ev.event === "init") {
@@ -163,11 +179,12 @@ export function translateAgyEvent(line: string, state: { sid?: string; failed?: 
     const u = ev.step_update;
     if (u.conversation_id && !state.sid) state.sid = u.conversation_id;
     if (u.step_type === "agent_response" && typeof u.text_delta === "string" && u.text_delta) {
-      return [JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: u.text_delta }] } })];
+      state.text = (state.text ?? "") + u.text_delta;
+      return [JSON.stringify({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: u.text_delta } } })];
     }
     if (u.step_type === "tool" && u.tool_info) {
       const id = `agy-step-${u.step_index ?? 0}`;
-      const out: string[] = [];
+      const out: string[] = flushAgyText(state);
       if (!state.seenTools.has(id)) {
         state.seenTools.add(id);
         out.push(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id, name: u.tool_info.name ?? u.tool_name ?? "tool", input: u.tool_info.parameters ?? {} }] } }));
@@ -186,7 +203,7 @@ export function translateAgyEvent(line: string, state: { sid?: string; failed?: 
     if (r.conversation_id) state.sid = r.conversation_id;
     const isError = r.status !== "SUCCESS";
     if (isError) state.failed = r.error || `Antigravity CLI finished with status ${r.status ?? "ERROR"}`;
-    return [JSON.stringify({ type: "result", ...(state.sid ? { session_id: state.sid } : {}), is_error: isError, result: isError ? state.failed : (r.response ?? "") })];
+    return [...flushAgyText(state), JSON.stringify({ type: "result", ...(state.sid ? { session_id: state.sid } : {}), is_error: isError, result: isError ? state.failed : (r.response ?? "") })];
   }
   return [];
 }
@@ -248,7 +265,7 @@ function chatStream(bin: string[], turn: ChatTurn, cb: ChatCallbacks): { kill: (
     queueMicrotask(() => cb.onFinish(`could not start Antigravity CLI: ${(e as Error).message}`));
     return { kill: () => {} };
   }
-  const state: { sid?: string; failed?: string; seenTools: Set<string> } = { seenTools: new Set() };
+  const state: AgyStreamState = { seenTools: new Set() };
   let sessionReported = false;
   const stderrPromise = new Response(proc.stderr).text();
   void pumpLines(proc.stdout, (line) => {
@@ -263,6 +280,7 @@ function chatStream(bin: string[], turn: ChatTurn, cb: ChatCallbacks): { kill: (
     .then(async () => {
       const code = await proc!.exited;
       const stderr = (await stderrPromise).trim();
+      for (const out of flushAgyText(state)) cb.onEvent(out);
       if (killed) return cb.onFinish("stopped");
       if (state.failed) return cb.onFinish(state.failed);
       if (code !== 0) return cb.onFinish((stderr || `Antigravity CLI exited with ${code}`).slice(-800));

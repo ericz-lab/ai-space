@@ -252,6 +252,14 @@ async function runAcp(argv: string[]): Promise<void> {
         }, 10_000);
         return;
       }
+      if (text === "chunks") {
+        // Gemini streams a reply in pieces cut mid-line and mid-word, a tool call between two messages.
+        for (const piece of ["Intro\n\n> line one\n>\n> 这", "件事值得思考。\n> **来源**", ": 44572051942"]) update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: piece } });
+        update({ sessionUpdate: "tool_call", toolCallId: "tc-c", name: "run_command", title: "run_command", rawInput: { command: "true" } });
+        update({ sessionUpdate: "tool_call_update", toolCallId: "tc-c", status: "completed", content: [{ type: "text", text: "" }] });
+        for (const piece of ["Done", "."]) update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: piece } });
+        return send({ jsonrpc: "2.0", id: m.id, result: { stopReason: "end_turn" } });
+      }
       if (text === "refuse") {
         return send({ jsonrpc: "2.0", id: m.id, result: { stopReason: "refusal" } });
       }
