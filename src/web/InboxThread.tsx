@@ -90,7 +90,7 @@ export function InboxThread({ item, appTitle, version = 0, onChange }: { item: I
     if (failed) setErr(failed);
     else setText("");
   };
-  // develop/fix-ui: `scope: "session"` ("Allow for this session") only when the request offers it.
+  // `scope: "session"` ("Allow for this session") only when the request offers it.
   const answer = (p: PendingRequest, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: "session") =>
     after(sendJson("POST", "/api/inbox/answer", { thread: item.thread, run: p.run, request: p.id, decision, ...(answers ? { answers } : {}), ...(scope ? { scope } : {}) }));
 

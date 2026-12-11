@@ -62,7 +62,7 @@ export function useNow(on: boolean): number {
 }
 
 /** The person's message, with Copy on hover or focus (a long press on a phone). */
-export function PersonMessage({ text, queued, extra }: { text: string; queued?: boolean; /** C1 rewind: more message actions ("Rewind to here"). */ extra?: ReactNode }) {
+export function PersonMessage({ text, queued, extra }: { text: string; queued?: boolean; /** Rewind: more message actions ("Rewind to here"). */ extra?: ReactNode }) {
   const { t } = useLang();
   // Elements picked in the Preview tab travel as a block after the words: drawn as chips.
   const picked = useMemo(() => parsePicked(text), [text]);

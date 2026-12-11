@@ -16,11 +16,10 @@ import { stored } from "./storage.ts";
 import { type MenuItem, PillMenu } from "./OrdersBits.tsx";
 import { sendWhen } from "./orders-rules.ts";
 import { reasonKey } from "./model-choices.tsx";
-// --- C3 preview: elements picked in the Preview tab ride with the next message (docs/develop.md#preview)
+// Preview: elements picked in the Preview tab ride with the next message (docs/develop.md#preview)
 import { setConsoleNote, setPicks, takeOffered, useConsoleNote, useOffered, usePicks } from "./develop-panels/picks.ts";
 import { pickLabel, withPicks } from "../space/develop/preview-rules.ts";
 import { withLogs } from "../space/develop/preview-native.ts";
-// --- end C3 preview
 
 /**
  * The Develop page's message box (docs/develop.md#composer): words, pasted or attached pictures,
@@ -113,11 +112,10 @@ export default function DevelopComposer({
   const pick = useRef<HTMLInputElement>(null);
   const running = isRunning(session);
   const report = useSessionReport(session.id, session.runId);
-  const picks = usePicks(session.id); // C3 preview
-  // --- C3 preview (desktop client): a picture of the page and its console, handed over by the Preview tab
+  const picks = usePicks(session.id); // elements picked in the Preview tab
+  // Preview (desktop client): a picture of the page and its console, handed over by the Preview tab
   const consoleNote = useConsoleNote(session.id);
   const offered = useOffered(session.id);
-  // --- end C3 preview (desktop client)
 
   // The draft and the prompts sent from here: read when the session opens, written as they change.
   useEffect(() => {
@@ -234,7 +232,7 @@ export default function DevelopComposer({
       setErr(t("chat.imageError"));
     }
   };
-  // C3 preview (desktop client): a picture the Preview tab took goes in as an attached file would.
+  // Preview (desktop client): a picture the Preview tab took goes in as an attached file would.
   useEffect(() => {
     if (offered.length) void take(takeOffered(session.id));
   }, [offered]);
@@ -254,7 +252,7 @@ export default function DevelopComposer({
   const submit = async (alt: boolean) => {
     const message = text.trim();
     if ((!message && !images.length && !picks.length && !consoleNote) || busy || session.missing) return;
-    const turn = { message: withLogs(withPicks(message, picks), consoleNote?.block ?? null), images }; // C3 preview: the picked elements' block after the words, then the console's
+    const turn = { message: withLogs(withPicks(message, picks), consoleNote?.block ?? null), images }; // Preview: the picked elements' block after the words, then the console's
     setErr("");
     if (sendWhen(running, canSteer, alt) === "queue") {
       onQueue(turn);
@@ -267,8 +265,8 @@ export default function DevelopComposer({
     remember(message);
     setText("");
     setImages([]);
-    setPicks(session.id, []); // C3 preview
-    setConsoleNote(session.id, null); // C3 preview (desktop client)
+    setPicks(session.id, []);
+    setConsoleNote(session.id, null);
     setLostImages(0);
     setCaret(0);
     setWalk({ index: -1, draft: "" });
@@ -356,7 +354,7 @@ export default function DevelopComposer({
             {menu === "/" ? <CommandList items={commands} active={active} onPick={pickCommand} t={t} idOf={(i) => `develop-opt-${session.id}-${i}`} /> : <FileList hits={fileHits} active={active} onPick={pickFile} loading={!files || files.q !== atQuery} error={files?.error ?? ""} partial={!!files?.partial} t={t} idOf={(i) => `develop-opt-${session.id}-${i}`} />}
           </div>
         )}
-        {/* C3 preview: a chip per picked element, removable */}
+        {/* Preview: a chip per picked element, removable */}
         {picks.length > 0 && (
           <div className="orders-chips develop-pick-chips">
             {picks.map((p, i) => {
@@ -373,7 +371,7 @@ export default function DevelopComposer({
             })}
           </div>
         )}
-        {/* C3 preview (desktop client): the page's console, sent after the words */}
+        {/* Preview (desktop client): the page's console, sent after the words */}
         {consoleNote && (
           <div className="orders-chips develop-pick-chips">
             <span className="develop-pick-chip" title={consoleNote.block.slice(0, 600)}>
@@ -406,7 +404,7 @@ export default function DevelopComposer({
           aria-autocomplete="list"
           aria-expanded={listOpen}
           aria-controls={listOpen ? `develop-picker-${session.id}` : undefined}
-          // develop/fix-ui: the highlighted option of the `/` or `@` list is announced as ↑/↓ move it
+          // The highlighted option of the `/` or `@` list is announced as ↑/↓ move it
           aria-activedescendant={listOpen && count > 0 ? `develop-opt-${session.id}-${active}` : undefined}
           onChange={(e) => {
             setText(e.target.value);

@@ -28,7 +28,7 @@ type Patch = { title?: string; pinned?: boolean; archived?: boolean };
 /** A small menu behind a row's "…" button; Escape and a press outside close it. */
 function RowMenu({ label, items }: { label: string; items: { key: string; label: string; run: () => void; danger?: boolean }[] }) {
   const [open, setOpen] = useState(false);
-  // develop/fix-ui: opens upwards where the room below is too short (the list's last rows, a phone).
+  // Opens upwards where the room below is too short (the list's last rows, a phone).
   const [up, setUp] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -112,7 +112,7 @@ function SessionRow({ s, openId, onOpen, onPatch, onRename, onPoints }: { s: Ses
         <span className="develop-row-text">
           <span className="develop-row-title">{title}</span>
           <span className="develop-row-sub">
-            {/* develop/fix-ui: an archived session shown with the others, dimmed and tagged */}
+            {/* An archived session shown with the others, dimmed and tagged */}
             {s.archived && <span className="develop-tag">{t("develop.archivedTag")}</span>}
             {where.kind === "branch" ? <><Glyph name="branch" size={11} /> {where.branch}</> : t("develop.checkout")}
             <span aria-hidden> · </span>
@@ -126,7 +126,7 @@ function SessionRow({ s, openId, onOpen, onPatch, onRename, onPoints }: { s: Ses
           { key: "rename", label: t("develop.rename"), run: () => onRename({ current: s.title, save: (title) => onPatch(s.id, { title }) }) },
           { key: "pin", label: t(s.pinned ? "develop.unpin" : "develop.pin"), run: () => onPatch(s.id, { pinned: !s.pinned }) },
           { key: "archive", label: t(s.archived ? "develop.unarchive" : "develop.archive"), run: () => onPatch(s.id, { archived: !s.archived }) },
-          // C1 rewind: the session's snapshots and undo points (docs/develop.md#checkpoints-and-rewind).
+          // Rewind: the session's snapshots and undo points (docs/develop.md#checkpoints-and-rewind).
           ...(onPoints ? [{ key: "points", label: t("develop.rw.points"), run: () => onPoints(s.id) }] : []),
         ]}
       />
@@ -169,7 +169,7 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
   // usage and status: the limit windows for the foot, and a search hit opened at its message
   limits?: LimitView[];
   onOpenAt?: (id: number, seq: number | null) => void;
-  /** C1 rewind: open a session's Restore points. */
+  /** Rewind: open a session's Restore points. */
   onRestorePoints?: (id: number) => void;
   /** The project New session starts in, and picking another (`NewSessionStart`). */
   start?: ProjectView | null;
@@ -192,7 +192,7 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
         <SessionSearch archived={archived} onOpen={(id, seq) => (onOpenAt ? onOpenAt(id, seq) : onOpen(id))} />
         <NeedsYouFilter count={waiting} filter={filter} onFilter={setFilter} />
       </div>
-      {/* develop/fix-ui: ↑ ↓ Home End move between the sessions, as a list of links does in the repository's other lists */}
+      {/* ↑ ↓ Home End move between the sessions, as a list of links does in the repository's other lists */}
       <div className="develop-side-list" onKeyDown={rowKeys}>
         {projects.length === 0 && <p className="develop-quiet develop-side-empty">{t("develop.noProjects")}</p>}
         {filter === "needs-you" && waiting === 0 && <p className="develop-quiet develop-side-empty">{t("develop.noneNeedYou")}</p>}
@@ -383,7 +383,7 @@ export function NewSession({ project, onMade, onCancel, models = [], defaultMode
           <input id="develop-branch" value={branch} placeholder={t("develop.branchAuto")} spellCheck={false} onChange={(e) => setBranch(e.target.value)} />
         </div>
       )}
-      {/* develop/fix-ui: the plan's third step, the model; effort and permission under More */}
+      {/* The dialog's third step, the model; effort and permission under More */}
       <div className="field develop-ns-model">
         <label htmlFor="develop-ns-model">{t("orders.team.model")}</label>
         <select id="develop-ns-model" value={choice.model ?? ""} aria-describedby="develop-ns-kept" onChange={(e) => setChoice({ ...choice, model: e.target.value || null })}>
@@ -422,7 +422,6 @@ export function NewSession({ project, onMade, onCancel, models = [], defaultMode
           </div>
         </div>
       </details>
-      {/* end develop/fix-ui */}
       {err && <p className="develop-err" role="alert">{err}</p>}
       <div className="actions">
         <button type="button" className="btn2" data-cancel="" onClick={onCancel} disabled={busy}>{t("common.cancel")}</button>

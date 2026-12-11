@@ -113,7 +113,7 @@ const times = (started: string | null | undefined, completed: string | null | un
   return { ...(s ? { startedAt: s } : {}), ...(c ? { completedAt: c } : {}) };
 };
 
-// ---- develop/fix-ui: the checks by name, for the Develop page's Pull request tab (docs/develop.md#panels)
+// The checks by name, for the Develop page's Pull request tab (docs/develop.md#panels)
 
 /** A check as the tab lists it: its state in a word, how long it took when known, the link to its run. */
 export type CheckView = { name: string; workflow: string; state: "failing" | "pending" | "passing" | "skipped"; conclusion: string; url: string | null; startedAt: string | null; completedAt: string | null; durationMs: number | null };
@@ -141,7 +141,6 @@ export function pickedFailing(checks: PrCheck[], picks?: CheckPick[]): PrCheck[]
   if (!picks) return failing;
   return failing.filter((c) => picks.some((p) => p.name === c.name && (p.workflow ?? "") === c.workflow));
 }
-// ---- end develop/fix-ui
 
 export function summarize(checks: PrCheck[]): PrChecks {
   return { passing: checks.filter((c) => c.bucket === "pass").length, failing: checks.filter((c) => c.bucket === "fail").length, pending: checks.filter((c) => c.bucket === "pending").length };

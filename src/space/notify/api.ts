@@ -217,7 +217,7 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
         if (item.reply && port) {
           try {
             const view = (await port.view(item.reply)) ?? null;
-            // develop/fix-ui: an approval's scopes only from a port that passes them on.
+            // An approval's scopes only from a port that passes them on.
             target = view && !port.scoped ? { ...view, waiting: view.waiting.map(({ scopes: _, ...p }) => p) } : view;
             if (!target) targetError = "gone";
           } catch (e) {
@@ -259,7 +259,7 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
         } catch (e) {
           return error(400, (e as Error).message);
         }
-        // develop/fix-ui: "Allow for this session" where the target passes the scope on; kept as `allow:session`.
+        // "Allow for this session" where the target passes the scope on; kept as `allow:session`.
         if (answer.scope && !port.scoped) return error(400, "this target answers an approval once: scope is not taken");
         const shown = answer.answers && Object.keys(answer.answers).length ? Object.values(answer.answers).flat().join(", ") : answer.scope ? `${answer.decision}:${answer.scope}` : answer.decision;
         try {
