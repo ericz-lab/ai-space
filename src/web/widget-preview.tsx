@@ -7,6 +7,7 @@ import { WidgetFeed, type WidgetView } from "../space/panel/widgets.ts";
 import { LayoutStore, orderBy, withLayout } from "../space/panel/layout.ts";
 import type { WidgetInfo } from "./api.ts";
 import { translate } from "./i18n.ts";
+import { type WidgetStyle, WIDGET_STYLE_ATTR } from "./theme.ts";
 import { REL_COLOR_MATH_ATTR, REL_COLOR_MATH_TEST } from "./mono-accent.ts";
 import { PreviewSources, liveCards, previewCards } from "./widget-preview-fixtures.ts";
 import { accentVars, type PreviewData, PreviewApp, presetAccents, previewAccent } from "./widget-preview-app.tsx";
@@ -16,7 +17,7 @@ import { accentVars, type PreviewData, PreviewApp, presetAccents, previewAccent 
  * are the production `Widget` component, fed by the real `WidgetFeed` (sanitizing, actions,
  * refresh) over in-memory sources, so what responds here is what responds on the panel.
  *
- *   bun src/web/widget-preview.tsx          http://127.0.0.1:18937/?theme=dark|light&lang=en|zh&opacity=0-100&style=mono|default&accent=<hex>
+ *   bun src/web/widget-preview.tsx          http://127.0.0.1:18937/?theme=dark|light&lang=en|zh&opacity=0-100&style=mono|color&accent=<hex>
  *
  * The cards sit in the panel's widget area (WidgetArea.tsx); the control bar's Edit button turns on
  * its edit mode. The layout (frames, alignment, order) lives in this process's memory behind the
@@ -28,9 +29,13 @@ export function previewOpacity(value: string | null): number {
     ? Math.max(0, Math.min(100, Math.round(Number(value)))) : 76;
 }
 
-/** The card style the preview opens in: `data-widget-style` on <html> (styles.css, "Mono widget style"); mono unless asked otherwise. */
-export function previewStyle(value: string | null): "mono" | "default" {
-  return value === "default" ? "default" : "mono";
+/**
+ * The card style the preview opens in, as the panel's Appearance setting names it (theme.ts
+ * `WidgetStyle`, `data-widget-style` on <html>): mono unless asked for color (`default`, its earlier
+ * name, still means color).
+ */
+export function previewStyle(value: string | null): WidgetStyle {
+  return value === "color" || value === "default" ? "color" : "mono";
 }
 
 const HOST = "http://preview.invalid";
@@ -106,7 +111,7 @@ export async function previewPage(url: URL, preview = previewFeed(), layout?: La
   // JSON inside a script element: `<` is escaped so no text can close the element.
   const json = JSON.stringify(data).replace(/</g, "\\u003c");
   return `<!doctype html>
-<html lang="${lang}" data-theme="${scheme}" data-backdrop="orbit" data-preview="${url.searchParams.get("appearance") === "production" ? "production" : "custom"}"${style === "mono" ? ' data-widget-style="mono"' : ""} style="${accentStyle}">
+<html lang="${lang}" data-theme="${scheme}" data-backdrop="orbit" data-preview="${url.searchParams.get("appearance") === "production" ? "production" : "custom"}"${style === "mono" ? ` ${WIDGET_STYLE_ATTR}="mono"` : ""} style="${accentStyle}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -122,7 +127,7 @@ export async function previewPage(url: URL, preview = previewFeed(), layout?: La
   <div class="opacity-controls">
     <div class="style-switch" role="group" aria-label="Card style">
       <button type="button" data-style="mono" aria-pressed="${style === "mono"}">Mono</button>
-      <button type="button" data-style="default" aria-pressed="${style === "default"}">Default</button>
+      <button type="button" data-style="color" aria-pressed="${style === "color"}">Color</button>
     </div>
     <div class="accent-pick" role="group" aria-label="Accent">${swatches}<input type="color" value="${accent}" aria-label="Custom accent" title="Custom accent"></div>
     <span class="opacity-group">
@@ -147,13 +152,13 @@ export async function previewPage(url: URL, preview = previewFeed(), layout?: La
     });
     // The card style flips live: mono cards are opaque on a flat board, so the opacity slider is off there.
     const syncStyle = () => {
-      const mono = document.documentElement.dataset.widgetStyle === 'mono';
+      const mono = document.documentElement.getAttribute(${JSON.stringify(WIDGET_STYLE_ATTR)}) === 'mono';
       for (const b of document.querySelectorAll('.style-switch button')) b.setAttribute('aria-pressed', String((b.dataset.style === 'mono') === mono));
       slider.disabled = mono;
     };
     for (const b of document.querySelectorAll('.style-switch button')) b.addEventListener('click', () => {
-      if (b.dataset.style === 'mono') document.documentElement.dataset.widgetStyle = 'mono';
-      else delete document.documentElement.dataset.widgetStyle;
+      if (b.dataset.style === 'mono') document.documentElement.setAttribute(${JSON.stringify(WIDGET_STYLE_ATTR)}, 'mono');
+      else document.documentElement.removeAttribute(${JSON.stringify(WIDGET_STYLE_ATTR)});
       syncStyle();
       const url = new URL(location.href);
       url.searchParams.set('style', b.dataset.style);

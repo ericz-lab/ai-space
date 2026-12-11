@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import Settings, { type SettingsState } from "./Settings.tsx";
 import { SECTION_LABEL, type SettingsSection } from "./SettingsNav.tsx";
-import { translate } from "./i18n.ts";
+import { LangContext, translate } from "./i18n.ts";
 
 const noop = () => {};
 const SECTIONS = Object.keys(SECTION_LABEL) as SettingsSection[];
@@ -20,9 +20,11 @@ const state = (over: Partial<SettingsState> = {}): SettingsState => ({
   pick: noop,
   ...over,
 });
-const render = (s: SettingsState) =>
+const render = (s: SettingsState, lang: "en" | "zh" = "en") =>
   renderToStaticMarkup(
-    <Settings state={s} open onClose={noop} onLang={noop} prefs={{}} onTogglePref={noop} pet="claude" onPet={noop} hiddenWidgets={["w"]} onShowHiddenWidgets={noop} directOpen={false} onDirectOpen={noop} onModelSaved={noop} onPackagesChange={noop} nameOf={(_k, key) => key} />,
+    <LangContext.Provider value={lang}>
+    <Settings state={s} open onClose={noop} onLang={noop} prefs={{}} onTogglePref={noop} pet="claude" onPet={noop} hiddenWidgets={["w"]} onShowHiddenWidgets={noop} directOpen={false} onDirectOpen={noop} onModelSaved={noop} onPackagesChange={noop} nameOf={(_k, key) => key} />
+    </LangContext.Provider>,
   );
 const title = (s: SettingsSection) => `<h3 class="setpage-title">${translate("en", SECTION_LABEL[s])}</h3>`;
 
@@ -53,4 +55,16 @@ test("a sub-page replaces the section with a back row named after it", () => {
   expect(html).toContain(translate("en", SECTION_LABEL.automation));
   const tasks = render(state({ picked: "automation", page: "tasks", tasksApp: "notes" }));
   expect(tasks).toContain(translate("en", "tasks.title"));
+});
+
+test("Appearance offers the widget style, color (saved by default) or mono, in both languages", () => {
+  for (const lang of ["en", "zh"] as const) {
+    const html = render(state({ picked: "appearance" }), lang);
+    const row = /<label class="setrow">([^<]*)<select class="setselect">(.*?)<\/select>/g;
+    const rows = [...html.matchAll(row)];
+    const widget = rows.find((m) => m[1] === translate(lang, "appearance.widgetStyle"));
+    expect(widget, lang).toBeDefined();
+    expect(widget![2]).toBe(`<option value="color" selected="">${translate(lang, "appearance.widgetColor")}</option><option value="mono">${translate(lang, "appearance.widgetMono")}</option>`);
+  }
+  expect(translate("zh", "appearance.widgetStyle")).not.toBe(translate("en", "appearance.widgetStyle"));
 });

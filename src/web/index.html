@@ -35,6 +35,8 @@
       for (var k in vars) if (/^--[a-z0-9-]+$/.test(k) && typeof vars[k] === "string") root.style.setProperty(k, vars[k]);
       var art = boot.backdrop && boot.backdrop[scheme];
       if (typeof art === "string" && /^[a-z0-9-]{1,40}$/.test(art)) root.dataset.backdrop = art;
+      // theme.ts WIDGET_STYLE_ATTR: mono widget cards from the first frame; color sets nothing.
+      if (boot.widgetStyle === "mono") root.setAttribute("data-widget-style", "mono");
     } else {
       scheme = legacy === "light" || legacy === "dark" ? legacy : dark ? "dark" : "light";
     }
