@@ -1,3 +1,4 @@
+import { newerVersion } from "../../../../src/space/version-compare.ts";
 import { parseEnvText } from "./peer.ts";
 
 /**
@@ -102,18 +103,10 @@ export function outputTail(lines: readonly string[], count = 12): string[] {
  */
 export type InstallOutcome = { ok: true; url: string } | { ok: false; reason: "payload" | "failed" | "silent"; code?: number; tail: string[] };
 
-/** Numeric comparison of `major.minor.patch`, anything after the numbers ignored: src/cli/service.ts `newer`. */
-export function newer(a: string, b: string): boolean {
-  const n = (v: string) => v.replace(/^v/, "").split(/[.+-]/).slice(0, 3).map((x) => Number(x) || 0);
-  const [x, y] = [n(a), n(b)];
-  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
-  return false;
-}
-
 /** Whether the client's payload should replace the installed release: a higher version, or the same version built from another commit. Never a downgrade. */
 export function payloadIsNewer(payload: { version: string; commit: string }, installed: { version: string; commit: string }): boolean {
-  if (newer(payload.version, installed.version)) return true;
-  if (newer(installed.version, payload.version)) return false;
+  if (newerVersion(payload.version, installed.version)) return true;
+  if (newerVersion(installed.version, payload.version)) return false;
   return payload.version.replace(/^v/, "") === installed.version.replace(/^v/, "") && payload.commit !== installed.commit;
 }
 

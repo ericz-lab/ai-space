@@ -2,6 +2,7 @@ import { mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { SPACE_ROOT } from "../space/config.ts";
+import { newerVersion as newer } from "../space/version-compare.ts";
 import { type ReleaseInfo, type ServicePlatform, ServiceError, type ServiceStatus, installedBy, ownedByLocalApp, planUninstall, readRelease, realServiceDeps, releasePrefix, runUninstall, releaseInstaller, serviceInfo, serviceInstall, serviceRemove, serviceRestart, serviceStart, serviceStatus, serviceStop, serviceWorkspace } from "../space/service.ts";
 import { noMore, parseArgs } from "./args.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";
@@ -94,14 +95,6 @@ export const serviceNoun: Noun = {
 };
 
 // ------------------------------------------------------------------ upgrade
-
-/** Numeric comparison of `major.minor.patch`; anything after the numbers is ignored. */
-export function newer(a: string, b: string): boolean {
-  const n = (v: string) => v.replace(/^v/, "").split(/[.+-]/).slice(0, 3).map((x) => Number(x) || 0);
-  const [x, y] = [n(a), n(b)];
-  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
-  return false;
-}
 
 const REPO = "ericz-lab/ai-space";
 /** The R2 mirror of the releases (release/get.sh's MIRROR): `latest/` and `v<version>/`. */

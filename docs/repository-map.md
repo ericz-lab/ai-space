@@ -758,6 +758,10 @@ How long this Space's service has run across restarts (docs/usage.md#uptime): `u
 
 The one version of ai-space: `package.json`'s, the copies the phone clients' projects and the Electron client's `package.json` keep, and `bun run set-version <x.y.z>` that rewrites them all (docs/editions.md).
 
+### src/space/version-compare.ts
+
+`newerVersion`, the one comparison of two versions (`major.minor.patch` by number, a leading `v` and any suffix ignored) that `space upgrade`, the app catalog, the app studio and AI Space Desktop's first launch use; it imports nothing, so the desktop client's main process takes it without the Server.
+
 ## src/web/
 
 ### src/web/

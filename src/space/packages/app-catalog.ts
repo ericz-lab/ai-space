@@ -13,6 +13,7 @@ import { releaseVersion } from "./contract.ts";
 import { inspectPackage, readPackageFile, sha256 } from "./pack.ts";
 import { keyIdOf } from "./publishers.ts";
 import { buildEnv } from "./release.ts";
+import { newerVersion } from "../version-compare.ts";
 import { placeSource, sourceCondition, type SourceOutcome } from "./source-copy.ts";
 import { bodyFields } from "../decode.ts";
 
@@ -189,13 +190,6 @@ export function parseDownloads(raw: unknown): Map<string, number> {
 /** Where the download counts of a catalog are: only the default catalog has them, beside it. */
 export function downloadsUrl(catalog: string): string | undefined {
   return catalog === DEFAULT_CATALOG_URL ? new URL("downloads.json", catalog).href : undefined;
-}
-
-/** True when `a` is a later major.minor.patch than `b`. */
-export function newerVersion(a: string, b: string): boolean {
-  const pa = a.split(".").map(Number), pb = b.split(".").map(Number);
-  for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
-  return false;
 }
 
 // ---------------------------------------------------------------------------------------------
