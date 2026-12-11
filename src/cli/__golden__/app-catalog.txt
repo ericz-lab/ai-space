@@ -138,8 +138,9 @@ $ space app install notes
 stderr:
   installing notes...
   notes is published by Eric Z Lab (https://ericz.example), key ed25519:4f2a; this Space does not trust them yet.
-  run again with --trust to trust this publisher
-exit 1
+  space: Trust Eric Z Lab and install notes? --trust to proceed without a terminal
+  usage: space app install NAME [--source [--ref REF]] [--no-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+exit 2
 
 ## install: a publisher not trusted, trusted on the terminal
 $ space app install notes
@@ -160,6 +161,7 @@ stderr:
   installing notes...
   notes is published by Eric Z Lab (https://ericz.example), key ed25519:4f2a; this Space does not trust them yet.
   Trust Eric Z Lab and install notes? [y/N] n
+  nothing done
 exit 1
 
 ## install: a publisher without a page, no terminal
@@ -168,8 +170,9 @@ $ space app install notes
 stderr:
   installing notes...
   notes is published by Someone, key ed25519:77; this Space does not trust them yet.
-  run again with --trust to trust this publisher
-exit 1
+  space: Trust Someone and install notes? --trust to proceed without a terminal
+  usage: space app install NAME [--source [--ref REF]] [--no-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+exit 2
 
 ## install --ref with a slash still names a catalog app
 $ space app install --ref feature/x notes

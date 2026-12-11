@@ -16,10 +16,13 @@ export async function readBody(ctx: Ctx, argument: string | undefined, file: str
   }
 }
 
-/** Ask before something that cannot be undone; `--yes` skips it, a pipe cannot answer. */
-export async function confirm(ctx: Ctx, yes: boolean | undefined, question: string): Promise<boolean> {
+/**
+ * Ask before something that cannot be undone; `--yes` skips it, a pipe cannot answer. `flag` names
+ * the flag that answers it for a question another flag skips (`--trust`).
+ */
+export async function confirm(ctx: Ctx, yes: boolean | undefined, question: string, flag = "--yes"): Promise<boolean> {
   if (yes) return true;
-  if (!ctx.io.isTTY) throw new UsageError(`${question} --yes to proceed without a terminal`);
+  if (!ctx.io.isTTY) throw new UsageError(`${question} ${flag} to proceed without a terminal`);
   const a = (await ctx.io.prompt(`${question} [y/N] `)).trim().toLowerCase();
   const ok = a === "y" || a === "yes";
   if (!ok) ctx.io.err("nothing done");

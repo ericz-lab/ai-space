@@ -82,7 +82,7 @@ test("install and upgrade take a catalog app by name and a package file by path"
 test("a publisher the Space does not trust is named, and --trust is needed without a terminal", async () => {
   const publisher = { id: "lab", name: "Some Lab", keyId: "a".repeat(64) };
   const r = await runCli(["app", "install", "other"], (t) => t.scripted.reply({ status: 409, body: { ok: false, code: "trust-required", error: "not trusted", publisher } }));
-  expect(r.code).toBe(1);
+  expect(r.code).toBe(2);
   expect(r.err.join("\n")).toContain("Some Lab");
   expect(r.err.join("\n")).toContain("--trust");
   const ok = await runCli(["app", "install", "other", "--trust"], (t) => t.scripted.reply({ status: 200, body: { ok: true, result: { app: "other", version: "1.0.0", action: "installed", from: "package" } } }));

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { need, noMore, parseArgs } from "./args.ts";
 import { installPackageVerb } from "./app-package.ts";
-import { progress } from "./common.ts";
+import { confirm, progress } from "./common.ts";
 import { ApiError, type Ctx, UsageError } from "./types.ts";
 
 /**
@@ -84,12 +84,7 @@ const catalogChange = (upgrade: boolean) => async (ctx: Ctx, argv: string[]): Pr
     if (!(e instanceof ApiError) || b?.code !== "trust-required" || !b.publisher) throw e;
     const who = b.publisher;
     ctx.io.err(`${name} is published by ${who.name}${who.url ? ` (${who.url})` : ""}, key ${who.keyId}; this Space does not trust them yet.`);
-    if (!ctx.io.isTTY) {
-      ctx.io.err("run again with --trust to trust this publisher");
-      return 1;
-    }
-    const answer = (await ctx.io.prompt(`Trust ${who.name} and ${upgrade ? "upgrade" : "install"} ${name}? [y/N] `)).trim().toLowerCase();
-    if (answer !== "y" && answer !== "yes") return 1;
+    if (!(await confirm(ctx, false, `Trust ${who.name} and ${upgrade ? "upgrade" : "install"} ${name}?`, "--trust"))) return 1;
     res = await c.post<{ result: Result }>(path, { ...body, trust: true }, { timeoutMs: 15 * 60_000 });
   }
   if (ctx.flags.json) return ctx.print.data(res), 0;
