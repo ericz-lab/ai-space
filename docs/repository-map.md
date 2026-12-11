@@ -256,7 +256,8 @@ Chat with agents:
 - `service.ts` (Argon2id password, init/reset/change, sessions, failed sign-in limits)
 - `gate.ts` (route policies `public`/`self`/`app`/`app-read`/`owner`, `composeRoutes`, `gateRoutes`, the session cookie, device credentials as the owner)
 - `api.ts` (`/api/auth/*`)
-- `operator-token.ts` (`run/operator-token` when no `SPACE_API_TOKEN` is set).
+- `operator-token.ts` (`run/operator-token` when no `SPACE_API_TOKEN` is set)
+- `passphrase.ts` (`PassphraseGate`, the constant-time passphrase check with its lockout, and `TicketBook`, the one-time socket tickets: one definition for the terminal and the desktop, each with its own numbers) with `passphrase.test.ts`.
 
 The panel's side is `src/web/Auth.tsx`; the CLI's is `src/cli/auth.ts`.
 
@@ -314,7 +315,7 @@ Another machine's screen in the panel (docs/desktop.md):
 - `linux_helper.py` (the system Python's helper on Linux: the xdg-desktop-portal RemoteDesktop session, or with `--source mutter` Mutter's own session on the virtual screen, a GStreamer pipeline with H.264 and JPEG branches and a hold valve, input through the same session)
 - `macos_helper.swift` (the helper on macOS: ScreenCaptureKit, VideoToolbox H.264 as Annex B, JPEG, CGEvent input, its own permissions by disclaiming its parent, displays and windows as sources, `--probe`, `--test-pattern`) with `macos.ts` (compiled with `swiftc` on first use into the signed app bundle `<workspace>/run/desktop/AI Space Screen.app`, the permission probe)
 - `macos.test.ts`, `protocol.ts` (the socket's frame header and messages, shared with the viewer)
-- `service.ts` (tickets, sessions, cap, idle, passphrase, pacing by the viewer's acknowledgements, the screen unlocked for a session and locked again after, the sources a viewer may pick)
+- `service.ts` (sessions, cap, idle, tickets and passphrase through `auth/passphrase.ts` as the terminal, pacing by the viewer's acknowledgements, the screen unlocked for a session and locked again after, the sources a viewer may pick)
 - `rate.ts` (the viewer's quality presets under the host's limits, the bitrate adapted to the path) with `rate.test.ts`, `screen-lock.ts` (the host's screen lock through `loginctl`) with `screen-lock.test.ts`, `virtual.ts` (the headless GNOME Shell unit behind `SPACE_DESKTOP_VIRTUAL`, started on demand) with `virtual.test.ts`, `store.ts` (audit rows in `space.db`)
 - `api.ts` (routes and the bridge to a peer's desktop; the socket uses the terminal's `websocket` handler)
 - `udp.ts` (the UDP path of a session, docs/desktop.md#the-udp-path: a WebRTC data channel the viewer opens to this host, werift's, carrying the frames in chunks and the acknowledgements back; the socket stays the signalling, the input and the fallback)
@@ -724,7 +725,7 @@ The web terminal (docs/terminal.md):
 - `index.ts` (what the rest of ai-space imports)
 - `config.ts` (`SPACE_TERMINAL_*`, the environment strip)
 - `pty.ts` (the forkpty helper, `Bun.Terminal` and `python3` PTY backends; `pty_helper.py`, and `pty_helper.c`, used when a release carries it built as `runtime/space-pty` or `SPACE_PTY_HELPER` names it; on Windows `conpty_helper.ts`, the same frame protocol over a pseudoconsole through `kernel32`)
-- `service.ts` (one-time tickets, sessions, cap, idle sweep, passphrase lockout)
+- `service.ts` (sessions, cap, idle sweep; its tickets and passphrase lockout through `auth/passphrase.ts`)
 - `store.ts` (audit rows in `space.db`)
 - `api.ts` (routes, same-origin check, the `websocket` handler, the bridge to a peer's terminal).
 
