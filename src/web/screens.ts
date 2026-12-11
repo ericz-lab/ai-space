@@ -1,4 +1,5 @@
 import type { Screen } from "../space/panel/layout.ts";
+import type { Key } from "./messages.ts";
 
 /**
  * The panel's screens (docs/panel.md#screens): the library of everything on the left, the home
@@ -10,9 +11,29 @@ import type { Screen } from "../space/panel/layout.ts";
 export type { Screen };
 export type EntryKind = "app" | "agent" | "widget" | "builtin";
 export const HOME = "home";
-/** The panel's own tiles, in the order the library and a seeded home screen show them. */
+/**
+ * The panel's own tiles, in the order the library and a seeded home screen show them. Each is a
+ * built-in page (docs/panel.md#built-in-pages), its window's name in a link (panel-link.ts `WINDOWS`)
+ * and an icon an icon pack can replace (`src/space/panel/builtin-icons.ts`).
+ */
 export const BUILTINS = ["store", "orders", "develop", "pages", "inbox", "shortcuts", "terminal", "desktop", "settings"] as const;
 export type Builtin = (typeof BUILTINS)[number];
+export const isBuiltin = (id: string): id is Builtin => (BUILTINS as readonly string[]).includes(id);
+
+/** How a built-in is named and shown: its title and blurb (messages.ts keys) and the emoji drawn when its icon fails to load. */
+export type BuiltinPage = { title: Key; blurb: Key; fallback: string };
+/** Every built-in's names and fallback icon: one entry per name of `BUILTINS`, which the type demands. */
+export const BUILTIN_PAGES: Record<Builtin, BuiltinPage> = {
+  store: { title: "store.title", blurb: "store.blurb", fallback: "🛍️" },
+  orders: { title: "orders.title", blurb: "orders.blurb", fallback: "📜" },
+  develop: { title: "develop.title", blurb: "develop.blurb", fallback: "💻" },
+  pages: { title: "pages.title", blurb: "pages.blurb", fallback: "🌐" },
+  inbox: { title: "inbox.title", blurb: "inbox.blurb", fallback: "📥" },
+  shortcuts: { title: "sc.title", blurb: "sc.blurb", fallback: "⚡" },
+  terminal: { title: "term.title", blurb: "term.blurb", fallback: "⌨️" },
+  desktop: { title: "desk.title", blurb: "desk.blurb", fallback: "🖥️" },
+  settings: { title: "settings.title", blurb: "settings.blurb", fallback: "⚙️" },
+};
 
 /** The widget sizes a card can take; the server's list is `WIDGET_SIZES` in scheduler/manifest.ts, kept out of the page's bundle. */
 export const WIDGET_SIZES = ["1x1", "2x1", "1x2", "2x2"] as const;

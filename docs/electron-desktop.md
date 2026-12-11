@@ -155,7 +155,7 @@ The ways in, all through that rule:
 
 | the way in | what it names |
 | --- | --- |
-| a built-in's tile on a screen, in the Library, the command box | `/?page=<name>` (the panel's own `BUILTIN_PAGES`, [panel.md](panel.md#built-in-pages)) |
+| a built-in's tile on a screen, in the Library, the command box | `/?page=<name>` (the panel's own `PAGES_IN_TABS` in `src/web/App.tsx`, [panel.md](panel.md#built-in-pages)) |
 | a widget's row or link, an Inbox thread's link | its link |
 | a notification's click, a tray thread, the tray's running turn | its link; without one, the Inbox's tab |
 | Quick Chat's "open in window" | the chat page |
