@@ -1,8 +1,19 @@
+import type { SessionHit } from "../space/agents/search.ts";
+import type { GatewaySite } from "../space/gateway/config.ts";
+import type { GatewayKind } from "../space/gateway/types.ts";
+import type { InboxSummary } from "../space/notify/inbox.ts";
+import type { EventTrigger, RunStatus, Schedule } from "../space/scheduler/types.ts";
+import type { Kind as UsageKind, UsageRow } from "../space/usage/types.ts";
 import { recordDeviceAppOpen } from "./device-usage.ts";
 import type { I18n } from "./i18n.ts";
 import { LOCALE, type Lang, translate } from "./messages.ts";
 
-/** Types of the panel API as the browser sees them, plus tiny fetch helpers. */
+/**
+ * Types of the panel API as the browser sees them, plus tiny fetch helpers. A type the Server already
+ * defines with the shape the route sends comes from it as a type-only import: erased from the bundle.
+ */
+
+export type { GatewayKind, GatewaySite, InboxSummary, SessionHit, UsageKind, UsageRow };
 
 export type AgentInfo = {
   id: string;
@@ -77,7 +88,6 @@ export type GatewayWatchStatus = {
   needsRate: boolean;
   sources: { id: string; name: string; site: string; label?: string; checkedAt?: string; currency: string; skipped: Record<string, number> }[];
 };
-export type GatewaySite = "intl" | "cn";
 /** `sites`: a vendor with a China and an international site, the bases of each (one account works on one only). */
 export type GatewayPreset = { name: string; label: string; messages?: string; openai?: string; auth: "x-api-key" | "bearer"; hasList: boolean; defaults: string[]; sites?: Record<GatewaySite, { messages?: string; openai?: string }>; openaiOffer?: { intl?: string; cn?: string; note: string; source: string } };
 /** The built-in model gateway's section (docs/model-gateway.md#settings). */
@@ -107,8 +117,6 @@ export type GatewayInfo = {
 };
 export type GatewayTest = { base: "messages" | "openai"; ok: boolean; ms: number; status?: number; error?: string; detail?: string };
 export type GatewayModelList = { source: "vendor" | "defaults"; models: string[]; defaults: string[]; kinds?: Record<string, GatewayKind>; error?: string; note?: string };
-/** What a gateway model is for (docs/model-gateway.md#kinds). */
-export type GatewayKind = "text" | "asr" | "tts" | "image";
 export type SpeechChains = { asr: string[]; tts: string[]; live: string[] };
 /** One place in an ASR or TTS order: a provider of the speech configuration by name, or a gateway provider with its model. */
 export type SpeechChainItem = { provider: string } | { gateway: string; model: string; voice?: string };
@@ -285,8 +293,6 @@ export type PeerInfo = {
  * from; `forkable`, whether its runtime can fork it (docs/sessions.md#fork).
  */
 export type ChatSession = { sid: string; title: string; ts: number; runtime?: string | null; model?: string | null; parent?: string | null; forkable?: boolean };
-/** A message a session search found (GET /api/sessions/search, docs/sessions.md#search). */
-export type SessionHit = { agent: string; sid: string; title: string; ts: number; runtime: string | null; seq: number; role: "user" | "ai"; snippet: string };
 /** A chat turn running, or run, in the background on the server (src/space/agents/runs.ts). */
 export type ChatRun = {
   id: string;
@@ -320,10 +326,6 @@ export async function sendJson<T>(method: string, path: string, body?: unknown):
 }
 
 // ---------------------------------------------------------------- usage (docs/usage.md)
-
-export type UsageKind = "app" | "agent" | "builtin";
-/** One entry's use over a window, as `GET /api/usage` returns it; `activeMs` null = not measured. */
-export type UsageRow = { kind: UsageKind; key: string; opens: number; activeMs: number | null; sessions: number; lastAt: string | null; daily: { day: string; opens: number; activeMs: number }[] };
 
 /**
  * Records that a tile or a library card was opened. A beacon: it never holds up or delays the
@@ -369,12 +371,6 @@ export const dateTime = (iso: string | number, lang: Lang = "en") => new Date(is
 
 // ---------------------------------------------------------------- scheduler
 
-export type Schedule = { kind: "manual" } | { kind: "at"; at: string } | { kind: "every"; everyMs: number } | { kind: "cron"; expr: string; tz?: string };
-export type RunStatus = "ok" | "error" | "skipped";
-export type RunTrigger = "schedule" | "manual" | "event";
-/** An event trigger as the manifest declares it: `<app>/<event>` or `<app>/*`, optional data filter and quiet period. */
-export type TriggerInfo = { event: string; filter?: Record<string, string | string[]>; debounceMs?: number };
-
 /** One task as `GET /api/tasks` shows it: effective values plus state, timestamps as ISO strings. */
 export type TaskInfo = {
   id: string;
@@ -387,7 +383,7 @@ export type TaskInfo = {
   schedule: Schedule;
   target: { kind: "http" | "command" | "agent" };
   timeoutMs: number;
-  triggers: TriggerInfo[];
+  triggers: EventTrigger[];
   overrides: { enabled?: boolean; schedule?: Schedule; model?: string };
   model?: string;
   modelSelectable?: boolean;
@@ -404,9 +400,6 @@ export type TaskInfo = {
     pending?: { events: number; dueAt?: string };
   };
 };
-
-/** One run as `GET /api/tasks/:id/runs` shows it (epoch milliseconds). */
-export type RunInfo = { id: number; taskId: string; startedAt: number; endedAt: number; status: RunStatus; error?: string; output?: string; trigger: RunTrigger; eventIds?: number[] };
 
 export const fmtDuration = (ms: number, lang: Lang = "en") => {
   const t = (key: Parameters<typeof translate>[1], vars: Record<string, number>) => translate(lang, key, vars);
@@ -474,7 +467,6 @@ export type InboxItem = {
   reply?: ReplyTarget;
   actions?: NotifyAction[];
 };
-export type InboxSummary = { unread: number; open: number };
 /** A thread opened: its target now (null when none or gone), whether it takes a reply, and what was done from it. */
 export type InboxThreadView = {
   item: InboxItem;
