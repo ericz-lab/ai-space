@@ -2,6 +2,7 @@ import { mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { SPACE_ROOT } from "../space/config.ts";
+import { RELEASE_MIRROR, RELEASE_REPO, releaseOs, serverArchiveStem } from "../space/release-names.ts";
 import { newerVersion as newer } from "../space/version-compare.ts";
 import { type ReleaseInfo, type ServicePlatform, ServiceError, type ServiceStatus, installedBy, ownedByLocalApp, planUninstall, readRelease, realServiceDeps, releasePrefix, runUninstall, releaseInstaller, serviceInfo, serviceInstall, serviceRemove, serviceRestart, serviceStart, serviceStatus, serviceStop, serviceWorkspace } from "../space/service.ts";
 import { noMore, parseArgs } from "./args.ts";
@@ -96,9 +97,6 @@ export const serviceNoun: Noun = {
 
 // ------------------------------------------------------------------ upgrade
 
-const REPO = "ericz-lab/ai-space";
-/** The R2 mirror of the releases (release/get.sh's MIRROR): `latest/` and `v<version>/`. */
-const MIRROR = "https://bucket.ai-space.me/releases";
 
 /** What `space upgrade` says on a Server AI Space Desktop installed: the client upgrades it. */
 export const DESKTOP_UPGRADES = [
@@ -106,13 +104,10 @@ export const DESKTOP_UPGRADES = [
   "To install an archive here anyway: space upgrade --from ai-space-<version>-<os>-<arch>.tar.gz; the one-command install (curl -fsSL https://ai-space.me/install.sh | bash) hands this Server to space upgrade.",
 ].join(" ");
 
-/** The system in a Server archive's name and RELEASE.json. */
-const archiveOs = (platform: string): string => (platform === "darwin" ? "macos" : platform === "win32" ? "windows" : platform);
-
 /** The Server archive a release carries for this machine: Windows on Arm runs the x64 one, as release/get.ps1 takes it. */
 export function serverArchiveName(version: string, platform: string, arch: string): string {
-  const os = archiveOs(platform);
-  return `ai-space-${version}-${os}-${os === "windows" ? "x64" : arch === "arm64" ? "arm64" : "x64"}.tar.gz`;
+  const os = releaseOs(platform);
+  return `${serverArchiveStem(version, os, os === "windows" ? "x64" : arch === "arm64" ? "arm64" : "x64")}.tar.gz`;
 }
 
 /** The unpacked release directory in `dir`: the one entry with a RELEASE.json, or `dir` itself. */
@@ -138,7 +133,7 @@ type ReleaseManifest = { version: string; commit: string; artifacts?: { name: st
 export function downloadBases(env: Record<string, string | undefined>, version?: string): string[] {
   const own = env.AI_SPACE_DOWNLOAD?.trim();
   if (own) return [own.replace(/\/+$/, "")];
-  return version ? [`${MIRROR}/v${version}`, `https://github.com/${REPO}/releases/download/v${version}`] : [`${MIRROR}/latest`, `https://github.com/${REPO}/releases/latest/download`];
+  return version ? [`${RELEASE_MIRROR}/v${version}`, `https://github.com/${RELEASE_REPO}/releases/download/v${version}`] : [`${RELEASE_MIRROR}/latest`, `https://github.com/${RELEASE_REPO}/releases/latest/download`];
 }
 
 async function download(ctx: Ctx, url: string, ms: number): Promise<Response> {
@@ -192,7 +187,7 @@ async function installArchive(ctx: Ctx, archive: string, at: { here: ReleaseInfo
     const next = dir ? await readRelease(dir) : undefined;
     if (!dir || !next) return refuse(ctx, `${archive} is not a Server archive (no RELEASE.json)`);
     if (next.product !== "ai-space") return refuse(ctx, `${archive} is not an ai-space Server archive (product ${next.product})`);
-    const os = archiveOs(at.platform);
+    const os = releaseOs(at.platform);
     if (next.os !== os) return refuse(ctx, `${archive} is the Server for ${next.os ?? "an unnamed system"}, and this is ${os}`);
     if (!force && next.version === here.version && next.commit === here.commit) {
       if (ctx.flags.json) ctx.print.data({ ok: true, installed: here.version, upToDate: true });
