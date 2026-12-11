@@ -1,5 +1,4 @@
 import { GATEWAY_FILE, parseGatewayYaml } from "./config.ts";
-import { quoteEnvValue } from "../setup.ts";
 import type { GatewayAuth, GatewayConfig, GatewayKind, GatewayProvider } from "./types.ts";
 
 /**
@@ -226,41 +225,11 @@ export function pageKeyVar(provider: string): string {
   return `${PAGE_KEY_PREFIX}${provider.toUpperCase().replace(/-/g, "_")}_KEY`;
 }
 
-const ENV_HEADER = "# Model gateway keys, written by Settings → Gateway (docs/model-gateway.md#keys)";
-const envKeyOf = (l: string) => /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=/.exec(l.trim())?.[1];
-
 /**
- * The `.env` text with `key` set: its line replaced in place, or added under one header for the
- * page's keys. Every other line stays. (setup.ts `updateEnvText` does the same for `space setup`.)
+ * Where the page's keys go in `.env` (env-file.ts `setEnvText` / `removeEnvText`): under this header,
+ * beside the page's other keys; the header goes once none of them is left.
  */
-export function setEnvKeyText(text: string, key: string, value: string): string {
-  const line = `${key}=${quoteEnvValue(value)}`;
-  const lines = text.length ? text.replace(/\n$/, "").split("\n") : [];
-  const at = lines.findIndex((l) => envKeyOf(l) === key);
-  if (at >= 0) lines[at] = line;
-  else {
-    const header = lines.indexOf(ENV_HEADER);
-    if (header >= 0) {
-      let end = header;
-      while (end + 1 < lines.length && envKeyOf(lines[end + 1]!)?.startsWith(PAGE_KEY_PREFIX)) end++;
-      lines.splice(end + 1, 0, line);
-    } else {
-      if (lines.length && lines[lines.length - 1] !== "") lines.push("");
-      lines.push(ENV_HEADER, line);
-    }
-  }
-  return `${lines.join("\n")}\n`;
-}
-
-/** The `.env` text without the lines that set `keys` (and the page's header once no key of it is left); every other line stays. */
-export function removeEnvKeysText(text: string, keys: string[]): string {
-  const drop = new Set(keys);
-  let lines = text.split("\n").filter((l) => !drop.has(envKeyOf(l) ?? ""));
-  const header = lines.indexOf(ENV_HEADER);
-  if (header >= 0 && !envKeyOf(lines[header + 1] ?? "")?.startsWith(PAGE_KEY_PREFIX)) {
-    lines.splice(header, 1);
-    if (header > 0 && lines[header - 1] === "" && (lines[header] === undefined || lines[header] === "")) lines.splice(header - 1, 1);
-    lines = lines.length === 1 && lines[0] === "" ? [] : lines;
-  }
-  return lines.join("\n");
-}
+export const PAGE_KEY_BLOCK = {
+  header: "# Model gateway keys, written by Settings → Gateway (docs/model-gateway.md#keys)",
+  block: (key: string) => key.startsWith(PAGE_KEY_PREFIX),
+};

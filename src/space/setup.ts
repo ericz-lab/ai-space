@@ -1,17 +1,17 @@
-import { chmod } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { cfCommands, parseWhoami, renderCfScript } from "./cloudflare.ts";
+import { SETUP_HEADER, editEnvFile, isSecretKey, mask, setEnvText } from "./env-file.ts";
 import { SPACE_APP } from "./space-app.ts";
 import { TRANSPORTS, parseChannelUrl } from "./notify/index.ts";
 import type { Channel, ChannelKind } from "./notify/types.ts";
 import { PEER_NAME_RE } from "./peers/config.ts";
 import { DEFAULT_PORT, portOf } from "./port.ts";
 import { array, decodeValue, lenient, number, object, string, unknown } from "./decode.ts";
-import { addMagpieRuntimeText, usesGateway } from "./model/inventory.ts";
 import { RUNTIMES_FILE, parseRuntimesYaml } from "./runtimes/config.ts";
-import { type MagpieInfo, findMagpie, suggestMagpieTiers } from "./runtimes/magpie.ts";
+import { addMagpieRuntimeText } from "./runtimes/edit.ts";
+import { type MagpieInfo, findMagpie, suggestMagpieTiers, usesGateway } from "./runtimes/magpie.ts";
 import { MODEL_TIERS, type ModelTier, type TierModels } from "./runtimes/types.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -80,56 +80,6 @@ export type SetupOutcome = {
   extensions: Partial<Record<Extension, ExtensionState>>;
   restarted: boolean;
 };
-
-/* ------------------------------------------------------------------------ */
-/* .env editing                                                             */
-/* ------------------------------------------------------------------------ */
-
-const SECRET_RE = /(TOKEN|SECRET|KEY|PASSWORD)/;
-const HEADER = "# Added by `bun src/index.ts setup`";
-
-/** True for keys whose values are masked in the summary. */
-export function isSecretKey(key: string): boolean {
-  if (key === "SPACE_NOTIFY_TASKS" || key.endsWith("_ENABLED")) return false;
-  return SECRET_RE.test(key) || key.startsWith("SPACE_NOTIFY_") || key === "SPACE_PG_ADMIN_URL";
-}
-
-export function mask(value: string): string {
-  if (value.length <= 8) return "*".repeat(value.length);
-  return `${value.slice(0, 4)}…${value.slice(-4)}`;
-}
-
-/** Quote a value the way `loadWorkspaceEnv` reads it back. */
-export function quoteEnvValue(value: string): string {
-  return /[\s#"']/.test(value) || value === "" ? `"${value.replace(/(["\\])/g, "\\$1")}"` : value;
-}
-
-/**
- * Apply `updates` to the text of a `.env` file: a `KEY=` line is replaced in
- * place, a commented `# KEY=` line is uncommented and replaced, anything else
- * is appended under one header. Every other line stays as it is.
- */
-export function updateEnvText(text: string, updates: Record<string, string>): string {
-  const pending = new Map(Object.entries(updates));
-  const lines = text.length ? text.replace(/\n$/, "").split("\n") : [];
-  const out: string[] = [];
-  for (const raw of lines) {
-    const m = /^(?:#\s*)?(?:export\s+)?([A-Z][A-Z0-9_]*)=/.exec(raw);
-    const key = m?.[1];
-    if (key && pending.has(key)) {
-      out.push(`${key}=${quoteEnvValue(pending.get(key)!)}`);
-      pending.delete(key);
-    } else {
-      out.push(raw);
-    }
-  }
-  if (pending.size) {
-    if (out.length && out[out.length - 1] !== "") out.push("");
-    out.push(HEADER);
-    for (const [k, v] of pending) out.push(`${k}=${quoteEnvValue(v)}`);
-  }
-  return `${out.join("\n")}\n`;
-}
 
 /* ------------------------------------------------------------------------ */
 /* Channel URL building                                                     */
@@ -541,12 +491,7 @@ export async function runSetup(d: SetupDeps, opts: SetupOptions = {}): Promise<S
     for (const k of keys) io.say(`  ${k}=${isSecretKey(k) ? mask(updates[k]!) : updates[k]}`);
     if (runtimesAdd) io.say(`${runtimesAdd.file}: add runtime ${runtimesAdd.name} (${runtimesAdd.what})`);
     if (await io.confirm("Write them?", true)) {
-      if (keys.length) {
-        const file = Bun.file(d.ws.envFile);
-        const text = (await file.exists()) ? await file.text() : "";
-        await Bun.write(d.ws.envFile, updateEnvText(text, updates));
-        await chmod(d.ws.envFile, 0o600);
-      }
+      if (keys.length) editEnvFile(d.ws.envFile, (text) => setEnvText(text, updates, { header: SETUP_HEADER, uncomment: true }), { create: true, mode: 0o600 });
       if (runtimesAdd) await Bun.write(runtimesAdd.file, runtimesAdd.text);
       io.say("  written.");
     } else {

@@ -9,7 +9,8 @@
  * Electron here.
  */
 import { isPetSize, PET_SIZES, type PetOpen, type PetSize, BUBBLE_ROOM } from "../core/pet.ts";
-import type { Rect } from "./overlay.ts";
+import type { overlaySupport, Rect } from "./overlay.ts";
+import type { Result } from "./ipc.ts";
 
 export { PET_SIZES, type PetSize };
 
@@ -68,3 +69,13 @@ export const panelPetHidden = (place: PetPlace) => place !== "window";
 
 /** A remembered spot moved by a drag, kept in 0…1; a tiny move is not worth a write. */
 export const spotChanged = (before: number | undefined, after: number) => before === undefined || Math.abs(before - after) > 0.002;
+
+/** What Settings › Desk Pet and the panel's frame read (`state.features.deskPet`). */
+export type PetPrefsView = { support: ReturnType<typeof overlaySupport>; place: PetPlace; size: PetSize; panelPetHidden: boolean };
+
+declare module "./ipc.ts" {
+  interface Invokes {
+    /** Settings › Desk Pet: where it is, and its size on the desktop. */
+    "deskPet.set": (patch: { place?: PetPlace; size?: PetSize }) => Result<true>;
+  }
+}

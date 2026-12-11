@@ -217,6 +217,9 @@ export function codexImageArgs(bin: string[], input: Pick<ImageInput, "model" | 
     ...input.files.flatMap((f) => ["--image", within(dir, f.name)]), "-"];
 }
 
+/** Whose list prices Codex's models are priced at (docs/prices.md); the adapter's own answers carry no cost. */
+export const CODEX_VENDOR = "openai";
+
 /** Marks each generated file after the event stream: `<marker> <name>`, then its base64 on one line. */
 export const IMAGE_MARKER = "@@space-image@@";
 

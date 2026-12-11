@@ -1,7 +1,6 @@
+import { SETUP_HEADER, editEnvFile, setEnvText } from "../env-file.ts";
 import { type Connection, type Connections, connectionUrl } from "../packages/connections.ts";
-import { updateEnvText } from "../setup.ts";
 import { parseHeaders } from "./config.ts";
-import { editEnvFile } from "./rename.ts";
 
 /**
  * The peer side of `space peer migrate` (docs/peers.md#moving-a-legacy-peer): `POST /api/peer/connections/adopt`,
@@ -149,9 +148,9 @@ function finish(o: AdoptOptions, c: Connection, url: string, spaceId: string, wh
   return { ok: true, connection: { id: c.id, direction: c.direction, url: c.url, tokenEnv: c.tokenEnv, headersEnv: c.headersEnv, fullTrust: c.fullTrust, connected }, ...what };
 }
 
-/** Into the workspace `.env` (setup.ts's line rules) and the running environment, together. */
+/** Into the workspace `.env` (under `space setup`'s header, a commented-out line taken over) and the running environment, together. */
 function setEnv(o: AdoptOptions, updates: Record<string, string>): void {
-  editEnvFile(o.envFile, (text) => updateEnvText(text, updates), { create: true });
+  editEnvFile(o.envFile, (text) => setEnvText(text, updates, { header: SETUP_HEADER, uncomment: true }), { create: true });
   Object.assign(o.env, updates);
 }
 

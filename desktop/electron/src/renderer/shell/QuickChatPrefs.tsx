@@ -3,8 +3,7 @@
  * happened to it (another app holds it; a Wayland desktop gives none), in the panel's Settings rows.
  */
 import { SectionIcon } from "../../../../../src/web/SettingsNav.tsx";
-import { parseQuickChatSettings, SHORTCUTS, type ShortcutId, shortcutText } from "../../shared/quick-chat.ts";
-import type { QuickChatState } from "../../main/features/quick-chat.ts";
+import { parseQuickChatSettings, type QuickChatState, SHORTCUTS, type ShortcutId, shortcutText } from "../../shared/quick-chat.ts";
 import { space, useShell } from "./bridge.ts";
 
 export const QuickChatIcon = () => <SectionIcon name="feedback" />;

@@ -26,7 +26,7 @@ import { DownloadsIcon, DownloadsPrefs } from "./Downloads.tsx";
 import { IconSpaces } from "./icons.tsx";
 import { LocalSpaceIcon, LocalSpacePrefs } from "./LocalSpacePrefs.tsx";
 import { NotificationsIcon, NotificationsPrefs } from "./NotificationsPrefs.tsx";
-import type { PetPrefsView } from "../../main/features/desk-pet.ts";
+import type { PetPrefsView } from "../../shared/desk-pet.ts";
 import { DeskPetPrefs, FloatingBallPrefs, IconBall, IconPet } from "./OrnamentPrefs.tsx";
 import { QuickChatIcon, QuickChatPrefs } from "./QuickChatPrefs.tsx";
 import { QuickOrderIcon, QuickOrderPrefs } from "./QuickOrderPrefs.tsx";

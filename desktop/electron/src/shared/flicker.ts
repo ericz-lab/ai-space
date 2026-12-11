@@ -1,5 +1,5 @@
 /**
- * The frame check behind the `flicker` flow (src/main/flicker.ts, docs/electron-desktop.md#no-flashes-between-pages):
+ * The frame check behind the `flicker` flow (src/main/drive/flicker.ts, docs/electron-desktop.md#no-flashes-between-pages):
  * a transition recorded as the window's composited frames, each cut to the area under the bar and
  * scaled down to a small RGBA picture, then sorted into what came before, what came after, and
  * anything in between that is neither. No Electron and no DOM here.

@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { type Catalogue, decodeCatalogue } from "../../core/catalogue.ts";
 import { agentFor, dialCenter, resolveDial, setting } from "../../core/floating-ball.ts";
 import {
+  type BallPrefsView,
   type BallSettings,
   ballCenter,
   ballRect,
@@ -47,26 +48,11 @@ import {
   CLOSE_TICKS,
   ticksAway,
 } from "../../shared/floating-ball.ts";
-import { circleStrips, type OrnamentShot, overlaySupport, overlayUsable, parseOrnamentShot, type Rect } from "../../shared/overlay.ts";
+import { BALL, circleStrips, type OrnamentShot, overlaySupport, overlayUsable, parseOrnamentShot, type Rect } from "../../shared/overlay.ts";
 import type { Ctx, Feature } from "../ctx.ts";
 import { createOverlay, onCall, onMessage, passThrough, setInputShape, showOverlay } from "../overlay-window.ts";
-import { desktopSelftest, selftestHooks } from "../selftest-hooks.ts";
-import { driveBallFlicker } from "./ball-flicker.ts";
-
-declare module "../../shared/ipc.ts" {
-  interface Invokes {
-    /** Settings › Floating Ball: show or hide it, or set one section of a Space (`value`: "" default, "-" none, an entry key). */
-    "floatingBall.set": (patch: { enabled: boolean } | { space: string; section: string; value: string }) => Result<true>;
-  }
-}
-
-/** What Settings › Floating Ball draws (`state.features.floatingBall`). */
-export type BallPrefsView = {
-  support: ReturnType<typeof overlaySupport>;
-  enabled: boolean;
-  space?: { id: string; name: string };
-  sections: { section: Section; value: string; choices: { value: string; label: string }[] }[];
-};
+import { desktopSelftest, selftestHooks } from "../drive/selftest-hooks.ts";
+import { driveBallFlicker } from "../drive/ball-flicker.ts";
 
 const NAME = "floatingBall";
 const CATALOGUE_AGE_MS = 60_000;
@@ -211,34 +197,34 @@ class FloatingBall {
       if (this.win === win) this.win = null;
       this.stopWatch();
     });
-    onCall(win, "ball.ready", () => {
+    onCall(win, BALL.ready, () => {
       this.ready = true;
       this.push();
       if (this.shot) void this.takeShot(this.shot);
       return true;
     });
-    onCall(win, "ball.expand", (_e, dragging) => {
+    onCall(win, BALL.expand, (_e, dragging) => {
       this.expand(dragging === true);
       return true;
     });
-    onMessage(win, "ball.hidden", (_e, id) => {
+    onMessage(win, BALL.hidden, (_e, id) => {
       if (typeof id === "number") this.reshaped(id);
     });
-    onMessage(win, "ball.pass", (_e, through, why) => this.pass(win, through === true, typeof why === "string" ? why : ""));
-    onMessage(win, "ball.dragEnd", () => {
+    onMessage(win, BALL.pass, (_e, through, why) => this.pass(win, through === true, typeof why === "string" ? why : ""));
+    onMessage(win, BALL.dragEnd, () => {
       this.dragging = false;
       this.push();
     });
-    onCall(win, "ball.press", () => {
+    onCall(win, BALL.press, () => {
       this.startPress();
       return true;
     });
-    onCall(win, "ball.release", (_e, section) => {
+    onCall(win, BALL.release, (_e, section) => {
       this.release(SECTIONS.includes(section as Section) ? (section as Section) : undefined);
       return true;
     });
-    onCall(win, "ball.drop", (_e, section, image) => this.drop(SECTIONS.includes(section as Section) ? (section as Section) : undefined, image));
-    onCall(win, "ball.menu", () => {
+    onCall(win, BALL.drop, (_e, section, image) => this.drop(SECTIONS.includes(section as Section) ? (section as Section) : undefined, image));
+    onCall(win, BALL.menu, () => {
       this.menu();
       return true;
     });
@@ -288,7 +274,7 @@ class FloatingBall {
     const items = dialItems(resolved, ctx.i18n.lang(), (icon) => icon);
     const b = w.getBounds();
     const center = this.fitted ? { x: this.center.x - b.x, y: this.center.y - b.y } : { x: b.width / 2, y: b.height / 2 };
-    w.webContents.send("ball.state", {
+    w.webContents.send(BALL.state, {
       open: this.fitted,
       center,
       size: b.width,
@@ -559,7 +545,7 @@ class FloatingBall {
     if (shot.state !== "idle") this.expand(shot.state === "drag");
     if (shot.state === "hover" || shot.state === "empty" || shot.state === "drag") {
       const section: Section = shot.state === "empty" ? "design" : shot.state === "drag" ? "keep" : "assistant";
-      w.webContents.send("ball.shot", { highlight: section });
+      w.webContents.send(BALL.shot, { highlight: section });
     }
     await wait(900);
     const image = await w.webContents.capturePage();

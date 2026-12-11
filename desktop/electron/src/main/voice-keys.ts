@@ -27,11 +27,7 @@ import { systemPreferences } from "electron";
 import { ALTGR_WINDOW_MS, AltGrFilter, HOLD_DELAY_MS, HOOK_CODE, HOOK_CTRL, HOOK_F24, HOOK_META, HOOK_V, type HoldKeyId, HoldRules } from "../shared/hold-key.ts";
 import { keySession } from "../shared/key-modes.ts";
 import { asPlatform, type Platform } from "../shared/platform.ts";
-
-export type HookStatus =
-  | { state: "running" }
-  | { state: "off" }
-  | { state: "unavailable"; reason: "load-failed" | "permission" | "wayland" | "start-failed"; detail?: string };
+import type { HookStatus } from "../shared/voice.ts";
 
 export type HoldBinding = { id: string; key: HoldKeyId; start(): void; stop(): void; cancel(): void };
 

@@ -4,6 +4,7 @@
  * src/main/features/quick-chat.ts, its page src/renderer/quick-chat/.
  */
 import type { Platform } from "./platform.ts";
+import type { Result } from "./ipc.ts";
 
 /** 380 wide; only the header and the field while empty, growing upward with the replies to 420. */
 export const QUICK_CHAT = { width: 380, minHeight: 96, maxHeight: 420 } as const;
@@ -195,3 +196,14 @@ export const QC = {
   picking: "quick-chat:picking",
   command: "quick-chat:command",
 } as const;
+
+/** What Settings and the tray read of Quick Chat (`state.features["quick-chat"]`). */
+export type QuickChatState = { shortcut: ShortcutId; accelerator: string | null; registered: boolean; taken: boolean; wayland: boolean };
+
+declare module "./ipc.ts" {
+  interface Invokes {
+    /** Settings › Quick Chat: the global shortcut. */
+    "quickChat.setShortcut": (id: ShortcutId) => Result<true>;
+    "quickChat.open": () => void;
+  }
+}

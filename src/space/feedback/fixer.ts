@@ -1,6 +1,7 @@
-import { FIXER_NAME } from "../agents/builtin.ts";
+import { FIXER_AGENT, FIXER_NAME } from "../agents/builtin.ts";
+import { type TurnStart, startTurn, turnAnswer } from "../agents/turn.ts";
 import type { RunRegistry } from "../agents/runs.ts";
-import { decode, decodeValue, lenient, nullable, object, string } from "../decode.ts";
+import { decodeValue, lenient, nullable, object, string } from "../decode.ts";
 import { finalText } from "./prompt.ts";
 import type { FixerPort, RunEnd } from "./service.ts";
 import type { ModelChoice } from "./types.ts";
@@ -27,36 +28,21 @@ export function fixerModels(agents: readonly { id: string; modelOptions?: readon
   return fixer?.modelOptions?.filter((o) => !o.unavailable).map(({ value, runtime, tier, model }) => ({ value, runtime, tier, model }));
 }
 
-/** An error answer's message, when it has one. */
-const errorAnswer = object({ error: lenient(string) });
 /** A peer's run, polled for its end: a field of another shape reads as not there. */
 const runAnswer = object({ run: lenient(object({ status: lenient(string), error: lenient(nullable(string)) })) });
 
 type PeerRequest = (path: string, init?: RequestInit & { headers?: Record<string, string> }) => Promise<Response>;
 
-/** Start a turn through a chat route's answer: its `x-run-id`, the stream itself let go (the run goes on). */
-async function runIdOf(res: Response): Promise<string> {
-  const id = res.headers.get("x-run-id");
-  if (!res.ok || !id) {
-    const text = await res.text().catch(() => "");
-    let msg = text;
-    try {
-      msg = decode(text, errorAnswer, "chat answer").error ?? text;
-    } catch { /* plain text */ }
-    throw new Error(msg.slice(0, 300) || `HTTP ${res.status}`);
-  }
-  await res.body?.cancel().catch(() => {});
-  return id;
+/** A started turn's run id; a refusal is thrown with its reason. */
+function runIdOf(turn: TurnStart): string {
+  if (!turn.started) throw new Error(turn.reason.slice(0, 300) || `HTTP ${turn.status}`);
+  return turn.runId;
 }
 
 export function localFixer(chat: ChatHandler, runs: RunRegistry): Pick<FixerPort, "start" | "wait"> {
   return {
     async start(_machine, body) {
-      const req = Object.assign(
-        new Request(`http://space.local/api/agents/${FIXER_ID.app}/${FIXER_ID.agent}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
-        { params: { app: FIXER_ID.app, agent: FIXER_ID.agent } },
-      );
-      return runIdOf(await chat(req));
+      return runIdOf(await startTurn(chat, FIXER_AGENT, body));
     },
     wait(_machine, runId) {
       return new Promise<RunEnd>((resolve) => {
@@ -95,7 +81,7 @@ export function peerFixer(peer: (name: string) => PeerRequest | undefined, opts:
     async start(machine, body) {
       const res = await req(machine)(`${base}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       if (res.status === 404) throw new Error(`${machine} has no Fix Engineer yet (its ai-space is older)`);
-      return runIdOf(res);
+      return runIdOf(await turnAnswer(res));
     },
     async wait(machine, runId) {
       const deadline = Date.now() + (opts.maxMs ?? 4 * 3600_000);

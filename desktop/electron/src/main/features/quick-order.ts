@@ -34,7 +34,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveUrl } from "../../core/url.ts";
 import type { CaptureTarget } from "../../shared/dictation.ts";
-import { isString, type Result } from "../../shared/ipc.ts";
+import { isString } from "../../shared/ipc.ts";
 import {
   canSend,
   fitQuickOrder,
@@ -42,38 +42,28 @@ import {
   MAX_ORDER,
   ORDER_SHORTCUTS,
   orderAccelerator,
-  type OrderShortcutId,
   ordersTarget,
   parseQuickOrderSettings,
   placeQuickOrder,
   QO,
   QUICK_ORDER,
   type QuickOrderSettings,
+  type QuickOrderState,
   type QuickOrderView,
   sendOrder,
   statusOf,
   statusOfFailure,
 } from "../../shared/quick-order.ts";
 import type { Ctx, Feature } from "../ctx.ts";
+import { devDrive } from "../drive/selftest-hooks.ts";
 import { ShotEditor, type ShotPicture } from "../shot-editor.ts";
 import { postForm } from "../voice-space.ts";
 import { ask, fakeScreen, jpegWithin, openPane, permissions, screenImage } from "../voice-system.ts";
 
-declare module "../../shared/ipc.ts" {
-  interface Invokes {
-    /** Settings › Quick Order: the global shortcut. */
-    "quickOrder.setShortcut": (id: OrderShortcutId) => Result<true>;
-    "quickOrder.open": () => void;
-  }
-}
-
-/** What Settings and the tray read of Quick Order (`state.features["quick-order"]`). */
-export type QuickOrderState = { shortcut: OrderShortcutId; accelerator: string | null; registered: boolean; taken: boolean; wayland: boolean };
-
 const NAME = "quick-order";
 const PARTITION = "quick-order";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const drive = process.env.AI_SPACE_DEV_DRIVE === "1";
+const drive = devDrive();
 const argValue = (n: string) => process.argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
 
 export const quickOrderFeature: Feature = {

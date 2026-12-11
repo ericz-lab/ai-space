@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Manifest } from "../scheduler/manifest.ts";
 import { CaddyBackend, type Runner } from "./caddy.ts";
 import { CADDYFILE_HEADER, renderCaddyfile } from "./caddyfile.ts";
-import { loadRouterConfig } from "./config.ts";
+import { loadRouterConfig, panelOrigin } from "./config.ts";
 import { Router } from "./router.ts";
 import { createDirectProbeRoutes, directOriginRule } from "./direct.ts";
 import { directOrigin, hostStatus, routableHost, routeTable } from "./table.ts";
@@ -15,6 +15,11 @@ const mf = (app: string, extra: Partial<Manifest> = {}): Manifest => ({ app, dir
 const svc = (port: number) => ({ command: "bun run", port });
 
 describe("loadRouterConfig", () => {
+  test("panelOrigin: the panel host as an https origin, empty without one", () => {
+    expect(panelOrigin(loadRouterConfig({ SPACE_PANEL_HOST: "Space.Example.com" }).config)).toBe("https://space.example.com");
+    expect(panelOrigin(loadRouterConfig({}).config)).toBe("");
+  });
+
   test("off by default; caddy needs a domain; values are normalised", () => {
     expect(loadRouterConfig({})).toEqual({ config: { backend: "none", domain: "", port: 8080, panelHost: "", caddyBin: "caddy", fallback: "" }, warnings: [] });
     const on = loadRouterConfig({ SPACE_ROUTER: "caddy", SPACE_DOMAIN: " Example.COM. ", SPACE_ROUTER_PORT: "8081", SPACE_PANEL_HOST: "space.example.com", SPACE_ROUTER_CADDY: "/opt/caddy" });
