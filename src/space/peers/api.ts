@@ -9,6 +9,7 @@ import { EMBED_HEADERS } from "../panel/widgets.ts";
 import { upgradeToChannelSocket } from "../packages/gateway.ts";
 import type { WsData } from "../terminal/service.ts";
 import { bodyFields } from "../decode.ts";
+import { error, json } from "../http.ts";
 
 /**
  * The hub side of peers, shaped as a Bun.serve `routes` table.
@@ -380,12 +381,4 @@ function relayed(res: Response): Response {
     },
   });
   return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

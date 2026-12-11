@@ -35,6 +35,7 @@ import {
   orderUrl,
   sniffImage,
 } from "./types.ts";
+import type { Handler as ChatHandler } from "../http.ts";
 
 /**
  * The orders service (docs/orders.md): stores an order, sorts it into a topic with one model call,
@@ -54,8 +55,6 @@ import {
  */
 
 export const DIRECTOR_ID = `space/${DIRECTOR_AGENT}`;
-
-type ChatHandler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 
 export type OrdersServiceOptions = {
   store: OrdersStore;

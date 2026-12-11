@@ -4,11 +4,11 @@ import type { PackageInstaller } from "./install.ts";
 import { RUNTIME_ACTIONS, RUNTIME_MODES, type PackageRuntime } from "./runtime.ts";
 import type { PackageLifecycle } from "./lifecycle.ts";
 import { bodyFields, fields } from "../decode.ts";
-
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
+import type { Handler } from "../http.ts";
 
 /** Operator-only installation. Trust roots are host configuration, never supplied by an upload. */
 export function createPackageRoutes(opts: { installer: PackageInstaller; token: string; trustedKeys?: string[]; runtime?: PackageRuntime; lifecycle?: PackageLifecycle; activate?: (app: string) => Promise<void> }): Record<string, Record<string, Handler>> {
+  // Response.json without no-store, not http.ts: moving would change these answers' headers.
   const json = (data: unknown, status = 200) => Response.json(data, { status });
   const denied = (req: Request) => !isOperator(req, opts.token);
   let uploads = 0;

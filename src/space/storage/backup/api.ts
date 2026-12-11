@@ -1,6 +1,7 @@
 import type { BackupStore, BackupSummary } from "./store.ts";
 import type { BackupTarget } from "./target.ts";
 import { isOperator } from "../../auth.ts";
+import { error as routeError, json as routeJson, type Handler } from "../../http.ts";
 
 /**
  * HTTP surface for backups, merged into the Space API routes.
@@ -30,7 +31,6 @@ export type BackupApiOptions = {
   now?: () => number;
 };
 
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST", Handler>>>;
 
 export type BackupView = BackupSummary & {
@@ -94,10 +94,6 @@ export function createBackupRoutes(opts: BackupApiOptions): Routes {
   };
 }
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body, null, 2), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
-}
+// These routes answer pretty-printed JSON, as they always have: people read them with curl.
+const json = (body: unknown, status = 200) => routeJson(body, { status, pretty: true });
+const error = (status: number, message: string) => routeError(status, message, { pretty: true });

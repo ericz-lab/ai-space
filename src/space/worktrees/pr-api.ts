@@ -4,6 +4,7 @@ import { type WorktreeApiOptions, mine } from "./api.ts";
 import type { WorktreePrs } from "./pr-service.ts";
 import { WorktreeError } from "./service.ts";
 import type { Worktree } from "./store.ts";
+import { error, json, type Handler } from "../http.ts";
 
 /**
  * The routes of a worktree's pull request (docs/worktrees.md#pull-requests), under the gate's `self`
@@ -15,8 +16,6 @@ import type { Worktree } from "./store.ts";
  * A run token reaches the worktrees of its own topic or delegation and may refresh; sending into a
  * topic is the person's (a turn would be writing to itself).
  */
-
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 
 export type WorktreePrApiOptions = Omit<WorktreeApiOptions, "service"> & {
   prs: WorktreePrs;
@@ -61,12 +60,4 @@ export function createWorktreePrRoutes(opts: WorktreePrApiOptions): Record<strin
       }, true),
     },
   };
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

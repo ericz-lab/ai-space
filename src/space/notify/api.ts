@@ -6,6 +6,7 @@ import type { NotifyStore } from "./store.ts";
 import { APP_PATTERN, type Delivery, type Notification } from "./types.ts";
 import { OPERATOR, Unauthorized, identify, isOperator } from "../auth.ts";
 import { bodyFields } from "../decode.ts";
+import { error as routeError, json as routeJson, type Handler } from "../http.ts";
 
 /**
  * HTTP surface for notify, shaped as a Bun.serve `routes` table and merged
@@ -51,7 +52,6 @@ export type NotifyApiOptions = {
   heartbeatMs?: number;
 };
 
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST", Handler>>>;
 
 export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
@@ -385,13 +385,6 @@ function replyView(r: InboxReply) {
   return { ...r, at: new Date(r.at).toISOString() };
 }
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body, null, 2), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
-  });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
-}
+// These routes answer pretty-printed JSON, as they always have: people read them with curl.
+const json = (body: unknown, status = 200) => routeJson(body, { status, pretty: true });
+const error = (status: number, message: string) => routeError(status, message, { pretty: true });

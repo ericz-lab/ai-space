@@ -5,6 +5,7 @@ import { MAX_SPEAK_CHARS, type SpeechService } from "./service.ts";
 import { SPEECH_WINDOWS, type SpeechWindow } from "./store.ts";
 import { languageHint, MAX_CONTEXT_CHARS, PROVIDER_NAME_PATTERN, SpeechError, speechContext, TAG_PATTERN, VOICE_PATTERN, type SpeechCaller } from "./types.ts";
 import { bodyFields } from "../decode.ts";
+import { error as fail, json } from "../http.ts";
 
 /**
  * HTTP surface of the speech layer (docs/speech.md#contract):
@@ -177,12 +178,4 @@ export function createSpeechRoutes(opts: SpeechApiOptions): Routes {
 function speechFailure(e: unknown): Response {
   if (e instanceof SpeechError) return json({ ok: false, error: e.message, ...(e.call ? { call: e.call } : {}) }, e.status);
   return fail(500, (e as Error).message ?? String(e));
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function fail(status: number, error: string): Response {
-  return json({ ok: false, error }, status);
 }

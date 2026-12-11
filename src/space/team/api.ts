@@ -1,4 +1,5 @@
 import { DIRECTOR_ROLE, MAX_MEMBER_TITLE, MAX_MEMBERS, MAX_SUMMARY, type MemberPatch, ROLE_RE, TEAM_PERMISSIONS, type TeamMember, type TeamPermission, type TeamStore, memberable } from "./store.ts";
+import { error, json, type Handler } from "../http.ts";
 
 /**
  * GET /api/team    { ok, members, options, permissions, agents }: every member, the model values a
@@ -35,8 +36,6 @@ export type TeamApiOptions = {
   /** `null` for the owner; anything else is refused. Absent: everyone is the owner. */
   callerApp?: (req: Request) => Promise<string | null>;
 };
-
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 
 export type TeamChange = { kind: "update"; role: string; patch: MemberPatch } | { kind: "add"; member: Omit<TeamMember, "updatedAt" | "builtin"> } | { kind: "remove"; role: string };
 
@@ -207,12 +206,4 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…`
 
 export function memberView(m: TeamMember) {
   return { role: m.role, title: m.title, i18n: m.i18n, agent: m.agent, summary: m.summary, model: m.model, permission: m.permission, enabled: m.enabled, builtin: m.builtin, updatedAt: new Date(m.updatedAt).toISOString() };
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

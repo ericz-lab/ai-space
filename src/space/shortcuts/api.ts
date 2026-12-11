@@ -1,6 +1,7 @@
 import { type RunInput, ShortcutError, type Shortcuts } from "./service.ts";
 import type { Run } from "./types.ts";
 import { bodyFields } from "../decode.ts";
+import { error, json, type Handler } from "../http.ts";
 
 /**
  * HTTP surface of shortcuts (docs/shortcuts.md#api), the panel's like `/api/voice`: no token, and a
@@ -18,7 +19,6 @@ import { bodyFields } from "../decode.ts";
  *   POST /api/shortcuts/preview            { action, args, timezone } a read action's result, not recorded (live conversion)
  */
 
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 type Routes = Record<string, Partial<Record<"GET" | "POST", Handler>>>;
 
 export function createShortcutRoutes(opts: { shortcuts: Shortcuts }): Routes {
@@ -88,12 +88,4 @@ export function createShortcutRoutes(opts: { shortcuts: Shortcuts }): Routes {
 export function runView(r: Run) {
   const { idempotencyKey: _key, createdAt, endedAt, taskStartedAt: _started, ...rest } = r;
   return { ...rest, createdAt: new Date(createdAt).toISOString(), ...(endedAt !== undefined ? { endedAt: new Date(endedAt).toISOString() } : {}) };
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

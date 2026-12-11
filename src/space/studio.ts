@@ -223,6 +223,7 @@ export async function listSources(d: StudioDeps): Promise<StudioApp[]> {
   return out;
 }
 
+// Response.json without no-store, not http.ts: moving would change these answers' headers.
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 
 export function createStudioRoutes(d: StudioDeps & { token: string }) {
