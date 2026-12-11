@@ -36,7 +36,6 @@ export const HOOK_CODE: Record<HoldKeyId, number> = {
   pause: 0x0e45,
   scrollLock: 0x0046,
 };
-export const HOOK_ESCAPE = 0x0001;
 export const HOOK_V = 0x002f;
 export const HOOK_CTRL = 0x001d;
 export const HOOK_META = 0x0e5b;
@@ -180,9 +179,6 @@ export function toggleAction(busy: "idle" | "asking" | "recording" | "finishing"
       return "none";
   }
 }
-
-/** `ai-space --note`: the same toggle for a spoken note (a Wayland desktop without the portal's shortcuts, or any desktop shortcut). */
-export const noteToggleAction = toggleAction;
 
 // ---------------------------------------------------------------- Windows: AltGr
 

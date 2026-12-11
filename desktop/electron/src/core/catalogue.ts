@@ -278,17 +278,6 @@ export function pageUrl(link: string | undefined, space: string, lang: string): 
   return url && /^https?:\/\//i.test(url) ? url : undefined;
 }
 
-/**
- * The icon and name heading an agent's chat cards (web `cardApp`): the agent's `appIcon` over its
- * app's icon, and the title of its app on the same machine. An app the client has no entry for
- * (the Space's own agents) gets no name.
- */
-export function cardApp(c: Pick<Catalogue, "apps"> | undefined, agent: Pick<Agent, "app" | "peer" | "appIcon">, lang: string): { icon?: string; name?: string } {
-  const app = c?.apps.find((e) => (e.peer ?? "") === (agent.peer ?? "") && (e.ref === agent.app || e.ref === `${agent.peer}/${agent.app}`));
-  const icon = agent.appIcon || app?.icon;
-  return { ...(icon ? { icon } : {}), ...(app ? { name: pickText(app.title, app.i18n, "title", lang) } : {}) };
-}
-
 /** The route base of an agent's chat: local, or forwarded to the peer that owns it. */
 export function agentBase(a: Pick<Agent, "app" | "name" | "peer">): string {
   const prefix = a.peer ? `/api/peers/${escapeSegment(a.peer)}` : "/api";

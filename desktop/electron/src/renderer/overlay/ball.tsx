@@ -9,7 +9,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { isPictureType, offer, sectionAt } from "../../core/floating-ball.ts";
+import { ANGLE, isPictureType, offer, sectionAt } from "../../core/floating-ball.ts";
 import { checkPicture, type DialItem, DIAL_DIAMETER, DIAMETER, HUB_DIAMETER, hubLabel, OPEN_DELAY_MS, onShape, type Point, SECTIONS, type Section } from "../../shared/floating-ball.ts";
 import type { OverlayBridge } from "../../shared/overlay.ts";
 import { spaceImage } from "../shell/bridge.ts";
@@ -35,8 +35,6 @@ const platform = query.get("platform") ?? "darwin";
 const forward = platform !== "linux";
 if (query.get("shot")) document.documentElement.classList.add("shot");
 
-/** Degrees counterclockwise from the right, as core's ANGLE. */
-const ANGLE: Record<Section, number> = { keep: 90, assistant: 0, todo: 270, design: 180 };
 const OUTER = DIAL_DIAMETER / 2;
 const INNER = HUB_DIAMETER / 2;
 const rad = (d: number) => (d * Math.PI) / 180;

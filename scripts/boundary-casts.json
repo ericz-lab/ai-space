@@ -10,8 +10,6 @@
   "desktop/electron/package.ts": 1,
   "desktop/electron/src/core/check.ts": 3,
   "desktop/electron/src/core/first-launch.ts": 2,
-  "desktop/electron/src/core/floating-ball.ts": 1,
-  "desktop/electron/src/core/pet.ts": 1,
   "desktop/electron/src/main/features/desktop-selftest.ts": 1,
   "desktop/electron/src/main/files.ts": 1,
   "desktop/electron/src/main/index.ts": 9,

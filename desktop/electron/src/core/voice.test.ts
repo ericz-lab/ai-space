@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  BYTES_PER_SECOND, FRAME_BYTES, LiveSession, MAX_BACKLOG_BYTES, MAX_SECONDS, PcmFrames, type VoiceFailure, type VoiceIO, VoiceTranscript, appendTranscript, canTranscribe, decodeToHud,
+  BYTES_PER_SECOND, FRAME_BYTES, LiveSession, MAX_BACKLOG_BYTES, MAX_SECONDS, PcmFrames, type VoiceFailure, type VoiceIO, VoiceTranscript, appendTranscript, canTranscribe,
   decodeVoiceEvent, startMessage, tail, tidy, uploadFields, voiceCode, voiceSetting, voiceSpace, wav,
 } from "./voice.ts";
 
@@ -325,14 +325,5 @@ describe("one recording (the Mac's LiveVoice)", () => {
     s.stop();
     s.uploadFailed("503 no speech provider");
     expect(out.failed).toEqual({ kind: "failed", detail: "503 no speech provider" });
-  });
-});
-
-describe("the overlay's messages", () => {
-  test("decoded, anything else dropped", () => {
-    expect(decodeToHud('{"type":"show","kind":"listening","text":"hi","dark":true}')).toEqual({ type: "show", kind: "listening", text: "hi", dark: true });
-    expect(decodeToHud('{"type":"show","kind":"shout","text":"hi"}')).toBeUndefined();
-    expect(decodeToHud('{"type":"quit"}')).toEqual({ type: "quit" });
-    expect(decodeToHud("nope")).toBeUndefined();
   });
 });

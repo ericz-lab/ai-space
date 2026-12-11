@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { decodeCatalogue } from "./catalogue.ts";
 import {
-  CHAT_WIDTH, DIAL_DIAMETER, EMPTY_SLOT, chatOrigin, MARGIN, type Rect, agentFor, agentForApp, decodeFromBall, dialCenter, isOwnDrop, isPictureType, offer,
+  CHAT_WIDTH, DIAL_DIAMETER, EMPTY_SLOT, chatOrigin, MARGIN, type Rect, agentFor, agentForApp, dialCenter, isPictureType, offer,
   origin, refFor, resolveDial, sectionAt, setting, slot, withLead,
 } from "./floating-ball.ts";
 
@@ -159,26 +159,7 @@ describe("a Space's dial", () => {
   });
 });
 
-describe("the two processes", () => {
-  test("lines from the ball are checked", () => {
-    expect(decodeFromBall('{"type":"open","section":"todo","startupId":"x"}')).toEqual({ type: "open", section: "todo", startupId: "x" });
-    expect(decodeFromBall('{"type":"open","section":"elsewhere"}')).toBeUndefined();
-    expect(decodeFromBall('{"type":"drop","file":"/run/user/1000/ai-space-drops/a.png","temporary":true}')).toEqual({ type: "drop", file: "/run/user/1000/ai-space-drops/a.png", temporary: true });
-    expect(decodeFromBall('{"type":"drop","file":"relative.png"}')).toBeUndefined();
-    expect(decodeFromBall('{"type":"moved","origin":{"x":10.4,"y":20.6}}')).toEqual({ type: "moved", origin: { x: 10, y: 21 } });
-    expect(decodeFromBall('{"type":"menu","action":"rm -rf"}')).toBeUndefined();
-    expect(decodeFromBall("not json")).toBeUndefined();
-    expect(decodeFromBall("null")).toBeUndefined();
-  });
-
-  test("only the ball's own temporary files are removed", () => {
-    const folder = "/run/user/1000/ai-space-drops";
-    expect(isOwnDrop(`${folder}/a.png`, folder)).toBe(true);
-    expect(isOwnDrop(`${folder}/../a.png`, folder)).toBe(false);
-    expect(isOwnDrop(`${folder}/x/a.png`, folder)).toBe(false);
-    expect(isOwnDrop("/home/me/a.png", folder)).toBe(false);
-  });
-
+describe("the lead", () => {
   test("the lead goes before the message once", () => {
     expect(withLead("", "Save this to Keep:")).toBe("Save this to Keep:\n");
     expect(withLead("Save this to Keep:\nhello", "Save this to Keep:")).toBe("Save this to Keep:\nhello");

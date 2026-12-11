@@ -425,27 +425,3 @@ export class LiveSession {
     this.io.changed();
   }
 }
-
-// The overlay of `ai-space --dictate`
-
-/** What the app tells the overlay process (src/hud/hud.ts), one JSON line each. */
-export type ToHud = { type: "show"; kind: "listening" | "working" | "note"; text: string; dark?: boolean } | { type: "hide" } | { type: "quit" };
-
-export function decodeToHud(line: string): ToHud | undefined {
-  let v: unknown;
-  try {
-    v = JSON.parse(line);
-  } catch {
-    return undefined;
-  }
-  if (!v || typeof v !== "object") return undefined;
-  const o = v as Record<string, unknown>;
-  if (o.type === "hide" || o.type === "quit") return { type: o.type };
-  if (o.type === "show" && typeof o.text === "string" && (o.kind === "listening" || o.kind === "working" || o.kind === "note")) {
-    return { type: "show", kind: o.kind, text: o.text, ...(typeof o.dark === "boolean" ? { dark: o.dark } : {}) };
-  }
-  return undefined;
-}
-
-/** How long a note (the clipboard, a failure) stays on the overlay. */
-export const NOTE_SECONDS = 4;

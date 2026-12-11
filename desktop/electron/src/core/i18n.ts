@@ -196,5 +196,3 @@ export function detectLang(names: readonly string[]): Lang {
 export function translate(lang: Lang, key: Key, vars: Record<string, string | number> = {}): string {
   return TABLES[lang][key].replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
 }
-
-export const allKeys = () => Object.keys(en) as Key[];

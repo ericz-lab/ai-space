@@ -44,12 +44,6 @@ export function isLoopback(host: string): boolean {
   return parts[0] === "127";
 }
 
-/** A package app's isolated loopback origin (`<app>.localhost`, docs/app-packages.md). */
-export function isLocalhostName(host: string): boolean {
-  const h = host.toLowerCase();
-  return h === "localhost" || h.endsWith(".localhost");
-}
-
 export type UrlError = "empty" | "invalid" | "unsupported-scheme" | "credentials" | "insecure-remote";
 
 export class ConnectionUrlError extends Error {
@@ -106,10 +100,6 @@ export function hostOf(url: string): string {
   return parseUrl(url)?.host ?? "";
 }
 
-export function pathOf(url: string): string {
-  return parseUrl(url)?.path || "/";
-}
-
 /**
  * A reference resolved against a base, for the forms the Space hands out: an absolute URL, a
  * scheme-relative `//host/x`, an absolute path `/x`, or a relative `x` (against the base's directory).
@@ -131,14 +121,6 @@ export function resolveUrl(ref: string, base: string): string | undefined {
 /** One path segment, escaped as the Mac's `SpacePath.escape`: letters, digits and `-._~` stay. */
 export function escapeSegment(s: string): string {
   return encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-}
-
-/** `a=1&b=2`, each value escaped. */
-export function queryString(params: Record<string, string | number | undefined>): string {
-  return Object.entries(params)
-    .filter(([, v]) => v !== undefined)
-    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
-    .join("&");
 }
 
 /** The query of a URL as pairs, decoded; `+` is a space as in a form. */
