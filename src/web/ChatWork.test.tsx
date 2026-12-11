@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import { DelegationResult, DelegationStep, RunSteps } from "./ChatWork.tsx";
 import { LangContext } from "./i18n.ts";
-import { liveWords, personWords } from "./Orders.tsx";
+import { liveWords, personWords } from "./orders-rules.ts";
 
 const view = (over: Partial<DelegationView> = {}): DelegationView => ({
   id: 3, label: "Delegation #3", from: { agent: "space/director", session: "s1" },

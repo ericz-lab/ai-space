@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Home command box's rules (docs/panel.md#omnibox), as the web panel's `src/web/omnibox.ts`:
+/// The Home command box's rules (docs/panel.md#omnibox), as the web panel's `src/space/shortcuts/ranking.ts`:
 /// how well an entry's name fits the query, and whether Return opens the best match or asks
 /// Space Assistant. Keep the two in step.
 enum OmniboxRules {

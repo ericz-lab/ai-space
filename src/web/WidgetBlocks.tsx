@@ -3,7 +3,8 @@ import type { BlockAction, BlockText, Format, GaugeBlock, MetricBlock, ProgressB
 import { relTime } from "./api.ts";
 import { useDirectHref } from "./direct.ts";
 import { LOCALE, type Lang, useLang } from "./i18n.ts";
-import { type Change, copyText, nearestIndex, pagesOf, swipePage } from "./widget-interact.ts";
+import { copyText } from "./widget-interact.ts";
+import { type Change, nearestIndex, pagesOf, swipePage } from "./widget-rules.ts";
 import { rowsThatFit } from "./widget-layout.ts";
 
 // A widget's blocks as a state card (docs/app-spec.md#blocks-a-state-card-instead-of-a-list): the

@@ -3,8 +3,6 @@ import type { WidgetInfo } from "./api.ts";
 // What a widget card does when it is touched (docs/app-spec.md#views-copy-and-actions). The rules
 // that need no browser live in widget-rules.ts; the rest is here.
 
-export { type Change, blockChanges, nearestIndex, pagesOf, swipePage } from "./widget-rules.ts";
-
 // ---------------------------------------------------------------- the chosen view, per widget
 
 const VIEWS_KEY = "panel-widget-views";
