@@ -181,7 +181,8 @@ src/cli/args.ts           the flag parser (declared flags, `--k v`, `--k=v`, `-k
 src/cli/client.ts         url + token resolution (flags, then env, then <workspace>/.env), fetch with timeout,
                           JSON and SSE readers, `ApiError` for exit 1 and `Unreachable` for exit 3
 src/cli/output.ts         tables (widths from the rows, right-aligned numbers), relative times, sizes, tokens, money
-src/cli/common.ts         task lookup (<app>/<name>, bare name, id), schedule text, JSON bodies, confirmations
+src/cli/common.ts         JSON bodies, confirmations, progress lines, the app a command acts as
+src/cli/task-view.ts      task lookup (<app>/<name>, bare name, id), schedule and target text
 src/cli/app.ts            `space app`; verbs in files of their own: app-deploy.ts (deploy), app-new.ts (new),
                           app-studio.ts (create, build), app-catalog.ts (catalog, install, upgrade),
                           app-package.ts (pack, inspect-package, release, keygen, packages, open, rollback, remove-package)

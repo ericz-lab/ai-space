@@ -1,6 +1,7 @@
 import { openStorage } from "../space/config.ts";
 import { parseArgs, need, noMore } from "./args.ts";
-import { type TaskView, confirm, listTasks, progress, scheduleText, taskRef } from "./common.ts";
+import { confirm, progress } from "./common.ts";
+import { type TaskView, listTasks, scheduleText, taskRef } from "./task-view.ts";
 import { deployVerb } from "./app-deploy.ts";
 import { newApp } from "./app-new.ts";
 import { buildVerb, createVerb } from "./app-studio.ts";

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { everyText, iso, scheduleText, targetText } from "./common.ts";
+import { everyText, iso, scheduleText, targetText } from "./task-view.ts";
 
 // The pure text helpers every task verb prints with, over every kind they know. What the verbs do
 // with them (lookup, questions, bodies) is in the golden transcripts of task.test.ts and app.test.ts.

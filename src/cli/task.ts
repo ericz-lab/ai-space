@@ -1,5 +1,6 @@
 import { need, noMore, parseArgs, parseCount, parseDuration } from "./args.ts";
-import { type RunView, type TaskView, confirm, iso, listTasks, readBody, resolveTask, scheduleText, targetText, taskRef } from "./common.ts";
+import { confirm, readBody } from "./common.ts";
+import { type RunView, type TaskView, iso, listTasks, resolveTask, scheduleText, targetText, taskRef } from "./task-view.ts";
 import { ago, duration, until, when } from "./output.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";
 

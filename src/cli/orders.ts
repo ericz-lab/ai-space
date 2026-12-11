@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 import { need, noMore, parseArgs, parseDuration } from "./args.ts";
-import { confirm, scheduleText } from "./common.ts";
+import { confirm } from "./common.ts";
+import { scheduleText } from "./task-view.ts";
 import { fromIssueCmd, issuesCmd } from "./orders-issues.ts";
 import { giveCmd, goalCmd } from "./orders-goal.ts";
 import { until, when } from "./output.ts";
