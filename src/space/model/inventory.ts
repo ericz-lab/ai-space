@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { isOperator } from "../auth.ts";
+import { ENV_FILE, SETUP_HEADER, editEnvFile, setEnvText } from "../env-file.ts";
 import { writeFileAtomic } from "../host-fs.ts";
 import { RUNTIMES_FILE, parseRuntimesYaml } from "../runtimes/config.ts";
 import { addMagpieRuntimeText, addRuntimeText, setTierPinsText } from "../runtimes/edit.ts";
@@ -327,11 +328,7 @@ export function createInventoryRoutes(opts: InventoryOptions) {
     }
     if (Object.keys(next.envUpdates).length) {
       // The caller key is not a secret (magpie needs none from loopback); it names ai-space in magpie's usage.
-      // Loaded here, not at the top: setup.ts imports this file for the same runtimes.yaml edit.
-      const { updateEnvText } = await import("../setup.ts");
-      const envFile = join(opts.home, ".env");
-      const ef = Bun.file(envFile);
-      await writeFileAtomic(envFile, updateEnvText((await ef.exists()) ? await ef.text() : "", next.envUpdates), { mode: 0o600 });
+      editEnvFile(join(opts.home, ENV_FILE), (text) => setEnvText(text, next.envUpdates, { header: SETUP_HEADER, uncomment: true }), { create: true, mode: 0o600 });
     }
     await writeFileAtomic(file, next.text);
     return json({ ok: true, runtime: next.name, kind: view.adds, restart: true });

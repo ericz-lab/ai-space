@@ -377,7 +377,7 @@ The built-in model gateway (docs/model-gateway.md), between the model providers 
 - `service.ts` (`ModelGateway`: candidate order, failover before the first byte, rests)
 - `api.ts` (`/api/model-gateway/v1/*`, loopback and issued tokens only)
 - `settings.ts` (Settings → Gateway's operator routes: providers, keys, the model lists, the test, groups, tiers, runtimes; hot reload)
-- `edit.ts` (comment-keeping edits of `gateway.yaml` and the page's keys in `.env`)
+- `edit.ts` (comment-keeping edits of `gateway.yaml`; where the page's keys go in `.env`, written through `src/space/env-file.ts`)
 - `vendors.ts` (each vendor's documented model list, its fallback ids, the test request, key redaction)
 - `kinds.ts` (model kinds text/asr/tts/image, the vendors' documented ids and voices, what a preset lacks, the OpenAI-style bases offered)
 - `speech-edit.ts` (the Speech group's comment-keeping edit of `providers.yaml`)
@@ -782,6 +782,10 @@ The workspace `.env` and the environment read into one `Config` (`loadConfig`), 
 ### src/space/defaults.ts
 
 The apps a space comes with (`SPACE_DEFAULT_APPS`: cloned by `init`, their installers run by `install-defaults` once ai-space is up), what `init` writes into a new workspace's `.env` (`newWorkspaceEnv`: no default apps, the package gateway's port; docs/install.md#a-new-workspace) and the per-machine `SPACE_APP_URL_<NAME>` override of a manifest's `url`.
+
+### src/space/env-file.ts
+
+The workspace `.env`, read and changed in one place: `parseEnvText` (what `workspace.ts` loads and `space service info` reads the port from), `quoteEnvValue`, `mask`/`isSecretKey` for showing values, the line edits (`setEnvText`, with `space setup`'s uncommenting or a block of its own under a header as options, `removeEnvText`, `commentEnvText`, `renameEnvKeysText`) under one key grammar, and `editEnvFile`, the atomic rewrite every writer goes through (`space setup`, Settings → Gateway's keys, adding magpie, a peer's rename, migration and adoption), which keeps the file's mode (600 for a new one). Its tests pin what each edit does to a file.
 
 ### src/space/free-port.ts
 
