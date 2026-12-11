@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { getJson, peerApi } from "./api.ts";
+import { getJson, peerApi } from "../api.ts";
 import { DesktopPlayer, type PlayerInfo } from "./desktop-player.ts";
 import { type DeskStatus, type Machine, type Prefs, type Quality, RECONNECT_DELAYS_MS, type SourceRef, isMacViewer, loadPrefs, machineState, mergeRecent, offersMetaAsCtrl, reconnects, savePrefs, sessionBody, sourceReasonKey } from "./desktop-rules.ts";
 import { DesktopHome, DesktopSession, type MachineView, type Overlay } from "./DesktopViews.tsx";
-import { useLang } from "./i18n.ts";
-import { pollWhileVisible } from "./poll.ts";
-import { browserStorage } from "./storage.ts";
-import { Window } from "./Window.tsx";
+import { useLang } from "../i18n.ts";
+import { pollWhileVisible } from "../poll.ts";
+import { browserStorage } from "../storage.ts";
+import { Window } from "../Window.tsx";
 
 // Desktop window (a floating panel): another machine's screen, or this one's (docs/desktop.md#the-viewer).
 // - Home: a card per machine (this one first) saying whether it can be used and why not, and the

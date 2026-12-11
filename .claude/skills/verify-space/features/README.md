@@ -46,7 +46,7 @@ Surfaces seen while writing these cards, with their main file, for a later pass:
 - Shortcuts window: `src/web/Shortcuts.tsx`.
 - Inbox: `src/web/Inbox.tsx` (`#inbox`).
 - Terminal: `src/web/Terminal.tsx`, `src/web/TerminalKeyRow.tsx` (`#terminal`; off unless `SPACE_TERMINAL_ENABLED=1`).
-- Remote desktop viewer: `src/web/Desktop.tsx` (`#desktop`).
+- Remote desktop viewer: `src/web/remote-desktop/Desktop.tsx` (`#desktop`).
 - Settings → General, Appearance, Automation (tasks, events), Usage, Status, Packages, Account: `src/web/App.tsx`, `src/web/ThemeSettings.tsx`, `src/web/Tasks.tsx`, `src/web/Events.tsx`, `src/web/Activity.tsx`, `src/web/SettingsStatus.tsx`, `src/web/Packages.tsx`, `src/web/Auth.tsx`.
 - Fix this (随手改) button on app pages and its settings: `src/web/feedback-widget/`, `src/web/FeedbackSettings.tsx`, `src/space/feedback/`.
 - Sign-in (built-in auth): `src/web/Auth.tsx`, `docs/auth.md`.

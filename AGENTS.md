@@ -95,6 +95,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/web/pages/` - W-Pages' view and its kinds' viewers; docs/pages.md
 - `src/web/pets/` - the desk pet's sprite build
 - `src/web/public/` - PWA shell, icons, backdrops
+- `src/web/remote-desktop/` - the Remote Desktop window; docs/desktop.md
 - `src/web/ui-kit/` - Space Tiles stylesheet; docs/ui-kit.md
 
 ## Commit Format

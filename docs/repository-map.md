@@ -924,11 +924,7 @@ The web UI, bundled by Bun's HTML import:
 - `ChangesParts.tsx` (what a worktree's Changes and the Develop page's Changes tab draw alike: a file's hunks with line numbers and comments, the comment box, a comment's card; each passes its own data and requests) with `changes-rules.ts` (their rules without React: selection, the range sent, where a comment is drawn)
 - `orders-rules.ts` (the Orders window's rules without React, some of them Develop's too: grouping, unread, search, row lines, the lead's runtime, the commands, the board's cards, what opens first)
 - `run-options.ts` (the run options Orders and Develop share and their names: `EFFORTS`, `EFFORT_KEY`, `PERM_KEY`)
-- `Desktop.tsx` (the Remote Desktop window: another machine's screen; its data, requests and player) with `DesktopViews.tsx` (what it draws, props only: the home's machine cards and recent sessions, a session's stage, toolbar, menus and cards)
-- `desktop-icons.tsx` (its line icons and the systems' glyphs)
-- `desktop-rules.ts` (its rules without the DOM: a machine's state, end reasons, the recent list, the ⌘ mapping, the picture's size, the choices kept per machine)
-- `desktop-player.ts` (WebCodecs or pictures to a canvas, input, acknowledgements)
-- `desktop-preview.tsx` with `desktop-preview-client.tsx` and `desktop-preview-fixtures.ts` (local visual review with fixed data, `bun run preview:desktop`)
+- `remote-desktop/` (the Remote Desktop window, its own section below)
 - `develop/` (the Develop page, its own section below)
 - `Terminal.tsx` (terminal panel: xterm.js over the terminal routes) with `TerminalKeyRow.tsx` and `terminal-keys.ts` (the key row on a phone and its table, kept the same as the iPhone and Android clients')
 - `Auth.tsx` (built-in sign-in card, the signed-out watch, the settings' account rows)
@@ -981,6 +977,16 @@ The Orders window, an agent command desk (docs/orders.md); the launcher opens `O
 - `OrdersRace.tsx` (a topic's race: a row per racer, the racers' Changes, the files side by side, Pick) with `race-rules.ts` (its rules without React)
 - `orders-schedule.ts` (a schedule's presets, zones and words)
 - `orders-goal.ts` (a goal's view, draft and a round's words read back)
+
+### src/web/remote-desktop/
+
+The Remote Desktop window: another machine's screen in the panel (docs/desktop.md; its server side is `src/space/desktop/`). Named apart from the desktop client (`desktop/electron/`), which hosts the whole panel; the launcher opens `Desktop.tsx` from `App.tsx`.
+
+- `Desktop.tsx` (the Remote Desktop window: another machine's screen; its data, requests and player) with `DesktopViews.tsx` (what it draws, props only: the home's machine cards and recent sessions, a session's stage, toolbar, menus and cards)
+- `desktop-icons.tsx` (its line icons and the systems' glyphs)
+- `desktop-rules.ts` (its rules without the DOM: a machine's state, end reasons, the recent list, the ⌘ mapping, the picture's size, the choices kept per machine)
+- `desktop-player.ts` (WebCodecs or pictures to a canvas, input, acknowledgements)
+- `desktop-preview.tsx` with `desktop-preview-client.tsx` and `desktop-preview-fixtures.ts` (local visual review with fixed data, `bun run preview:desktop`)
 
 ### src/web/develop/
 

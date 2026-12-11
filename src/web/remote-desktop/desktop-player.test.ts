@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { KIND_VIDEO, encodeFrame } from "../space/desktop/protocol.ts";
+import { KIND_VIDEO, encodeFrame } from "../../space/desktop/protocol.ts";
 import { DesktopPlayer, type PlayerInfo } from "./desktop-player.ts";
 
 // Closing a player cancels its animation frame; Bun has none.

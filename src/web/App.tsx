@@ -10,7 +10,7 @@ import Pet, { BUILTIN, DEFAULT_PET } from "./Pet.tsx";
 import { agentRing, useSpaceMood } from "./space-mood.ts";
 import Tasks from "./Tasks.tsx";
 import Terminal from "./Terminal.tsx";
-import Desktop from "./Desktop.tsx";
+import Desktop from "./remote-desktop/Desktop.tsx";
 import Inbox from "./Inbox.tsx";
 import Orders from "./orders/Orders.tsx";
 import Pages from "./Pages.tsx";

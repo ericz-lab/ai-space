@@ -1,4 +1,4 @@
-import { KIND_PICTURE, KIND_VIDEO, type HostMessage, type Quality, Reassembler, type SourceRef, type ViewerMessage, codecFromAnnexB, decodeFrame } from "../space/desktop/protocol.ts";
+import { KIND_PICTURE, KIND_VIDEO, type HostMessage, type Quality, Reassembler, type SourceRef, type ViewerMessage, codecFromAnnexB, decodeFrame } from "../../space/desktop/protocol.ts";
 import { type CursorShape, clipText, cursorBox, mapKeyCode } from "./desktop-rules.ts";
 
 /**

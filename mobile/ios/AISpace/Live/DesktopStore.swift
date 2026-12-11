@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Space's Remote Desktop on this phone (docs/desktop.md#the-viewer, src/web/Desktop.tsx):
+/// The Space's Remote Desktop on this phone (docs/desktop.md#the-viewer, src/web/remote-desktop/Desktop.tsx):
 /// the machines and what each can do, the recent sessions of all of them, and one session at a time.
 ///
 /// - Opening is the terminal's two requests: POST for a one-time ticket (the Space's origin, the

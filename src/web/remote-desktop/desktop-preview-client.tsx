@@ -3,9 +3,9 @@ import { createRoot } from "react-dom/client";
 import { DEFAULT_PREFS, type Prefs } from "./desktop-rules.ts";
 import { DesktopHome, DesktopSession, type MenuName, type Overlay } from "./DesktopViews.tsx";
 import { EMPTY_MACHINES, HERE_MACHINES, HERE_STATUSES, MAC_SESSION_INFO, MAC_VIEW, SESSION_INFO, SOURCES, drawFakeDesktop, recentRows, views } from "./desktop-preview-fixtures.ts";
-import { LangContext, type Lang, translate } from "./i18n.ts";
+import { LangContext, type Lang, translate } from "../i18n.ts";
 import type { PreviewState } from "./desktop-preview.tsx";
-import { Window } from "./Window.tsx";
+import { Window } from "../Window.tsx";
 
 // The Desktop preview's script (bundled by desktop-preview.tsx): the real home and session
 // components over fixtures, in the state the address names. They respond: menus open, choices

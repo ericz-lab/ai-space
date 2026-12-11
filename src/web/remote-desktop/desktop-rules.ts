@@ -1,5 +1,5 @@
-import type { Quality, SourceDisplay, SourceRef, SourceWindow } from "../space/desktop/protocol.ts";
-import type { Key } from "./messages.ts";
+import type { Quality, SourceDisplay, SourceRef, SourceWindow } from "../../space/desktop/protocol.ts";
+import type { Key } from "../messages.ts";
 
 /**
  * The Desktop window's rules that need no DOM (docs/desktop.md#the-viewer): what a machine's card

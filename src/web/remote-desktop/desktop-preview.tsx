@@ -99,7 +99,7 @@ if (import.meta.main) {
     hostname: "127.0.0.1",
     port: Number(process.env.DESKTOP_PREVIEW_PORT ?? 18938),
     routes: {
-      "/styles.css": () => new Response(Bun.file(join(import.meta.dir, "styles.css")), { headers: { "cache-control": "no-store" } }),
+      "/styles.css": () => new Response(Bun.file(join(import.meta.dir, "..", "styles.css")), { headers: { "cache-control": "no-store" } }),
       "/preview.js": () => new Response(js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" } }),
     },
     fetch(request) {

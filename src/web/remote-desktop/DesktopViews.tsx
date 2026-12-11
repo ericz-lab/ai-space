@@ -1,6 +1,6 @@
 import { type CSSProperties, Fragment, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useCopied } from "./clipboard.ts";
-import { fmtDuration, relTime } from "./format.ts";
+import { useCopied } from "../clipboard.ts";
+import { fmtDuration, relTime } from "../format.ts";
 import { Icon, type IconName, OsGlyph } from "./desktop-icons.tsx";
 import type { PlayerInfo } from "./desktop-player.ts";
 import {
@@ -34,8 +34,8 @@ import {
   stateTone,
   whereKey,
 } from "./desktop-rules.ts";
-import { type Key, useLang } from "./i18n.ts";
-import { EmptyState, Loading, Notice, Spinner } from "./States.tsx";
+import { type Key, useLang } from "../i18n.ts";
+import { EmptyState, Loading, Notice, Spinner } from "../States.tsx";
 
 // The Desktop window's drawing, driven by props only (Desktop.tsx owns the data, the sockets and the
 // player; desktop-preview.tsx feeds the same components fixtures): the home with the machine cards
