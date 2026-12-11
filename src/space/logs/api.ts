@@ -1,5 +1,5 @@
 import { APP_RE, type LogsProcess, type LogsRequest, spawnLogs } from "./logs.ts";
-import { isOperator } from "../auth.ts";
+import { isOperator } from "../auth/caller.ts";
 import type { Handler } from "../http.ts";
 import { SPACE_APP } from "../space-app.ts";
 

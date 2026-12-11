@@ -1,5 +1,5 @@
 import type { Server } from "bun";
-import { bearer, isOperator } from "../auth.ts";
+import { bearer, isOperator } from "../auth/caller.ts";
 import { parseHeaders } from "../peers/config.ts";
 import { peerRouteOf } from "../peers/scopes.ts";
 import type { WsAttachment, WsData } from "../terminal/service.ts";

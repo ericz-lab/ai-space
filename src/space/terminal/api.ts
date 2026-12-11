@@ -1,7 +1,7 @@
 import type { Server, WebSocketHandler } from "bun";
 import type { PeerHub } from "../peers/hub.ts";
 import { type TerminalService, TooManySessions, type WsAttachment, type WsData } from "./service.ts";
-import { sameOrigin } from "../auth.ts";
+import { sameOrigin } from "../auth/caller.ts";
 import { bodyFields } from "../decode.ts";
 import { error, json } from "../http.ts";
 

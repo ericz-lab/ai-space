@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import { bearer, isOperator, tokenEquals } from "../auth.ts";
+import { bearer, isOperator, tokenEquals } from "../auth/caller.ts";
 import { writeFileAtomic } from "../host-fs.ts";
 import { addGatewayRuntimeText } from "../runtimes/edit.ts";
 import { editEnvFile, removeEnvText, setEnvText } from "../env-file.ts";

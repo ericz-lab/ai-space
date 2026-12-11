@@ -1,4 +1,4 @@
-import { bearer } from "../auth.ts";
+import { bearer } from "../auth/caller.ts";
 import { bodyFields } from "../decode.ts";
 import type { WorktreeCaller } from "./api.ts";
 import { type CommentService, commentView } from "./comments.ts";

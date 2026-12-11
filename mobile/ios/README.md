@@ -155,7 +155,7 @@ A debug build reads launch switches from its environment, so screens can be reac
 
 ## Authentication
 
-What the real access path is (docs/ingress.md, docs/router.md, docs/cloudflare.md, docs/panel.md#trust-boundary, `src/space/auth.ts`):
+What the real access path is (docs/ingress.md, docs/router.md, docs/cloudflare.md, docs/panel.md#trust-boundary, `src/space/auth/caller.ts`):
 
 - ai-space binds loopback. The outside reaches it through a Cloudflare Tunnel, and **Cloudflare Access is the login**: one Access application on the panel's hostname and one on `*.<domain>` for the apps, each with a 24 hour session, allowing the owner's e-mail.
 - The panel's routes carry no token. They trust whoever passed the access layer, and refuse a write only when it comes from another site's page (`guardBrowserWrites`). The operator token (`SPACE_API_TOKEN`) is for machine-side routes and must never be in a client. There is no mobile login, refresh or per-device revocation in ai-space itself.

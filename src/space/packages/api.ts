@@ -1,4 +1,4 @@
-import { isOperator } from "../auth.ts";
+import { isOperator } from "../auth/caller.ts";
 import { DEFAULT_ARCHIVE_LIMIT } from "./archive.ts";
 import type { PackageInstaller } from "./install.ts";
 import { RUNTIME_ACTIONS, RUNTIME_MODES, type PackageRuntime } from "./runtime.ts";

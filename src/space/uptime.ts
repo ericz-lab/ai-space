@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { identify } from "./auth.ts";
+import { identify } from "./auth/caller.ts";
 
 /**
  * How long this Space has run, across restarts (docs/usage.md#uptime). Each start of the service

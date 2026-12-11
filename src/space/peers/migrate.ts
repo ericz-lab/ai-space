@@ -1,4 +1,4 @@
-import { isOperator } from "../auth.ts";
+import { isOperator } from "../auth/caller.ts";
 import { bodyFields, boolean, lenient, object, string, unknown } from "../decode.ts";
 import { commentEnvText, editEnvFile, mask } from "../env-file.ts";
 import { type Connection, type Connections, connectionUrl } from "../packages/connections.ts";

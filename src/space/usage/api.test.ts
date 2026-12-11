@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { guardBrowserWrites } from "../auth.ts";
+import { guardBrowserWrites } from "../auth/caller.ts";
 import { createUsageRoutes } from "./api.ts";
 import { UsageService } from "./service.ts";
 import { UsageStore } from "./store.ts";

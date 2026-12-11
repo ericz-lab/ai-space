@@ -1,7 +1,7 @@
 import { parseBackend, parseName } from "./spec.ts";
 import type { StorageService } from "./storage.ts";
 import { databaseEnvName } from "./types.ts";
-import { isOperator } from "../auth.ts";
+import { isOperator } from "../auth/caller.ts";
 import { bodyFields } from "../decode.ts";
 import type { Handler } from "../http.ts";
 

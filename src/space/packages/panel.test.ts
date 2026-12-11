@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { guardBrowserWrites, personsClient } from "../auth.ts";
-import { localViewer } from "../hosts.ts";
+import { guardBrowserWrites, personsClient } from "../auth/caller.ts";
+import { localViewer } from "../auth/hosts.ts";
 import { terminalWebSocket } from "../terminal/api.ts";
 import { workspacePaths } from "../workspace.ts";
 import { Connections } from "./connections.ts";

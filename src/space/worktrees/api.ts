@@ -1,4 +1,4 @@
-import { bearer } from "../auth.ts";
+import { bearer } from "../auth/caller.ts";
 import { bodyFields } from "../decode.ts";
 import type { Worktree } from "./store.ts";
 import { type WorktreeBinding, WorktreeError, type WorktreeService } from "./service.ts";

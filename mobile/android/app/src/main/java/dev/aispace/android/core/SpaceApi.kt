@@ -164,7 +164,7 @@ class SpaceApi(
         userAgent?.let { b.header("User-Agent", it) }
         if (json != null) {
             // A write names the origin it comes from, as the panel's page does: the routes that
-            // change the Space (src/space/auth.ts `sameOrigin`) take a write from the Space's own origin only.
+            // change the Space (src/space/auth/caller.ts `sameOrigin`) take a write from the Space's own origin only.
             ConnectionRules.originHeader(target)?.let { b.header("Origin", it) }
             b.method(method, json.toString().toByteArray(StandardCharsets.UTF_8).toRequestBody(jsonType))
         } else {

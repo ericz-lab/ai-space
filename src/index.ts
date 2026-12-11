@@ -83,8 +83,8 @@ import { PackageLifecycle } from "./space/packages/lifecycle.ts";
 import { createPackagePanelRoutes } from "./space/packages/panel.ts";
 import { type Config, SHARED_SKILLS, backupTaskDefaults, openBackups, openStorage } from "./space/config.ts";
 import { run } from "./cli/main.ts";
-import { bearer, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth.ts";
-import { guardHosts, hostRules, localViewer } from "./space/hosts.ts";
+import { bearer, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth/caller.ts";
+import { guardHosts, hostRules, localViewer } from "./space/auth/hosts.ts";
 import { createMeshRoutes } from "./space/mesh/api.ts";
 import { MeshListener, type MeshRoutes } from "./space/mesh/listener.ts";
 import { MeshReader } from "./space/mesh/status.ts";
@@ -1259,10 +1259,10 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     },
   );
 
-  // Panel routes carry no token: a write from another site's page is refused (src/space/auth.ts).
+  // Panel routes carry no token: a write from another site's page is refused (src/space/auth/caller.ts).
   // Under SPACE_AUTH=builtin each route also needs the caller its policy names (src/space/auth/gate.ts).
   // Each module types its own table; the merged one is a plain record, hence the cast.
-  // A name this space does not know, without a credential, is refused (DNS rebinding; src/space/hosts.ts).
+  // A name this space does not know, without a credential, is refused (DNS rebinding; src/space/auth/hosts.ts).
   const served = guardHosts(guardBrowserWrites(gateRoutes(routes, policies, { mode: config.auth, auth, operatorToken: config.apiToken, isAppCredential: async (t) => Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)) })), policies, {
     rules: hostRules({ panelHost: config.router.panelHost, domain: config.router.domain, allowed: config.allowedHosts, ...(config.router.direct ? { direct: config.router.direct.domain } : {}) }),
     hasCredential: async (req) => {

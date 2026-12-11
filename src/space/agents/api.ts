@@ -1,5 +1,5 @@
 import { chatBody, parseChatImages } from "./images.ts";
-import { bearer, tokenEquals } from "../auth.ts";
+import { bearer, tokenEquals } from "../auth/caller.ts";
 import { intents } from "../shortcuts/resolve.ts";
 import type { Action } from "../shortcuts/types.ts";
 import { matchAgentIntents, parseAgentIntent, type AgentIntentView } from "../shortcuts/agent-intents.ts";

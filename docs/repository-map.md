@@ -252,12 +252,14 @@ Chat with agents:
 
 ### src/space/auth/
 
-- built-in sign-in under `SPACE_AUTH=builtin` (docs/auth.md): `index.ts` (what the rest of ai-space imports)
+- who may call the Space API, and the built-in sign-in under `SPACE_AUTH=builtin` (docs/auth.md): `index.ts` (what the rest of ai-space imports of the sign-in)
 - `store.ts` (bun:sqlite: `auth_owner`, `auth_sessions` by token hash)
 - `service.ts` (Argon2id password, init/reset/change, sessions, failed sign-in limits)
 - `gate.ts` (route policies `public`/`self`/`app`/`app-read`/`owner`, `composeRoutes`, `gateRoutes`, the session cookie, device credentials as the owner)
 - `api.ts` (`/api/auth/*`)
 - `operator-token.ts` (`run/operator-token` when no `SPACE_API_TOKEN` is set)
+- `caller.ts` (who may call the Space API, in either mode: bearer parsing, constant-time token comparison, `isOperator`, `identify` (operator, the owner's session marked by the gate, or the app behind its `SPACE_APP_TOKEN`), `sameOrigin`, and `guardBrowserWrites`, which refuses a tokenless write from another site's page across the whole route table (docs/panel.md#trust-boundary); every API module checks tokens through it and imports it directly)
+- `hosts.ts` (which `Host` names the Space API answers (IPs, localhost, `SPACE_PANEL_HOST`, `SPACE_DOMAIN`, `SPACE_ALLOWED_HOSTS`): a request for any other name without a credential is a 421, against DNS rebinding (docs/auth.md#host-names))
 - `passphrase.ts` (`PassphraseGate`, the constant-time passphrase check with its lockout, and `TicketBook`, the one-time socket tickets: one definition for the terminal and the desktop, each with its own numbers) with `passphrase.test.ts`.
 
 The panel's side is `src/web/Auth.tsx`; the CLI's is `src/cli/auth.ts`.
@@ -775,12 +777,6 @@ The git worktree of a piece of work, made and recorded by the platform (docs/wor
 
 What the Space is doing right now (tasks, model calls, agent turns, terminals, package operations), so an update can wait for a quiet moment instead of cutting the work off: `GET /api/space/activity`, the owner's only.
 
-### src/space/auth.ts
-
-Who may call the Space API: bearer parsing, constant-time token comparison, `isOperator`, `identify` (operator, the owner's session marked by the gate, or the app behind its `SPACE_APP_TOKEN`), `sameOrigin`, and `guardBrowserWrites`, which refuses a tokenless write from another site's page across the whole route table (docs/panel.md#trust-boundary).
-
-Every API module checks tokens through it.
-
 ### src/space/cloudflare.ts
 
 The Cloudflare objects a space needs (tunnel, ingress, DNS, Access, R2 bucket, peer service token) and the `cf` CLI commands that create them, in order; `setup` prints them.
@@ -810,10 +806,6 @@ File operations whose guarantees differ by host: moving a staged directory to a 
 ### src/space/host-tools.ts
 
 Programs found deliberately on the host: a macOS Command Line Tools stub (`/usr/bin/git`, `python3`, ...) counts as missing and is never started, and the user tool directories (`~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin`, ...) where agent CLIs are installed, which the Server's LaunchAgent puts on the bare PATH launchd gives it; the search path's separator and the spelling of its variable on Windows (`pathOf`, `withPath`); `hostShell`, the POSIX shell every command string runs in (the caller's `sh` or `bash`; on Windows the one Git for Windows ships, or `SPACE_SHELL`).
-
-### src/space/hosts.ts
-
-Which `Host` names the Space API answers (IPs, localhost, `SPACE_PANEL_HOST`, `SPACE_DOMAIN`, `SPACE_ALLOWED_HOSTS`): a request for any other name without a credential is a 421, against DNS rebinding (docs/auth.md#host-names).
 
 ### src/space/identity.ts
 

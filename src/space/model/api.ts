@@ -8,7 +8,7 @@ import { mergeReports, peerReport, type UsageReport, usageReport } from "./repor
 import { APP_PATTERN, type ModelCall, type Origin, TAG_PATTERN, type Window } from "./types.ts";
 import { splitMachine } from "../runtimes/registry.ts";
 import type { HealthCell } from "./health.ts";
-import { OPERATOR, Unauthorized, identify } from "../auth.ts";
+import { OPERATOR, Unauthorized, identify } from "../auth/caller.ts";
 import { bodyFields } from "../decode.ts";
 import type { BudgetRefusal } from "./budgets.ts";
 import { budgetView } from "./budgets-api.ts";

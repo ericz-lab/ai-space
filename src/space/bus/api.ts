@@ -5,7 +5,7 @@ import { type AppCapabilities, type Bus, CallError } from "./bus.ts";
 import { ConsumerError, type Consumers, consumerView, parseConsumerInput } from "./consumers.ts";
 import type { BusStore } from "./store.ts";
 import { CAPTURE_KINDS, type CallRecord, type CaptureKind, type Consumer, type Delivery, type DeliveryStatus, MAX_CALL_BODY_BYTES, MAX_CALL_TIMEOUT_MS, MAX_CONSUMER_STREAMS, consumerKey } from "./types.ts";
-import { OPERATOR, bearer, identify as identifyCaller, isOperator } from "../auth.ts";
+import { OPERATOR, bearer, identify as identifyCaller, isOperator } from "../auth/caller.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { bodyFields } from "../decode.ts";
 import { error as routeError, json as routeJson, type Handler } from "../http.ts";

@@ -96,7 +96,7 @@ export type Config = {
   hubToken: string;
   /** Runtimes other spaces may use through `/api/peer/model/*` (SPACE_PEER_MODEL, comma-separated, docs/model-machines.md); empty = none. */
   peerModel: string[];
-  /** More names this space answers besides IPs, localhost, the panel host and the router's domain (SPACE_ALLOWED_HOSTS, src/space/hosts.ts). */
+  /** More names this space answers besides IPs, localhost, the panel host and the router's domain (SPACE_ALLOWED_HOSTS, src/space/auth/hosts.ts). */
   allowedHosts: string;
   /** The web terminal (docs/terminal.md): off unless SPACE_TERMINAL_ENABLED is set. */
   terminal: TerminalConfig;

@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { markOwner } from "../auth.ts";
+import { markOwner } from "../auth/caller.ts";
 import { composeRoutes, gateRoutes } from "../auth/gate.ts";
 import { AuthService } from "../auth/service.ts";
 import { AuthStore } from "../auth/store.ts";

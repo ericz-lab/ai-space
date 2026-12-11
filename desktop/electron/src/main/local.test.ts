@@ -1,7 +1,7 @@
 /**
  * Opening the apps of this computer (docs/electron-desktop.md#signing-in): a client on
  * the Space's own machine is a viewer here to the Space (loopback, no forwarding header, no bearer:
- * `localViewer` in src/space/hosts.ts), so the Space answers it an app's loopback address, and the
+ * `localViewer` in src/space/auth/hosts.ts), so the Space answers it an app's loopback address, and the
  * client opens that in the app's tab; anything else gets the public address. The run in the window
  * is the driven flow `--drive=direct-local` (dev/screenshots.ts).
  */

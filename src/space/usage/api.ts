@@ -1,4 +1,4 @@
-import { tokenEquals } from "../auth.ts";
+import { tokenEquals } from "../auth/caller.ts";
 import { USAGE_PATH, USAGE_SCRIPT } from "./script.ts";
 import type { UsageService } from "./service.ts";
 import { APP_PATTERN, KINDS, type Kind, WINDOWS, type Window } from "./types.ts";

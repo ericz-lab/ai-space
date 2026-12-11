@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isOperator } from "../auth.ts";
+import { isOperator } from "../auth/caller.ts";
 import { whichUsable } from "../host-tools.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { buildSource, sourceDir, StudioError, type StudioDeps } from "../studio.ts";
