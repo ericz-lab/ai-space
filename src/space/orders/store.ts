@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { DIRECTOR_AGENT } from "../agents/builtin.ts";
 import { GoalStore } from "./goals.ts";
 import { GroupStore } from "./group-store.ts";
 import { ScheduleStore } from "./schedules.ts";
@@ -84,7 +85,7 @@ const ADDED: [table: string, column: string, decl: string][] = [
 ];
 
 /** The lead a topic without `agent` has. */
-const DIRECTOR = "space/director";
+const DIRECTOR = DIRECTOR_AGENT;
 
 type TopicRow = { id: number; title: string; session_id: string | null; run_id: string | null; created_at: number; last_active_at: number; state: string; summary: string; archived: number; model: string | null; agent: string | null; mode: string | null; effort: string | null; kind: string | null; group_lead: string | null; forked_from: number | null; fork_session: string | null; issue_url: string | null; issue_repo: string | null; issue_number: number | null };
 

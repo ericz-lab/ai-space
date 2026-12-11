@@ -20,7 +20,8 @@ import { TeamStore } from "../team/store.ts";
 import { removeTemp } from "../testing.ts";
 import { workspacePaths } from "../workspace.ts";
 import { captureHandler } from "./api.ts";
-import { DIRECTOR_ID, OrdersService } from "./service.ts";
+import { DIRECTOR_AGENT } from "../agents/builtin.ts";
+import { OrdersService } from "./service.ts";
 import { OrdersStore } from "./store.ts";
 
 /**
@@ -118,9 +119,9 @@ describe("the Director on the chat route", () => {
     await service.idle();
     expect(store.topic(1)).toMatchObject({ sessionId: "live-session", state: "done", runId });
     // The topic's session is kept past the retention of the Director's chat list (2 here).
-    for (const sid of ["a", "b", "c"]) sessions.record(DIRECTOR_ID, `${sid}0000000-0000-4000-8000-000000000000`, undefined, sid);
-    expect(sessions.list(DIRECTOR_ID).map((s) => s.sid)).toContain("live-session");
-    expect(sessions.list(DIRECTOR_ID)).toHaveLength(3);
+    for (const sid of ["a", "b", "c"]) sessions.record(DIRECTOR_AGENT, `${sid}0000000-0000-4000-8000-000000000000`, undefined, sid);
+    expect(sessions.list(DIRECTOR_AGENT).map((s) => s.sid)).toContain("live-session");
+    expect(sessions.list(DIRECTOR_AGENT)).toHaveLength(3);
     team.update("director", { permission: "ask" });
   });
 

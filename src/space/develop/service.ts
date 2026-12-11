@@ -1,10 +1,10 @@
 import { basename } from "node:path";
 import { stat } from "node:fs/promises";
+import { DEVELOPER_AGENT } from "../agents/builtin.ts";
 import type { RunInfo, RunNews } from "../agents/runs.ts";
 import { CHAT_EFFORTS } from "../runtimes/types.ts";
 import { PathError, realDirectory } from "./paths.ts";
 import type { CliView } from "./cli.ts";
-import { DEVELOPER_AGENT } from "./prompt.ts";
 import { type DevelopSession, type DevelopStore, type EndedState, type Permission, PERMISSIONS, type Project, type SessionUsage } from "./store.ts";
 
 /**
@@ -13,8 +13,6 @@ import { type DevelopSession, type DevelopStore, type EndedState, type Permissio
  * for it. It is also the chat route's source of a Developer turn's directory (`turn`), and follows
  * the Developer's runs to keep each session's state, newest run and unread mark.
  */
-
-export const DEVELOPER_ID = `space/${DEVELOPER_AGENT}`;
 
 /** What the page shows of a session's state: from its newest run while it runs, else from how it ended. */
 export type SessionState = "working" | "needs-you" | "done" | "failed" | "idle";
@@ -147,7 +145,7 @@ export class DevelopService {
     },
   ) {
     this.stopWatching = opts.runs.watch((news) => {
-      if (news.type === "run" && news.run.agent === DEVELOPER_ID) this.onRunNews(news.run);
+      if (news.type === "run" && news.run.agent === DEVELOPER_AGENT) this.onRunNews(news.run);
     });
   }
 
@@ -355,7 +353,7 @@ export class DevelopService {
 
   /** The chat sessions the retention keeps for the Developer: every one a Develop session continues. */
   pinnedSessions(agent: string): string[] {
-    return agent === DEVELOPER_ID ? this.store.sids() : [];
+    return agent === DEVELOPER_AGENT ? this.store.sids() : [];
   }
 
   private onRunNews(run: RunInfo): void {
