@@ -95,7 +95,7 @@ function Install-Command {
   [System.IO.File]::WriteAllText((Join-Path $bin 'space.cmd'), $shim, (New-Object System.Text.ASCIIEncoding))
   if ($env:AI_SPACE_NO_PATH) { return }
   # The user's own Path, read and written in the registry as it stands (its kind, its %VAR%
-  # references), and only when the directory is missing; src/space/service.ts takes it off the same way.
+  # references), and only when the directory is missing; src/space/services/server.ts takes it off the same way.
   $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
   $raw = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
   $kind = if ($raw) { $key.GetValueKind('Path') } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }

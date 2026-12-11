@@ -76,7 +76,7 @@
   "src/space/runtimes/transcripts.ts": 1,
   "src/space/scheduler/store.ts": 2,
   "src/space/scheduler/targets.ts": 1,
-  "src/space/service.ts": 2,
+  "src/space/services/server.ts": 2,
   "src/space/shortcuts/service.ts": 2,
   "src/space/shortcuts/store.ts": 5,
   "src/space/speech/minimax.ts": 3,

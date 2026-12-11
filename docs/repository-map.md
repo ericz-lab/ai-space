@@ -217,7 +217,7 @@ One directory per service.
 
 `testing-gen.ts` is for tests only: a seeded PRNG and `checkSequences`, which runs generated operation sequences against a model and the real code and shrinks a failing one; CI runs fixed seeds, `SPACE_TEST_SEEDS=N` runs seeds 1..N.
 
-`testing-golden.ts` is for tests only: `expectGolden` compares a generated file another program reads with its copy in `__golden__/` beside the test (`__golden__/ai-space.service` and `ai.space.server.plist` here, the unit and LaunchAgent `space service install` writes; `services/__golden__/`, `packages/__golden__/` for the apps' units and LaunchAgents).
+`testing-golden.ts` is for tests only: `expectGolden` compares a generated file another program reads with its copy in `__golden__/` beside the test (`services/__golden__/` for the unit and LaunchAgent `space service install` writes, `ai-space.service` and `ai.space.server.plist`, and for the apps' units and LaunchAgents, with `packages/__golden__/`).
 
 `testing.ts` is for tests only: what they need from the host and Windows gives differently (`removeTemp` for a scratch directory, `CAN_SYMLINK`, `WINDOWS`, `rejection` for a promise that settles on socket traffic, where `expect().rejects` would hang); a test of something Windows does not have skips itself there with a one-line reason.
 
@@ -646,7 +646,14 @@ Design notes in `docs/scheduler.md`.
 - `schtasks.ts` (Windows: ai-space's own service as a Task Scheduler task started at logon, its launcher and `schtasks.exe` with an injectable runner; it supervises no app yet)
 - `supervisor.ts` (reconciles each app's unit with its manifest on every sync, removal, conflicts with the operator's units, hand-over)
 - `api.ts` (`GET`/`POST /api/apps/:app/service`)
+- `server.ts` (ai-space's own background service, not an app's: see below)
 - `testing-systemd.ts` (the in-memory systemd behind `Systemctl` the supervisor tests drive); `supervisor.test.ts` checks the supervisor as a state machine, every world reachable from four starts to a depth of 8, with the contract checked on each step and a way back to running from each.
+
+`server.ts` is ai-space's own background service on this machine, the one place that knows the service manager (docs/release.md#the-background-service): the systemd user unit rendered from `deploy/ai-space.service`, the LaunchAgent `ai.space.server` and on Windows the Task Scheduler task `ai-space`, `serviceInstall`/`Start`/`Stop`/`Restart`/`Remove`/`Status` over `systemd.ts`, `launchd.ts` and `schtasks.ts`, the workspace of the installed unit, `serviceInfo` (`space service info --json`: the unit, whether it runs, its root and `source` release/checkout/unknown, read only; AI Space Desktop decides by it what it may manage), and the plan and run of `space uninstall`.
+
+`deploy/install.sh` calls it; `install`, `remove` and `uninstall` refuse a workspace the retired Local edition's app marked as its own (`installation.json` with `"managedBy": "ai-space-local"`).
+
+`__golden__/` holds the files `server.test.ts` pins (`ai-space.service`, `ai.space.server.plist`) and `launchd.test.ts` pins (`space.demo.plist`).
 
 ### src/space/shortcuts/
 
@@ -827,12 +834,6 @@ Links in the workspace on a host that may refuse them: a directory link is a jun
 ### src/space/release-names.ts
 
 Where releases are published (`RELEASE_REPO`, `MIRROR_HOST`, `RELEASE_MIRROR`) and what a Server archive is called (`releaseOs`, `serverArchiveStem`, `SERVER_ARCHIVE`): one copy for `release/server.ts`, `manifest.ts`, `mirror.ts` and `space upgrade`, which may not import `release/`. It imports nothing; its test checks that `release/get.sh` and `get.ps1`, which run before Bun is there, keep the same repository and mirror.
-
-### src/space/service.ts
-
-Ai-space's own background service on this machine, the one place that knows the service manager (docs/release.md#the-background-service): the systemd user unit rendered from `deploy/ai-space.service`, the LaunchAgent `ai.space.server` and on Windows the Task Scheduler task `ai-space`, `serviceInstall`/`Start`/`Stop`/`Restart`/`Remove`/`Status` over `services/systemd.ts` and `services/launchd.ts`, the workspace of the installed unit, `serviceInfo` (`space service info --json`: the unit, whether it runs, its root and `source` release/checkout/unknown, read only; AI Space Desktop decides by it what it may manage), and the plan and run of `space uninstall`.
-
-`deploy/install.sh` calls it; `install`, `remove` and `uninstall` refuse a workspace the retired Local edition's app marked as its own (`installation.json` with `"managedBy": "ai-space-local"`).
 
 ### src/space/setup.ts
 

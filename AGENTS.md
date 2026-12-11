@@ -54,7 +54,6 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/cli/` - the `space` command; docs/cli.md
 - `src/cli/__golden__/` - golden transcripts of the verbs; docs/testing.md
 - `src/space/` - Space services, one directory or file each
-- `src/space/__golden__/` - the Server's unit and LaunchAgent, as tests pin them; docs/testing.md
 - `src/space/agents/` - chat with agents, runs, delegations, session fork and search; docs/chat-cards.md, docs/sessions.md
 - `src/space/auth/` - built-in sign-in under `SPACE_AUTH=builtin`; docs/auth.md
 - `src/space/bus/` - events and calls between apps; docs/events.md
@@ -78,7 +77,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/space/router/` - a hostname for every app; docs/router.md
 - `src/space/runtimes/` - AI runtimes (agent CLIs); docs/runtimes.md
 - `src/space/scheduler/` - scheduled and event-driven tasks; docs/scheduler.md
-- `src/space/services/` - app service supervision; docs/supervision.md
+- `src/space/services/` - app service supervision, ai-space's own service; docs/supervision.md
 - `src/space/shortcuts/` - command box actions; docs/shortcuts.md
 - `src/space/speech/` - speech for apps and the panel; docs/speech.md
 - `src/space/storage/` - per-app storage, backups; docs/storage.md, docs/backup.md

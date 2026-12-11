@@ -55,7 +55,7 @@ export function whichUsable(name: string, opts: { PATH?: string } = {}): string 
 
 /**
  * Where agent CLIs and their package managers put programs for one user. A process started by
- * launchd (the Server's LaunchAgent, src/space/service.ts `launchPath`) gets only
+ * launchd (the Server's LaunchAgent, src/space/services/server.ts `launchPath`) gets only
  * `/usr/bin:/bin:/usr/sbin:/sbin`, not a terminal's shell profile, so `claude`, `codex` and the
  * tools they call would not be found without them.
  */

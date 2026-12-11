@@ -62,7 +62,7 @@ import { EDITION, createIdentityRoutes } from "./space/identity.ts";
 import { SPACE_APP } from "./space/space-app.ts";
 import { UptimeStore, createUptimeRoutes } from "./space/uptime.ts";
 import { readRevision, readVersion } from "./space/version.ts";
-import { logsToFile } from "./space/service.ts";
+import { logsToFile } from "./space/services/server.ts";
 import { createPackageRoutes } from "./space/packages/api.ts";
 import { BUILTIN_PUBLISHERS } from "./space/packages/publishers.ts";
 import { createStudioRoutes } from "./space/studio.ts";
