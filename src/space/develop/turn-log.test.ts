@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildTurns, messagesToEvents, type DevTurn, type HistoryMessageLike } from "../../web/develop-turns.ts";
+import { buildTurns, messagesToEvents, type DevTurn, type HistoryMessageLike } from "../../web/develop/develop-turns.ts";
 import { createAgentRoutes } from "../agents/api.ts";
 import { RunRegistry } from "../agents/runs.ts";
 import { SessionStore } from "../agents/sessions.ts";

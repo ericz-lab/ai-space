@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJson, type InboxSummary, type UsageRow, type WidgetInfo } from "./api.ts";
-import { loadSummary } from "./develop-api.ts";
+import { loadSummary } from "./develop/develop-api.ts";
 import { pollWhileVisible } from "./poll.ts";
 import { entryKey } from "./screens.ts";
 

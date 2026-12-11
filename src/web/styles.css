@@ -3830,7 +3830,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-failed p { margin: 0; font-weight: 600; color: var(--tone-negative); }
 .develop-failed-why { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; color: var(--text); max-height: 200px; overflow: auto; }
 
-/* ---------- Develop: transcript (docs/develop.md#transcript; develop-transcript/*.tsx) ---------- */
+/* ---------- Develop: transcript (docs/develop.md#transcript; develop/transcript/*.tsx) ---------- */
 .develop-turn { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .develop-msg-wrap { position: relative; display: flex; flex-direction: column; min-width: 0; }
 .develop-msg-wrap.person { align-items: flex-end; }
@@ -4075,7 +4075,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-panel-title { margin: 0 0 6px; font-weight: 600; }
 .develop-panel-where { margin: 12px 0 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .develop-panel-none { padding: 24px 18px; }
-/* ---------- Develop: the panels' tabs (docs/develop.md#panels; develop-panels/*.tsx) ----------
+/* ---------- Develop: the panels' tabs (docs/develop.md#panels; develop/panels/*.tsx) ----------
    The width is dragged at the left edge on a wide page (--develop-panels-w, kept in this browser);
    narrower, the panel lies over the centre or is a sheet and keeps the foundation's size. The Changes
    tab reuses the worktree diff's .chg-* rows; .dp-* is the rest. */
@@ -4199,7 +4199,7 @@ label.dp-check-name { cursor: pointer; }
 .dp-pr .chg-note { padding: 8px 0; border: 0; }
 @media (prefers-reduced-motion: reduce) { .dp-icon.spinning svg { animation: none; } .dp-chev, .dp-files .chg-files-chev { transition: none; } }
 @container develop (max-width: 1100px) { .dp-resize { display: none; } }
-/* ---------- Develop: preview (docs/develop.md#preview; develop-panels/Preview.tsx) ----------
+/* ---------- Develop: preview (docs/develop.md#preview; develop/panels/Preview.tsx) ----------
    The bar, the tools, then the stage that holds the frame; a frame wider than the stage is scaled
    down from its top-left corner (the size switch's 375 and 768 in a narrow panel or a phone sheet). */
 /* Five tabs in the panels' default 360 px: a little tighter, so the last is not under the window's close. */
@@ -4256,7 +4256,7 @@ label.dp-check-name { cursor: pointer; }
 .develop-picked-styles th { font-weight: 600; color: var(--muted); }
 .develop-picked-styles td:first-child { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
 .develop-picked-detail .develop-code { margin: 4px 0 0; }
-/* ---------- Develop: preview in the desktop client (develop-panels/NativePreview.tsx; docs/electron-desktop.md#the-develop-preview) ---------- */
+/* ---------- Develop: preview in the desktop client (develop/panels/NativePreview.tsx; docs/electron-desktop.md#the-develop-preview) ---------- */
 .dp-pv-desk { flex: none; margin: 0 10px 8px; color: var(--muted); }
 .dp-pv-native .dp-pv-pick { margin-left: auto; }
 .dp-pv-native .dp-scope:disabled { opacity: var(--disabled); cursor: default; }

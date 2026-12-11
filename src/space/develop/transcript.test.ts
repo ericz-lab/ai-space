@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { claudeHistory } from "../../web/develop-transcript/testing-streams.ts";
+import { claudeHistory } from "../../web/develop/transcript/testing-streams.ts";
 import { createAgentRoutes } from "../agents/api.ts";
 import { RunRegistry } from "../agents/runs.ts";
 import { SessionStore } from "../agents/sessions.ts";

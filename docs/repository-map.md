@@ -943,9 +943,7 @@ The web UI, bundled by Bun's HTML import:
 - `desktop-rules.ts` (its rules without the DOM: a machine's state, end reasons, the recent list, the ⌘ mapping, the picture's size, the choices kept per machine)
 - `desktop-player.ts` (WebCodecs or pictures to a canvas, input, acknowledgements)
 - `desktop-preview.tsx` with `desktop-preview-client.tsx` and `desktop-preview-fixtures.ts` (local visual review with fixed data, `bun run preview:desktop`)
-- `Develop.tsx` (the Develop page, docs/develop.md#the-page: what is open and the queued messages; its regions are `DevelopSidebar.tsx` (projects and sessions, pinned first, a drawer on a phone), `DevelopConversation.tsx` (the session's turns, the running one with Stop), `DevelopComposer.tsx` (the message box: pictures, model, effort, permission, `@` files, `/` commands, the queue) and `DevelopPanels.tsx` (the right panel's tab strip), with `DevelopRewind.tsx` (Rewind to here, Undo, Restore points) and `DevelopStatus.tsx` (session search, Needs you, the limit meter, why a session cannot go on))
-- its rules and reads without React: `develop-api.ts` (the page's routes and the Server's view types), `develop-rewind-api.ts` (rewind's), `develop-rules.ts` (the sidebar's grouping and order, a row's words), `develop-status.ts` (the Needs you count, the meter, resets), `develop-commands.ts` (the `/` list), `develop-composer-rules.ts` (the `@` and `/` token, earlier prompts, the queue, the context ring, drafts), `develop-new-session.ts` (the new-session dialog's choices and the remembered project and session), `develop-turns.ts` (the transcript as turns, live or restored)
-- `develop-composer/` (the box's parts: `ContextRing.tsx`, `QueueList.tsx`, `VoiceButton.tsx`, `session-report.ts`) and `develop-panels/` (one file per tab: `Changes.tsx`, `Files.tsx`, `Terminal.tsx`, `PullRequest.tsx`, `Preview.tsx` and `NativePreview.tsx`, `Cli.tsx`; `develop-panels/xterm-live.ts`, the live xterm the Terminal tab and the CLI screen share: its connection to the terminal routes, theme and key row; `api.ts` their routes, and their rules without React)
+- `develop/` (the Develop page, its own section below)
 - `Terminal.tsx` (terminal panel: xterm.js over the terminal routes) with `TerminalKeyRow.tsx` and `terminal-keys.ts` (the key row on a phone and its table, kept the same as the iPhone and Android clients')
 - `Auth.tsx` (built-in sign-in card, the signed-out watch, the settings' account rows)
 - `AppModels.tsx` (per-app and per-tag model overrides) with `AppGroupList.tsx` (one machine's apps as lines that open an app's page, the list it shares with `Tasks.tsx`, each giving its own summary)
@@ -978,9 +976,17 @@ The web UI, bundled by Bun's HTML import:
 
 Every user-visible string goes through `t()`; add the key to both dictionaries in `messages.ts` (design in `docs/i18n.md`).
 
-### src/web/develop-transcript/
+### src/web/develop/
 
-The Develop page's conversation (docs/develop.md#transcript); the turn model itself is `src/web/develop-turns.ts`, without React:
+The Develop page (docs/develop.md); the launcher opens `Develop.tsx` from `App.tsx`. What it shares with Orders stays in `src/web/`: `OrdersBits.tsx`, `orders-rules.ts`, `run-options.ts`, `ChangesParts.tsx` with `changes-rules.ts`, `ChatWork.tsx`.
+
+- `Develop.tsx` (the Develop page, docs/develop.md#the-page: what is open and the queued messages; its regions are `DevelopSidebar.tsx` (projects and sessions, pinned first, a drawer on a phone), `DevelopConversation.tsx` (the session's turns, the running one with Stop), `DevelopComposer.tsx` (the message box: pictures, model, effort, permission, `@` files, `/` commands, the queue) and `DevelopPanels.tsx` (the right panel's tab strip), with `DevelopRewind.tsx` (Rewind to here, Undo, Restore points) and `DevelopStatus.tsx` (session search, Needs you, the limit meter, why a session cannot go on))
+- its rules and reads without React: `develop-api.ts` (the page's routes and the Server's view types), `develop-rewind-api.ts` (rewind's), `develop-rules.ts` (the sidebar's grouping and order, a row's words), `develop-status.ts` (the Needs you count, the meter, resets), `develop-commands.ts` (the `/` list), `develop-composer-rules.ts` (the `@` and `/` token, earlier prompts, the queue, the context ring, drafts), `develop-new-session.ts` (the new-session dialog's choices and the remembered project and session), `develop-turns.ts` (the transcript as turns, live or restored)
+- `composer/` (the box's parts: `ContextRing.tsx`, `QueueList.tsx`, `VoiceButton.tsx`, `session-report.ts`) and `panels/` (one file per tab: `Changes.tsx`, `Files.tsx`, `Terminal.tsx`, `PullRequest.tsx`, `Preview.tsx` and `NativePreview.tsx`, `Cli.tsx`; `panels/xterm-live.ts`, the live xterm the Terminal tab and the CLI screen share: its connection to the terminal routes, theme and key row; `api.ts` their routes, and their rules without React)
+
+### src/web/develop/transcript/
+
+The Develop page's conversation (docs/develop.md#transcript); the turn model itself is `src/web/develop/develop-turns.ts`, without React:
 - `live.ts` (the session's history and its live run as raw events, `useTranscript`)
 - `context.ts` (the shell's callbacks, keeping the reader's place when a fold opens)
 - `Turn.tsx` (a turn: its summary line, changes card, footer, actions), `Steps.tsx` (the renderer for each tool by name)

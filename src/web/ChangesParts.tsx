@@ -7,7 +7,7 @@ import type { useLang } from "./i18n.ts";
 
 /**
  * The parts of a Changes view that a worktree's Changes (OrdersChanges.tsx) and the Develop page's
- * Changes tab (develop-panels/Changes.tsx) draw alike: a file's hunks with both line numbers and the
+ * Changes tab (develop/panels/Changes.tsx) draw alike: a file's hunks with both line numbers and the
  * comments on them, the comment box under a selection, a comment's card. Each view keeps its own data
  * and requests and passes them in; the rules are changes-rules.ts.
  */

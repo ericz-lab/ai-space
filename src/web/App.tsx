@@ -14,7 +14,7 @@ import Desktop from "./Desktop.tsx";
 import Inbox from "./Inbox.tsx";
 import Orders from "./Orders.tsx";
 import Pages from "./Pages.tsx";
-import Develop from "./Develop.tsx";
+import Develop from "./develop/Develop.tsx";
 import Library, { libraryEntries } from "./Library.tsx";
 import Omnibox from "./Omnibox.tsx";
 import Shortcuts from "./Shortcuts.tsx";
