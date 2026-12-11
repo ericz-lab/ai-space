@@ -668,6 +668,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   });
   // The team (docs/orders.md#team): the built-in Director and Engineer and the members the person adds.
   const team = new TeamStore(store.db);
+  /** An event of ai-space itself (docs/events.md#events-of-ai-space-itself), published as the app `space`. */
+  const publishSpace = (name: string, data: Record<string, unknown>) => scheduler.publish({ app: SPACE_APP, name, data });
   // Run tokens: a Director turn's SPACE_RUN_TOKEN, the only credential the delegation routes take from an agent.
   const runTokens = new RunTokens(agentRuns);
   const callerApp = (req: Request) => callerAppOf(req, { operatorToken: config.apiToken, hubToken: config.hubToken, isDevice: (t) => Boolean(auth.verifyDevice(t)), appForToken: (t) => storage.appForToken(t) });
@@ -774,7 +776,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         return bytes ? { name: `order-${o.id}.${o.imageMime.split("/")[1]}`, mediaType: o.imageMime, data: Buffer.from(bytes).toString("base64") } : undefined;
       },
     },
-    publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
+    publish: publishSpace,
   });
   /** The worktree routes' caller from a bearer token: a running turn bound to its topic and delegation, `stale`, or none. */
   const worktreeCaller = (token: string) => {
@@ -808,7 +810,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       const [app, name] = [agent.slice(0, agent.indexOf("/")), agent.slice(agent.indexOf("/") + 1)];
       return (await agents.sessionMessages(app, name, sid)) ?? [];
     },
-    publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
+    publish: publishSpace,
     // The topic is the reply target: a reply in the inbox becomes an order in it (docs/notify.md#replying-from-the-inbox).
     notify: async (n) => {
       await notify.sendSpace({ level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}), ...(n.topic ? { reply: { kind: "topic", topic: n.topic } } : {}) });
@@ -823,7 +825,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     runs: agentRuns,
     chat: chatRoute,
     agentExists,
-    publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
+    publish: publishSpace,
     notify: async (n) => {
       await notify.sendSpace({ level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}) });
     },
@@ -836,7 +838,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     store: new WorktreeStore(store.db),
     home: ws.home,
     topicArchived: (id) => ordersStore.topic(id)?.archived,
-    publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
+    publish: publishSpace,
     pr: (id) => worktreePrs.view(id),
   });
   // Usage and status of the Develop page (docs/develop.md#usage-and-status): a ledger row per Developer turn, the
@@ -921,7 +923,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const worktreePrs: WorktreePrs = new WorktreePrs({
     db: store.db,
     worktree: (id) => worktrees.get(id),
-    publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }),
+    publish: publishSpace,
     // The topic is the reply target, as for an order's needs-you (docs/notify.md#replying-from-the-inbox).
     notify: async (n) => {
       await notify.sendSpace({ level: n.level, title: n.title, text: n.text, url: n.url, key: n.key, ...(n.topic ? { reply: { kind: "topic", topic: n.topic } } : {}) });
@@ -1062,7 +1064,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         runNow: (id) => scheduler.runNow(id),
         apps: () => scheduler.apps().filter((app) => store.findTask(app, BACKUP_TASK)?.orphaned === false),
       })],
-      ["app", createNotifyRoutes({ notify, store: notifyStore, token: config.apiToken, appForToken: (t) => storage.appForToken(t), replies: { topic: topicReplyPort(orders, ordersStore), session: sessionReplyPort({ chat: chatRoute, runs: agentRuns }), develop: developReplyPort({ chat: chatRoute, runs: agentRuns, service: develop! }) }, publish: (name, data) => scheduler.publish({ app: SPACE_APP, name, data }) })],
+      ["app", createNotifyRoutes({ notify, store: notifyStore, token: config.apiToken, appForToken: (t) => storage.appForToken(t), replies: { topic: topicReplyPort(orders, ordersStore), session: sessionReplyPort({ chat: chatRoute, runs: agentRuns }), develop: developReplyPort({ chat: chatRoute, runs: agentRuns, service: develop! }) }, publish: publishSpace })],
       ["owner", createInventoryRoutes({
         health: runtimeHealth,
         runtimes,
@@ -1180,7 +1182,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // The agents' memory, for Settings › Memory and `space memory` (docs/app-spec.md#memory).
       ["owner", createMemoryRoutes({ ws, registry, builtinShared: Object.entries(BUILTIN_MEMORY).filter(([, m]) => m === "shared").map(([name]) => `${SPACE_APP}/${name}`) })],
       // A rename moves what this hub keeps under the peer's name and tells the apps (docs/peers.md#renaming-a-peer).
-      ["owner", createPeerRoutes({ hub: peers, layout, registry, callerApp, agentCallers: config.agentCallers, connections: { find: (peer, app) => packageCatalogue.find(peer, app), request: (id, meta, body, signal) => packageLinks.request(id, meta, body, signal) }, rename: (from, to) => renamePeer({ hub: peers, db: store.db, envFile: ws.envFile, env, taken: (name) => Boolean(registry.get(name)), publish: (data) => scheduler.publish({ app: SPACE_APP, name: "peer.renamed", data }) }, from, to) })],
+      ["owner", createPeerRoutes({ hub: peers, layout, registry, callerApp, agentCallers: config.agentCallers, connections: { find: (peer, app) => packageCatalogue.find(peer, app), request: (id, meta, body, signal) => packageLinks.request(id, meta, body, signal) }, rename: (from, to) => renamePeer({ hub: peers, db: store.db, envFile: ws.envFile, env, taken: (name) => Boolean(registry.get(name)), publish: (data) => publishSpace("peer.renamed", data) }, from, to) })],
       ["owner", terminalRoutes],
       ["owner", desktopRoutes],
       // `space peer migrate` on a hub (docs/peers.md#moving-a-legacy-peer); the peer's side is the adopt route below.
