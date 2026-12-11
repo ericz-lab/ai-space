@@ -169,8 +169,8 @@ release: `mirror.ts` purges when `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZONE_ID`
 repository has neither yet, so the owner's Mac release job purges after the mirror run ends.
 
 Every step is a script in the repository, so the same commands run locally:
-`bun release/server.ts --out <dir> --os <os> --arch <arch>`, `bun run release:smoke <archive>`,
-`bun run release:electron`.
+`bun release/server.ts --out <dir> --os <os> --arch <arch>`, `bun release/smoke.ts <archive>`,
+`bun release/electron.ts`.
 
 ## Signing secrets
 

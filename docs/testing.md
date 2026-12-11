@@ -1,6 +1,6 @@
 # Testing
 
-`bun run check` is the typecheck and the whole suite; it is what the pre-push hook and CI run.
+`bun run check` is the typecheck, the lint, the boundary, boundary-cast and dead-code checks, and the whole suite ([AGENTS.md](../AGENTS.md#validation)); it is what the pre-push hook runs, and CI runs the same steps one by one (`.github/workflows/core.yml`).
 
 ## The runner
 
