@@ -9,6 +9,7 @@ import { createLinkApp, parseLinkApp, resolveLinkWithAgent } from "./links.ts";
 import type { AppRegistry, RegisteredApp } from "./registry.ts";
 import { type AppView, type ServiceView, appView, serviceView } from "./view.ts";
 import type { ManifestCheck } from "../checks/spec.ts";
+import { error, json, type Handler } from "../http.ts";
 
 /** A check as GET /api/checks lists it; `i18n` carries the app's translated title and the check's text. */
 export type CheckView = ManifestCheck & { id: string; app: string; appTitle: string; url: string; i18n?: Record<string, { appTitle?: string; title?: string; description?: string }> };
@@ -107,7 +108,6 @@ export type PanelApiOptions = {
   direct?: { origins: () => Map<string, string>; space: string };
 };
 
-type Handler = (req: Request & { params: Record<string, string> }, server?: unknown) => Response | Promise<Response>;
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST" | "PATCH" | "PUT" | "DELETE", Handler>>>;
 
 const NAME_RE = /^[a-z0-9][a-z0-9._-]*$/i;
@@ -518,15 +518,4 @@ async function serveFile(dir: string, rel: string): Promise<Response> {
   const file = Bun.file(path);
   if (!(await file.exists())) throw new NotFound("file not found");
   return new Response(file, { headers: { "cache-control": "no-cache", "content-security-policy": "sandbox; default-src 'none'", "x-content-type-options": "nosniff" } });
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
-  });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

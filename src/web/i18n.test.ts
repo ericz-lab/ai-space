@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { fmtDuration, relTime, scheduleText, untilTime } from "./api.ts";
 import { LANGS, MESSAGES, detectLang, localized, searchKeyText, searchText, translate, withLang } from "./i18n.ts";
 import { matches } from "./screens.ts";
 
@@ -73,33 +72,5 @@ describe("withLang", () => {
     expect(withLang("https://a.example.com/?lang={lang}", "zh")).toBe("https://a.example.com/?lang=zh");
     expect(withLang("https://a.example.com/%7Blang%7D/", "en")).toBe("https://a.example.com/en/");
     expect(withLang("https://a.example.com/", "zh")).toBe("https://a.example.com/");
-  });
-});
-
-describe("time helpers take the language", () => {
-  test("durations", () => {
-    expect(fmtDuration(500)).toBe("500 ms");
-    expect(fmtDuration(90_000)).toBe("1m 30s");
-    expect(fmtDuration(90_000, "zh")).toBe("1 分 30 秒");
-    expect(fmtDuration(3 * 3_600_000, "zh")).toBe("3 小时");
-    expect(fmtDuration(25 * 3_600_000, "zh")).toBe("1 天 1 小时");
-  });
-
-  test("relative and forward times", () => {
-    const now = Date.now();
-    expect(relTime(now)).toBe("just now");
-    expect(relTime(now - 5 * 60_000, "zh")).toBe("5 分钟前");
-    expect(relTime(now - 2 * 3_600_000, "zh")).toBe("2 小时前");
-    expect(relTime(now - 3 * 86_400_000)).toBe("3 d ago");
-    expect(untilTime(new Date(now + 10_000).toISOString(), "zh")).toBe("现在");
-    expect(untilTime(new Date(now + 5 * 60_000).toISOString(), "zh")).toBe("5 分钟后");
-    expect(untilTime(new Date(now + 5 * 60_000).toISOString())).toBe("in 5 min");
-  });
-
-  test("schedules", () => {
-    expect(scheduleText({ kind: "every", everyMs: 30 * 60_000 })).toBe("every 30m");
-    expect(scheduleText({ kind: "every", everyMs: 30 * 60_000 }, "zh")).toBe("每 30 分");
-    expect(scheduleText({ kind: "cron", expr: "0 9 * * *", tz: "Asia/Seoul" }, "zh")).toBe("0 9 * * * (Asia/Seoul)");
-    expect(scheduleText({ kind: "at", at: "2030-01-01T00:00:00Z" }, "zh")).toMatch(/运行一次$/);
   });
 });

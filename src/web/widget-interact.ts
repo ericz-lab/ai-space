@@ -1,4 +1,5 @@
 import type { WidgetInfo } from "./api.ts";
+import { stored } from "./storage.ts";
 
 // What a widget card does when it is touched (docs/app-spec.md#views-copy-and-actions). The rules
 // that need no browser live in widget-rules.ts; the rest is here.
@@ -8,12 +9,8 @@ import type { WidgetInfo } from "./api.ts";
 const VIEWS_KEY = "panel-widget-views";
 
 function readViews(): Record<string, string> {
-  try {
-    const v = JSON.parse(localStorage.getItem(VIEWS_KEY) ?? "{}") as unknown;
-    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, string>) : {};
-  } catch {
-    return {};
-  }
+  const v = stored.getJson(VIEWS_KEY);
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, string>) : {};
 }
 
 /** The view the reader last chose on this widget, when it still has it; else its first. */
@@ -23,11 +20,7 @@ export function loadView(widgetId: string, ids: string[]): string | undefined {
 }
 
 export function saveView(widgetId: string, viewId: string): void {
-  try {
-    localStorage.setItem(VIEWS_KEY, JSON.stringify({ ...readViews(), [widgetId]: viewId }));
-  } catch {
-    /* no storage: the first view on the next load */
-  }
+  stored.setJson(VIEWS_KEY, { ...readViews(), [widgetId]: viewId });
 }
 
 // ---------------------------------------------------------------- copy

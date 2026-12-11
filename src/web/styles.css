@@ -3778,13 +3778,13 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-menu button:hover { background: var(--fill-hover); }
 .develop-menu button:focus-visible { background: var(--fill-hover); outline: 2px solid var(--focus); outline-offset: -2px; }
 .develop-menu button.danger { color: var(--tone-negative); }
-.develop-menu.up { top: auto; bottom: calc(100% + 4px); } /* develop/fix-ui: near the list's foot it opens upwards */
-/* develop/fix-ui: the tab list inside the strip; it scrolls itself, so a tab that does not fit stops short of the window's close button instead of running under it. */
+.develop-menu.up { top: auto; bottom: calc(100% + 4px); } /* Near the list's foot it opens upwards */
+/* The tab list inside the strip; it scrolls itself, so a tab that does not fit stops short of the window's close button instead of running under it. */
 .develop-tablist { display: flex; align-items: center; gap: inherit; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .develop-side-foot { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 16px; border-top: 1px solid var(--hairline); font-size: 12px; color: var(--muted); }
-/* ---- develop/fix-ui: archived sessions with the others, the new session's model, the checks by name */
+/* Archived sessions with the others, the new session's model, the checks by name */
 .develop-tag { flex: none; display: inline-block; margin-inline: 2px 4px; padding: 0 5px; border-radius: 5px; background: var(--fill-on); color: var(--muted); font-size: 10px; font-weight: 600; line-height: 16px; font-family: inherit; white-space: nowrap; vertical-align: 1px; }
-.develop-head-sub > .develop-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* develop/fix-ui: a long branch gives way, so the Archived tag after it stays whole at 375 px */
+.develop-head-sub > .develop-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* A long branch gives way, so the Archived tag after it stays whole at 375 px */
 .develop-row.archived .develop-row-title, .develop-row.archived .develop-row-sub > :not(.develop-tag) { opacity: 0.62; }
 .develop-row.archived .develop-row-main > .orders-glyph { opacity: 0.62; }
 .develop-ns-more-body > .field { margin-top: 0; }
@@ -3793,7 +3793,6 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-ns-more summary { cursor: pointer; padding: 4px 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; border-radius: var(--radius-xs); -webkit-tap-highlight-color: transparent; }
 .develop-ns-more summary .develop-quiet { font-weight: 400; font-size: 12px; }
 .develop-ns-more-body { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; }
-/* ---- end develop/fix-ui */
 
 /* ---------- Develop: picker and new session ---------- */
 .develop-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 4px 0 8px; font-size: 12px; }
@@ -3954,7 +3953,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   .develop-tool .chat-tool-title { max-width: 40%; }
 }
 @media (prefers-reduced-motion: reduce) { .develop-fold-chevron, .develop-actions { transition: none; } }
-/* ---- C1 rewind: the dialog, the strip, the marker, Restore points (docs/develop.md#checkpoints-and-rewind) ---- */
+/* ---- Rewind: the dialog, the strip, the marker, Restore points (docs/develop.md#checkpoints-and-rewind) ---- */
 .develop-rw-dialog { max-width: 520px; }
 .develop-rw-quote { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .develop-rw-choice { display: grid; gap: 6px; margin: 0 0 10px; padding: 0; border: 0; }
@@ -3996,11 +3995,10 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 @container develop (max-width: 700px) {
   .develop-rw-strip, .develop-rw-done { width: calc(100% - 20px); }
 }
-/* ---- end C1 rewind ---- */
 /* ---------- Develop: composer ---------- */
 .develop-compose { flex: none; width: 100%; max-width: 760px; margin: 0 auto; padding: 0 24px max(12px, env(safe-area-inset-bottom)); box-sizing: border-box; }
 .develop-hint { margin: 6px 4px 0; font-size: 11px; color: var(--muted); }
-/* ---- composer (part B2): menus, queue, ring, mic (docs/develop.md#composer) ---- */
+/* ---- Composer: menus, queue, ring, mic (docs/develop.md#composer) ---- */
 .develop-composer { position: relative; }
 .develop-picker { max-height: 340px; }
 .develop-picker-head { margin: 6px 10px 2px; }
@@ -4065,7 +4063,6 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   .develop-queued-now { padding: 2px 4px; }
   .develop-hint.develop-draft-lost { display: flex; }
 }
-/* ---- end composer ---- */
 
 /* ---------- Develop: panels ---------- */
 .develop-panels { flex: 0 0 360px; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--hairline); background: var(--panel); }
@@ -4078,7 +4075,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-panel-title { margin: 0 0 6px; font-weight: 600; }
 .develop-panel-where { margin: 12px 0 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .develop-panel-none { padding: 24px 18px; }
-/* ---------- Develop: the panels' tabs (B3, docs/develop.md#panels; develop-panels/*.tsx) ----------
+/* ---------- Develop: the panels' tabs (docs/develop.md#panels; develop-panels/*.tsx) ----------
    The width is dragged at the left edge on a wide page (--develop-panels-w, kept in this browser);
    narrower, the panel lies over the centre or is a sheet and keeps the foundation's size. The Changes
    tab reuses the worktree diff's .chg-* rows; .dp-* is the rest. */
@@ -4183,7 +4180,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .dp-checks .pass { color: var(--tone-positive); }
 .dp-checks .zero { color: var(--muted); }
 .dp-pr-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-/* develop/fix-ui: the checks by name */
+/* The checks by name */
 .dp-checklist { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--hairline); }
 .dp-check { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 5px 0; border-bottom: 1px solid var(--hairline); font-size: 12px; }
 .dp-check input { flex: none; margin: 0; width: 15px; height: 15px; }
@@ -4202,8 +4199,7 @@ label.dp-check-name { cursor: pointer; }
 .dp-pr .chg-note { padding: 8px 0; border: 0; }
 @media (prefers-reduced-motion: reduce) { .dp-icon.spinning svg { animation: none; } .dp-chev, .dp-files .chg-files-chev { transition: none; } }
 @container develop (max-width: 1100px) { .dp-resize { display: none; } }
-/* ---------- end of Develop: the panels' tabs ---------- */
-/* ---------- C3 preview (docs/develop.md#preview; develop-panels/Preview.tsx) ----------
+/* ---------- Develop: preview (docs/develop.md#preview; develop-panels/Preview.tsx) ----------
    The bar, the tools, then the stage that holds the frame; a frame wider than the stage is scaled
    down from its top-left corner (the size switch's 375 and 768 in a narrow panel or a phone sheet). */
 /* Five tabs in the panels' default 360 px: a little tighter, so the last is not under the window's close. */
@@ -4243,7 +4239,6 @@ label.dp-check-name { cursor: pointer; }
   .dp-pv-stage { min-height: 200px; }
   .dp-pv-address { font-size: 16px; }
 }
-/* ---------- end C3 preview ---------- */
 /* ---------- picked elements in the transcript (docs/develop.md#transcript) ---------- */
 .develop-picked-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; white-space: normal; }
 .develop-picked { max-width: 100%; }
@@ -4261,8 +4256,7 @@ label.dp-check-name { cursor: pointer; }
 .develop-picked-styles th { font-weight: 600; color: var(--muted); }
 .develop-picked-styles td:first-child { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
 .develop-picked-detail .develop-code { margin: 4px 0 0; }
-/* ---------- end picked elements ---------- */
-/* ---------- C3 preview in the desktop client (develop-panels/NativePreview.tsx; docs/electron-desktop.md#the-develop-preview) ---------- */
+/* ---------- Develop: preview in the desktop client (develop-panels/NativePreview.tsx; docs/electron-desktop.md#the-develop-preview) ---------- */
 .dp-pv-desk { flex: none; margin: 0 10px 8px; color: var(--muted); }
 .dp-pv-native .dp-pv-pick { margin-left: auto; }
 .dp-pv-native .dp-scope:disabled { opacity: var(--disabled); cursor: default; }
@@ -4285,7 +4279,6 @@ label.dp-check-name { cursor: pointer; }
 .dp-pv-logs .dp-pv-actions { position: sticky; top: -8px; z-index: 1; margin: -8px -10px 6px; padding: 8px 10px 6px; background: var(--solid); border-bottom: 1px solid var(--hairline); }
 .dp-pv-host { height: 100%; background: var(--solid); }
 .dp-pv-frozen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; user-select: none; pointer-events: none; }
-/* ---------- end C3 preview in the desktop client ---------- */
 /* With the panels open the window's close stands over them, so the centre's head needs no room for it. */
 .develop-body.has-panels .develop-head { padding-right: 16px; }
 @container develop (max-width: 1100px) {
@@ -4351,7 +4344,6 @@ label.dp-check-name { cursor: pointer; }
 .develop-hit { animation: develop-hit 2.4s var(--ease-out); }
 @keyframes develop-hit { 0%, 40% { box-shadow: 0 0 0 2px var(--focus); } 100% { box-shadow: 0 0 0 2px transparent; } }
 @media (prefers-reduced-motion: reduce) { .develop-hit { animation: none; outline: 2px solid var(--focus); } }
-/* ---- end Develop: usage and status ---- */
 /* ======================================== end of Develop ======================================== */
 
 /* ---- Develop: chat or CLI (docs/develop.md#chat-or-cli) ---- */
@@ -4387,4 +4379,3 @@ label.dp-check-name { cursor: pointer; }
   .dcli-switch button { padding: 3px 9px; }
   .dcli-bar .develop-quiet { display: none; }
 }
-/* ---- end Develop: chat or CLI ---- */

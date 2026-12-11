@@ -25,6 +25,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { SPACE_ROOT } from "../src/space/config.ts";
+import { releaseOs, serverArchiveStem } from "../src/space/release-names.ts";
 import { readVersion } from "../src/space/version.ts";
 
 /** Top-level paths of the tree that go into the archive. */
@@ -41,9 +42,6 @@ export type ReleaseInfo = { product: "ai-space"; edition: "server"; version: str
 export type TargetOs = "linux" | "macos" | "windows";
 export type TargetArch = "x64" | "arm64";
 export type Target = { os: TargetOs; arch: TargetArch };
-
-/** The system in an archive's name: `linux`, `macos` or `windows`. */
-export const releaseOs = (platform: string = process.platform): string => (platform === "darwin" ? "macos" : platform === "win32" ? "windows" : platform);
 
 /** This machine as a target. */
 export function hostTarget(): Target {
@@ -127,7 +125,7 @@ export async function nativeFiles(dir: string): Promise<string[]> {
 }
 
 export function archiveName(info: Pick<ReleaseInfo, "version" | "os" | "arch">): string {
-  return `ai-space-${info.version}-${info.os}-${info.arch}`;
+  return serverArchiveStem(info.version, info.os, info.arch);
 }
 
 export async function run(cmd: string[], cwd: string): Promise<string> {

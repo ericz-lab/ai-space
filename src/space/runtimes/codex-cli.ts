@@ -130,14 +130,13 @@ export function createCodexCli(spec: CodexCliSpec, deps: Partial<{
     },
     closeLive: () => live.closeAll(),
     transcript: (cwd, sid) => readCodexTranscript(cwd, sid),
-    // ---- Develop: chat or CLI (docs/develop.md#chat-or-cli): the same binary and environment as a chat turn's
+    // Develop: chat or CLI (docs/develop.md#chat-or-cli): the same binary and environment as a chat turn's
     interactiveCli: (s) => ({
       argv: [...bin, ...codexCliArgs(s)],
       env: s.env,
       conversation: (since, exclude) => codexConversation(s.cwd, s.sessionId, since, exclude, s.env.CODEX_HOME || join(s.env.HOME ?? homedir(), ".codex")),
     }),
     closeLiveSession: (sid) => live.closeSession(sid),
-    // ---- end Develop: chat or CLI
   };
 }
 

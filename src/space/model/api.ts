@@ -12,6 +12,7 @@ import { OPERATOR, Unauthorized, identify } from "../auth.ts";
 import { bodyFields } from "../decode.ts";
 import type { BudgetRefusal } from "./budgets.ts";
 import { budgetView } from "./budgets-api.ts";
+import { error as routeError, json as routeJson, type Handler } from "../http.ts";
 
 /**
  * HTTP surface for the model service, shaped as a Bun.serve `routes` table
@@ -80,7 +81,6 @@ const answered = (ls: PeerLedger<unknown>[]) => ls.filter((l) => l.data !== unde
 /** A status-table cell as the API shows it. */
 export type MachineCell = HealthCell & { used: boolean; problem?: string };
 
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST", Handler>>>;
 
 export function createModelRoutes(opts: ModelApiOptions): Routes {
@@ -525,13 +525,6 @@ export function view(c: ModelCall) {
   };
 }
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body, null, 2), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
-  });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
-}
+// These routes answer pretty-printed JSON, as they always have: people read them with curl.
+const json = (body: unknown, status = 200) => routeJson(body, { status, pretty: true });
+const error = (status: number, message: string) => routeError(status, message, { pretty: true });

@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { mkdir, mkdtemp, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { freePort } from "../free-port.ts";
 import { workspacePaths } from "../workspace.ts";
 import { PackageInstaller } from "./install.ts";
 import { PackageLifecycle } from "./lifecycle.ts";
@@ -32,7 +33,7 @@ export async function keepPilot(source: string): Promise<string> {
   for (const file of inspected.files.values()) if (file.path !== "space.yaml") await Bun.write(join(oldDir, file.path), file.bytes);
   await Bun.write(join(oldDir, "space.yaml"), legacyYaml);
   const database = join(ws.data, "keep", "keep.db");
-  const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const oldPort = listener.port; listener.stop(true);
+  const oldPort = freePort();
   const oldProcess = Bun.spawn([process.execPath, "server.mjs"], { cwd: oldDir, env: { PATH: process.env.PATH, PORT: String(oldPort), DATABASE_URL_KEEP: `sqlite://${database}` }, stdout: "ignore", stderr: "pipe" });
   const db = new Database(join(ws.data, "space.db"));
   const store = new PackageStore(db), installer = new PackageInstaller(ws, store);

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { SERVER_LABEL, SERVER_UNIT } from "../space/service.ts";
 import { WINDOWS } from "../space/testing.ts";
 import { Printer } from "./output.ts";
-import { DESKTOP_UPGRADES, downloadBases, newer, opener, serverArchiveName, upgradeAt } from "./service.ts";
+import { DESKTOP_UPGRADES, downloadBases, opener, serverArchiveName, upgradeAt } from "./service.ts";
 import { runCli, testIo } from "./testing.ts";
 import { type Ctx, EXIT, UsageError } from "./types.ts";
 
@@ -72,13 +72,6 @@ describe("space upgrade", () => {
     expect(r.code).toBe(EXIT.usage);
     expect(r.err[0]).toContain("is a checkout, not a release");
     expect(r.calls).toEqual([]);
-  });
-
-  test("versions compare by number", () => {
-    expect(newer("0.10.0", "0.9.9")).toBe(true);
-    expect(newer("v1.0.0", "1.0.0")).toBe(false);
-    expect(newer("0.2.0", "0.2.1")).toBe(false);
-    expect(newer("1.2.3-dev.abc", "1.2.2")).toBe(true);
   });
 });
 

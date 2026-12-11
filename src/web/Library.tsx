@@ -7,6 +7,7 @@ import { BUILTINS, type Builtin, WIDGET_SIZES, type EntryKind, type Screen, entr
 import { Icon, Tile, Widget } from "./Tiles.tsx";
 import { SearchField, Toast } from "./Controls.tsx";
 import { EmptyState } from "./States.tsx";
+import { stored } from "./storage.ts";
 import { useAccentParam } from "./theme.ts";
 
 // The library: the screen left of home, with every app, agent and widget whether pinned or not.
@@ -128,20 +129,10 @@ export default function Library({
   const accent = useAccentParam();
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
-  const [byUse, setByUse] = useState(() => {
-    try {
-      return localStorage.getItem("library-order") === "used";
-    } catch {
-      return false;
-    }
-  });
+  const [byUse, setByUse] = useState(() => stored.get("library-order") === "used");
   const orderByUse = (on: boolean) => {
     setByUse(on);
-    try {
-      localStorage.setItem("library-order", on ? "used" : "default");
-    } catch {
-      /* a convenience only */
-    }
+    stored.set("library-order", on ? "used" : "default");
   };
   const [sizes, setSizes] = useState<Record<string, string>>({});
   const [toast, setToast] = useState<{ name: string; screen: string; n: number } | null>(null);

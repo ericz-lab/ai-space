@@ -2,6 +2,7 @@ import { bodyFields } from "../decode.ts";
 import type { PreviewService } from "./preview.ts";
 import { CHECK_PATH } from "./preview-protocol.ts";
 import { DevelopError } from "./service.ts";
+import { json as routeJson, type Handler } from "../http.ts";
 
 /**
  * The Preview tab's routes (docs/develop.md#preview). Under the session, the owner's only like the
@@ -21,7 +22,6 @@ import { DevelopError } from "./service.ts";
  * is which panel origin the token was made for.
  */
 
-type Handler = (req: Request & { params: Record<string, string> }, server?: unknown) => Response | Promise<Response>;
 type Routes = Record<string, Partial<Record<"GET" | "POST" | "PUT", Handler>>>;
 
 export type DevelopPreviewApiOptions = {
@@ -32,8 +32,9 @@ export type DevelopPreviewApiOptions = {
   localViewer?: (req: Request, server: unknown) => boolean;
 };
 
+// Every develop answer carries `ok`, false from status 400 on (docs/develop.md).
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify({ ok: status < 400, ...(body as object) }), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers } });
+  return routeJson({ ok: status < 400, ...(body as object) }, { status, headers });
 }
 const error = (status: number, message: string) => json({ error: message }, status);
 

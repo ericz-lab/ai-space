@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { Glyph } from "./ChatToolRow.tsx";
 import { ConfirmButton } from "./Controls.tsx";
-import { getJson, relTime, sendJson } from "./api.ts";
+import { getJson, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { Loading } from "./States.tsx";
 import type { TopicIssue } from "./orders-rules.ts";
+import { relTime } from "./format.ts";
 
 /**
  * Orders from GitHub issues in the panel (docs/orders.md#issues): the issue a topic was opened from as a

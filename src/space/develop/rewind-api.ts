@@ -2,6 +2,7 @@ import { bodyFields } from "../decode.ts";
 import { RewindError } from "./rewind.ts";
 import { REWIND_WHATS, type RewindService, type RewindWhat } from "./rewind-service.ts";
 import { DevelopError } from "./service.ts";
+import { json as routeJson, type Handler } from "../http.ts";
 
 /**
  * The routes of checkpoints and rewind (docs/develop.md#checkpoints-and-rewind), the owner's only like
@@ -20,7 +21,6 @@ import { DevelopError } from "./service.ts";
  * `history-moved`, `submodule`, `sparse`, `ignored-in-the-way`, `not-git`, `no-snapshot`, `runtime`, …).
  */
 
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 type Routes = Record<string, Partial<Record<"GET" | "POST", Handler>>>;
 
 export type DevelopRewindApiOptions = {
@@ -29,8 +29,9 @@ export type DevelopRewindApiOptions = {
   callerApp?: (req: Request) => Promise<string | null>;
 };
 
+// Every develop answer carries `ok`, false from status 400 on (docs/develop.md).
 function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify({ ok: status < 400, ...(body as object) }), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+  return routeJson({ ok: status < 400, ...(body as object) }, status);
 }
 const error = (status: number, message: string, reason?: string) => json({ error: message, ...(reason ? { reason } : {}) }, status);
 

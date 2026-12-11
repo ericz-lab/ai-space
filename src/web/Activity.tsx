@@ -1,8 +1,9 @@
 import type { DeviceUsageRow } from "../space/usage/types.ts";
 import { Fragment, useEffect, useState } from "react";
 import { activityBars, activityRange, type UsageWindow } from "./activity-range.ts";
-import { dateTime, fmtDuration, getJson, relTime, type UsageKind, type UsageRow } from "./api.ts";
-import { type Key, useLang } from "./i18n.ts";
+import { getJson, type UsageKind, type UsageRow } from "./api.ts";
+import { dateTime, fmtDuration, relTime } from "./format.ts";
+import { type Key, LOCALE, useLang } from "./i18n.ts";
 import { Segmented } from "./Controls.tsx";
 import { EmptyState, Loading, Notice } from "./States.tsx";
 import { pollWhileVisible } from "./poll.ts";
@@ -79,7 +80,7 @@ export default function Activity({ nameOf }: { nameOf: (kind: UsageKind, key: st
   const timeMs = rows?.reduce((n, r) => n + (r.activeMs ?? 0), 0) ?? 0;
   const top = rows?.[0];
   const range = activityRange(rows ?? [], window, loadedAt);
-  const utcDate = (at: number) => new Intl.DateTimeFormat(lang === "zh" ? "zh-CN" : "en-US", { timeZone: "UTC", year: "numeric", month: "short", day: "numeric" }).format(at);
+  const utcDate = (at: number) => new Intl.DateTimeFormat(LOCALE[lang], { timeZone: "UTC", year: "numeric", month: "short", day: "numeric" }).format(at);
   const windowLabel = window === "all" ? t("activity.all") : t("activity.days", { days: Number.parseInt(window, 10) });
   const dash = "—";
 

@@ -17,7 +17,8 @@ import { WorktreeService } from "../worktrees/service.ts";
 import { WorktreeStore } from "../worktrees/store.ts";
 import { createDevelopRoutes } from "./api.ts";
 import { inside, listDirs, within } from "./paths.ts";
-import { DEVELOPER_ID, DevelopService, type SessionView, sessionState, titleFrom } from "./service.ts";
+import { DEVELOPER_AGENT } from "../agents/builtin.ts";
+import { DevelopService, type SessionView, sessionState, titleFrom } from "./service.ts";
 import { DevelopStore } from "./store.ts";
 
 /**
@@ -228,7 +229,7 @@ describe("projects, sessions and the Developer's turns", () => {
     const s = await settled(checkout.id);
     expect(s).toMatchObject({ sid: "cafe0001-0000-4000-8000-000000000000", title: "env DEV_PROJECT_SECRET", runtime: "claude", state: "done", unread: true });
     // The chat session row carries the directory, so the transcript and the index read it there.
-    expect(sessions.cwdOf(DEVELOPER_ID, s.sid!)).toBe(project);
+    expect(sessions.cwdOf(DEVELOPER_AGENT, s.sid!)).toBe(project);
     // The page marks it read: done reads idle.
     expect((await call<{ session: SessionView }>("PATCH", `/api/develop/sessions/${checkout.id}`, { read: true })).body.session).toMatchObject({ unread: false, state: "idle" });
     // The next turn continues the session's conversation, in the same directory, whatever the body says.
@@ -239,7 +240,7 @@ describe("projects, sessions and the Developer's turns", () => {
     const after = await settled(checkout.id);
     expect(after.sid).toBe("cafe0002-0000-4000-8000-000000000000");
     expect(after.title).toBe("env DEV_PROJECT_SECRET");
-    expect(sessions.cwdOf(DEVELOPER_ID, after.sid!)).toBe(project);
+    expect(sessions.cwdOf(DEVELOPER_AGENT, after.sid!)).toBe(project);
     // The worktree session runs in the worktree.
     const wt = await chat("space/developer", { message: "where", develop: worktree.id });
     expect(said(wt.text)).toContain(`cwd=${worktree.cwd}`);
@@ -297,7 +298,7 @@ describe("projects, sessions and the Developer's turns", () => {
   });
 
   test("the retention keeps every conversation a Develop session continues", () => {
-    const keep = develop.pinnedSessions(DEVELOPER_ID);
+    const keep = develop.pinnedSessions(DEVELOPER_AGENT);
     expect(keep).toContain("cafe0002-0000-4000-8000-000000000000");
     expect(develop.pinnedSessions("space/assistant")).toEqual([]);
   });

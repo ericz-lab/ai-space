@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
-import { BUILTIN_MEMORY, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, builtinAgentViews, callerAppOf, createAgentRoutes, createDelegationRoutes, createMemoryRoutes, sessionReplyPort } from "./space/agents/index.ts";
+import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, builtinAgentViews, callerAppOf, createAgentRoutes, createDelegationRoutes, createMemoryRoutes, sessionReplyPort } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
 import { ConnectionPeers, PeerHub, PeerLedgers, PeerStore, createAdoptHandler, createConnectionPeerServe, createMigrateRoutes, createPeerRoutes, createPeerServeHandlers, createPeerServeRoutes, loadPeers, peerMachines, peerRuntimes, renamePeer } from "./space/peers/index.ts";
@@ -22,13 +22,13 @@ import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
 import { chatFeatures } from "./space/runtimes/types.ts";
 import { Bus, BusStore, Consumers, SPACE_BUS_SPEC, capabilityCaller, createBusRoutes, isConsumerKey } from "./space/bus/index.ts";
 import { Pages } from "./space/pages/index.ts";
-import { DIRECTOR_ID, GOAL_TIMEOUT_MS, GroupService, IssueService, ORDERS_GOAL_TAG, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createIssueRoutes, createOrdersRoutes, topicReplyPort } from "./space/orders/index.ts";
+import { GOAL_TIMEOUT_MS, GroupService, IssueService, ORDERS_GOAL_TAG, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createIssueRoutes, createOrdersRoutes, topicReplyPort } from "./space/orders/index.ts";
 import { TeamStore } from "./space/team/store.ts";
 import { createTeamRoutes } from "./space/team/api.ts";
 import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
 import { type Manifest, Scheduler, Store, createPeerTaskRoutes, createRoutes, effectiveEnabled, loadManifest, runTarget } from "./space/scheduler/index.ts";
 import { createStorageRoutes, parseStorageSpec } from "./space/storage/index.ts";
-import { BACKUP_TASK, SPACE_APP, backupTask, createBackupRoutes, parseBackupSpec, spaceManifest } from "./space/storage/backup/index.ts";
+import { BACKUP_TASK, backupTask, createBackupRoutes, parseBackupSpec, spaceManifest } from "./space/storage/backup/index.ts";
 import { type Workspace, discoverApps } from "./space/workspace.ts";
 import { describeSkillLinks, linkSkills } from "./space/skills.ts";
 import { applyEnvOverrides, loopbackUrl } from "./space/defaults.ts";
@@ -42,11 +42,10 @@ import { DevelopCli, chatTarget } from "./space/develop/cli.ts";
 import { createDevelopCliRoutes } from "./space/develop/cli-api.ts";
 import { developerSystemPrompt } from "./space/develop/prompt.ts";
 import { sessionEnv } from "./space/terminal/config.ts";
-// --- C3 preview (docs/develop.md#preview)
+// The Develop page's preview (docs/develop.md#preview)
 import { PreviewService } from "./space/develop/preview.ts";
 import { createDevelopPreviewRoutes, createPreviewCheckRoutes } from "./space/develop/preview-api.ts";
 import { manifestFor } from "./space/panel/registry.ts";
-// --- end C3 preview
 import { createDevelopRewindRoutes } from "./space/develop/rewind-api.ts";
 import { RewindService, RewindStore } from "./space/develop/rewind-service.ts";
 import { CommentService, CommentStore, WorktreePrs, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreePrRoutes, createWorktreeRoutes, raceWorktrees } from "./space/worktrees/index.ts";
@@ -59,6 +58,7 @@ import { buildFeedbackScript } from "./web/feedback-widget/build.ts";
 import { Launchctl, Supervisor, Systemctl, createServiceRoutes } from "./space/services/index.ts";
 import { createWebRoutes } from "./web/routes.ts";
 import { EDITION, createIdentityRoutes } from "./space/identity.ts";
+import { SPACE_APP } from "./space/space-app.ts";
 import { UptimeStore, createUptimeRoutes } from "./space/uptime.ts";
 import { readRevision, readVersion } from "./space/version.ts";
 import { logsToFile } from "./space/service.ts";
@@ -123,6 +123,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const packageInstaller = new PackageInstaller(ws, packageStore);
   await packageInstaller.recover();
   const version = await readVersion();
+  const dev = env.SPACE_DEV === "1";
   const revision = await readRevision();
   // Publishers ai-space ships with (packages/publishers.json), then the operator's own keys.
   const packageTrustKeys = [...BUILTIN_PUBLISHERS.map((p) => p.publicKey), ...await Promise.all(config.packageTrustKeys.map((path) => Bun.file(path).text()))];
@@ -233,7 +234,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     appFetch: (app) => packageRuntime.get(app)?.manifest.launch?.kind === "process" ? (path, init) => packageGateway.request(app, path, init) : undefined,
     onDead: (d, event) =>
       void notify
-        .send(isConsumerKey(d.app) ? "space" : d.app, { level: "alert", title: `event ${d.event} not delivered${isConsumerKey(d.app) ? ` to ${d.app}` : ""}`, text: `Delivery #${d.id} (${d.kind}) gave up after ${d.attempts} attempt(s): ${d.lastError ?? "no error text"}${event ? `\nEvent #${event.id} from ${event.app} at ${new Date(event.at).toISOString()}` : ""}`, key: `bus:${d.app}:${d.event}`, windowMs: 3_600_000 })
+        .send(isConsumerKey(d.app) ? SPACE_APP : d.app, { level: "alert", title: `event ${d.event} not delivered${isConsumerKey(d.app) ? ` to ${d.app}` : ""}`, text: `Delivery #${d.id} (${d.kind}) gave up after ${d.attempts} attempt(s): ${d.lastError ?? "no error text"}${event ? `\nEvent #${event.id} from ${event.app} at ${new Date(event.at).toISOString()}` : ""}`, key: `bus:${d.app}:${d.event}`, windowMs: 3_600_000 })
         .catch((e) => console.error(`[bus] ${d.app}: dead-delivery notification rejected: ${(e as Error).message}`)),
   });
   // External consumers (docs/events.md#external-consumers): loaded into the bus now, so their deliveries resume.
@@ -281,7 +282,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // A chat turn the last process did not live to finish is closed here, with the text it had saved (docs/chat.md#turn).
   chat.settleInterrupted();
   // The widget apps embed is bundled once at boot; SPACE_DEV=1 rebuilds it on every request.
-  const widget = buildWidget({ dev: process.env.SPACE_DEV === "1" });
+  const widget = buildWidget({ dev });
   // Agent tasks run on their runtime from the scheduler; their usage reaches the ledger from the run result.
   const recordAgent = recordAgentRun(model);
   const scheduler = new Scheduler({
@@ -605,7 +606,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // "Add an app from a link" reads the page on whichever runtime this space has, as every other
     // model call does: a machine with only Codex has no `claude` to spawn.
     resolveLink: async (link) => {
-      const r = await model.run("space", { prompt: linkPrompt(link), system: "You answer one request from an application. Reply with exactly what it asks for and nothing else.", model: "basic", mode: "full", tag: "app-link", tools: ["WebFetch"], timeoutMs: 180_000, maxTokens: 1000 });
+      const r = await model.run(SPACE_APP, { prompt: linkPrompt(link), system: "You answer one request from an application. Reply with exactly what it asks for and nothing else.", model: "basic", mode: "full", tag: "app-link", tools: ["WebFetch"], timeoutMs: 180_000, maxTokens: 1000 });
       if (!r.outcome.ok) throw new Error(r.outcome.error);
       return parseLinkAnswer(r.outcome.text);
     },
@@ -687,7 +688,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const agentRoutes = createAgentRoutes({ actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
     interpret: async (prompt, system, signal) => {
-      const r = await model.run("space", { prompt, system, model: "basic", mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, signal).catch(() => undefined);
+      const r = await model.run(SPACE_APP, { prompt, system, model: "basic", mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, signal).catch(() => undefined);
       return r?.outcome.ok ? r.outcome.text : undefined;
     },
     shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
@@ -895,9 +896,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     turns: developTurnLog,
   });
   // A session made on a new worktree works in the worktree's copy of the project's directory (a project may be a sub-directory of its repository).
-  // --- B3 panels: changes, files and the pull request of a Develop session, and the snapshot before each turn (docs/develop.md#panels).
-  const developPanels = new PanelService({ db: store.db, session: (id) => develop!.session(id), worktree: (id) => worktrees.get(id), prs: { view: (id) => worktreePrs.view(id), refresh: (id) => worktreePrs.refresh(id), /* develop/fix-ui: the checks by name */ refreshChecks: (id) => worktreePrs.refreshChecks(id) } });
-  // --- C3 preview (docs/develop.md#preview): what the Preview tab shows; it carries no page's traffic.
+  // Panels: changes, files and the pull request of a Develop session, and the snapshot before each turn (docs/develop.md#panels).
+  const developPanels = new PanelService({ db: store.db, session: (id) => develop!.session(id), worktree: (id) => worktrees.get(id), prs: { view: (id) => worktreePrs.view(id), refresh: (id) => worktreePrs.refresh(id), /* the checks by name */ refreshChecks: (id) => worktreePrs.refreshChecks(id) } });
+  // Preview (docs/develop.md#preview): what the Preview tab shows; it carries no page's traffic.
   const developPreview = new PreviewService({
     db: store.db,
     session: (id) => develop!.session(id),
@@ -905,14 +906,12 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     apps: (local) => registry.list().map((e) => { const m = manifestFor(e, local); return { name: m.app, title: m.title ?? m.app, url: m.url }; }),
     spacePorts: () => [config.port],
   });
-  // --- end C3 preview
-  // --- end B3 panels
-  // ---- chat or CLI (docs/develop.md#chat-or-cli): a session opened as its runtime's own CLI in the terminal, and back.
+  // Chat or CLI (docs/develop.md#chat-or-cli): a session opened as its runtime's own CLI in the terminal, and back.
   const developCli = new DevelopCli({
     db: store.db,
     store: developStore,
     dataDir: ws.data,
-    target: (s) => chatTarget(runtimes, builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === "space/developer")?.runtime ?? "claude", s),
+    target: (s) => chatTarget(runtimes, builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DEVELOPER_AGENT)?.runtime ?? "claude", s),
     running: (s) => !!s.runId && agentRuns.get(s.runId)?.status === "running",
     chatEnv: () => ({ ...process.env }),
     terminalEnv: () => sessionEnv(env, { SPACE_HOME: ws.home }),
@@ -920,14 +919,12 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     terminal: { write: (id, data) => terminal.write(id, data), kill: (id, reason) => terminal.kill(id, reason) },
     systemPrompt: developerSystemPrompt,
     snapshot: { before: (s) => developPanels.beforeTurn(s), started: (id, runId) => void developPanels.turnStarted(id, runId) },
-    record: (sid, prev, title, runtime, model, cwd) => sessions.record("space/developer", sid, prev, title, runtime, model, undefined, undefined, cwd),
-    index: (sid, messages) => sessionIndex.available && sessionIndex.put("space/developer", sid, messages),
+    record: (sid, prev, title, runtime, model, cwd) => sessions.record(DEVELOPER_AGENT, sid, prev, title, runtime, model, undefined, undefined, cwd),
+    index: (sid, messages) => sessionIndex.available && sessionIndex.put(DEVELOPER_AGENT, sid, messages),
     changed: (id) => developStatus.changed(id, {}),
   });
-  // ---- end chat or CLI
-  // --- C1 rewind: going back to before a turn, in the files and the conversation, and its undo (docs/develop.md#checkpoints-and-rewind).
+  // Rewind: going back to before a turn, in the files and the conversation, and its undo (docs/develop.md#checkpoints-and-rewind).
   const developRewind = new RewindService({ store: developStore, rewinds: new RewindStore(store.db), runs: agentRuns, runtimeKind: (name) => runtimes.get(name)?.kind, turns: developTurnLog });
-  // --- end C1 rewind
   develop = new DevelopService({
     store: developStore,
     hooks: developStatus,
@@ -991,8 +988,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   delegations.start();
   races.start();
   pages.start();
-  const feedbackScript = buildFeedbackScript({ dev: process.env.SPACE_DEV === "1" });
-  const uiKit = loadUiKit({ dev: process.env.SPACE_DEV === "1" });
+  const feedbackScript = buildFeedbackScript({ dev });
+  const uiKit = loadUiKit({ dev });
   packageGateway.uiKit = (req) => uiKitResponse(req, uiKit);
   const feedbackLists = {
     service: feedback,
@@ -1030,7 +1027,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   if (config.terminal.enabled && !terminal.backend) console.error("[terminal] enabled, but this runtime has no Bun.Terminal and no python3 on PATH; sessions cannot open");
   // A Develop session's terminal starts in the session's directory, resolved here from its id (docs/terminal.md#working-directory).
   const terminalRoutes = createTerminalRoutes({ service: terminal, name: config.name, hub: peers, developCwd: async (id) => { try { const s = develop!.session(id); return (await develop!.view(s)).missing ? null : s.cwd; } catch { return null; } },
-    // ---- chat or CLI: the session's runtime CLI instead of a shell, made ready by the Develop side
+    // Chat or CLI: the session's runtime CLI instead of a shell, made ready by the Develop side
     developCli: async (id) => { try { const s = develop!.session(id); return (await develop!.view(s)).missing ? { ok: false, status: 404, error: `no Develop session #${id} with a directory on this machine` } : await developCli.start(s); } catch (e) { return { ok: false, status: (e as { status?: number }).status ?? 404, error: (e as Error).message }; } } });
   // This machine's screen, opt-in like the terminal (docs/desktop.md); offered to a hub while enabled here.
   const desktop = new DesktopService({ config: config.desktop, dataDir: ws.data, store: new DesktopStore(store.db), env });
@@ -1149,7 +1146,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["public", createDirectProbeRoutes({ spaceId: packageStore.spaceId, routerKey, allowed: directOriginRule({ connections: () => packageConnections.list(), panelHost: config.router.panelHost, extra: config.router.direct?.origins }) })],
       ["owner", feedbackRoutes],
       ["owner", pages.routes],
-      ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_ID)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])), groups: orderGroups })],
+      ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_AGENT)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])), groups: orderGroups })],
       ["owner", createIssueRoutes({ issues: orderIssues, orders, store: ordersStore, callerApp })],
       ["owner", createTeamRoutes({
         team,
@@ -1207,16 +1204,15 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: `tail -n {lines} {follow} '${join(ws.logs, "space.log").replace(/'/g, `'\\''`)}'` } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
       ["owner", createServiceRoutes({ supervisor, hasService: (app) => { const e = registry.get(app); return e ? Boolean(e.manifest.service) : undefined; }, manifest: (app) => registry.get(app)?.manifest })],
       ["owner", agentRoutes],
-      ["owner", createDevelopRoutes({ service: develop!, callerApp, /* composer (part B2): */ runtimes: () => Object.fromEntries(runtimes.list().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])), status: developStatus,
+      ["owner", createDevelopRoutes({ service: develop!, callerApp, runtimes: () => Object.fromEntries(runtimes.list().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])), status: developStatus,
         // Search in the Developer's sessions only (docs/sessions.md#search), through the agents' route in process.
-        search: async (q, limit) => (sessionIndex.available ? sessionIndex.search(q, { agent: "space/developer", limit }) : []), rewind: developRewind })],
+        search: async (q, limit) => (sessionIndex.available ? sessionIndex.search(q, { agent: DEVELOPER_AGENT, limit }) : []), rewind: developRewind })],
       ["owner", createDevelopPanelRoutes({ panels: developPanels, callerApp })],
       ["owner", createDevelopCliRoutes({ cli: developCli, service: develop!, callerApp })],
-      // --- C3 preview: the Preview tab's address, the app the session is the source of, the frame's token and a look at a page's headers;
+      // Preview: the Preview tab's address, the app the session is the source of, the frame's token and a look at a page's headers;
       // and the token check a page in the frame makes, public (docs/develop.md#preview).
       ["owner", createDevelopPreviewRoutes({ preview: developPreview, callerApp, localViewer: isLocalViewer })],
       ["public", createPreviewCheckRoutes(developPreview)],
-      // --- end C3 preview
       ["owner", createDevelopRewindRoutes({ rewind: developRewind, callerApp })],
       // The agents' memory, for Settings › Memory and `space memory` (docs/app-spec.md#memory).
       ["owner", createMemoryRoutes({ ws, registry, builtinShared: Object.entries(BUILTIN_MEMORY).filter(([, m]) => m === "shared").map(([name]) => `${SPACE_APP}/${name}`) })],
@@ -1254,7 +1250,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       "/pages/overlay.js": "public",
       // Probed from another Space's panel before any sign-in and with no access layer in front; it only names this Space.
       "/_space/direct": "public",
-      // C3 preview: a page in the Develop page's frame checks the panel's token; it answers only the origin the token was made for.
+      // Preview: a page in the Develop page's frame checks the panel's token; it answers only the origin the token was made for.
       "/_space/preview/check": "public",
       // Checked by the connection's own token and the remote space's id.
       "/api/connections/channel": "self",
@@ -1318,7 +1314,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // call; 255 s is the maximum, and the chat heartbeat (20 s) keeps proxies in between alive.
     idleTimeout: 255,
     // The web UI is bundled once at boot; SPACE_DEV=1 turns on Bun's dev server (hot reload) instead.
-    development: process.env.SPACE_DEV === "1",
+    development: dev,
     routes: served as never,
     websocket: terminalWebSocket,
     fetch: () => new Response(JSON.stringify({ ok: false, error: "not found" }), { status: 404, headers: { "content-type": "application/json" } }),

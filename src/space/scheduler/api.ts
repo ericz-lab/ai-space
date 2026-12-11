@@ -8,6 +8,7 @@ import { OPERATOR, Unauthorized, identify, isOperator, sameOrigin } from "../aut
 import { type Schedule, type SpaceEvent, type Target, type Task, type TaskCreate, type TaskPatch, assertTaskModel, baseTaskModel, effectiveTaskModel, taskSupportsModel, effectiveEnabled, effectiveSchedule } from "./types.ts";
 import { bodyFields, type Decoder, type Fields, fail, fields, object, optional, record, string, tagged, unknown } from "../decode.ts";
 import type { PermissionMode } from "../runtimes/types.ts";
+import { error as routeError, json as routeJson, type Handler } from "../http.ts";
 
 /**
  * HTTP surface for the scheduler, shaped as a Bun.serve `routes` table.
@@ -51,7 +52,6 @@ export type ApiOptions = {
   health?: { version?: string; commit?: string; deploy?: string };
 };
 
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST" | "PATCH" | "DELETE", Handler>>>;
 
 export function createRoutes(opts: ApiOptions): Routes {
@@ -277,16 +277,9 @@ function safe(fn: () => Response): Response {
   }
 }
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body, null, 2), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
-  });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
-}
+// These routes answer pretty-printed JSON, as they always have: people read them with curl.
+const json = (body: unknown, status = 200) => routeJson(body, { status, pretty: true });
+const error = (status: number, message: string) => routeError(status, message, { pretty: true });
 
 /** What the API shows: base fields, effective values, and state. */
 export function view(task: Task) {

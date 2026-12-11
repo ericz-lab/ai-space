@@ -369,7 +369,7 @@ export type RuntimeAdapter = {
   image?(input: ImageInput, signal?: AbortSignal): Promise<ImageOutcome>;
   /** A past chat session from the runtime's own records; null when it has none. */
   transcript?(cwd: string, sessionId: string): Promise<TranscriptMessage[] | null>;
-  // ---- Develop: chat or CLI (docs/develop.md#chat-or-cli)
+  // Develop: chat or CLI (docs/develop.md#chat-or-cli)
   /**
    * The runtime's own interactive CLI on a conversation, in a terminal: the command and the
    * environment the adapter would give its chat process. Absent: the CLI has no interactive resume.
@@ -380,10 +380,9 @@ export type RuntimeAdapter = {
    * when a turn runs in it (nothing is closed), `closed` once it exited, `none` when there was none.
    */
   closeLiveSession?(sid: string): Promise<"closed" | "none" | "busy">;
-  // ---- end Develop: chat or CLI
 };
 
-// ---- Develop: chat or CLI (docs/develop.md#chat-or-cli)
+// Develop: chat or CLI (docs/develop.md#chat-or-cli)
 /** What the interactive CLI is started on: the conversation (or none yet), directory and settings. */
 export type CliStart = {
   cwd: string;
@@ -411,7 +410,6 @@ export type CliLaunch = {
    */
   conversation(since: number, exclude?: string[]): Promise<string | null>;
 };
-// ---- end Develop: chat or CLI
 
 // ---------------------------------------------------------------- specs
 

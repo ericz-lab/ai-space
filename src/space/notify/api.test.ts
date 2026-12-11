@@ -41,7 +41,7 @@ const fakePort: ReplyPort = {
     return true;
   },
 };
-/** develop/fix-ui: a target that passes an approval's scope on (a chat session's, a Develop session's). */
+/** A target that passes an approval's scope on (a chat session's, a Develop session's). */
 const scopedPort: ReplyPort = {
   ...fakePort,
   scoped: true,

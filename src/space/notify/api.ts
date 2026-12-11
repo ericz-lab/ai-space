@@ -6,6 +6,7 @@ import type { NotifyStore } from "./store.ts";
 import { APP_PATTERN, type Delivery, type Notification } from "./types.ts";
 import { OPERATOR, Unauthorized, identify, isOperator } from "../auth.ts";
 import { bodyFields } from "../decode.ts";
+import { error as routeError, json as routeJson, type Handler } from "../http.ts";
 
 /**
  * HTTP surface for notify, shaped as a Bun.serve `routes` table and merged
@@ -51,7 +52,6 @@ export type NotifyApiOptions = {
   heartbeatMs?: number;
 };
 
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST", Handler>>>;
 
 export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
@@ -217,7 +217,7 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
         if (item.reply && port) {
           try {
             const view = (await port.view(item.reply)) ?? null;
-            // develop/fix-ui: an approval's scopes only from a port that passes them on.
+            // An approval's scopes only from a port that passes them on.
             target = view && !port.scoped ? { ...view, waiting: view.waiting.map(({ scopes: _, ...p }) => p) } : view;
             if (!target) targetError = "gone";
           } catch (e) {
@@ -259,7 +259,7 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
         } catch (e) {
           return error(400, (e as Error).message);
         }
-        // develop/fix-ui: "Allow for this session" where the target passes the scope on; kept as `allow:session`.
+        // "Allow for this session" where the target passes the scope on; kept as `allow:session`.
         if (answer.scope && !port.scoped) return error(400, "this target answers an approval once: scope is not taken");
         const shown = answer.answers && Object.keys(answer.answers).length ? Object.values(answer.answers).flat().join(", ") : answer.scope ? `${answer.decision}:${answer.scope}` : answer.decision;
         try {
@@ -385,13 +385,6 @@ function replyView(r: InboxReply) {
   return { ...r, at: new Date(r.at).toISOString() };
 }
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body, null, 2), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
-  });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
-}
+// These routes answer pretty-printed JSON, as they always have: people read them with curl.
+const json = (body: unknown, status = 200) => routeJson(body, { status, pretty: true });
+const error = (status: number, message: string) => routeError(status, message, { pretty: true });

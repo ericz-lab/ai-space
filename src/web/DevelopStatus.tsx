@@ -11,7 +11,7 @@ import { useLang } from "./i18n.ts";
  */
 
 /** The sidebar's search: Develop sessions by title, then by what was said; a hit opens the session at it. */
-export function SessionSearch({ onOpen, archived = false }: { onOpen: (id: number, seq: number | null) => void; /** develop/fix-ui: archived sessions found too ("Show archived"). */ archived?: boolean }) {
+export function SessionSearch({ onOpen, archived = false }: { onOpen: (id: number, seq: number | null) => void; /** Archived sessions found too ("Show archived"). */ archived?: boolean }) {
   const { t } = useLang();
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[] | null>(null);
@@ -34,7 +34,7 @@ export function SessionSearch({ onOpen, archived = false }: { onOpen: (id: numbe
     setQ("");
     onOpen(h.session, h.seq);
   };
-  // develop/fix-ui: ↓ from the box goes into the hits, ↑ ↓ between them, Escape back to the box.
+  // ↓ from the box goes into the hits, ↑ ↓ between them, Escape back to the box.
   const box = useRef<HTMLInputElement>(null);
   const hitKeys = (e: React.KeyboardEvent<HTMLUListElement>) => {
     const list = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
@@ -197,7 +197,7 @@ export function revealMessage(box: Element | null, seq: number): boolean {
   return true;
 }
 
-// ---- develop/fix-ui: an archived session open in the middle, and the page's live region
+// An archived session open in the middle, and the page's live region
 
 /** In the message box's place while the open session is archived: say so, and Unarchive to continue. */
 export function ArchivedBar({ onUnarchive }: { onUnarchive: () => Promise<unknown> }) {
@@ -242,4 +242,3 @@ function sayOf(a: Announcement, t: ReturnType<typeof useLang>["t"]): string {
   const title = a.title || t("develop.untitled");
   return t(a.kind === "needs" ? "develop.say.needs" : a.kind === "failed" ? "develop.say.failed" : "develop.say.ended", { title });
 }
-// ---- end develop/fix-ui

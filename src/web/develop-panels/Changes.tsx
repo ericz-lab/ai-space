@@ -3,7 +3,7 @@ import { Glyph } from "../ChatToolRow.tsx";
 import { ConfirmButton } from "../Controls.tsx";
 import { type PanelProps, peekRequest, takeRequest } from "../DevelopPanels.tsx";
 import { type Selection, STATUS_LETTER, placeComments, rangeOf, selected, splitPath, tap } from "../changes-rules.ts";
-import { useLang } from "../i18n.ts";
+import { LOCALE, useLang } from "../i18n.ts";
 import { type DevelopCommentView, type Scope, type SessionDiff, addComment, commentsMessage, commentsSent, deleteComment, editComment, loadComments, loadDiff } from "./api.ts";
 import { inSession } from "./rules.ts";
 
@@ -29,7 +29,7 @@ const SIGN = { context: " ", add: "+", del: "−" } as const;
 const anchor = (session: number, path: string) => `dpc-${session}-${Array.from(new TextEncoder().encode(path), (b) => b.toString(16).padStart(2, "0")).join("")}`;
 
 export default function ChangesPanel({ session, facts, request, api, onSend, reloadFacts }: PanelProps) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const first = peekRequest(request, "changes");
   const [scope, setScope] = useState<Scope>(first?.scope ?? "uncommitted");
   const [turn, setTurn] = useState<number | undefined>(first?.turn);
@@ -134,7 +134,7 @@ export default function ChangesPanel({ session, facts, request, api, onSend, rel
         {scope === "turn" && diff && diff.turns.length > 0 && (
           <select className="dp-turn" aria-label={t("develop.p.turnPick")} value={diff.turn ?? ""} onChange={(e) => setTurn(Number(e.target.value))}>
             {diff.turns.map((s) => (
-              <option key={s.n} value={s.n}>{t("develop.p.turnN", { n: s.n, time: new Date(s.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })}</option>
+              <option key={s.n} value={s.n}>{t("develop.p.turnN", { n: s.n, time: new Date(s.at).toLocaleTimeString(LOCALE[lang], { hour: "2-digit", minute: "2-digit" }) })}</option>
             ))}
           </select>
         )}

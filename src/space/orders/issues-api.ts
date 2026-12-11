@@ -5,6 +5,7 @@ import { IssueError } from "./issues.ts";
 import type { OrdersService } from "./service.ts";
 import type { OrdersStore } from "./store.ts";
 import { OrdersError, orderLabel, orderUrl } from "./types.ts";
+import { error, json, type Handler } from "../http.ts";
 
 /**
  * HTTP surface of orders from GitHub issues (docs/orders.md#issues), the owner's only, like the other
@@ -18,7 +19,6 @@ import { OrdersError, orderLabel, orderUrl } from "./types.ts";
  *   POST   /api/orders/issues/poll       { id? } → { results }: poll one watch, or every enabled one, now
  */
 
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 type Routes = Record<string, Partial<Record<Method, Handler>>>;
 
@@ -89,12 +89,4 @@ export function createIssueRoutes(opts: IssueRoutesOptions): Routes {
       }),
     },
   };
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

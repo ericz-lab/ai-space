@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getJson, relTime, sendJson } from "./api.ts";
+import { getJson, sendJson } from "./api.ts";
+import { relTime } from "./format.ts";
 import { useLang } from "./i18n.ts";
 import type { Key } from "./i18n.ts";
 import { SavedChoice } from "./model-choices.tsx";

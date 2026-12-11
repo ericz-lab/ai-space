@@ -1,6 +1,5 @@
 import { recordDeviceAppOpen } from "./device-usage.ts";
 import type { I18n } from "./i18n.ts";
-import { LOCALE, type Lang, translate } from "./messages.ts";
 
 /** Types of the panel API as the browser sees them, plus tiny fetch helpers. */
 
@@ -312,6 +311,40 @@ export async function getJson<T>(path: string): Promise<T> {
   return j;
 }
 
+/**
+ * A panel route on this Space, or the same route forwarded to the peer `peer` names (docs/peers.md):
+ * `peerApi(undefined, "/tasks")` is `/api/tasks`, `peerApi("hub", "/tasks")` `/api/peers/hub/tasks`.
+ */
+export const peerApi = (peer: string | null | undefined, path = "") => `${peer ? `/api/peers/${encodeURIComponent(peer)}` : "/api"}${path}`;
+
+/** One peer's answer to a route: what `pick` took from it, why it failed, or `old` when its core has no such route. */
+export type PeerAnswer<T> = ({ peer: string } & T) | { peer: string; old: true } | { peer: string; error: string };
+
+/**
+ * A route read on one peer through the hub (`peerApi(peer, path)`), its body handed to `pick` as
+ * sent (unchecked: `pick` reads it). A peer whose core does not know the route is `old` rather
+ * than failed: a 404 that is not the hub's own "unknown peer", or, from an older core, its page
+ * where JSON was asked for.
+ */
+export async function loadPeer<T extends object>(peer: string, path: string, pick: (body: Record<string, unknown>) => T): Promise<PeerAnswer<T>> {
+  try {
+    const r = await fetch(peerApi(peer, path));
+    if (r.status === 404) {
+      const body: unknown = await r.clone().json().catch(() => ({}));
+      const error = body && typeof body === "object" && "error" in body && typeof body.error === "string" ? body.error : "";
+      if (!/^unknown peer/.test(error)) return { peer, old: true };
+    }
+    // An older core answers a path it does not know with its page, not JSON.
+    if (r.ok && !r.headers.get("content-type")?.includes("json")) return { peer, old: true };
+    const d: unknown = await r.json();
+    const body: Record<string, unknown> = d && typeof d === "object" ? { ...d } : {};
+    if (!body.ok) return { peer, error: (typeof body.error === "string" && body.error) || `HTTP ${r.status}` };
+    return { peer, ...pick(body) };
+  } catch (e) {
+    return { peer, error: String((e as Error).message || e) };
+  }
+}
+
 export async function sendJson<T>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const j = (await r.json()) as T & { ok: boolean; error?: string };
@@ -346,26 +379,6 @@ export const repoUrl = (r: string) => {
   const m = r.match(/^git@([^:]+):(.+?)(\.git)?$/);
   return m ? `https://${m[1]}/${m[2]}` : r;
 };
-
-/** The route base of an agent's chat: local, or forwarded to the peer that owns it. */
-export const agentBase = (a: { peer?: string; app: string; name: string }) =>
-  `${a.peer ? `/api/peers/${encodeURIComponent(a.peer)}` : "/api"}/agents/${encodeURIComponent(a.app)}/${encodeURIComponent(a.name)}`;
-
-// The time helpers take the panel language (i18n.ts); English is the default so scripts and tests
-// need not pass one.
-
-export const relTime = (iso: string | number, lang: Lang = "en") => {
-  const ms = typeof iso === "number" ? iso : new Date(iso).getTime();
-  const m = Math.round((Date.now() - ms) / 60000);
-  if (Number.isNaN(m)) return "";
-  if (m < 1) return translate(lang, "time.justNow");
-  if (m < 60) return translate(lang, "time.minAgo", { n: m });
-  const h = Math.round(m / 60);
-  return h < 24 ? translate(lang, "time.hAgo", { n: h }) : translate(lang, "time.dAgo", { n: Math.round(h / 24) });
-};
-
-/** A date and time in the language's locale. */
-export const dateTime = (iso: string | number, lang: Lang = "en") => new Date(iso).toLocaleString(LOCALE[lang]);
 
 // ---------------------------------------------------------------- scheduler
 
@@ -407,38 +420,6 @@ export type TaskInfo = {
 
 /** One run as `GET /api/tasks/:id/runs` shows it (epoch milliseconds). */
 export type RunInfo = { id: number; taskId: string; startedAt: number; endedAt: number; status: RunStatus; error?: string; output?: string; trigger: RunTrigger; eventIds?: number[] };
-
-export const fmtDuration = (ms: number, lang: Lang = "en") => {
-  const t = (key: Parameters<typeof translate>[1], vars: Record<string, number>) => translate(lang, key, vars);
-  if (ms < 1000) return t("time.ms", { n: Math.max(0, Math.round(ms)) });
-  const s = Math.round(ms / 1000);
-  if (s < 60) return t("time.s", { s });
-  const m = Math.floor(s / 60);
-  if (m < 60) return s % 60 ? t("time.ms_", { m, s: s % 60 }) : t("time.m", { m });
-  const h = Math.floor(m / 60);
-  if (h < 24) return m % 60 ? t("time.hm", { h, m: m % 60 }) : t("time.h", { h });
-  const d = Math.floor(h / 24);
-  return h % 24 ? t("time.dh", { d, h: h % 24 }) : t("time.d", { d });
-};
-
-export const scheduleText = (s: Schedule, lang: Lang = "en") => {
-  if (s.kind === "manual") return translate(lang, "time.manual");
-  if (s.kind === "every") return translate(lang, "time.every", { duration: fmtDuration(s.everyMs, lang) });
-  if (s.kind === "cron") return s.tz ? `${s.expr} (${s.tz})` : s.expr;
-  return translate(lang, "time.onceAt", { date: dateTime(s.at, lang) });
-};
-
-/** Forward-looking counterpart of relTime. */
-export const untilTime = (iso: string, lang: Lang = "en") => {
-  const ms = new Date(iso).getTime() - Date.now();
-  if (Number.isNaN(ms)) return "";
-  if (ms < 30_000) return translate(lang, "time.now");
-  const m = Math.round(ms / 60000);
-  if (m < 1) return translate(lang, "time.inLessMin");
-  if (m < 60) return translate(lang, "time.inMin", { n: m });
-  const h = Math.round(m / 60);
-  return h < 24 ? translate(lang, "time.inH", { n: h }) : translate(lang, "time.inD", { n: Math.round(h / 24) });
-};
 
 export type DeliveryInfo = {
   id: number;
