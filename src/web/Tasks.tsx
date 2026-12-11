@@ -1,7 +1,7 @@
 import type { ModelChoice } from "./api.ts";
 import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type AppInfo, type RunInfo, type TaskInfo, getJson, isImgIcon, peerApi, sendJson } from "./api.ts";
+import { type AppInfo, type RunInfo, type TaskInfo, getJson, isImgIcon, loadPeer, peerApi, sendJson } from "./api.ts";
 import { dateTime, fmtDuration, relTime, scheduleText, untilTime } from "./format.ts";
 import { type Key, type Lang, localized, useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
@@ -41,19 +41,7 @@ export function counts(list: TaskInfo[]): { total: number; active: number; faili
 }
 
 /** A peer's tasks; a peer whose core has no such route (404) is marked old rather than failed. */
-export async function loadPeerTasks(peer: string): Promise<PeerTasks> {
-  try {
-    const r = await fetch(tasksBase(peer));
-    if (r.status === 404 && !/^unknown peer/.test(((await r.clone().json().catch(() => ({}))) as { error?: string }).error ?? "")) return { peer, old: true };
-    // An older core answers a path it does not know with its page, not JSON.
-    if (r.ok && !r.headers.get("content-type")?.includes("json")) return { peer, old: true };
-    const d = (await r.json()) as { ok: boolean; error?: string; tasks?: TaskInfo[] };
-    if (!d.ok) return { peer, error: d.error || `HTTP ${r.status}` };
-    return { peer, tasks: d.tasks ?? [] };
-  } catch (e) {
-    return { peer, error: String((e as Error).message || e) };
-  }
-}
+export const loadPeerTasks = (peer: string): Promise<PeerTasks> => loadPeer(peer, "/tasks", (d) => ({ tasks: (d.tasks ?? []) as TaskInfo[] }));
 
 function Ico({ icon }: { icon: string }) {
   const [broken, setBroken] = useState(false);

@@ -317,6 +317,34 @@ export async function getJson<T>(path: string): Promise<T> {
  */
 export const peerApi = (peer: string | null | undefined, path = "") => `${peer ? `/api/peers/${encodeURIComponent(peer)}` : "/api"}${path}`;
 
+/** One peer's answer to a route: what `pick` took from it, why it failed, or `old` when its core has no such route. */
+export type PeerAnswer<T> = ({ peer: string } & T) | { peer: string; old: true } | { peer: string; error: string };
+
+/**
+ * A route read on one peer through the hub (`peerApi(peer, path)`), its body handed to `pick` as
+ * sent (unchecked: `pick` reads it). A peer whose core does not know the route is `old` rather
+ * than failed: a 404 that is not the hub's own "unknown peer", or, from an older core, its page
+ * where JSON was asked for.
+ */
+export async function loadPeer<T extends object>(peer: string, path: string, pick: (body: Record<string, unknown>) => T): Promise<PeerAnswer<T>> {
+  try {
+    const r = await fetch(peerApi(peer, path));
+    if (r.status === 404) {
+      const body: unknown = await r.clone().json().catch(() => ({}));
+      const error = body && typeof body === "object" && "error" in body && typeof body.error === "string" ? body.error : "";
+      if (!/^unknown peer/.test(error)) return { peer, old: true };
+    }
+    // An older core answers a path it does not know with its page, not JSON.
+    if (r.ok && !r.headers.get("content-type")?.includes("json")) return { peer, old: true };
+    const d: unknown = await r.json();
+    const body: Record<string, unknown> = d && typeof d === "object" ? { ...d } : {};
+    if (!body.ok) return { peer, error: (typeof body.error === "string" && body.error) || `HTTP ${r.status}` };
+    return { peer, ...pick(body) };
+  } catch (e) {
+    return { peer, error: String((e as Error).message || e) };
+  }
+}
+
 export async function sendJson<T>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const j = (await r.json()) as T & { ok: boolean; error?: string };

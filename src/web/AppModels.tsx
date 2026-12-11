@@ -1,7 +1,7 @@
 import type { GatewayModelChoice, ModelChoice } from "./api.ts";
 import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type AppInfo, getJson, isImgIcon, peerApi, sendJson } from "./api.ts";
+import { type AppInfo, getJson, isImgIcon, loadPeer, peerApi, sendJson } from "./api.ts";
 import { EmptyState, Loading, Notice } from "./States.tsx";
 import { type Key, type Lang, localized, useLang } from "./i18n.ts";
 
@@ -44,19 +44,7 @@ export function saveAppModel(app: string, tag: string | null, value: string, pee
 }
 
 /** A peer's rows; a peer whose core has no such route (404) is marked old rather than failed. */
-export async function loadPeerModels(peer: string): Promise<PeerModels> {
-  try {
-    const r = await fetch(peerApi(peer, "/model/apps"));
-    if (r.status === 404 && !/^unknown peer/.test(((await r.clone().json().catch(() => ({}))) as { error?: string }).error ?? "")) return { peer, old: true };
-    // An older core answers a path it does not know with its page, not JSON.
-    if (r.ok && !r.headers.get("content-type")?.includes("json")) return { peer, old: true };
-    const d = (await r.json()) as { ok: boolean; error?: string; apps?: AppRows[]; options?: Option[] };
-    if (!d.ok) return { peer, error: d.error || `HTTP ${r.status}` };
-    return { peer, apps: d.apps ?? [], options: d.options ?? [] };
-  } catch (e) {
-    return { peer, error: String((e as Error).message || e) };
-  }
-}
+export const loadPeerModels = (peer: string): Promise<PeerModels> => loadPeer(peer, "/model/apps", (d) => ({ apps: (d.apps ?? []) as AppRows[], options: (d.options ?? []) as Option[] }));
 
 function Ico({ icon }: { icon: string }) {
   const [broken, setBroken] = useState(false);
