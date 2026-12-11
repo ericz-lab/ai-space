@@ -111,9 +111,6 @@ settleWorkingDirectory();
  * `docs/events.md`, `docs/notify.md`, `docs/model.md`, `docs/chat.md`, `docs/panel.md`, `docs/peers.md`, `docs/terminal.md` and `docs/router.md`.
  */
 
-export { type Config, loadConfig, openBackups, openStorage, backupTaskDefaults } from "./space/config.ts";
-export { parseNotifyArgs } from "./cli/notify.ts";
-
 export async function boot(ws: Workspace, config: Config, env: Record<string, string | undefined> = process.env) {
   // Built-in sign-in (docs/auth.md): the operator token is never empty then, or every caller past the gate would be the operator.
   if (config.auth === "builtin") config = { ...config, apiToken: await ensureOperatorToken(ws.home, config.apiToken) };
