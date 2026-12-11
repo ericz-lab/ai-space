@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { type ChatImage, imageURL, readChatImages } from "./chat-images.ts";
-import { Glyph } from "./ChatToolRow.tsx";
+import { Glyph } from "./Glyph.tsx";
 import { type ModelChoice, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { reasonKey } from "./model-choices.tsx";

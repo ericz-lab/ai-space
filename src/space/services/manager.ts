@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { Manifest } from "../scheduler/manifest.ts";
 
 /**
@@ -79,6 +80,18 @@ export interface ServiceManager {
   command(verb: Verb, unit: string, scope?: Scope): string;
   /** Where to read why a unit failed. */
   logHint(unit: string, scope: Scope): string;
+}
+
+/**
+ * The user's own unit directory of the host's service manager, where ai-space's units go:
+ * `$XDG_CONFIG_HOME/systemd/user` (`~/.config/systemd/user` without it), `~/Library/LaunchAgents`, or on
+ * Windows `%LOCALAPPDATA%\ai-space\service` beside the scheduled task. `SPACE_SERVICE_UNITS` is not
+ * read here: `hostUnitDir` (host.ts) puts it in front.
+ */
+export function defaultUnitDir(env: Record<string, string | undefined>, home: string, platform: "darwin" | "linux" | "win32"): string {
+  if (platform === "win32") return join(env.LOCALAPPDATA?.trim() || join(home, "AppData", "Local"), "ai-space", "service");
+  if (platform === "darwin") return join(home, "Library", "LaunchAgents");
+  return join(env.XDG_CONFIG_HOME?.trim() || join(home, ".config"), "systemd", "user");
 }
 
 export function lastLine(text: string): string {

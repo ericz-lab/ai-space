@@ -1,7 +1,7 @@
 /**
  * `bun dev/ball-flicker.ts [--theme=light|dark] [--runs=<n>]` (`bun run ball-flicker`): the floating
  * ball's dial opened and closed as a resting pointer does, at the right edge of the screen (where the
- * dial opens shifted inwards), recorded as the screen shows it (src/main/features/ball-flicker.ts),
+ * dial opens shifted inwards), recorded as the screen shows it (src/main/drive/ball-flicker.ts),
  * against the fake Space. Prints `[drive] ok|fail ball flicker` per run and exits 1 on a flash; each
  * run's frames (PNGs and frames.txt) go to dist/ball-flicker/<theme>-<n>/.
  *

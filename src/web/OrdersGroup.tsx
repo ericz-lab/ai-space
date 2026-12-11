@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { mdHtml } from "./chat-markdown.ts";
-import { Glyph } from "./ChatToolRow.tsx";
+import { Glyph } from "./Glyph.tsx";
 import { FullMark, RunSteps, useScrollToWaiting } from "./ChatWork.tsx";
 import { sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";

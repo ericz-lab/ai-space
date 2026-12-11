@@ -3,10 +3,12 @@ import { lstat, mkdir, readdir, readlink, realpath, rm, stat } from "node:fs/pro
 import { homedir } from "node:os";
 import { basename, dirname, join, normalize, resolve, sep } from "node:path";
 import { SPACE_ROOT } from "./config.ts";
+import { ENV_FILE, parseEnvText } from "./env-file.ts";
 import { expandHome } from "./host-fs.ts";
 import { userToolDirs } from "./host-tools.ts";
 import { portOf } from "./port.ts";
 import { Launchctl } from "./services/launchd.ts";
+import { hostUnitDir } from "./services/host.ts";
 import { type Runner, type ServiceManager, type UnitState, spawnCollect } from "./services/manager.ts";
 import { plistString } from "./services/plist.ts";
 import { LAUNCHER_HEAD, TASK_NAME, TaskScheduler, renderLauncher, renderTask, taskFileBytes, workspaceOfLauncher } from "./services/schtasks.ts";
@@ -125,12 +127,7 @@ export type ServicePaths = {
   logs: string;
 };
 
-function unitDirOf(d: Pick<ServiceDeps, "env" | "home" | "platform">): string {
-  const config = d.env.XDG_CONFIG_HOME?.trim() || join(d.home, ".config");
-  if (d.env.SPACE_SERVICE_UNITS?.trim()) return d.env.SPACE_SERVICE_UNITS.trim();
-  if (d.platform === "win32") return join(d.env.LOCALAPPDATA?.trim() || join(d.home, "AppData", "Local"), "ai-space", "service");
-  return d.platform === "darwin" ? join(d.home, "Library", "LaunchAgents") : join(config, "systemd", "user");
-}
+const unitDirOf = (d: Pick<ServiceDeps, "env" | "home" | "platform">): string => hostUnitDir(d.env, d.home, d.platform);
 
 const unitFileName = (platform: ServicePlatform): string => (platform === "darwin" ? `${SERVER_LABEL}.plist` : platform === "win32" ? `${TASK_NAME}.xml` : SERVER_UNIT);
 
@@ -444,11 +441,10 @@ export type ServiceInfo = {
   logs: string;
 };
 
-/** `SPACE_PORT` of a workspace's `.env` read by `portOf`: where its service answers. */
+/** `SPACE_PORT` of a workspace's `.env`, read as the Server reads it, through `portOf`: where its service answers. */
 export async function workspacePort(workspace: string): Promise<number> {
-  const text = await Bun.file(join(workspace, ".env")).text().catch(() => "");
-  const raw = /^SPACE_PORT=(.*)$/m.exec(text)?.[1]?.replace(/["'\s]/g, "") ?? "";
-  return portOf({ SPACE_PORT: raw });
+  const text = await Bun.file(join(workspace, ENV_FILE)).text().catch(() => "");
+  return portOf(parseEnvText(text));
 }
 
 /**

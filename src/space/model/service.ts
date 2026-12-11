@@ -1,6 +1,7 @@
 import { assertCompletionMode, MODEL_TIERS, type OnDelta, type PriceBasis, type RuntimeAdapter } from "../runtimes/types.ts";
 import { RuntimeRegistry, claudeOnly, splitMachine } from "../runtimes/registry.ts";
 import { createGatewayModels } from "../runtimes/anthropic-api.ts";
+import { kindTraits } from "../runtimes/kinds.ts";
 import type { GatewayLink } from "../gateway/types.ts";
 import type { VendorImageDeps } from "./vendor-image.ts";
 import type { ModelStore } from "./store.ts";
@@ -98,8 +99,9 @@ function assertTakes(runtime: RuntimeAdapter, input: RunInput): void {
   }
   assertPlace(runtime, input);
   assertCompletionMode(input);
-  if (input.serviceTier !== undefined && runtime.kind !== "codex-cli") throw new Error("serviceTier requires a local Codex streaming runtime");
-  if (input.mode === "full" && runtime.kind !== "codex-cli" && runtime.kind !== "claude-code") throw new Error(`runtime ${runtime.name} does not support full completion mode`);
+  const traits = kindTraits(runtime.kind);
+  if (input.serviceTier !== undefined && !traits?.serviceTier) throw new Error("serviceTier requires a local Codex streaming runtime");
+  if (input.mode === "full" && !traits?.fullCompletion) throw new Error(`runtime ${runtime.name} does not support full completion mode`);
 }
 
 /**
@@ -115,9 +117,10 @@ function whyNot(runtime: RuntimeAdapter, input: RunInput): string | undefined {
     return (e as Error).message;
   }
   const local = input.tools.filter((t) => !WEB_TOOLS.has(t.split("(")[0]!));
-  if (input.tools.length && runtime.kind === "anthropic-api") return "the API runtime takes no tools";
-  if (local.length && (runtime.kind === "codex-cli" || runtime.kind === "deepseek-harness")) return `runtime ${runtime.name} answers with WebSearch/WebFetch only`;
-  if (input.files?.length && runtime.kind === "deepseek-harness") return `runtime ${runtime.name} takes no files`;
+  const traits = kindTraits(runtime.kind);
+  if (input.tools.length && traits?.completionTools === "none") return "the API runtime takes no tools";
+  if (local.length && traits?.completionTools === "web") return `runtime ${runtime.name} answers with WebSearch/WebFetch only`;
+  if (input.files?.length && traits?.completionFiles === false) return `runtime ${runtime.name} takes no files`;
   return undefined;
 }
 

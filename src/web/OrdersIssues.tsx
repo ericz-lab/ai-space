@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Glyph } from "./ChatToolRow.tsx";
+import { Glyph } from "./Glyph.tsx";
 import { ConfirmButton } from "./Controls.tsx";
 import { getJson, sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";

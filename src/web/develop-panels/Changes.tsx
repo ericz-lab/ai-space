@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Glyph } from "../ChatToolRow.tsx";
+import { Glyph } from "../Glyph.tsx";
 import { CommentCard, Composer, FileDiff } from "../ChangesParts.tsx";
 import { type PanelProps, peekRequest, takeRequest } from "../DevelopPanels.tsx";
 import { type Selection, STATUS_LETTER, rangeOf, splitPath, tap } from "../changes-rules.ts";

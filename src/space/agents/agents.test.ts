@@ -8,7 +8,7 @@ import { AppRegistry } from "../panel/registry.ts";
 import { type RuntimeRegistry, claudeOnly } from "../runtimes/registry.ts";
 import { loadManifest } from "../scheduler/manifest.ts";
 import { workspacePaths } from "../workspace.ts";
-import { createAgentRoutes, supportsChatImages } from "./api.ts";
+import { type Agents, createAgentRoutes, createAgents, supportsChatImages } from "./api.ts";
 import { runResponse } from "./runtime.ts";
 import { RunRegistry } from "./runs.ts";
 import { SessionStore } from "./sessions.ts";
@@ -24,6 +24,7 @@ let home = "";
 let appDir = "";
 let runtimes: RuntimeRegistry;
 let heldApps = 0;
+let agentsApi: Agents;
 const sessions = new SessionStore(new Database(":memory:"));
 
 beforeAll(async () => {
@@ -37,11 +38,8 @@ beforeAll(async () => {
   runtimes = claudeOnly(fakeChatBin("echo"), { chatArgs: ["--extra"] });
   const registry = new AppRegistry();
   await registry.set(await loadManifest(appDir));
-  server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    routes: createAgentRoutes({ ws, registry, layout: new LayoutStore(new Database(":memory:")), sessions, runtimes, defaultModel: "sonnet", home, holdApp: async () => { heldApps++; return () => { heldApps--; }; } }),
-  });
+  agentsApi = createAgents({ ws, registry, layout: new LayoutStore(new Database(":memory:")), sessions, runtimes, defaultModel: "sonnet", home, holdApp: async () => { heldApps++; return () => { heldApps--; }; } });
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: agentsApi.routes });
   base = `http://127.0.0.1:${server.port}`;
 });
 
@@ -175,6 +173,23 @@ describe("agents api", () => {
       { role: "user", text: "hello" },
       { role: "ai", text: "hi", tools: [], steps: [{ kind: "text", text: "hi" }] },
     ]);
+  });
+
+  test("in process, runtimeOf and sessionMessages answer what the list and transcript routes do", async () => {
+    const listed = ((await (await fetch(`${base}/api/agents?icons=manifest`)).json()) as { agents: { id: string; runtime?: string }[] }).agents;
+    for (const a of listed) expect(await agentsApi.runtimeOf(a.id)).toBe(a.runtime);
+    expect(await agentsApi.runtimeOf("notes/librarian")).toBe("claude");
+    // The Developer is not in the list: no runtime from it, as from the route without develop=1.
+    expect(await agentsApi.runtimeOf("space/developer")).toBeUndefined();
+    expect(await agentsApi.runtimeOf("notes/nobody")).toBeUndefined();
+    const sid = "cafe0002-0000-4000-8000-000000000000";
+    const routed = ((await (await fetch(`${base}/api/agents/notes/librarian/sessions/${sid}`)).json()) as { messages: unknown[] }).messages;
+    expect(await agentsApi.sessionMessages("notes", "librarian", sid)).toEqual(routed as never);
+    expect(routed.length).toBeGreaterThan(0);
+    // Where the route answers an error: null.
+    expect(await agentsApi.sessionMessages("notes", "librarian", "not-a-sid!")).toBeNull();
+    expect(await agentsApi.sessionMessages("notes", "librarian", "cafe0009-0000-4000-8000-000000000000")).toBeNull();
+    expect(await agentsApi.sessionMessages("notes", "nobody", sid)).toBeNull();
   });
 
   test("a transcript is looked for where Claude Code files it: every other character a dash, long names hashed", async () => {

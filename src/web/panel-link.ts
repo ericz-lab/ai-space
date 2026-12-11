@@ -2,6 +2,7 @@ import type { AgentInfo } from "./api.ts";
 import { groupKeyOf } from "./agent-groups.ts";
 import { isSectionName } from "./settings-host.ts";
 import { linkedSession } from "./develop-rules.ts";
+import { BUILTINS } from "./screens.ts";
 
 /**
  * Links into the panel (docs/panel.md#panel-links): the address's fragment names a window to open
@@ -18,10 +19,10 @@ export type PanelLink =
   | { open: "orders"; order?: number; group?: number }
   | { open: "develop"; session?: number }
   | { open: "settings"; section?: string }
-  | { open: "inbox" | "terminal" | "desktop" | "shortcuts" | "store" | "pages" };
+  | { open: Exclude<PanelPage, "orders" | "develop" | "settings"> };
 
-/** The windows a link or a page names; a desktop client keeps the same list (desktop/electron/src/shared/open.ts `BUILTIN_PAGES`, its test compares). */
-export const WINDOWS = ["inbox", "terminal", "desktop", "settings", "shortcuts", "store", "orders", "develop", "pages"] as const;
+/** The windows a link or a page names: every built-in (screens.ts); a desktop client keeps the same list (desktop/electron/src/shared/open.ts `BUILTIN_PAGES`, its test compares). */
+export const WINDOWS = BUILTINS;
 
 /**
  * A built-in tile's own page (docs/panel.md#built-in-pages): `/?page=<name>` shows that window

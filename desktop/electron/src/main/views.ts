@@ -18,7 +18,7 @@
  * whose process ends is loaded again after a wait (core's `crashReload`). Certificate errors are
  * never bypassed.
  */
-import { type BrowserWindow, type HandlerDetails, nativeImage, type NativeImage, type WebContents, WebContentsView, type WindowOpenHandlerResponse } from "electron";
+import { type BrowserWindow, type HandlerDetails, type NativeImage, type WebContents, WebContentsView, type WindowOpenHandlerResponse } from "electron";
 import { crashReload } from "../core/navigation.ts";
 import { origin, sameOrigin } from "../core/url.ts";
 import { carrierAction } from "../shared/downloads.ts";
@@ -909,19 +909,4 @@ export class Views {
       this.o.onChange();
     });
   }
-}
-
-/** The window's picture with the view's drawn over it where it sits (both BGRA bitmaps at the window's scale). */
-export function composeShot(base: NativeImage, overlay: NativeImage, rect: Rect, scale: number): NativeImage {
-  const bs = base.getSize(scale);
-  const os = overlay.getSize(scale);
-  const out = Buffer.from(base.toBitmap({ scaleFactor: scale }));
-  const src = overlay.toBitmap({ scaleFactor: scale });
-  if (out.length !== bs.width * bs.height * 4 || src.length !== os.width * os.height * 4) return base;
-  const x0 = Math.round(rect.x * scale);
-  const y0 = Math.round(rect.y * scale);
-  const rows = Math.min(os.height, bs.height - y0);
-  const cols = Math.min(os.width, bs.width - x0);
-  for (let y = 0; y < rows; y++) src.copy(out, ((y0 + y) * bs.width + x0) * 4, y * os.width * 4, (y * os.width + cols) * 4);
-  return nativeImage.createFromBitmap(out, { width: bs.width, height: bs.height, scaleFactor: scale });
 }

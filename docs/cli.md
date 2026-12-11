@@ -197,7 +197,7 @@ src/cli/testing-golden.ts golden transcripts: each case runs the real verb, comp
 src/cli/*.test.ts         every verb: the call it makes, the table it prints, the code it exits with
 ```
 
-`bin/space` runs the entry point rather than `main.ts` directly so there is exactly one process shape: `src/index.ts` imports the CLI and hands it `boot`, and the CLI never imports the entry point back. What the entry point and the CLI both need (`loadConfig`, the openers) moved to `src/space/config.ts`; the older exports of `src/index.ts` are re-exported from there.
+`bin/space` runs the entry point rather than `main.ts` directly so there is exactly one process shape: `src/index.ts` imports the CLI and hands it `boot`, and the CLI never imports the entry point back. What the entry point and the CLI both need (`loadConfig`, the openers) lives in `src/space/config.ts` and is imported from there; `src/index.ts` exports only `boot`.
 
 Install: `deploy/install.sh` links `~/.local/bin/space` to `bin/space` of the checkout (the unit and the profile already put `~/.local/bin` on `PATH`, [install.md](install.md) step 1). `package.json` has `"bin": { "space": "bin/space" }`, so a laptop checkout is `bun link` away, and `bun run space …` works without it. The generated workspace `AGENTS.md` ([guide.ts](../src/space/guide.ts)) shows the `space` spellings, the `notify` and `space-app` skills lead with them, and the older documents that still say `bun src/index.ts …` are not wrong: those words are aliases.
 

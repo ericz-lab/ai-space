@@ -13,20 +13,10 @@ import { app, type BrowserWindow, Menu, nativeTheme, powerMonitor, screen } from
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeMood, type PetMood, sayText, shownMood } from "../../core/pet.ts";
-import { panelPetHidden, parsePetSettings, PET_PLACES, PET_SIZES, petClick, type PetPlace, petPixels, petRuns, petShown, type PetSettings, type PetSize, petWindow, spotChanged } from "../../shared/desk-pet.ts";
-import { type OrnamentShot, overlaySupport, overlayUsable, parseOrnamentShot, type Rect } from "../../shared/overlay.ts";
+import { panelPetHidden, parsePetSettings, PET_PLACES, PET_SIZES, petClick, petPixels, type PetPrefsView, petRuns, petShown, type PetSettings, petWindow, spotChanged } from "../../shared/desk-pet.ts";
+import { type OrnamentShot, overlaySupport, overlayUsable, parseOrnamentShot, PET, type Rect } from "../../shared/overlay.ts";
 import type { Ctx, Feature } from "../ctx.ts";
 import { createOverlay, onCall, onMessage, passThrough, setInputShape, showOverlay } from "../overlay-window.ts";
-
-declare module "../../shared/ipc.ts" {
-  interface Invokes {
-    /** Settings › Desk Pet: where it is, and its size on the desktop. */
-    "deskPet.set": (patch: { place?: PetPlace; size?: PetSize }) => Result<true>;
-  }
-}
-
-/** What Settings › Desk Pet and the panel's frame read (`state.features.deskPet`). */
-export type PetPrefsView = { support: ReturnType<typeof overlaySupport>; place: PetPlace; size: PetSize; panelPetHidden: boolean };
 
 const NAME = "deskPet";
 const MOOD_EVERY_MS = 30_000;
@@ -170,30 +160,30 @@ class DeskPet {
       if (this.win === win) this.win = null;
     });
     passThrough(win, ctx.platform, true);
-    onCall(win, "pet.ready", () => {
+    onCall(win, PET.ready, () => {
       this.ready = true;
       this.push();
       if (this.shot) void this.takeShot(this.shot);
       else void this.readMood();
       return true;
     });
-    onMessage(win, "pet.pass", (_e, through) => passThrough(win, ctx.platform, through === true));
-    onMessage(win, "pet.shape", (_e, rects) => {
+    onMessage(win, PET.pass, (_e, through) => passThrough(win, ctx.platform, through === true));
+    onMessage(win, PET.shape, (_e, rects) => {
       if (Array.isArray(rects)) setInputShape(win, ctx.platform, rects.slice(0, 4).filter(isRect));
     });
-    onMessage(win, "pet.moved", (_e, spot) => {
+    onMessage(win, PET.moved, (_e, spot) => {
       if (typeof spot !== "number" || !Number.isFinite(spot) || this.shot) return;
       const f = Math.min(Math.max(spot, 0), 1);
       if (spotChanged(this.settings.spot, f)) void this.save({ spot: f });
     });
     // What a click opens is the mood the main process read, never what the page says.
-    onCall(win, "pet.open", () => {
+    onCall(win, PET.open, () => {
       const cmd = petClick(this.mood?.open);
       if (!cmd) return { opened: false };
       ctx.nav.panel(cmd);
       return { opened: true };
     });
-    onCall(win, "pet.menu", () => {
+    onCall(win, PET.menu, () => {
       const t = ctx.i18n.t;
       Menu.buildFromTemplate([
         { label: t("petToWindow"), click: () => void this.save({ place: "window" }) },
@@ -210,7 +200,7 @@ class DeskPet {
     const w = this.win;
     if (!w || !this.ready || w.isDestroyed()) return;
     const s = this.settings;
-    w.webContents.send("pet.state", {
+    w.webContents.send(PET.state, {
       running: petRuns(this.state()),
       px: petPixels(s.size),
       ...(s.spot !== undefined ? { spot: s.spot } : {}),

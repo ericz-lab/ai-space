@@ -155,7 +155,7 @@ The ways in, all through that rule:
 
 | the way in | what it names |
 | --- | --- |
-| a built-in's tile on a screen, in the Library, the command box | `/?page=<name>` (the panel's own `BUILTIN_PAGES`, [panel.md](panel.md#built-in-pages)) |
+| a built-in's tile on a screen, in the Library, the command box | `/?page=<name>` (the panel's own `PAGES_IN_TABS` in `src/web/App.tsx`, [panel.md](panel.md#built-in-pages)) |
 | a widget's row or link, an Inbox thread's link | its link |
 | a notification's click, a tray thread, the tray's running turn | its link; without one, the Inbox's tab |
 | Quick Chat's "open in window" | the chat page |
@@ -1317,8 +1317,10 @@ no fixture for.
   Chat (`[drive] ok|fail`): a click on Keep and a picture dropped on Todo each open Quick Chat beside
   the ball on that section's agent, the picture as a thumbnail in its field. They hand Quick Chat
   what the ball's page would (`ball.release`, `ball.drop`); no pointer moves.
-- **Driven flows** run with the screenshots, in hidden runs. Each prints `[drive] ok|fail` with
-  what it found:
+- **Driven flows** run with the screenshots, in hidden runs (`--drive=<flow>`, in
+  `src/main/drive/`: `flows.ts` names them, the longer ones have files of their own, and
+  `helpers.ts` holds `DriveDeps`, what of the main process a flow reaches). Each prints
+  `[drive] ok|fail` with what it found:
   - the Space's own sign-in and the access layer's sign-in;
   - `panel-commands`: the menu's Inbox opens the Inbox's tab, Home the Library, Screens home;
   - `screens`: the row and the Panel tab (two screens on the fake Space): Next and Previous Page
@@ -1401,7 +1403,7 @@ no fixture for.
     expected words come from the panel's own messages in the run's language;
   - `inbox`: three unread threads read with Mark all read in the Inbox's tab; back on the Panel, the
     bar's badge, the Inbox tile, the tray's title and the Dock's count are 0 within 3 s;
-  - `preview` ([The Develop preview](#the-develop-preview), `src/main/preview-drive.ts`). It runs
+  - `preview` ([The Develop preview](#the-develop-preview), `src/main/drive/preview.ts`). It runs
     against a real Space with a Develop session: `AI_SPACE_PREVIEW_SESSION=<id>` and
     `AI_SPACE_PREVIEW_PAGE=<a local page>`, for example `bun run control-space up` plus a small
     `Bun.serve` page started and stopped by its PID; a Linux run may need `--no-sandbox` when
@@ -1422,7 +1424,7 @@ no fixture for.
     (`preview-NN-<step>.png`). It reads English words, so run it with `--lang=en`; other languages
     draw the same pictures and fail the checks that look for those words;
 - **Flicker** (`bun run flicker` in `desktop/electron`, `dev/flicker.ts`, the flow
-  `src/main/flicker.ts`, the judge `src/shared/flicker.ts`): the window recorded as the system
+  `src/main/drive/flicker.ts`, the judge `src/shared/flicker.ts`): the window recorded as the system
   composites it (its own window only, through Chromium's desktop capture, 40 to 100 frames a second)
   while it is driven, with the pointer through CDP, through every change of page: each built-in
   opened from its tile (first and again), an app's tab, a tab to the Library (the menu) and to the
@@ -1435,7 +1437,7 @@ no fixture for.
   `dist/flicker/`. It needs a desktop and, on macOS, the screen-recording permission for Electron,
   and shows the window small in a corner for about a minute a run: a local check, not run in CI.
 - **Bar tint** (`bun run bar-tint` in `desktop/electron`, `dev/bar-tint.ts`, the flow
-  `src/main/bar-tint.ts`): the same recorder with the bar kept in the picture, while the fake
+  `src/main/drive/bar-tint.ts`): the same recorder with the bar kept in the picture, while the fake
   Space's Todo turns its own theme (at once, and with its 0.4 s fade), the client's theme turns
   under Notes (which follows `prefers-color-scheme`), and the window goes from one app tab to the
   other and to the Panel. For each turn it prints when the page and the bar reached their new

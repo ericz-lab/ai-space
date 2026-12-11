@@ -1,5 +1,5 @@
 import { useContext, useState, type RefObject } from "react";
-import { Glyph } from "./ChatToolRow.tsx";
+import { Glyph } from "./Glyph.tsx";
 import { dateTime, shortAgo } from "./format.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { Avatar, StatusGlyph, TeamContext } from "./OrdersBits.tsx";

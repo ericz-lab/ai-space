@@ -1,6 +1,7 @@
 import { type PendingRequest, type ReplyPort, type ReplyTarget, pendingOf } from "../notify/reply.ts";
 import { RunStateError, type RunInfo, type RunRegistry } from "./runs.ts";
 import type { Handler as ChatHandler } from "../http.ts";
+import { startTurn } from "./turn.ts";
 
 /**
  * A chat session as a notification's reply target (docs/notify.md#replying-from-the-inbox): an app's
@@ -37,24 +38,8 @@ export function sessionReplyPort(opts: { chat: ChatHandler; runs: RunRegistry })
           // The turn ended between the look and the message: start the next one.
         }
       }
-      const slash = agent.indexOf("/");
-      const req = Object.assign(
-        new Request(`http://space.local/api/agents/${agent}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: text, sessionId: session, interactive: true }) }),
-        { params: { app: agent.slice(0, slash), agent: agent.slice(slash + 1) } },
-      );
-      const res = await chat(req);
-      if (!res.ok || !res.headers.get("x-run-id")) {
-        const body = await res.text().catch(() => "");
-        let message = body;
-        try {
-          const parsed: unknown = JSON.parse(body);
-          if (parsed && typeof parsed === "object" && "error" in parsed && typeof parsed.error === "string") message = parsed.error;
-        } catch {
-          /* plain text */
-        }
-        throw Object.assign(new Error(message.slice(0, 300) || `HTTP ${res.status}`), { status: res.status });
-      }
-      await res.body?.cancel().catch(() => {});
+      const turn = await startTurn(chat, agent, { message: text, sessionId: session, interactive: true });
+      if (!turn.started) throw Object.assign(new Error(turn.reason.slice(0, 300) || `HTTP ${turn.status}`), { status: turn.status });
       return { text: "a new turn started", how: "turn" };
     },
     async answer(target, run, request, decision, answers, scope) {

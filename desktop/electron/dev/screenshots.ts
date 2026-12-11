@@ -55,7 +55,7 @@ type Shot = {
   page?: string;
   open?: string;
   wait?: number;
-  /** A flow driven before the picture (src/main/index.ts `drive`). */
+  /** A flow driven before the picture (src/main/drive/flows.ts `drive`). */
   drive?: string;
   /** A second saved Space (for the Space switcher). */
   two?: boolean;

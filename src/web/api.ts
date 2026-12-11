@@ -138,10 +138,6 @@ export type GatewaySpeechInfo = {
   restart?: boolean;
 };
 
-/** Icons of the panel's own tiles; `/api/apps` returns the active icon pack's over these. */
-export const BUILTIN_ICONS = { store: "/store.svg", orders: "/orders.svg", develop: "/develop.svg", pages: "/pages.svg", inbox: "/inbox.svg", shortcuts: "/shortcuts.svg", terminal: "/terminal.svg", desktop: "/desktop.svg", settings: "/settings.svg" };
-export type BuiltinIcons = typeof BUILTIN_ICONS;
-
 export type AppInfo = {
   /** The layout key: the name, or `<peer>/<name>` for an app on a peer. */
   id: string;

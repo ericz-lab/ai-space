@@ -13,9 +13,9 @@
  * system's menu, which a synthetic key event does not reach), and a link opened from another app.
  */
 import { app, BrowserWindow, Menu, type MenuItem } from "electron";
-import type { LoginItem } from "./login.ts";
-import { AppTray } from "./tray.ts";
-import type { Settings } from "../shared/settings.ts";
+import type { LoginItem } from "../login.ts";
+import { AppTray } from "../tray.ts";
+import type { Settings } from "../../shared/settings.ts";
 
 export type SelftestHooks = {
   win: () => BrowserWindow | null;

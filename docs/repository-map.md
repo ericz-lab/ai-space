@@ -241,6 +241,7 @@ Chat with agents:
 - `delegation-view.ts` (the shapes and labels the web shares)
 - `races.ts` (a race, docs/orders.md#race: `delegation_races`, the model check, one racer per model with its lane, the one message once all ended, stop, pick, restart) with `race-view.ts` (the shapes the web shares)
 - `inbox-reply.ts` (a chat session as an inbox reply target: a reply is a message in it, its turn's approvals answered from the thread; docs/notify.md#replying-from-the-inbox)
+- `turn.ts` (a chat turn started in process, the one way orders, groups, delegations, inbox replies and the Fix Engineer start one: the request to the chat route, the in-process options the route reads back (delegation, no run token, trigger), the run id or the refusal; an agent id's `app/name` parts)
 - `builtin.ts` (the built-in agents, the one place they are defined: each one's name and full id `space/<name>`, their views, the tools the Director and the Engineer run without an approval, which of them keep memory), `builtin.test.ts` (pins the ids, a stored contract)
 - `api.ts` (HTTP routes, Space Assistant's prompt, a turn's agent resolved)
 - `memory.ts` (an agent's memory, docs/app-spec.md#memory: the directory of a scope, the prompt section with the capped index, the guarded file reads and writes)
@@ -256,7 +257,8 @@ Chat with agents:
 - `service.ts` (Argon2id password, init/reset/change, sessions, failed sign-in limits)
 - `gate.ts` (route policies `public`/`self`/`app`/`app-read`/`owner`, `composeRoutes`, `gateRoutes`, the session cookie, device credentials as the owner)
 - `api.ts` (`/api/auth/*`)
-- `operator-token.ts` (`run/operator-token` when no `SPACE_API_TOKEN` is set).
+- `operator-token.ts` (`run/operator-token` when no `SPACE_API_TOKEN` is set)
+- `passphrase.ts` (`PassphraseGate`, the constant-time passphrase check with its lockout, and `TicketBook`, the one-time socket tickets: one definition for the terminal and the desktop, each with its own numbers) with `passphrase.test.ts`.
 
 The panel's side is `src/web/Auth.tsx`; the CLI's is `src/cli/auth.ts`.
 
@@ -314,7 +316,7 @@ Another machine's screen in the panel (docs/desktop.md):
 - `linux_helper.py` (the system Python's helper on Linux: the xdg-desktop-portal RemoteDesktop session, or with `--source mutter` Mutter's own session on the virtual screen, a GStreamer pipeline with H.264 and JPEG branches and a hold valve, input through the same session)
 - `macos_helper.swift` (the helper on macOS: ScreenCaptureKit, VideoToolbox H.264 as Annex B, JPEG, CGEvent input, its own permissions by disclaiming its parent, displays and windows as sources, `--probe`, `--test-pattern`) with `macos.ts` (compiled with `swiftc` on first use into the signed app bundle `<workspace>/run/desktop/AI Space Screen.app`, the permission probe)
 - `macos.test.ts`, `protocol.ts` (the socket's frame header and messages, shared with the viewer)
-- `service.ts` (tickets, sessions, cap, idle, passphrase, pacing by the viewer's acknowledgements, the screen unlocked for a session and locked again after, the sources a viewer may pick)
+- `service.ts` (sessions, cap, idle, tickets and passphrase through `auth/passphrase.ts` as the terminal, pacing by the viewer's acknowledgements, the screen unlocked for a session and locked again after, the sources a viewer may pick)
 - `rate.ts` (the viewer's quality presets under the host's limits, the bitrate adapted to the path) with `rate.test.ts`, `screen-lock.ts` (the host's screen lock through `loginctl`) with `screen-lock.test.ts`, `virtual.ts` (the headless GNOME Shell unit behind `SPACE_DESKTOP_VIRTUAL`, started on demand) with `virtual.test.ts`, `store.ts` (audit rows in `space.db`)
 - `api.ts` (routes and the bridge to a peer's desktop; the socket uses the terminal's `websocket` handler)
 - `udp.ts` (the UDP path of a session, docs/desktop.md#the-udp-path: a WebRTC data channel the viewer opens to this host, werift's, carrying the frames in chunks and the acknowledgements back; the socket stays the signalling, the input and the fallback)
@@ -377,7 +379,7 @@ The built-in model gateway (docs/model-gateway.md), between the model providers 
 - `service.ts` (`ModelGateway`: candidate order, failover before the first byte, rests)
 - `api.ts` (`/api/model-gateway/v1/*`, loopback and issued tokens only)
 - `settings.ts` (Settings → Gateway's operator routes: providers, keys, the model lists, the test, groups, tiers, runtimes; hot reload)
-- `edit.ts` (comment-keeping edits of `gateway.yaml` and the page's keys in `.env`)
+- `edit.ts` (comment-keeping edits of `gateway.yaml`; where the page's keys go in `.env`, written through `src/space/env-file.ts`)
 - `vendors.ts` (each vendor's documented model list, its fallback ids, the test request, key redaction)
 - `kinds.ts` (model kinds text/asr/tts/image, the vendors' documented ids and voices, what a preset lacks, the OpenAI-style bases offered)
 - `speech-edit.ts` (the Speech group's comment-keeping edit of `providers.yaml`)
@@ -423,8 +425,9 @@ Model calls for apps and agent tasks:
 - `preferences.ts` (the space's default model)
 - `health.ts` (the status table's cells: token-free sign-in and version probes, rests by cause from call errors, each cell's last credit, quota or rate limit, the agent CLIs found on each machine, which choices that leaves)
 - `machines.ts` (the table across machines and peers, which cells are used)
-- `inventory.ts` (the agent CLIs by machine: `/api/model/inventory`, re-probing, adding a CLI found here to `runtimes.yaml`)
+- `inventory.ts` (the agent CLIs by machine: `/api/model/inventory`, re-probing, the routes that add a CLI found here or magpie to `runtimes.yaml` and set a runtime's tier pins; the text edits are `src/space/runtimes/edit.ts`)
 - `app-models.ts` (the manifest's `model:` section, per-app and per-tag panel overrides, the layer order a call without a model resolves through)
+- `space-call.ts` (the Space's own one-shot call: as the app `space`, the Space's budget checked first only when the caller asks)
 - `vendor-image.ts` (the only URL fetch: a picture a vendor answered as a link through the built-in gateway, https and public addresses only, pinned, capped).
 
 Design notes in `docs/model.md`.
@@ -518,7 +521,7 @@ The panel's server side:
 - `index.ts` (what the rest of ai-space imports)
 - `registry.ts` (registered manifests)
 - `layout.ts` (order, hidden set, widget sizes and screens in `space.db`)
-- `icons.ts` (icon packs: the panel's own icons over the manifests', under `<workspace>/icons/`)
+- `icons.ts` (icon packs: the panel's own icons over the manifests', under `<workspace>/icons/`) with `builtin-icons.ts` (the built-in tiles' default icons, which a pack's `space/<name>` replaces; pure, shared with the panel)
 - `health.ts` (service probe)
 - `widgets.ts` (widget feed and cache)
 - `pet-spec.ts` and `pets.ts` (the `pets:` manifest section, the pet list, sheet and mood proxy)
@@ -593,6 +596,7 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 
 - `index.ts` (what the rest of ai-space imports)
 - `types.ts` (the three operations, specs, adapter interface)
+- `kinds.ts` (what each runtime kind can do, one row per kind: its CLI and sign-in command, price vendor, chat images, resuming at an earlier message, rewind, the answer options it takes, ssh machines, the default model choice; the modules that use runtimes ask it instead of comparing kind names; `chatFeatures` stays in `types.ts`, which the panel imports)
 - `process.ts` (spawn and collect with process-group kill)
 - `claude-code.ts`, `codex-stream.ts` (opt-in local app-server text deltas)
 - `live.ts` (live chat: one process per conversation, its pool and its approval and steer events)
@@ -601,12 +605,13 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `deepseek-harness.ts` (`dsh --profile headless`; a `deepseek-account` provider uses the signed-in account)
 - `agy-cli.ts` (Antigravity CLI: local `agent` and `chat` via headless stream-json and `agy acp`, never `complete`)
 - `anthropic-api.ts` (answers with images as base64 blocks; with `gateway: space`, answers and pictures through the built-in model gateway)
-- `magpie.ts` (find magpie, an external model gateway, on this machine and its models; the environment a Claude Code process gets to answer through a model gateway, magpie or the built-in one: `gateway:` or `magpie:` in `runtimes.yaml`)
+- `magpie.ts` (find magpie, an external model gateway, on this machine and its models, which runtimes answer through it (`usesGateway`); the environment a Claude Code process gets to answer through a model gateway, magpie or the built-in one: `gateway:` or `magpie:` in `runtimes.yaml`)
 - `transcripts.ts` (past chat sessions from each runtime's records) with `tool-text.ts` (how a tool call reads in a chat, shared with the live stream's `src/web/chat-steps.ts`; pure)
 - `cli-handoff.ts` (the runtimes' own interactive CLIs on a Develop session's conversation, docs/develop.md#chat-or-cli: each one's command line, and the conversation it wrote found afterwards)
 - `tar.ts` (a ustar archive built in memory: the prompt and images the claude-code adapter sends over ssh in one stdin stream)
 - `discover.ts` (the agent CLIs installed on this machine, found by their `--version`, and the `runtimes.yaml` `init` writes for them)
 - `config.ts` (`runtimes.yaml` and the `.env` fallback)
+- `edit.ts` (the comment-keeping text edits of `runtimes.yaml` ai-space makes itself: a runtime added for a CLI found here, for magpie or for the built-in model gateway, and a runtime's tier pins; each result parsed before it is written)
 - `registry.ts` (by name, `runtime/model` resolution and four capability tiers: basic/基础 = Haiku/Luna/DeepSeek Flash/Gemini 4 Hydrogen, junior/初级 = Sonnet/Terra/DeepSeek Flash/Gemini 4 Carbon, intermediate/中级 = Opus/Sol/DeepSeek Flash/Gemini 4 Neon High, advanced/高级 = Fable/Astra/DeepSeek V4 Pro/Gemini 4 Neon XHigh)
 - `codex-upgrade.ts` (codex tiers from the installed CLI's `codex debug models` at boot; `space codex-upgrade` updates the CLI and restarts)
 - `testing.ts` / `testing-dsh.ts` / `testing-dsh-acp.ts` / `testing-agy.ts` / `testing-live.ts` / `testing-codex.ts` / `testing-codex-stream.ts` (the CLI stand-ins tests use); `fixtures/` (recorded runtime lines).
@@ -632,7 +637,8 @@ Design notes in `docs/scheduler.md`.
 ### src/space/services/
 
 - service supervision (docs/supervision.md), under `SPACE_SUPERVISOR=space`: `index.ts` (what the rest of ai-space imports)
-- `manager.ts` (the `ServiceManager` interface both backends implement)
+- `manager.ts` (the `ServiceManager` interface both backends implement, each manager's default unit directory)
+- `host.ts` (the host's manager built once at boot for the supervisor and the packages that run on their own, and its unit directory with `SPACE_SERVICE_UNITS` in front)
 - `unit.ts` (the `space-<app>.service` unit and its environment file, pure)
 - `systemd.ts` (`systemctl` with an injectable runner)
 - `plist.ts` (the macOS LaunchAgent `space.<app>`, its wrapper and shell environment file, pure)
@@ -724,7 +730,7 @@ The web terminal (docs/terminal.md):
 - `index.ts` (what the rest of ai-space imports)
 - `config.ts` (`SPACE_TERMINAL_*`, the environment strip)
 - `pty.ts` (the forkpty helper, `Bun.Terminal` and `python3` PTY backends; `pty_helper.py`, and `pty_helper.c`, used when a release carries it built as `runtime/space-pty` or `SPACE_PTY_HELPER` names it; on Windows `conpty_helper.ts`, the same frame protocol over a pseudoconsole through `kernel32`)
-- `service.ts` (one-time tickets, sessions, cap, idle sweep, passphrase lockout)
+- `service.ts` (sessions, cap, idle sweep; its tickets and passphrase lockout through `auth/passphrase.ts`)
 - `store.ts` (audit rows in `space.db`)
 - `api.ts` (routes, same-origin check, the `websocket` handler, the bridge to a peer's terminal).
 
@@ -781,6 +787,10 @@ The workspace `.env` and the environment read into one `Config` (`loadConfig`), 
 ### src/space/defaults.ts
 
 The apps a space comes with (`SPACE_DEFAULT_APPS`: cloned by `init`, their installers run by `install-defaults` once ai-space is up), what `init` writes into a new workspace's `.env` (`newWorkspaceEnv`: no default apps, the package gateway's port; docs/install.md#a-new-workspace) and the per-machine `SPACE_APP_URL_<NAME>` override of a manifest's `url`.
+
+### src/space/env-file.ts
+
+The workspace `.env`, read and changed in one place: `parseEnvText` (what `workspace.ts` loads and `space service info` reads the port from), `quoteEnvValue`, `mask`/`isSecretKey` for showing values, the line edits (`setEnvText`, with `space setup`'s uncommenting or a block of its own under a header as options, `removeEnvText`, `commentEnvText`, `renameEnvKeysText`) under one key grammar, and `editEnvFile`, the atomic rewrite every writer goes through (`space setup`, Settings → Gateway's keys, adding magpie, a peer's rename, migration and adoption), which keeps the file's mode (600 for a new one). Its tests pin what each edit does to a file.
 
 ### src/space/free-port.ts
 
@@ -866,9 +876,10 @@ The web UI, bundled by Bun's HTML import:
 - `App.tsx` (launcher: the row of screens, the library on the left, home by default; one floating panel open at a time)
 - `Window.tsx` (the one window shell every floating window uses: `Window` with its head, sizes, scrim, motion, the single Escape and Tab listener and focus return; `Dialog`, `ConfirmDialog` and `useConfirm` for confirmations and small forms; `IconButton`; `useLinger` for the exit) with `window-rules.ts` (its rules without React or the DOM: which layer takes the keys, what Escape does, the scrim click, the Tab cycle, the sizes)
 - `Controls.tsx` (the shared controls with behaviour of their own: `ConfirmButton`, the second-click confirm for small or reversible actions; `SearchField`; `Segmented` and `onTabKeys`; `Toast`)
+- `Glyph.tsx` (`Glyph`, the panel's line icons on a 16px grid: window controls, composers, a chat's tool rows, Orders and Develop)
 - `States.tsx` (a pane's states: `EmptyState`, `Loading` with the one `Spinner`, `Notice`), the CSS primitives beside them in `styles.css` (`.btn2`, `.linkbtn`, `.chip`, `.seg`, `.field`, `.search`, `.composer`, `.switch`; design-guidelines.md 10.2 "Controls")
 - `styles.test.ts` (one spinner keyframe, no outline taken away without a ring)
-- `screens.ts` (screen operations: seed, pin, unpin, move, add, rename, remove, search match)
+- `screens.ts` (screen operations: seed, pin, unpin, move, add, rename, remove, search match; the built-ins, `BUILTINS`, and `BUILTIN_PAGES`, each one's title, blurb and fallback icon)
 - `storage.ts` (this browser's `localStorage` behind one guard: `stored.get`/`set`/`remove` and `getJson`/`setJson`, where refused storage reads nothing and keeps nothing; `browserStorage()` for code that takes a storage to test with; every key keeps the name it was first saved under)
 - `panel-link.ts` (links that open one of the panel's windows by the address's fragment, `#inbox`, `#chat=<app>/<agent>&text=`, as the desktop client opens them)
 - `Library.tsx` (every app, agent and widget with search, kind filter and Add)
@@ -886,6 +897,7 @@ The web UI, bundled by Bun's HTML import:
 - `AppForms.tsx` (add and uninstall dialogs, on `Dialog`)
 - `AppCatalog.tsx` (the app catalog's client side: `useCatalog` with install, upgrade, rebuild, uninstall and the owner's confirmations, and the home screen's first-use card)
 - `Store.tsx` (the App Store built-in page: discover, installed, updates, an app's details)
+- `Settings.tsx` (the Settings window: its section switch, a section's sub-pages with their back row, and `useSettings`, which section and sub-page it shows, kept once by `App.tsx` for every place the window is drawn)
 - `SettingsNav.tsx` (the settings' sections, their icons and the remembered section) with `settings-host.ts` (sections a host such as the desktop client adds to the navigation and draws itself, docs/panel.md#settings-of-the-host)
 - `ModelPreference.tsx` (the Space's default model), `MemorySettings.tsx` (Settings › Memory: the agents' memory files of a scope, read, edited or deleted), `FeedbackSettings.tsx` (Settings › Feedback: the Fix this button, the Fix Engineer's machine and model, which apps show it, recent feedback, the peers' apps)
 - `SettingsStatus.tsx` (the settings' services, backups, peers, runtimes and speech providers)
@@ -939,7 +951,7 @@ The web UI, bundled by Bun's HTML import:
 - `develop-composer/` (the box's parts: `ContextRing.tsx`, `QueueList.tsx`, `VoiceButton.tsx`, `session-report.ts`) and `develop-panels/` (one file per tab: `Changes.tsx`, `Files.tsx`, `Terminal.tsx`, `PullRequest.tsx`, `Preview.tsx` and `NativePreview.tsx`, `Cli.tsx`; `develop-panels/xterm-live.ts`, the live xterm the Terminal tab and the CLI screen share: its connection to the terminal routes, theme and key row; `api.ts` their routes, and their rules without React)
 - `Terminal.tsx` (terminal panel: xterm.js over the terminal routes) with `TerminalKeyRow.tsx` and `terminal-keys.ts` (the key row on a phone and its table, kept the same as the iPhone and Android clients')
 - `Auth.tsx` (built-in sign-in card, the signed-out watch, the settings' account rows)
-- `AppModels.tsx` (per-app and per-tag model overrides)
+- `AppModels.tsx` (per-app and per-tag model overrides) with `AppGroupList.tsx` (one machine's apps as lines that open an app's page, the list it shares with `Tasks.tsx`, each giving its own summary)
 - `MachineClis.tsx` (Settings → Models: the agent CLIs on each machine and a link to Settings → Gateway; the shared tier pickers and magpie's row)
 - `GatewaySettings.tsx` (Settings → Gateway: the built-in model gateway's providers, keys, models, test, groups, tiers and runtimes, and magpie) with `GatewayMedia.tsx` (its Speech and Image groups: the providers in order for ASR and TTS, the picture tier, a test picture)
 - `model-choices.tsx` (how every model picker shows a greyed or no longer offered choice)
@@ -948,7 +960,7 @@ The web UI, bundled by Bun's HTML import:
 - `Usage.tsx` (Model usage: the open Space's ledger by app, tag and model, its peers' calls on a hub, a call's fallback and trace)
 - `Activity.tsx` (App usage: opens and time in use) with `activity-range.ts` (its windows and daily bars)
 - `device-usage.ts` (this browser's device identity, its app opens and foreground beats for the usage service)
-- `poll.ts` (`pollWhileVisible`: a period that stops while the tab is hidden)
+- `poll.ts` (`pollWhileVisible`: a period that stops while the tab is hidden, optionally read again on the window's focus) with `launcher-badges.ts` (`useLauncherBadges`: the launcher's background reads on it, the widget cards, the Inbox, Develop and App Store badges and the use counts)
 - `direct.ts` (opening this computer's apps on their direct origin when the browser opted in, docs/router.md#the-direct-origin)
 - `Pager.tsx` (the row of pages inside the desktop client: one scroller, sideways between pages and down the one in front) with `pager-rules.ts` (its wheel gestures, swipes and pull, without the page)
 - `host-pages.ts` (built-in pages kept mounted inside a host's running panel, steered by the address's fragment) with `page-context.ts` (the page a window is shown as)
@@ -992,7 +1004,7 @@ The desktop client for macOS, Windows and Linux (docs/electron-desktop.md): Elec
 The window is the web panel itself (`src/web`, bundled unchanged and served per Space on `aispace-ui://space-<id>/`, its requests answered by the Space through that Space's own cookie session) under a bar with the Space switcher, the Panel tab, and app tabs (WebContentsViews); around it the tray or menu bar icon, inbox notifications, Quick Chat, Quick Order (a screenshot order: `src/main/features/quick-order.ts`, `src/shared/quick-order.ts`, its box `src/renderer/quick-order/`, its screenshot editor `src/main/shot-editor.ts`, `src/shared/shot-editor.ts`, `src/renderer/shot-editor/`), voice in any app, the floating ball and the desk pet.
 
 - `src/core/` rules that need neither Electron nor a DOM (connections, URLs, checks, catalogue, deep links and the inbox, navigation, the first launch, the floating ball's and the desk pet's geometry, voice, core words)
-- `src/shared/` the client's pure rules, `src/main/` the main process (`proxy.ts` the panel's requests, `spaces.ts` and `session-fetch.ts` the sessions, `monitor.ts` state and live counts, `views.ts` tabs, `local-space.ts` this computer's Space: the Server payload the client carries, checked, installed, upgraded, started, stopped and removed through its own installer and `space`, ownership by `space service info`, no Electron; `first-launch.ts` the first launch, `features/` one file per feature with `ctx.ts` their contract)
+- `src/shared/` the client's pure rules, `src/main/` the main process (`proxy.ts` the panel's requests, `spaces.ts` and `session-fetch.ts` the sessions, `monitor.ts` state and live counts, `views.ts` tabs, `local-space.ts` this computer's Space: the Server payload the client carries, checked, installed, upgraded, started, stopped and removed through its own installer and `space`, ownership by `space service info`, no Electron; `first-launch.ts` the first launch, `features/` one file per feature with `ctx.ts` their contract, `drive/` what only test runs use: the driven flows of `--screenshot --drive=<flow>` (`flows.ts`, `builtins.ts`, `settings.ts`, `downloads.ts`, `screenshot.ts`, `helpers.ts`), the recorders `flicker.ts`, `bar-tint.ts`, `ball-flicker.ts` and `preview.ts`, the `--selftest` run `selftest.ts`, and `selftest-hooks.ts`, the desktop self-test's reach into the features and `devDrive()`)
 - `src/preload/`, `src/renderer/` (the window's page, `routes.tsx`)
 - `dev/`, the developer harnesses against a stand-in Space: `fake-space.ts` (the stand-in, answered from fixtures) with `fake-files.ts` (its download shapes) and `fake-voice.ts` (its speech and capture routes); `stub-payload.ts` (a stand-in Server payload that installs nothing); `screenshots.ts` (every page and state, with driven flows) and `ornament-shots.ts` (the desktop ornaments' states); `flicker.ts` (every change of page recorded frame by frame), `ball-flicker.ts` (the floating ball's dial opened and closed, recorded) and `bar-tint.ts` (the bar recorded with the page while an app turns its theme); `lifecycle.ts` (a visible `--selftest` run: the window, tray, menus, links and second launches); `voice-drive.ts` (voice in any app driven with a WAV as the microphone); `desktop-selftest.ts` (the floating ball and the spoken note's key checked with real input) with `input/` (`macos.ts`, `x11.ts`, `windows.ps1`: that input and the window checks per system); `portal-check.ts` (the GlobalShortcuts code against the real xdg-desktop-portal on Linux) with `fake-portal.ts` (a stand-in desktop backend for it).
 

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
-import { Glyph } from "./ChatToolRow.tsx";
+import { Glyph } from "./Glyph.tsx";
 import { IconButton } from "./Window.tsx";
 import { isEnded } from "./ChatWork.tsx";
 import { sendJson } from "./api.ts";

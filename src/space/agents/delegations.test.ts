@@ -196,6 +196,17 @@ describe("the run token", () => {
     ordersStore.patchTopic(topic.id, { archived: true });
   });
 
+  test("callerOf: the running turn for its token, stale once the turn ends or for an srt_ token never minted, nothing for another token", async () => {
+    const d = await director("wait");
+    expect(tokens.callerOf(d.token)).toEqual({ agent: "space/director", runId: d.runId });
+    runs.stop(d.runId);
+    await until(() => runs.get(d.runId)?.status !== "running");
+    expect(tokens.callerOf(d.token)).toBe("stale");
+    expect(tokens.callerOf(`srt_${"0".repeat(48)}`)).toBe("stale");
+    expect(tokens.callerOf("some-app-token")).toBeUndefined();
+    expect(tokens.callerOf("")).toBeUndefined();
+  });
+
   test("the routes take a delegation only from a run token; the owner reads and stops, an app is refused", async () => {
     expect((await call(null, "POST", "/api/delegations", { to: "engineer", brief: "x" })).status).toBe(403);
     expect((await call(null, "GET", "/api/delegations")).status).toBe(200);

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Glyph } from "./ChatToolRow.tsx";
+import { Glyph } from "./Glyph.tsx";
 import { type ModelChoice, getJson, sendJson } from "./api.ts";
 import { browserZone, dateTime, relTime, untilTime } from "./format.ts";
 import { type Key, useLang } from "./i18n.ts";

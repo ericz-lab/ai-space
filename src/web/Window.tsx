@@ -18,7 +18,7 @@
  */
 import { type ElementType, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Glyph } from "./ChatToolRow.tsx";
+import { Glyph } from "./Glyph.tsx";
 import { useLang } from "./i18n.ts";
 import { reducedMotion } from "./motion.ts";
 import { usePage } from "./page-context.ts";

@@ -1,7 +1,8 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type { ServerWebSocket } from "bun";
-import type { PassphraseCheck, WsAttachment, WsData } from "../terminal/service.ts";
+import { type PassphraseCheck, PassphraseGate, TicketBook } from "../auth/passphrase.ts";
+import type { WsAttachment, WsData } from "../terminal/service.ts";
 import type { DesktopConfig, DesktopMode, SourceKind } from "./config.ts";
 import { type HelperHandle, type HelperOptions, type HostProbe, hostSupported, probeHost, startHelper } from "./helper.ts";
 import { type DesktopPath, HEADER_BYTES, type HostMessage, KIND_PICTURE, KIND_VIDEO, type Quality, type SourceDisplay, type SourceRef, type SourceWindow, type ViewerMessage, chunkFrame, encodeFrame } from "./protocol.ts";
@@ -205,10 +206,9 @@ export class DesktopService {
   private probed: HostProbe | undefined;
   private readonly probing: Promise<HostProbe> | undefined;
   private readonly sessions = new Map<string, Session>();
-  private readonly byTicket = new Map<string, Session>();
+  private readonly tickets: TicketBook<Session>;
+  private readonly gate: PassphraseGate;
   private timer: ReturnType<typeof setInterval> | undefined;
-  private failures: number[] = [];
-  private lockedUntil = 0;
   private readonly screen: ScreenLock;
   /** The last reading of the screen lock and when it was taken. */
   private lockReading: { at: number; locked: boolean | null } | undefined;
@@ -222,6 +222,9 @@ export class DesktopService {
   private readonly virtual: VirtualScreen | undefined;
 
   constructor(private readonly opts: DesktopServiceOptions) {
+    this.tickets = new TicketBook({ ttlMs: opts.ticketTtlMs ?? DESKTOP_TICKET_TTL_MS, now: () => this.now() });
+    // Unlike the terminal's, a lock is not logged (kept as it was).
+    this.gate = new PassphraseGate({ expected: () => this.opts.config.passphrase, tries: PASSPHRASE_TRIES, lockMs: PASSPHRASE_LOCK_MS, now: () => this.now() });
     // A virtual screen has no lock: none is read, unlocked or locked, whatever SPACE_DESKTOP_UNLOCK says.
     this.screen = opts.config.virtual ? NO_SCREEN_LOCK : (opts.screen ?? screenLockFor(opts.platform ?? process.platform));
     this.virtual = opts.config.virtual ? (opts.virtual ?? virtualScreen({ size: opts.config.virtualSize })) : undefined;
@@ -283,25 +286,7 @@ export class DesktopService {
   }
 
   checkPassphrase(given: string | null): PassphraseCheck {
-    const expected = this.opts.config.passphrase;
-    if (!expected) return "ok";
-    const now = this.now();
-    if (now < this.lockedUntil) return "locked";
-    if (given === null || given === "") return "required";
-    const a = Buffer.from(given, "utf8");
-    const b = Buffer.from(expected, "utf8");
-    if (a.length === b.length && timingSafeEqual(a, b)) {
-      this.failures = [];
-      return "ok";
-    }
-    this.failures = this.failures.filter((t) => now - t < PASSPHRASE_LOCK_MS);
-    this.failures.push(now);
-    if (this.failures.length >= PASSPHRASE_TRIES) {
-      this.lockedUntil = now + PASSPHRASE_LOCK_MS;
-      this.failures = [];
-      return "locked";
-    }
-    return "wrong";
+    return this.gate.check(given);
   }
 
   /**
@@ -315,8 +300,7 @@ export class DesktopService {
     if (this.sessions.size >= this.opts.config.maxSessions) throw new TooManyDesktops(this.opts.config.maxSessions);
     const now = this.now();
     const id = randomBytes(8).toString("hex");
-    const ticket = randomBytes(24).toString("base64url");
-    const ttl = this.opts.ticketTtlMs ?? DESKTOP_TICKET_TTL_MS;
+    const ttl = this.tickets.ttlMs;
     const modes = this.offered();
     const path = input.path === "channel" ? "channel" : "local";
     const quality = qualityOf(input.quality);
@@ -341,7 +325,6 @@ export class DesktopService {
       sourcesAt: 0,
       switchedAt: 0,
       agent: (input.agent ?? "").slice(0, 200),
-      ticket,
       ticketExpiresAt: now + ttl,
       mode: modes.includes("video") ? "video" : "pictures",
       modes,
@@ -360,17 +343,18 @@ export class DesktopService {
       via: "ws",
       udpAsked: false,
     };
+    const { ticket } = this.tickets.issue(s, now);
+    s.ticket = ticket;
     this.sessions.set(id, s);
-    this.byTicket.set(ticket, s);
     return { id, ticket, expiresIn: ttl, modes, quality };
   }
 
   redeem(ticket: string): { id: string } | undefined {
-    const s = this.byTicket.get(ticket);
-    if (!s) return undefined;
-    this.byTicket.delete(ticket);
+    const t = this.tickets.redeem(ticket);
+    if (!t) return undefined;
+    const s = t.value;
     s.ticket = undefined;
-    if (this.now() > s.ticketExpiresAt) {
+    if (t.expired) {
       this.drop(s);
       return undefined;
     }
@@ -926,7 +910,7 @@ export class DesktopService {
     if (s.ended) return;
     s.ended = true;
     this.sessions.delete(s.id);
-    if (s.ticket) this.byTicket.delete(s.ticket);
+    if (s.ticket) this.tickets.revoke(s.ticket);
     if (s.stats) clearInterval(s.stats);
     const udp = s.udp;
     s.udp = undefined;
@@ -988,7 +972,7 @@ export class DesktopService {
   private drop(s: Session): void {
     s.ended = true;
     this.sessions.delete(s.id);
-    if (s.ticket) this.byTicket.delete(s.ticket);
+    if (s.ticket) this.tickets.revoke(s.ticket);
     this.relockIfLast();
   }
 

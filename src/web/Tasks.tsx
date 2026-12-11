@@ -2,7 +2,9 @@ import type { Run } from "../space/scheduler/types.ts";
 import type { ModelChoice } from "./api.ts";
 import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type AppInfo, type TaskInfo, getJson, isImgIcon, loadPeer, peerApi, sendJson } from "./api.ts";
+import { type AppInfo, type TaskInfo, getJson, loadPeer, peerApi, sendJson } from "./api.ts";
+import { type AppLabel, AppGroupList, type AppSummary, type T } from "./AppGroupList.tsx";
+import { Icon } from "./Tiles.tsx";
 import { dateTime, fmtDuration, relTime, scheduleText, untilTime } from "./format.ts";
 import { type Key, type Lang, localized, useLang } from "./i18n.ts";
 import { pollWhileVisible } from "./poll.ts";
@@ -22,8 +24,6 @@ import { Window } from "./Window.tsx";
 //   own back button returns to the list); the standalone window holds it here.
 // Model changes use a narrow same-origin panel route; the browser never holds the operator token.
 
-type AppLabel = { title: string; i18n?: AppInfo["i18n"]; icon: string };
-type T = (key: Key, vars?: Record<string, string | number>) => string;
 /** One app's tasks on one machine. */
 export type TaskGroup = { key: string; app: string; peer?: string; title: string; icon: string; list: TaskInfo[] };
 /** One peer's part of the page: its tasks, or why there are none. */
@@ -43,12 +43,6 @@ export function counts(list: TaskInfo[]): { total: number; active: number; faili
 
 /** A peer's tasks; a peer whose core has no such route (404) is marked old rather than failed. */
 export const loadPeerTasks = (peer: string): Promise<PeerTasks> => loadPeer(peer, "/tasks", (d) => ({ tasks: (d.tasks ?? []) as TaskInfo[] }));
-
-function Ico({ icon }: { icon: string }) {
-  const [broken, setBroken] = useState(false);
-  if (isImgIcon(icon) && !broken) return <img src={icon} alt="" loading="lazy" onError={() => setBroken(true)} />;
-  return <>{isImgIcon(icon) ? "📦" : icon || "📦"}</>;
-}
 
 /** Status class of a row: the dot colour follows the last outcome; off and orphaned rows are muted. */
 function rowStatus(t: TaskInfo): { cls: string; key: Key; n?: number } {
@@ -208,42 +202,18 @@ function TaskRow({ t, peer, open, onToggle, onSaved }: { t: TaskInfo; peer?: str
   );
 }
 
-/** One machine's apps, one line each, for reading; a click opens the app's tasks. */
-export function TaskAppList({ groups, onOpen, t, heading, note }: { groups: TaskGroup[]; onOpen: (key: string) => void; t: T; heading?: string; note?: string }) {
-  if (groups.length === 0 && !note) return null;
-  return (
-    <section className="task-group app-model-list">
-      {heading && (
-        <div className="task-app">
-          <span className="svc-name">{heading}</span>
-        </div>
-      )}
-      {note && <p className="task-note">{note}</p>}
-      {groups.map((g) => {
-        const c = counts(g.list);
-        return (
-          <div key={g.key} className="taskrow">
-            <button className="task-main app-model-row" data-app={g.key} onClick={() => onOpen(g.key)}>
-              <span className="svc-ico">
-                <Ico icon={g.icon} />
-              </span>
-              <span className="task-text">
-                <span className="task-line">
-                  <span className="task-name">{g.title}</span>
-                </span>
-                <span className="task-meta">
-                  <span>{t("tasks.summary", c)}</span>
-                  {c.failing > 0 && <span className="task-badge task-failing">{t("tasks.failingN", { n: c.failing })}</span>}
-                </span>
-              </span>
-              <span className="app-model-chev" aria-hidden="true">›</span>
-            </button>
-          </div>
-        );
-      })}
-    </section>
-  );
-}
+/** An app's line in the list (AppGroupList.tsx): how many of its tasks are on, and how many of those fail. */
+export const taskSummary = (t: T) => (g: TaskGroup): AppSummary => {
+  const c = counts(g.list);
+  return {
+    meta: (
+      <>
+        <span>{t("tasks.summary", c)}</span>
+        {c.failing > 0 && <span className="task-badge task-failing">{t("tasks.failingN", { n: c.failing })}</span>}
+      </>
+    ),
+  };
+};
 
 export default function Tasks({ open, onClose, onBack, embedded = false, selected: selectedProp, onSelect }: {
   open: boolean;
@@ -349,7 +319,7 @@ export default function Tasks({ open, onClose, onBack, embedded = false, selecte
   const title = selected ? (group?.title ?? selected) : t("tasks.title");
   const icon = selected && group && (
     <span className="svc-ico">
-      <Ico icon={group.icon} />
+      <Icon icon={group.icon} fallback="📦" />
     </span>
   );
   const sub = [group?.peer ? t("appModels.onPeer", { peer: group.peer }) : "", summary].filter(Boolean).join(" · ");
@@ -360,15 +330,15 @@ export default function Tasks({ open, onClose, onBack, embedded = false, selecte
         {tasks !== null && !selected && all.length === 0 && peers.length === 0 && <EmptyState title={t("tasks.empty")} hint={t("tasks.emptyHint")} />}
         {tasks !== null && selected && !group && !peerGroups.some(loading) && <EmptyState title={t("tasks.appGone")} />}
         {!selected && tasks !== null && (
-          <TaskAppList groups={groups} onOpen={select} t={t} {...(peers.length ? { heading: t("appModels.here"), ...(groups.length === 0 ? { note: t("tasks.noneHere") } : {}) } : {})} />
+          <AppGroupList groups={groups} onOpen={select} summary={taskSummary(t)} {...(peers.length ? { heading: t("appModels.here"), ...(groups.length === 0 ? { note: t("tasks.noneHere") } : {}) } : {})} />
         )}
         {!selected &&
           peerGroups.map((p) => (
-            <TaskAppList
+            <AppGroupList
               key={p.peer}
               groups={p.groups}
               onOpen={select}
-              t={t}
+              summary={taskSummary(t)}
               heading={t("appModels.onPeer", { peer: p.peer })}
               {...(loading(p) ? { note: t("common.loading") } : p.old ? { note: t("tasks.peerOld", { peer: p.peer }) } : p.error ? { note: t("appModels.peerDown", { peer: p.peer, error: p.error }) } : p.groups.length === 0 ? { note: t("tasks.noneHere") } : {})}
             />

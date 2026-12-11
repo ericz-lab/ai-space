@@ -9,6 +9,7 @@
 import { SpaceError } from "../core/check.ts";
 import { answerLabel, type CaptureTarget, capturePath, kept, nextRoute, ORDERS_TARGET, type Route, takesImage, textTargets } from "./dictation.ts";
 import type { Platform } from "./platform.ts";
+import type { Result } from "./ipc.ts";
 
 /** About 420 wide; its height follows its content (the picture or not, the notice lines). */
 export const QUICK_ORDER = { width: 420, minHeight: 80, maxHeight: 520 } as const;
@@ -248,3 +249,14 @@ export const QO = {
   screen: "quick-order:screen",
   showMain: "quick-order:show-main",
 } as const;
+
+/** What Settings and the tray read of Quick Order (`state.features["quick-order"]`). */
+export type QuickOrderState = { shortcut: OrderShortcutId; accelerator: string | null; registered: boolean; taken: boolean; wayland: boolean };
+
+declare module "./ipc.ts" {
+  interface Invokes {
+    /** Settings › Quick Order: the global shortcut. */
+    "quickOrder.setShortcut": (id: OrderShortcutId) => Result<true>;
+    "quickOrder.open": () => void;
+  }
+}

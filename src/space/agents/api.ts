@@ -24,19 +24,20 @@ import type { Manifest, ManifestAgent } from "../scheduler/manifest.ts";
 import { loadAppEnv } from "../scheduler/targets.ts";
 import type { Workspace } from "../workspace.ts";
 import { MODEL_RE, SESSION_ID_RE, runResponse, watchResponse } from "./runtime.ts";
+import { kindTraits } from "../runtimes/kinds.ts";
 import { splitMachine } from "../runtimes/registry.ts";
 import { readClaudeTranscript } from "../runtimes/transcripts.ts";
 import { RunBusyError, RunClosedError, RunRegistry, RunStateError } from "./runs.ts";
 import type { SessionStore } from "./sessions.ts";
 import { type SessionIndex, SessionIndexer } from "./search.ts";
-import { CardBook, parseCard, parseItemStates, transcriptCards, withoutChangesNote } from "./cards.ts";
+import { type Card, CardBook, parseCard, parseItemStates, transcriptCards, withoutChangesNote } from "./cards.ts";
 import { resolveLink } from "../panel/view.ts";
 import { fixerSystemPrompt } from "../feedback/prompt.ts";
 import { type RosterMember, directorSystemPrompt, engineerSystemPrompt } from "../orders/prompt.ts";
 import { PAGE_EDITOR_TOOLS, pageEditorSystemPrompt } from "../pages/prompt.ts";
 import { developerSystemPrompt } from "../develop/prompt.ts";
 import type { RunTokens } from "./delegations.ts";
-import type { RunTrigger } from "./runs.ts";
+import { turnOptions } from "./turn.ts";
 import { bodyFields } from "../decode.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, DIRECTOR_TOOLS, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatOptions } from "./builtin.ts";
@@ -193,13 +194,13 @@ const MAX_MESSAGE = 20_000;
 const MAX_CONTEXT = 24_000;
 
 /**
- * Whether a chat turn may carry images. Claude Code and Codex take them on every turn;
- * DeepSeek Harness and Antigravity CLI only through their live ACP process, which advertises
- * image support.
+ * Whether a chat turn may carry images (`chatImages` in runtimes/kinds.ts). Claude Code and Codex
+ * take them on every turn; DeepSeek Harness and Antigravity CLI only through their live ACP process,
+ * which advertises image support.
  */
 export function supportsChatImages(kind: RuntimeKind, interactive: boolean): boolean {
-  if (kind === "claude-code" || kind === "codex-cli") return true;
-  return (kind === "deepseek-harness" || kind === "agy-cli") && interactive;
+  const images = kindTraits(kind)?.chatImages;
+  return images === "always" || (images === "interactive" && interactive);
 }
 
 /**
@@ -217,6 +218,22 @@ export async function callerAppOf(
 }
 
 export function createAgentRoutes(opts: AgentsApiOptions): Routes {
+  return createAgents(opts).routes;
+}
+
+/**
+ * The agent routes, and what two of them answer as functions for the services in this process
+ * (an order topic's runtime and its conversation), so they need no request and no JSON round trip.
+ */
+export type Agents = {
+  routes: Routes;
+  /** The runtime a new conversation with `agent` starts on, as `GET /api/agents` lists it; undefined for an agent not listed there. */
+  runtimeOf(agent: string): Promise<string | undefined>;
+  /** `GET /api/agents/:app/:agent/sessions/:sid` for a viewer elsewhere: the restored transcript, null where the route answers an error. */
+  sessionMessages(app: string, name: string, sid: string): Promise<(TranscriptMessage & { cards?: Card[] })[] | null>;
+};
+
+export function createAgents(opts: AgentsApiOptions): Agents {
   const { registry, layout, sessions } = opts;
   const runs = opts.runs ?? new RunRegistry(new Database(":memory:"));
   /** The `recent` and `limit` query of a run listing. */
@@ -426,7 +443,38 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
     }));
   };
 
-  return {
+  /** Every agent the list shows: the Space's own, the visible apps', the peers'; `develop` keeps the Developer (this Space's own), `icons` applies the icon packs. */
+  const listAgents = async (q: { icons: boolean; develop: boolean }): Promise<AgentView[]> => {
+    const lay = layout.read();
+    const hidden = new Set(lay.hidden);
+    const agents: AgentView[] = builtinAgentViews(opts.runtimes, baseDefault());
+    for (const { manifest } of registry.list()) {
+      if (hidden.has(manifest.app) || manifest.status === "archived") continue;
+      for (const a of manifest.agents) {
+        const model = agentDefault(manifest.app, a);
+        agents.push(agentView(manifest, a, { runtime: model.slice(0, model.indexOf("/")), modelOptions: chatOptions(opts.runtimes) }));
+      }
+    }
+    agents.push(...(opts.peers?.agents(hidden) ?? []));
+    const icons = opts.icons && q.icons ? await opts.icons.overrides() : undefined;
+    // The Developer works only on the Develop page (docs/develop.md#usage-and-status): not in the Chat window, not a
+    // tile of its own, not a peer's to a hub. The page asks for it with `develop=1`, this Space's own only.
+    const offered = agents.filter((a) => !(a.app === SPACE_APP && a.name === DEVELOPER_NAME) || (q.develop && !a.peer));
+    const listed = orderBy(offered, lay.order.agents, (a) => a.id, (a) => (a.peer ? 1 : 0));
+    return icons ? listed.map((a) => applyToAgent(icons, a)) : listed;
+  };
+
+  /** A session's restored transcript with its cards; null without a transcript. */
+  const sessionTranscript = async (agent: ResolvedAgent, sid: string, local: boolean): Promise<(TranscriptMessage & { cards?: Card[] })[] | null> => {
+    // The runtime that ran the session keeps its record.
+    const messages = await transcriptOf(agent, sid);
+    if (!messages) return null;
+    const cardsApp = cardApp(agent.id);
+    const shown = messages.map((m) => (m.role === "user" ? { ...m, text: withoutChangesNote(m.text) } : m));
+    return transcriptCards(shown, cardsApp ? cardLink(cardsApp, local) : null);
+  };
+
+  const routes: Routes = {
     "/api/shortcuts/resolve": {
       POST: wrap(async (req) => {
         const body = await req.json().catch(() => null);
@@ -481,24 +529,8 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
     },
     "/api/agents": {
       GET: async (req) => {
-        const lay = layout.read();
-        const hidden = new Set(lay.hidden);
-        const agents: AgentView[] = builtinAgentViews(opts.runtimes, baseDefault());
-        for (const { manifest } of registry.list()) {
-          if (hidden.has(manifest.app) || manifest.status === "archived") continue;
-          for (const a of manifest.agents) {
-            const model = agentDefault(manifest.app, a);
-            agents.push(agentView(manifest, a, { runtime: model.slice(0, model.indexOf("/")), modelOptions: chatOptions(opts.runtimes) }));
-          }
-        }
-        agents.push(...(opts.peers?.agents(hidden) ?? []));
-        const icons = opts.icons && new URL(req.url).searchParams.get("icons") !== "manifest" ? await opts.icons.overrides() : undefined;
-        // The Developer works only on the Develop page (docs/develop.md#usage-and-status): not in the Chat window, not a
-        // tile of its own, not a peer's to a hub. The page asks for it with `develop=1`, this Space's own only.
-        const withDeveloper = new URL(req.url).searchParams.get("develop") === "1";
-        const offered = agents.filter((a) => !(a.app === SPACE_APP && a.name === DEVELOPER_NAME) || (withDeveloper && !a.peer));
-        const listed = orderBy(offered, lay.order.agents, (a) => a.id, (a) => (a.peer ? 1 : 0));
-        return json({ ok: true, agents: icons ? listed.map((a) => applyToAgent(icons, a)) : listed });
+        const q = new URL(req.url).searchParams;
+        return json({ ok: true, agents: await listAgents({ icons: q.get("icons") !== "manifest", develop: q.get("develop") === "1" }) });
       },
     },
 
@@ -584,11 +616,12 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         const runtime = configured;
         if (fork && !chatFeatures(runtime).fork) return error(501, `runtime ${runtime.name} cannot fork a conversation; start a new one instead`);
         // Claude Code's print mode, and Codex's app-server (a live turn: `thread/fork` through an earlier turn).
-        if (resumeAt && runtime.kind !== "claude-code" && !(runtime.kind === "codex-cli" && body.interactive === true)) return error(501, `runtime ${runtime.name} cannot resume a conversation at an earlier message`);
+        const traits = kindTraits(runtime.kind);
+        if (resumeAt && traits?.resumeAt !== "always" && !(traits?.resumeAt === "interactive" && body.interactive === true)) return error(501, `runtime ${runtime.name} cannot resume a conversation at an earlier message`);
         // The client answers approvals and may steer the turn: a live process (docs/runtimes.md#live-chat).
         const interactive = body.interactive === true;
         if (images.length && !supportsChatImages(runtime.kind, interactive)) {
-          return error(400, runtime.kind === "deepseek-harness" ? "DeepSeek Harness needs an interactive turn for chat images" : "This runtime does not support chat images");
+          return error(400, traits?.chatImagesRefusal ?? "This runtime does not support chat images");
         }
         // A tier the runtime has no model for (DeepSeek Harness) leaves the runtime's own default.
         const tier = (MODEL_TIERS as readonly string[]).includes(selected.slice(selectedName.length + 1));
@@ -607,16 +640,17 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         // A turn of an agent that may delegate gets its run token (docs/orders.md#who-may-call), and a delegate's turn
         // one for `space worktree` (docs/worktrees.md#who-may-call); no other turn does.
         delete env.SPACE_RUN_TOKEN;
-        // Set in process only (agents/delegations.ts): the delegation this turn works for.
-        const delegation = (req as { spaceDelegation?: number }).spaceDelegation;
-        // A group's turn (orders/groups.ts) asks for none, in process only: in a group a member hands over with @.
-        const minted = (req as { spaceNoRunToken?: boolean }).spaceNoRunToken === true ? undefined : opts.runTokens?.mint(agent.id, typeof delegation === "number" ? { delegation } : {});
+        // Set in process only (agents/turn.ts): the delegation this turn works for (agents/delegations.ts); a group's
+        // turn (orders/groups.ts) asks for no token: in a group a member hands over with @. And the run's trigger
+        // (a delegation's result); a request from outside cannot carry any of them.
+        const inProcess = turnOptions(req);
+        const delegation = inProcess.delegation;
+        const minted = inProcess.noRunToken ? undefined : opts.runTokens?.mint(agent.id, delegation !== undefined ? { delegation } : {});
         if (minted) {
           env.SPACE_RUN_TOKEN = minted.token;
           if (opts.apiUrl) env.SPACE_API_URL = opts.apiUrl;
         }
-        // Set in process only (a delegation's result, agents/delegations.ts); a request from outside cannot carry it.
-        const trigger = (req as { spaceTrigger?: RunTrigger }).spaceTrigger;
+        const trigger = inProcess.trigger;
         // What the person changed through the last turn's cards goes before the message (docs/chat-cards.md).
         const changes = cards.changesNote(agent.id, sessionId);
         let run;
@@ -629,7 +663,7 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
             ...(trigger ? { trigger } : {}),
             ...(changes || stamp ? { message } : {}),
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
-            turn: { message: [changes, stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: runtime.kind === "claude-code" ? agent.tools : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
+            turn: { message: [changes, stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: traits?.manifestTools ? agent.tools : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
             // A fork is a session of its own beside the one it copied, which it names as its parent.
             onSession: (sid) => {
               const cwd = developer ? agent.cwd : undefined;
@@ -791,13 +825,25 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
         const agent = await resolveAgent(req.params.app ?? "", req.params.agent ?? "");
         const sid = req.params.sid ?? "";
         if (!SESSION_ID_RE.test(sid)) return error(400, "invalid session id");
-        // The runtime that ran the session keeps its record.
-        const messages = await transcriptOf(agent, sid);
+        const messages = await sessionTranscript(agent, sid, isLocal(req, server));
         if (!messages) return error(404, "transcript not found");
-        const app = cardApp(agent.id);
-        const shown = messages.map((m) => (m.role === "user" ? { ...m, text: withoutChangesNote(m.text) } : m));
-        return json({ ok: true, messages: transcriptCards(shown, app ? cardLink(app, isLocal(req, server)) : null) });
+        return json({ ok: true, messages });
       }),
+    },
+  };
+
+  return {
+    routes,
+    // The icon packs change no runtime: left out, as `icons=manifest` does.
+    runtimeOf: async (agent) => (await listAgents({ icons: false, develop: false })).find((a) => a.id === agent)?.runtime,
+    // As the route answers: an unknown agent, a malformed session id or a failed read is no transcript.
+    sessionMessages: async (app, name, sid) => {
+      try {
+        const agent = await resolveAgent(app, name);
+        return SESSION_ID_RE.test(sid) ? await sessionTranscript(agent, sid, false) : null;
+      } catch {
+        return null;
+      }
     },
   };
 }

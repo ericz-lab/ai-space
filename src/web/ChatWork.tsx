@@ -4,7 +4,8 @@ import { getJson } from "./api.ts";
 import { dateTime, relTime } from "./format.ts";
 import { mdHtml } from "./chat-markdown.ts";
 import { stepGroups, type ChatQuestion, type ChatStep } from "./chat-steps.ts";
-import { Glyph, NoticeStep, WorkStep } from "./ChatToolRow.tsx";
+import { NoticeStep, WorkStep } from "./ChatToolRow.tsx";
+import { Glyph } from "./Glyph.tsx";
 import { useLang } from "./i18n.ts";
 import { chatHref } from "./panel-link.ts";
 

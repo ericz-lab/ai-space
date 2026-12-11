@@ -9,8 +9,8 @@
 import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
 import type { BrowserWindow, WebContents, WebFrameMain } from "electron";
-import type { PreviewViews } from "./preview-views.ts";
-import { composeShot } from "./views.ts";
+import type { PreviewViews } from "../preview-views.ts";
+import { composeShot } from "./helpers.ts";
 
 export type PreviewDriveDeps = {
   win: BrowserWindow;

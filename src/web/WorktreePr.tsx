@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { PrView } from "../space/worktrees/pr-service.ts";
 import type { WorktreeView } from "../space/worktrees/service.ts";
-import { Glyph } from "./ChatToolRow.tsx";
+import { Glyph } from "./Glyph.tsx";
 import { sendJson } from "./api.ts";
 import { type Key, useLang } from "./i18n.ts";
 
