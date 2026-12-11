@@ -130,7 +130,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const packageTrustKeys = [...BUILTIN_PUBLISHERS.map((p) => p.publicKey), ...await Promise.all(config.packageTrustKeys.map((path) => Bun.file(path).text()))];
   const storage = await openStorage(ws, config);
   const packageEnvFor = async (app: string) => ({ ...await loadAppEnv(storage.appDataDir(app)), ...await storage.envFor(app) });
-  const appEnvFor = (app: string) => packageStore.list().some((o) => o.app === app && o.state === "installed") ? packageEnvFor(app) : storage.envFor(app);
+  // An installed package (docs/app-packages.md), as opposed to a spec-1 app directory.
+  const isPackage = (app: string) => Boolean(packageStore.installed(app));
+  const appEnvFor = (app: string) => isPackage(app) ? packageEnvFor(app) : storage.envFor(app);
   // An app the owner switched to run on its own is a service of the operating system (docs/app-packages.md#running-on-its-own).
   const serviceUnitDir = env.SPACE_SERVICE_UNITS?.trim() || undefined;
   const standalone = new StandaloneServices({
@@ -169,7 +171,6 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const packageConnections = new Connections(store.db, packageStore.spaceId);
   // Before the links: what a connection may share includes the registered spec-1 apps.
   const registry = new AppRegistry();
-  const isPackage = (app: string) => packageStore.list().some((o) => o.app === app && o.state === "installed");
   let packageGateway: PackageGateway;
   // The local mesh client (docs/mesh.md): read only, cached; a connection may dial a node it reports over plain HTTP.
   const mesh = new MeshReader({ env });
@@ -295,7 +296,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       const refused = refuseAgentTask(model, task);
       if (refused) return refused;
       const startedAt = Date.now();
-      const result = packageStore.list().some((o) => o.app === task.app && o.state === "installed")
+      const result = isPackage(task.app)
         ? await runPackageTask(packageRuntime, task, { ...ctx, runtimes })
         : await runTarget(task.target, { ...ctx, runtimes });
       recordAgent(task, result, startedAt, Date.now());
@@ -530,7 +531,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const resolve = (manifest: Manifest) => manifest.spec === 2 ? manifest : applyEnvOverrides(manifest, env, { domain: config.router.domain });
   const loadApp = async (dir: string, changing = false): Promise<Manifest> => {
     if (!changing && packageLifecycle.list().some((c) => c.app === basename(dir) && c.state === "pending")) throw new Error("package is changing version");
-    const operation = packageStore.list().find((o) => o.app === basename(dir) && o.state === "installed");
+    const operation = packageStore.installed(basename(dir));
     if (!operation) return loadManifest(dir);
     const installed = await packageInstaller.load(operation.app);
     if (installed.dir !== dir) throw new Error("package identity conflicts with an extra app directory");
@@ -1028,7 +1029,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
 
   // This Space as a peer (docs/peers.md): the same /api/peer/* handlers behind SPACE_HUB_TOKEN over HTTPS and behind a
   // connection's scopes over its channel. Packages stay out of both: a connection shares them by its own app grant.
-  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, allowApp: (app: string) => !packageStore.list().some((o) => o.app === app && o.state === "installed"), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), feedback: createFeedbackPeerServeRoutes(feedbackLists), inventory: () => peerRow(runtimeHealth, runtimes), ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.list().filter((o) => o.state === "installed").map((o) => o.app) }), bus, events: store, ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
+  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, allowApp: (app: string) => !isPackage(app), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), feedback: createFeedbackPeerServeRoutes(feedbackLists), inventory: () => peerRow(runtimeHealth, runtimes), ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
   packageLinks.peer = createConnectionPeerServe({ routes: createPeerServeHandlers(peerServe), allows: (id, scope) => packageConnections.allowsScope(id, scope) });
 
   // Every route table with the callers it serves under SPACE_AUTH=builtin (docs/auth.md#access-policy); later tables win a shared key.
